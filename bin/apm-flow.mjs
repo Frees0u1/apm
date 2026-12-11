@@ -40,11 +40,12 @@ import { readJson, repoSlug, stateDir } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
 import { report } from "../workflow/lib/notify.mjs";
 import { admit, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflow/lib/engine/admit.mjs";
-import { attentionRuns, cliEngine, formatAsks, formatDecision, formatDecisions, formatEngineStatus, formatPromotion, formatRun, recentPromotions } from "../workflow/lib/engine/cli.mjs";
+import { attentionRuns, cliEngine, formatDecisions, formatPromotion, formatRun, recentPromotions } from "../workflow/lib/engine/cli.mjs";
+import { ENGINE_READS, engineRead, showDecision } from "../workflow/lib/engine/reads.mjs";
 import { botGh } from "../workflow/lib/engine/publisher.mjs";
 import { describeMerge, formatMergeQueue, mergeNow, readMergeQueue, recentMerges } from "../workflow/lib/engine/merge.mjs";
 import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";
-import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES, RUN_STATES } from "../workflow/lib/engine/runs.mjs";
+import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES } from "../workflow/lib/engine/runs.mjs";
 import * as engineSignals from "../workflow/lib/engine/signals.mjs";
 import { freshSnapshot, readSnapshot, snapshotAge, snapshotGh } from "../workflow/lib/engine/snapshot.mjs";
 import { answerOverseerPermission } from "../workflow/lib/engine/overseer.mjs";
@@ -54,9 +55,8 @@ import { pushPrAssets } from "../workflow/lib/prassets.mjs";
 import * as webhook from "../workflow/lib/webhook.mjs";
 import { brokerPass, tick as engineTick } from "../workflow/lib/engine/tick.mjs";
 import { cancelRun, handOffRun, requeueStoppedRuns, retryRun, stopRunsForHardOff } from "../workflow/lib/engine/control.mjs";
-import { panelState, pendingPermissions } from "../workflow/lib/engine/panel.mjs";
+import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { answerPermission } from "../workflow/lib/engine/permissions.mjs";
-import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { readRun } from "../workflow/lib/engine/runs.mjs";
 import { connectEngine, paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
 import { describeJob, queueStart, START_ROLES, startJob } from "../workflow/lib/engine/launcher.mjs";
@@ -1694,16 +1694,7 @@ async function main() {
         if (flag("--json")) return console.log(JSON.stringify(all ? engineDecisions.allDecisions(dir) : engineDecisions.openDecisions(dir), null, 2));
         return console.log(formatDecisions(dir, { all }));
       }
-      if (sub === "show") {
-        const id = positional(2)[0];
-        if (!id) fail("decide show <id> [--json]");
-        const d = engineDecisions.readDecision(dir, id);
-        if (!d) {
-          console.error(`no decision ${id}`);
-          return process.exit(1);
-        }
-        return console.log(flag("--json") ? JSON.stringify(d, null, 2) : formatDecision(d));
-      }
+      if (sub === "show") return emit("decide show", () => showDecision(dir, positional(2)[0], flag("--json")));
       const fromAgent = Boolean(process.env.PASEO_AGENT_ID);
       // Who answered: the overseer agent inside Paseo, else the person at the shell.
       const by = option("--by", fromAgent ? `overseer:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : os.userInfo().username);
@@ -1816,39 +1807,12 @@ async function main() {
         return process.exit(r.errors.length ? 1 : 0);
       }
       const dir = stateDir(primaryRoot(repoRoot()));
-      if (sub === "status" || !sub) {
-        const runs = listEngineRuns(dir);
-        if (flag("--json")) return console.log(JSON.stringify({ health: readJson(path.join(dir, "engine.json"), null), runs: runs.length, attention: attentionRuns(runs), signals: engineSignals.pendingSignals(dir).length, decisions: engineDecisions.openDecisions(dir) }, null, 2));
-        return console.log(formatEngineStatus(dir, runs));
-      }
-      if (sub === "runs") {
-        const all = flag("--all");
-        const states = option("--state", null)?.split(",").map((s) => s.trim()).filter(Boolean) ?? null;
-        const bad = states?.filter((s) => !RUN_STATES.includes(s)) ?? [];
-        if (bad.length || (states && !states.length)) {
-          console.error(`unknown run state ${bad.join(", ") || "(none given)"}; valid: ${RUN_STATES.join(", ")}`);
-          return process.exit(1);
-        }
-        const runs = listEngineRuns(dir).filter((r) => states ? states.includes(r.state) : all || !["recorded", "cancelled", "failed"].includes(r.state) || attentionRuns([r]).length);
-        if (flag("--json")) return console.log(JSON.stringify(runs, null, 2));
-        return console.log(runs.length ? runs.map((r) => formatRun(r)).join("\n") : "no runs");
-      }
-      if (sub === "asks") {
-        const asks = pendingPermissions(listEngineRuns(dir), overseer.readOverseer(dir)).sort((a, b) => String(b.at ?? "").localeCompare(String(a.at ?? "")));
-        return console.log(flag("--json") ? JSON.stringify(asks, null, 2) : formatAsks(asks));
-      }
+      if (!sub || ENGINE_READS.includes(sub)) return emit("engine", () => engineRead(sub, dir, { flag, option, positional }, usageLine));
       if (sub === "panel") {
         // The board's APM status panel (docs/architecture-v2/06): files only, no GitHub call, no probe.
         const root = repoRoot();
         const config = loadConfig(root);
         return console.log(JSON.stringify(panelState({ config, dir: stateDir(primaryRoot(root)), store: configStore(root) }), null, 2));
-      }
-      if (sub === "run") {
-        const id = positional(2)[0];
-        const r = id ? readRun(dir, id) : null;
-        if (!r) fail(id ? `no run ${id}` : usageLine);
-        if (flag("--json")) return console.log(JSON.stringify({ run: r, events: readEvents(dir, { run: id }) }, null, 2));
-        return console.log(`${formatRun(r)}\n${readEvents(dir, { run: id }).map((e) => `  ${e.at} ${e.kind}${e.to ? ` ${e.from ?? "-"} -> ${e.to}` : ""}${e.note ? ` (${e.note})` : ""}${e.by ? ` by ${e.by}` : ""}`).join("\n")}`);
       }
       if (sub === "retry") {
         const by = byLogin(repoRoot());
@@ -1918,11 +1882,6 @@ async function main() {
         } finally {
           await paseo?.close();
         }
-      }
-      if (sub === "signals") {
-        const sigs = flag("--all") ? engineSignals.allSignals(dir) : engineSignals.pendingSignals(dir);
-        if (flag("--json")) return console.log(JSON.stringify(sigs, null, 2));
-        return console.log(sigs.length ? sigs.map((x) => `${x.key}  ${x.text}${x.ack ? ` (acked by ${x.ack.by ?? "-"})` : ""}`).join("\n") : "no pending signals");
       }
       if (sub === "ack") {
         const by = option("--by", process.env.PASEO_AGENT_ID ? `overseer:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : os.userInfo().username);
