@@ -911,3 +911,21 @@ test("broker: safe brace words are judged as the paths they expand to; a read ou
   // AC-6: setup and the overseer keep asking.
   for (const role of ["setup", "overseer"]) assert.equal(d(role, sh(`cat ${bad}`)).decision, "pending", role);
 });
+
+test("broker: unattended-allow settles only requests whose paths stay inside the run's directories (#496)", () => {
+  const wt = "/h/.paseo/worktrees/x/agent-issue-1";
+  const c = { worktree: wt, repo: "/r", home: "/h", defaultBranch: "main" };
+  const run = (name, input, extra = {}) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), grants: [], request: { id: "p1", provider: "claude", name, kind: "tool", input }, ctx: { ...c, ...extra } }).decision;
+  const d = (command, extra) => run("Bash", { command }, extra);
+  const edit = (file_path, extra) => run("Edit", { file_path }, extra);
+  const un = { unattended: true };
+  const outside = ["rm /etc/hosts", "rm {a,/etc/hosts}", "mv x ~/y", "touch ../../outside", "echo x > /tmp/y", "cd /tmp && rm x", "rm -rf $HOME/x", "rm a{b,{c,d}}", 'rm "$(echo /etc/hosts)"', "cd && rm x", "tee x < ~/y"];
+  for (const cmd of outside) assert.notEqual(d(cmd, un), "approve", cmd);
+  assert.notEqual(edit("/etc/hosts", un), "approve");
+  assert.notEqual(edit("/r2/x", un), "approve");
+  // Inside the worktree, nothing changes.
+  for (const cmd of ["rm build/tmp.txt", "make build/out", "cat workflow/{lib,../test}/x", "cat dir/{a,b}/{x,y}.md", "gh api repos/{owner}/{repo}", "cat $HOME/x"]) assert.equal(d(cmd, un), "approve", cmd);
+  assert.equal(edit(`${wt}/a.txt`, un), "approve");
+  // Without unattended-allow these wait or are denied, as before.
+  for (const cmd of outside) assert.notEqual(d(cmd), "approve", cmd);
+});

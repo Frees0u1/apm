@@ -299,6 +299,7 @@ function classifyWords(cmd, ctx, words = null) {
   for (const c of configured) if (typeof c === "string" && c && (cmd === c || cmd.startsWith(`${c} `))) return { cap: "test" };
   for (const v of Array.isArray(ctx.verification) ? ctx.verification : []) if (typeof v?.command === "string" && v.command && verificationRe(v.command).test(cmd)) return { cap: "test" };
   if (sedPrint(words || cmd.split(/\s+/))) return pathWords(cmd, words).every((w) => readable(w, ctx)) ? { cap: "read" } : null;
+  if (/^cd(?: -)?$/.test(cmd)) return null; // home or the previous directory: not a readable directory
   for (const [re, cap] of CLASSIFIERS) {
     if (!re.test(cmd)) continue;
     const c = cap === "gh-api" ? ghApiCap(cmd) : cap;
@@ -366,6 +367,8 @@ function isLocal(part, all, ctx) {
   if (part.env.some((e) => !SAFE_ENV.test(e.name) || expands(e.value))) return false;
   let words = localProgram(all, ctx);
   if (!words) return false;
+  // `cd`, `cd -` and `popd` leave for a directory the broker cannot see (home, the previous one).
+  if (/^(?:cd|pushd|popd)$/.test(words[0]) && !words.slice(1).some((w) => !w.startsWith("-") || w.length > 1)) return false;
   // `$PWD` is the worktree while no part of the line changes directory (ctx.staysPut, from unitsOf).
   if (ctx.staysPut) words = words.map((w) => w.replace(/\$\{PWD\}|\$PWD(?![A-Za-z0-9_])/g, ctx.worktree));
   const inTree = (w) => w === "/dev/null" || (!w.includes("~") && !expands(w) && inside(path.resolve(ctx.worktree, w), ctx.worktree));
@@ -412,11 +415,27 @@ function outsideRead(words, ctx) {
   return pathWords(cmd, words).some((w) => plain.has(w) && knownOutside(w, ctx));
 }
 
+// Whether a simple command names something the broker cannot place inside the run's directories, so that
+// unattended-allow does not settle it: a brace word it could not expand, a path word (after `~`, `..`, an option's
+// `=value`) outside every readable directory or one that expands, a write redirect outside the worktree, a read redirect
+// that is not readable, a substitution in a word, or a `cd` with no known target. A plain read keeps its `$VAR` paths
+// (reads outside are denied by `read-outside`); a word with whitespace is text, not a path, unless it holds a substitution.
+const isPathLike = (w) => w.includes("/") || w.startsWith(".") || w.startsWith("~") || expands(w);
+function escapes(part, ctx) {
+  if (part.hasBrace) return true;
+  const writeOut = (t) => t.includes("~") || expands(t) || !inside(path.resolve(ctx.worktree, t), ctx.worktree);
+  if (fileWrites(part).some((r) => writeOut(r.target)) || fileReads(part).some((r) => !readable(r.target, ctx))) return true;
+  const words = withoutWrappers(part.words);
+  if (!words.length || PLAIN_READS.test(words[0])) return false;
+  if (/^(?:cd|pushd)$/.test(words[0]) && (words.length === 1 || words[1] === "-")) return true;
+  return pathWords(words.join(" "), words).some((w) => (/\s/.test(w) ? /\$\(|`/.test(w) : isPathLike(w) && !readable(w, ctx)));
+}
+
 export function unitsOf(req, ctx) {
   const dirs = { worktree: ctx.worktree, scratch: ctx.worktree ? path.join(ctx.worktree, ".apm") : null };
   if (req.kind === "command") {
     const tree = parseCommand(expandLoop(req.command) ?? req.command);
-    if (!tree) return [{ kind: "command", words: req.command.split(/\s+/), cmd: req.command, c: null, unsafe: true, unparsed: true }];
+    if (!tree) return [{ kind: "command", words: req.command.split(/\s+/), cmd: req.command, c: null, unsafe: true, unparsed: true, escapes: true }];
     const parts = simples(tree);
     ctx = { ...ctx, staysPut: !parts.some((p) => /^(?:cd|pushd|popd)$/.test(p.words[0])) };
     return parts.map((part) => {
@@ -431,10 +450,7 @@ export function unitsOf(req, ctx) {
       // The whole-line text scans below read the raw line, which does not show the words a brace word expands to.
       const local = !c && !media && !part.braced && isLocal(part, withoutWrappers(part.words), ctx);
       const outside = !bad && !!git && !c && !local && !media && outsideRead(withoutWrappers(words), ctx);
-      // A plain read, or any command with a redirect target, whose brace word the broker could not expand: it may name
-      // any path, so unattended-allow does not settle it.
-      const braceRead = !!part.hasBrace && (!!part.braceTarget || PLAIN_READS.test(withoutWrappers(part.words)[0] ?? ""));
-      return { kind: "command", braceRead, words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), unsafe: (bad || !git) && !local };
+      return { kind: "command", escapes: !ctx.worktree || escapes(part, ctx), words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), unsafe: (bad || !git) && !local };
     });
   }
   if (req.kind === "read") {
@@ -444,7 +460,7 @@ export function unitsOf(req, ctx) {
   if (req.kind === "edit") {
     const file = req.path ? path.resolve(ctx.worktree || "/", req.path) : null;
     const c = classify(req, ctx);
-    return [{ kind: "edit", path: req.path, inWorktree: !!file && inside(file, ctx.worktree), c, cap: c?.cap }];
+    return [{ kind: "edit", path: req.path, inWorktree: !!file && inside(file, ctx.worktree), escapes: !c, c, cap: c?.cap }];
   }
   if (req.kind === "sub_agent") return [{ kind: "sub_agent", ...req, cap: "spawn-agent", c: { cap: "spawn-agent" } }];
   return [{ kind: req.kind, ...req, c: null }];
@@ -505,7 +521,7 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
   if (isAgentSpawn && worst?.decision === "pending" && (KIT_RULES[run.role] || []).some((r) => r.match === "spawn-agent" && r.decision === "deny")) {
     return out("deny", "rule:spawn-agent");
   }
-  if (worst?.decision === "pending" && ctx.unattended && !isAgentSpawn && !units.some((u) => u.braceRead)) return out("approve", "unattended-allow", { cap: worst.cap, tier: 3 });
+  if (worst?.decision === "pending" && ctx.unattended && !isAgentSpawn && !units.some((u, i) => u.escapes && ds[i].decision === "pending")) return out("approve", "unattended-allow", { cap: worst.cap, tier: 3 });
   if (worst) return out(worst.decision, worst.rule, { cap: worst.cap, tier: worst.tier });
   return out("approve", [...new Set(ds.map((d) => d.rule))].join(" + "), { cap: ds[0].cap, tier: Math.max(...ds.map((d) => d.tier)) });
 }
