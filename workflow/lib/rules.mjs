@@ -111,17 +111,108 @@ export function withoutWrappers(words) {
   }
 }
 
-// The command words a unit really runs: wrapper prefixes, `gh -R repo` and the string of `sh -c` / `bash -c` are
-// looked through, so a wrapper cannot hide a push or a merge from Tier 0.
+const GIT_VALUE_OPTS = new Set(["-c", "-C", "--git-dir", "--work-tree", "--namespace", "--config-env"]);
+// git config keys whose value is a program git runs.
+const GIT_PROGRAM_KEYS = new RegExp(`^(?:core\\.(?:pager|editor|sshcommand|fsmonitor|askpass|gitproxy)|sequence\\.editor|diff\\.external|interactive\\.difffilter|` +
+  `gpg\\.(?:\\w+\\.)?program|pager\\..+|(?:difftool|mergetool)\\..+\\.cmd|diff\\..+\\.(?:textconv|command)|filter\\..+\\.(?:clean|smudge|process)|merge\\..+\\.driver)$`, "i");
+const FILTER_OPTS = ["--env-filter", "--tree-filter", "--index-filter", "--parent-filter", "--msg-filter", "--commit-filter", "--tag-name-filter", "--setup"];
+// Variables whose value is a program the tool runs. An editor that runs nothing (`GIT_EDITOR=true`) is harmless.
+export const PROGRAM_ENV = /^(GIT_EDITOR|GIT_SEQUENCE_EDITOR|EDITOR|VISUAL|GIT_SSH_COMMAND|GIT_SSH|GIT_PAGER|PAGER|GIT_EXTERNAL_DIFF|GIT_ASKPASS|SSH_ASKPASS|GIT_PROXY_COMMAND)$/;
+export const HARMLESS_EDITOR = /^(true|:|cat)$/;
+// What optionCommands returns for a command it cannot read (`gh alias set x -` reads it from stdin).
+export const UNREADABLE_COMMAND = "$UNREADABLE";
+
+// The program a git config entry runs: `alias.x=!cmd`, a program key, or a `!cmd` credential helper.
+function configProgram(key, val) {
+  if (/^alias\./i.test(key)) return val.startsWith("!") ? [val.slice(1)] : [];
+  if (/^credential\..*helper$/i.test(key)) return val.startsWith("!") ? [val.slice(1)] : [];
+  return GIT_PROGRAM_KEYS.test(key) && !(/^pager\./i.test(key) && /^(true|false)$/i.test(val)) ? [val] : [];
+}
+const splitEntry = (s) => { const eq = s.indexOf("="); return eq < 0 ? [s, ""] : [s.slice(0, eq), s.slice(eq + 1)]; };
+
+// The commands a git or gh line runs through its options, as command strings: `rebase --exec`, `bisect run`,
+// `-c alias.x=!cmd`, `-c core.pager|core.editor|...=cmd`, `difftool --extcmd`, `filter-branch --*-filter`,
+// `submodule foreach`, `--upload-pack`, `gh alias set x '!cmd'`, `gh extension exec`, and the editor variables.
+// `words` are the command words (wrappers removed), `env` the variables written in front of the command.
+export function optionCommands(words, env = []) {
+  const out = [];
+  for (const e of env) if (PROGRAM_ENV.test(e.name) && !HARMLESS_EDITOR.test(e.value.trim())) out.push(e.value);
+  // GIT_CONFIG_KEY_<n> / GIT_CONFIG_VALUE_<n> set a config entry like `-c`.
+  for (const e of env) {
+    const n = /^GIT_CONFIG_KEY_(\d+)$/.exec(e.name)?.[1];
+    if (n !== undefined) out.push(...configProgram(e.value, env.find((v) => v.name === `GIT_CONFIG_VALUE_${n}`)?.value ?? ""));
+  }
+  if (words[0] === "git") {
+    let i = 1;
+    while (words[i]?.startsWith("-")) {
+      const w = words[i];
+      if (w === "-c" && words[i + 1] != null) out.push(...configProgram(...splitEntry(words[i + 1])));
+      // `--config-env=key=VAR` reads the value from the variable VAR: the one written in front of the command, else unknown.
+      const ce = w === "--config-env" ? words[i + 1] : w.startsWith("--config-env=") ? w.slice(13) : null;
+      if (ce != null) {
+        const [key, name] = splitEntry(ce);
+        const val = env.find((v) => v.name === name)?.value;
+        out.push(...configProgram(key, val ?? (/^alias\./i.test(key) ? `!${UNREADABLE_COMMAND}` : UNREADABLE_COMMAND)));
+      }
+      i += GIT_VALUE_OPTS.has(w) ? 2 : 1;
+    }
+    const sub = words[i];
+    const args = words.slice(i + 1);
+    // The value of a long option (or any prefix of its name that git accepts: `--exe`), `--opt=value` or `--opt value`; a
+    // short option may also be grouped (`-fx cmd`, `-xcmd`).
+    const take = (long, short = null) => {
+      for (const [j, a] of args.entries()) {
+        if (a.startsWith("--")) {
+          const [name, val] = splitEntry(a);
+          if (name.length >= 3 && long.startsWith(name)) out.push(a.includes("=") ? val : args[j + 1] ?? "");
+        } else if (short && a.startsWith("-")) {
+          const m = new RegExp(`^-[a-zA-Z]*?${short}(.*)$`).exec(a);
+          if (m) out.push(m[1] || args[j + 1] || "");
+        }
+      }
+    };
+    const dropOptions = (list) => list.filter((x, k) => !list.slice(0, k + 1).every((y) => y.startsWith("-"))).join(" ");
+    if (sub === "rebase") take("--exec", "x");
+    else if (sub === "difftool") take("--extcmd", "x");
+    else if (sub === "bisect" && args[0] === "run") out.push(dropOptions(args.slice(1)));
+    else if (sub === "submodule" && args.includes("foreach")) out.push(dropOptions(args.slice(args.indexOf("foreach") + 1)));
+    else if (sub === "filter-branch") for (const f of FILTER_OPTS) take(f);
+    else if (sub === "config" && !args.some((a) => /^(--get\S*|--list|-l|--unset\S*|--remove-section|--rename-section|--edit|-e)$/.test(a))) {
+      const pos = args.filter((a) => !a.startsWith("-"));
+      if (pos[0] === "set") pos.shift();
+      if (pos.length >= 2) out.push(...configProgram(pos[0], pos[1]));
+    } else if (["fetch", "pull", "push", "clone", "ls-remote"].includes(sub)) {
+      take("--upload-pack", sub === "clone" ? "u" : null);
+      take("--receive-pack");
+      take("--exec");
+    }
+  } else if (words[0] === "gh") {
+    const w = words.slice(1).filter((x, i, a) => !(/^(-R.*|--repo(=.*)?)$/.test(x) || /^(-R|--repo)$/.test(a[i - 1] || "")));
+    if (w[0] === "alias" && w[1] === "import") out.push(UNREADABLE_COMMAND);
+    else if (w[0] === "alias" && w[1] === "set") {
+      const shell = w.some((x) => x === "-s" || x === "--shell");
+      const exp = w.slice(2).filter((x) => !/^(-s|--shell|--clobber)$/.test(x))[1] ?? "";
+      if (exp === "-") out.push(UNREADABLE_COMMAND);
+      else if (exp.startsWith("!")) out.push(exp.slice(1));
+      else if (shell) out.push(exp);
+    } else if (/^ext(ension)?$/.test(w[0] || "") && w[1] === "exec") out.push(w.slice(2).join(" "));
+  }
+  return out;
+}
+
+// The command words a unit really runs: wrapper prefixes, `gh -R repo`, the string of `sh -c` / `bash -c` and the
+// commands inside git and gh options (optionCommands) are looked through, so a wrapper cannot hide a push or a merge
+// from Tier 0.
 export function runs(words, depth = 0) {
   let w = withoutWrappers(words);
+  const inner = depth < 3 ? optionCommands(w).flatMap((c) => simples(parseCommand(c.replace(/^!/, ""))).flatMap((s) => runs(s.words, depth + 1))) : [];
   if (w[0] === "gh") w = ["gh", ...w.slice(1).filter((x, i, a) => !(/^(-R.*|--repo(=.*)?)$/.test(x) || /^(-R|--repo)$/.test(a[i - 1] || "")))];
   if (w[0] === "git") {
     let i = 1; // git's global options (`-c k=v`, `-C dir`, `--no-pager`) come before the subcommand
     while (w[i]?.startsWith("-")) i += /^-[cC]$|^--(git-dir|work-tree|namespace)$/.test(w[i]) ? 2 : 1;
     w = ["git", ...w.slice(i)];
   }
-  const out = [w];
+  const out = [w, ...inner];
   const c = /^(sh|bash|zsh)$/.test(w[0] || "") ? w.indexOf("-c") : -1;
   if (c > 0 && w[c + 1] && depth < 3) for (const s of simples(parseCommand(w[c + 1]))) out.push(...runs(s.words, depth + 1));
   return out;
@@ -161,7 +252,8 @@ export function invariant(unit, role, ctx = {}) {
       if (/\bgh\s+api\b/.test(t) && (/\s(?:-X|--method)\s*DELETE\b/i.test(t) ||
           (/\s(?:-X|--method)\s*(?!GET\b)\S+|\s(?:-[fF]\S*|--field\b|--raw-field\b|--input\b)/.test(t) && GH_ADMIN_PATH.test(t)))) return "gh-admin-api";
     }
-    for (const words of runs(unit.words)) {
+    const envRuns = (unit.envCmds || []).flatMap((c) => simples(parseCommand(c)).flatMap((s) => runs(s.words)));
+    for (const words of [...runs(unit.words), ...envRuns]) {
       if (pushesDefault(words, ctx)) return "push-default-branch";
       // Only the engine process merges, with the App identity (docs/architecture-v3 section 12): no agent role runs
       // `gh pr merge`, the merge API or `apm-flow merge`, whatever its policy or grants.

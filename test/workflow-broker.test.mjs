@@ -432,6 +432,85 @@ test("broker: Tier 0 invariants hold over grants and rules; configured rules sit
     assert.notEqual(unattendedDecision("implementer", cmd), "approve", cmd);
     assert.equal(unattendedDecision("verifier", cmd), "deny", cmd);
   }
+  // A provider CLI asked only for its version or help starts no agent: a read for every role, unattended or not.
+  const unattendedFor = (role, cmd) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: { ...ctx, unattended: true } });
+  for (const cmd of ["opencode --version", "codex --version", "claude --help", "agy --version", "muse -V", "codex -h", "gemini --help"]) {
+    for (const role of ["implementer", "verifier", "planner"]) {
+      assert.equal(ask(role, bash(cmd)).decision, "approve", `${role}: ${cmd}`);
+      assert.equal(ask(role, bash(cmd)).rule, "rule:read-search", `${role}: ${cmd}`);
+      assert.equal(unattendedFor(role, cmd).decision, "approve", `${role} unattended: ${cmd}`);
+      assert.equal(unattendedFor(role, cmd).rule, "rule:read-search", `${role} unattended: ${cmd}`);
+    }
+  }
+  // Anything more is still a spawn: extra words, another command on the line, a path or runner, a redirect, a variable.
+  // A bare `help` or `version` is a prompt or a directory for most of these CLIs, so it is a spawn.
+  for (const cmd of ["claude help", "agy version", "codex version", "gemini help", "opencode help", "codebuddy version", "codex exec hi","codex --version; codex exec hi", "codex --version && codex exec hi", "claude --version --dangerously-skip-permissions", "codex --version --help", "npx codex --version", "./bin/codex --version", "/usr/local/bin/codex --version", "codex --version > out.txt", "FOO=1 codex --version", "codex --version $(claude -p hi)"]) {
+    assert.equal(ask("implementer", bash(cmd)).decision, "pending", cmd);
+    assert.notEqual(unattendedFor("implementer", cmd).decision, "approve", cmd);
+    assert.equal(ask("verifier", bash(cmd)).decision, "deny", cmd);
+  }
+  // Git and gh options that run a command are judged by that command. A provider there is a spawn: never
+  // approved (implementer) and denied (verifier), unattended-allow or not.
+  for (const cmd of [
+    `git rebase --exec "claude -p hi" HEAD~1`,
+    `git rebase -x "claude -p hi" HEAD~1`,
+    `git rebase --exec="claude -p hi" HEAD~1`,
+    `git -c alias.x="!claude -p hi" x`,
+    `gh alias set x "!claude -p hi"`,
+    `git -c core.pager="claude -p hi" log -1`,
+    `git -c core.editor="codex exec hi" commit`,
+    `git bisect run claude -p hi`,
+    `git -c core.sshCommand="codex exec hi" fetch`,
+    `git -c sequence.editor="claude -p hi" rebase -i HEAD~2`,
+    `git -c diff.external="claude -p hi" diff`,
+    `git difftool --extcmd "claude -p" HEAD~1`,
+    `git filter-branch --tree-filter "claude -p hi" HEAD`,
+    `gh extension exec claude -p hi`,
+    `GIT_EDITOR="claude -p hi" git commit`,
+    // Abbreviated and grouped options, more variables and config keys, git config, --config-env, stdin, options before the command.
+    `git rebase --exe "claude -p hi" HEAD~1`,
+    `git rebase -fx "claude -p hi" HEAD~1`,
+    `git rebase -xclaude HEAD~1`,
+    `git difftool --extc "claude -p" HEAD~1`,
+    `git fetch --upload-p "claude -p hi"`,
+    `git clone -u "claude -p hi" url`,
+    `GIT_SSH_COMMAND="codex exec hi" git fetch`,
+    `GIT_PAGER="claude -p hi" git log`,
+    `GIT_EXTERNAL_DIFF="claude -p hi" git diff`,
+    `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0='!claude -p hi' git x`,
+    `V='!claude -p hi' git --config-env=alias.x=V x`,
+    `V="claude -p hi" git --config-env core.sshCommand=V fetch`,
+    `git config alias.x '!claude -p hi'`,
+    `git config --global core.sshCommand "codex exec hi"`,
+    `git config set core.editor "claude -p hi"`,
+    `git -c difftool.x.cmd="claude -p hi" difftool -y -t x HEAD~1`,
+    `git -c pager.log="claude -p hi" log`,
+    `git -c credential.helper="!claude -p hi" fetch`,
+    `git -c diff.x.textconv="claude -p hi" diff`,
+    `git -c filter.x.clean="claude -p hi" add .`,
+    `git filter-branch --setup "claude -p hi" HEAD`,
+    `echo '!claude -p hi' | gh alias set x -`,
+    `echo 'x: "!claude -p hi"' | gh alias import -`,
+    `git submodule foreach --recursive 'gemini "summarise"'`,
+    `git bisect run --quiet claude -p hi`,
+  ]) {
+    assert.notEqual(unattendedDecision("implementer", cmd), "approve", cmd);
+    assert.equal(unattendedDecision("verifier", cmd), "deny", cmd);
+    assert.notEqual(ask("implementer", bash(cmd)).decision, "approve", cmd);
+  }
+  // A readable command with no provider, and one that expands, is no longer approved by rule:git-worktree.
+  for (const cmd of [`git rebase --exec "npm test" HEAD~1`, `git rebase --exec "$CMD" HEAD~1`, `git -c alias.x="!echo hi" x`, `gh alias set x "!echo hi"`]) {
+    assert.notEqual(ask("implementer", bash(cmd)).decision, "approve", cmd);
+  }
+  // Tier 0 reads the commands inside the options.
+  assert.equal(ask("implementer", bash(`git -c alias.x='!git push origin main' x`)).rule, "invariant:push-default-branch");
+  assert.equal(ask("implementer", bash(`GIT_EDITOR="git push origin main" git commit`)).rule, "invariant:push-default-branch");
+  // Plain git work and a provider name in a message keep their decisions.
+  for (const cmd of [`git rebase origin/main`, `git commit -m "fix codex quota"`, `git rebase --continue`, `GIT_EDITOR=true git rebase --continue`, `git rebase -i --empty=drop -Xtheirs origin/main`, `git config --get alias.x`, `git fetch --prune origin`]) {
+    assert.equal(ask("implementer", bash(cmd)).decision, "approve", cmd);
+  }
+  // A provider name that is only a value (not a command) stays data.
+  assert.equal(unattendedDecision("implementer", `git config user.name "claude bot"`), "approve");
   // Review findings: a program that may run its quoted argument (tmux, screen, watch), and a quote hidden by a `#`
   // comment or a heredoc across lines, keep the raw scan, so a provider there is still a spawn.
   for (const cmd of [
@@ -911,4 +990,60 @@ test("broker: safe brace words are judged as the paths they expand to; a read ou
   assert.notEqual(d("implementer", sh("python3 .apm/tmp/run.py {claude,-p} hi")).decision, "approve");
   // AC-6: setup and the overseer keep asking.
   for (const role of ["setup", "overseer"]) assert.equal(d(role, sh(`cat ${bad}`)).decision, "pending", role);
+});
+
+test("broker: unattended-allow settles only requests whose paths stay inside the run's directories (#496)", () => {
+  const wt = "/h/.paseo/worktrees/x/agent-issue-1";
+  const c = { worktree: wt, repo: "/r", home: "/h", defaultBranch: "main" };
+  const run = (name, input, extra = {}) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), grants: [], request: { id: "p1", provider: "claude", name, kind: "tool", input }, ctx: { ...c, ...extra } }).decision;
+  const d = (command, extra) => run("Bash", { command }, extra);
+  const edit = (file_path, extra) => run("Edit", { file_path }, extra);
+  const un = { unattended: true };
+  const outside = ["rm /etc/hosts", "rm {a,/etc/hosts}", "mv x ~/y", "touch ../../outside", "echo x > /tmp/y", "cd /tmp && rm x", "rm -rf $HOME/x", "rm a{b,{c,d}}", 'rm "$(echo /etc/hosts)"', "cd && rm x", "tee x < ~/y", "sed -i s/a/b/ /etc/hosts", "sort -o /etc/hosts a.txt",
+    // review findings: substitutions, spaced paths, the primary checkout and kit, `cd` out, `key=/abs`, implicit targets
+    'cat "$(touch /tmp/p)"', "cat `touch /tmp/p`", 'X="$(touch /tmp/p)" rm a', "cat <<EOF\n$(touch /tmp/p)\nEOF",
+    'rm -rf "/Users/u/Library/Application Support"', 'mv x "$HOME/a b"', "rm -rf /r/src", "rm -rf ~/.claude/skills/oil", "cp x /h/.apm/runs/y.json",
+    "cd /r && rm -rf src", "cd -P && rm -rf Documents", "cd -- && rm -rf Documents", "dd if=x of=/etc/hosts", "make DESTDIR=/ install", "make --out=/etc/x",
+    "npm uninstall -g typescript", "crontab -r", "defaults write com.x k v", "git config --global alias.x 'touch /tmp/p'"];
+  for (const cmd of outside) assert.notEqual(d(cmd, un), "approve", cmd);
+  assert.notEqual(edit("/etc/hosts", un), "approve");
+  assert.notEqual(edit("/r2/x", un), "approve");
+  // Inside the worktree, nothing changes.
+  for (const cmd of ["rm build/tmp.txt", "make build/out", "cat workflow/{lib,../test}/x", "cat dir/{a,b}/{x,y}.md", "gh api repos/{owner}/{repo}", "cat $HOME/x"]) assert.equal(d(cmd, un), "approve", cmd);
+  assert.equal(edit(`${wt}/a.txt`, un), "approve");
+  // Without unattended-allow these wait or are denied, as before.
+  for (const cmd of outside) assert.notEqual(d(cmd), "approve", cmd);
+});
+
+test("broker: global node_modules are readable, and data-only env prefixes keep the command's decision (#507)", async () => {
+  const root = "/h/.npm-global/lib/node_modules";
+  // An `npm link`ed package: a symlink in the root to a folder elsewhere. The disk check is the caller's (ctx.realpath).
+  const realpath = (p) => (p === root || p.startsWith(`${root}/`) ? p.replace(`${root}/linked`, "/h/src/linked") : p);
+  const c = { ...ctx, home: "/h", readOnly: [root], realpath, kit: ["/h/.claude/skills"] };
+  const run = (cmd, extra = {}) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: bash(cmd), ctx: { ...c, ...extra } });
+  // The global npm root is a read, not a write or a script run.
+  assert.equal(run(`grep -rl acquireCurrent ${root}/@getpaseo --include=*.js`).rule, "rule:read-search");
+  assert.notEqual(run("cat /etc/hosts").decision, "approve");
+  assert.notEqual(run(`rm -rf ${root}/@getpaseo`).decision, "approve");
+  assert.notEqual(run(`node ${root}/@getpaseo/cli/x.js`).decision, "approve");
+  assert.notEqual(run(`node ${root}/pkg/skills/run.mjs`).decision, "approve", "no script runs from the npm root");
+  assert.notEqual(run(`grep -rl x ${root}/linked/src`).decision, "approve", "a symlink out of the root");
+  assert.notEqual(run(`cat ${root}/pkg/../../.ssh/id_rsa`).decision, "approve", "a .. in a path under the root");
+  assert.notEqual(run(`grep -rl x ${root}/pkg`, { realpath: undefined }).decision, "approve", "no disk check: nothing under the root is readable");
+  assert.notEqual(run(`NODE_PATH=${root} node .apm/tmp/x.mjs`).decision, "approve", "NODE_PATH does not load from the npm root");
+  // Data-only prefixes.
+  const yes = ["UPDATE_SNAPSHOT=1 node --experimental-strip-types --import ./test/setup.mjs --test test/permissions-snapshot.test.mjs 2>&1 | tail -12",
+    `NODE_PATH=$PWD/node_modules node .apm/tmp/perf.mjs "file://$PWD/x.html"`, "NODE_PATH=./node_modules:$PWD/lib node .apm/tmp/p.mjs", "GIT_EDITOR=true git rebase --continue", "CI=1 npm test", "TZ=America/New_York npm test", "X=out/a.txt node .apm/tmp/w.mjs", "APM_KEEP_BUILD=1 npm test"];
+  for (const cmd of yes) assert.equal(run(cmd).decision, "approve", cmd);
+  // Names that load code or run a program keep today's decision.
+  const no = ["NODE_OPTIONS=--require=/tmp/x.js npm test", "PATH=/tmp:$PATH npm test", "NODE_PATH=/tmp node .apm/tmp/x.mjs", "NODE_PATH=$PWD/node_modules:/tmp node .apm/tmp/x.mjs",
+    "NODE_PATH= node .apm/tmp/x.mjs", "LD_PRELOAD=x npm test", "DYLD_INSERT_LIBRARIES=x npm test", "GIT_SSH_COMMAND=x git fetch", "GIT_CONFIG_COUNT=1 git status", "npm_config_script_shell=/tmp/x npm test",
+    "NPM_CONFIG_SCRIPT_SHELL=/tmp/x npm test", "BASH_ENV=/tmp/x npm test", "PYTHONPATH=/tmp node .apm/tmp/x.mjs", "HOME=/tmp npm test", "GIT_EDITOR=vim git rebase --continue",
+    "LESSOPEN=x git log", "OPENSSL_CONF=/tmp/x npm test", "FOO=$(id) npm test", "FOO=$HOME npm test",
+    "APM_IDENTITY=human gh pr comment 5 --body x", "APM_IDENTITY_FORCED=1 git push origin HEAD", "GH_TOKEN=x gh pr view 5", "GITHUB_TOKEN=x gh pr view 5", "CLAUDECODE= gh pr view 5",
+    "CC=/tmp/x/cc make", "CC=cc make", "NODE_REDIRECT_WARNINGS=/h/.zshrc node .apm/tmp/w.mjs", "NODE_V8_COVERAGE=/h/x node .apm/tmp/w.mjs", "ZDOTDIR=x npm test", "RIPGREP_CONFIG_PATH=docs/rgrc rg foo",
+    "X=~/.zshrc node .apm/tmp/w.mjs", "X=../../x node .apm/tmp/w.mjs", "X=/etc/hosts node .apm/tmp/w.mjs"];
+  for (const cmd of no) assert.notEqual(run(cmd).decision, "approve", cmd);
+  // `$PWD` is the worktree only while the line does not change directory.
+  assert.notEqual(run("cd /tmp && NODE_PATH=$PWD/node_modules node x.mjs").decision, "approve");
 });
