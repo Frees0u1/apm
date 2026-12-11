@@ -1652,6 +1652,9 @@ test("createAgent: a confinement failure after create archives the agent, and a 
   assert.match(run.note, /confinement failed: .*settings\.local\.json/);
   assert.match(run.note, /could not be archived and may still be running: daemon unreachable/);
   assert.equal(fs.readFileSync(path.join(wt, ".claude", "settings.local.json"), "utf8"), "{ not json", "the user's file is left untouched");
+  const ev = readEvents(dir, { run: run.run }).find((e) => e.kind === "run.archive-failed");
+  assert.equal(ev?.agentId, "a1", "an event records the agent that may still be running");
+  assert.match(ev.error, /daemon unreachable/);
 });
 
 test("reconcileQuotaBlockedIssues: a real failure before a quota failure keeps Blocked; an engine marker does not", async (t) => {

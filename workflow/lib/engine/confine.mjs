@@ -7,6 +7,7 @@
 // there; a rule of the overseer alone (no `git push`, no edits) would block every worker.
 import fs from "node:fs";
 import path from "node:path";
+import { ignore } from "../../../shared/ignore.mjs";
 import { placeholderValues } from "../agysettings.mjs";
 import { compile, POLICY_ROLES } from "../policy.mjs";
 
@@ -43,11 +44,14 @@ export function confineWorktree(config, r, cwd) {
     const file = path.join(cwd, rel);
     let cur = {};
     try {
-      cur = JSON.parse(fs.readFileSync(file, "utf8"));
+      // A blank file holds no keys, so it counts as empty like a missing one.
+      const text = fs.readFileSync(file, "utf8");
+      if (text.trim()) cur = JSON.parse(text);
     } catch (e) {
       // Only a missing file counts as empty settings. An unreadable or invalid one is returned as a problem by the outer
       // catch and left untouched: overwriting it would silently drop every key the user keeps there (env.PATH, say).
       if (e?.code !== "ENOENT") throw new Error(`cannot read ${rel}: ${e?.message || e}`);
+      ignore("no settings file yet: start from empty settings", e);
     }
     const next = { ...cur, permissions: { ...cur.permissions, allow: out.settings.permissions.allow, deny } };
     fs.mkdirSync(path.dirname(file), { recursive: true });

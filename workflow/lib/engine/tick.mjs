@@ -692,6 +692,7 @@ async function createAgent(engine, run, backend, built) {
       await backend.archive(handle);
     } catch (e) {
       archiveFailure = `; the agent could not be archived and may still be running: ${e?.message || e}`;
+      appendEvent(engine.dir, { kind: "run.archive-failed", run: run.run, agentId: handle.agentId ?? null, error: String(e?.message || e) }, engine.now());
     }
     return transition(engine.dir, run.run, "failed", { backend: { ...handle, kind: backend.kind }, cwd, note: `confinement failed: ${confined.problems.join("; ")}${archiveFailure}` }, engine.now());
   }
