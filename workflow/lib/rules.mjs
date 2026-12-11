@@ -283,5 +283,5 @@ export const KIT_RULES = {
   reviewer: [...deny(...BAD_FORMS), ...allow(...READ), ...deny("write worktree", "write outside-worktree", "git-worktree", "spawn-agent")],
   // The planner only reads: the engine files a split's children from its plan (publisher.mjs).
   planner: [...deny(...BAD_FORMS), ...allow(...READ), ...deny("gh-write", "write worktree", "write outside-worktree", "spawn-agent")],
-  overseer: [...allow(...READ, "gh-write"), ...deny("write worktree", "write outside-worktree", "spawn-agent")],
+  overseer: [...deny(...BAD_FORMS), ...allow(...READ, "gh-write"), ...deny("write worktree", "write outside-worktree", "spawn-agent")],
 };
