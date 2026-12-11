@@ -200,6 +200,7 @@ export function placeholderValues(config, cwd) {
   const home = process.env.HOME || os.homedir();
   const skills = typeof own === "string" && own ? (own === "~" || own.startsWith("~/") ? path.join(home, own.slice(2)) : path.resolve(root, own)) : PROVIDERS.agy.skillsDir.user();
   return {
+    home,
     repo: realPath(root),
     worktree: realPath(cwd),
     state: realPath(stateDir(root)),

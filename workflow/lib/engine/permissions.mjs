@@ -6,6 +6,8 @@
 // maintainer answers in Paseo the agent lists no request and reconcile moves the run back to `running`. The maintainer's "Always allow" calls
 // alwaysAllow(), which writes a grant into permissions.yml (applied under every profile).
 import { decide, normalize, patternFor } from "../broker.mjs";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import os from "node:os";
 import { waitMsOf } from "./asktimeout.mjs";
 import { rolePolicy } from "../policy.mjs";
@@ -13,6 +15,22 @@ import { kitReadPaths } from "../skills.mjs";
 import { listRuns, readRun, transition, updateRun } from "./runs.mjs";
 import { enqueue } from "./signals.mjs";
 import { appendEvent } from "./store.mjs";
+
+const defaultBranches = new Map();
+// The repository's default branch (origin/HEAD), read once per checkout; null when it cannot be told.
+function defaultBranchOf(repo) {
+  if (!repo) return null;
+  if (!defaultBranches.has(repo)) {
+    const r = spawnSync("git", ["-C", repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { encoding: "utf8" });
+    defaultBranches.set(repo, r.status === 0 ? r.stdout.trim().replace(/^origin\//, "") || null : null);
+  }
+  return defaultBranches.get(repo);
+}
+
+// The host facts the broker and the policy compiler need but never read themselves (they do no IO): the home
+// directory, the repository's default branch and a disk check for a worktree's installed bins. Spread it into the
+// ctx of every decide() call, before the run's own values.
+export const hostContext = (repo) => ({ home: os.homedir(), defaultBranch: defaultBranchOf(repo), binExists: (p) => fs.existsSync(p) });
 
 // The run a request belongs to: by run id, else by the agent id of its backend handle.
 export function runFor(dir, { run = null, agentId = null } = {}) {
@@ -43,7 +61,7 @@ const decideFor = (engine, r, request, ctx) => {
   }
 };
 const decideOnce = (engine, r, request, ctx) =>
-  decide({ run: { role: r.role, provider: r.provider }, policy: rolePolicy(engine.config, r.role), grants: engine.store ? engine.store.grants() : [], request, ctx: { unattended: unattendedFor(engine, r), commands: engine.config?.commands, checks: engine.config?.checks, rules: engine.config?.permissions?.rules?.[r.role], state: engine.dir, home: os.homedir(), kit: r.provider ? kitReadPaths(engine.config, r.provider) : [], ...ctx } });
+  decide({ run: { role: r.role, provider: r.provider }, policy: rolePolicy(engine.config, r.role), grants: engine.store ? engine.store.grants() : [], request, ctx: { ...hostContext(ctx.repo), unattended: unattendedFor(engine, r), commands: engine.config?.commands, checks: engine.config?.checks, rules: engine.config?.permissions?.rules?.[r.role], state: engine.dir, kit: r.provider ? kitReadPaths(engine.config, r.provider) : [], ...ctx } });
 
 export function onPermission(engine, target, request, ctx = {}) {
   const now = engine.now ? engine.now() : Date.now();

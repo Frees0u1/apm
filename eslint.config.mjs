@@ -266,6 +266,23 @@ const noPressOpacity = [
     message: "Do not fade a pressed control: use Press from client/kit.tsx (snap scale, hover, focus ring).",
   },
 ];
+// The engine backends (workflow/lib/engine/backends/) are adapters: they import nothing from workflow/lib/engine/
+// except models.mjs. `../../…` paths (server/paseo-connect.mjs) go further up and stay allowed.
+const backendBans = {
+  paths: [],
+  patterns: [
+    {
+      regex: "^\\.\\./(?!models\\.mjs$)[^/]+$",
+      message: "Engine backends import only ../models.mjs from workflow/lib/engine/. Pass what else a backend needs in through its arguments.",
+    },
+  ],
+};
+// broker.mjs and policy.mjs are pure: no file, process or host access. Fix the cause, not the import: the caller
+// passes the host facts in (ctx for the broker, vars for the policy; engine/permissions.mjs hostContext builds them).
+const PURE_MESSAGE =
+  "broker.mjs and policy.mjs do no IO. Read it in the caller and pass it in: through ctx (broker) or vars (policy); see hostContext in engine/permissions.mjs.";
+const pureBans = bans(["fs", "child_process", "os"], PURE_MESSAGE);
+const noProcess = [{ selector: "Identifier[name='process']", message: PURE_MESSAGE }];
 const syntax = (...parts) => ["error", ...parts.flat()];
 
 for (const block of [
@@ -307,6 +324,22 @@ for (const block of [
     rules: {
       "@typescript-eslint/no-restricted-imports": imports(),
       "no-restricted-syntax": syntax(noConsoleLog),
+    },
+  },
+  {
+    name: "constraints: engine backends",
+    files: ["workflow/lib/engine/backends/**/*.mjs"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": imports(backendBans),
+      "no-restricted-syntax": syntax(noConsoleLog),
+    },
+  },
+  {
+    name: "constraints: pure broker and policy",
+    files: ["workflow/lib/broker.mjs", "workflow/lib/policy.mjs"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": imports(pureBans),
+      "no-restricted-syntax": syntax(noConsoleLog, noProcess),
     },
   },
   {
