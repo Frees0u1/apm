@@ -1,4 +1,4 @@
-// An `eslint-disable` directive says why: `// eslint-disable-next-line rule -- reason`.
+// A disable directive says why: the rule names are followed by ` -- <reason>`.
 // Prose that only mentions the word does not start with it and is ignored.
 export const DIRECTIVE = /^eslint-disable(-line|-next-line)?(\s|$)/;
 export const REASON = /\s--\s+\S/;
