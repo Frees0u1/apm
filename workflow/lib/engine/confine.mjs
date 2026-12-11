@@ -9,9 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { placeholderValues } from "../agysettings.mjs";
 import { compile, POLICY_ROLES } from "../policy.mjs";
-
-// provider -> the settings file in the worktree.
-export const LOCAL_SETTINGS = { claude: ".claude/settings.local.json", codebuddy: ".codebuddy/settings.local.json" };
+import { providerFor } from "../providers/index.mjs";
 
 // A linked worktree has a `.git` file pointing at the shared git directory; the primary checkout has a `.git` directory.
 function isLinkedWorktree(cwd) {
@@ -33,7 +31,7 @@ function sharedDeny(config, provider, deny, cwd) {
 // replaced, so a worktree reused by another role never keeps the previous role's rules). Returns { file, problems } or null when the provider has no such file or the policy
 // does not compile. Never throws: a worktree that cannot be written costs only the first layer.
 export function confineWorktree(config, r, cwd) {
-  const rel = LOCAL_SETTINGS[r.provider];
+  const rel = providerFor(r.provider)?.localProfile.worktreeFile;
   if (!rel || !cwd || !fs.existsSync(path.join(cwd, ".git"))) return null;
   try {
     const out = compile(config, r.role, r.provider, placeholderValues(config, cwd));

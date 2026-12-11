@@ -16,7 +16,7 @@ import path from "node:path";
 import { parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
 import { DISPATCH_ROLES } from "../protocol.mjs";
 import { requeueStoppedRuns } from "./control.mjs";
-import { PASEO_PROVIDER } from "./models.mjs";
+import { paseoProviderId } from "./models.mjs";
 import { listRuns } from "./runs.mjs";
 import { appendEvent, readJson, writeJson } from "./store.mjs";
 
@@ -60,7 +60,7 @@ export const writeUsage = (dir, usage) => writeJson(path.join(dir, USAGE), usage
 // too old).
 export function usageFor(config, usage, target, now = Date.now()) {
   const base = parseTarget(target).provider;
-  const u = usage?.providers?.[PASEO_PROVIDER[base] ?? base];
+  const u = usage?.providers?.[paseoProviderId(base)];
   if (!u || u.status === "unavailable" || u.status === "error") return null;
   const at = Date.parse(u.fetchedAt || usage.at);
   if (!(now - at < USAGE_MAX_AGE_MS)) return null;

@@ -14,6 +14,7 @@
 // - lastTurn: the final turn's assistant text from the timeline.
 import { createHash } from "node:crypto";
 import { connectPaseo } from "../../../../server/paseo-connect.mjs";
+import { BYPASS_MODES, paseoModeAlias } from "../../providers/index.mjs";
 import { toPaseo } from "../models.mjs";
 
 export const PASEO_KIND = "paseo";
@@ -81,8 +82,6 @@ export function finalTurn(entries = []) {
 
 // An APM permission mode word (accept-edits, auto, plan) to one of the provider's Paseo mode ids, or null for the
 // provider's default (mode ids are provider-specific).
-export const BYPASS_MODES = new Set(["full-access", "bypassPermissions", "danger-full-access", "fullAccess"]);
-
 export function pickMode(modes = [], wanted) {
   if (!wanted) return null;
   const camel = String(wanted).replace(/-(\w)/g, (_, c) => c.toUpperCase());
@@ -91,12 +90,8 @@ export function pickMode(modes = [], wanted) {
   return candidates.find((c) => ids.includes(c)) ?? null;
 }
 
-// Mode ids that differ from the APM word or its camelCase form: OpenCode's editing agent is `build` (it has no
-// accept-edits mode).
-// Muse's modes are approval postures: a writer asks when no rule covers the action (the broker answers), a
-// read-only role denies what no rule covers. Without this mapping the expected mode resolved to null, which
-// sessionModeMatches then compared against the agent's live `onRequest` and resume could never pass.
-const MODE_ALIASES = { opencode: { "accept-edits": "build" }, muse: { "accept-edits": "promptUnmatched", plan: "denyUnmatched" } };
+// Mode ids that differ from the APM word or its camelCase form come from the provider registry (modes.paseo):
+// without them the expected mode of OpenCode or Muse resolved to null and resume could never match.
 
 // Paseo's usage reports ({ reports: [{ sourceId, fetchedAt, successfulAt, report, lastSuccessful }] }) in the shape of the
 // provider list (quota.mjs normalizeUsage): one entry per source, the newest successful report of its accounts; a source
@@ -193,7 +188,7 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
     if (!mode) return { modeId: null, defaultModeId: null };
     try {
       const list = (await cached(modes, provider, () => api.providers.listModes(provider))).modes ?? [];
-      const modeId = pickMode(list, MODE_ALIASES[provider]?.[mode] ?? mode);
+      const modeId = pickMode(list, paseoModeAlias(provider, mode) ?? mode);
       const defaultModeId = list.find((m) => m.isDefault)?.id ?? null;
       return { modeId, defaultModeId };
     } catch (e) {

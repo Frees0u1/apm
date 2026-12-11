@@ -2,6 +2,7 @@
 // A provider missing here can still be used by defining `providers.<name>.command` in .github/apm.yml.
 import os from "node:os";
 import path from "node:path";
+import { providerFor } from "./providers/index.mjs";
 
 const home = () => process.env.HOME || os.homedir();
 const codexHome = () => process.env.CODEX_HOME || path.join(home(), ".codex");
@@ -11,7 +12,8 @@ export const PROVIDERS = {
     // Edits are allowed; other tools follow the user's Claude Code permission settings. Skipping all permission
     // checks is an explicit opt-in in .github/apm.yml (see the template), never a default.
     command: ["claude", "-p", "{prompt}", "--model={model}", "--effort={effort}", "--permission-mode", "acceptEdits"],
-    permissionModes: { "accept-edits": "acceptEdits", auto: "auto", plan: "plan" },
+    permissionModes: providerFor("claude").modes.cli,
+    modeFlag: providerFor("claude").modes.flag,
     // Tiers name models, so models and roles can say how much model a job needs; any value may also be a model id.
     tiers: { light: "haiku", standard: "sonnet", deep: "opus" },
     // Unsized work (no Size label) runs as M: medium effort, not the deepest setting. Size picks the model list,
@@ -50,7 +52,8 @@ export const PROVIDERS = {
     // Antigravity CLI: accept-edits by default (safe); set dispatch.permissionMode: auto in .github/apm.yml for auto mode.
     // Effort is encoded in the model name (e.g. gemini-4-neon-medium); agy rejects --effort alongside a depth-suffixed model.
     command: ["agy", "-p", "{prompt}", "--model={model}", "--mode", "accept-edits"],
-    permissionModes: { "accept-edits": "accept-edits", auto: "auto", plan: "plan" },
+    permissionModes: providerFor("agy").modes.cli,
+    modeFlag: providerFor("agy").modes.flag,
     tiers: { light: "gemini-4-carbon-low", standard: "gemini-4-neon-medium", deep: "gemini-4-neon-high" },
     models: { S: ["standard"], M: ["standard", "deep"], L: ["gemini-4-neon-xhigh", "deep"], default: "M" },
     roles: { verifier: "standard", reviewer: "standard", planner: "deep", setup: "light" },
@@ -98,7 +101,8 @@ export const PROVIDERS = {
     // CodeBuddy Code (codebuddy|cbc): edits are allowed, other tools follow the user's settings. Skipping all
     // permission checks is an explicit opt-in in .github/apm.yml (--dangerously-skip-permissions), never a default.
     command: ["codebuddy", "-p", "{prompt}", "--model={model}", "--effort={effort}", "--permission-mode", "acceptEdits"],
-    permissionModes: { "accept-edits": "acceptEdits", auto: "auto", plan: "plan" },
+    permissionModes: providerFor("codebuddy").modes.cli,
+    modeFlag: providerFor("codebuddy").modes.flag,
     // Tiers name models, so models and roles can say how much model a job needs; any value may also be a model id.
     tiers: { light: "hy4flash", standard: "hy4std", deep: "deepseek-v4-pro" },
     // Unsized work (no Size label) runs as M: medium effort, not the deepest setting. Size picks the model list,
@@ -218,7 +222,7 @@ export function applyPermissionMode(command, provider, mode) {
   if (!mode || !provider.permissionModes?.[mode]) return [...command];
   const mapped = provider.permissionModes[mode];
   const out = [...command];
-  for (const flagName of ["--permission-mode", "--mode"]) {
+  for (const flagName of provider.modeFlag ? [provider.modeFlag] : ["--permission-mode", "--mode"]) {
     const i = out.indexOf(flagName);
     if (i >= 0 && i + 1 < out.length) {
       out[i + 1] = mapped;
@@ -261,13 +265,20 @@ const allowFrom = (read, file) => {
   }
 };
 
+// A provider's settings files, user then repository then the compiled local file, from its registry adapter. `home`
+// defaults to the user's home directory.
+export function settingsFiles(id, root, userHome = home()) {
+  const { settingsDir, worktreeFile } = providerFor(id).localProfile;
+  return [path.join(userHome, settingsDir, "settings.json"), path.join(root, settingsDir, "settings.json"), path.join(root, worktreeFile)];
+}
+
 // What a headless run with the default (checked or sandboxed) command still cannot do, judged from the provider's own
 // settings files. read(path) -> text | null. Returns the gaps to report; [] when allowed or when the check is unknown.
 // shortcut: a text check of the settings files, not the provider's full permission evaluation; it can miss
 // equivalent rules written differently (wildcards, managed settings), which is why doctor only warns.
 export const HEADLESS_ACCESS = {
   claude(read, root, local = {}) {
-    const files = [path.join(home(), ".claude", "settings.json"), path.join(root, ".claude", "settings.json"), path.join(root, ".claude", "settings.local.json")];
+    const files = settingsFiles("claude", root);
     const allow = [...files.flatMap((file) => allowFrom(read, file)), ...(local.permissions?.allow || [])];
     const has = (re) => allow.some((rule) => re.test(rule));
     return [
@@ -276,7 +287,7 @@ export const HEADLESS_ACCESS = {
     ];
   },
   codebuddy(read, root, local = {}) {
-    const files = [path.join(home(), ".codebuddy", "settings.json"), path.join(root, ".codebuddy", "settings.json"), path.join(root, ".codebuddy", "settings.local.json")];
+    const files = settingsFiles("codebuddy", root);
     const allow = [...files.flatMap((file) => allowFrom(read, file)), ...(local.permissions?.allow || [])];
     const has = (re) => allow.some((rule) => re.test(rule));
     return [

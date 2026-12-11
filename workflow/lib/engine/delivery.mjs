@@ -15,6 +15,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
+import { WORKTREE_SETTINGS } from "../providers/index.mjs";
 import { extractReport, FENCE, reportText } from "../report.mjs";
 import { extractPlan, PLAN_FENCE, planOptions } from "../plan.mjs";
 import { verifiedFor, COMPLETED } from "../verdict.mjs";
@@ -108,7 +109,7 @@ export function excludeOutbox(cwd) {
     const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
     const have = text.split("\n").map((l) => l.trim());
     // `.apm/` (outbox, scratch) and the compiled provider settings confine.mjs writes into the worktree.
-    const missing = [["/.apm/", ["/.apm/", ".apm/", "/.apm", ".apm"]], ["/.claude/settings.local.json", ["/.claude/settings.local.json", ".claude/settings.local.json"]], ["/.codebuddy/settings.local.json", ["/.codebuddy/settings.local.json", ".codebuddy/settings.local.json"]]]
+    const missing = [["/.apm/", ["/.apm/", ".apm/", "/.apm", ".apm"]], ...WORKTREE_SETTINGS.map((f) => [`/${f}`, [`/${f}`, f]])]
       .filter(([, names]) => !names.some((n) => have.includes(n))).map(([line]) => line);
     if (!missing.length) return false;
     fs.mkdirSync(path.dirname(file), { recursive: true });
