@@ -34,6 +34,15 @@ export function lift(surface0: string): Pick<ViewStyle, "boxShadow"> {
   return { boxShadow: parse(surface0) && !isDarkSurface(surface0) ? LIFT_LIGHT : LIFT_DARK };
 }
 
+// The tab a key moves to in a row of `count` tabs: Left and Right step and wrap, Home and End jump. Null for any other key.
+export const tabStep = (count: number, index: number, key: string): number | null =>
+  count < 1 ? null
+    : key === "ArrowRight" ? (index + 1) % count
+    : key === "ArrowLeft" ? (index - 1 + count) % count
+    : key === "Home" ? 0
+    : key === "End" ? count - 1
+    : null;
+
 // The board's two surfaces (docs/design.md "Design direction", Color): the canvas columns sit on and the cards one step up.
 // A light theme draws the canvas on surface2 and the cards on surface0; a dark one the canvas on surface0 and the cards on surface1.
 export function boardSurfaces(c: { surface0: string; surface1: string; surface2: string }): { canvas: string; card: string } {
