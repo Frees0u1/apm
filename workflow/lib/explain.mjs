@@ -1,9 +1,9 @@
 // `apm-flow permissions explain` and `permissions replay` (design 7.5): what the broker would do with a request, and
 // what it would do today with the requests it saw before. Both call broker.decide, so they cannot disagree with it.
-import { decide, normalize, patternFor, unitsOf } from "./broker.mjs";
+import { decide, normalize, pathWords, patternFor, readableEntry, unitsOf } from "./broker.mjs";
 import { parseCommand, simples } from "./parse-cmd.mjs";
 import { rolePolicy } from "./policy.mjs";
-import { kitReadPaths } from "./skills.mjs";
+import { kitReadPaths, readableDirs } from "./skills.mjs";
 import { readEvents } from "./engine/store.mjs";
 import { listRuns } from "./engine/runs.mjs";
 import { hostContext } from "./engine/permissions.mjs";
@@ -12,7 +12,7 @@ const TIERS = ["tier-0 (hard invariant)", "tier-1 (grant or configured rule)", "
 
 // The context a run of `role` is judged in: the engine's own (engine/permissions.mjs), for a worktree at `cwd`.
 export function brokerContext(config, { role, provider, cwd, state }) {
-  return { ...hostContext(config.root), commands: config.commands, checks: config.checks, verification: config.verification, rules: config.permissions?.rules?.[role], state, kit: provider ? kitReadPaths(config, provider) : [], repo: config.root, worktree: cwd };
+  return { ...hostContext(config.root), commands: config.commands, checks: config.checks, verification: config.verification, rules: config.permissions?.rules?.[role], state, kit: provider ? kitReadPaths(config, provider) : [], readable: readableDirs(config), repo: config.root, worktree: cwd };
 }
 
 // A Paseo-shaped request for a command line, or for a named tool and its input.
@@ -29,7 +29,10 @@ export function explain({ config, grants = [], role, provider = "claude", comman
   const tree = req.kind === "command" ? parseCommand(req.command) : null;
   const parsed = tree ? simples(tree).map((s) => `command ${s.words[0]} ${JSON.stringify(s.words.slice(1))}${s.env.length ? ` env ${s.env.map((e) => e.name).join(",")}` : ""}${s.hasSubstitution ? " (substitution)" : ""}`) : [`${req.kind}${req.path ? ` ${req.path}` : req.server ? ` ${req.server}/${req.tool}` : ""}`];
   const cap = d.cap ?? units.find((u) => u.cap)?.cap ?? null;
+  const paths = req.kind === "read" ? [req.path ?? "."] : tree ? simples(tree).flatMap((s) => pathWords(s.words.join(" "), s.words)) : [];
+  const entries = [...new Set(paths.map((p) => readableEntry(p, ctx)).filter(Boolean))];
   return {
+    readable: entries.length ? entries.join(", ") : null,
     decision: d.decision === "approve" ? "allow" : d.decision === "pending" ? "ask" : "deny",
     tier: TIERS[d.tier ?? 3], rule: d.rule, subject: d.subject, parsed,
     capability: cap ? `${cap} (${rolePolicy(config, role).caps.includes(cap) ? "in" : "not in"} policy: ${policy.policy})` : null,
@@ -38,7 +41,7 @@ export function explain({ config, grants = [], role, provider = "claude", comman
 }
 
 export function formatExplain(e) {
-  const rows = [["decision", e.decision], ["tier", e.tier], ["rule", e.rule], ...e.parsed.map((p, i) => [i ? "" : "parsed", p]), ["capability", e.capability], ["hint", e.hint]];
+  const rows = [["decision", e.decision], ["tier", e.tier], ["rule", e.rule], ...e.parsed.map((p, i) => [i ? "" : "parsed", p]), ["capability", e.capability], ["readable", e.readable && `${e.readable} (permissions.readable)`], ["hint", e.hint]];
   return rows.filter(([, v]) => v).map(([k, v]) => `${k ? `${k}:`.padEnd(12) : " ".repeat(12)}${v}`).join("\n");
 }
 

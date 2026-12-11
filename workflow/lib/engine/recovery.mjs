@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { parseTarget } from "../providers.mjs";
 import { BYPASS_MODES } from "../providers/index.mjs";
 import { admit, gatherAdmitContext } from "./admit.mjs";
+import { heldRun } from "./delivery.mjs";
 import { requeueStoppedRuns, stoppedSnapshot } from "./control.mjs";
 import { readUsage, usageProviderStatus } from "./quota.mjs";
 import { hasHandle, isActive, listRuns, ownsTarget, transition, updateRun } from "./runs.mjs";
@@ -372,6 +373,8 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
       if (!decision.ok) continue;
       if (!hasHandle(run.backend)) {
         if (resumeCreate && run.startIntent && engine.launcher?.backend === backend.kind) {
+          // A verifier or reviewer stays suspended while the start hold applies (a red head is the verifier's own business).
+          if (heldRun(engine, snap, run, now)) continue;
           const starting = transition(engine.dir, run.run, "starting", { quotaRecoveries: hold.failures, quotaProbe: hold.pool }, now);
           const created = await resumeCreate(starting, backend);
           out.push({ run: run.run, to: created.state });

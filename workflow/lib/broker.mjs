@@ -168,7 +168,8 @@ const readableIn = (file, p, ctx) => (ctx.readOnly || []).some((d) => {
 });
 const readable = (p, ctx, { readOnly = true } = {}) => {
   const own = ownProjectDir(ctx);
-  const dirs = [ctx.worktree, ctx.repo, ctx.state, own, ...(ctx.kit || [])].filter(Boolean);
+  // The maintainer's `permissions.readable` directories are read-only like ctx.readOnly: a NODE_PATH may not load from them.
+  const dirs = [ctx.worktree, ctx.repo, ctx.state, own, ...(ctx.kit || []), ...(readOnly ? (ctx.readable || []).flatMap((r) => r.dirs) : [])].filter(Boolean);
   if (!dirs.length && !(readOnly && ctx.readOnly?.length)) return false;
   if (expands(p)) return false;
   // `~` and `~/x` are the home directory (ctx.home), as the shell expands them; `~user` is not.
@@ -180,6 +181,17 @@ const readable = (p, ctx, { readOnly = true } = {}) => {
   const file = path.resolve(ctx.worktree || ctx.repo || ctx.state, p);
   return dirs.some((d) => inside(file, d)) || (readOnly && readableIn(file, raw, ctx));
 };
+// The `permissions.readable` entry that makes `p` readable, or null (for `permissions explain`).
+export const readableEntry = (p, ctx) => {
+  if (!ctx.readable?.length || expands(p)) return null;
+  if (p.startsWith("~")) {
+    if (!ctx.home || !(p === "~" || p.startsWith("~/"))) return null;
+    p = path.join(ctx.home, p.slice(1));
+  }
+  const file = path.resolve(ctx.worktree || ctx.repo || ctx.state || "/", p);
+  return ctx.readable.find((r) => r.dirs.some((d) => inside(file, d)))?.entry ?? null;
+};
+export { pathWords };
 // The arguments of a read command that may be paths: every word but the command itself, quotes removed; an option
 // that carries a value (`--file=x`, `-f/etc/x`) contributes that value.
 const TEXT_ONLY = /^(echo|printf|true|which|basename|dirname)\b/;
@@ -435,6 +447,9 @@ function classifyPart(part, ctx) {
   const git = stripGitGlobals(withoutWrappers(part.words));
   if (!git || (git.dir && !readable(git.dir, ctx))) return null;
   const c = classifyWords(git.words.join(" "), ctx, git.words);
+  // git run on a repository outside the worktree (`-C <dir>`, or after a `cd` out of it) may only read there: a reset,
+  // commit or push would change a directory the worktree's rules never covered (a `permissions.readable` entry).
+  if (c && ["git", "push"].includes(c.cap) && (ctx.leaves || (git.dir && !(ctx.worktree && inTree(git.dir, ctx))))) return null;
   if (!writes) return c;
   return c && ["read", "gh-read"].includes(c.cap) ? { cap: "write", redirect: true } : null;
 }
@@ -677,7 +692,7 @@ export function unitsOf(req, ctx) {
       // mkdir and rm work inside the scratch directory; cp and mv write there (the last word) from a readable path.
       const args = words.slice(1).filter((w) => !w.startsWith("-"));
       const inScratch = (w) => !w.includes("~") && !expands(w) && inside(path.resolve(ctx.worktree, w), dirs.scratch);
-      const media = !bad && !!dirs.scratch && args.length > 0 && (["mkdir", "rm"].includes(words[0]) ? args.every(inScratch) : ["cp", "mv"].includes(words[0]) && inScratch(args.at(-1)) && args.slice(0, -1).every((w) => readable(w, ctx)));
+      const media = !bad && !!dirs.scratch && args.length > 0 && (["mkdir", "rm"].includes(words[0]) ? args.every(inScratch) : ["cp", "mv"].includes(words[0]) && inScratch(args.at(-1)) && args.slice(0, -1).every((w) => (words[0] === "mv" ? inTree(w, ctx) : readable(w, ctx))));
       const opts = optionCommands(withoutWrappers(part.words), part.env);
       // The whole-line text scans below read the raw line, which does not show the words a brace word expands to.
       const local = !c && !media && !part.braced && !opts.length && isLocal(part, withoutWrappers(part.words), ctx);

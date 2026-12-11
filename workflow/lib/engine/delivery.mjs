@@ -225,6 +225,8 @@ export async function verifierTimeouts(engine, runs) {
   const now = engine.now();
   const out = [];
   for (const r of runs.filter((x) => x.role === "verifier" && ["starting", "running", "waiting"].includes(x.state))) {
+    // A verifier waiting on the start hold has not started: its wait is not verifier time.
+    if (r.state === "starting" && r.startIntent && String(r.note ?? "").startsWith("waiting: ")) continue;
     const since = Date.parse(r.times?.started || r.times?.starting || r.times?.admitted);
     if (!(now - since >= minutes * 60_000)) continue;
     let note = `timed out after ${minutes} min`;
@@ -242,22 +244,49 @@ export async function verifierTimeouts(engine, runs) {
 
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
-// Why a verifier may not start on PR `prNumber` now (docs/architecture-v3 section 3), or null: { red: true, why } when
-// the head's checks failed (the implementer fixes them first; no verifier on that head), { why } while they run or while
-// the issue's implementer is in a turn (its handover is not final). A PR the snapshot does not show is left to admit().
-export function verifierHold(engine, snap, prNumber) {
-  const pr = snap?.prs?.find((p) => p.number === prNumber);
+// Why a verifier or reviewer may not start for `job` ({ role, pr }) now (docs/architecture-v3 section 3), or null. One hold
+// for every start path (fill, the reconcile re-create, resume). Both roles wait while the PR's implementer is in a turn
+// or has events waiting (its handover is not final, and a start would share its worktree), and while the snapshot shows
+// the PR red or CONFLICTING (the ci-red and conflict steps post the implementer's event later in the tick than reconcile
+// and resume run). A verifier also waits for pending checks and for the reviewer gate; on a red head it gets
+// { red: true, why }: the job is dropped (the implementer fixes the checks, and the next handover makes a new one).
+// A PR the snapshot does not show is left to admit().
+export function startHold(engine, snap, job) {
+  const pr = snap?.prs?.find((p) => p.number === job.pr);
   if (!pr) return null;
+  const verifier = job.role === "verifier";
   const head = String(pr.headRefOid ?? "").slice(0, 12);
   const ci = ciState(pr);
-  if (ci === "red") return { red: true, why: `CI is red on head ${head}` };
-  if (ci === "pending") return { why: `CI is still running on head ${head}` };
+  if (verifier && ci === "red") return { red: true, why: `CI is red on head ${head}` };
+  if (verifier && ci === "pending") return { why: `CI is still running on head ${head}` };
   const issue = engine.config?.branchPrefix ? issueFromBranch(engine.config.branchPrefix, pr.headRefName) : null;
-  const turn = issue && engine.dir ? readBinding(engine.dir, issue)?.turn : null;
-  if (turn) return { why: `the implementer of #${issue} is in a ${turn.kind} turn` };
-  const gate = engine.dir ? reviewGate(engine.dir, prNumber, issue) : null;
+  const b = issue && engine.dir ? readBinding(engine.dir, issue) : null;
+  if (b?.turn) return { why: `the implementer of #${issue} is in a ${b.turn.kind} turn` };
+  if (b?.inbox?.length) return { why: `the implementer of #${issue} has ${b.inbox.length} event${b.inbox.length === 1 ? "" : "s"} waiting` };
+  if (ci === "red") return { why: `CI is red on head ${head}; the implementer is sent to fix it` };
+  if (pr.mergeable === "CONFLICTING") return { why: `PR #${pr.number} conflicts with the default branch; the implementer is sent to sync it` };
+  const gate = verifier && engine.dir ? reviewGate(engine.dir, job.pr, issue) : null;
   if (gate) return { why: `reviewer gate: ${gate}` };
   return null;
+}
+
+// Whether a verifier or reviewer run waiting to be created (reconcile's re-create, resume) is held: the hold's reason is
+// then its note (`waiting: <why>`). Without a snapshot it waits too (the hold reads the PR from it). A red head is the
+// verifier's own business (stopRedVerifiers), not a wait. A verifier whose hold lifted on a PR head other than the one it
+// was made for is cancelled (and counts as held): pendingReviewJobs makes a fresh one for the current head.
+export function heldRun(engine, snap, run, now) {
+  if (run.role !== "verifier" && run.role !== "reviewer") return null;
+  const held = snap ? startHold(engine, snap, { role: run.role, pr: run.ref?.pr }) : { why: "no GitHub snapshot this tick" };
+  if (held && !held.red) {
+    if (run.note !== `waiting: ${held.why}`) updateRun(engine.dir, run.run, { note: `waiting: ${held.why}` }, now);
+    return held;
+  }
+  const pr = snap?.prs?.find((p) => p.number === run.ref?.pr);
+  if (run.role !== "verifier" || !run.targetHead || !pr || pr.headRefOid === run.targetHead) return null;
+  const reason = `the PR head moved to ${String(pr.headRefOid).slice(0, 12)} while it waited to start`;
+  transition(engine.dir, run.run, "cancelled", { note: `stopped by the engine: ${reason}`, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
+  appendEvent(engine.dir, { kind: "run.cancel", run: run.run, by: "engine", reason }, now);
+  return { why: reason, stale: true };
 }
 
 // A live verifier on a head whose checks turned red is stopped: its verdict could not merge that head, and the
@@ -311,7 +340,7 @@ export function pendingReviewJobs(engine, snap, runs, pending = []) {
     if (latest?.routed?.next === "decision" && (!pr.headAt || String(latest.times?.admitted) > pr.headAt)) continue;
     const items = pr.complete === false && engine.gh?.issueItems ? engine.gh.issueItems(pr.number) : pr.comments || [];
     if (verifiedFor(items, pr.headRefOid, engine.config)) continue;
-    if (verifierHold(engine, snap, pr.number)) continue;
+    if (startHold(engine, snap, { role: "verifier", pr: pr.number })) continue;
     jobs.push({ role: "verifier", issue: n, pr: pr.number, cause: "pending-review" });
   }
   return jobs;

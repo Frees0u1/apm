@@ -95,7 +95,7 @@ export function postEvent(dir, issue, event, now = Date.now()) {
     if (b.inbox.some((e) => e.key === key) || (b.seen || []).includes(key) || b.turn?.events?.some((e) => e.key === key)) return null;
     if (!TURN_KINDS.includes(event.kind)) throw new Error(`implementer event kind is one of ${TURN_KINDS.join(", ")}`);
     added = true;
-    b.inbox.push({ key, kind: event.kind, head: event.head ?? null, source: event.source ?? "engine", text: event.text ?? "", at: new Date(now).toISOString() });
+    b.inbox.push({ key, kind: event.kind, head: event.head ?? null, source: event.source ?? "engine", text: event.text ?? "", at: new Date(now).toISOString(), ...(event.relayed ? { relayed: true, relayedBy: event.relayedBy ?? null, origin: event.origin ?? null } : {}) });
     if (event.pr && !b.pr) b.pr = event.pr;
     if (event.source === "maintainer" && b.stall) {
       remember(b, "unstall", now, { by: "maintainer", reason: b.stall.reason });
@@ -401,7 +401,9 @@ export function turnText(turn) {
     "Start by reading the current GitHub state, even if you remember it: the plan, every open maintainer comment, the latest reviewer and verifier reports, CI, and the PR head. Another session may have worked on this issue before you.",
     "",
     "Handle:",
-    ...(turn.events || []).map((e) => `- [${e.source}${e.head ? `, head ${short(e.head)}` : ""}] ${e.text || e.kind}`),
+    ...(turn.events || []).map((e) => (e.relayed
+      ? `- [${e.source}, relayed by ${e.relayedBy ?? "the overseer"}] The maintainer's instruction: ${e.text}`
+      : `- [${e.source}${e.head ? `, head ${short(e.head)}` : ""}] ${e.text || e.kind}`)),
     "",
     "When you hand back `awaiting-approval`, set `head` in your report to the full SHA of the PR head you handed over: the engine records it as this issue's handover head.",
   ];

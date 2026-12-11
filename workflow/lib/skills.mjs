@@ -101,6 +101,54 @@ export function kitReadPaths(config, providerName) {
   return out;
 }
 
+
+// Secrets under the home directory: a `permissions.readable` entry may not be, hold or lie inside one of them. Tier 0
+// matches the text of a command; this list also guards a path that reaches one through a symlink or a recursive search.
+const CREDENTIAL_HOME_PATHS = [".ssh", ".gnupg", ".aws", ".netrc", ".config/gh", ".config/apm", ".config/gcloud", ".paseo", ".codex", ".claude/.credentials.json", ".docker/config.json", ".kube"];
+const within = (file, dir) => {
+  const rel = path.relative(dir, file);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+};
+const realOr = (p) => {
+  try {
+    return fs.realpathSync(p);
+  } catch (e) {
+    ignore("path does not exist: compare as written", e);
+    return path.resolve(p);
+  }
+};
+const forms = (p) => [...new Set([path.resolve(p), realOr(p)])];
+
+// Why an absolute, existing `permissions.readable` entry is refused, or null: the whole filesystem, the home directory
+// or an ancestor of it, a directory that holds or lies inside a credential path (compared by real path too, so a
+// symlink cannot hide one). Paseo's worktrees, under ~/.paseo, are fine.
+export function readableProblem(abs, home) {
+  const mine = forms(abs);
+  if (mine.some((p) => p === path.parse(p).root)) return "the whole filesystem";
+  if (mine.some((p) => forms(home).some((h) => within(h, p)))) return "the home directory or an ancestor";
+  const worktrees = forms(path.join(home, ".paseo", "worktrees"));
+  for (const c of CREDENTIAL_HOME_PATHS) {
+    for (const cred of forms(path.join(home, c))) {
+      if (mine.some((p) => within(cred, p))) return "contains credentials";
+      if (mine.some((p) => within(p, cred)) && !(c === ".paseo" && mine.some((p) => worktrees.some((w) => within(p, w))))) return "inside a credential directory";
+    }
+  }
+  return null;
+}
+
+// The maintainer's `permissions.readable` entries, each as { entry, dirs: [written, real] }: `~` expanded, symlinks
+// resolved (both spellings stay, so either reads). Relative, missing and risky entries are skipped (readableProblem;
+// doctor reports each).
+export function readableDirs(config, home = process.env.HOME || "") {
+  const out = [];
+  for (const entry of config?.permissions?.readable || []) {
+    const written = entry === "~" ? home : entry.startsWith("~/") ? path.join(home, entry.slice(2)) : entry;
+    if (!path.isAbsolute(written) || !fs.existsSync(written) || readableProblem(written, home)) continue;
+    out.push({ entry, dirs: forms(written) });
+  }
+  return out;
+}
+
 // Install units: { entry (file carrying the stamp), remove (path to delete on uninstall), files: [{path, text|copyFrom}] }.
 export function plan(config, providerName, scope, root) {
   const d = dirs(config, providerName, scope, root);

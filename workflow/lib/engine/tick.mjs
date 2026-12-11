@@ -37,7 +37,7 @@ import { preapprovedTools } from "../rules.mjs";
 import { askTimeouts } from "./asktimeout.mjs";
 import { confineWorktree, launchChanged } from "./confine.mjs";
 import { evidenceText } from "./evidence.mjs";
-import { collect, excludeOutbox, pendingReviewJobs, stopRedVerifiers, verifierHold, verifierTimeouts } from "./delivery.mjs";
+import { collect, excludeOutbox, heldRun, pendingReviewJobs, startHold, stopRedVerifiers, verifierTimeouts } from "./delivery.mjs";
 import { answeredDecisions } from "./decisions.mjs";
 import { mergeStep, recordMergeQueue, retireBinding } from "./merge.mjs";
 import { planJobs, sizeFromPlans } from "./planning.mjs";
@@ -73,7 +73,7 @@ const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.
 const jobOf = (r, extra = {}) => ({ role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase, ...extra });
 
 // 2. Reconcile: list every backend's agents by label and compare with the registry. Events are hints only.
-export async function reconcile(engine, runs) {
+export async function reconcile(engine, runs, snap = null) {
   const now = engine.now();
   const out = [];
   for (const [kind, backend] of Object.entries(engine.backends || {})) {
@@ -92,6 +92,7 @@ export async function reconcile(engine, runs) {
       if (!agent && r.backend?.agentId) agent = await backend.status(r.backend);
       if (!agent && r.state === "starting" && r.startIntent && engine.launcher?.backend === kind) {
         const { job } = r.startIntent;
+        if (heldRun(engine, snap, r, now)) continue;
         const status = recoveryProviderStatus(engine, now);
         const gates = gatherAdmitContext(engine.config, engine.dir, { store: engine.store, job, now, providerStatus: (target, opts) => status(target, { ...opts, resumeRun: r.run }) });
         gates.active[r.role]--;
@@ -125,7 +126,7 @@ export async function reconcile(engine, runs) {
         if (adopt) {
           excludeOutbox(r.cwd);
           const confined = confineWorktree(engine.config, r, r.cwd);
-          if (confined) appendEvent(engine.dir, { kind: "run.confine", run: r.run, file: confined.file, problems: confined.problems }, now);
+          if (confined) appendEvent(engine.dir, { kind: "run.confine", run: r.run, file: confined.file, problems: confined.problems, ...(confined.replaced ? { replaced: confined.replaced } : {}) }, now);
         }
       }
       // Pending permission requests go through the broker first: what it approves or denies no longer holds the run.
@@ -625,7 +626,7 @@ async function sendToBound(engine, record, job, b, prior, backend) {
   const confined = confineWorktree(engine.config, record, b.worktree);
   if (launchChanged(b.agent, confined)) return { unusable: "its create options differ from the role's policy now" };
   if (confined?.problems?.length) return transition(engine.dir, record.run, "failed", { note: `confinement failed: ${confined.problems.join("; ")}` }, engine.now());
-  if (confined) appendEvent(engine.dir, { kind: "run.confine", run: record.run, file: confined.file, problems: confined.problems }, engine.now());
+  if (confined) appendEvent(engine.dir, { kind: "run.confine", run: record.run, file: confined.file, problems: confined.problems, ...(confined.replaced ? { replaced: confined.replaced } : {}) }, engine.now());
   const lastRun = lastTurnRun(b, record.run);
   const bound = updateRun(engine.dir, record.run, {
     worktreeKey: b.worktreeKey ?? record.worktreeKey ?? null, backend: prior, cwd: b.worktree, providerSessionKey: prior.sessionKey ?? null, startIntent: null, note: null,
@@ -654,7 +655,7 @@ async function createAgent(engine, run, backend, built) {
     excludeOutbox(targetDir);
     const confined = confineWorktree(engine.config, run, targetDir);
     if (confined?.problems?.length) throw new Error(`worktree confinement failed: ${confined.problems.join("; ")}`);
-    if (confined) appendEvent(engine.dir, { kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems }, engine.now());
+    if (confined) appendEvent(engine.dir, { kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems, ...(confined.replaced ? { replaced: confined.replaced } : {}) }, engine.now());
     return (launch = confined?.launch ?? null); // the provider's create options, which the backend applies at create
   };
   let handle;
@@ -697,7 +698,7 @@ async function createAgent(engine, run, backend, built) {
     }
     return transition(engine.dir, run.run, "failed", { backend: { ...handle, kind: backend.kind }, cwd, note: `confinement failed: ${confined.problems.join("; ")}${archiveFailure}` }, engine.now());
   }
-  if (confined) appendEvent(engine.dir, { kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems }, engine.now());
+  if (confined) appendEvent(engine.dir, { kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems, ...(confined.replaced ? { replaced: confined.replaced } : {}) }, engine.now());
   appendEvent(engine.dir, { kind: "run.created", run: run.run, role: run.role, provider: decision.provider, model: decision.model }, engine.now());
   if (run.role === "implementer" && run.ref?.issue) {
     bindAgent(engine.dir, run.ref.issue, {
@@ -818,9 +819,8 @@ export async function fill(engine, jobs, snap) {
       }
       job = t.job;
     }
-    // A verifier starts only on a green head whose implementer handed over (section 3): a red head drops the job (the
-    // ci-fix and the next handover make a new one); pending checks or a running turn keep it waiting.
-    const hold = job.role === "verifier" && snap ? verifierHold(engine, snap, job.pr) : null;
+    // The start hold (delivery.mjs): a red head drops a verifier job; anything else keeps the job waiting.
+    const hold = (job.role === "verifier" || job.role === "reviewer") && snap ? startHold(engine, snap, job) : null;
     if (hold) {
       out.refused.push({ job, reasons: [hold.why] });
       if (key && hold.red) {
@@ -1129,7 +1129,7 @@ async function tickOnce(engine) {
   result.snapshot = snap ? { at: snap.at, issues: snap.issues.length, prs: snap.prs.length } : null;
   if (rateLimited) result.rateLimited = rateLimitBackoff;
   // 2. Reconcile and collect.
-  result.reconciled = await step("reconcile", () => reconcile(engine, listRuns(engine.dir)), []);
+  result.reconciled = await step("reconcile", () => reconcile(engine, listRuns(engine.dir), snap), []);
   result.hardStopped = await step("hard-off", () => enforceHardOff(engine), []);
   result.timedOut = await step("verifier-timeout", () => verifierTimeouts(engine, listRuns(engine.dir)), []);
   result.redStopped = await step("verifier-red", () => stopRedVerifiers(engine, snap, listRuns(engine.dir)), []);
