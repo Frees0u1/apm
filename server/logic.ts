@@ -1,3 +1,4 @@
+import { ignore } from "../shared/ignore.mjs";
 import { hasMarker, phaseOf, reportBlockOf } from "../shared/markers.mjs";
 import { type Pr, type Repo, STALE_DESIGN, VERDICT_LABELS } from "../shared/contracts.ts";
 
@@ -184,8 +185,8 @@ export function ghErrorText(stderr: string, stdout = ""): string {
   let body: { message?: unknown; errors?: unknown } | null = null;
   try {
     body = JSON.parse(stdout);
-  } catch {
-    // not a JSON error body
+  } catch (e) {
+    ignore("stdout is not a JSON error body: use stderr", e);
   }
   const errors = Array.isArray(body?.errors)
     ? body.errors.map((e) => (typeof e === "string" ? e : typeof e?.message === "string" ? e.message : "")).filter(Boolean)

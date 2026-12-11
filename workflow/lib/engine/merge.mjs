@@ -20,6 +20,7 @@
 //   state: merging (intent written before `gh pr merge`), merged (cleanup under way), waiting (backing off after a
 //   transient error), refused (GitHub refused this head; not tried again on it)
 import fs from "node:fs";
+import { ignore } from "../../../shared/ignore.mjs";
 import path from "node:path";
 import { isTracked, memoryFile } from "../config.mjs";
 import { collectProposals } from "../memory.mjs";
@@ -188,16 +189,16 @@ export async function archiveAgents(engine, { issue = null, pr = null }) {
       updateRun(engine.dir, r.run, { archived: new Date(engine.now()).toISOString() }, engine.now());
       out.push(r.run);
       if (r.backend.workspaceId) spaces.set(r.backend.workspaceId, backend);
-    } catch {
-      // left for the maintainer; never stops the cleanup
+    } catch (e) {
+      ignore("an agent that cannot be archived is left for the maintainer; never stops the cleanup", e);
     }
   }
   for (const [id, backend] of spaces) {
     if (live.has(id) || typeof backend.archiveWorkspace !== "function") continue;
     try {
       await backend.archiveWorkspace(id);
-    } catch {
-      // only leaves the workspace listed
+    } catch (e) {
+      ignore("a workspace that cannot be archived only stays listed", e);
     }
   }
   return out;
@@ -215,7 +216,9 @@ export async function retireBinding(engine, issue, pr, why) {
   if (backend && b?.agent?.agentId && !archived.length) {
     try {
       await backend.archive(b.agent);
-    } catch {}
+    } catch (e) {
+      ignore("the bound agent cannot be archived: the binding is retired anyway", e);
+    }
   }
   if (b) unbind(engine.dir, issue, engine.now(), why);
   return { archived, retired: Boolean(b) };
@@ -368,8 +371,8 @@ async function failed(engine, gh, rec, error) {
   try {
     gh.setState(rec.pr, STATES, "Blocked");
     gh.comment(rec.pr, `${marker("blocked")}\n**Reason**\n\nThe APM engine could not merge this PR at ${short(rec.head)}. GitHub said:\n\n${raw}\n\n**Needed**\n\nUpdate the branch or the repository settings, then approve the new head (or run \`apm-flow merge ${rec.pr}\`).\n`);
-  } catch {
-    // the signal below still tells the maintainer
+  } catch (e) {
+    ignore("the Blocked label or comment failed: the signal below still tells the maintainer", e);
   }
   enqueue(engine.dir, { key: `merge:pr-${rec.pr}:refused@${short(rec.head)}`, kind: "engine", text: `PR #${rec.pr} could not be merged and is Blocked: ${firstLine(raw)}`, ref: { issue: null, pr: rec.pr } }, now);
   return { pr: rec.pr, state: "refused", routed: "blocked", error: firstLine(raw) };
@@ -392,7 +395,9 @@ export async function mergePr(engine, pr, { gh = null } = {}) {
     let merged = null;
     try {
       merged = await factsOf(engine, gh, rec.pr);
-    } catch {}
+    } catch (e) {
+      ignore("the PR's facts cannot be read: treat the merge as not done", e);
+    }
     if (merged?.merged) {
       editMerge(engine.dir, rec.pr, (r) => ({ ...(r ?? rec), state: "merged", facts: merged }));
       return finish(engine, gh, { ...rec, facts: merged });
@@ -623,7 +628,9 @@ export async function mergeNow(engine, prNumber, { gh, read = gh }) {
     try {
       const i = read.json("api", `repos/{owner}/{repo}/issues/${n}`);
       if (i?.state === "open") snap.issues.push({ number: n, labels: i.labels || [] });
-    } catch {}
+    } catch (e) {
+      ignore("the linked issue cannot be read: the gate runs without it", e);
+    }
   }
   const gate = mergeGate(pr, { config: engine.config, snap, items: read.issueItems(prNumber), now: engine.now() });
   if (!gate.ok) return { pr: prNumber, state: "not-ready", why: gate.why };

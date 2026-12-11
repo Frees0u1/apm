@@ -503,6 +503,28 @@ test("confine: a run's compiled policy lands in its worktree as the provider's l
   for (const rule of ["Bash(git push:*)", "Edit", "Write"]) assert.ok(!root.includes(rule), rule);
 });
 
+test("confine: settings that are not valid JSON are left untouched and reported; a missing file is created", async (t) => {
+  const { confineWorktree } = await import("../workflow/lib/engine/confine.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-confine-bad-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const { execFileSync } = await import("node:child_process");
+  execFileSync("git", ["init", "-q"], { cwd: dir });
+  const role ={ role: "implementer", provider: "claude" };
+  const file = path.join(dir, ".claude", "settings.local.json");
+  const created = confineWorktree({}, role, dir);
+  assert.equal(created.file, file);
+  assert.deepEqual(created.problems, []);
+  assert.ok(JSON.parse(fs.readFileSync(file, "utf8")).permissions.allow.length > 0);
+  fs.writeFileSync(file, " \n");
+  assert.deepEqual(confineWorktree({}, role, dir).problems, [], "a blank file holds no keys: it is written like a missing one");
+  assert.ok(JSON.parse(fs.readFileSync(file, "utf8")).permissions.allow.length > 0);
+  fs.writeFileSync(file, '{ "env": { "PATH": "/x" }, ');
+  const bad = confineWorktree({}, role, dir);
+  assert.equal(bad.file, null);
+  assert.match(bad.problems[0], /cannot read \.claude\/settings\.local\.json/);
+  assert.equal(fs.readFileSync(file, "utf8"), '{ "env": { "PATH": "/x" }, ', "the user's file is not overwritten");
+});
+
 test("rules: only exact allowed MCP tools are preapproved in Paseo's tool policy", async () => {
   const { preapprovedTools } = await import("../workflow/lib/rules.mjs");
   assert.deepEqual(preapprovedTools([{ match: "mcp figma/whoami", decision: "allow" }, { match: "mcp figma/whoami", decision: "allow" }, { match: "mcp figma/*", decision: "allow" }, { match: "mcp paseo/x", decision: "deny" }, { match: "test", decision: "allow" }]), [{ kind: "mcp", server: "figma", tool: "whoami" }]);

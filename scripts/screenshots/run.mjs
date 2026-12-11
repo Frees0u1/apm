@@ -18,6 +18,10 @@ const views = list(args.views, "tasks,reviews");
 const themes = list(args.themes, "light,dark");
 const sizes = { wide: { width: 1280, height: 800, compact: false }, phone: { width: 390, height: 844, compact: true } };
 const wanted = list(args.sizes, "wide,phone");
+// --height <px> renders taller than the default so a lower panel is in the picture; --open <text> clicks the first control whose
+// accessible name contains the text (a row that opens a sheet) and the files get a -open suffix.
+const height = args.height ? Number(args.height) : null;
+const openText = args.open ?? null;
 // --scenarios loading,empty,error,onboarding,signedout renders those states instead of the happy path (files are <scenario>-<view>-...).
 const scenarios = list(args.scenarios, "");
 const LABEL = { tasks: "Tasks", reviews: "Reviews", apm: "APM", stats: "Stats" };
@@ -64,7 +68,7 @@ const failures = [];
 try {
   for (const scenario of scenarios.length ? scenarios : [""]) for (const size of wanted) for (const theme of themes) {
     const s = sizes[size];
-    const page = await browser.newPage({ viewport: { width: s.width, height: s.height }, deviceScaleFactor: 1 });
+    const page = await browser.newPage({ viewport: { width: s.width, height: height ?? s.height }, deviceScaleFactor: 1 });
     page.on("pageerror", (e) => failures.push(e.stack || String(e)));
     await page.goto(`file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}${scenario ? `&scenario=${scenario}` : ""}`);
     await page.waitForTimeout(800);
@@ -96,8 +100,9 @@ try {
         }
         await page.getByLabel("Settings pane").getByRole("tab", { name: SETTINGS[view], exact: true }).click({ timeout: 3000 }).catch(() => {});
       } else await page.getByText(LABEL[view], { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
+      if (openText) { await page.getByLabel(openText).first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
       await page.waitForTimeout(600);
-      const file = path.join(out, `${[scenario, view].filter(Boolean).join("-")}-${size}-${theme}.png`);
+      const file = path.join(out, `${[scenario, view].filter(Boolean).join("-")}-${size}-${theme}${openText ? "-open" : ""}.png`);
       await page.screenshot({ path: file });
       console.log(file);
     }
