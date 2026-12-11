@@ -11,14 +11,14 @@ import {
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, moveIssue, prSummary, repoName,
+  acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_STATES, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, moveIssue, prSummary, repoName,
   repoFormats, repoWorkflows, requestProviders, runGet, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, webhookDirty, webhookNewSecret, webhookScopes, webhookSetupCommand, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type RepoEngineSnapshot, type Settings, type StatsWindow,
 } from "../shared/contracts";
 import { applied, prActKey, type PrAct, type PrList } from "./prAction";
 import { alreadyRunningDescription, waitForRunAgent, type AlreadyRunningTarget } from "./startWorkFlow";
 import { Draggable, DropZone } from "./dnd";
 import { moveDirection, recordTravel, reduced, springTo, useAnimatedValue, useCardMotion, useEnter, useFlowScroll, usePresence, useReduceMotion, useViewEnter, type Entry } from "./motion";
-import { Banner, Btn, Chip, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, Tabs, TABULAR, UiContext, useUi, type Ui, Press, Card, Skeleton } from "./kit";
+import { Banner, Btn, Chip, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, Tabs, TABULAR, UiContext, useUi, type Ui, Press, Card, Skeleton, Empty, Slot } from "./kit";
 import { ApmView, EngineChip, useCollapsed, useRepoEngineSnapshot, type ApmTab } from "./Apm";
 import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
 
@@ -350,7 +350,8 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
   const key = ["apm", "issues"];
   const q = useIssues();
   // Columns and the blocked label come from the repositories' own workflow files, through the server.
-  const states = useMemo(() => q.data?.states ?? [], [q.data]);
+  // Until they load, the default states give the board its column headers and loading blocks.
+  const states = useMemo(() => q.data?.states ?? DEFAULT_STATES, [q.data]);
   // An issue's own repository's states fold its column and decide its moves; the union stands in until they load.
   const statesOf = (i: { repo: string }) => q.data?.repoStates[i.repo] ?? states;
   const blocked = q.data?.blocked ?? null;
@@ -477,6 +478,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
     <AgentsProvider items={q.data?.issues ?? NO_ISSUES} overseers={q.data?.overseers ?? NO_OVERSEERS} openAgent={openAgent}>
       <Board
         noun="issues" width={272} query={q} picked={picked} onPick={onPick} reveal={reveal}
+        empty={<Empty title="No open issues"><NewRequestButton /></Empty>}
         cols={columns.map(([state, items]) => ({
           key: state, title: state === NONE ? "No state" : columnTitle(state), name: state === NONE ? "No state" : state, items, family: families.get(state) ?? null,
           shape: stateShape(state === NONE ? null : state, blockedLabels),
@@ -999,10 +1001,10 @@ function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent
   const open = (pr: Pr) => setSel({ key: keyOf(pr), snapshot: pr });
   const pad = compact ? 12 : 16;
   let body: ReactNode;
-  if (q.isLoading) body = <View style={{ padding: pad, gap: 8 }}><Skeleton h={48} /><Skeleton h={48} /><Skeleton h={48} /></View>;
+  if (q.isLoading) body = <View style={{ padding: pad, gap: 8 }}><Skeleton /><Skeleton h={56} /><Skeleton h={56} /></View>;
   else if (!q.data) body = null;
   else if (!sections.length) {
-    body = <Text style={{ padding: pad, fontSize: type.body.fontSize, color: c.foregroundMuted }}>No pull requests</Text>;
+    body = <Empty title="No pull requests" />;
   } else {
     body = (
       <>
@@ -1017,7 +1019,7 @@ function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: 8, paddingBottom: 24, gap: 4 }}
         refreshControl={compact ? <RefreshControl refreshing={q.isRefetching && !q.isLoading} onRefresh={() => void q.refetch()} tintColor={c.foregroundMuted} /> : undefined}>
         {q.error ? <LoadError what="pull requests" error={q.error} onRetry={() => void q.refetch()} /> : null}
-        {errors.map((e) => <Banner key={e.repo} text={`Couldn't load pull requests from ${e.repo}: ${e.message}`} onRetry={() => void q.refetch()} />)}
+        {errors.map((e) => <Banner key={e.repo} text={`Couldn't load pull requests from ${e.repo}`} detail={e.message} onRetry={() => void q.refetch()} />)}
         {body}
       </ScrollView>
       {live ? <ReviewSheet key={sel!.key} pr={live} listed={!!listed} onClose={() => setSel(null)} /> : null}
@@ -1325,7 +1327,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
           </View>
           {sum.data ? <Summary pr={pr} data={sum.data} agents={<PrAgents data={agents.data} />} />
             : sum.error ? <InlineError text="Couldn't load summary" onRetry={() => void sum.refetch()} />
-            : <View style={{ gap: 8 }}><Bar width="60%" /><Bar width="85%" /></View>}
+            : <View style={{ gap: 8 }}><Skeleton h={56} /><Skeleton h={56} /></View>}
           {failed ? <InlineError text={stale ? (failed.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(failed.error)} onRetry={stale ? undefined : () => mut.mutate(failed.variables)} /> : null}
           {notice.mounted && confirm.warning ? (
             <Animated.View accessibilityRole="alert" style={[notice.style, { backgroundColor: c.surface2, borderWidth: 1, borderColor: c.statusWarning, borderRadius: radius.control, paddingHorizontal: 10, paddingVertical: 8, gap: 4 }]}>
@@ -1445,8 +1447,14 @@ function useSaveSettings(data: ConfigData) {
   };
 }
 
+// The entrance plays on the first visit of an app session only.
+let onboardingSeen = false;
+
 function Onboarding({ data, onRetry }: { data: ConfigData; onRetry(): void }) {
-  const { c, compact } = useUi();
+  const { c, compact, reduceMotion } = useUi();
+  const [first] = useState(() => !onboardingSeen);
+  useEffect(() => { onboardingSeen = true; }, []);
+  const enter = useEnter(true, { appear: first, reduceMotion });
   const toast = useToast();
   const qc = useQueryClient();
   const save = useSaveSettings(data);
@@ -1466,7 +1474,7 @@ function Onboarding({ data, onRetry }: { data: ConfigData; onRetry(): void }) {
   };
   return (
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingTop: compact ? 48 : 96, paddingHorizontal: 16, paddingBottom: 24 }}>
-      <View style={{ width: "100%", maxWidth: 420, alignSelf: "center", gap: 16 }}>
+      <Animated.View style={[enter.style, { width: "100%", maxWidth: 420, alignSelf: "center", gap: 16 }]}>
         <ApmLockup width={168} />
         <Text accessibilityRole="header" style={{ fontSize: 20, fontWeight: "600", color: c.foreground }}>Choose a repository</Text>
         <View style={{ gap: 8 }}>
@@ -1476,8 +1484,8 @@ function Onboarding({ data, onRetry }: { data: ConfigData; onRetry(): void }) {
         <Btn kind="accent" label={mut.isPending ? "Connecting…" : "Connect"} a11y="Connect repository" full disabled={!data.user || mut.isPending} onPress={connect} />
         {data.user ? <Identity user={data.user} />
           : data.error ? <Banner text={data.error} onRetry={onRetry} />
-          : <GhBanner toast={toast} />}
-      </View>
+          : <GhBanner toast={toast} onRetry={onRetry} />}
+      </Animated.View>
     </ScrollView>
   );
 }
@@ -1562,7 +1570,7 @@ function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): 
   return (
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: compact ? 12 : 16, paddingBottom: 24 }}>
       <View style={{ width: "100%", maxWidth: 600, alignSelf: "center", gap: 24 }}>
-        {data.error ? <Banner text={data.error} onRetry={onRetry} /> : !data.user ? <GhBanner toast={toast} /> : null}
+        {data.error ? <Banner text={data.error} onRetry={onRetry} /> : !data.user ? <GhBanner toast={toast} onRetry={onRetry} /> : null}
         <SettingsSection title="GitHub">
           <SettingsCard>
             <SettingsRow label="Repositories" error={errors.repos}>
@@ -1708,7 +1716,7 @@ function Workflows() {
   const value = (text: string) => <Text selectable style={{ flexShrink: 1, fontSize: 13, color: c.foreground, fontFamily: MONO }}>{text}</Text>;
   return (
     <SettingsSection title="Workflow">
-      {q.isLoading ? <Skeletons />
+      {q.isLoading ? <Skeleton h={56} />
         : !q.data ? <LoadError what="the workflow files" error={q.error} onRetry={() => void q.refetch()} />
         : q.data.workflows.map((w) => (
           <SettingsCard key={w.repo}>
@@ -1816,7 +1824,7 @@ function RepoPicker({ open, selected, onClose, onDone }: { open: boolean; select
       {manual ? <PickRow label={`Add ${typed}`} current={false} onPress={() => add(typed)} /> : null}
       {extra.map((n) => <CheckRow key={n} label={n} checked onPress={() => toggle(n)} />)}
       {q.isLoading ? (
-        <View style={{ padding: 16, gap: 12 }}><Bar width="60%" /><Bar width="85%" /><Bar width="70%" /></View>
+        <View style={{ padding: 16, gap: 8 }}><Skeleton h={56} /><Skeleton h={56} /></View>
       ) : q.error ? (
         <View style={{ padding: 8 }}>
           {signedOut(q.error) ? <GhBanner toast={toast} /> : <InlineError text="Couldn't load repositories" onRetry={() => void q.refetch()} />}
@@ -1876,6 +1884,8 @@ const GAP = 16;
 // Compact: one column at a time (pill switcher), split into a section per repository.
 function Board<T extends { repo: string; number: number }>(p: {
   cols: Col<T>[]; width: number; noun: string; query: BoardQuery; picked?: string; onPick(k: string): void; render(t: T): ReactNode;
+  // Shown instead of the columns when the read succeeded and no repository has an item.
+  empty?: ReactNode;
   // A Move-sheet move landed in this column (a new object per move): the wide board scrolls to it when it is off screen.
   reveal?: { col: string };
 }) {
@@ -1927,17 +1937,20 @@ function Board<T extends { repo: string; number: number }>(p: {
   const top = q.error || stray.length ? (
     <View style={{ padding: compact ? 12 : 16, paddingBottom: 0, gap: 8 }}>
       {q.error ? <LoadError what={p.noun} error={q.error} onRetry={() => void q.refetch()} /> : null}
-      {stray.map((e) => <Banner key={e.repo} text={`Couldn't load ${p.noun} from ${e.repo}: ${e.message}`} onRetry={() => void q.refetch()} />)}
+      {stray.map((e) => <Banner key={e.repo} text={`Couldn't load ${p.noun} from ${e.repo}`} detail={e.message} onRetry={() => void q.refetch()} />)}
     </View>
   ) : null;
   if (!q.data && !loading) return top;
+  if (p.empty && q.data && !q.error && !repoErrors.length && p.cols.every((col) => !col.items.length)) {
+    return <View style={{ flex: 1, backgroundColor: canvas }}><ScrollView contentContainerStyle={{ padding: compact ? 12 : 16 }}>{p.empty}</ScrollView></View>;
+  }
   const count = (col: Col<T>) => (loading ? "–" : String(col.items.length));
   const inLane = (col: Col<T>, repo: string) => col.items.filter((t) => t.repo === repo);
   const has = (col: Col<T>, repo: string) => col.has?.(repo) ?? true;
   const laneTotal = (repo: string) => p.cols.reduce((n, col) => n + inLane(col, repo).length, 0);
   const chip = (repo: string) => (single ? null : <EngineChip repo={repo} onOpen={() => openApm(repo)} />);
   const errorsOf = (repo: string) => repoErrors.filter((e) => e.repo === repo).map((e, i) => (
-    <Banner key={i} text={`Couldn't load ${p.noun} from ${repo}: ${e.message}`} onRetry={() => void q.refetch()} />
+    <Banner key={i} text={`Couldn't load ${p.noun} from ${repo}`} detail={e.message} onRetry={() => void q.refetch()} />
   ));
   const toggle = (repo: string, shut: boolean, size: number) => single ? null : (
     <Press accessibilityRole="button" aria-expanded={!shut} accessibilityState={{ expanded: !shut }} accessibilityLabel={`${shut ? "Expand" : "Collapse"} ${repo}`} onPress={() => lanes.toggle(repo)}
@@ -1993,7 +2006,7 @@ function Board<T extends { repo: string; number: number }>(p: {
             }
             const body = r.entry ? <MotionCard entry={r.entry} wide={false} gone={compactCards.gone} settled={compactCards.settled} onFly={NOOP} render={p.render} />
               : r.errors ? <View style={{ gap: 8 }}>{r.errors}</View>
-              : r.note === "" ? <Skeletons />
+              : r.note === "" ? <View style={{ gap: space[2] }}><Skeleton /><Skeleton h={56} /></View>
               : <Text style={{ fontSize: type.body.fontSize, color: muted, paddingVertical: 4 }}>{r.note}</Text>;
             return <View style={{ paddingHorizontal: 12, paddingBottom: 8 }}>{body}</View>;
           }}
@@ -2018,7 +2031,7 @@ function Board<T extends { repo: string; number: number }>(p: {
     const content = (
       <CardScope card={card}>
         <View style={{ gap: space[2] }}>
-          {loading ? <Skeletons /> : null}
+          {loading ? <><Skeleton /><Skeleton h={56} /></> : null}
           <CardList items={items} loading={loading} wide render={p.render} target={target} accent={c.accent} muted={muted} onFly={(on) => fly(cellId, on)} />
         </View>
       </CardScope>
@@ -2219,19 +2232,7 @@ const refOf = (x: { repo: string; number: number }, multi: boolean) => (multi ? 
 
 function LoadError({ what, error, onRetry }: { what: string; error: unknown; onRetry(): void }) {
   const toast = useToast();
-  return signedOut(error) ? <GhBanner toast={toast} /> : <Banner text={`Couldn't load ${what}: ${msg(error)}`} onRetry={onRetry} />;
-}
-
-// Two cards on their way: card surface and border, grey bars inside. A kit Skeleton block would vanish on a light canvas (both surface2).
-function Skeletons() {
-  const { c } = useUi();
-  const card = { backgroundColor: c.surface1, borderRadius: radius.card, borderWidth: 1, borderColor: c.border, padding: space[3], gap: space[2] } as const;
-  return (
-    <View aria-busy style={{ gap: space[2] }}>
-      <View style={card}><Bar width="80%" /><Bar width="40%" /></View>
-      <View style={card}><Bar width="90%" /><Bar width="70%" /><Bar width="30%" /></View>
-    </View>
-  );
+  return signedOut(error) ? <GhBanner toast={toast} onRetry={onRetry} /> : <Banner text={`Couldn't load ${what}`} detail={msg(error)} onRetry={onRetry} />;
 }
 
 // The cards of one wide cell, with presence (a card a refresh removes stays until its exit ends), and the drop slot above
@@ -2276,12 +2277,3 @@ function DropGlow({ on, fill, border }: { on: boolean; fill: string; border: str
   );
 }
 
-function Bar({ width }: { width: `${number}%` }) {
-  const { c } = useUi();
-  return <View style={{ height: 12, width, borderRadius: 4, backgroundColor: c.surface2 }} />;
-}
-
-// The empty column slot and the drop slot: a dashed outline, no text.
-function Slot({ color, height = 64 }: { color: string; height?: number }) {
-  return <View style={{ height, borderRadius: radius.card, borderWidth: 1, borderStyle: "dashed", borderColor: color }} />;
-}

@@ -15,7 +15,7 @@ const colors = dark
 document.body.style.background = colors.surface0;
 document.body.style.margin = "0";
 
-const invoke = async (method: string) => fixtureFor(method);
+const invoke = async (method: string) => await fixtureFor(method);
 // A subscription pushes its fixture event once (the APM view's four feeds); the others stay quiet.
 const subscribe = ((name: string, _input: unknown, h: { event(e: unknown): void }) => {
   const e = eventFor(name);

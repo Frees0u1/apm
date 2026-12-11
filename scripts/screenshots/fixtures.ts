@@ -12,7 +12,10 @@ const pr = (number: number, title: string, column: string, over: object = {}) =>
     state: "PendingReview", blocked: false, headSha: `abc${number}00`, updatedAt: at, mine: false, selfApprove: null, ...over,
   });
 
-export const settings = settingsSchema.parse({ repos: [REPO] });
+// ?scenario= picks a non-happy state: loading (board reads never answer), empty (no issues, no PRs), error (board reads fail),
+// onboarding (no repository), signedout (onboarding with gh signed out).
+export const scenario = new URLSearchParams(globalThis.location?.search ?? "").get("scenario") ?? "";
+export const settings = settingsSchema.parse({ repos: scenario === "onboarding" || scenario === "signedout" ? [] : [REPO] });
 const out = {
   [whoami.name]: { user: "maintainer", error: null },
   [listRepos.name]: { repos: [] },
@@ -35,6 +38,7 @@ const out = {
     errors: [], overseers: [],
   },
 } as Record<string, unknown>;
+const board = (method: string) => method === boardIssues.name || method === boardPrs.name;
 
 // The APM view: what the four subscriptions push and what the webhook status says, relative to now so ages read
 // the same whenever the page is rendered. Parsed by the contracts the server and client share. Only contracts that
@@ -90,6 +94,11 @@ out[webhookStatus.name] = { listening: true, address: "0.0.0.0:7842", error: nul
 
 export const fixtureFor = (method: string): unknown => {
   if (!(method in out)) throw new Error(`No screenshot fixture for ${method}`);
+  if (scenario === "loading" && board(method)) return new Promise(() => {});
+  if (scenario === "error" && board(method)) throw new Error("GitHub returned 502");
+  if (scenario === "empty" && method === boardIssues.name) return { ...(out[method] as object), issues: [] };
+  if (scenario === "empty" && method === boardPrs.name) return { ...(out[method] as object), prs: [] };
+  if (scenario === "signedout" && method === whoami.name) return { user: null, error: null };
   return out[method];
 };
 // What a subscription pushes once on subscribing; undefined for the ones the screenshots leave quiet.

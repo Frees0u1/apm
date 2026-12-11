@@ -154,15 +154,18 @@ export function IconButton(p: { icon: string; label: string; onPress(): void; bu
   );
 }
 
-export function Banner({ text, onRetry, children }: { text: string; onRetry?(): void; children?: ReactNode }) {
+// `detail` is the cause (a status, the server's words), muted after the short message.
+export function Banner({ text, detail, onRetry, retryLabel = "Retry", children }: { text: string; detail?: string; onRetry?(): void; retryLabel?: string; children?: ReactNode }) {
   const { c, reduceMotion } = useUi();
   const enter = useEnter(true, { appear: true, reduceMotion });
   return (
     <Animated.View accessibilityRole="alert" style={[enter.style, { backgroundColor: c.surface1, borderWidth: 1, borderColor: c.statusDanger, borderRadius: radius.card, paddingVertical: 10, paddingHorizontal: space[3], gap: space[2] }]}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Icon name="AlertCircle" size={16} color={c.statusDanger} />
-        <Text style={{ flex: 1, fontSize: type.body.fontSize, color: c.foreground }}>{text}</Text>
-        {onRetry ? <Btn kind="secondary" label="Retry" a11y="Retry" onPress={onRetry} /> : null}
+        <Text style={{ flex: 1, fontSize: type.body.fontSize, color: c.foreground }}>
+          {text}{detail ? <Text style={{ color: c.foregroundMuted }}>{` · ${detail}`}</Text> : null}
+        </Text>
+        {onRetry ? <Btn kind="secondary" label={retryLabel} a11y={retryLabel} onPress={onRetry} /> : null}
       </View>
       {children}
     </Animated.View>
@@ -170,11 +173,11 @@ export function Banner({ text, onRetry, children }: { text: string; onRetry?(): 
 }
 
 // The toast comes from the caller: this banner also renders inside Sheet, where host hooks are not safe on native.
-export function GhBanner({ toast }: { toast: ToastApi }) {
+export function GhBanner({ toast, onRetry }: { toast: ToastApi; onRetry?(): void }) {
   const { c } = useUi();
   const cmd = "gh auth login";
   return (
-    <Banner text={GH_SIGNED_OUT}>
+    <Banner text={GH_SIGNED_OUT} onRetry={onRetry} retryLabel="Check again">
       <View style={{ flexDirection: "row", alignItems: "center", backgroundColor: c.surface2, borderRadius: radius.control, paddingLeft: space[2] }}>
         <Text selectable style={{ flex: 1, fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{cmd}</Text>
         <IconButton icon="Copy" label="Copy command" onPress={() => void copyText(cmd).then(() => toast.show("Copied"), () => toast.error("Couldn't copy"))} />
@@ -341,8 +344,27 @@ export function Card({ children, outlined, board }: { children: ReactNode; outli
   );
 }
 
-// A grey block where content is on its way. `h` is its height, `r` its corner radius.
-export function Skeleton({ h = 44, r = radius.card }: { h?: number; r?: number }) {
+// A block where content is on its way: card surface and border (a surface2 block would vanish on a light canvas), static, no shimmer.
+// `h` is its height (76 is a card, 56 a short one), `r` its corner radius.
+export function Skeleton({ h = 76, r = radius.card }: { h?: number; r?: number }) {
   const { c } = useUi();
-  return <View aria-busy style={{ height: h, borderRadius: r, backgroundColor: c.surface2 }} />;
+  return <View aria-busy style={{ height: h, borderRadius: r, backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border }} />;
+}
+
+// The one empty form: a title, an optional line, an optional icon and action (children).
+export function Empty({ title, text, icon, iconColor, children }: { title: string; text?: string; icon?: string; iconColor?: string; children?: ReactNode }) {
+  const { c } = useUi();
+  return (
+    <View style={{ paddingVertical: space[6] + space[2], alignItems: "center", gap: space[2] }}>
+      {icon ? <Icon name={icon} size={20} color={iconColor ?? c.foregroundMuted} /> : null}
+      <Text accessibilityRole="header" style={{ fontSize: 16, fontWeight: "600", color: c.foreground, textAlign: "center" }}>{title}</Text>
+      {text ? <Text style={{ maxWidth: 480, fontSize: 13, color: c.foregroundMuted, textAlign: "center" }}>{text}</Text> : null}
+      {children ? <View style={{ marginTop: space[2] }}>{children}</View> : null}
+    </View>
+  );
+}
+
+// The empty column slot and the drop slot: a dashed outline, no text.
+export function Slot({ color, height = 64 }: { color: string; height?: number }) {
+  return <View style={{ height, borderRadius: radius.card, borderWidth: 1, borderStyle: "dashed", borderColor: color }} />;
 }
