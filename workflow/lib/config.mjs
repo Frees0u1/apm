@@ -46,6 +46,7 @@ const DEFAULTS = {
   intake: { state: "Triage", language: "", guidance: "" },
   nativeStatus: false,
   commands: { test: "npm test", setup: "", deploy: "" },
+  checks: {},
   designSkills: { primary: "", secondary: [] },
   schedule: { jobs: [], intervalMinutes: 10 },
   review: { providers: [], maxReviewers: 2, domains: DEFAULT_DOMAINS, criticalPaths: DEFAULT_CRITICAL_PATHS },
@@ -288,6 +289,19 @@ export const memoryFile = (root, rel) => localFile(root, rel) ?? path.join(root,
 export function configFiles(root) {
   const example = path.join(root, EXAMPLE_PATH);
   return { example: fs.existsSync(example) ? example : null };
+}
+
+// The names under `checks` of the shared config. A repository fact (scope repo: a profile cannot set it), so it is read
+// from the example file alone and needs no local profile.
+export function repoCheckNames(root) {
+  const { example } = configFiles(root);
+  if (!example) return [];
+  try {
+    const checks = YAML.parse(fs.readFileSync(example, "utf8"))?.checks;
+    return isObj(checks) ? Object.keys(checks) : [];
+  } catch {
+    return [];
+  }
 }
 
 export function isTracked(root, rel) {

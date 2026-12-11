@@ -6,7 +6,7 @@ import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import * as agy from "../workflow/lib/agysettings.mjs";
 import * as ci from "../workflow/lib/ci.mjs";
-import { activeProfile, CONFIG_PATH, configStore, NO_PROFILE, ensureIgnored, EXAMPLE_PATH, identitySettings, isTracked, KIT_ROOT, loadConfig, memoryFile, primaryRoot, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
+import { activeProfile, CONFIG_PATH, configStore, NO_PROFILE, ensureIgnored, EXAMPLE_PATH, identitySettings, isTracked, KIT_ROOT, loadConfig, memoryFile, primaryRoot, repoCheckNames, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
 import * as v2 from "../workflow/lib/config/commands.mjs";
 import { actor } from "../workflow/lib/config/store.mjs";
 import YAML from "yaml";
@@ -1996,7 +1996,7 @@ async function main() {
       } catch (e) {
         fail(e.message);
       }
-      const problems = corrections.checkCorrections(corrections.parseCorrections(body), files);
+      const problems = corrections.checkCorrections(corrections.parseCorrections(body), files, repoCheckNames(root));
       if (!problems.length) return console.log("ok");
       console.log(problems.join("\n"));
       process.exitCode = 1;
