@@ -180,7 +180,8 @@ export async function readyToSend(backend, handle, view, expectedSession = null)
   const current = view.status === "error" && backend.reload ? await backend.reload(handle) : view;
   // A provider quota rejection can leave the agent marked `error` even though its conversation is intact.
   // Preserve Resume as a user-authorized attempt; only a missing/replaced/archived session proves it is unusable.
-  if (!current || current.archived || current.status === "closed" ||
+  // `closed` is Paseo's resting state for an agent that is not running: a message wakes it with its conversation.
+  if (!current || current.archived ||
       current.pendingPermissions || current.activeTurn || current.status === "running" || current.status === "initializing") return false;
   const original = expectedSession ?? view.sessionKey;
   // A status that omits the persisted session id is unknown, not changed: the conversation may still be the original.
