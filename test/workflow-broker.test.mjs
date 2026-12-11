@@ -377,6 +377,9 @@ test("broker: Tier 0 invariants hold over grants and rules; configured rules sit
   assert.equal(ask("overseer", bash("codex exec hi")).decision, "deny");
   assert.equal(ask("implementer", bash("muse exec hi")).decision, "pending");
   assert.equal(ask("verifier", bash("muse exec hi")).decision, "deny");
+  // Gemini CLI is no longer a provider, but a copy installed on the machine is still a nested agent with its own approval bypass.
+  assert.equal(ask("implementer", bash("gemini -p hi --yolo")).decision, "pending");
+  assert.equal(ask("verifier", bash("gemini -p hi --yolo")).decision, "deny");
   assert.equal(decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: sub, ctx: { ...ctx, unattended: true } }).decision, "pending");
   assert.equal(decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: bash("claude -p hi"), ctx: { ...ctx, unattended: true } }).decision, "pending");
   // Package-runner spawns are still spawns: asked for a role that may, denied for one that may not, and never

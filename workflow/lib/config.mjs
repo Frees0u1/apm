@@ -186,6 +186,8 @@ export function validateConfig(raw) {
   if (!Number.isInteger(c.schedule.intervalMinutes) || c.schedule.intervalMinutes < 1) errors.push("schedule.intervalMinutes: a whole number of minutes");
   if (!PERMISSION_MODES.includes(c.dispatch.permissionMode)) errors.push(`dispatch.permissionMode: one of ${PERMISSION_MODES.join(", ")}`);
   if (isObj(c.providers) && !knownTarget(c.dispatch.provider)) errors.push(targetError(c.dispatch.provider, `dispatch.provider: "${c.dispatch.provider}" needs providers.${c.dispatch.provider}.command`));
+  const ovProvider = c.overseer?.provider;
+  if (ovProvider && !knownTarget(ovProvider)) errors.push(targetError(ovProvider, `overseer.provider: "${ovProvider}" needs providers.${ovProvider}`));
   if (!strList(c.dispatch.providers)) errors.push("dispatch.providers: a list of provider names");
   else for (const p of c.dispatch.providers) if (!knownTarget(p)) errors.push(targetError(p, `dispatch.providers: "${p}" needs providers.${p}`));
   if (raw.dispatch?.roles !== undefined && !isObj(raw.dispatch.roles)) errors.push(`dispatch.roles: a mapping of ${DISPATCH_ROLES.join(", ")} to provider name(s)`);

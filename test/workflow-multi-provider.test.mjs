@@ -274,6 +274,7 @@ test("gemini is a retired provider: config check names agy, a custom provider of
     { dispatch: { roles: { verifier: ["gemini:x"] } } },
     { review: { providers: ["gemini"] } },
     { quota: { providers: { gemini: { enabled: true } } } },
+    { overseer: { provider: "gemini" } },
     { providers: { gemini: { tiers: { light: "m" } } } },
   ]) assert.ok(errorsOf(over).some((e) => hint.test(e)), JSON.stringify(over));
   assert.deepEqual(errorsOf({ dispatch: { providers: ["agy:gemini"] } }), [], "agy's gemini pool is untouched");
