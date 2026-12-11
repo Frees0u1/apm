@@ -3,7 +3,7 @@
 //   { kind: "simple", words, env, redirects, hasSubstitution, hasBrace, hasHeredoc }
 //   { kind: "pipeline" | "list", ops, parts }       `|` joins a pipeline; `&&`, `||`, `;`, a newline or `&` a list
 // Single quotes are literal; in double quotes only an unescaped `$(` or backtick substitutes; an unquoted `{a,b}` is a
-// brace expansion. Anything the lexer cannot read (an unterminated quote, a subshell) answers `null`: the broker then
+// brace expansion: plain relative alternatives are expanded into the words the shell passes, any other stays `hasBrace`. Anything the lexer cannot read (an unterminated quote, a subshell) answers `null`: the broker then
 // leaves the line pending instead of guessing.
 
 const OPS = ["&&", "||", "|&", "|", ";", "&", "\n"];
@@ -27,11 +27,11 @@ function arithEnd(src, i) {
 function lex(src) {
   const tokens = [];
   let word = null;
-  const flags = { sub: false, brace: false };
+  const flags = { sub: false, brace: false, quoted: false };
   const push = () => {
     if (word !== null) tokens.push({ word, ...flags });
     word = null;
-    flags.sub = flags.brace = false;
+    flags.sub = flags.brace = flags.quoted = false;
   };
   const add = (s) => (word = (word ?? "") + s);
   for (let i = 0; i < src.length; i++) {
@@ -39,9 +39,11 @@ function lex(src) {
     if (c === "'") {
       const end = src.indexOf("'", i + 1);
       if (end < 0) return null;
+      flags.quoted = true;
       add(src.slice(i + 1, end));
       i = end;
     } else if (c === '"') {
+      flags.quoted = true;
       add("");
       for (i++; i < src.length && src[i] !== '"'; i++) {
         if (src[i] === "\\" && i + 1 < src.length && '"\\$`\n'.includes(src[i + 1])) add(src[++i] === "\n" ? "" : src[i]);
@@ -52,6 +54,7 @@ function lex(src) {
       if (src[i] !== '"') return null;
     } else if (c === "\\") {
       if (i + 1 >= src.length) return null;
+      flags.quoted = true;
       if (src[i + 1] !== "\n") add(src[i + 1]);
       i++;
     } else if (c === "$" && arithEnd(src, i) > 0) {
@@ -94,6 +97,35 @@ function lex(src) {
 
 const ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
+// The words an unquoted brace word stands for (`dir/{a,b}.mjs` -> `dir/a.mjs`, `dir/b.mjs`), or null when the broker
+// cannot be sure what the shell passes: a nested group, a group with one alternative, an empty, absolute or `..`
+// alternative, text outside the plain path characters, or more than 64 words. The caller judges every expanded word.
+const PLAIN = /^[\w.@+/-]+$/;
+function expandBraces(word) {
+  let out = [""];
+  let groups = 0;
+  for (let i = 0; i < word.length; ) {
+    if (word[i] !== "{") {
+      let j = i;
+      while (j < word.length && word[j] !== "{") j++;
+      const lit = word.slice(i, j);
+      if (lit.includes("}") || !PLAIN.test(lit)) return null;
+      out = out.map((p) => p + lit);
+      i = j;
+      continue;
+    }
+    const end = word.indexOf("}", i);
+    if (end < 0) return null;
+    const alts = word.slice(i + 1, end).split(",");
+    if (alts.length < 2 || alts.some((a) => !PLAIN.test(a) || a.startsWith("/") || a.split("/").includes(".."))) return null;
+    out = out.flatMap((p) => alts.map((a) => p + a));
+    if (out.length > 64) return null;
+    groups++;
+    i = end + 1;
+  }
+  return groups ? out : null;
+}
+
 // Words and redirections of one simple command, or null for an empty or unreadable one.
 function simple(tokens) {
   const env = [];
@@ -120,8 +152,12 @@ function simple(tokens) {
       continue;
     }
     // Brace expansion matters only for a word the shell would expand: it was flagged as unquoted by the lexer.
-    hasBrace ||= t.brace;
-    words.push(t.word);
+    const expanded = t.brace && !t.quoted && !t.sub ? expandBraces(t.word) : null;
+    if (expanded) words.push(...expanded);
+    else {
+      hasBrace ||= t.brace;
+      words.push(t.word);
+    }
   }
   if (!words.length) return env.length ? { kind: "simple", words, env, redirects, hasSubstitution, hasBrace } : null;
   return { kind: "simple", words, env, redirects, hasSubstitution, hasBrace };
