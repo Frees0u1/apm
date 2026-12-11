@@ -742,10 +742,19 @@ export function StatePill({ state, run }: { state: string; run?: RunRow | null }
   const { cur, prev } = shown;
   const from = prev ?? cur;
   return (
-    <Animated.View accessibilityLabel={`State: ${look.word}`} style={{ alignSelf: "flex-start", height: 24, paddingHorizontal: space[2], borderRadius: radius.control - 4, borderWidth: 1, justifyContent: "center",
+    <Animated.View accessible accessibilityLabel={`State: ${look.word}`} style={{ alignSelf: "flex-start", height: 24, paddingHorizontal: space[2], borderRadius: radius.control - 4, borderWidth: 1, justifyContent: "center",
       borderColor: t.interpolate({ inputRange: [0, 1], outputRange: [from.border, cur.border] }), backgroundColor: t.interpolate({ inputRange: [0, 1], outputRange: [from.bg, cur.bg] }) }}>
-      <Animated.View style={{ opacity: prev ? t : 1 }}><PillContent look={cur} /></Animated.View>
-      {prev ? <Animated.View pointerEvents="none" style={{ position: "absolute", left: space[2], opacity: t.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }) }}><PillContent look={prev} /></Animated.View> : null}
+      <View>
+        <Animated.View style={{ opacity: prev ? t : 1 }}><PillContent look={cur} /></Animated.View>
+        {prev ? (
+          // The old copy is hidden from assistive tech. A zero-height twin keeps the frame as wide as the wider word while it fades, so it stays in place.
+          <>
+            <View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none" style={{ height: 0, overflow: "hidden" }}><PillContent look={prev} /></View>
+            <Animated.View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none"
+              style={{ position: "absolute", left: 0, top: 0, opacity: t.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }) }}><PillContent look={prev} /></Animated.View>
+          </>
+        ) : null}
+      </View>
     </Animated.View>
   );
 }
@@ -786,7 +795,7 @@ function Runs({ data, me, onOpen }: { data: RunRow[] | null; me: string | null; 
   const [filter, setFilter] = useState<RunFilter>("active");
   const now = useNow(1000);
   const shown = useMemo(() => (data ? filterRuns(data, filter) : []), [data, filter]);
-  const { rows, remove } = usePresenceList(shown, (r) => r.run, filter);
+  const { rows, remove } = usePresenceList(shown, (r) => r.run, data ? filter : "loading");
   if (!data) return <View style={{ gap: space[2] }}><Title text="Runs" /><Skeleton h={132} r={radius.panel} /></View>;
   const count = (f: RunFilter) => filterRuns(data, f).length;
   const label = (f: RunFilter) => (f === "active" ? `Active ${count(f)}` : f === "attention" ? `${compact ? "Attention" : "Needs attention"} ${count(f)}` : compact ? "All" : "All · 24 h");
@@ -807,7 +816,7 @@ function Runs({ data, me, onOpen }: { data: RunRow[] | null; me: string | null; 
             const r = e.item;
             return (
               <RunPresence key={e.key} leaving={e.leaving} entering={e.entering} onGone={() => remove(e.key)}>
-                <Row first={compact && i === 0} onPress={() => onOpen(r)} label={`${runTitle(r)}, ${runPill(r.state, r).word}. Open details`}>
+                <Row first={compact && i === 0} onPress={e.leaving ? undefined : () => onOpen(r)} label={`${runTitle(r)}, ${runPill(r.state, r).word}. Open details`}>
                   {compact ? (
                     <View style={{ flexDirection: "row", gap: space[3], alignItems: "center" }}>
                       <RunAvatar r={r} />
