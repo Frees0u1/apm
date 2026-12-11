@@ -615,7 +615,7 @@ async function sendToBound(engine, record, job, b, prior, backend) {
   // The session takes the turn only in the run's permission mode: switched when the role policy changed; a mode that
   // cannot be switched makes it unusable, and the recovery order goes on with a replacement.
   const usable = agent && (await sessionModeMatches(backend, { ...record, backend: prior }, agent) || await alignMode(engine, backend, { ...record, backend: prior }));
-  if (!usable) return { unusable: live.why ?? "its permission mode could not be switched to the role's policy" };
+  if (!usable) return { unusable: live.why ?? "its permission mode could not be switched to the role's policy"};
   // Every turn runs under the role's policy as compiled now: the worktree's provider settings are written again before
   // the turn is sent, so a policy fix reaches a bound session without a new agent (#298). A policy that does not
   // compile fails the turn rather than send it under stale rules.

@@ -845,7 +845,7 @@
               "type": "null"
             }
           ],
-          "description": "fail a run whose permission request waited this long, so a stalled run does not hold its slot overnight (null = wait for ever)",
+          "description": "notify a second time about a permission request that waited this long; the run keeps waiting (null = no second notification)",
           "default": "60m"
         },
         "policies": {

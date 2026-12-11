@@ -929,7 +929,7 @@ test("unattended-allow settles what would wait, never a deny; a hand-switched fu
   assert.equal(runs.readRun(dir, run).bypass, null);
 });
 
-test("measured asking: waitMs on every resolution, a notification at askTimeout, a lost run at askTimeoutFatal, asks per merged PR (design 7.6)", async (t) => {
+test("measured asking: waitMs on every resolution, a notification at askTimeout, a second reminder at askTimeoutFatal that keeps the run alive, asks per merged PR (design 7.6)", async (t) => {
   const { askTimeouts, askStats } = await import("../workflow/lib/engine/asktimeout.mjs");
   const notified = [];
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
@@ -938,24 +938,24 @@ test("measured asking: waitMs on every resolution, a notification at askTimeout,
   const bash = (id, command) => ({ id, provider: "claude", name: "Bash", kind: "tool", input: { command } });
   mem.ask(run, bash("p1", "npm view left-pad version"));
   await brokerPass(eng);
-  assert.deepEqual(await askTimeouts(eng, { backend: mem }), { notified: [], failed: [] });
+  assert.deepEqual(await askTimeouts(eng), { notified: [], escalated: [] });
   advance(6 * 60_000);
-  const soft = await askTimeouts(eng, { backend: mem });
+  const soft = await askTimeouts(eng);
   assert.deepEqual(soft.notified.map((n) => [n.request, n.waitMs]), [["p1", 6 * 60_000]]);
-  assert.deepEqual((await askTimeouts(eng, { backend: mem })).notified, [], "notified once");
+  assert.deepEqual((await askTimeouts(eng)).notified, [], "notified once");
   assert.ok(readEvents(dir, { kind: "permission.notify" }).length === 1);
   // The maintainer answers in Paseo: the resolution carries how long the request waited.
   mem.answer(run, "p1");
   await brokerPass(eng);
   assert.deepEqual(readEvents(dir, { kind: "permission.resolved" }).map((e) => [e.resolution, e.waitMs]), [["paseo", 6 * 60_000]]);
-  // A request nobody answers for an hour ends the run as lost, with the subject in its note.
+  // A request nobody answers for an hour reminds the maintainer once more; the run keeps waiting, its agent untouched.
   mem.ask(run, bash("p2", "npm view react version"));
   await brokerPass(eng);
   advance(61 * 60_000);
-  const hard = await askTimeouts(eng, { backend: mem });
-  assert.equal(hard.failed.length, 1);
-  assert.equal(runs.readRun(dir, run).state, "lost");
-  assert.match(runs.readRun(dir, run).note, /permission ask timed out after 60m: npm view react version/);
+  const hard = await askTimeouts(eng);
+  assert.equal(hard.escalated.length, 1);
+  assert.notEqual(runs.readRun(dir, run).state, "lost");
+  assert.equal((await askTimeouts(eng)).escalated.length, 0, "escalated once");
   const rows = askStats(dir);
   assert.equal(rows[0].asks, 2);
   assert.equal(rows[0].waitTotalMs, 6 * 60_000 + 61 * 60_000);

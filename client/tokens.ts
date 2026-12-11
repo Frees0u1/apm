@@ -48,3 +48,17 @@ export const tabStep = (count: number, index: number, key: string): number | nul
 export function boardSurfaces(c: { surface0: string; surface1: string; surface2: string }): { canvas: string; card: string } {
   return isDarkSurface(c.surface0) ? { canvas: c.surface0, card: c.surface1 } : { canvas: c.surface2, card: c.surface0 };
 }
+
+// Where an anchored menu opens (docs/design.md 9.4.2): below its trigger with the menu's right edge on the trigger's right
+// edge, flipped above when it would pass the window's bottom and there is room above, then clamped inside the window.
+// `from` is the corner it grows from, for the scale-in.
+type Box = { x: number; y: number; width: number; height: number };
+export function menuPlacement(trigger: Box, menu: { width: number; height: number }, win: { width: number; height: number }, gap = 4, margin = 8): { left: number; top: number; from: "top" | "bottom" } {
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, Math.max(lo, hi)));
+  const below = trigger.y + trigger.height + gap;
+  const above = trigger.y - gap - menu.height;
+  const flip = below + menu.height > win.height - margin && above >= margin;
+  const top = clamp(flip ? above : below, margin, win.height - margin - menu.height);
+  const left = clamp(trigger.x + trigger.width - menu.width, margin, win.width - margin - menu.width);
+  return { left, top, from: flip ? "bottom" : "top" };
+}
