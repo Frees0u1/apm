@@ -45,7 +45,7 @@ The broker reads a command the way the shell does and judges each part of a join
 - `apm-flow doctor` warns with `rules.gaps` when a command the workflow tells a role to run would wait, and with `provider.confine` for a native `full-access` run or an `unattended-allow` in force.
 - To stop being asked for a routine command, add a rule rather than a grant: `{ match: "command npm view *", decision: allow }` under `permissions.rules.implementer`. "Always allow" still records a grant, now scoped to the repository, optionally expiring (`apm-flow permissions grant ... --for 7d`), and shown in `apm-flow config --sources`.
 - To let a run proceed unattended without lifting the limits, `apm-flow runtime allow --run <id> --for 2h --reason "overnight"`; the provider keeps asking and the broker answers.
-- `permissions.askTimeout` (default `5m`) notifies you once when a request has waited that long; `permissions.askTimeoutFatal` (default `60m`) ends the stalled run so it does not hold its slot. `apm-flow stats` reports asks per merged PR for each profile.
+- `permissions.askTimeout` (default `5m`) notifies you once when a request has waited that long; `permissions.askTimeoutFatal` (default `60m`) notifies you a second time. The run keeps waiting: an unanswered request never ends an agent. `apm-flow stats` reports asks per merged PR for each profile.
 - Agents write screenshots under the worktree's `.apm/tmp/` and publish them with `apm-flow pr-assets push <pr> <file...>`.
 
 The design this implements is [docs/architecture-v2/07-permissions-design.md](architecture-v2/07-permissions-design.md).
