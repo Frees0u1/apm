@@ -311,7 +311,7 @@ test("tick: a closed session (not running) takes the next turn itself: no replac
   advance(30_000);
   const t2 = await tick(engine);
   const next = runs.readRun(dir, t2.started.find((s) => s.job.role === "implementer").run);
-  assert.notEqual(next.state, "cancelled");
+  assert.equal(next.state, "running", "the turn was delivered, not left in starting (#458)");
   assert.equal(next.backend.agentId, agentId, "the same session");
   assert.equal(impl.readBinding(dir, 12).stall ?? null, null);
   assert.deepEqual(decisions.openDecisions(dir), []);
