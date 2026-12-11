@@ -57,7 +57,8 @@ import { alignMode, dispatchContinuation, expireQuotaProbes, liveSession, messag
 import { ACTIVE_STATES, activeByRole, createRun, hasHandle, listRuns, newRun, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
 import { activeBindings, beginTurn, bindAgent, dropStale, editBinding, endTurn, eventFromJob, listBindings, markSplit, overBudget, planTurn, postEvent, readBinding, recordHandover, requeueTurn, settleHandover, stallBinding, TURN_KINDS } from "./implementers.mjs";
 import { enqueue, pruneSignals } from "./signals.mjs";
-import { ciState, failedChecks, isRateLimitError, readSnapshot, redChecks, snapshotGh } from "./snapshot.mjs";
+import { failedChecks, isRateLimitError, readSnapshot, snapshotGh } from "./snapshot.mjs";
+import { ciRedEvents, conflictEvents } from "./snapshot-events.mjs";
 import { appendEvent, ENGINE, locked, QUEUE, readEvents, readJson, writeJson } from "./store.mjs";
 
 export const DEFAULT_INTERVAL_SECONDS = 30;
@@ -1032,46 +1033,7 @@ export function maintainerJobs(engine, snap, runsList = []) {
   return jobs;
 }
 
-export { failedChecks };
-// One failure of a check: a CheckRun by its id (a re-run is a new one), a commit status by its name and time.
-const failureId = (c) => String(c.databaseId ?? `${c.name ?? c.context ?? "check"}@${c.completedAt ?? c.createdAt ?? ""}`);
-
-// For every bound issue whose PR head has failed checks, one ci-fix event about that head per set of failures: the event
-// key names the head and the failed check runs, so a check that fails again on the same head after a re-run raises a
-// new event, and the CI fix budget per head applies. The implementer reads the logs and fixes; a head that moved on
-// drops the event.
-const stillRedAfterTurn = (b, snap) => {
-  const end = [...(b.history || [])].reverse().find((h) => h.what === "turn.end");
-  return Boolean(end) && end.outcome !== "needs-user" && Date.parse(snap.at) > Date.parse(end.at);
-};
-
-export function ciRedEvents(engine, snap) {
-  if (!snap || engine.dryRun) return [];
-  const prefix = engine.config?.branchPrefix || "";
-  const out = [];
-  for (const b of listBindings(engine.dir)) {
-    const pr = snap.prs.find((p) => (b.pr && p.number === b.pr) || (prefix && issueFromBranch(prefix, p.headRefName) === b.issue));
-    if (!pr?.headRefOid || ciState(pr) !== "red") continue;
-    // GitHub's rollup may say FAILURE while no listed check is red (a failing check beyond the snapshot's page): the
-    // ci-fix still goes out, naming no check.
-    const listed = failedChecks(pr);
-    const failed = listed.length ? listed : ["a check GitHub reports failed (see gh pr checks)"];
-    const key = `ci-fix:${pr.headRefOid}:${listed.length ? redChecks(pr).map(failureId).sort().join(",") : `rollup-${String(pr.checkState ?? "red").toLowerCase()}`}`;
-    const { added } = postEvent(engine.dir, b.issue, {
-      key, kind: "ci-fix", head: pr.headRefOid, source: "ci", pr: pr.number,
-      text: `CI failed on head ${pr.headRefOid.slice(0, 12)} (${failed.join(", ")}): read the failing logs (gh pr checks ${pr.number}, gh run view <id> --log-failed) and fix them; a cancelled or stale check is re-run (gh run rerun <id>).`,
-    }, engine.now());
-    if (added) out.push({ issue: b.issue, pr: pr.number, head: pr.headRefOid, failed });
-    // The same failures were already sent in a ci-fix turn that ended without a push or a re-run (seen in a snapshot
-    // taken after the turn ended): the head stays red with nobody on it, a stall (unless the session asked the
-    // maintainer something, or a turn is already waiting, such as the maintainer's reply that lifted this stall).
-    else if (!b.turn && !b.stall && !b.inbox.length && (b.seen || []).includes(key) && stillRedAfterTurn(b, snap)) {
-      stallBinding(engine.dir, b.issue, `CI is still red on head ${pr.headRefOid.slice(0, 12)} (${failed.join(", ")}) after a ci-fix turn`, engine.now());
-      out.push({ issue: b.issue, pr: pr.number, head: pr.headRefOid, failed, stalled: true });
-    }
-  }
-  return out;
-}
+export { ciRedEvents, conflictEvents, failedChecks };
 
 // A stalled binding waits for the maintainer: their first comment after the stall, on the issue or its PR (whatever the
 // labels say), is the maintainer's event for the binding, which lifts the stall and starts the budgets over
@@ -1220,6 +1182,8 @@ async function tickOnce(engine) {
   const routed = await step("route", () => route(engine, listRuns(engine.dir)), { routed: [], jobs: [], signals: [] });
   // A red CI on a bound PR's head: a ci-fix event for its implementer.
   result.ciRed = await step("ci-red", () => ciRedEvents(engine, snap), []);
+  // A bound PR that conflicts with the default branch gets no CI: a sync-main event for its implementer.
+  result.conflicts = await step("conflict", () => conflictEvents(engine, snap), []);
   // A maintainer's reply on a stalled issue or its PR: the maintainer's event that lifts the stall.
   result.stallReplies = await step("stall-replies", () => stallReplies(engine, snap), []);
   result.routed = routed.routed;

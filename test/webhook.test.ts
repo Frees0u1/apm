@@ -331,3 +331,19 @@ test("a delivery still being read when the listener stops queues no change after
   assert.deepEqual(changes, []);
   assert.deepEqual(hook.status().recent, []);
 });
+
+test("a burst names each distinct event.action, the bare event when the payload has no action; health stays keyed by event", async () => {
+  const t = await setup();
+  try {
+    const hit = (event: string, extra: Record<string, unknown> = {}) => t.post(JSON.stringify({ repository: { full_name: "Acme/Web" }, ...extra }), event);
+    await hit("issues", { action: "labeled" });
+    await hit("issues", { action: "labeled" });
+    await hit("issues", { action: "assigned" });
+    await hit("check_run");
+    await hit("pull_request", { action: 7 }); // not a string: treated as no action
+    await t.clock.advance(750);
+    assert.deepEqual(t.changes, ["Acme/Web:issues.labeled+issues.assigned+check_run+pull_request"]);
+    assert.equal(t.hook.status().repos[0].lastEvent, "pull_request");
+    assert.deepEqual(t.hook.status().recent.map((r) => r.event), ["pull_request", "check_run", "issues", "issues", "issues"]);
+  } finally { await t.hook.stop(); }
+});

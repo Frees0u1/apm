@@ -28,6 +28,56 @@ const SPAWN_AGENT = /^(?:(?:npx|bunx|pnpm\s+dlx|yarn\s+dlx)(?:\s+-[^\s]+(?:\s+[^
 // The same names anywhere in a line the parser could not read (a substitution, an unknown wrapper): only used there,
 // so a read command searching for the word is not mistaken for a spawn.
 const SPAWN_AGENT_TEXT = /(?:^|[\s;&|(`])(?:\S*\/)?(claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)(?=$|[\s);&|`])/;
+
+// Programs that never run their quoted arguments as commands. Any other program (tmux, screen, watch, a shell) may,
+// so a line with one is scanned raw, and so is a multi-line or unparsed line (a `#` comment or a heredoc body can
+// hide a quote from the scan below).
+const DATA_PROGRAMS = new Set(["sed", "git", "gh", "echo", "printf"]);
+
+function spawnText(line, units) {
+  const data = !line.includes("\n") && units.every((u) => u.kind === "command" && !u.unparsed && DATA_PROGRAMS.has(u.words[0]));
+  // The raw scan reads quote characters as spaces, so a name right after a quote (`watch "claude ..."`) still matches.
+  return SPAWN_AGENT_TEXT.test(data ? unquoted(line) : line.replace(/['"]/g, " ")) || SPAWN_IN_CODE.test(line);
+}
+
+// The line without quoted text, which is data (a sed replacement, a commit message), not a command word: single-quoted
+// text goes, and double-quoted text keeps only its `$(..)` and backtick parts, which run. An unterminated quote is kept.
+function unquoted(line) {
+  let out = "";
+  let i = 0;
+  while (i < line.length) {
+    const c = line[i];
+    if (c === "\\") { out += line.slice(i, i + 2); i += 2; continue; }
+    if (c === "'") {
+      const end = line.indexOf("'", i + 1);
+      if (end < 0) { out += line.slice(i); break; }
+      out += " "; i = end + 1; continue;
+    }
+    if (c !== '"') { out += c; i++; continue; }
+    let j = i + 1;
+    let kept = "";
+    while (j < line.length && line[j] !== '"') {
+      if (line[j] === "\\") { j += 2; continue; }
+      if (line.startsWith("$(", j)) {
+        let depth = 0;
+        const from = j;
+        for (; j < line.length; j++) {
+          if (line[j] === "(") depth++;
+          else if (line[j] === ")" && --depth === 0) { j++; break; }
+        }
+        kept += ` ${line.slice(from, j)} `;
+      } else if (line[j] === "`") {
+        const end = line.indexOf("`", j + 1);
+        const stop = end < 0 ? line.length : end + 1;
+        kept += ` ${line.slice(j, stop)} `;
+        j = stop;
+      } else j++;
+    }
+    if (j >= line.length) { out += line.slice(i); break; }
+    out += ` ${kept} `; i = j + 1;
+  }
+  return out;
+}
 const CLASSIFIERS = [
   [/^git (status|diff|log|show|rev-parse|merge-base|ls-files|ls-tree|ls-remote|diff-tree|blame|describe|cat-file|grep|rev-list|for-each-ref|name-rev|shortlog)\b/, "read"],
   // reflog reads unless it expires or deletes; branch, tag and worktree only in their listing forms.
@@ -103,10 +153,11 @@ export function apmFlowCommand(cmd) {
 // Whether every path a read names lies in the run's worktree, the repository, the APM state or the kit the agent
 // follows (ctx.worktree, ctx.repo, ctx.state, ctx.kit: its provider's skills and agents directories, the apm-flow package). Relative paths are taken from the worktree (the run's working directory); a path the shell would
 // expand ($VAR, ~) is never inside.
+// The run's own Claude project directory (~/.claude/projects/<worktree path with / and . as ->): its tool-results files
+// hold the output of its own earlier tool calls, which the agent may read again.
+export const ownProjectDir = (ctx) => (ctx.worktree && ctx.home ? path.join(ctx.home, ".claude", "projects", ctx.worktree.replace(/[/.]/g, "-")) : null);
 const readable = (p, ctx) => {
-  // The run's own Claude project directory (~/.claude/projects/<worktree path with / and . as ->): its tool-results files
-  // hold the output of its own earlier tool calls, which the agent may read again.
-  const own = ctx.worktree && ctx.home ? path.join(ctx.home, ".claude", "projects", ctx.worktree.replace(/[/.]/g, "-")) : null;
+  const own = ownProjectDir(ctx);
   const dirs = [ctx.worktree, ctx.repo, ctx.state, own, ...(ctx.kit || [])].filter(Boolean);
   if (!dirs.length) return false;
   if (expands(p)) return false;
@@ -346,6 +397,21 @@ export function expandLoop(command) {
   return lines.some((l) => new RegExp(`\\$\\{?${name}\\b`).test(l)) ? null : lines.join("\n");
 }
 
+// A path the broker knows lies outside every readable directory: nothing in it expands (`$VAR`, `~user`).
+const knownOutside = (p, ctx) => !!ctx.worktree && p !== "/dev/null" && !expands(p) && !(p.startsWith("~") && p !== "~" && !p.startsWith("~/")) && !readable(p, ctx);
+const PLAIN_READS = /^(cat|head|tail|wc|ls|grep|rg|stat|file|diff|sort|cut|sed)$/;
+// A plain read (not git) whose path words include one known to lie outside every readable directory. Option words are
+// not paths here: only the words that do not start with `-`.
+function outsideRead(words, ctx) {
+  if (!PLAIN_READS.test(words[0]) || !ctx.worktree) return false;
+  const cmd = words.join(" ");
+  if (READ_UNSAFE.test(cmd) || SORT_WRITE.test(cmd)) return false;
+  if (words[0] === "sed" && !sedPrint(words)) return false;
+  // A one-character word after a short option (`cut -d /`, `sort -t /`) is that option's value, not a path.
+  const plain = new Set(words.slice(1).filter((w, i) => !w.startsWith("-") && !(w.length <= 1 && /^-[A-Za-z]$/.test(words[i]))));
+  return pathWords(cmd, words).some((w) => plain.has(w) && knownOutside(w, ctx));
+}
+
 export function unitsOf(req, ctx) {
   const dirs = { worktree: ctx.worktree, scratch: ctx.worktree ? path.join(ctx.worktree, ".apm") : null };
   if (req.kind === "command") {
@@ -362,11 +428,16 @@ export function unitsOf(req, ctx) {
       const args = words.slice(1).filter((w) => !w.startsWith("-"));
       const inScratch = (w) => !w.includes("~") && !expands(w) && inside(path.resolve(ctx.worktree, w), dirs.scratch);
       const media = !bad && !!dirs.scratch && args.length > 0 && (["mkdir", "rm"].includes(words[0]) ? args.every(inScratch) : ["cp", "mv"].includes(words[0]) && inScratch(args.at(-1)) && args.slice(0, -1).every((w) => readable(w, ctx)));
-      const local = !c && !media && isLocal(part, withoutWrappers(part.words), ctx);
-      return { kind: "command", words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, heredoc: part.redirects.some((r) => r.op === "<<"), unsafe: (bad || !git) && !local };
+      // The whole-line text scans below read the raw line, which does not show the words a brace word expands to.
+      const local = !c && !media && !part.braced && isLocal(part, withoutWrappers(part.words), ctx);
+      const outside = !bad && !!git && !c && !local && !media && outsideRead(words, ctx);
+      return { kind: "command", words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), unsafe: (bad || !git) && !local };
     });
   }
-  if (req.kind === "read") { const c = classify(req, ctx); return [{ kind: "read", path: req.path, readable: readable(req.path ?? ".", ctx), c, cap: c?.cap }]; }
+  if (req.kind === "read") {
+    const c = classify(req, ctx);
+    return [{ kind: "read", path: req.path, readable: readable(req.path ?? ".", ctx), outside: !c && !!req.path && knownOutside(req.path, ctx), c, cap: c?.cap }];
+  }
   if (req.kind === "edit") {
     const file = req.path ? path.resolve(ctx.worktree || "/", req.path) : null;
     const c = classify(req, ctx);
@@ -383,11 +454,13 @@ export function unitsOf(req, ctx) {
 
 // The broker does no IO: the caller passes the host facts in ctx (home, defaultBranch, binExists; see hostContext in
 // engine/permissions.mjs).
+const outsideHint = (ctx) => `${DENY_HINTS["read-outside"]}${ctx.worktree ? ` Read inside the worktree (${ctx.worktree}).` : ""}${ownProjectDir(ctx) ? ` Your own Claude tool-results live under ${ownProjectDir(ctx)}.` : ""}`;
+
 export function decide({ run, policy, grants = [], request, ctx = {} }) {
   const req = normalize(request, run.provider);
   const out = (decision, rule, extra = {}) => ({
     decision, rule, subject: req.subject, cap: null, grant: null, tier: 3, ...extra,
-    response: decision === "approve" ? { behavior: "allow", ...actionFor(request, "allow") } : decision === "deny" ? { behavior: "deny", ...actionFor(request, "deny"), message: `APM denied this for the ${run.role} (rule ${rule}). ${DENY_HINTS[rule.replace(/^rule:/, "")] ?? "Say so in your report instead of working around it."}` } : null,
+    response: decision === "approve" ? { behavior: "allow", ...actionFor(request, "allow") } : decision === "deny" ? { behavior: "deny", ...actionFor(request, "deny"), message: `APM denied this for the ${run.role} (rule ${rule}). ${rule === "rule:read-outside" ? outsideHint(ctx) : DENY_HINTS[rule.replace(/^rule:/, "")] ?? "Say so in your report instead of working around it."}` } : null,
   });
   const units = unitsOf(req, ctx);
   // Tier 0: nothing overrides these, not a grant, a profile or an unattended run.
@@ -402,7 +475,7 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
     // "gh pr merge") only keeps the line from passing as local, so it waits for the maintainer as before.
     const inv = invariant(whole, run.role, ctx);
     if (inv === "credentials") return out("deny", "invariant:credentials", { tier: 0 });
-    if (inv || SPAWN_AGENT_TEXT.test(req.command) || SPAWN_IN_CODE.test(req.command)) for (const u of units) if (u.local) Object.assign(u, { local: false, cap: u.c?.cap, unsafe: true });
+    if (inv || spawnText(req.command, units)) for (const u of units) if (u.local) Object.assign(u, { local: false, cap: u.c?.cap, unsafe: true });
   }
   // Leaving plan mode only hands the plan back to the user: no side effect, allowed for every role.
   if (req.kind === "other" && req.subject === "plan: ExitPlanMode") return out("approve", "kit:exit-plan-mode");
@@ -423,7 +496,7 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
   // An unattended-allow entry settles what would wait for the maintainer; a deny (Tier 0, a rule, a manifest) never yields.
   // Agent creation (sub_agent or nested provider CLI spawn-agent) is exempt from unattended-allow.
   const isAgentSpawn = worst?.cap === "spawn-agent" || units.some((u) => u.kind === "sub_agent" || u.cap === "spawn-agent" ||
-    (u.kind === "command" && (u.unsafe || u.unparsed) && SPAWN_AGENT_TEXT.test(u.cmd || "")) ||
+    (u.kind === "command" && (u.unsafe || u.unparsed) && req.kind === "command" && spawnText(req.command, units)) ||
     (u.kind === "command" && runs(u.words).some((w) => SPAWN_AGENT.test(w.join(" ")))));
   // A spawn the classifier could not name (a substitution) is still denied for a role whose rules deny spawning.
   if (isAgentSpawn && worst?.decision === "pending" && (KIT_RULES[run.role] || []).some((r) => r.match === "spawn-agent" && r.decision === "deny")) {

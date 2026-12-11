@@ -3,7 +3,7 @@ import { useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
 import {
   copyText, FlatList, Icon, Loading, Markdown, ScrollView, TextInput, useToast,
 } from "@getpaseo/plugin/client/ui";
-import { type QueryClient, useIsFetching, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   ActivityIndicator, Animated, Platform, Pressable, RefreshControl, Text, View,
@@ -24,6 +24,7 @@ import { NeedsYou } from "./NeedsYou";
 import { RepoEnginesContext, RepoEnginesProvider } from "./RepoEngines";
 import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
 
+import { LIST_STALE_MS, LIVE_REFRESH_MS, REFRESH_MS, SUMMARY_STALE_MS, useUserRefresh } from "./refresh";
 import { cleanCheckouts, PrAgents, refreshStats, StatsSettings, StatsView, usePrAgents } from "./Stats";
 import { NewRequestButton, RequestFab, RequestsIndicator, RequestsProvider, useRequests } from "./Requests";
 import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededPreview, reviewBadge, reviewSections, stageOf } from "./format";
@@ -39,12 +40,6 @@ const VIEW_ORDER: readonly string[] = ["reviews", "tasks", "stats", "apm"];
 // Plugin settings as loaded, the gh login, and a save that throws so mutations can show why it failed.
 type ConfigData = { settings: Settings; user: string | null; error: string | null; save(next: Settings): Promise<void> };
 
-const REFRESH_MS = 60_000;
-// While the webhook listener is up the lists are refetched on each delivery; polling only catches a missed one.
-const LIVE_REFRESH_MS = 10 * 60_000;
-// A list fetched this recently is reused when a view mounts or the window gains focus; webhook deliveries, mutations and
-// the Refresh button invalidate the query and still refetch.
-const LIST_STALE_MS = 30_000;
 const LiveContext = createContext(false);
 const useRefreshMs = () => (useContext(LiveContext) ? LIVE_REFRESH_MS : REFRESH_MS);
 
@@ -53,13 +48,13 @@ function useIssues() {
   const ms = useRefreshMs();
   return useQuery({ queryKey: ["apm", "issues"], queryFn: () => list({}), refetchInterval: ms, staleTime: LIST_STALE_MS });
 }
-function usePrs(enabled = true, ms?: number) {
+// ApmScreen sits outside LiveContext, so it passes the interval (the same one useIssues reads from the context).
+function usePrs(enabled: boolean, ms: number) {
   const list = useRpc(boardPrs);
-  const every = useRefreshMs();
   // What the user just did is laid over the server's list until the server shows it (client/prAction.ts).
   const version = useSyncExternalStore(applied.subscribe, applied.version);
   const select = useCallback((d: PrList) => applied.overlay(d), [version]); // eslint-disable-line react-hooks/exhaustive-deps -- re-selects when a record is added or dropped
-  const q = useQuery({ queryKey: ["apm", "prs"], queryFn: () => list({}), refetchInterval: ms ?? every, staleTime: LIST_STALE_MS, enabled, select });
+  const q = useQuery({ queryKey: ["apm", "prs"], queryFn: () => list({}), refetchInterval: ms, staleTime: LIST_STALE_MS, enabled, select });
   const qc = useQueryClient();
   useEffect(() => {
     const raw = qc.getQueryData<PrList>(["apm", "prs"]);
@@ -276,7 +271,12 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; prs: Pr[]; settin
   );
   const qc = useQueryClient();
   const key = ["apm", p.settings ? "workflows" : p.view === "tasks" ? "issues" : p.view === "stats" ? "stats" : p.view === "apm" ? "config" : "prs"];
-  const fetching = useIsFetching({ queryKey: key }) > 0;
+  // The button spins for its own press only, not for background refetches of the same lists.
+  const press = useUserRefresh(() => {
+    // Stats asks the server for a fresh read too, past its 2-minute cache.
+    if (p.view === "stats" && !p.settings) return refreshStats(qc);
+    return qc.invalidateQueries({ queryKey: key });
+  });
   const one = p.repos.length === 1 ? p.repos[0] : null;
   return (
     <View style={{ paddingHorizontal: compact ? space[3] : space[4], borderBottomWidth: 1, borderColor: c.border }}>
@@ -299,11 +299,7 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; prs: Pr[]; settin
         <RequestsIndicator />
         {compact ? null : <NewRequestButton />}
         {compact ? null : (
-          <IconButton icon="RefreshCw" label="Refresh" busy={fetching} onPress={() => {
-            // Stats asks the server for a fresh read too, past its 2-minute cache.
-            if (p.view === "stats" && !p.settings) return void refreshStats(qc);
-            void qc.invalidateQueries({ queryKey: key });
-          }} />
+          <IconButton icon="RefreshCw" label="Refresh" busy={press.refreshing} onPress={press.start} />
         )}
         <IconButton icon="Settings" label="Settings" pressed={p.settings} onPress={p.onSettings} />
       </View>
@@ -952,6 +948,7 @@ const canActOn = (pr: Pr) => pr.column === "review" && (pr.draft || !pr.mine || 
 const COL = { agent: 168, checks: 112, verdict: 96, updated: 52, action: 96 } as const;
 
 function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent?: (agentId: string) => void }) {
+  const pull = useUserRefresh(() => q.refetch());
   const { c, compact, reduceMotion } = useUi();
   const prs = q.data?.prs ?? NO_PRS;
   const { focus: focusPr, consume } = useContext(FocusPrContext);
@@ -1000,7 +997,7 @@ function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent
   return (
     <AgentsProvider items={prs} overseers={q.data?.overseers ?? NO_OVERSEERS} openAgent={openAgent}>
       <ScrollView ref={scroller} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: 8, paddingBottom: 24, gap: 4 }}
-        refreshControl={compact ? <RefreshControl refreshing={q.isRefetching && !q.isLoading} onRefresh={() => void q.refetch()} tintColor={c.foregroundMuted} /> : undefined}>
+        refreshControl={compact ? <RefreshControl refreshing={pull.refreshing} onRefresh={pull.start} tintColor={c.foregroundMuted} /> : undefined}>
         {q.error ? <LoadError what="pull requests" error={q.error} onRetry={() => void q.refetch()} /> : null}
         {errors.map((e) => <Banner key={e.repo} text={`Couldn't load pull requests from ${e.repo}`} detail={e.message} onRetry={() => void q.refetch()} />)}
         <View onLayout={(e) => { needsY.current = e.nativeEvent.layout.y; }}>
@@ -1202,7 +1199,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   const design = pr.draft;
   const [confirmSha, setConfirmSha] = useState<string | null>(null);
   // A PR that dropped out of the list is shown as last seen, without an action: its head may have moved or it may be merged.
-  const sum = useQuery({ queryKey: ["apm", "summary", pr.repo, pr.number, pr.headSha], queryFn: () => summarize({ repo: pr.repo, number: pr.number }) });
+  const sum = useQuery({ queryKey: ["apm", "summary", pr.repo, pr.number, pr.headSha], queryFn: () => summarize({ repo: pr.repo, number: pr.number }), staleTime: SUMMARY_STALE_MS });
   const agents = usePrAgents(pr.repo, pr.number, true);
   const sha = sum.data?.headSha ?? pr.headSha;
   const activeSha = confirmSha ?? sha;
@@ -1924,7 +1921,7 @@ type Col<T> = {
   name?: string; shape?: StateShape;
   has?(repo: string): boolean; target?(repo: string): boolean; zone?(repo: string, children: ReactNode): ReactNode;
 };
-type BoardQuery = { isLoading: boolean; isRefetching: boolean; error: unknown; data: { errors: RepoError[] } | undefined; refetch(): unknown };
+type BoardQuery = { isLoading: boolean; error: unknown; data: { errors: RepoError[] } | undefined; refetch(): unknown };
 
 const GAP = 16;
 
@@ -1948,6 +1945,7 @@ function Board<T extends { repo: string; number: number }>(p: {
   const step = hoverStep(canvas, c.foreground, 0.07) ?? c.surface2;
   const q = p.query;
   const loading = q.isLoading;
+  const pull = useUserRefresh(() => q.refetch());
   const lanes = useCollapsed();
   const openApm = useContext(OpenApmContext);
   const needs = useContext(OpenNeedsContext);
@@ -2061,7 +2059,7 @@ function Board<T extends { repo: string; number: number }>(p: {
             return <View style={{ paddingHorizontal: 12, paddingBottom: 8 }}>{body}</View>;
           }}
           contentContainerStyle={{ paddingBottom: 16 }}
-          refreshControl={<RefreshControl refreshing={q.isRefetching && !loading} onRefresh={() => void q.refetch()} tintColor={c.foregroundMuted} />}
+          refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.start} tintColor={c.foregroundMuted} />}
         />
         </CardScope>
       </View>
