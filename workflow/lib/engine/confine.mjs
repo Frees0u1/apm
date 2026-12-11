@@ -76,7 +76,10 @@ export function confineWorktree(config, r, cwd) {
     if (isLinkedWorktree(cwd))
       for (const f of adapter.worktreeFiles?.(out) ?? []) {
         const target = path.join(cwd, f.rel);
-        fs.mkdirSync(path.dirname(target), { recursive: true });
+        const dir = path.dirname(target);
+        fs.mkdirSync(dir, { recursive: true });
+        // Codex loads every `*.rules` file of the folder: whatever else a run left there is not this role's rules.
+        for (const name of fs.readdirSync(dir)) if (name !== path.basename(target)) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
         fs.writeFileSync(target, f.text);
         file ??= target;
       }

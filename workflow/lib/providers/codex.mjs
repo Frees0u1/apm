@@ -5,29 +5,29 @@ import path from "node:path";
 import { fill, needsNetwork, writes } from "./common.mjs";
 import { compileToolRules } from "./tool-rules.mjs";
 
+const RULES_DIR = ".codex/rules/**";
 export const RULES_FILE = ".codex/rules/apm.rules";
 
-// A one-word allow of these hands the run a way to run anything (a shell, an interpreter, a launcher, the git and gh
-// programs themselves): the grammar check refuses it.
-const OPEN_ENDED = ["sh", "bash", "zsh", "dash", "fish", "ksh", "csh", "tcsh", "env", "sudo", "doas", "node", "deno", "bun", "npx", "python", "python2", "python3", "ruby", "perl", "php", "lua", "xargs", "eval", "exec", "nohup", "time", "command", "git", "gh"];
-const DECISIONS = ["allow", "forbidden"];
+// Only `forbidden` is ever emitted: Codex runs a command that matches an `allow` rule without asking, outside its sandbox,
+// and an argv prefix cannot see the options (`--upload-pack`, `-x`, `--output`, `git push -f origin main:main`) or the
+// script (`npm test`) that make a command do more than its words say. Allowed commands run in the sandbox and the
+// broker judges what Codex asks.
+const DECISIONS = ["forbidden"];
 const RULE_LINE = /^prefix_rule\(pattern=(\[.*\]), decision="([^"]*)"\)$/;
 
-// The execpolicy text of a role: the `Bash(x:*)` rules of the shared tool rules (allow and deny) as argv-prefix rules; a
-// rule on a path or another tool (Edit, Read) has no Codex form and stays with the sandbox and the broker. Codex takes
-// the most restrictive decision of the rules a command matches, so a `forbidden` beats an `allow`.
+// The execpolicy text of a role: the `Bash(x:*)` deny rules of the shared tool rules (Tier 0, the missing-capability
+// denies and the manifest's denied `apm-flow` commands) as argv-prefix `forbidden` rules; a rule on a path or another tool
+// (Edit, Read) has no Codex form and stays with the sandbox and the broker.
 function rulesText(raw, vars) {
-  const prefixes = (list) => [...new Set(list.map((r) => /^Bash\((.+):\*\)$/.exec(r)?.[1]).filter(Boolean).map((c) => fill(c, vars)).filter(Boolean))];
-  const line = (cmd, decision) => `prefix_rule(pattern=${JSON.stringify(cmd.split(/\s+/).filter(Boolean))}, decision="${decision}")`;
+  const prefixes = [...new Set(raw.deny.map((r) => /^Bash\((.+):\*\)$/.exec(r)?.[1]).filter(Boolean).map((c) => fill(c, vars)).filter(Boolean))];
   return `${[
     "# Written by APM for this run's role; the engine rewrites it before every turn. Do not edit.",
-    ...prefixes(raw.allow).map((c) => line(c, "allow")),
-    ...prefixes(raw.deny).map((c) => line(c, "forbidden")),
+    ...prefixes.map((c) => `prefix_rule(pattern=${JSON.stringify(c.split(/\s+/).filter(Boolean))}, decision="forbidden")`),
   ].join("\n")}\n`;
 }
 
 // The problems of an execpolicy text ([] when Codex reads it as written): one `prefix_rule` per line, a literal
-// pattern of non-empty words, a known decision, and no one-word allow of an open-ended program.
+// pattern of non-empty words, and the decision `forbidden` (an `allow` would leave the sandbox).
 export function validateRulesText(text) {
   const out = [];
   if (typeof text !== "string") return out;
@@ -50,8 +50,7 @@ export function validateRulesText(text) {
     if (!Array.isArray(pattern) || !pattern.length) out.push(`${at}: the pattern is empty`);
     else if (!pattern.every((w) => typeof w === "string")) out.push(`${at}: the pattern is not a list of literal words`);
     else if (pattern.some((w) => !w.trim() || /\s/.test(w))) out.push(`${at}: the pattern has an empty word or a word with a space`);
-    if (!DECISIONS.includes(m[2])) out.push(`${at}: unknown decision "${m[2]}" (one of ${DECISIONS.join(", ")})`);
-    else if (m[2] === "allow" && Array.isArray(pattern) && pattern.length === 1 && OPEN_ENDED.includes(pattern[0])) out.push(`${at}: a one-word allow of ${pattern[0]} lets the run run anything`);
+    if (!DECISIONS.includes(m[2])) out.push(`${at}: unknown decision "${m[2]}" (only ${DECISIONS.join(", ")}: an allow runs outside the sandbox)`);
   }
   return out;
 }
@@ -80,8 +79,11 @@ export default {
   paseoId: "codex",
   modes: { cli: undefined, flag: null, paseo: {}, bypass: ["full-access", "fullAccess", "danger-full-access"] },
   localProfile: { init: true, binary: "codex", worktreeFile: null, settingsDir: null },
-  capabilities: { rules: "supported", paths: "broker-only", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "supported" },
-  protectedPaths: () => [RULES_FILE],
+  // projectRules: Codex loads a project's `.codex/rules/` only when it trusts the project, and a worktree Paseo creates is a
+  // new path APM cannot show trusted, so the delivered file is a first layer and the broker the authority.
+  capabilities: { rules: "supported", paths: "broker-only", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "supported", projectRules: "broker-only" },
+  // The whole rules folder: Codex loads every `*.rules` file in it, so a run's own file there would be a rule too.
+  protectedPaths: () => [RULES_DIR],
   compile,
   validateRules: validateRulesText,
   launchOptions: (compiled) => compiled.launch ?? null,

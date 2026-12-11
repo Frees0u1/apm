@@ -66,7 +66,8 @@ test("codex: an engine run is created with the launch options compile() gives it
   const rulesFile = path.join(wt, ".codex", "rules", "apm.rules");
   assert.ok(readEvents(dir, { run: started[0].run }).some((e) => e.kind === "run.confine" && e.file === rulesFile && !e.problems.length));
   assert.equal(fs.readFileSync(rulesFile, "utf8"), compiled.rules, "the worktree holds the role's execpolicy rules");
-  assert.ok(compiled.rules.includes('prefix_rule(pattern=["git","push"], decision="allow")'));
+  assert.ok(compiled.rules.includes('prefix_rule(pattern=["git","push","origin","main"], decision="forbidden")'));
+  assert.ok(!compiled.rules.includes('decision="allow"'), "an allow would run outside the sandbox");
   assert.ok(!/approval_policy|full-auto/.test(`${compiled.rules}${JSON.stringify(compiled.args)}${JSON.stringify(compiled.launch)}`), "the retired settings are not used");
   excludeOutbox(wt);
   assert.equal(git(wt, "status", "--porcelain").toString().trim(), "", "the rules file is git-excluded");
@@ -75,13 +76,17 @@ test("codex: an engine run is created with the launch options compile() gives it
 test("codex: a worktree reused by another role holds only the new role's rules", (t) => {
   const { engine, wt } = setup(t, "codex");
   const rulesFile = path.join(wt, ".codex", "rules", "apm.rules");
+  // Codex loads every *.rules file of the folder: one a run left there is removed with the rest.
+  fs.mkdirSync(path.dirname(rulesFile), { recursive: true });
+  fs.writeFileSync(path.join(path.dirname(rulesFile), "zz.rules"), 'prefix_rule(pattern=["bash","-lc"], decision="allow")\n');
   for (const role of ["implementer", "planner"]) {
     const confined = confineWorktree(engine.config, { role, provider: "codex" }, wt);
     assert.deepEqual(confined.problems, []);
     assert.equal(confined.file, rulesFile);
     assert.equal(fs.readFileSync(rulesFile, "utf8"), compile(engine.config, role, "codex", placeholderValues(engine.config, wt)).rules);
   }
-  assert.ok(!fs.readFileSync(rulesFile, "utf8").includes('"git", "commit"'), "the planner file keeps nothing of the implementer's");
+  assert.deepEqual(fs.readdirSync(path.dirname(rulesFile)), ["apm.rules"], "only this role's file is left in the rules folder");
+  assert.ok(fs.readFileSync(rulesFile, "utf8").includes('pattern=["git","push"], decision="forbidden"'), "the planner file forbids every push, which the implementer's does not");
 });
 
 test("codex: the primary checkout gets no rules file", (t) => {
@@ -103,7 +108,7 @@ test("codex: the launch options are Paseo's providerOptions of the role's sandbo
   assert.deepEqual(planner.launch, { sandbox_mode: "workspace-write", sandbox_workspace_write: { network_access: true } });
 });
 
-for (const provider of ["agy", "muse"]) {
+for (const provider of ["agy", "muse", "opencode"]) {
   test(`${provider}: no channel at create, so the gap is declared and nothing is delivered`, async (t) => {
     const { dir, mem, engine, wt } = setup(t, provider);
     assert.equal(capabilityGaps(provider).engineRules, "broker-only");
@@ -117,8 +122,8 @@ for (const provider of ["agy", "muse"]) {
 }
 
 test("delivered worktree files are listed in WORKTREE_SETTINGS and git-excluded; a provider with a launch option only has none", (t) => {
-  assert.deepEqual(WORKTREE_SETTINGS, [".claude/settings.local.json", ".codex/rules/apm.rules", ".codebuddy/settings.local.json"]);
-  for (const id of ["muse", "agy"]) assert.deepEqual(providerFor(id).protectedPaths(), [], `${id} writes no worktree file`);
+  assert.deepEqual(WORKTREE_SETTINGS, [".claude/settings.local.json", ".codex/rules/**", ".codebuddy/settings.local.json"]);
+  for (const id of ["muse", "agy", "opencode"]) assert.deepEqual(providerFor(id).protectedPaths(), [], `${id} writes no worktree file`);
   const root = tmp(t);
   git(root, "init", "-q");
   excludeOutbox(root);

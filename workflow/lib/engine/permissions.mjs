@@ -12,7 +12,7 @@ import fs from "node:fs";
 import os from "node:os";
 import { waitMsOf } from "./asktimeout.mjs";
 import { rolePolicy } from "../policy.mjs";
-import { kitReadPaths } from "../skills.mjs";
+import { globalNpmRoot, kitReadPaths } from "../skills.mjs";
 import { listRuns, readRun, transition, updateRun } from "./runs.mjs";
 import { enqueue } from "./signals.mjs";
 import { appendEvent } from "./store.mjs";
@@ -31,7 +31,19 @@ function defaultBranchOf(repo) {
 // The host facts the broker and the policy compiler need but never read themselves (they do no IO): the home
 // directory, the repository's default branch and a disk check for a worktree's installed bins. Spread it into the
 // ctx of every decide() call, before the run's own values.
-export const hostContext = (repo) => ({ home: os.homedir(), defaultBranch: defaultBranchOf(repo), binExists: (p) => fs.existsSync(p) });
+// Also: the read-only directories (the global npm root) and the realpath check the broker applies to a path in them.
+const realpathOrNull = (p) => {
+  try {
+    return fs.realpathSync(p);
+  } catch (e) {
+    ignore("a missing path has no real path: not readable", e);
+    return null;
+  }
+};
+export const hostContext = (repo) => {
+  const npmRoot = globalNpmRoot();
+  return { home: os.homedir(), defaultBranch: defaultBranchOf(repo), binExists: (p) => fs.existsSync(p), readOnly: npmRoot ? [npmRoot] : [], realpath: realpathOrNull };
+};
 
 // The run a request belongs to: by run id, else by the agent id of its backend handle.
 export function runFor(dir, { run = null, agentId = null } = {}) {

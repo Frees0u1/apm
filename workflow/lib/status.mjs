@@ -82,15 +82,24 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
   return { prs, blocked, ready, waiting, open, unanswered };
 }
 
-// The overseer's summary: what needs whom.
-export function summarize(s) {
+// The overseer's summary: what needs whom. queue: the merge queue record (engine/merge.mjs); with it, a PR is under
+// "Your review" only when its entry waits on the maintainer (approval, or an answer), not on the verifier, CI or the
+// implementer. A PR without an entry (a draft design, no record yet) keeps the rule without a record.
+export function summarize(s, { queue = null } = {}) {
+  const entries = new Map((queue?.prs || []).map((e) => [e.pr, e]));
+  const yours = (p) => {
+    // An entry judges only the head it was written for, and an `unknown` one (cut comments) judged nothing.
+    const e = entries.get(p.number);
+    if (!e || e.stage === "unknown" || e.head !== p.headSha) return true;
+    return ["awaiting-approval", "stale-approval"].includes(e.stage) || Boolean(e.needsYou);
+  };
   const toAct = [
     ...s.prs.filter((p) => p.signal).map((p) => ({ kind: "pr", number: p.number, issue: p.issue, signal: p.signal.action, at: p.signal.at })),
     ...s.blocked.filter((b) => b.signal || b.reply).map((b) => ({ kind: "issue", number: b.number, issue: b.number, signal: b.signal?.action || "unblock", at: b.signal?.at || b.reply })),
   ];
   return {
     toAct,
-    awaitingReview: s.prs.filter((p) => !p.signal && !p.working).map((p) => ({ number: p.number, issue: p.issue, title: p.title, draft: p.isDraft })),
+    awaitingReview: s.prs.filter((p) => !p.signal && !p.working && yours(p)).map((p) => ({ number: p.number, issue: p.issue, title: p.title, draft: p.isDraft })),
     blocked: s.blocked.filter((b) => !b.signal && !b.reply).map((b) => ({ number: b.number, title: b.title, buried: b.buried })),
     unanswered: s.unanswered,
     readyQueue: s.ready.length,

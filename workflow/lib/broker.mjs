@@ -8,10 +8,10 @@
 import path from "node:path";
 import { grantCovers } from "./config/store.mjs";
 import { allows, lookup } from "./manifest.mjs";
-import { SAFE_ENV, fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
+import { fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
 import { FORBIDDEN_UNLESS_GRANTED } from "./policy.mjs";
 import { toolsFor } from "./providers/index.mjs";
-import { DENY_HINTS, KIT_RULES, firstRule, invariant, runs, withoutWrappers } from "./rules.mjs";
+import { DENY_HINTS, HARMLESS_EDITOR, KIT_RULES, PROGRAM_ENV, UNREADABLE_COMMAND, firstRule, invariant, optionCommands, runs, withoutWrappers } from "./rules.mjs";
 
 // Whether a grant or "Always allow" may use a glob for this line: only a plain one-command line, never one that
 // joins or hides commands.
@@ -27,7 +27,7 @@ const isPlain = (cmd) => {
 const SPAWN_AGENT = /^(?:(?:npx|bunx|pnpm\s+dlx|yarn\s+dlx)(?:\s+-[^\s]+(?:\s+[^\s]+)?)*\s+)?(?:\S*\/)?(claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)(?:\s|$)/;
 // The same names anywhere in a line the parser could not read (a substitution, an unknown wrapper): only used there,
 // so a read command searching for the word is not mistaken for a spawn.
-const SPAWN_AGENT_TEXT = /(?:^|[\s;&|(`])(?:\S*\/)?(claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)(?=$|[\s);&|`])/;
+const SPAWN_AGENT_TEXT = /(?:^|[\s;&|(`!])(?:\S*\/)?(claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)(?=$|[\s);&|`])/;
 
 // Programs that never run their quoted arguments as commands. Any other program (tmux, screen, watch, a shell) may,
 // so a line with one is scanned raw, and so is a multi-line or unparsed line (a `#` comment or a heredoc body can
@@ -35,7 +35,8 @@ const SPAWN_AGENT_TEXT = /(?:^|[\s;&|(`])(?:\S*\/)?(claude|codex|agy|antigravity
 const DATA_PROGRAMS = new Set(["sed", "git", "gh", "echo", "printf"]);
 
 function spawnText(line, units) {
-  const data = !line.includes("\n") && units.every((u) => u.kind === "command" && !u.unparsed && DATA_PROGRAMS.has(u.words[0]));
+  // A unit that runs a command the broker cannot read (`gh alias set x -` takes it from stdin) makes any quoted text of the line code.
+  const data = !line.includes("\n") && !units.some((u) => u.rawScan) && units.every((u) => u.kind === "command" && !u.unparsed && DATA_PROGRAMS.has(u.words[0]));
   // The raw scan reads quote characters as spaces, so a name right after a quote (`watch "claude ..."`) still matches.
   return SPAWN_AGENT_TEXT.test(data ? unquoted(line) : line.replace(/['"]/g, " ")) || SPAWN_IN_CODE.test(line);
 }
@@ -156,18 +157,28 @@ export function apmFlowCommand(cmd) {
 // The run's own Claude project directory (~/.claude/projects/<worktree path with / and . as ->): its tool-results files
 // hold the output of its own earlier tool calls, which the agent may read again.
 export const ownProjectDir = (ctx) => (ctx.worktree && ctx.home ? path.join(ctx.home, ".claude", "projects", ctx.worktree.replace(/[/.]/g, "-")) : null);
-const readable = (p, ctx) => {
+// ctx.readOnly: directories a read may name but a script may not run from, a path may not be loaded from (NODE_PATH) and
+// that may hold symlinks to anywhere (the global npm root): a path there must have no `..` and, by ctx.realpath (the
+// caller's disk check; without it nothing there is readable), must resolve to a file inside the same directory.
+const readableIn = (file, p, ctx) => (ctx.readOnly || []).some((d) => {
+  if (!inside(file, d) || !ctx.realpath || p.split("/").includes("..")) return false;
+  const real = ctx.realpath(file);
+  const root = ctx.realpath(d);
+  return !!real && !!root && inside(real, root);
+});
+const readable = (p, ctx, { readOnly = true } = {}) => {
   const own = ownProjectDir(ctx);
   const dirs = [ctx.worktree, ctx.repo, ctx.state, own, ...(ctx.kit || [])].filter(Boolean);
-  if (!dirs.length) return false;
+  if (!dirs.length && !(readOnly && ctx.readOnly?.length)) return false;
   if (expands(p)) return false;
   // `~` and `~/x` are the home directory (ctx.home), as the shell expands them; `~user` is not.
+  const raw = p;
   if (p.startsWith("~")) {
     if (!ctx.home || !(p === "~" || p.startsWith("~/"))) return false;
     p = path.join(ctx.home, p.slice(1));
   }
   const file = path.resolve(ctx.worktree || ctx.repo || ctx.state, p);
-  return dirs.some((d) => inside(file, d));
+  return dirs.some((d) => inside(file, d)) || (readOnly && readableIn(file, raw, ctx));
 };
 // The arguments of a read command that may be paths: every word but the command itself, quotes removed; an option
 // that carries a value (`--file=x`, `-f/etc/x`) contributes that value.
@@ -248,10 +259,37 @@ export function classify(req, ctx = {}) {
   return classifyPart(tree, ctx);
 }
 
+// Variables that change how code is loaded or which program runs: a `NAME=value` in front of a command never keeps the
+// command's own decision (PROGRAM_ENV names are judged apart: only a harmless editor passes).
+const LOADER_ENV = new RegExp(`^(?:${[
+  "PATH", "NODE_OPTIONS", "LD_.*", "DYLD_.*", "BASH_ENV", "ENV", "BASH_FUNC_.*", "IFS", "CDPATH", "PROMPT_COMMAND", "PS4", "HOME", "SHELL", "XDG_.*", "GNUPGHOME",
+  "PYTHON.*", "PERL5.*", "PERLLIB", "RUBY.*", "GEM_.*", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "JAVA_HOME", "GOFLAGS", "GOTOOLCHAIN", "RUSTC_WRAPPER", "RUSTFLAGS",
+  "RUSTC", "CARGO_.*", "RUSTUP_.*", "CC", "CXX", "CPP", "LD", "AR", "AS", "NM", "MAKE", "MAKEFLAGS", "MFLAGS", "CONFIG_SHELL", "ZDOTDIR",
+  "LESSOPEN", "LESSCLOSE", "MANPAGER", "BROWSER", "OPENSSL_CONF", "NLSPATH", "LOCPATH", "RIPGREP_CONFIG_PATH", "GREP_OPTIONS",
+  "NODE_REDIRECT_WARNINGS", "NODE_V8_COVERAGE", "NODE_COMPILE_CACHE",
+  // The names the identity wrappers and the agent-session check read, and the gh and GitHub credentials and settings.
+  "GIT_.*", "GH_.*", "GITHUB_.*", "APM_(?!KEEP_BUILD$).*", "PASEO_.*", "CLAUDE.*", "CODEX_.*", "ANTIGRAVITY_.*",
+].join("|")})$|^npm_config_`, "i");
+// `$PWD` is the worktree while no part of the line changes directory (ctx.staysPut, from unitsOf).
+const withPwd = (v, ctx) => (ctx.staysPut && ctx.worktree ? v.replace(/\$\{PWD\}|\$PWD(?![A-Za-z0-9_])/g, ctx.worktree) : v);
+// Whether a `NAME=value` in front of a command only sets data. A harmless editor (`GIT_EDITOR=true`) is data. NODE_PATH
+// is data when every `:`-separated entry is a readable directory (not a read-only one: node loads code from it). Any
+// other value may not expand, except `$PWD`, and a value that is a path (starts with `/` or `.`, has a `..` segment or a
+// `~`) must lie in the worktree: a name the list does not know may still hold a program or an output file.
+const dataEnv = (e, ctx) => {
+  if (PROGRAM_ENV.test(e.name)) return HARMLESS_EDITOR.test(e.value.trim());
+  if (LOADER_ENV.test(e.name)) return false;
+  const value = withPwd(e.value, ctx);
+  if (e.name === "NODE_PATH") return value.split(":").every((d) => d !== "" && readable(d, ctx, { readOnly: false }));
+  if (expands(value)) return false;
+  const pathLike = /^[/.]/.test(value) || value.includes("~") || value.split("/").includes("..");
+  return !pathLike || value === "/dev/null" || (!!ctx.worktree && !value.includes("~") && inside(path.resolve(ctx.worktree, value), ctx.worktree));
+};
+
 // Whether a simple command of a parsed line hides or writes something the broker cannot see: a substitution, a brace
 // expansion, a variable that changes how it runs, a file written or a file read from outside.
 const unsafePart = (part, ctx, { treeWrites = false } = {}) =>
-  part.hasSubstitution || part.hasBrace || part.env.some((e) => !SAFE_ENV.test(e.name) || expands(e.value)) ||
+  part.hasSubstitution || part.hasBrace || part.env.some((e) => !dataEnv(e, ctx)) ||
   (treeWrites ? !writesIntoTree(part, ctx) : fileWrites(part).length > 0) || fileReads(part).some((r) => !readable(r.target, ctx));
 // Whether every file the part writes (its redirects) lies in the run's worktree.
 const writesIntoTree = (part, ctx) => fileWrites(part).length === 0 || (!!ctx.worktree && fileWrites(part).every((r) => !r.target.includes("~") && !expands(r.target) && inside(path.resolve(ctx.worktree, r.target), ctx.worktree)));
@@ -259,7 +297,27 @@ const writesIntoTree = (part, ctx) => fileWrites(part).length === 0 || (!!ctx.wo
 // One simple command: its words as the shell runs them (git's safe global options removed) and what it is, or null.
 // A read whose output goes to a file in the worktree (`gh pr view 1 --json body --jq .body > .apm/tmp/body.md`) is a
 // write there; `redirect` lets a role without `write` wait for the maintainer as before instead of being denied.
+// Whether a command string (the value of a git or gh option that runs a program) starts a provider CLI.
+function spawnsAgent(cmd) {
+  const tree = parseCommand(cmd);
+  if (!tree) return SPAWN_AGENT_TEXT.test(cmd) || SPAWN_IN_CODE.test(cmd);
+  return simples(tree).some((s) => runs(s.words).some((w) => SPAWN_AGENT.test(w.join(" ")))) || SPAWN_IN_CODE.test(cmd);
+}
+
+// A provider CLI asked only for its version or help: the bare provider name and exactly one such argument. A path
+// (`./codex`) or a package runner (`npx codex`) is not this form: it may be any binary, or one that is downloaded.
+const PROVIDER_NAME = /^(?:claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)$/;
+// Option forms only: a bare `help` or `version` is a prompt or a directory for most of these CLIs (`claude help`, `opencode help`).
+const PROVIDER_INFO_ARG = /^(?:--version|-V|--help|-h)$/;
+const providerInfoQuery = (words) => words.length === 2 && PROVIDER_NAME.test(words[0]) && PROVIDER_INFO_ARG.test(words[1]);
+
 function classifyPart(part, ctx) {
+  // git and gh options that run a command (rebase --exec, alias '!…', core.editor, ...) are judged by that command: a
+  // provider is a spawn-agent, anything else is unclassified, so no rule allows it.
+  const opts = optionCommands(withoutWrappers(part.words), part.env);
+  if (opts.length) return opts.some(spawnsAgent) ? { cap: "spawn-agent" } : null;
+  // `codex --version` starts no agent: a read, as long as the part has nothing else (a redirect, a variable, a substitution, a brace).
+  if (providerInfoQuery(part.words) && !part.env.length && !part.redirects.length && !part.hasSubstitution && !part.hasBrace) return { cap: "read" };
   const writes = fileWrites(part).length > 0;
   if (unsafePart(part, ctx, { treeWrites: true })) return null;
   const git = stripGitGlobals(withoutWrappers(part.words));
@@ -299,6 +357,8 @@ function classifyWords(cmd, ctx, words = null) {
   for (const c of configured) if (typeof c === "string" && c && (cmd === c || cmd.startsWith(`${c} `))) return { cap: "test" };
   for (const v of Array.isArray(ctx.verification) ? ctx.verification : []) if (typeof v?.command === "string" && v.command && verificationRe(v.command).test(cmd)) return { cap: "test" };
   if (sedPrint(words || cmd.split(/\s+/))) return pathWords(cmd, words).every((w) => readable(w, ctx)) ? { cap: "read" } : null;
+  // `cd`, `cd -`, `cd -P`, `cd --`: home or the previous directory, not a readable directory.
+  if (/^cd(?: |$)/.test(cmd) && !cdTarget(words || cmd.split(/\s+/))) return null;
   for (const [re, cap] of CLASSIFIERS) {
     if (!re.test(cmd)) continue;
     const c = cap === "gh-api" ? ghApiCap(cmd) : cap;
@@ -361,21 +421,38 @@ const kitScript = (w, ctx) => {
   // A skills directory only: the kit's own package (also a kit read path) holds apm-flow and its scripts, judged elsewhere.
   return !!p && p.split(path.sep).includes("skills") && (ctx.kit || []).some((d) => inside(p, d));
 };
+// The directory a `cd`/`pushd` goes to: its first word that is not an option or `--`; `-` (the previous directory) or none
+// (home) is not a known target, so null.
+const cdTarget = (words) => {
+  const t = words.slice(1).find((w) => w !== "--" && !(w.startsWith("-") && w !== "-"));
+  return t && t !== "-" ? t : null;
+};
+// A word that is the argument of an interpreter's `-c`/`-e`, or the program of `awk`/`jq`, is code, not a path: the
+// whole-line text scan reads it.
+const inlineCode = (words, i) => i > 0 && (/^(?:-[A-Za-z]*[ce]|--(?:eval|command))$/.test(words[i - 1]) ||
+  (/^(?:awk|gawk|mawk|jq)$/.test(path.basename(words[0])) && i === words.findIndex((w, k) => k > 0 && !w.startsWith("-"))));
 function isLocal(part, all, ctx) {
   if (!ctx.worktree || !all.length || part.hasSubstitution || part.hasBrace) return false;
-  if (part.env.some((e) => !SAFE_ENV.test(e.name) || expands(e.value))) return false;
+  // After a `cd` out of the worktree a relative word no longer names a worktree path (ctx.leaves, from unitsOf).
+  if (ctx.leaves) return false;
+  if (part.env.some((e) => !dataEnv(e, ctx))) return false;
   let words = localProgram(all, ctx);
   if (!words) return false;
+  // `cd`, `cd -`, `cd -P` and `popd` leave for a directory the broker cannot see (home, the previous one).
+  if (/^(?:cd|pushd|popd)$/.test(words[0]) && !cdTarget(words)) return false;
   // `$PWD` is the worktree while no part of the line changes directory (ctx.staysPut, from unitsOf).
   if (ctx.staysPut) words = words.map((w) => w.replace(/\$\{PWD\}|\$PWD(?![A-Za-z0-9_])/g, ctx.worktree));
   const inTree = (w) => w === "/dev/null" || (!w.includes("~") && !expands(w) && inside(path.resolve(ctx.worktree, w), ctx.worktree));
   const script = INTERPRETER.test(path.basename(words[0])) ? words.slice(1).findIndex((w) => !w.startsWith("-")) + 1 : 0;
   for (const [i, w] of words.entries()) {
     if (i === 0) continue;
-    if (/\s/.test(w)) continue; // inline code (`-c "..."`, `-e '...'`): the text scan reads it
+    if (inlineCode(words, i)) continue; // inline code (`-c "..."`, `-e '...'`): the text scan reads it
     if (i === script && kitScript(w, ctx)) continue;
     if (w.includes("~") || expands(w)) return false;
     if ((w.includes("/") || w.startsWith(".")) && !w.startsWith("-") && !inTree(w)) return false;
+    // The value of `key=value` or `--opt=value` is a path too (`of=/etc/hosts`, `DESTDIR=/`).
+    const eq = w.indexOf("=");
+    if (eq > 0 && /^[/.]/.test(w.slice(eq + 1)) && !inTree(w.slice(eq + 1))) return false;
   }
   return fileWrites(part).every((r) => inTree(r.target)) && fileReads(part).every((r) => inTree(r.target) || readable(r.target, ctx));
 }
@@ -412,13 +489,51 @@ function outsideRead(words, ctx) {
   return pathWords(cmd, words).some((w) => plain.has(w) && knownOutside(w, ctx));
 }
 
+// Programs whose target is implicit (a system service, a package manager, a user's crontab or defaults): they carry no
+// path word to judge, so a pending one is never settled by unattended-allow. Package managers and `git config` are
+// system-wide only with `-g`/`--global`/`--system`.
+const SYSTEM_PROGRAM = /^(?:sudo|su|doas|osascript|launchctl|systemctl|kill|pkill|killall|shutdown|reboot|brew|apt|apt-get|yum|dnf|port|pip|pip3|pipx|gem|crontab|defaults|security|chsh|diskutil|mkfs)$/;
+const GLOBAL_PROGRAM = /^(?:npm|pnpm|yarn|bun|git|cargo|go)$/;
+const GLOBAL_FLAG = /^(?:-g|--global|--system)$/;
+// A path word the run may name when a command writes: inside the worktree (or /dev/null), nothing that expands.
+const inTree = (w, ctx) => w === "/dev/null" || (!w.includes("~") && !expands(w) && inside(path.resolve(ctx.worktree, w), ctx.worktree));
+// Whether a simple command names something the broker cannot place inside the run's worktree, so that unattended-allow
+// does not settle it: a brace word or a substitution it cannot read, a write redirect outside the worktree, a read
+// redirect that is not readable, a line that changed directory out of the worktree (ctx.leaves), a `cd` with no known
+// target, a program with an implicit target, and, for a command that is not a plain read, a path word (also an option's
+// or `key=`'s value, quoted or not) that is not inside the worktree or that expands. A plain read may name any readable
+// path and keeps its `$VAR` paths; one that names a path outside every readable directory escapes too (the role's
+// `read-outside` rule denies it, but setup and the overseer have none).
+function escapes(part, ctx) {
+  if (part.hasBrace || part.hasSubstitution || ctx.leaves) return true;
+  if (fileWrites(part).some((r) => !inTree(r.target, ctx)) || fileReads(part).some((r) => !readable(r.target, ctx))) return true;
+  const words = withoutWrappers(part.words);
+  if (!words.length) return false;
+  const cmd = words.join(" ");
+  // `sed -i`, `sort -o` and the like write: they are not plain reads here.
+  if (PLAIN_READS.test(words[0]) && !READ_UNSAFE.test(cmd) && !SORT_WRITE.test(cmd) && (words[0] !== "sed" || sedPrint(words))) return outsideRead(words, ctx);
+  if (/^(?:cd|pushd|popd)$/.test(words[0]) && !cdTarget(words)) return true;
+  const prog = path.basename(words[0]);
+  if (SYSTEM_PROGRAM.test(prog) || (GLOBAL_PROGRAM.test(prog) && words.some((w) => GLOBAL_FLAG.test(w)))) return true;
+  const args = words.filter((w, i) => !inlineCode(words, i));
+  const values = pathWords(args.join(" "), args);
+  for (const w of args.slice(1)) if (!w.startsWith("-") && w.includes("=")) values.push(w.slice(w.indexOf("=") + 1));
+  return values.some((w) => (w.includes("/") || w.startsWith(".") || w.startsWith("~") || expands(w)) && !inTree(w, ctx));
+}
+
 export function unitsOf(req, ctx) {
   const dirs = { worktree: ctx.worktree, scratch: ctx.worktree ? path.join(ctx.worktree, ".apm") : null };
   if (req.kind === "command") {
     const tree = parseCommand(expandLoop(req.command) ?? req.command);
-    if (!tree) return [{ kind: "command", words: req.command.split(/\s+/), cmd: req.command, c: null, unsafe: true, unparsed: true }];
+    if (!tree) return [{ kind: "command", words: req.command.split(/\s+/), cmd: req.command, c: null, unsafe: true, unparsed: true, escapes: true }];
     const parts = simples(tree);
-    ctx = { ...ctx, staysPut: !parts.some((p) => /^(?:cd|pushd|popd)$/.test(p.words[0])) };
+    // A `cd` out of the worktree (to home, `-`, a path outside, one that expands) makes every relative word of the line
+    // name something else: no part of it is local or stays inside.
+    const leaves = parts.some((p) => {
+      const w = withoutWrappers(p.words);
+      return /^(?:cd|pushd|popd)$/.test(w[0]) && (w[0] === "popd" || !cdTarget(w) || !ctx.worktree || !inTree(cdTarget(w), ctx));
+    });
+    ctx = { ...ctx, staysPut: !parts.some((p) => /^(?:cd|pushd|popd)$/.test(p.words[0])), leaves };
     return parts.map((part) => {
       const bad = unsafePart(part, ctx);
       const git = bad ? null : stripGitGlobals(part.words);
@@ -428,23 +543,21 @@ export function unitsOf(req, ctx) {
       const args = words.slice(1).filter((w) => !w.startsWith("-"));
       const inScratch = (w) => !w.includes("~") && !expands(w) && inside(path.resolve(ctx.worktree, w), dirs.scratch);
       const media = !bad && !!dirs.scratch && args.length > 0 && (["mkdir", "rm"].includes(words[0]) ? args.every(inScratch) : ["cp", "mv"].includes(words[0]) && inScratch(args.at(-1)) && args.slice(0, -1).every((w) => readable(w, ctx)));
+      const opts = optionCommands(withoutWrappers(part.words), part.env);
       // The whole-line text scans below read the raw line, which does not show the words a brace word expands to.
-      const local = !c && !media && !part.braced && isLocal(part, withoutWrappers(part.words), ctx);
-      const outside = !bad && !!git && !c && !local && !media && outsideRead(withoutWrappers(words), ctx);
-      // A plain read, or any command with a redirect target, whose brace word the broker could not expand: it may name
-      // any path, so unattended-allow does not settle it.
-      const braceRead = !!part.hasBrace && (!!part.braceTarget || PLAIN_READS.test(withoutWrappers(part.words)[0] ?? ""));
-      return { kind: "command", braceRead, words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), unsafe: (bad || !git) && !local };
+      const local = !c && !media && !part.braced && !opts.length && isLocal(part, withoutWrappers(part.words), ctx);
+      const outside = !bad && !!git && !c && !local && !media && !opts.length && outsideRead(withoutWrappers(words), ctx);
+      return { kind: "command", escapes: !ctx.worktree || escapes(part, ctx), words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), envCmds: optionCommands([], part.env), rawScan: opts.includes(UNREADABLE_COMMAND), unsafe: (bad || !git || opts.length > 0) && !local };
     });
   }
   if (req.kind === "read") {
     const c = classify(req, ctx);
-    return [{ kind: "read", path: req.path, readable: readable(req.path ?? ".", ctx), outside: !c && !!req.path && knownOutside(req.path, ctx), c, cap: c?.cap }];
+    return [{ kind: "read", path: req.path, readable: readable(req.path ?? ".", ctx), outside: !c && !!req.path && knownOutside(req.path, ctx), escapes: !c, c, cap: c?.cap }];
   }
   if (req.kind === "edit") {
     const file = req.path ? path.resolve(ctx.worktree || "/", req.path) : null;
     const c = classify(req, ctx);
-    return [{ kind: "edit", path: req.path, inWorktree: !!file && inside(file, ctx.worktree), c, cap: c?.cap }];
+    return [{ kind: "edit", path: req.path, inWorktree: !!file && inside(file, ctx.worktree), escapes: !c, c, cap: c?.cap }];
   }
   if (req.kind === "sub_agent") return [{ kind: "sub_agent", ...req, cap: "spawn-agent", c: { cap: "spawn-agent" } }];
   return [{ kind: req.kind, ...req, c: null }];
@@ -500,12 +613,12 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
   // Agent creation (sub_agent or nested provider CLI spawn-agent) is exempt from unattended-allow.
   const isAgentSpawn = worst?.cap === "spawn-agent" || units.some((u) => u.kind === "sub_agent" || u.cap === "spawn-agent" ||
     (u.kind === "command" && (u.unsafe || u.unparsed) && req.kind === "command" && spawnText(req.command, units)) ||
-    (u.kind === "command" && runs(u.words).some((w) => SPAWN_AGENT.test(w.join(" ")))));
+    (u.kind === "command" && runs(u.words).some((w) => SPAWN_AGENT.test(w.join(" ")) && !(u.c?.cap === "read" && providerInfoQuery(w)))));
   // A spawn the classifier could not name (a substitution) is still denied for a role whose rules deny spawning.
   if (isAgentSpawn && worst?.decision === "pending" && (KIT_RULES[run.role] || []).some((r) => r.match === "spawn-agent" && r.decision === "deny")) {
     return out("deny", "rule:spawn-agent");
   }
-  if (worst?.decision === "pending" && ctx.unattended && !isAgentSpawn && !units.some((u) => u.braceRead)) return out("approve", "unattended-allow", { cap: worst.cap, tier: 3 });
+  if (worst?.decision === "pending" && ctx.unattended && !isAgentSpawn && !units.some((u, i) => u.escapes && ds[i].decision === "pending")) return out("approve", "unattended-allow", { cap: worst.cap, tier: 3 });
   if (worst) return out(worst.decision, worst.rule, { cap: worst.cap, tier: worst.tier });
   return out("approve", [...new Set(ds.map((d) => d.rule))].join(" + "), { cap: ds[0].cap, tier: Math.max(...ds.map((d) => d.tier)) });
 }

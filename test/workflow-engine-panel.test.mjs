@@ -199,6 +199,20 @@ test("panel: a PR with a pass verdict waits for approval; a PendingReview PR wit
   assert.deepEqual(p.noVerdict.map((x) => x.pr), [144]);
 });
 
+test("panel: with a merge queue record, toApprove lists only the PRs the maintainer's approval holds back", (t) => {
+  const { dir, store, config } = setup(t);
+  const pr = (number, labels) => ({ number, title: `P${number}`, isDraft: false, headRefName: "x", headRefOid: "c".repeat(40), labels: labels.map((name) => ({ name })), reviewDecision: "", comments: [] });
+  const approved = { ...pr(3, ["PendingReview"]), reviewDecision: "APPROVED" };
+  writeJson(path.join(dir, "snapshot.json"), { v: 1, at: new Date(T0).toISOString(), issues: [], prs: [pr(1, ["Verdict:Pass"]), pr(2, ["Verdict:Pass"]), approved, pr(4, ["Verdict:Pass"]), pr(5, ["Verdict:Pass"])] });
+  const h = "c".repeat(40);
+  writeJson(path.join(dir, "merge-queue.json"), { v: 1, at: new Date(T0).toISOString(), prs: [
+    { pr: 1, head: h, stage: "awaiting-approval" }, { pr: 2, head: h, stage: "waiting" }, { pr: 3, head: h, stage: "stale-approval" },
+    { pr: 4, head: "d".repeat(40), stage: "waiting" }, { pr: 5, head: h, stage: "unknown" },
+  ] });
+  // 3: GitHub's APPROVED (a stale approval) does not hide it; 4: an entry for another head and 5: an unknown one fall back to the verdict label.
+  assert.deepEqual(panelState({ config, dir, store, now: T0 }).toApprove.map((x) => x.pr), [1, 3, 4, 5]);
+});
+
 test("panel: a PR whose verifier job is queued stays listed with the queue reason", (t) => {
   const { dir, store, config } = setup(t);
   writeJson(path.join(dir, "snapshot.json"), {
