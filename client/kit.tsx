@@ -200,13 +200,15 @@ export function InlineError({ text, onRetry }: { text: string; onRetry?(): void 
 }
 
 // A small label with a count, a state dot or a check: tags, filters, status. `selected` fills it.
-export function Chip(p: { label: string; dot?: string; check?: boolean; count?: number; selected?: boolean }) {
+// `icon` (an icon name) and `tone` (a status color) make a result chip: the icon and the word carry the meaning, the color only backs it.
+export function Chip(p: { label: string; dot?: string; check?: boolean; count?: number; selected?: boolean; icon?: string; tone?: string }) {
   const { c } = useUi();
-  const fg = p.selected ? c.surface0 : c.foreground;
+  const fg = p.selected ? c.surface0 : p.tone ?? c.foreground;
   return (
     <View style={{ height: 20, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: space[2], borderRadius: radius.pill, borderWidth: 1, borderColor: p.selected ? "transparent" : c.border, backgroundColor: p.selected ? c.foreground : c.surface2 }}>
       {p.dot ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: p.dot }} /> : null}
       {p.check ? <Icon name="Check" size={11} color={fg} /> : null}
+      {p.icon ? <Icon name={p.icon} size={11} color={fg} /> : null}
       <Text style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: fg }}>{p.label}</Text>
       {p.count !== undefined ? <Text style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: p.selected ? fg : c.foregroundMuted, fontVariant: TABULAR }}>{p.count}</Text> : null}
     </View>

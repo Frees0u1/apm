@@ -380,9 +380,26 @@ The columns are fixed: **To review / Revise / Working / Pending merge** (issues 
 
 The verdict is the PR's `Verdict:Pass` or `Verdict:Fail` label (both at once count as fail). The workflow sets it from the verifier's trusted report and keeps it to the head commit the report names, clearing it when the head moves (`workflow/lib/verdict.mjs`), so the board reads labels only and makes no extra request. Drafts, `Blocked` and an accepted design (`PendingDesign` on a ready PR) are not moved by a verdict.
 
-They are 304 wide; the extra width over Tasks is because the summary expands inline. Headers, gaps, state color families (To review purple, Revise amber, Working green, Pending merge cyan; 1.1.1) and the compact pill switcher work as in Tasks. PR cards are not draggable.
+The columns above decide where a PR sits; the Reviews view shows them as a list in three sections (issue #293, the "Design direction" Reviews views): **Waits on you** (To review), **Agents revising** (Revise, then Working) and **Merging** (Pending merge). Sections are in that order, show a count, fold on `glide` (a chevron turns on `snap`) and are left out when empty; an empty list says "No pull requests". The `reviewSections` helper in `client/format.ts` is the mapping. Rows are not draggable. Pressing a row, or its **Review** button, opens the review sheet (2.3.2).
 
-#### 2.3.1 PR card
+#### 2.3.1 PR row
+
+The list has a header row (Pull request, Agent, Checks, Verifier, Updated). A row is 52 high (64 on compact) with a hairline divider and enters on `glide`.
+
+| Element | Spec |
+| --- | --- |
+| State icon | `CircleDot` (waits on you), `CircleDashed` (revising), `GitMerge` (merging), `OctagonAlert` in `statusDanger` for a blocked PR; 16. |
+| Title | `#231` (`owner/name#231` with several repositories) in muted tabular text, then the title, 14/500, one line (two on compact). Pressing it opens the sheet. Under it, 12 muted: the "Needed" preview of a blocked PR, else the progress line (its detail is the hover text). |
+| Flags | **Manual** badge, the stage chip (**Code review**, **Design review**, **Coding**, **Designing**, **Draft**, **Waiting on maintainer**; outlined, 12/600), "Your PR" and "You requested changes" as 12/500 muted. On compact they sit under the title. |
+| Agent | The agent avatars (`AgentRow`); hidden on compact. |
+| Checks | A chip with an icon and a word: `CircleCheck` **Passed** (`statusSuccess`), `CircleX` **Failed** (`statusDanger`), `CircleDashed` **Running** (`statusWarning`); omitted with no checks. |
+| Verifier | A chip with an icon and a word on code reviews in Waits on you and Agents revising: `ShieldCheck` **Pass**, `ShieldX` **Fail**, `Shield` **None**; none for a design review or in a repository without verdict labels. |
+| Updated | The age, 12 muted, tabular; hidden on compact. |
+| Action | One button, right-aligned: **Review** (`primary`) where the maintainer can act (all design reviews; code reviews except their own PRs in a repository with no approve comment), **Open agent** (quiet) on a PR whose agent is live, **Open** (quiet) otherwise. On compact the chips and the action share the second line, so neither is ever hidden. |
+
+A blocked PR is drawn in the Blocked color family. The state-label pill moves into the sheet, where it shows in Agents revising and in Waits on you when the label is not `PendingReview` or `PendingDesign`.
+
+#### 2.3.1a Former PR card
 
 | Element | Spec |
 | --- | --- |
@@ -390,10 +407,12 @@ They are 304 wide; the extra width over Tasks is because the summary expands inl
 | Title | 14/500, max 3 lines, link to the PR. |
 | Meta line 1 | `#231 · dev-bot · 2h`, 12/500 muted, tabular. |
 | Meta line 2 | Stage chip, then "Your PR" and "You requested changes" (To review only) as 12/500 muted text, then the state-label pill, then checks. The stage chip says what the PR waits on or what is being done: **Code review** / **Design review** in To review, **Coding** / **Designing** (draft) in Working for a PR with a state label other than the repository's blocked label (`Blocked` by default, whose pill says it), **Draft** for an unlabeled draft and no chip for an unlabeled open PR, **Waiting on maintainer** for a blocked PR, none in Pending merge (the engine merges an approved head). It is outlined (1px `border`, no fill), radius 4, padding 0×6, 12/600 `foreground`, so it reads before the muted pill. After the stage chip, a code review (not a draft) in To review or Revise shows its verdict as a shield icon at 16, `ShieldCheck` in `statusSuccess` ("Verification passed"), `ShieldX` in `statusDanger` ("Verification failed") or `Shield` in `foregroundMuted` ("No verdict"), and no shield in a repository that lists no verdict labels; the quoted words are its accessible label (role image) and hover text, so the verdict never relies on color alone. The state-label pill shows in Working and Revise (still `PendingReview`, or `Working` once an agent revises it), and in To review when the label is not `PendingReview` or `PendingDesign` (a revised PR still labeled `Working`); elsewhere the column already says it; it takes the chip and muted tones of its own state, not the column's (a revised PR in To review still reads as Working), else `surface2`, radius 4, padding 0×6, 12/500 muted. Checks are an icon at 14 plus a word at 12/500 in the status color: `CircleCheck` + "Checks passed" (`statusSuccess`), `CircleX` + "Checks failed" (`statusDanger`), `CircleDashed` + "Checks running" (`statusWarning`). With no checks the element is omitted, and the line too if both parts are absent. |
-| Actions row | Right-aligned, gap 8. **Summary** is a quiet button: 13/500 muted, `ChevronDown`/`ChevronUp` 14, `aria-expanded`. **Approve** is secondary: `surface2` fill, 13/600 `foreground`, `Check` 14, height 32 (44 touch), radius 6. In To review the action is **Approve** on a code review and **Accept** on a design review, with the same style. Revise, Working and Pending merge cards show only Summary. |
+| Actions row | (Replaced by the row action and the review sheet.) Right-aligned, gap 8. **Summary** is a quiet button: 13/500 muted, `ChevronDown`/`ChevronUp` 14, `aria-expanded`. **Approve** is secondary: `surface2` fill, 13/600 `foreground`, `Check` 14, height 32 (44 touch), radius 6. In To review the action is **Approve** on a code review and **Accept** on a design review, with the same style. Revise, Working and Pending merge cards show only Summary. |
 | Summary | Inline below the actions (2.3.3). |
 
-#### 2.3.2 Approve in two steps
+#### 2.3.2 Review sheet and approve in two steps
+
+The review sheet (the kit `Sheet`) holds everything the old card did. Its title is the PR title and reference. Top to bottom: the agents, author and age, the Manual badge, stage chip, "Your PR", "You requested changes" and the state pill; a facts box (**Checks**, **Verifier** and **Changes**, each with its icon and word); the summary (2.3.3); then the actions row: **Take over manually** / **Hand back to APM**, **Open on GitHub** and **Approve** or **Accept**. It reads from the live list, so it follows the PR while open. Retry, the stale-head errors and the 5s auto-cancel below work as they did on the card; the confirm notice and button label grow from the pressed button on `glide`. On success the toast names the result, a `CircleCheck` pops in the sheet (`pop`; at once under reduce motion), and the sheet closes after about 0.8s. Nothing waits on that animation: the lists refetch immediately.
 
 1. **Approve** pins the 7-character head SHA (from `pr.headSha`, or `summary.headSha` when loaded) and enters the confirm state without sending a GitHub write. Summary is replaced by a quiet **Cancel**:
    - **Verification passed**, repositories with verdicts disabled (`pr.verdict === null`), and draft design **Accept**: the same button takes `accent` fill and `accentForeground` text, with label `Approve 3f9c1e2` (or `Comment /approve` on your own PRs). Accessible label: "Approve PR #231 at commit 3f9c1e2" (or "Comment /approve on your PR #231 at commit 3f9c1e2").
@@ -401,7 +420,7 @@ They are 304 wide; the extra width over Tasks is because the summary expands inl
    - Focus stays on the button, so keyboard users press Enter twice.
 2. Press again to submit. On the standard accent confirmation, Cancel or 5s without a second press returns to step 0 with no message; the missing-verdict warning confirmation stays open until you press Cancel or Approve anyway so it does not disappear while reading.
 3. **Submitting**: label `Approving…`, disabled at opacity 0.5. Cancel is hidden.
-4. **Success**: `toast.show("Approved #231", { variant: "success" })`. The card fades out and the refetch places it in Pending merge.
+4. **Success**: `toast.show("Approved #231", { variant: "success" })`. The sheet settles on a check and closes, and the refetch places the PR in Merging.
 5. **Head changed** (server refuses a stale SHA): the button returns to Approve. An inline error appears under meta line 2 in `statusDanger` 12 with `AlertCircle`: "New commits since you looked. Not approved." The summary query is invalidated so the next look shows the new head.
 6. **Other failure**: the same inline error with the server message, plus Retry in the same row.
 
@@ -409,13 +428,13 @@ They are 304 wide; the extra width over Tasks is because the summary expands inl
 
 #### 2.3.3 Summary, expanded in place
 
-- The expanded summary is part of the card: a 1px `border` divider and 12px top padding, with 12px between sections.
+- The summary is the body of the review sheet, with 16px between sections.
 - Section headings are 12/600 muted. Order is by decision value:
   1. **Latest verdict** (only if a comment matches the pattern). Host `Markdown` at 13, indented 10 with a 2px `border` rule on the left.
   2. **Checks**: one line each, icon + name at 12 in status color, failing first, then running, then passing. More than 6 shows `+N more`, a link to the checks page.
   3. **Changes** `+86 −12 · 4 files`: stats in mono 12 inline with the heading. File paths below in mono 12 `foreground`, at most 8, then `+N more`, a link to the files tab.
   4. **Description**: host `Markdown` at 13, clipped to 240px. Full text is one tap away via the link below.
-  5. `Open on GitHub ↗`: 12 muted, underlined.
+  5. The agents on the PR.
 - **Loading**: two `surface2` bars (12 high, 60% and 85% wide).
 - **Error**: inline `AlertCircle` + "Couldn't load summary" + Retry.
 - A refetch keeps the open state. It is keyed by number and `headSha`, so a new commit reloads automatically.
@@ -967,7 +986,7 @@ The lane header carries the engine chip of its repository (9.2). The v1 overseer
 
 ### 7.4 Reviews
 
-The same lanes and chip on the Reviews board. The `Reviews` count in the toolbar stays the total across repositories. A PR's place inside a lane follows `prColumn` as today.
+The Reviews view is a list, not lanes (2.3): it has no lane headers, and with several repositories each row's reference names its repository (`owner/name#231`). The `Reviews` count in the toolbar stays the total across repositories. A PR's section follows `prColumn` as today.
 
 ### 7.5 Contract and server
 

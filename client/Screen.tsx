@@ -16,16 +16,18 @@ import {
 } from "../shared/contracts";
 import { alreadyRunningDescription, waitForRunAgent, type AlreadyRunningTarget } from "./startWorkFlow";
 import { Draggable, DropZone } from "./dnd";
-import { useAnimatedValue, useReduceMotion } from "./motion";
-import { Banner, Btn, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, TABULAR, UiContext, useUi, type Ui, Press, Card, Skeleton } from "./kit";
+import { reduced, springTo, useAnimatedValue, useEnter, useReduceMotion } from "./motion";
+import { Banner, Btn, Chip, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, TABULAR, UiContext, useUi, type Ui, Press, Card, Skeleton } from "./kit";
+import { radius, space, type } from "./tokens";
 import { ApmView, EngineChip, useCollapsed, useRepoEngineSnapshot, type ApmTab } from "./Apm";
 import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
+
 import { cleanCheckouts, PrAgents, refreshStats, StatsSettings, StatsView, usePrAgents } from "./Stats";
 import { NewRequestButton, RequestFab, RequestsIndicator, RequestsProvider, useRequests } from "./Requests";
-import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededPreview, stageOf } from "./format";
+import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededPreview, reviewSections, stageOf } from "./format";
 import { progressDetail, progressParts } from "../shared/progress";
 import { ApmBrandMark, ApmLockup } from "./brand";
-import { boardFamilies, cachedTone, columnFamily, MANUAL_FAMILY, stateFamily, type Family, type Tone } from "./tint";
+import { boardFamilies, cachedTone, MANUAL_FAMILY, stateFamily, type Family, type Tone } from "./tint";
 
 type BoardView = "tasks" | "reviews" | "stats" | "apm";
 // Plugin settings as loaded, the gh login, and a save that throws so mutations can show why it failed.
@@ -119,7 +121,6 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     setSettingsOpen(false);
     if (pr) {
       const k = keyOf(pr);
-      setPicked((p) => ({ ...p, reviews: pr.column }));
       setHighlight(k);
       setFocusPr((prev) => ({ key: k, nonce: (prev?.nonce ?? 0) + 1 }));
     }
@@ -206,7 +207,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
             : view === "tasks" ? <TaskBoard picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} />
             : view === "stats" ? <StatsView repos={repos} window={statsWindow} onWindow={setStatsWindow} repo={statsRepo} onRepo={setStatsRepo} onOpenSettings={() => setSettingsOpen(true)} />
             : view === "apm" ? <ApmView repos={repos} repo={repos.includes(apmRepo) ? apmRepo : repos[0]} onRepo={setApmRepo} tab={apmTab} onTab={setApmTab} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} onOpenReviews={() => setView("reviews")} />
-            : <ReviewBoard q={prs} picked={picked.reviews} onPick={pick} openAgent={openAgent} />}
+            : <ReviewBoard q={prs} openAgent={openAgent} />}
           </FocusPrContext.Provider>
           </OpenApmContext.Provider>
           </ReposContext.Provider>
@@ -942,41 +943,226 @@ function BlockedSheet({ issue, onClose, setState }: {
   );
 }
 
-/* ---------- Reviews: to review, revise, working, pending merge (server/logic.ts prColumn) ---------- */
+/* ---------- Reviews: a list in sections, one row per PR, and a review sheet (docs/design.md 2.3, server/logic.ts prColumn) ---------- */
 
-const PR_TITLES: Record<Pr["column"], string> = { review: "To review", revise: "Revise", working: "Working", merge: "Pending merge" };
-// The verifier's verdict on the head (its Verdict:* label), shown on code reviews in To review and Revise: a shield
-// in the status color, named for screen readers and on hover. None in a repository without verdict labels.
+// The verifier's verdict on the head (its Verdict:* label), shown on code reviews: an icon and a word in the status
+// color, so it never reads from color alone. None in a repository without verdict labels.
 const VERDICTS = {
-  pass: { icon: "ShieldCheck", color: "statusSuccess", label: "Verification passed" },
-  fail: { icon: "ShieldX", color: "statusDanger", label: "Verification failed" },
-  none: { icon: "Shield", color: "foregroundMuted", label: "No verdict" },
+  pass: { icon: "ShieldCheck", color: "statusSuccess", text: "Pass", label: "Verification passed" },
+  fail: { icon: "ShieldX", color: "statusDanger", text: "Fail", label: "Verification failed" },
+  none: { icon: "Shield", color: "foregroundMuted", text: "None", label: "No verdict" },
 } as const;
 // Code reviews only: a design review (a draft, or an accepted design still labeled PendingDesign) has no verdict.
 const verdictShown = (pr: Pr) => !pr.draft && pr.state !== "PendingDesign" && (pr.column === "review" || pr.column === "revise");
-function ReviewBoard({ q, picked, onPick, openAgent }: { q: ReturnType<typeof usePrs>; picked?: string; onPick(k: string): void; openAgent?: (agentId: string) => void }) {
+// The maintainer can act on it: any design review, and code reviews except their own PRs in a repository that does not approve them with a comment.
+const canActOn = (pr: Pr) => pr.column === "review" && (pr.draft || !pr.mine || !!pr.selfApprove);
+
+// Wide rows: the grid the header and every row share. Compact rows drop Agent and Updated.
+const COL = { agent: 168, checks: 112, verdict: 96, updated: 52, action: 96 } as const;
+
+function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent?: (agentId: string) => void }) {
+  const { c, compact } = useUi();
   const prs = q.data?.prs ?? NO_PRS;
+  const focusPr = useContext(FocusPrContext);
+  const [sel, setSel] = useState<{ key: string; snapshot: Pr } | null>(null);
+  // The row the sheet is on, as the list has it now; the last copy stands in when the PR leaves the list (merged).
+  const live = sel ? prs.find((p) => keyOf(p) === sel.key) ?? sel.snapshot : null;
+  // A focus request (Review on a Tasks card) opens its PR once, as soon as the list has it.
+  const handled = useRef<number | null>(null);
+  useEffect(() => {
+    if (!focusPr || handled.current === focusPr.nonce) return;
+    const target = prs.find((p) => keyOf(p) === focusPr.key);
+    if (!target) return;
+    handled.current = focusPr.nonce;
+    setSel({ key: keyOf(target), snapshot: target });
+  }, [focusPr, prs]);
+  const sections = reviewSections(prs);
+  const open = (pr: Pr) => setSel({ key: keyOf(pr), snapshot: pr });
+  const pad = compact ? 12 : 16;
+  let body: ReactNode;
+  if (q.isLoading) body = <View style={{ padding: pad, gap: 8 }}><Skeleton h={48} /><Skeleton h={48} /><Skeleton h={48} /></View>;
+  else if (!q.data) body = null;
+  else if (!sections.length) {
+    body = <Text style={{ padding: pad, fontSize: type.body.fontSize, color: c.foregroundMuted }}>No pull requests</Text>;
+  } else {
+    body = (
+      <>
+        {compact ? null : <ReviewHeader />}
+        {sections.map((s) => <ReviewSection key={s.key} title={s.title} items={s.items} onOpen={open} openAgent={openAgent} />)}
+      </>
+    );
+  }
+  const errors = q.data?.errors ?? [];
   return (
     <AgentsProvider items={prs} overseers={q.data?.overseers ?? NO_OVERSEERS} openAgent={openAgent}>
-      <Board noun="pull requests" width={304} query={q} picked={picked} onPick={onPick}
-        cols={(Object.keys(PR_TITLES) as Pr["column"][]).map((col) => ({ key: col, title: PR_TITLES[col], family: columnFamily(col), items: prs.filter((p) => p.column === col) }))}
-        render={(p: Pr) => <PrCard pr={p} />} />
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: 8, paddingBottom: 24, gap: 4 }}
+        refreshControl={compact ? <RefreshControl refreshing={q.isRefetching && !q.isLoading} onRefresh={() => void q.refetch()} tintColor={c.foregroundMuted} /> : undefined}>
+        {q.error ? <LoadError what="pull requests" error={q.error} onRetry={() => void q.refetch()} /> : null}
+        {errors.map((e) => <Banner key={e.repo} text={`Couldn't load pull requests from ${e.repo}: ${e.message}`} onRetry={() => void q.refetch()} />)}
+        {body}
+      </ScrollView>
+      {live ? <ReviewSheet key={sel!.key} pr={live} onClose={() => setSel(null)} /> : null}
     </AgentsProvider>
   );
 }
 
-// To review holds the card's one action, in two steps and pinned to the head commit: Approve on a code review, or
-// Accept on a design review (marks the draft Ready for review). On your own PRs (GitHub forbids self-approval)
-// Approve posts the repository's approve comment instead.
-// A blocked PR takes the Blocked state's colors, whatever column it sits in.
-function PrCard({ pr }: { pr: Pr }) {
-  const toneFor = useTone();
-  return <ToneScope t={pr.blocked ? toneFor(stateFamily(pr.state, pr.state)) : null}><PrCardBody pr={pr} /></ToneScope>;
+function ReviewHeader() {
+  const { c } = useUi();
+  const head = (label: string, width?: number) => (
+    <Text style={{ width, flex: width ? undefined : 1, fontSize: type.caption.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{label}</Text>
+  );
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space[3], paddingHorizontal: space[3], paddingVertical: space[2], borderBottomWidth: 1, borderColor: c.border }}>
+      <View style={{ width: 16 }} />
+      {head("Pull request")}
+      {head("Agent", COL.agent)}
+      {head("Checks", COL.checks)}
+      {head("Verifier", COL.verdict)}
+      {head("Updated", COL.updated)}
+      <View style={{ width: COL.action }} />
+    </View>
+  );
 }
 
-function PrCardBody({ pr }: { pr: Pr }) {
+// A section folds on `glide` (opacity and a small slide, no height animation); its header names it with a count.
+function ReviewSection({ title, items, onOpen, openAgent }: { title: string; items: Pr[]; onOpen(pr: Pr): void; openAgent?: (agentId: string) => void }) {
+  const { c, reduceMotion } = useUi();
+  const [open, setOpen] = useState(true);
+  const enter = useEnter(open, { reduceMotion });
+  const turn = useAnimatedValue(open ? 1 : 0);
+  useEffect(() => {
+    if (reduced("translate", reduceMotion)) turn.setValue(open ? 1 : 0);
+    else springTo(turn, open ? 1 : 0, "snap");
+  }, [open, reduceMotion, turn]);
+  return (
+    <View style={{ gap: 0 }}>
+      <Press accessibilityRole="button" aria-expanded={open} accessibilityState={{ expanded: open }} accessibilityLabel={`${open ? "Collapse" : "Expand"} ${title}`}
+        onPress={() => setOpen(!open)} hitSlop={4}
+        style={{ minHeight: 40, paddingHorizontal: space[3], marginTop: space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[2] }}>
+        <Animated.View style={{ transform: [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ["-90deg", "0deg"] }) }] }}>
+          <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
+        </Animated.View>
+        <Text accessibilityRole="header" style={{ fontSize: type.section.fontSize, lineHeight: type.section.lineHeight, fontWeight: type.section.fontWeight, color: c.foreground }}>{title}</Text>
+        <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{items.length}</Text>
+      </Press>
+      {enter.mounted ? (
+        <Animated.View style={enter.style}>
+          {items.map((pr) => <ReviewRow key={keyOf(pr)} pr={pr} onOpen={() => onOpen(pr)} openAgent={openAgent} />)}
+        </Animated.View>
+      ) : null}
+    </View>
+  );
+}
+
+const CHECK_WORD = { pass: "Passed", fail: "Failed", pending: "Running" } as const;
+
+function ChecksChip({ pr }: { pr: Pr }) {
+  const { c } = useUi();
+  const check = CHECKS[pr.checks];
+  if (!check) return null;
+  return <Chip icon={check.icon} tone={c[check.color]} label={CHECK_WORD[pr.checks as keyof typeof CHECK_WORD]} />;
+}
+
+function VerdictChip({ pr }: { pr: Pr }) {
+  const { c } = useUi();
+  const v = pr.verdict && verdictShown(pr) ? VERDICTS[pr.verdict] : null;
+  if (!v) return null;
+  return <Chip icon={v.icon} tone={c[v.color]} label={v.text} />;
+}
+
+// One PR: state icon, #n and title, agent, checks, verifier, age and one action. Pressing the title opens the review sheet.
+// A blocked PR takes the Blocked state's colors, whatever section it sits in.
+function ReviewRow({ pr, onOpen, openAgent }: { pr: Pr; onOpen(): void; openAgent?: (agentId: string) => void }) {
+  const toneFor = useTone();
+  return <ToneScope t={pr.blocked ? toneFor(stateFamily(pr.state, pr.state)) : null}><ReviewRowBody pr={pr} onOpen={onOpen} openAgent={openAgent} /></ToneScope>;
+}
+
+function ReviewRowBody({ pr, onOpen, openAgent }: { pr: Pr; onOpen(): void; openAgent?: (agentId: string) => void }) {
+  const { c, compact, multi, reduceMotion } = useUi();
+  const enter = useEnter(true, { appear: true, reduceMotion });
+  const highlight = useContext(HighlightContext);
+  const liveAgentId = useLiveAgentId(pr);
+  const ref = refOf(pr, multi);
+  const stage = stageOf(pr);
+  const acting = canActOn(pr);
+  const agentOpen = !acting && pr.column !== "merge" && liveAgentId && openAgent ? () => openAgent(liveAgentId) : null;
+  const progress = pr.progress ? { line: progressParts(pr.progress, { checks: pr.checks, verdict: pr.verdict }).join(" · "), detail: progressDetail(pr.progress) } : null;
+  const icon = pr.blocked ? { name: "OctagonAlert", color: c.statusDanger }
+    : pr.column === "review" ? { name: "CircleDot", color: c.statusSuccess }
+    : pr.column === "merge" ? { name: "GitMerge", color: c.foregroundMuted }
+    : { name: "CircleDashed", color: c.statusWarning };
+  const action = acting ? (
+    <Btn kind="primary" label="Review" a11y={`Review PR ${ref}`} onPress={onOpen} />
+  ) : agentOpen ? (
+    <Btn kind="quiet" label="Open agent" a11y={`Open the agent on PR ${ref}`} onPress={agentOpen} />
+  ) : (
+    <Btn kind="quiet" label="Open" a11y={`Open PR ${ref}`} onPress={onOpen} />
+  );
+  const flags = (
+    <>
+      {pr.manual ? <ManualBadge /> : null}
+      {stage ? <StageChip label={stage} /> : null}
+      {pr.mine ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Your PR</Text> : null}
+      {pr.column === "review" && pr.changes ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>You requested changes</Text> : null}
+    </>
+  );
+  const titleBlock = (
+    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+      <Press accessibilityRole="button" accessibilityLabel={`Open review of PR ${ref}: ${pr.title}`} onPress={onOpen} hover={false}
+        title={progress?.detail || undefined}>
+        <Text numberOfLines={compact ? 2 : 1} style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: type.title.fontWeight, color: c.foreground }}>
+          <Text style={{ color: c.foregroundMuted, fontVariant: TABULAR }}>{ref}  </Text>{pr.title}
+        </Text>
+      </Press>
+      {pr.blocked ? (
+        <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: pr.blocker ? c.foreground : c.foregroundMuted }}>{pr.blocker ? neededPreview(pr.blocker) : "No reason given"}</Text>
+      ) : progress ? (
+        <Text accessibilityLabel={`Progress: ${progress.line}`} numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{progress.line}</Text>
+      ) : null}
+      {(pr.manual || stage || pr.mine || pr.changes) && compact ? <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>{flags}</View> : null}
+    </View>
+  );
+  return (
+    <Animated.View style={[enter.style, {
+      borderBottomWidth: 1, borderColor: c.border, paddingHorizontal: space[3], paddingVertical: space[2], minHeight: compact ? 64 : 52,
+      boxShadow: highlight === keyOf(pr) ? `inset 0 0 0 2px ${c.accent}` : undefined,
+    }]}>
+      {compact ? (
+        <View style={{ gap: space[2] }}>
+          <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space[2] }}>
+            <View style={{ paddingTop: 2 }}><Icon name={icon.name} size={16} color={icon.color} /></View>
+            {titleBlock}
+          </View>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 24 }}>
+            <ChecksChip pr={pr} />
+            <VerdictChip pr={pr} />
+            <View style={{ marginLeft: "auto" }}>{action}</View>
+          </View>
+        </View>
+      ) : (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
+          <Icon name={icon.name} size={16} color={icon.color} />
+          <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space[2] }}>
+            {titleBlock}
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>{flags}</View>
+          </View>
+          <View style={{ width: COL.agent }}><AgentRow item={pr} refText={ref} /></View>
+          <View style={{ width: COL.checks, flexDirection: "row" }}><ChecksChip pr={pr} /></View>
+          <View style={{ width: COL.verdict, flexDirection: "row" }}><VerdictChip pr={pr} /></View>
+          <Text accessibilityLabel={`Updated ${age(pr.updatedAt)} ago`} style={{ width: COL.updated, fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{age(pr.updatedAt)}</Text>
+          <View style={{ width: COL.action, alignItems: "flex-end" }}>{action}</View>
+        </View>
+      )}
+    </Animated.View>
+  );
+}
+
+// The review sheet holds the one action, in two steps and pinned to the head commit: Approve on a code review, or
+// Accept on a design review (marks the draft Ready for review). On your own PRs (GitHub forbids self-approval)
+// Approve posts the repository's approve comment instead. Hooks stay out here, in the component that renders the Sheet.
+function ReviewSheet({ pr, onClose }: { pr: Pr; onClose(): void }) {
   const selfApprove = pr.selfApprove ?? "";
-  const { c, multi } = useUi();
+  const { c, multi, reduceMotion } = useUi();
   const qc = useQueryClient();
   const toast = useToast();
   const summarize = useRpc(prSummary);
@@ -1006,17 +1192,13 @@ function PrCardBody({ pr }: { pr: Pr }) {
   });
   const own = pr.mine;
   const design = pr.draft;
-  const [expanded, setExpanded] = useState(false);
   const [confirmSha, setConfirmSha] = useState<string | null>(null);
-  const canAct = pr.column === "review" && (design || !own || !!selfApprove);
+  // Set once the action went through: the sheet shows a settled check for a moment, then closes.
+  const [done, setDone] = useState<string | null>(null);
+  const canAct = canActOn(pr);
   const confirming = canAct && confirmSha !== null;
-  const highlight = useContext(HighlightContext);
-  const focusPr = useContext(FocusPrContext);
-  useEffect(() => {
-    if (focusPr && focusPr.key === keyOf(pr)) setExpanded(true);
-  }, [focusPr?.nonce, focusPr?.key]); // eslint-disable-line react-hooks/exhaustive-deps -- expand only when the focus request changes
-  const sum = useQuery({ queryKey: ["apm", "summary", pr.repo, pr.number, pr.headSha], queryFn: () => summarize({ repo: pr.repo, number: pr.number }), enabled: expanded });
-  const agents = usePrAgents(pr.repo, pr.number, expanded);
+  const sum = useQuery({ queryKey: ["apm", "summary", pr.repo, pr.number, pr.headSha], queryFn: () => summarize({ repo: pr.repo, number: pr.number }) });
+  const agents = usePrAgents(pr.repo, pr.number, true);
   const sha = sum.data?.headSha ?? pr.headSha;
   const activeSha = confirmSha ?? sha;
   // The action and commit are fixed when confirmed, so Retry repeats exactly that: after the refetch an accepted
@@ -1024,7 +1206,11 @@ function PrCardBody({ pr }: { pr: Pr }) {
   type Act = { kind: "accept" | "own" | "approve"; headSha: string };
   const mut = useMutation({
     mutationFn: ({ kind, headSha }: Act) => ({ accept, own: approveOwn, approve })[kind]({ repo: pr.repo, number: pr.number, headSha }),
-    onSuccess: (_, { kind }) => toast.show(kind === "accept" ? `Accepted #${pr.number}, now ready for review` : kind === "own" ? `Commented ${selfApprove} on #${pr.number}` : `Approved #${pr.number}`, { variant: "success" }),
+    onSuccess: (_, { kind }) => {
+      const text = kind === "accept" ? `Accepted #${pr.number}, now ready for review` : kind === "own" ? `Commented ${selfApprove} on #${pr.number}` : `Approved #${pr.number}`;
+      toast.show(text, { variant: "success" });
+      setDone(text);
+    },
     onError: (e) => { if (isStale(e)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.repo, pr.number] }); },
     onSettled: () => { setConfirmSha(null); void qc.invalidateQueries({ queryKey: ["apm", "prs"] }); },
   });
@@ -1034,103 +1220,108 @@ function PrCardBody({ pr }: { pr: Pr }) {
     const t = setTimeout(() => setConfirmSha(null), 5000);
     return () => clearTimeout(t);
   }, [confirming, confirm.warning, mut.isPending]);
-  const check = CHECKS[pr.checks];
   const stale = mut.error && isStale(mut.error);
-  const stage = stageOf(pr);
-  const progress = pr.progress ? { line: progressParts(pr.progress, { checks: pr.checks, verdict: pr.verdict }).join(" · "), detail: progressDetail(pr.progress) } : null;
   const verb = design ? "Accept" : "Approve";
-  // The state pill is left out where the column already says it: PendingReview or PendingDesign in To review, and
-  // Pending merge. A PR in To review on a passing verdict while still labeled Working shows that label, and a PR in
-  // Revise shows whether it still waits on review or an agent is already revising it.
+  // The state pill is left out where the section already says it: PendingReview or PendingDesign in Waits on you, and
+  // Merging. A PR in Waits on you on a passing verdict while still labeled Working shows that label, and a PR in
+  // Agents revising shows whether it still waits on review or an agent is already revising it.
   const pill = pr.column === "working" || pr.column === "revise" || (pr.column === "review" && pr.state !== "PendingReview" && pr.state !== "PendingDesign") ? pr.state : null;
-  // The pill takes its own state's tone, not the column's: a revised PR in To review still reads as Working.
+  // The pill takes its own state's tone, not the section's: a revised PR in Waits on you still reads as Working.
   const pillTone = toneFor(stateFamily(pill, pr.blocked ? pill : null));
-  const verdict = pr.verdict && verdictShown(pr) ? VERDICTS[pr.verdict] : null;
+  const stage = stageOf(pr);
+  // The confirm grows from the pressed button on `glide`: its notice enters with it, and the sheet settles on a check after success.
+  const noticeShown = confirming && confirm.warning;
+  const notice = useEnter(noticeShown, { reduceMotion });
+  const settle = useAnimatedValue(0);
+  useEffect(() => {
+    if (done === null) return;
+    if (reduced("scale", reduceMotion)) settle.setValue(1);
+    else springTo(settle, 1, "pop");
+    const t = setTimeout(onClose, reduceMotion ? 300 : 800);
+    return () => clearTimeout(t);
+  }, [done]); // eslint-disable-line react-hooks/exhaustive-deps -- runs once, when the action succeeded
+  const facts: { label: string; value: ReactNode }[] = [
+    { label: "Checks", value: <ChecksChip pr={pr} /> },
+    ...(verdictShown(pr) ? [{ label: "Verifier", value: <VerdictChip pr={pr} /> }] : []),
+    ...(sum.data ? [{ label: "Changes", value: <Text style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{sum.data.stats}</Text> }] : []),
+  ];
 
   return (
-    <Card outlined={highlight === keyOf(pr)}>
-      <TitleLink title={pr.title} url={pr.url} label={`Open PR ${refOf(pr, multi)}`} />
-      <Meta label={`${refOf(pr, multi)} by ${pr.author}, updated ${age(pr.updatedAt)} ago`}>#{pr.number} · {pr.author} · {age(pr.updatedAt)}</Meta>
-      {pr.manual || stage || verdict || pr.mine || pill || check ? (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-          {pr.manual ? <ManualBadge /> : null}
-          {stage ? <StageChip label={stage} /> : null}
-          {verdict ? (
-            // @ts-expect-error title is react-native-web's hover tooltip (as in Agents.tsx)
-            <View accessibilityRole="image" accessibilityLabel={verdict.label} title={verdict.label}>
-              <Icon name={verdict.icon} size={16} color={c[verdict.color]} />
-            </View>
-          ) : null}
-          {pr.mine ? <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>Your PR</Text> : null}
-          {pr.column === "review" && pr.changes ? <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>You requested changes</Text> : null}
-          {pill ? (
-            <View style={{ backgroundColor: pillTone?.chip ?? c.surface2, borderRadius: 4, paddingHorizontal: 6 }}>
-              <Text style={{ fontSize: 12, fontWeight: "500", lineHeight: 20, color: pillTone?.muted ?? c.foregroundMuted }}>{pill}</Text>
-            </View>
-          ) : null}
-          {check ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-              <Icon name={check.icon} size={14} color={c[check.color]} />
-              <Text style={{ fontSize: 12, fontWeight: "500", color: c[check.color] }}>{check.text}</Text>
-            </View>
-          ) : null}
+    <Sheet title={`${pr.title} ${refOf(pr, multi)}`} open onOpenChange={(o) => { if (!o && !mut.isPending) { mut.reset(); onClose(); } }} contentContainerStyle={{ gap: space[4] }}>
+      {done !== null ? (
+        <View accessibilityRole="alert" style={{ alignItems: "center", gap: space[2], paddingVertical: space[6] }}>
+          <Animated.View style={{ transform: [{ scale: settle }], opacity: settle }}>
+            <Icon name="CircleCheck" size={40} color={c.statusSuccess} />
+          </Animated.View>
+          <Text style={{ fontSize: type.title.fontSize, fontWeight: type.title.fontWeight, color: c.foreground }}>{done}</Text>
         </View>
-      ) : null}
-      {progress ? (
-        // @ts-expect-error title is react-native-web's hover tooltip (as in Agents.tsx)
-        <Text accessibilityLabel={`Progress: ${progress.line}`} title={progress.detail || undefined} numberOfLines={2} style={{ fontSize: 12, lineHeight: 16, color: c.foregroundMuted }}>
-          {progress.line}
-        </Text>
-      ) : null}
-      {pr.blocked ? (
-        <Text numberOfLines={2} style={{ fontSize: 13, lineHeight: 18, color: pr.blocker ? c.foreground : c.foregroundMuted }}>
-          {pr.blocker ? neededPreview(pr.blocker) : "No reason given"}
-        </Text>
-      ) : null}
-      {mut.error && mut.variables ? <InlineError text={stale ? (mut.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(mut.error)} onRetry={stale ? undefined : () => mut.mutate(mut.variables!)} /> : null}
-      {confirming && confirm.warning ? (
-        <View accessibilityRole="alert" style={{ backgroundColor: c.surface2, borderWidth: 1, borderColor: c.statusWarning, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 8, gap: 4 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <Icon name="TriangleAlert" size={14} color={c.statusWarning} />
-            <Text style={{ flex: 1, fontSize: 12, fontWeight: "600", color: c.statusWarning }}>{confirm.notice}</Text>
+      ) : (
+        <>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
+            <AgentRow item={pr} refText={refOf(pr, multi)} />
+            <Meta label={`by ${pr.author}, updated ${age(pr.updatedAt)} ago`}>{pr.author} · {age(pr.updatedAt)}</Meta>
+            {pr.manual ? <ManualBadge /> : null}
+            {stage ? <StageChip label={stage} /> : null}
+            {pr.mine ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Your PR</Text> : null}
+            {pr.column === "review" && pr.changes ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>You requested changes</Text> : null}
+            {pill ? (
+              <View style={{ backgroundColor: pillTone?.chip ?? c.surface2, borderRadius: 4, paddingHorizontal: 6 }}>
+                <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", lineHeight: 20, color: pillTone?.muted ?? c.foregroundMuted }}>{pill}</Text>
+              </View>
+            ) : null}
           </View>
-          <Text style={{ fontSize: 12, color: c.foregroundMuted }}>
-            {confirm.comment ? <>Comments <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.comment}</Text> on commit <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.sha7}</Text></>
-              : <>Commit <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.sha7}</Text></>}
-          </Text>
-        </View>
-      ) : null}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-        <AgentRow item={pr} refText={refOf(pr, multi)} />
-        <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: 8, marginLeft: "auto" }}>
-          {mut.isPending || confirming ? null : (
-            <Btn kind="quiet" icon="Hand" disabled={manualMut.isPending}
-              label={manualMut.isPending ? "Saving…" : pr.manual ? "Hand back to APM" : "Take over manually"}
-              a11y={pr.manual ? `Hand PR #${pr.number} back to APM` : `Take over PR #${pr.number} manually`}
-              onPress={() => manualMut.mutate(!pr.manual)} />
-          )}
-          {mut.isPending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirmSha(null)} />
-            : <Btn kind="quiet" label="Summary" a11y={`Summary of PR #${pr.number}`} iconRight={expanded ? "ChevronUp" : "ChevronDown"} expanded={expanded} onPress={() => setExpanded(!expanded)} />}
-          {canAct ? (
-            <Btn kind={confirming || mut.isPending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || mut.isPending ? undefined : "Check"} disabled={mut.isPending}
-              a11y={confirming ? confirm.confirmA11y : design ? `Accept design PR #${pr.number}` : `Approve PR #${pr.number}`}
-              label={mut.isPending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…" }[mut.variables!.kind]
-                : confirming ? (confirm.warning ? confirm.confirmLabel
-                  : confirm.comment ? <>Comment <Text style={{ fontFamily: MONO }}>{confirm.comment}</Text></>
-                  : <>{verb} <Text style={{ fontFamily: MONO }}>{confirm.sha7}</Text></>)
-                : verb}
-              onPress={() => { if (confirmSha !== null) mut.mutate({ kind: confirm.actionKind, headSha: confirmSha }); else { mut.reset(); setConfirmSha(sha); } }} />
+          {pr.blocked ? (
+            <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: pr.blocker ? c.foreground : c.foregroundMuted }}>
+              {pr.blocker ? neededPreview(pr.blocker) : "No reason given"}
+            </Text>
           ) : null}
-        </View>
-      </View>
-      {expanded ? (
-        <View style={{ borderTopWidth: 1, borderColor: c.border, paddingTop: 12, gap: 12 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[4], padding: space[3], borderRadius: radius.card, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }}>
+            {facts.map((f) => (
+              <View key={f.label} style={{ gap: 4, alignItems: "flex-start" }}>
+                <Text style={{ fontSize: type.caption.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{f.label}</Text>
+                {f.value}
+              </View>
+            ))}
+          </View>
           {sum.data ? <Summary pr={pr} data={sum.data} agents={<PrAgents data={agents.data} />} />
             : sum.error ? <InlineError text="Couldn't load summary" onRetry={() => void sum.refetch()} />
             : <View style={{ gap: 8 }}><Bar width="60%" /><Bar width="85%" /></View>}
-        </View>
-      ) : null}
-    </Card>
+          {mut.error && mut.variables ? <InlineError text={stale ? (mut.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(mut.error)} onRetry={stale ? undefined : () => mut.mutate(mut.variables!)} /> : null}
+          {notice.mounted && confirm.warning ? (
+            <Animated.View accessibilityRole="alert" style={[notice.style, { backgroundColor: c.surface2, borderWidth: 1, borderColor: c.statusWarning, borderRadius: radius.control, paddingHorizontal: 10, paddingVertical: 8, gap: 4 }]}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Icon name="TriangleAlert" size={14} color={c.statusWarning} />
+                <Text style={{ flex: 1, fontSize: type.meta.fontSize, fontWeight: "600", color: c.statusWarning }}>{confirm.notice}</Text>
+              </View>
+              <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>
+                {confirm.comment ? <>Comments <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.comment}</Text> on commit <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.sha7}</Text></>
+                  : <>Commit <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.sha7}</Text></>}
+              </Text>
+            </Animated.View>
+          ) : null}
+          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: space[2] }}>
+            {mut.isPending || confirming ? null : (
+              <Btn kind="quiet" icon="Hand" disabled={manualMut.isPending}
+                label={manualMut.isPending ? "Saving…" : pr.manual ? "Hand back to APM" : "Take over manually"}
+                a11y={pr.manual ? `Hand PR #${pr.number} back to APM` : `Take over PR #${pr.number} manually`}
+                onPress={() => manualMut.mutate(!pr.manual)} />
+            )}
+            {mut.isPending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirmSha(null)} />
+              : <Btn kind="secondary" icon="ExternalLink" label="Open on GitHub" a11y={`Open PR #${pr.number} on GitHub`} onPress={() => open(pr.url)} />}
+            {canAct ? (
+              <Btn kind={confirming || mut.isPending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || mut.isPending ? undefined : "Check"} disabled={mut.isPending}
+                a11y={confirming ? confirm.confirmA11y : design ? `Accept design PR #${pr.number}` : `Approve PR #${pr.number}`}
+                label={mut.isPending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…" }[mut.variables!.kind]
+                  : confirming ? (confirm.warning ? confirm.confirmLabel
+                    : confirm.comment ? <>Comment <Text style={{ fontFamily: MONO }}>{confirm.comment}</Text></>
+                    : <>{verb} <Text style={{ fontFamily: MONO }}>{confirm.sha7}</Text></>)
+                  : verb}
+                onPress={() => { if (confirmSha !== null) mut.mutate({ kind: confirm.actionKind, headSha: confirmSha }); else { mut.reset(); setConfirmSha(sha); } }} />
+            ) : null}
+          </View>
+        </>
+      )}
+    </Sheet>
   );
 }
 
@@ -1171,10 +1362,6 @@ function Summary({ pr, data, agents }: { pr: Pr; data: SummaryData; agents?: Rea
         </Section>
       ) : null}
       {agents}
-      <Pressable accessibilityRole="link" onPress={() => open(pr.url)} style={{ flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", minHeight: 24 }}>
-        <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>Open on GitHub</Text>
-        <Icon name="ExternalLink" size={12} color={c.foregroundMuted} />
-      </Pressable>
     </>
   );
 }
