@@ -14,7 +14,7 @@ import { pendingSignals } from "../workflow/lib/engine/signals.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { rolePolicy } from "../workflow/lib/policy.mjs";
 
-const ctx = { worktree: "/r/.worktrees/issue-1", repo: "/r", commands: { test: "npm test", setup: "npm ci" } };
+const ctx = { worktree: "/r/.worktrees/issue-1", repo: "/r", commands: { test: "npm test", setup: "npm ci" }, checks: { typecheck: "npm run typecheck", "lint-skills": "npm run lint:skills" } };
 const bash = (command, id = "p1") => ({ id, provider: "codebuddy", name: "Bash", kind: "tool", input: { command } });
 const edit = (file) => ({ id: "p2", provider: "claude", name: "Edit", kind: "tool", input: { file_path: file } });
 const ask = (role, request, grants = []) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), grants, request, ctx });
@@ -283,7 +283,8 @@ test("broker: an agent may read the APM kit it follows, and nothing else outside
 
 test("broker: ~ is the home directory, and the repository's checks are tests (live acceptance)", async () => {
   const { kitReadPaths } = await import("../workflow/lib/skills.mjs");
-  const ctx = { worktree: "/w/apm/.worktrees/issue-1", repo: "/w/apm", home: "/h", kit: kitReadPaths({ providers: { codebuddy: { skillsDir: { user: "/h/.codebuddy/skills", project: ".codebuddy/skills" } } } }, "codebuddy") };
+  const checks = { typecheck: "npm run typecheck", "lint-skills": "npm run lint:skills", build: "npm run build" };
+  const ctx = { worktree: "/w/apm/.worktrees/issue-1", repo: "/w/apm", home: "/h", checks, commands: { test: "npm test" }, kit: kitReadPaths({ providers: { codebuddy: { skillsDir: { user: "/h/.codebuddy/skills", project: ".codebuddy/skills" } } } }, "codebuddy") };
   const d = (role, cmd) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), request: bash(cmd), ctx }).decision;
   assert.equal(d("implementer", "ls -la ~/.codebuddy/skills"), "approve");
   assert.equal(d("implementer", "cat ~/.codebuddy/skills/apm-polish-pr/SKILL.md"), "approve");
@@ -292,6 +293,17 @@ test("broker: ~ is the home directory, and the repository's checks are tests (li
   for (const cmd of ["npm run typecheck", "npm test", "npm run lint:skills", "npm run build"]) assert.equal(d("verifier", cmd), "deny", cmd);
   for (const cmd of ["npm run release", "npm run deploy", "npm publish"]) assert.notEqual(d("implementer", cmd), "approve", cmd);
   assert.equal(d("planner", "npm run typecheck"), "deny");
+  // Only what the config lists is a check (#419): another script, or the same one with no `checks`, is not classified.
+  assert.equal(d("implementer", "npm run typecheck -- --pretty"), "approve");
+  assert.equal(d("implementer", "npm run typecheck:all"), "pending");
+  assert.equal(d("implementer", "npm run lint"), "pending");
+  assert.equal(decide({ run: { role: "implementer", provider: "codebuddy" }, policy: rolePolicy({}, "implementer"), request: bash("npm run typecheck"), ctx: { ...ctx, checks: {} } }).decision, "pending");
+  // A check of another stack is a test the same way.
+  const go = { ...ctx, checks: { vet: "go vet ./..." }, commands: { test: "go test ./..." } };
+  const goAsk = (role, cmd) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: go }).decision;
+  assert.equal(goAsk("implementer", "go vet ./..."), "approve");
+  assert.equal(goAsk("implementer", "go vet ./... -x"), "approve");
+  assert.equal(goAsk("verifier", "go vet ./..."), "deny");
 });
 
 test("broker: a POSIX-aware parser judges each part of a line; quotes protect operators (design 7.2)", () => {
@@ -461,7 +473,7 @@ test("confine: a run's compiled policy lands in its worktree as the provider's l
   fs.mkdirSync(path.join(dir, ".claude"));
   fs.writeFileSync(path.join(dir, ".claude", "settings.local.json"), JSON.stringify({ theme: "x", permissions: { allow: ["Bash(ls:*)"] } }));
   excludeOutbox(dir);
-  const r = confineWorktree({ commands: { test: "npm test" } }, { role: "implementer", provider: "claude" }, dir);
+  const r = confineWorktree({ commands: { test: "npm test" }, checks: { typecheck: "npm run typecheck" } }, { role: "implementer", provider: "claude" }, dir);
   const s = JSON.parse(fs.readFileSync(r.file, "utf8"));
   assert.equal(s.theme, "x");
   // Other keys stay; the allow list is the role's own, so a rule left by a previous run does not survive.

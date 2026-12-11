@@ -97,6 +97,19 @@
       },
       "x-apm-scope": "repo"
     },
+    "checks": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      },
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]*$"
+      },
+      "x-apm-scope": "repo",
+      "description": "the repository's own checks, name to one plain command (for example typecheck: go vet ./...); the implementer runs them and its policy pre-allows them",
+      "default": {}
+    },
     "designSkills": {
       "type": "object",
       "properties": {

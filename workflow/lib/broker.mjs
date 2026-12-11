@@ -57,9 +57,6 @@ const CLASSIFIERS = [
   [/^(npm (install|i) (-g|--global)|pnpm add -g|yarn global add|brew install|pip3? install)\b/, "install"],
   [/^paseo plugin\b/, "paseo-plugin"],
   [SPAWN_AGENT, "spawn-agent"],
-  // The repository's own checks run its code like the test command: `npm test`, `npm run test|typecheck|lint|check|build`
-  // (also `npm run lint:skills`). Other scripts (release, deploy, publish) stay unclassified.
-  [/^npm (test|run (test|typecheck|lint|check|build)(:[\w-]+)?)(\s|$)/, "test"],
   // A test runner pointed at files (the worktree's own): `node --test test/x.mjs`, never `node -e`.
   [/^node( --[\w-]+(=\S+)?| --import \S+)* --test( \S+)+$/, "test"],
   [/^(npx vitest run|pytest|cargo test|go test)\b/, "test"],
@@ -177,7 +174,7 @@ export function normalize(request = {}) {
   return { kind: "other", subject: `${tool}${request.title ? `: ${request.title}` : ""}` };
 }
 
-// The capability a normalized request needs, or null when the broker cannot tell. ctx: { worktree, repo, commands:
+// The capability a normalized request needs, or null when the broker cannot tell. ctx: { worktree, repo, checks (config `checks`), commands:
 // { test, setup } }. A command naming an apm-flow command answers { apm: entry } instead.
 export function classify(req, ctx = {}) {
   if (req.kind === "read") return readable(req.path ?? ".", ctx) ? { cap: "read" } : null;
@@ -244,10 +241,9 @@ function sedPrint(words) {
 function classifyWords(cmd, ctx, words = null) {
   const apm = apmFlowCommand(cmd);
   if (apm) return { apm: lookup(apm[0], apm[1]), name: apm.filter(Boolean).join(" ") };
-  for (const key of ["test", "setup"]) {
-    const c = ctx.commands?.[key];
-    if (c && (cmd === c || cmd.startsWith(`${c} `))) return { cap: "test" };
-  }
+  // commands.test, commands.setup and every configured check (config `checks`): the command itself or with arguments.
+  const configured = [ctx.commands?.test, ctx.commands?.setup, ...Object.values(ctx.checks ?? {})];
+  for (const c of configured) if (typeof c === "string" && c && (cmd === c || cmd.startsWith(`${c} `))) return { cap: "test" };
   if (sedPrint(words || cmd.split(/\s+/))) return pathWords(cmd, words).every((w) => readable(w, ctx)) ? { cap: "read" } : null;
   for (const [re, cap] of CLASSIFIERS) {
     if (!re.test(cmd)) continue;

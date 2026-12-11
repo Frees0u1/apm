@@ -10,6 +10,9 @@ maintainers: ["@owner"]           # "@owner" is the repository owner
 commands:
   test: npm test
   setup: npm ci
+checks:                           # your own check commands, one plain command each; pre-allowed for the implementer
+  typecheck: npm run typecheck    # a Go repository: go vet ./...
+  lint: npm run lint
 labels:                           # apm-flow init writes the full default list
   - {name: PendingPick, group: state, color: "0E8A16", description: Ready for an agent}
   # ...

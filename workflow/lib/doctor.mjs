@@ -381,7 +381,7 @@ export function identityChecks(config, p, { offline = false, root = config.root,
 // setup commands included, or one no role may run that would not be denied. Both are holes in the rules (design 7.5).
 export function rulesGapsCheck(config, { grants = [], cwd = config.root, state = null } = {}) {
   const gaps = [];
-  const mandated = Object.fromEntries(Object.entries(MANDATED).map(([role, cmds]) => [role, [...cmds, ...(rolePolicy(config, role).caps.includes("test") ? ["test", "setup"].map((k) => config.commands?.[k]).filter(Boolean) : [])]]));
+  const mandated = Object.fromEntries(Object.entries(MANDATED).map(([role, cmds]) => [role, [...cmds, ...(rolePolicy(config, role).caps.includes("test") ? [...["test", "setup"].map((k) => config.commands?.[k]), ...Object.values(config.checks ?? {})].filter(Boolean) : [])]]));
   for (const [role, commands] of Object.entries(mandated))
     for (const command of new Set(commands)) {
       const e = explain({ config, grants, role, command, cwd, state });
