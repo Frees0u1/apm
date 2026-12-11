@@ -428,7 +428,7 @@ test("broker: Tier 0 invariants hold over grants and rules; configured rules sit
     assert.notEqual(unattendedDecision("implementer", cmd), "approve", cmd);
     assert.equal(unattendedDecision("verifier", cmd), "deny", cmd);
   }
-  // #490: git and gh options that run a command are judged by that command. A provider there is a spawn: never
+  // Git and gh options that run a command are judged by that command. A provider there is a spawn: never
   // approved (implementer) and denied (verifier), unattended-allow or not.
   for (const cmd of [
     `git rebase --exec "claude -p hi" HEAD~1`,
