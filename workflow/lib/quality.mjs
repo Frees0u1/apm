@@ -8,16 +8,19 @@ import { extractReport, trustedReport } from "./report.mjs";
 export const FAIL_AREAS = ["corrections", "reviewer findings", "self-review", "screenshots", "local tests", "verifier memory", "plan/AC", "maintainer comment"];
 // First match wins, most specific first. Anything else is "other".
 const AREA_PATTERNS = [
-  ["corrections", /correction|check cell|apm-flow corrections/i],
-  ["reviewer findings", /reviewer|finding/i],
-  ["self-review", /self-review|ponytail/i],
-  ["screenshots", /screenshot|figma|pr-assets/i],
-  ["local tests", /local (test|check)|npm (run )?test|typecheck/i],
-  ["verifier memory", /verifier memory|memory/i],
-  ["plan/AC", /\bAC-?\d|acceptance criteri|non-goal|deviation|plan/i],
-  ["maintainer comment", /maintainer/i],
+  ["corrections", /\b(corrections?|check cell)\b/i],
+  ["reviewer findings", /\b(reviewers?|findings?)\b/i],
+  ["self-review", /\b(self-review|ponytail)\b/i],
+  ["screenshots", /\b(screenshots?|figma|pr-assets)\b/i],
+  ["local tests", /\b(local (tests?|checks?)|npm (run )?test|typecheck)\b/i],
+  ["verifier memory", /\b(verifier )?memory\b/i],
+  ["plan/AC", /\b(AC-?\d+|acceptance criteri\w+|non-goals?|deviations?|plan)\b/i],
+  ["maintainer comment", /\bmaintainer\b/i],
 ];
-export const failArea = (text) => AREA_PATTERNS.find(([, re]) => re.test(text))?.[0] ?? "other";
+// Backticked spans and path-like words (they name files and lines) are dropped first, so a file called memory.mjs or
+// corrections.mjs does not decide the area; the patterns match whole words.
+const prose = (text) => String(text).replace(/`[^`]*`/g, " ").replace(/\S*[/\\]\S*|\S+\.(?:mjs|cjs|js|ts|tsx|md|json|ya?ml|py|go|rs|java):?\d*/g, " ");
+export const failArea = (text) => AREA_PATTERNS.find(([, re]) => re.test(prose(text)))?.[0] ?? "other";
 
 const REVERT_BODY = /(^|\n)\s*Reverts\s+#\d+|This reverts commit/i;
 export const isRevert = (pr) => /^\s*(\[[^\]]*\]\s*)?Revert\b/i.test(pr.title || "") || REVERT_BODY.test(pr.body || "");
@@ -46,17 +49,19 @@ export function blockingItems(text) {
 }
 
 const fromKind = (cell) => (/verifier/i.test(cell || "") ? "verifier fail" : "maintainer comment");
-const cellKind = (cell) => String(cell || "").replace(/[`*_]/g, "").trim().split(":")[0].toLowerCase();
+const cellKind = (cell) => String(cell || "").replace(/[`*_]/g, "").trim().split(":")[0].trim().toLowerCase();
 
 // prs: merged PRs { number, title, body, mergedAt, closingIssuesReferences: [{ number }], comments: [{ body, at, login, bot }] }.
 // issues: issues that may carry a regression line { number, title, body }. since: ms or null. config: maintainers/identity/appSlug.
-export function qualityStats({ prs = [], issues = [], since = null, config = { maintainers: [], identity: "human", appSlug: "" } }) {
+export function qualityStats({ prs = [], issues = [], since = null, truncated = false, config = { maintainers: [], identity: "human", appSlug: "" } }) {
   const merged = prs.filter((p) => p.mergedAt && (since === null || Date.parse(p.mergedAt) >= since));
   const mergedNumbers = new Set(merged.map((p) => p.number));
   const escaped = issues.map((i) => ({ issue: i.number, pr: regressionOf(i) })).filter((e) => e.pr !== null && mergedNumbers.has(e.pr));
-  const escapedIssues = new Set(escaped.map((e) => e.issue));
+  // A hotfix closes an issue with a regression line whatever the regressed PR's merge date: a short window must still
+  // count today's fix of a bug that escaped from an older PR. Escaped bugs keep the window check.
+  const regressionIssues = new Set(issues.filter((i) => regressionOf(i) !== null).map((i) => i.number));
   const reverts = merged.filter(isRevert).map((p) => p.number);
-  const hotfixes = merged.filter((p) => (p.closingIssuesReferences || []).some((r) => escapedIssues.has(r.number))).map((p) => p.number);
+  const hotfixes = merged.filter((p) => (p.closingIssuesReferences || []).some((r) => regressionIssues.has(r.number))).map((p) => p.number);
 
   const byKind = { "maintainer comment": 0, "verifier fail": 0, "reviewer finding": 0 };
   const checkKinds = Object.fromEntries(CHECK_KINDS.map((k) => [k, 0]));
@@ -94,6 +99,7 @@ export function qualityStats({ prs = [], issues = [], since = null, config = { m
   const n = merged.length;
   return {
     mergedPrs: n,
+    truncated: Boolean(truncated),
     reverts: reverts.length,
     hotfixes: hotfixes.length,
     hotfixesAndRevertsPerPr: n ? Number(((hotfixes.length + reverts.length) / n).toFixed(3)) : null,
@@ -109,6 +115,7 @@ export function formatQuality(q) {
   const lines = [
     "",
     "Inner-loop quality (merged PRs in the window)",
+    ...(q.truncated ? ["  WARNING: the read reached --limit, so some PRs or issues are missing; raise --limit"] : []),
     `  merged PRs ${q.mergedPrs} · reverts ${q.reverts} · hotfixes ${q.hotfixes} · hotfixes+reverts per PR ${q.hotfixesAndRevertsPerPr ?? "n/a"} · escaped bugs ${q.escapedBugs}`,
     `  corrections ${c.total}: ${Object.entries(c.byKind).map(([k, v]) => `${k} ${v}`).join(", ")}`,
     `  closed with a named check ${c.named}/${c.total} (${pct(c.namedShare)}): ${Object.entries(c.checkKinds).map(([k, v]) => `${k} ${v}`).join(", ")}; none ${c.none}`,
@@ -118,13 +125,17 @@ export function formatQuality(q) {
 }
 
 // The GitHub read: merged PRs (with bodies, closing references and comments) and issues that name a regression.
-// `gh` is makeGh()'s object. Reads at most `limit` PRs, newest merged first, from `since` (ms) on.
+// `gh` is makeGh()'s object. Reads at most `limit` PRs merged from `since` (ms) on; gh lists them by creation time, not
+// merge time, so a list that reaches `limit` is cut at an arbitrary point and is reported as `truncated`.
+// `gh pr list` returns only the first 100 comments of a PR: a PR that reaches that has its comments re-read by REST.
+export const PR_LIST_COMMENTS = 100;
 export function readQualityInputs(gh, { since = null, limit = 200, appSlug = "" } = {}) {
   const args = ["pr", "list", "--state", "merged", "--limit", String(limit), "--json", "number,title,body,mergedAt,closingIssuesReferences,comments"];
   if (since !== null) args.push("--search", `merged:>=${new Date(since).toISOString().slice(0, 10)}`);
-  const prs = (gh.json(...args) || []).map((p) => ({
+  const listed = gh.json(...args) || [];
+  const prs = listed.map((p) => ({
     ...p,
-    comments: (p.comments || []).map((c) => {
+    comments: (p.comments || []).length >= PR_LIST_COMMENTS ? gh.issueItems(p.number) : (p.comments || []).map((c) => {
       const raw = c.author?.login || "";
       const name = raw.replace(/^app\//, "").replace(/\[bot\]$/, "");
       // gh lists an App's login without "[bot]" in some outputs, so the configured slug counts as the bot too.
@@ -133,5 +144,5 @@ export function readQualityInputs(gh, { since = null, limit = 200, appSlug = "" 
     }),
   }));
   const issues = gh.json("issue", "list", "--state", "all", "--limit", String(limit), "--search", '"Regression of" OR "Regressed by" in:title,body', "--json", "number,title,body") || [];
-  return { prs, issues };
+  return { prs, issues, truncated: listed.length >= limit || issues.length >= limit };
 }

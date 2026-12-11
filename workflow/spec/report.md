@@ -67,7 +67,8 @@ The `Check` cell names what now catches that kind of mistake: `<kind>: <path or 
 - **Merged PR**: a PR merged inside the window. Every metric below counts over these.
 - **Revert**: a merged PR whose title starts with `Revert` (after an optional `[agent]` prefix), or whose body has `Reverts #<n>` or `This reverts commit`.
 - **Escaped bug**: an issue whose title contains, or whose body has at the start of a line, `Regression of #<n>` or `Regressed by #<n>`, where `#<n>` is a merged PR of the window. The line is the convention for marking one; nothing writes it automatically.
-- **Hotfix**: a merged PR that closes (its closing issue references) an escaped bug.
+- **Hotfix**: a merged PR that closes (its closing issue references) an issue carrying a regression line, whatever the regressed PR's merge date, so a short window still counts today's fix of an older escape.
+- **Truncation**: GitHub lists merged PRs by creation time; when the PR or issue read reaches `--limit`, `quality.truncated` is true and the text output warns. A PR whose list entry holds 100 comments (the most `gh pr list` returns) has its comments re-read in full.
 - **Hotfixes and reverts per merged PR**: (hotfixes + reverts) / merged PRs; none without merged PRs.
 - **Corrections by kind**: the rows of the merged PRs' tables ("PR body tables" above): **Corrections** rows by their `From` cell (a cell naming the verifier is a verifier fail, any other a maintainer comment) and **Reviewer findings** rows as reviewer findings.
 - **Named-check share**: rows whose `Check` cell is a valid `<kind>: <target>` (not `none:`) over all rows, with a count per kind; `none:` rows are counted apart.

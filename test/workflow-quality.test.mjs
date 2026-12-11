@@ -97,6 +97,44 @@ test("quality: definitions", () => {
   assert.equal(failArea("nothing matches"), "other");
 });
 
+test("quality: a hotfix counts even when the regressed PR merged before the window", () => {
+  const old = { number: 500, title: "Old", body: "", mergedAt: "2026-11-01T00:00:00Z", closingIssuesReferences: [], comments: [] };
+  const fix = { number: 501, title: "Fix", body: "", mergedAt: "2026-12-10T00:00:00Z", closingIssuesReferences: [{ number: 60 }], comments: [] };
+  const q = qualityStats({ prs: [old, fix], issues: [{ number: 60, title: "Bug", body: "Regression of #500" }], since: Date.parse("2026-12-05T00:00:00Z"), config });
+  assert.equal(q.mergedPrs, 1);
+  assert.equal(q.hotfixes, 1);
+  assert.equal(q.escapedBugs, 0); // #500 is outside the window
+});
+
+test("quality: a Check cell with spaces around the kind still counts as named", () => {
+  const body = table(["| 1 | maintainer comment | x | abc | test : test/a.test.mjs |", "| 2 | verifier fail | y | def | `lint`: eslint.config.mjs |"]);
+  const q = qualityStats({ prs: [{ number: 1, title: "t", body, mergedAt: "2026-12-01T00:00:00Z", comments: [] }], config });
+  assert.equal(q.corrections.named, 2);
+  assert.deepEqual([q.corrections.checkKinds.test, q.corrections.checkKinds.lint], [1, 1]);
+});
+
+test("quality: fail areas ignore file names and match whole words", () => {
+  assert.equal(failArea("AC-2 has no row; the change is in `workflow/lib/memory.mjs:40`"), "plan/AC");
+  assert.equal(failArea("see workflow/lib/corrections.mjs:12 for the broken check"), "other");
+  assert.equal(failArea("Please explain the explanation"), "other");
+  assert.equal(failArea("the memory file entry is broken"), "verifier memory");
+});
+
+test("quality: a list that reaches the limit is truncated, and a PR with 100 listed comments is re-read by REST", () => {
+  const full = Array.from({ length: 100 }, () => ({ body: "x", createdAt: "t", author: { login: "boss" } }));
+  const gh = {
+    json: (...a) => (a[0] === "pr" ? [{ number: 1, comments: full }, { number: 2, comments: [] }] : []),
+    issueItems: (n) => [{ body: `all ${n}`, at: "t", login: "apm-bot[bot]", bot: true }],
+  };
+  const r = readQualityInputs(gh, { limit: 2 });
+  assert.equal(r.truncated, true);
+  assert.equal(r.prs[0].comments[0].body, "all 1");
+  assert.equal(readQualityInputs(gh, { limit: 3 }).truncated, false);
+  const q = qualityStats({ ...r, config });
+  assert.equal(q.truncated, true);
+  assert.match(formatQuality(q), /WARNING: .*--limit/);
+});
+
 test("quality: readQualityInputs reads PRs and issues through gh and normalizes comment authors", () => {
   const calls = [];
   const gh = {
