@@ -22,11 +22,13 @@
 // Delivery (collect, the verifier timeout, the PendingReview rule) lives in delivery.mjs.
 // }
 import fs from "node:fs";
+import { ignore } from "../../../shared/ignore.mjs";
 import os from "node:os";
 import path from "node:path";
 import { conditionMet } from "../config/runtime.mjs";
 import { backlogCandidates, hasManualLabel, isMaintainer, isSignalItem, issueFromBranch, marker, pickIssue, STATES, typeOf } from "../protocol.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
+import { BYPASS_MODES } from "../providers/index.mjs";
 import { formatLine, pidAlive, routeOf } from "../report.mjs";
 import { scan, signalKeys, signalOpts, summarize } from "../status.mjs";
 import { admit, capacityFor, gatherAdmitContext, maxOpenIssuesFor, runtimeGates } from "./admit.mjs";
@@ -34,7 +36,7 @@ import { runLabels, runTitle, stateFromAgent } from "./backend.mjs";
 import { requeueStoppedRuns, stopRunsForHardOff } from "./control.mjs";
 import { preapprovedTools } from "../rules.mjs";
 import { askTimeouts } from "./asktimeout.mjs";
-import { confineWorktree } from "./confine.mjs";
+import { confineWorktree, launchChanged } from "./confine.mjs";
 import { evidenceText } from "./evidence.mjs";
 import { collect, excludeOutbox, pendingReviewJobs, stopRedVerifiers, verifierHold, verifierTimeouts } from "./delivery.mjs";
 import { answeredDecisions } from "./decisions.mjs";
@@ -55,7 +57,8 @@ import { alignMode, dispatchContinuation, expireQuotaProbes, liveSession, messag
 import { ACTIVE_STATES, activeByRole, createRun, hasHandle, listRuns, newRun, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
 import { activeBindings, beginTurn, bindAgent, dropStale, editBinding, endTurn, eventFromJob, listBindings, markSplit, overBudget, planTurn, postEvent, readBinding, recordHandover, requeueTurn, settleHandover, stallBinding, TURN_KINDS } from "./implementers.mjs";
 import { enqueue, pruneSignals } from "./signals.mjs";
-import { ciState, failedChecks, isRateLimitError, readSnapshot, redChecks, snapshotGh } from "./snapshot.mjs";
+import { failedChecks, isRateLimitError, readSnapshot, snapshotGh } from "./snapshot.mjs";
+import { ciRedEvents, conflictEvents } from "./snapshot-events.mjs";
 import { appendEvent, ENGINE, locked, QUEUE, readEvents, readJson, writeJson } from "./store.mjs";
 
 export const DEFAULT_INTERVAL_SECONDS = 30;
@@ -176,13 +179,12 @@ export async function brokerPass(engine, { agent = null } = {}) {
   return out;
 }
 
-// A provider mode that stops the provider asking Paseo, so no APM rule is consulted (full-access in Paseo's UI).
-export const BYPASS_MODES = ["full-access", "bypassPermissions", "danger-full-access"];
-
+// A provider mode that stops the provider asking Paseo, so no APM rule is consulted (full-access in Paseo's UI): the
+// registry's bypass modes (providers/index.mjs).
 // Records (once per change) that a live run's agent was switched to a bypass mode by hand: the run carries `bypass`, the
 // board warns, and the event tells replay why nothing was brokered.
 export function noteBypass(engine, r, agent) {
-  const mode = BYPASS_MODES.includes(agent?.modeId) ? agent.modeId : null;
+  const mode = BYPASS_MODES.has(agent?.modeId) ? agent.modeId : null;
   if ((r.bypass ?? null) === mode) return;
   updateRun(engine.dir, r.run, { bypass: mode }, engine.now());
   appendEvent(engine.dir, { kind: mode ? "permission.bypass_detected" : "permission.bypass_cleared", run: r.run, mode }, engine.now());
@@ -318,8 +320,8 @@ export async function stopClosedWork(engine, snap, runsList) {
         if (!shared) {
           try {
             await backend.archiveWorkspace(r.backend.workspaceId);
-          } catch {
-            // only leaves the workspace listed
+          } catch (e) {
+            ignore("a workspace that cannot be archived only stays listed", e);
           }
         }
       }
@@ -620,6 +622,7 @@ async function sendToBound(engine, record, job, b, prior, backend) {
   // the turn is sent, so a policy fix reaches a bound session without a new agent. A policy that does not
   // compile fails the turn rather than send it under stale rules.
   const confined = confineWorktree(engine.config, record, b.worktree);
+  if (launchChanged(b.agent, confined)) return { unusable: "its create options differ from the role's policy now" };
   if (confined?.problems?.length) return transition(engine.dir, record.run, "failed", { note: `confinement failed: ${confined.problems.join("; ")}` }, engine.now());
   if (confined) appendEvent(engine.dir, { kind: "run.confine", run: record.run, file: confined.file, problems: confined.problems }, engine.now());
   const lastRun = lastTurnRun(b, record.run);
@@ -634,23 +637,24 @@ async function sendToBound(engine, record, job, b, prior, backend) {
 async function createAgent(engine, run, backend, built) {
   const { job, decision } = run.startIntent;
   built ??= await engine.launcher.build(job, decision, run);
-  // Handoff: when retrying a previous run on the same backend, carry its conversation context via forkContext
-  // (Paseo's buildAgentForkContext) so a replacement agent (including after a provider/model switch) continues seamlessly.
+  // Handoff: a retry on the same backend carries the previous run's conversation via forkContext (Paseo's buildAgentForkContext).
   let attachments;
   if (job.handoffFrom?.agentId && !job.freshContext && job.handoffFrom.kind === backend.kind && typeof backend.forkContext === "function") {
     try {
       const attachment = await backend.forkContext(job.handoffFrom);
       if (attachment) attachments = [attachment];
-    } catch {}
+    } catch (e) {
+      ignore("the previous session's context cannot be forked: start without an attachment", e);
+    }
   }
+  let launch = null; // the create options the session starts with, recorded in the binding
   const preConfine = (targetDir) => {
-    if (!targetDir) return;
+    if (!targetDir) return null;
     excludeOutbox(targetDir);
     const confined = confineWorktree(engine.config, run, targetDir);
-    if (confined?.problems?.length) {
-      throw new Error(`worktree confinement failed: ${confined.problems.join("; ")}`);
-    }
+    if (confined?.problems?.length) throw new Error(`worktree confinement failed: ${confined.problems.join("; ")}`);
     if (confined) appendEvent(engine.dir, { kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems }, engine.now());
+    return (launch = confined?.launch ?? null); // the provider's create options, which the backend applies at create
   };
   let handle;
   try {
@@ -677,28 +681,35 @@ async function createAgent(engine, run, backend, built) {
   }
   // A replacement records how it took over: with the old conversation attached (fork), or reading GitHub (github).
   if (job.handoffFrom?.agentId) appendEvent(engine.dir, { kind: "run.handoff", run: run.run, from: job.handoffFrom.run ?? job.handoffFrom.agentId, fromAgentId: job.handoffFrom.agentId, toProvider: decision.provider, context: attachments ? "fork" : "github" }, engine.now());
-  // cwd: the agent's worktree, where the outbox is read; git never commits it. The backend's, else the launcher's
-  // when the run has no worktree of its own (a backend that makes the worktree must return its cwd).
+  // cwd: the agent's worktree (the outbox is read there): the backend's, else the launcher's when the run has none of its own.
   const cwd = handle.cwd ?? (built.worktree ? null : built.cwd ?? null);
   excludeOutbox(cwd);
   const confined = confineWorktree(engine.config, run, cwd);
   if (confined?.problems?.length) {
     // The pre-confined path makes this rare, but never leave a live agent running under a broken confinement.
-    try { await backend.archive(handle); } catch {}
-    return transition(engine.dir, run.run, "failed", { backend: { ...handle, kind: backend.kind }, cwd, note: `confinement failed: ${confined.problems.join("; ")}` }, engine.now());
+    let archiveFailure = "";
+    try {
+      await backend.archive(handle);
+    } catch (e) {
+      archiveFailure = `; the agent could not be archived and may still be running: ${e?.message || e}`;
+      appendEvent(engine.dir, { kind: "run.archive-failed", run: run.run, agentId: handle.agentId ?? null, error: String(e?.message || e) }, engine.now());
+    }
+    return transition(engine.dir, run.run, "failed", { backend: { ...handle, kind: backend.kind }, cwd, note: `confinement failed: ${confined.problems.join("; ")}${archiveFailure}` }, engine.now());
   }
   if (confined) appendEvent(engine.dir, { kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems }, engine.now());
   appendEvent(engine.dir, { kind: "run.created", run: run.run, role: run.role, provider: decision.provider, model: decision.model }, engine.now());
   if (run.role === "implementer" && run.ref?.issue) {
     bindAgent(engine.dir, run.ref.issue, {
-      agent: { kind: backend.kind, agentId: handle.agentId, sessionKey: handle.sessionKey ?? null, ...(handle.workspaceId ? { workspaceId: handle.workspaceId } : {}), run: run.run },
+      agent: { kind: backend.kind, agentId: handle.agentId, sessionKey: handle.sessionKey ?? null, ...(handle.workspaceId ? { workspaceId: handle.workspaceId } : {}), run: run.run, launch },
       provider: decision.provider, model: decision.model, thinking: decision.thinking, worktree: cwd, worktreeKey: built.worktreeKey ?? null, pr: run.ref.pr,
     }, job.freshContext ? "fresh" : job.handoffFrom?.agentId ? (attachments ? "fork" : "github") : "create", engine.now());
     // Single writer: the replaced session must not go on working on the issue.
     if (job.handoffFrom?.agentId && job.handoffFrom.kind === backend.kind) {
       try {
         await backend.archive(job.handoffFrom);
-      } catch {}
+      } catch (e) {
+        ignore("the replaced session cannot be archived: the new run still starts", e);
+      }
     }
   }
   return transition(engine.dir, run.run, "running", { backend: { ...handle, kind: backend.kind }, providerSessionKey: handle.sessionKey ?? run.providerSessionKey ?? null, cwd, startIntent: null, suspension: null, note: null }, engine.now());
@@ -1022,46 +1033,7 @@ export function maintainerJobs(engine, snap, runsList = []) {
   return jobs;
 }
 
-export { failedChecks };
-// One failure of a check: a CheckRun by its id (a re-run is a new one), a commit status by its name and time.
-const failureId = (c) => String(c.databaseId ?? `${c.name ?? c.context ?? "check"}@${c.completedAt ?? c.createdAt ?? ""}`);
-
-// For every bound issue whose PR head has failed checks, one ci-fix event about that head per set of failures: the event
-// key names the head and the failed check runs, so a check that fails again on the same head after a re-run raises a
-// new event, and the CI fix budget per head applies. The implementer reads the logs and fixes; a head that moved on
-// drops the event.
-const stillRedAfterTurn = (b, snap) => {
-  const end = [...(b.history || [])].reverse().find((h) => h.what === "turn.end");
-  return Boolean(end) && end.outcome !== "needs-user" && Date.parse(snap.at) > Date.parse(end.at);
-};
-
-export function ciRedEvents(engine, snap) {
-  if (!snap || engine.dryRun) return [];
-  const prefix = engine.config?.branchPrefix || "";
-  const out = [];
-  for (const b of listBindings(engine.dir)) {
-    const pr = snap.prs.find((p) => (b.pr && p.number === b.pr) || (prefix && issueFromBranch(prefix, p.headRefName) === b.issue));
-    if (!pr?.headRefOid || ciState(pr) !== "red") continue;
-    // GitHub's rollup may say FAILURE while no listed check is red (a failing check beyond the snapshot's page): the
-    // ci-fix still goes out, naming no check.
-    const listed = failedChecks(pr);
-    const failed = listed.length ? listed : ["a check GitHub reports failed (see gh pr checks)"];
-    const key = `ci-fix:${pr.headRefOid}:${listed.length ? redChecks(pr).map(failureId).sort().join(",") : `rollup-${String(pr.checkState ?? "red").toLowerCase()}`}`;
-    const { added } = postEvent(engine.dir, b.issue, {
-      key, kind: "ci-fix", head: pr.headRefOid, source: "ci", pr: pr.number,
-      text: `CI failed on head ${pr.headRefOid.slice(0, 12)} (${failed.join(", ")}): read the failing logs (gh pr checks ${pr.number}, gh run view <id> --log-failed) and fix them; a cancelled or stale check is re-run (gh run rerun <id>).`,
-    }, engine.now());
-    if (added) out.push({ issue: b.issue, pr: pr.number, head: pr.headRefOid, failed });
-    // The same failures were already sent in a ci-fix turn that ended without a push or a re-run (seen in a snapshot
-    // taken after the turn ended): the head stays red with nobody on it, a stall (unless the session asked the
-    // maintainer something, or a turn is already waiting, such as the maintainer's reply that lifted this stall).
-    else if (!b.turn && !b.stall && !b.inbox.length && (b.seen || []).includes(key) && stillRedAfterTurn(b, snap)) {
-      stallBinding(engine.dir, b.issue, `CI is still red on head ${pr.headRefOid.slice(0, 12)} (${failed.join(", ")}) after a ci-fix turn`, engine.now());
-      out.push({ issue: b.issue, pr: pr.number, head: pr.headRefOid, failed, stalled: true });
-    }
-  }
-  return out;
-}
+export { ciRedEvents, conflictEvents, failedChecks };
 
 // A stalled binding waits for the maintainer: their first comment after the stall, on the issue or its PR (whatever the
 // labels say), is the maintainer's event for the binding, which lifts the stall and starts the budgets over
@@ -1210,6 +1182,8 @@ async function tickOnce(engine) {
   const routed = await step("route", () => route(engine, listRuns(engine.dir)), { routed: [], jobs: [], signals: [] });
   // A red CI on a bound PR's head: a ci-fix event for its implementer.
   result.ciRed = await step("ci-red", () => ciRedEvents(engine, snap), []);
+  // A bound PR that conflicts with the default branch gets no CI: a sync-main event for its implementer.
+  result.conflicts = await step("conflict", () => conflictEvents(engine, snap), []);
   // A maintainer's reply on a stalled issue or its PR: the maintainer's event that lifts the stall.
   result.stallReplies = await step("stall-replies", () => stallReplies(engine, snap), []);
   result.routed = routed.routed;

@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { itemAgents, runsLedger, type LedgerAgent } from "../shared/agents.ts";
+import { ignore } from "../shared/ignore.mjs";
 import type { Raw as ProgressRaw } from "../shared/progress.ts";
 
 export const stateBase = (env: NodeJS.ProcessEnv = process.env) =>
@@ -52,7 +53,9 @@ export function repoAgents(repo: string, base = stateBase()): RepoAgents {
   let names: string[] = [];
   try {
     names = fs.readdirSync(path.join(dir, "runs")).filter((n) => n.endsWith(".json"));
-  } catch { /* no runs directory: no runs */ }
+  } catch (e) {
+    ignore("no runs directory: no runs", e);
+  }
   return { ledger: runsLedger(names.map((n) => json(path.join(dir, "runs", n)))), overseer: overseerAgent(json(path.join(dir, "overseer.json"))) };
 }
 

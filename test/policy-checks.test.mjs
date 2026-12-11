@@ -1,4 +1,4 @@
-// `checks` (#419): the repository's own check commands replace the hard-coded npm ones in the compiled policies, the
+// `checks`: the repository's own check commands replace the hard-coded npm ones in the compiled policies, the
 // broker's classifier and the corrections table.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -89,7 +89,9 @@ test("checks: the main branch's allow and deny lists hold for this repository's 
     assert.ok(def.allow.filter((r) => !allow.includes(r)).every(droppedRule), `agy group ${g} removed`);
     assert.ok(allow.filter((r) => !def.allow.includes(r)).every(isCheckRule), `agy group ${g} added`);
   }
-  assert.deepEqual(kit.roles, golden.agy.roles);
+  // The roles the golden file knows are unchanged; setup and overseer are new for agy.
+  assert.deepEqual(Object.fromEntries(Object.entries(kit.roles).filter(([r]) => r in golden.agy.roles)), golden.agy.roles);
+  assert.deepEqual(Object.keys(kit.roles).filter((r) => !(r in golden.agy.roles)).sort(), ["overseer", "setup"]);
 });
 
 test("checks: Go and Java repositories compile every role on every provider, with no npm in the policies a role gets", () => {

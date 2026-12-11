@@ -207,7 +207,7 @@ test("panel view: started by you, the capacity override marker, and only a worki
 
 test("panel view: inbox order, run filters and pills", () => {
   const ask = { run: "r1", request: "q1", role: "implementer", provider: "codebuddy", model: null, ref: { issue: 98 }, agentId: "a1", subject: "npm view x", rule: "unclassified", pattern: "npm view *", at: iso(0) };
-  const items = inboxItems({ decisions: [{ id: "d-1", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }], permissions: [ask], noVerdict: [{ pr: 144, issue: null, title: null, since: null }], toApprove: [{ pr: 166, title: "x", head: "a3f9c1e" }] });
+  const items = inboxItems({ decisions: [{ id: "d-1", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }], permissions: [ask], noVerdict: [{ pr: 144, issue: null, title: null, since: null, waiting: null }], toApprove: [{ pr: 166, title: "x", head: "a3f9c1e" }] });
   assert.deepEqual(items.map((i) => i.kind), ["permission", "decision", "noVerdict", "review"]);
   const runs = [run(), run({ run: "r2", state: "lost" }), run({ run: "r3", state: "recorded" }), run({ run: "r4", state: "lost", routed: { next: "retry" } })];
   assert.deepEqual(filterRuns(runs, "active").map((r) => r.run), ["r1", "r2"]);
@@ -224,7 +224,7 @@ const queue = (prs: MergeEntry[], over: Partial<MergeQueue> = {}): MergeQueue =>
 test("merge queue: a needsYou entry is one mergeHold card that replaces the PR's other items and counts once in the badge", () => {
   const held = entry({ pr: 9, stage: "held", why: "the verifier needs you", clears: "the maintainer answers the verifier", needsYou: true });
   const mergeQueue = queue([held, entry({ pr: 10, stage: "waiting", why: "checks pending" })]);
-  const base = { decisions: [], permissions: [], noVerdict: [{ pr: 9, issue: 90, title: null, since: null }, { pr: 11, issue: null, title: null, since: null }], toApprove: [{ pr: 9, title: "x", head: "a" }], mergeQueue };
+  const base = { decisions: [], permissions: [], noVerdict: [{ pr: 9, issue: 90, title: null, since: null, waiting: null }, { pr: 11, issue: null, title: null, since: null, waiting: null }], toApprove: [{ pr: 9, title: "x", head: "a" }], mergeQueue };
   const items = inboxItems(base);
   assert.deepEqual(items.map((i) => i.key), ["m:9", "n:11"]);
   assert.equal(inboxCount(base), 2);

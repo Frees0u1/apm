@@ -3,15 +3,15 @@ import { useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
 import {
   copyText, FlatList, Icon, Loading, Markdown, ScrollView, TextInput, useToast,
 } from "@getpaseo/plugin/client/ui";
-import { type QueryClient, useIsFetching, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   ActivityIndicator, Animated, Platform, Pressable, RefreshControl, Text, View,
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardSettingsDirty, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_STATES, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, moveIssue, prSummary, repoName,
-  repoFormats, repoWorkflows, requestProviders, runGet, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, webhookDirty, webhookNewSecret, webhookScopes, webhookSetupCommand, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type RepoEngineSnapshot, type Settings, type StatsWindow,
+  acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardSettingsDirty, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_STATES, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, importLegacy, inboxItems, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, moveIssue, prSummary, repoName,
+  repoFormats, repoWorkflows, requestProviders, runGet, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, webhookDirty, webhookNewSecret, webhookScopes, webhookSetupCommand, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type Settings, type StatsWindow,
 } from "../shared/contracts";
 import { applied, prActKey, type PrAct, type PrList } from "./prAction";
 import { alreadyRunningDescription, waitForRunAgent, type AlreadyRunningTarget } from "./startWorkFlow";
@@ -19,12 +19,15 @@ import { Draggable, DropZone } from "./dnd";
 import { moveDirection, recordTravel, reduced, springTo, useAnimatedValue, useCardMotion, useEnter, useFlowScroll, usePresence, useReduceMotion, useViewEnter, type Entry } from "./motion";
 import { Banner, Btn, Chip, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Segmented, SettingGroup, SettingInput, SettingRow, Sheet, signedOut, Switch, Tabs, TABULAR, UiContext, useUi, type Ui, Press, Card, Skeleton, Empty, Slot } from "./kit";
 import { ApmSettingsTab } from "./ApmSettings";
-import { ApmView, EngineChip, useCollapsed, useRepoEngineSnapshot } from "./Apm";
+import { ApmView, EngineChip, useCollapsed } from "./Apm";
+import { NeedsYou } from "./NeedsYou";
+import { RepoEnginesContext, RepoEnginesProvider } from "./RepoEngines";
 import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
 
+import { LIST_STALE_MS, LIVE_REFRESH_MS, REFRESH_MS, SUMMARY_STALE_MS, useUserRefresh } from "./refresh";
 import { cleanCheckouts, PrAgents, refreshStats, StatsSettings, StatsView, usePrAgents } from "./Stats";
 import { NewRequestButton, RequestFab, RequestsIndicator, RequestsProvider, useRequests } from "./Requests";
-import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededPreview, reviewSections, stageOf } from "./format";
+import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededPreview, reviewBadge, reviewSections, stageOf } from "./format";
 import { progressDetail, progressParts } from "../shared/progress";
 import { ApmBrandMark, ApmLockup } from "./brand";
 import { boardFamilies, cachedTone, hoverStep, isDarkSurface, MANUAL_FAMILY, mutedOn, parse, stateFamily, type Family, type Tone } from "./tint";
@@ -37,12 +40,6 @@ const VIEW_ORDER: readonly string[] = ["reviews", "tasks", "stats", "apm"];
 // Plugin settings as loaded, the gh login, and a save that throws so mutations can show why it failed.
 type ConfigData = { settings: Settings; user: string | null; error: string | null; save(next: Settings): Promise<void> };
 
-const REFRESH_MS = 60_000;
-// While the webhook listener is up the lists are refetched on each delivery; polling only catches a missed one.
-const LIVE_REFRESH_MS = 10 * 60_000;
-// A list fetched this recently is reused when a view mounts or the window gains focus; webhook deliveries, mutations and
-// the Refresh button invalidate the query and still refetch.
-const LIST_STALE_MS = 30_000;
 const LiveContext = createContext(false);
 const useRefreshMs = () => (useContext(LiveContext) ? LIVE_REFRESH_MS : REFRESH_MS);
 
@@ -51,13 +48,13 @@ function useIssues() {
   const ms = useRefreshMs();
   return useQuery({ queryKey: ["apm", "issues"], queryFn: () => list({}), refetchInterval: ms, staleTime: LIST_STALE_MS });
 }
-function usePrs(enabled = true, ms?: number) {
+// ApmScreen sits outside LiveContext, so it passes the interval (the same one useIssues reads from the context).
+function usePrs(enabled: boolean, ms: number) {
   const list = useRpc(boardPrs);
-  const every = useRefreshMs();
   // What the user just did is laid over the server's list until the server shows it (client/prAction.ts).
   const version = useSyncExternalStore(applied.subscribe, applied.version);
   const select = useCallback((d: PrList) => applied.overlay(d), [version]); // eslint-disable-line react-hooks/exhaustive-deps -- re-selects when a record is added or dropped
-  const q = useQuery({ queryKey: ["apm", "prs"], queryFn: () => list({}), refetchInterval: ms ?? every, staleTime: LIST_STALE_MS, enabled, select });
+  const q = useQuery({ queryKey: ["apm", "prs"], queryFn: () => list({}), refetchInterval: ms, staleTime: LIST_STALE_MS, enabled, select });
   const qc = useQueryClient();
   useEffect(() => {
     const raw = qc.getQueryData<PrList>(["apm", "prs"]);
@@ -92,6 +89,8 @@ const OpenApmContext = createContext<(repo: string, runId?: string) => void>(() 
 // Opens the Reviews view focused on a PR (expanding its summary) from a Tasks card's Review / Review design button.
 // consume clears the request once the Reviews list has opened it.
 const FocusPrContext = createContext<{ focus: { key: string; nonce: number } | null; consume(): void }>({ focus: null, consume: () => {} });
+// Opens the Reviews view scrolled to Needs you (the engine chip with cards waiting). The nonce changes on every request.
+const OpenNeedsContext = createContext<{ nonce: number; open(): void }>({ nonce: 0, open: () => {} });
 
 export function ApmScreen({ theme, layout, params, navigation }: PluginScreenProps) {
   const reduceMotion = useReduceMotion();
@@ -127,6 +126,8 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const [apmRun, setApmRun] = useState<{ run: string; nonce: number } | null>(null);
   const [focusPr, setFocusPr] = useState<{ key: string; nonce: number } | null>(null);
   const focusValue = useMemo(() => ({ focus: focusPr, consume: () => setFocusPr(null) }), [focusPr]);
+  const [needsNonce, setNeedsNonce] = useState(0);
+  const needsValue = useMemo(() => ({ nonce: needsNonce, open: () => { setView("reviews"); setPanel(null); setNeedsNonce((n) => n + 1); } }), [needsNonce]);
   const openApm = (repo: string, runId?: string) => {
     setApmRepo(repo);
     setApmRun((prev) => (runId ? { run: runId, nonce: (prev?.nonce ?? 0) + 1 } : null));
@@ -163,9 +164,6 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     lastChangeVersion.current = event.version;
   });
   const prs = usePrs(configured, live ? LIVE_REFRESH_MS : REFRESH_MS);
-  // To review cards you can act on: any design review, and code reviews except your own PRs in a repository that
-  // does not approve them with a comment.
-  const toReview = prs.data?.prs.filter((p) => p.column === "review" && (p.draft || !p.mine || !!p.selfApprove)).length ?? 0;
   const data: ConfigData | null = settings && who.data ? {
     settings, user: who.data.user, error: who.data.error,
     save: async (next) => {
@@ -215,27 +213,31 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
       <RequestsProvider repos={repos} signedIn={!!data.user}
         openAgent={openAgent}
         onFiled={(row) => { if (row.number) showIssue(row.repo, row.number); }}>
+        <RepoEnginesProvider repos={repos}>
         <OpenRequests signal={compose} />
-        <Toolbar view={settingsOpen ? null : view} repos={repos} toReview={toReview} settings={settingsOpen} live={live} onOpenApm={openApm}
+        <Toolbar view={settingsOpen ? null : view} repos={repos} prs={prs.data?.prs ?? NO_PRS} settings={settingsOpen} live={live} onOpenApm={openApm}
           onView={(v) => { setView(v); closeSettings(); }} onSettings={() => (settingsOpen ? closeSettings() : openSettings("board", apmRepo))} />
         <HighlightContext.Provider value={highlight}>
           <LiveContext.Provider value={live}>
           <ReposContext.Provider value={repos}>
           <OpenApmContext.Provider value={openApm}>
           <FocusPrContext.Provider value={focusValue}>
+          <OpenNeedsContext.Provider value={needsValue}>
           <Animated.View style={[{ flex: 1 }, enter]}>
           {panel ? <SettingsView data={data} onRetry={retry} pane={panel.pane} onPane={(pane) => openSettings(pane)} apmRepo={repos.includes(panel.apmRepo) ? panel.apmRepo : repos.includes(apmRepo) ? apmRepo : repos[0]} onApmRepo={(r) => setPanel({ pane: "apm", apmRepo: r })} />
             : view === "tasks" ? <TaskBoard picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} />
             : view === "stats" ? <StatsView repos={repos} window={statsWindow} onWindow={setStatsWindow} repo={statsRepo} onRepo={setStatsRepo} onOpenSettings={() => openSettings("board")} />
-            : view === "apm" ? <ApmView repos={repos} repo={repos.includes(apmRepo) ? apmRepo : repos[0]} onRepo={setApmRepo} onSettings={(r) => openSettings("apm", r)} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} onOpenReviews={() => setView("reviews")} />
+            : view === "apm" ? <ApmView repos={repos} repo={repos.includes(apmRepo) ? apmRepo : repos[0]} onRepo={setApmRepo} onSettings={(r) => openSettings("apm", r)} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} />
             : <ReviewBoard q={prs} openAgent={openAgent} />}
           </Animated.View>
+          </OpenNeedsContext.Provider>
           </FocusPrContext.Provider>
           </OpenApmContext.Provider>
           </ReposContext.Provider>
           </LiveContext.Provider>
         </HighlightContext.Provider>
         {ui.compact && !settingsOpen ? <RequestFab /> : null}
+        </RepoEnginesProvider>
       </RequestsProvider>
     );
   }
@@ -257,11 +259,24 @@ function OpenRequests({ signal }: { signal: { open: number; list: number; previe
 
 /* ---------- Toolbar: brand and repository, then the engine, requests and settings; the view tabs on a row under it ---------- */
 
-function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number; settings: boolean; live: boolean; onView(v: BoardView): void; onSettings(): void; onOpenApm(repo: string): void }) {
+function Toolbar(p: { view: BoardView | null; repos: string[]; prs: Pr[]; settings: boolean; live: boolean; onView(v: BoardView): void; onSettings(): void; onOpenApm(repo: string): void }) {
   const { c, compact } = useUi();
+  const needs = useContext(OpenNeedsContext);
+  const engines = useContext(RepoEnginesContext);
+  // The Reviews badge: PRs to review you can act on (any design review, and code reviews except your own PRs in a
+  // repository that does not approve them with a comment) plus the Needs you cards, a PR counted once.
+  const badge = reviewBadge(
+    p.prs.filter((x) => x.column === "review" && (x.draft || !x.mine || !!x.selfApprove)),
+    p.repos.flatMap((repo) => (engines.get(repo.toLowerCase())?.inbox ? inboxItems(engines.get(repo.toLowerCase())!.inbox!) : []).map((it) => ({ repo, pr: it.kind === "mergeHold" ? it.entry.pr : "pr" in it ? it.pr : undefined }))),
+  );
   const qc = useQueryClient();
   const key = ["apm", p.settings ? "workflows" : p.view === "tasks" ? "issues" : p.view === "stats" ? "stats" : p.view === "apm" ? "config" : "prs"];
-  const fetching = useIsFetching({ queryKey: key }) > 0;
+  // The button spins for its own press only, not for background refetches of the same lists.
+  const press = useUserRefresh(() => {
+    // Stats asks the server for a fresh read too, past its 2-minute cache.
+    if (p.view === "stats" && !p.settings) return refreshStats(qc);
+    return qc.invalidateQueries({ queryKey: key });
+  });
   const one = p.repos.length === 1 ? p.repos[0] : null;
   return (
     <View style={{ paddingHorizontal: compact ? space[3] : space[4], borderBottomWidth: 1, borderColor: c.border }}>
@@ -280,20 +295,16 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number;
           </View>
         ) : null}
         {/* With one repository the engine shows here, not in its lane header; several keep a chip in each lane header. */}
-        {one ? <EngineChip repo={one} dotOnly={compact} onOpen={() => p.onOpenApm(one)} /> : null}
+        {one ? <EngineChip repo={one} dotOnly={compact} onOpen={() => p.onOpenApm(one)} onOpenNeeds={needs.open} /> : null}
         <RequestsIndicator />
         {compact ? null : <NewRequestButton />}
         {compact ? null : (
-          <IconButton icon="RefreshCw" label="Refresh" busy={fetching} onPress={() => {
-            // Stats asks the server for a fresh read too, past its 2-minute cache.
-            if (p.view === "stats" && !p.settings) return void refreshStats(qc);
-            void qc.invalidateQueries({ queryKey: key });
-          }} />
+          <IconButton icon="RefreshCw" label="Refresh" busy={press.refreshing} onPress={press.start} />
         )}
         <IconButton icon="Settings" label="Settings" pressed={p.settings} onPress={p.onSettings} />
       </View>
       <Tabs a11y="Views" value={p.view} onChange={p.onView}
-        options={[{ value: "reviews", label: "Reviews", count: p.toReview }, { value: "tasks", label: "Tasks" }, { value: "stats", label: "Stats" }, { value: "apm", label: "APM" }]} />
+        options={[{ value: "reviews", label: "Reviews", count: badge }, { value: "tasks", label: "Tasks" }, { value: "stats", label: "Stats" }, { value: "apm", label: "APM" }]} />
     </View>
   );
 }
@@ -303,50 +314,7 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number;
 const NONE = "__none__";
 const ISSUE_START = ["apm", "issue-start"];
 
-// Per-repository engine snapshot for Tasks cards (Start now refusal reasons, Working run lookup, Blocked engine waits).
-// Shares the same cached `engine panel --json` read as EngineChip on the server (server/apm.ts).
-const RepoEnginesContext = createContext<Map<string, RepoEngineSnapshot>>(new Map());
-
-function RepoEngineSub({ repo, onUpdate }: { repo: string; onUpdate(repo: string, snap: RepoEngineSnapshot): void }) {
-  const snap = useRepoEngineSnapshot(repo);
-  useEffect(() => {
-    onUpdate(repo, snap);
-  }, [repo, snap.status, snap.inbox, snap.runs, snap.runtime, onUpdate]); // eslint-disable-line react-hooks/exhaustive-deps -- snap is a new object each render; its fields are listed
-  return null;
-}
-
-function RepoEnginesProvider({ repos, children }: { repos: string[]; children: ReactNode }) {
-  const [map, setMap] = useState<Map<string, RepoEngineSnapshot>>(() => new Map());
-  const repoKey = repos.map((r) => r.toLowerCase()).join("\0");
-  // Snapshots of repositories that left the list are dropped (adjusted during render).
-  const keep = new Set(repoKey ? repoKey.split("\0") : []);
-  let stale = false;
-  for (const k of map.keys()) if (!keep.has(k)) { stale = true; break; }
-  if (stale) {
-    const next = new Map<string, RepoEngineSnapshot>();
-    for (const [k, v] of map) if (keep.has(k)) next.set(k, v);
-    setMap(next);
-  }
-  const onUpdate = useMemo(() => (repo: string, snap: RepoEngineSnapshot) => {
-    const k = repo.toLowerCase();
-    setMap((prev) => {
-      const cur = prev.get(k);
-      if (cur && cur.status === snap.status && cur.inbox === snap.inbox && cur.runs === snap.runs && cur.runtime === snap.runtime) return prev;
-      const next = new Map(prev);
-      next.set(k, snap);
-      return next;
-    });
-  }, []);
-  return (
-    <RepoEnginesContext.Provider value={map}>
-      {repos.map((r) => <RepoEngineSub key={r} repo={r} onUpdate={onUpdate} />)}
-      {children}
-    </RepoEnginesContext.Provider>
-  );
-}
-
 function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: string; onPick(k: string): void; openAgent?: (agentId: string) => void; prs: Pr[]; onOpenReview(pr: Pr | null): void }) {
-  const repos = useContext(ReposContext);
   const toast = useToast();
   const qc = useQueryClient();
   const key = ["apm", "issues"];
@@ -476,7 +444,6 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
   };
 
   return (
-    <RepoEnginesProvider repos={repos}>
     <AgentsProvider items={q.data?.issues ?? NO_ISSUES} overseers={q.data?.overseers ?? NO_OVERSEERS} openAgent={openAgent}>
       <Board
         noun="issues" width={272} query={q} picked={picked} onPick={onPick} reveal={reveal}
@@ -520,7 +487,6 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
         submit={(reason, needed) => mut.mutateAsync({ ...blocking!, to: blocked!, reason, needed, inDialog: true })} />
       <AlreadyRunningDialog target={alreadyRunning} openAgent={openAgent} onClose={() => setAlreadyRunning(null)} />
     </AgentsProvider>
-    </RepoEnginesProvider>
   );
 }
 const NO_ISSUES: Issue[] = [];
@@ -982,7 +948,8 @@ const canActOn = (pr: Pr) => pr.column === "review" && (pr.draft || !pr.mine || 
 const COL = { agent: 168, checks: 112, verdict: 96, updated: 52, action: 96 } as const;
 
 function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent?: (agentId: string) => void }) {
-  const { c, compact } = useUi();
+  const pull = useUserRefresh(() => q.refetch());
+  const { c, compact, reduceMotion } = useUi();
   const prs = q.data?.prs ?? NO_PRS;
   const { focus: focusPr, consume } = useContext(FocusPrContext);
   const [sel, setSel] = useState<{ key: string; snapshot: Pr } | null>(null);
@@ -1001,6 +968,17 @@ function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent
   }, [target, consume]);
   const sections = reviewSections(prs);
   const open = (pr: Pr) => setSel({ key: keyOf(pr), snapshot: pr });
+  // Needs you: one source per repository, from the same cached feeds as Tasks. The engine chip scrolls to it.
+  const repos = useContext(ReposContext);
+  const engines = useContext(RepoEnginesContext);
+  const sources = repos.map((repo) => { const e = engines.get(repo.toLowerCase()); return { repo, inbox: e?.inbox ?? null, status: e?.status ?? null, error: e?.inboxError ?? null }; });
+  const prOf = (repo: string, n: number) => prs.find((x) => x.number === n && x.repo.toLowerCase() === repo.toLowerCase());
+  const needs = useContext(OpenNeedsContext);
+  const scroller = useRef<NativeScrollView | null>(null);
+  const needsY = useRef(0);
+  useEffect(() => {
+    if (needs.nonce) scroller.current?.scrollTo({ y: needsY.current, animated: !reduceMotion });
+  }, [needs.nonce, reduceMotion]);
   const pad = compact ? 12 : 16;
   let body: ReactNode;
   if (q.isLoading) body = <View style={{ padding: pad, gap: 8 }}><Skeleton /><Skeleton h={56} /><Skeleton h={56} /></View>;
@@ -1018,10 +996,13 @@ function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent
   const errors = q.data?.errors ?? [];
   return (
     <AgentsProvider items={prs} overseers={q.data?.overseers ?? NO_OVERSEERS} openAgent={openAgent}>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: 8, paddingBottom: 24, gap: 4 }}
-        refreshControl={compact ? <RefreshControl refreshing={q.isRefetching && !q.isLoading} onRefresh={() => void q.refetch()} tintColor={c.foregroundMuted} /> : undefined}>
+      <ScrollView ref={scroller} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: 8, paddingBottom: 24, gap: 4 }}
+        refreshControl={compact ? <RefreshControl refreshing={pull.refreshing} onRefresh={pull.start} tintColor={c.foregroundMuted} /> : undefined}>
         {q.error ? <LoadError what="pull requests" error={q.error} onRetry={() => void q.refetch()} /> : null}
         {errors.map((e) => <Banner key={e.repo} text={`Couldn't load pull requests from ${e.repo}`} detail={e.message} onRetry={() => void q.refetch()} />)}
+        <View onLayout={(e) => { needsY.current = e.nativeEvent.layout.y; }}>
+          <NeedsYou sources={sources} openAgent={openAgent} canOpenReview={(repo, n) => !!prOf(repo, n)} onOpenReview={(repo, n) => { const pr = prOf(repo, n); if (pr) open(pr); }} />
+        </View>
         {body}
       </ScrollView>
       {live ? <ReviewSheet key={sel!.key} pr={live} listed={!!listed} onClose={() => setSel(null)} /> : null}
@@ -1217,10 +1198,8 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   const own = pr.mine;
   const design = pr.draft;
   const [confirmSha, setConfirmSha] = useState<string | null>(null);
-  // Set once the action went through: the sheet shows a settled check for a moment, then closes.
-  const [done, setDone] = useState<string | null>(null);
   // A PR that dropped out of the list is shown as last seen, without an action: its head may have moved or it may be merged.
-  const sum = useQuery({ queryKey: ["apm", "summary", pr.repo, pr.number, pr.headSha], queryFn: () => summarize({ repo: pr.repo, number: pr.number }) });
+  const sum = useQuery({ queryKey: ["apm", "summary", pr.repo, pr.number, pr.headSha], queryFn: () => summarize({ repo: pr.repo, number: pr.number }), staleTime: SUMMARY_STALE_MS });
   const agents = usePrAgents(pr.repo, pr.number, true);
   const sha = sum.data?.headSha ?? pr.headSha;
   const activeSha = confirmSha ?? sha;
@@ -1234,8 +1213,9 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
     onMutate: ({ kind, headSha }: PrAct) => applied.add({ ...pr, headSha }, kind),
     onSuccess: (_, { kind }) => {
       const text = kind === "accept" ? `Accepted #${pr.number}, now ready for review` : kind === "own" ? `Commented ${selfApprove} on #${pr.number}` : `Approved #${pr.number}`;
+      // The toast is the one place for the result; the sheet closes instead of repeating it.
       toast.show(text, { variant: "success" });
-      setDone(text);
+      onClose();
     },
     onError: (e) => {
       applied.drop(pr);
@@ -1267,105 +1247,95 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   }, [confirming, confirm.warning, pending]);
   const stale = failed && isStale(failed.error);
   const verb = design ? "Accept" : "Approve";
-  // The state pill is left out where the section already says it: PendingReview or PendingDesign in Waits on you, and
-  // Merging. A PR in Waits on you on a passing verdict while still labeled Working shows that label, and a PR in
+  // The state pill is left out where the section already says it: PendingReview or PendingDesign in To review, and
+  // Merging. A PR in To review on a passing verdict while still labeled Working shows that label, and a PR in
   // Agents revising shows whether it still waits on review or an agent is already revising it.
   const pill = pr.column === "working" || pr.column === "revise" || (pr.column === "review" && pr.state !== "PendingReview" && pr.state !== "PendingDesign") ? pr.state : null;
-  // The pill takes its own state's tone, not the section's: a revised PR in Waits on you still reads as Working.
+  // The pill takes its own state's tone, not the section's: a revised PR in To review still reads as Working.
   const pillTone = toneFor(stateFamily(pill, pr.blocked ? pill : null));
   const stage = stageOf(pr);
-  // The confirm grows from the pressed button on `glide`: its notice enters with it, and the sheet settles on a check after success.
+  // The confirm grows from the pressed button on `glide`: its notice enters with it.
   const noticeShown = confirming && confirm.warning;
   const notice = useEnter(noticeShown, { reduceMotion });
-  const settle = useAnimatedValue(0);
-  useEffect(() => {
-    if (done === null) return;
-    if (reduced("scale", reduceMotion)) settle.setValue(1);
-    else springTo(settle, 1, "pop");
-    const t = setTimeout(onClose, reduceMotion ? 300 : 800);
-    return () => clearTimeout(t);
-  }, [done]); // eslint-disable-line react-hooks/exhaustive-deps -- runs once, when the action succeeded
   const facts: { label: string; value: ReactNode }[] = [
     { label: "Checks", value: <ChecksChip pr={pr} /> },
     ...(verdictShown(pr) ? [{ label: "Verifier", value: <VerdictChip pr={pr} /> }] : []),
     ...(sum.data ? [{ label: "Changes", value: <Text style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{sum.data.stats}</Text> }] : []),
   ];
 
+  // The action row, the confirm step's notice and a failure sit in the footer, outside the scroll area, so confirming
+  // and retrying never need a scroll.
+  const footer = (
+    <>
+      {failed ? <InlineError text={stale ? (failed.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(failed.error)} onRetry={stale ? undefined : () => mut.mutate(failed.variables)} /> : null}
+      {notice.mounted && confirm.warning ? (
+        <Animated.View accessibilityRole="alert" style={[notice.style, { backgroundColor: c.surface2, borderWidth: 1, borderColor: c.statusWarning, borderRadius: radius.control, paddingHorizontal: 10, paddingVertical: 8, gap: 4 }]}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Icon name="TriangleAlert" size={14} color={c.statusWarning} />
+            <Text style={{ flex: 1, fontSize: type.meta.fontSize, fontWeight: "600", color: c.statusWarning }}>{confirm.notice}</Text>
+          </View>
+          <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>
+            {confirm.comment ? <>Comments <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.comment}</Text> on commit <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.sha7}</Text></>
+              : <>Commit <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.sha7}</Text></>}
+          </Text>
+        </Animated.View>
+      ) : null}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: space[2] }}>
+        {pending || confirming ? null : (
+          <Btn kind="quiet" icon="Hand" disabled={manualMut.isPending}
+            label={manualMut.isPending ? "Saving…" : pr.manual ? "Hand back to APM" : "Take over manually"}
+            a11y={pr.manual ? `Hand PR #${pr.number} back to APM` : `Take over PR #${pr.number} manually`}
+            onPress={() => manualMut.mutate(!pr.manual)} />
+        )}
+        {pending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirmSha(null)} />
+          : <Btn kind="secondary" icon="ExternalLink" label="Open on GitHub" a11y={`Open PR #${pr.number} on GitHub`} onPress={() => open(pr.url)} />}
+        {canAct ? (
+          <Btn kind={confirming || pending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || pending ? undefined : "Check"} disabled={pending}
+            a11y={confirming ? confirm.confirmA11y : design ? `Accept design PR #${pr.number}` : `Approve PR #${pr.number}`}
+            label={pending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…" }[last!.variables!.kind]
+              : confirming ? (confirm.warning ? confirm.confirmLabel
+                : confirm.comment ? <>Comment <Text style={{ fontFamily: MONO }}>{confirm.comment}</Text></>
+                : <>{verb} <Text style={{ fontFamily: MONO }}>{confirm.sha7}</Text></>)
+              : verb}
+            onPress={() => { if (confirmSha !== null) mut.mutate({ kind: confirm.actionKind, headSha: confirmSha }); else { clearActErrors(qc, actKey); setConfirmSha(sha); } }} />
+        ) : null}
+      </View>
+    </>
+  );
+
   return (
-    <Sheet title={`${pr.title} ${refOf(pr, multi)}`} open onOpenChange={(o) => { if (!o && !pending) onClose(); }} contentContainerStyle={{ gap: space[4] }}>
-      {done !== null ? (
-        <View accessibilityRole="alert" style={{ alignItems: "center", gap: space[2], paddingVertical: space[6] }}>
-          <Animated.View style={{ transform: [{ scale: settle }], opacity: settle }}>
-            <Icon name="CircleCheck" size={40} color={c.statusSuccess} />
-          </Animated.View>
-          <Text style={{ fontSize: type.title.fontSize, fontWeight: type.title.fontWeight, color: c.foreground }}>{done}</Text>
-        </View>
-      ) : (
-        <>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
-            <AgentRow item={pr} refText={refOf(pr, multi)} />
-            <Meta label={`by ${pr.author}, updated ${age(pr.updatedAt)} ago`}>{pr.author} · {age(pr.updatedAt)}</Meta>
-            {pr.manual ? <ManualBadge /> : null}
-            {stage ? <StageChip label={stage} /> : null}
-            {pr.mine ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Your PR</Text> : null}
-            {pr.column === "review" && pr.changes ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>You requested changes</Text> : null}
-            {pill ? (
-              <View style={{ backgroundColor: pillTone?.chip ?? c.surface2, borderRadius: 4, paddingHorizontal: 6 }}>
-                <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", lineHeight: 20, color: pillTone?.muted ?? c.foregroundMuted }}>{pill}</Text>
-              </View>
-            ) : null}
+    <Sheet title={`${pr.title} ${refOf(pr, multi)}`} open onOpenChange={(o) => { if (!o && !pending) onClose(); }} contentContainerStyle={{ gap: space[4] }} footer={footer}>
+    <>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
+        <AgentRow item={pr} refText={refOf(pr, multi)} />
+        <Meta label={`by ${pr.author}, updated ${age(pr.updatedAt)} ago`}>{pr.author} · {age(pr.updatedAt)}</Meta>
+        {pr.manual ? <ManualBadge /> : null}
+        {stage ? <StageChip label={stage} /> : null}
+        {pr.mine ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Your PR</Text> : null}
+        {pr.column === "review" && pr.changes ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>You requested changes</Text> : null}
+        {pill ? (
+          <View style={{ backgroundColor: pillTone?.chip ?? c.surface2, borderRadius: 4, paddingHorizontal: 6 }}>
+            <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", lineHeight: 20, color: pillTone?.muted ?? c.foregroundMuted }}>{pill}</Text>
           </View>
-          {pr.blocked ? (
-            <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: pr.blocker ? c.foreground : c.foregroundMuted }}>
-              {pr.blocker ? neededPreview(pr.blocker) : "No reason given"}
-            </Text>
-          ) : null}
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[4], padding: space[3], borderRadius: radius.card, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }}>
-            {facts.map((f) => (
-              <View key={f.label} style={{ gap: 4, alignItems: "flex-start" }}>
-                <Text style={{ fontSize: type.caption.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{f.label}</Text>
-                {f.value}
-              </View>
-            ))}
+        ) : null}
+      </View>
+      {pr.blocked ? (
+        <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: pr.blocker ? c.foreground : c.foregroundMuted }}>
+          {pr.blocker ? neededPreview(pr.blocker) : "No reason given"}
+        </Text>
+      ) : null}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[4], padding: space[3], borderRadius: radius.card, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }}>
+        {facts.map((f) => (
+          <View key={f.label} style={{ gap: 4, alignItems: "flex-start" }}>
+            <Text style={{ fontSize: type.caption.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{f.label}</Text>
+            {f.value}
           </View>
-          {sum.data ? <Summary pr={pr} data={sum.data} agents={<PrAgents data={agents.data} />} />
-            : sum.error ? <InlineError text="Couldn't load summary" onRetry={() => void sum.refetch()} />
-            : <View style={{ gap: 8 }}><Skeleton h={56} /><Skeleton h={56} /></View>}
-          {failed ? <InlineError text={stale ? (failed.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(failed.error)} onRetry={stale ? undefined : () => mut.mutate(failed.variables)} /> : null}
-          {notice.mounted && confirm.warning ? (
-            <Animated.View accessibilityRole="alert" style={[notice.style, { backgroundColor: c.surface2, borderWidth: 1, borderColor: c.statusWarning, borderRadius: radius.control, paddingHorizontal: 10, paddingVertical: 8, gap: 4 }]}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                <Icon name="TriangleAlert" size={14} color={c.statusWarning} />
-                <Text style={{ flex: 1, fontSize: type.meta.fontSize, fontWeight: "600", color: c.statusWarning }}>{confirm.notice}</Text>
-              </View>
-              <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>
-                {confirm.comment ? <>Comments <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.comment}</Text> on commit <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.sha7}</Text></>
-                  : <>Commit <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.sha7}</Text></>}
-              </Text>
-            </Animated.View>
-          ) : null}
-          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: space[2] }}>
-            {pending || confirming ? null : (
-              <Btn kind="quiet" icon="Hand" disabled={manualMut.isPending}
-                label={manualMut.isPending ? "Saving…" : pr.manual ? "Hand back to APM" : "Take over manually"}
-                a11y={pr.manual ? `Hand PR #${pr.number} back to APM` : `Take over PR #${pr.number} manually`}
-                onPress={() => manualMut.mutate(!pr.manual)} />
-            )}
-            {pending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirmSha(null)} />
-              : <Btn kind="secondary" icon="ExternalLink" label="Open on GitHub" a11y={`Open PR #${pr.number} on GitHub`} onPress={() => open(pr.url)} />}
-            {canAct ? (
-              <Btn kind={confirming || pending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || pending ? undefined : "Check"} disabled={pending}
-                a11y={confirming ? confirm.confirmA11y : design ? `Accept design PR #${pr.number}` : `Approve PR #${pr.number}`}
-                label={pending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…" }[last!.variables!.kind]
-                  : confirming ? (confirm.warning ? confirm.confirmLabel
-                    : confirm.comment ? <>Comment <Text style={{ fontFamily: MONO }}>{confirm.comment}</Text></>
-                    : <>{verb} <Text style={{ fontFamily: MONO }}>{confirm.sha7}</Text></>)
-                  : verb}
-                onPress={() => { if (confirmSha !== null) mut.mutate({ kind: confirm.actionKind, headSha: confirmSha }); else { clearActErrors(qc, actKey); setConfirmSha(sha); } }} />
-            ) : null}
-          </View>
-        </>
-      )}
+        ))}
+      </View>
+      {sum.data ? <Summary pr={pr} data={sum.data} agents={<PrAgents data={agents.data} />} />
+        : sum.error ? <InlineError text="Couldn't load summary" onRetry={() => void sum.refetch()} />
+        : <View style={{ gap: 8 }}><Skeleton h={56} /><Skeleton h={56} /></View>}
+    </>
     </Sheet>
   );
 }
@@ -1951,7 +1921,7 @@ type Col<T> = {
   name?: string; shape?: StateShape;
   has?(repo: string): boolean; target?(repo: string): boolean; zone?(repo: string, children: ReactNode): ReactNode;
 };
-type BoardQuery = { isLoading: boolean; isRefetching: boolean; error: unknown; data: { errors: RepoError[] } | undefined; refetch(): unknown };
+type BoardQuery = { isLoading: boolean; error: unknown; data: { errors: RepoError[] } | undefined; refetch(): unknown };
 
 const GAP = 16;
 
@@ -1975,8 +1945,10 @@ function Board<T extends { repo: string; number: number }>(p: {
   const step = hoverStep(canvas, c.foreground, 0.07) ?? c.surface2;
   const q = p.query;
   const loading = q.isLoading;
+  const pull = useUserRefresh(() => q.refetch());
   const lanes = useCollapsed();
   const openApm = useContext(OpenApmContext);
+  const needs = useContext(OpenNeedsContext);
   const scrollX = useAnimatedValue(0);
   const single = repos.length === 1;
   // Compact shows one column; its cards come and go with presence, and picking another pill starts the list over.
@@ -2024,7 +1996,7 @@ function Board<T extends { repo: string; number: number }>(p: {
   const inLane = (col: Col<T>, repo: string) => col.items.filter((t) => t.repo === repo);
   const has = (col: Col<T>, repo: string) => col.has?.(repo) ?? true;
   const laneTotal = (repo: string) => p.cols.reduce((n, col) => n + inLane(col, repo).length, 0);
-  const chip = (repo: string) => (single ? null : <EngineChip repo={repo} onOpen={() => openApm(repo)} />);
+  const chip = (repo: string) => (single ? null : <EngineChip repo={repo} onOpen={() => openApm(repo)} onOpenNeeds={needs.open} />);
   const errorsOf = (repo: string) => repoErrors.filter((e) => e.repo === repo).map((e, i) => (
     <Banner key={i} text={`Couldn't load ${p.noun} from ${repo}`} detail={e.message} onRetry={() => void q.refetch()} />
   ));
@@ -2087,7 +2059,7 @@ function Board<T extends { repo: string; number: number }>(p: {
             return <View style={{ paddingHorizontal: 12, paddingBottom: 8 }}>{body}</View>;
           }}
           contentContainerStyle={{ paddingBottom: 16 }}
-          refreshControl={<RefreshControl refreshing={q.isRefetching && !loading} onRefresh={() => void q.refetch()} tintColor={c.foregroundMuted} />}
+          refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.start} tintColor={c.foregroundMuted} />}
         />
         </CardScope>
       </View>

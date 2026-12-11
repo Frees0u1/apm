@@ -5,20 +5,14 @@
 //            manifest does not give the role), with the rule's name
 //   pending  anything else: left for the maintainer to allow once or always
 // The engine's hook (engine/permissions.mjs) applies it; nothing here reads files or talks to Paseo.
-import { spawnSync } from "node:child_process";
-import fs from "node:fs";
 import path from "node:path";
 import { grantCovers } from "./config/store.mjs";
 import { allows, lookup } from "./manifest.mjs";
 import { SAFE_ENV, fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
 import { FORBIDDEN_UNLESS_GRANTED } from "./policy.mjs";
+import { toolsFor } from "./providers/index.mjs";
 import { DENY_HINTS, KIT_RULES, firstRule, invariant, runs, withoutWrappers } from "./rules.mjs";
 
-const EDIT_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit", "write_file", "edit_file", "apply_patch"];
-const READ_TOOLS = ["Read", "Grep", "Glob", "LS", "read_file", "view_file", "list_dir", "grep_search", "find_by_name"];
-const FETCH_TOOLS = ["WebFetch", "WebSearch", "search_web", "read_url_content"];
-const SUBAGENT_TOOLS = ["Agent", "Task", "invoke_subagent", "define_subagent", "run_workflow", "swarm", "spawn_agent"];
-const SHELL_TOOLS = ["Bash", "Shell", "shell", "command", "run_shell_command", "exec_command"];
 // Whether a grant or "Always allow" may use a glob for this line: only a plain one-command line, never one that
 // joins or hides commands.
 const isPlain = (cmd) => {
@@ -34,6 +28,56 @@ const SPAWN_AGENT = /^(?:(?:npx|bunx|pnpm\s+dlx|yarn\s+dlx)(?:\s+-[^\s]+(?:\s+[^
 // The same names anywhere in a line the parser could not read (a substitution, an unknown wrapper): only used there,
 // so a read command searching for the word is not mistaken for a spawn.
 const SPAWN_AGENT_TEXT = /(?:^|[\s;&|(`])(?:\S*\/)?(claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)(?=$|[\s);&|`])/;
+
+// Programs that never run their quoted arguments as commands. Any other program (tmux, screen, watch, a shell) may,
+// so a line with one is scanned raw, and so is a multi-line or unparsed line (a `#` comment or a heredoc body can
+// hide a quote from the scan below).
+const DATA_PROGRAMS = new Set(["sed", "git", "gh", "echo", "printf"]);
+
+function spawnText(line, units) {
+  const data = !line.includes("\n") && units.every((u) => u.kind === "command" && !u.unparsed && DATA_PROGRAMS.has(u.words[0]));
+  // The raw scan reads quote characters as spaces, so a name right after a quote (`watch "claude ..."`) still matches.
+  return SPAWN_AGENT_TEXT.test(data ? unquoted(line) : line.replace(/['"]/g, " ")) || SPAWN_IN_CODE.test(line);
+}
+
+// The line without quoted text, which is data (a sed replacement, a commit message), not a command word: single-quoted
+// text goes, and double-quoted text keeps only its `$(..)` and backtick parts, which run. An unterminated quote is kept.
+function unquoted(line) {
+  let out = "";
+  let i = 0;
+  while (i < line.length) {
+    const c = line[i];
+    if (c === "\\") { out += line.slice(i, i + 2); i += 2; continue; }
+    if (c === "'") {
+      const end = line.indexOf("'", i + 1);
+      if (end < 0) { out += line.slice(i); break; }
+      out += " "; i = end + 1; continue;
+    }
+    if (c !== '"') { out += c; i++; continue; }
+    let j = i + 1;
+    let kept = "";
+    while (j < line.length && line[j] !== '"') {
+      if (line[j] === "\\") { j += 2; continue; }
+      if (line.startsWith("$(", j)) {
+        let depth = 0;
+        const from = j;
+        for (; j < line.length; j++) {
+          if (line[j] === "(") depth++;
+          else if (line[j] === ")" && --depth === 0) { j++; break; }
+        }
+        kept += ` ${line.slice(from, j)} `;
+      } else if (line[j] === "`") {
+        const end = line.indexOf("`", j + 1);
+        const stop = end < 0 ? line.length : end + 1;
+        kept += ` ${line.slice(j, stop)} `;
+        j = stop;
+      } else j++;
+    }
+    if (j >= line.length) { out += line.slice(i); break; }
+    out += ` ${kept} `; i = j + 1;
+  }
+  return out;
+}
 const CLASSIFIERS = [
   [/^git (status|diff|log|show|rev-parse|merge-base|ls-files|ls-tree|ls-remote|diff-tree|blame|describe|cat-file|grep|rev-list|for-each-ref|name-rev|shortlog)\b/, "read"],
   // reflog reads unless it expires or deletes; branch, tag and worktree only in their listing forms.
@@ -64,9 +108,11 @@ const CLASSIFIERS = [
   // `cd` to a readable directory (the paths check below), and npm's read-only questions about the installed packages (`npm view` reaches the network and stays a question).
   [/^cd( |$)/, "read"],
   [/^npm (ls|list|explain|why)\b/, "read"],
-  // The repository's own screenshot script (scripts/screenshots): it renders client/ in Chrome and writes PNGs, like a test run.
-  [/^npm run screenshots(?: --(?: --[a-z]+(?: (?![\w,./-]*\.\.)[\w,.][\w,./-]*)?)*)?$/, "test"],
 ];
+// A configured verification command (config `verification`): the command alone, or `--` and `--flag [plain words]`
+// (`--open Open details`), each word relative: none starts with `/` or `-` or holds `..`, so `--out /etc` and
+// `--out ../x` stay questions.
+const verificationRe = (command) => new RegExp(`^${command.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?: --(?: --[a-z]+(?: (?![\\w,./-]*\\.\\.)[\\w,.][\\w,./-]*)*)*)?$`);
 // A line that joins commands (`&&`, `||`, `;`, `|`), hides one (`$(..)`, backticks) or writes a file is judged part by
 // part (parse-cmd.mjs); quotes protect an operator, so `rg "a|b"` is one command.
 // What the verifier does to pin the PR head before reading its diff.
@@ -107,10 +153,11 @@ export function apmFlowCommand(cmd) {
 // Whether every path a read names lies in the run's worktree, the repository, the APM state or the kit the agent
 // follows (ctx.worktree, ctx.repo, ctx.state, ctx.kit: its provider's skills and agents directories, the apm-flow package). Relative paths are taken from the worktree (the run's working directory); a path the shell would
 // expand ($VAR, ~) is never inside.
+// The run's own Claude project directory (~/.claude/projects/<worktree path with / and . as ->): its tool-results files
+// hold the output of its own earlier tool calls, which the agent may read again.
+export const ownProjectDir = (ctx) => (ctx.worktree && ctx.home ? path.join(ctx.home, ".claude", "projects", ctx.worktree.replace(/[/.]/g, "-")) : null);
 const readable = (p, ctx) => {
-  // The run's own Claude project directory (~/.claude/projects/<worktree path with / and . as ->): its tool-results files
-  // hold the output of its own earlier tool calls, which the agent may read again.
-  const own = ctx.worktree && ctx.home ? path.join(ctx.home, ".claude", "projects", ctx.worktree.replace(/[/.]/g, "-")) : null;
+  const own = ownProjectDir(ctx);
   const dirs = [ctx.worktree, ctx.repo, ctx.state, own, ...(ctx.kit || [])].filter(Boolean);
   if (!dirs.length) return false;
   if (expands(p)) return false;
@@ -151,8 +198,11 @@ const pathWords = (cmd, words = null) => {
     .filter(Boolean);
 };
 
-// What a request asks for: { kind: "command" | "edit" | "read" | "other", subject, command?, path? }.
-export function normalize(request = {}) {
+// What a request asks for: { kind: "command" | "edit" | "read" | "other", subject, command?, path? }. provider: the run's
+// provider id; its adapter names the tools it sends (providers/). A provider with no list of its own (opencode, muse, one
+// that exists only in a profile, none) is read by the union of every adapter's names.
+export function normalize(request = {}, provider = null) {
+  const tools = toolsFor(provider);
   const tool = String(request.name || "");
   const input = request.input || {};
   if (request.kind && request.kind !== "tool") return { kind: "other", subject: `${request.kind}: ${request.title || tool}` };
@@ -165,19 +215,19 @@ export function normalize(request = {}) {
     return { kind, path: detail.filePath, subject: `${kind === "read" ? "Read" : "Edit"} ${detail.filePath}` };
   }
   const command = typeof input.command === "string" ? input.command : Array.isArray(input.command) ? input.command.join(" ") : null;
-  if (command != null && (SHELL_TOOLS.includes(tool) || !EDIT_TOOLS.includes(tool))) return { kind: "command", command: command.trim(), subject: command.trim() };
+  if (command != null && (tools.shell.includes(tool) || !tools.edit.includes(tool))) return { kind: "command", command: command.trim(), subject: command.trim() };
   const file = input.file_path ?? input.path ?? input.notebook_path ?? null;
-  if (EDIT_TOOLS.includes(tool)) return { kind: "edit", path: file, subject: `${tool} ${file ?? ""}`.trim() };
-  if (READ_TOOLS.includes(tool)) return { kind: "read", path: file, subject: `${tool} ${file ?? input.pattern ?? ""}`.trim() };
-  if (FETCH_TOOLS.includes(tool)) return { kind: "fetch", url: input.url ?? null, query: input.query ?? null, subject: `${tool} ${input.url ?? input.query ?? ""}`.trim() };
+  if (tools.edit.includes(tool)) return { kind: "edit", path: file, subject: `${tool} ${file ?? ""}`.trim() };
+  if (tools.read.includes(tool)) return { kind: "read", path: file, subject: `${tool} ${file ?? input.pattern ?? ""}`.trim() };
+  if (tools.fetch.includes(tool)) return { kind: "fetch", url: input.url ?? null, query: input.query ?? null, subject: `${tool} ${input.url ?? input.query ?? ""}`.trim() };
   if (detail.type === "sub_agent") return { kind: "sub_agent", subAgentType: input.subagent_type ?? input.type ?? detail.subAgentType ?? null, subject: `${tool} ${input.subagent_type ?? input.description ?? detail.subAgentType ?? ""}`.trim() };
-  if (SUBAGENT_TOOLS.includes(tool)) return { kind: "sub_agent", subAgentType: input.subagent_type ?? input.type ?? null, subject: `${tool} ${input.subagent_type ?? input.description ?? ""}`.trim() };
+  if (tools.subagent.includes(tool)) return { kind: "sub_agent", subAgentType: input.subagent_type ?? input.type ?? null, subject: `${tool} ${input.subagent_type ?? input.description ?? ""}`.trim() };
   const mcp = /^mcp__([^_]+(?:_[^_]+)*?)__(.+)$/.exec(tool) || /^mcp_([a-z0-9-]+)_(.+)$/i.exec(tool);
   if (mcp) return { kind: "mcp", server: mcp[1], tool: mcp[2], input, subject: `mcp ${mcp[1]}/${mcp[2]}` };
   return { kind: "other", subject: `${tool}${request.title ? `: ${request.title}` : ""}` };
 }
 
-// The capability a normalized request needs, or null when the broker cannot tell. ctx: { worktree, repo, checks (config `checks`), commands:
+// The capability a normalized request needs, or null when the broker cannot tell. ctx: { worktree, repo, checks (config `checks`), verification (config `verification`), commands:
 // { test, setup } }. A command naming an apm-flow command answers { apm: entry } instead.
 export function classify(req, ctx = {}) {
   if (req.kind === "read") return readable(req.path ?? ".", ctx) ? { cap: "read" } : null;
@@ -247,6 +297,7 @@ function classifyWords(cmd, ctx, words = null) {
   // commands.test, commands.setup and every configured check (config `checks`): the command itself or with arguments.
   const configured = [ctx.commands?.test, ctx.commands?.setup, ...(ctx.checks && typeof ctx.checks === "object" && !Array.isArray(ctx.checks) ? Object.values(ctx.checks) : [])];
   for (const c of configured) if (typeof c === "string" && c && (cmd === c || cmd.startsWith(`${c} `))) return { cap: "test" };
+  for (const v of Array.isArray(ctx.verification) ? ctx.verification : []) if (typeof v?.command === "string" && v.command && verificationRe(v.command).test(cmd)) return { cap: "test" };
   if (sedPrint(words || cmd.split(/\s+/))) return pathWords(cmd, words).every((w) => readable(w, ctx)) ? { cap: "read" } : null;
   for (const [re, cap] of CLASSIFIERS) {
     if (!re.test(cmd)) continue;
@@ -290,7 +341,8 @@ const SPAWN_IN_CODE = /(?:^|[\s;&|(`'"[,])(?:\S*\/)?(?:claude|codex|agy|antigrav
 // Two npm forms stay local: `npm pkg get|set|delete|fix` edits the worktree's package.json, and `npx <bin>` /
 // `npm exec <bin>` runs a tool the worktree already installed (node_modules/.bin/<bin>), which npx never downloads.
 // npx options that could install (`-p`, `--yes`, `-c`) are not local. Returns the words the path checks read, or null.
-const localBin = (name, ctx) => /^[\w@][\w@.-]*$/.test(name) && (ctx.binExists ?? ((p) => fs.existsSync(p)))(path.join(ctx.worktree, "node_modules", ".bin", name));
+// ctx.binExists is the caller's disk check (hostContext); without it nothing is known to be installed.
+const localBin = (name, ctx) => /^[\w@][\w@.-]*$/.test(name) && Boolean(ctx.binExists?.(path.join(ctx.worktree, "node_modules", ".bin", name)));
 function localProgram(words, ctx) {
   const name = path.basename(words[0]);
   if (name === "npm" && words[1] === "pkg" && /^(?:get|set|delete|fix)$/.test(words[2] || "")) return words.slice(2);
@@ -345,6 +397,21 @@ export function expandLoop(command) {
   return lines.some((l) => new RegExp(`\\$\\{?${name}\\b`).test(l)) ? null : lines.join("\n");
 }
 
+// A path the broker knows lies outside every readable directory: nothing in it expands (`$VAR`, `~user`).
+const knownOutside = (p, ctx) => !!ctx.worktree && p !== "/dev/null" && !expands(p) && !(p.startsWith("~") && p !== "~" && !p.startsWith("~/")) && !readable(p, ctx);
+const PLAIN_READS = /^(cat|head|tail|wc|ls|grep|rg|stat|file|diff|sort|cut|sed)$/;
+// A plain read (not git) whose path words include one known to lie outside every readable directory. Option words are
+// not paths here: only the words that do not start with `-`.
+function outsideRead(words, ctx) {
+  if (!PLAIN_READS.test(words[0]) || !ctx.worktree) return false;
+  const cmd = words.join(" ");
+  if (READ_UNSAFE.test(cmd) || SORT_WRITE.test(cmd)) return false;
+  if (words[0] === "sed" && !sedPrint(words)) return false;
+  // A one-character word after a short option (`cut -d /`, `sort -t /`) is that option's value, not a path.
+  const plain = new Set(words.slice(1).filter((w, i) => !w.startsWith("-") && !(w.length <= 1 && /^-[A-Za-z]$/.test(words[i]))));
+  return pathWords(cmd, words).some((w) => plain.has(w) && knownOutside(w, ctx));
+}
+
 export function unitsOf(req, ctx) {
   const dirs = { worktree: ctx.worktree, scratch: ctx.worktree ? path.join(ctx.worktree, ".apm") : null };
   if (req.kind === "command") {
@@ -361,11 +428,19 @@ export function unitsOf(req, ctx) {
       const args = words.slice(1).filter((w) => !w.startsWith("-"));
       const inScratch = (w) => !w.includes("~") && !expands(w) && inside(path.resolve(ctx.worktree, w), dirs.scratch);
       const media = !bad && !!dirs.scratch && args.length > 0 && (["mkdir", "rm"].includes(words[0]) ? args.every(inScratch) : ["cp", "mv"].includes(words[0]) && inScratch(args.at(-1)) && args.slice(0, -1).every((w) => readable(w, ctx)));
-      const local = !c && !media && isLocal(part, withoutWrappers(part.words), ctx);
-      return { kind: "command", words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, heredoc: part.redirects.some((r) => r.op === "<<"), unsafe: (bad || !git) && !local };
+      // The whole-line text scans below read the raw line, which does not show the words a brace word expands to.
+      const local = !c && !media && !part.braced && isLocal(part, withoutWrappers(part.words), ctx);
+      const outside = !bad && !!git && !c && !local && !media && outsideRead(withoutWrappers(words), ctx);
+      // A plain read, or any command with a redirect target, whose brace word the broker could not expand: it may name
+      // any path, so unattended-allow does not settle it.
+      const braceRead = !!part.hasBrace && (!!part.braceTarget || PLAIN_READS.test(withoutWrappers(part.words)[0] ?? ""));
+      return { kind: "command", braceRead, words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), unsafe: (bad || !git) && !local };
     });
   }
-  if (req.kind === "read") { const c = classify(req, ctx); return [{ kind: "read", path: req.path, readable: readable(req.path ?? ".", ctx), c, cap: c?.cap }]; }
+  if (req.kind === "read") {
+    const c = classify(req, ctx);
+    return [{ kind: "read", path: req.path, readable: readable(req.path ?? ".", ctx), outside: !c && !!req.path && knownOutside(req.path, ctx), c, cap: c?.cap }];
+  }
   if (req.kind === "edit") {
     const file = req.path ? path.resolve(ctx.worktree || "/", req.path) : null;
     const c = classify(req, ctx);
@@ -380,23 +455,15 @@ export function unitsOf(req, ctx) {
 // { decision, rule, cap, grant, subject, response } where response is the Paseo answer for approve and deny (null for
 // pending). Tiers (design 7.1): invariants, grants, configured rules, kit rules, then the manifest and capabilities.
 
-const defaultBranches = new Map();
-// The repository's default branch (origin/HEAD), read once per checkout; null when it cannot be told.
-function defaultBranchOf(repo) {
-  if (!repo) return null;
-  if (!defaultBranches.has(repo)) {
-    const r = spawnSync("git", ["-C", repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { encoding: "utf8" });
-    defaultBranches.set(repo, r.status === 0 ? r.stdout.trim().replace(/^origin\//, "") || null : null);
-  }
-  return defaultBranches.get(repo);
-}
+// The broker does no IO: the caller passes the host facts in ctx (home, defaultBranch, binExists; see hostContext in
+// engine/permissions.mjs).
+const outsideHint = (ctx) => `${DENY_HINTS["read-outside"]}${ctx.worktree ? ` Read inside the worktree (${ctx.worktree}).` : ""}${ownProjectDir(ctx) ? ` Your own Claude tool-results live under ${ownProjectDir(ctx)}.` : ""}`;
 
-export function decide({ run, policy, grants = [], request, ctx: given = {} }) {
-  const ctx = given.defaultBranch ? given : { ...given, defaultBranch: defaultBranchOf(given.repo) };
-  const req = normalize(request);
+export function decide({ run, policy, grants = [], request, ctx = {} }) {
+  const req = normalize(request, run.provider);
   const out = (decision, rule, extra = {}) => ({
     decision, rule, subject: req.subject, cap: null, grant: null, tier: 3, ...extra,
-    response: decision === "approve" ? { behavior: "allow", ...actionFor(request, "allow") } : decision === "deny" ? { behavior: "deny", ...actionFor(request, "deny"), message: `APM denied this for the ${run.role} (rule ${rule}). ${DENY_HINTS[rule.replace(/^rule:/, "")] ?? "Say so in your report instead of working around it."}` } : null,
+    response: decision === "approve" ? { behavior: "allow", ...actionFor(request, "allow") } : decision === "deny" ? { behavior: "deny", ...actionFor(request, "deny"), message: `APM denied this for the ${run.role} (rule ${rule}). ${rule === "rule:read-outside" ? outsideHint(ctx) : DENY_HINTS[rule.replace(/^rule:/, "")] ?? "Say so in your report instead of working around it."}` } : null,
   });
   const units = unitsOf(req, ctx);
   // Tier 0: nothing overrides these, not a grant, a profile or an unattended run.
@@ -411,7 +478,7 @@ export function decide({ run, policy, grants = [], request, ctx: given = {} }) {
     // "gh pr merge") only keeps the line from passing as local, so it waits for the maintainer as before.
     const inv = invariant(whole, run.role, ctx);
     if (inv === "credentials") return out("deny", "invariant:credentials", { tier: 0 });
-    if (inv || SPAWN_AGENT_TEXT.test(req.command) || SPAWN_IN_CODE.test(req.command)) for (const u of units) if (u.local) Object.assign(u, { local: false, cap: u.c?.cap, unsafe: true });
+    if (inv || spawnText(req.command, units)) for (const u of units) if (u.local) Object.assign(u, { local: false, cap: u.c?.cap, unsafe: true });
   }
   // Leaving plan mode only hands the plan back to the user: no side effect, allowed for every role.
   if (req.kind === "other" && req.subject === "plan: ExitPlanMode") return out("approve", "kit:exit-plan-mode");
@@ -432,13 +499,13 @@ export function decide({ run, policy, grants = [], request, ctx: given = {} }) {
   // An unattended-allow entry settles what would wait for the maintainer; a deny (Tier 0, a rule, a manifest) never yields.
   // Agent creation (sub_agent or nested provider CLI spawn-agent) is exempt from unattended-allow.
   const isAgentSpawn = worst?.cap === "spawn-agent" || units.some((u) => u.kind === "sub_agent" || u.cap === "spawn-agent" ||
-    (u.kind === "command" && (u.unsafe || u.unparsed) && SPAWN_AGENT_TEXT.test(u.cmd || "")) ||
+    (u.kind === "command" && (u.unsafe || u.unparsed) && req.kind === "command" && spawnText(req.command, units)) ||
     (u.kind === "command" && runs(u.words).some((w) => SPAWN_AGENT.test(w.join(" ")))));
   // A spawn the classifier could not name (a substitution) is still denied for a role whose rules deny spawning.
   if (isAgentSpawn && worst?.decision === "pending" && (KIT_RULES[run.role] || []).some((r) => r.match === "spawn-agent" && r.decision === "deny")) {
     return out("deny", "rule:spawn-agent");
   }
-  if (worst?.decision === "pending" && ctx.unattended && !isAgentSpawn) return out("approve", "unattended-allow", { cap: worst.cap, tier: 3 });
+  if (worst?.decision === "pending" && ctx.unattended && !isAgentSpawn && !units.some((u) => u.braceRead)) return out("approve", "unattended-allow", { cap: worst.cap, tier: 3 });
   if (worst) return out(worst.decision, worst.rule, { cap: worst.cap, tier: worst.tier });
   return out("approve", [...new Set(ds.map((d) => d.rule))].join(" + "), { cap: ds[0].cap, tier: Math.max(...ds.map((d) => d.tier)) });
 }
@@ -469,8 +536,8 @@ export const tooSpecific = (command) => /\n/.test(command) || command.length > M
 // A literal command line longer than two words (`grep -n "x" a.ts`, `git push origin agent/issue-1`, `a && b`) never comes
 // back verbatim, so its grant would never match again: it has no pattern either,
 // and "Always allow" is answered once.
-export function patternFor(request) {
-  const req = normalize(request);
+export function patternFor(request, provider = null) {
+  const req = normalize(request, provider);
   if (req.kind !== "command") return req.subject;
   if (tooSpecific(req.command) || !isPlain(req.command)) return null;
   const words = req.command.split(/\s+/);

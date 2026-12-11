@@ -20,6 +20,7 @@
 //   state: merging (intent written before `gh pr merge`), merged (cleanup under way), waiting (backing off after a
 //   transient error), refused (GitHub refused this head; not tried again on it)
 import fs from "node:fs";
+import { ignore } from "../../../shared/ignore.mjs";
 import path from "node:path";
 import { isTracked, memoryFile } from "../config.mjs";
 import { collectProposals } from "../memory.mjs";
@@ -188,16 +189,16 @@ export async function archiveAgents(engine, { issue = null, pr = null }) {
       updateRun(engine.dir, r.run, { archived: new Date(engine.now()).toISOString() }, engine.now());
       out.push(r.run);
       if (r.backend.workspaceId) spaces.set(r.backend.workspaceId, backend);
-    } catch {
-      // left for the maintainer; never stops the cleanup
+    } catch (e) {
+      ignore("an agent that cannot be archived is left for the maintainer; never stops the cleanup", e);
     }
   }
   for (const [id, backend] of spaces) {
     if (live.has(id) || typeof backend.archiveWorkspace !== "function") continue;
     try {
       await backend.archiveWorkspace(id);
-    } catch {
-      // only leaves the workspace listed
+    } catch (e) {
+      ignore("a workspace that cannot be archived only stays listed", e);
     }
   }
   return out;
@@ -215,7 +216,9 @@ export async function retireBinding(engine, issue, pr, why) {
   if (backend && b?.agent?.agentId && !archived.length) {
     try {
       await backend.archive(b.agent);
-    } catch {}
+    } catch (e) {
+      ignore("the bound agent cannot be archived: the binding is retired anyway", e);
+    }
   }
   if (b) unbind(engine.dir, issue, engine.now(), why);
   return { archived, retired: Boolean(b) };
@@ -368,8 +371,8 @@ async function failed(engine, gh, rec, error) {
   try {
     gh.setState(rec.pr, STATES, "Blocked");
     gh.comment(rec.pr, `${marker("blocked")}\n**Reason**\n\nThe APM engine could not merge this PR at ${short(rec.head)}. GitHub said:\n\n${raw}\n\n**Needed**\n\nUpdate the branch or the repository settings, then approve the new head (or run \`apm-flow merge ${rec.pr}\`).\n`);
-  } catch {
-    // the signal below still tells the maintainer
+  } catch (e) {
+    ignore("the Blocked label or comment failed: the signal below still tells the maintainer", e);
   }
   enqueue(engine.dir, { key: `merge:pr-${rec.pr}:refused@${short(rec.head)}`, kind: "engine", text: `PR #${rec.pr} could not be merged and is Blocked: ${firstLine(raw)}`, ref: { issue: null, pr: rec.pr } }, now);
   return { pr: rec.pr, state: "refused", routed: "blocked", error: firstLine(raw) };
@@ -392,7 +395,9 @@ export async function mergePr(engine, pr, { gh = null } = {}) {
     let merged = null;
     try {
       merged = await factsOf(engine, gh, rec.pr);
-    } catch {}
+    } catch (e) {
+      ignore("the PR's facts cannot be read: treat the merge as not done", e);
+    }
     if (merged?.merged) {
       editMerge(engine.dir, rec.pr, (r) => ({ ...(r ?? rec), state: "merged", facts: merged }));
       return finish(engine, gh, { ...rec, facts: merged });
@@ -416,6 +421,7 @@ const runningVerifier = (engine, pr) => listRuns(engine.dir).find((r) => r.role 
 
 // Why a PR is not merged, by a stable code: what clears the hold, and whether only the maintainer can clear it. The
 // codes come from mergeGate (its `code`) and from the merge step (the rest). Documented in workflow/spec/merge.md.
+const CONFLICT_KEEPS = ["no-head", "draft", "fork", "base", "manual", "blocked", "working", "verifier-needs-user"];
 export const HOLDS = {
   "no-head": { clears: "a head commit on the PR", needsYou: false },
   draft: { clears: "the maintainer marks the PR ready for review", needsYou: false },
@@ -424,6 +430,7 @@ export const HOLDS = {
   manual: { clears: "the Manual label is removed", needsYou: false },
   blocked: { clears: "the maintainer answers the blocker", needsYou: true },
   working: { clears: "the implementer hands over", needsYou: false },
+  conflicting: { clears: "the implementer merges the default branch in and pushes", needsYou: false },
   "no-approval": { clears: "a maintainer approves this head", needsYou: false },
   "later-words": { clears: "the implementer answers the maintainer's words", needsYou: false },
   "verifier-fail": { clears: "the implementer pushes a fix", needsYou: false },
@@ -566,6 +573,14 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
       // maintainer's later words) cannot be judged, so the record does not claim a stage that depends on them.
       stage = "unknown";
       why = "the snapshot's comments on this PR are partial; the verifier's verdict could not be read this tick";
+    } else if (pr.mergeable === "CONFLICTING" && !CONFLICT_KEEPS.includes(gate.code) && !(n && readBinding(engine.dir, n)?.stall)) {
+      // GitHub runs no CI on a conflicting PR, so the gate's no-approval / no-checks would mislead: the engine sends
+      // the implementer a sync-main (snapshot-events.mjs conflictEvents). A hold the maintainer must clear, and a
+      // stalled implementer, keep their own entry.
+      const b = n ? readBinding(engine.dir, n) : null;
+      const sent = [...(b?.inbox || []), ...(b?.turn?.events || [])].some((e) => e.kind === "sync-main" && e.head === pr.headRefOid)
+        || (b?.seen || []).some((k) => k.startsWith(`sync-main:conflict:${pr.headRefOid}:`) || k === `sync-main:${pr.headRefOid}`);
+      [stage, code, why] = ["waiting", "conflicting", sent ? "conflicting: sync-main sent" : "conflicting"];
     } else if (!gate.ok) {
       code = gate.code;
       why = gate.why;
@@ -623,7 +638,9 @@ export async function mergeNow(engine, prNumber, { gh, read = gh }) {
     try {
       const i = read.json("api", `repos/{owner}/{repo}/issues/${n}`);
       if (i?.state === "open") snap.issues.push({ number: n, labels: i.labels || [] });
-    } catch {}
+    } catch (e) {
+      ignore("the linked issue cannot be read: the gate runs without it", e);
+    }
   }
   const gate = mergeGate(pr, { config: engine.config, snap, items: read.issueItems(prNumber), now: engine.now() });
   if (!gate.ok) return { pr: prNumber, state: "not-ready", why: gate.why };
@@ -635,12 +652,12 @@ export async function mergeNow(engine, prNumber, { gh, read = gh }) {
 // One open PR from gh in the snapshot's shape (snapshot.mjs normalizePr), or null. headSeenAt comes from the engine's
 // snapshot when it shows the same head (null otherwise: the approve command and a head without checks wait for it).
 export function readPr(gh, n, snap = null) {
-  const p = gh.json("pr", "view", String(n), "--json", "number,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,author,labels,commits,statusCheckRollup");
+  const p = gh.json("pr", "view", String(n), "--json", "number,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,mergeable,author,labels,commits,statusCheckRollup");
   if (!p || p.state !== "OPEN") return null;
   const items = gh.prItems(n);
   return {
     number: p.number, isDraft: p.isDraft, headRefName: p.headRefName, headRefOid: p.headRefOid, baseRefName: p.baseRefName,
-    isCrossRepository: p.isCrossRepository, author: { login: p.author?.login ?? "" }, labels: p.labels || [],
+    isCrossRepository: p.isCrossRepository, mergeable: p.mergeable ?? "UNKNOWN", author: { login: p.author?.login ?? "" }, labels: p.labels || [],
     headAt: (p.commits || []).at(-1)?.committedDate ?? null,
     headSeenAt: snap?.prs?.find((x) => x.number === p.number && x.headRefOid === p.headRefOid)?.headSeenAt ?? null,
     statusCheckRollup: (p.statusCheckRollup || []).map((c) => ({ __typename: c.__typename, name: c.name, context: c.context, status: c.status, conclusion: c.conclusion || null, state: c.state })),

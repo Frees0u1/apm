@@ -170,19 +170,19 @@ test("tick: events arriving while a turn runs wait and merge into one next turn;
 test("tick: dispatch.maxOpenIssues counts the active queue: a standby after a handover holds a slot, a binding waiting on the maintainer does not (#298)", async (t) => {
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"]), issue(13, ["PendingPick"]), issue(14, ["PendingPick"])], dispatch: { maxOpenIssues: 1 } });
   const first = (await tick(engine)).started[0].run;
-  // #12 hands over and stands by: it stays in the active queue, so #13 waits for room.
+  // Issue 12 hands over and stands by: it stays in the active queue, so issue 13 waits for room.
   mem.finish(first, report({ role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify", needs: null, head: H1 }));
   advance(30_000);
   const t2 = await tick(engine);
   assert.ok(!t2.started.some((s) => s.job.role === "implementer" && s.job.issue === 13));
   assert.ok(t2.refused.some((r) => r.job.issue === 13 && r.reasons.some((x) => /open issues: 1 of 1/.test(x))));
-  // #12 now needs the maintainer: it moves to the wait queue and frees its slot for #13.
+  // Issue 12 now needs the maintainer: it moves to the wait queue and frees its slot for issue 13.
   impl.editBinding(dir, 12, (b) => { b.history.push({ at: new Date(T0).toISOString(), what: "turn.end", run: "x", outcome: "needs-user" }); return b; });
   assert.equal(impl.bindingWaits(impl.readBinding(dir, 12)), true);
   advance(30_000);
   const t3 = await tick(engine);
   assert.deepEqual(t3.started.filter((s) => s.job.role === "implementer").map((s) => s.job.issue), [13]);
-  // The maintainer's reply puts #12 back in the active queue (it takes its turn whatever the count).
+  // The maintainer's reply puts issue 12 back in the active queue (it takes its turn whatever the count).
   impl.postEvent(dir, 12, { key: "c1", kind: "revise", head: null, source: "maintainer", text: "Use the v2 API" }, T0);
   assert.equal(impl.bindingWaits(impl.readBinding(dir, 12)), false);
   // A stall and a quota-suspended turn wait too.
@@ -454,7 +454,7 @@ test("recovery step 4: a pinned provider that is gone stalls with a maintainer-o
   mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "needs-user", next: "maintainer", needs: "Which API?" }));
   advance(30_000);
   await tick(engine);
-  // The profile no longer defines the provider #12 is pinned to.
+  // The profile no longer defines the provider issue 12 is pinned to.
   impl.editBinding(dir, 12, (b) => ({ ...b, provider: "nosuch", model: null }));
   impl.postEvent(dir, 12, { key: "m1", kind: "implement", source: "maintainer", text: "Use v2." }, engine.now());
   advance(30_000);

@@ -83,6 +83,29 @@ test("cli: decide answers an open decision once; decide list shows them with fac
   assert.match(run("decide", "list", "--all").stdout, /d-1 answered: retry \(try once more\)/);
 });
 
+test("cli: decide show prints one decision, open or answered; an unknown id fails (#442)", (t) => {
+  const { dir, run } = scratch(t);
+  stalled(dir, "stall:a", "PR #7 stalled: the verifier was lost twice.");
+  assert.match(run("decide", "show", "d-1").stdout, /^Decision d-1 \(stalled, PR #7\)/);
+  assert.equal(JSON.parse(run("decide", "show", "d-1", "--json").stdout).id, "d-1");
+  run("decide", "--note", "again", "d-1", "retry");
+  assert.match(run("decide", "show", "d-1").stdout, /d-1 answered: retry \(again\)/);
+  const none = run("decide", "show", "d-9");
+  assert.equal(none.status, 1);
+  assert.match(none.stderr, /no decision d-9/);
+});
+
+test("cli: engine asks lists pending permission requests of the active runs (#442)", (t) => {
+  const { dir, run } = scratch(t);
+  assert.match(run("engine", "asks").stdout, /no pending permission requests/);
+  runs.createRun(dir, runs.newRun({ issue: 5, role: "implementer", run: "i5" }));
+  runs.transition(dir, "i5", "starting");
+  runs.transition(dir, "i5", "running", { backend: { kind: "paseo", agentId: "a5" }, permissions: { p1: "pending" }, asks: { p1: { subject: "node -e x", rule: "rule:inline-script", pattern: null, at: "2026-12-11T10:00:00.000Z" } } });
+  const asks = JSON.parse(run("engine", "asks", "--json").stdout);
+  assert.deepEqual(asks.map((a) => [a.run, a.request, a.role, a.subject]), [["i5", "p1", "implementer", "node -e x"]]);
+  assert.match(run("engine", "asks").stdout, /^i5 p1 implementer · node -e x · rule rule:inline-script · since 2026-12-11/);
+});
+
 test("cli: decide recommend stores the overseer's recommendation; a newer decision supersedes the older one", (t) => {
   const { dir, run } = scratch(t);
   stalled(dir, "stall:a", "PR #7 stalled once.");
@@ -130,6 +153,11 @@ test("cli: engine status, runs, signals and ack read the registry; engine tick w
   signals.enqueue(dir, { key: "run:v5:lost", kind: "run", text: "#5 verifier lost" });
   const listed = run("engine", "runs");
   assert.match(listed.stdout, /^v5 {2}#5 PR #9 verifier lost · codex · agent abcdef12 · attempt 1 · .* · backend gone/);
+  assert.match(run("engine", "runs", "--state", "lost,failed").stdout, /^v5 /);
+  assert.match(run("engine", "runs", "--state", "running").stdout, /no runs/);
+  const badState = run("engine", "runs", "--state", "nope");
+  assert.equal(badState.status, 1);
+  assert.match(badState.stderr, /unknown run state nope; valid: queued, .*cancelled/);
   assert.match(run("engine", "signals").stdout, /^run:v5:lost {2}#5 verifier lost/);
   assert.match(run("engine", "ack", "run:v5:lost", "--by", "alice").stdout, /acked run:v5:lost/);
   assert.equal(run("engine", "ack", "nope:x").status, 1);

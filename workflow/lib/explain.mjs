@@ -1,18 +1,18 @@
 // `apm-flow permissions explain` and `permissions replay` (design 7.5): what the broker would do with a request, and
 // what it would do today with the requests it saw before. Both call broker.decide, so they cannot disagree with it.
-import os from "node:os";
 import { decide, normalize, patternFor, unitsOf } from "./broker.mjs";
 import { parseCommand, simples } from "./parse-cmd.mjs";
 import { rolePolicy } from "./policy.mjs";
 import { kitReadPaths } from "./skills.mjs";
 import { readEvents } from "./engine/store.mjs";
 import { listRuns } from "./engine/runs.mjs";
+import { hostContext } from "./engine/permissions.mjs";
 
 const TIERS = ["tier-0 (hard invariant)", "tier-1 (grant or configured rule)", "tier-2 (kit default)", "tier-3 (manifest and capabilities)"];
 
 // The context a run of `role` is judged in: the engine's own (engine/permissions.mjs), for a worktree at `cwd`.
 export function brokerContext(config, { role, provider, cwd, state }) {
-  return { commands: config.commands, checks: config.checks, rules: config.permissions?.rules?.[role], state, home: os.homedir(), kit: provider ? kitReadPaths(config, provider) : [], repo: config.root, worktree: cwd };
+  return { ...hostContext(config.root), commands: config.commands, checks: config.checks, verification: config.verification, rules: config.permissions?.rules?.[role], state, kit: provider ? kitReadPaths(config, provider) : [], repo: config.root, worktree: cwd };
 }
 
 // A Paseo-shaped request for a command line, or for a named tool and its input.
@@ -24,7 +24,7 @@ export function explain({ config, grants = [], role, provider = "claude", comman
   const ctx = brokerContext(config, { role, provider, cwd, state });
   const policy = rolePolicy(config, role);
   const d = decide({ run: { role, provider }, policy, grants, request, ctx });
-  const req = normalize(request);
+  const req = normalize(request, provider);
   const units = unitsOf(req, ctx);
   const tree = req.kind === "command" ? parseCommand(req.command) : null;
   const parsed = tree ? simples(tree).map((s) => `command ${s.words[0]} ${JSON.stringify(s.words.slice(1))}${s.env.length ? ` env ${s.env.map((e) => e.name).join(",")}` : ""}${s.hasSubstitution ? " (substitution)" : ""}`) : [`${req.kind}${req.path ? ` ${req.path}` : req.server ? ` ${req.server}/${req.tool}` : ""}`];
@@ -33,7 +33,7 @@ export function explain({ config, grants = [], role, provider = "claude", comman
     decision: d.decision === "approve" ? "allow" : d.decision === "pending" ? "ask" : "deny",
     tier: TIERS[d.tier ?? 3], rule: d.rule, subject: d.subject, parsed,
     capability: cap ? `${cap} (${rolePolicy(config, role).caps.includes(cap) ? "in" : "not in"} policy: ${policy.policy})` : null,
-    hint: d.decision === "pending" && req.kind === "command" ? `add { match: "command ${patternFor(request)}", decision: allow } under permissions.rules.${role}, or answer "Always allow"` : null,
+    hint: d.decision === "pending" && req.kind === "command" ? `add { match: "command ${patternFor(request, provider)}", decision: allow } under permissions.rules.${role}, or answer "Always allow"` : null,
   };
 }
 
@@ -56,7 +56,7 @@ export function replayRequests(dir, { since = null } = {}) {
     const who = ev.run ? roles.get(ev.run) : { role: ev.role ?? "overseer", provider: ev.provider ?? null };
     if (!who || !ev.subject) { skipped++; continue; }
     const m = /^(Read|Edit|Write) (.+)$/.exec(ev.subject);
-    const request = m ? { id: key, name: m[1], kind: "tool", input: { file_path: m[2] } } : /^[^:]+: /.test(ev.subject) && ev.rule === "unknown" ? null : { id: key, name: "Bash", kind: "tool", input: { command: ev.subject } };
+    const request = m ? { id: key, name: "execute", kind: "tool", input: {}, detail: { type: m[1] === "Read" ? "read" : "edit", filePath: m[2] } } : /^[^:]+: /.test(ev.subject) && ev.rule === "unknown" ? null : { id: key, name: "Bash", kind: "tool", input: { command: ev.subject } };
     if (!request) { skipped++; continue; }
     out.push({ ...who, ev, request });
   }

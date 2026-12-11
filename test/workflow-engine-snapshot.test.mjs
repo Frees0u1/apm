@@ -28,7 +28,7 @@ function fakeGraphql() {
   const fn = (query, vars) => {
     calls.push({ query, vars });
     if (/issueType/.test(query)) throw Object.assign(new Error("gh: Field 'issueType' doesn't exist on type 'Issue'"), { stderr: "Field 'issueType' doesn't exist" });
-    const repo = { defaultBranchRef: { name: "main" } };
+    const repo = { defaultBranchRef: { name: "main", target: { oid: "b".repeat(40) } } };
     if (vars.issues) {
       repo.issues = vars.issuesAfter
         ? { pageInfo: { hasNextPage: false, endCursor: "i2" }, nodes: [issueNode(5, ["PendingPick"], [], { issueType: undefined })] }
@@ -53,6 +53,11 @@ test("snapshot: pages one query, drops issueType when GitHub lacks it, keeps RES
   assert.equal(g.calls[2].vars.issuesAfter, "i1");
   assert.deepEqual(s.issues.map((i) => i.number), [3, 4, 5]);
   assert.equal(s.defaultBranch, "main");
+  assert.equal(s.defaultBranchOid, "b".repeat(40));
+  assert.match(snap.snapshotQuery(), /defaultBranchRef\{name target\{oid\}\}/);
+  assert.match(snap.snapshotQuery(), /isCrossRepository mergeable /);
+  assert.equal(s.prs[0].mergeable, "UNKNOWN", "a node without the field is UNKNOWN");
+  assert.equal(snap.normalizePr({ ...prNode(31, "agent/issue-4"), mergeable: "CONFLICTING" }).mergeable, "CONFLICTING");
   assert.equal(s.issues[0].complete, true);
   assert.equal(s.issues[1].complete, false); // 80 comments, none fetched
   const pr = s.prs[0];

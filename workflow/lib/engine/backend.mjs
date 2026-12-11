@@ -13,7 +13,8 @@
 //                               the worktree calls it with the directory it just created, a backend that does not
 //                               calls it with spec.cwd). The callback writes the role's confinement settings into the
 //                               worktree so the agent's first turn is already confined; a backend that starts the
-//                               agent first leaves the first turn unconfined.
+//                               agent first leaves the first turn unconfined. It returns the provider's create options
+//                               (Paseo providerOptions, or null) which the backend passes to the agent it creates.
 //   list({ labels, runs })   -> [{ handle, labels, status, pendingPermissions, archived }], every agent carrying the
 //                               labels (Paseo: agents.list by label over the engine's own daemon connection).
 //                               status: "initializing" | "running" | "idle" | "error" | "closed"

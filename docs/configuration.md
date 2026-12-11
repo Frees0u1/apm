@@ -2,7 +2,7 @@
 
 Settings for the workflow kit. Every key is documented in [workflow/spec/config.md](../workflow/spec/config.md). For setup steps see [setup.md](setup.md).
 
-The config has two sources. **`.github/apm.example.yml` is committed**: the repository's facts and shared settings, which CI, the board and every clone read. **Your local profile** is yours and lives outside the checkout, under `~/.config/apm/repos/<owner>/<repo>/profiles/` (or `$APM_CONFIG_HOME/repos/…`), shared by every clone and worktree of the repository: only the run policy you choose differently (providers, models, capacity, schedule, quota, notifications, report language, identity), layered over the example. `apm-flow config` prints the result. `apm-flow init` creates the profile `default` and makes it active.
+The config has two sources. **`.github/apm.example.yml` is committed**: the repository's facts and shared settings, which CI, the board and every clone read. **Your local profile** is yours and lives outside the checkout, under `~/.config/apm/repos/<owner>/<repo>/profiles/` (or `$APM_CONFIG_HOME/repos/…`), shared by every clone and worktree of the repository: only the run policy you choose differently (providers, models, capacity, schedule, quota, notifications, report language, identity), layered over the example. `apm-flow config` prints the result. `apm-flow init` creates the profile `default` and makes it active. `apm-flow init --propose` suggests `checks`, a CI workflow and lint presets for the detected stack; `--checks` and `--ci` write them only when you ask.
 
 ```yaml
 # .github/apm.example.yml (committed)
@@ -11,6 +11,7 @@ commands:
   test: npm test
   setup: npm ci
 checks:                           # your own check commands, one plain command each; pre-allowed for the implementer
+verification:                     # paths that need an artifact in the PR body: [{paths, artifact, command}]
   typecheck: npm run typecheck    # a Go repository: go vet ./...
   lint: npm run lint
 labels:                           # apm-flow init writes the full default list
@@ -128,7 +129,6 @@ providers:
 | Antigravity CLI (`agy`) | `agy -p --settings <rules>` | `agy -p --mode plan --settings <rules>` | `~/.gemini/config/skills` | installed as a skill |
 | Codex (`codex`) | `codex exec` | `codex exec review` | `~/.agents/skills` | `~/.codex/agents/apm-verifier.toml` |
 | OpenCode (`opencode`) | `opencode run` | `opencode run --agent plan` | `~/.config/opencode/skills` | installed as a skill |
-| Gemini CLI (`gemini`) | `gemini -p --approval-mode auto_edit` | `gemini -p --approval-mode plan` | `~/.gemini/skills` | installed as a skill |
 | Muse (`muse`) | `muse exec --disable-approval --trust-workspace` | `muse exec` read-only prompt | `~/.agents/skills` | installed as a skill |
 | other | `providers.<name>.command` | `providers.<name>.review` | `providers.<name>.skillsDir` | installed as a skill |
 
@@ -142,4 +142,4 @@ providers:
     agentsDir: {user: ~/.acme/agents, project: .acme/agents, format: md}
 ```
 
-**Quota from Paseo, fallback and recovery.** Usage comes from Paseo (`paseo usage ls`); APM starts no provider CLI to read it. Every tick the engine caches it in `usage.json`; with the guard on, a provider (or pool, by its `quotaGroup`) whose window reaches its `pausePercent` gets a provider pause until the window resets, and admission falls back down the role's ordered list (`dispatch.roles.<role>`, else `dispatch.providers`, else `[dispatch.provider]`), switching model, effort and permissions with it and never launching an unlisted provider. Once usage is under the threshold the engine lifts its own pause; a pause you wrote (`apm-flow pause --provider <p>`) stays until you lift it (`apm-flow resume --provider <p>`). Usage Paseo cannot read (CodeBuddy, OpenCode, Gemini CLI, Muse), or a report older than an hour, counts as unknown: the provider stays available and `apm-flow doctor` warns. No GitHub comment is posted about quota; `apm-flow quota`, `apm-flow status` and `apm-flow overseer start` show it. `apm-flow admit --force` ignores quota for one start, never a pause.
+**Quota from Paseo, fallback and recovery.** Usage comes from Paseo (`paseo usage ls`); APM starts no provider CLI to read it. Every tick the engine caches it in `usage.json`; with the guard on, a provider (or pool, by its `quotaGroup`) whose window reaches its `pausePercent` gets a provider pause until the window resets, and admission falls back down the role's ordered list (`dispatch.roles.<role>`, else `dispatch.providers`, else `[dispatch.provider]`), switching model, effort and permissions with it and never launching an unlisted provider. Once usage is under the threshold the engine lifts its own pause; a pause you wrote (`apm-flow pause --provider <p>`) stays until you lift it (`apm-flow resume --provider <p>`). Usage Paseo cannot read (CodeBuddy, OpenCode, Muse), or a report older than an hour, counts as unknown: the provider stays available and `apm-flow doctor` warns. No GitHub comment is posted about quota; `apm-flow quota`, `apm-flow status` and `apm-flow overseer start` show it. `apm-flow admit --force` ignores quota for one start, never a pause.

@@ -9,12 +9,15 @@ import {
   agentStats, longerWindow, STATS_FIRST, STATS_PAGE, STATS_WINDOWS, statsCheckouts, tokenTotal, WINDOW_TEXT,
   type AgentStats, type IssueRow, type StatsRow, type StatsWindow,
 } from "../shared/contracts";
+import { useUserRefresh } from "./refresh";
 import { human, minutes, money } from "../shared/stats-view.mjs";
 import { age } from "./format";
 import { Banner, Btn, Empty, MONO, msg, open, PickRow, SettingGroup, SettingInput, SettingRow, Sheet, TABULAR, useUi, Press } from "./kit";
 import { type } from "./tokens";
 
 export const STATS_KEY = ["apm", "stats"];
+// The server caches statistics for 2 minutes, so a fresher client copy gains nothing: refocus and remount reuse it.
+const STATS_STALE_MS = 2 * 60_000;
 type Result = AgentStats | { status: "no-checkout" } | { status: "error"; message: string };
 
 // Refresh bypasses the server's 2-minute cache: the next read of each active statistics query asks for a fresh one.
@@ -47,6 +50,7 @@ export function StatsView(p: { repos: string[]; window: StatsWindow; onWindow(w:
   const q = useQuery({
     queryKey: [...STATS_KEY, repo, p.window, limit],
     queryFn: () => fetch({ repo, window: p.window, issues: { offset: 0, limit }, refresh: forceNext || undefined }),
+    staleTime: STATS_STALE_MS,
     // While a new window or page loads the previous figures stay; another repository's never stand in.
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[2] === repo ? prev : undefined),
   });
@@ -58,7 +62,9 @@ export function StatsView(p: { repos: string[]; window: StatsWindow; onWindow(w:
   if (data?.status === "ok" && !q.isPlaceholderData && (last?.data !== data || last.key !== lastKey)) setLast({ key: lastKey, data });
   const shown = data?.status === "ok" ? data : data?.status === "error" && last?.key === lastKey ? last.data : null;
   const loading = !data && q.isLoading;
-  const updating = q.isFetching && !loading;
+  // Only the user's own pull shows "Updating…" and the spinner; polls and refocus refetches stay silent.
+  const pull = useUserRefresh(() => refreshStatsQuery(q.refetch));
+  const updating = pull.refreshing && !loading;
 
   let content: ReactNode;
   if (q.error && !data) content = <Banner text={`Couldn't read agent statistics: ${msg(q.error)}`} onRetry={() => void q.refetch()} />;
@@ -99,7 +105,7 @@ export function StatsView(p: { repos: string[]; window: StatsWindow; onWindow(w:
       {compact ? <WindowPills value={p.window} onPick={choose} /> : null}
       <ScrollView style={{ flex: 1 }} onLayout={(e) => setWidth(Math.min(960, e.nativeEvent.layout.width - (compact ? 24 : 48)))}
         contentContainerStyle={{ paddingTop: compact ? 12 : 16, paddingHorizontal: compact ? 12 : 24, paddingBottom: 24 }}
-        refreshControl={compact ? <RefreshControl refreshing={updating} onRefresh={() => void refreshStatsQuery(q.refetch)} tintColor={c.foregroundMuted} /> : undefined}>
+        refreshControl={compact ? <RefreshControl refreshing={updating} onRefresh={pull.start} tintColor={c.foregroundMuted} /> : undefined}>
         <View style={{ width: "100%", maxWidth: 960, alignSelf: "center", gap: 24 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             {compact ? null : <WindowSegments value={p.window} onPick={choose} />}

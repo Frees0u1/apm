@@ -18,6 +18,10 @@ const views = list(args.views, "tasks,reviews");
 const themes = list(args.themes, "light,dark");
 const sizes = { wide: { width: 1280, height: 800, compact: false }, phone: { width: 390, height: 844, compact: true } };
 const wanted = list(args.sizes, "wide,phone");
+// --height <px> renders taller than the default so a lower panel is in the picture; --open <text> clicks the first control whose
+// accessible name contains the text (a row that opens a sheet) and the files get a -open suffix.
+const height = args.height ? Number(args.height) : null;
+const openText = args.open ?? null;
 // --scenarios loading,empty,error,onboarding,signedout renders those states instead of the happy path (files are <scenario>-<view>-...).
 const scenarios = list(args.scenarios, "");
 // The agents view is the Agents tab prototype (agents-harness.tsx), one picture per --states entry (default all),
@@ -28,6 +32,8 @@ const boardViews = views.filter((v) => v !== "agents");
 if (agentStates.length && args.ref) { console.error("--views agents renders this checkout only; leave out --ref."); process.exit(1); }
 const LABEL = { tasks: "Tasks", reviews: "Reviews", apm: "APM", stats: "Stats" };
 // settings opens the gear (the Board pane); settings-apm then picks the APM pane.
+// review-sheet: the sheet of the first PR to review; -confirm: after one press of Approve; -approved: right after confirming.
+const SHEETS = ["review-sheet", "review-sheet-confirm", "review-sheet-approved"];
 const SETTINGS = { settings: "Board", "settings-apm": "APM" };
 
 // The code to render: this checkout, or the client and shared code of a ref extracted next to a copy of this script.
@@ -74,7 +80,7 @@ const failures = [];
 try {
   for (const scenario of boardViews.length ? (scenarios.length ? scenarios : [""]) : []) for (const size of wanted) for (const theme of themes) {
     const s = sizes[size];
-    const page = await browser.newPage({ viewport: { width: s.width, height: s.height }, deviceScaleFactor: 1 });
+    const page = await browser.newPage({ viewport: { width: s.width, height: height ?? s.height }, deviceScaleFactor: 1 });
     page.on("pageerror", (e) => failures.push(e.stack || String(e)));
     await page.goto(`file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}${scenario ? `&scenario=${scenario}` : ""}`);
     await page.waitForTimeout(800);
@@ -82,6 +88,22 @@ try {
     for (const view of scenario === "onboarding" || scenario === "signedout" ? [""] : boardViews) {
       if (!view) {
         // no tab to open
+      } else if (SHEETS.includes(view)) {
+        // Each review-sheet view starts from a fresh page: open Reviews, press Review on the first card, then go as far as the view says.
+        await page.reload();
+        await page.waitForTimeout(800);
+        await page.getByText(LABEL.reviews, { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
+        await page.waitForTimeout(400);
+        await page.getByRole("button", { name: /^Review PR/ }).first().click({ timeout: 3000 }).catch(() => {});
+        await page.waitForTimeout(600);
+        if (view !== "review-sheet") {
+          await page.getByRole("button", { name: /^Approve PR #\d+$/ }).first().click({ timeout: 3000 }).catch(() => {});
+          await page.waitForTimeout(300);
+        }
+        if (view === "review-sheet-approved") {
+          await page.getByRole("button", { name: /^Approve PR #\d+ at commit/ }).first().click({ timeout: 3000 }).catch(() => {});
+          await page.waitForTimeout(50); // the shot follows 600 ms later, inside the old sheet's 800 ms result line
+        }
       } else if (SETTINGS[view]) {
         // The gear toggles: open Settings only when it is not open yet (a previous settings view left it open).
         if (!(await page.getByLabel("Settings pane").count())) {
@@ -90,8 +112,9 @@ try {
         }
         await page.getByLabel("Settings pane").getByRole("tab", { name: SETTINGS[view], exact: true }).click({ timeout: 3000 }).catch(() => {});
       } else await page.getByText(LABEL[view], { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
+      if (openText) { await page.getByLabel(openText).first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
       await page.waitForTimeout(600);
-      const file = path.join(out, `${[scenario, view].filter(Boolean).join("-")}-${size}-${theme}.png`);
+      const file = path.join(out, `${[scenario, view].filter(Boolean).join("-")}-${size}-${theme}${openText ? "-open" : ""}.png`);
       await page.screenshot({ path: file });
       console.log(file);
     }

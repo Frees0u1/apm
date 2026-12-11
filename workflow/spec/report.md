@@ -34,6 +34,8 @@ A worker never posts its report. It ends its last message with the block, or, fo
 
 - on the PR, or on the issue when there is no PR (a `setup` report is not posted);
 - as a comment whose first line is `<!-- apm:report -->`, then the details, then the validated block with the run id. A phase marker may follow on the second line (markers sit in the comment's leading marker lines, [states.md](states.md) §2), so a report that is also a phase change, such as `<!-- apm:design-review -->`, counts as that phase.
+- from the last message of the final turn that holds the block: the progress lines the agent wrote in earlier messages are not published. When that message is only the block with a short lead-in (under 200 characters of other text), the message before it is its details and stays; a message holding an `apm-plan` block stays with everything after it. A turn without a block keeps all its messages, for the re-ask.
+- without local links: the publisher removes `file://` images (replaced by `(local image not published)`), links and bare URLs from the prose, and from the report's own string fields. Fenced code blocks (the `apm-report` and `apm-plan` blocks among them) and inline code spans stay as written.
 
 The comment is agent text (states.md §2): it moves no phase line and is never a maintainer signal. Reports count only from maintainers, or from the bot account with `identity: app`.
 
@@ -47,7 +49,7 @@ The verifier writes nothing to GitHub, so the workflow labels its verdict. After
 
 The same sync runs in `apm-flow pr-label` (every implementer and revise ends with it after pushing). So a push clears a verdict for an older head, and a report for an older head that arrives late never sets one. Only labels listed with group `verdict` are set (labels.md); a closed PR is left as it is. `apm-flow verdict` with no PR re-syncs every open PR that carries a verdict label, for a push made outside the workflow.
 
-The board trusts the label as it finds it: anyone who can label PRs can set one by hand. Only the workflow should; `apm-flow verdict <pr>` puts it back from the reports. When verdicts are enabled and a code PR in the board's To review column (the "Waits on you" section) carries neither verdict label, the board warns before approving ("No verifier verdict for this commit") and requires an explicit **Approve anyway** confirmation pinned to the head commit (including for configured self-approval comments); PRs with `Verdict:Pass`, repositories with verdicts off, and draft design **Accept** actions keep the standard confirmation.
+The board trusts the label as it finds it: anyone who can label PRs can set one by hand. Only the workflow should; `apm-flow verdict <pr>` puts it back from the reports. When verdicts are enabled and a code PR in the board's To review column (the "To review" section) carries neither verdict label, the board warns before approving ("No verifier verdict for this commit") and requires an explicit **Approve anyway** confirmation pinned to the head commit (including for configured self-approval comments); PRs with `Verdict:Pass`, repositories with verdicts off, and draft design **Accept** actions keep the standard confirmation.
 
 ## PR body tables
 

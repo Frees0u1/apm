@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
+import { ignore } from "../shared/ignore.mjs";
 import * as agy from "../workflow/lib/agysettings.mjs";
 import * as ci from "../workflow/lib/ci.mjs";
 import { activeProfile, CONFIG_PATH, configStore, NO_PROFILE, ensureIgnored, EXAMPLE_PATH, identitySettings, isTracked, KIT_ROOT, loadConfig, memoryFile, primaryRoot, repoCheckNames, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
@@ -31,6 +32,7 @@ import * as repos from "../workflow/lib/repos.mjs";
 import * as review from "../workflow/lib/review.mjs";
 import * as schedule from "../workflow/lib/schedule.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
+import { formatProposal, proposeBaseline } from "../workflow/lib/stack.mjs";
 import * as stats from "../workflow/lib/stats.mjs";
 import { formatQuality, qualityStats, readQualityInputs } from "../workflow/lib/quality.mjs";
 import { describeVerdict, sweepVerdicts, syncVerdict } from "../workflow/lib/verdict.mjs";
@@ -38,7 +40,8 @@ import { readJson, repoSlug, stateDir } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
 import { report } from "../workflow/lib/notify.mjs";
 import { admit, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflow/lib/engine/admit.mjs";
-import { attentionRuns, cliEngine, formatDecisions, formatEngineStatus, formatPromotion, formatRun, recentPromotions } from "../workflow/lib/engine/cli.mjs";
+import { attentionRuns, cliEngine, formatDecisions, formatPromotion, formatRun, recentPromotions } from "../workflow/lib/engine/cli.mjs";
+import { ENGINE_READS, engineRead, showDecision } from "../workflow/lib/engine/reads.mjs";
 import { botGh } from "../workflow/lib/engine/publisher.mjs";
 import { describeMerge, formatMergeQueue, mergeNow, readMergeQueue, recentMerges } from "../workflow/lib/engine/merge.mjs";
 import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";
@@ -54,7 +57,6 @@ import { brokerPass, tick as engineTick } from "../workflow/lib/engine/tick.mjs"
 import { cancelRun, handOffRun, requeueStoppedRuns, retryRun, stopRunsForHardOff } from "../workflow/lib/engine/control.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { answerPermission } from "../workflow/lib/engine/permissions.mjs";
-import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { readRun } from "../workflow/lib/engine/runs.mjs";
 import { connectEngine, paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
 import { describeJob, queueStart, START_ROLES, startJob } from "../workflow/lib/engine/launcher.mjs";
@@ -74,6 +76,10 @@ Setup
                                             with the exact command at anything that needs you, and ends with what is left
   init [--maintainer <login>] [--force]     write ${EXAMPLE_PATH} (shared), issue forms and PR template, and
                                             create and activate your local profile "default" when none is active
+  init --propose [--json]                   detect the stack and print proposed checks, a CI workflow and lint
+                                            presets; writes nothing
+  init --checks                             add the proposed checks to ${EXAMPLE_PATH} when it has none
+  init --ci [--force]                       write the proposed CI workflow when it is missing (--force replaces it)
   config [--json] [--sources]              the effective config: ${EXAMPLE_PATH}, then the active local profile,
                                             then runtime overrides; --sources names the layer behind every value
   config get <key> [--json]                 one effective value
@@ -235,6 +241,7 @@ Work
                                             store the overseer's recommendation on an open decision (shown in the
                                             brief and on the board; it answers nothing)
   decide list [--all] [--json]              open decision requests (--all: answered ones too)
+  decide show <id> [--json]                 one decision, open or answered, with its options and answer
   engine tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json]
                                             one engine pass: refresh the GitHub snapshot (one GraphQL query; skipped
                                             when --no-refresh is set or --snapshot-max-age <sec> finds a fresh cached
@@ -244,7 +251,10 @@ Work
                                             board's engine host) does it start Paseo agents; without it admitted work
                                             becomes a ready signal
   engine status [--json]                    engine health, snapshot age, runs by state, queue, signals, decisions
-  engine runs [--all] [--json]              the run registry: live runs and those needing attention (--all: every run)
+  engine runs [--all] [--state <s,...>] [--json]
+                                            the run registry: live runs and those needing attention (--all: every
+                                            run; --state: only runs in those states)
+  engine asks [--json]                      pending permission requests of every run and of the overseer
   engine signals [--all] [--json]           pending signals in the durable queue (--all: acked ones too)
   engine panel                              the board's status panel as JSON: health, overseer, preflight, profile,
                                             runtime, what waits on the maintainer, runs, capacity, providers
@@ -364,7 +374,7 @@ const fail = (msg) => {
 // error before the command runs, so an unsupported flag never reaches a command that writes (`labels sync --help`
 // once ran the sync).
 const FLAGS = {
-  init: { "--maintainer": true, "--force": false },
+  init: { "--maintainer": true, "--force": false, "--propose": false, "--json": false, "--checks": false, "--ci": false },
   doctor: { "--json": false, "--offline": false },
   "permissions init": { "--example": false },
   config: { "--json": false, "--sources": false },
@@ -412,6 +422,7 @@ const FLAGS = {
   admit: { "--role": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--force": false, "--continue": false, "--json": false, "--dry-run": false },
   decide: { "--note": true, "--by": true },
   "decide list": { "--all": false, "--json": false },
+  "decide show": { "--json": false },
   "decide recommend": { "--why": true, "--by": true },
   engine: { "--json": false },
   "pr-assets push": { "--agent": true },
@@ -420,7 +431,8 @@ const FLAGS = {
   "engine broker": { "--paseo": false, "--agent": true, "--json": false },
   "engine tick": { "--no-refresh": false, "--snapshot-max-age": true, "--paseo": false, "--json": false },
   "engine status": { "--json": false },
-  "engine runs": { "--all": false, "--json": false },
+  "engine runs": { "--all": false, "--state": true, "--json": false },
+  "engine asks": { "--json": false },
   "engine signals": { "--all": false, "--json": false },
   "engine ack": { "--by": true },
   "engine panel": { "--json": false },
@@ -507,7 +519,9 @@ const v2ctx = () => {
   let primary = null;
   try {
     primary = primaryRoot(root);
-  } catch {}
+  } catch (e) {
+    ignore("no primary checkout found: primary stays null", e);
+  }
   return { root, primary, store: configStore(root) };
 };
 const byLogin = (root) => {
@@ -515,7 +529,9 @@ const byLogin = (root) => {
   let maintainers = [];
   try {
     maintainers = loadConfig(root).maintainers;
-  } catch {}
+  } catch (e) {
+    ignore("config cannot be loaded: no maintainers are known for the actor", e);
+  }
   return actor({ by: given, maintainers });
 };
 function emit(cmd, run) {
@@ -571,7 +587,7 @@ async function setupCommand() {
   if (!atLeast(gh, "2.48.0")) stop(`gh ${gh} is too old`, "update it to 2.48 or newer: https://cli.github.com (macOS: brew upgrade gh)");
   ok(`gh ${gh}`);
   const providers = wanted ? wanted.split(",").map((x) => x.trim()).filter(Boolean) : discoverableProviders().filter((c) => version(c, ["--version"]));
-  if (!providers.length) stop("no agent CLI found", "install Claude Code (https://claude.com/claude-code), CodeBuddy Code (https://codebuddy.ai), Antigravity CLI (agy), Codex (https://github.com/openai/codex), OpenCode (https://opencode.ai), Gemini CLI (https://github.com/google-gemini/gemini-cli) or Muse (https://dev.meta.ai); or name yours with --provider <name>");
+  if (!providers.length) stop("no agent CLI found", "install Claude Code (https://claude.com/claude-code), CodeBuddy Code (https://codebuddy.ai), Antigravity CLI (agy), Codex (https://github.com/openai/codex), OpenCode (https://opencode.ai) or Muse (https://dev.meta.ai); or name yours with --provider <name>");
   ok(`agent CLI: ${providers.join(", ")}`);
 
   // 2. GitHub sign-in.
@@ -680,7 +696,9 @@ async function identityCommand(sub) {
     let claudePath = null;
     try {
       claudePath = JSON.parse(fs.readFileSync(path.join(root, ".claude", "settings.local.json"), "utf8")).env?.PATH;
-    } catch {}
+    } catch (e) {
+      ignore("no readable .claude/settings.local.json: no PATH override to check", e);
+    }
     const ghFirst = first(process.env.PATH) || first(claudePath) || ident.shellHasWrapper();
     const done = (b) => (b ? "[x]" : "[ ]");
     const keyNote = !keys ? "" : facts.error === "keys" ? ` (keys saved, but ${facts.detail})` : !facts.app ? ` (keys saved, not checked: ${facts.detail})` : "";
@@ -731,7 +749,9 @@ async function identityCommand(sub) {
     if (!clientId) {
       try {
         clientId = execFileSync("gh", ["api", `apps/${appSlug}`, "--jq", ".client_id"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-      } catch {}
+      } catch (e) {
+        ignore("a private App returns 404 for its Client ID: the failure below tells the user to pass --client-id", e);
+      }
       if (!clientId) fail(`could not look up Client ID for App ${appSlug} via GET /apps/${appSlug} (GitHub returns 404 for private Apps, which is the default from \`apm-flow identity guide\`). Copy the "Client ID" from the App's settings page (github.com/settings/apps/${appSlug}, or under your organization's Developer settings) and run again with --client-id <Client ID>.`);
     }
     if (pem) console.log(`using ${pem}`);
@@ -893,6 +913,38 @@ async function main() {
       const force = flag("--force");
       const example = path.join(root, EXAMPLE_PATH);
       const personal = path.join(root, CONFIG_PATH);
+      // Stack proposals are opt-in: each of these modes does only its own job and returns.
+      const propose = flag("--propose");
+      const json = flag("--json");
+      const wantChecks = flag("--checks");
+      const wantCi = flag("--ci");
+      if (propose || wantChecks || wantCi) {
+        const p = proposeBaseline(root);
+        if (propose) return console.log(json ? JSON.stringify(p, null, 2) : formatProposal(p));
+        if (!p.stacks.length) return console.log(formatProposal(p));
+        if (wantChecks) {
+          if (!fs.existsSync(example)) fail(`${EXAMPLE_PATH} is missing. Run apm-flow init first.`);
+          const doc = YAML.parseDocument(fs.readFileSync(example, "utf8"));
+          const have = doc.toJS()?.checks;
+          if (have && typeof have === "object" && Object.keys(have).length) console.log(`${EXAMPLE_PATH} already has checks, kept: ${Object.keys(have).join(", ")}`);
+          else if (!Object.keys(p.checks).length) console.log("No checks to propose.");
+          else {
+            doc.set("checks", doc.createNode(p.checks));
+            fs.writeFileSync(example, doc.toString());
+            console.log(`wrote checks to ${EXAMPLE_PATH}: ${Object.keys(p.checks).join(", ")} (commit it by PR)`);
+          }
+        }
+        if (wantCi) {
+          const ciFile = path.join(root, p.ci.path);
+          if (fs.existsSync(ciFile) && !force) console.log(`${p.ci.path} exists, kept (use --force to replace)`);
+          else {
+            fs.mkdirSync(path.dirname(ciFile), { recursive: true });
+            fs.writeFileSync(ciFile, p.ci.text);
+            console.log(`wrote ${p.ci.path} (commit it by PR)`);
+          }
+        }
+        return;
+      }
       let maintainer = option("--maintainer");
       // Before the split a repository committed .github/apm.yml itself; it keeps working until it is moved.
       const legacy = !fs.existsSync(example) && isTracked(root, CONFIG_PATH);
@@ -930,6 +982,8 @@ async function main() {
         fs.copyFileSync(path.join(gh, rel), to);
         console.log(`wrote .github/${rel}`);
       }
+      const detected = proposeBaseline(root).stacks;
+      if (detected.length) console.log(`detected ${detected.map((s) => s.stack).join(", ")}: \`apm-flow init --propose\` shows proposed checks, a CI workflow and lint presets (nothing is written unless you choose)`);
       let memoryRel;
       try {
         memoryRel = loadConfig(root).verifierMemory;
@@ -1198,7 +1252,9 @@ async function main() {
       if (live.some((r) => r.backend?.kind === "paseo" && r.backend.agentId)) {
         try {
           paseo = await connectEngine();
-        } catch {}
+        } catch (e) {
+          ignore("no Paseo daemon reachable: the pause is recorded without touching live agents", e);
+        }
       }
       const backend = paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null;
       try {
@@ -1334,7 +1390,9 @@ async function main() {
     case "doctor": {
       try {
         repos.tryRegisterRepo(repoRoot());
-      } catch {}
+      } catch (e) {
+        ignore("not inside a repository: doctor runs without registering one", e);
+      }
       const results = runDoctor({ offline: flag("--offline") });
       console.log(argv.includes("--json") ? JSON.stringify({ ok: !failures(results).length, version: skills.VERSION, checks: results }, null, 2) : formatDoctor(results));
       return process.exit(failures(results).length ? 1 : 0);
@@ -1396,7 +1454,9 @@ async function main() {
         let pre = null;
         try {
           pre = runPreflight({ config, root, dir, probe: defaultProbe(root) });
-        } catch {}
+        } catch (e) {
+          ignore("preflight could not run: the overseer starts without a preflight section", e);
+        }
         return console.log(overseerStart({ config, dir, store: configStore(root), claim: r, gh, preflight: pre }));
       }
       if (sub === "checkpoint") {
@@ -1526,7 +1586,9 @@ async function main() {
       let dispatchPause = null;
       try {
         dispatchPause = store.runtime({ kind: "pause" }).find((e) => !e.provider) ?? null;
-      } catch {}
+      } catch (e) {
+        ignore("runtime records unreadable: dispatch is shown as not paused", e);
+      }
       const off = dispatchPause
         ? {
             state: dispatchPause.noNew ? "no-new" : !dispatchPause.hard && live.length > 0 ? "draining" : "off",
@@ -1632,6 +1694,7 @@ async function main() {
         if (flag("--json")) return console.log(JSON.stringify(all ? engineDecisions.allDecisions(dir) : engineDecisions.openDecisions(dir), null, 2));
         return console.log(formatDecisions(dir, { all }));
       }
+      if (sub === "show") return emit("decide show", () => showDecision(dir, positional(2)[0], flag("--json")));
       const fromAgent = Boolean(process.env.PASEO_AGENT_ID);
       // Who answered: the overseer agent inside Paseo, else the person at the shell.
       const by = option("--by", fromAgent ? `overseer:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : os.userInfo().username);
@@ -1656,7 +1719,9 @@ async function main() {
         let maintainers = [];
         try {
           maintainers = ctx().config?.maintainers ?? [];
-        } catch {}
+        } catch (e) {
+          ignore("no config: the maintainer check is skipped", e);
+        }
         if (maintainers.length && !isMaintainer(by, maintainers)) {
           fail(`decision ${id} is maintainer-only: "${by}" is not in configured maintainers (${maintainers.join(", ")})`);
         }
@@ -1670,7 +1735,7 @@ async function main() {
       }
     }
     case "engine": {
-      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | status [--json] | panel [--json] | runs [--all] [--json] | run <id> [--json] | signals [--all] [--json] | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | permission <run|overseer> <request> deny|once|always [--by <who>]";
+      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | status [--json] | panel [--json] | runs [--all] [--state <s,...>] [--json] | asks [--json] | run <id> [--json] | signals [--all] [--json] | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | permission <run|overseer> <request> deny|once|always [--by <who>]";
       if (sub === "broker") {
         // The fast path: answer pending permission requests from local state, no GitHub call (design 7.3).
         if (!flag("--paseo")) fail("engine broker --paseo [--agent <id>] [--json]");
@@ -1742,29 +1807,12 @@ async function main() {
         return process.exit(r.errors.length ? 1 : 0);
       }
       const dir = stateDir(primaryRoot(repoRoot()));
-      if (sub === "status" || !sub) {
-        const runs = listEngineRuns(dir);
-        if (flag("--json")) return console.log(JSON.stringify({ health: readJson(path.join(dir, "engine.json"), null), runs: runs.length, attention: attentionRuns(runs), signals: engineSignals.pendingSignals(dir).length, decisions: engineDecisions.openDecisions(dir) }, null, 2));
-        return console.log(formatEngineStatus(dir, runs));
-      }
-      if (sub === "runs") {
-        const all = flag("--all");
-        const runs = listEngineRuns(dir).filter((r) => all || !["recorded", "cancelled", "failed"].includes(r.state) || attentionRuns([r]).length);
-        if (flag("--json")) return console.log(JSON.stringify(runs, null, 2));
-        return console.log(runs.length ? runs.map((r) => formatRun(r)).join("\n") : "no runs");
-      }
+      if (!sub || ENGINE_READS.includes(sub)) return emit("engine", () => engineRead(sub, dir, { flag, option, positional }, usageLine));
       if (sub === "panel") {
         // The board's APM status panel (docs/architecture-v2/06): files only, no GitHub call, no probe.
         const root = repoRoot();
         const config = loadConfig(root);
         return console.log(JSON.stringify(panelState({ config, dir: stateDir(primaryRoot(root)), store: configStore(root) }), null, 2));
-      }
-      if (sub === "run") {
-        const id = positional(2)[0];
-        const r = id ? readRun(dir, id) : null;
-        if (!r) fail(id ? `no run ${id}` : usageLine);
-        if (flag("--json")) return console.log(JSON.stringify({ run: r, events: readEvents(dir, { run: id }) }, null, 2));
-        return console.log(`${formatRun(r)}\n${readEvents(dir, { run: id }).map((e) => `  ${e.at} ${e.kind}${e.to ? ` ${e.from ?? "-"} -> ${e.to}` : ""}${e.note ? ` (${e.note})` : ""}${e.by ? ` by ${e.by}` : ""}`).join("\n")}`);
       }
       if (sub === "retry") {
         const by = byLogin(repoRoot());
@@ -1834,11 +1882,6 @@ async function main() {
         } finally {
           await paseo?.close();
         }
-      }
-      if (sub === "signals") {
-        const sigs = flag("--all") ? engineSignals.allSignals(dir) : engineSignals.pendingSignals(dir);
-        if (flag("--json")) return console.log(JSON.stringify(sigs, null, 2));
-        return console.log(sigs.length ? sigs.map((x) => `${x.key}  ${x.text}${x.ack ? ` (acked by ${x.ack.by ?? "-"})` : ""}`).join("\n") : "no pending signals");
       }
       if (sub === "ack") {
         const by = option("--by", process.env.PASEO_AGENT_ID ? `overseer:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : os.userInfo().username);

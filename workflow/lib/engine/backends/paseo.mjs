@@ -14,6 +14,7 @@
 // - lastTurn: the final turn's assistant text from the timeline.
 import { createHash } from "node:crypto";
 import { connectPaseo } from "../../../../server/paseo-connect.mjs";
+import { BYPASS_MODES, paseoModeAlias } from "../../providers/index.mjs";
 import { toPaseo } from "../models.mjs";
 
 export const PASEO_KIND = "paseo";
@@ -70,19 +71,31 @@ export function agentView(agent, lastFailure = undefined) {
   };
 }
 
+// A report message with less text than this around its block is a lead-in ("Done, verdict below."), not the details.
+const LEAD_IN_MAX = 200;
+
 // The final turn of a timeline page ({ entries: [{ item, timestamp, turnId? }] }): its assistant text, or null.
 export function finalTurn(entries = []) {
   const id = [...entries].reverse().find((e) => e.turnId)?.turnId ?? null;
   const turn = id ? entries.filter((e) => e.turnId === id) : entries;
   const said = turn.filter((e) => e.item?.type === "assistant_message");
   if (!said.length) return null;
-  return { id, text: said.map((e) => e.item.text).join("\n\n"), at: said.at(-1).timestamp ?? null };
+  // The delivered text starts at the last message that holds the report block, so the progress lines the agent wrote
+  // earlier in its turn are not published. When that message is only the block with a short lead-in, the details are in
+  // the message before it and stay. A plan's block and text (an earlier message) stay too. No message with a block (a
+  // re-ask is coming): all of them, as before.
+  const holds = (fence) => (e) => new RegExp("```" + fence).test(e.item.text ?? "");
+  const last = said.findLastIndex(holds("apm-report"));
+  const outside = (t) => t.replace(/```apm-(?:report|plan)[ \t]*\n[\s\S]*?\n?```/g, "").trim();
+  let from = last > 0 && outside(said[last].item.text).length >= LEAD_IN_MAX ? last : Math.max(last - 1, 0);
+  if (last < 0) from = 0;
+  const plan = said.findIndex(holds("apm-plan"));
+  if (plan >= 0 && plan < from) from = plan;
+  return { id, text: said.slice(from).map((e) => e.item.text).join("\n\n"), at: said.at(-1).timestamp ?? null };
 }
 
 // An APM permission mode word (accept-edits, auto, plan) to one of the provider's Paseo mode ids, or null for the
 // provider's default (mode ids are provider-specific).
-export const BYPASS_MODES = new Set(["full-access", "bypassPermissions", "danger-full-access", "fullAccess"]);
-
 export function pickMode(modes = [], wanted) {
   if (!wanted) return null;
   const camel = String(wanted).replace(/-(\w)/g, (_, c) => c.toUpperCase());
@@ -91,13 +104,8 @@ export function pickMode(modes = [], wanted) {
   return candidates.find((c) => ids.includes(c)) ?? null;
 }
 
-// Mode ids that differ from the APM word or its camelCase form: OpenCode's editing agent is `build` (it has no
-// accept-edits mode). Gemini CLI's `autoEdit` is deliberately not used: Gemini refuses it in an untrusted folder, which
-// every worktree is, so accept-edits runs in its default mode and the permission broker answers the requests.
-// Muse's modes are approval postures: a writer asks when no rule covers the action (the broker answers), a
-// read-only role denies what no rule covers. Without this mapping the expected mode resolved to null, which
-// sessionModeMatches then compared against the agent's live `onRequest` and resume could never pass.
-const MODE_ALIASES = { opencode: { "accept-edits": "build" }, muse: { "accept-edits": "promptUnmatched", plan: "denyUnmatched" } };
+// Mode ids that differ from the APM word or its camelCase form come from the provider registry (modes.paseo):
+// without them the expected mode of OpenCode or Muse resolved to null and resume could never match.
 
 // Paseo's usage reports ({ reports: [{ sourceId, fetchedAt, successfulAt, report, lastSuccessful }] }) in the shape of the
 // provider list (quota.mjs normalizeUsage): one entry per source, the newest successful report of its accounts; a source
@@ -194,7 +202,7 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
     if (!mode) return { modeId: null, defaultModeId: null };
     try {
       const list = (await cached(modes, provider, () => api.providers.listModes(provider))).modes ?? [];
-      const modeId = pickMode(list, MODE_ALIASES[provider]?.[mode] ?? mode);
+      const modeId = pickMode(list, paseoModeAlias(provider, mode) ?? mode);
       const defaultModeId = list.find((m) => m.isDefault)?.id ?? null;
       return { modeId, defaultModeId };
     } catch (e) {
@@ -299,7 +307,8 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
         if (!workspaceId || !preTargetDir) throw new Error("Paseo created no workspace directory for the new worktree");
       }
       if (preTargetDir && typeof spec.preConfine === "function") {
-        await spec.preConfine(preTargetDir);
+        const launch = await spec.preConfine(preTargetDir);
+        if (launch) options.config.providerOptions = launch;
       }
       if (reused && client && typeof client.updateAgent === "function") {
         for (const a of reused.earlier) {
