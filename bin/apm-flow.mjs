@@ -40,7 +40,8 @@ import { readJson, repoSlug, stateDir } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
 import { report } from "../workflow/lib/notify.mjs";
 import { admit, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflow/lib/engine/admit.mjs";
-import { attentionRuns, cliEngine, formatDecisions, formatEngineStatus, formatPromotion, formatRun, recentPromotions } from "../workflow/lib/engine/cli.mjs";
+import { attentionRuns, cliEngine, formatDecisions, formatPromotion, formatRun, recentPromotions } from "../workflow/lib/engine/cli.mjs";
+import { ENGINE_READS, engineRead, showDecision } from "../workflow/lib/engine/reads.mjs";
 import { botGh } from "../workflow/lib/engine/publisher.mjs";
 import { describeMerge, formatMergeQueue, mergeNow, readMergeQueue, recentMerges } from "../workflow/lib/engine/merge.mjs";
 import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";
@@ -56,7 +57,6 @@ import { brokerPass, tick as engineTick } from "../workflow/lib/engine/tick.mjs"
 import { cancelRun, handOffRun, requeueStoppedRuns, retryRun, stopRunsForHardOff } from "../workflow/lib/engine/control.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { answerPermission } from "../workflow/lib/engine/permissions.mjs";
-import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { readRun } from "../workflow/lib/engine/runs.mjs";
 import { connectEngine, paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
 import { describeJob, queueStart, START_ROLES, startJob } from "../workflow/lib/engine/launcher.mjs";
@@ -241,6 +241,7 @@ Work
                                             store the overseer's recommendation on an open decision (shown in the
                                             brief and on the board; it answers nothing)
   decide list [--all] [--json]              open decision requests (--all: answered ones too)
+  decide show <id> [--json]                 one decision, open or answered, with its options and answer
   engine tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json]
                                             one engine pass: refresh the GitHub snapshot (one GraphQL query; skipped
                                             when --no-refresh is set or --snapshot-max-age <sec> finds a fresh cached
@@ -250,7 +251,10 @@ Work
                                             board's engine host) does it start Paseo agents; without it admitted work
                                             becomes a ready signal
   engine status [--json]                    engine health, snapshot age, runs by state, queue, signals, decisions
-  engine runs [--all] [--json]              the run registry: live runs and those needing attention (--all: every run)
+  engine runs [--all] [--state <s,...>] [--json]
+                                            the run registry: live runs and those needing attention (--all: every
+                                            run; --state: only runs in those states)
+  engine asks [--json]                      pending permission requests of every run and of the overseer
   engine signals [--all] [--json]           pending signals in the durable queue (--all: acked ones too)
   engine panel                              the board's status panel as JSON: health, overseer, preflight, profile,
                                             runtime, what waits on the maintainer, runs, capacity, providers
@@ -418,6 +422,7 @@ const FLAGS = {
   admit: { "--role": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--force": false, "--continue": false, "--json": false, "--dry-run": false },
   decide: { "--note": true, "--by": true },
   "decide list": { "--all": false, "--json": false },
+  "decide show": { "--json": false },
   "decide recommend": { "--why": true, "--by": true },
   engine: { "--json": false },
   "pr-assets push": { "--agent": true },
@@ -426,7 +431,8 @@ const FLAGS = {
   "engine broker": { "--paseo": false, "--agent": true, "--json": false },
   "engine tick": { "--no-refresh": false, "--snapshot-max-age": true, "--paseo": false, "--json": false },
   "engine status": { "--json": false },
-  "engine runs": { "--all": false, "--json": false },
+  "engine runs": { "--all": false, "--state": true, "--json": false },
+  "engine asks": { "--json": false },
   "engine signals": { "--all": false, "--json": false },
   "engine ack": { "--by": true },
   "engine panel": { "--json": false },
@@ -1688,6 +1694,7 @@ async function main() {
         if (flag("--json")) return console.log(JSON.stringify(all ? engineDecisions.allDecisions(dir) : engineDecisions.openDecisions(dir), null, 2));
         return console.log(formatDecisions(dir, { all }));
       }
+      if (sub === "show") return emit("decide show", () => showDecision(dir, positional(2)[0], flag("--json")));
       const fromAgent = Boolean(process.env.PASEO_AGENT_ID);
       // Who answered: the overseer agent inside Paseo, else the person at the shell.
       const by = option("--by", fromAgent ? `overseer:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : os.userInfo().username);
@@ -1728,7 +1735,7 @@ async function main() {
       }
     }
     case "engine": {
-      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | status [--json] | panel [--json] | runs [--all] [--json] | run <id> [--json] | signals [--all] [--json] | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | permission <run|overseer> <request> deny|once|always [--by <who>]";
+      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | status [--json] | panel [--json] | runs [--all] [--state <s,...>] [--json] | asks [--json] | run <id> [--json] | signals [--all] [--json] | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | permission <run|overseer> <request> deny|once|always [--by <who>]";
       if (sub === "broker") {
         // The fast path: answer pending permission requests from local state, no GitHub call (design 7.3).
         if (!flag("--paseo")) fail("engine broker --paseo [--agent <id>] [--json]");
@@ -1800,29 +1807,12 @@ async function main() {
         return process.exit(r.errors.length ? 1 : 0);
       }
       const dir = stateDir(primaryRoot(repoRoot()));
-      if (sub === "status" || !sub) {
-        const runs = listEngineRuns(dir);
-        if (flag("--json")) return console.log(JSON.stringify({ health: readJson(path.join(dir, "engine.json"), null), runs: runs.length, attention: attentionRuns(runs), signals: engineSignals.pendingSignals(dir).length, decisions: engineDecisions.openDecisions(dir) }, null, 2));
-        return console.log(formatEngineStatus(dir, runs));
-      }
-      if (sub === "runs") {
-        const all = flag("--all");
-        const runs = listEngineRuns(dir).filter((r) => all || !["recorded", "cancelled", "failed"].includes(r.state) || attentionRuns([r]).length);
-        if (flag("--json")) return console.log(JSON.stringify(runs, null, 2));
-        return console.log(runs.length ? runs.map((r) => formatRun(r)).join("\n") : "no runs");
-      }
+      if (!sub || ENGINE_READS.includes(sub)) return emit("engine", () => engineRead(sub, dir, { flag, option, positional }, usageLine));
       if (sub === "panel") {
         // The board's APM status panel (docs/architecture-v2/06): files only, no GitHub call, no probe.
         const root = repoRoot();
         const config = loadConfig(root);
         return console.log(JSON.stringify(panelState({ config, dir: stateDir(primaryRoot(root)), store: configStore(root) }), null, 2));
-      }
-      if (sub === "run") {
-        const id = positional(2)[0];
-        const r = id ? readRun(dir, id) : null;
-        if (!r) fail(id ? `no run ${id}` : usageLine);
-        if (flag("--json")) return console.log(JSON.stringify({ run: r, events: readEvents(dir, { run: id }) }, null, 2));
-        return console.log(`${formatRun(r)}\n${readEvents(dir, { run: id }).map((e) => `  ${e.at} ${e.kind}${e.to ? ` ${e.from ?? "-"} -> ${e.to}` : ""}${e.note ? ` (${e.note})` : ""}${e.by ? ` by ${e.by}` : ""}`).join("\n")}`);
       }
       if (sub === "retry") {
         const by = byLogin(repoRoot());
@@ -1892,11 +1882,6 @@ async function main() {
         } finally {
           await paseo?.close();
         }
-      }
-      if (sub === "signals") {
-        const sigs = flag("--all") ? engineSignals.allSignals(dir) : engineSignals.pendingSignals(dir);
-        if (flag("--json")) return console.log(JSON.stringify(sigs, null, 2));
-        return console.log(sigs.length ? sigs.map((x) => `${x.key}  ${x.text}${x.ack ? ` (acked by ${x.ack.by ?? "-"})` : ""}`).join("\n") : "no pending signals");
       }
       if (sub === "ack") {
         const by = option("--by", process.env.PASEO_AGENT_ID ? `overseer:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : os.userInfo().username);
