@@ -495,3 +495,8 @@ test("merge queue: a PR with partial snapshot comments whose items were not read
   // A reason that does not depend on comments is still shown.
   assert.equal(mergeQueue(engine, snapOf([prOf({ complete: false, comments: [], statusCheckRollup: [{ name: "t", status: "COMPLETED", conclusion: "FAILURE" }] })])).prs[0].stage, "held");
 });
+
+test("the board's copy of the attempt limit (shared/panel.ts, which cannot import the engine) is the engine's", async () => {
+  const { MERGE_ATTEMPTS: board } = await import("../shared/panel.ts");
+  assert.equal(board, MERGE_ATTEMPTS);
+});
