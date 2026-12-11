@@ -8,10 +8,10 @@
 import path from "node:path";
 import { grantCovers } from "./config/store.mjs";
 import { allows, lookup } from "./manifest.mjs";
-import { SAFE_ENV, fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
+import { fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
 import { FORBIDDEN_UNLESS_GRANTED } from "./policy.mjs";
 import { toolsFor } from "./providers/index.mjs";
-import { DENY_HINTS, KIT_RULES, UNREADABLE_COMMAND, firstRule, invariant, optionCommands, runs, withoutWrappers } from "./rules.mjs";
+import { DENY_HINTS, HARMLESS_EDITOR, KIT_RULES, PROGRAM_ENV, UNREADABLE_COMMAND, firstRule, invariant, optionCommands, runs, withoutWrappers } from "./rules.mjs";
 
 // Whether a grant or "Always allow" may use a glob for this line: only a plain one-command line, never one that
 // joins or hides commands.
@@ -157,18 +157,28 @@ export function apmFlowCommand(cmd) {
 // The run's own Claude project directory (~/.claude/projects/<worktree path with / and . as ->): its tool-results files
 // hold the output of its own earlier tool calls, which the agent may read again.
 export const ownProjectDir = (ctx) => (ctx.worktree && ctx.home ? path.join(ctx.home, ".claude", "projects", ctx.worktree.replace(/[/.]/g, "-")) : null);
-const readable = (p, ctx) => {
+// ctx.readOnly: directories a read may name but a script may not run from, a path may not be loaded from (NODE_PATH) and
+// that may hold symlinks to anywhere (the global npm root): a path there must have no `..` and, by ctx.realpath (the
+// caller's disk check; without it nothing there is readable), must resolve to a file inside the same directory.
+const readableIn = (file, p, ctx) => (ctx.readOnly || []).some((d) => {
+  if (!inside(file, d) || !ctx.realpath || p.split("/").includes("..")) return false;
+  const real = ctx.realpath(file);
+  const root = ctx.realpath(d);
+  return !!real && !!root && inside(real, root);
+});
+const readable = (p, ctx, { readOnly = true } = {}) => {
   const own = ownProjectDir(ctx);
   const dirs = [ctx.worktree, ctx.repo, ctx.state, own, ...(ctx.kit || [])].filter(Boolean);
-  if (!dirs.length) return false;
+  if (!dirs.length && !(readOnly && ctx.readOnly?.length)) return false;
   if (expands(p)) return false;
   // `~` and `~/x` are the home directory (ctx.home), as the shell expands them; `~user` is not.
+  const raw = p;
   if (p.startsWith("~")) {
     if (!ctx.home || !(p === "~" || p.startsWith("~/"))) return false;
     p = path.join(ctx.home, p.slice(1));
   }
   const file = path.resolve(ctx.worktree || ctx.repo || ctx.state, p);
-  return dirs.some((d) => inside(file, d));
+  return dirs.some((d) => inside(file, d)) || (readOnly && readableIn(file, raw, ctx));
 };
 // The arguments of a read command that may be paths: every word but the command itself, quotes removed; an option
 // that carries a value (`--file=x`, `-f/etc/x`) contributes that value.
@@ -249,10 +259,37 @@ export function classify(req, ctx = {}) {
   return classifyPart(tree, ctx);
 }
 
+// Variables that change how code is loaded or which program runs: a `NAME=value` in front of a command never keeps the
+// command's own decision (PROGRAM_ENV names are judged apart: only a harmless editor passes).
+const LOADER_ENV = new RegExp(`^(?:${[
+  "PATH", "NODE_OPTIONS", "LD_.*", "DYLD_.*", "BASH_ENV", "ENV", "BASH_FUNC_.*", "IFS", "CDPATH", "PROMPT_COMMAND", "PS4", "HOME", "SHELL", "XDG_.*", "GNUPGHOME",
+  "PYTHON.*", "PERL5.*", "PERLLIB", "RUBY.*", "GEM_.*", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "JAVA_HOME", "GOFLAGS", "GOTOOLCHAIN", "RUSTC_WRAPPER", "RUSTFLAGS",
+  "RUSTC", "CARGO_.*", "RUSTUP_.*", "CC", "CXX", "CPP", "LD", "AR", "AS", "NM", "MAKE", "MAKEFLAGS", "MFLAGS", "CONFIG_SHELL", "ZDOTDIR",
+  "LESSOPEN", "LESSCLOSE", "MANPAGER", "BROWSER", "OPENSSL_CONF", "NLSPATH", "LOCPATH", "RIPGREP_CONFIG_PATH", "GREP_OPTIONS",
+  "NODE_REDIRECT_WARNINGS", "NODE_V8_COVERAGE", "NODE_COMPILE_CACHE",
+  // The names the identity wrappers and the agent-session check read, and the gh and GitHub credentials and settings.
+  "GIT_.*", "GH_.*", "GITHUB_.*", "APM_(?!KEEP_BUILD$).*", "PASEO_.*", "CLAUDE.*", "CODEX_.*", "ANTIGRAVITY_.*",
+].join("|")})$|^npm_config_`, "i");
+// `$PWD` is the worktree while no part of the line changes directory (ctx.staysPut, from unitsOf).
+const withPwd = (v, ctx) => (ctx.staysPut && ctx.worktree ? v.replace(/\$\{PWD\}|\$PWD(?![A-Za-z0-9_])/g, ctx.worktree) : v);
+// Whether a `NAME=value` in front of a command only sets data. A harmless editor (`GIT_EDITOR=true`) is data. NODE_PATH
+// is data when every `:`-separated entry is a readable directory (not a read-only one: node loads code from it). Any
+// other value may not expand, except `$PWD`, and a value that is a path (starts with `/` or `.`, has a `..` segment or a
+// `~`) must lie in the worktree: a name the list does not know may still hold a program or an output file.
+const dataEnv = (e, ctx) => {
+  if (PROGRAM_ENV.test(e.name)) return HARMLESS_EDITOR.test(e.value.trim());
+  if (LOADER_ENV.test(e.name)) return false;
+  const value = withPwd(e.value, ctx);
+  if (e.name === "NODE_PATH") return value.split(":").every((d) => d !== "" && readable(d, ctx, { readOnly: false }));
+  if (expands(value)) return false;
+  const pathLike = /^[/.]/.test(value) || value.includes("~") || value.split("/").includes("..");
+  return !pathLike || value === "/dev/null" || (!!ctx.worktree && !value.includes("~") && inside(path.resolve(ctx.worktree, value), ctx.worktree));
+};
+
 // Whether a simple command of a parsed line hides or writes something the broker cannot see: a substitution, a brace
 // expansion, a variable that changes how it runs, a file written or a file read from outside.
 const unsafePart = (part, ctx, { treeWrites = false } = {}) =>
-  part.hasSubstitution || part.hasBrace || part.env.some((e) => !SAFE_ENV.test(e.name) || expands(e.value)) ||
+  part.hasSubstitution || part.hasBrace || part.env.some((e) => !dataEnv(e, ctx)) ||
   (treeWrites ? !writesIntoTree(part, ctx) : fileWrites(part).length > 0) || fileReads(part).some((r) => !readable(r.target, ctx));
 // Whether every file the part writes (its redirects) lies in the run's worktree.
 const writesIntoTree = (part, ctx) => fileWrites(part).length === 0 || (!!ctx.worktree && fileWrites(part).every((r) => !r.target.includes("~") && !expands(r.target) && inside(path.resolve(ctx.worktree, r.target), ctx.worktree)));
@@ -398,7 +435,7 @@ function isLocal(part, all, ctx) {
   if (!ctx.worktree || !all.length || part.hasSubstitution || part.hasBrace) return false;
   // After a `cd` out of the worktree a relative word no longer names a worktree path (ctx.leaves, from unitsOf).
   if (ctx.leaves) return false;
-  if (part.env.some((e) => !SAFE_ENV.test(e.name) || expands(e.value))) return false;
+  if (part.env.some((e) => !dataEnv(e, ctx))) return false;
   let words = localProgram(all, ctx);
   if (!words) return false;
   // `cd`, `cd -`, `cd -P` and `popd` leave for a directory the broker cannot see (home, the previous one).
