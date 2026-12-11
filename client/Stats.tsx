@@ -3,7 +3,7 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, ScrollView, SettingsCard, SettingsInput, SettingsSection } from "@getpaseo/plugin/client/ui";
 import { type QueryClient, useQuery } from "@tanstack/react-query";
-import { useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Pressable, RefreshControl, Text, View } from "react-native";
 import {
   agentStats, longerWindow, STATS_FIRST, STATS_PAGE, STATS_WINDOWS, statsCheckouts, tokenTotal, WINDOW_TEXT,
@@ -52,10 +52,10 @@ export function StatsView(p: { repos: string[]; window: StatsWindow; onWindow(w:
   const choose = (w: StatsWindow) => { setLimit(STATS_FIRST); p.onWindow(w); };
   const data = q.data;
   // The last figures read for this repository: they stay under the error banner when a later read fails (8.7).
-  const last = useRef<{ key: string; data: AgentStats } | null>(null);
+  const [last, setLast] = useState<{ key: string; data: AgentStats } | null>(null);
   const lastKey = `${repo} ${p.window}`;
-  if (data?.status === "ok" && !q.isPlaceholderData) last.current = { key: lastKey, data };
-  const shown = data?.status === "ok" ? data : data?.status === "error" && last.current?.key === lastKey ? last.current.data : null;
+  if (data?.status === "ok" && !q.isPlaceholderData && (last?.data !== data || last.key !== lastKey)) setLast({ key: lastKey, data });
+  const shown = data?.status === "ok" ? data : data?.status === "error" && last?.key === lastKey ? last.data : null;
   const loading = !data && q.isLoading;
   const updating = q.isFetching && !loading;
 
