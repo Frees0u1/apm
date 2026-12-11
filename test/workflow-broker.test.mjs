@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { invariant } from "../workflow/lib/rules.mjs";
-import { apmFlowCommand, classify, decide, normalize, patternFor } from "../workflow/lib/broker.mjs";
+import { apmFlowCommand, classify, decide, expandLoop, normalize, patternFor, tooSpecific } from "../workflow/lib/broker.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { alwaysAllow, onPermission } from "../workflow/lib/engine/permissions.mjs";
 import { createRun, newRun, readRun, transition } from "../workflow/lib/engine/runs.mjs";
@@ -178,6 +178,43 @@ function engineSetup(t) {
   transition(dir, r.run, "running", { backend: { kind: "memory", agentId: "mem-1" } }, now());
   return { dir, store, engine, run: r.run };
 }
+
+test("broker: commands the maintainer was asked about and the broker can read (#356)", () => {
+  const ok = [
+    // A search pattern is text: its slashes, brackets and `$` are not paths.
+    'git grep -nE "[(, /]S[0-9]([,;:)/]|\\.$)" -- workflow/lib server shared client', 'rg -n "a/b|c" server', "grep -rn -e 'x/y' client",
+    // npm's read-only questions about what is installed.
+    "npm ls typescript-eslint eslint-plugin-react-hooks", "npm explain yaml",
+    // A loop over literal words is judged as the commands it runs; `cd` into the worktree is a read.
+    'for f in a.ts b.ts; do sed -n 1,3p "$f"; done', "for s in 1 2 3; do echo $s; done", "cd client; sed -n 1,3p Apm.tsx",
+  ];
+  for (const cmd of ok) assert.equal(ask("implementer", bash(cmd)).decision, "approve", cmd);
+  // What the loop cannot show stays a question: a word or body that expands, a body that reads or deletes outside.
+  const stay = [
+    'for f in $(ls); do cat "$f"; done', "for f in a b; do cat $(echo /etc/passwd); done", "for f in a b; do cat /etc/$f; done",
+    "for f in a b; do rm -rf /tmp/$f; done", "npm view react version", "npm install left-pad", "bash .apm/tmp/probe.sh",
+    "cd /etc; cat passwd", 'grep -rn "x" /etc',
+  ];
+  for (const cmd of stay) assert.notEqual(ask("implementer", bash(cmd)).decision, "approve", cmd);
+  assert.equal(expandLoop("for f in a b; do cat $f; done"), "cat a\ncat b");
+  assert.equal(expandLoop("for f in $(ls); do cat $f; done"), null);
+  // The overseer reads the engine's state directory (ctx.state), through `cd` too.
+  const state = "/home/u/.local/state/apm/o-r";
+  const seen = (cmd) => decide({ run: { role: "overseer", provider: "claude" }, policy: rolePolicy({}, "overseer"), grants: [], request: bash(cmd), ctx: { ...ctx, state } }).decision;
+  assert.equal(seen(`cd ${state} && cat state.json | head -c 2000; echo; head -c 300 queue.json`), "approve");
+  assert.notEqual(seen(`cd ${state} && cat ../../../../etc/passwd`), "approve");
+  // Leaving plan mode has no side effect, for every role; another plan request still waits.
+  for (const role of ["overseer", "implementer", "verifier"]) assert.equal(decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), grants: [], request: { id: "x", provider: "claude", kind: "plan", name: "ExitPlanMode", title: "ExitPlanMode" }, ctx }).decision, "approve", role);
+});
+
+test("grants: a multi-line or long command is never proposed as an Always allow pattern (#356)", () => {
+  assert.equal(tooSpecific("python3 - <<'EOF'\nprint(1)\nEOF"), true);
+  assert.equal(tooSpecific("x".repeat(161)), true);
+  assert.equal(tooSpecific("npm view react version"), false);
+  assert.equal(patternFor(bash("cat > a.py <<'EOF'\nx\nEOF")), null);
+  assert.equal(patternFor(bash("printf '" + "a".repeat(200) + "' > f")), null);
+  assert.equal(patternFor(bash("npm view react version")), "npm view *");
+});
 
 test("engine hook: a pending request marks the run waiting and queues a permission signal; Always allow writes a grant (A6)", (t) => {
   const { dir, store, engine, run } = engineSetup(t);
