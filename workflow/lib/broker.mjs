@@ -153,10 +153,11 @@ export function apmFlowCommand(cmd) {
 // Whether every path a read names lies in the run's worktree, the repository, the APM state or the kit the agent
 // follows (ctx.worktree, ctx.repo, ctx.state, ctx.kit: its provider's skills and agents directories, the apm-flow package). Relative paths are taken from the worktree (the run's working directory); a path the shell would
 // expand ($VAR, ~) is never inside.
+// The run's own Claude project directory (~/.claude/projects/<worktree path with / and . as ->): its tool-results files
+// hold the output of its own earlier tool calls, which the agent may read again.
+export const ownProjectDir = (ctx) => (ctx.worktree && ctx.home ? path.join(ctx.home, ".claude", "projects", ctx.worktree.replace(/[/.]/g, "-")) : null);
 const readable = (p, ctx) => {
-  // The run's own Claude project directory (~/.claude/projects/<worktree path with / and . as ->): its tool-results files
-  // hold the output of its own earlier tool calls, which the agent may read again.
-  const own = ctx.worktree && ctx.home ? path.join(ctx.home, ".claude", "projects", ctx.worktree.replace(/[/.]/g, "-")) : null;
+  const own = ownProjectDir(ctx);
   const dirs = [ctx.worktree, ctx.repo, ctx.state, own, ...(ctx.kit || [])].filter(Boolean);
   if (!dirs.length) return false;
   if (expands(p)) return false;
@@ -396,6 +397,21 @@ export function expandLoop(command) {
   return lines.some((l) => new RegExp(`\\$\\{?${name}\\b`).test(l)) ? null : lines.join("\n");
 }
 
+// A path the broker knows lies outside every readable directory: nothing in it expands (`$VAR`, `~user`).
+const knownOutside = (p, ctx) => !!ctx.worktree && p !== "/dev/null" && !expands(p) && !(p.startsWith("~") && p !== "~" && !p.startsWith("~/")) && !readable(p, ctx);
+const PLAIN_READS = /^(cat|head|tail|wc|ls|grep|rg|stat|file|diff|sort|cut|sed)$/;
+// A plain read (not git) whose path words include one known to lie outside every readable directory. Option words are
+// not paths here: only the words that do not start with `-`.
+function outsideRead(words, ctx) {
+  if (!PLAIN_READS.test(words[0]) || !ctx.worktree) return false;
+  const cmd = words.join(" ");
+  if (READ_UNSAFE.test(cmd) || SORT_WRITE.test(cmd)) return false;
+  if (words[0] === "sed" && !sedPrint(words)) return false;
+  // A one-character word after a short option (`cut -d /`, `sort -t /`) is that option's value, not a path.
+  const plain = new Set(words.slice(1).filter((w, i) => !w.startsWith("-") && !(w.length <= 1 && /^-[A-Za-z]$/.test(words[i]))));
+  return pathWords(cmd, words).some((w) => plain.has(w) && knownOutside(w, ctx));
+}
+
 export function unitsOf(req, ctx) {
   const dirs = { worktree: ctx.worktree, scratch: ctx.worktree ? path.join(ctx.worktree, ".apm") : null };
   if (req.kind === "command") {
@@ -412,11 +428,16 @@ export function unitsOf(req, ctx) {
       const args = words.slice(1).filter((w) => !w.startsWith("-"));
       const inScratch = (w) => !w.includes("~") && !expands(w) && inside(path.resolve(ctx.worktree, w), dirs.scratch);
       const media = !bad && !!dirs.scratch && args.length > 0 && (["mkdir", "rm"].includes(words[0]) ? args.every(inScratch) : ["cp", "mv"].includes(words[0]) && inScratch(args.at(-1)) && args.slice(0, -1).every((w) => readable(w, ctx)));
-      const local = !c && !media && isLocal(part, withoutWrappers(part.words), ctx);
-      return { kind: "command", words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, heredoc: part.redirects.some((r) => r.op === "<<"), unsafe: (bad || !git) && !local };
+      // The whole-line text scans below read the raw line, which does not show the words a brace word expands to.
+      const local = !c && !media && !part.braced && isLocal(part, withoutWrappers(part.words), ctx);
+      const outside = !bad && !!git && !c && !local && !media && outsideRead(words, ctx);
+      return { kind: "command", words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), unsafe: (bad || !git) && !local };
     });
   }
-  if (req.kind === "read") { const c = classify(req, ctx); return [{ kind: "read", path: req.path, readable: readable(req.path ?? ".", ctx), c, cap: c?.cap }]; }
+  if (req.kind === "read") {
+    const c = classify(req, ctx);
+    return [{ kind: "read", path: req.path, readable: readable(req.path ?? ".", ctx), outside: !c && !!req.path && knownOutside(req.path, ctx), c, cap: c?.cap }];
+  }
   if (req.kind === "edit") {
     const file = req.path ? path.resolve(ctx.worktree || "/", req.path) : null;
     const c = classify(req, ctx);
@@ -433,11 +454,13 @@ export function unitsOf(req, ctx) {
 
 // The broker does no IO: the caller passes the host facts in ctx (home, defaultBranch, binExists; see hostContext in
 // engine/permissions.mjs).
+const outsideHint = (ctx) => `${DENY_HINTS["read-outside"]}${ctx.worktree ? ` Read inside the worktree (${ctx.worktree}).` : ""}${ownProjectDir(ctx) ? ` Your own Claude tool-results live under ${ownProjectDir(ctx)}.` : ""}`;
+
 export function decide({ run, policy, grants = [], request, ctx = {} }) {
   const req = normalize(request, run.provider);
   const out = (decision, rule, extra = {}) => ({
     decision, rule, subject: req.subject, cap: null, grant: null, tier: 3, ...extra,
-    response: decision === "approve" ? { behavior: "allow", ...actionFor(request, "allow") } : decision === "deny" ? { behavior: "deny", ...actionFor(request, "deny"), message: `APM denied this for the ${run.role} (rule ${rule}). ${DENY_HINTS[rule.replace(/^rule:/, "")] ?? "Say so in your report instead of working around it."}` } : null,
+    response: decision === "approve" ? { behavior: "allow", ...actionFor(request, "allow") } : decision === "deny" ? { behavior: "deny", ...actionFor(request, "deny"), message: `APM denied this for the ${run.role} (rule ${rule}). ${rule === "rule:read-outside" ? outsideHint(ctx) : DENY_HINTS[rule.replace(/^rule:/, "")] ?? "Say so in your report instead of working around it."}` } : null,
   });
   const units = unitsOf(req, ctx);
   // Tier 0: nothing overrides these, not a grant, a profile or an unattended run.

@@ -134,7 +134,7 @@ test("broker: read means the worktree, the repository and the APM state, nothing
   for (const f of ["/r/.worktrees/issue-1/a.js", "src/a.js", "/r/README.md", "/s/apm/acme/runs/x.json"]) assert.equal(askc("verifier", read(f)).decision, "approve", f);
   // Credentials are a Tier 0 invariant (denied); any other outside path waits for the maintainer.
   for (const f of ["/home/u/.config/apm/app.pem", "/home/u/.paseo/local-credential"]) assert.equal(askc("verifier", read(f)).decision, "deny", f);
-  assert.equal(askc("verifier", read("../../../etc/passwd")).decision, "pending");
+  assert.equal(askc("verifier", read("../../../etc/passwd")).rule, "rule:read-outside");
   assert.equal(askc("planner", { id: "g", name: "Grep", kind: "tool", input: { pattern: "x" } }).decision, "approve");
   assert.equal(askc("planner", { id: "g", name: "Grep", kind: "tool", input: { pattern: "x", path: "/home/u/.config/apm" } }).decision, "deny");
   // Shell reads: every path argument must be inside; shell expansion never is.
@@ -142,18 +142,22 @@ test("broker: read means the worktree, the repository and the APM state, nothing
   assert.equal(askc("verifier", bash('grep -rn "foo" /r/workflow')).decision, "approve");
   assert.equal(askc("verifier", bash("git diff HEAD~1 -- src")).decision, "approve");
   for (const cmd of ["cat ~/.paseo/local-credential", "cat /home/u/.config/apm/app.pem"]) assert.equal(askc("verifier", bash(cmd)).decision, "deny", cmd);
-  for (const cmd of ['cat "$HOME/.ssh/id_rsa"', "grep -f/etc/passwd x", "grep --file=/etc/passwd x", "head ../../../etc/hosts"]) {
+  for (const cmd of ['cat "$HOME/.ssh/id_rsa"', "grep -f/etc/passwd x", "grep --file=/etc/passwd x"]) {
     assert.equal(askc("verifier", bash(cmd)).decision, "pending", cmd);
   }
+  // A plain read of a path known to be outside is denied at once.
+  assert.equal(askc("verifier", bash("head ../../../etc/hosts")).rule, "rule:read-outside");
   // Read commands that write or run something are not reads.
   for (const cmd of ["find . -delete", "find . -exec rm {} +", "find . -name x", "git log --output=/tmp/x", "git diff --no-index /etc/passwd x", "rg --pre=sh x"]) {
     assert.equal(askc("verifier", bash(cmd)).decision, "pending", cmd);
   }
   // gh output templates can print GH_TOKEN; --web opens a browser.
   for (const cmd of ["gh pr view 5 --jq env", "gh pr view 5 -q '$ENV.GH_TOKEN'", "gh api repos/o/r/pulls/5 --jq env"]) assert.equal(askc("verifier", bash(cmd)).rule, "invariant:gh-env-template", cmd);
-  for (const cmd of ["gh api repos/o/r --jq {.a,-XPOST}", "gh issue view 5 --web", "gh pr view 5 -w"]) {
+  for (const cmd of ["gh issue view 5 --web", "gh pr view 5 -w"]) {
     assert.equal(askc("verifier", bash(cmd)).decision, "pending", cmd);
   }
+  // A brace word that smuggles a write flag is expanded and judged as the write it is.
+  assert.notEqual(askc("verifier", bash("gh api repos/o/r --jq {.a,-XPOST}")).decision, "approve");
   assert.equal(askc("verifier", bash("gh pr view 5 --json body")).decision, "approve");
 });
 
@@ -289,7 +293,7 @@ test("broker: an agent may read the APM kit it follows, and nothing else outside
   const ctx = { worktree: "/w/apm/.worktrees/issue-1", repo: "/w/apm", kit };
   const read = (file) => decide({ run: { role: "implementer", provider: "codebuddy" }, policy: { policy: "implement", caps: ["read"] }, request: { name: "execute", kind: "tool", detail: { type: "read", filePath: file } }, ctx }).decision;
   assert.equal(read(`${home}/.codebuddy/skills/apm-polish-pr/SKILL.md`), "approve");
-  assert.equal(read(`${home}/.codebuddy/settings.json`), "pending");
+  assert.equal(read(`${home}/.codebuddy/settings.json`), "deny");
   assert.equal(read(`${home}/.config/apm/app-key.pem`), "deny");
 });
 
@@ -847,4 +851,45 @@ test("doctor: permissions.grants names grants that never match or no longer appl
   assert.equal(bad.ok, false);
   assert.match(bad.detail, /^3 grant/);
   for (const s of ["one (one-off command line)", "t0 (Tier 0 denies it)", "tmp (scratch path outside the worktree)"]) assert.ok(bad.detail.includes(s), s);
+});
+
+test("broker: safe brace words are judged as the paths they expand to; a read outside every readable directory is denied with a hint (#472)", () => {
+  const wt = "/h/.paseo/worktrees/x/agent-issue-1";
+  const c = { worktree: wt, repo: "/r", home: "/h", defaultBranch: "main" };
+  const d = (role, request, extra = {}, grants = []) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), grants, request, ctx: { ...c, ...extra } });
+  const sh = (command) => ({ id: "p1", provider: "claude", name: "Bash", kind: "tool", input: { command } });
+  // AC-1: the brace pipeline is a read of two worktree files.
+  assert.equal(d("implementer", sh("grep -n '^import' workflow/lib/engine/{admit,tick}.mjs | awk -F: '{print $1}' | uniq -c")).decision, "approve");
+  assert.equal(d("implementer", sh("cat dir/{a,b}/{x,y}.md")).decision, "approve");
+  // AC-2: an absolute, `..`, `$` or nested alternative is never allowed.
+  for (const cmd of ["cat {a,../x}", "cat a{b,{c,d}}", "cat {a,$HOME/x}", "cat {a,~/x}", "cat {a}{b,c} {d,"]) assert.notEqual(d("implementer", sh(cmd)).decision, "approve", cmd);
+  assert.notEqual(d("implementer", sh("cat {a,/etc/passwd}")).decision, "approve");
+  assert.equal(d("implementer", sh("cat {a,../x}")).decision, "pending");
+  assert.equal(d("implementer", sh("cat a{b,{c,d}}")).decision, "pending");
+  // AC-3: a brace word without a comma is text, as before.
+  assert.equal(d("implementer", sh("gh api repos/{owner}/{repo}")).decision, "approve");
+  // AC-4: a read outside every readable directory is denied, naming the run's own project directory.
+  const own = "/h/.claude/projects/-h--paseo-worktrees-x-agent-issue-1";
+  const bad = "/h/.claude/projects/-h-paseo-worktrees-x-agent-issue-1/s/tool-results/x.txt";
+  for (const request of [sh(`grep -n foo ${bad}`), sh(`cat ${bad}`), { id: "p3", provider: "claude", name: "Read", kind: "tool", input: { file_path: bad } }]) {
+    for (const role of ["implementer", "verifier", "reviewer", "planner"]) {
+      const r = d(role, request);
+      assert.deepEqual([r.decision, r.rule], ["deny", "rule:read-outside"], `${role} ${request.name}`);
+      assert.ok(r.response.message.includes(own), r.response.message);
+    }
+  }
+  // AC-5: an expanding path stays a question, the own project directory is read, a grant still allows the outside read.
+  assert.equal(d("implementer", sh("cat $HOME/x")).decision, "pending");
+  assert.equal(d("implementer", sh("cat ~root/x")).decision, "pending");
+  assert.equal(d("implementer", sh(`cat ${own}/s/tool-results/x.txt`)).decision, "approve");
+  assert.equal(d("implementer", sh(`cat ${bad}`), {}, [{ id: "g", role: "*", pattern: `cat ${bad}` }]).decision, "approve");
+  // An option's value is not a path.
+  for (const cmd of ["cut -d/ -f1 a.txt", "cut -d / -f1 a.txt", "sort -t / -k2 a.txt", "git ls-files | cut -d / -f 1 | sort -u", "diff -u /dev/null new.mjs"]) assert.notEqual(d("implementer", sh(cmd)).rule, "rule:read-outside", cmd);
+  assert.equal(d("implementer", sh("cut -d/ -f1 a.txt")).decision, "approve");
+  // A quoted or escaped space inside a brace group does not hide the group: it stays unexpanded and unsafe.
+  for (const cmd of ['cat {README.md,/Users/u/Library/"Application Support"/x}', "cat {a,/x/b\\ c}", 'cat {a,/x/"b c"}']) assert.notEqual(d("implementer", sh(cmd)).decision, "approve", cmd);
+  // A part made of expanded brace words is never a local command: the whole-line spawn scans read the raw line.
+  assert.notEqual(d("implementer", sh("python3 .apm/tmp/run.py {claude,-p} hi")).decision, "approve");
+  // AC-6: setup and the overseer keep asking.
+  for (const role of ["setup", "overseer"]) assert.equal(d(role, sh(`cat ${bad}`)).decision, "pending", role);
 });
