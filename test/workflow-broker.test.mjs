@@ -189,6 +189,7 @@ test("broker: commands the maintainer was asked about and the broker can read (#
     'for f in a.ts b.ts; do sed -n 1,3p "$f"; done', "for s in 1 2 3; do echo $s; done", "cd client; sed -n 1,3p Apm.tsx",
     // The repository's screenshot script is a local run like the tests (#374).
     "npm run screenshots", "npm run screenshots -- --ref origin/main --out .apm/tmp/before --views settings", "npm run screenshots -- --out .apm/tmp/before --views tasks --sizes phone",
+    'npm run screenshots -- --views apm --open "Open details" --height 1500 --out .apm/tmp/shots-after 2>&1 | tail -4',
     // Pure arithmetic expansion runs nothing (#367).
     'for l in 10 20; do sed -n "$((l-6)),$((l+1))p" Apm.tsx; done',
   ];
@@ -200,6 +201,7 @@ test("broker: commands the maintainer was asked about and the broker can read (#
     "cd /etc; cat passwd", 'grep -rn "x" /etc',
     // Only arithmetic is let through: a substitution inside it, or one that is not closed as arithmetic, still asks.
     "npm run screenshots; rm -rf /", "npm run screenshots -- --out /etc", "npm run screenshots -- --out ../../x", "npm run screenshots -- --out a/../../x", "npm run screenshots -- $(id)",
+    'npm run screenshots -- --open "Open details" --out /etc', 'npm run screenshots -- --open "a ../b"', 'npm run screenshots -- --open "Open; rm -rf x"', 'npm run screenshots -- --open "x -y"',
     'sed -n "$(($(id)+1))p" Apm.tsx', 'sed -n "$((1; id))p" Apm.tsx', 'sed -n "$(( $(id) ))p" Apm.tsx', 'sed -n "$((1)" Apm.tsx', 'sed -n -f /etc/passwd Apm.tsx', 'sed -nf /etc/passwd Apm.tsx',
   ];
   for (const cmd of stay) assert.notEqual(ask("implementer", bash(cmd)).decision, "approve", cmd);
