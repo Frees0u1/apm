@@ -1,4 +1,4 @@
-// npm run screenshots [-- --out <dir> --views tasks,reviews --themes light,dark --sizes wide,phone --ref origin/main]
+// npm run screenshots [-- --out <dir> --views tasks,reviews,agents --states live,replay --themes light,dark --sizes wide,phone --ref origin/main]
 // Renders client/ (the real ApmScreen on react-native-web, fixture data, no Paseo) in the installed Chrome and writes one
 // PNG per view, size and theme to <dir> (default .apm/tmp/shots), named <view>-<size>-<theme>.png. With --ref <git ref> the
 // client and shared code come from that commit (for the Before images) and this checkout's script and fixtures render it.
@@ -20,6 +20,12 @@ const sizes = { wide: { width: 1280, height: 800, compact: false }, phone: { wid
 const wanted = list(args.sizes, "wide,phone");
 // --scenarios loading,empty,error,onboarding,signedout renders those states instead of the happy path (files are <scenario>-<view>-...).
 const scenarios = list(args.scenarios, "");
+// The agents view is the Agents tab prototype (agents-harness.tsx), one picture per --states entry (default all),
+// named agents-<state>-<size>-<theme>.png. It is a page of its own, not a tab of the board.
+const AGENT_STATES = ["live", "engine", "replay", "crowded", "many", "empty", "loading", "error"];
+const agentStates = views.includes("agents") ? list(args.states, AGENT_STATES.join(",")) : [];
+const boardViews = views.filter((v) => v !== "agents");
+if (agentStates.length && args.ref) { console.error("--views agents renders this checkout only; leave out --ref."); process.exit(1); }
 const LABEL = { tasks: "Tasks", reviews: "Reviews", apm: "APM", stats: "Stats" };
 // settings opens the gear (the Board pane); settings-apm then picks the APM pane.
 const SETTINGS = { settings: "Board", "settings-apm": "APM" };
@@ -43,8 +49,8 @@ if (!chrome) { console.error("No Chrome found: install Google Chrome or set CHRO
 
 const tmp = fs.mkdtempSync(path.join(root, ".apm/tmp/shots-build-"));
 const cleanup = () => { if (!process.env.APM_KEEP_BUILD) { fs.rmSync(tmp, { recursive: true, force: true }); if (refDir) fs.rmSync(refDir, { recursive: true, force: true }); } };
-await build({
-  entryPoints: [path.join(here, "harness.tsx")], bundle: true, outfile: path.join(tmp, "app.js"), format: "iife", jsx: "automatic", logLevel: "error",
+const bundle = (entry, outfile) => build({
+  entryPoints: [path.join(here, entry)], bundle: true, outfile: path.join(tmp, outfile), format: "iife", jsx: "automatic", logLevel: "error",
   define: { "process.env.NODE_ENV": '"development"', __DEV__: "true", global: "window" },
   alias: {
     "react-native": "react-native-web",
@@ -54,20 +60,26 @@ await build({
   resolveExtensions: [".web.tsx", ".web.ts", ".tsx", ".ts", ".web.js", ".mjs", ".js", ".json"],
   loader: { ".ttf": "dataurl", ".png": "dataurl", ".svg": "dataurl" },
 });
-fs.writeFileSync(path.join(tmp, "index.html"), '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script src="app.js"></script>');
+const html = (name, script) => fs.writeFileSync(path.join(tmp, name), `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script src="${script}"></script>`);
+await bundle("harness.tsx", "app.js");
+html("index.html", "app.js");
+if (agentStates.length) {
+  await bundle("agents-harness.tsx", "agents.js");
+  html("agents.html", "agents.js");
+}
 
 fs.mkdirSync(out, { recursive: true });
 const browser = await chromium.launch({ executablePath: chrome });
 const failures = [];
 try {
-  for (const scenario of scenarios.length ? scenarios : [""]) for (const size of wanted) for (const theme of themes) {
+  for (const scenario of boardViews.length ? (scenarios.length ? scenarios : [""]) : []) for (const size of wanted) for (const theme of themes) {
     const s = sizes[size];
     const page = await browser.newPage({ viewport: { width: s.width, height: s.height }, deviceScaleFactor: 1 });
     page.on("pageerror", (e) => failures.push(e.stack || String(e)));
     await page.goto(`file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}${scenario ? `&scenario=${scenario}` : ""}`);
     await page.waitForTimeout(800);
     // Onboarding has no tabs: one picture is the whole screen.
-    for (const view of scenario === "onboarding" || scenario === "signedout" ? [""] : views) {
+    for (const view of scenario === "onboarding" || scenario === "signedout" ? [""] : boardViews) {
       if (!view) {
         // no tab to open
       } else if (SETTINGS[view]) {
@@ -83,6 +95,24 @@ try {
       await page.screenshot({ path: file });
       console.log(file);
     }
+    await page.close();
+  }
+  for (const state of agentStates) for (const size of wanted) for (const theme of themes) {
+    const s = sizes[size];
+    const page = await browser.newPage({ viewport: { width: s.width, height: s.height }, deviceScaleFactor: 1 });
+    page.on("pageerror", (e) => failures.push(e.stack || String(e)));
+    await page.goto(`file://${path.join(tmp, "agents.html")}?state=${state}&theme=${theme}${s.compact ? "&compact=1" : ""}`);
+    await page.waitForTimeout(800);
+    // The many-items state shows the far end of the matrix, where the items without an agent fold.
+    if (state === "many") {
+      await page.locator("div").evaluateAll((els) => {
+        for (const el of els) if (el.scrollWidth > el.clientWidth + 1 && ["auto", "scroll"].includes(el.ownerDocument.defaultView.getComputedStyle(el).overflowX)) el.scrollLeft = el.scrollWidth;
+      });
+      await page.waitForTimeout(300);
+    }
+    const file = path.join(out, `agents-${state}-${size}-${theme}.png`);
+    await page.screenshot({ path: file });
+    console.log(file);
     await page.close();
   }
 } finally {

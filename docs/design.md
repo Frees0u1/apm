@@ -10,7 +10,7 @@ The file has three pages, because the Starter plan allows no more:
 
 Colors are bound to the variable collections `Paseo theme / Light` and `Paseo theme / Dark`. Starter allows one mode per collection, so dark frames bind to the Dark collection instead of switching modes. On a Professional plan the two collections can be merged into one collection with Light/Dark modes.
 
-APM (Agent Program Manager) is a Paseo screen for one GitHub repository worked on by a person and several agents. It has three views: **Tasks** (issues by state label), **Reviews** (pull requests by what they wait on), and **Settings**. Section 8 adds a fourth, **Stats** (agent statistics), and section 9 a fifth, **APM** (the engine's status panel); the gear is **Board settings**.
+APM (Agent Program Manager) is a Paseo screen for one GitHub repository worked on by a person and several agents. It has three views: **Tasks** (issues by state label), **Reviews** (pull requests by what they wait on), and **Settings**. Section 8 adds a fourth, **Stats** (agent statistics), and section 9 a fifth, **APM** (the engine's status panel); the gear is **Board settings**. Section 10 proposes a sixth, **Agents** (the agent matrix, live and replayed).
 
 **Redesign (epic #285):** the direction is chosen. It is the interactive prototype `docs/design/redesign.html`, benchmarked against Asana, recorded in "Design direction" below. That section is the target for every redesign child issue. Sections 1 to 9 remain the spec of the shipped board, and each child issue updates its own section when it lands. Where they disagree, the shipped board follows sections 1 to 9 and new work follows "Design direction".
 
@@ -1218,3 +1218,103 @@ Caption (11/500) text on `surface2`, a pill (radius 999), 20 high, padding 8: `k
 ### 9.5 Data
 
 The board's server (`server/apm.ts`) cannot import the engine (the plugin boundary), so it runs the bundled `apm-flow` in the repository's checkout, as the engine host does: `engine panel --json` once per 3 s per repository, shared by the four subscriptions `apm.engine.status`, `apm.inbox`, `apm.runs` and `apm.runtime` (pushed every 10 s and right after a write); `config --sources --json`, `profile ls --json` and `permissions ls --json` for `apm.config.get`. The merge queue (`mergeQueue` of `engine panel --json`, [merge.md](../workflow/spec/merge.md) section 3a) arrives on `apm.inbox`; a panel without the key (an older bundled CLI) parses as `null`, and the Merge queue section is then left out. Every write checks that the repository is selected in Board settings, validates config values with the shared schema, and runs the CLI command with `--by <gh login>`, so the event in `events.jsonl` names the maintainer: `decide`, `engine permission`, `engine retry|cancel`, `pause`/`resume`, `runtime rm|extend`, `profile use|new|edit`, `override add`, `permissions revoke`. Every lane's engine chip keeps an `apm.engine.status` subscription open, so while the board is open it runs `engine panel` about every 10 s per repository, not only while the panel is open; the read is files only (no GitHub call, no probe), which keeps that cheap.
+
+## 10. Agents tab (issue #460)
+
+One screen for the whole agent production line: who works on what, who is idle, what the engine waits for, and how an item got from plan to merge. Today that answer is spread over Tasks (avatars on cards), Reviews and the APM tab (Runs, Merge queue).
+
+Status: **design draft** (issue #461). The prototype is the real client on fixtures: `client/AgentsMatrix.tsx` (the view), `client/agents-matrix.ts` (ordering, folding, the scrubber's track, which avatars enter; tested in `test/agents-matrix.test.ts`) and `scripts/screenshots/agents-fixtures.ts`. `npm run screenshots -- --views agents [--states live,engine,replay,crowded,many,empty,loading,error]` renders it through its own page (`scripts/screenshots/agents-harness.tsx`); the board's tab bar does not show it until the implementation slices (10.10) land.
+
+### 10.1 Where it lives
+
+- A sixth toolbar tab, **Agents**, after APM, with the repository picker of Stats and APM when several repositories are on the board. Read-only: it reads the engine's records on this host and changes nothing.
+- Live and replay are one view. The bar at the bottom scrubs the engine's history, and its right end is now.
+
+### 10.2 Layout, phone first
+
+| Part | Phone (390x844) | Wide (1280x800) |
+| --- | --- | --- |
+| Title row | `Agents`, the item count (meta, muted), and on the right the mode tag: `● Live` (success dot), or `● Replay · 09:42 ×` (warning dot; pressing it goes back to now) | The same |
+| Engine | A strip under the title (`surface1`, card radius): `Engine`, the state dot and word in its tone, then the facts in meta | The engine column's header (10.4) |
+| Matrix | Full bleed. A sticky role column (144): the role icon on `surface2`, the role at 13/600, under it the engine's word for that role (11/500 in its tone). The items scroll sideways under it: cells 76×64, avatar 28, about three items in view | A `radius.panel` panel. Role column 148, cells 92×60, avatar 24, and the engine column (216, `surface1`) pinned on the right |
+| Header | Two levels over each item: `#212` (12/600) and its title (11, one line), then one sub-column per column: `Issue`, `PR 230`, `PR 236` (caption, muted). A dot in `statusWarning` before the number when an agent on it needs input | The same |
+| Replay bar | Pinned at the bottom, in thumb reach: the range button and the event at the knob, then Play, the track, Next event, speed | The same, plus **Now** |
+
+A matrix of roles by items reads on a phone because the roles are few (four rows, five with setup) and stay put, while the items, which are many, scroll. A transposed list (one card per item, roles inside) was the alternative: it loses the row of a role, which is the point of the view (is the reviewer line idle?).
+
+### 10.3 Cells
+
+- Each cell holds the agents of that role on that column, as the card avatar of 2.6 draws them: provider shape and face, role shade and badge, the breathing ring while running, the dashed `statusWarning` ring when it needs input. An empty cell draws nothing.
+- Up to two agents per cell; from three, the first (needs input first, then running) and a `+N` chip.
+- A run waiting for quota: the avatar without a ring and an hourglass badge (`statusWarning` outline) in the cell's corner.
+- Press: one agent opens its profile (2.6.4); several open the list, titled `Implementers on #212`. The label names every agent and state: "brave_turing, claude implementer for #236, running. Open".
+- An issue's own column holds the planner and the implementer until a PR exists; the PR columns hold the implementer, reviewer and verifier of that PR. One issue with several PRs shows each PR as its own column, so a retry or a split is visible. Merged and closed work leaves the live view and stays in history.
+
+### 10.4 Engine column and header
+
+Per role, two or three words in the role's tone, and the slots under them on wide (`2 of 3`):
+
+| Word | Tone | When |
+| --- | --- | --- |
+| Admitted | success | The engine starts runs of this role as slots free up |
+| Idle | muted | No run of this role and nothing queued |
+| Quota wait | warning | A run of this role waits for its provider's quota |
+| Paused | warning | The role or the engine is paused (a runtime pause) |
+| Backing off 3m | warning | The last start failed; the engine retries after the back-off |
+| Permission ask | warning | A run of this role waits on a permission request |
+| Next: PR 240 | success | Verifier: the PR that is next (its next start, or next in the merge queue) |
+| Verdict: fail | danger | Replay only: the event at the knob is a failed verdict |
+
+The header is the engine's own state, with the words of the APM chip (9.2): Running, Paused · quota, Paused, Stopped, Error, Overseer missing; then the facts: tick age, holds, Live updates on or off, the next merge, and for a quota pause the provider, its usage and when it resumes (`claude 5h 92% · resumes 17:20`). On a phone the facts are in the strip and the words in the role column; the slots are left out there (the APM tab's Capacity has them).
+
+### 10.5 Replay
+
+- **Range:** the button opens Today, an issue's life (`#212`) or Since a merge (`Since PR 228 merged`).
+- **Track:** one tick per event (a run started or ended, a PR opened, a verdict, a hold, a quota wait, a merge). A gap longer than 30 minutes takes only 30 minutes of track and is drawn dashed, so a quiet night does not push the day into a corner. The played part is `foreground`, the rest `border`; now is the green dot at the right end.
+- **Controls:** Play steps event to event, 1.2 s per event at 1× (quiet time is skipped, never played), speeds 1×, 4× and 16×; Next event jumps one; a tick can be pressed. **Now** (wide) or the Replay tag's × (phone) goes back to live. The label above the track names the event at the knob: `09:42 · verifier failed PR 230`.
+- **The matrix at t** is the last event at or before t, rebuilt from the run records (10.10, slice 1); the title row says `Replay · 09:42` so a past matrix is never read as live.
+
+### 10.6 States
+
+| State | Treatment |
+| --- | --- |
+| Empty | No agent on any item: kit `Empty` with `Bot`, "No agents at work" ("No agents at this time" in replay). The engine strip stays, with each role's word |
+| Loading | Static skeleton blocks in the grid's shape (a role block and item blocks per row) |
+| Error | The kit `Banner`: "Couldn't read the engine's records" with the cause and **Retry**. The replay bar stays |
+| Several agents in a cell | Two, or the first and `+N`, as 10.3 |
+| 30+ items | Items with no agent in any role fold into one trailing column, `+20 no agent` with `ChevronsRight`; pressing it shows them and turns it into **Fold**. The rest scroll sideways in the 10.8 order, so the busy work is first |
+| A split issue | Its children sit together under a band (`surface1`, caption): `#217 split · Agents tab` over the first child, continued over the others |
+
+### 10.7 Motion
+
+| Trigger | Element | Spec |
+| --- | --- | --- |
+| A run starts (live, Play, Next event) | Its avatar | Rises in from 8 px with opacity on `glide` (`useEnter`, `appear`). Only an agent that is new in its column (`freshIds`); nothing animates on the first render. Built |
+| The knob moves | Knob and played part | `translateX` and `scaleX` of the track on `glide` (`useMeter`), so a press on a tick or Next glides there. Built |
+| A run ends | Its ring | The ring stops (2.6.3); no other motion |
+| An item merges or closes (live) | Its columns | Exit on the exit curve, opacity and `translateX` -8; the columns to its right slide over on `glide`, as cards do (`useCardMotion`). Implementation slice 2 |
+| Dragging the knob | The matrix | Swaps at once: motion only for Play, Next event and live changes, so scrubbing stays readable |
+| Reduce motion | All | Fades only (`reduced`) |
+
+Only transform and opacity animate, and the breathing ring stays the only loop. The oil-motion-effect checker on the prototype page (phone, replay, Next event then Play): ✗ 0, one ! for long frames (the development build of react-native-web runs `Animated` on the JS driver). The checker counts CSS and Web Animations only, so the `Animated` motion was checked in its frame-by-frame images.
+
+### 10.8 Decisions (the open questions of #460)
+
+1. **Which roles get a row:** planner, implementer, reviewer and verifier always, also when idle, because a row that comes and goes would move every avatar under it. Setup gets a row only while it has an agent, drawn in the engine column, since it works for the repository and not for an item. The overseer gets no row: there is one per repository and it is never on an item, so the engine header names it.
+2. **Item order and grouping:** items with an agent that needs input first, then by newest activity, because what changed last is what the maintainer looks for. Grouping by state would repeat the Tasks board. The children of a split issue stay together under a band naming the parent, placed at the busiest child. Items without agents fold into one column.
+3. **The engine column's words:** the table in 10.4, two or three words each, colored by tone and never by color alone.
+4. **Replay on a phone:** the bar is at the bottom in thumb reach. The track compresses gaps over 30 minutes and Play skips quiet time, so there is no waiting through gaps. "Now" is the right end with its green dot; in replay the title row's tag reads `Replay · 09:42 ×` and its × returns to live.
+
+### 10.9 Not verified
+
+- Dragging the knob: the prototype presses ticks; the implementation adds a pan gesture on the track.
+- How many events a busy day has, and whether ticks need merging at the track's width.
+- Icons and the sheet frame are the screenshot shims' approximations (section 5 of the design-review spec).
+
+### 10.10 Implementation slices (children of #460, filed once this design is accepted)
+
+1. **History read model:** a time-indexed record of the run lifecycle (runs with start and end, bindings, handovers, merges, holds, quota waits) from the engine's state directory, its retention, and an RPC that returns the matrix at t (`MatrixData` of `client/agents-matrix.ts`) and the events of a range.
+2. **Live matrix:** the Agents tab in the tab bar, `AgentsMatrix` on the live subscription, the column exit and slide of 10.7.
+3. **Replay scrubber:** the range picker, the pan gesture, Play over fetched events.
+4. **Engine column and header:** the 10.4 words from `engine panel --json`.
+5. **Docs and screenshots:** README, the reference views, the motion pass.

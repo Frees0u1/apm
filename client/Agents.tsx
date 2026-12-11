@@ -307,7 +307,7 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
 const profileLabel = (a: CardAgent, ref: string) => `Profile of ${agentWho(a, ref)}${a.status === "idle" ? "" : `, ${stateWord(a)}`}`;
 
 // Opened by pressing an avatar. The one button opens the agent's Paseo conversation; with none, a line says why.
-function AgentProfile(p: { agent: CardAgent; refText: string; onOpen: (() => void) | null; onClose(): void }) {
+export function AgentProfile(p: { agent: CardAgent; refText: string; onOpen: (() => void) | null; onClose(): void }) {
   const { c } = useUi();
   const a = p.agent;
   const action = profileAction(a, !!p.onOpen);
@@ -349,7 +349,7 @@ function AgentProfile(p: { agent: CardAgent; refText: string; onOpen: (() => voi
 
 /* ---------- The agents list ---------- */
 
-function AgentsSheet(p: { title: string; list: CardAgent[]; refText: string; onProfile(a: CardAgent): void; open: boolean; onClose(): void }) {
+export function AgentsSheet(p: { title: string; list: CardAgent[]; refText: string; onProfile(a: CardAgent): void; open: boolean; onClose(): void }) {
   // Lifecycle order in the list (active before past within a role); the card's order (rings first) is for truncation.
   const rows = [...p.list].sort((x, y) => lifecycle(x) - lifecycle(y) || statusRank(x) - statusRank(y) || time(y.since) - time(x.since));
   return (
