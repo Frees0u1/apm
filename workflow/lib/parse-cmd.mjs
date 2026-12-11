@@ -86,7 +86,8 @@ function lex(src) {
         tokens.push({ op });
         i += op.length - 1;
       } else {
-        if (c === "{") flags.brace ||= /^\{[^}]*,[^}]*\}/.test(src.slice(i));
+        // A comma group or a `{x..y}` sequence: the shell turns either into several words.
+        if (c === "{") flags.brace ||= /^\{[^}]*(?:,|\.\.)[^}]*\}/.test(src.slice(i));
         add(c);
       }
     }
@@ -135,6 +136,7 @@ function simple(tokens) {
   let hasSubstitution = false;
   let hasBrace = false;
   let braced = false;
+  let braceTarget = false;
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
     if (t.op) {
@@ -144,6 +146,8 @@ function simple(tokens) {
       if (!target || target.op) return null;
       redirects.push({ op: t.op, target: target.word });
       hasSubstitution ||= target.sub;
+      // zsh expands a brace group in a redirect target too; the broker does not expand it, so the line stays hidden.
+      if (target.brace && !target.quoted) hasBrace = braceTarget = true;
       i++;
       continue;
     }
@@ -162,7 +166,7 @@ function simple(tokens) {
     }
   }
   if (!words.length) return env.length ? { kind: "simple", words, env, redirects, hasSubstitution, hasBrace } : null;
-  return { kind: "simple", words, env, redirects, hasSubstitution, hasBrace, braced };
+  return { kind: "simple", words, env, redirects, hasSubstitution, hasBrace, braceTarget, braced };
 }
 
 // Heredoc bodies are stdin text: cut them out before lexing, noting whether the delimiter was quoted (literal body).

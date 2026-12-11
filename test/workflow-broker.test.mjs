@@ -877,6 +877,12 @@ test("broker: safe brace words are judged as the paths they expand to; a read ou
   assert.equal(d("implementer", sh("cat dir/{a,b}/{x,y}.md"), un).decision, "approve");
   assert.equal(d("implementer", sh("gh api repos/{owner}/{repo}"), un).decision, "approve");
   assert.equal(d("implementer", sh("cat $HOME/x"), un).decision, "approve");
+  // The program may be spelled through a path or a wrapper; a brace redirect target and a `{x..y}` group are not read as plain text.
+  for (const cmd of ["/bin/cat {a,/etc/passwd}", "env cat {a,/etc/passwd}", "command cat {a,/etc/passwd}"]) assert.deepEqual([d("implementer", sh(cmd), un).decision, d("implementer", sh(cmd), un).rule], ["deny", "rule:read-outside"], cmd);
+  for (const cmd of ["cat < {a,/etc/passwd}", "cat {-../}etc/passwd", "echo x >> {a,/abs/file}", "/bin/cat {a,$HOME/x}"]) {
+    assert.notEqual(d("implementer", sh(cmd)).decision, "approve", cmd);
+    assert.equal(d("implementer", sh(cmd), un).decision, "pending", cmd);
+  }
   for (const cmd of ["rm {a,/x}", "git -C {a,/etc} status", "cp {a,/etc/passwd} b", "mv a {b,/etc/c}"]) assert.notEqual(d("implementer", sh(cmd)).decision, "approve", cmd);
   // AC-3: a brace word without a comma is text, as before.
   assert.equal(d("implementer", sh("gh api repos/{owner}/{repo}")).decision, "approve");

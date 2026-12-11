@@ -430,9 +430,10 @@ export function unitsOf(req, ctx) {
       const media = !bad && !!dirs.scratch && args.length > 0 && (["mkdir", "rm"].includes(words[0]) ? args.every(inScratch) : ["cp", "mv"].includes(words[0]) && inScratch(args.at(-1)) && args.slice(0, -1).every((w) => readable(w, ctx)));
       // The whole-line text scans below read the raw line, which does not show the words a brace word expands to.
       const local = !c && !media && !part.braced && isLocal(part, withoutWrappers(part.words), ctx);
-      const outside = !bad && !!git && !c && !local && !media && outsideRead(words, ctx);
-      // A read whose brace word the broker could not expand: it may name any path, so unattended-allow does not settle it.
-      const braceRead = !!part.hasBrace && PLAIN_READS.test(withoutWrappers(part.words)[0] ?? "");
+      const outside = !bad && !!git && !c && !local && !media && outsideRead(withoutWrappers(words), ctx);
+      // A plain read, or any command with a redirect target, whose brace word the broker could not expand: it may name
+      // any path, so unattended-allow does not settle it.
+      const braceRead = !!part.hasBrace && (!!part.braceTarget || PLAIN_READS.test(withoutWrappers(part.words)[0] ?? ""));
       return { kind: "command", braceRead, words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), unsafe: (bad || !git) && !local };
     });
   }
