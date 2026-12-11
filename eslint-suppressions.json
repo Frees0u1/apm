@@ -1,1 +1,52 @@
-{}
+{
+  "bin/apm-flow.mjs": {
+    "apm/no-provider-branch": {
+      "count": 4
+    }
+  },
+  "workflow/lib/agysettings.mjs": {
+    "apm/no-provider-branch": {
+      "count": 2
+    }
+  },
+  "workflow/lib/engine/backends/paseo.mjs": {
+    "apm/no-provider-branch": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/models.mjs": {
+    "apm/no-provider-branch": {
+      "count": 4
+    }
+  },
+  "workflow/lib/engine/recovery.mjs": {
+    "apm/no-provider-branch": {
+      "count": 5
+    }
+  },
+  "workflow/lib/identity.mjs": {
+    "apm/no-provider-branch": {
+      "count": 1
+    }
+  },
+  "workflow/lib/mcp.mjs": {
+    "apm/no-provider-branch": {
+      "count": 7
+    }
+  },
+  "workflow/lib/permissions.mjs": {
+    "apm/no-provider-branch": {
+      "count": 14
+    }
+  },
+  "workflow/lib/policy.mjs": {
+    "apm/no-provider-branch": {
+      "count": 3
+    }
+  },
+  "workflow/lib/skills.mjs": {
+    "apm/no-provider-branch": {
+      "count": 1
+    }
+  }
+}
