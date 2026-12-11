@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULT_STATES } from "../shared/contracts.ts";
-import { boardFamilies, cachedTone, columnFamily, contrast, parse, stateFamily, tone } from "../client/tint.ts";
+import { boardFamilies, cachedTone, columnFamily, contrast, hoverStep, parse, stateFamily, tone } from "../client/tint.ts";
 
 // Paseo 0.18.2's built-in light theme and default dark theme (docs/design.md 1.1).
 const LIGHT = { surface0: "#ffffff", surface1: "#fafafa", surface2: "#f4f4f5", border: "#e4e4e7", foreground: "#1a1a1e", foregroundMuted: "#71717a",
@@ -109,4 +109,11 @@ test("a repository's own state labels get the spare families, so every Tasks col
     for (const s of DEFAULT_STATES) if (stateFamily(s)!.sat) assert.ok(hueGap(f.hue, stateFamily(s)!.hue) >= 25, `${c} vs ${s}`);
   }
   assert.equal(boardFamilies([]).size, 0);
+});
+
+test("hoverStep moves a fill one step towards the target and leaves unreadable colors alone", () => {
+  assert.equal(hoverStep("#000000", "#ffffff", 0.5), "#808080");
+  assert.equal(hoverStep("#ffffff", "#ffffff"), "#ffffff");
+  assert.equal(hoverStep("hsl(0, 0%, 50%)", "#ffffff"), null);
+  assert.equal(hoverStep("#000000", "papayawhip"), null);
 });

@@ -11,7 +11,7 @@ import {
   profileNew, profileSave, profileUse, runtimeRelease, runtimeWhat, showValue, sourceBadge, untilText, valueAt,
   type ConfigGroup, type ConfigRow, type ConfigView, type OverrideFor, type RuntimeEntry, type Source,
 } from "../shared/contracts";
-import { Banner, Btn, IconButton, InlineError, MONO, msg, PickRow, Sheet, TABULAR, useUi, type PressState } from "./kit";
+import { Banner, Btn, IconButton, InlineError, MONO, msg, PickRow, Sheet, TABULAR, useUi, Press } from "./kit";
 import { useRequests } from "./Requests";
 import { nowMs, useNow } from "./useNow";
 
@@ -55,12 +55,12 @@ export function ApmSettingsTab({ repo, toast }: { repo: string; toast: ToastApi 
                   const on = g === group;
                   const n = g ? (rows.get(g) ?? []).filter((r) => r.source.layer === "runtime").length : 0;
                   return (
-                    <Pressable key={g ?? "all"} accessibilityRole="tab" aria-selected={on} onPress={() => setGroup(g)}
+                    <Press key={g ?? "all"} accessibilityRole="tab" aria-selected={on} onPress={() => setGroup(g)}
                       style={(s) => ({ minHeight: 36, paddingHorizontal: 12, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 8,
-                        backgroundColor: on ? c.surface2 : (s as PressState).hovered ? c.surface1 : "transparent" })}>
+                        backgroundColor: on ? c.surface2 : s.hovered ? c.surface1 : "transparent" })}>
                       <Text style={{ flex: 1, fontSize: 13, fontWeight: on ? "600" : "500", color: on ? c.foreground : c.foregroundMuted }}>{g ?? "All groups"}</Text>
                       {n ? <Text style={{ fontSize: 12, fontWeight: "500", color: c.statusWarning }}>{n} override{n === 1 ? "" : "s"}</Text> : g === "From the repository" ? <Text style={{ fontSize: 12, color: c.foregroundMuted }}>read-only</Text> : null}
-                    </Pressable>
+                    </Press>
                   );
                 })}
               </View>

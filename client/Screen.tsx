@@ -14,10 +14,11 @@ import {
   acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, moveIssue, prSummary, repoName,
   repoFormats, repoWorkflows, requestProviders, runGet, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, webhookDirty, webhookNewSecret, webhookScopes, webhookSetupCommand, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type RepoEngineSnapshot, type Settings, type StatsWindow,
 } from "../shared/contracts";
+import { optimisticAct, prActKey, type PrAct } from "./prAction";
 import { alreadyRunningDescription, waitForRunAgent, type AlreadyRunningTarget } from "./startWorkFlow";
 import { Draggable, DropZone } from "./dnd";
 import { useAnimatedValue, useReduceMotion } from "./motion";
-import { Banner, Btn, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, TABULAR, UiContext, useUi, type PressState, type Ui } from "./kit";
+import { Banner, Btn, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, TABULAR, UiContext, useUi, type Ui, Press, Card, Skeleton } from "./kit";
 import { ApmView, EngineChip, useCollapsed, useRepoEngineSnapshot, type ApmTab } from "./Apm";
 import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
 import { cleanCheckouts, PrAgents, refreshStats, StatsSettings, StatsView, usePrAgents } from "./Stats";
@@ -244,14 +245,14 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number;
   const segment = (v: BoardView, label: string, count?: number) => {
     const active = p.view === v;
     return (
-      <Pressable key={v} accessibilityRole="tab" aria-selected={active} onPress={() => p.onView(v)} hitSlop={compact ? 4 : { top: 4, bottom: 4 }}
-        style={({ pressed }) => ({
+      <Press key={v} accessibilityRole="tab" aria-selected={active} onPress={() => p.onView(v)} hitSlop={compact ? 4 : { top: 4, bottom: 4 }}
+        style={{
           height: compact ? 36 : 28, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, flexDirection: "row", alignItems: "center", gap: 6,
-          borderColor: active ? c.border : "transparent", backgroundColor: active ? c.surface0 : "transparent", opacity: pressed ? 0.85 : 1,
-        })}>
+          borderColor: active ? c.border : "transparent", backgroundColor: active ? c.surface0 : "transparent",
+        }}>
         <Text style={{ fontSize: 13, fontWeight: active ? "600" : "500", color: active ? c.foreground : c.foregroundMuted }}>{label}</Text>
         {count ? <Text style={{ fontSize: 13, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{count}</Text> : null}
-      </Pressable>
+      </Press>
     );
   };
   return (
@@ -771,40 +772,35 @@ function IssueCard(p: {
           <Meta shrink label={`${refOf(issue, multi)}, updated ${age(issue.updatedAt)} ago`}>#{issue.number} · {age(issue.updatedAt)}</Meta>
           <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: compact ? 10 : 8, marginLeft: "auto" }}>
             <AgentRow item={issue} refText={refOf(issue, multi)} activeOnly={!p.working} />
-            <Pressable accessibilityRole="button" accessibilityLabel={`${manualTitle} #${issue.number}`} disabled={p.togglingManual} onPress={p.onToggleManual}
-              // @ts-expect-error title is react-native-web's hover tooltip
+            <Press accessibilityRole="button" accessibilityLabel={`${manualTitle} #${issue.number}`} disabled={p.togglingManual} onPress={p.onToggleManual}
               title={manualTitle}
               hitSlop={compact ? 10 : 6}
-              style={(s) => ({
+              style={{
                 height: 24, paddingHorizontal: 6, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 4,
-                opacity: p.togglingManual ? 0.5 : 1,
-                backgroundColor: (s as PressState).pressed || (s as PressState).hovered ? c.surface2 : "transparent",
-              })}>
+              }}>
               <Icon name="Hand" size={12} color={c.foregroundMuted} />
               <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{p.togglingManual ? "Saving…" : manualLabel}</Text>
-            </Pressable>
+            </Press>
             {p.moving ? <Meta>Moving…</Meta> : (
-              <Pressable accessibilityRole="button" accessibilityLabel={`Move #${issue.number}`} onPress={p.onMove}
+              <Press accessibilityRole="button" accessibilityLabel={`Move #${issue.number}`} onPress={p.onMove}
                 hitSlop={compact ? 10 : 6}
-                style={(s) => ({
+                style={{
                   height: 24, paddingHorizontal: 6, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 2,
-                  backgroundColor: (s as PressState).pressed || (s as PressState).hovered ? c.surface2 : "transparent",
-                })}>
+                }}>
                 <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>Move</Text>
                 <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
-              </Pressable>
+              </Press>
             )}
             {action && primaryLabel ? (
-              <Pressable accessibilityRole="button" accessibilityLabel={primaryA11y} accessibilityState={{ disabled: primaryDisabled }}
+              <Press accessibilityRole="button" accessibilityLabel={primaryA11y} accessibilityState={{ disabled: primaryDisabled }}
                 disabled={primaryDisabled} onPress={onPrimary} hitSlop={compact ? 6 : 4}
-                // @ts-expect-error react-native-web renders `title` as the hover tooltip
                 title={disabledReason ?? undefined}
-                style={(s) => ({
+                style={{
                   height: compact ? 32 : 24, paddingHorizontal: compact ? 12 : 10, borderRadius: 6, flexDirection: "row", alignItems: "center", justifyContent: "center",
-                  backgroundColor: c.foreground, opacity: primaryDisabled ? 0.45 : s.pressed ? 0.85 : 1,
-                })}>
+                  backgroundColor: c.foreground,
+                }}>
                 <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: "600", color: c.surface0 }}>{primaryLabel}</Text>
-              </Pressable>
+              </Press>
             ) : null}
           </View>
         </View>
@@ -843,11 +839,10 @@ function BlockedPreview({ issue, onOpen }: { issue: Issue; onOpen(): void }) {
   const { c, touch, multi } = useUi();
   const about = issue.context ? firstLine(issue.context) : "";
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`Blocked ${refOf(issue, multi)}: read and reply`} onPress={onOpen}
-      style={(s) => ({
+    <Press accessibilityRole="button" accessibilityLabel={`Blocked ${refOf(issue, multi)}: read and reply`} onPress={onOpen}
+      style={{
         minHeight: touch ? 44 : 36, paddingLeft: 10, paddingRight: 4, borderLeftWidth: 2, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6,
-        backgroundColor: (s as PressState).pressed || (s as PressState).hovered ? c.surface2 : "transparent",
-      })}>
+      }}>
       <View style={{ flex: 1, gap: 2 }}>
         {about ? <Text numberOfLines={1} style={{ fontSize: 12, lineHeight: 16, color: c.foregroundMuted }}>{about}</Text> : null}
         <Text numberOfLines={2} style={{ fontSize: 13, lineHeight: 18, color: issue.blocker ? c.foreground : c.foregroundMuted }}>
@@ -855,7 +850,7 @@ function BlockedPreview({ issue, onOpen }: { issue: Issue; onOpen(): void }) {
         </Text>
       </View>
       <Icon name="ChevronRight" size={14} color={c.foregroundMuted} />
-    </Pressable>
+    </Press>
   );
 }
 
@@ -1041,21 +1036,41 @@ function PrCardBody({ pr }: { pr: Pr }) {
   const activeSha = confirmSha ?? sha;
   // The action and commit are fixed when confirmed, so Retry repeats exactly that: after the refetch an accepted
   // design is no longer a draft, and Retry must not turn into Approve.
-  type Act = { kind: "accept" | "own" | "approve"; headSha: string };
+  const actKey = prActKey(pr.repo, pr.number);
+  const optimistic = optimisticAct(qc, pr);
   const mut = useMutation({
-    mutationFn: ({ kind, headSha }: Act) => ({ accept, own: approveOwn, approve })[kind]({ repo: pr.repo, number: pr.number, headSha }),
+    mutationKey: actKey,
+    mutationFn: ({ kind, headSha }: PrAct) => ({ accept, own: approveOwn, approve })[kind]({ repo: pr.repo, number: pr.number, headSha }),
+    // The card shows the result at once; a refusal puts this PR back (client/prAction.ts).
+    onMutate: optimistic.onMutate,
     onSuccess: (_, { kind }) => toast.show(kind === "accept" ? `Accepted #${pr.number}, now ready for review` : kind === "own" ? `Commented ${selfApprove} on #${pr.number}` : `Approved #${pr.number}`, { variant: "success" }),
-    onError: (e) => { if (isStale(e)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.repo, pr.number] }); },
+    onError: (e, _v, ctx) => {
+      optimistic.rollback(ctx);
+      if (isStale(e)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.repo, pr.number] });
+    },
+    // The refetch is the truth: a card left looking approved after a refusal goes back to what GitHub says.
     onSettled: () => { setConfirmSha(null); void qc.invalidateQueries({ queryKey: ["apm", "prs"] }); },
   });
+  // The failed action's error is read from the mutation cache, not from `mut`: the card moves columns while the action
+  // is pending and remounts when it is rolled back, and a fresh useMutation there knows nothing of it. Only the newest
+  // action counts, so a later success clears it; a refused action for an older head goes once the head moved on.
+  const last = useMutationState({
+    filters: { mutationKey: actKey },
+    select: (m) => ({ status: m.state.status, error: m.state.error, variables: m.state.variables as PrAct | undefined }),
+  }).at(-1);
+  // Pending comes from the same place: after a refetch brings the card back to To review, the fresh `mut` is idle while
+  // the first request still runs, and the buttons must not allow a second one.
+  const pending = last?.status === "pending";
+  // A card no longer in To review cannot retry: the refetch already moved it, so the error is not offered there.
+  const failed = pr.column === "review" && last?.status === "error" && last.error && last.variables && (isStale(last.error) || last.variables.headSha === pr.headSha) ? { error: last.error, variables: last.variables } : null;
   const confirm = approvalConfirmation(pr, activeSha);
   useEffect(() => {
-    if (!confirming || confirm.warning || mut.isPending) return;
+    if (!confirming || confirm.warning || pending) return;
     const t = setTimeout(() => setConfirmSha(null), 5000);
     return () => clearTimeout(t);
-  }, [confirming, confirm.warning, mut.isPending]);
+  }, [confirming, confirm.warning, pending]);
   const check = CHECKS[pr.checks];
-  const stale = mut.error && isStale(mut.error);
+  const stale = failed && isStale(failed.error);
   const stage = stageOf(pr);
   const progress = pr.progress ? { line: progressParts(pr.progress, { checks: pr.checks, verdict: pr.verdict }).join(" · "), detail: progressDetail(pr.progress) } : null;
   const verb = design ? "Accept" : "Approve";
@@ -1107,7 +1122,7 @@ function PrCardBody({ pr }: { pr: Pr }) {
           {pr.blocker ? neededPreview(pr.blocker) : "No reason given"}
         </Text>
       ) : null}
-      {mut.error && mut.variables ? <InlineError text={stale ? (mut.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(mut.error)} onRetry={stale ? undefined : () => mut.mutate(mut.variables!)} /> : null}
+      {failed ? <InlineError text={stale ? (failed.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(failed.error)} onRetry={stale ? undefined : () => mut.mutate(failed.variables)} /> : null}
       {confirming && confirm.warning ? (
         <View accessibilityRole="alert" style={{ backgroundColor: c.surface2, borderWidth: 1, borderColor: c.statusWarning, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 8, gap: 4 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -1123,23 +1138,23 @@ function PrCardBody({ pr }: { pr: Pr }) {
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
         <AgentRow item={pr} refText={refOf(pr, multi)} />
         <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: 8, marginLeft: "auto" }}>
-          {mut.isPending || confirming ? null : (
+          {pending || confirming ? null : (
             <Btn kind="quiet" icon="Hand" disabled={manualMut.isPending}
               label={manualMut.isPending ? "Saving…" : pr.manual ? "Hand back to APM" : "Take over manually"}
               a11y={pr.manual ? `Hand PR #${pr.number} back to APM` : `Take over PR #${pr.number} manually`}
               onPress={() => manualMut.mutate(!pr.manual)} />
           )}
-          {mut.isPending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirmSha(null)} />
+          {pending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirmSha(null)} />
             : <Btn kind="quiet" label="Summary" a11y={`Summary of PR #${pr.number}`} iconRight={expanded ? "ChevronUp" : "ChevronDown"} expanded={expanded} onPress={() => setExpanded(!expanded)} />}
           {canAct ? (
-            <Btn kind={confirming || mut.isPending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || mut.isPending ? undefined : "Check"} disabled={mut.isPending}
+            <Btn kind={confirming || pending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || pending ? undefined : "Check"} disabled={pending}
               a11y={confirming ? confirm.confirmA11y : design ? `Accept design PR #${pr.number}` : `Approve PR #${pr.number}`}
-              label={mut.isPending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…" }[mut.variables!.kind]
+              label={pending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…" }[last!.variables!.kind]
                 : confirming ? (confirm.warning ? confirm.confirmLabel
                   : confirm.comment ? <>Comment <Text style={{ fontFamily: MONO }}>{confirm.comment}</Text></>
                   : <>{verb} <Text style={{ fontFamily: MONO }}>{confirm.sha7}</Text></>)
                 : verb}
-              onPress={() => { if (confirmSha !== null) mut.mutate({ kind: confirm.actionKind, headSha: confirmSha }); else { mut.reset(); setConfirmSha(sha); } }} />
+              onPress={() => { if (confirmSha !== null) mut.mutate({ kind: confirm.actionKind, headSha: confirmSha }); else { clearActErrors(qc, actKey); setConfirmSha(sha); } }} />
           ) : null}
         </View>
       </View>
@@ -1154,6 +1169,11 @@ function PrCardBody({ pr }: { pr: Pr }) {
   );
 }
 
+// A new confirmation starts clean: drop the earlier failed action of this PR from the mutation cache.
+const clearActErrors = (qc: QueryClient, key: readonly unknown[]) => {
+  const cache = qc.getMutationCache();
+  for (const m of cache.findAll({ mutationKey: key })) if (m.state.status === "error") cache.remove(m);
+};
 const isStale = (e: unknown) => msg(e).includes(STALE_HEAD) || msg(e).includes(STALE_DESIGN);
 
 const CHECKS: Record<Pr["checks"], { icon: string; color: "statusSuccess" | "statusDanger" | "statusWarning"; text: string } | null> = {
@@ -1496,7 +1516,7 @@ function Workflows() {
   const value = (text: string) => <Text selectable style={{ flexShrink: 1, fontSize: 13, color: c.foreground, fontFamily: MONO }}>{text}</Text>;
   return (
     <SettingsSection title="Workflow">
-      {q.isLoading ? <Skeleton />
+      {q.isLoading ? <Skeletons />
         : !q.data ? <LoadError what="the workflow files" error={q.error} onRetry={() => void q.refetch()} />
         : q.data.workflows.map((w) => (
           <SettingsCard key={w.repo}>
@@ -1535,17 +1555,17 @@ function RepoField({ value, invalid, tall, onChange }: { value: string[]; invali
   const text = value.length === 0 ? "owner/name" : value.length === 1 ? value[0] : `${value.length} repositories`;
   return (
     <>
-      <Pressable accessibilityRole="button" accessibilityLabel={value.length ? `Repositories: ${value.join(", ")}. Change` : "Choose repositories"} onPress={() => setOpen(true)}
-        style={({ pressed }) => ({
+      <Press accessibilityRole="button" accessibilityLabel={value.length ? `Repositories: ${value.join(", ")}. Change` : "Choose repositories"} onPress={() => setOpen(true)}
+        style={{
           minHeight: tall || touch ? 44 : 36, paddingHorizontal: 12,
           // Full width on the first-run screen; in a settings row it may shrink so a 320px screen never scrolls sideways.
           ...(tall ? { alignSelf: "stretch" as const } : { width: 240, flexShrink: 1, maxWidth: "100%" as const }),
           borderRadius: 6, borderWidth: 1, flexDirection: "row", alignItems: "center", gap: 8,
-          borderColor: invalid ? c.statusDanger : c.border, backgroundColor: c.surface0, opacity: pressed ? 0.85 : 1,
-        })}>
+          borderColor: invalid ? c.statusDanger : c.border, backgroundColor: c.surface0,
+        }}>
         <Text numberOfLines={1} style={{ flex: 1, fontSize: 14, color: value.length ? c.foreground : c.foregroundMuted }}>{text}</Text>
         <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
-      </Pressable>
+      </Press>
       <RepoPicker open={open} selected={value} onClose={() => setOpen(false)} onDone={(list) => { setOpen(false); onChange(list); }} />
     </>
   );
@@ -1631,15 +1651,14 @@ function RepoPicker({ open, selected, onClose, onDone }: { open: boolean; select
 function CheckRow({ label, checked, onPress, detail }: { label: string; checked: boolean; onPress(): void; detail?: ReactNode }) {
   const { c, compact } = useUi();
   return (
-    <Pressable accessibilityRole="checkbox" aria-checked={checked} accessibilityLabel={label} onPress={onPress}
-      style={(s) => ({
+    <Press accessibilityRole="checkbox" aria-checked={checked} accessibilityLabel={label} onPress={onPress}
+      style={{
         minHeight: compact ? 48 : 44, paddingHorizontal: 16, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 12,
-        backgroundColor: (s as PressState).pressed || (s as PressState).hovered ? c.surface2 : "transparent",
-      })}>
+      }}>
       <Icon name={checked ? "SquareCheck" : "Square"} size={18} color={checked ? c.foreground : c.foregroundMuted} />
       <Text numberOfLines={1} style={{ flex: 1, fontSize: 14, fontWeight: "500", color: c.foreground }}>{label}</Text>
       {detail}
-    </Pressable>
+    </Press>
   );
 }
 
@@ -1693,12 +1712,11 @@ function Board<T extends { repo: string; number: number }>(p: {
     <Banner key={i} text={`Couldn't load ${p.noun} from ${repo}: ${e.message}`} onRetry={() => void q.refetch()} />
   ));
   const toggle = (repo: string, shut: boolean, size: number) => single ? null : (
-    <Pressable accessibilityRole="button" aria-expanded={!shut} accessibilityState={{ expanded: !shut }} accessibilityLabel={`${shut ? "Expand" : "Collapse"} ${repo}`} onPress={() => lanes.toggle(repo)}
+    <Press accessibilityRole="button" aria-expanded={!shut} accessibilityState={{ expanded: !shut }} accessibilityLabel={`${shut ? "Expand" : "Collapse"} ${repo}`} onPress={() => lanes.toggle(repo)}
       hitSlop={compact ? 6 : 4}
-      style={(s) => ({ width: size, height: size, marginLeft: -6, borderRadius: 6, alignItems: "center", justifyContent: "center",
-        backgroundColor: (s as PressState).hovered || s.pressed ? c.surface2 : "transparent" })}>
+      style={{ width: size, height: size, marginLeft: -6, borderRadius: 6, alignItems: "center", justifyContent: "center" }}>
       <Icon name={shut ? "ChevronRight" : "ChevronDown"} size={14} color={c.foregroundMuted} />
-    </Pressable>
+    </Press>
   );
 
   if (compact) {
@@ -1748,7 +1766,7 @@ function Board<T extends { repo: string; number: number }>(p: {
             }
             const body = r.item ? p.render(r.item)
               : r.errors ? <View style={{ gap: 8 }}>{r.errors}</View>
-              : r.note === "" ? <Skeleton />
+              : r.note === "" ? <Skeletons />
               : <Text style={{ fontSize: 13, color: t?.muted ?? c.foregroundMuted, paddingVertical: 4 }}>{r.note}</Text>;
             return <View style={{ paddingHorizontal: 12, paddingBottom: 8 }}>{body}</View>;
           }}
@@ -1773,7 +1791,7 @@ function Board<T extends { repo: string; number: number }>(p: {
     const content = (
       <ToneScope t={t}>
         <View style={{ gap: 8 }}>
-          {loading ? <Skeleton /> : null}
+          {loading ? <Skeletons /> : null}
           {target ? <Slot color={c.accent} height={40} /> : !loading && !items.length ? <Slot color={t?.border ?? c.border} height={40} /> : null}
           {items.map((item) => <View key={keyOf(item)}>{p.render(item)}</View>)}
         </View>
@@ -1812,11 +1830,11 @@ function Board<T extends { repo: string; number: number }>(p: {
               <View key={repo} style={{ paddingTop: 16, marginTop: i ? 8 : 0, borderTopWidth: i ? 1 : 0, borderColor: c.border, gap: 8 }}>
                 <Animated.View style={[{ height: 40, flexDirection: "row", alignItems: "center", gap: 12, alignSelf: "flex-start" }, pinned]}>
                   {toggle(repo, shut, 28)}
-                  <Pressable accessibilityRole="link" accessibilityLabel={`Open ${repo} on GitHub`} onPress={() => open(`https://github.com/${repo}`)}
-                    style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 4, opacity: pressed ? 0.85 : 1 })}>
+                  <Press accessibilityRole="link" accessibilityLabel={`Open ${repo} on GitHub`} onPress={() => open(`https://github.com/${repo}`)} hover={false}
+                    style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                     <Text accessibilityRole="header" numberOfLines={1} style={{ fontSize: 14, fontWeight: "600", color: c.foreground }}>{repo}</Text>
                     <Icon name="ExternalLink" size={12} color={c.foregroundMuted} />
-                  </Pressable>
+                  </Press>
                   <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>
                     {loading ? "–" : laneTotal(repo)} {p.noun === "issues" ? (laneTotal(repo) === 1 ? "issue" : "issues") : laneTotal(repo) === 1 ? "PR" : "PRs"}
                   </Text>
@@ -1866,16 +1884,16 @@ function Pills<T>({ cols, selected, count, onPick }: { cols: Col<T>[]; selected?
           const t = toneFor(col.family);
           const fg = on && !t ? c.surface0 : c.foreground;
           return (
-            <Pressable key={col.key} accessibilityRole="tab" aria-selected={on} onPress={() => onPick(col.key)} hitSlop={6}
+            <Press key={col.key} accessibilityRole="tab" aria-selected={on} onPress={() => onPick(col.key)} hitSlop={6}
               onLayout={(e) => { xs.current[col.key] = e.nativeEvent.layout.x; if (on) reveal(false); }}
-              style={({ pressed }) => ({
+              style={{
                 height: 32, paddingHorizontal: 12, borderRadius: 16, borderWidth: 1, flexDirection: "row", alignItems: "center", gap: 6,
-                borderColor: on && t ? t.dot : "transparent", backgroundColor: on ? t?.strong ?? c.foreground : c.surface2, opacity: pressed ? 0.85 : 1,
-              })}>
+                borderColor: on && t ? t.dot : "transparent", backgroundColor: on ? t?.strong ?? c.foreground : c.surface2,
+              }}>
               {t ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: t.dot }} /> : null}
               <Text style={{ fontSize: 13, fontWeight: on ? "600" : "500", color: fg }}>{col.title}</Text>
               <Text style={{ fontSize: 12, fontWeight: "500", color: on && !t ? c.surface0 : on ? t!.muted : c.foregroundMuted, opacity: on && !t ? 0.7 : 1, fontVariant: TABULAR }}>{count(col)}</Text>
-            </Pressable>
+            </Press>
           );
         })}
       </ScrollView>
@@ -1906,21 +1924,12 @@ function ToneScope({ t, children }: { t: Tone | null; children: ReactNode }) {
 
 /* ---------- Small components ---------- */
 
-function Card({ children, outlined }: { children: ReactNode; outlined?: boolean }) {
-  const { c } = useUi();
-  return (
-    <View style={{ backgroundColor: c.surface1, borderRadius: 8, borderWidth: outlined ? 2 : 1, borderColor: outlined ? c.accent : c.border, padding: outlined ? 11 : 12, gap: 8 }}>
-      {children}
-    </View>
-  );
-}
-
 function TitleLink({ title, url, label }: { title: string; url: string; label: string }) {
   const { c } = useUi();
   return (
-    <Pressable accessibilityRole="link" accessibilityLabel={label} onPress={() => open(url)} style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}>
+    <Press accessibilityRole="link" accessibilityLabel={label} onPress={() => open(url)} hover={false}>
       <Text numberOfLines={3} style={{ fontSize: 14, fontWeight: "500", lineHeight: 20, color: c.foreground }}>{title}</Text>
-    </Pressable>
+    </Press>
   );
 }
 
@@ -1965,12 +1974,11 @@ function LoadError({ what, error, onRetry }: { what: string; error: unknown; onR
   return signedOut(error) ? <GhBanner toast={toast} /> : <Banner text={`Couldn't load ${what}: ${msg(error)}`} onRetry={onRetry} />;
 }
 
-function Skeleton() {
-  const { c } = useUi();
+function Skeletons() {
   return (
     <View style={{ gap: 8 }}>
-      <View style={{ height: 76, borderRadius: 8, backgroundColor: c.surface2 }} />
-      <View style={{ height: 96, borderRadius: 8, backgroundColor: c.surface2 }} />
+      <Skeleton h={76} />
+      <Skeleton h={96} />
     </View>
   );
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AccessibilityInfo, Animated, Easing, Platform } from "react-native";
-import { EXIT_BEZIER, PRESS_SCALE, exitMs, reduced, spring, type Feel } from "./motion-tokens";
+import { EXIT_BEZIER, PRESS_SCALE, enterStart, exitMs, reduced, spring, type Feel } from "./motion-tokens";
 
 export * from "./motion-tokens";
 
@@ -20,7 +20,7 @@ export function useReduceMotion() {
 
 // Every helper drives one Animated.Value. A new animation starts from wherever the value is now (Animated stops the
 // running one first), so an interrupted press or a toggled panel never jumps back to its start.
-const springTo = (v: Animated.Value, toValue: number, feel: Feel) =>
+export const springTo = (v: Animated.Value, toValue: number, feel: Feel) =>
   Animated.spring(v, { toValue, ...spring(feel), useNativeDriver }).start();
 const exitTo = (v: Animated.Value, toValue: number, feel: Feel, done?: () => void) =>
   Animated.timing(v, { toValue, duration: exitMs(feel), easing: Easing.bezier(...EXIT_BEZIER), useNativeDriver }).start(({ finished }) => finished && done?.());
@@ -42,11 +42,11 @@ export function usePressScale(reduceMotion = false) {
 }
 
 // Mount and unmount with motion. `mounted` stays true until the exit finishes, so render the element only while it is
-// true and put `style` on it. Enter springs in (`feel`, default glide) from `distance` px below; exit fades and slides back on
+// true and put `style` on it. Enter springs in (`feel`, default glide) from `distance` px below; `appear` plays the entry on mount too; exit fades and slides back on
 // the accelerating curve in 65% of the entry time. Reduce motion keeps the opacity fade and drops the translate.
-export function useEnter(visible: boolean, opts: { feel?: Feel; distance?: number; reduceMotion?: boolean } = {}) {
-  const { feel = "glide", distance = 8, reduceMotion = false } = opts;
-  const progress = useAnimatedValue(visible ? 1 : 0);
+export function useEnter(visible: boolean, opts: { feel?: Feel; distance?: number; reduceMotion?: boolean; appear?: boolean } = {}) {
+  const { feel = "glide", distance = 8, reduceMotion = false, appear = false } = opts;
+  const progress = useAnimatedValue(enterStart(visible, appear));
   const [mounted, setMounted] = useState(visible);
   // Becoming visible mounts at once (adjusted during render); the exit callback below unmounts.
   if (visible && !mounted) setMounted(true);

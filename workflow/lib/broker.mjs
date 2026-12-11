@@ -64,6 +64,9 @@ const CLASSIFIERS = [
   [/^node( --[\w-]+(=\S+)?| --import \S+)* --test( \S+)+$/, "test"],
   [/^(npx vitest run|pytest|cargo test|go test)\b/, "test"],
   [/^(cat|head|tail|wc|ls|pwd|grep|rg|stat|file|diff|sort|cut|tr|echo|basename|dirname|which|true)\b/, "read"],
+  // `cd` to a readable directory (the paths check below), and npm's read-only questions about the installed packages (`npm view` reaches the network and stays a question).
+  [/^cd( |$)/, "read"],
+  [/^npm (ls|list|explain|why)\b/, "read"],
 ];
 // A line that joins commands (`&&`, `||`, `;`, `|`), hides one (`$(..)`, backticks) or writes a file is judged part by
 // part (parse-cmd.mjs); quotes protect an operator, so `rg "a|b"` is one command.
@@ -118,13 +121,29 @@ const readable = (p, ctx) => {
 // The arguments of a read command that may be paths: every word but the command itself, quotes removed; an option
 // that carries a value (`--file=x`, `-f/etc/x`) contributes that value.
 const TEXT_ONLY = /^(echo|printf|true|which|basename|dirname)\b/;
-const pathWords = (cmd) =>
-  TEXT_ONLY.test(cmd) ? [] : cmd
-    .split(/\s+/)
+// The pattern of a search (`grep -nE "<re>" paths`, `rg`, `git grep`) is text, not a path: the first word that is not an
+// option, or the value of -e.
+const searchPattern = (words) => {
+  const i = /^(grep|rg)$/.test(words[0]) ? 1 : words[0] === "git" && words[1] === "grep" ? 2 : -1;
+  if (i < 0) return -1;
+  for (let j = i; j < words.length; j++) {
+    if (words[j] === "--") return j + 1 < words.length ? j + 1 : -1;
+    if (words[j] === "-e" || words[j] === "--regexp") return j + 1;
+    if (!words[j].startsWith("-")) return j;
+  }
+  return -1;
+};
+const pathWords = (cmd, words = null) => {
+  if (TEXT_ONLY.test(cmd)) return [];
+  const all = words || cmd.split(/\s+/);
+  const skip = searchPattern(all);
+  return all
     .slice(1)
+    .filter((_, k) => k + 1 !== skip)
     .map((w) => w.replace(/["']/g, ""))
     .map((w) => (!w.startsWith("-") ? w : w.includes("=") ? w.slice(w.indexOf("=") + 1) : /[/~$.]/.test(w) ? w.replace(/^-+[A-Za-z]*/, "") : ""))
     .filter(Boolean);
+};
 
 // What a request asks for: { kind: "command" | "edit" | "read" | "other", subject, command?, path? }.
 export function normalize(request = {}) {
@@ -164,7 +183,7 @@ export function classify(req, ctx = {}) {
     return null;
   }
   if (req.kind !== "command") return null;
-  const tree = parseCommand(req.command);
+  const tree = parseCommand(expandLoop(req.command) ?? req.command);
   if (!tree) return null;
   if (tree.kind !== "simple") {
     // Every part is judged as its own command; the line is as strict as its strictest part (decide combines them).
@@ -184,10 +203,10 @@ function classifyPart(part, ctx) {
   if (unsafePart(part, ctx)) return null;
   const git = stripGitGlobals(withoutWrappers(part.words));
   if (!git || (git.dir && !readable(git.dir, ctx))) return null;
-  return classifyWords(git.words.join(" "), ctx);
+  return classifyWords(git.words.join(" "), ctx, git.words);
 }
 
-function classifyWords(cmd, ctx) {
+function classifyWords(cmd, ctx, words = null) {
   const apm = apmFlowCommand(cmd);
   if (apm) return { apm: lookup(apm[0], apm[1]), name: apm.filter(Boolean).join(" ") };
   for (const key of ["test", "setup"]) {
@@ -198,7 +217,7 @@ function classifyWords(cmd, ctx) {
     if (!re.test(cmd)) continue;
     const c = cap === "gh-api" ? ghApiCap(cmd) : cap;
     if (c === "gh-read" && (GH_WEB.test(cmd) || (GH_TEMPLATE.test(cmd) && GH_ENV.test(cmd)))) return null;
-    if (c === "read" && (READ_UNSAFE.test(cmd) || SORT_WRITE.test(cmd) || !pathWords(cmd).every((w) => readable(w, ctx)))) return null;
+    if (c === "read" && (READ_UNSAFE.test(cmd) || SORT_WRITE.test(cmd) || !pathWords(cmd, words).every((w) => readable(w, ctx)))) return null;
     return GIT_PIN.test(cmd) ? { cap: c, pin: true } : { cap: c };
   }
   return null;
@@ -261,10 +280,25 @@ function isLocal(part, all, ctx) {
 
 // The units a request is judged as: one per simple command of a shell line, else the request itself. A unit carries
 // what the rules and the invariants read (rules.mjs) and `c`, the broker's own classification (null: not known).
+// A `for NAME in <literal words>; do <body>; done` line, written out once per word: the body with `$NAME` replaced by the
+// word, so each command is judged as the shell will run it. Null for anything else (a word that expands, a variable left
+// over, more than 40 words), which is then judged as before.
+const LOOP = /^for (\w+) in ((?:[\w./:@=+%,-]+|"[^"$`\\]*"|'[^']*')(?: +(?:[\w./:@=+%,-]+|"[^"$`\\]*"|'[^']*'))*) *; *do\b *([\s\S]*?) *; *done *$/;
+export function expandLoop(command) {
+  const m = LOOP.exec(String(command ?? "").trim());
+  if (!m) return null;
+  const [, name, list, body] = m;
+  const words = (list.match(/"[^"]*"|'[^']*'|\S+/g) || []).map((w) => w.replace(/^["']|["']$/g, ""));
+  if (!words.length || words.length > 40 || /\bfor\b.*\bdo\b/.test(body)) return null;
+  const ref = new RegExp(`\\$\\{${name}\\}|\\$${name}(?![A-Za-z0-9_])`, "g");
+  const lines = words.map((w) => body.replace(ref, w));
+  return lines.some((l) => new RegExp(`\\$\\{?${name}\\b`).test(l)) ? null : lines.join("\n");
+}
+
 export function unitsOf(req, ctx) {
   const dirs = { worktree: ctx.worktree, scratch: ctx.worktree ? path.join(ctx.worktree, ".apm") : null };
   if (req.kind === "command") {
-    const tree = parseCommand(req.command);
+    const tree = parseCommand(expandLoop(req.command) ?? req.command);
     if (!tree) return [{ kind: "command", words: req.command.split(/\s+/), cmd: req.command, c: null, unsafe: true, unparsed: true }];
     return simples(tree).map((part) => {
       const bad = unsafePart(part, ctx);
@@ -327,6 +361,8 @@ export function decide({ run, policy, grants = [], request, ctx: given = {} }) {
     if (inv === "credentials") return out("deny", "invariant:credentials", { tier: 0 });
     if (inv || SPAWN_AGENT_TEXT.test(req.command) || SPAWN_IN_CODE.test(req.command)) for (const u of units) if (u.local) Object.assign(u, { local: false, cap: u.c?.cap, unsafe: true });
   }
+  // Leaving plan mode only hands the plan back to the user: no side effect, allowed for every role.
+  if (req.kind === "other" && req.subject === "plan: ExitPlanMode") return out("approve", "kit:exit-plan-mode");
   const grant = req.kind === "other" ? null : grants.find((g) => covers(g, run, req));
   if (grant) return out("approve", `grant:${grant.id}`, { grant: grant.id, tier: 1 });
   const rules = [...(ctx.rules || []).map((r) => ({ ...r, tier: 1 })), ...(KIT_RULES[run.role] || []).map((r) => ({ ...r, tier: 2 }))];
@@ -371,9 +407,14 @@ function judge(c, run, policy) {
 // only for a command the broker cannot classify whose second word is a sub-command; any other command (one with an
 // option or path as its second word, one that joins commands, one with a known capability such as `git push`) and
 // an edit or read record their exact subject. The maintainer may pass another pattern.
+// A command that is multi-line or longer than this is a script, not a pattern worth remembering: "Always allow" does not
+// record it (the answer is "once"), instead of a one-off grant that never matches again.
+export const MAX_GRANT_PATTERN = 160;
+export const tooSpecific = (command) => /\n/.test(command) || command.length > MAX_GRANT_PATTERN;
 export function patternFor(request) {
   const req = normalize(request);
   if (req.kind !== "command") return req.subject;
+  if (tooSpecific(req.command)) return null;
   if (!isPlain(req.command)) return req.command;
   const c = classify(req, {});
   if (c?.cap === "spawn-agent") return req.command;

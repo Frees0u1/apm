@@ -156,3 +156,10 @@ export function contrast(a: Rgb, b: Rgb): number {
   const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
   return (x + 0.05) / (y + 0.05);
 }
+
+// One step from a filled control's color towards `target`, for its hover (client/kit.tsx Press). null when `bg` cannot be read
+// (hsl(), 8-digit hex, a named color), so the control keeps its fill.
+export function hoverStep(bg: string, target: string, t = 0.12): string | null {
+  const a = parse(bg), b = parse(target);
+  return a && b ? hex(mix(a, b, t)) : null;
+}
