@@ -1222,18 +1222,18 @@ The board's server (`server/apm.ts`) cannot import the engine (the plugin bounda
 
 One screen for the whole agent production line: who works on what, who is idle, what the engine waits for, and how an item got from plan to merge. Today that answer is spread over Tasks (avatars on cards), Reviews and the APM tab (Runs, Merge queue).
 
-Status: **design draft** (issue #461), second direction: a factory production line, after the maintainer's review of the first draft (a roles-by-items matrix). The prototype is the real client on fixtures: `client/AgentsLine.tsx` (the view and its theme), `client/agents-line.ts` (where every crate stands, the order at a station, a crate's route, what is new, the scrubber's track; tested in `test/agents-line.test.ts`) and `scripts/screenshots/agents-fixtures.ts`. `npm run screenshots -- --views agents [--states live,engine,replay,crowded,many,empty,loading,error]` renders it through its own page (`scripts/screenshots/agents-harness.tsx`), one picture per state and size (`agents-<state>-<size>.png`); the board's tab bar does not show it until the implementation slices (10.10) land.
+Status: **design draft** (issue #461), third direction: a factory floor seen from above, one conveyor lane per item running down through a row per role. The first draft (a roles-by-items matrix) showed each item's way down through the roles; the second (a zig-zag line) made it a factory but lost that way and the hand-offs between roles, so the lanes bring it back with the factory's materials. The prototype is the real client on fixtures: `client/AgentsLine.tsx` (the view and its theme), `client/agents-line.ts` (the floor's geometry, lane order and the queue, a crate's stamps and hand-backs, what is new, the scrubber's track; tested in `test/agents-line.test.ts`) and `scripts/screenshots/agents-fixtures.ts`. `npm run screenshots -- --views agents [--states live,engine,replay,crowded,many,empty,loading,error]` renders it through its own page (`scripts/screenshots/agents-harness.tsx`), one picture per state and size (`agents-<state>-<size>.png`); the board's tab bar does not show it until the implementation slices (10.10) land.
 
 Direction, in the six lines of oil-ui:
 
 | | |
 | --- | --- |
-| User and task | The maintainer, at a glance on the phone: is the line running, where is each item, which robot is stuck or waiting on me, how did an item get here |
-| Hero and main action | The line itself, with the items moving on it; the main action is reading it, then pressing a crate for its robots |
+| User and task | The maintainer, at a glance on the phone: is the line running, where is each item, which robot is stuck or waiting on me, which role handed it to which, and where it was sent back |
+| Hero and main action | The lanes: each item's crate going down through the roles, with a stamp at every station it passed; the main action is reading them, then pressing a crate for its robots |
 | Baseline and deviation | The board's kit and motion tokens; deviation: a theme of its own instead of the host's tokens (10.1) |
-| Direction | Skeuomorphic factory floor: steel bays, a running belt, kraft crates, robots standing on the crates, a hazard stripe and lamps |
+| Direction | Skeuomorphic factory floor from above: a steel station plate per role down the left, a conveyor lane per item down the floor, kraft crates, robots riding them, inspection stamps, a hazard-striped shipping row and lamps |
 | Fonts, colors, visual | System sans for labels, monospace for numbers and stencils; dark steel, hazard yellow, lamp green, amber and red; the provider colors stay on the robots |
-| Motion and states | Crates ride the belt to their station, robots step on, the belt runs while the engine runs (10.7); empty, loading, error, crowded and 30+ items (10.6) |
+| Motion and states | Crates go down their lane to the next role, a stamp is set at the station they left, a failed verdict draws a loop back up, shipped lanes fade out, the belts run while the engine runs (10.7); empty, loading, error, crowded and 30+ items (10.6) |
 
 ### 10.1 Where it lives
 
@@ -1247,23 +1247,27 @@ Direction, in the six lines of oil-ui:
 | --- | --- | --- |
 | Title row | `Agents`, and on the right the mode tag: `● Live` (green lamp), or `● Replay · 09:42 ×` (hazard lamp; pressing it goes back to now) | The same |
 | Control booth | A riveted steel panel: the engine's lamp, `ENGINE` and its word in its tone, then the facts in monospace on one line; on the right the robots that work for the repository (setup) | The same on one row |
-| The line | A zig-zag: five bays stacked, one per station, each running the other way from the last (Plan →, Implement ←, Verify →, Review ←, Merge →), joined at their exit ends by a chute; the Shipped bin at the end of the merge bay. The whole line fits between the booth and the console (596 px) | One straight line across five bays left to right, the bin at the right end; under it the **Log**, the last ten events up to the shown time |
-| Station plate | Lamp, `PLAN` (11/800, tracked), the direction arrow, the engine's word for the station in its tone, the slots (`1 of 2`) in monospace; a hazard stripe under it | Two lines: lamp, name and arrow; word and slots |
-| Crate | 56×32, kraft with a frame, `#212` stencilled (monospace 12/900), a sticker with the latest PR (`236 +1` for two). Up to five a bay | 64×40, three a bay |
+| The floor | Five station rows top to bottom (plan, implement, verify, review, merge, 96 px each) and the Shipped row under a hazard edge; the station plates in a pinned column on the left (100 px); one lane per item (76 px) down the floor, three in view and the rest a sideways scroll. The whole floor fits between the booth and the console (564 px) | The same rows; 152 px plates, 100 px lanes, eight in view; the **Log** on the right (280 px), the last twelve events up to the shown time |
+| Lane head | `#212` in monospace and the title on one line; a hazard lamp when the item needs you | The same |
+| Lane | A conveyor down the middle of the lane, its slats running while the engine runs; the part the item has travelled lit green | The same |
+| Station plate | Lamp, `IMPLEMENT` (10/800), the engine's word for the station in its tone, the slots (`2 of 3`) in monospace, a chevron down to the next role; `SHIPPED` and its count in the bottom row | Plate 11/800 |
+| Crate | 56×32, kraft with a frame, `#212` stencilled (monospace), a sticker with the latest PR (`236 +1` for two), sitting at the bottom of its station row | 64×36 |
 | Console | Pinned at the bottom, in thumb reach: the range button and the event at the knob, then Play, the track, Next event, speed | The same, plus **Now** |
 
-The line was chosen over a table because the maintainer asks "where is it and is it moving", which a position answers at a glance. On a phone it zig-zags rather than scrolling sideways, so all five stations and the bin are on one screen.
+The roles are rows and the items are lanes because the maintainer reads two things: across a row, who is at this role now; down a lane, how one item came through the roles. A lane is the first draft's matrix column made into a conveyor, so an item's life reads top to bottom with its hand-offs on it. Lanes scroll sideways rather than the rows down, so every role and the Shipped row stay on one phone screen.
 
 ### 10.3 Crates and robots
 
-- **One crate per work item** (an issue and its PRs), standing at its station on the belt. Slot 0 is the bay's exit end. At a station, crates that need you come first (a robot asking, or `You`), then crates with a robot on them, then the queue; the longest waiting first within each (`stationOrder`).
+- **One lane and one crate per work item** (an issue and its PRs); the crate sits in its station's row. Lanes run left to right: items that need you first (a robot asking, or `You`), then the furthest along, so the crates step up from left to right; then the longest waiting, then the issue number (`laneOrder`).
+- **Stamps are the hand-offs.** Every station the item passed keeps an inspection stamp in its lane: a green ring with a check when the role handed it on, a red ring with a cross when it failed it (a verifier's or reviewer's fail), with the PR it handled under it and `×2` when the item came through that station twice. The crate's own `×2` chip says it is on its second visit to its current station. The lit belt above the crate is the way it has come.
+- **Hand-backs.** A failed stamp sends the item back to an earlier station: a red loop on the lane's left from the failed stamp up to the station it went back to, with a chevron up. The verifier failing PR 230 draws a loop from Verify up to Implement; the next pass stamps Implement `236 ×2`.
 - **A robot per agent**, standing on the crate it works on: an antenna whose lamp says its state (green and lit while running, amber with a ring when it needs input, dark when idle); a head in its provider's shape and color (the avatar shapes of 2.6, `providerRadius`) with a dark visor and the provider's face lit in it (`Face`); steel bolts for ears; a body in the same color with its role's icon. Up to two robots on a crate; from three, two and a `+N` chip.
 - **Waits on you:** a hazard-yellow `✋ You` tag on the crate (an approval or a decision is the maintainer's).
 - **Quota wait:** the robot dims to 55 % and an amber hourglass sits on the crate's corner.
 - **Repository agents** (setup) stand in the control booth, not on a crate.
 - **Press a crate:** one robot opens its profile (2.6.4); several open the list, titled `#212 Webhook retries back off`. A crate with no robot is not a button; its label still reads its number, title and PRs.
-- **A full bay** shows what fits and stacks the rest as a pile at the entry end with its count stencilled (`+10 more`). A pile only hides crates nobody works on.
-- **Shipped:** a merged item's crate rides into the bin and fades there; the bin's count pops.
+- **More lanes than fit:** the quiet crates (no robot on them, not waiting on you) fold into one last lane, `+27 queued`, with a pile per station and its count stencilled. Pressing it opens them as lanes and its head becomes **Fold**. The queue only ever hides crates nobody works on.
+- **Shipped:** a merged item's crate goes down into the Shipped row, then its lane fades out and the lanes after it close up; the Shipped count pops.
 
 ### 10.4 Station plates and the booth
 
@@ -1290,19 +1294,19 @@ The replay is the line's run history: the same line as it stood at an earlier ti
 
 - **Range:** the button opens Today, an issue's life (`#212`) or Since a merge (`Since PR 228 merged`).
 - **Track:** one tick per event (a run started or ended, a PR opened, a verdict, a hold, a quota wait, a merge). A gap longer than 30 minutes takes only 30 minutes of track and is drawn dashed, so a quiet night does not push the day into a corner. The played part and the knob are hazard yellow, the rest `border`; now is the green lamp at the right end.
-- **Controls:** Play steps event to event, 1.6 s per event at 1× (a trip through a chute lands in about 1.5 s; quiet time is skipped, never played), speeds 1×, 4× and 16×; Next event jumps one; a tick can be pressed. **Now** (wide) or the Replay tag's × (phone) goes back to live. The label above the track names the event at the knob: `09:42 · verifier failed PR 230`.
-- **The line at t** is the last event at or before t, rebuilt from the run records (10.10, slice 1); the title row says `Replay · 09:42` so a past line is never read as live. Between two frames the crates travel (10.7), so a failed verdict shows as the crate going back up from Verify to Implement.
+- **Controls:** Play steps event to event, 1.6 s per event at 1× (a crate lands in its next row well inside that; quiet time is skipped, never played), speeds 1×, 4× and 16×; Next event jumps one; a tick can be pressed. **Now** (wide) or the Replay tag's × (phone) goes back to live. The label above the track names the event at the knob: `09:42 · verifier failed PR 230`.
+- **The line at t** is the last event at or before t, rebuilt from the run records (10.10, slice 1); the title row says `Replay · 09:42` so a past line is never read as live. Between two frames the crates travel (10.7), so a hand-off shows as the crate going down a row and its stamp setting, and a failed verdict as the red stamp, the loop and the crate going back up from Verify to Implement. Each frame carries the item's stamps up to t (`Crate.trail`), so the lane at 09:42 shows only what had happened by 09:42.
 
 ### 10.6 States
 
 | State | Treatment |
 | --- | --- |
-| Empty | The line stands with its belts running and no crate; `No work on the line` in the plan bay; the bin keeps its count |
-| Loading | The bays and plates with a blank bar for each word, the belt still, no crates, the booth `Starting` |
-| Error | The booth's lamp red, `No records`; the kit `Banner` under it: "Couldn't read the engine's records" with the cause and **Retry**. The line stands empty with `—` on its plates; the console stays |
+| Empty | The rows and plates stand with no lane; `No work on the line` across the plan row; the Shipped count stays |
+| Loading | The rows and plates with a blank bar for each word, no lanes, the booth `Starting` |
+| Error | The booth's lamp red, `No records`; the kit `Banner` under it: "Couldn't read the engine's records" with the cause and **Retry**. The floor stands empty with `—` on its plates; the console stays |
 | Engine paused | The booth `Paused · quota` in amber with the provider's usage and resume time; the belts stop; the paused robots dim with an hourglass |
 | Several robots on a crate | Two, then `+N` (10.3); setup robots in the booth |
-| 30+ items | Each bay shows what fits and piles the rest at its entry end with a count; crates with robots and crates that need you are never in a pile |
+| 30+ items | Once the lanes outnumber what fits (three on a phone, eight wide), the quiet crates fold into the queue lane with a pile per station; crates with robots and crates that need you always keep a lane, scrolling sideways if they must |
 
 ### 10.7 Motion
 
@@ -1310,26 +1314,29 @@ Designed with oil-motion-effect: transform and opacity only, springs from the bo
 
 | Trigger | Object | Purpose | Motion |
 | --- | --- | --- | --- |
-| The engine runs | Belt treads | State (the one loop) | Treads slide one pitch (12 px) every 700 ms, linear, in each bay's direction; they stop when the engine pauses or the line loads. Static under reduce motion |
-| An item moves on (Play, Next event, live) | Its crate and robots | Origin | Rides to its new slot (`route`): on one row a `flow` slide; to another row it rides to the turn column, drops through the chute and slides to its slot, three `glide` legs, about 1.5 s. Sent back (a failed verdict), it rises at the bay it returns to. While travelling it rides above the other crates |
-| A new item | Its crate | Origin | Drops 24 px onto its bay with a fade, `glide` |
-| An item ships | Its crate, the bin's count | Origin, feedback | Rides into the bin, then fades on the exit curve (65 % of the entry); the count pops (`useCountPop`) |
-| A crate goes into or out of a pile | Its crate | Origin | Fades after it reaches the pile; fades in as it leaves |
+| The engine runs | Lane slats | State (the one loop) | Slats slide down one pitch (10 px) every 600 ms, linear, so every belt runs toward Shipped; they stop when the engine pauses or the floor loads. Static under reduce motion |
+| An item is handed on (Play, Next event, live) | Its crate and robots, the lit belt | Origin | Goes down its lane to the next row, `glide` for one row and `flow` for more; the lit part of the belt follows the crate (`scaleY` from the lane's top) |
+| A station hands off or fails | The stamp left behind | Feedback | The new stamp pops in at the row the crate left (scale 0.4 to 1 on `pop`, fade on `snap`); a fail stamp is red and the hand-back loop is drawn with it |
+| Sent back (a failed verdict) | Its crate | Origin | Rises up its lane to the station it returns to, on the same springs |
+| The lane order changes | The lanes | Origin | Slide sideways to their new place, `glide`; the order is the staircase of 10.3, so a crate that overtakes another moves left |
+| A new item | Its lane | Origin | Fades in while its crate drops 24 px into its row, `glide` |
+| An item ships | Its crate, its lane, the Shipped count | Origin, feedback | Goes down into the Shipped row, then the lane fades on the exit curve (65 % of the entry) and the lanes after it close up; the count pops (`useCountPop`). An item that ships from the queue has no lane: only the count pops |
 | A robot steps on | The robot | Origin | Rises 10 px onto the crate with a fade, `glide` (`useEnter`, `appear`); only a robot new on that crate (`arrivals`), never on the first render |
 | The knob moves | Knob and played part | Feedback | `translateX` and `scaleX` on `glide` (`useMeter`) |
 | Press a crate, a robot or a control | It | Feedback | The kit's press scale (0.97, `snap`) |
-| Reduce motion | All | | Crates and robots land at once; fades stay (`reduced`) |
+| Reduce motion | All | | Crates, lanes and robots land at once and stamps appear without growing; fades stay (`reduced`) |
 
 Not built in the prototype: a robot leaving (it is removed at once; the implementation gives it the exit curve), and dragging the knob (the line swaps at once while dragging, so scrubbing stays readable).
 
-Checked with the skill's `motion_check.mjs` on the prototype page, phone (390x844) and wide (1280x800), replay state, Next event and a 1.6–1.8 s real-time film: ✗ 0, ! 1 (long frames). A blank HTML page shows the same long frames in that headless Chrome (about 18 fps against the line's 26), so they come from the environment, not the line. The checker counts CSS and Web Animations only and react-native-web runs `Animated` on the JS driver, so the motion was judged in the frame-by-frame images: the crate leaves at the exit end above its neighbour, drops through the chute, lands at the next bay's entry end and slides to slot 0; the shipped crate fades in the bin as the count pops.
+Checked with the skill's `motion_check.mjs` on the prototype page, phone (390x844), replay state, Next event and Play with a 2.4–3.6 s real-time film: ✗ 0; ! long frames, which a blank HTML page shows as well in that headless Chrome (about 18 fps), and ! no press change on Play, because the kit's press scale runs on `Animated`, which the checker does not see. It counts CSS and Web Animations only and react-native-web runs `Animated` on the JS driver, so the motion was judged in the frame-by-frame images: #212 goes down from Implement to Verify with its lit belt, the lanes of #212 and #215 trade places as #212 overtakes, #212 then goes on to Review, and #214's lane fades in when the planner starts on it; an item shipping from the queue only pops the count.
 
 ### 10.8 Decisions (the open questions of #460)
 
 1. **What gets a station, what gets a robot:** the five stations are the item's path (plan, implement, verify, review, merge), and every agent on an item is a robot on its crate. Setup works for the repository, so its robot stands in the booth. The overseer gets no robot (one per repository, never on an item); the booth names it when it is missing.
-2. **Order at a station:** needs you first, then crates with a robot, then the queue, the longest waiting first. A pile only ever hides the queue. Splits show as separate crates, each with its own PRs.
+2. **Order of the lanes:** needs you first, then the furthest along, then the longest waiting. The queue lane only ever hides quiet crates. Splits show as separate lanes, each with its own PRs.
 3. **The station words:** the table in 10.4, two or three words each, colored by tone and never by color alone (the words and lamps carry it too).
 4. **Replay on a phone:** the console is at the bottom in thumb reach. The track compresses gaps over 30 minutes and Play skips quiet time. "Now" is the right end with its green lamp; in replay the title row's tag reads `Replay · 09:42 ×` and its × returns to live.
+5. **The item's life and the hand-offs (the maintainer's review of the second draft):** a lane per item crossing a row per role, so the way down through the roles is on screen, every hand-off leaves a stamp with its PR, and a role that sends the item back draws a loop up the lane. The station plates keep the per-role view the second draft made clear.
 
 ### 10.9 Not verified
 
@@ -1340,7 +1347,7 @@ Checked with the skill's `motion_check.mjs` on the prototype page, phone (390x84
 
 ### 10.10 Implementation slices (children of #460, filed once this design is accepted)
 
-1. **History read model:** a time-indexed record of the run lifecycle (runs with start and end, bindings, handovers, merges, holds, quota waits) from the engine's state directory, its retention, and an RPC that returns the line at t (`LineData` of `client/agents-line.ts`) and the events of a range.
+1. **History read model:** a time-indexed record of the run lifecycle (runs with start and end, bindings, handovers and verdicts per station, which make the stamps, merges, holds, quota waits) from the engine's state directory, its retention, and an RPC that returns the line at t (`LineData` of `client/agents-line.ts`) and the events of a range.
 2. **Live line:** the Agents tab in the tab bar, `AgentsLine` on the live subscription, the robot exit of 10.7.
 3. **Replay console:** the range picker, the pan gesture, Play over fetched events.
 4. **Plates and booth:** the 10.4 words from `engine panel --json`.

@@ -1,7 +1,9 @@
-// The Agents tab as a production line (docs/design.md section 10): every work item is a crate riding one conveyor
-// through the stations plan, implement, verify, review and merge, the robot of each agent working on it stands on the
-// crate, and the engine runs the line from the control booth. Live and replay are one view: the console at the bottom
-// scrubs the line's run history and its right end is now. One theme of its own (the factory floor), not the host's.
+// The Agents tab as a production line (docs/design.md section 10), seen from above: five station rows, one per role,
+// crossed by one conveyor lane per work item. The item's crate runs down its lane, the robot of each agent working on it
+// stands on the crate, and every station it passed keeps a stamp (done or failed, with the PR), so a lane read top to
+// bottom is the item's lifecycle and its hand-offs between roles; a failed verdict draws a loop back up the lane. The
+// engine runs the belts from the control booth. Live and replay are one view: the console at the bottom scrubs the
+// line's run history and its right end is now. One theme of its own (the factory floor), not the host's.
 // Display only: it takes the line as props; agents-line.ts computes every place, so this file only draws and animates.
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -9,10 +11,10 @@ import { Animated, Easing, Platform, Text, View } from "react-native";
 import { AGENT_COLORS, agentWho, ROLE_ICON, stateWord, visibleAgents, type CardAgent } from "../shared/agents";
 import { AgentProfile, AgentsSheet, Face, providerRadius } from "./Agents";
 import {
-  eventAt, lineGeometry, placeCrates, route, slotAt, STATION_LABEL, trackStops,
-  type Bay, type Crate, type EngineHead, type Geometry, type LineData, type Place, type ReplayEvent, type StationState, type Tone,
+  bandTop, crateTop, eventAt, handBacks, lanes, lineGeometry, queueCounts, stampAt, stampTop, STATION_LABEL, STATIONS, trackStops, visitsNow,
+  type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
-import { Banner, Btn, IconButton, MONO, Press, TABULAR, UiContext, useUi, type C } from "./kit";
+import { Banner, Btn, IconButton, MONO, Press, Skeleton, TABULAR, UiContext, useUi, type C } from "./kit";
 import { exitTo, reduced, spring, springTo, useAnimatedValue, useCountPop, useEnter, useMeter } from "./motion";
 import { radius, space, type } from "./tokens";
 
@@ -24,7 +26,7 @@ export type ReplayProps = {
 // The factory floor: dark steel, a hazard yellow for what needs you, kraft crates. The kit's tokens take the nearest
 // part, so buttons, banners and the profile sheet are drawn in the same theme.
 export const FACTORY = {
-  floor: "#14161a", panel: "#1e2126", plate: "#2a2f36", edge: "#3a4049", text: "#eceef1", muted: "#9aa1ab",
+  floor: "#14161a", floorAlt: "#181b20", panel: "#1e2126", plate: "#2a2f36", edge: "#3a4049", text: "#eceef1", muted: "#9aa1ab",
   belt: "#0b0c0e", tread: "#2e333a", roller: "#4a5059", steel: "#6b727c",
   hazard: "#f2b705", ok: "#3ddc84", warn: "#ffb020", danger: "#ff5a4f",
   crate: "#b8854e", crateEdge: "#8c6238", crateInk: "#2a1d10", sticker: "#efe6d2", visor: "#0e1114",
@@ -36,9 +38,15 @@ const FACTORY_C: C = {
 };
 const toneColor = (t: Tone) => (t === "ok" ? F.ok : t === "warn" ? F.warn : t === "danger" ? F.danger : F.steel);
 const useNativeDriver = Platform.OS !== "web";
-const TREAD = 12; // px between two treads of the belt
+const SLAT = 10; // px between two slats of a belt
+const LOG_W = 280; // the log beside the line on wide
+// A spring leg ends once it is within half a pixel, not at Animated's default rest (0.001 px), which would hold the
+// lane's exit back long after the crate looks still.
+const REST = { restDisplacementThreshold: 0.5, restSpeedThreshold: 0.5 };
 
-export function AgentsLine(p: { data: LineData | null; loading: boolean; error: string | null; onRetry(): void; fresh: { crates: ReadonlySet<number>; robots: ReadonlySet<string> }; replay: ReplayProps }) {
+type Fresh = Arrivals;
+
+export function AgentsLine(p: { data: LineData | null; loading: boolean; error: string | null; onRetry(): void; fresh: Fresh; replay: ReplayProps }) {
   const ui = useUi();
   const factory = useMemo(() => ({ ...ui, c: FACTORY_C, base: FACTORY_C }), [ui]);
   return (
@@ -48,22 +56,21 @@ export function AgentsLine(p: { data: LineData | null; loading: boolean; error: 
   );
 }
 
-function Line(p: { data: LineData | null; loading: boolean; error: string | null; onRetry(): void; fresh: { crates: ReadonlySet<number>; robots: ReadonlySet<string> }; replay: ReplayProps }) {
+function Line(p: { data: LineData | null; loading: boolean; error: string | null; onRetry(): void; fresh: Fresh; replay: ReplayProps }) {
   const { compact, reduceMotion } = useUi();
   const [width, setWidth] = useState(0);
   const live = p.replay.at >= p.replay.now;
   const atEvent = p.replay.events[eventAt(p.replay.events, p.replay.at)];
   const running = !!p.data?.engine.running && !p.loading;
-  // The one ambient loop of the tab: the belt's treads run while the engine runs, and stand still when it pauses.
+  // The one ambient loop of the tab: the belts' slats run down while the engine runs, and stand still when it pauses.
   const tread = useAnimatedValue(0);
   useEffect(() => {
     if (!running || reduced("translate", reduceMotion)) { tread.stopAnimation(); return; }
-    const loop = Animated.loop(Animated.timing(tread, { toValue: 1, duration: 700, easing: Easing.linear, useNativeDriver }));
+    const loop = Animated.loop(Animated.timing(tread, { toValue: 1, duration: 600, easing: Easing.linear, useNativeDriver }));
     loop.start();
     return () => loop.stop();
   }, [running, reduceMotion, tread]);
-  const side = compact ? 0 : space[4];
-  const g = useMemo(() => (width ? lineGeometry(compact, width - 2 * side) : null), [compact, width, side]);
+  const g = useMemo(() => (width ? lineGeometry(compact, width) : null), [compact, width]);
   return (
     <View style={{ flex: 1, backgroundColor: F.floor }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[4], paddingTop: space[3], paddingBottom: space[2], minHeight: 44 }}>
@@ -74,10 +81,12 @@ function Line(p: { data: LineData | null; loading: boolean; error: string | null
       </View>
       <Booth head={p.data?.engine ?? null} repo={p.data?.repo ?? []} loading={p.loading} error={!!p.error} />
       {p.error ? <View style={{ paddingHorizontal: space[4], paddingBottom: space[2] }}><Banner text="Couldn't read the engine's records" detail={p.error} onRetry={p.onRetry} /></View> : null}
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: space[2], paddingBottom: space[4] }}>
-        <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)} style={{ paddingHorizontal: side }}>
-          {g ? <Floor g={g} data={p.data} loading={p.loading} tread={tread} fresh={p.fresh} /> : null}
-          {g && !compact ? <Log events={p.replay.events} at={p.replay.at} /> : null}
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space[2] }}>
+        <View style={{ flexDirection: "row", gap: space[4], paddingHorizontal: compact ? 0 : space[4] }}>
+          <View style={{ flex: 1, minWidth: 0 }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+            {g ? <Floor g={g} data={p.data} loading={p.loading} tread={tread} fresh={p.fresh} /> : null}
+          </View>
+          {compact ? null : <Log events={p.replay.events} at={p.replay.at} />}
         </View>
       </ScrollView>
       <ReplayBar {...p.replay} />
@@ -150,29 +159,44 @@ function Booth({ head, repo, loading, error }: { head: EngineHead | null; repo: 
   );
 }
 
-/* ---------- The floor: bays, belt, crates, bin ---------- */
+/* ---------- The floor: station rows crossed by item lanes ---------- */
 
 type Open = { kind: "profile"; agent: CardAgent; ref: string } | { kind: "list"; crate: Crate } | null;
 
-function Floor({ g, data, loading, tread, fresh }: { g: Geometry; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: { crates: ReadonlySet<number>; robots: ReadonlySet<string> } }) {
+function Floor({ g, data, loading, tread, fresh }: { g: Geometry; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: Fresh }) {
   const [open, setOpen] = useState<Open>(null);
+  const [expanded, setExpanded] = useState(false);
   const crates = useMemo(() => data?.crates ?? [], [data]);
-  const { places, piles } = useMemo(() => placeCrates(g, crates), [g, crates]);
+  const shown = useMemo(() => lanes(g, crates, expanded), [g, crates, expanded]);
+  const folds = useMemo(() => lanes(g, crates, false).queue.length, [g, crates]);
+  const x = new Map(shown.lanes.map((c, i) => [c.issue, i * g.laneW]));
+  // A crate that just shipped keeps the lane it had until it lands in the bin and the lane fades out. One that shipped
+  // from the queue had no lane: it leaves the pile and only the Shipped count pops.
+  const key = `${expanded}/${g.laneW}/${g.fit}`;
+  const [seen, setSeen] = useState({ data, key, x });
+  const leaving = crates.filter((c) => fresh.left.has(c.issue) && seen.x.has(c.issue));
+  const leaveX = new Map(leaving.map((c) => [c.issue, seen.x.get(c.issue)!]));
+  if (seen.data !== data || seen.key !== key) setSeen({ data, key, x: new Map([...x, ...leaveX]) });
+  const extra = shown.queue.length || (expanded && folds) ? 1 : 0;
+  const contentW = (shown.lanes.length + extra) * g.laneW;
   const stations = new Map((data?.stations ?? []).map((s) => [s.station, s]));
-  const onLine = crates.filter((c) => c.station !== "shipped").length;
+  const openCrate = (c: Crate) => setOpen(c.agents.length === 1 ? { kind: "profile", agent: c.agents[0], ref: `#${c.issue}` } : { kind: "list", crate: c });
   return (
-    <View style={{ width: g.width, height: g.height }} aria-busy={loading}>
-      {g.bays.map((b, i) => <BayFrame key={b.station} g={g} bay={b} state={stations.get(b.station) ?? null} loading={loading} tread={tread} last={i === g.bays.length - 1} />)}
-      <Bin g={g} count={data && !loading ? data.shipped : null} />
-      {!loading && data && !onLine ? (
-        <Text style={{ position: "absolute", left: g.bays[0].x, width: g.bays[0].w, top: g.bays[0].y + g.bays[0].plateH + 20, textAlign: "center", fontSize: type.body.fontSize, color: F.muted }}>No work on the line</Text>
+    <View style={{ height: g.height, flexDirection: "row" }} aria-busy={loading}>
+      <Rows g={g} />
+      <StationColumn g={g} stations={stations} loading={loading} shipped={data && !loading ? data.shipped : null} />
+      <ScrollView horizontal style={{ flex: 1, minWidth: 0 }} showsHorizontalScrollIndicator={false}>
+        <View style={{ width: contentW, height: g.height }}>
+          {[...shown.lanes, ...leaving].map((c) => (
+            <Lane key={c.issue} g={g} crate={c} x={x.get(c.issue) ?? leaveX.get(c.issue) ?? null} tread={tread} fresh={fresh} onOpen={() => openCrate(c)} />
+          ))}
+          {shown.queue.length ? <QueueLane g={g} queue={shown.queue} x={shown.lanes.length * g.laneW} onPress={() => setExpanded(true)} /> : null}
+          {expanded && folds ? <FoldLane g={g} x={shown.lanes.length * g.laneW} onPress={() => setExpanded(false)} /> : null}
+        </View>
+      </ScrollView>
+      {!loading && data && !shown.lanes.length && !shown.queue.length ? (
+        <Text style={{ position: "absolute", left: g.side, right: 0, top: bandTop(g, 0) + 32, textAlign: "center", fontSize: type.body.fontSize, color: F.muted }}>No work on the line</Text>
       ) : null}
-      {crates.map((c) => {
-        const place = places.get(c.issue);
-        return place ? <CrateOnLine key={c.issue} g={g} crate={c} place={place} fresh={fresh.crates.has(c.issue)} freshRobots={fresh.robots}
-          onOpen={() => setOpen(c.agents.length === 1 ? { kind: "profile", agent: c.agents[0], ref: `#${c.issue}` } : { kind: "list", crate: c })} /> : null;
-      })}
-      {piles.map((pl) => <Pile key={pl.station} g={g} x={pl.x} y={pl.y} count={pl.count} station={pl.station} />)}
       {open?.kind === "profile" ? <AgentProfile agent={open.agent} refText={open.ref} onOpen={null} onClose={() => setOpen(null)} /> : null}
       {open?.kind === "list" ? (
         <AgentsSheet title={`#${open.crate.issue} ${open.crate.title}`} list={open.crate.agents} refText={`#${open.crate.issue}`} open onClose={() => setOpen(null)}
@@ -182,164 +206,173 @@ function Floor({ g, data, loading, tread, fresh }: { g: Geometry; data: LineData
   );
 }
 
-// One station: its plate (lamp, name, the engine's word, slots), the floor above the belt, and the belt itself. On the
-// phone a chute leads from the bay's exit end down to the next bay.
-function BayFrame({ g, bay: b, state, loading, tread, last }: { g: Geometry; bay: Bay; state: StationState | null; loading: boolean; tread: Animated.Value; last: boolean }) {
-  const tone = state?.tone ?? "muted";
-  const top = b.y + b.plateH + b.zoneH - g.belt;
-  const exit = slotAt(g, b, 0).x;
+// The floor under the lanes: one row per station, alternating, and the Shipped row with a hazard edge.
+function Rows({ g }: { g: Geometry }) {
   return (
     <>
-      <View style={{ position: "absolute", left: b.x, top: b.y, width: b.w, height: b.plateH + b.zoneH, borderRadius: radius.card, backgroundColor: F.panel, borderWidth: 1, borderColor: F.edge, overflow: "hidden" }}>
-        <View style={{ height: b.plateH, flexDirection: g.compact ? "row" : "column", justifyContent: g.compact ? "flex-start" : "center", alignItems: g.compact ? "center" : "stretch",
-          gap: g.compact ? 6 : 2, paddingHorizontal: space[2], backgroundColor: F.plate, borderBottomWidth: 1, borderColor: F.edge }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <Lamp color={toneColor(tone)} size={8} glow={tone !== "muted"} />
-            <Text style={{ fontSize: type.caption.fontSize, fontWeight: "800", color: F.text, letterSpacing: 1 }}>{STATION_LABEL[b.station].toUpperCase()}</Text>
-            <Icon name={b.dir === 1 ? "ArrowRight" : "ArrowLeft"} size={11} color={F.steel} />
-          </View>
-          <View style={{ flex: g.compact ? 1 : undefined, flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 }}>
-            {loading ? <View style={{ width: 64, height: 8, borderRadius: 2, backgroundColor: F.edge }} />
-              : <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.caption.fontSize, fontWeight: "600", color: tone === "muted" ? F.muted : toneColor(tone) }}>{state?.word ?? "—"}</Text>}
-            <View style={{ flex: 1 }} />
-            {state?.slots && !loading ? <Text style={{ fontSize: type.caption.fontSize, color: F.muted, fontFamily: MONO }}>{state.slots}</Text> : null}
-          </View>
-        </View>
-        <Hazard w={b.w} />
-      </View>
-      <Belt g={g} x={b.x + 4} y={top} w={b.w - 8} dir={b.dir} tread={tread} />
-      {g.compact && !last ? (
-        <View pointerEvents="none" style={{ position: "absolute", left: exit, top: b.y + b.plateH + b.zoneH, width: g.crateW, height: g.chute, alignItems: "center", justifyContent: "center",
-          borderLeftWidth: 2, borderRightWidth: 2, borderColor: F.roller }}>
-          <Icon name="ChevronsDown" size={12} color={F.steel} />
-        </View>
-      ) : null}
+      {STATIONS.map((s, i) => (
+        <View key={s} pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, top: bandTop(g, i), height: g.bandH, backgroundColor: i % 2 ? F.floorAlt : F.floor, borderTopWidth: 1, borderColor: F.edge }} />
+      ))}
+      <View pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, top: bandTop(g, STATIONS.length), height: g.binH, backgroundColor: F.belt, borderTopWidth: 2, borderStyle: "dashed", borderColor: F.hazard }} />
     </>
   );
 }
 
-// A hazard stripe under the plate: yellow and black, the edge of the work area.
-function Hazard({ w }: { w: number }) {
-  return (
-    <View style={{ height: 4, overflow: "hidden", flexDirection: "row", backgroundColor: F.belt }}>
-      {Array.from({ length: Math.ceil(w / 12) + 1 }, (_, n) => (
-        <View key={n} style={{ width: 6, height: 12, marginTop: -4, marginRight: 6, backgroundColor: F.hazard, opacity: 0.85, transform: [{ skewX: "-40deg" }] }} />
-      ))}
-    </View>
-  );
-}
-
-// The belt: rollers at both ends and treads that run in the bay's direction while the engine runs.
-function Belt({ g, x, y, w, dir, tread }: { g: Geometry; x: number; y: number; w: number; dir: 1 | -1; tread: Animated.Value }) {
-  const shift = tread.interpolate({ inputRange: [0, 1], outputRange: [0, dir * TREAD] });
-  return (
-    <View pointerEvents="none" style={{ position: "absolute", left: x, top: y, width: w, height: g.belt, borderRadius: g.belt / 2, backgroundColor: F.belt, overflow: "hidden" }}>
-      <Animated.View style={{ position: "absolute", left: -TREAD, top: 2, bottom: 2, flexDirection: "row", transform: [{ translateX: shift }] }}>
-        {Array.from({ length: Math.ceil(w / TREAD) + 2 }, (_, n) => <View key={n} style={{ width: 2, marginRight: TREAD - 2, backgroundColor: F.tread }} />)}
-      </Animated.View>
-      {[0, w - g.belt].map((left) => <View key={left} style={{ position: "absolute", left, top: 0, width: g.belt, height: g.belt, borderRadius: g.belt / 2, backgroundColor: F.roller, borderWidth: 2, borderColor: F.belt }} />)}
-    </View>
-  );
-}
-
-// The Shipped bin at the end of the line, with the count of merged items; the count pops when a crate lands.
-function Bin({ g, count }: { g: Geometry; count: number | null }) {
+// The station plates down the left: lamp, name, the engine's word in its tone and the slots; the Shipped count at the
+// bottom pops when a crate lands in the bin.
+function StationColumn({ g, stations, loading, shipped }: { g: Geometry; stations: Map<Station, StationState>; loading: boolean; shipped: number | null }) {
   const { reduceMotion } = useUi();
-  const pop = useCountPop(count ?? 0, reduceMotion);
-  const b = g.bin;
-  const merge = g.bays[g.bays.length - 1];
+  const pop = useCountPop(shipped ?? 0, reduceMotion);
   return (
-    <View accessibilityLabel={count === null ? "Shipped" : `Shipped: ${count}`} style={{ position: "absolute", left: b.x, top: merge.y, width: b.w, height: merge.plateH + merge.zoneH, borderRadius: radius.card, backgroundColor: F.panel, borderWidth: 1, borderColor: F.edge, overflow: "hidden" }}>
-      <View style={{ height: merge.plateH, alignItems: "center", justifyContent: "center", backgroundColor: F.plate, borderBottomWidth: 1, borderColor: F.edge }}>
-        <Text style={{ fontSize: type.caption.fontSize, fontWeight: "800", color: F.text, letterSpacing: 1 }}>SHIPPED</Text>
+    <View style={{ width: g.side, zIndex: 1, backgroundColor: F.plate, borderRightWidth: 2, borderColor: F.edge }}>
+      <View style={{ height: g.headH, justifyContent: "flex-end", paddingHorizontal: space[2], paddingBottom: 6 }}>
+        <Text style={{ fontSize: type.caption.fontSize, fontWeight: "800", color: F.muted, letterSpacing: 1 }}>STATION</Text>
       </View>
-      <Hazard w={b.w} />
-      <View style={{ position: "absolute", left: 6, right: 6, bottom: 4, height: g.crateH + 8, borderLeftWidth: 3, borderRightWidth: 3, borderBottomWidth: 3, borderColor: F.roller, borderBottomLeftRadius: 4, borderBottomRightRadius: 4 }} />
-      <View style={{ flex: 1, alignItems: "center", justifyContent: "flex-start", paddingTop: g.compact ? 6 : 14 }}>
-        {count === null ? null : <Animated.Text style={{ fontSize: g.compact ? 20 : 28, fontWeight: "800", color: F.ok, fontFamily: MONO, ...pop }}>{count}</Animated.Text>}
+      {STATIONS.map((s) => {
+        const st = stations.get(s);
+        const tone = st?.tone ?? "muted";
+        return (
+          <View key={s} style={{ height: g.bandH, paddingHorizontal: space[2], paddingVertical: space[2], gap: 3, borderTopWidth: 1, borderColor: F.edge }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+              <Lamp color={toneColor(tone)} size={8} glow={tone !== "muted"} />
+              <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: g.compact ? 10 : type.caption.fontSize, fontWeight: "800", color: F.text, letterSpacing: g.compact ? 0.2 : 1 }}>{STATION_LABEL[s].toUpperCase()}</Text>
+            </View>
+            {loading ? <View style={{ width: "80%" }}><Skeleton h={8} r={2} /></View>
+              : <Text numberOfLines={2} style={{ fontSize: type.caption.fontSize, lineHeight: type.caption.lineHeight, fontWeight: "600", color: tone === "muted" ? F.muted : toneColor(tone) }}>{st?.word ?? "—"}</Text>}
+            {st?.slots && !loading ? <Text style={{ fontSize: 10, color: F.muted, fontFamily: MONO }}>{st.slots}</Text> : null}
+            <View style={{ position: "absolute", left: space[2], bottom: 6 }}><Icon name="ChevronsDown" size={11} color={F.roller} /></View>
+          </View>
+        );
+      })}
+      <View accessibilityLabel={shipped === null ? "Shipped" : `Shipped: ${shipped}`} style={{ height: g.binH, paddingHorizontal: space[2], flexDirection: "row", alignItems: "center", gap: 6, borderTopWidth: 2, borderStyle: "dashed", borderColor: F.hazard, backgroundColor: F.belt }}>
+        <Text style={{ fontSize: g.compact ? 10 : type.caption.fontSize, fontWeight: "800", color: F.text, letterSpacing: 0.5 }}>SHIPPED</Text>
+        {shipped === null ? null : <Animated.Text style={{ fontSize: 16, fontWeight: "800", color: F.ok, fontFamily: MONO, ...pop }}>{shipped}</Animated.Text>}
       </View>
     </View>
   );
 }
 
-// The crates a bay cannot show side by side, stacked, with their count stencilled on the front.
-function Pile({ g, x, y, count, station }: { g: Geometry; x: number; y: number; count: number; station: string }) {
-  return (
-    <View accessibilityLabel={`${count} more at ${station}`} style={{ position: "absolute", left: x, top: y, zIndex: 1, width: g.crateW, height: g.crateH }}>
-      <View style={{ position: "absolute", left: 4, top: -6, width: g.crateW, height: g.crateH, borderRadius: 3, backgroundColor: F.crateEdge }} />
-      <View style={{ position: "absolute", left: 2, top: -3, width: g.crateW, height: g.crateH, borderRadius: 3, backgroundColor: F.crateEdge, borderWidth: 1, borderColor: F.crate }} />
-      <CrateBox g={g} label={`+${count}`} sub="more" />
-    </View>
-  );
-}
-
-/* ---------- A crate and its robots ---------- */
-
-// A crate rides to its place: along its row, through the turn and the chute to another row, into the bin. Moves are
-// springs (`flow`) on translate only, interruptible: a new place starts from wherever the crate is. A new crate drops
-// onto its bay; a crate that goes into a pile or the bin fades once it is there; one that comes out of a pile fades in.
-function CrateOnLine(p: { g: Geometry; crate: Crate; place: Place; fresh: boolean; freshRobots: ReadonlySet<string>; onOpen(): void }) {
-  const { g, crate: c, place } = p;
+// One item's lane: its head (number and title), its conveyor running down through the stations with the part already
+// travelled lit, a stamp at every station it passed, a loop up the lane for each hand-back, and the crate with its
+// robots at its station. The crate rides to a new station with a spring on translateY (`glide` for one row, `flow` for
+// more), interruptible; the lane slides sideways when the order changes; a new lane fades in with its crate dropping in;
+// a shipped crate drops into the bin and the lane fades out on the exit curve.
+function Lane({ g, crate: c, x, tread, fresh, onOpen }: { g: Geometry; crate: Crate; x: number | null; tread: Animated.Value; fresh: Fresh; onOpen(): void }) {
   const { reduceMotion } = useUi();
   const noMove = reduced("translate", reduceMotion);
-  const drop = p.fresh && !noMove ? 24 : 0;
-  const x = useAnimatedValue(place.x);
-  const y = useAnimatedValue(place.y - drop);
-  const opacity = useAnimatedValue(p.fresh || !place.shown ? 0 : 1);
-  const was = useRef({ station: c.station, x: place.x, y: place.y - drop, shown: place.shown && !p.fresh });
-  // A crate on its way rides above the others, so it passes over the crates it overtakes instead of behind them.
-  const [seen, setSeen] = useState({ x: place.x, y: place.y });
-  const [moving, setMoving] = useState(false);
-  if (seen.x !== place.x || seen.y !== place.y) {
-    setSeen({ x: place.x, y: place.y });
-    if (!noMove) setMoving(true);
-  }
-  useEffect(() => {
-    const from = was.current;
-    was.current = { station: c.station, x: place.x, y: place.y, shown: place.shown };
-    if (from.x === place.x && from.y === place.y && from.shown === place.shown) return;
-    const fade = (to: number) => (to ? springTo(opacity, 1, "glide") : exitTo(opacity, 0, "glide"));
-    if (place.shown && !from.shown) fade(1);
-    if (noMove) {
-      x.setValue(place.x);
-      y.setValue(place.y);
-      if (!place.shown && from.shown) fade(0);
-      return;
-    }
-    // The trip starts where the crate is now: a move that interrupts another one does not jump back to its last place.
-    let at = { x: from.x, y: from.y };
-    x.stopAnimation((v) => { at = { ...at, x: v }; });
-    y.stopAnimation((v) => { at = { ...at, y: v }; });
-    const steps = from.station === "shipped" ? [{ x: place.x, y: place.y }] : route(g, { station: from.station, ...at }, { station: c.station, x: place.x, y: place.y });
-    // One slide along a row is `flow`. A trip through the chute has up to three legs, each `glide`, so the whole trip
-    // lands in about 1.5 s; a new crate's short drop is `glide` too. A leg ends once it is within half a pixel, not
-    // at Animated's default rest (0.001 px), which would hold the next leg back long after the crate looks still.
-    const feel = steps.length === 1 && from.y === place.y ? "flow" : "glide";
-    const rest = { restDisplacementThreshold: 0.5, restSpeedThreshold: 0.5 };
-    const leg = (to: { x: number; y: number }) => Animated.parallel([
-      Animated.spring(x, { toValue: to.x, ...spring(feel), ...rest, useNativeDriver }),
-      Animated.spring(y, { toValue: to.y, ...spring(feel), ...rest, useNativeDriver }),
-    ]);
-    Animated.sequence(steps.map(leg)).start(({ finished }) => {
-      if (!finished) return; // a newer move took over
-      setMoving(false);
-      if (!place.shown && from.shown) fade(0);
-    });
-  }, [g, c.station, place.x, place.y, place.shown, noMove, x, y, opacity]);
-  useEffect(() => () => { x.stopAnimation(); y.stopAnimation(); opacity.stopAnimation(); }, [x, y, opacity]);
+  const isNew = fresh.crates.has(c.issue);
+  const leaving = fresh.left.has(c.issue);
+  const top = crateTop(g, c.station);
+  const ax = useAnimatedValue(x ?? 0);
+  const y = useAnimatedValue(isNew && !noMove ? top - 24 : top);
+  const opacity = useAnimatedValue(isNew ? 0 : 1);
+  const lastTop = useRef(isNew ? top - 24 : top);
 
+  useEffect(() => { if (isNew) springTo(opacity, 1, "glide"); }, [isNew, opacity]);
+  useEffect(() => {
+    if (x === null) return;
+    if (noMove) ax.setValue(x);
+    else springTo(ax, x, "glide");
+  }, [x, noMove, ax]);
+  useEffect(() => {
+    const from = lastTop.current;
+    lastTop.current = top;
+    const out = () => { if (leaving) exitTo(opacity, 0, "glide"); };
+    if (from === top) { out(); return; }
+    if (noMove) { y.setValue(top); out(); return; }
+    Animated.spring(y, { toValue: top, ...spring(Math.abs(top - from) > g.bandH ? "flow" : "glide"), ...REST, useNativeDriver })
+      .start(({ finished }) => { if (finished) out(); });
+  }, [top, leaving, noMove, g.bandH, y, opacity]);
+  useEffect(() => () => { ax.stopAnimation(); y.stopAnimation(); opacity.stopAnimation(); }, [ax, y, opacity]);
+
+  const trackTop = g.headH + 4;
+  const trackH = g.height - trackTop - 4;
+  const trackLeft = (g.laneW - g.track) / 2;
+  const slat = tread.interpolate({ inputRange: [0, 1], outputRange: [-SLAT, 0] });
+  // The lit part of the belt reaches the middle of the crate: what the item has travelled.
+  const lit = y.interpolate({ inputRange: [trackTop - g.crateH / 2, trackTop + trackH - g.crateH / 2], outputRange: [0, 1], extrapolate: "clamp" });
+  const urgent = c.waitsOnYou || c.agents.some((a) => a.status === "attention");
+  return (
+    <Animated.View pointerEvents={leaving ? "none" : "box-none"} style={{ position: "absolute", left: 0, top: 0, width: g.laneW, height: g.height, zIndex: leaving ? 2 : 1, opacity, transform: [{ translateX: ax }] }}>
+      <View style={{ height: g.headH, paddingHorizontal: 6, justifyContent: "center", borderRightWidth: 1, borderColor: F.edge }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          {urgent ? <Lamp color={F.hazard} size={6} glow /> : null}
+          <Text style={{ fontSize: type.meta.fontSize, fontWeight: "800", color: F.text, fontFamily: MONO, fontVariant: TABULAR }}>#{c.issue}</Text>
+        </View>
+        <Text numberOfLines={1} style={{ fontSize: 10, lineHeight: 13, color: F.muted }}>{c.title}</Text>
+      </View>
+      <View pointerEvents="none" style={{ position: "absolute", left: trackLeft, top: trackTop, width: g.track, height: trackH, borderRadius: 3, backgroundColor: F.belt, overflow: "hidden" }}>
+        <Animated.View style={{ position: "absolute", left: 0, right: 0, top: 0, height: trackH + SLAT, transform: [{ translateY: slat }] }}>
+          {Array.from({ length: Math.ceil(trackH / SLAT) + 1 }, (_, n) => <View key={n} style={{ height: 2, marginBottom: SLAT - 2, backgroundColor: F.tread }} />)}
+        </Animated.View>
+        <Animated.View style={{ position: "absolute", left: 0, right: 0, top: 0, height: trackH, backgroundColor: F.ok, opacity: 0.28, transformOrigin: "50% 0%", transform: [{ scaleY: lit }] }} />
+      </View>
+      {handBacks(c).map((h, n) => <HandBack key={n} g={g} from={h.from} to={h.to} />)}
+      {STATIONS.map((s) => {
+        const at = s === c.station ? null : stampAt(c, s);
+        return at ? <StampMark key={s} g={g} stamp={at.stamp} visits={at.visits} fresh={fresh.stamps.has(`${c.issue}/${at.index}`)} /> : null;
+      })}
+      <CrateRider g={g} crate={c} y={y} freshRobots={fresh.robots} onOpen={onOpen} />
+    </Animated.View>
+  );
+}
+
+// A station's stamp in a lane: a ring with a check (done, green) or a cross (failed, red), the PR it handled and how
+// often the crate passed. A stamp just set pops in (`pop`): the hand-off from this station's role to the next.
+function StampMark({ g, stamp: t, visits, fresh }: { g: Geometry; stamp: Stamp; visits: number; fresh: boolean }) {
+  const { reduceMotion } = useUi();
+  const grow = fresh && !reduced("scale", reduceMotion);
+  const scale = useAnimatedValue(grow ? 0.4 : 1);
+  const opacity = useAnimatedValue(fresh ? 0 : 1);
+  useEffect(() => {
+    if (!fresh) return;
+    springTo(scale, 1, "pop");
+    springTo(opacity, 1, "snap");
+  }, [fresh, scale, opacity]);
+  const color = t.outcome === "done" ? F.ok : F.danger;
+  const size = g.compact ? 22 : 24;
+  return (
+    <Animated.View pointerEvents="none" accessibilityLabel={`${STATION_LABEL[t.station]} ${t.outcome === "done" ? "done" : "failed"}${t.pr ? `, PR ${t.pr}` : ""}`}
+      style={{ position: "absolute", left: 0, width: g.laneW, top: stampTop(g, t.station), alignItems: "center", gap: 2, opacity, transform: [{ scale }] }}>
+      <View style={{ width: size, height: size, borderRadius: size / 2, borderWidth: 2, borderColor: color, backgroundColor: F.floor, alignItems: "center", justifyContent: "center" }}>
+        <Icon name={t.outcome === "done" ? "Check" : "X"} size={12} color={color} />
+      </View>
+      {t.pr ? <Text style={{ fontSize: 9, lineHeight: 11, fontWeight: "700", color: F.muted, fontFamily: MONO, backgroundColor: F.floor, paddingHorizontal: 2 }}>{t.pr}</Text> : null}
+      {visits > 1 ? <Text style={{ position: "absolute", left: g.laneW / 2 + size / 2 + 2, top: 4, fontSize: 9, fontWeight: "800", color: F.muted, fontFamily: MONO }}>×{visits}</Text> : null}
+    </Animated.View>
+  );
+}
+
+// A hand-back: a red loop on the lane's left from the station that failed the item up to the station it went back to.
+function HandBack({ g, from, to }: { g: Geometry; from: Station; to: Station }) {
+  const top = bandTop(g, STATIONS.indexOf(to)) + g.bandH / 2;
+  const bottom = stampTop(g, from) + (g.compact ? 11 : 12);
+  const w = (g.laneW - g.crateW) / 2 - 2;
+  return (
+    <View pointerEvents="none" style={{ position: "absolute", left: 2, top, width: w, height: bottom - top, borderLeftWidth: 2, borderTopWidth: 2, borderBottomWidth: 2, borderColor: F.danger, borderTopLeftRadius: 4, borderBottomLeftRadius: 4 }}>
+      <View style={{ position: "absolute", left: -7, top: (bottom - top) / 2 - 7, width: 12, height: 12, borderRadius: 6, backgroundColor: F.floor, alignItems: "center", justifyContent: "center" }}>
+        <Icon name="ChevronUp" size={10} color={F.danger} />
+      </View>
+    </View>
+  );
+}
+
+// The crate at its station with its robots on it, on the lane's translateY.
+function CrateRider({ g, crate: c, y, freshRobots, onOpen }: { g: Geometry; crate: Crate; y: Animated.Value; freshRobots: ReadonlySet<string>; onOpen(): void }) {
   const { shown: riders, hidden } = visibleAgents(c.agents);
-  const label = [`#${c.issue} ${c.title}`, ...(c.prs.length ? [`PR ${c.prs.join(", ")}`] : []), ...c.agents.map((a) => `${agentWho(a, `#${c.issue}`)}, ${stateWord(a)}`),
+  const label = [`#${c.issue} ${c.title}`, `at ${c.station}`, ...(c.prs.length ? [`PR ${c.prs.join(", ")}`] : []), ...c.agents.map((a) => `${agentWho(a, `#${c.issue}`)}, ${stateWord(a)}`),
     ...(c.waitsOnYou ? ["waits on you"] : []), ...(c.paused ? ["waiting for quota"] : [])].join("; ");
   const riderH = Math.round(12 + 1.18 * g.robot);
+  const visits = c.station === "shipped" ? 1 : visitsNow(c);
   const body = (
     <View style={{ width: g.crateW, height: riderH + g.crateH }}>
       <View style={{ height: riderH, flexDirection: "row", alignItems: "flex-end", justifyContent: "center" }}>
-        {riders.map((a, n) => <Rider key={a.id} agent={a} size={g.robot} paused={!!c.paused} fresh={p.freshRobots.has(`${c.issue}/${a.id}`)} overlap={n > 0} />)}
+        {riders.map((a, n) => <Rider key={a.id} agent={a} size={g.robot} paused={!!c.paused} fresh={freshRobots.has(`${c.issue}/${a.id}`)} overlap={n > 0} />)}
         {c.waitsOnYou && !riders.length ? <HoldTag /> : null}
       </View>
       <CrateBox g={g} label={`#${c.issue}`} sub={c.prs.length ? `${c.prs[c.prs.length - 1]}${c.prs.length > 1 ? ` +${c.prs.length - 1}` : ""}` : null} />
       {hidden.length ? <Chip text={`+${hidden.length}`} style={{ position: "absolute", right: -6, top: riderH - 10 }} /> : null}
+      {visits > 1 ? <Chip text={`×${visits}`} style={{ position: "absolute", right: -6, top: riderH + g.crateH - 12 }} /> : null}
       {c.paused ? <View style={{ position: "absolute", left: -6, top: riderH - 10, width: 18, height: 18, borderRadius: 9, backgroundColor: F.panel, borderWidth: 1, borderColor: F.warn, alignItems: "center", justifyContent: "center" }}>
         <Icon name="Hourglass" size={10} color={F.warn} />
       </View> : null}
@@ -347,11 +380,53 @@ function CrateOnLine(p: { g: Geometry; crate: Crate; place: Place; fresh: boolea
     </View>
   );
   return (
-    <Animated.View pointerEvents={place.shown ? "auto" : "none"} style={{ position: "absolute", left: 0, top: -riderH, zIndex: moving ? 2 : 1, opacity, transform: [{ translateX: x }, { translateY: y }] }}>
+    <Animated.View style={{ position: "absolute", left: (g.laneW - g.crateW) / 2, top: -riderH, transform: [{ translateY: y }] }}>
       {c.agents.length ? (
-        <Press accessibilityRole="button" accessibilityLabel={`${label}. Open`} title={`#${c.issue} ${c.title}`} onPress={p.onOpen} hover={false}>{body}</Press>
+        <Press accessibilityRole="button" accessibilityLabel={`${label}. Open`} title={`#${c.issue} ${c.title}`} onPress={onOpen} hover={false}>{body}</Press>
       ) : <View accessibilityLabel={label}>{body}</View>}
     </Animated.View>
+  );
+}
+
+// The queue: the quiet crates (no robot, not waiting on you) folded into one lane of piles, one per station. Pressing
+// it opens them as lanes.
+function QueueLane({ g, queue, x, onPress }: { g: Geometry; queue: Crate[]; x: number; onPress(): void }) {
+  const counts = queueCounts(queue);
+  return (
+    <Press accessibilityRole="button" accessibilityLabel={`Show ${queue.length} queued items`} onPress={onPress} hover={false}
+      style={{ position: "absolute", left: x, top: 0, width: g.laneW, height: g.height }}>
+      <View style={{ height: g.headH, paddingHorizontal: 6, justifyContent: "center" }}>
+        <Text style={{ fontSize: type.meta.fontSize, fontWeight: "800", color: F.text, fontFamily: MONO }}>+{queue.length}</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+          <Text style={{ fontSize: 10, color: F.muted }}>queued</Text>
+          <Icon name="ChevronsRight" size={10} color={F.muted} />
+        </View>
+      </View>
+      {STATIONS.map((s, i) => (counts[i] ? (
+        <View key={s} style={{ position: "absolute", left: (g.laneW - g.crateW) / 2, top: crateTop(g, s) }}><Pile g={g} count={counts[i]} /></View>
+      ) : null))}
+    </Press>
+  );
+}
+
+function FoldLane({ g, x, onPress }: { g: Geometry; x: number; onPress(): void }) {
+  return (
+    <Press accessibilityRole="button" accessibilityLabel="Fold the queued items" onPress={onPress} hover={false}
+      style={{ position: "absolute", left: x, top: 0, width: g.laneW, height: g.headH, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 2 }}>
+      <Icon name="ChevronsLeft" size={12} color={F.muted} />
+      <Text style={{ fontSize: type.meta.fontSize, fontWeight: "700", color: F.text }}>Fold</Text>
+    </Press>
+  );
+}
+
+// Crates stacked, with their count stencilled on the front.
+function Pile({ g, count }: { g: Geometry; count: number }) {
+  return (
+    <View style={{ width: g.crateW, height: g.crateH }}>
+      <View style={{ position: "absolute", left: 4, top: -6, width: g.crateW, height: g.crateH, borderRadius: 3, backgroundColor: F.crateEdge }} />
+      <View style={{ position: "absolute", left: 2, top: -3, width: g.crateW, height: g.crateH, borderRadius: 3, backgroundColor: F.crateEdge, borderWidth: 1, borderColor: F.crate }} />
+      <CrateBox g={g} label={`+${count}`} sub={null} />
+    </View>
   );
 }
 
@@ -363,7 +438,7 @@ function CrateBox({ g, label, sub }: { g: Geometry; label: string; sub: string |
       <Text numberOfLines={1} style={{ fontSize: g.compact ? 12 : 14, lineHeight: g.compact ? 13 : 16, fontWeight: "900", color: F.crateInk, fontFamily: MONO, fontVariant: TABULAR }}>{label}</Text>
       {sub ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: 3, borderRadius: 2, backgroundColor: F.sticker }}>
-          {sub === "more" ? null : <Icon name="GitPullRequest" size={8} color={F.crateInk} />}
+          <Icon name="GitPullRequest" size={8} color={F.crateInk} />
           <Text style={{ fontSize: 9, lineHeight: 11, fontWeight: "700", color: F.crateInk, fontFamily: MONO, fontVariant: TABULAR }}>{sub}</Text>
         </View>
       ) : null}
@@ -435,21 +510,21 @@ function Robot({ agent: a, size: s }: { agent: CardAgent; size: number }) {
 
 /* ---------- The log (wide) and the replay console ---------- */
 
-// Wide only: the last events up to the shown time, newest first, the current one marked; the phone reads it in the console.
+// Wide only, beside the line: the last events up to the shown time, newest first, the current one marked; the phone
+// reads it in the console.
 function Log({ events, at }: { events: ReplayEvent[]; at: number }) {
   const i = eventAt(events, at);
-  const rows = events.slice(Math.max(0, i - 9), i + 1).reverse();
-  if (!rows.length) return null;
+  const rows = events.slice(Math.max(0, i - 11), i + 1).reverse();
   return (
-    <View style={{ marginTop: space[4], borderRadius: radius.card, backgroundColor: F.panel, borderWidth: 1, borderColor: F.edge, paddingVertical: space[2], paddingHorizontal: space[3], gap: 4 }}>
+    <View style={{ width: LOG_W, alignSelf: "flex-start", borderRadius: radius.card, backgroundColor: F.panel, borderWidth: 1, borderColor: F.edge, paddingVertical: space[2], paddingHorizontal: space[3], gap: 4 }}>
       <Rivets />
       <Text style={{ fontSize: type.caption.fontSize, fontWeight: "800", color: F.muted, letterSpacing: 1, marginBottom: 2 }}>LOG</Text>
-      {rows.map((e, n) => (
-        <View key={`${e.at}-${n}`} style={{ flexDirection: "row", gap: space[3], paddingLeft: space[2], borderLeftWidth: 2, borderColor: n === 0 ? F.hazard : "transparent" }}>
+      {rows.length ? rows.map((e, n) => (
+        <View key={`${e.at}-${n}`} style={{ flexDirection: "row", gap: space[2], paddingLeft: space[2], borderLeftWidth: 2, borderColor: n === 0 ? F.hazard : "transparent" }}>
           <Text style={{ fontSize: type.meta.fontSize, color: F.muted, fontFamily: MONO }}>{e.clock}</Text>
-          <Text numberOfLines={1} style={{ flex: 1, fontSize: type.meta.fontSize, color: n === 0 ? F.text : F.muted }}>{e.what}</Text>
+          <Text numberOfLines={2} style={{ flex: 1, fontSize: type.meta.fontSize, color: n === 0 ? F.text : F.muted }}>{e.what}</Text>
         </View>
-      ))}
+      )) : <Text style={{ fontSize: type.meta.fontSize, color: F.muted }}>No events yet</Text>}
     </View>
   );
 }

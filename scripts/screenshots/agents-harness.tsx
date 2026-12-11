@@ -43,7 +43,7 @@ function Prototype() {
     const id = setTimeout(next, 1600 / speed);
     return () => clearTimeout(id);
   });
-  const fresh = useMemo(() => (data ? arrivals(prev, data) : { crates: new Set<number>(), robots: new Set<string>() }), [prev, data]);
+  const fresh = useMemo(() => arrivals(data ? prev : null, data ?? { crates: [], stations: [], engine: { word: "", tone: "muted", facts: [], running: false }, shipped: 0, repo: [] }), [prev, data]);
   return (
     <AgentsLine data={data} loading={live && fixture.loading} error={live ? fixture.error : null} onRetry={() => {}} fresh={fresh}
       replay={{
