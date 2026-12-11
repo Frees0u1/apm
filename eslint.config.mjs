@@ -8,9 +8,12 @@ import tseslint from "typescript-eslint";
 import reactHooks from "eslint-plugin-react-hooks";
 import disableNeedsReason from "./eslint/rules/disable-needs-reason.mjs";
 import noIssueRefs from "./eslint/rules/no-issue-refs.mjs";
+import noSilentCatch from "./eslint/rules/no-silent-catch.mjs";
 
 // The repository's own rules (eslint/rules/), registered as plugin `apm`.
-const apm = { rules: { "no-issue-refs": noIssueRefs, "disable-needs-reason": disableNeedsReason } };
+const apm = {
+  rules: { "no-issue-refs": noIssueRefs, "disable-needs-reason": disableNeedsReason, "no-silent-catch": noSilentCatch },
+};
 
 const TS = "**/*.{ts,tsx,mts}";
 const JS = "**/*.{js,mjs,cjs}";
@@ -265,33 +268,13 @@ const noPressOpacity = [
 ];
 const syntax = (...parts) => ["error", ...parts.flat()];
 
-// A catch with no statement (comment-only included, which `no-empty` allows) hides a failure (#424). It is a rule of
-// its own (`apm/no-silent-catch`), not a `no-restricted-syntax` selector: bulk suppressions count per file and rule
-// ID, so a shared ID would let a recorded catch absorb a new console.log or import.meta violation. One rule ID also
-// merges across blocks, so a single block covers every linted file. Existing sites sit in eslint-suppressions.json
-// (a ratchet that only goes down).
-const apmPlugin = {
-  rules: {
-    "no-silent-catch": {
-      meta: { type: "problem", schema: [] },
-      create: (context) => ({
-        "CatchClause > BlockStatement[body.length=0]": (node) =>
-          context.report({
-            node,
-            message:
-              'Empty catch: fix the root cause (handle or rethrow the error), or call ignore("why", e) from shared/ignore.mjs.',
-          }),
-      }),
-    },
-  },
-};
-
 for (const block of [
   {
-    name: "apm: disable needs reason",
+    // One rule ID per rule merges across blocks, so a single block covers every linted file.
+    name: "apm: disable needs reason, no silent catch",
     files: ["**/*.{js,mjs,cjs,ts,tsx,mts}"],
     plugins: { apm },
-    rules: { "apm/disable-needs-reason": "error" },
+    rules: { "apm/disable-needs-reason": "error", "apm/no-silent-catch": "error" },
   },
   {
     // Extend `files` as more directories are cleaned.
@@ -304,8 +287,8 @@ for (const block of [
     name: "constraints: node: prefix everywhere",
     files: ["**/*.{js,mjs,cjs,ts,tsx,mts}"],
     // The plugin is registered here for JS files too: the recommended set above covers TS only.
-    plugins: { "@typescript-eslint": tseslint.plugin, apm: apmPlugin },
-    rules: { "@typescript-eslint/no-restricted-imports": imports(), "apm/no-silent-catch": "error" },
+    plugins: { "@typescript-eslint": tseslint.plugin },
+    rules: { "@typescript-eslint/no-restricted-imports": imports() },
   },
   {
     name: "constraints: workflow/lib",
