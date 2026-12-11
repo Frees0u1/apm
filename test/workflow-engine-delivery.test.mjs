@@ -472,7 +472,7 @@ test("publisher: an implementer's needs-user or failed moves its open issue to B
 });
 
 test("pending review: a verifier starts only on a green head whose implementer handed over; red CI stops a live one (section 3)", async (t) => {
-  const { pendingReviewJobs, stopRedVerifiers, verifierHold } = await import("../workflow/lib/engine/delivery.mjs");
+  const { pendingReviewJobs, stopRedVerifiers, startHold } = await import("../workflow/lib/engine/delivery.mjs");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-ci-gate-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const check = (conclusion, status = "COMPLETED") => ({ __typename: "CheckRun", name: "test", status, conclusion });
@@ -485,13 +485,13 @@ test("pending review: a verifier starts only on a green head whose implementer h
   assert.equal(pendingReviewJobs(engine, snapOf([]), []).length, 1);
   // Pending: it waits. Red: no verifier on that head; the implementer's ci-fix comes first.
   assert.deepEqual(pendingReviewJobs(engine, snapOf([check(null, "IN_PROGRESS")]), []), []);
-  assert.match(verifierHold(engine, snapOf([check(null, "IN_PROGRESS")]), 9).why, /CI is still running/);
+  assert.match(startHold(engine, snapOf([check(null, "IN_PROGRESS")]), { role: "verifier", pr: 9 }).why, /CI is still running/);
   assert.deepEqual(pendingReviewJobs(engine, snapOf([check("FAILURE")]), []), []);
-  assert.equal(verifierHold(engine, snapOf([check("FAILURE")]), 9).red, true);
+  assert.equal(startHold(engine, snapOf([check("FAILURE")]), { role: "verifier", pr: 9 }).red, true);
   // The issue's implementer is mid-turn: its handover is not final, no verifier yet.
   impl.bindAgent(dir, 5, { agent: { kind: "memory", agentId: "i5" } }, "test", engine.now());
   impl.beginTurn(dir, 5, { run: "t1", kind: "revise", head: null, events: [] }, engine.now());
-  assert.match(verifierHold(engine, snapOf([check("SUCCESS")]), 9).why, /in a revise turn/);
+  assert.match(startHold(engine, snapOf([check("SUCCESS")]), { role: "verifier", pr: 9 }).why, /in a revise turn/);
   assert.deepEqual(pendingReviewJobs(engine, snapOf([check("SUCCESS")]), []), []);
   // A live verifier on a head that turned red is cancelled and its agent archived; one on a green head is left alone.
   const live = runs.newRun({ repo: "acme/widgets", issue: 5, pr: 9, role: "verifier", startedBy: { kind: "engine" }, backend: { kind: "memory" } }, engine.now());
