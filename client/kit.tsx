@@ -456,12 +456,14 @@ export function AnchoredMenu({ anchor, onClose, label, children }: { anchor: { x
   return (
     <RNModal transparent visible animationType="none" onRequestClose={onClose} onDismiss={() => setSize(null)}>
       <UiContext.Provider value={ui}>
-        <Pressable accessibilityLabel={`Close ${label}`} onPress={onClose} style={{ flex: 1 }}>
+        <View style={{ flex: 1 }}>
+          {/* The backdrop is a sibling behind the menu, not its parent: a press on the menu's own padding or a disabled item must not close it, and the items stay reachable to assistive technology. */}
+          <Pressable accessibilityLabel={`Close ${label}`} onPress={onClose} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} />
           <Animated.View accessibilityRole="menu" accessibilityLabel={label} onLayout={(e) => setSize({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}
             style={[{ position: "absolute", left: place?.left ?? 0, top: place?.top ?? 0, width: 240, padding: space[1], borderRadius: radius.card, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, ...lift(c.surface0), opacity: place ? k : 0, transformOrigin: place?.from === "bottom" ? "100% 100%" : "100% 0%", transform: [{ scale: k.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) }] }]}>
             {children}
           </Animated.View>
-        </Pressable>
+        </View>
       </UiContext.Provider>
     </RNModal>
   );

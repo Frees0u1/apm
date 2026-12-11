@@ -24,6 +24,13 @@ test("boardSettingsDirty: checkout paths compare as Save stores them", () => {
   assert.equal(boardSettingsDirty(saved, draft({ statsCheckouts: {} })), true);
 });
 
+test("boardSettingsDirty: the stored (normalized) values of a save are clean, so Save reads Saved", () => {
+  const typed = { ...saved, webhook: { ...saved.webhook, path: " /hook " }, statsCheckouts: { "a/b": "/x", "gone/repo": "/z" } };
+  assert.equal(boardSettingsDirty(saved, typed), true);
+  const stored = settingsSchema.parse({ ...saved, webhook: typed.webhook, statsCheckouts: { "a/b": "/x" } });
+  assert.equal(boardSettingsDirty(stored, stored), false);
+});
+
 const win = { width: 800, height: 600 };
 const menu = { width: 200, height: 120 };
 

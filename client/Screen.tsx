@@ -1527,7 +1527,9 @@ function SettingsView({ data, onRetry, pane, onPane, apmRepo, onApmRepo }: { dat
           </Press>
         ) : null}
       </View>
-      {pane === "board" ? <BoardSettings data={data} onRetry={onRetry} pad={pad} /> : <ApmSettingsTab key={apmRepo} repo={apmRepo} toast={toast} />}
+      {/* Both panes stay mounted: switching panes must not drop an unsaved draft. */}
+      <View style={{ flex: 1, display: pane === "board" ? "flex" : "none" }}><BoardSettings data={data} onRetry={onRetry} pad={pad} /></View>
+      <View style={{ flex: 1, display: pane === "apm" ? "flex" : "none" }}><ApmSettingsTab key={apmRepo} repo={apmRepo} toast={toast} /></View>
       <Sheet title="Repository" open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: 8 }}>
         {repos.map((r) => <PickRow key={r} label={r} current={r === apmRepo} onPress={() => { setPicking(false); onApmRepo(r); }} />)}
       </Sheet>
@@ -1565,6 +1567,15 @@ function BoardSettings({ data, onRetry, pad }: { data: ConfigData; onRetry(): vo
       await save(next);
     },
     onSuccess: async (_, saved) => {
+      // Saving normalizes (trimmed webhook text, no checkout paths of removed repositories, no duplicate repositories): show
+      // what was stored, so the form is clean again and Save reads Saved.
+      setGhUser(saved.ghUser);
+      setGhPath(saved.ghPath);
+      setRepos(saved.repos);
+      setRequests(saved.requests);
+      setWebhook(saved.webhook);
+      setCheckouts(saved.statsCheckouts);
+      setGen((g) => g + 1);
       // A new repository must not show the old one's cards while it loads: reset boards to their loading state.
       if (saved.repos.join() !== data.settings.repos.join()) {
         await Promise.all(["issues", "prs", "summary", "workflows", "stats"].map((k) => qc.resetQueries({ queryKey: ["apm", k] })));
