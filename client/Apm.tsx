@@ -14,7 +14,7 @@ import {
 import { ApmSettingsTab } from "./ApmSettings";
 import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, TABULAR, useUi, type C, Press, Skeleton } from "./kit";
 import { cachedTone, stateFamily } from "./tint";
-import { radius } from "./tokens";
+import { radius, type } from "./tokens";
 
 export type ApmTab = "status" | "settings";
 const gh = (repo: string, n: number, pr: boolean) => `https://github.com/${repo}/${pr ? "pull" : "issues"}/${n}`;
@@ -77,7 +77,7 @@ function useMe(): string | null {
 /* ---------- Lane chip (9.1) ---------- */
 
 // [icon] State · profile | N runs · M wait. Compact drops the profile; the panel has it.
-export function EngineChip({ repo, onOpen }: { repo: string; onOpen(): void }) {
+export function EngineChip({ repo, onOpen, dotOnly }: { repo: string; onOpen(): void; dotOnly?: boolean }) {
   const { c, compact, touch } = useUi();
   const { data, state } = useEngineStatus(repo);
   const height = compact ? 32 : 28;
@@ -85,14 +85,14 @@ export function EngineChip({ repo, onOpen }: { repo: string; onOpen(): void }) {
   if (!data) {
     if (state.status === "error") {
       return (
-        <Pressable accessibilityRole="button" accessibilityLabel={`APM status of ${repo} unavailable. Open the APM panel`} onPress={onOpen}
-          style={{ height, paddingHorizontal: 8, borderRadius: 6, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <Press accessibilityRole="button" accessibilityLabel={`APM status of ${repo} unavailable. Open the APM panel`} onPress={onOpen} hitSlop={touch ? 8 : 2}
+          style={{ height, paddingHorizontal: 10, borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6 }}>
           <Icon name="AlertCircle" size={14} color={c.foregroundMuted} />
-          <Text style={{ fontSize: 12, fontWeight: "600", color: c.foregroundMuted }}>Status unavailable</Text>
-        </Pressable>
+          {dotOnly ? null : <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted }}>Status unavailable</Text>}
+        </Press>
       );
     }
-    return <View accessibilityLabel={`Loading the APM status of ${repo}`} aria-busy style={{ width: 160, height, borderRadius: 6, backgroundColor: c.surface2 }} />;
+    return <View accessibilityLabel={`Loading the APM status of ${repo}`} aria-busy style={{ width: dotOnly ? height : 120, height, borderRadius: radius.pill, backgroundColor: c.surface2 }} />;
   }
   const h = engineHeader(data, now);
   const s = ENGINE[h.state];
@@ -102,21 +102,25 @@ export function EngineChip({ repo, onOpen }: { repo: string; onOpen(): void }) {
     <Press accessibilityRole="button" onPress={onOpen} hitSlop={touch ? 8 : 2}
       accessibilityLabel={`APM engine of ${repo}: ${word}${profile ? `, profile ${profile}` : ""}, ${plural(data.counts.runs, "run")}, ${data.counts.waits} waiting on you. Open the APM panel`}
       style={(st) => ({
-        height, paddingHorizontal: 8, borderRadius: 6, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6,
+        height, paddingHorizontal: 10, borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6,
         backgroundColor: st.hovered || st.pressed ? c.surface2 : c.surface0,
       })}>
-      <Icon name={s.icon} size={14} color={c[s.color]} />
-      <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: "600", color: c[s.color] }}>{word}</Text>
-      {profile ? <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>· {profile}</Text> : null}
-      <View style={{ width: 1, height: 14, backgroundColor: c.border }} />
-      <Text style={{ fontSize: 12, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{data.counts.runs}</Text>
-      <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, marginLeft: -2 }}>{data.counts.runs === 1 ? "run" : "runs"}</Text>
-      {data.counts.waits ? (
+      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c[s.color] }} />
+      {dotOnly ? null : (
         <>
-          <Text style={{ fontSize: 12, fontWeight: "600", color: c.statusDanger, fontVariant: TABULAR }}>· {data.counts.waits}</Text>
-          <Text style={{ fontSize: 12, fontWeight: "500", color: c.statusDanger, marginLeft: -2 }}>wait</Text>
+          <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c[s.color] }}>{word}</Text>
+          {profile ? <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>· {profile}</Text> : null}
+          <View style={{ width: 1, height: 14, backgroundColor: c.border }} />
+          <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{data.counts.runs}</Text>
+          <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, marginLeft: -2 }}>{data.counts.runs === 1 ? "run" : "runs"}</Text>
+          {data.counts.waits ? (
+            <>
+              <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.statusDanger, fontVariant: TABULAR }}>· {data.counts.waits}</Text>
+              <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.statusDanger, marginLeft: -2 }}>wait</Text>
+            </>
+          ) : null}
         </>
-      ) : null}
+      )}
     </Press>
   );
 }

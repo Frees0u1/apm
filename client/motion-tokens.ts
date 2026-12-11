@@ -31,3 +31,19 @@ export const reduced = (channel: Channel, reduceMotion: boolean) => reduceMotion
 
 // Where an enter animation starts on mount: shown already, unless `appear` asks for the entry to play on mount too.
 export const enterStart = (visible: boolean, appear: boolean) => (visible && !appear ? 1 : 0);
+
+// Which way a view enters: +1 when the chosen tab is to the right of the one left (it comes in from the right), -1 from
+// the left, 0 when nothing moved or a view is not in the order (the settings page).
+export const viewDirection = <T>(order: readonly T[], from: T | null, to: T | null): -1 | 0 | 1 => {
+  const a = from === null ? -1 : order.indexOf(from);
+  const b = to === null ? -1 : order.indexOf(to);
+  return a < 0 || b < 0 || a === b ? 0 : b > a ? 1 : -1;
+};
+
+// A count badge pops only when its number changes while it is shown: not on mount (prev is null), not when it appears
+// from or drops to 0, and never under reduce motion.
+export const countPops = (prev: number | null, next: number, reduceMotion: boolean) =>
+  !reduceMotion && prev !== null && prev > 0 && next > 0 && prev !== next;
+
+// How far a view slides in from the side of the chosen tab.
+export const VIEW_SHIFT = 16;

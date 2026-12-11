@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EXIT_EASING, EXIT_RATIO, FEELS, PRESS_SCALE, enterStart, exitMs, reduced, spring, type Feel } from "../client/motion-tokens.ts";
+import { EXIT_EASING, EXIT_RATIO, FEELS, PRESS_SCALE, VIEW_SHIFT, countPops, enterStart, exitMs, reduced, spring, viewDirection, type Feel } from "../client/motion-tokens.ts";
 
 const ALL: Feel[] = ["snap", "glide", "flow", "pop"];
 
@@ -37,4 +37,23 @@ test("an enter that appears starts hidden on mount; without it a visible element
   assert.equal(enterStart(true, false), 1);
   assert.equal(enterStart(false, true), 0);
   assert.equal(enterStart(false, false), 0);
+});
+
+test("a view enters from the side of the chosen tab; the settings page and a repeat have no side", () => {
+  const order = ["reviews", "tasks", "stats", "apm"];
+  assert.equal(viewDirection(order, "reviews", "stats"), 1);
+  assert.equal(viewDirection(order, "apm", "tasks"), -1);
+  assert.equal(viewDirection(order, "tasks", "tasks"), 0);
+  assert.equal(viewDirection(order, "settings", "tasks"), 0);
+  assert.equal(viewDirection(order, "tasks", null), 0);
+  assert.ok(VIEW_SHIFT > 0);
+});
+
+test("a count badge pops only when its shown number changes, never under reduce motion", () => {
+  assert.equal(countPops(null, 3, false), false);
+  assert.equal(countPops(3, 3, false), false);
+  assert.equal(countPops(3, 4, false), true);
+  assert.equal(countPops(0, 2, false), false);
+  assert.equal(countPops(2, 0, false), false);
+  assert.equal(countPops(3, 4, true), false);
 });

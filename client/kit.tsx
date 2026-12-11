@@ -6,7 +6,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { ActivityIndicator, Animated, Platform, Pressable, Text, View, type PressableProps, type ViewStyle } from "react-native";
 import { GH_SIGNED_OUT } from "../shared/contracts";
 import { errorText } from "./format";
-import { reduced, springTo, useAnimatedValue, useEnter, usePressScale } from "./motion";
+import { reduced, springTo, useAnimatedValue, useCountPop, useEnter, usePressScale } from "./motion";
 import { hoverStep } from "./tint";
 import { radius, space, TABULAR, type } from "./tokens";
 
@@ -238,6 +238,68 @@ export function Segmented<T extends string>(p: { options: { value: T; label: str
           <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: o.value === p.value ? c.foreground : c.foregroundMuted }}>{o.label}</Text>
         </Press>
       ))}
+    </View>
+  );
+}
+
+// A number in a filled caption badge (foreground fill, surface0 text). It pops when the number changes while it is shown;
+// render it only for a count above 0.
+export function CountBadge({ count }: { count: number }) {
+  const { c, reduceMotion } = useUi();
+  const pop = useCountPop(count, reduceMotion);
+  return (
+    <Animated.View style={[{ minWidth: 18, height: 18, paddingHorizontal: 5, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: c.foreground }, pop]}>
+      <Text style={{ fontSize: type.caption.fontSize, fontWeight: "600", color: c.surface0, fontVariant: TABULAR }}>{count}</Text>
+    </Animated.View>
+  );
+}
+
+// The views of the board as underline tabs. Tabs take their text's width; a 2px ink under the chosen one slides to it on
+// `snap` with transforms only (a 1px bar scaled to the tab's width). `value` null (no tab chosen) hides the ink. The first
+// placement and reduce motion land at once. Each tab is a `tab` with its selected state; keyboard focus shows the Press ring.
+export function Tabs<T extends string>(p: { options: { value: T; label: string; count?: number }[]; value: T | null; onChange(value: T): void; a11y: string }) {
+  const { c, compact, reduceMotion } = useUi();
+  const [spans, setSpans] = useState<Record<string, { x: number; w: number }>>({});
+  const span = p.value === null ? undefined : spans[p.value];
+  const x = useAnimatedValue(0);
+  const w = useAnimatedValue(0);
+  const shown = useAnimatedValue(0);
+  const placed = useRef(false);
+  useEffect(() => {
+    if (!span) {
+      shown.setValue(0);
+      placed.current = false;
+      return;
+    }
+    shown.setValue(1);
+    if (!placed.current || reduced("translate", reduceMotion)) {
+      x.setValue(span.x);
+      w.setValue(span.w);
+    } else {
+      springTo(x, span.x, "snap");
+      springTo(w, span.w, "snap");
+    }
+    placed.current = true;
+  }, [span?.x, span?.w, reduceMotion, x, w, shown]); // eslint-disable-line react-hooks/exhaustive-deps -- span is read through its two numbers
+  return (
+    <View accessibilityRole="tablist" accessibilityLabel={p.a11y} style={{ flexDirection: "row", alignItems: "stretch" }}>
+      {p.options.map((o) => {
+        const on = o.value === p.value;
+        return (
+          <Press key={o.value} accessibilityRole="tab" accessibilityLabel={o.count ? `${o.label}, ${o.count}` : o.label} aria-selected={on} accessibilityState={{ selected: on }}
+            onPress={() => p.onChange(o.value)} hitSlop={{ top: 4, bottom: 4 }}
+            onLayout={(e) => {
+              const { x: lx, width } = e.nativeEvent.layout;
+              setSpans((cur) => (cur[o.value]?.x === lx && cur[o.value]?.w === width ? cur : { ...cur, [o.value]: { x: lx, w: width } }));
+            }}
+            style={{ height: compact ? 40 : 36, paddingHorizontal: space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Text style={{ fontSize: type.title.fontSize, fontWeight: type.title.fontWeight, color: on ? c.foreground : c.foregroundMuted }}>{o.label}</Text>
+            {o.count ? <CountBadge count={o.count} /> : null}
+          </Press>
+        );
+      })}
+      <Animated.View pointerEvents="none"
+        style={{ position: "absolute", left: 0, bottom: 0, width: 1, height: 2, backgroundColor: c.foreground, opacity: shown, transformOrigin: "0% 50%", transform: [{ translateX: x }, { scaleX: w }] }} />
     </View>
   );
 }

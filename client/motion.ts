@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, Animated, Easing, Platform } from "react-native";
-import { EXIT_BEZIER, PRESS_SCALE, enterStart, exitMs, reduced, spring, type Feel } from "./motion-tokens";
+import { EXIT_BEZIER, PRESS_SCALE, VIEW_SHIFT, countPops, enterStart, exitMs, reduced, spring, viewDirection, type Feel } from "./motion-tokens";
 
 export * from "./motion-tokens";
 
@@ -82,4 +82,44 @@ export function useAnimatedNumber(value: number, reduceMotion = false) {
     return () => v.stopAnimation();
   }, [value, reduceMotion, v]);
   return reduceMotion ? value : shown;
+}
+
+// A view that comes in when `viewKey` changes: opacity and a translateX from the side of the chosen tab (`flow`). The
+// caller changes its view state first and renders the new view at once; this only animates what is already on screen.
+// The first render does not animate. Reduce motion lands the view at once. Put `style` on the Animated.View around the views.
+export function useViewEnter<T extends string>(viewKey: T, order: readonly T[], reduceMotion = false) {
+  const progress = useAnimatedValue(1);
+  const side = useAnimatedValue(0);
+  const last = useRef<T>(viewKey);
+  useEffect(() => {
+    const from = last.current;
+    last.current = viewKey;
+    if (from === viewKey) return;
+    side.setValue(viewDirection(order, from, viewKey));
+    if (reduceMotion) {
+      progress.setValue(1);
+      return;
+    }
+    progress.setValue(0);
+    springTo(progress, 1, "flow");
+  }, [viewKey, order, reduceMotion, progress, side]);
+  return useMemo(() => ({
+    opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: "clamp" }),
+    transform: [{ translateX: Animated.multiply(progress.interpolate({ inputRange: [0, 1], outputRange: [VIEW_SHIFT, 0] }), side) }],
+  }), [progress, side]);
+}
+
+// A badge that pops (scale from 1.2 back to 1 on `pop`) when its number changes while shown. Not on mount, not when it
+// appears from or drops to 0, never under reduce motion (see countPops). Put the returned style on the badge.
+export function useCountPop(value: number, reduceMotion = false) {
+  const scale = useAnimatedValue(1);
+  const prev = useRef<number | null>(null);
+  useEffect(() => {
+    const pops = countPops(prev.current, value, reduceMotion);
+    prev.current = value;
+    if (!pops) return;
+    scale.setValue(1.2);
+    springTo(scale, 1, "pop");
+  }, [value, reduceMotion, scale]);
+  return useMemo(() => ({ transform: [{ scale }] }), [scale]);
 }

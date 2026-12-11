@@ -16,8 +16,8 @@ import {
 } from "../shared/contracts";
 import { alreadyRunningDescription, waitForRunAgent, type AlreadyRunningTarget } from "./startWorkFlow";
 import { Draggable, DropZone } from "./dnd";
-import { useAnimatedValue, useReduceMotion } from "./motion";
-import { Banner, Btn, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, TABULAR, UiContext, useUi, type Ui, Press, Card, Skeleton } from "./kit";
+import { useAnimatedValue, useReduceMotion, useViewEnter } from "./motion";
+import { Banner, Btn, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, Tabs, TABULAR, UiContext, useUi, type Ui, Press, Card, Skeleton } from "./kit";
 import { ApmView, EngineChip, useCollapsed, useRepoEngineSnapshot, type ApmTab } from "./Apm";
 import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
 import { cleanCheckouts, PrAgents, refreshStats, StatsSettings, StatsView, usePrAgents } from "./Stats";
@@ -25,9 +25,12 @@ import { NewRequestButton, RequestFab, RequestsIndicator, RequestsProvider, useR
 import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededPreview, stageOf } from "./format";
 import { progressDetail, progressParts } from "../shared/progress";
 import { ApmBrandMark, ApmLockup } from "./brand";
+import { space, type } from "./tokens";
 import { boardFamilies, cachedTone, columnFamily, MANUAL_FAMILY, stateFamily, type Family, type Tone } from "./tint";
 
 type BoardView = "tasks" | "reviews" | "stats" | "apm";
+// The tab order: a view enters from the side of the tab that was chosen (the settings page is not a tab, so it fades in).
+const VIEW_ORDER: readonly string[] = ["reviews", "tasks", "stats", "apm"];
 // Plugin settings as loaded, the gh login, and a save that throws so mutations can show why it failed.
 type ConfigData = { settings: Settings; user: string | null; error: string | null; save(next: Settings): Promise<void> };
 
@@ -114,6 +117,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     setView("apm");
     setSettingsOpen(false);
   };
+  const enter = useViewEnter(settingsOpen ? "settings" : view, VIEW_ORDER, reduceMotion);
   const openReview = (pr: Pr | null) => {
     setView("reviews");
     setSettingsOpen(false);
@@ -195,18 +199,20 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
         openAgent={openAgent}
         onFiled={(row) => { if (row.number) showIssue(row.repo, row.number); }}>
         <OpenRequests signal={compose} />
-        <Toolbar view={settingsOpen ? null : view} repos={repos} toReview={toReview} settings={settingsOpen} live={live}
+        <Toolbar view={settingsOpen ? null : view} repos={repos} toReview={toReview} settings={settingsOpen} live={live} onOpenApm={openApm}
           onView={(v) => { setView(v); setSettingsOpen(false); }} onSettings={() => setSettingsOpen(!settingsOpen)} />
         <HighlightContext.Provider value={highlight}>
           <LiveContext.Provider value={live}>
           <ReposContext.Provider value={repos}>
           <OpenApmContext.Provider value={openApm}>
           <FocusPrContext.Provider value={focusPr}>
+          <Animated.View style={[{ flex: 1 }, enter]}>
           {settingsOpen ? <SettingsView data={data} onRetry={retry} onDone={() => setSettingsOpen(false)} />
             : view === "tasks" ? <TaskBoard picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} />
             : view === "stats" ? <StatsView repos={repos} window={statsWindow} onWindow={setStatsWindow} repo={statsRepo} onRepo={setStatsRepo} onOpenSettings={() => setSettingsOpen(true)} />
             : view === "apm" ? <ApmView repos={repos} repo={repos.includes(apmRepo) ? apmRepo : repos[0]} onRepo={setApmRepo} tab={apmTab} onTab={setApmTab} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} onOpenReviews={() => setView("reviews")} />
             : <ReviewBoard q={prs} picked={picked.reviews} onPick={pick} openAgent={openAgent} />}
+          </Animated.View>
           </FocusPrContext.Provider>
           </OpenApmContext.Provider>
           </ReposContext.Provider>
@@ -232,57 +238,45 @@ function OpenRequests({ signal }: { signal: { open: number; list: number; previe
   return null;
 }
 
-/* ---------- Toolbar: Reviews | Tasks | Stats on the left; requests, repo, refresh and settings on the right ---------- */
+/* ---------- Toolbar: brand and repository, then the engine, requests and settings; the view tabs on a row under it ---------- */
 
-function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number; settings: boolean; live: boolean; onView(v: BoardView): void; onSettings(): void }) {
+function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number; settings: boolean; live: boolean; onView(v: BoardView): void; onSettings(): void; onOpenApm(repo: string): void }) {
   const { c, compact } = useUi();
   const qc = useQueryClient();
   const key = ["apm", p.settings ? "workflows" : p.view === "tasks" ? "issues" : p.view === "stats" ? "stats" : p.view === "apm" ? "config" : "prs"];
   const fetching = useIsFetching({ queryKey: key }) > 0;
-  const segment = (v: BoardView, label: string, count?: number) => {
-    const active = p.view === v;
-    return (
-      <Press key={v} accessibilityRole="tab" aria-selected={active} onPress={() => p.onView(v)} hitSlop={compact ? 4 : { top: 4, bottom: 4 }}
-        style={{
-          height: compact ? 36 : 28, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, flexDirection: "row", alignItems: "center", gap: 6,
-          borderColor: active ? c.border : "transparent", backgroundColor: active ? c.surface0 : "transparent",
-        }}>
-        <Text style={{ fontSize: 13, fontWeight: active ? "600" : "500", color: active ? c.foreground : c.foregroundMuted }}>{label}</Text>
-        {count ? <Text style={{ fontSize: 13, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{count}</Text> : null}
-      </Press>
-    );
-  };
+  const one = p.repos.length === 1 ? p.repos[0] : null;
   return (
-    <View style={{ height: compact ? 52 : 48, paddingHorizontal: compact ? 12 : 16, flexDirection: "row", alignItems: "center", gap: 8, borderBottomWidth: 1, borderColor: c.border }}>
-      <ApmBrandMark size={compact ? 26 : 28} />
-      {compact ? null : <View style={{ width: 1, height: 18, backgroundColor: c.border }} />}
-      <View accessibilityRole="tablist" style={{ flexDirection: "row", backgroundColor: c.surface2, borderRadius: 8, padding: 2 }}>
-        {segment("reviews", "Reviews", p.toReview)}
-        {segment("tasks", "Tasks")}
-        {segment("stats", "Stats")}
-        {segment("apm", "APM")}
+    <View style={{ paddingHorizontal: compact ? space[3] : space[4], borderBottomWidth: 1, borderColor: c.border }}>
+      <View style={{ minHeight: compact ? 52 : 56, flexDirection: "row", alignItems: "center", gap: space[2] }}>
+        <ApmBrandMark size={compact ? 26 : 28} />
+        {one ? (
+          <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>{one}</Text>
+        ) : p.repos.length > 1 ? (
+          <Text accessibilityLabel={p.repos.join(", ")} style={{ fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>{p.repos.length} repos</Text>
+        ) : null}
+        <View style={{ flex: 1 }} />
+        {p.live ? (
+          <View accessible accessibilityLabel="Live updates on" style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.statusSuccess }} />
+            {compact ? null : <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Live</Text>}
+          </View>
+        ) : null}
+        {/* With one repository the engine shows here, not in its lane header; several keep a chip in each lane header. */}
+        {one ? <EngineChip repo={one} dotOnly={compact} onOpen={() => p.onOpenApm(one)} /> : null}
+        <RequestsIndicator />
+        {compact ? null : <NewRequestButton />}
+        {compact ? null : (
+          <IconButton icon="RefreshCw" label="Refresh" busy={fetching} onPress={() => {
+            // Stats asks the server for a fresh read too, past its 2-minute cache.
+            if (p.view === "stats" && !p.settings) return void refreshStats(qc);
+            void qc.invalidateQueries({ queryKey: key });
+          }} />
+        )}
+        <IconButton icon="Settings" label="Board settings" pressed={p.settings} onPress={p.onSettings} />
       </View>
-      <View style={{ flex: 1 }} />
-      {p.live ? (
-        <View accessible accessibilityLabel="Live updates on" style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.statusSuccess }} />
-          {compact ? null : <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>Live</Text>}
-        </View>
-      ) : null}
-      <RequestsIndicator />
-      {compact ? null : <NewRequestButton />}
-      {/* One repository's link sits in its lane header; several are named there, so the toolbar only counts them. */}
-      {compact || p.repos.length < 2 ? null : (
-        <Text accessibilityLabel={p.repos.join(", ")} style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{p.repos.length} repos</Text>
-      )}
-      {compact ? null : (
-        <IconButton icon="RefreshCw" label="Refresh" busy={fetching} onPress={() => {
-          // Stats asks the server for a fresh read too, past its 2-minute cache.
-          if (p.view === "stats" && !p.settings) return void refreshStats(qc);
-          void qc.invalidateQueries({ queryKey: key });
-        }} />
-      )}
-      <IconButton icon="Settings" label="Board settings" pressed={p.settings} onPress={p.onSettings} />
+      <Tabs a11y="Views" value={p.view} onChange={p.onView}
+        options={[{ value: "reviews", label: "Reviews", count: p.toReview }, { value: "tasks", label: "Tasks" }, { value: "stats", label: "Stats" }, { value: "apm", label: "APM" }]} />
     </View>
   );
 }
@@ -1664,7 +1658,7 @@ function Board<T extends { repo: string; number: number }>(p: {
   const inLane = (col: Col<T>, repo: string) => col.items.filter((t) => t.repo === repo);
   const has = (col: Col<T>, repo: string) => col.has?.(repo) ?? true;
   const laneTotal = (repo: string) => p.cols.reduce((n, col) => n + inLane(col, repo).length, 0);
-  const chip = (repo: string) => <EngineChip repo={repo} onOpen={() => openApm(repo)} />;
+  const chip = (repo: string) => (single ? null : <EngineChip repo={repo} onOpen={() => openApm(repo)} />);
   const errorsOf = (repo: string) => repoErrors.filter((e) => e.repo === repo).map((e, i) => (
     <Banner key={i} text={`Couldn't load ${p.noun} from ${repo}: ${e.message}`} onRetry={() => void q.refetch()} />
   ));
