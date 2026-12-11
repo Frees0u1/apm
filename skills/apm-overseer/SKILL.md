@@ -83,6 +83,7 @@ Write each instruction where the engine reads it, never only in the chat:
 | leave an issue or PR alone | `apm-flow hold <n> --reason "<why>" [--for <dur>]`; lift with `apm-flow hold release <n>` |
 | not yet, until something happens | `apm-flow defer <issue> --reason "<why>" [--until-label <glob>]` |
 | start this now | `apm-flow start <role> <n> [--provider <p>] [--effort <level>]`: it queues the job; the engine admits and starts it |
+| an instruction for the implementer of an issue or PR ("use the shared helper", "answer is A") | `apm-flow say <issue\|pr> "<the instruction, in the maintainer's words>"`: the engine delivers it as the implementer's next turn and lifts a stall. It needs a bound implementer. A plain GitHub comment from you is never read as the maintainer's: if `say` refuses and a comment is all you can do, tell the maintainer the engine will not act on it, never report it as done |
 | change a personal setting for good | `apm-flow profile set <profile> <key> <value>`, or `apm-flow quota set …` for the quota guard |
 
 A setting the whole repository shares goes through an issue and a PR into `.github/apm.example.yml`. `apm-flow runtime ls` lists every entry with its expiry; remove a rule that no longer holds (`apm-flow rules done <id>`).

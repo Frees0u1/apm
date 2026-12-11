@@ -24,7 +24,7 @@ import { applyLocalPermissions, initPermissions, PERMISSION_PROVIDERS, permissio
 import { audit, issueState, labelsCheck, labelsSync, pool, prLabel, promote } from "../workflow/lib/ops.mjs";
 import { discoverableProviders, parseTarget, providerNames, resolveProvider, roleProviders } from "../workflow/lib/providers.mjs";
 import { describeSize, DISPATCH_ROLES, EFFORT_LEVELS, effortForRole, isMaintainer, MODEL_ROLES, modelChoice, modelListForRole, resolveTier } from "../workflow/lib/protocol.mjs";
-import { addEntry, checkMemory, collectProposals, SECTIONS, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
+import { addEntry, checkMemory, collectProposals, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import * as envelope from "../workflow/lib/report.mjs";
 import * as corrections from "../workflow/lib/corrections.mjs";
 import * as mcp from "../workflow/lib/mcp.mjs";
@@ -43,6 +43,7 @@ import { admit, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflo
 import { attentionRuns, cliEngine, formatDecisions, formatPromotion, formatRun, recentPromotions } from "../workflow/lib/engine/cli.mjs";
 import { ENGINE_READS, engineRead, showDecision } from "../workflow/lib/engine/reads.mjs";
 import { botGh } from "../workflow/lib/engine/publisher.mjs";
+import { sayCommand } from "../workflow/lib/engine/relay.mjs";
 import { describeMerge, formatMergeQueue, mergeNow, readMergeQueue, recentMerges } from "../workflow/lib/engine/merge.mjs";
 import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";
 import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES } from "../workflow/lib/engine/runs.mjs";
@@ -65,269 +66,7 @@ import { recoveryProviderStatus } from "../workflow/lib/engine/recovery.mjs";
 import { checkpoint, overseerStart } from "../workflow/lib/engine/session.mjs";
 import { readNarrative, readWatch, writeNarrative } from "../workflow/lib/engine/watch.mjs";
 import { preflight as runPreflight } from "../workflow/lib/preflight.mjs";
-
-const HELP = `apm-flow ${skills.VERSION}: the APM agent workflow kit
-
-Setup
-  setup [--provider <a,b>] [--prune-labels] [--dry-run]
-                                            set up this machine and repository in one go: checks the tools and the
-                                            GitHub sign-in, then init, labels sync (--prune with --prune-labels),
-                                            skills install (for the given or installed agent CLIs) and doctor; stops
-                                            with the exact command at anything that needs you, and ends with what is left
-  init [--maintainer <login>] [--force]     write ${EXAMPLE_PATH} (shared), issue forms and PR template, and
-                                            create and activate your local profile "default" when none is active
-  init --propose [--json]                   detect the stack and print proposed checks, a CI workflow and lint
-                                            presets; writes nothing
-  init --checks                             add the proposed checks to ${EXAMPLE_PATH} when it has none
-  init --ci [--force]                       write the proposed CI workflow when it is missing (--force replaces it)
-  config [--json] [--sources]              the effective config: ${EXAMPLE_PATH}, then the active local profile,
-                                            then runtime overrides; --sources names the layer behind every value
-  config get <key> [--json]                 one effective value
-  config explain <key> [--json]             the chain of values for a key, layer by layer, and which one wins
-  config check [--json]                     schema and coherence check of every layer; exit 1 on an error
-  config schema                             the config's JSON Schema
-  profile ls|list [--json]                  local profiles (* active) and the repository's templates
-  profile show [<name>|repo:<name>] [--json]
-                                            a profile's or template's file (default: the active profile)
-  profile use <name> [--by <login>]         switch the active profile in one step (recorded)
-  profile new <name> [--from repo:<template>|<local>] [--force]
-                                            create a local profile: empty, or a copy of a template or another profile
-  profile set <name> <key> <value> | unset <name> <key>
-                                            edit a local profile, validated before writing, comments kept
-  profile edit <name> --changes <json>      several keys in one validated write ({"key": value, "other": null};
-                                            null removes a key)
-  profile diff <a> [<b>] [--json]           compare two profiles (repo:<template> too), or one with the effective
-                                            config now
-  profile save <name> [--force]             save what is in effect now (profile and overrides) as a local profile
-  profile export <name>                     print a profile as a template file, for a PR
-  override add <key> <value> [--for <dur>|--until <time>] --reason <text>
-                                            change a run-policy value for a while (runtime layer)
-  override ls [--json] | rm <id>            list or remove overrides
-  pause [--no-new | --now] [--provider <p>] [--for <dur>|--until <time>] [--reason <text>]
-                                            graceful off (drain: live runs finish and report, nothing new starts);
-                                            --no-new stops picking new issues from PendingPick/Backlog while letting
-                                            in-flight issues and PRs finish revise, verify and merge; --now is hard off
-                                            (cancel and archive live runs, keeping worktrees and queue); --provider
-                                            pauses one provider (admit refuses it and falls back)
-  resume [--provider <p>] [--all] [--restart-stopped | --drop-stopped] [--drop <run,...>]
-                                            lift the off state or provider pause; after a hard off, stopped runs are
-                                            requeued as continuations unless --drop-stopped (or --drop) is passed
-  defer <issue> --reason <text> [--for <dur>|--until <time>|--until-label <glob>]
-                                            keep an issue out of the pool, with a reason; --until-label clears
-                                            itself once the issue has a matching label
-  undefer <issue>                           remove the issue's deferral
-  rules add <text> [--for <dur>|--until <time>] [--scope <text>] | ls [--json] | rm|done <id>
-                                            standing maintainer instructions
-  runtime ls [--json] [--all] | prune       every runtime entry with its expiry; prune drops expired ones
-  runtime allow --run <id>|--role <role> --for <dur>|--until <time> --reason <text>
-                                            let the broker approve what would wait for you (Tier 0 invariants and
-                                            deny rules still hold); always expires
-  runtime rm <id> | extend <id> --for <dur>|--until <time>
-                                            release any runtime entry, or move its expiry
-  migrate [--apply] [--force] [--name <profile>] [--json]
-                                            one-time import from v1: ${CONFIG_PATH} into a local profile (default
-                                            "default", made active), PAUSED*, deferred.txt, holds/ and override*.json
-                                            into runtime entries, open agents.md lines into runs in state lost; dry
-                                            run unless --apply; keeps a backup and never deletes the old files
-  repos [list] [--json] [--scan <dir>]...   list APM repositories on this machine from the registry and optional scan roots
-  mcp list [--json] [--provider <name>] [--repo <slug|path>] [--scan <dir>]... [--no-probe]
-                                            inventory MCP servers across APM repositories and providers with auth state
-  model [<issue>|<role>] [--provider <name>] [--effort <level>] [--json]
-                                            the model to start an agent with: for an issue (its implementer) or
-                                            a role (verifier, reviewer, planner, setup); "(default)" when none.
-                                            Without an argument, the tiers, efforts, permissionMode and roles.
-                                            --json includes the resolved effort and permissionMode
-  doctor [--json] [--offline]               check every requirement, including the engine's preflight (Paseo version,
-                                            hook paths, compiled policies, engine health); exits 1 with a fix per
-                                            failure
-  permissions init <agy|claude|codex|codebuddy|muse> [--example]
-                                            create an empty local permission profile, or one compiled from the
-                                            implement policy (--example)
-  permissions path <agy|claude|codex|muse>   locate this repository's local permission profile
-  permissions policy [<role>] [--provider <name>] [--cwd <dir>] [--json]
-                                            a role's permission policy (read, review, implement, overseer)
-                                            compiled for a provider: its capabilities, mode and the settings or
-                                            sandbox arguments; without <role>, one line per role. Exit 1 on a problem
-  permissions explain <role> '<command>' | <role> --tool <name> [--input <json>] [--provider <name>] [--cwd <dir>] [--json]
-                                            what the broker would do with a request, without running it: the
-                                            decision, the tier and rule behind it, how it parses and which capability
-  permissions replay [--since <time>] [--cwd <dir>] [--json]
-                                            the requests that waited for you (events.jsonl) again under today's rules
-                                            and grants: what is now allowed, denied, or would still ask
-  permissions ls [--json]                   permission grants ("always allow"), applied under every profile
-  permissions grant --role <role|*> --pattern <glob> [--for <dur>|--until <time>] [--reason <text>]
-                                            record a grant
-  permissions revoke <id>                   remove a grant
-  permissions run <claude|codex|muse> -- <native arguments...>
-                                            launch that provider with this repository's local profile
-  skills install|update|uninstall|list --provider <name> [--scope user|project] [--force]
-  labels sync [--prune] [--dry-run]         make GitHub labels match the config
-  labels check [--json]                     labels and every issue against the rules
-  schedule install|uninstall <job...>       ${SCHEDULE_JOBS.join(", ")} (launchd on macOS, systemd on Linux)
-  schedule print <job> [--format launchd|systemd|cron]
-  hooks install|uninstall|status --provider claude [--scope user|project]
-                                            the optional overseer guard (providers with PreToolUse hooks)
-  identity guide [--name <app>] [--org <org>]
-                                            what is left to give agents a bot identity (a GitHub App), with
-                                            a link that creates the App with every field filled in
-  identity prompt [--name <app>] [--org <org>]
-                                            the same steps as a prompt for an agent that can use your browser
-  identity keys --slug <app> [--client-id <id>] [--pem <file>]
-                                            check the App's key with GitHub, save it for this repository (mode
-                                            600) and set identity: app in your active local profile; pass --client-id for
-                                            private Apps (GitHub only serves public Apps at GET /apps/<slug>), and
-                                            the newest <app>.*.private-key.pem in Downloads is found by default
-  identity session [--shell [--profile <file>]] [--provider <name>]
-                                            put the agent-aware gh/git wrapper first on PATH: --shell configures your
-                                            shell profile (and Paseo launcher) for all providers (claude, agy, codex),
-                                            staying transparent in human shells; --provider claude also writes
-                                            .claude/settings.local.json
-  identity run -- <command...>              run any agent CLI with the gh/git wrapper first on PATH and APM_IDENTITY=app
-  identity path|token [--optional]          the GitHub App wrapper dir, or a token (identity: app)
-  identity check [--json] [--offline]       who agents write to GitHub as: the identity checks of doctor alone;
-                                            exit 1 on a failure
-  memory path|check                         the verifier memory file, and its size and sections
-  memory add --section <${Object.keys(SECTIONS).join("|")}> [--] "<entry>"
-  memory collect --pr <n>|--issue <n>       add the lessons a verifier proposed in its latest apm:report comment
-
-Work
-  status [--json] [--fast]                  what needs whom; exit 1 when the maintainer is needed. Reads the engine's
-                                            GitHub snapshot while it is under 2 minutes old, the run registry (live
-                                            runs, and runs lost, failed or ended without a report), runtime pauses
-                                            and holds, and open decision requests
-  pool                                      PendingPick issues not deferred, then ranked Backlog candidates when
-                                            capacity and quota (Paseo usage) allow
-  promote <issue> [--provider <name>]       move a Backlog candidate to PendingPick with an apm:promoted
-                                            comment (--provider picks the comment prefix)
-  hold <issue|pr> --reason <text> [--for <dur>|--until <time>]
-                                            keep the engine from starting work on an issue or PR (a runtime hold entry)
-  hold release <issue|pr>                   remove its hold
-  hold ls|list [--json]                     active holds
-  overseer start [--force]                  one command to start an overseer session: claim (only overseer.json changes;
-                                            refused while another overseer is online unless --force; the same Paseo
-                                            session resumes its claim), then print the
-                                            effective profile, active rules, open decisions, live runs, preflight and a
-                                            one-screen summary from the engine's snapshot
-  overseer checkpoint                       before ending a turn: exit 1 while a decision request is unanswered
-  overseer claim [--id <yours>] [--force] | release <id> | status
-                                            refresh (--id), take or release the claim; status names the holder and the
-                                            overseer agent the engine briefs
-  overseer say --now <text> --stuck <text> --needs <text>
-                                            the overseer's status for the maintainer, in plain words: what runs, what
-                                            is stuck and why, what the maintainer needs to do (the board's APM panel)
-  overseer watch [--json]                   what the engine sees now: stalls, slow turns, quota waits, idle work,
-                                            unanswered decisions, red CI with no turn, no-report rates, merges
-  merge <pr> [--paseo] [--json]             merge an approved PR the way the engine does: only when a maintainer
-                                            approved its head, no verifier Fail is on it and its checks are green;
-                                            then the cleanup (branch, issue, labels, memory, the merged event; with
-                                            --paseo the issue's agents are archived too; without it the engine
-                                            host archives them once the issue is closed). Exit 3 when not ready
-  start <role> <n> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <level>]
-        [--force] [--json]
-                                            ask the engine to start a run: queues the job, which the engine admits
-                                            and starts on its next tick (it starts no process itself). <n> is the
-                                            issue for implementer and planner, the PR for verifier;
-                                            an implementer with --pr is a revise
-  admit --role <role> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <level>]
-        [--force] [--continue] [--json] [--dry-run]
-                                            every gate a run would pass before it starts (runtime pauses, holds and
-                                            deferrals, one run per target, capacity per role, dependencies, the
-                                            plan gate for a new implementer, provider policy), in one place, and the provider, model, thinking and permission
-                                            it would get; starts nothing. Exit 0 admitted, 3 refused
-  decide <id> <option> [--note <text>] [--by <login>]
-                                            answer an engine decision request (stalled: the overseer or the
-                                            maintainer; implementer-handoff: the maintainer only)
-  decide recommend <id> <option> --why <text>
-                                            store the overseer's recommendation on an open decision (shown in the
-                                            brief and on the board; it answers nothing)
-  decide list [--all] [--json]              open decision requests (--all: answered ones too)
-  decide show <id> [--json]                 one decision, open or answered, with its options and answer
-  engine tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json]
-                                            one engine pass: refresh the GitHub snapshot (one GraphQL query; skipped
-                                            when --no-refresh is set or --snapshot-max-age <sec> finds a fresh cached
-                                            snapshot.json), reconcile runs, collect and publish reports (bot identity),
-                                            route, start admitted work (including a verifier for a PendingReview PR
-                                            without one), queue signals and write engine.json. Only with --paseo (the
-                                            board's engine host) does it start Paseo agents; without it admitted work
-                                            becomes a ready signal
-  engine status [--json]                    engine health, snapshot age, runs by state, queue, signals, decisions
-  engine runs [--all] [--state <s,...>] [--json]
-                                            the run registry: live runs and those needing attention (--all: every
-                                            run; --state: only runs in those states)
-  engine asks [--json]                      pending permission requests of every run and of the overseer
-  engine signals [--all] [--json]           pending signals in the durable queue (--all: acked ones too)
-  engine panel                              the board's status panel as JSON: health, overseer, preflight, profile,
-                                            runtime, what waits on the maintainer, runs, capacity, providers
-  engine run <id> [--json]                  one run and its events
-  engine cancel <run> | retry <run> [--by <login>]
-                                            cancel a live run (its agent is archived) or queue the next attempt of
-                                            a failed, lost, no_report or cancelled run
-  engine handoff <run> [--to <provider>] [--json] [--by <login>]
-                                            hand a run waiting for quota to another provider of the profile (default:
-                                            the first with quota); an implementer's issue is re-pinned there
-  engine permission <run> <request> deny|once|always [--by <login>]
-                                            answer a permission request the broker left to the maintainer; always
-                                            writes a grant applied under every profile
-  engine ack <key>... [--by <who>]          ack queued signals
-  pr-assets push <pr> <file...> [--agent <name>]
-                                            put screenshots on the pr-assets branch under pr-<pr>/ and print the
-                                            URLs that render inline in the PR description
-  webhook secret                            print a random 64-character secret for the board's webhook
-  webhook setup --url <payload url> [--repo <owner/name>]... [--secret-stdin]
-                                            create the repository webhook, or rewrite every one with that URL, with the listener's events and
-                                            application/json; the secret comes from APM_WEBHOOK_SECRET or stdin
-  webhook status [--url <payload url>] [--repo <owner/name>]... [--json]
-                                            per repository: its hook, whether it is set up right, the newest delivery;
-                                            exits 1 when a repository has no hook or a wrong one
-  pr-label <pr> <Working|PendingDesign|PendingReview|Blocked|none>
-                                            set the PR's state label, then its verdict label (Verdict:Pass or
-                                            Verdict:Fail only for a verifier report on its current head)
-  verdict [<pr>]                            set the PR's verdict label from the verifier reports on its
-                                            current head (Verdict:Pass, Verdict:Fail, or neither); without
-                                            <pr>, every open PR that carries a verdict label
-  issue-state <issue> <state>               move an issue to one state label and drop its other state labels (the
-                                            only way to change an issue's state; never add or remove them by hand)
-  ci <pr> [--timeout <minutes>] [--head <sha>] [--json]
-                                            wait for CI on the PR's head commit (default 30 min); exit 0 pass or
-                                            no CI (seen after 3 min), 1 failed, 3 still running. For maintainers;
-                                            in-flow agents read gh pr checks instead. Run in the PR branch's
-                                            checkout, it first waits until the PR's head is your HEAD (or --head)
-  audit [--dry-run] [--fix]                tick tracker checklists, report label problems, sync Status (writes need --fix)
-  report [--force] [--dry-run]              notify when what needs the maintainer changed, or the engine stalled
-  report parse [--pr <n>|--issue <n>] [--role <role>] [--since <iso>] [--run <id>] [--json]
-                                            validate an apm-report block (stdin, or the latest trusted apm:report
-                                            comment) and print its routing line (a missing v or next is filled in;
-                                            a wrong next is an error). Reads only: the engine records and publishes
-  report template --role <r> --status <s> [--issue <n>] [--pr <n>] [--head <sha>]
-                                            print a valid apm-report block to fill in (--head: the PR head
-                                            a verifier checked, required in its pass and fail; or the head
-                                            an implementer handed over)
-  quota [--json]                            each provider of the active profile: its usage windows from Paseo (cached by
-                                            the engine every tick), the pause threshold and any provider pause
-  quota set [--enabled true|false] [--pause <1-100>] [--backlog <1-100>] [--provider <name>]
-                                            update quota settings in your active local profile
-  corrections <pr>                          check the PR body's Corrections and Reviewer findings tables: every row names
-  corrections --body-file <f> [--base <ref>]  a check (lint, type, test, doctor, api) or \`none: <reason>\`; exit 1
-                                            with the problems listed. The second form reads a draft body from <f>
-                                            and the changed files from the local diff against <ref>
-  review plan [--base <ref>] [--json]       split the change into review slices, each with a provider and tool
-  agy-settings --role <role> [--cwd <dir>]  write the agy permission rules for a role's headless run in <dir>
-                                            (default: here): the kit's rules plus .github/apm/agy-settings.json's
-                                            additions; print the file to pass as agy --settings <file>
-  state                                     print this repository's state directory
-  stats [--since <7d|12h|date|all>] [--by role|issue|provider|model|run] [--quality [--limit <n>]] [--json]
-                                            runs, active time, tokens and an API-equivalent cost per agent role
-                                            (default --since 30d --by role), read from the Claude Code and Codex
-                                            transcripts on this machine; nothing is recorded. --json lists every run.
-                                            --quality adds the inner-loop metrics read from GitHub (reverts, hotfixes,
-                                            escaped bugs, corrections and their checks, verifier fail reasons)
-
-Maintenance
-  feedback <bug|feature|feedback> --title <title> [--body-file <path|->] [--no-env] [--dry-run] [--] [<text>...]
-                                            file a public issue on apm-flow's own repository (not this one),
-                                            in Triage, with versions unless --no-env; --dry-run only prints it
-  lint                                      lint the kit's own skills and agents
-  version`;
+import { HELP } from "../workflow/lib/help.mjs";
 
 const argv = process.argv.slice(2);
 // Flags and options are looked up only before `--`; everything after it is positional.
@@ -1560,6 +1299,21 @@ async function main() {
         if (e.code === "USAGE") fail(`${e.message}\n${usageLine}`);
         throw e;
       }
+    }
+    case "say": {
+      // The maintainer's instruction to the implementer bound to an issue (workflow/lib/engine/relay.mjs).
+      const { config } = ctx();
+      const dir = stateDir(primaryRoot(config.root));
+      const label = option("--by", null);
+      const words = positional(2);
+      if (!/^#?\d+$/.test(sub || "") || !words.length) fail("say <issue|pr> <text> [--by <label>]");
+      const loginOf = () => {
+        const who = spawnSync("gh", ["api", "user", "--jq", ".login"], { encoding: "utf8" });
+        return who.status === 0 ? who.stdout.trim() : null;
+      };
+      const r = await sayCommand(dir, { config, target: Number(sub.replace("#", "")), text: words.join(" "), label, claim: overseer.readOverseer(dir), snapshot: readSnapshot(dir), loginOf, botGh });
+      if (!r.ok) fail(r.message);
+      return console.log(r.message);
     }
     case "status": {
       const { config, gh: liveGh } = ctx();
