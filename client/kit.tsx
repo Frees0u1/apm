@@ -8,7 +8,7 @@ import { GH_SIGNED_OUT } from "../shared/contracts";
 import { errorText } from "./format";
 import { reduced, springTo, useAnimatedValue, useEnter, usePressScale } from "./motion";
 import { hoverStep } from "./tint";
-import { radius, space, TABULAR, type } from "./tokens";
+import { lift, radius, space, TABULAR, type } from "./tokens";
 
 export type C = PluginScreenProps["theme"]["colors"];
 // multi: several repositories are on the boards, so cards name their repository.
@@ -242,12 +242,21 @@ export function Segmented<T extends string>(p: { options: { value: T; label: str
   );
 }
 
-export function Card({ children, outlined }: { children: ReactNode; outlined?: boolean }) {
+// board: a card of the Tasks and Reviews boards. More room (12 x 14, gap 10), and on web the lift shadow with a 1 px rise while hovered.
+// The wrapper is not a control (no role, not focusable): the title link and the buttons inside are.
+export function Card({ children, outlined, board }: { children: ReactNode; outlined?: boolean; board?: boolean }) {
   const { c } = useUi();
+  const border = outlined ? 2 : 1;
+  const box: ViewStyle = board
+    ? { backgroundColor: c.surface1, borderRadius: radius.card, borderWidth: border, borderColor: outlined ? c.accent : c.border, paddingVertical: space[3] + 1 - border, paddingHorizontal: 15 - border, gap: 10 }
+    : { backgroundColor: c.surface1, borderRadius: radius.card, borderWidth: border, borderColor: outlined ? c.accent : c.border, padding: outlined ? 11 : space[3], gap: space[2] };
+  if (!board) return <View style={box}>{children}</View>;
+  // Native has no hover: a plain View. On web the Pressable only reports hover; "inherit" keeps the drag cursor of the Draggable around it.
+  if (Platform.OS !== "web") return <View style={box}>{children}</View>;
   return (
-    <View style={{ backgroundColor: c.surface1, borderRadius: radius.card, borderWidth: outlined ? 2 : 1, borderColor: outlined ? c.accent : c.border, padding: outlined ? 11 : space[3], gap: space[2] }}>
+    <Pressable accessible={false} focusable={false} style={(s) => [box, { cursor: "inherit" } as unknown as ViewStyle, (s as PressState).hovered ? { ...lift(c.surface0), transform: [{ translateY: -1 }] } : null]}>
       {children}
-    </View>
+    </Pressable>
   );
 }
 

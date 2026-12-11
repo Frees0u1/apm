@@ -49,7 +49,7 @@ Chosen on #286 by the maintainer: the prototype in `docs/design/redesign.html` (
 
 **Corners and elevation.** There are four radii: control 6 (buttons, inputs), card 8 (cards, slots, alerts), panel 12 (panels, KPI tiles, settings groups, the wide sheet) and pill (full: tags, chips, the engine badge). On compact the sheet rises from the bottom with a 16 top radius. Columns have no fill and sit on the canvas. The canvas is `surface2` in light themes and `surface0` in dark ones, and cards sit one step up (`surface0` in light, `surface1` in dark). One lift shadow marks hover, drag, sheets and toasts (1.1). A pressed button scales to .97, hover moves one surface step, and focus draws a 2 px ring.
 
-**Color.** Only the host tokens, plus hue mixes in the manner of `client/tint.ts`. Hue appears only in state icons, tags and agent tiles, never in a column or card fill. The icon's shape tells the state on its own: a dashed ring for Triage, an empty ring for Ready, a half-filled ring for In progress, a three-quarter ring for In review, and a filled disc with a bar for Blocked. The column color families of 1.1.1 stay the spec of the shipped board until #291 lands.
+**Color.** Only the host tokens, plus hue mixes in the manner of `client/tint.ts`. Hue appears only in state icons, tags and agent tiles, never in a column or card fill. The icon's shape tells the state on its own: a dashed ring for Triage, an empty ring for Ready, a half-filled ring for In progress, a three-quarter ring for In review, and a filled disc with a bar for Blocked. The Tasks board follows this since #291: the color families of 1.1.1 color the state icon only.
 
 **Motion personality.** Calm and quick. Only small things overshoot (counts, the filed check mark), and the running ring is the only idle loop. There are four springs from `oil-motion-effect`, with React Native `Animated.spring` values:
 
@@ -116,13 +116,13 @@ Rules that follow from the real palettes:
 - **Accent changes per theme.** It is green in the default themes, near-white in zinc dark, and blue or orange in others. Use it only as a fill under `accentForeground`, or as a 1px outline. Never use it as text on a surface.
 - **In dark themes, `border` is almost the same as `surface2`** (`#252B2A` vs `#272A29`). Separate things by surface step (surface0 → surface1 → surface2), not by borders alone. The card is `surface1` on a `surface0` screen, so it reads in both themes even if the border disappears.
 - **No alpha tints.** Do not build colors like `${c.statusDanger}1a`, as pr-views and the workbench do; the token format is not part of the contract. Status colors appear only as text, icons and 1px outlines. They are muted and text-safe in both palettes.
-- **State tones (issue #39) are the one exception, and are mixed, not alpha.** Each board column, and every card in it, has a soft color family of its state (1.1.1), mixed in `client/tint.ts` from the host's own tokens. It reads `surface0`, `surface1`, `surface2`, `border`, `foreground` and `foregroundMuted`; when any of them is not a plain `#rgb`, `#rrggbb` or `rgb(r, g, b)` color (8-digit hex, `rgba()` and `hsl()` are not read), the board draws neutral, as before.
+- **State hues (issue #39, reduced by #291) are mixed, not alpha.** Each state has a color family (1.1.1), mixed in `client/tint.ts` from the host's own tokens. On Tasks it colors only the state icon (`iconColor`); columns and cards are neutral. Reviews still tints a blocked PR's card and its pill (#293 will follow). It reads `surface0`, `surface1`, `surface2`, `border`, `foreground` and `foregroundMuted`; when any of them is not a plain `#rgb`, `#rrggbb` or `rgb(r, g, b)` color (8-digit hex, `rgba()` and `hsl()` are not read), the icon is a neutral gray.
 - **One lift shadow.** Surfaces are flat at rest. A single shadow, the lift, marks what floats above the board: a hovered or dragged card, a sheet, a toast. Nothing else has a shadow and there is no second elevation. The lift is drawn in black at low opacity (the prototype's `--lift`, one value per theme), never a token with an alpha suffix. This replaces the earlier "one shadow-free plane" rule (decided on #286). The token is `lift(surface0)` in `client/tokens.ts` (1.2); the shipped cards in section 2 take it as their surface issues land.
-- **State never relies on color alone.** Checks show a distinct icon shape plus a word. The drop target changes fill and outline and shows an insertion slot. Errors carry an `AlertCircle` icon and text. The selected column pill is bold and outlined in its state's dot color (inverted in a neutral column), and every pill and column title names its state.
+- **State never relies on color alone.** Checks show a distinct icon shape plus a word. The drop target changes fill and outline and shows an insertion slot. Errors carry an `AlertCircle` icon and text. The selected column pill is inverted and bold, and every pill and column title names its state next to its icon, whose shape alone tells the state.
 
 #### 1.1.1 State color families
 
-Each column has its own color family, and every card in it takes that family's background (maintainer review on PR #48: the card background changes with the column, one color family per column). The kit's families sit far apart on the color wheel, at least 40° between any two on the same board, so neighboring columns never look alike; `Backlog` is the one gray. A repository's own state labels take spare families from the gaps between them, 25–35° from their kit neighbors. They stay soft: pastel on a light theme, a muted deep tone on a dark one, never a saturated label color. The hues are fixed; how much of each goes into a surface depends on the theme, so they fit every Paseo palette.
+Each state has its own color family (since #291 it colors the state icon and the column header mark, not a column or card background; before, every card took the family's background, PR #48). The kit's families sit far apart on the color wheel, at least 40° between any two on the same board, so neighboring columns never look alike; `Backlog` is the one gray. A repository's own state labels take spare families from the gaps between them, 25–35° from their kit neighbors. They stay soft: pastel on a light theme, a muted deep tone on a dark one, never a saturated label color. The hues are fixed; how much of each goes into a surface depends on the theme, so they fit every Paseo palette.
 
 | Column | Family |
 | --- | --- |
@@ -308,16 +308,16 @@ Below the host header there is one toolbar row and then content. The toolbar is 
 
 ### 2.2 Tasks
 
-Frames: `tasks-wide-light-drag.png`, `tasks-wide-dark.png`, `tasks-compact-light-move.png`, `tasks-compact-dark.png`.
+Frames (the redesign, #291): `redesign/tasks-wide-light.png`, `redesign/tasks-wide-dark.png`, `redesign/tasks-phone-light.png`, `redesign/tasks-phone-dark.png`, and `redesign/answer-wide.png` and `redesign/answer-phone.png` for Answer. The older `tasks-*.png` in `docs/design/` show the board before the redesign.
 
 #### 2.2.1 Columns (wide)
 
-- Width 272 plus an 8px lane on each side, gap 12, board padding 16, scrolling horizontally.
-- The lane is the column's state tone (1.1.1), radius 12, full height; a neutral column has none.
+- Width 272, gap 16, board padding 16, scrolling horizontally. The cell keeps 4px of bleed around its cards, for the drop highlight.
+- Columns have no fill. They sit on the board canvas, `surface2` in a light theme and `surface0` in a dark one, and the cards are one step up (`surface0` light, `surface1` dark; `boardSurfaces` in `client/tokens.ts`). Text on the canvas (counts, notes) is the muted color moved until it reads 4.5:1 on canvas and card (`mutedOn`).
 - Each column scrolls vertically on its own, and the header stays visible.
-- Header: 28px tall. The state's 8px dot, label name 13/600 `foreground`, then count 12/500 muted 8px to the right, tabular. No box.
+- Header: the state icon (16, 2.2.6), the column name in the `section` role, then the count in `meta` muted, tabular. No box. Kit states show plain names, **Ready** (`PendingPick`), **In progress** (`Working`) and **In review** (`PendingReview`); every other state keeps its label name. The label name is the tooltip and the accessibility label.
 - Columns follow the board order (issue #29; `shared/contracts.ts` `boardColumns`): `PendingPick`, `Working`, `Blocked`, `PendingReview`, `Backlog`, `Triage`, then any other state labels in config order (first appearance across repositories). `PendingDesign` has no column of its own: those issues show in `Working` (when their repository has it, judged per repository), chipped **Design**. A leading **No state** column appears only when such issues exist. It is not a drop target, because removing the state label is not a move.
-- Cards stack with 8px gaps.
+- Cards stack with 8px gaps. An empty column shows a dashed `radius.card` slot with no text; loading shows two card-shaped skeletons (card surface, border, grey bars).
 
 #### 2.2.2 Issue card
 
@@ -325,14 +325,18 @@ Top to bottom:
 
 | Element | Spec |
 | --- | --- |
-| Container | The column's card tone (1.1.1; `surface1` in a neutral column), 1px border tone, radius 8, padding 12, gap 8. No shadow. |
-| Title | 14/500 `foreground`, line height 20, max 3 lines. Pressable as a link: opens the issue (`accessibilityRole="link"`, label "Open issue #N"). |
-| Chips (issue #104) | Between title and meta row, only when the issue has any. A wrapping row, gap 6, of at most 3 chips, then `+N` (11/500 `foregroundMuted`) for the rest. Order: priority, size, issue type, mode (labels found by their `labels` group; a missing group gives no chip). A chip is outlined like the stage chip but smaller: 1px `border`, radius 4, padding 0×6, 11/500 `foregroundMuted`. The repository's two highest priorities use `statusDanger` then `statusWarning` for border and text, 11/600 (these status colors are already readable in the column's tone). A mode chip equal to the stage chip (`Design` on a `PendingDesign` card) is left out before the row is cut to three. Not pressable. Frames: `prototype.html?view=tasks` (`&chips=0` is the board before). |
-| Meta row (min height 24) | In the `Working` column only, a stage chip first: **Design** (labeled `PendingDesign`) or **Coding** (labeled `Working`), outlined like the Reviews stage chip (1px `border`, radius 4, padding 0×6, 12/600 `foreground`), 8px before the text. Then `#188` · `6d` in 12/500 `foregroundMuted`, tabular. Age is `updatedAt` relative (`12m`, `5h`, `6d`, `2w`). Then a flexible spacer. |
-| Move control | Right side of the meta row, between the agent avatars and the primary button: `Move` 12/500 `foregroundMuted` plus `ChevronDown` 14. Visual 24 high with 6px padding and radius 6, pressed/hovered `surface2`. hitSlop to 44 on compact. Label "Move #188". |
-| Primary button (issue #191, #228) | Right-most control on the meta row (the only filled control on the card): `foreground` fill with `surface0` 12/600 text, 24 high (32 on compact), radius 6. Order left to right on the right side: agent avatars, `Move`, primary button; wraps on a phone with the primary button at the right end of its line. Per kit state: `Ready` (no state, `Triage`, `Backlog`, or `Blocked` with nothing waiting), `Start now` (`PendingPick` when no live implementer run is known, via `apm.work.start`, disabled with the refusal reason shown underneath from panel state and re-checked via `apm-flow admit` on press; when `admit` refuses solely because an implementer is already running, returns `alreadyRunning: true` with the live run's metadata and shows a confirmation dialog offering **Open agent** / **Cancel** — waiting with a loading state until `agentId` is ready if still `queued`/`starting`, or falling back to **Open in APM**), `Open agent` (`Working`, or `PendingPick` when the engine snapshot already lists an active implementer run, opening the live Paseo agent or the run in the APM panel), `Review design` (`PendingDesign`), `Review` (`PendingReview`), `Answer` (`Blocked` when a blocker comment, decision, or permission waits). Custom states/workflows show no primary button. |
+| Container | `Card` with `board`: card surface, 1px `border`, `radius.card`, padding 12×14, gap 10. At rest flat; on web, hovered, it takes the lift shadow (1.1) and rises 1px. The container is not a control: the title link and the buttons are. |
+| Title row | The state icon (16, with its state name as the accessibility label), then the title: `title` role (14/500), max 3 lines, a link (`accessibilityRole="link"`, label "Open issue #N"). |
+| Tags | Only when there are any. A wrapping row, gap 6, of kit `Chip`s: **Manual** (purple family), the repository's two highest priorities, and **Design**. No size, issue type, age or other labels on the card. |
+| Blocked ask | On a `Blocked` card, the quoted ask under the tags (opens the Answer sheet). |
+| Footer row (min height 24) | `#188` in `meta` muted, tabular; the stage chip in the `Working` column (**Design** on `PendingDesign`, **Coding** on `Working`; a kit `Chip`); then a flexible spacer and, right-aligned, the agent avatars, the quiet `Take over`/`Hand back` and `Move` controls (`meta`, `foregroundMuted`, 24 high, radius 6, hitSlop to 44 on compact; label "Move #188"), and the primary action. Wraps on a phone with the primary action at the right end of its line. |
+| Primary action (issue #191, #228) | The one emphasised control, 24 high (32 on compact), radius 6, 12/600. **Review**, **Review design** and **Answer** (what waits on the maintainer) are filled (`foreground` fill, `surface0` text). **Ready** (Triage's) is outlined (1px `foregroundMuted`, `foreground` text). **Start now** and **Open agent** are quiet (no fill, `foreground` text at 500). Per kit state: `Ready` (no state, `Triage`, `Backlog`, or `Blocked` with nothing waiting), `Start now` (`PendingPick` when no live implementer run is known, via `apm.work.start`, disabled with the refusal reason shown underneath from panel state and re-checked via `apm-flow admit` on press; when `admit` refuses solely because an implementer is already running, returns `alreadyRunning: true` with the live run's metadata and shows a confirmation dialog offering **Open agent** / **Cancel** — waiting with a loading state until `agentId` is ready if still `queued`/`starting`, or falling back to **Open in APM**), `Open agent` (`Working`, or `PendingPick` when the engine snapshot already lists an active implementer run, opening the live Paseo agent or the run in the APM panel), `Review design` (`PendingDesign`), `Review` (`PendingReview`), `Answer` (`Blocked` when a blocker comment, decision, or permission waits). Custom states/workflows show no primary button. |
 
-There is no state pill on issue cards because the column already says the state; the Working chip tells its two states apart.
+The state icon on the card repeats the column's, so a card still tells its state when it is read alone (a phone shows one column at a time); the stage chip tells the `Working` column's two states apart.
+
+#### 2.2.6 State icon
+
+`client/state-icon.ts` draws it as an inline SVG (`stateIcon`), in the family's hue (`iconColor`, at least 3:1 against canvas and card in both default themes, tested). The shape alone tells the state: **Triage** a dashed ring, **Ready** an empty ring, **In progress** a ring with a filled half (`PendingDesign` too, in its magenta), **In review** a ring with three quarters filled, **Blocked** a filled disc with a bar, **Backlog** a dotted gray ring. A repository's own state, and no state, is an empty ring. On Reviews the columns use the same shapes: To review three quarters, Revise dashed, Working half, Pending merge a ring.
 
 #### 2.2.3 Move control
 
@@ -349,7 +353,7 @@ There is no "Cancel" row; the host close is enough.
 | Phase | Visual |
 | --- | --- |
 | Pick up (`dragstart`) | The source card drops to opacity 0.4 and stays in place (keeps the gap). The browser draws the drag image; we add none. Cursor: `grab` at rest, `grabbing` while dragging. |
-| Over a valid target (`dragover` on another state column the state machine allows from the card's state) | That column's lane (8px around its cards, radius 12, 1.1.1) gets a neutral `surface2` fill and a 1px `accent` outline in place of its tone; the outline is always there, transparent, so nothing shifts. A 64px dashed 1px `accent` slot appears at the top of its list (where the card will land). The source column is never highlighted. |
+| Over a valid target (`dragover` on another state column the state machine allows from the card's state) | That column's cell (4px around its cards, radius 12) gets a neutral fill one step off the canvas (the canvas moved 7% towards `foreground`; `surface2` is the canvas itself in a light theme) and a 1px `accent` outline; the outline is always there, transparent, so nothing shifts. A 64px dashed 1px `accent` slot appears at the top of its list (where the card will land). The source column is never highlighted. |
 | Over an invalid area, the source column, or a column the state machine does not allow | No highlight; `dropEffect` stays `none`. |
 | Drop | Optimistic: the card leaves the source and appears first in the target, fading in (3). Its meta row shows `Moving…` (12 muted) in place of the Move control until the server answers. The rest of the card is unchanged. |
 | Success | Nothing extra; the card's new place is the confirmation. A background refetch reconciles order. |
@@ -361,10 +365,10 @@ During a move, that card's Move control is disabled, so a second move cannot rac
 #### 2.2.5 Compact
 
 1. The column pill row sits under the toolbar: a horizontal ScrollView with 12px padding, 8px gaps and a bottom divider.
-2. Each pill is 32 high (44 hit), radius 16, `surface2`, the state's 8px dot, 13/500 `foreground`, with the count 12 muted.
-3. The selected pill is the state's strong tone with a 1px outline in its dot color, text at 600 and the count in the muted tone. A neutral column's selected pill is a `foreground` fill with `surface0` text at 600, and the count at 0.7 opacity.
+2. Each pill is 32 high (44 hit), pill radius, a card surface with a 1px `border` (so it keeps a shape on the canvas), the state icon (14), the plain column name in `body`, with the count in `meta` muted.
+3. The selected pill is a `foreground` fill with `surface0` text at 600, the icon in `surface0`, and the count at 0.7 opacity.
 4. The selected pill is scrolled into view on mount and on change. The selection persists per view across visits.
-5. Below the row is the full-width list of the selected column on its lane tone: padding 12, gap 8, and pull-to-refresh.
+5. Below the row is the full-width list of the selected column on the canvas (2.2.1): padding 12, gap 8, and pull-to-refresh.
 6. An empty column shows `No issues in Triage`, 13 muted, centred 48px from the top.
 
 ### 2.3 Reviews
