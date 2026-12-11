@@ -1,18 +1,18 @@
 // `apm-flow permissions explain` and `permissions replay` (design 7.5): what the broker would do with a request, and
 // what it would do today with the requests it saw before. Both call broker.decide, so they cannot disagree with it.
-import os from "node:os";
 import { decide, normalize, patternFor, unitsOf } from "./broker.mjs";
 import { parseCommand, simples } from "./parse-cmd.mjs";
 import { rolePolicy } from "./policy.mjs";
 import { kitReadPaths } from "./skills.mjs";
 import { readEvents } from "./engine/store.mjs";
 import { listRuns } from "./engine/runs.mjs";
+import { hostContext } from "./engine/permissions.mjs";
 
 const TIERS = ["tier-0 (hard invariant)", "tier-1 (grant or configured rule)", "tier-2 (kit default)", "tier-3 (manifest and capabilities)"];
 
 // The context a run of `role` is judged in: the engine's own (engine/permissions.mjs), for a worktree at `cwd`.
 export function brokerContext(config, { role, provider, cwd, state }) {
-  return { commands: config.commands, checks: config.checks, rules: config.permissions?.rules?.[role], state, home: os.homedir(), kit: provider ? kitReadPaths(config, provider) : [], repo: config.root, worktree: cwd };
+  return { ...hostContext(config.root), commands: config.commands, checks: config.checks, verification: config.verification, rules: config.permissions?.rules?.[role], state, kit: provider ? kitReadPaths(config, provider) : [], repo: config.root, worktree: cwd };
 }
 
 // A Paseo-shaped request for a command line, or for a named tool and its input.

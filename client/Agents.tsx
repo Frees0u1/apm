@@ -11,6 +11,7 @@ import {
   type AgentProvider, type CardAgent, type PaseoAgentInfo,
 } from "../shared/agents";
 import type { LedgerAgentView } from "../shared/contracts";
+import { ignore } from "../shared/ignore.mjs";
 import { age } from "./format";
 import { Btn, Sheet, TABULAR, useUi, Press } from "./kit";
 import { useAnimatedValue } from "./motion";
@@ -38,7 +39,9 @@ function useSnapshots(wanted: Set<string>): Map<string, PaseoAgentInfo> {
       try {
         const s = JSON.parse(k) as PaseoAgentInfo;
         m.set(s.id, s);
-      } catch { /* skip a snapshot that is not valid JSON */ }
+      } catch (e) {
+        ignore("a snapshot that is not valid JSON is skipped", e);
+      }
     }
     return m;
   }, [keys]);
@@ -165,7 +168,7 @@ const BREATH_MS = 1000;
 
 // Breathing glow around an active (running) avatar, matched to its color scheme.
 // Respects reduceMotion (the shared useReduceMotion of ./motion, through useUi) by rendering a static solid ring.
-function RunningRing({ size, radius, color }: { size: number; radius: ReturnType<Shape["radius"]>; color: string }) {
+export function RunningRing({ size, radius, color }: { size: number; radius: ReturnType<Shape["radius"]>; color: string }) {
   const { reduceMotion } = useUi();
   const breath = useAnimatedValue(0);
   useEffect(() => {

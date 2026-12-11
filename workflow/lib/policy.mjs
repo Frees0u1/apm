@@ -9,10 +9,10 @@
 // The apm-flow commands a role may run come from the command manifest (manifest.mjs), so no allowlist names an
 // apm-flow command by hand. Rule paths are placeholders filled in per run ({worktree}, {repo}, ...): an allow rule
 // whose placeholder is empty on this machine is left out, a deny rule never is (compiling fails instead).
-import os from "node:os";
 import path from "node:path";
 import { CAPABILITY_NAMES, POLICY_NAMES } from "../../shared/config-schema.mjs";
 import { apmRules } from "./manifest.mjs";
+import { PROVIDER_IDS, providerFor, WORKTREE_SETTINGS } from "./providers/index.mjs";
 
 export { CAPABILITY_NAMES, POLICY_NAMES };
 
@@ -53,7 +53,8 @@ export const POLICY_ROLES = Object.keys(ROLE_POLICY);
 // maintainer.
 export const FORBIDDEN_UNLESS_GRANTED = ["write", "git", "push", "gh-write", "primary", "test"];
 
-export const COMPILED_PROVIDERS = ["claude", "codebuddy", "codex", "agy", "muse"];
+// The providers with a compiler: the registry's `rules` capability (providers/index.mjs).
+export const COMPILED_PROVIDERS = PROVIDER_IDS.filter((id) => providerFor(id).capabilities.rules === "supported");
 export const PLACEHOLDERS = ["repo", "worktree", "state", "skills", "gitdir", "gitcommon", "test", "setup"];
 
 const bash = (...cmds) => cmds.map((c) => `Bash(${c}:*)`);
@@ -99,7 +100,7 @@ export const TIER0_TOOL_DENY = [
   ...bash("git push --mirror", "git push --all"),
   "Read(~/.config/apm/**)", "Edit(~/.config/apm/**)", "Write(~/.config/apm/**)",
   ...PASEO_STATE.flatMap((p) => [`Read(~/.paseo/${p})`, `Edit(~/.paseo/${p})`, `Write(~/.paseo/${p})`]),
-  ...[".claude", ".codebuddy"].flatMap((d) => [`Edit(**/${d}/settings.local.json)`, `Write(**/${d}/settings.local.json)`]),
+  ...WORKTREE_SETTINGS.flatMap((f) => [`Edit(**/${f})`, `Write(**/${f})`]),
   "Read(**/.git/hooks/**)", "Edit(**/.git/hooks/**)", "Write(**/.git/hooks/**)", "Edit(**/.git/config)", "Write(**/.git/config)",
   // Only the engine process merges (merge-engine-only).
   ...bash("gh pr merge", "apm-flow merge", "node bin/apm-flow.mjs merge"),
@@ -198,6 +199,7 @@ export function denyCovers(rule, dir, home) {
   const m = /^(?:Read|Edit|Write|MultiEdit|NotebookEdit)\((.+)\)$/.exec(rule);
   if (!m || !dir || !m[1].endsWith("/**")) return false;
   const p = m[1].slice(0, -3);
+  if (p.startsWith("~/") && !home) return false;
   const prefix = p.startsWith("~/") ? path.join(home, p.slice(2)) : p.startsWith("//") ? p.slice(1) : null;
   if (!prefix || /[*?[]/.test(prefix)) return false;
   return dir === prefix || dir.startsWith(`${prefix}/`);
@@ -321,7 +323,7 @@ export function compile(config, role, provider, vars = {}) {
   }
   // A deny rule that covers the run's own worktree leaves the agent unable to read its files: refuse the launch
   // rather than start an agent that can only report it is blocked.
-  const covering = deny.filter((r) => denyCovers(r, vars.worktree, vars.home ?? os.homedir()));
+  const covering = deny.filter((r) => denyCovers(r, vars.worktree, vars.home));
   if (covering.length) problems.push(`deny rules cover the run's worktree ${vars.worktree}: ${covering.join(", ")}`);
   const wide = allow.filter(isWildcard);
   if (wide.length) problems.push(`allows everything with ${wide.join(", ")}`);

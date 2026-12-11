@@ -3,16 +3,17 @@
 // subscription the server pushes (server/apm.ts); every write is an RPC that answers with what the CLI said.
 import { useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
 import { copyText, Icon, ScrollView, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Animated, Pressable, Text, View } from "react-native";
 import {
-  ago, apmView, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, decideRpc, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, inboxItems, needsAttention,
-  holdMeta, holdTitle, MERGE_STAGE, mergeMeta, shortSha, overseerStart, permissionRespond, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
-  runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type InboxItem, type Narrative, type Promotion, type ProviderBlock, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry, type WatchFact,
+  ago, apmView, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, needsAttention,
+  MERGE_STAGE, mergeMeta, shortSha, overseerStart, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
+  runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type Narrative, type Promotion, type ProviderBlock, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry, type WatchFact,
 } from "../shared/contracts";
-import { useAnimatedNumber, useMeter, meterFraction } from "./motion";
-import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, TABULAR, useUi, type C, Press, Skeleton } from "./kit";
+import { RunningRing } from "./Agents";
+import { exitMs, meterFraction, useAnimatedNumber, useAnimatedValue, useMeter, usePresence, useRowMotion } from "./motion";
+import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Segmented, Sheet, TABULAR, useUi, type C, Press, Skeleton } from "./kit";
 import { cachedTone, stateFamily } from "./tint";
 import { useNow } from "./useNow";
 import { radius, space, type } from "./tokens";
@@ -44,7 +45,7 @@ export function useRepoEngineSnapshot(repo: string): RepoEngineSnapshot {
 }
 
 // Runs a write, shows what it said as a toast (or the error), and tracks which one is busy.
-function useAct(toast: ToastApi) {
+export function useAct(toast: ToastApi) {
   const [busy, setBusy] = useState<string | null>(null);
   const act = async (key: string, fn: () => Promise<{ message?: string }>, done?: string) => {
     setBusy(key);
@@ -247,7 +248,7 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
 }
 
 // A panel title; a numeric count eases to its new value and never animates on mount.
-function Title({ text, count, right }: { text: string; count?: number | string; right?: ReactNode }) {
+export function Title({ text, count, right }: { text: string; count?: number | string; right?: ReactNode }) {
   const { c } = useUi();
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], minHeight: 28 }}>
@@ -263,13 +264,13 @@ function CountText({ value }: { value: number }) {
   const shown = useAnimatedNumber(value, reduceMotion);
   return <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{shown}</Text>;
 }
-function Group({ children, outline }: { children: ReactNode; outline?: string }) {
+export function Group({ children, outline }: { children: ReactNode; outline?: string }) {
   const { c } = useUi();
   return <View style={{ backgroundColor: c.surface1, borderRadius: radius.panel, borderWidth: 1, borderColor: outline ?? c.border, overflow: "hidden" }}>{children}</View>;
 }
 // The one row anatomy of every panel: icon, then title (with a tag) and meta on the left, actions on the right (under the text
 // on compact). `children` is extra content under the line (a meter, a body); a row without icon or title is just a padded box.
-function Row({ children, first, onPress, label, role = "button", checked, icon, iconColor, title, strike, tag, tagColor, meta, metaColor, right }: {
+export function Row({ children, first, onPress, label, role = "button", checked, icon, iconColor, title, strike, tag, tagColor, meta, metaColor, right }: {
   children?: ReactNode; first?: boolean; onPress?(): void; label?: string; role?: "button" | "checkbox"; checked?: boolean;
   icon?: string; iconColor?: string; title?: ReactNode; strike?: boolean; tag?: string; tagColor?: string; meta?: string; metaColor?: string; right?: ReactNode;
 }) {
@@ -299,7 +300,7 @@ function Row({ children, first, onPress, label, role = "button", checked, icon, 
       style={style}>{body}</Press>
   );
 }
-const Meta = ({ text }: { text: string }) => {
+export const Meta = ({ text }: { text: string }) => {
   const { c } = useUi();
   return <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{text}</Text>;
 };
@@ -574,161 +575,61 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
   );
 }
 
-// Card titles per decision kind; the question stays as the body sentence.
-const KIND_TITLES: Record<string, string> = { "implementer-handoff": "Move to another model", stalled: "Stalled" };
-
-// One repository's inbox and engine status, as the Reviews tab hands them to Needs you.
-export type NeedsSource = { repo: string; inbox: Inbox | null; status: EngineStatus | null; error?: string | null };
-type NeedsCard = { src: NeedsSource; it: InboxItem };
-
-// Needs you (9.3.1): the cards at the top of the Reviews tab, across every repository. Every row has an icon, one
-// sentence and its action. Nothing to show (no cards, no error, nothing loading) renders nothing.
-export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: string) => void; canOpenReview(repo: string, pr: number): boolean; onOpenReview(repo: string, pr: number): void }) {
-  const { c, compact } = useUi();
-  const toast = useToast();
-  const a = useAct(toast);
-  const decide = useRpc(decideRpc);
-  const respond = useRpc(permissionRespond);
-  const tick = useRpc(engineTickNow);
-  const [confirm, setConfirm] = useState<string | null>(null);
-  const [more, setMore] = useState(false);
-  const [openMenu, setOpenMenu] = useState<string | null>(null);
-  const [confirmDrop, setConfirmDrop] = useState<string | null>(null);
-  const now = useNow(1000);
-  const multi = p.sources.length > 1;
-  const items: NeedsCard[] = p.sources.flatMap((src) => (src.inbox ? inboxItems(src.inbox) : []).map((it) => ({ src, it })));
-  // A source that failed to read: its inbox says so, or its subscription failed before the first event.
-  const errors = p.sources.map((s) => ({ repo: s.repo, error: s.inbox?.error ?? (s.inbox ? null : s.error ?? null) })).filter((s) => s.error);
-  if (!items.length && !errors.length && p.sources.every((s) => s.inbox)) return null;
-  if (!items.length && !errors.length) return <View style={{ gap: space[2] }}><Title text="Needs you" /><Skeleton h={88} r={radius.panel} /></View>;
-  const shown = compact && !more ? items.slice(0, 2) : items;
-  const busy = a.busy;
-  const strong = (t: string) => <Text style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>{t}</Text>;
-  const actions = (children: ReactNode) => <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2], paddingLeft: space[7] - space[1] }}>{children}</View>;
-  const row = ({ src, it }: NeedsCard, i: number) => {
-    const repo = src.repo;
-    const key = `${repo}:${it.key}`;
-    // A card names its repository when the board lists several; every action passes its own repository explicitly.
-    const tagged = (meta: string) => (multi ? [repo, meta].filter(Boolean).join(" · ") : meta);
-    const pr = it.kind === "mergeHold" ? it.entry.pr : "pr" in it ? it.pr : 0;
-    const open = <Btn kind="quiet" label="Open in Reviews" a11y={`Open PR #${pr} in Reviews`} disabled={!p.canOpenReview(repo, pr)} onPress={() => p.onOpenReview(repo, pr)} />;
-    const verifier = src.status?.panel?.capacity.find((x) => x.role === "verifier");
-    const full = !!verifier && verifier.active >= verifier.max;
-    if (it.kind === "permission") {
-      const q = it.ask;
-      const who = `${refText(q.ref, q.role)} ${q.role}`;
-      const always = confirm === key;
-      return (
-        <Row key={key} first={i === 0} icon="ShieldQuestion" iconColor={c.statusDanger}
-          title={<>{strong(`${who} asks to run`)}{q.subject ? <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground, backgroundColor: c.surface2, borderRadius: 4, paddingHorizontal: 4 }}>{q.subject}</Text> : null}</>}
-          meta={tagged([q.provider, q.model, q.at ? `waiting ${ago(q.at, now).replace(" ago", "")}` : null, q.rule ? `rule ${q.rule}` : null].filter(Boolean).join(" · "))}>
-          {actions(<>
-            <Btn kind="danger" label="Deny" a11y={`Deny: ${q.subject}`} disabled={!!busy} onPress={() => void a.act(key, () => respond({ repo, run: q.run, request: q.request, answer: "deny" }), "Denied")} />
-            <Btn kind="secondary" label="Allow once" a11y={`Allow once: ${q.subject}`} disabled={!!busy} onPress={() => void a.act(key, () => respond({ repo, run: q.run, request: q.request, answer: "once" }), "Allowed once")} />
-            {/* A script-like command has no pattern worth remembering: only Deny and Allow once. */}
-            {q.pattern === null ? null : (
-              <Btn kind={always ? "accent" : "secondary"} label={always ? `Allow ${q.pattern ?? q.subject} in all profiles` : "Always allow"} a11y={always ? `Confirm: always allow ${q.pattern} for the ${q.role} in all profiles` : `Always allow: ${q.pattern}`} disabled={!!busy}
-                onPress={() => {
-                  if (!always) return setConfirm(key);
-                  setConfirm(null);
-                  void a.act(key, () => respond({ repo, run: q.run, request: q.request, answer: "always" }), `Allowed for ${q.role} in all profiles`);
-                }} />
-            )}
-            {always ? <Btn kind="quiet" label="Cancel" a11y="Cancel" onPress={() => setConfirm(null)} /> : null}
-          </>)}
-        </Row>
-      );
-    }
-    if (it.kind === "decision") {
-      const d = it.decision;
-      const f = d.facts;
-      const facts = f ? [`original ${f.original ?? "-"}`, `proposed ${f.proposed ?? "-"}`, `quota ${f.quota ?? "unknown"}`].join(" · ") : null;
-      const rec = d.recommendation;
-      // One primary button (the overseer's recommendation when it made one) plus an "Other actions" menu.
-      // Giving the work up is never the one-click answer: it sits under Other actions and asks to confirm.
-      const primary = (rec && rec.option !== "drop" && d.options.find((o) => o.id === rec.option)) || d.options[0];
-      const rest = d.options.filter((o) => o !== primary);
-      const menuOpen = openMenu === key;
-      return (
-        <Row key={key} first={i === 0} icon={d.maintainerOnly ? "ShieldAlert" : "CircleHelp"} iconColor={d.maintainerOnly ? c.statusWarning : c.foreground}
-          title={strong(KIND_TITLES[d.kind] ?? "Decision")}
-          meta={tagged([`decision ${d.id}`, d.maintainerOnly ? "maintainer only" : null, ago(d.at, now)].filter(Boolean).join(" · "))}>
-          <View style={{ paddingLeft: space[7] - space[1], gap: 2 }}>
-            <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{d.question}</Text>
-            {facts ? <Meta text={facts} /> : null}
-            {rec ? <Meta text={`Overseer recommends ${rec.option}: ${rec.why}`} /> : null}
-            {d.options.map((o) => <Meta key={o.id} text={`${o.label}${o.maintainerOnly && !d.maintainerOnly ? " (yours only)" : ""}: ${o.effect}`} />)}
-          </View>
-          {actions(<>
-            {primary ? <Btn kind="accent" label={primary.label} a11y={`Answer ${d.id}: ${primary.label}`} disabled={!!busy}
-              onPress={() => void a.act(key, () => decide({ repo, id: d.id, option: primary.id }), `${d.id}: ${primary.label}`)} /> : null}
-            {rest.length ? <Btn kind="secondary" label={menuOpen ? "Close" : "Other actions"} a11y={`Other actions for ${d.id}`} onPress={() => setOpenMenu(menuOpen ? null : key)} /> : null}
-            {d.agentId && p.openAgent ? <Btn kind="quiet" label="Open chat" a11y={`Open chat for ${d.id}`} onPress={() => p.openAgent!(d.agentId!)} /> : null}
-          </>)}
-          {menuOpen ? actions(<>
-            {rest.map((o) => o.id === "drop" && confirmDrop !== d.id
-              ? <Btn key={o.id} kind="quiet" label={o.label} a11y={`Answer ${d.id}: ${o.label}`} disabled={!!busy} onPress={() => setConfirmDrop(d.id)} />
-              : o.id === "drop"
-                ? <Btn key={o.id} kind="danger" label={`${o.label}: close and release everything`} a11y={`Confirm ${d.id}: ${o.label}`} disabled={!!busy}
-                  onPress={() => void a.act(key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`)} />
-                : <Btn key={o.id} kind="secondary" label={o.label} a11y={`Answer ${d.id}: ${o.label}`} disabled={!!busy}
-                  onPress={() => void a.act(key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`)} />)}
-          </>) : null}
-        </Row>
-      );
-    }
-    if (it.kind === "mergeHold") {
-      const e = it.entry;
-      return (
-        <Row key={key} first={i === 0} icon="GitMerge" iconColor={c.statusWarning} title={strong(holdTitle(e))} meta={tagged(holdMeta(e))} right={open} />
-      );
-    }
-    if (it.kind === "noVerdict") {
-      return (
-        <Row key={key} first={i === 0} icon="CircleDashed" title={strong(`PR #${it.pr} has no verdict and no verifier`)}
-          meta={tagged([it.waiting ? `Verifier queued: ${it.waiting}` : "The engine starts one at the next free slot", verifier ? `verifier ${verifier.active}/${verifier.max} busy` : null, it.since ? ago(it.since, now) : null].filter(Boolean).join(" · "))}
-          right={<Btn kind="secondary" label="Start now" a11y={full ? "Every verifier slot is busy; the engine starts it at the next free slot" : `Start a verifier for PR #${it.pr} now`} disabled={!!busy || full}
-            onPress={() => void a.act(key, () => tick({ repo }), `The engine starts a verifier for PR #${it.pr} at its next tick`)} />} />
-      );
-    }
-    return (
-      <Row key={key} first={i === 0} icon="Eye" title={strong(`PR #${it.pr} Verdict:Pass${it.head ? ` at ${it.head}` : ""}`)} meta={tagged(`${it.title ? `${it.title} · ` : ""}waits for your approval`)} right={open} />
-    );
-  };
-  return (
-    <View style={{ gap: space[2] }}>
-      <Title text="Needs you" count={items.length} />
-      {errors.map((s) => <InlineError key={s.repo} text={`Couldn't read what waits${multi ? ` in ${s.repo}` : ""}: ${s.error}`} />)}
-      {items.length ? (
-        <Group>
-          {shown.map(row)}
-          {shown.length < items.length ? (
-            <Row onPress={() => setMore(true)} label="Show every item">
-              <Meta text={`${items.length - shown.length} more · ${items.slice(shown.length).map(({ it: x }) => (x.kind === "noVerdict" ? `PR #${x.pr} no verdict` : x.kind === "mergeHold" ? `PR #${x.entry.pr} held` : x.kind === "review" ? `PR #${x.pr} to approve` : x.kind === "decision" ? x.decision.id : "permission")).join(", ")}`} />
-            </Row>
-          ) : null}
-        </Group>
-      ) : null}
-    </View>
-  );
-}
-
-// The run state pill: word plus icon; waiting and running take client/tint.ts families.
-export function StatePill({ state, run }: { state: string; run?: RunRow | null }) {
+// The run state pill: word plus icon; waiting and running take client/tint.ts families. The frame keeps its place when the state
+// changes: its tone eases to the new one and the old text and icon cross-fade into the new (instant under reduce motion). The
+// accessible label names the new state at once.
+type PillLook = { word: string; icon: string; fg: string; dot: string; border: string; bg: string };
+function usePillLook(state: string, run?: RunRow | null): PillLook {
   const { c, base } = useUi();
   const pill = runPill(state, run);
   const tone = pill.family ? cachedTone(base, stateFamily(pill.family)) : null;
   const fg = pill.outline ? c[pill.outline] : tone ? c.foreground : c.foregroundMuted;
+  return { word: pill.word, icon: pill.icon, fg, dot: tone ? tone.dot : fg, border: pill.outline ? c[pill.outline] : tone ? tone.border : "transparent", bg: tone ? tone.chip : pill.outline ? c.surface0 : c.surface2 };
+}
+const pillSame = (a: PillLook, b: PillLook) => a.word === b.word && a.icon === b.icon && a.fg === b.fg && a.dot === b.dot && a.border === b.border && a.bg === b.bg;
+function PillContent({ look }: { look: PillLook }) {
   return (
-    <View accessibilityLabel={`State: ${pill.word}`} style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 4, height: 24, paddingHorizontal: 8, borderRadius: 4, borderWidth: 1,
-      borderColor: pill.outline ? c[pill.outline] : tone ? tone.border : "transparent", backgroundColor: tone ? tone.chip : pill.outline ? c.surface0 : c.surface2 }}>
-      <Icon name={pill.icon} size={12} color={tone ? tone.dot : fg} />
-      <Text style={{ fontSize: 12, fontWeight: "600", color: fg }}>{pill.word}</Text>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+      <Icon name={look.icon} size={12} color={look.dot} />
+      <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: look.fg }}>{look.word}</Text>
     </View>
   );
 }
+export function StatePill({ state, run }: { state: string; run?: RunRow | null }) {
+  const { reduceMotion } = useUi();
+  const look = usePillLook(state, run);
+  const [shown, setShown] = useState<{ cur: PillLook; prev: PillLook | null }>({ cur: look, prev: null });
+  const t = useAnimatedValue(1);
+  if (!pillSame(shown.cur, look)) setShown({ cur: look, prev: reduceMotion ? null : shown.cur });
+  const moving = shown.prev !== null;
+  useLayoutEffect(() => {
+    if (!moving) return;
+    t.setValue(0); // before paint, so the new state never shows at full opacity for a frame
+    Animated.timing(t, { toValue: 1, duration: exitMs("glide"), useNativeDriver: false }).start(({ finished }) => finished && setShown((s) => ({ ...s, prev: null })));
+    return () => t.stopAnimation();
+  }, [shown.cur, moving, t]);
+  const { cur, prev } = shown;
+  const from = prev ?? cur;
+  return (
+    <Animated.View accessible accessibilityLabel={`State: ${look.word}`} style={{ alignSelf: "flex-start", height: 24, paddingHorizontal: space[2], borderRadius: radius.control - 4, borderWidth: 1, justifyContent: "center",
+      borderColor: t.interpolate({ inputRange: [0, 1], outputRange: [from.border, cur.border] }), backgroundColor: t.interpolate({ inputRange: [0, 1], outputRange: [from.bg, cur.bg] }) }}>
+      <View>
+        <Animated.View style={{ opacity: prev ? t : 1 }}><PillContent look={cur} /></Animated.View>
+        {prev ? (
+          // The old copy is hidden from assistive tech. A zero-height twin keeps the frame as wide as the wider word while it fades, so it stays in place.
+          <>
+            <View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none" style={{ height: 0, overflow: "hidden" }}><PillContent look={prev} /></View>
+            <Animated.View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none"
+              style={{ position: "absolute", left: 0, top: 0, opacity: t.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }) }}><PillContent look={prev} /></Animated.View>
+          </>
+        ) : null}
+      </View>
+    </Animated.View>
+  );
+}
 
-// A provider's initials in a circle, outlined by the run's state (lost runs dashed), as the agent avatars (2.6).
+// A provider's initials in a circle, outlined by the run's state (lost runs dashed), as the agent avatars (2.6). Only a running
+// run gets the breathing ring (the same RunningRing as the agents), which is static under reduce motion.
 function RunAvatar({ r }: { r: RunRow }) {
   const { c } = useUi();
   const name = (r.provider ?? "?").split(":")[0];
@@ -736,8 +637,11 @@ function RunAvatar({ r }: { r: RunRow }) {
   const pill = runPill(r.state);
   const color = pill.outline ? c[pill.outline] : pill.family === "blocked" ? c.statusDanger : pill.family === "working" ? c.statusSuccess : c.border;
   return (
-    <View style={{ width: 28, height: 28, borderRadius: 14, borderWidth: 1.5, borderStyle: r.state === "lost" ? "dashed" : "solid", borderColor: color, alignItems: "center", justifyContent: "center", backgroundColor: c.surface0 }}>
-      <Text style={{ fontSize: 12, fontWeight: "600", color: c.foreground }}>{initials}</Text>
+    <View style={{ width: 28, height: 28, margin: space[1] }}>
+      {r.state === "running" ? <RunningRing size={28} radius={{ borderTopLeftRadius: 14, borderTopRightRadius: 14, borderBottomLeftRadius: 14, borderBottomRightRadius: 14 }} color={color} /> : null}
+      <View style={{ width: 28, height: 28, borderRadius: 14, borderWidth: 1.5, borderStyle: r.state === "lost" ? "dashed" : "solid", borderColor: color, alignItems: "center", justifyContent: "center", backgroundColor: c.surface0 }}>
+        <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground }}>{initials}</Text>
+      </View>
     </View>
   );
 }
@@ -746,68 +650,74 @@ const runTitle = (r: RunRow) => `${r.role} · ${refText(r.ref, r.role)}`;
 const runSub = (r: RunRow) => r.note ?? r.result?.summary ?? (r.delivery?.lastError ? `no report: ${r.delivery.lastError}` : "");
 const runAge = (r: RunRow, now: number) => ago(r.times.started ?? r.times.admitted ?? null, now).replace(" ago", "");
 
-// Runs (9.3.2): a table like Stats By role; two-line rows on compact.
+// One run row inside the presence list: it glides in when the feed adds the run and fades out on the exit curve when the feed
+// drops it; a leaving row cannot be pressed.
+function RunPresence({ leaving, fresh, onGone, onSettled, children }: { leaving: boolean; fresh: boolean; onGone(): void; onSettled(): void; children: ReactNode }) {
+  const { reduceMotion } = useUi();
+  const style = useRowMotion({ leaving, fresh, reduceMotion, onGone, onSettled });
+  return <Animated.View pointerEvents={leaving ? "none" : "auto"} accessibilityElementsHidden={leaving} style={style}>{children}</Animated.View>;
+}
+
+// Runs (9.3.2): a table like Stats By role; two-line rows on compact. Only a run the feed adds or drops animates.
 function Runs({ data, me, onOpen }: { data: RunRow[] | null; me: string | null; onOpen(r: RunRow): void }) {
   const { c, compact } = useUi();
   const [filter, setFilter] = useState<RunFilter>("active");
   const now = useNow(1000);
-  if (!data) return <View style={{ gap: 8 }}><Title text="Runs" /><Skeleton h={132} r={radius.panel} /></View>;
+  const shown = useMemo(() => (data ? filterRuns(data, filter) : []), [data, filter]);
+  const { shown: rows, gone, settled } = usePresence(shown, (r) => r.run, !data, filter);
+  if (!data) return <View style={{ gap: space[2] }}><Title text="Runs" /><Skeleton h={132} r={radius.panel} /></View>;
   const count = (f: RunFilter) => filterRuns(data, f).length;
-  const label = (f: RunFilter) => (f === "active" ? `Active ${count(f)}` : f === "attention" ? `Needs attention ${count(f)}` : "All · 24 h");
-  const shown = filterRuns(data, filter);
+  const label = (f: RunFilter) => (f === "active" ? `Active ${count(f)}` : f === "attention" ? `${compact ? "Attention" : "Needs attention"} ${count(f)}` : compact ? "All" : "All · 24 h");
   const pills = (
-    <View accessibilityRole="radiogroup" accessibilityLabel="Show runs" style={{ flexDirection: "row", backgroundColor: c.surface2, borderRadius: 8, padding: 2 }}>
-      {RUN_FILTERS.map((f) => {
-        const on = f === filter;
-        return (
-          <Pressable key={f} accessibilityRole="radio" aria-checked={on} accessibilityState={{ checked: on }} onPress={() => setFilter(f)} hitSlop={{ top: 6, bottom: 6 }}
-            style={{ height: 28, paddingHorizontal: compact ? 8 : 12, borderRadius: 6, borderWidth: 1, justifyContent: "center", borderColor: on ? c.border : "transparent", backgroundColor: on ? c.surface0 : "transparent" }}>
-            <Text style={{ fontSize: 13, fontWeight: on ? "600" : "500", color: on ? c.foreground : c.foregroundMuted, fontVariant: TABULAR }}>{compact && f === "attention" ? `Attention ${count(f)}` : label(f)}</Text>
-          </Pressable>
-        );
-      })}
+    <View style={{ width: compact ? undefined : 400 }}>
+      <Segmented<RunFilter> a11y="Show runs" value={filter} onChange={setFilter} options={RUN_FILTERS.map((f): { value: RunFilter; label: string } => ({ value: f, label: label(f) }))} />
     </View>
   );
-  const head = (t: string, flex: number) => <Text style={{ flex, fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{t}</Text>;
+  const head = (t: string, flex: number) => <Text style={{ flex, fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{t}</Text>;
   return (
-    <View style={{ gap: 8 }}>
+    <View style={{ gap: space[2] }}>
       <Title text="Runs" count={shown.length} right={compact ? null : pills} />
       {compact ? pills : null}
-      {!shown.length ? <Text style={{ fontSize: 13, color: c.foregroundMuted }}>{filter === "attention" ? "No run needs attention." : filter === "active" ? "No run is active." : "No runs in the last 24 hours."}</Text> : (
+      {!rows.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{filter === "attention" ? "No run needs attention." : filter === "active" ? "No run is active." : "No runs in the last 24 hours."}</Text> : (
         <Group>
           {compact ? null : (
-            <View style={{ flexDirection: "row", gap: 12, paddingHorizontal: 16, paddingVertical: 8, paddingLeft: 56 }}>
+            <View style={{ flexDirection: "row", gap: space[3], paddingHorizontal: space[4], paddingVertical: space[2], paddingLeft: space[4] + 36 + space[3] }}>
               {head("Run", 3)}{head("Provider", 2)}{head("State", 2)}{head("Age", 1)}{head("Started by", 1.4)}
             </View>
           )}
-          {shown.map((r, i) => (
-            <Row key={r.run} first={compact && i === 0} onPress={() => onOpen(r)} label={`${runTitle(r)}, ${runPill(r.state, r).word}. Open details`}>
-              {compact ? (
-                <View style={{ flexDirection: "row", gap: 12, alignItems: "center" }}>
-                  <RunAvatar r={r} />
-                  <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                      <Text numberOfLines={1} style={{ flex: 1, fontSize: 14, fontWeight: "600", color: c.foreground }}>{runTitle(r)}</Text>
-                      <StatePill state={r.state} run={r} />
+          {rows.map((e, i) => {
+            const r = e.item;
+            return (
+              <RunPresence key={e.key} leaving={e.leaving} fresh={e.fresh} onGone={() => gone(e.key)} onSettled={() => settled(e.key)}>
+                <Row first={compact && i === 0} onPress={e.leaving ? undefined : () => onOpen(r)} label={`${runTitle(r)}, ${runPill(r.state, r).word}. Open details`}>
+                  {compact ? (
+                    <View style={{ flexDirection: "row", gap: space[3], alignItems: "center" }}>
+                      <RunAvatar r={r} />
+                      <View style={{ flex: 1, gap: space[1], minWidth: 0 }}>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+                          <Text numberOfLines={1} style={{ flex: 1, fontSize: type.title.fontSize, fontWeight: "600", color: c.foreground }}>{runTitle(r)}</Text>
+                          <StatePill state={r.state} run={r} />
+                        </View>
+                        <Meta text={[r.queueReason?.detail, r.provider, r.model, runAge(r, now), startedByText(r, me)].filter(Boolean).join(" · ")} />
+                      </View>
                     </View>
-                    <Meta text={[r.queueReason?.detail, r.provider, r.model, runAge(r, now), startedByText(r, me)].filter(Boolean).join(" · ")} />
-                  </View>
-                </View>
-              ) : (
-                <View style={{ flexDirection: "row", gap: 12, alignItems: "center" }}>
-                  <RunAvatar r={r} />
-                  <View style={{ flex: 3, minWidth: 0 }}>
-                    <Text numberOfLines={1} style={{ fontSize: 14, fontWeight: "600", color: c.foreground }}>{runTitle(r)}</Text>
-                    {runSub(r) ? <Text numberOfLines={1} style={{ fontSize: 12, color: c.foregroundMuted }}>{runSub(r)}</Text> : null}
-                  </View>
-                  <Text numberOfLines={1} style={{ flex: 2, fontSize: 13, color: c.foregroundMuted }}>{[r.provider, r.model].filter(Boolean).join(" · ")}</Text>
-                  <View style={{ flex: 2 }}><StatePill state={r.state} run={r} /></View>
-                  <Text style={{ flex: 1, fontSize: 13, color: c.foregroundMuted, fontVariant: TABULAR }}>{runAge(r, now)}</Text>
-                  <Text numberOfLines={1} style={{ flex: 1.4, fontSize: 13, color: c.foregroundMuted }}>{startedByText(r, me)}</Text>
-                </View>
-              )}
-            </Row>
-          ))}
+                  ) : (
+                    <View style={{ flexDirection: "row", gap: space[3], alignItems: "center" }}>
+                      <RunAvatar r={r} />
+                      <View style={{ flex: 3, minWidth: 0 }}>
+                        <Text numberOfLines={1} style={{ fontSize: type.title.fontSize, fontWeight: "600", color: c.foreground }}>{runTitle(r)}</Text>
+                        {runSub(r) ? <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{runSub(r)}</Text> : null}
+                      </View>
+                      <Text numberOfLines={1} style={{ flex: 2, fontSize: type.body.fontSize, color: c.foregroundMuted }}>{[r.provider, r.model].filter(Boolean).join(" · ")}</Text>
+                      <View style={{ flex: 2 }}><StatePill state={r.state} run={r} /></View>
+                      <Text style={{ flex: 1, fontSize: type.body.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{runAge(r, now)}</Text>
+                      <Text numberOfLines={1} style={{ flex: 1.4, fontSize: type.body.fontSize, color: c.foregroundMuted }}>{startedByText(r, me)}</Text>
+                    </View>
+                  )}
+                </Row>
+              </RunPresence>
+            );
+          })}
         </Group>
       )}
     </View>
@@ -852,54 +762,54 @@ function RunSheet(p: { repo: string; run: RunRow | null; me: string | null; a: A
   const del = r?.delivery;
   const checked = Array.isArray(del?.checked) ? (del!.checked as unknown[]).map(String).join(" · ") : null;
   return (
-    <Sheet title={r ? runTitle(r) : "Run"} open={!!r} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ gap: 12 }}>
+    <Sheet title={r ? runTitle(r) : "Run"} open={!!r} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ gap: space[3] }}>
       {r ? (
         <>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
             <RunAvatar r={r} />
-            <View style={{ flex: 1 }}><Text selectable style={{ fontFamily: MONO, fontSize: 12, color: c.foregroundMuted }}>{`run ${r.run} · ${[r.provider, r.model].filter(Boolean).join(" · ")} · attempt ${r.attempt} · started by ${startedByText(r, p.me)} ${runAge(r, now)} ago`}</Text></View>
+            <View style={{ flex: 1 }}><Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{`run ${r.run} · ${[r.provider, r.model].filter(Boolean).join(" · ")} · attempt ${r.attempt} · started by ${startedByText(r, p.me)} ${runAge(r, now)} ago`}</Text></View>
             <StatePill state={r.state} run={r} />
           </View>
-          <View style={{ gap: 4 }}>
+          <View style={{ gap: space[1] }}>
             {shown?.error ? <InlineError text={`Couldn't read the run: ${shown.error}`} /> : !shown?.data ? <Skeleton h={56} /> :
               shown.data.events.filter((e) => e.kind !== "run.update").map((e, i) => (
-                <View key={i} style={{ flexDirection: "row", gap: 12 }}>
-                  <Text style={{ width: 44, fontFamily: MONO, fontSize: 12, color: c.foregroundMuted }}>{e.at ? clock(e.at, now) : ""}</Text>
-                  <Text selectable style={{ flex: 1, fontSize: 13, color: e.to && ["lost", "no_report", "failed"].includes(e.to) ? c.statusDanger : c.foreground }}>{eventText(e)}</Text>
+                <View key={i} style={{ flexDirection: "row", gap: space[3] }}>
+                  <Text style={{ width: 44, fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{e.at ? clock(e.at, now) : ""}</Text>
+                  <Text selectable style={{ flex: 1, fontSize: type.body.fontSize, color: e.to && ["lost", "no_report", "failed"].includes(e.to) ? c.statusDanger : c.foreground }}>{eventText(e)}</Text>
                 </View>
               ))}
           </View>
           {del || ["lost", "no_report"].includes(r.state) ? (
-            <Text selectable style={{ fontSize: 12, color: needsAttention(r) ? c.statusDanger : c.foregroundMuted }}>
+            <Text selectable style={{ fontSize: type.meta.fontSize, color: needsAttention(r) ? c.statusDanger : c.foregroundMuted }}>
               Delivery: {del?.source ? `report from ${del.source}` : "no report yet"}{checked ? ` · checked ${checked}` : ""}{del?.lastError ? ` · ${del.lastError}` : ""}{del?.publishError ? ` · publish failed: ${del.publishError}` : ""}
             </Text>
           ) : null}
           {(del?.evidence ?? []).length ? (
-            <View style={{ gap: 2 }}>
-              <Text style={{ fontSize: 12, color: c.foregroundMuted }}>What its turns left behind (a turn that ends within seconds is usually the provider, not the task):</Text>
+            <View style={{ gap: space[1] }}>
+              <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>What its turns left behind (a turn that ends within seconds is usually the provider, not the task):</Text>
               {(del!.evidence ?? []).map((e, i) => (
-                <Text key={i} selectable style={{ fontSize: 12, fontFamily: MONO, color: c.foreground }}>
+                <Text key={i} selectable style={{ fontSize: type.meta.fontSize, fontFamily: MONO, color: c.foreground }}>
                   {`${e.seconds != null ? `${e.seconds} s` : "?"} · ${e.text ? `“${e.text}”` : "no last message"}${e.error ? ` · ${e.error}` : ""}`}
                 </Text>
               ))}
             </View>
           ) : null}
           {canHandOff(r) ? (
-            <View style={{ gap: 6 }}>
-              <Text style={{ fontSize: 13, color: c.foregroundMuted }}>
+            <View style={{ gap: space[2] }}>
+              <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>
                 {`Waiting for ${r.queueReason?.pool ?? r.provider ?? "its provider"} quota${r.queueReason?.resetsAt ? ` (resets ${clock(r.queueReason.resetsAt, now)})` : ""}. It resumes here by itself, or hand it off to a provider with quota:`}
               </Text>
               {(r.handoff ?? []).length ? (
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
                   {(r.handoff ?? []).map((t) => (
                     <Btn key={t.target} kind={t.available ? "secondary" : "quiet"} label={`Hand off to ${t.target}${t.available ? "" : " (no quota)"}`} a11y={`Hand off ${runTitle(r)} to ${t.target}`} disabled={!!p.a.busy}
                       onPress={() => void p.a.act(r.run, () => handoff({ repo: p.repo, run: r.run, to: t.target })).then((ok) => ok && p.onClose())} />
                   ))}
                 </View>
-              ) : <Text style={{ fontSize: 13, color: c.foregroundMuted }}>No other provider in the active profile.</Text>}
+              ) : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No other provider in the active profile.</Text>}
             </View>
           ) : null}
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
             {canRetry(r) ? <Btn kind="accent" label="Retry" a11y={`Retry ${runTitle(r)}`} disabled={!!p.a.busy} onPress={() => void p.a.act(r.run, () => retry({ repo: p.repo, run: r.run })).then((ok) => ok && p.onClose())} /> : null}
             {r.agentId && p.openAgent ? <Btn kind="secondary" label="Open conversation" a11y="Open the agent's conversation" onPress={() => { p.onClose(); p.openAgent!(r.agentId!); }} /> : null}
             {canCancel(r) ? (sure

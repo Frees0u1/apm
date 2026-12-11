@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { ciVersion, devVersion } from "../workflow/lib/devversion.mjs";
+import { ignore } from "../shared/ignore.mjs";
 
 const run = (cmd, args, cwd, stderr = "inherit") => execFileSync(cmd, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", stderr] }).trim();
 const root = run("git", ["rev-parse", "--show-toplevel"], process.cwd());
@@ -15,14 +16,14 @@ const git = (...a) => run("git", a, root);
 function localVersion(packageVersion, hash) {
   try {
     git("fetch", "--tags", "--quiet", "origin");
-  } catch {
-    // Offline: the tags this clone already has decide.
+  } catch (e) {
+    ignore("offline: the tags this clone already has decide", e);
   }
   let tag = null;
   try {
     tag = git("describe", "--tags", "--match", "v[0-9]*", "--exclude", "*-*", "--exclude", "*+*", "--exclude", "v*.*.*.*", "--abbrev=0", "HEAD");
-  } catch {
-    // No release tag reachable: count from the first commit.
+  } catch (e) {
+    ignore("no release tag reachable: count from the first commit", e);
   }
   const count = Number(git("rev-list", "--count", tag ? `${tag}..HEAD` : "HEAD"));
   const version = devVersion({ tag, packageVersion, count, hash });

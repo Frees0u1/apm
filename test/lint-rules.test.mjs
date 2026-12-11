@@ -9,6 +9,8 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { ESLint } from "eslint";
 import { ignore } from "../shared/ignore.mjs";
+import { MAX_LINES, MAX_LINES_PINS } from "../eslint.config.mjs";
+import { countLines } from "../eslint/rules/max-lines.mjs";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const eslint = new ESLint({ cwd: repo });
@@ -92,6 +94,41 @@ test("the catch rule did not replace the other restrictions of its block", async
   assert.ok(silent(shared).length >= 1);
 });
 
+const ENGINE_FILE = "workflow/lib/engine/x.mjs";
+const waits = (ms) => ms.filter((m) => /engine never waits/.test(m.message));
+
+test("engine files fail lint on timers, Atomics.wait and timers imports; the message names the owners", async () => {
+  const cases = [
+    "setTimeout(f, 1);\n",
+    "setInterval(f, 1);\n",
+    "setImmediate(f);\n",
+    "globalThis.setTimeout(f, 1);\n",
+    "Atomics.wait(a, 0, 0, 5);\n",
+    "await new Promise((r) => setTimeout(r, 10));\n",
+    'import { setTimeout as sleep } from "node:timers/promises";\nsleep(1);\n',
+  ];
+  for (const code of cases) {
+    const ms = waits(await messages(code, ENGINE_FILE));
+    assert.ok(ms.length >= 1, code);
+    assert.match(ms[0].message, /server\/engine-host\.ts/);
+    assert.match(ms[0].message, /locked\(\) from workflow\/lib\/engine\/store\.mjs/);
+  }
+});
+
+test("Atomics.wait is allowed only inside locked() of the engine store", async () => {
+  const inLocked = "function locked(p, fn) {\n  Atomics.wait(a, 0, 0, 5);\n  return fn();\n}\n";
+  assert.deepEqual(waits(await messages(inLocked, "workflow/lib/engine/store.mjs")), []);
+  const elsewhere = "function other() {\n  Atomics.wait(a, 0, 0, 5);\n}\n";
+  assert.ok(waits(await messages(elsewhere, "workflow/lib/engine/store.mjs")).length >= 1);
+});
+
+test("the timer rule is limited to the engine and keeps the other engine restrictions", async () => {
+  assert.deepEqual(waits(await messages("setTimeout(f, 1);\n", "workflow/lib/x.mjs")), []);
+  const ms = await messages('console.log(1);\nimport fs from "fs";\nfs.x;\n', ENGINE_FILE);
+  assert.ok(ms.some((m) => /console\.log/.test(m.message)));
+  assert.ok(ms.some((m) => /node: prefix/.test(m.message)));
+});
+
 test("ignore() needs a reason, is silent by default and writes to stderr under APM_DEBUG", () => {
   for (const bad of ["", "  ", undefined, 3]) assert.throws(() => ignore(bad, new Error("x")), TypeError);
   const lines = [];
@@ -153,4 +190,69 @@ test("suppressions ratchet: recorded site passes, a new one and a stale entry fa
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// File-size ratchet (apm/max-lines): a limit for every source file, a pin for each file that was over it.
+const sizeMessages = async (code, file) => (await messages(code, file)).filter((m) => m.ruleId === "apm/max-lines");
+const lines = (n) => "// filler\n".repeat(n);
+
+test("max-lines: a new source file over the limit fails and says to split it; at the limit it passes", async () => {
+  const over = await sizeMessages(lines(MAX_LINES + 1), "workflow/lib/x.mjs");
+  assert.equal(over.length, 1);
+  assert.match(over[0].message, /Split it by responsibility/);
+  assert.deepEqual(await sizeMessages(lines(MAX_LINES), "workflow/lib/x.mjs"), []);
+});
+
+test("max-lines: a pinned file may not grow past its pin", async () => {
+  const pin = MAX_LINES_PINS["bin/apm-flow.mjs"];
+  assert.equal((await sizeMessages(lines(pin + 1), "bin/apm-flow.mjs")).length, 1);
+  assert.deepEqual(await sizeMessages(lines(pin), "bin/apm-flow.mjs"), []);
+});
+
+test("max-lines: test files have no limit", async () => {
+  assert.deepEqual(await sizeMessages(lines(1500), "test/x.test.mjs"), []);
+});
+
+test("max-lines: countLines equals wc -l", () => {
+  assert.equal(countLines(""), 0);
+  assert.equal(countLines("a"), 1);
+  assert.equal(countLines("a\n"), 1);
+  assert.equal(countLines("a\nb\n"), 2);
+});
+
+for (const [file, pin] of Object.entries(MAX_LINES_PINS)) {
+  test(`max-lines: the pin for ${file} is not above its length`, () => {
+    const full = path.join(repo, file);
+    assert.ok(fs.existsSync(full), `${file} is pinned but missing: remove its pin in eslint.config.mjs`);
+    const actual = countLines(fs.readFileSync(full, "utf8"));
+    assert.ok(pin <= actual, `${file} has ${actual} lines, its pin is ${pin}: lower its pin in eslint.config.mjs`);
+    assert.ok(pin > MAX_LINES, `${file} is under ${MAX_LINES} lines: delete its pin in eslint.config.mjs`);
+  });
+}
+
+const restricted = (ms) => ms.filter((m) => m.ruleId === "@typescript-eslint/no-restricted-imports" || m.ruleId === "no-restricted-syntax");
+
+test("engine backends import only models.mjs from workflow/lib/engine", async () => {
+  const file = "workflow/lib/engine/backends/x.mjs";
+  for (const spec of ["../runs.mjs", "../backend.mjs", "../store.mjs"]) {
+    const ms = restricted(await messages(`import { a } from "${spec}";\nexport { a };\n`, file));
+    assert.ok(ms.some((m) => /only \.\.\/models\.mjs/.test(m.message)), spec);
+  }
+  assert.deepEqual(restricted(await messages('import { a } from "../models.mjs";\nexport { a };\n', file)), []);
+  assert.deepEqual(restricted(await messages('import { a } from "../../../../server/paseo-connect.mjs";\nexport { a };\n', file)), []);
+  assert.deepEqual(restricted(await messages('import { a } from "./runs.mjs";\nexport { a };\n', "workflow/lib/engine/x.mjs")), []);
+});
+
+test("broker.mjs and policy.mjs do no IO: no fs, child_process, os or process, and console.log still fails", async () => {
+  for (const file of ["workflow/lib/broker.mjs", "workflow/lib/policy.mjs"]) {
+    for (const spec of ["node:fs", "node:child_process", "node:os"]) {
+      const ms = restricted(await messages(`import x from "${spec}";\nexport { x };\n`, file));
+      assert.ok(ms.some((m) => /do no IO/.test(m.message) && /hostContext/.test(m.message)), `${file} ${spec}`);
+    }
+    assert.ok(restricted(await messages('import x from "fs";\nexport { x };\n', file)).length >= 1);
+    assert.ok(restricted(await messages("export const h = process.env.HOME;\n", file)).some((m) => /do no IO/.test(m.message)));
+    assert.ok(restricted(await messages("console.log(1);\n", file)).some((m) => /console\.log/.test(m.message)));
+    assert.deepEqual(restricted(await messages('import path from "node:path";\nexport const p = path.join("a", "b");\n', file)), []);
+  }
+  assert.deepEqual(restricted(await messages('import os from "node:os";\nexport const h = os.homedir();\n', "workflow/lib/engine/permissions.mjs")), []);
 });

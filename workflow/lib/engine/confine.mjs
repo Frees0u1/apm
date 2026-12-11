@@ -7,11 +7,10 @@
 // there; a rule of the overseer alone (no `git push`, no edits) would block every worker.
 import fs from "node:fs";
 import path from "node:path";
+import { ignore } from "../../../shared/ignore.mjs";
 import { placeholderValues } from "../agysettings.mjs";
 import { compile, POLICY_ROLES } from "../policy.mjs";
-
-// provider -> the settings file in the worktree.
-export const LOCAL_SETTINGS = { claude: ".claude/settings.local.json", codebuddy: ".codebuddy/settings.local.json" };
+import { providerFor } from "../providers/index.mjs";
 
 // A linked worktree has a `.git` file pointing at the shared git directory; the primary checkout has a `.git` directory.
 function isLinkedWorktree(cwd) {
@@ -33,7 +32,7 @@ function sharedDeny(config, provider, deny, cwd) {
 // replaced, so a worktree reused by another role never keeps the previous role's rules). Returns { file, problems } or null when the provider has no such file or the policy
 // does not compile. Never throws: a worktree that cannot be written costs only the first layer.
 export function confineWorktree(config, r, cwd) {
-  const rel = LOCAL_SETTINGS[r.provider];
+  const rel = providerFor(r.provider)?.localProfile.worktreeFile;
   if (!rel || !cwd || !fs.existsSync(path.join(cwd, ".git"))) return null;
   try {
     const out = compile(config, r.role, r.provider, placeholderValues(config, cwd));
@@ -43,8 +42,15 @@ export function confineWorktree(config, r, cwd) {
     const file = path.join(cwd, rel);
     let cur = {};
     try {
-      cur = JSON.parse(fs.readFileSync(file, "utf8"));
-    } catch {}
+      // A blank file holds no keys, so it counts as empty like a missing one.
+      const text = fs.readFileSync(file, "utf8");
+      if (text.trim()) cur = JSON.parse(text);
+    } catch (e) {
+      // Only a missing file counts as empty settings. An unreadable or invalid one is returned as a problem by the outer
+      // catch and left untouched: overwriting it would silently drop every key the user keeps there (env.PATH, say).
+      if (e?.code !== "ENOENT") throw new Error(`cannot read ${rel}: ${e?.message || e}`);
+      ignore("no settings file yet: start from empty settings", e);
+    }
     const next = { ...cur, permissions: { ...cur.permissions, allow: out.settings.permissions.allow, deny } };
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`);

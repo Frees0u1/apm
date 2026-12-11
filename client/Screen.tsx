@@ -11,7 +11,7 @@ import {
 } from "react-native";
 import {
   acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardSettingsDirty, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_STATES, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, importLegacy, inboxItems, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, moveIssue, prSummary, repoName,
-  repoFormats, repoWorkflows, requestProviders, runGet, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, webhookDirty, webhookNewSecret, webhookScopes, webhookSetupCommand, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type RepoEngineSnapshot, type Settings, type StatsWindow,
+  repoFormats, repoWorkflows, requestProviders, runGet, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, webhookDirty, webhookNewSecret, webhookScopes, webhookSetupCommand, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type Settings, type StatsWindow,
 } from "../shared/contracts";
 import { applied, prActKey, type PrAct, type PrList } from "./prAction";
 import { alreadyRunningDescription, waitForRunAgent, type AlreadyRunningTarget } from "./startWorkFlow";
@@ -19,7 +19,9 @@ import { Draggable, DropZone } from "./dnd";
 import { moveDirection, recordTravel, reduced, springTo, useAnimatedValue, useCardMotion, useEnter, useFlowScroll, usePresence, useReduceMotion, useViewEnter, type Entry } from "./motion";
 import { Banner, Btn, Chip, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Segmented, SettingGroup, SettingInput, SettingRow, Sheet, signedOut, Switch, Tabs, TABULAR, UiContext, useUi, type Ui, Press, Card, Skeleton, Empty, Slot } from "./kit";
 import { ApmSettingsTab } from "./ApmSettings";
-import { ApmView, EngineChip, NeedsYou, useCollapsed, useRepoEngineSnapshot } from "./Apm";
+import { ApmView, EngineChip, useCollapsed } from "./Apm";
+import { NeedsYou } from "./NeedsYou";
+import { RepoEnginesContext, RepoEnginesProvider } from "./RepoEngines";
 import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
 
 import { cleanCheckouts, PrAgents, refreshStats, StatsSettings, StatsView, usePrAgents } from "./Stats";
@@ -315,48 +317,6 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; prs: Pr[]; settin
 
 const NONE = "__none__";
 const ISSUE_START = ["apm", "issue-start"];
-
-// Per-repository engine snapshot for Tasks cards (Start now refusal reasons, Working run lookup, Blocked engine waits).
-// Shares the same cached `engine panel --json` read as EngineChip on the server (server/apm.ts).
-const RepoEnginesContext = createContext<Map<string, RepoEngineSnapshot>>(new Map());
-
-function RepoEngineSub({ repo, onUpdate }: { repo: string; onUpdate(repo: string, snap: RepoEngineSnapshot): void }) {
-  const snap = useRepoEngineSnapshot(repo);
-  useEffect(() => {
-    onUpdate(repo, snap);
-  }, [repo, snap.status, snap.inbox, snap.inboxError, snap.runs, snap.runtime, onUpdate]); // eslint-disable-line react-hooks/exhaustive-deps -- snap is a new object each render; its fields are listed
-  return null;
-}
-
-function RepoEnginesProvider({ repos, children }: { repos: string[]; children: ReactNode }) {
-  const [map, setMap] = useState<Map<string, RepoEngineSnapshot>>(() => new Map());
-  const repoKey = repos.map((r) => r.toLowerCase()).join("\0");
-  // Snapshots of repositories that left the list are dropped (adjusted during render).
-  const keep = new Set(repoKey ? repoKey.split("\0") : []);
-  let stale = false;
-  for (const k of map.keys()) if (!keep.has(k)) { stale = true; break; }
-  if (stale) {
-    const next = new Map<string, RepoEngineSnapshot>();
-    for (const [k, v] of map) if (keep.has(k)) next.set(k, v);
-    setMap(next);
-  }
-  const onUpdate = useMemo(() => (repo: string, snap: RepoEngineSnapshot) => {
-    const k = repo.toLowerCase();
-    setMap((prev) => {
-      const cur = prev.get(k);
-      if (cur && cur.status === snap.status && cur.inbox === snap.inbox && cur.inboxError === snap.inboxError && cur.runs === snap.runs && cur.runtime === snap.runtime) return prev;
-      const next = new Map(prev);
-      next.set(k, snap);
-      return next;
-    });
-  }, []);
-  return (
-    <RepoEnginesContext.Provider value={map}>
-      {repos.map((r) => <RepoEngineSub key={r} repo={r} onUpdate={onUpdate} />)}
-      {children}
-    </RepoEnginesContext.Provider>
-  );
-}
 
 function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: string; onPick(k: string): void; openAgent?: (agentId: string) => void; prs: Pr[]; onOpenReview(pr: Pr | null): void }) {
   const toast = useToast();
@@ -1241,8 +1201,6 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   const own = pr.mine;
   const design = pr.draft;
   const [confirmSha, setConfirmSha] = useState<string | null>(null);
-  // Set once the action went through: the sheet shows a settled check for a moment, then closes.
-  const [done, setDone] = useState<string | null>(null);
   // A PR that dropped out of the list is shown as last seen, without an action: its head may have moved or it may be merged.
   const sum = useQuery({ queryKey: ["apm", "summary", pr.repo, pr.number, pr.headSha], queryFn: () => summarize({ repo: pr.repo, number: pr.number }) });
   const agents = usePrAgents(pr.repo, pr.number, true);
@@ -1258,8 +1216,9 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
     onMutate: ({ kind, headSha }: PrAct) => applied.add({ ...pr, headSha }, kind),
     onSuccess: (_, { kind }) => {
       const text = kind === "accept" ? `Accepted #${pr.number}, now ready for review` : kind === "own" ? `Commented ${selfApprove} on #${pr.number}` : `Approved #${pr.number}`;
+      // The toast is the one place for the result; the sheet closes instead of repeating it.
       toast.show(text, { variant: "success" });
-      setDone(text);
+      onClose();
     },
     onError: (e) => {
       applied.drop(pr);
@@ -1298,98 +1257,88 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   // The pill takes its own state's tone, not the section's: a revised PR in To review still reads as Working.
   const pillTone = toneFor(stateFamily(pill, pr.blocked ? pill : null));
   const stage = stageOf(pr);
-  // The confirm grows from the pressed button on `glide`: its notice enters with it, and the sheet settles on a check after success.
+  // The confirm grows from the pressed button on `glide`: its notice enters with it.
   const noticeShown = confirming && confirm.warning;
   const notice = useEnter(noticeShown, { reduceMotion });
-  const settle = useAnimatedValue(0);
-  useEffect(() => {
-    if (done === null) return;
-    if (reduced("scale", reduceMotion)) settle.setValue(1);
-    else springTo(settle, 1, "pop");
-    const t = setTimeout(onClose, reduceMotion ? 300 : 800);
-    return () => clearTimeout(t);
-  }, [done]); // eslint-disable-line react-hooks/exhaustive-deps -- runs once, when the action succeeded
   const facts: { label: string; value: ReactNode }[] = [
     { label: "Checks", value: <ChecksChip pr={pr} /> },
     ...(verdictShown(pr) ? [{ label: "Verifier", value: <VerdictChip pr={pr} /> }] : []),
     ...(sum.data ? [{ label: "Changes", value: <Text style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{sum.data.stats}</Text> }] : []),
   ];
 
+  // The action row, the confirm step's notice and a failure sit in the footer, outside the scroll area, so confirming
+  // and retrying never need a scroll.
+  const footer = (
+    <>
+      {failed ? <InlineError text={stale ? (failed.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(failed.error)} onRetry={stale ? undefined : () => mut.mutate(failed.variables)} /> : null}
+      {notice.mounted && confirm.warning ? (
+        <Animated.View accessibilityRole="alert" style={[notice.style, { backgroundColor: c.surface2, borderWidth: 1, borderColor: c.statusWarning, borderRadius: radius.control, paddingHorizontal: 10, paddingVertical: 8, gap: 4 }]}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Icon name="TriangleAlert" size={14} color={c.statusWarning} />
+            <Text style={{ flex: 1, fontSize: type.meta.fontSize, fontWeight: "600", color: c.statusWarning }}>{confirm.notice}</Text>
+          </View>
+          <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>
+            {confirm.comment ? <>Comments <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.comment}</Text> on commit <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.sha7}</Text></>
+              : <>Commit <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.sha7}</Text></>}
+          </Text>
+        </Animated.View>
+      ) : null}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: space[2] }}>
+        {pending || confirming ? null : (
+          <Btn kind="quiet" icon="Hand" disabled={manualMut.isPending}
+            label={manualMut.isPending ? "Saving…" : pr.manual ? "Hand back to APM" : "Take over manually"}
+            a11y={pr.manual ? `Hand PR #${pr.number} back to APM` : `Take over PR #${pr.number} manually`}
+            onPress={() => manualMut.mutate(!pr.manual)} />
+        )}
+        {pending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirmSha(null)} />
+          : <Btn kind="secondary" icon="ExternalLink" label="Open on GitHub" a11y={`Open PR #${pr.number} on GitHub`} onPress={() => open(pr.url)} />}
+        {canAct ? (
+          <Btn kind={confirming || pending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || pending ? undefined : "Check"} disabled={pending}
+            a11y={confirming ? confirm.confirmA11y : design ? `Accept design PR #${pr.number}` : `Approve PR #${pr.number}`}
+            label={pending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…" }[last!.variables!.kind]
+              : confirming ? (confirm.warning ? confirm.confirmLabel
+                : confirm.comment ? <>Comment <Text style={{ fontFamily: MONO }}>{confirm.comment}</Text></>
+                : <>{verb} <Text style={{ fontFamily: MONO }}>{confirm.sha7}</Text></>)
+              : verb}
+            onPress={() => { if (confirmSha !== null) mut.mutate({ kind: confirm.actionKind, headSha: confirmSha }); else { clearActErrors(qc, actKey); setConfirmSha(sha); } }} />
+        ) : null}
+      </View>
+    </>
+  );
+
   return (
-    <Sheet title={`${pr.title} ${refOf(pr, multi)}`} open onOpenChange={(o) => { if (!o && !pending) onClose(); }} contentContainerStyle={{ gap: space[4] }}>
-      {done !== null ? (
-        <View accessibilityRole="alert" style={{ alignItems: "center", gap: space[2], paddingVertical: space[6] }}>
-          <Animated.View style={{ transform: [{ scale: settle }], opacity: settle }}>
-            <Icon name="CircleCheck" size={40} color={c.statusSuccess} />
-          </Animated.View>
-          <Text style={{ fontSize: type.title.fontSize, fontWeight: type.title.fontWeight, color: c.foreground }}>{done}</Text>
-        </View>
-      ) : (
-        <>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
-            <AgentRow item={pr} refText={refOf(pr, multi)} />
-            <Meta label={`by ${pr.author}, updated ${age(pr.updatedAt)} ago`}>{pr.author} · {age(pr.updatedAt)}</Meta>
-            {pr.manual ? <ManualBadge /> : null}
-            {stage ? <StageChip label={stage} /> : null}
-            {pr.mine ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Your PR</Text> : null}
-            {pr.column === "review" && pr.changes ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>You requested changes</Text> : null}
-            {pill ? (
-              <View style={{ backgroundColor: pillTone?.chip ?? c.surface2, borderRadius: 4, paddingHorizontal: 6 }}>
-                <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", lineHeight: 20, color: pillTone?.muted ?? c.foregroundMuted }}>{pill}</Text>
-              </View>
-            ) : null}
+    <Sheet title={`${pr.title} ${refOf(pr, multi)}`} open onOpenChange={(o) => { if (!o && !pending) onClose(); }} contentContainerStyle={{ gap: space[4] }} footer={footer}>
+    <>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
+        <AgentRow item={pr} refText={refOf(pr, multi)} />
+        <Meta label={`by ${pr.author}, updated ${age(pr.updatedAt)} ago`}>{pr.author} · {age(pr.updatedAt)}</Meta>
+        {pr.manual ? <ManualBadge /> : null}
+        {stage ? <StageChip label={stage} /> : null}
+        {pr.mine ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Your PR</Text> : null}
+        {pr.column === "review" && pr.changes ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>You requested changes</Text> : null}
+        {pill ? (
+          <View style={{ backgroundColor: pillTone?.chip ?? c.surface2, borderRadius: 4, paddingHorizontal: 6 }}>
+            <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", lineHeight: 20, color: pillTone?.muted ?? c.foregroundMuted }}>{pill}</Text>
           </View>
-          {pr.blocked ? (
-            <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: pr.blocker ? c.foreground : c.foregroundMuted }}>
-              {pr.blocker ? neededPreview(pr.blocker) : "No reason given"}
-            </Text>
-          ) : null}
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[4], padding: space[3], borderRadius: radius.card, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }}>
-            {facts.map((f) => (
-              <View key={f.label} style={{ gap: 4, alignItems: "flex-start" }}>
-                <Text style={{ fontSize: type.caption.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{f.label}</Text>
-                {f.value}
-              </View>
-            ))}
+        ) : null}
+      </View>
+      {pr.blocked ? (
+        <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: pr.blocker ? c.foreground : c.foregroundMuted }}>
+          {pr.blocker ? neededPreview(pr.blocker) : "No reason given"}
+        </Text>
+      ) : null}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[4], padding: space[3], borderRadius: radius.card, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }}>
+        {facts.map((f) => (
+          <View key={f.label} style={{ gap: 4, alignItems: "flex-start" }}>
+            <Text style={{ fontSize: type.caption.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{f.label}</Text>
+            {f.value}
           </View>
-          {sum.data ? <Summary pr={pr} data={sum.data} agents={<PrAgents data={agents.data} />} />
-            : sum.error ? <InlineError text="Couldn't load summary" onRetry={() => void sum.refetch()} />
-            : <View style={{ gap: 8 }}><Skeleton h={56} /><Skeleton h={56} /></View>}
-          {failed ? <InlineError text={stale ? (failed.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(failed.error)} onRetry={stale ? undefined : () => mut.mutate(failed.variables)} /> : null}
-          {notice.mounted && confirm.warning ? (
-            <Animated.View accessibilityRole="alert" style={[notice.style, { backgroundColor: c.surface2, borderWidth: 1, borderColor: c.statusWarning, borderRadius: radius.control, paddingHorizontal: 10, paddingVertical: 8, gap: 4 }]}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                <Icon name="TriangleAlert" size={14} color={c.statusWarning} />
-                <Text style={{ flex: 1, fontSize: type.meta.fontSize, fontWeight: "600", color: c.statusWarning }}>{confirm.notice}</Text>
-              </View>
-              <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>
-                {confirm.comment ? <>Comments <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.comment}</Text> on commit <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.sha7}</Text></>
-                  : <>Commit <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.sha7}</Text></>}
-              </Text>
-            </Animated.View>
-          ) : null}
-          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: space[2] }}>
-            {pending || confirming ? null : (
-              <Btn kind="quiet" icon="Hand" disabled={manualMut.isPending}
-                label={manualMut.isPending ? "Saving…" : pr.manual ? "Hand back to APM" : "Take over manually"}
-                a11y={pr.manual ? `Hand PR #${pr.number} back to APM` : `Take over PR #${pr.number} manually`}
-                onPress={() => manualMut.mutate(!pr.manual)} />
-            )}
-            {pending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirmSha(null)} />
-              : <Btn kind="secondary" icon="ExternalLink" label="Open on GitHub" a11y={`Open PR #${pr.number} on GitHub`} onPress={() => open(pr.url)} />}
-            {canAct ? (
-              <Btn kind={confirming || pending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || pending ? undefined : "Check"} disabled={pending}
-                a11y={confirming ? confirm.confirmA11y : design ? `Accept design PR #${pr.number}` : `Approve PR #${pr.number}`}
-                label={pending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…" }[last!.variables!.kind]
-                  : confirming ? (confirm.warning ? confirm.confirmLabel
-                    : confirm.comment ? <>Comment <Text style={{ fontFamily: MONO }}>{confirm.comment}</Text></>
-                    : <>{verb} <Text style={{ fontFamily: MONO }}>{confirm.sha7}</Text></>)
-                  : verb}
-                onPress={() => { if (confirmSha !== null) mut.mutate({ kind: confirm.actionKind, headSha: confirmSha }); else { clearActErrors(qc, actKey); setConfirmSha(sha); } }} />
-            ) : null}
-          </View>
-        </>
-      )}
+        ))}
+      </View>
+      {sum.data ? <Summary pr={pr} data={sum.data} agents={<PrAgents data={agents.data} />} />
+        : sum.error ? <InlineError text="Couldn't load summary" onRetry={() => void sum.refetch()} />
+        : <View style={{ gap: 8 }}><Skeleton h={56} /><Skeleton h={56} /></View>}
+    </>
     </Sheet>
   );
 }

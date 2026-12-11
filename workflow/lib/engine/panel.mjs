@@ -95,6 +95,18 @@ function providers(config, dir, runs, pauses, now) {
   });
 }
 
+// Permission requests nobody answered yet: those of the active runs, then the engine's overseer
+// (overseer.json permissions.asks). The panel and `apm-flow engine asks` read the same list.
+export function pendingPermissions(runs, lock) {
+  const permissions = runs.filter(isActive).flatMap((r) =>
+    Object.entries(r.permissions || {})
+      .filter(([, v]) => v === "pending")
+      .map(([request]) => ({ run: r.run, request, role: r.role, provider: r.provider, model: r.model, ref: r.ref, agentId: r.backend?.agentId ?? null, ...(r.asks?.[request] ?? { subject: null, rule: null, pattern: null, at: r.times?.updated ?? null }) })));
+  const overseerAsks = Object.entries(lock?.permissions?.asks || {}).filter(([id]) => lock.permissions.seen?.[id] === "pending");
+  for (const [request, ask] of overseerAsks) permissions.push({ run: "overseer", request, role: "overseer", provider: lock.agent?.provider ?? null, model: null, ref: null, agentId: lock.permissions.agentId ?? null, ...ask });
+  return permissions;
+}
+
 // The panel's read model. config: the effective config; dir: the state directory; store: the ConfigStore.
 export function panelState({ config, dir, store = null, now = Date.now() }) {
   const health = readHealth(dir);
@@ -113,14 +125,7 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
     maintainerOnly: Boolean(d.maintainerOnly), recommendation: d.recommendation ?? null,
   }));
 
-  const permissions = runs.filter(isActive).flatMap((r) =>
-    Object.entries(r.permissions || {})
-      .filter(([, v]) => v === "pending")
-      .map(([request]) => ({ run: r.run, request, role: r.role, provider: r.provider, model: r.model, ref: r.ref, agentId: r.backend?.agentId ?? null, ...(r.asks?.[request] ?? { subject: null, rule: null, pattern: null, at: r.times?.updated ?? null }) })));
-
-  // What the engine's overseer asked and the maintainer has not answered (overseer.json permissions.asks).
-  const overseerAsks = Object.entries(lock?.permissions?.asks || {}).filter(([id]) => lock.permissions.seen?.[id] === "pending");
-  for (const [request, ask] of overseerAsks) permissions.push({ run: "overseer", request, role: "overseer", provider: lock.agent?.provider ?? null, model: null, ref: null, agentId: lock.permissions.agentId ?? null, ...ask });
+  const permissions = pendingPermissions(runs, lock);
 
   // A PR whose verifier job waits in the queue (a quota pause, no free slot) stays listed, with why it waits.
   const noVerdict = pendingReviewJobs({ config, gh: null }, snap, runs, []).map((j) => {

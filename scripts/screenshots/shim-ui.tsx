@@ -9,7 +9,16 @@ export const FlatList = ({ data, renderItem }: { data: readonly unknown[]; rende
   <View>{data.map((item, index) => <View key={index}>{renderItem({ item, index })}</View>)}</View>
 );
 export const copyText = async () => {};
-export const useToast = () => ({ show: () => {}, error: () => {} });
+// The host draws a toast at the bottom of the window for a few seconds; the shim does the same so a result shows in a screenshot.
+function toast(text: string, error = false) {
+  const el = document.createElement("div");
+  el.setAttribute("role", "status");
+  el.textContent = text;
+  el.style.cssText = `position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:20;max-width:90%;padding:10px 16px;border-radius:8px;font:14px sans-serif;color:#fff;background:${error ? "#b91c1c" : "#27272a"}`;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 4000);
+}
+export const useToast = () => ({ show: (text: string) => toast(text), error: (text: string) => toast(text, true) });
 export const Loading = () => <Text>Loading…</Text>;
 export const Markdown = ({ children }: { children?: string }) => <Text>{children}</Text>;
 export const StreamedText = ({ children, ...p }: { children?: string }) => <Text {...p}>{children}</Text>;
@@ -39,7 +48,12 @@ function ModalImpl({ open, title, children }: { open?: boolean; title?: string; 
     </View>
   );
 }
-export const Modal = Object.assign(ModalImpl, { Content: ({ children }: { children?: ReactNode }) => <RNScrollView contentContainerStyle={{ padding: 24, gap: 16 }}>{children}</RNScrollView> });
+// Content scrolls by default; with scrollable={false} it is a bounded body that holds its own ScrollView and footer.
+const ModalContent = ({ children, scrollable = true, contentContainerStyle }: { children?: ReactNode; scrollable?: boolean; contentContainerStyle?: object }) =>
+  scrollable ? <RNScrollView contentContainerStyle={{ padding: 24, gap: 16, ...contentContainerStyle }}>{children}</RNScrollView>
+    // As the host draws it: the default 24px padding and 16px gap (contentContainerStyle overrides them) and a bounded body of 85% of the window.
+    : <View style={{ padding: 24, gap: 16, ...contentContainerStyle, height: "85vh" as unknown as number, flexShrink: 1, minHeight: 0 }}>{children}</View>;
+export const Modal = Object.assign(ModalImpl, { Content: ModalContent });
 
 const box = ({ children }: { children?: ReactNode; title?: string }) => <View style={{ padding: 8 }}>{children}</View>;
 export const SettingsGroup = box, SettingsSection = box, SettingsCard = box, SettingsRow = box;

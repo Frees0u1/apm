@@ -22,11 +22,13 @@
 // Delivery (collect, the verifier timeout, the PendingReview rule) lives in delivery.mjs.
 // }
 import fs from "node:fs";
+import { ignore } from "../../../shared/ignore.mjs";
 import os from "node:os";
 import path from "node:path";
 import { conditionMet } from "../config/runtime.mjs";
 import { backlogCandidates, hasManualLabel, isMaintainer, isSignalItem, issueFromBranch, marker, pickIssue, STATES, typeOf } from "../protocol.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
+import { BYPASS_MODES } from "../providers/index.mjs";
 import { formatLine, pidAlive, routeOf } from "../report.mjs";
 import { scan, signalKeys, signalOpts, summarize } from "../status.mjs";
 import { admit, capacityFor, gatherAdmitContext, maxOpenIssuesFor, runtimeGates } from "./admit.mjs";
@@ -176,13 +178,12 @@ export async function brokerPass(engine, { agent = null } = {}) {
   return out;
 }
 
-// A provider mode that stops the provider asking Paseo, so no APM rule is consulted (full-access in Paseo's UI).
-export const BYPASS_MODES = ["full-access", "bypassPermissions", "danger-full-access"];
-
+// A provider mode that stops the provider asking Paseo, so no APM rule is consulted (full-access in Paseo's UI): the
+// registry's bypass modes (providers/index.mjs).
 // Records (once per change) that a live run's agent was switched to a bypass mode by hand: the run carries `bypass`, the
 // board warns, and the event tells replay why nothing was brokered.
 export function noteBypass(engine, r, agent) {
-  const mode = BYPASS_MODES.includes(agent?.modeId) ? agent.modeId : null;
+  const mode = BYPASS_MODES.has(agent?.modeId) ? agent.modeId : null;
   if ((r.bypass ?? null) === mode) return;
   updateRun(engine.dir, r.run, { bypass: mode }, engine.now());
   appendEvent(engine.dir, { kind: mode ? "permission.bypass_detected" : "permission.bypass_cleared", run: r.run, mode }, engine.now());
@@ -318,8 +319,8 @@ export async function stopClosedWork(engine, snap, runsList) {
         if (!shared) {
           try {
             await backend.archiveWorkspace(r.backend.workspaceId);
-          } catch {
-            // only leaves the workspace listed
+          } catch (e) {
+            ignore("a workspace that cannot be archived only stays listed", e);
           }
         }
       }
@@ -641,7 +642,9 @@ async function createAgent(engine, run, backend, built) {
     try {
       const attachment = await backend.forkContext(job.handoffFrom);
       if (attachment) attachments = [attachment];
-    } catch {}
+    } catch (e) {
+      ignore("the previous session's context cannot be forked: start without an attachment", e);
+    }
   }
   const preConfine = (targetDir) => {
     if (!targetDir) return;
@@ -684,8 +687,14 @@ async function createAgent(engine, run, backend, built) {
   const confined = confineWorktree(engine.config, run, cwd);
   if (confined?.problems?.length) {
     // The pre-confined path makes this rare, but never leave a live agent running under a broken confinement.
-    try { await backend.archive(handle); } catch {}
-    return transition(engine.dir, run.run, "failed", { backend: { ...handle, kind: backend.kind }, cwd, note: `confinement failed: ${confined.problems.join("; ")}` }, engine.now());
+    let archiveFailure = "";
+    try {
+      await backend.archive(handle);
+    } catch (e) {
+      archiveFailure = `; the agent could not be archived and may still be running: ${e?.message || e}`;
+      appendEvent(engine.dir, { kind: "run.archive-failed", run: run.run, agentId: handle.agentId ?? null, error: String(e?.message || e) }, engine.now());
+    }
+    return transition(engine.dir, run.run, "failed", { backend: { ...handle, kind: backend.kind }, cwd, note: `confinement failed: ${confined.problems.join("; ")}${archiveFailure}` }, engine.now());
   }
   if (confined) appendEvent(engine.dir, { kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems }, engine.now());
   appendEvent(engine.dir, { kind: "run.created", run: run.run, role: run.role, provider: decision.provider, model: decision.model }, engine.now());
@@ -698,7 +707,9 @@ async function createAgent(engine, run, backend, built) {
     if (job.handoffFrom?.agentId && job.handoffFrom.kind === backend.kind) {
       try {
         await backend.archive(job.handoffFrom);
-      } catch {}
+      } catch (e) {
+        ignore("the replaced session cannot be archived: the new run still starts", e);
+      }
     }
   }
   return transition(engine.dir, run.run, "running", { backend: { ...handle, kind: backend.kind }, providerSessionKey: handle.sessionKey ?? run.providerSessionKey ?? null, cwd, startIntent: null, suspension: null, note: null }, engine.now());

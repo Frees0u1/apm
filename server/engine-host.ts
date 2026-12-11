@@ -8,6 +8,7 @@
 // Dependencies are injected so test/engine-host.test.ts drives it with fakes and a fake clock.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { ignore } from "../shared/ignore.mjs";
 import { locateCli } from "./stats.ts";
 
 export type HostTick = { skipped?: string; errors: { step: string; error: string }[]; health?: { intervalSeconds?: number } | null };
@@ -220,7 +221,9 @@ export function parseTick(stdout: string, stderr = ""): HostTick {
   try {
     const r = JSON.parse(stdout) as HostTick;
     if (r && Array.isArray(r.errors)) return r;
-  } catch { /* not a tick result: report the CLI error below */ }
+  } catch (e) {
+    ignore("stdout is not a tick result: report the CLI error below", e);
+  }
   const line = stderr.trim().split("\n").filter(Boolean).at(-1) ?? "apm-flow engine tick printed no result";
   throw new Error(line.replace(/^apm-flow:\s*/, ""));
 }

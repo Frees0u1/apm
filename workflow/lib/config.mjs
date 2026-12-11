@@ -6,7 +6,7 @@ import YAML from "yaml";
 import { DISPATCH_ROLES, EFFORT_LEVELS, MODEL_ROLES, PERMISSION_MODES, STATES, VERDICT_LABELS } from "./protocol.mjs";
 import { repoSlug } from "./state.mjs";
 import { DEFAULT_DOMAINS } from "./review.mjs";
-import { DEFAULT_CRITICAL_PATHS } from "../../shared/config-schema.mjs";
+import { DEFAULT_CRITICAL_PATHS, KNOWN_PROVIDERS } from "../../shared/config-schema.mjs";
 import { resolveConfig } from "./config/resolve.mjs";
 import { ConfigStore } from "./config/store.mjs";
 import { upgradeProfiles } from "./config/upgrade.mjs";
@@ -18,7 +18,6 @@ export const EXAMPLE_PATH = ".github/apm.example.yml";
 // The v1 personal file: only apm-flow migrate reads it.
 export const CONFIG_PATH = ".github/apm.yml";
 export const SCHEDULE_JOBS = ["report", "audit"];
-const KNOWN_PROVIDERS = ["claude", "codex", "agy", "codebuddy", "opencode", "muse"];
 // Providers the kit dropped, with the message naming their replacement; a custom provider with its own command under the same name still works.
 const RETIRED_PROVIDERS = { gemini: "Gemini CLI was removed (replaced by Antigravity); use agy or agy:gemini" };
 const BUILTIN_POOLS = { agy: ["gemini", "claude-gpt"] };
@@ -49,6 +48,7 @@ const DEFAULTS = {
   nativeStatus: false,
   commands: { test: "npm test", setup: "", deploy: "" },
   checks: {},
+  verification: [],
   designSkills: { primary: "", secondary: [] },
   schedule: { jobs: [], intervalMinutes: 10 },
   review: { providers: [], maxReviewers: 2, domains: DEFAULT_DOMAINS, criticalPaths: DEFAULT_CRITICAL_PATHS },

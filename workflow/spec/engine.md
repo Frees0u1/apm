@@ -154,6 +154,8 @@ needs-user is not a decision: the issue goes to `Blocked` and the overseer expla
 
 ## Tick
 
+The engine never waits: no timer, no `Atomics.wait`, no promise-based sleep in `workflow/lib/engine/**` (lint enforces it). The engine host (`server/engine-host.ts`) owns re-ticking, and `locked()` in `store.mjs` owns lock retries.
+
 `tick(engine)` runs these steps under the single-engine lease (`engine.lease`): a second tick while one runs returns `skipped: "lease"` and does nothing (`engine tick` prints who holds it). A lease is taken over when its holder's process is gone (same host) or it is older than 10 minutes. Each step catches its own error; `engine.json` names the step that failed, and the other steps still run.
 
 0. **Upgrade.** Once per state directory, the first v3 tick upgrades it ([Upgrade on restart](#upgrade-on-restart)); then `state.json` records `v: 3` and this step does nothing.

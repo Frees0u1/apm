@@ -9,10 +9,28 @@ import reactHooks from "eslint-plugin-react-hooks";
 import disableNeedsReason from "./eslint/rules/disable-needs-reason.mjs";
 import noIssueRefs from "./eslint/rules/no-issue-refs.mjs";
 import noSilentCatch from "./eslint/rules/no-silent-catch.mjs";
+import maxLines from "./eslint/rules/max-lines.mjs";
 
 // The repository's own rules (eslint/rules/), registered as plugin `apm`.
 const apm = {
-  rules: { "no-issue-refs": noIssueRefs, "disable-needs-reason": disableNeedsReason, "no-silent-catch": noSilentCatch },
+  rules: {
+    "no-issue-refs": noIssueRefs,
+    "disable-needs-reason": disableNeedsReason,
+    "no-silent-catch": noSilentCatch,
+    "max-lines": maxLines,
+  },
+};
+
+// File-size ratchet: no source file is longer than MAX_LINES. The files that were over it when the rule landed are
+// pinned at their length here. A pin may only be lowered, in the same change that shrinks the file; delete the entry
+// once the file is under MAX_LINES. test/lint-rules.test.mjs fails on a pin above the file's real length.
+export const MAX_LINES = 1000;
+export const MAX_LINES_PINS = {
+  "client/Screen.tsx": 2329,
+  "bin/apm-flow.mjs": 2291,
+  "workflow/lib/mcp.mjs": 1317,
+  "workflow/lib/engine/tick.mjs": 1318,
+  "client/Apm.tsx": 1054,
 };
 
 const TS = "**/*.{ts,tsx,mts}";
@@ -266,34 +284,66 @@ const noPressOpacity = [
     message: "Do not fade a pressed control: use Press from client/kit.tsx (snap scale, hover, focus ring).",
   },
 ];
+// The engine backends (workflow/lib/engine/backends/) are adapters: they import nothing from workflow/lib/engine/
+// except models.mjs. `../../…` paths (server/paseo-connect.mjs) go further up and stay allowed.
+const backendBans = {
+  paths: [],
+  patterns: [
+    {
+      regex: "^\\.\\./(?!models\\.mjs$)[^/]+$",
+      message: "Engine backends import only ../models.mjs from workflow/lib/engine/. Pass what else a backend needs in through its arguments.",
+    },
+  ],
+};
+// broker.mjs and policy.mjs are pure: no file, process or host access. Fix the cause, not the import: the caller
+// passes the host facts in (ctx for the broker, vars for the policy; engine/permissions.mjs hostContext builds them).
+const PURE_MESSAGE =
+  "broker.mjs and policy.mjs do no IO. Read it in the caller and pass it in: through ctx (broker) or vars (policy); see hostContext in engine/permissions.mjs.";
+const pureBans = bans(["fs", "child_process", "os"], PURE_MESSAGE);
+const noProcess = [{ selector: "Identifier[name='process']", message: PURE_MESSAGE }];
+// The engine never waits (workflow/spec/engine.md): the host re-ticks, locked() retries locks.
+const ENGINE_WAIT =
+  "The engine never waits: return and let server/engine-host.ts tick again; for a lock retry use locked() from workflow/lib/engine/store.mjs.";
+const TIMER_NAMES = "/^(setTimeout|setInterval|setImmediate)$/";
+const noEngineTimers = [
+  {
+    selector: `CallExpression[callee.name=${TIMER_NAMES}]`,
+    message: ENGINE_WAIT,
+  },
+  {
+    selector: `CallExpression[callee.type='MemberExpression'][callee.object.name=/^(globalThis|global)$/][callee.property.name=${TIMER_NAMES}]`,
+    message: ENGINE_WAIT,
+  },
+  {
+    selector: "CallExpression[callee.object.name='Atomics'][callee.property.name='wait']:not(FunctionDeclaration[id.name='locked'] CallExpression)",
+    message: ENGINE_WAIT,
+  },
+];
+const engineTimerImports = bans(["timers", "timers/promises"], ENGINE_WAIT);
 const syntax = (...parts) => ["error", ...parts.flat()];
 
 for (const block of [
   {
     // One rule ID per rule merges across blocks, so a single block covers every linted file.
-    name: "apm: disable needs reason, no silent catch",
+    name: "apm: no issue refs, disable needs reason, no silent catch",
     files: ["**/*.{js,mjs,cjs,ts,tsx,mts}"],
     plugins: { apm },
-    rules: { "apm/disable-needs-reason": "error", "apm/no-silent-catch": "error" },
+    rules: { "apm/no-issue-refs": "error", "apm/disable-needs-reason": "error", "apm/no-silent-catch": "error" },
   },
   {
-    // Extend `files` as more directories are cleaned.
-    name: "apm: no issue refs (workflow, bin, scripts, root, server, shared, client)",
-    files: [
-      "workflow/**/*.mjs",
-      "bin/**/*.mjs",
-      "scripts/**/*.mjs",
-      "eslint/**/*.mjs",
-      "*.mjs",
-      "server/**/*.{ts,mts,mjs}",
-      "shared/**/*.{ts,mts,mjs}",
-      "client/**/*.{ts,tsx}",
-      "index.server.ts",
-      "index.client.tsx",
-    ],
+    // Every linted source file except tests; the pins below come after and override the limit per file.
+    name: "apm: max lines",
+    files: ["**/*.{js,mjs,cjs,ts,tsx,mts}"],
+    ignores: ["test/**"],
     plugins: { apm },
-    rules: { "apm/no-issue-refs": "error" },
+    rules: { "apm/max-lines": ["error", { max: MAX_LINES }] },
   },
+  ...Object.entries(MAX_LINES_PINS).map(([file, max]) => ({
+    name: `apm: max lines pin (${file})`,
+    files: [file],
+    plugins: { apm },
+    rules: { "apm/max-lines": ["error", { max }] },
+  })),
   {
     name: "constraints: node: prefix everywhere",
     files: ["**/*.{js,mjs,cjs,ts,tsx,mts}"],
@@ -307,6 +357,31 @@ for (const block of [
     rules: {
       "@typescript-eslint/no-restricted-imports": imports(),
       "no-restricted-syntax": syntax(noConsoleLog),
+    },
+  },
+  {
+    name: "constraints: workflow/lib/engine",
+    files: ["workflow/lib/engine/**/*.mjs"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": imports(engineTimerImports),
+      "no-restricted-syntax": syntax(noConsoleLog, noEngineTimers),
+    },
+  },
+  {
+    // After the engine block: it also covers the backends, and the last matching block's options win.
+    name: "constraints: engine backends",
+    files: ["workflow/lib/engine/backends/**/*.mjs"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": imports(engineTimerImports, backendBans),
+      "no-restricted-syntax": syntax(noConsoleLog, noEngineTimers),
+    },
+  },
+  {
+    name: "constraints: pure broker and policy",
+    files: ["workflow/lib/broker.mjs", "workflow/lib/policy.mjs"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": imports(pureBans),
+      "no-restricted-syntax": syntax(noConsoleLog, noProcess),
     },
   },
   {
