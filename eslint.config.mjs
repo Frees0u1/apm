@@ -266,6 +266,25 @@ const noPressOpacity = [
     message: "Do not fade a pressed control: use Press from client/kit.tsx (snap scale, hover, focus ring).",
   },
 ];
+// The engine never waits (workflow/spec/engine.md): the host re-ticks, locked() retries locks.
+const ENGINE_WAIT =
+  "The engine never waits: return and let server/engine-host.ts tick again; for a lock retry use locked() from workflow/lib/engine/store.mjs.";
+const TIMER_NAMES = "/^(setTimeout|setInterval|setImmediate)$/";
+const noEngineTimers = [
+  {
+    selector: `CallExpression[callee.name=${TIMER_NAMES}]`,
+    message: ENGINE_WAIT,
+  },
+  {
+    selector: `CallExpression[callee.type='MemberExpression'][callee.object.name=/^(globalThis|global)$/][callee.property.name=${TIMER_NAMES}]`,
+    message: ENGINE_WAIT,
+  },
+  {
+    selector: "CallExpression[callee.object.name='Atomics'][callee.property.name='wait']:not(FunctionDeclaration[id.name='locked'] CallExpression)",
+    message: ENGINE_WAIT,
+  },
+];
+const engineTimerImports = bans(["timers", "timers/promises"], ENGINE_WAIT);
 const syntax = (...parts) => ["error", ...parts.flat()];
 
 for (const block of [
@@ -289,6 +308,14 @@ for (const block of [
     rules: {
       "@typescript-eslint/no-restricted-imports": imports(),
       "no-restricted-syntax": syntax(noConsoleLog),
+    },
+  },
+  {
+    name: "constraints: workflow/lib/engine",
+    files: ["workflow/lib/engine/**/*.mjs"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": imports(engineTimerImports),
+      "no-restricted-syntax": syntax(noConsoleLog, noEngineTimers),
     },
   },
   {
