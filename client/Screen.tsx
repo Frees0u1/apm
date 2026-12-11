@@ -128,11 +128,12 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   // lists the burst's events can change (an issue-only burst skips the PR lists, a check-only burst the issue list).
   const [live, setLive] = useState(false);
   const lastChangeVersion = useRef<number | null>(null);
-  // Bursts more than the server's coalescing window apart are merged again here into one refetch per list.
+  // Bursts more than the server's coalescing window apart are merged again here into one refetch per list. A fetch
+  // already running (a poll, say) is restarted, never reused: it may have read GitHub before the delivery.
   const merger = useMemo(() => createScopeMerger((scopes) => {
-    if (scopes.issues) void qc.invalidateQueries({ queryKey: ["apm", "issues"] }, { cancelRefetch: false });
+    if (scopes.issues) void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
     if (scopes.prs) {
-      void qc.invalidateQueries({ queryKey: ["apm", "prs"] }, { cancelRefetch: false });
+      void qc.invalidateQueries({ queryKey: ["apm", "prs"] });
       void qc.invalidateQueries({ queryKey: ["apm", "summary"] });
     }
   }), [qc]);
