@@ -108,6 +108,14 @@ review:
 #   apm-flow permissions init codex --example
 # The resulting profiles live outside the checkout.
 #
+# permissions.readable: absolute directories (or ~/...) every role may read like its worktree (cat, grep, ls, the Read,
+# Grep and Glob tools). Never written or run from; ~/.ssh, ~/.gnupg, ~/.aws, ~/.netrc, ~/.config/gh, ~/.config/apm and
+# ~/.paseo stay denied. Lists add up across the repository config and a local profile. Example (the global npm
+# root is already readable):
+# permissions:
+#   readable:
+#     - ~/src/sibling-project
+#
 # Overrides for the built-in provider adapters (agy, claude, codex, codebuddy). Placeholders: {prompt} {model} {cwd}.
 # An argument whose placeholder expands to an empty value is dropped.
 # Model tiers (suggested; copy what you want into your local profile): `apm-flow model <issue|role>` prints the
