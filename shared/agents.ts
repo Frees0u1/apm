@@ -14,7 +14,7 @@ export const providerOf = (p: string | null | undefined): AgentProvider => {
 };
 
 // One family per provider (its hue), one shade per role. Every shade is >= 3.1:1 against surface1 in both bundled
-// themes (#fafafa, #1E2120); white features on it are >= 3.5:1. Identity data like label colors: a deliberate
+// themes (`#fafafa`, `#1E2120`); white features on it are >= 3.5:1. Identity data like label colors: a deliberate
 // exception to "never hardcode" (design 2.6.2), and never the only cue (shape and badge carry the same).
 export const AGENT_COLORS: Record<AgentProvider, Record<AgentRole, string>> = {
   claude: { planner: "#C3412E", implementer: "#C0592D", verifier: "#BD6B2C", reviewer: "#B87B2B", setup: "#906856" },
@@ -196,7 +196,7 @@ export const visibleAgents = <T>(list: T[]) => (list.length > 3 ? { shown: list.
 
 const STATE_WORD: Record<AgentStatus, string> = { running: "running", idle: "idle", attention: "needs input" };
 export const stateWord = (a: Pick<CardAgent, "status">) => STATE_WORD[a.status];
-// "brave_turing, claude implementer for #28"; the provider is left out when unknown.
+// "brave_turing, claude implementer for `#28`"; the provider is left out when unknown.
 export const agentWho = (a: Pick<CardAgent, "name" | "provider" | "role">, ref: string) =>
   `${a.name}, ${a.provider === "other" ? "" : `${a.provider} `}${a.role} for ${ref}`;
 export function agentLabel(a: CardAgent, ref: string, pressable: boolean): string {
@@ -208,7 +208,7 @@ export function agentLabel(a: CardAgent, ref: string, pressable: boolean): strin
 export const rowLabel = (list: CardAgent[], ref: string) =>
   `Agents on ${ref}: ${list.map((a) => `${a.name} ${a.role} ${STATE_WORD[a.status]}`).join(", ")}. Open`;
 
-// The profile sheet's wording for the conversation button (issue #94): what it opens, or why there is nothing to open.
+// The profile sheet's wording for the conversation button: what it opens, or why there is nothing to open.
 // An agent that has no Paseo snapshot (archived, deleted, or only in the run registry) leads to the engine's overseer agent, or to nothing.
 export type ProfileAction = { kind: "open"; label: string; note: string | null } | { kind: "none"; note: string };
 export function profileAction(a: Pick<CardAgent, "open">, pressable: boolean): ProfileAction {

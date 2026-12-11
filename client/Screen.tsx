@@ -87,7 +87,7 @@ function useLegacyImport(state: ReturnType<typeof useSettings<typeof settingsSch
 const HighlightContext = createContext<string | null>(null);
 // The repositories in Settings order: one lane each on the boards (docs/design.md section 7).
 const ReposContext = createContext<string[]>([]);
-// Opens the APM panel on a repository, optionally opening a specific run's sheet (docs/design.md 9.2, issue #191).
+// Opens the APM panel on a repository, optionally opening a specific run's sheet (docs/design.md 9.2).
 const OpenApmContext = createContext<(repo: string, runId?: string) => void>(() => {});
 // Opens the Reviews view focused on a PR (expanding its summary) from a Tasks card's Review / Review design button.
 // consume clears the request once the Reviews list has opened it.
@@ -122,7 +122,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   // The Stats view's window and repository, kept across view switches (docs/design.md 8.2).
   const [statsWindow, setStatsWindow] = useState<StatsWindow>(DEFAULT_WINDOW);
   const [statsRepo, setStatsRepo] = useState("");
-  // The APM panel's repository, tab and optional run to open (docs/design.md 9, issue #191), kept across view switches.
+  // The APM panel's repository, tab and optional run to open (docs/design.md 9), kept across view switches.
   const [apmRepo, setApmRepo] = useState("");
   const [apmRun, setApmRun] = useState<{ run: string; nonce: number } | null>(null);
   const [focusPr, setFocusPr] = useState<{ key: string; nonce: number } | null>(null);
@@ -578,7 +578,7 @@ function BlockDialog({ target, onClose, submit }: {
   );
 }
 
-// Shown when "Start now" finds an implementer run is already active for the issue (issue #228).
+// Shown when "Start now" finds an implementer run is already active for the issue.
 // Offers to jump directly to its Paseo conversation, waiting briefly if the run is still queued or starting.
 function AlreadyRunningDialog({ target, openAgent, onClose }: {
   target: AlreadyRunningTarget | null; openAgent?: (agentId: string) => void; onClose(): void;
@@ -2223,7 +2223,7 @@ function Pills<T>({ cols, selected, count, onPick }: { cols: Col<T>[]; selected?
   );
 }
 
-/* ---------- State tones (issue #39, client/tint.ts) ---------- */
+/* ---------- State tones (client/tint.ts) ---------- */
 
 // The tone of a family on the host theme; the same object per theme and family, so ToneScope's context stays stable.
 function useTone(): (f: Family | null) => Tone | null {
