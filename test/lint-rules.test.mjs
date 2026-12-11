@@ -229,3 +229,30 @@ for (const [file, pin] of Object.entries(MAX_LINES_PINS)) {
     assert.ok(pin > MAX_LINES, `${file} is under ${MAX_LINES} lines: delete its pin in eslint.config.mjs`);
   });
 }
+
+const restricted = (ms) => ms.filter((m) => m.ruleId === "@typescript-eslint/no-restricted-imports" || m.ruleId === "no-restricted-syntax");
+
+test("engine backends import only models.mjs from workflow/lib/engine", async () => {
+  const file = "workflow/lib/engine/backends/x.mjs";
+  for (const spec of ["../runs.mjs", "../backend.mjs", "../store.mjs"]) {
+    const ms = restricted(await messages(`import { a } from "${spec}";\nexport { a };\n`, file));
+    assert.ok(ms.some((m) => /only \.\.\/models\.mjs/.test(m.message)), spec);
+  }
+  assert.deepEqual(restricted(await messages('import { a } from "../models.mjs";\nexport { a };\n', file)), []);
+  assert.deepEqual(restricted(await messages('import { a } from "../../../../server/paseo-connect.mjs";\nexport { a };\n', file)), []);
+  assert.deepEqual(restricted(await messages('import { a } from "./runs.mjs";\nexport { a };\n', "workflow/lib/engine/x.mjs")), []);
+});
+
+test("broker.mjs and policy.mjs do no IO: no fs, child_process, os or process, and console.log still fails", async () => {
+  for (const file of ["workflow/lib/broker.mjs", "workflow/lib/policy.mjs"]) {
+    for (const spec of ["node:fs", "node:child_process", "node:os"]) {
+      const ms = restricted(await messages(`import x from "${spec}";\nexport { x };\n`, file));
+      assert.ok(ms.some((m) => /do no IO/.test(m.message) && /hostContext/.test(m.message)), `${file} ${spec}`);
+    }
+    assert.ok(restricted(await messages('import x from "fs";\nexport { x };\n', file)).length >= 1);
+    assert.ok(restricted(await messages("export const h = process.env.HOME;\n", file)).some((m) => /do no IO/.test(m.message)));
+    assert.ok(restricted(await messages("console.log(1);\n", file)).some((m) => /console\.log/.test(m.message)));
+    assert.deepEqual(restricted(await messages('import path from "node:path";\nexport const p = path.join("a", "b");\n', file)), []);
+  }
+  assert.deepEqual(restricted(await messages('import os from "node:os";\nexport const h = os.homedir();\n', "workflow/lib/engine/permissions.mjs")), []);
+});
