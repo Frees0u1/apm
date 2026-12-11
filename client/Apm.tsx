@@ -7,13 +7,13 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { useQuery } from "@tanstack/react-query";
 import { Animated, Pressable, Text, View } from "react-native";
 import {
-  ago, apmView, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, decideRpc, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, inboxItems, needsAttention,
-  holdMeta, holdTitle, MERGE_STAGE, mergeMeta, shortSha, overseerStart, permissionRespond, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
-  runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type InboxItem, type Narrative, type Promotion, type ProviderBlock, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry, type WatchFact,
+  ago, apmView, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, needsAttention,
+  MERGE_STAGE, mergeMeta, shortSha, overseerStart, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
+  runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type Narrative, type Promotion, type ProviderBlock, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry, type WatchFact,
 } from "../shared/contracts";
 import { RunningRing } from "./Agents";
 import { exitMs, meterFraction, useAnimatedNumber, useAnimatedValue, useMeter, usePresence, useRowMotion } from "./motion";
-import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Segmented, Sheet, TABULAR, useUi, type C, Press, Skeleton, Empty } from "./kit";
+import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Segmented, Sheet, TABULAR, useUi, type C, Press, Skeleton } from "./kit";
 import { cachedTone, stateFamily } from "./tint";
 import { useNow } from "./useNow";
 import { radius, space, type } from "./tokens";
@@ -38,13 +38,14 @@ export function useRepoEngineSnapshot(repo: string): RepoEngineSnapshot {
   return {
     status: status.data,
     inbox: box.data,
+    inboxError: !box.data && box.state.status === "error" ? msg(box.state.error) : null,
     runs: runs.data?.runs ?? null,
     runtime: runtime.data?.entries ?? null,
   };
 }
 
 // Runs a write, shows what it said as a toast (or the error), and tracks which one is busy.
-function useAct(toast: ToastApi) {
+export function useAct(toast: ToastApi) {
   const [busy, setBusy] = useState<string | null>(null);
   const act = async (key: string, fn: () => Promise<{ message?: string }>, done?: string) => {
     setBusy(key);
@@ -78,7 +79,8 @@ function useMe(): string | null {
 /* ---------- Lane chip (9.1) ---------- */
 
 // [icon] State · profile | N runs · M wait. Compact drops the profile; the panel has it.
-export function EngineChip({ repo, onOpen, dotOnly }: { repo: string; onOpen(): void; dotOnly?: boolean }) {
+// With cards waiting, the chip opens them (Reviews, at Needs you); otherwise the APM panel.
+export function EngineChip({ repo, onOpen, onOpenNeeds, dotOnly }: { repo: string; onOpen(): void; onOpenNeeds?(): void; dotOnly?: boolean }) {
   const { c, compact, touch } = useUi();
   const { data, state } = useEngineStatus(repo);
   const height = compact ? 32 : 28;
@@ -99,9 +101,10 @@ export function EngineChip({ repo, onOpen, dotOnly }: { repo: string; onOpen(): 
   const s = ENGINE[h.state];
   const word = h.state === "draining" ? `Draining (${data.counts.runs} left)` : s.word;
   const profile = compact ? null : data.panel?.profile.name;
+  const needs = data.counts.waits > 0 && !!onOpenNeeds;
   return (
-    <Press accessibilityRole="button" onPress={onOpen} hitSlop={touch ? 8 : 2}
-      accessibilityLabel={`APM engine of ${repo}: ${word}${profile ? `, profile ${profile}` : ""}, ${plural(data.counts.runs, "run")}, ${data.counts.waits} waiting on you. Open the APM panel`}
+    <Press accessibilityRole="button" onPress={needs ? onOpenNeeds : onOpen} hitSlop={touch ? 8 : 2}
+      accessibilityLabel={`APM engine of ${repo}: ${word}${profile ? `, profile ${profile}` : ""}, ${plural(data.counts.runs, "run")}, ${data.counts.waits} waiting on you. ${needs ? "Open what waits on you in Reviews" : "Open the APM panel"}`}
       style={(st) => ({
         height, paddingHorizontal: 10, borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6,
         backgroundColor: st.hovered || st.pressed ? c.surface2 : c.surface0,
@@ -167,7 +170,7 @@ export function useCollapsed() {
 
 /* ---------- The APM view (9.2) ---------- */
 
-export function ApmView(p: { repos: string[]; repo: string; onRepo(r: string): void; onSettings(repo: string): void; openAgent?: (agentId: string) => void; onOpenReviews(): void; openRun?: { run: string; nonce: number } | null; onConsumeOpenRun?(): void }) {
+export function ApmView(p: { repos: string[]; repo: string; onRepo(r: string): void; onSettings(repo: string): void; openAgent?: (agentId: string) => void; openRun?: { run: string; nonce: number } | null; onConsumeOpenRun?(): void }) {
   const { c, compact } = useUi();
   const toast = useToast();
   const [picking, setPicking] = useState(false);
@@ -183,7 +186,7 @@ export function ApmView(p: { repos: string[]; repo: string; onRepo(r: string): v
           </Press>
         </View>
       ) : null}
-      <StatusTab key={repo} repo={repo} toast={toast} openAgent={p.openAgent} onSettings={() => p.onSettings(repo)} onOpenReviews={p.onOpenReviews} openRun={p.openRun} onConsumeOpenRun={p.onConsumeOpenRun} />
+      <StatusTab key={repo} repo={repo} toast={toast} openAgent={p.openAgent} onSettings={() => p.onSettings(repo)} openRun={p.openRun} onConsumeOpenRun={p.onConsumeOpenRun} />
       <Sheet title="Repository" open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: 8 }}>
         {p.repos.map((r) => <PickRow key={r} label={r} current={r === repo} onPress={() => { setPicking(false); p.onRepo(r); }} />)}
       </Sheet>
@@ -193,7 +196,7 @@ export function ApmView(p: { repos: string[]; repo: string; onRepo(r: string): v
 
 /* ---------- Status tab (9.3) ---------- */
 
-function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: string) => void; onSettings(): void; onOpenReviews(): void; openRun?: { run: string; nonce: number } | null; onConsumeOpenRun?(): void }) {
+function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: string) => void; onSettings(): void; openRun?: { run: string; nonce: number } | null; onConsumeOpenRun?(): void }) {
   const { compact } = useUi();
   const status = useEngineStatus(p.repo);
   const box = useFeed<Inbox>(inbox as never, p.repo);
@@ -213,7 +216,6 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   }, [p.openRun, openedNonce, p.onConsumeOpenRun]); // eslint-disable-line react-hooks/exhaustive-deps -- p itself changes every render; its used fields are listed
   const me = useMe();
   const lost = status.state.status === "error" && !status.data;
-  const waits = <WaitsOnYou repo={p.repo} data={box.data} status={status.data} a={a} openAgent={p.openAgent} onOpenReviews={p.onOpenReviews} />;
   const queue = <MergeQueuePanel repo={p.repo} inbox={box.data} />;
   const runsPanel = <Runs data={runs.data?.runs ?? null} me={me} onOpen={setSheet} />;
   const promoted = <Promotions repo={p.repo} items={status.data?.panel?.promotions ?? null} />;
@@ -233,9 +235,9 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
       <View style={{ width: "100%", maxWidth: 1120, alignSelf: "center", gap }}>
         {lost ? <Banner text={`Couldn't read the APM status: ${msg(status.state.status === "error" ? status.state.error : "")}`} /> : null}
         <EngineBanners data={status.data} a={a} />
-        {compact ? <View style={{ gap }}>{waits}{engine}{queue}{runsPanel}{promoted}{side}</View> : (
+        {compact ? <View style={{ gap }}>{engine}{queue}{runsPanel}{promoted}{side}</View> : (
           <View style={{ flexDirection: "row", gap: space[5], alignItems: "flex-start" }}>
-            <View style={{ flex: 1, gap, minWidth: 0 }}>{waits}{queue}{runsPanel}{promoted}</View>
+            <View style={{ flex: 1, gap, minWidth: 0 }}>{queue}{runsPanel}{promoted}</View>
             <View style={{ width: 340, gap, flexShrink: 0 }}>{engine}{side}</View>
           </View>
         )}
@@ -246,7 +248,7 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
 }
 
 // A panel title; a numeric count eases to its new value and never animates on mount.
-function Title({ text, count, right }: { text: string; count?: number | string; right?: ReactNode }) {
+export function Title({ text, count, right }: { text: string; count?: number | string; right?: ReactNode }) {
   const { c } = useUi();
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], minHeight: 28 }}>
@@ -262,13 +264,13 @@ function CountText({ value }: { value: number }) {
   const shown = useAnimatedNumber(value, reduceMotion);
   return <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{shown}</Text>;
 }
-function Group({ children, outline }: { children: ReactNode; outline?: string }) {
+export function Group({ children, outline }: { children: ReactNode; outline?: string }) {
   const { c } = useUi();
   return <View style={{ backgroundColor: c.surface1, borderRadius: radius.panel, borderWidth: 1, borderColor: outline ?? c.border, overflow: "hidden" }}>{children}</View>;
 }
 // The one row anatomy of every panel: icon, then title (with a tag) and meta on the left, actions on the right (under the text
 // on compact). `children` is extra content under the line (a meter, a body); a row without icon or title is just a padded box.
-function Row({ children, first, onPress, label, role = "button", checked, icon, iconColor, title, strike, tag, tagColor, meta, metaColor, right }: {
+export function Row({ children, first, onPress, label, role = "button", checked, icon, iconColor, title, strike, tag, tagColor, meta, metaColor, right }: {
   children?: ReactNode; first?: boolean; onPress?(): void; label?: string; role?: "button" | "checkbox"; checked?: boolean;
   icon?: string; iconColor?: string; title?: ReactNode; strike?: boolean; tag?: string; tagColor?: string; meta?: string; metaColor?: string; right?: ReactNode;
 }) {
@@ -298,7 +300,7 @@ function Row({ children, first, onPress, label, role = "button", checked, icon, 
       style={style}>{body}</Press>
   );
 }
-const Meta = ({ text }: { text: string }) => {
+export const Meta = ({ text }: { text: string }) => {
   const { c } = useUi();
   return <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{text}</Text>;
 };
@@ -569,130 +571,6 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
           <IconButton icon="Copy" label="Copy command" onPress={() => void copyText("apm-flow setup")} />
         </View>
       </Sheet>
-    </View>
-  );
-}
-
-// Card titles per decision kind; the question stays as the body sentence.
-const KIND_TITLES: Record<string, string> = { "implementer-handoff": "Move to another model", stalled: "Stalled" };
-
-// Waits on you (9.3.1): the lead element. Every row has an icon, one sentence and its action.
-function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus | null; a: Act; openAgent?: (agentId: string) => void; onOpenReviews(): void }) {
-  const { c, compact } = useUi();
-  const decide = useRpc(decideRpc);
-  const respond = useRpc(permissionRespond);
-  const tick = useRpc(engineTickNow);
-  const [confirm, setConfirm] = useState<string | null>(null);
-  const [more, setMore] = useState(false);
-  const [openMenu, setOpenMenu] = useState<string | null>(null);
-  const [confirmDrop, setConfirmDrop] = useState<string | null>(null);
-  const now = useNow(1000);
-  if (!p.data) return <View style={{ gap: space[2] }}><Title text="Waits on you" /><Skeleton h={88} r={radius.panel} /></View>;
-  const items = inboxItems(p.data);
-  const shown = compact && !more ? items.slice(0, 2) : items;
-  const verifier = p.status?.panel?.capacity.find((x) => x.role === "verifier");
-  const full = !!verifier && verifier.active >= verifier.max;
-  const busy = p.a.busy;
-  const strong = (t: string) => <Text style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>{t}</Text>;
-  const actions = (children: ReactNode) => <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2], paddingLeft: space[7] - space[1] }}>{children}</View>;
-  const row = (it: InboxItem, i: number) => {
-    if (it.kind === "permission") {
-      const q = it.ask;
-      const who = `${refText(q.ref, q.role)} ${q.role}`;
-      const always = confirm === it.key;
-      return (
-        <Row key={it.key} first={i === 0} icon="ShieldQuestion" iconColor={c.statusDanger}
-          title={<>{strong(`${who} asks to run`)}{q.subject ? <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground, backgroundColor: c.surface2, borderRadius: 4, paddingHorizontal: 4 }}>{q.subject}</Text> : null}</>}
-          meta={[q.provider, q.model, q.at ? `waiting ${ago(q.at, now).replace(" ago", "")}` : null, q.rule ? `rule ${q.rule}` : null].filter(Boolean).join(" · ")}>
-          {actions(<>
-            <Btn kind="danger" label="Deny" a11y={`Deny: ${q.subject}`} disabled={!!busy} onPress={() => void p.a.act(it.key, () => respond({ repo: p.repo, run: q.run, request: q.request, answer: "deny" }), "Denied")} />
-            <Btn kind="secondary" label="Allow once" a11y={`Allow once: ${q.subject}`} disabled={!!busy} onPress={() => void p.a.act(it.key, () => respond({ repo: p.repo, run: q.run, request: q.request, answer: "once" }), "Allowed once")} />
-            {/* A script-like command has no pattern worth remembering: only Deny and Allow once. */}
-            {q.pattern === null ? null : (
-              <Btn kind={always ? "accent" : "secondary"} label={always ? `Allow ${q.pattern ?? q.subject} in all profiles` : "Always allow"} a11y={always ? `Confirm: always allow ${q.pattern} for the ${q.role} in all profiles` : `Always allow: ${q.pattern}`} disabled={!!busy}
-                onPress={() => {
-                  if (!always) return setConfirm(it.key);
-                  setConfirm(null);
-                  void p.a.act(it.key, () => respond({ repo: p.repo, run: q.run, request: q.request, answer: "always" }), `Allowed for ${q.role} in all profiles`);
-                }} />
-            )}
-            {always ? <Btn kind="quiet" label="Cancel" a11y="Cancel" onPress={() => setConfirm(null)} /> : null}
-          </>)}
-        </Row>
-      );
-    }
-    if (it.kind === "decision") {
-      const d = it.decision;
-      const f = d.facts;
-      const facts = f ? [`original ${f.original ?? "-"}`, `proposed ${f.proposed ?? "-"}`, `quota ${f.quota ?? "unknown"}`].join(" · ") : null;
-      const rec = d.recommendation;
-      // One primary button (the overseer's recommendation when it made one) plus an "Other actions" menu.
-      // Giving the work up is never the one-click answer: it sits under Other actions and asks to confirm.
-      const primary = (rec && rec.option !== "drop" && d.options.find((o) => o.id === rec.option)) || d.options[0];
-      const rest = d.options.filter((o) => o !== primary);
-      const menuOpen = openMenu === it.key;
-      return (
-        <Row key={it.key} first={i === 0} icon={d.maintainerOnly ? "ShieldAlert" : "CircleHelp"} iconColor={d.maintainerOnly ? c.statusWarning : c.foreground}
-          title={strong(KIND_TITLES[d.kind] ?? "Decision")}
-          meta={[`decision ${d.id}`, d.maintainerOnly ? "maintainer only" : null, ago(d.at, now)].filter(Boolean).join(" · ")}>
-          <View style={{ paddingLeft: space[7] - space[1], gap: 2 }}>
-            <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{d.question}</Text>
-            {facts ? <Meta text={facts} /> : null}
-            {rec ? <Meta text={`Overseer recommends ${rec.option}: ${rec.why}`} /> : null}
-            {d.options.map((o) => <Meta key={o.id} text={`${o.label}${o.maintainerOnly && !d.maintainerOnly ? " (yours only)" : ""}: ${o.effect}`} />)}
-          </View>
-          {actions(<>
-            {primary ? <Btn kind="accent" label={primary.label} a11y={`Answer ${d.id}: ${primary.label}`} disabled={!!busy}
-              onPress={() => void p.a.act(it.key, () => decide({ repo: p.repo, id: d.id, option: primary.id }), `${d.id}: ${primary.label}`)} /> : null}
-            {rest.length ? <Btn kind="secondary" label={menuOpen ? "Close" : "Other actions"} a11y={`Other actions for ${d.id}`} onPress={() => setOpenMenu(menuOpen ? null : it.key)} /> : null}
-            {d.agentId && p.openAgent ? <Btn kind="quiet" label="Open chat" a11y={`Open chat for ${d.id}`} onPress={() => p.openAgent!(d.agentId!)} /> : null}
-          </>)}
-          {menuOpen ? actions(<>
-            {rest.map((o) => o.id === "drop" && confirmDrop !== d.id
-              ? <Btn key={o.id} kind="quiet" label={o.label} a11y={`Answer ${d.id}: ${o.label}`} disabled={!!busy} onPress={() => setConfirmDrop(d.id)} />
-              : o.id === "drop"
-                ? <Btn key={o.id} kind="danger" label={`${o.label}: close and release everything`} a11y={`Confirm ${d.id}: ${o.label}`} disabled={!!busy}
-                  onPress={() => void p.a.act(it.key, () => decide({ repo: p.repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`)} />
-                : <Btn key={o.id} kind="secondary" label={o.label} a11y={`Answer ${d.id}: ${o.label}`} disabled={!!busy}
-                  onPress={() => void p.a.act(it.key, () => decide({ repo: p.repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`)} />)}
-          </>) : null}
-        </Row>
-      );
-    }
-    if (it.kind === "mergeHold") {
-      const e = it.entry;
-      return (
-        <Row key={it.key} first={i === 0} icon="GitMerge" iconColor={c.statusWarning} title={strong(holdTitle(e))} meta={holdMeta(e)}
-          right={<Btn kind="quiet" label="Open in Reviews" a11y={`Open PR #${e.pr} in Reviews`} onPress={p.onOpenReviews} />} />
-      );
-    }
-    if (it.kind === "noVerdict") {
-      return (
-        <Row key={it.key} first={i === 0} icon="CircleDashed" title={strong(`PR #${it.pr} has no verdict and no verifier`)}
-          meta={[it.waiting ? `Verifier queued: ${it.waiting}` : "The engine starts one at the next free slot", verifier ? `verifier ${verifier.active}/${verifier.max} busy` : null, it.since ? ago(it.since, now) : null].filter(Boolean).join(" · ")}
-          right={<Btn kind="secondary" label="Start now" a11y={full ? "Every verifier slot is busy; the engine starts it at the next free slot" : `Start a verifier for PR #${it.pr} now`} disabled={!!busy || full}
-            onPress={() => void p.a.act(it.key, () => tick({ repo: p.repo }), `The engine starts a verifier for PR #${it.pr} at its next tick`)} />} />
-      );
-    }
-    return (
-      <Row key={it.key} first={i === 0} icon="Eye" title={strong(`PR #${it.pr} Verdict:Pass${it.head ? ` at ${it.head}` : ""}`)} meta={`${it.title ? `${it.title} · ` : ""}waits for your approval`}
-        right={<Btn kind="quiet" label="Open in Reviews" a11y={`Open PR #${it.pr} in Reviews`} onPress={p.onOpenReviews} />} />
-    );
-  };
-  return (
-    <View style={{ gap: space[2] }}>
-      <Title text="Waits on you" count={items.length} />
-      {p.data.error ? <InlineError text={`Couldn't read what waits: ${p.data.error}`} /> : null}
-      {!items.length ? <Empty title="All clear" icon="Check" iconColor={c.statusSuccess} /> : (
-        <Group>
-          {shown.map(row)}
-          {shown.length < items.length ? (
-            <Row onPress={() => setMore(true)} label="Show every item">
-              <Meta text={`${items.length - shown.length} more · ${items.slice(shown.length).map((x) => (x.kind === "noVerdict" ? `PR #${x.pr} no verdict` : x.kind === "mergeHold" ? `PR #${x.entry.pr} held` : x.kind === "review" ? `PR #${x.pr} to approve` : x.kind === "decision" ? x.decision.id : "permission")).join(", ")}`} />
-            </Row>
-          ) : null}
-        </Group>
-      )}
     </View>
   );
 }

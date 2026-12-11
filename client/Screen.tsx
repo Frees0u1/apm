@@ -10,8 +10,8 @@ import {
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardSettingsDirty, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_STATES, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, moveIssue, prSummary, repoName,
-  repoFormats, repoWorkflows, requestProviders, runGet, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, webhookDirty, webhookNewSecret, webhookScopes, webhookSetupCommand, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type RepoEngineSnapshot, type Settings, type StatsWindow,
+  acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardSettingsDirty, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_STATES, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, importLegacy, inboxItems, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, moveIssue, prSummary, repoName,
+  repoFormats, repoWorkflows, requestProviders, runGet, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, webhookDirty, webhookNewSecret, webhookScopes, webhookSetupCommand, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type Settings, type StatsWindow,
 } from "../shared/contracts";
 import { applied, prActKey, type PrAct, type PrList } from "./prAction";
 import { alreadyRunningDescription, waitForRunAgent, type AlreadyRunningTarget } from "./startWorkFlow";
@@ -19,12 +19,14 @@ import { Draggable, DropZone } from "./dnd";
 import { moveDirection, recordTravel, reduced, springTo, useAnimatedValue, useCardMotion, useEnter, useFlowScroll, usePresence, useReduceMotion, useViewEnter, type Entry } from "./motion";
 import { Banner, Btn, Chip, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Segmented, SettingGroup, SettingInput, SettingRow, Sheet, signedOut, Switch, Tabs, TABULAR, UiContext, useUi, type Ui, Press, Card, Skeleton, Empty, Slot } from "./kit";
 import { ApmSettingsTab } from "./ApmSettings";
-import { ApmView, EngineChip, useCollapsed, useRepoEngineSnapshot } from "./Apm";
+import { ApmView, EngineChip, useCollapsed } from "./Apm";
+import { NeedsYou } from "./NeedsYou";
+import { RepoEnginesContext, RepoEnginesProvider } from "./RepoEngines";
 import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
 
 import { cleanCheckouts, PrAgents, refreshStats, StatsSettings, StatsView, usePrAgents } from "./Stats";
 import { NewRequestButton, RequestFab, RequestsIndicator, RequestsProvider, useRequests } from "./Requests";
-import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededPreview, reviewSections, stageOf } from "./format";
+import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededPreview, reviewBadge, reviewSections, stageOf } from "./format";
 import { progressDetail, progressParts } from "../shared/progress";
 import { ApmBrandMark, ApmLockup } from "./brand";
 import { boardFamilies, cachedTone, hoverStep, isDarkSurface, MANUAL_FAMILY, mutedOn, parse, stateFamily, type Family, type Tone } from "./tint";
@@ -92,6 +94,8 @@ const OpenApmContext = createContext<(repo: string, runId?: string) => void>(() 
 // Opens the Reviews view focused on a PR (expanding its summary) from a Tasks card's Review / Review design button.
 // consume clears the request once the Reviews list has opened it.
 const FocusPrContext = createContext<{ focus: { key: string; nonce: number } | null; consume(): void }>({ focus: null, consume: () => {} });
+// Opens the Reviews view scrolled to Needs you (the engine chip with cards waiting). The nonce changes on every request.
+const OpenNeedsContext = createContext<{ nonce: number; open(): void }>({ nonce: 0, open: () => {} });
 
 export function ApmScreen({ theme, layout, params, navigation }: PluginScreenProps) {
   const reduceMotion = useReduceMotion();
@@ -127,6 +131,8 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const [apmRun, setApmRun] = useState<{ run: string; nonce: number } | null>(null);
   const [focusPr, setFocusPr] = useState<{ key: string; nonce: number } | null>(null);
   const focusValue = useMemo(() => ({ focus: focusPr, consume: () => setFocusPr(null) }), [focusPr]);
+  const [needsNonce, setNeedsNonce] = useState(0);
+  const needsValue = useMemo(() => ({ nonce: needsNonce, open: () => { setView("reviews"); setPanel(null); setNeedsNonce((n) => n + 1); } }), [needsNonce]);
   const openApm = (repo: string, runId?: string) => {
     setApmRepo(repo);
     setApmRun((prev) => (runId ? { run: runId, nonce: (prev?.nonce ?? 0) + 1 } : null));
@@ -163,9 +169,6 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     lastChangeVersion.current = event.version;
   });
   const prs = usePrs(configured, live ? LIVE_REFRESH_MS : REFRESH_MS);
-  // To review cards you can act on: any design review, and code reviews except your own PRs in a repository that
-  // does not approve them with a comment.
-  const toReview = prs.data?.prs.filter((p) => p.column === "review" && (p.draft || !p.mine || !!p.selfApprove)).length ?? 0;
   const data: ConfigData | null = settings && who.data ? {
     settings, user: who.data.user, error: who.data.error,
     save: async (next) => {
@@ -215,27 +218,31 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
       <RequestsProvider repos={repos} signedIn={!!data.user}
         openAgent={openAgent}
         onFiled={(row) => { if (row.number) showIssue(row.repo, row.number); }}>
+        <RepoEnginesProvider repos={repos}>
         <OpenRequests signal={compose} />
-        <Toolbar view={settingsOpen ? null : view} repos={repos} toReview={toReview} settings={settingsOpen} live={live} onOpenApm={openApm}
+        <Toolbar view={settingsOpen ? null : view} repos={repos} prs={prs.data?.prs ?? NO_PRS} settings={settingsOpen} live={live} onOpenApm={openApm}
           onView={(v) => { setView(v); closeSettings(); }} onSettings={() => (settingsOpen ? closeSettings() : openSettings("board", apmRepo))} />
         <HighlightContext.Provider value={highlight}>
           <LiveContext.Provider value={live}>
           <ReposContext.Provider value={repos}>
           <OpenApmContext.Provider value={openApm}>
           <FocusPrContext.Provider value={focusValue}>
+          <OpenNeedsContext.Provider value={needsValue}>
           <Animated.View style={[{ flex: 1 }, enter]}>
           {panel ? <SettingsView data={data} onRetry={retry} pane={panel.pane} onPane={(pane) => openSettings(pane)} apmRepo={repos.includes(panel.apmRepo) ? panel.apmRepo : repos.includes(apmRepo) ? apmRepo : repos[0]} onApmRepo={(r) => setPanel({ pane: "apm", apmRepo: r })} />
             : view === "tasks" ? <TaskBoard picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} />
             : view === "stats" ? <StatsView repos={repos} window={statsWindow} onWindow={setStatsWindow} repo={statsRepo} onRepo={setStatsRepo} onOpenSettings={() => openSettings("board")} />
-            : view === "apm" ? <ApmView repos={repos} repo={repos.includes(apmRepo) ? apmRepo : repos[0]} onRepo={setApmRepo} onSettings={(r) => openSettings("apm", r)} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} onOpenReviews={() => setView("reviews")} />
+            : view === "apm" ? <ApmView repos={repos} repo={repos.includes(apmRepo) ? apmRepo : repos[0]} onRepo={setApmRepo} onSettings={(r) => openSettings("apm", r)} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} />
             : <ReviewBoard q={prs} openAgent={openAgent} />}
           </Animated.View>
+          </OpenNeedsContext.Provider>
           </FocusPrContext.Provider>
           </OpenApmContext.Provider>
           </ReposContext.Provider>
           </LiveContext.Provider>
         </HighlightContext.Provider>
         {ui.compact && !settingsOpen ? <RequestFab /> : null}
+        </RepoEnginesProvider>
       </RequestsProvider>
     );
   }
@@ -257,8 +264,16 @@ function OpenRequests({ signal }: { signal: { open: number; list: number; previe
 
 /* ---------- Toolbar: brand and repository, then the engine, requests and settings; the view tabs on a row under it ---------- */
 
-function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number; settings: boolean; live: boolean; onView(v: BoardView): void; onSettings(): void; onOpenApm(repo: string): void }) {
+function Toolbar(p: { view: BoardView | null; repos: string[]; prs: Pr[]; settings: boolean; live: boolean; onView(v: BoardView): void; onSettings(): void; onOpenApm(repo: string): void }) {
   const { c, compact } = useUi();
+  const needs = useContext(OpenNeedsContext);
+  const engines = useContext(RepoEnginesContext);
+  // The Reviews badge: PRs to review you can act on (any design review, and code reviews except your own PRs in a
+  // repository that does not approve them with a comment) plus the Needs you cards, a PR counted once.
+  const badge = reviewBadge(
+    p.prs.filter((x) => x.column === "review" && (x.draft || !x.mine || !!x.selfApprove)),
+    p.repos.flatMap((repo) => (engines.get(repo.toLowerCase())?.inbox ? inboxItems(engines.get(repo.toLowerCase())!.inbox!) : []).map((it) => ({ repo, pr: it.kind === "mergeHold" ? it.entry.pr : "pr" in it ? it.pr : undefined }))),
+  );
   const qc = useQueryClient();
   const key = ["apm", p.settings ? "workflows" : p.view === "tasks" ? "issues" : p.view === "stats" ? "stats" : p.view === "apm" ? "config" : "prs"];
   const fetching = useIsFetching({ queryKey: key }) > 0;
@@ -280,7 +295,7 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number;
           </View>
         ) : null}
         {/* With one repository the engine shows here, not in its lane header; several keep a chip in each lane header. */}
-        {one ? <EngineChip repo={one} dotOnly={compact} onOpen={() => p.onOpenApm(one)} /> : null}
+        {one ? <EngineChip repo={one} dotOnly={compact} onOpen={() => p.onOpenApm(one)} onOpenNeeds={needs.open} /> : null}
         <RequestsIndicator />
         {compact ? null : <NewRequestButton />}
         {compact ? null : (
@@ -293,7 +308,7 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number;
         <IconButton icon="Settings" label="Settings" pressed={p.settings} onPress={p.onSettings} />
       </View>
       <Tabs a11y="Views" value={p.view} onChange={p.onView}
-        options={[{ value: "reviews", label: "Reviews", count: p.toReview }, { value: "tasks", label: "Tasks" }, { value: "stats", label: "Stats" }, { value: "apm", label: "APM" }]} />
+        options={[{ value: "reviews", label: "Reviews", count: badge }, { value: "tasks", label: "Tasks" }, { value: "stats", label: "Stats" }, { value: "apm", label: "APM" }]} />
     </View>
   );
 }
@@ -303,50 +318,7 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number;
 const NONE = "__none__";
 const ISSUE_START = ["apm", "issue-start"];
 
-// Per-repository engine snapshot for Tasks cards (Start now refusal reasons, Working run lookup, Blocked engine waits).
-// Shares the same cached `engine panel --json` read as EngineChip on the server (server/apm.ts).
-const RepoEnginesContext = createContext<Map<string, RepoEngineSnapshot>>(new Map());
-
-function RepoEngineSub({ repo, onUpdate }: { repo: string; onUpdate(repo: string, snap: RepoEngineSnapshot): void }) {
-  const snap = useRepoEngineSnapshot(repo);
-  useEffect(() => {
-    onUpdate(repo, snap);
-  }, [repo, snap.status, snap.inbox, snap.runs, snap.runtime, onUpdate]); // eslint-disable-line react-hooks/exhaustive-deps -- snap is a new object each render; its fields are listed
-  return null;
-}
-
-function RepoEnginesProvider({ repos, children }: { repos: string[]; children: ReactNode }) {
-  const [map, setMap] = useState<Map<string, RepoEngineSnapshot>>(() => new Map());
-  const repoKey = repos.map((r) => r.toLowerCase()).join("\0");
-  // Snapshots of repositories that left the list are dropped (adjusted during render).
-  const keep = new Set(repoKey ? repoKey.split("\0") : []);
-  let stale = false;
-  for (const k of map.keys()) if (!keep.has(k)) { stale = true; break; }
-  if (stale) {
-    const next = new Map<string, RepoEngineSnapshot>();
-    for (const [k, v] of map) if (keep.has(k)) next.set(k, v);
-    setMap(next);
-  }
-  const onUpdate = useMemo(() => (repo: string, snap: RepoEngineSnapshot) => {
-    const k = repo.toLowerCase();
-    setMap((prev) => {
-      const cur = prev.get(k);
-      if (cur && cur.status === snap.status && cur.inbox === snap.inbox && cur.runs === snap.runs && cur.runtime === snap.runtime) return prev;
-      const next = new Map(prev);
-      next.set(k, snap);
-      return next;
-    });
-  }, []);
-  return (
-    <RepoEnginesContext.Provider value={map}>
-      {repos.map((r) => <RepoEngineSub key={r} repo={r} onUpdate={onUpdate} />)}
-      {children}
-    </RepoEnginesContext.Provider>
-  );
-}
-
 function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: string; onPick(k: string): void; openAgent?: (agentId: string) => void; prs: Pr[]; onOpenReview(pr: Pr | null): void }) {
-  const repos = useContext(ReposContext);
   const toast = useToast();
   const qc = useQueryClient();
   const key = ["apm", "issues"];
@@ -476,7 +448,6 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
   };
 
   return (
-    <RepoEnginesProvider repos={repos}>
     <AgentsProvider items={q.data?.issues ?? NO_ISSUES} overseers={q.data?.overseers ?? NO_OVERSEERS} openAgent={openAgent}>
       <Board
         noun="issues" width={272} query={q} picked={picked} onPick={onPick} reveal={reveal}
@@ -520,7 +491,6 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
         submit={(reason, needed) => mut.mutateAsync({ ...blocking!, to: blocked!, reason, needed, inDialog: true })} />
       <AlreadyRunningDialog target={alreadyRunning} openAgent={openAgent} onClose={() => setAlreadyRunning(null)} />
     </AgentsProvider>
-    </RepoEnginesProvider>
   );
 }
 const NO_ISSUES: Issue[] = [];
@@ -982,7 +952,7 @@ const canActOn = (pr: Pr) => pr.column === "review" && (pr.draft || !pr.mine || 
 const COL = { agent: 168, checks: 112, verdict: 96, updated: 52, action: 96 } as const;
 
 function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent?: (agentId: string) => void }) {
-  const { c, compact } = useUi();
+  const { c, compact, reduceMotion } = useUi();
   const prs = q.data?.prs ?? NO_PRS;
   const { focus: focusPr, consume } = useContext(FocusPrContext);
   const [sel, setSel] = useState<{ key: string; snapshot: Pr } | null>(null);
@@ -1001,6 +971,17 @@ function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent
   }, [target, consume]);
   const sections = reviewSections(prs);
   const open = (pr: Pr) => setSel({ key: keyOf(pr), snapshot: pr });
+  // Needs you: one source per repository, from the same cached feeds as Tasks. The engine chip scrolls to it.
+  const repos = useContext(ReposContext);
+  const engines = useContext(RepoEnginesContext);
+  const sources = repos.map((repo) => { const e = engines.get(repo.toLowerCase()); return { repo, inbox: e?.inbox ?? null, status: e?.status ?? null, error: e?.inboxError ?? null }; });
+  const prOf = (repo: string, n: number) => prs.find((x) => x.number === n && x.repo.toLowerCase() === repo.toLowerCase());
+  const needs = useContext(OpenNeedsContext);
+  const scroller = useRef<NativeScrollView | null>(null);
+  const needsY = useRef(0);
+  useEffect(() => {
+    if (needs.nonce) scroller.current?.scrollTo({ y: needsY.current, animated: !reduceMotion });
+  }, [needs.nonce, reduceMotion]);
   const pad = compact ? 12 : 16;
   let body: ReactNode;
   if (q.isLoading) body = <View style={{ padding: pad, gap: 8 }}><Skeleton /><Skeleton h={56} /><Skeleton h={56} /></View>;
@@ -1018,10 +999,13 @@ function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent
   const errors = q.data?.errors ?? [];
   return (
     <AgentsProvider items={prs} overseers={q.data?.overseers ?? NO_OVERSEERS} openAgent={openAgent}>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: 8, paddingBottom: 24, gap: 4 }}
+      <ScrollView ref={scroller} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: 8, paddingBottom: 24, gap: 4 }}
         refreshControl={compact ? <RefreshControl refreshing={q.isRefetching && !q.isLoading} onRefresh={() => void q.refetch()} tintColor={c.foregroundMuted} /> : undefined}>
         {q.error ? <LoadError what="pull requests" error={q.error} onRetry={() => void q.refetch()} /> : null}
         {errors.map((e) => <Banner key={e.repo} text={`Couldn't load pull requests from ${e.repo}`} detail={e.message} onRetry={() => void q.refetch()} />)}
+        <View onLayout={(e) => { needsY.current = e.nativeEvent.layout.y; }}>
+          <NeedsYou sources={sources} openAgent={openAgent} canOpenReview={(repo, n) => !!prOf(repo, n)} onOpenReview={(repo, n) => { const pr = prOf(repo, n); if (pr) open(pr); }} />
+        </View>
         {body}
       </ScrollView>
       {live ? <ReviewSheet key={sel!.key} pr={live} listed={!!listed} onClose={() => setSel(null)} /> : null}
@@ -1266,11 +1250,11 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   }, [confirming, confirm.warning, pending]);
   const stale = failed && isStale(failed.error);
   const verb = design ? "Accept" : "Approve";
-  // The state pill is left out where the section already says it: PendingReview or PendingDesign in Waits on you, and
-  // Merging. A PR in Waits on you on a passing verdict while still labeled Working shows that label, and a PR in
+  // The state pill is left out where the section already says it: PendingReview or PendingDesign in To review, and
+  // Merging. A PR in To review on a passing verdict while still labeled Working shows that label, and a PR in
   // Agents revising shows whether it still waits on review or an agent is already revising it.
   const pill = pr.column === "working" || pr.column === "revise" || (pr.column === "review" && pr.state !== "PendingReview" && pr.state !== "PendingDesign") ? pr.state : null;
-  // The pill takes its own state's tone, not the section's: a revised PR in Waits on you still reads as Working.
+  // The pill takes its own state's tone, not the section's: a revised PR in To review still reads as Working.
   const pillTone = toneFor(stateFamily(pill, pr.blocked ? pill : null));
   const stage = stageOf(pr);
   // The confirm grows from the pressed button on `glide`: its notice enters with it.
@@ -1966,6 +1950,7 @@ function Board<T extends { repo: string; number: number }>(p: {
   const loading = q.isLoading;
   const lanes = useCollapsed();
   const openApm = useContext(OpenApmContext);
+  const needs = useContext(OpenNeedsContext);
   const scrollX = useAnimatedValue(0);
   const single = repos.length === 1;
   // Compact shows one column; its cards come and go with presence, and picking another pill starts the list over.
@@ -2013,7 +1998,7 @@ function Board<T extends { repo: string; number: number }>(p: {
   const inLane = (col: Col<T>, repo: string) => col.items.filter((t) => t.repo === repo);
   const has = (col: Col<T>, repo: string) => col.has?.(repo) ?? true;
   const laneTotal = (repo: string) => p.cols.reduce((n, col) => n + inLane(col, repo).length, 0);
-  const chip = (repo: string) => (single ? null : <EngineChip repo={repo} onOpen={() => openApm(repo)} />);
+  const chip = (repo: string) => (single ? null : <EngineChip repo={repo} onOpen={() => openApm(repo)} onOpenNeeds={needs.open} />);
   const errorsOf = (repo: string) => repoErrors.filter((e) => e.repo === repo).map((e, i) => (
     <Banner key={i} text={`Couldn't load ${p.noun} from ${repo}`} detail={e.message} onRetry={() => void q.refetch()} />
   ));

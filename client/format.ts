@@ -62,7 +62,7 @@ export const stageOf = (pr: Pick<Pr, "column" | "draft" | "state" | "blocked">):
 // The Reviews list: sections in reading order, each holding the PR columns it shows (docs/design.md 2.3). Empty
 // sections are left out, and PRs keep their column order within a section, then their input order.
 export const REVIEW_SECTIONS = [
-  { key: "waits", title: "Waits on you", columns: ["review"] },
+  { key: "waits", title: "To review", columns: ["review"] },
   { key: "revising", title: "Agents revising", columns: ["revise", "working"] },
   { key: "merging", title: "Merging", columns: ["merge"] },
 ] as const satisfies readonly { key: string; title: string; columns: readonly Pr["column"][] }[];
@@ -71,6 +71,14 @@ export function reviewSections<T extends Pick<Pr, "column">>(prs: readonly T[]):
   return REVIEW_SECTIONS
     .map((s) => ({ key: s.key, title: s.title, items: s.columns.flatMap((col) => prs.filter((p) => p.column === col)) }))
     .filter((s) => s.items.length > 0);
+}
+
+// The Reviews tab badge: the PRs to review plus the Needs you cards. A "PR to approve" card for a PR already in the
+// To review count adds nothing, whatever its kind; the repository name compares without case.
+export function reviewBadge(toReview: readonly { repo: string; number: number }[], cards: readonly { repo: string; pr?: number }[]): number {
+  const key = (repo: string, n: number) => `${repo.toLowerCase()}#${n}`;
+  const listed = new Set(toReview.map((p) => key(p.repo, p.number)));
+  return listed.size + cards.filter((x) => !(x.pr !== undefined && listed.has(key(x.repo, x.pr)))).length;
 }
 
 export type ApprovalConfirm = {

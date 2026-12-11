@@ -22,6 +22,8 @@ export type PrimaryAction =
 export type RepoEngineSnapshot = {
   status: EngineStatus | null;
   inbox: Inbox | null;
+  // Why the inbox subscription failed before its first event; null while it is loading or once it has data.
+  inboxError?: string | null;
   runs: RunRow[] | null;
   runtime: RuntimeEntry[] | null;
 };
