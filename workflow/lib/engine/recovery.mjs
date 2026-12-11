@@ -469,7 +469,7 @@ export async function liveSession(engine, b, backend) {
   if (b.agent.sessionKey && agent.sessionKey && agent.sessionKey !== b.agent.sessionKey) return { why: "its agent now holds a different conversation" };
   if (b.agent.provider && (b.agent.provider !== b.provider || (b.agent.model ?? null) !== (b.model ?? null))) return { why: `its agent runs ${b.agent.provider}${b.agent.model ? `/${b.agent.model}` : ""}, but the issue is pinned to ${b.provider}${b.model ? `/${b.model}` : ""}` };
   // A Paseo workspace can be switched in its UI. Confirm it still has the issue's branch before sending. Worktrees
-  // Paseo made before v3 name the branch with dashes (agent-issue-218 for agent/issue-218): the same branch (#298).
+  // Paseo made before v3 name the branch with dashes (agent-issue-218 for agent/issue-218): the same branch.
   if (backend.kind === "paseo" && b.worktree) {
     const want = `${engine.config.branchPrefix}${b.issue}`;
     let branch = null;

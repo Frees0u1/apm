@@ -12,7 +12,7 @@ import { grantCovers } from "./config/store.mjs";
 import { allows, lookup } from "./manifest.mjs";
 import { SAFE_ENV, fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
 import { FORBIDDEN_UNLESS_GRANTED } from "./policy.mjs";
-import { KIT_RULES, firstRule, invariant, runs, withoutWrappers } from "./rules.mjs";
+import { DENY_HINTS, KIT_RULES, firstRule, invariant, runs, withoutWrappers } from "./rules.mjs";
 
 const EDIT_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit", "write_file", "edit_file", "apply_patch"];
 const READ_TOOLS = ["Read", "Grep", "Glob", "LS", "read_file", "view_file", "list_dir", "grep_search", "find_by_name"];
@@ -57,9 +57,6 @@ const CLASSIFIERS = [
   [/^(npm (install|i) (-g|--global)|pnpm add -g|yarn global add|brew install|pip3? install)\b/, "install"],
   [/^paseo plugin\b/, "paseo-plugin"],
   [SPAWN_AGENT, "spawn-agent"],
-  // The repository's own checks run its code like the test command: `npm test`, `npm run test|typecheck|lint|check|build`
-  // (also `npm run lint:skills`). Other scripts (release, deploy, publish) stay unclassified.
-  [/^npm (test|run (test|typecheck|lint|check|build)(:[\w-]+)?)(\s|$)/, "test"],
   // A test runner pointed at files (the worktree's own): `node --test test/x.mjs`, never `node -e`.
   [/^node( --[\w-]+(=\S+)?| --import \S+)* --test( \S+)+$/, "test"],
   [/^(npx vitest run|pytest|cargo test|go test)\b/, "test"],
@@ -111,7 +108,10 @@ export function apmFlowCommand(cmd) {
 // follows (ctx.worktree, ctx.repo, ctx.state, ctx.kit: its provider's skills and agents directories, the apm-flow package). Relative paths are taken from the worktree (the run's working directory); a path the shell would
 // expand ($VAR, ~) is never inside.
 const readable = (p, ctx) => {
-  const dirs = [ctx.worktree, ctx.repo, ctx.state, ...(ctx.kit || [])].filter(Boolean);
+  // The run's own Claude project directory (~/.claude/projects/<worktree path with / and . as ->): its tool-results files
+  // hold the output of its own earlier tool calls, which the agent may read again.
+  const own = ctx.worktree && ctx.home ? path.join(ctx.home, ".claude", "projects", ctx.worktree.replace(/[/.]/g, "-")) : null;
+  const dirs = [ctx.worktree, ctx.repo, ctx.state, own, ...(ctx.kit || [])].filter(Boolean);
   if (!dirs.length) return false;
   if (expands(p)) return false;
   // `~` and `~/x` are the home directory (ctx.home), as the shell expands them; `~user` is not.
@@ -177,7 +177,7 @@ export function normalize(request = {}) {
   return { kind: "other", subject: `${tool}${request.title ? `: ${request.title}` : ""}` };
 }
 
-// The capability a normalized request needs, or null when the broker cannot tell. ctx: { worktree, repo, commands:
+// The capability a normalized request needs, or null when the broker cannot tell. ctx: { worktree, repo, checks (config `checks`), commands:
 // { test, setup } }. A command naming an apm-flow command answers { apm: entry } instead.
 export function classify(req, ctx = {}) {
   if (req.kind === "read") return readable(req.path ?? ".", ctx) ? { cap: "read" } : null;
@@ -208,7 +208,7 @@ const writesIntoTree = (part, ctx) => fileWrites(part).length === 0 || (!!ctx.wo
 
 // One simple command: its words as the shell runs them (git's safe global options removed) and what it is, or null.
 // A read whose output goes to a file in the worktree (`gh pr view 1 --json body --jq .body > .apm/tmp/body.md`) is a
-// write there (#394); `redirect` lets a role without `write` wait for the maintainer as before instead of being denied.
+// write there; `redirect` lets a role without `write` wait for the maintainer as before instead of being denied.
 function classifyPart(part, ctx) {
   const writes = fileWrites(part).length > 0;
   if (unsafePart(part, ctx, { treeWrites: true })) return null;
@@ -221,7 +221,7 @@ function classifyPart(part, ctx) {
 
 // `sed -n` that only prints: options -n (required), -E, -r, -e, and a script of line or pattern ranges ending in `p`
 // (`1,80p`, `/re/p`, `/a/,/b/p`, several joined by `;`). Any other script command (`w`, `e`, `r`, `s`) or option (-i,
-// -f) is not a read (#394).
+// -f) is not a read.
 const SED_ADDR = String.raw`(?:\d+|/(?:[^/\\]|\\.)*/)`;
 const SED_PRINT = new RegExp(String.raw`^(?:\s*(?:${SED_ADDR}(?:\s*,\s*${SED_ADDR})?)?\s*p\s*)(?:;(?:\s*(?:${SED_ADDR}(?:\s*,\s*${SED_ADDR})?)?\s*p\s*))*;?$`);
 function sedPrint(words) {
@@ -244,10 +244,9 @@ function sedPrint(words) {
 function classifyWords(cmd, ctx, words = null) {
   const apm = apmFlowCommand(cmd);
   if (apm) return { apm: lookup(apm[0], apm[1]), name: apm.filter(Boolean).join(" ") };
-  for (const key of ["test", "setup"]) {
-    const c = ctx.commands?.[key];
-    if (c && (cmd === c || cmd.startsWith(`${c} `))) return { cap: "test" };
-  }
+  // commands.test, commands.setup and every configured check (config `checks`): the command itself or with arguments.
+  const configured = [ctx.commands?.test, ctx.commands?.setup, ...(ctx.checks && typeof ctx.checks === "object" && !Array.isArray(ctx.checks) ? Object.values(ctx.checks) : [])];
+  for (const c of configured) if (typeof c === "string" && c && (cmd === c || cmd.startsWith(`${c} `))) return { cap: "test" };
   if (sedPrint(words || cmd.split(/\s+/))) return pathWords(cmd, words).every((w) => readable(w, ctx)) ? { cap: "read" } : null;
   for (const [re, cap] of CLASSIFIERS) {
     if (!re.test(cmd)) continue;
@@ -277,7 +276,7 @@ const actionFor = (request, behavior) => {
   return a ? { selectedActionId: a.id } : {};
 };
 
-// A local command (#298): one the broker cannot classify, run by a writer (implementer, setup) inside its own worktree,
+// A local command: one the broker cannot classify, run by a writer (implementer, setup) inside its own worktree,
 // such as `python3 - <<'EOF'`, `node .apm/tmp/fix.mjs`, `sed -i`, `cp a b` or `cat >> file <<'EOF'`. A writer already runs
 // any code its checks run (`npm test`), so asking the maintainer about these protects nothing. It is local when it is
 // none of the programs below (network, privilege, installers, system control, shells and wrappers that hide another
@@ -288,7 +287,7 @@ const NOT_LOCAL = /^(?:sudo|su|doas|ssh|scp|sftp|rsync|curl|wget|nc|ncat|telnet|
 // A provider CLI started from inside code (`os.system('claude -p ...')`, `spawn("codex", ["exec", ...])`): the name, in
 // quotes or after a separator, followed by an option or a run verb.
 const SPAWN_IN_CODE = /(?:^|[\s;&|(`'"[,])(?:\S*\/)?(?:claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)['"]?(?:\s*,\s*\[?\s*['"])?\s*(?:-{1,2}[a-z]|exec\b|run\b|chat\b|agent\b)/;
-// Two npm forms stay local (#298): `npm pkg get|set|delete|fix` edits the worktree's package.json, and `npx <bin>` /
+// Two npm forms stay local: `npm pkg get|set|delete|fix` edits the worktree's package.json, and `npx <bin>` /
 // `npm exec <bin>` runs a tool the worktree already installed (node_modules/.bin/<bin>), which npx never downloads.
 // npx options that could install (`-p`, `--yes`, `-c`) are not local. Returns the words the path checks read, or null.
 const localBin = (name, ctx) => /^[\w@][\w@.-]*$/.test(name) && (ctx.binExists ?? ((p) => fs.existsSync(p)))(path.join(ctx.worktree, "node_modules", ".bin", name));
@@ -301,7 +300,7 @@ function localProgram(words, ctx) {
   return rest.length && !NOT_LOCAL.test(rest[0]) && localBin(rest[0], ctx) ? rest : null;
 }
 // An interpreter's script that lies in a kit read path (ctx.kit: the provider's user skills, which the agent may read):
-// a skill's own tool, such as `node ~/.claude/skills/<skill>/scripts/check.mjs` (#394). Only the script position counts:
+// a skill's own tool, such as `node ~/.claude/skills/<skill>/scripts/check.mjs`. Only the script position counts:
 // a kit path given to any other program (`rm`, `cp` as a target) is still outside the worktree.
 const INTERPRETER = /^(?:node|python3?)$/;
 const kitScript = (w, ctx) => {
@@ -363,7 +362,7 @@ export function unitsOf(req, ctx) {
       const inScratch = (w) => !w.includes("~") && !expands(w) && inside(path.resolve(ctx.worktree, w), dirs.scratch);
       const media = !bad && !!dirs.scratch && args.length > 0 && (["mkdir", "rm"].includes(words[0]) ? args.every(inScratch) : ["cp", "mv"].includes(words[0]) && inScratch(args.at(-1)) && args.slice(0, -1).every((w) => readable(w, ctx)));
       const local = !c && !media && isLocal(part, withoutWrappers(part.words), ctx);
-      return { kind: "command", words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, unsafe: (bad || !git) && !local };
+      return { kind: "command", words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, heredoc: part.redirects.some((r) => r.op === "<<"), unsafe: (bad || !git) && !local };
     });
   }
   if (req.kind === "read") { const c = classify(req, ctx); return [{ kind: "read", path: req.path, readable: readable(req.path ?? ".", ctx), c, cap: c?.cap }]; }
@@ -397,7 +396,7 @@ export function decide({ run, policy, grants = [], request, ctx: given = {} }) {
   const req = normalize(request);
   const out = (decision, rule, extra = {}) => ({
     decision, rule, subject: req.subject, cap: null, grant: null, tier: 3, ...extra,
-    response: decision === "approve" ? { behavior: "allow", ...actionFor(request, "allow") } : decision === "deny" ? { behavior: "deny", ...actionFor(request, "deny"), message: `APM denied this for the ${run.role} (rule ${rule}). Say so in your report instead of working around it.` } : null,
+    response: decision === "approve" ? { behavior: "allow", ...actionFor(request, "allow") } : decision === "deny" ? { behavior: "deny", ...actionFor(request, "deny"), message: `APM denied this for the ${run.role} (rule ${rule}). ${DENY_HINTS[rule.replace(/^rule:/, "")] ?? "Say so in your report instead of working around it."}` } : null,
   });
   const units = unitsOf(req, ctx);
   // Tier 0: nothing overrides these, not a grant, a profile or an unattended run.
@@ -420,7 +419,9 @@ export function decide({ run, policy, grants = [], request, ctx: given = {} }) {
   if (grant) return out("approve", `grant:${grant.id}`, { grant: grant.id, tier: 1 });
   const rules = [...(ctx.rules || []).map((r) => ({ ...r, tier: 1 })), ...(KIT_RULES[run.role] || []).map((r) => ({ ...r, tier: 2 }))];
   const ds = units.map((u) => {
-    let r = u.unsafe ? null : firstRule(rules, u);
+    // A unit the broker could not read safely takes no allowance from a rule, but a deny still holds.
+    let r = firstRule(rules, u);
+    if (u.unsafe && r?.decision !== "deny") r = null;
     // A kit default never allows more than the role's policy (pinning the PR head is the one step a read-only role takes beyond it): a profile that narrows `permissions.policies` still narrows.
     if (r?.tier === 2 && r.decision === "allow" && u.cap && !u.pin && !r.beyondPolicy && !policy.caps.includes(u.cap)) r = null;
     if (r) return { decision: r.decision === "ask" ? "pending" : r.decision === "allow" ? "approve" : "deny", rule: `rule:${r.match}`, cap: u.cap || null, tier: r.tier };
@@ -466,7 +467,7 @@ function judge(c, run, policy) {
 export const MAX_GRANT_PATTERN = 160;
 export const tooSpecific = (command) => /\n/.test(command) || command.length > MAX_GRANT_PATTERN;
 // A literal command line longer than two words (`grep -n "x" a.ts`, `git push origin agent/issue-1`, `a && b`) never comes
-// back verbatim, so its grant would never match again (#394: 45 of 51 grants were such lines): it has no pattern either,
+// back verbatim, so its grant would never match again: it has no pattern either,
 // and "Always allow" is answered once.
 export function patternFor(request) {
   const req = normalize(request);

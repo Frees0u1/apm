@@ -58,9 +58,25 @@ The report block stays routing-only. What a PR answers is recorded in its body, 
 - **Corrections**: `| # | From | Correction | Fixed in | Check |`, one row per maintainer comment or verifier fail the PR answers.
 - **Reviewer findings**: `| # | Finding | Fixed in / why not | Check |`, one row per reviewer finding.
 
-The `Check` cell names what now catches that kind of mistake: `<kind>: <path or name>` with kind `lint`, `type`, `test`, `doctor` or `api`, or `none: <reason>` when no check is possible (a skill or AGENTS.md line is allowed as the fix only for a `none:` row). A `test:` or `lint:` target must be a file in the PR's diff. Nothing in the format assumes a language or tool.
+The `Check` cell names what now catches that kind of mistake: `<kind>: <path or name>` with kind `lint`, `type`, `test`, `doctor` or `api`, or `none: <reason>` when no check is possible (a skill or AGENTS.md line is allowed as the fix only for a `none:` row). A `test:` or `lint:` target must be a file in the PR's diff. A name under the repository's `checks` (config.md) is also a kind, with any non-empty target (for example `typecheck: <path or name>`); a name equal to a built-in kind keeps that kind's rules. The PR body also lists every check and test command the implementer ran, each with its result and the head it ran on. Nothing in the format assumes a language or tool.
 
 `apm-flow corrections <pr>` (or `--body-file <f> [--base <ref>]` for a draft body) reads the tables and lists every problem: an empty cell, an unknown kind, `none:` without a reason, a `test:` or `lint:` file outside the diff, a table without a `Check` column, a row with too few cells. It exits 1 with problems and prints `ok` otherwise; a body with no such tables or no rows passes. The verifier runs it and counts every problem as blocking.
+
+## Quality metrics
+
+`apm-flow stats --quality` measures the inner loop from GitHub alone (`workflow/lib/quality.mjs`); it reads merged PRs in the window (`--since`, at most `--limit`) and the issues that name a regression, and nothing about the repository's language, layout or toolchain. Without `--quality`, `stats` calls no GitHub. Definitions:
+
+- **Merged PR**: a PR merged inside the window. Every metric below counts over these.
+- **Revert**: a merged PR whose title starts with `Revert` (after an optional `[agent]` prefix), or whose body has `Reverts #<n>` or `This reverts commit`.
+- **Escaped bug**: an issue whose title contains, or whose body has at the start of a line, `Regression of #<n>` or `Regressed by #<n>`, where `#<n>` is a merged PR of the window. The line is the convention for marking one; nothing writes it automatically.
+- **Hotfix**: a merged PR that closes (its closing issue references) an issue carrying a regression line, whatever the regressed PR's merge date, so a short window still counts today's fix of an older escape.
+- **Truncation**: GitHub lists merged PRs by creation time; when the PR or issue read reaches `--limit`, `quality.truncated` is true and the text output warns. A PR whose list entry holds 100 comments (the most `gh pr list` returns) has its comments re-read in full.
+- **Hotfixes and reverts per merged PR**: (hotfixes + reverts) / merged PRs; none without merged PRs.
+- **Corrections by kind**: the rows of the merged PRs' tables ("PR body tables" above): **Corrections** rows by their `From` cell (a cell naming the verifier is a verifier fail, any other a maintainer comment) and **Reviewer findings** rows as reviewer findings.
+- **Named-check share**: rows whose `Check` cell is a valid `<kind>: <target>` (not `none:`) over all rows, with a count per kind; `none:` rows are counted apart.
+- **Verifier fail reasons**: each `### Blocking` item of a trusted verifier `apm:report` comment with status `fail` on those PRs, sorted by keyword into one area of the verifier's checklist (corrections, reviewer findings, self-review, screenshots, local tests, verifier memory, plan/AC, maintainer comment) or `other`.
+
+**Autonomy rule.** More agent autonomy (fewer reviewers, fewer maintainer approvals) is not granted until these numbers say the loop is clean. A baseline is recorded on the tracking issue (#382) when the metrics land and a reading when each workstream closes; the maintainer reads the trend. The tool enforces nothing.
 
 ## Reading a report
 

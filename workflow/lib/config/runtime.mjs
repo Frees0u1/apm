@@ -35,7 +35,7 @@ export const conditionMet = (until, labels = []) =>
 const labelNames = (issue) => (issue?.labels || []).map((l) => (typeof l === "string" ? l : l?.name)).filter(Boolean);
 
 // Issue numbers deferred in the runtime layer. With issues (from GitHub), a deferral whose label condition is met no
-// longer counts, so stale deferrals clear themselves (#139).
+// longer counts, so stale deferrals clear themselves.
 export function deferredIssues(root, { issues = null, warn, ...opts } = {}) {
   return safe(() => {
     const byNumber = new Map((issues || []).map((i) => [i.number, i]));

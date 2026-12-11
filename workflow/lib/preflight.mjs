@@ -1,7 +1,7 @@
 // Preflight (spec: workflow/spec/permissions.md): the checks the engine and
 // `apm-flow doctor` run before work starts, cached in the state directory (preflight.json) so the engine can ask on
 // every start-up without paying for them each time.
-//   preflight.identity  who agents write to GitHub as (doctor's identity checks, one line) (#119)
+//   preflight.identity  who agents write to GitHub as (doctor's identity checks, one line)
 //   paseo.version       the Paseo CLI is at least paseo-plugin.json requirements.paseo
 //   hooks.paths         every hook command in the providers' settings names a file that exists (a stale plugin path)
 //   policies            every role's policy compiles for every participating provider

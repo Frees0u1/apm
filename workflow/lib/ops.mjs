@@ -272,7 +272,7 @@ export function hasRequestedReviewer(requests, login) {
 
 export const firstLine = (e) => String(e.stderr || "").trim().split("\n")[0] || "gh failed";
 
-// Restores a missing review request for the eligible first maintainer on an open PR (issue #62). `view` is
+// Restores a missing review request for the eligible first maintainer on an open PR. `view` is
 // `gh pr view --json state,isDraft,author,reviewRequests`. Uses the REST endpoint, since `gh pr edit --add-reviewer`
 // fails on some gh versions (Projects classic), and checks the response. Never throws; returns
 // { status: "present" | "requested" | "ineligible" | "skipped" | "unrecorded" | "failed", reviewer, reason }.

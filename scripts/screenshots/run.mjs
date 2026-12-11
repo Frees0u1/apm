@@ -18,7 +18,11 @@ const views = list(args.views, "tasks,reviews");
 const themes = list(args.themes, "light,dark");
 const sizes = { wide: { width: 1280, height: 800, compact: false }, phone: { width: 390, height: 844, compact: true } };
 const wanted = list(args.sizes, "wide,phone");
+// --scenarios loading,empty,error,onboarding,signedout renders those states instead of the happy path (files are <scenario>-<view>-...).
+const scenarios = list(args.scenarios, "");
 const LABEL = { tasks: "Tasks", reviews: "Reviews", apm: "APM", stats: "Stats" };
+// settings opens the gear (the Board pane); settings-apm then picks the APM pane.
+const SETTINGS = { settings: "Board", "settings-apm": "APM" };
 
 // The code to render: this checkout, or the client and shared code of a ref extracted next to a copy of this script.
 fs.mkdirSync(path.join(root, ".apm/tmp"), { recursive: true });
@@ -56,16 +60,26 @@ fs.mkdirSync(out, { recursive: true });
 const browser = await chromium.launch({ executablePath: chrome });
 const failures = [];
 try {
-  for (const size of wanted) for (const theme of themes) {
+  for (const scenario of scenarios.length ? scenarios : [""]) for (const size of wanted) for (const theme of themes) {
     const s = sizes[size];
     const page = await browser.newPage({ viewport: { width: s.width, height: s.height }, deviceScaleFactor: 1 });
     page.on("pageerror", (e) => failures.push(e.stack || String(e)));
-    await page.goto(`file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}`);
+    await page.goto(`file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}${scenario ? `&scenario=${scenario}` : ""}`);
     await page.waitForTimeout(800);
-    for (const view of views) {
-      await page.getByText(LABEL[view], { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
+    // Onboarding has no tabs: one picture is the whole screen.
+    for (const view of scenario === "onboarding" || scenario === "signedout" ? [""] : views) {
+      if (!view) {
+        // no tab to open
+      } else if (SETTINGS[view]) {
+        // The gear toggles: open Settings only when it is not open yet (a previous settings view left it open).
+        if (!(await page.getByLabel("Settings pane").count())) {
+          await page.getByLabel("Settings", { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
+          await page.waitForTimeout(300);
+        }
+        await page.getByLabel("Settings pane").getByRole("tab", { name: SETTINGS[view], exact: true }).click({ timeout: 3000 }).catch(() => {});
+      } else await page.getByText(LABEL[view], { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
       await page.waitForTimeout(600);
-      const file = path.join(out, `${view}-${size}-${theme}.png`);
+      const file = path.join(out, `${[scenario, view].filter(Boolean).join("-")}-${size}-${theme}.png`);
       await page.screenshot({ path: file });
       console.log(file);
     }

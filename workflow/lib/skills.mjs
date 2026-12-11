@@ -72,8 +72,9 @@ export function kitReadPaths(config, providerName) {
     const d = dirs(config, providerName, "user", PACKAGE_ROOT);
     out.push(d.skills);
     if (d.agents) out.push(d.agents);
-    // Antigravity also looks for skills in the shared `~/.agents/skills` (the directory Codex installs to).
-    if (providerName.split(":")[0] === "agy") out.push(path.join(process.env.HOME || "", ".agents", "skills"));
+    // The shared `~/.agents/skills` (the directory Codex installs to; Antigravity looks there too) holds skills other
+    // tools install, such as oil-motion-effect: any provider may read and run them.
+    out.push(path.join(process.env.HOME || "", ".agents", "skills"));
   } catch {
     // unknown provider: the package only
   }

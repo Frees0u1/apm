@@ -6,7 +6,7 @@ import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import * as agy from "../workflow/lib/agysettings.mjs";
 import * as ci from "../workflow/lib/ci.mjs";
-import { activeProfile, CONFIG_PATH, configStore, NO_PROFILE, ensureIgnored, EXAMPLE_PATH, identitySettings, isTracked, KIT_ROOT, loadConfig, memoryFile, primaryRoot, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
+import { activeProfile, CONFIG_PATH, configStore, NO_PROFILE, ensureIgnored, EXAMPLE_PATH, identitySettings, isTracked, KIT_ROOT, loadConfig, memoryFile, primaryRoot, repoCheckNames, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
 import * as v2 from "../workflow/lib/config/commands.mjs";
 import { actor } from "../workflow/lib/config/store.mjs";
 import YAML from "yaml";
@@ -32,6 +32,7 @@ import * as review from "../workflow/lib/review.mjs";
 import * as schedule from "../workflow/lib/schedule.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
 import * as stats from "../workflow/lib/stats.mjs";
+import { formatQuality, qualityStats, readQualityInputs } from "../workflow/lib/quality.mjs";
 import { describeVerdict, sweepVerdicts, syncVerdict } from "../workflow/lib/verdict.mjs";
 import { readJson, repoSlug, stateDir } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
@@ -304,10 +305,12 @@ Work
                                             (default: here): the kit's rules plus .github/apm/agy-settings.json's
                                             additions; print the file to pass as agy --settings <file>
   state                                     print this repository's state directory
-  stats [--since <7d|12h|date|all>] [--by role|issue|provider|model|run] [--json]
+  stats [--since <7d|12h|date|all>] [--by role|issue|provider|model|run] [--quality [--limit <n>]] [--json]
                                             runs, active time, tokens and an API-equivalent cost per agent role
                                             (default --since 30d --by role), read from the Claude Code and Codex
-                                            transcripts on this machine; nothing is recorded. --json lists every run
+                                            transcripts on this machine; nothing is recorded. --json lists every run.
+                                            --quality adds the inner-loop metrics read from GitHub (reverts, hotfixes,
+                                            escaped bugs, corrections and their checks, verifier fail reasons)
 
 Maintenance
   feedback <bug|feature|feedback> --title <title> [--body-file <path|->] [--no-env] [--dry-run] [--] [<text>...]
@@ -447,7 +450,7 @@ const FLAGS = {
   corrections: { "--body-file": true, "--base": true },
   review: { "--base": true, "--json": false },
   "agy-settings": { "--role": true, "--cwd": true },
-  stats: { "--since": true, "--by": true, "--json": false },
+  stats: { "--since": true, "--by": true, "--json": false, "--quality": false, "--limit": true },
   schedule: { "--format": true },
   hooks: { "--provider": true, "--scope": true },
   memory: { "--section": true, "--pr": true, "--issue": true },
@@ -1993,7 +1996,7 @@ async function main() {
       } catch (e) {
         fail(e.message);
       }
-      const problems = corrections.checkCorrections(corrections.parseCorrections(body), files);
+      const problems = corrections.checkCorrections(corrections.parseCorrections(body), files, repoCheckNames(root));
       if (!problems.length) return console.log("ok");
       console.log(problems.join("\n"));
       process.exitCode = 1;
@@ -2003,7 +2006,7 @@ async function main() {
       if (sub !== "plan") fail("review plan [--base <ref>] [--json]");
       const config = loadRepoConfig();
       const base = option("--base", review.defaultBase(config.root));
-      // A headless agy reviewer gets the repository's read-only rules for this checkout (issue #58), filled in from
+      // A headless agy reviewer gets the repository's read-only rules for this checkout, filled in from
       // the primary checkout's config, not the branch's.
       let slices;
       try {
@@ -2049,8 +2052,19 @@ async function main() {
       const runs = stats.collect(config, { root: primaryRoot(config.root), since });
       const rows = stats.group(runs, by);
       const asks = askStats(stateDir(primaryRoot(config.root)), { since: since || null });
-      if (flag("--json")) return console.log(JSON.stringify({ since: since ? new Date(since).toISOString() : null, by, groups: rows, runs, asks }, null, 2));
-      return console.log(stats.format(rows, by, { runs, since }) + formatAskStats(asks));
+      // GitHub is read only with --quality: the board's Stats view runs plain `stats --json` and stays offline.
+      let quality = null;
+      if (flag("--quality")) {
+        const limit = Number(option("--limit", "200"));
+        if (!Number.isInteger(limit) || limit < 1) fail("apm-flow stats: --limit is a positive integer");
+        try {
+          quality = qualityStats({ ...readQualityInputs(makeGh(config.root), { since: since || null, limit, appSlug: config.appSlug }), since: since || null, config });
+        } catch (e) {
+          fail(`apm-flow stats --quality: ${e.message}`);
+        }
+      }
+      if (flag("--json")) return console.log(JSON.stringify({ since: since ? new Date(since).toISOString() : null, by, groups: rows, runs, asks, ...(quality ? { quality } : {}) }, null, 2));
+      return console.log(stats.format(rows, by, { runs, since }) + formatAskStats(asks) + (quality ? formatQuality(quality) : ""));
     }
 
     case "schedule": {
@@ -2124,7 +2138,7 @@ async function main() {
       }
       if (sub === "facts") return console.log(JSON.stringify(await ident.appFacts(option("--slug", null) || repoSlug(repoRoot()))));
       if (sub === "check") {
-        // One answer to "who do agents write as" (#119): doctor's identity checks only. Exit 1 on a failed check.
+        // One answer to "who do agents write as": doctor's identity checks only. Exit 1 on a failed check.
         const root = repoRoot();
         const results = identityChecks(loadConfig(root), defaultProbe(root), { offline: flag("--offline"), root });
         const bad = failures(results).length;

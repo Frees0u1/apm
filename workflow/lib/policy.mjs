@@ -22,7 +22,7 @@ export { CAPABILITY_NAMES, POLICY_NAMES };
 // Only the implement policy has test: the implementer runs the local checks in its worktree; every other role reads CI.
 export const CAPABILITIES = {
   read: "read files in the repository, its worktrees and the APM state; read-only git",
-  test: "run the repository's checks in the run's worktree: commands.test, commands.setup, npm test, npm run typecheck, node --test ... (implement policy only)",
+  test: "run the repository's checks in the run's worktree: commands.test, commands.setup, every configured check, node --test ... (implement policy only)",
   write: "edit files in the run's own worktree",
   git: "git commands that change the worktree's branch: add, commit, rebase, merge, reset ...",
   push: "push the run's branch",
@@ -57,14 +57,19 @@ export const COMPILED_PROVIDERS = ["claude", "codebuddy", "codex", "agy", "muse"
 export const PLACEHOLDERS = ["repo", "worktree", "state", "skills", "gitdir", "gitcommon", "test", "setup"];
 
 const bash = (...cmds) => cmds.map((c) => `Bash(${c}:*)`);
-// The repository's checks the test capability runs besides commands.test and commands.setup: the npm forms the broker
-// also classifies as test (broker.mjs; `npm run lint` covers `npm run lint:skills`). For tool rules `node --test <files>`
-// is left to the broker, which refuses its other flags (`-e`); agy cannot ask, so its rules spell both out (AGY_RULES).
-const CHECKS = ["npm test", "npm run test", "npm run typecheck", "npm run lint", "npm run check", "npm run build"];
+// The repository's own checks (config `checks`, name to command) are what the test capability runs besides commands.test
+// and commands.setup; the broker classifies the same commands as test (broker.mjs). A check is one plain command
+// (coherence() refuses a value that joins or hides commands), so it becomes a prefix rule. For tool rules
+// `node --test <files>` is left to the broker, which refuses its other flags (`-e`); agy cannot ask, so its rules spell
+// both out (AGY_RULES).
+export const checkCommands = (config) => [...new Set(Object.values(config?.checks && typeof config.checks === "object" && !Array.isArray(config.checks) ? config.checks : {}).filter((c) => typeof c === "string" && c.trim()).map((c) => c.trim()))];
+const regexEscape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// The rules a provider's test capability gains from the configured checks: the command and plain-word arguments.
+const checkRules = (provider, config) => (provider === "agy" ? checkCommands(config).map((c) => `command(regex:${regexEscape(c)}( (--|-?-?${WORD}))*)`) : bash(...checkCommands(config)));
 // Tool rules (Claude Code, CodeBuddy Code: the same settings format).
 const TOOL_RULES = {
   read: ["Read", "Grep", "Glob", "LS", ...bash("git status", "git diff", "git log", "git show", "git rev-parse", "git merge-base", "git ls-files", "git ls-remote", "git diff-tree")],
-  test: bash("{test}", "{setup}", ...CHECKS),
+  test: bash("{test}", "{setup}"),
   write: ["Edit(/{worktree}/**)", "Write(/{worktree}/**)", "MultiEdit(/{worktree}/**)", "NotebookEdit(/{worktree}/**)"],
   git: bash("git add", "git commit", "git fetch", "git pull", "git merge", "git rebase", "git cherry-pick", "git stash", "git checkout", "git switch", "git reset", "git restore", "git rm", "git mv", "git branch", "git worktree"),
   push: bash("git push"),
@@ -80,7 +85,7 @@ const TOOL_RULES = {
 };
 // Paseo's own state under ~/.paseo: its credentials, the daemon database, its launchers and agent records. Paseo also
 // creates the runs' worktrees there (~/.paseo/worktrees), and a deny rule wins over every allow, so a blanket
-// ~/.paseo/** deny would refuse a run its own files (#298): the state is named entry by entry instead. The broker's
+// ~/.paseo/** deny would refuse a run its own files: the state is named entry by entry instead. The broker's
 // Tier 0 check (rules.mjs) still guards everything under ~/.paseo but the worktrees.
 export const PASEO_STATE = [
   "local-credential", "cli-client-id", "daemon-keypair.json", "*.json*", "*.bak*", "*.log", "*.txt", "*.pid", "paseo.db*",
@@ -125,7 +130,6 @@ const AGY_RULES = {
   // classifiers are regex rules here, every word limited to plain characters (no shell operators, quotes or globs).
   test: [
     "command({test})", "command({setup})",
-    `command(regex:npm (test|run (test|typecheck|lint|check|build)(:[A-Za-z0-9_-]+)?)( (--|-?-?${WORD}))*)`,
     `command(regex:node( --[A-Za-z0-9-]+(=${WORD})?| --import ${WORD})* --test( ${WORD})+)`,
   ],
   write: ["write_file({worktree})"],
@@ -298,11 +302,11 @@ export function compile(config, role, provider, vars = {}) {
     return out;
   }
   const apmRule = (c) => (provider === "agy" ? `command(apm-flow ${c})` : `Bash(apm-flow ${c}:*)`);
-  const allowRaw = [...known.flatMap((c) => table[c] || []), ...apm.allow.filter((c) => provider === "agy" || !BROKER_JUDGED_APM.includes(c)).map(apmRule)];
+  const allowRaw = [...known.flatMap((c) => [...(table[c] || []), ...(c === "test" ? checkRules(provider, config) : [])]),...apm.allow.filter((c) => provider === "agy" || !BROKER_JUDGED_APM.includes(c)).map(apmRule)];
   const denyRaw = [...(provider === "agy" ? [...AGY_TIER0_DENY, ...(role === "overseer" ? [] : AGY_APPROVE_WORK_DENY)] : TIER0_TOOL_DENY), ...(provider === "agy" ? [] : Object.entries(TOOL_DENY).filter(([c]) => !known.includes(c)).flatMap(([, r]) => r)), ...apm.deny.map(apmRule)];
   // Claude Code and CodeBuddy match file writes (Write, MultiEdit, NotebookEdit) against Edit(path) rules and file reads
-  // (Grep, Glob, LS) against Read(path) rules only: a path rule on another tool never matches and warns at every start
-  // (#380). Such a rule is dropped when its Edit or Read twin on the same path stays in the same list, so no protection is
+  // (Grep, Glob, LS) against Read(path) rules only: a path rule on another tool never matches and warns at every start.
+  // Such a rule is dropped when its Edit or Read twin on the same path stays in the same list, so no protection is
   // lost; without a twin it stays and validateRules flags it.
   const keptIn = (list) => (r) => {
     const twin = twinOf(r);
@@ -316,7 +320,7 @@ export function compile(config, role, provider, vars = {}) {
     else deny.push(f);
   }
   // A deny rule that covers the run's own worktree leaves the agent unable to read its files: refuse the launch
-  // rather than start an agent that can only report it is blocked (#298).
+  // rather than start an agent that can only report it is blocked.
   const covering = deny.filter((r) => denyCovers(r, vars.worktree, vars.home ?? os.homedir()));
   if (covering.length) problems.push(`deny rules cover the run's worktree ${vars.worktree}: ${covering.join(", ")}`);
   const wide = allow.filter(isWildcard);
@@ -338,7 +342,7 @@ export function policyProblems(config, providers, vars = {}) {
 // capability and per role's apm-flow commands, each agy role naming the groups of its policy.
 export function agyKitSpec(config = {}) {
   const groups = {};
-  for (const c of CAPABILITY_NAMES) if (AGY_RULES[c].length) groups[c] = { description: CAPABILITIES[c], allow: [...AGY_RULES[c]] };
+  for (const c of CAPABILITY_NAMES) if (AGY_RULES[c].length) groups[c] = { description: CAPABILITIES[c], allow: [...AGY_RULES[c], ...(c === "test" ? checkRules("agy", config) : [])] };
   const roles = {};
   for (const role of ["implementer", "verifier", "reviewer", "planner"]) {
     const { caps } = rolePolicy(config, role);

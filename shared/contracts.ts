@@ -530,6 +530,16 @@ export const WEBHOOK_EVENTS: readonly string[] = WATCHED_EVENT_LIST;
 export const webhookDirty = (saved: Settings["webhook"], draft: Settings["webhook"]): boolean =>
   saved.enabled !== draft.enabled || saved.host !== draft.host || saved.port !== draft.port || saved.path !== draft.path
   || saved.secret !== draft.secret || saved.publicUrl !== draft.publicUrl;
+// The fields the Board settings form edits.
+export type BoardDraft = Pick<Settings, "repos" | "ghUser" | "ghPath" | "requests" | "statsCheckouts" | "webhook">;
+// True when the Board settings form differs from the saved settings. Checkout paths compare trimmed with empty ones
+// dropped, as Save stores them, so typing a space does not light Save.
+export function boardSettingsDirty(saved: BoardDraft, draft: BoardDraft): boolean {
+  const paths = (m: Record<string, string>) => JSON.stringify(Object.entries(m).map(([r, p]) => [r, p.trim()] as const).filter(([, p]) => p).sort(([a], [b]) => (a < b ? -1 : 1)));
+  return saved.repos.join("\n") !== draft.repos.join("\n") || saved.ghUser !== draft.ghUser || saved.ghPath !== draft.ghPath
+    || saved.requests.provider !== draft.requests.provider || saved.requests.model !== draft.requests.model
+    || paths(saved.statsCheckouts) !== paths(draft.statsCheckouts) || saved.webhook.notify !== draft.webhook.notify || webhookDirty(saved.webhook, draft.webhook);
+}
 const shellQuote = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
 // A gh command that adds this listener as a webhook of one repository. It carries the secret: it is only copied.
 export function webhookSetupCommand(repo: string, url: string, secret: string): string {

@@ -21,7 +21,7 @@ import { ACTIVE_STATES, listRuns } from "./engine/runs.mjs";
 import { patternFor } from "./broker.mjs";
 import { explain } from "./explain.mjs";
 import { FORBIDDEN, MANDATED } from "./named-commands.mjs";
-import { COMPILED_PROVIDERS, compile, POLICY_ROLES, rolePolicy } from "./policy.mjs";
+import { COMPILED_PROVIDERS, checkCommands, compile, POLICY_ROLES, rolePolicy } from "./policy.mjs";
 import { preflight } from "./preflight.mjs";
 import { repoSlug, stateDir } from "./state.mjs";
 
@@ -45,7 +45,7 @@ export function memoryCheck(rel, text) {
   return check("memory", !problems.length, problems.length ? `${rel}: ${problems.join("; ")}` : `${rel} within limits`, `prune or fix ${rel} (rules: the kit's workflow/spec/memory.md)`, oversize ? "warn" : "error");
 }
 
-// agy's permission rules for headless runs (issue #58). text: the file's content; source: "repository" (additions to
+// agy's permission rules for headless runs. text: the file's content; source: "repository" (additions to
 // the kit's rules) or "kit". A file that does not parse or is not usable stops every agy run, so it fails; a bare
 // wildcard or a command value agy cannot match only warns.
 // rendered: problems rendering every role with this machine's values (renderProblems), [] when none.
@@ -333,7 +333,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
   return results;
 }
 
-// Who agents write to GitHub as (#119): the identity setting, the gh wrappers, the App's keys and installation, and
+// Who agents write to GitHub as: the identity setting, the gh wrappers, the App's keys and installation, and
 // the gh sign-in. One list, used by doctor, `apm-flow identity check` and the preflight.
 export function identityChecks(config, p, { offline = false, root = config.root, slug = repoSlug(root) } = {}) {
   const results = [];
@@ -381,7 +381,7 @@ export function identityChecks(config, p, { offline = false, root = config.root,
 // setup commands included, or one no role may run that would not be denied. Both are holes in the rules (design 7.5).
 export function rulesGapsCheck(config, { grants = [], cwd = config.root, state = null } = {}) {
   const gaps = [];
-  const mandated = Object.fromEntries(Object.entries(MANDATED).map(([role, cmds]) => [role, [...cmds, ...(rolePolicy(config, role).caps.includes("test") ? ["test", "setup"].map((k) => config.commands?.[k]).filter(Boolean) : [])]]));
+  const mandated = Object.fromEntries(Object.entries(MANDATED).map(([role, cmds]) => [role, [...cmds, ...(rolePolicy(config, role).caps.includes("test") ? [...["test", "setup"].map((k) => config.commands?.[k]), ...checkCommands(config)].filter(Boolean) : [])]]));
   for (const [role, commands] of Object.entries(mandated))
     for (const command of new Set(commands)) {
       const e = explain({ config, grants, role, command, cwd, state });
@@ -392,7 +392,7 @@ export function rulesGapsCheck(config, { grants = [], cwd = config.root, state =
   return check("rules.gaps", !gaps.length, gaps.length ? `${gaps.length} gap(s): ${gaps.slice(0, 3).join("; ")}${gaps.length > 3 ? "; ..." : ""}` : "every command the workflow mandates is allowed, every forbidden one denied", "apm-flow permissions explain <role> '<command>' shows the rule; add one under permissions.rules.<role> in your local profile, or fix the rule that allows too much", "warn");
 }
 
-// permissions.grants: grants that can no longer do anything (#394): a literal command line "Always allow" would not record
+// permissions.grants: grants that can no longer do anything: a literal command line "Always allow" would not record
 // today (it never comes back verbatim), a Paseo control tool Tier 0 denies whatever the grant says, and a path under
 // /tmp or /var/folders (scratch files live in the worktree's .apm/tmp since v3).
 export function grantsCheck(grants = []) {
