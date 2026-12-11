@@ -168,7 +168,7 @@ function Face({ provider, size: s, fill }: { provider: AgentProvider; size: numb
   }
 }
 
-// One half of a breath. Issue #94: the first version (0.4-1 opacity, 1.04 scale) was too faint to notice at a glance.
+// One half of a breath. The first version (0.4-1 opacity, 1.04 scale) was too faint to notice at a glance.
 const BREATH_MS = 1000;
 
 // Breathing glow around an active (running) avatar, matched to its color scheme.
