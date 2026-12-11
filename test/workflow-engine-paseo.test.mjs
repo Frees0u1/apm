@@ -209,6 +209,24 @@ test("paseo: usage is Paseo's report; a daemon without the usage RPC reports not
   await assert.rejects(paseoBackend(api).usage(), /socket closed/);
 });
 
+test("paseo: usage prefers the per-account reports, whose fetchedAt is current, over the legacy list (#400)", async () => {
+  const api = fakeApi();
+  api.providers.listUsage = async () => ({ providers: [{ providerId: "claude", status: "available", fetchedAt: "2026-12-10T13:26:04Z", windows: [{ id: "five_hour", label: "Session", usedPct: 98 }] }] });
+  const win = { id: "five_hour", label: "Session", usedPct: 98, remainingPct: 2, resetsAt: "2026-12-11T04:40:00Z" };
+  const client = { listUsageReports: async () => ({ reports: [
+    { sourceId: "claude", fetchedAt: "2026-12-11T03:37:43Z", report: { status: "available", windows: [win] } },
+    { sourceId: "cursor", fetchedAt: "2026-12-11T03:36:17Z", report: { status: "unavailable" } },
+    { sourceId: "antigravity", fetchedAt: "2026-12-11T03:30:00Z", report: { status: "unavailable" }, lastSuccessful: { fetchedAt: "2026-12-10T13:26:04Z", report: { status: "available", windows: [] } } },
+  ] }) };
+  const u = await paseoBackend(api, { client }).usage();
+  assert.deepEqual(u.providers.map((p) => [p.providerId, p.status, p.fetchedAt]), [
+    ["claude", "available", "2026-12-11T03:37:43Z"], ["cursor", "unavailable", "2026-12-11T03:36:17Z"], ["antigravity", "available", "2026-12-10T13:26:04Z"],
+  ]);
+  // A client whose reports call fails falls back to the legacy list.
+  const broken = { listUsageReports: async () => { throw new Error("Update the host to see usage."); } };
+  assert.equal((await paseoBackend(api, { client: broken }).usage()).providers[0].fetchedAt, "2026-12-10T13:26:04Z");
+});
+
 test("paseo: a missing SDK says so instead of blaming the daemon", async () => {
   const missing = async (name) => { throw Object.assign(new Error(`Cannot find package '${name}'`), { code: "ERR_MODULE_NOT_FOUND" }); };
   await assert.rejects(connectEngine({}, missing), (e) => e.code === "NO_SDK" && /@getpaseo\/client is not installed/.test(e.message));

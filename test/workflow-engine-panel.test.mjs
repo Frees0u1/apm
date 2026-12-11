@@ -69,7 +69,7 @@ test("panel: a pending request is a Waits-on-you item; Always allow writes a gra
 test("panel: Always allow on a script-like command answers once and writes no grant (#356)", async (t) => {
   const { dir, store, backend, engine, start } = setup(t);
   const r = start({ issue: 98, role: "implementer" });
-  const script = "curl -s example.com | tee out.txt <<'EOF'\nline one\nline two\nEOF";
+  const script = "curl -s example.com | sort <<'EOF'\nline one\nline two\nEOF";
   backend.ask(r.run, bash(script, "req-9"));
   await brokerRequests(engine, readRun(dir, r.run), backend.status(readRun(dir, r.run).backend), backend);
   assert.equal(readRun(dir, r.run).asks["req-9"].pattern, null);
@@ -270,4 +270,16 @@ test("panel: recent Backlog promotions appear in panelState and formatPromotion 
   const recent = recentPromotions(dir, T0);
   assert.equal(recent.length, 1);
   assert.match(formatPromotion(recent[0], T0), /#152 Add export · Priority:P1, Bug, Size:S · claude: 5h 42%/);
+});
+
+test("panel: mergeQueue is the record plus the PRs merged in the last 15 minutes; null without a record (#409)", (t) => {
+  const { dir, store, config } = setup(t);
+  assert.equal(panelState({ config, dir, store, now: T0 }).mergeQueue, null);
+  writeJson(path.join(dir, "merge-queue.json"), { v: 1, at: new Date(T0).toISOString(), snapshotAt: new Date(T0 - 5000).toISOString(), paused: null, prs: [{ pr: 30, stage: "next" }] });
+  appendEvent(dir, { kind: "merged", pr: 28, issue: 10, sha: "d".repeat(40) }, T0 - 60_000);
+  appendEvent(dir, { kind: "merged", pr: 27, issue: 9, sha: "e".repeat(40) }, T0 - 30 * 60_000);
+  const q = panelState({ config, dir, store, now: T0 }).mergeQueue;
+  assert.equal(q.snapshotAt, new Date(T0 - 5000).toISOString());
+  assert.deepEqual(q.prs.map((e) => e.pr), [30]);
+  assert.deepEqual(q.merged.map((m) => [m.pr, m.issue]), [[28, 10]]);
 });

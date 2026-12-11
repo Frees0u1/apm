@@ -11,7 +11,7 @@ import {
 } from "../shared/contracts";
 import { human, minutes, money } from "../shared/stats-view.mjs";
 import { age } from "./format";
-import { Banner, Btn, MONO, msg, open, PickRow, SettingGroup, SettingInput, SettingRow, Sheet, TABULAR, useUi, Press } from "./kit";
+import { Banner, Btn, Empty, MONO, msg, open, PickRow, SettingGroup, SettingInput, SettingRow, Sheet, TABULAR, useUi, Press } from "./kit";
 import { type } from "./tokens";
 
 export const STATS_KEY = ["apm", "stats"];
@@ -277,17 +277,6 @@ function Note({ unpriced }: { unpriced: boolean }) {
       {line("Est. cost is what these tokens would cost at API list prices. It is not a bill: a subscription is not charged per token.")}
       {line("Time is active time, without pauses over 30 minutes. Read from the Claude Code and Codex transcripts on this Paseo host; Antigravity (agy) runs are not counted.")}
       {unpriced ? line(<>* Some tokens are for a model without a price. Add it under <Text style={{ fontFamily: MONO }}>stats.prices</Text> in <Text style={{ fontFamily: MONO }}>.github/apm.yml</Text>.</>) : null}
-    </View>
-  );
-}
-
-function Empty({ title, text, children }: { title: string; text: string; children?: ReactNode }) {
-  const { c } = useUi();
-  return (
-    <View style={{ paddingVertical: 32, alignItems: "center", gap: 8 }}>
-      <Text accessibilityRole="header" style={{ fontSize: 16, fontWeight: "600", color: c.foreground, textAlign: "center" }}>{title}</Text>
-      <Text style={{ maxWidth: 480, fontSize: 13, color: c.foregroundMuted, textAlign: "center" }}>{text}</Text>
-      {children ? <View style={{ marginTop: 8 }}>{children}</View> : null}
     </View>
   );
 }

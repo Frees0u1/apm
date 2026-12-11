@@ -60,7 +60,7 @@ export function reportIn(text, r, config = null) {
   if (text == null) return { report: null, text: null, why: "nothing to read" };
   const { report, errors } = extractReport(text, { lenient: true });
   if (reportMatches(report, r) && r.role === "planner" && report.status === "planned") {
-    const p = extractPlan(reportText(text), planOptions(config));
+    const p = extractPlan(reportText(text), planOptions(config, { issueType: r.issueType }));
     if (!p.plan) return { report: null, text: null, why: `plan: ${p.errors.join("; ")}`, plan: p.errors.join("; ") };
   }
   if (reportMatches(report, r)) return { report, text: reportText(text), why: null };

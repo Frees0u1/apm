@@ -10,11 +10,11 @@ import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import * as impl from "../workflow/lib/engine/implementers.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { decide, readDecision } from "../workflow/lib/engine/decisions.mjs";
-import { approvalOf, MERGE_ATTEMPTS, mergeFailure, mergeGate, mergeNow, mergeStep, readMerge, readMerges } from "../workflow/lib/engine/merge.mjs";
+import { approvalOf, formatMergeQueue, HOLDS, latestApproval, MERGE_ATTEMPTS, mergeFailure, mergeGate, mergeNow, mergeQueue, mergeStep, readMergeQueue, readMerge, readMerges, recentMerges, recordMergeQueue } from "../workflow/lib/engine/merge.mjs";
 import { applyDecision, openStallDecisions } from "../workflow/lib/engine/stalled.mjs";
 import { readStalls } from "../workflow/lib/engine/stalls.mjs";
 import { CHECKS_GRACE_MS, ciState, markHeadsSeen } from "../workflow/lib/engine/snapshot.mjs";
-import { readEvents } from "../workflow/lib/engine/store.mjs";
+import { appendEvent, readEvents } from "../workflow/lib/engine/store.mjs";
 import { ciRedEvents } from "../workflow/lib/engine/tick.mjs";
 import { compile } from "../workflow/lib/policy.mjs";
 import { userSignal } from "../workflow/lib/protocol.mjs";
@@ -411,4 +411,92 @@ test("closeFinishedTracker: the last child merged closes its tracker, boxes tick
   const notListed = fake({ 331: "closed", 332: "closed" }, "A tracker someone wrote.\n- [ ] #331 A\n");
   assert.equal(closeFinishedTracker(notListed, 331), null, "a parent without the engine's child list is not closed");
   assert.deepEqual(notListed.calls, []);
+});
+
+test("merge queue: one entry per reviewable PR with the gate's hold code, what clears it, and the approval beside the head", (t) => {
+  const { engine } = engineFor(t, fakeGh());
+  const queue = (prs, snap = snapOf(prs), opts = {}) => mergeQueue(engine, snap, opts);
+  const only = (pr, opts) => queue([pr], undefined, opts).prs[0];
+  // Passes the gate and nothing holds it: next. Drafts and Manual PRs have no entry; an unapproved PendingReview PR does.
+  assert.deepEqual(only(prOf()), { pr: 30, issue: 12, title: "Add export", head: H, approvedHead: H, approvedBy: "alice", stage: "next", why: "ready: merges when its turn comes", clears: null, needsYou: false, attempts: null, until: null });
+  assert.deepEqual(queue([prOf({ isDraft: true }), prOf({ number: 31, labels: [{ name: "Manual" }] })]).prs, []);
+  assert.equal(only(prOf({ reviewItems: [] })).stage, "awaiting-approval");
+  assert.deepEqual(queue([prOf({ labels: [], reviewItems: [] })], snapOf([prOf({ labels: [], reviewItems: [] })], [{ number: 12, labels: [] }])).prs, [], "no approval and not in PendingReview: no entry");
+  // An approval of an older commit only shows beside the head; a change request on that commit takes it back.
+  const stale = only(prOf({ reviewItems: [approve(H2)] }));
+  assert.deepEqual([stale.stage, stale.approvedHead, stale.approvedBy, stale.head], ["stale-approval", H2, "alice", H]);
+  assert.equal(only(prOf({ reviewItems: [approve(H2), { login: "alice", approved: false, changes: true, commit: H2, at: "2026-12-06T10:01:00Z" }] })).stage, "awaiting-approval");
+  assert.equal(latestApproval(prOf({ reviewItems: [approve(H2, "mallory")] }), config), null);
+  // The gate's reasons carry their codes; needsYou is true for a verifier question and for Blocked.
+  const asked = only(prOf({ comments: [report("needs-user")] }));
+  assert.deepEqual([asked.needsYou, asked.clears], [true, HOLDS["verifier-needs-user"].clears]);
+  assert.equal(only(prOf({ comments: [report("fail")] })).clears, HOLDS["verifier-fail"].clears);
+  assert.equal(queue([prOf({ labels: [{ name: "Blocked" }, { name: "PendingReview" }] })]).prs[0].needsYou, true);
+  const pending = only(prOf({ statusCheckRollup: [{ name: "test", status: "IN_PROGRESS", conclusion: null }] }));
+  assert.deepEqual([pending.stage, pending.why, pending.clears], ["waiting", "checks pending", HOLDS["checks-pending"].clears]);
+  assert.equal(only(prOf({ statusCheckRollup: [{ name: "test", status: "COMPLETED", conclusion: "FAILURE" }] })).stage, "held");
+  // Every gate code has a HOLDS entry.
+  for (const c of ["no-head", "draft", "fork", "base", "manual", "blocked", "working", "no-approval", "later-words", "verifier-fail", "verifier-needs-user", "checks-red", "checks-pending", "no-checks"]) assert.ok(HOLDS[c], c);
+  // A pause (dispatch-wide, or GitHub rate limited) holds a PR that passes the gate.
+  const paused = queue([prOf()], undefined, { paused: "GitHub rate limited until X" });
+  assert.deepEqual([paused.paused, paused.prs[0].stage, paused.prs[0].why], ["GitHub rate limited until X", "held", "GitHub rate limited until X"]);
+  // The snapshot is dated; no snapshot gives an empty queue.
+  assert.equal(paused.snapshotAt, "2026-12-06T10:05:00Z");
+  assert.deepEqual([mergeQueue(engine, null).prs, mergeQueue(engine, null).snapshotAt], [[], null]);
+});
+
+test("merge queue: an implementer turn, a running verifier, a back-off and a refusal are stages; the record and the 15 minute tail are files", async (t) => {
+  const gh = fakeGh({ fail: "HTTP 502: Bad Gateway" });
+  const { dir, engine, advance } = engineFor(t, gh);
+  const snap = snapOf([prOf()]);
+  // The step fills the comment items the record reuses, so the queue needs no GitHub call.
+  const items = new Map();
+  const out = await mergeStep(engine, snap, { items });
+  assert.equal(out[0].state, "waiting");
+  assert.ok(items.has(30));
+  const backing = mergeQueue(engine, snap, { outcomes: out, items }).prs[0];
+  assert.deepEqual([backing.stage, backing.attempts, backing.until, backing.clears], ["backing-off", 1, out[0].until, HOLDS.backoff.clears]);
+  assert.equal(MERGE_ATTEMPTS, 5);
+  // A refusal on this head; a stand-alone PR needs the maintainer.
+  const refused = fakeGh({ fail: "the merge commit cannot be cleanly created" });
+  const r = engineFor(t, refused);
+  const standalone = snapOf([prOf({ headRefName: "feature" })], []);
+  await mergeStep(r.engine, standalone);
+  const entry = mergeQueue(r.engine, standalone).prs[0];
+  assert.deepEqual([entry.stage, entry.needsYou], ["refused", true]);
+  // The bound implementer in a turn holds the merge.
+  const w = engineFor(t, fakeGh());
+  impl.bindAgent(w.dir, 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", w.engine.now());
+  impl.postEvent(w.dir, 12, { key: "k", kind: "ci-fix", source: "engine", text: "t" }, w.engine.now());
+  const hold = mergeQueue(w.engine, snap).prs[0];
+  assert.deepEqual([hold.stage, hold.clears], ["waiting", HOLDS["implementer-inbox"].clears]);
+  // This tick's merge shows as merging; the record and the merged tail are files.
+  assert.equal(mergeQueue(engine, snap, { outcomes: [{ pr: 30, state: "merged" }] }).prs[0].stage, "merging");
+  recordMergeQueue(engine, snap);
+  assert.equal(readMergeQueue(dir).prs.length, 1);
+  assert.equal(readMergeQueue(fs.mkdtempSync(path.join(os.tmpdir(), "apm-mq-"))), null);
+  const now = engine.now();
+  appendEvent(dir, { kind: "merged", pr: 29, issue: 11, sha: "c".repeat(40) }, now - 20 * 60_000);
+  appendEvent(dir, { kind: "merged", pr: 28, issue: 10, sha: "d".repeat(40) }, now - 60_000);
+  advance(0);
+  assert.deepEqual(recentMerges(dir, now).map((m) => m.pr), [28]);
+  assert.match(formatMergeQueue({ ...readMergeQueue(dir), merged: recentMerges(dir, now) }, now), /Merge queue \(snapshot .*\):\n {2}PR #30 {2}backing-off|Merged \(15 min\):\n {2}PR #28/);
+});
+
+test("merge queue: a PR with partial snapshot comments whose items were not read is unknown, not next (#409 review)", (t) => {
+  const { engine } = engineFor(t, fakeGh());
+  const pr = prOf({ complete: false, comments: [] });
+  const snap = snapOf([pr]);
+  const e = mergeQueue(engine, snap).prs[0];
+  assert.deepEqual([e.stage, e.partial, e.needsYou], ["unknown", true, false]);
+  // With the full items the merge step read, the verdict decides again.
+  const full = mergeQueue(engine, snap, { items: new Map([[30, [report("needs-user")]]]) }).prs[0];
+  assert.deepEqual([full.stage, full.needsYou, full.partial], ["held", true, undefined]);
+  // A reason that does not depend on comments is still shown.
+  assert.equal(mergeQueue(engine, snapOf([prOf({ complete: false, comments: [], statusCheckRollup: [{ name: "t", status: "COMPLETED", conclusion: "FAILURE" }] })])).prs[0].stage, "held");
+});
+
+test("the board's copy of the attempt limit (shared/panel.ts, which cannot import the engine) is the engine's", async () => {
+  const { MERGE_ATTEMPTS: board } = await import("../shared/panel.ts");
+  assert.equal(board, MERGE_ATTEMPTS);
 });

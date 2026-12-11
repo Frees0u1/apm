@@ -166,7 +166,7 @@ function Profiles({ view, toast, onChanged }: { view: ConfigView; toast: ToastAp
       </Sheet>
       <Sheet title={switching ? `Switch to ${switching}?` : "Switch profile"} open={!!switching} onOpenChange={(o) => { if (!o) setSwitching(null); }} contentContainerStyle={{ gap: 12 }}>
         <Text style={{ fontSize: 13, color: c.foregroundMuted }}>It takes effect at the engine's next tick (within 30 s). Running agents keep their current settings.</Text>
-        {!preview ? <View style={{ height: 48, borderRadius: 8, backgroundColor: c.surface2 }} /> : "error" in preview ? <InlineError text={`Couldn't compare: ${preview.error}`} /> : <DiffList diff={preview.diff} a={view.profile ?? "now"} b={switching ?? ""} />}
+        {!preview ? <Skeleton h={56} /> : "error" in preview ? <InlineError text={`Couldn't compare: ${preview.error}`} /> : <DiffList diff={preview.diff} a={view.profile ?? "now"} b={switching ?? ""} />}
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
           <Btn kind="secondary" label="Cancel" a11y="Cancel" onPress={() => setSwitching(null)} />
           <Btn kind="accent" label={`Switch to ${switching ?? ""}`} a11y={`Switch to ${switching}`} disabled={busy} onPress={() => void doSwitch()} />
@@ -219,7 +219,7 @@ function DiffSheet({ open, view, onClose }: { open: boolean; view: ConfigView; o
           );
         })}
       </View>
-      {q.error ? <InlineError text={msg(q.error)} onRetry={() => void q.refetch()} /> : !q.data ? <View style={{ height: 48, borderRadius: 8, backgroundColor: c.surface2 }} /> : <DiffList diff={q.data.diff} a={q.data.a} b={q.data.b} />}
+      {q.error ? <InlineError text={msg(q.error)} onRetry={() => void q.refetch()} /> : !q.data ? <Skeleton h={56} /> : <DiffList diff={q.data.diff} a={q.data.a} b={q.data.b} />}
     </Sheet>
   );
 }
@@ -370,7 +370,7 @@ function ExplainSheet({ repo, k, onClose }: { repo: string; k: string | null; on
   const chain = q.data?.chain ?? [];
   return (
     <Sheet title={k ? `Explain ${k}` : "Explain"} open={!!k} onOpenChange={(o) => { if (!o) onClose(); }} contentContainerStyle={{ gap: 8 }}>
-      {q.error ? <InlineError text={msg(q.error)} /> : !q.data ? <View style={{ height: 48, borderRadius: 8, backgroundColor: c.surface2 }} /> : !chain.length
+      {q.error ? <InlineError text={msg(q.error)} /> : !q.data ? <Skeleton h={56} /> : !chain.length
         ? <Text style={{ fontSize: 13, color: c.foregroundMuted }}>No layer sets it.</Text>
         : chain.map((s, i) => (
           <View key={i} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>

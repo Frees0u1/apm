@@ -205,4 +205,4 @@ export function stripGitGlobals(words) {
 }
 
 // Variables a command may carry in front of it: they change nothing the broker must see.
-export const SAFE_ENV = /^(GIT_EDITOR|GIT_SEQUENCE_EDITOR|EDITOR|VISUAL|CI|NO_COLOR|FORCE_COLOR|TERM|TZ|LANG|LC_[A-Z]+)$/;
+export const SAFE_ENV = /^(GIT_EDITOR|GIT_SEQUENCE_EDITOR|EDITOR|VISUAL|CI|NO_COLOR|FORCE_COLOR|TERM|TZ|LANG|LC_[A-Z]+|APM_KEEP_BUILD)$/;

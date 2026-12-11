@@ -25,12 +25,14 @@ import { discoverableProviders, parseTarget, providerNames, resolveProvider, rol
 import { describeSize, DISPATCH_ROLES, EFFORT_LEVELS, effortForRole, isMaintainer, MODEL_ROLES, modelChoice, modelListForRole, resolveTier } from "../workflow/lib/protocol.mjs";
 import { addEntry, checkMemory, collectProposals, SECTIONS, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import * as envelope from "../workflow/lib/report.mjs";
+import * as corrections from "../workflow/lib/corrections.mjs";
 import * as mcp from "../workflow/lib/mcp.mjs";
 import * as repos from "../workflow/lib/repos.mjs";
 import * as review from "../workflow/lib/review.mjs";
 import * as schedule from "../workflow/lib/schedule.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
 import * as stats from "../workflow/lib/stats.mjs";
+import { formatQuality, qualityStats, readQualityInputs } from "../workflow/lib/quality.mjs";
 import { describeVerdict, sweepVerdicts, syncVerdict } from "../workflow/lib/verdict.mjs";
 import { readJson, repoSlug, stateDir } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
@@ -38,7 +40,7 @@ import { report } from "../workflow/lib/notify.mjs";
 import { admit, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflow/lib/engine/admit.mjs";
 import { attentionRuns, cliEngine, formatDecisions, formatEngineStatus, formatPromotion, formatRun, recentPromotions } from "../workflow/lib/engine/cli.mjs";
 import { botGh } from "../workflow/lib/engine/publisher.mjs";
-import { describeMerge, mergeNow } from "../workflow/lib/engine/merge.mjs";
+import { describeMerge, formatMergeQueue, mergeNow, readMergeQueue, recentMerges } from "../workflow/lib/engine/merge.mjs";
 import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";
 import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES } from "../workflow/lib/engine/runs.mjs";
 import * as engineSignals from "../workflow/lib/engine/signals.mjs";
@@ -294,15 +296,21 @@ Work
                                             the engine every tick), the pause threshold and any provider pause
   quota set [--enabled true|false] [--pause <1-100>] [--backlog <1-100>] [--provider <name>]
                                             update quota settings in your active local profile
+  corrections <pr>                          check the PR body's Corrections and Reviewer findings tables: every row names
+  corrections --body-file <f> [--base <ref>]  a check (lint, type, test, doctor, api) or \`none: <reason>\`; exit 1
+                                            with the problems listed. The second form reads a draft body from <f>
+                                            and the changed files from the local diff against <ref>
   review plan [--base <ref>] [--json]       split the change into review slices, each with a provider and tool
   agy-settings --role <role> [--cwd <dir>]  write the agy permission rules for a role's headless run in <dir>
                                             (default: here): the kit's rules plus .github/apm/agy-settings.json's
                                             additions; print the file to pass as agy --settings <file>
   state                                     print this repository's state directory
-  stats [--since <7d|12h|date|all>] [--by role|issue|provider|model|run] [--json]
+  stats [--since <7d|12h|date|all>] [--by role|issue|provider|model|run] [--quality [--limit <n>]] [--json]
                                             runs, active time, tokens and an API-equivalent cost per agent role
                                             (default --since 30d --by role), read from the Claude Code and Codex
-                                            transcripts on this machine; nothing is recorded. --json lists every run
+                                            transcripts on this machine; nothing is recorded. --json lists every run.
+                                            --quality adds the inner-loop metrics read from GitHub (reverts, hotfixes,
+                                            escaped bugs, corrections and their checks, verifier fail reasons)
 
 Maintenance
   feedback <bug|feature|feedback> --title <title> [--body-file <path|->] [--no-env] [--dry-run] [--] [<text>...]
@@ -439,9 +447,10 @@ const FLAGS = {
   "report template": { "--role": true, "--status": true, "--issue": true, "--pr": true, "--head": true },
   quota: { "--json": false },
   "quota set": { "--enabled": true, "--pause": true, "--backlog": true, "--provider": true, "--json": false },
+  corrections: { "--body-file": true, "--base": true },
   review: { "--base": true, "--json": false },
   "agy-settings": { "--role": true, "--cwd": true },
-  stats: { "--since": true, "--by": true, "--json": false },
+  stats: { "--since": true, "--by": true, "--json": false, "--quality": false, "--limit": true },
   schedule: { "--format": true },
   hooks: { "--provider": true, "--scope": true },
   memory: { "--section": true, "--pr": true, "--issue": true },
@@ -1553,8 +1562,11 @@ async function main() {
       const heldText = gates.held.length ? `\n\nHeld:\n${gates.held.map((h) => `  ${h.pr ? `PR #${h.pr}` : `#${h.issue}`}: ${h.reason}`).join("\n")}` : "";
       const decisionsText = openDecisions.length ? `\n\nOpen decisions:\n${openDecisions.map((d) => `  ${engineDecisions.describeDecision(d)}`).join("\n")}` : "";
       const promotedText = promotions.length ? `\n\nPromoted from Backlog (24 h):\n${promotions.map((p) => `  ${formatPromotion(p)}`).join("\n")}` : "";
+      const queue = readMergeQueue(dir);
+      const mergeQueue = queue ? { ...queue, merged: recentMerges(dir) } : null;
+      const queueText = mergeQueue ? `\n\n${formatMergeQueue(mergeQueue)}` : "";
       const snapText = snap ? `\nSnapshot     ${Math.round(snapshotAge(snap) / 1000)}s old (apm-flow engine tick refreshes it)` : "";
-      console.log(flag("--json") ? JSON.stringify({ ...sum, runs: live, attention, off, paused: gates.paused, held: gates.held, decisions: openDecisions, promotions, snapshot: snap ? { at: snap.at } : null, needsUser: needsUser(sum) }, null, 2) : `${formatSummary(sum)}${snapText}${liveText}${runsText}${pausedText}${stoppedText}${heldText}${decisionsText}${promotedText}`);
+      console.log(flag("--json") ? JSON.stringify({ ...sum, runs: live, attention, off, paused: gates.paused, held: gates.held, decisions: openDecisions, promotions, snapshot: snap ? { at: snap.at } : null, mergeQueue, needsUser: needsUser(sum) }, null, 2) : `${formatSummary(sum)}${snapText}${liveText}${runsText}${pausedText}${stoppedText}${heldText}${decisionsText}${queueText}${promotedText}`);
       return process.exit(needsUser(sum) ? 1 : 0);
     }
     case "pool": {
@@ -1966,6 +1978,30 @@ async function main() {
       console.log(usageReport ? `Paseo usage read ${usageReport.at}` : "no Paseo usage report yet: the engine writes it on every tick (open the APM board in Paseo)");
       return console.log(formatQuota(config, usageReport, pauses, Date.now(), status).join("\n"));
     }
+    case "corrections": {
+      const bodyFile = option("--body-file", "");
+      const root = repoRoot();
+      let body;
+      let files;
+      try {
+        if (bodyFile) {
+          body = fs.readFileSync(path.resolve(bodyFile), "utf8");
+          files = review.changedFiles(root, option("--base", review.defaultBase(root)));
+        } else {
+          if (!/^\d+$/.test(sub || "")) fail("corrections <pr> | corrections --body-file <f> [--base <ref>]");
+          const pr = makeGh(root).json("pr", "view", sub, "--json", "body,files");
+          body = pr.body || "";
+          files = (pr.files || []).map((f) => f.path);
+        }
+      } catch (e) {
+        fail(e.message);
+      }
+      const problems = corrections.checkCorrections(corrections.parseCorrections(body), files);
+      if (!problems.length) return console.log("ok");
+      console.log(problems.join("\n"));
+      process.exitCode = 1;
+      return;
+    }
     case "review": {
       if (sub !== "plan") fail("review plan [--base <ref>] [--json]");
       const config = loadRepoConfig();
@@ -2016,8 +2052,19 @@ async function main() {
       const runs = stats.collect(config, { root: primaryRoot(config.root), since });
       const rows = stats.group(runs, by);
       const asks = askStats(stateDir(primaryRoot(config.root)), { since: since || null });
-      if (flag("--json")) return console.log(JSON.stringify({ since: since ? new Date(since).toISOString() : null, by, groups: rows, runs, asks }, null, 2));
-      return console.log(stats.format(rows, by, { runs, since }) + formatAskStats(asks));
+      // GitHub is read only with --quality: the board's Stats view runs plain `stats --json` and stays offline.
+      let quality = null;
+      if (flag("--quality")) {
+        const limit = Number(option("--limit", "200"));
+        if (!Number.isInteger(limit) || limit < 1) fail("apm-flow stats: --limit is a positive integer");
+        try {
+          quality = qualityStats({ ...readQualityInputs(makeGh(config.root), { since: since || null, limit, appSlug: config.appSlug }), since: since || null, config });
+        } catch (e) {
+          fail(`apm-flow stats --quality: ${e.message}`);
+        }
+      }
+      if (flag("--json")) return console.log(JSON.stringify({ since: since ? new Date(since).toISOString() : null, by, groups: rows, runs, asks, ...(quality ? { quality } : {}) }, null, 2));
+      return console.log(stats.format(rows, by, { runs, since }) + formatAskStats(asks) + (quality ? formatQuality(quality) : ""));
     }
 
     case "schedule": {

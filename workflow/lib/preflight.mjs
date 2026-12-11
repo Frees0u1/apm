@@ -74,10 +74,18 @@ export function hooksCheck(stale) {
   return check("hooks.paths", false, list.join("; "), `edit or remove those hooks; for APM's own overseer guard run apm-flow hooks install --provider claude (it rewrites the path)`);
 }
 
-export function policiesCheck(config, root) {
+// Compiled against a sample worktree of each backend (Paseo's and the local one), so a deny rule that covers where
+// worktrees really live fails here, not only one that covers the repository root.
+export function policiesCheck(config, root, home = process.env.HOME || os.homedir()) {
   const providers = allParticipatingProviders(config).filter((p) => COMPILED_PROVIDERS.includes(p));
-  const vars = { repo: root, worktree: root, state: root, skills: root, gitdir: "", gitcommon: path.join(root, ".git"), test: config.commands?.test || "", setup: config.commands?.setup || "" };
-  const problems = policyProblems(config, providers, vars);
+  const samples = [path.join(home, ".paseo", "worktrees", "x", "agent-issue-0"), path.resolve(root, config.worktreeDir || ".worktrees", "issue-0")];
+  const problems = [
+    ...new Set(
+      samples.flatMap((worktree) =>
+        policyProblems(config, providers, { repo: root, worktree, state: root, skills: root, gitdir: "", gitcommon: path.join(root, ".git"), test: config.commands?.test || "", setup: config.commands?.setup || "", home }),
+      ),
+    ),
+  ];
   return check("policies", !problems.length, problems.length ? problems.join("; ") : `every role compiles for ${providers.join(", ") || "no provider"}`, "fix permissions.policies in your local profile (apm-flow profile set; workflow/spec/permissions.md)");
 }
 
@@ -116,7 +124,7 @@ export function preflightChecks({ config, root = config.root, dir, probe, now = 
     check("preflight.identity", !bad.length, bad.length ? bad.map((r) => r.detail).join("; ") : `identity ${config.identity}`, bad[0]?.fix ?? null),
     paseoVersionCheck(probe.run),
     hooksCheck(staleHooks(hookSettingsFiles(root, home), read, probe.exists, root)),
-    policiesCheck(config, root),
+    policiesCheck(config, root, home),
     engineCheck(dir, now),
     ...(rlCheck ? [rlCheck] : []),
   ];

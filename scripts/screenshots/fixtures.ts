@@ -1,6 +1,6 @@
 // What the board shows in a screenshot: a small, fixed set of cards, checked against the real contracts so the data
 // cannot drift from what the server sends.
-import { boardIssues, boardPrs, configGet, DEFAULT_STATES, DEFAULT_WORKFLOW, listRepos, repoFormats, repoWorkflows, requestProviders, settingsSchema, webhookStatus, whoami } from "../../shared/contracts.ts";
+import { boardIssues, boardPrs, configGet, DEFAULT_STATES, DEFAULT_WORKFLOW, engineStatusSchema, inboxSchema, listRepos, repoFormats, repoWorkflows, requestProviders, runsFeedSchema, runtimeFeedSchema, settingsSchema, webhookStatus, whoami } from "../../shared/contracts.ts";
 import { statsCheckouts } from "../../shared/stats.ts";
 
 export const REPO = "acme/widgets";
@@ -13,7 +13,10 @@ const pr = (number: number, title: string, column: string, over: object = {}) =>
     state: "PendingReview", blocked: false, headSha: `abc${number}00`, updatedAt: at, mine: false, selfApprove: null, ...over,
   });
 
-export const settings = settingsSchema.parse({ repos: [REPO] });
+// ?scenario= picks a non-happy state: loading (board reads never answer), empty (no issues, no PRs), error (board reads fail),
+// onboarding (no repository), signedout (onboarding with gh signed out).
+export const scenario = new URLSearchParams(globalThis.location?.search ?? "").get("scenario") ?? "";
+export const settings = settingsSchema.parse({ repos: scenario === "onboarding" || scenario === "signedout" ? [] : [REPO] });
 const out = {
   [whoami.name]: { user: "maintainer", error: null },
   [listRepos.name]: { repos: [] },
@@ -52,7 +55,68 @@ const out = {
     errors: [], overseers: [],
   },
 } as Record<string, unknown>;
+const board = (method: string) => method === boardIssues.name || method === boardPrs.name;
+
+// The APM view: what the four subscriptions push and what the webhook status says, relative to now so ages read
+// the same whenever the page is rendered. Parsed by the contracts the server and client share. Only contracts that
+// exist on main are imported, so `--ref` can render the Before image with this file; a field the ref's schema does
+// not know (the merge queue) is stripped there.
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+const minute = 60_000;
+const entry = (pr: number, stage: string, why: string, over: object = {}) =>
+  ({ pr, issue: pr * 10, title: `Change ${pr}`, head: `${pr}a1b2c3d4e5f`, approvedHead: `${pr}a1b2c3d4e5f`, approvedBy: "maintainer", stage, why, clears: null, needsYou: false, attempts: null, until: null, ...over });
+const mergeQueue = {
+  v: 1, at: ago(5_000), snapshotAt: ago(40_000), paused: null,
+  prs: [
+    entry(61, "merging", "merging now"),
+    entry(62, "next", "every gate passes; merges when its turn comes", { clears: "its turn comes (one merge per tick)" }),
+    entry(63, "backing-off", "the last merge attempt failed: base branch moved", { clears: "the back-off ends", attempts: 2, until: new Date(Date.now() + 3 * minute).toISOString() }),
+    entry(64, "stale-approval", "approved an older commit", { approvedHead: "0f9e8d7c6b5a4", clears: "a maintainer approves this head" }),
+    entry(65, "awaiting-approval", "no maintainer approval yet", { approvedHead: null, approvedBy: null, clears: "a maintainer approves this head" }),
+    entry(66, "waiting", "checks are pending", { clears: "the checks finish or register" }),
+    entry(67, "held", "the verifier needs you", { clears: "the maintainer answers the verifier", needsYou: true }),
+    entry(68, "refused", "GitHub refused this head: branch protection", { clears: "the branch is updated and the new head approved" }),
+    entry(69, "unknown", "the snapshot cut this PR's comments", { partial: true }),
+  ],
+  merged: [{ pr: 58, issue: 580, sha: "5b7c129aa", at: ago(3 * minute) }],
+};
+const providers = [{ name: "claude", allowed: true, running: [], pause: null, quota: { error: null, windows: [{ name: "5h", usedPercent: 41, resetsAt: null }] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } }];
+const apmEvents = {
+  "apm.engine.status": engineStatusSchema.parse({
+    repo: REPO, at: ago(0), host: { checkout: "/src/widgets", running: true, lastTick: Date.now() - 12_000, error: null }, error: null,
+    panel: {
+      health: { host: "mira", lastTick: ago(12_000), durationMs: 900, error: null, intervalSeconds: 30 }, stale: false,
+      overseer: { id: "o1", host: "mira", since: ago(3600_000), seen: ago(minute), agentId: "agent-o", online: true },
+      preflight: { at: ago(minute), failed: [] }, profile: { name: "claude-only", overrides: 0 }, providers,
+      capacity: [{ role: "implementer", active: 1, max: 2 }, { role: "verifier", active: 0, max: 1 }], attention: 1, queue: 0, promotions: [], narrative: null, watch: { at: null, digest: null, facts: [] }, models: [],
+    },
+    pauses: [], overrides: [], openDecisions: 0, counts: { runs: 1, waits: 3 },
+  }),
+  "apm.inbox": inboxSchema.parse({
+    repo: REPO, decisions: [], permissions: [], error: null,
+    noVerdict: [{ pr: 66, issue: 660, title: "Change 66", since: ago(10 * minute) }],
+    toApprove: [{ pr: 65, title: "Change 65", head: "65a1b2c3d4e5f" }, { pr: 67, title: "Change 67", head: "67a1b2c3d4e5f" }],
+    mergeQueue,
+  }),
+  "apm.runs": runsFeedSchema.parse({
+    repo: REPO, error: null,
+    runs: [{
+      run: "r1", role: "implementer", phase: "implement", ref: { issue: 70, pr: null }, state: "running", attempt: 1, provider: "claude", model: "sonnet", startedBy: { kind: "engine" },
+      times: { admitted: ago(5 * minute), updated: ago(5_000) }, note: null, agentId: "a1", result: null, delivery: null, routed: null,
+    }],
+  }),
+  "apm.runtime": runtimeFeedSchema.parse({ repo: REPO, entries: [], error: null }),
+} as Record<string, unknown>;
+out[webhookStatus.name] = { listening: true, address: "0.0.0.0:7842", error: null, lastDelivery: Date.now() - 20_000, repos: [{ repo: REPO, lastDelivery: Date.now() - 20_000, lastEvent: "pull_request" }], recent: [] };
+
 export const fixtureFor = (method: string): unknown => {
   if (!(method in out)) throw new Error(`No screenshot fixture for ${method}`);
+  if (scenario === "loading" && board(method)) return new Promise(() => {});
+  if (scenario === "error" && board(method)) throw new Error("GitHub returned 502");
+  if (scenario === "empty" && method === boardIssues.name) return { ...(out[method] as object), issues: [] };
+  if (scenario === "empty" && method === boardPrs.name) return { ...(out[method] as object), prs: [] };
+  if (scenario === "signedout" && method === whoami.name) return { user: null, error: null };
   return out[method];
 };
+// What a subscription pushes once on subscribing; undefined for the ones the screenshots leave quiet.
+export const eventFor = (name: string): unknown => apmEvents[name];
