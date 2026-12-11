@@ -1157,6 +1157,7 @@ function ReviewRowBody({ pr, onOpen, openAgent }: { pr: Pr; onOpen(): void; open
             {titleBlock}
           </View>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 24 }}>
+            <AgentRow item={pr} refText={ref} />
             <ChecksChip pr={pr} />
             <VerdictChip pr={pr} />
             <View style={{ marginLeft: "auto" }}>{action}</View>
