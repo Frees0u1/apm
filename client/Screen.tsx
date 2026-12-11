@@ -11,7 +11,7 @@ import {
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, moveIssue, prSummary, repoName,
+  acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_STATES, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, moveIssue, prSummary, repoName,
   repoFormats, repoWorkflows, requestProviders, runGet, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, webhookDirty, webhookNewSecret, webhookScopes, webhookSetupCommand, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type RepoEngineSnapshot, type Settings, type StatsWindow,
 } from "../shared/contracts";
 import { applied, prActKey, type PrAct, type PrList } from "./prAction";
@@ -357,7 +357,8 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
   const key = ["apm", "issues"];
   const q = useIssues();
   // Columns and the blocked label come from the repositories' own workflow files, through the server.
-  const states = useMemo(() => q.data?.states ?? [], [q.data]);
+  // Until they load, the default states give the board its column headers and loading blocks.
+  const states = useMemo(() => q.data?.states ?? DEFAULT_STATES, [q.data]);
   // An issue's own repository's states fold its column and decide its moves; the union stands in until they load.
   const statesOf = (i: { repo: string }) => q.data?.repoStates[i.repo] ?? states;
   const blocked = q.data?.blocked ?? null;
