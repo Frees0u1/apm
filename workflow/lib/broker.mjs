@@ -208,7 +208,7 @@ const writesIntoTree = (part, ctx) => fileWrites(part).length === 0 || (!!ctx.wo
 
 // One simple command: its words as the shell runs them (git's safe global options removed) and what it is, or null.
 // A read whose output goes to a file in the worktree (`gh pr view 1 --json body --jq .body > .apm/tmp/body.md`) is a
-// write there (#394); `redirect` lets a role without `write` wait for the maintainer as before instead of being denied.
+// write there; `redirect` lets a role without `write` wait for the maintainer as before instead of being denied.
 function classifyPart(part, ctx) {
   const writes = fileWrites(part).length > 0;
   if (unsafePart(part, ctx, { treeWrites: true })) return null;
@@ -221,7 +221,7 @@ function classifyPart(part, ctx) {
 
 // `sed -n` that only prints: options -n (required), -E, -r, -e, and a script of line or pattern ranges ending in `p`
 // (`1,80p`, `/re/p`, `/a/,/b/p`, several joined by `;`). Any other script command (`w`, `e`, `r`, `s`) or option (-i,
-// -f) is not a read (#394).
+// -f) is not a read.
 const SED_ADDR = String.raw`(?:\d+|/(?:[^/\\]|\\.)*/)`;
 const SED_PRINT = new RegExp(String.raw`^(?:\s*(?:${SED_ADDR}(?:\s*,\s*${SED_ADDR})?)?\s*p\s*)(?:;(?:\s*(?:${SED_ADDR}(?:\s*,\s*${SED_ADDR})?)?\s*p\s*))*;?$`);
 function sedPrint(words) {
@@ -276,7 +276,7 @@ const actionFor = (request, behavior) => {
   return a ? { selectedActionId: a.id } : {};
 };
 
-// A local command (#298): one the broker cannot classify, run by a writer (implementer, setup) inside its own worktree,
+// A local command: one the broker cannot classify, run by a writer (implementer, setup) inside its own worktree,
 // such as `python3 - <<'EOF'`, `node .apm/tmp/fix.mjs`, `sed -i`, `cp a b` or `cat >> file <<'EOF'`. A writer already runs
 // any code its checks run (`npm test`), so asking the maintainer about these protects nothing. It is local when it is
 // none of the programs below (network, privilege, installers, system control, shells and wrappers that hide another
@@ -287,7 +287,7 @@ const NOT_LOCAL = /^(?:sudo|su|doas|ssh|scp|sftp|rsync|curl|wget|nc|ncat|telnet|
 // A provider CLI started from inside code (`os.system('claude -p ...')`, `spawn("codex", ["exec", ...])`): the name, in
 // quotes or after a separator, followed by an option or a run verb.
 const SPAWN_IN_CODE = /(?:^|[\s;&|(`'"[,])(?:\S*\/)?(?:claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)['"]?(?:\s*,\s*\[?\s*['"])?\s*(?:-{1,2}[a-z]|exec\b|run\b|chat\b|agent\b)/;
-// Two npm forms stay local (#298): `npm pkg get|set|delete|fix` edits the worktree's package.json, and `npx <bin>` /
+// Two npm forms stay local: `npm pkg get|set|delete|fix` edits the worktree's package.json, and `npx <bin>` /
 // `npm exec <bin>` runs a tool the worktree already installed (node_modules/.bin/<bin>), which npx never downloads.
 // npx options that could install (`-p`, `--yes`, `-c`) are not local. Returns the words the path checks read, or null.
 const localBin = (name, ctx) => /^[\w@][\w@.-]*$/.test(name) && (ctx.binExists ?? ((p) => fs.existsSync(p)))(path.join(ctx.worktree, "node_modules", ".bin", name));
@@ -300,7 +300,7 @@ function localProgram(words, ctx) {
   return rest.length && !NOT_LOCAL.test(rest[0]) && localBin(rest[0], ctx) ? rest : null;
 }
 // An interpreter's script that lies in a kit read path (ctx.kit: the provider's user skills, which the agent may read):
-// a skill's own tool, such as `node ~/.claude/skills/<skill>/scripts/check.mjs` (#394). Only the script position counts:
+// a skill's own tool, such as `node ~/.claude/skills/<skill>/scripts/check.mjs`. Only the script position counts:
 // a kit path given to any other program (`rm`, `cp` as a target) is still outside the worktree.
 const INTERPRETER = /^(?:node|python3?)$/;
 const kitScript = (w, ctx) => {
@@ -467,7 +467,7 @@ function judge(c, run, policy) {
 export const MAX_GRANT_PATTERN = 160;
 export const tooSpecific = (command) => /\n/.test(command) || command.length > MAX_GRANT_PATTERN;
 // A literal command line longer than two words (`grep -n "x" a.ts`, `git push origin agent/issue-1`, `a && b`) never comes
-// back verbatim, so its grant would never match again (#394: 45 of 51 grants were such lines): it has no pattern either,
+// back verbatim, so its grant would never match again: it has no pattern either,
 // and "Always allow" is answered once.
 export function patternFor(request) {
   const req = normalize(request);

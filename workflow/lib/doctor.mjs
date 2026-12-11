@@ -45,7 +45,7 @@ export function memoryCheck(rel, text) {
   return check("memory", !problems.length, problems.length ? `${rel}: ${problems.join("; ")}` : `${rel} within limits`, `prune or fix ${rel} (rules: the kit's workflow/spec/memory.md)`, oversize ? "warn" : "error");
 }
 
-// agy's permission rules for headless runs (issue #58). text: the file's content; source: "repository" (additions to
+// agy's permission rules for headless runs. text: the file's content; source: "repository" (additions to
 // the kit's rules) or "kit". A file that does not parse or is not usable stops every agy run, so it fails; a bare
 // wildcard or a command value agy cannot match only warns.
 // rendered: problems rendering every role with this machine's values (renderProblems), [] when none.
@@ -333,7 +333,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
   return results;
 }
 
-// Who agents write to GitHub as (#119): the identity setting, the gh wrappers, the App's keys and installation, and
+// Who agents write to GitHub as: the identity setting, the gh wrappers, the App's keys and installation, and
 // the gh sign-in. One list, used by doctor, `apm-flow identity check` and the preflight.
 export function identityChecks(config, p, { offline = false, root = config.root, slug = repoSlug(root) } = {}) {
   const results = [];
@@ -392,7 +392,7 @@ export function rulesGapsCheck(config, { grants = [], cwd = config.root, state =
   return check("rules.gaps", !gaps.length, gaps.length ? `${gaps.length} gap(s): ${gaps.slice(0, 3).join("; ")}${gaps.length > 3 ? "; ..." : ""}` : "every command the workflow mandates is allowed, every forbidden one denied", "apm-flow permissions explain <role> '<command>' shows the rule; add one under permissions.rules.<role> in your local profile, or fix the rule that allows too much", "warn");
 }
 
-// permissions.grants: grants that can no longer do anything (#394): a literal command line "Always allow" would not record
+// permissions.grants: grants that can no longer do anything: a literal command line "Always allow" would not record
 // today (it never comes back verbatim), a Paseo control tool Tier 0 denies whatever the grant says, and a path under
 // /tmp or /var/folders (scratch files live in the worktree's .apm/tmp since v3).
 export function grantsCheck(grants = []) {

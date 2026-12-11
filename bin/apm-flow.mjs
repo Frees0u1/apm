@@ -2006,7 +2006,7 @@ async function main() {
       if (sub !== "plan") fail("review plan [--base <ref>] [--json]");
       const config = loadRepoConfig();
       const base = option("--base", review.defaultBase(config.root));
-      // A headless agy reviewer gets the repository's read-only rules for this checkout (issue #58), filled in from
+      // A headless agy reviewer gets the repository's read-only rules for this checkout, filled in from
       // the primary checkout's config, not the branch's.
       let slices;
       try {
@@ -2138,7 +2138,7 @@ async function main() {
       }
       if (sub === "facts") return console.log(JSON.stringify(await ident.appFacts(option("--slug", null) || repoSlug(repoRoot()))));
       if (sub === "check") {
-        // One answer to "who do agents write as" (#119): doctor's identity checks only. Exit 1 on a failed check.
+        // One answer to "who do agents write as": doctor's identity checks only. Exit 1 on a failed check.
         const root = repoRoot();
         const results = identityChecks(loadConfig(root), defaultProbe(root), { offline: flag("--offline"), root });
         const bad = failures(results).length;

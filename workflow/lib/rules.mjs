@@ -7,7 +7,7 @@
 import { parseCommand, simples } from "./parse-cmd.mjs";
 
 const DEFAULT_BRANCHES = ["main", "master"];
-// ~/.paseo is Paseo's own state, except its worktrees (~/.paseo/worktrees/<id>/<name>), where runs work (#298); a
+// ~/.paseo is Paseo's own state, except its worktrees (~/.paseo/worktrees/<id>/<name>), where runs work; a
 // worktree path that climbs back out with `..` is still guarded.
 const CREDENTIALS = /\.config\/apm\b|\.paseo(?:\/(?!worktrees\/)|$)|\.paseo\/worktrees\/(?:\S*\/)?\.\.(?:\/|\s|$)|\.git\/(?:hooks|config)\b|\.(?:claude|codebuddy)\/settings\.local\.json/;
 // Paseo tools that approve permissions or manage other agents/workspaces: forbidden for ALL agent roles (including overseer).
@@ -36,7 +36,7 @@ const globsGuarded = (word, dots = true) => {
   }));
 };
 // Putting an issue in Backlog or PendingPick approves it as work the engine plans and starts: the maintainer's call.
-// An agent files new issues in Triage (#298); the overseer, which relays the maintainer, is exempt. Covers
+// An agent files new issues in Triage; the overseer, which relays the maintainer, is exempt. Covers
 // `gh issue create|edit` with such a label (`--label`, `-l`, `--add-label`, also `=value` and comma lists),
 // `apm-flow issue-state <n> PendingPick|Backlog` and a `gh api` call that writes such a label.
 const WORK_STATES = /^(?:PendingPick|Backlog)$/;
