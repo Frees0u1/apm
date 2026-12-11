@@ -52,7 +52,8 @@ function subEnd(src, i) {
 function lex(src) {
   const tokens = [];
   let word = null;
-  const flags = { sub: false, brace: false, quoted: false };
+  // single: the word is exactly one single-quoted segment, with nothing unquoted or double-quoted next to it.
+  const flags = { sub: false, brace: false, quoted: false, single: false };
   let subs = [];
   let qrefs = {}; // variables referenced inside double quotes: name -> count
   let count = 0;
@@ -61,7 +62,7 @@ function lex(src) {
     word = null;
     subs = [];
     qrefs = {};
-    flags.sub = flags.brace = flags.quoted = false;
+    flags.sub = flags.brace = flags.quoted = flags.single = false;
   };
   const addSub = (i, quoted = false) => {
     const e = subEnd(src, i);
@@ -70,14 +71,16 @@ function lex(src) {
     add(`$(${count++})`);
     return e;
   };
-  const add = (s) => (word = (word ?? "") + s);
+  const add = (s) => { word = (word ?? "") + s; flags.single = false; };
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
     if (c === "'") {
       const end = src.indexOf("'", i + 1);
       if (end < 0) return null;
+      const first = word === null;
       flags.quoted = true;
       add(src.slice(i + 1, end));
+      flags.single = first;
       i = end;
     } else if (c === '"') {
       flags.quoted = true;
@@ -177,6 +180,7 @@ function expandBraces(word) {
 function simple(tokens) {
   const env = [];
   const words = [];
+  const single = []; // per word: it is exactly one single-quoted segment
   const redirects = [];
   let hasSubstitution = false;
   let hasBrace = false;
@@ -213,14 +217,15 @@ function simple(tokens) {
     for (const [k, v] of Object.entries(t.qrefs)) qrefs[k] = (qrefs[k] ?? 0) + v;
     // Brace expansion matters only for a word the shell would expand: it was flagged as unquoted by the lexer.
     const expanded = t.brace && !t.quoted && !t.sub ? expandBraces(t.word) : null;
-    if (expanded) { words.push(...expanded); braced = true; }
+    if (expanded) { words.push(...expanded); single.push(...expanded.map(() => false)); braced = true; }
     else {
       hasBrace ||= t.brace;
       words.push(t.word);
+      single.push(t.single);
     }
   }
   if (!words.length) return env.length ? { kind: "simple", words, env, redirects, hasSubstitution, hasBrace, subs, subsReadable, qrefs } : null;
-  return { kind: "simple", words, env, redirects, hasSubstitution, hasBrace, braceTarget, braced, subs, subsReadable, qrefs };
+  return { kind: "simple", words, single, env, redirects, hasSubstitution, hasBrace, braceTarget, braced, subs, subsReadable, qrefs };
 }
 
 // Heredoc bodies are stdin text: cut them out before lexing, noting whether the delimiter was quoted (literal body).
