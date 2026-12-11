@@ -11,7 +11,7 @@ import { allows, lookup } from "./manifest.mjs";
 import { SAFE_ENV, fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
 import { FORBIDDEN_UNLESS_GRANTED } from "./policy.mjs";
 import { toolsFor } from "./providers/index.mjs";
-import { DENY_HINTS, KIT_RULES, firstRule, invariant, runs, withoutWrappers } from "./rules.mjs";
+import { DENY_HINTS, KIT_RULES, firstRule, invariant, optionCommands, runs, withoutWrappers } from "./rules.mjs";
 
 // Whether a grant or "Always allow" may use a glob for this line: only a plain one-command line, never one that
 // joins or hides commands.
@@ -258,7 +258,18 @@ const writesIntoTree = (part, ctx) => fileWrites(part).length === 0 || (!!ctx.wo
 // One simple command: its words as the shell runs them (git's safe global options removed) and what it is, or null.
 // A read whose output goes to a file in the worktree (`gh pr view 1 --json body --jq .body > .apm/tmp/body.md`) is a
 // write there; `redirect` lets a role without `write` wait for the maintainer as before instead of being denied.
+// Whether a command string (the value of a git or gh option that runs a program) starts a provider CLI.
+function spawnsAgent(cmd) {
+  const tree = parseCommand(cmd);
+  if (!tree) return SPAWN_AGENT_TEXT.test(cmd) || SPAWN_IN_CODE.test(cmd);
+  return simples(tree).some((s) => runs(s.words).some((w) => SPAWN_AGENT.test(w.join(" ")))) || SPAWN_IN_CODE.test(cmd);
+}
+
 function classifyPart(part, ctx) {
+  // git and gh options that run a command (rebase --exec, alias '!…', core.editor, ...) are judged by that command: a
+  // provider is a spawn-agent, anything else is unclassified, so no rule allows it.
+  const opts = optionCommands(withoutWrappers(part.words), part.env);
+  if (opts.length) return opts.some(spawnsAgent) ? { cap: "spawn-agent" } : null;
   const writes = fileWrites(part).length > 0;
   if (unsafePart(part, ctx, { treeWrites: true })) return null;
   const git = stripGitGlobals(withoutWrappers(part.words));
@@ -412,8 +423,9 @@ export function unitsOf(req, ctx) {
       const args = words.slice(1).filter((w) => !w.startsWith("-"));
       const inScratch = (w) => !w.includes("~") && !expands(w) && inside(path.resolve(ctx.worktree, w), dirs.scratch);
       const media = !bad && !!dirs.scratch && args.length > 0 && (["mkdir", "rm"].includes(words[0]) ? args.every(inScratch) : ["cp", "mv"].includes(words[0]) && inScratch(args.at(-1)) && args.slice(0, -1).every((w) => readable(w, ctx)));
-      const local = !c && !media && isLocal(part, withoutWrappers(part.words), ctx);
-      return { kind: "command", words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, heredoc: part.redirects.some((r) => r.op === "<<"), unsafe: (bad || !git) && !local };
+      const opts = optionCommands(withoutWrappers(part.words), part.env);
+      const local = !c && !media && !opts.length && isLocal(part, withoutWrappers(part.words), ctx);
+      return { kind: "command", words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, heredoc: part.redirects.some((r) => r.op === "<<"), envCmds: optionCommands([], part.env), unsafe: (bad || !git || opts.length > 0) && !local };
     });
   }
   if (req.kind === "read") { const c = classify(req, ctx); return [{ kind: "read", path: req.path, readable: readable(req.path ?? ".", ctx), c, cap: c?.cap }]; }

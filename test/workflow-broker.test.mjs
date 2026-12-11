@@ -428,6 +428,40 @@ test("broker: Tier 0 invariants hold over grants and rules; configured rules sit
     assert.notEqual(unattendedDecision("implementer", cmd), "approve", cmd);
     assert.equal(unattendedDecision("verifier", cmd), "deny", cmd);
   }
+  // #490: git and gh options that run a command are judged by that command. A provider there is a spawn: never
+  // approved (implementer) and denied (verifier), unattended-allow or not.
+  for (const cmd of [
+    `git rebase --exec "claude -p hi" HEAD~1`,
+    `git rebase -x "claude -p hi" HEAD~1`,
+    `git rebase --exec="claude -p hi" HEAD~1`,
+    `git -c alias.x="!claude -p hi" x`,
+    `gh alias set x "!claude -p hi"`,
+    `git -c core.pager="claude -p hi" log -1`,
+    `git -c core.editor="codex exec hi" commit`,
+    `git bisect run claude -p hi`,
+    `git -c core.sshCommand="codex exec hi" fetch`,
+    `git -c sequence.editor="claude -p hi" rebase -i HEAD~2`,
+    `git -c diff.external="claude -p hi" diff`,
+    `git difftool --extcmd "claude -p" HEAD~1`,
+    `git filter-branch --tree-filter "claude -p hi" HEAD`,
+    `gh extension exec claude -p hi`,
+    `GIT_EDITOR="claude -p hi" git commit`,
+  ]) {
+    assert.notEqual(unattendedDecision("implementer", cmd), "approve", cmd);
+    assert.equal(unattendedDecision("verifier", cmd), "deny", cmd);
+    assert.notEqual(ask("implementer", bash(cmd)).decision, "approve", cmd);
+  }
+  // A readable command with no provider, and one that expands, is no longer approved by rule:git-worktree.
+  for (const cmd of [`git rebase --exec "npm test" HEAD~1`, `git rebase --exec "$CMD" HEAD~1`, `git -c alias.x="!echo hi" x`, `gh alias set x "!echo hi"`]) {
+    assert.notEqual(ask("implementer", bash(cmd)).decision, "approve", cmd);
+  }
+  // Tier 0 reads the commands inside the options.
+  assert.equal(ask("implementer", bash(`git -c alias.x='!git push origin main' x`)).rule, "invariant:push-default-branch");
+  assert.equal(ask("implementer", bash(`GIT_EDITOR="git push origin main" git commit`)).rule, "invariant:push-default-branch");
+  // Plain git work and a provider name in a message keep their decisions.
+  for (const cmd of [`git rebase origin/main`, `git commit -m "fix codex quota"`, `git rebase --continue`, `GIT_EDITOR=true git rebase --continue`]) {
+    assert.equal(ask("implementer", bash(cmd)).decision, "approve", cmd);
+  }
   // Review findings: a program that may run its quoted argument (tmux, screen, watch), and a quote hidden by a `#`
   // comment or a heredoc across lines, keep the raw scan, so a provider there is still a spawn.
   for (const cmd of [

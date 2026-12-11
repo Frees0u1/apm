@@ -111,17 +111,71 @@ export function withoutWrappers(words) {
   }
 }
 
-// The command words a unit really runs: wrapper prefixes, `gh -R repo` and the string of `sh -c` / `bash -c` are
-// looked through, so a wrapper cannot hide a push or a merge from Tier 0.
+const GIT_VALUE_OPTS = new Set(["-c", "-C", "--git-dir", "--work-tree", "--namespace"]);
+// git config keys whose value is a program git runs.
+const GIT_PROGRAM_KEYS = /^(core\.(pager|editor|sshcommand|fsmonitor|askpass)|sequence\.editor|diff\.external|gpg\.program)$/i;
+const FILTER_OPTS = /^--(env|tree|index|parent|msg|commit|tag-name)-filter$/;
+// An editor variable that runs nothing (`GIT_EDITOR=true git rebase --continue`).
+const HARMLESS_EDITOR = /^(true|:|cat)$/;
+
+// The commands a git or gh line runs through its options, as command strings: `rebase --exec`, `bisect run`,
+// `-c alias.x=!cmd`, `-c core.pager|core.editor|...=cmd`, `difftool --extcmd`, `filter-branch --*-filter`,
+// `submodule foreach`, `--upload-pack`, `gh alias set x '!cmd'`, `gh extension exec`, and the editor variables.
+// `words` are the command words (wrappers removed), `env` the variables written in front of the command.
+export function optionCommands(words, env = []) {
+  const out = [];
+  for (const e of env) if (/^(GIT_EDITOR|GIT_SEQUENCE_EDITOR|EDITOR|VISUAL)$/.test(e.name) && !HARMLESS_EDITOR.test(e.value.trim())) out.push(e.value);
+  if (words[0] === "git") {
+    let i = 1;
+    while (words[i]?.startsWith("-")) {
+      if (words[i] === "-c" && words[i + 1] != null) {
+        const eq = words[i + 1].indexOf("=");
+        const key = eq < 0 ? words[i + 1] : words[i + 1].slice(0, eq);
+        const val = eq < 0 ? "" : words[i + 1].slice(eq + 1);
+        if (/^alias\./i.test(key)) { if (val.startsWith("!")) out.push(val.slice(1)); } else if (GIT_PROGRAM_KEYS.test(key)) out.push(val);
+      }
+      i += GIT_VALUE_OPTS.has(words[i]) ? 2 : 1;
+    }
+    const sub = words[i];
+    const args = words.slice(i + 1);
+    const take = (names, shorts = []) => {
+      for (const [j, a] of args.entries()) {
+        const m = names.map((n) => (a === n ? args[j + 1] ?? "" : a.startsWith(`${n}=`) ? a.slice(n.length + 1) : null)).find((v) => v !== null && v !== undefined);
+        if (m !== undefined) out.push(m);
+        else for (const s of shorts) { if (a === s) out.push(args[j + 1] ?? ""); else if (a.startsWith(s) && a.length > 2 && !a.startsWith("--")) out.push(a.slice(2)); }
+      }
+    };
+    if (sub === "rebase") take(["--exec"], ["-x"]);
+    else if (sub === "difftool") take(["--extcmd"], ["-x"]);
+    else if (sub === "bisect" && args[0] === "run") out.push(args.slice(1).join(" "));
+    else if (sub === "submodule" && args.includes("foreach")) out.push(args.slice(args.indexOf("foreach") + 1).join(" "));
+    else if (sub === "filter-branch") { for (const [j, a] of args.entries()) { const eq = a.indexOf("="); if (FILTER_OPTS.test(eq < 0 ? a : a.slice(0, eq))) out.push(eq < 0 ? args[j + 1] ?? "" : a.slice(eq + 1)); } }
+    if (["fetch", "pull", "push", "clone", "ls-remote"].includes(sub)) take(["--upload-pack", "--receive-pack", "--exec"]);
+  } else if (words[0] === "gh") {
+    const w = words.slice(1).filter((x, i, a) => !(/^(-R.*|--repo(=.*)?)$/.test(x) || /^(-R|--repo)$/.test(a[i - 1] || "")));
+    if (w[0] === "alias" && w[1] === "set") {
+      const shell = w.some((x) => x === "-s" || x === "--shell");
+      const rest = w.slice(2).filter((x) => !/^(-s|--shell|--clobber)$/.test(x));
+      const exp = rest[1] ?? "";
+      if (exp.startsWith("!")) out.push(exp.slice(1)); else if (shell) out.push(exp);
+    } else if (/^ext(ension)?$/.test(w[0] || "") && w[1] === "exec") out.push(w.slice(2).join(" "));
+  }
+  return out;
+}
+
+// The command words a unit really runs: wrapper prefixes, `gh -R repo`, the string of `sh -c` / `bash -c` and the
+// commands inside git and gh options (optionCommands) are looked through, so a wrapper cannot hide a push or a merge
+// from Tier 0.
 export function runs(words, depth = 0) {
   let w = withoutWrappers(words);
+  const inner = depth < 3 ? optionCommands(w).flatMap((c) => simples(parseCommand(c.replace(/^!/, ""))).flatMap((s) => runs(s.words, depth + 1))) : [];
   if (w[0] === "gh") w = ["gh", ...w.slice(1).filter((x, i, a) => !(/^(-R.*|--repo(=.*)?)$/.test(x) || /^(-R|--repo)$/.test(a[i - 1] || "")))];
   if (w[0] === "git") {
     let i = 1; // git's global options (`-c k=v`, `-C dir`, `--no-pager`) come before the subcommand
     while (w[i]?.startsWith("-")) i += /^-[cC]$|^--(git-dir|work-tree|namespace)$/.test(w[i]) ? 2 : 1;
     w = ["git", ...w.slice(i)];
   }
-  const out = [w];
+  const out = [w, ...inner];
   const c = /^(sh|bash|zsh)$/.test(w[0] || "") ? w.indexOf("-c") : -1;
   if (c > 0 && w[c + 1] && depth < 3) for (const s of simples(parseCommand(w[c + 1]))) out.push(...runs(s.words, depth + 1));
   return out;
@@ -161,7 +215,8 @@ export function invariant(unit, role, ctx = {}) {
       if (/\bgh\s+api\b/.test(t) && (/\s(?:-X|--method)\s*DELETE\b/i.test(t) ||
           (/\s(?:-X|--method)\s*(?!GET\b)\S+|\s(?:-[fF]\S*|--field\b|--raw-field\b|--input\b)/.test(t) && GH_ADMIN_PATH.test(t)))) return "gh-admin-api";
     }
-    for (const words of runs(unit.words)) {
+    const envRuns = (unit.envCmds || []).flatMap((c) => simples(parseCommand(c)).flatMap((s) => runs(s.words)));
+    for (const words of [...runs(unit.words), ...envRuns]) {
       if (pushesDefault(words, ctx)) return "push-default-branch";
       // Only the engine process merges, with the App identity (docs/architecture-v3 section 12): no agent role runs
       // `gh pr merge`, the merge API or `apm-flow merge`, whatever its policy or grants.
