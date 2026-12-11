@@ -14,3 +14,18 @@ export const checkCommands = (config) => [...new Set(Object.values(config?.check
 export const writes = (caps) => caps.includes("write");
 // Whether the role's policy reaches the network: push, gh-read or gh-write.
 export const needsNetwork = (caps) => caps.some((c) => ["push", "gh-read", "gh-write"].includes(c));
+
+// The placeholders a rule may name, filled per run.
+export const PLACEHOLDERS = ["repo", "worktree", "state", "skills", "gitdir", "gitcommon", "test", "setup"];
+
+// Fills {placeholders}; null when an allow rule's value is empty (the rule is left out).
+export function fill(rule, vars) {
+  let empty = false;
+  const out = rule.replace(/\{(\w+)\}/g, (m, k) => {
+    if (!PLACEHOLDERS.includes(k)) return m; // {owner} and {repo} inside a gh regex are literal for gh
+    const v = vars[k] ?? "";
+    if (v === "") empty = true;
+    return v;
+  });
+  return empty ? null : out;
+}

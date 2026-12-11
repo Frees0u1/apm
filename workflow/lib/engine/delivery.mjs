@@ -225,6 +225,8 @@ export async function verifierTimeouts(engine, runs) {
   const now = engine.now();
   const out = [];
   for (const r of runs.filter((x) => x.role === "verifier" && ["starting", "running", "waiting"].includes(x.state))) {
+    // A verifier waiting on the start hold has not started: its wait is not verifier time.
+    if (r.state === "starting" && r.startIntent && String(r.note ?? "").startsWith("waiting: ")) continue;
     const since = Date.parse(r.times?.started || r.times?.starting || r.times?.admitted);
     if (!(now - since >= minutes * 60_000)) continue;
     let note = `timed out after ${minutes} min`;
@@ -269,13 +271,22 @@ export function startHold(engine, snap, job) {
 }
 
 // Whether a verifier or reviewer run waiting to be created (reconcile's re-create, resume) is held: the hold's reason is
-// then its note (`waiting: <why>`). A red head is the verifier's own business (stopRedVerifiers), not a wait.
+// then its note (`waiting: <why>`). Without a snapshot it waits too (the hold reads the PR from it). A red head is the
+// verifier's own business (stopRedVerifiers), not a wait. A verifier whose hold lifted on a PR head other than the one it
+// was made for is cancelled (and counts as held): pendingReviewJobs makes a fresh one for the current head.
 export function heldRun(engine, snap, run, now) {
-  if (!snap || (run.role !== "verifier" && run.role !== "reviewer")) return null;
-  const held = startHold(engine, snap, { role: run.role, pr: run.ref?.pr });
-  if (!held || held.red) return null;
-  if (run.note !== `waiting: ${held.why}`) updateRun(engine.dir, run.run, { note: `waiting: ${held.why}` }, now);
-  return held;
+  if (run.role !== "verifier" && run.role !== "reviewer") return null;
+  const held = snap ? startHold(engine, snap, { role: run.role, pr: run.ref?.pr }) : { why: "no GitHub snapshot this tick" };
+  if (held && !held.red) {
+    if (run.note !== `waiting: ${held.why}`) updateRun(engine.dir, run.run, { note: `waiting: ${held.why}` }, now);
+    return held;
+  }
+  const pr = snap?.prs?.find((p) => p.number === run.ref?.pr);
+  if (run.role !== "verifier" || !run.targetHead || !pr || pr.headRefOid === run.targetHead) return null;
+  const reason = `the PR head moved to ${String(pr.headRefOid).slice(0, 12)} while it waited to start`;
+  transition(engine.dir, run.run, "cancelled", { note: `stopped by the engine: ${reason}`, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
+  appendEvent(engine.dir, { kind: "run.cancel", run: run.run, by: "engine", reason }, now);
+  return { why: reason, stale: true };
 }
 
 // A live verifier on a head whose checks turned red is stopped: its verdict could not merge that head, and the

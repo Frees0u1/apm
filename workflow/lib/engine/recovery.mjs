@@ -466,6 +466,37 @@ export function sessionPolicy(config, decision, role) {
   });
 }
 
+const git = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+
+// A worktree detached at the tip of the issue's branch, with a clean tree and the branch free in every other worktree,
+// holds nothing a switch could lose (an agent detached it to review the pushed head): put it back on the branch.
+// Returns the branch name, or null in any other case (or when a git command fails), which stays unusable.
+function reattach(engine, b, want) {
+  try {
+    const head = git(b.worktree, ["rev-parse", "--verify", "HEAD"]);
+    const candidates = [want, want.replace(/\//g, "-")];
+    const branch = candidates.find((name) => {
+      try { return git(b.worktree, ["rev-parse", "--verify", `refs/heads/${name}`]) === head; } catch { return false; }
+    });
+    if (!branch) return null;
+    if (git(b.worktree, ["status", "--porcelain"]) !== "") return null;
+    const here = path.resolve(b.worktree);
+    const listing = git(b.worktree, ["worktree", "list", "--porcelain"]);
+    const taken = listing.split("\n\n").some((block) => {
+      const lines = block.split("\n");
+      const dir = lines.find((l) => l.startsWith("worktree "))?.slice(9);
+      return dir && path.resolve(dir) !== here && lines.includes(`branch refs/heads/${branch}`);
+    });
+    if (taken) return null;
+    git(b.worktree, ["switch", branch]);
+    appendEvent(engine.dir, { kind: "worktree.reattached", issue: b.issue, worktree: b.worktree, branch, head }, engine.now());
+    return branch;
+  } catch (e) {
+    ignore("the worktree could not be reattached: reported as not on a branch", e);
+    return null;
+  }
+}
+
 // The bound implementer session of binding `b` when it can take the next turn: its agent still exists (not archived; Paseo reports an
 // agent that is not running as `closed`, and a message wakes it with its conversation), its provider conversation is the one bound, it runs on the pinned provider and model (a maintainer re-pin
 // changes them), and (Paseo) its workspace still has the issue's branch. The permission mode is checked by the caller
@@ -488,6 +519,7 @@ export async function liveSession(engine, b, backend) {
     } catch (e) {
       ignore("the worktree has no readable branch: reported as not on a branch below", e);
     }
+    if (!branch) branch = reattach(engine, b, want);
     if (!branch) return { why: `its worktree ${b.worktree} is not on a branch (or is gone)` };
     if (branch !== want && branch !== want.replace(/\//g, "-")) return { why: `its worktree is on branch ${branch}, not ${want}` };
   }

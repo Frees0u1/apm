@@ -84,7 +84,7 @@ export const launchChanged = (agent, confined) => Boolean(agent && "launch" in a
 export function confineWorktree(config, r, cwd) {
   const adapter = providerFor(r.provider);
   const rel = adapter?.localProfile.worktreeFile;
-  if (!adapter || (!rel && !adapter.launchOptions) || !cwd || !fs.existsSync(path.join(cwd, ".git"))) return null;
+  if (!adapter || (!rel && !adapter.launchOptions && !adapter.worktreeFiles) || !cwd || !fs.existsSync(path.join(cwd, ".git"))) return null;
   try {
     const out = compile(config, r.role, r.provider, placeholderValues(config, cwd));
     if (out.problems?.length) return { file: null, launch: null, problems: out.problems };
@@ -96,6 +96,19 @@ export function confineWorktree(config, r, cwd) {
       const deny = linked ? out.settings.permissions.deny : sharedDeny(config, r.provider, out.settings.permissions.deny, cwd);
       ({ file, replaced } = writeSettings(cwd, rel, out.settings, deny, profileOwner(config, r.provider, cwd, r.role, linked)));
     }
+    // A provider's own text files (Codex execpolicy rules) are written whole: they hold only this role's rules. The primary
+    // checkout (the overseer's directory) gets none: its project files may reach the repository's other checkouts, and a
+    // rule of the overseer alone must not bind a worker.
+    if (isLinkedWorktree(cwd))
+      for (const f of adapter.worktreeFiles?.(out) ?? []) {
+        const target = path.join(cwd, f.rel);
+        const dir = path.dirname(target);
+        fs.mkdirSync(dir, { recursive: true });
+        // Codex loads every `*.rules` file of the folder: whatever else a run left there is not this role's rules.
+        for (const name of fs.readdirSync(dir)) if (name !== path.basename(target)) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
+        fs.writeFileSync(target, f.text);
+        file ??= target;
+      }
     return { file, launch: adapter.launchOptions?.(out) ?? null, problems: out.problems, ...(replaced ? { replaced } : {}) };
   } catch (e) {
     return { file: null, launch: null, problems: [String(e?.message || e)] };

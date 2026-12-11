@@ -1996,3 +1996,76 @@ test("run.confine names the role whose profile the implementer's turn replaced (
   const implementer = compile(engine.config, "implementer", "claude", placeholderValues(engine.config, wt)).settings.permissions;
   assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).permissions.deny, implementer.deny);
 });
+
+// A stall raised because the bound session could not take a turn lifts itself once it can.
+function recheckFixture(t, status) {
+  const { dir, engine } = setup(t, { issues: [issue(13, ["PendingReview"])] });
+  engine.backends = { paseo: { kind: "paseo", status: async () => status() } };
+  implementers.bindAgent(dir, 13, { agent: { kind: "paseo", agentId: "a1" }, provider: "claude", model: "sonnet", worktree: null }, "start", engine.now());
+  implementers.stallBinding(dir, 13, "its implementer session cannot take the next turn: not on a branch", engine.now(), { sessionGone: true });
+  return { dir, engine };
+}
+
+test("tick: a sessionGone stall lifts once the bound session can take turns again, and stays while it cannot (#513)", async (t) => {
+  let current = () => null;
+  const { dir, engine } = recheckFixture(t, () => current());
+  const { stallRecheck } = await import("../workflow/lib/engine/stall-lift.mjs");
+  // Still unusable, then a status that throws: the stall stays.
+  assert.deepEqual(await stallRecheck(engine), []);
+  current = () => { throw new Error("daemon disconnected"); };
+  assert.deepEqual(await stallRecheck(engine), []);
+  assert.ok(implementers.readBinding(dir, 13).stall);
+  assert.equal(readStalls(dir).length, 1);
+  // A dry run does nothing, even when the session is usable.
+  current = () => ({ id: "a1", status: "idle", provider: "claude", model: "sonnet" });
+  assert.deepEqual(await stallRecheck({ ...engine, dryRun: true }), []);
+  assert.ok(implementers.readBinding(dir, 13).stall);
+  // Usable: the stall and its entry are gone, the same agent stays bound, the budgets are kept, and the event is recorded.
+  implementers.editBinding(dir, 13, (b) => ({ ...b, counts: { ...b.counts, recoveries: 2 } }));
+  assert.equal((await stallRecheck(engine)).length, 1);
+  assert.equal(implementers.readBinding(dir, 13).counts.recoveries, 2);
+  assert.equal(implementers.readBinding(dir, 13).stall, null);
+  assert.equal(implementers.readBinding(dir, 13).agent.agentId, "a1");
+  assert.equal(readStalls(dir).length, 0);
+  assert.equal(readEvents(dir).filter((e) => e.kind === "stall.resolved").length, 1);
+});
+
+test("tick: a sessionGone stall whose replacement the maintainer approved is left to that answer (#513)", async (t) => {
+  const { dir, engine } = recheckFixture(t, () => ({ id: "a1", status: "idle", provider: "claude", model: "sonnet" }));
+  implementers.approveReplacement(dir, 13, "alice", engine.now());
+  const { stallRecheck } = await import("../workflow/lib/engine/stall-lift.mjs");
+  assert.deepEqual(await stallRecheck(engine), []);
+  assert.ok(implementers.readBinding(dir, 13).stall);
+});
+
+test("tick: a sessionGone stall whose cause liveSession cannot see (the permission mode) is not lifted", async (t) => {
+  const { dir, engine } = recheckFixture(t, () => ({ id: "a1", status: "idle", provider: "claude", model: "sonnet" }));
+  implementers.stallBinding(dir, 13, "its implementer session cannot take the next turn: its permission mode could not be switched to the role's policy", engine.now(), { sessionGone: true });
+  const { stallRecheck } = await import("../workflow/lib/engine/stall-lift.mjs");
+  assert.deepEqual(await stallRecheck(engine), []);
+  assert.ok(implementers.readBinding(dir, 13).stall);
+});
+
+test("start hold: a verifier waiting on the hold does not time out; without a snapshot it waits; a moved head cancels it once the hold lifts", async (t) => {
+  const { reconcile } = await import("../workflow/lib/engine/tick.mjs");
+  const { verifierTimeouts } = await import("../workflow/lib/engine/delivery.mjs");
+  const { dir, engine, advance } = holdSetup(t);
+  const job = { role: "verifier", issue: 12, pr: 30, cause: "x" };
+  const r = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "verifier", provider: "claude", run: "v-wait" }, engine.now()), engine.now());
+  runs.transition(dir, r.run, "starting", { backend: { kind: "memory" }, targetHead: "a".repeat(40), startIntent: { job, decision: reviewerIntent } }, engine.now());
+  implementers.postEvent(dir, 12, syncEvent, engine.now());
+  const snap = { issues: [issue(12, ["PendingReview"])], prs: [reviewable(30, 12)] };
+  await reconcile(engine, runs.listRuns(dir), snap);
+  assert.match(runs.readRun(dir, r.run).note, /^waiting: /);
+  // The wait is longer than the verifier timeout, and still not a timeout.
+  advance(60 * 60_000);
+  assert.deepEqual(await verifierTimeouts(engine, runs.listRuns(dir)), []);
+  // No snapshot this tick: the run waits (the hold reads the PR from the snapshot).
+  implementers.editBinding(dir, 12, (b) => ({ ...b, inbox: [] }));
+  await reconcile(engine, runs.listRuns(dir), null);
+  assert.equal(runs.readRun(dir, r.run).state, "starting");
+  assert.match(runs.readRun(dir, r.run).note, /no GitHub snapshot/);
+  // The hold lifted and the PR head moved on (f..., not a...): the verifier is cancelled, not created for the old head.
+  await reconcile(engine, runs.listRuns(dir), snap);
+  assert.equal(runs.readRun(dir, r.run).state, "cancelled");
+});
