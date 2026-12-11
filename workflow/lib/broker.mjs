@@ -11,7 +11,7 @@ import { allows, lookup } from "./manifest.mjs";
 import { SAFE_ENV, fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
 import { FORBIDDEN_UNLESS_GRANTED } from "./policy.mjs";
 import { toolsFor } from "./providers/index.mjs";
-import { DENY_HINTS, KIT_RULES, firstRule, invariant, optionCommands, runs, withoutWrappers } from "./rules.mjs";
+import { DENY_HINTS, KIT_RULES, UNREADABLE_COMMAND, firstRule, invariant, optionCommands, runs, withoutWrappers } from "./rules.mjs";
 
 // Whether a grant or "Always allow" may use a glob for this line: only a plain one-command line, never one that
 // joins or hides commands.
@@ -27,7 +27,7 @@ const isPlain = (cmd) => {
 const SPAWN_AGENT = /^(?:(?:npx|bunx|pnpm\s+dlx|yarn\s+dlx)(?:\s+-[^\s]+(?:\s+[^\s]+)?)*\s+)?(?:\S*\/)?(claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)(?:\s|$)/;
 // The same names anywhere in a line the parser could not read (a substitution, an unknown wrapper): only used there,
 // so a read command searching for the word is not mistaken for a spawn.
-const SPAWN_AGENT_TEXT = /(?:^|[\s;&|(`])(?:\S*\/)?(claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)(?=$|[\s);&|`])/;
+const SPAWN_AGENT_TEXT = /(?:^|[\s;&|(`!])(?:\S*\/)?(claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)(?=$|[\s);&|`])/;
 
 // Programs that never run their quoted arguments as commands. Any other program (tmux, screen, watch, a shell) may,
 // so a line with one is scanned raw, and so is a multi-line or unparsed line (a `#` comment or a heredoc body can
@@ -35,7 +35,8 @@ const SPAWN_AGENT_TEXT = /(?:^|[\s;&|(`])(?:\S*\/)?(claude|codex|agy|antigravity
 const DATA_PROGRAMS = new Set(["sed", "git", "gh", "echo", "printf"]);
 
 function spawnText(line, units) {
-  const data = !line.includes("\n") && units.every((u) => u.kind === "command" && !u.unparsed && DATA_PROGRAMS.has(u.words[0]));
+  // A unit that runs a command the broker cannot read (`gh alias set x -` takes it from stdin) makes any quoted text of the line code.
+  const data = !line.includes("\n") && !units.some((u) => u.rawScan) && units.every((u) => u.kind === "command" && !u.unparsed && DATA_PROGRAMS.has(u.words[0]));
   // The raw scan reads quote characters as spaces, so a name right after a quote (`watch "claude ..."`) still matches.
   return SPAWN_AGENT_TEXT.test(data ? unquoted(line) : line.replace(/['"]/g, " ")) || SPAWN_IN_CODE.test(line);
 }
@@ -425,7 +426,7 @@ export function unitsOf(req, ctx) {
       const media = !bad && !!dirs.scratch && args.length > 0 && (["mkdir", "rm"].includes(words[0]) ? args.every(inScratch) : ["cp", "mv"].includes(words[0]) && inScratch(args.at(-1)) && args.slice(0, -1).every((w) => readable(w, ctx)));
       const opts = optionCommands(withoutWrappers(part.words), part.env);
       const local = !c && !media && !opts.length && isLocal(part, withoutWrappers(part.words), ctx);
-      return { kind: "command", words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, heredoc: part.redirects.some((r) => r.op === "<<"), envCmds: optionCommands([], part.env), unsafe: (bad || !git || opts.length > 0) && !local };
+      return { kind: "command", words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, heredoc: part.redirects.some((r) => r.op === "<<"), envCmds: optionCommands([], part.env), rawScan: opts.includes(UNREADABLE_COMMAND), unsafe: (bad || !git || opts.length > 0) && !local };
     });
   }
   if (req.kind === "read") { const c = classify(req, ctx); return [{ kind: "read", path: req.path, readable: readable(req.path ?? ".", ctx), c, cap: c?.cap }]; }

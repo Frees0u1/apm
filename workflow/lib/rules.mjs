@@ -111,12 +111,24 @@ export function withoutWrappers(words) {
   }
 }
 
-const GIT_VALUE_OPTS = new Set(["-c", "-C", "--git-dir", "--work-tree", "--namespace"]);
+const GIT_VALUE_OPTS = new Set(["-c", "-C", "--git-dir", "--work-tree", "--namespace", "--config-env"]);
 // git config keys whose value is a program git runs.
-const GIT_PROGRAM_KEYS = /^(core\.(pager|editor|sshcommand|fsmonitor|askpass)|sequence\.editor|diff\.external|gpg\.program)$/i;
-const FILTER_OPTS = /^--(env|tree|index|parent|msg|commit|tag-name)-filter$/;
-// An editor variable that runs nothing (`GIT_EDITOR=true git rebase --continue`).
+const GIT_PROGRAM_KEYS = new RegExp(`^(?:core\\.(?:pager|editor|sshcommand|fsmonitor|askpass|gitproxy)|sequence\\.editor|diff\\.external|interactive\\.difffilter|` +
+  `gpg\\.(?:\\w+\\.)?program|pager\\..+|(?:difftool|mergetool)\\..+\\.cmd|diff\\..+\\.(?:textconv|command)|filter\\..+\\.(?:clean|smudge|process)|merge\\..+\\.driver)$`, "i");
+const FILTER_OPTS = ["--env-filter", "--tree-filter", "--index-filter", "--parent-filter", "--msg-filter", "--commit-filter", "--tag-name-filter", "--setup"];
+// Variables whose value is a program the tool runs. An editor that runs nothing (`GIT_EDITOR=true`) is harmless.
+const PROGRAM_ENV = /^(GIT_EDITOR|GIT_SEQUENCE_EDITOR|EDITOR|VISUAL|GIT_SSH_COMMAND|GIT_SSH|GIT_PAGER|PAGER|GIT_EXTERNAL_DIFF|GIT_ASKPASS|SSH_ASKPASS|GIT_PROXY_COMMAND)$/;
 const HARMLESS_EDITOR = /^(true|:|cat)$/;
+// What optionCommands returns for a command it cannot read (`gh alias set x -` reads it from stdin).
+export const UNREADABLE_COMMAND = "$UNREADABLE";
+
+// The program a git config entry runs: `alias.x=!cmd`, a program key, or a `!cmd` credential helper.
+function configProgram(key, val) {
+  if (/^alias\./i.test(key)) return val.startsWith("!") ? [val.slice(1)] : [];
+  if (/^credential\..*helper$/i.test(key)) return val.startsWith("!") ? [val.slice(1)] : [];
+  return GIT_PROGRAM_KEYS.test(key) && !(/^pager\./i.test(key) && /^(true|false)$/i.test(val)) ? [val] : [];
+}
+const splitEntry = (s) => { const eq = s.indexOf("="); return eq < 0 ? [s, ""] : [s.slice(0, eq), s.slice(eq + 1)]; };
 
 // The commands a git or gh line runs through its options, as command strings: `rebase --exec`, `bisect run`,
 // `-c alias.x=!cmd`, `-c core.pager|core.editor|...=cmd`, `difftool --extcmd`, `filter-branch --*-filter`,
@@ -124,40 +136,65 @@ const HARMLESS_EDITOR = /^(true|:|cat)$/;
 // `words` are the command words (wrappers removed), `env` the variables written in front of the command.
 export function optionCommands(words, env = []) {
   const out = [];
-  for (const e of env) if (/^(GIT_EDITOR|GIT_SEQUENCE_EDITOR|EDITOR|VISUAL)$/.test(e.name) && !HARMLESS_EDITOR.test(e.value.trim())) out.push(e.value);
+  for (const e of env) if (PROGRAM_ENV.test(e.name) && !HARMLESS_EDITOR.test(e.value.trim())) out.push(e.value);
+  // GIT_CONFIG_KEY_<n> / GIT_CONFIG_VALUE_<n> set a config entry like `-c`.
+  for (const e of env) {
+    const n = /^GIT_CONFIG_KEY_(\d+)$/.exec(e.name)?.[1];
+    if (n !== undefined) out.push(...configProgram(e.value, env.find((v) => v.name === `GIT_CONFIG_VALUE_${n}`)?.value ?? ""));
+  }
   if (words[0] === "git") {
     let i = 1;
     while (words[i]?.startsWith("-")) {
-      if (words[i] === "-c" && words[i + 1] != null) {
-        const eq = words[i + 1].indexOf("=");
-        const key = eq < 0 ? words[i + 1] : words[i + 1].slice(0, eq);
-        const val = eq < 0 ? "" : words[i + 1].slice(eq + 1);
-        if (/^alias\./i.test(key)) { if (val.startsWith("!")) out.push(val.slice(1)); } else if (GIT_PROGRAM_KEYS.test(key)) out.push(val);
+      const w = words[i];
+      if (w === "-c" && words[i + 1] != null) out.push(...configProgram(...splitEntry(words[i + 1])));
+      // `--config-env=key=VAR` reads the value from the variable VAR: the one written in front of the command, else unknown.
+      const ce = w === "--config-env" ? words[i + 1] : w.startsWith("--config-env=") ? w.slice(13) : null;
+      if (ce != null) {
+        const [key, name] = splitEntry(ce);
+        const val = env.find((v) => v.name === name)?.value;
+        out.push(...configProgram(key, val ?? (/^alias\./i.test(key) ? `!${UNREADABLE_COMMAND}` : UNREADABLE_COMMAND)));
       }
-      i += GIT_VALUE_OPTS.has(words[i]) ? 2 : 1;
+      i += GIT_VALUE_OPTS.has(w) ? 2 : 1;
     }
     const sub = words[i];
     const args = words.slice(i + 1);
-    const take = (names, shorts = []) => {
+    // The value of a long option (or any prefix of its name that git accepts: `--exe`), `--opt=value` or `--opt value`; a
+    // short option may also be grouped (`-fx cmd`, `-xcmd`).
+    const take = (long, short = null) => {
       for (const [j, a] of args.entries()) {
-        const m = names.map((n) => (a === n ? args[j + 1] ?? "" : a.startsWith(`${n}=`) ? a.slice(n.length + 1) : null)).find((v) => v !== null && v !== undefined);
-        if (m !== undefined) out.push(m);
-        else for (const s of shorts) { if (a === s) out.push(args[j + 1] ?? ""); else if (a.startsWith(s) && a.length > 2 && !a.startsWith("--")) out.push(a.slice(2)); }
+        if (a.startsWith("--")) {
+          const [name, val] = splitEntry(a);
+          if (name.length >= 3 && long.startsWith(name)) out.push(a.includes("=") ? val : args[j + 1] ?? "");
+        } else if (short && a.startsWith("-")) {
+          const m = new RegExp(`^-[a-zA-Z]*?${short}(.*)$`).exec(a);
+          if (m) out.push(m[1] || args[j + 1] || "");
+        }
       }
     };
-    if (sub === "rebase") take(["--exec"], ["-x"]);
-    else if (sub === "difftool") take(["--extcmd"], ["-x"]);
-    else if (sub === "bisect" && args[0] === "run") out.push(args.slice(1).join(" "));
-    else if (sub === "submodule" && args.includes("foreach")) out.push(args.slice(args.indexOf("foreach") + 1).join(" "));
-    else if (sub === "filter-branch") { for (const [j, a] of args.entries()) { const eq = a.indexOf("="); if (FILTER_OPTS.test(eq < 0 ? a : a.slice(0, eq))) out.push(eq < 0 ? args[j + 1] ?? "" : a.slice(eq + 1)); } }
-    if (["fetch", "pull", "push", "clone", "ls-remote"].includes(sub)) take(["--upload-pack", "--receive-pack", "--exec"]);
+    const dropOptions = (list) => list.filter((x, k) => !list.slice(0, k + 1).every((y) => y.startsWith("-"))).join(" ");
+    if (sub === "rebase") take("--exec", "x");
+    else if (sub === "difftool") take("--extcmd", "x");
+    else if (sub === "bisect" && args[0] === "run") out.push(dropOptions(args.slice(1)));
+    else if (sub === "submodule" && args.includes("foreach")) out.push(dropOptions(args.slice(args.indexOf("foreach") + 1)));
+    else if (sub === "filter-branch") for (const f of FILTER_OPTS) take(f);
+    else if (sub === "config" && !args.some((a) => /^(--get\S*|--list|-l|--unset\S*|--remove-section|--rename-section|--edit|-e)$/.test(a))) {
+      const pos = args.filter((a) => !a.startsWith("-"));
+      if (pos[0] === "set") pos.shift();
+      if (pos.length >= 2) out.push(...configProgram(pos[0], pos[1]));
+    } else if (["fetch", "pull", "push", "clone", "ls-remote"].includes(sub)) {
+      take("--upload-pack", sub === "clone" ? "u" : null);
+      take("--receive-pack");
+      take("--exec");
+    }
   } else if (words[0] === "gh") {
     const w = words.slice(1).filter((x, i, a) => !(/^(-R.*|--repo(=.*)?)$/.test(x) || /^(-R|--repo)$/.test(a[i - 1] || "")));
-    if (w[0] === "alias" && w[1] === "set") {
+    if (w[0] === "alias" && w[1] === "import") out.push(UNREADABLE_COMMAND);
+    else if (w[0] === "alias" && w[1] === "set") {
       const shell = w.some((x) => x === "-s" || x === "--shell");
-      const rest = w.slice(2).filter((x) => !/^(-s|--shell|--clobber)$/.test(x));
-      const exp = rest[1] ?? "";
-      if (exp.startsWith("!")) out.push(exp.slice(1)); else if (shell) out.push(exp);
+      const exp = w.slice(2).filter((x) => !/^(-s|--shell|--clobber)$/.test(x))[1] ?? "";
+      if (exp === "-") out.push(UNREADABLE_COMMAND);
+      else if (exp.startsWith("!")) out.push(exp.slice(1));
+      else if (shell) out.push(exp);
     } else if (/^ext(ension)?$/.test(w[0] || "") && w[1] === "exec") out.push(w.slice(2).join(" "));
   }
   return out;
