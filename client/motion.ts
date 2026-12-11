@@ -164,9 +164,10 @@ export function useCardMotion(o: { id: string; leaving: boolean; fresh: boolean;
     let done = false;
     const timers: ReturnType<typeof setTimeout>[] = [];
     const reveal = (fromX: number, fromY: number, instant: boolean) => {
-      if (done || leavingNow.current) return; // a card that started to leave during its stagger delay keeps its exit
+      if (done) return;
       done = true;
       onSettled();
+      if (leavingNow.current) return; // a card that started to leave during its stagger delay keeps its exit
       const travels = instant && !noTranslate && (fromX !== 0 || fromY !== 0);
       if (!noTranslate) { dx.setValue(fromX); dy.setValue(fromY); }
       if (instant) opacity.setValue(1); else springTo(opacity, 1, "glide");
