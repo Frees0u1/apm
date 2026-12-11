@@ -19,7 +19,10 @@ export const PLAN_FENCE = "apm-plan";
 export const PLAN_MARKER = marker("plan");
 export { DEFAULT_CRITICAL_PATHS };
 const DEFAULT_SIZES = ["Size:S", "Size:M", "Size:L"];
-const KEYS = ["v", "size", "ac", "nonGoals", "paths", "review", "children"];
+const KEYS = ["v", "size", "ac", "nonGoals", "paths", "review", "children", "check"];
+// `check`: the deterministic check that would have caught a bug, or why none would.
+const CHECK_FORMAT = /^(lint|type|test|doctor|api|none):\s*\S/;
+const CHECK_HELP = "`<lint|type|test|doctor|api>: <what it checks>` or `none: <reason>`";
 const CHILD_KEYS = ["key", "title", "body", "size", "dependsOn", "type"];
 
 const labelNames = (issue) => (issue?.labels || []).map((l) => (typeof l === "string" ? l : l?.name));
@@ -58,7 +61,7 @@ export function criticalHits(plan, criticalPaths = DEFAULT_CRITICAL_PATHS) {
 }
 
 // The problems of a plan block (empty when it is valid). opts: { sizes, maxReviewers, criticalPaths }.
-export function validatePlan(p, { sizes = DEFAULT_SIZES, maxReviewers = 2, criticalPaths = DEFAULT_CRITICAL_PATHS } = {}) {
+export function validatePlan(p, { sizes = DEFAULT_SIZES, maxReviewers = 2, criticalPaths = DEFAULT_CRITICAL_PATHS, issueType = null } = {}) {
   if (!p || typeof p !== "object" || Array.isArray(p)) return ["the plan block is not a JSON object"];
   const errors = [];
   const extra = Object.keys(p).filter((k) => !KEYS.includes(k));
@@ -69,6 +72,9 @@ export function validatePlan(p, { sizes = DEFAULT_SIZES, maxReviewers = 2, criti
   if (!strings(p.nonGoals)) errors.push("nonGoals is a list of strings (empty when there are none)");
   if (!strings(p.paths, { min: 1 })) errors.push("paths lists the files, folders or globs the change will likely touch: at least one");
   // A split (the largest size) names its children; the engine files them (publisher.mjs), the planner never writes GitHub.
+  const checkOk = typeof p.check === "string" && CHECK_FORMAT.test(p.check);
+  if (p.check !== undefined && !checkOk) errors.push(CHECK_HELP);
+  else if (p.check === undefined && issueType === "Bug") errors.push(`a Bug plan names the check that would have caught it in check: ${CHECK_HELP}`);
   const split = sizeLabel(p.size, sizes) === sizes.at(-1);
   if (!split && p.children !== undefined) errors.push(`children belong to a plan of size ${sizes.at(-1).split(":").pop()} only`);
   if (split) {
@@ -109,7 +115,8 @@ export function validatePlan(p, { sizes = DEFAULT_SIZES, maxReviewers = 2, criti
 }
 
 // The options validatePlan takes, from the effective config.
-export const planOptions = (config) => ({ sizes: sizesOf(config), maxReviewers: config?.review?.maxReviewers ?? 2, criticalPaths: config?.review?.criticalPaths ?? DEFAULT_CRITICAL_PATHS });
+// issueType: given only when a plan arrives (delivery, publisher); planState passes none, so posted plans stay valid.
+export const planOptions = (config, { issueType = null } = {}) => ({ sizes: sizesOf(config), maxReviewers: config?.review?.maxReviewers ?? 2, criticalPaths: config?.review?.criticalPaths ?? DEFAULT_CRITICAL_PATHS, issueType });
 
 // The last ```apm-plan block in the text: { plan, errors } (plan null unless it is valid).
 export function extractPlan(text, opts = {}) {
