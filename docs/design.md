@@ -474,7 +474,7 @@ Settings is one view opened by the gear (labeled **Settings**), with a `Settings
   - Account (placeholder "Active gh account")
   - gh path (mono)
 - **Board**
-  - **State labels.** P0 is a `SettingsInput`, comma-separated, with the host `hint`: "Comma-separated, in column order". P2 is the tag editor in the mockup: removable tags and an "Add label" input, which drops the hint.
+  - **State labels.** P0 is a kit `SettingInput`, comma-separated, with the host `hint`: "Comma-separated, in column order". P2 is the tag editor in the mockup: removable tags and an "Add label" input, which drops the hint.
   - Verdict pattern (mono).
 - **Live updates** (webhook): a `Switch`, Listen address, Port, Path, Public URL, Secret with Generate (over a saved secret it asks once, in place: **Replace secret**) and Copy, a Notifications `Switch`, the listener status and a delivery line with Copy setup command per repository.
 - **Requests** (drafting agent, model), **Agent statistics** (a checkout path per repository, with where it was found), and the read-only **Workflow** values per repository.
@@ -693,7 +693,7 @@ Everything stays inside `client/`; `shared/contracts.ts` changes are marked as s
 14. Error banner with `AlertCircle` and Retry. A dedicated "gh is not signed in" banner with a copyable `gh auth login` (`copyText`). This needs the server to report the not-signed-in case distinctly: an `error` code or `user: null` already works for config.
 15. Onboarding: a single-field Choose a repository screen with Connect and the identity line, replacing the forced Settings tab.
 16. Settings:
-    - Host `SettingsSection` / `SettingsCard` / `SettingsRow` / `SettingsInput`, in two sections (GitHub, Board).
+    - Kit `SettingGroup` / `SettingRow` / `SettingInput` (9.1), in the Board pane's groups.
     - Field errors via `error`.
     - Footer with the config path, Cancel and Save.
     - Remove the explanatory paragraph; move the GH_TOKEN note to `OVERVIEW.md`.
