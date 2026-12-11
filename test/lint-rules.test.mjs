@@ -1,0 +1,121 @@
+// The repository's own lint rules (eslint.config.mjs), pinned with the ESLint Node API (lintText: no files, no
+// sockets) and, for the suppression ratchet, the repository's eslint CLI on a throwaway fixture under .apm/tmp.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { ESLint } from "eslint";
+import { ignore } from "../shared/ignore.mjs";
+
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const eslint = new ESLint({ cwd: repo });
+
+async function messages(code, filePath) {
+  const [result] = await eslint.lintText(code, { filePath: path.join(repo, filePath) });
+  return result.messages;
+}
+const silent = (ms) => ms.filter((m) => m.message.includes("ignore("));
+
+// One file per linted directory; the TypeScript ones avoid syntax the type-aware rules would need a project for.
+const DIRS = [
+  ["workflow/lib/x.mjs", "mjs"],
+  ["workflow/hooks/x.mjs", "mjs"],
+  ["bin/x.mjs", "mjs"],
+  ["scripts/x.mjs", "mjs"],
+  ["shared/x.mjs", "mjs"],
+  ["server/x.mjs", "mjs"],
+  ["client/Agents.tsx", "ts"],
+  ["test/x.mjs", "mjs"],
+  ["x.mjs", "mjs"],
+];
+
+for (const [file] of DIRS) {
+  test(`empty catch is an error in ${file}`, async () => {
+    const empty = silent(await messages("try { f(); } catch (e) {}\n", file));
+    assert.ok(empty.length >= 1, "an empty catch is reported");
+    assert.match(empty[0].message, /root cause/);
+    assert.equal(empty[0].severity, 2);
+    const commentOnly = silent(await messages("try { f(); } catch {\n  // nothing\n}\n", file));
+    assert.equal(commentOnly.length, 1, "a comment-only catch is reported");
+  });
+
+  test(`handled catch passes in ${file}`, async () => {
+    assert.deepEqual(silent(await messages('try { f(); } catch (e) { ignore("why", e); }\n', file)), []);
+    assert.deepEqual(silent(await messages("try { f(); } catch (e) { throw e; }\n", file)), []);
+  });
+}
+
+test("the catch rule did not replace the other restrictions of its block", async () => {
+  const ms = await messages("console.log(1);\ntry { f(); } catch {}\n", "workflow/lib/x.mjs");
+  assert.ok(ms.some((m) => m.ruleId === "no-restricted-syntax" && /console\.log/.test(m.message)));
+  assert.ok(silent(ms).length >= 1);
+  const shared = await messages("const u = import.meta.url;\ntry { f(); } catch {}\n", "shared/x.mjs");
+  assert.ok(shared.some((m) => /import\.meta/.test(m.message)));
+  assert.ok(silent(shared).length >= 1);
+});
+
+test("ignore() needs a reason, is silent by default and writes to stderr under APM_DEBUG", () => {
+  for (const bad of ["", "  ", undefined, 3]) assert.throws(() => ignore(bad, new Error("x")), TypeError);
+  const lines = [];
+  const original = console.error;
+  const saved = process.env.APM_DEBUG;
+  console.error = (line) => lines.push(line);
+  try {
+    delete process.env.APM_DEBUG;
+    ignore("best effort", new Error("boom"));
+    assert.deepEqual(lines, []);
+    process.env.APM_DEBUG = "1";
+    ignore("best effort", new Error("boom"));
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /best effort/);
+    assert.match(lines[0], /boom/);
+  } finally {
+    console.error = original;
+    if (saved === undefined) delete process.env.APM_DEBUG;
+    else process.env.APM_DEBUG = saved;
+  }
+});
+
+// The ratchet: eslint-suppressions.json records today's sites; a new one and a stale entry both fail `eslint`.
+test("suppressions ratchet: recorded site passes, a new one and a stale entry fail", () => {
+  const base = path.join(repo, ".apm", "tmp");
+  fs.mkdirSync(base, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(base, "ratchet-"));
+  try {
+    fs.writeFileSync(
+      path.join(dir, "eslint.config.mjs"),
+      `export default [{ files: ["**/*.js"], rules: { "no-restricted-syntax": ["error", { selector: "CatchClause > BlockStatement[body.length=0]", message: "empty catch" }] } }];\n`,
+    );
+    const run = () =>
+      spawnSync(process.execPath, [path.join(repo, "node_modules", "eslint", "bin", "eslint.js"), "."], {
+        cwd: dir,
+        encoding: "utf8",
+        env: { ...process.env, TMPDIR: os.tmpdir() },
+      });
+    const site = (n) => `try { f(); } catch (e) {}\n`.repeat(n);
+    const record = (n) =>
+      fs.writeFileSync(
+        path.join(dir, "eslint-suppressions.json"),
+        JSON.stringify({ "a.js": { "no-restricted-syntax": { count: n } } }),
+      );
+
+    fs.writeFileSync(path.join(dir, "a.js"), site(1));
+    record(1);
+    assert.equal(run().status, 0, "the recorded site passes");
+
+    fs.writeFileSync(path.join(dir, "a.js"), site(2));
+    const added = run();
+    assert.notEqual(added.status, 0, "a new empty catch fails");
+    assert.match(added.stdout, /empty catch/);
+
+    fs.writeFileSync(path.join(dir, "a.js"), "export const a = 1;\n");
+    const stale = run();
+    assert.notEqual(stale.status, 0, "a stale suppression fails");
+    assert.match(stale.stderr + stale.stdout, /suppress/i);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
