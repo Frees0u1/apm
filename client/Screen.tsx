@@ -77,7 +77,8 @@ const ReposContext = createContext<string[]>([]);
 // Opens the APM panel on a repository, optionally opening a specific run's sheet (docs/design.md 9.2, issue #191).
 const OpenApmContext = createContext<(repo: string, runId?: string) => void>(() => {});
 // Opens the Reviews view focused on a PR (expanding its summary) from a Tasks card's Review / Review design button.
-const FocusPrContext = createContext<{ key: string; nonce: number } | null>(null);
+// consume clears the request once the Reviews list has opened it.
+const FocusPrContext = createContext<{ focus: { key: string; nonce: number } | null; consume(): void }>({ focus: null, consume: () => {} });
 
 export function ApmScreen({ theme, layout, params, navigation }: PluginScreenProps) {
   const reduceMotion = useReduceMotion();
@@ -109,6 +110,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const [apmTab, setApmTab] = useState<ApmTab>("status");
   const [apmRun, setApmRun] = useState<{ run: string; nonce: number } | null>(null);
   const [focusPr, setFocusPr] = useState<{ key: string; nonce: number } | null>(null);
+  const focusValue = useMemo(() => ({ focus: focusPr, consume: () => setFocusPr(null) }), [focusPr]);
   const openApm = (repo: string, runId?: string) => {
     setApmRepo(repo);
     setApmTab("status");
@@ -202,7 +204,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
           <LiveContext.Provider value={live}>
           <ReposContext.Provider value={repos}>
           <OpenApmContext.Provider value={openApm}>
-          <FocusPrContext.Provider value={focusPr}>
+          <FocusPrContext.Provider value={focusValue}>
           {settingsOpen ? <SettingsView data={data} onRetry={retry} onDone={() => setSettingsOpen(false)} />
             : view === "tasks" ? <TaskBoard picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} />
             : view === "stats" ? <StatsView repos={repos} window={statsWindow} onWindow={setStatsWindow} repo={statsRepo} onRepo={setStatsRepo} onOpenSettings={() => setSettingsOpen(true)} />
@@ -963,19 +965,24 @@ const COL = { agent: 168, checks: 112, verdict: 96, updated: 52, action: 96 } as
 function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent?: (agentId: string) => void }) {
   const { c, compact } = useUi();
   const prs = q.data?.prs ?? NO_PRS;
-  const focusPr = useContext(FocusPrContext);
+  const { focus: focusPr, consume } = useContext(FocusPrContext);
   const [sel, setSel] = useState<{ key: string; snapshot: Pr } | null>(null);
-  // The row the sheet is on, as the list has it now; the last copy stands in when the PR leaves the list (merged).
-  const live = sel ? prs.find((p) => keyOf(p) === sel.key) ?? sel.snapshot : null;
-  // A focus request (Review on a Tasks card) opens its PR once, as soon as the list has it.
-  const handled = useRef<number | null>(null);
+  // The row the sheet is on, as the list has it now; the last copy seen stands in when the PR leaves the list
+  // (merged, or its repository failed to load). Then the sheet offers no action: the copy may be a stale head.
+  const listed = sel ? prs.find((p) => keyOf(p) === sel.key) ?? null : null;
+  const live = sel ? listed ?? sel.snapshot : null;
   useEffect(() => {
-    if (!focusPr || handled.current === focusPr.nonce) return;
+    if (listed && sel && listed !== sel.snapshot) setSel({ key: sel.key, snapshot: listed });
+  }, [listed]); // eslint-disable-line react-hooks/exhaustive-deps -- keep the last seen copy
+  // A focus request (Review on a Tasks card) opens its PR once, as soon as the list has it, then is consumed so
+  // coming back to Reviews later does not open it again.
+  useEffect(() => {
+    if (!focusPr) return;
     const target = prs.find((p) => keyOf(p) === focusPr.key);
     if (!target) return;
-    handled.current = focusPr.nonce;
+    consume();
     setSel({ key: keyOf(target), snapshot: target });
-  }, [focusPr, prs]);
+  }, [focusPr, prs]); // eslint-disable-line react-hooks/exhaustive-deps -- consume is stable enough: it only clears the request
   const sections = reviewSections(prs);
   const open = (pr: Pr) => setSel({ key: keyOf(pr), snapshot: pr });
   const pad = compact ? 12 : 16;
@@ -1001,7 +1008,7 @@ function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent
         {errors.map((e) => <Banner key={e.repo} text={`Couldn't load pull requests from ${e.repo}: ${e.message}`} onRetry={() => void q.refetch()} />)}
         {body}
       </ScrollView>
-      {live ? <ReviewSheet key={sel!.key} pr={live} onClose={() => setSel(null)} /> : null}
+      {live ? <ReviewSheet key={sel!.key} pr={live} listed={!!listed} onClose={() => setSel(null)} /> : null}
     </AgentsProvider>
   );
 }
@@ -1036,7 +1043,7 @@ function ReviewSection({ title, items, onOpen, openAgent }: { title: string; ite
   }, [open, reduceMotion, turn]);
   return (
     <View style={{ gap: 0 }}>
-      <Press accessibilityRole="button" aria-expanded={open} accessibilityState={{ expanded: open }} accessibilityLabel={`${open ? "Collapse" : "Expand"} ${title}`}
+      <Press accessibilityRole="button" aria-expanded={open} accessibilityState={{ expanded: open }} accessibilityLabel={`${open ? "Collapse" : "Expand"} ${title}, ${items.length}`}
         onPress={() => setOpen(!open)} hitSlop={4}
         style={{ minHeight: 40, paddingHorizontal: space[3], marginTop: space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Animated.View style={{ transform: [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ["-90deg", "0deg"] }) }] }}>
@@ -1160,7 +1167,7 @@ function ReviewRowBody({ pr, onOpen, openAgent }: { pr: Pr; onOpen(): void; open
 // The review sheet holds the one action, in two steps and pinned to the head commit: Approve on a code review, or
 // Accept on a design review (marks the draft Ready for review). On your own PRs (GitHub forbids self-approval)
 // Approve posts the repository's approve comment instead. Hooks stay out here, in the component that renders the Sheet.
-function ReviewSheet({ pr, onClose }: { pr: Pr; onClose(): void }) {
+function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose(): void }) {
   const selfApprove = pr.selfApprove ?? "";
   const { c, multi, reduceMotion } = useUi();
   const qc = useQueryClient();
@@ -1195,7 +1202,8 @@ function ReviewSheet({ pr, onClose }: { pr: Pr; onClose(): void }) {
   const [confirmSha, setConfirmSha] = useState<string | null>(null);
   // Set once the action went through: the sheet shows a settled check for a moment, then closes.
   const [done, setDone] = useState<string | null>(null);
-  const canAct = canActOn(pr);
+  // A PR that dropped out of the list is shown as last seen, without an action: its head may have moved or it may be merged.
+  const canAct = canActOn(pr) && listed;
   const confirming = canAct && confirmSha !== null;
   const sum = useQuery({ queryKey: ["apm", "summary", pr.repo, pr.number, pr.headSha], queryFn: () => summarize({ repo: pr.repo, number: pr.number }) });
   const agents = usePrAgents(pr.repo, pr.number, true);
