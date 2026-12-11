@@ -101,7 +101,7 @@ The checks the engine runs before work starts and `apm-flow doctor` runs every t
 | `preflight.identity` | the identity checks of doctor fail (offline); `apm-flow identity check` runs them alone |
 | `paseo.version` | the Paseo CLI is older than `requirements.paseo` in `paseo-plugin.json` (a warning when it is not callable) |
 | `hooks.paths` | a hook command in the Claude Code or CodeBuddy settings (user or repository) names a file that does not exist |
-| `policies` | a role's policy does not compile for a participating provider |
+| `policies` | a role's policy does not compile for a participating provider; compiled against a sample Paseo worktree (`~/.paseo/worktrees/x/agent-issue-0`) and a sample local one (`<worktreeDir>/issue-0`), so a deny rule covering either fails |
 | `engine` | `engine.json` is stale (Paseo does not restart a crashed plugin); a warning when the engine never ticked |
 
 Doctor's command probes (provider CLIs, `gh`, review tools) run the real binary with `XDG_DATA_HOME` and `XDG_CACHE_HOME` pointed at a scratch directory that is removed afterwards. Some CLIs write a log or cache at startup even for `--version`; an agent sandbox that denies writes under the user's data or cache home must not make a working CLI read as "not callable". A binary that is missing or exits non-zero still fails its check.
