@@ -65,12 +65,17 @@ const REQUESTS = [
   ["unknown", tool("unknown", "frobnicate", {})],
 ];
 
+// The apm-flow commands of a role come from the command manifest, which changes on its own (test/policy-checks.test.mjs
+// pins them against the main branch); this snapshot pins what the adapters make of the rest.
+const notApm = (rules) => rules.filter((r) => !/apm-flow /.test(r));
+const withoutApm = (value) => JSON.parse(JSON.stringify(value, (k, v) => (Array.isArray(v) && v.every((r) => typeof r === "string") && k !== "$comment" ? notApm(v) : v)));
+
 function snapshot() {
   const compiled = {};
-  for (const provider of PROVIDER_IDS) for (const role of POLICY_ROLES) compiled[`${provider}/${role}`] = compile(config, role, provider, vars);
+  for (const provider of PROVIDER_IDS) for (const role of POLICY_ROLES) compiled[`${provider}/${role}`] = withoutApm(compile(config, role, provider, vars));
   return {
     compiled,
-    agyKitSpec: agyKitSpec(config),
+    agyKitSpec: withoutApm(agyKitSpec(config)),
     normalized: REQUESTS.map(([provider, request]) => ({ provider, request, normalized: normalize(request, provider) })),
   };
 }
