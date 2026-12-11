@@ -235,6 +235,18 @@ test("paseo: a missing SDK says so instead of blaming the daemon", async () => {
 test("paseo: helpers for turns, modes and agent views", () => {
   assert.equal(finalTurn([]), null);
   assert.equal(finalTurn([{ item: { type: "user_message", text: "x" } }]), null);
+  // The delivered text starts at the last message holding the block; a block-only message keeps the details before it.
+  const say = (...texts) => texts.map((text, i) => ({ turnId: "t", timestamp: String(i), item: { type: "assistant_message", text } }));
+  const blk = "```apm-report\n{}\n```";
+  const details = "Findings: ".padEnd(300, "x");
+  assert.equal(finalTurn(say("progress line", `${details}\n\n${blk}`)).text, `${details}\n\n${blk}`);
+  assert.equal(finalTurn(say("progress line", "more progress", details, blk)).text, `${details}\n\n${blk}`);
+  // A short lead-in with the block keeps the details before it.
+  assert.equal(finalTurn(say("progress line", details, `Done, verdict below.\n\n${blk}`)).text, `${details}\n\nDone, verdict below.\n\n${blk}`);
+  // A plan and its block, in an earlier message than the report, stay.
+  const plan = "```apm-plan\n{}\n```";
+  assert.equal(finalTurn(say("progress", `The plan.\n\n${plan}`, "tool note", `Nothing changed.\n\n${blk}`)).text, `The plan.\n\n${plan}\n\ntool note\n\nNothing changed.\n\n${blk}`);
+  assert.equal(finalTurn(say("one", "two")).text, "one\n\ntwo");
   assert.equal(pickMode([{ id: "accept-edits" }], "accept-edits"), "accept-edits");
   assert.equal(pickMode([{ id: "plan" }], "auto"), null);
   assert.equal(pickMode([{ id: "plan" }], null), null);
@@ -244,19 +256,19 @@ test("paseo: helpers for turns, modes and agent views", () => {
   assert.equal(agentView({ id: "a", status: "idle" }).pendingPermissions, 0);
 });
 
-test("paseo: accept-edits becomes OpenCode's build mode; Gemini CLI stays in its default mode", async () => {
+test("paseo: accept-edits becomes OpenCode's build mode", async () => {
   const created = [];
   const api = {
     providers: {
       listModels: async () => ({ models: [{ id: "m", isDefault: true }] }),
-      listModes: async (p) => ({ modes: p === "gemini" ? [{ id: "default" }, { id: "autoEdit" }, { id: "plan" }] : [{ id: "build" }, { id: "plan" }] }),
+      listModes: async () => ({ modes: [{ id: "build" }, { id: "plan" }] }),
     },
     agents: { create: async (o) => (created.push(o.config), { id: "a", cwd: "/w", workspaceId: "w" }), list: async () => ({ entries: [], pageInfo: {} }) },
     workspaces: { ref: () => ({ refresh: async () => null }) },
   };
   const b = paseoBackend(api);
-  for (const [provider, mode] of [["gemini", "accept-edits"], ["opencode", "accept-edits"], ["gemini", "plan"]]) await b.create({ provider, mode, prompt: "x", title: "t", labels: {}, metadata: {}, cwd: "/w" }).catch(() => {});
-  assert.deepEqual(created.map((c) => c.modeId), [undefined, "build", "plan"]);
+  for (const [provider, mode] of [["opencode", "accept-edits"], ["opencode", "plan"]]) await b.create({ provider, mode, prompt: "x", title: "t", labels: {}, metadata: {}, cwd: "/w" }).catch(() => {});
+  assert.deepEqual(created.map((c) => c.modeId), ["build", "plan"]);
 });
 
 test("paseo: muse modes map to its approval postures, so an expected mode exists", async () => {
@@ -466,7 +478,7 @@ test("paseo: refuses BYPASS_MODES and pre-confines a new worktree before the fir
 });
 
 test("paseo: a closed agent's quota death is still recovered from the timeline after a restart", async () => {
-  // Quota-detection accuracy case, tracked in #255: a quota death ending in a closed session must not be missed
+  // Quota-detection accuracy case: a quota death ending in a closed session must not be missed
   // after a daemon restart.
   const api = fakeApi();
   const b = paseoBackend(api);

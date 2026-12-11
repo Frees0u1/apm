@@ -89,7 +89,6 @@ const SHAPES: Record<AgentProvider, Shape> = {
   agy: { radius: (s) => corners(s / 2, s * 0.18) },
   codebuddy: { radius: (s) => corners(s * 0.36, s * 0.36) },
   opencode: { radius: (s) => corners(s / 2, s * 0.1) },
-  gemini: { radius: (s) => corners(s * 0.18, s / 2) },
   muse: { radius: (s) => corners(s * 0.36, s / 2) },
   other: { radius: (s) => corners(s / 2, s / 2) },
 };
@@ -143,13 +142,6 @@ function Face({ provider, size: s, fill }: { provider: AgentProvider; size: numb
           ))}
         </>
       );
-    case "gemini": // two diamond eyes, like the spark of its logo
-      return (
-        <>
-          <View style={{ ...dot(s, 0.26, 0.33, 0.16, 0.16, 0.02), transform: [{ rotate: "45deg" }] }} />
-          <View style={{ ...dot(s, 0.58, 0.33, 0.16, 0.16, 0.02), transform: [{ rotate: "45deg" }] }} />
-        </>
-      );
     case "muse": // dot eyes and a diamond spark: a flash of inspiration
       return (
         <>
@@ -168,7 +160,7 @@ function Face({ provider, size: s, fill }: { provider: AgentProvider; size: numb
   }
 }
 
-// One half of a breath. Issue #94: the first version (0.4-1 opacity, 1.04 scale) was too faint to notice at a glance.
+// One half of a breath. The first version (0.4-1 opacity, 1.04 scale) was too faint to notice at a glance.
 const BREATH_MS = 1000;
 
 // Breathing glow around an active (running) avatar, matched to its color scheme.

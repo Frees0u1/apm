@@ -70,13 +70,27 @@ export function agentView(agent, lastFailure = undefined) {
   };
 }
 
+// A report message with less text than this around its block is a lead-in ("Done, verdict below."), not the details.
+const LEAD_IN_MAX = 200;
+
 // The final turn of a timeline page ({ entries: [{ item, timestamp, turnId? }] }): its assistant text, or null.
 export function finalTurn(entries = []) {
   const id = [...entries].reverse().find((e) => e.turnId)?.turnId ?? null;
   const turn = id ? entries.filter((e) => e.turnId === id) : entries;
   const said = turn.filter((e) => e.item?.type === "assistant_message");
   if (!said.length) return null;
-  return { id, text: said.map((e) => e.item.text).join("\n\n"), at: said.at(-1).timestamp ?? null };
+  // The delivered text starts at the last message that holds the report block, so the progress lines the agent wrote
+  // earlier in its turn are not published. When that message is only the block with a short lead-in, the details are in
+  // the message before it and stay. A plan's block and text (an earlier message) stay too. No message with a block (a
+  // re-ask is coming): all of them, as before.
+  const holds = (fence) => (e) => new RegExp("```" + fence).test(e.item.text ?? "");
+  const last = said.findLastIndex(holds("apm-report"));
+  const outside = (t) => t.replace(/```apm-(?:report|plan)[ \t]*\n[\s\S]*?\n?```/g, "").trim();
+  let from = last > 0 && outside(said[last].item.text).length >= LEAD_IN_MAX ? last : Math.max(last - 1, 0);
+  if (last < 0) from = 0;
+  const plan = said.findIndex(holds("apm-plan"));
+  if (plan >= 0 && plan < from) from = plan;
+  return { id, text: said.slice(from).map((e) => e.item.text).join("\n\n"), at: said.at(-1).timestamp ?? null };
 }
 
 // An APM permission mode word (accept-edits, auto, plan) to one of the provider's Paseo mode ids, or null for the
@@ -92,8 +106,7 @@ export function pickMode(modes = [], wanted) {
 }
 
 // Mode ids that differ from the APM word or its camelCase form: OpenCode's editing agent is `build` (it has no
-// accept-edits mode). Gemini CLI's `autoEdit` is deliberately not used: Gemini refuses it in an untrusted folder, which
-// every worktree is, so accept-edits runs in its default mode and the permission broker answers the requests.
+// accept-edits mode).
 // Muse's modes are approval postures: a writer asks when no rule covers the action (the broker answers), a
 // read-only role denies what no rule covers. Without this mapping the expected mode resolved to null, which
 // sessionModeMatches then compared against the agent's live `onRequest` and resume could never pass.

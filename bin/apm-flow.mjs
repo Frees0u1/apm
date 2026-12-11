@@ -571,7 +571,7 @@ async function setupCommand() {
   if (!atLeast(gh, "2.48.0")) stop(`gh ${gh} is too old`, "update it to 2.48 or newer: https://cli.github.com (macOS: brew upgrade gh)");
   ok(`gh ${gh}`);
   const providers = wanted ? wanted.split(",").map((x) => x.trim()).filter(Boolean) : discoverableProviders().filter((c) => version(c, ["--version"]));
-  if (!providers.length) stop("no agent CLI found", "install Claude Code (https://claude.com/claude-code), CodeBuddy Code (https://codebuddy.ai), Antigravity CLI (agy), Codex (https://github.com/openai/codex), OpenCode (https://opencode.ai), Gemini CLI (https://github.com/google-gemini/gemini-cli) or Muse (https://dev.meta.ai); or name yours with --provider <name>");
+  if (!providers.length) stop("no agent CLI found", "install Claude Code (https://claude.com/claude-code), CodeBuddy Code (https://codebuddy.ai), Antigravity CLI (agy), Codex (https://github.com/openai/codex), OpenCode (https://opencode.ai) or Muse (https://dev.meta.ai); or name yours with --provider <name>");
   ok(`agent CLI: ${providers.join(", ")}`);
 
   // 2. GitHub sign-in.

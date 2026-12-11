@@ -20,6 +20,20 @@ export function leadingMarkers(body = "") {
   return found;
 }
 
+// The JSON of the last ```apm-report block in a comment, or null (none, or not an object). Parsing only; validating the
+// report is workflow/lib/report.mjs's job. The board uses it to read a verifier report's role, status and head.
+export function reportBlockOf(body = "") {
+  const source = String(body).replace(/\r\n?/g, "\n");
+  const last = [...source.matchAll(/```apm-report[ \t]*\n([\s\S]*?)\n?```/g)].at(-1);
+  if (!last) return null;
+  try {
+    const r = JSON.parse(last[1]);
+    return r && typeof r === "object" && !Array.isArray(r) ? r : null;
+  } catch {
+    return null;
+  }
+}
+
 export const hasMarker = (body, name) => leadingMarkers(body).includes(`apm:${name}`);
 
 // The phase a comment is in: the last `apm:` phase marker in its leading run, or null.

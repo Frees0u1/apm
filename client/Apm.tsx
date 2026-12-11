@@ -606,7 +606,7 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
           {actions(<>
             <Btn kind="danger" label="Deny" a11y={`Deny: ${q.subject}`} disabled={!!busy} onPress={() => void p.a.act(it.key, () => respond({ repo: p.repo, run: q.run, request: q.request, answer: "deny" }), "Denied")} />
             <Btn kind="secondary" label="Allow once" a11y={`Allow once: ${q.subject}`} disabled={!!busy} onPress={() => void p.a.act(it.key, () => respond({ repo: p.repo, run: q.run, request: q.request, answer: "once" }), "Allowed once")} />
-            {/* A script-like command has no pattern worth remembering: only Deny and Allow once (#356). */}
+            {/* A script-like command has no pattern worth remembering: only Deny and Allow once. */}
             {q.pattern === null ? null : (
               <Btn kind={always ? "accent" : "secondary"} label={always ? `Allow ${q.pattern ?? q.subject} in all profiles` : "Always allow"} a11y={always ? `Confirm: always allow ${q.pattern} for the ${q.role} in all profiles` : `Always allow: ${q.pattern}`} disabled={!!busy}
                 onPress={() => {
@@ -668,7 +668,7 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
     if (it.kind === "noVerdict") {
       return (
         <Row key={it.key} first={i === 0} icon="CircleDashed" title={strong(`PR #${it.pr} has no verdict and no verifier`)}
-          meta={["The engine starts one at the next free slot", verifier ? `verifier ${verifier.active}/${verifier.max} busy` : null, it.since ? ago(it.since, now) : null].filter(Boolean).join(" · ")}
+          meta={[it.waiting ? `Verifier queued: ${it.waiting}` : "The engine starts one at the next free slot", verifier ? `verifier ${verifier.active}/${verifier.max} busy` : null, it.since ? ago(it.since, now) : null].filter(Boolean).join(" · ")}
           right={<Btn kind="secondary" label="Start now" a11y={full ? "Every verifier slot is busy; the engine starts it at the next free slot" : `Start a verifier for PR #${it.pr} now`} disabled={!!busy || full}
             onPress={() => void p.a.act(it.key, () => tick({ repo: p.repo }), `The engine starts a verifier for PR #${it.pr} at its next tick`)} />} />
       );
@@ -715,7 +715,7 @@ export function StatePill({ state, run }: { state: string; run?: RunRow | null }
 function RunAvatar({ r }: { r: RunRow }) {
   const { c } = useUi();
   const name = (r.provider ?? "?").split(":")[0];
-  const initials = name === "codebuddy" ? "CB" : name === "claude" ? "CL" : name === "agy" ? "AG" : name === "codex" ? "CX" : name === "opencode" ? "OC" : name === "gemini" ? "GM" : name === "muse" ? "MU" : name.slice(0, 2).toUpperCase();
+  const initials = name === "codebuddy" ? "CB" : name === "claude" ? "CL" : name === "agy" ? "AG" : name === "codex" ? "CX" : name === "opencode" ? "OC" : name === "muse" ? "MU" : name.slice(0, 2).toUpperCase();
   const pill = runPill(r.state);
   const color = pill.outline ? c[pill.outline] : pill.family === "blocked" ? c.statusDanger : pill.family === "working" ? c.statusSuccess : c.border;
   return (

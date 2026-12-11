@@ -44,8 +44,8 @@ test("quality: reverts, escaped bugs and hotfixes are counted over merged PRs in
   const q = qualityStats({ prs, issues, since: Date.parse("2026-12-01T00:00:00Z"), config });
   assert.equal(q.mergedPrs, 3);
   assert.equal(q.reverts, 1);
-  assert.equal(q.escapedBugs, 2); // #50 -> PR 1 and #51 -> PR 3; #52 names a PR outside the window
-  assert.equal(q.hotfixes, 1); // PR 3 closes #50
+  assert.equal(q.escapedBugs, 2); // issue 50 -> PR 1 and issue 51 -> PR 3; issue 52 names a PR outside the window
+  assert.equal(q.hotfixes, 1); // PR 3 closes issue 50
   assert.equal(q.hotfixesAndRevertsPerPr, 0.667);
 });
 
@@ -103,7 +103,7 @@ test("quality: a hotfix counts even when the regressed PR merged before the wind
   const q = qualityStats({ prs: [old, fix], issues: [{ number: 60, title: "Bug", body: "Regression of #500" }], since: Date.parse("2026-12-05T00:00:00Z"), config });
   assert.equal(q.mergedPrs, 1);
   assert.equal(q.hotfixes, 1);
-  assert.equal(q.escapedBugs, 0); // #500 is outside the window
+  assert.equal(q.escapedBugs, 0); // issue 500 is outside the window
 });
 
 test("quality: a Check cell with spaces around the kind still counts as named", () => {

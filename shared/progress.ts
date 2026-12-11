@@ -1,7 +1,7 @@
 // The progress line on a PR card (docs/architecture-v3 section 14): where the PR stands in the v3 pipeline, from the
 // engine's records on this host (the issue's implementer binding, the PR's reviewer record) and the PR itself.
 //
-//   Plan ✓ · Reviewer 1/2 · Handover #2 (self-review ✓) · CI ✓ · Verifier ✓ · Ready to approve
+//   Plan ✓ · Reviewer 1/2 · Handover `#2` (self-review ✓) · CI ✓ · Verifier ✓ · Ready to approve
 //
 // Reviewer x/y is returned/planned: the planner decides y, x counts the reviewers that reported. "Reviewer —" means the
 // plan asked for none. A skip by the maintainer's approval and a reviewer that never reported are said on hover.

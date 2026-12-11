@@ -199,6 +199,17 @@ test("panel: a PR with a pass verdict waits for approval; a PendingReview PR wit
   assert.deepEqual(p.noVerdict.map((x) => x.pr), [144]);
 });
 
+test("panel: a PR whose verifier job is queued stays listed with the queue reason", (t) => {
+  const { dir, store, config } = setup(t);
+  writeJson(path.join(dir, "snapshot.json"), {
+    v: 1, at: new Date(T0).toISOString(), issues: [],
+    prs: [{ number: 144, title: "Lanes", isDraft: false, headRefName: "x", headRefOid: "b".repeat(40), labels: [{ name: "PendingReview" }], reviewDecision: "", comments: [] }],
+  });
+  writeJson(path.join(dir, "queue.json"), { v: 1, jobs: [{ key: "verifier:-:144:-:1", job: { role: "verifier", issue: null, pr: 144 }, at: new Date(T0).toISOString(), reasons: ["claude paused (quota)"] }] });
+  const p = panelState({ config, dir, store, now: T0 });
+  assert.deepEqual(p.noVerdict.map((x) => [x.pr, x.waiting]), [[144, "claude paused (quota)"]]);
+});
+
 test("control: cancel archives the agent and ends the run; retry queues the next attempt once", async (t) => {
   const { dir, backend, engine, start } = setup(t);
   const r = start({ issue: 5, role: "implementer" });

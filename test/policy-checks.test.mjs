@@ -1,4 +1,4 @@
-// `checks` (#419): the repository's own check commands replace the hard-coded npm ones in the compiled policies, the
+// `checks`: the repository's own check commands replace the hard-coded npm ones in the compiled policies, the
 // broker's classifier and the corrections table.
 import assert from "node:assert/strict";
 import fs from "node:fs";

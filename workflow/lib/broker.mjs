@@ -18,7 +18,7 @@ const EDIT_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit", "write_file", 
 const READ_TOOLS = ["Read", "Grep", "Glob", "LS", "read_file", "view_file", "list_dir", "grep_search", "find_by_name"];
 const FETCH_TOOLS = ["WebFetch", "WebSearch", "search_web", "read_url_content"];
 const SUBAGENT_TOOLS = ["Agent", "Task", "invoke_subagent", "define_subagent", "run_workflow", "swarm", "spawn_agent"];
-const SHELL_TOOLS = ["Bash", "Shell", "shell", "command", "run_shell_command", "exec_command"];
+const SHELL_TOOLS = ["Bash", "Shell", "shell", "command", "exec_command"];
 // Whether a grant or "Always allow" may use a glob for this line: only a plain one-command line, never one that
 // joins or hides commands.
 const isPlain = (cmd) => {
@@ -65,9 +65,10 @@ const CLASSIFIERS = [
   [/^cd( |$)/, "read"],
   [/^npm (ls|list|explain|why)\b/, "read"],
 ];
-// A configured verification command (config `verification`): the command alone, or `--` and `--flag [plain word]` pairs
-// (no `..`, no absolute path), so `--out /etc` and `--out ../x` stay questions.
-const verificationRe = (command) => new RegExp(`^${command.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?: --(?: --[a-z]+(?: (?![\\w,./-]*\\.\\.)[\\w,.][\\w,./-]*)?)*)?$`);
+// A configured verification command (config `verification`): the command alone, or `--` and `--flag [plain words]`
+// (`--open Open details`), each word relative: none starts with `/` or `-` or holds `..`, so `--out /etc` and
+// `--out ../x` stay questions.
+const verificationRe = (command) => new RegExp(`^${command.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?: --(?: --[a-z]+(?: (?![\\w,./-]*\\.\\.)[\\w,.][\\w,./-]*)*)*)?$`);
 // A line that joins commands (`&&`, `||`, `;`, `|`), hides one (`$(..)`, backticks) or writes a file is judged part by
 // part (parse-cmd.mjs); quotes protect an operator, so `rg "a|b"` is one command.
 // What the verifier does to pin the PR head before reading its diff.

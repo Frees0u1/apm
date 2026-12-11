@@ -1,0 +1,231 @@
+{
+  "bin/apm-flow.mjs": {
+    "apm/no-silent-catch": {
+      "count": 9
+    },
+    "no-empty": {
+      "count": 9
+    }
+  },
+  "client/Agents.tsx": {
+    "apm/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "scripts/pack-main.mjs": {
+    "apm/no-silent-catch": {
+      "count": 2
+    }
+  },
+  "server/agents.ts": {
+    "apm/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "server/apm.ts": {
+    "apm/no-silent-catch": {
+      "count": 2
+    }
+  },
+  "server/engine-host.ts": {
+    "apm/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "server/logic.ts": {
+    "apm/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "workflow/hooks/overseer-guard.mjs": {
+    "apm/no-silent-catch": {
+      "count": 1
+    },
+    "no-empty": {
+      "count": 1
+    }
+  },
+  "workflow/lib/config/migrate.mjs": {
+    "apm/no-silent-catch": {
+      "count": 3
+    },
+    "no-empty": {
+      "count": 3
+    }
+  },
+  "workflow/lib/config/store.mjs": {
+    "apm/no-silent-catch": {
+      "count": 2
+    },
+    "no-empty": {
+      "count": 2
+    }
+  },
+  "workflow/lib/doctor.mjs": {
+    "apm/no-silent-catch": {
+      "count": 1
+    },
+    "no-empty": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/admit.mjs": {
+    "apm/no-silent-catch": {
+      "count": 2
+    },
+    "no-empty": {
+      "count": 2
+    }
+  },
+  "workflow/lib/engine/confine.mjs": {
+    "apm/no-silent-catch": {
+      "count": 1
+    },
+    "no-empty": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/delivery.mjs": {
+    "apm/no-silent-catch": {
+      "count": 1
+    },
+    "no-empty": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/merge.mjs": {
+    "apm/no-silent-catch": {
+      "count": 6
+    },
+    "no-empty": {
+      "count": 3
+    }
+  },
+  "workflow/lib/engine/overseer.mjs": {
+    "apm/no-silent-catch": {
+      "count": 1
+    },
+    "no-empty": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/permissions.mjs": {
+    "apm/no-silent-catch": {
+      "count": 1
+    },
+    "no-empty": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/publisher.mjs": {
+    "apm/no-silent-catch": {
+      "count": 1
+    },
+    "no-empty": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/quota.mjs": {
+    "apm/no-silent-catch": {
+      "count": 1
+    },
+    "no-empty": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/recovery.mjs": {
+    "apm/no-silent-catch": {
+      "count": 4
+    },
+    "no-empty": {
+      "count": 4
+    }
+  },
+  "workflow/lib/engine/reviews.mjs": {
+    "apm/no-silent-catch": {
+      "count": 1
+    },
+    "no-empty": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/session.mjs": {
+    "apm/no-silent-catch": {
+      "count": 1
+    },
+    "no-empty": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/store.mjs": {
+    "apm/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "workflow/lib/engine/tick.mjs": {
+    "apm/no-silent-catch": {
+      "count": 4
+    },
+    "no-empty": {
+      "count": 3
+    }
+  },
+  "workflow/lib/identity.mjs": {
+    "apm/no-silent-catch": {
+      "count": 5
+    },
+    "no-empty": {
+      "count": 5
+    }
+  },
+  "workflow/lib/notify.mjs": {
+    "apm/no-silent-catch": {
+      "count": 1
+    },
+    "no-empty": {
+      "count": 1
+    }
+  },
+  "workflow/lib/preflight.mjs": {
+    "apm/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "workflow/lib/repos.mjs": {
+    "apm/no-silent-catch": {
+      "count": 3
+    },
+    "no-empty": {
+      "count": 3
+    }
+  },
+  "workflow/lib/schedule.mjs": {
+    "apm/no-silent-catch": {
+      "count": 4
+    },
+    "no-empty": {
+      "count": 4
+    }
+  },
+  "workflow/lib/skills.mjs": {
+    "apm/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "workflow/lib/state.mjs": {
+    "apm/no-silent-catch": {
+      "count": 1
+    },
+    "no-empty": {
+      "count": 1
+    }
+  },
+  "workflow/lib/stats.mjs": {
+    "apm/no-silent-catch": {
+      "count": 2
+    },
+    "no-empty": {
+      "count": 2
+    }
+  }
+}

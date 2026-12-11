@@ -10,7 +10,7 @@
 //      again, the engine removes its own quota pause. A pause the maintainer wrote is never touched.
 // Admission reads the same cache (providerStatus): a provider over the threshold, or over `quota.startWorkPercent` for
 // new work, is skipped for the next one in the role's list. A report older than USAGE_MAX_AGE_MS, a provider Paseo
-// has no usage source for (CodeBuddy, OpenCode, Gemini CLI), or a failed fetch (status error, or no measured window) counts as unknown:
+// has no usage source for (CodeBuddy, OpenCode), or a failed fetch (status error, or no measured window) counts as unknown:
 // available, and never clears a quota pause.
 import path from "node:path";
 import { parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
