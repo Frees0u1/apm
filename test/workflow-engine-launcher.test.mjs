@@ -27,7 +27,7 @@ const snap = (extra = {}) => ({
 
 test("start: <n> is the issue or the PR by role; a PR's issue comes from its branch; usage errors", () => {
   const s = snap();
-  assert.deepEqual(startJob({ role: "implementer", target: "12", by: "alice" }), { role: "implementer", issue: 12, pr: null, phase: "implement", provider: null, model: null, effort: null, force: false, cause: "start:alice" });
+  assert.deepEqual(startJob({ role: "implementer", target: "12", by: "alice", now: 0 }), { role: "implementer", issue: 12, pr: null, phase: "implement", provider: null, model: null, effort: null, force: false, cause: "start:alice@1970-01-01T00:00:00.000Z" });
   assert.equal(startJob({ role: "implementer", target: "#12", pr: 30 }).phase, "revise");
   const v = startJob({ role: "verifier", target: "30", snapshot: s });
   assert.deepEqual([v.issue, v.pr, v.phase], [12, 30, undefined]);
@@ -123,7 +123,7 @@ test("engine: a queued start is admitted and launched on the next tick, with lab
   assert.equal(readQueue(dir).length, 0);
   const run = runs.readRun(dir, r.started[0].run);
   assert.equal(run.state, "running");
-  assert.equal(run.startedBy.cause, "start:alice");
+  assert.match(run.startedBy.cause, /^start:alice@/);
   const agent = backend.byRun(run.run);
   assert.equal(agent.spec.title, "Verifier");
   assert.equal(agent.spec.workspaceTitle, "#12 Add export");
