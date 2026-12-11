@@ -49,6 +49,17 @@ The same sync runs in `apm-flow pr-label` (every implementer and revise ends wit
 
 The board trusts the label as it finds it: anyone who can label PRs can set one by hand. Only the workflow should; `apm-flow verdict <pr>` puts it back from the reports. When verdicts are enabled and a code PR in the board's To review column (the "Waits on you" section) carries neither verdict label, the board warns before approving ("No verifier verdict for this commit") and requires an explicit **Approve anyway** confirmation pinned to the head commit (including for configured self-approval comments); PRs with `Verdict:Pass`, repositories with verdicts off, and draft design **Accept** actions keep the standard confirmation.
 
+## PR body tables
+
+The report block stays routing-only. What a PR answers is recorded in its body, in two tables the verifier reads:
+
+- **Corrections**: `| # | From | Correction | Fixed in | Check |`, one row per maintainer comment or verifier fail the PR answers.
+- **Reviewer findings**: `| # | Finding | Fixed in / why not | Check |`, one row per reviewer finding.
+
+The `Check` cell names what now catches that kind of mistake: `<kind>: <path or name>` with kind `lint`, `type`, `test`, `doctor` or `api`, or `none: <reason>` when no check is possible (a skill or AGENTS.md line is allowed as the fix only for a `none:` row). A `test:` or `lint:` target must be a file in the PR's diff. Nothing in the format assumes a language or tool.
+
+`apm-flow corrections <pr>` (or `--body-file <f> [--base <ref>]` for a draft body) reads the tables and lists every problem: an empty cell, an unknown kind, `none:` without a reason, a `test:` or `lint:` file outside the diff, a table without a `Check` column, a row with too few cells. It exits 1 with problems and prints `ok` otherwise; a body with no such tables or no rows passes. The verifier runs it and counts every problem as blocking.
+
 ## Reading a report
 
 `apm-flow report parse` reads a message on stdin, or with `--pr <n>` / `--issue <n>` the newest trusted `apm:report` comment there; `--issue` also reads the issue's agent PR (branch `<branchPrefix><n>`). `--since <iso>` (with a second of slack), `--role` and `--run <id>` narrow it to one run: a report that names another run is skipped, and one that names this run beats a legacy one. A malformed block inside the window is invalid, not missing. It prints one line, `#12 implementer awaiting-approval -> verify` (with ` · needs: …` when set), or `invalid report · <reasons>`, and exits 1 on an invalid or missing report; `--json` prints the report with its routed action. It records nothing.

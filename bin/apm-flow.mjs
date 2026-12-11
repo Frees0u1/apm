@@ -25,6 +25,7 @@ import { discoverableProviders, parseTarget, providerNames, resolveProvider, rol
 import { describeSize, DISPATCH_ROLES, EFFORT_LEVELS, effortForRole, isMaintainer, MODEL_ROLES, modelChoice, modelListForRole, resolveTier } from "../workflow/lib/protocol.mjs";
 import { addEntry, checkMemory, collectProposals, SECTIONS, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import * as envelope from "../workflow/lib/report.mjs";
+import * as corrections from "../workflow/lib/corrections.mjs";
 import * as mcp from "../workflow/lib/mcp.mjs";
 import * as repos from "../workflow/lib/repos.mjs";
 import * as review from "../workflow/lib/review.mjs";
@@ -294,6 +295,10 @@ Work
                                             the engine every tick), the pause threshold and any provider pause
   quota set [--enabled true|false] [--pause <1-100>] [--backlog <1-100>] [--provider <name>]
                                             update quota settings in your active local profile
+  corrections <pr>                          check the PR body's Corrections and Reviewer findings tables: every row names
+  corrections --body-file <f> [--base <ref>]  a check (lint, type, test, doctor, api) or \`none: <reason>\`; exit 1
+                                            with the problems listed. The second form reads a draft body from <f>
+                                            and the changed files from the local diff against <ref>
   review plan [--base <ref>] [--json]       split the change into review slices, each with a provider and tool
   agy-settings --role <role> [--cwd <dir>]  write the agy permission rules for a role's headless run in <dir>
                                             (default: here): the kit's rules plus .github/apm/agy-settings.json's
@@ -439,6 +444,7 @@ const FLAGS = {
   "report template": { "--role": true, "--status": true, "--issue": true, "--pr": true, "--head": true },
   quota: { "--json": false },
   "quota set": { "--enabled": true, "--pause": true, "--backlog": true, "--provider": true, "--json": false },
+  corrections: { "--body-file": true, "--base": true },
   review: { "--base": true, "--json": false },
   "agy-settings": { "--role": true, "--cwd": true },
   stats: { "--since": true, "--by": true, "--json": false },
@@ -1965,6 +1971,30 @@ async function main() {
       if (json) return console.log(JSON.stringify({ usage: usageReport, pauses, providers: Object.fromEntries(Object.keys(config.quota.providers || {}).concat(roleProviders(config, "implementer")).map((t) => [t, status(t)])) }, null, 2));
       console.log(usageReport ? `Paseo usage read ${usageReport.at}` : "no Paseo usage report yet: the engine writes it on every tick (open the APM board in Paseo)");
       return console.log(formatQuota(config, usageReport, pauses, Date.now(), status).join("\n"));
+    }
+    case "corrections": {
+      const bodyFile = option("--body-file", "");
+      const root = repoRoot();
+      let body;
+      let files;
+      try {
+        if (bodyFile) {
+          body = fs.readFileSync(path.resolve(bodyFile), "utf8");
+          files = review.changedFiles(root, option("--base", review.defaultBase(root)));
+        } else {
+          if (!/^\d+$/.test(sub || "")) fail("corrections <pr> | corrections --body-file <f> [--base <ref>]");
+          const pr = makeGh(root).json("pr", "view", sub, "--json", "body,files");
+          body = pr.body || "";
+          files = (pr.files || []).map((f) => f.path);
+        }
+      } catch (e) {
+        fail(e.message);
+      }
+      const problems = corrections.checkCorrections(corrections.parseCorrections(body), files);
+      if (!problems.length) return console.log("ok");
+      console.log(problems.join("\n"));
+      process.exitCode = 1;
+      return;
     }
     case "review": {
       if (sub !== "plan") fail("review plan [--base <ref>] [--json]");
