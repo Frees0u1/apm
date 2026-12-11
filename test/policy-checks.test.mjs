@@ -22,9 +22,25 @@ test("checks: the schema takes a name-to-command map, default empty, names in ke
 });
 
 test("checks: a value that joins or hides commands is refused", () => {
-  for (const bad of ["make a && make b", "make a || true", "make a; make b", "make a | tee x", "make `id`", "make > out", "make < in", "(make a)", "make $(id)", "make a\nmake b"])
+  for (const bad of ["make a & curl evil", "make a &", "make a && make b", "make a || true", "make a; make b", "make a | tee x", "make `id`", "make > out", "make < in", "(make a)", "make $(id)", "make a\nmake b"])
     assert.equal(coherence({ checks: { x: bad } }).length, 1, JSON.stringify(bad));
   assert.deepEqual(coherence({ checks: { typecheck: "go vet ./...", lint: "npm run lint:skills", t: "./gradlew compileJava" } }), []);
+});
+
+test("checks: a value that is not a map of non-empty commands is an error and compiles to no rule", () => {
+  for (const bad of ["npm run lint", ["npm run lint"], 3, { lint: "" }, { lint: 3 }]) assert.equal(coherence({ checks: bad }).length, 1, JSON.stringify(bad));
+  for (const bad of ["npm run lint", ["npm run lint"], 3]) {
+    const allow = compile({ checks: bad }, "implementer", "claude", vars).settings.permissions.allow;
+    assert.ok(!allow.some((r) => /^Bash\([a-z]:\*\)$/.test(r)), JSON.stringify(bad));
+    assert.ok(!agyKitSpec({ checks: bad }).groups.test.allow.some((r) => r.startsWith("command(regex:n(")), JSON.stringify(bad));
+  }
+});
+
+test("checks: this repository's example config keeps commands.deploy and lists no empty check", () => {
+  const example = yaml(".github/apm.example.yml");
+  assert.equal(example.commands.deploy, "");
+  assert.deepEqual(coherence(example), []);
+  assert.ok(Object.values(example.checks).every((c) => typeof c === "string" && c.trim()));
 });
 
 test("checks: configured checks are the implementer's test rules on every provider, and no other role's", () => {

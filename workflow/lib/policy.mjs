@@ -62,7 +62,7 @@ const bash = (...cmds) => cmds.map((c) => `Bash(${c}:*)`);
 // (coherence() refuses a value that joins or hides commands), so it becomes a prefix rule. For tool rules
 // `node --test <files>` is left to the broker, which refuses its other flags (`-e`); agy cannot ask, so its rules spell
 // both out (AGY_RULES).
-export const checkCommands = (config) => [...new Set(Object.values(config?.checks ?? {}).filter((c) => typeof c === "string" && c.trim()).map((c) => c.trim()))];
+export const checkCommands = (config) => [...new Set(Object.values(config?.checks && typeof config.checks === "object" && !Array.isArray(config.checks) ? config.checks : {}).filter((c) => typeof c === "string" && c.trim()).map((c) => c.trim()))];
 const regexEscape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // The rules a provider's test capability gains from the configured checks: the command and plain-word arguments.
 const checkRules = (provider, config) => (provider === "agy" ? checkCommands(config).map((c) => `command(regex:${regexEscape(c)}( (--|-?-?${WORD}))*)`) : bash(...checkCommands(config)));

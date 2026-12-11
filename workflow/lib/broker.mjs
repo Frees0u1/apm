@@ -242,7 +242,7 @@ function classifyWords(cmd, ctx, words = null) {
   const apm = apmFlowCommand(cmd);
   if (apm) return { apm: lookup(apm[0], apm[1]), name: apm.filter(Boolean).join(" ") };
   // commands.test, commands.setup and every configured check (config `checks`): the command itself or with arguments.
-  const configured = [ctx.commands?.test, ctx.commands?.setup, ...Object.values(ctx.checks ?? {})];
+  const configured = [ctx.commands?.test, ctx.commands?.setup, ...(ctx.checks && typeof ctx.checks === "object" && !Array.isArray(ctx.checks) ? Object.values(ctx.checks) : [])];
   for (const c of configured) if (typeof c === "string" && c && (cmd === c || cmd.startsWith(`${c} `))) return { cap: "test" };
   if (sedPrint(words || cmd.split(/\s+/))) return pathWords(cmd, words).every((w) => readable(w, ctx)) ? { cap: "read" } : null;
   for (const [re, cap] of CLASSIFIERS) {

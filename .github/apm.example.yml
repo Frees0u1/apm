@@ -49,6 +49,8 @@ commands:
   # No other agent runs it. Empty means nothing. The cache stays in the (git-ignored) .apm/ of the worktree, because a
   # provider sandbox refuses writes to ~/.npm.
   setup: npm ci --cache .apm/npm-cache
+  # For a separate deploy flow; the engine's merge never runs it (workflow/spec/merge.md). Empty means none.
+  deploy: ""
 
 # The repository's own checks, name to one plain command (no &&, ||, ;, |, backticks, redirects or parentheses). The
 # implementer's policy pre-allows each one (a command followed by arguments too), the broker treats them as tests, and
@@ -57,8 +59,6 @@ checks:
   typecheck: npm run typecheck
   lint: npm run lint
   lint-skills: npm run lint:skills
-  # For a separate deploy flow; the engine's merge never runs it (workflow/spec/merge.md). Empty means none.
-  deploy: ""
 
 # Design skills recommended for Design work: one primary that leads, and up to two secondary ones for a second
 # opinion or one aspect (motion, a platform). Recommendations, not requirements: the design agent uses those that are

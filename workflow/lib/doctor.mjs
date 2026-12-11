@@ -21,7 +21,7 @@ import { ACTIVE_STATES, listRuns } from "./engine/runs.mjs";
 import { patternFor } from "./broker.mjs";
 import { explain } from "./explain.mjs";
 import { FORBIDDEN, MANDATED } from "./named-commands.mjs";
-import { COMPILED_PROVIDERS, compile, POLICY_ROLES, rolePolicy } from "./policy.mjs";
+import { COMPILED_PROVIDERS, checkCommands, compile, POLICY_ROLES, rolePolicy } from "./policy.mjs";
 import { preflight } from "./preflight.mjs";
 import { repoSlug, stateDir } from "./state.mjs";
 
@@ -381,7 +381,7 @@ export function identityChecks(config, p, { offline = false, root = config.root,
 // setup commands included, or one no role may run that would not be denied. Both are holes in the rules (design 7.5).
 export function rulesGapsCheck(config, { grants = [], cwd = config.root, state = null } = {}) {
   const gaps = [];
-  const mandated = Object.fromEntries(Object.entries(MANDATED).map(([role, cmds]) => [role, [...cmds, ...(rolePolicy(config, role).caps.includes("test") ? [...["test", "setup"].map((k) => config.commands?.[k]), ...Object.values(config.checks ?? {})].filter(Boolean) : [])]]));
+  const mandated = Object.fromEntries(Object.entries(MANDATED).map(([role, cmds]) => [role, [...cmds, ...(rolePolicy(config, role).caps.includes("test") ? [...["test", "setup"].map((k) => config.commands?.[k]), ...checkCommands(config)].filter(Boolean) : [])]]));
   for (const [role, commands] of Object.entries(mandated))
     for (const command of new Set(commands)) {
       const e = explain({ config, grants, role, command, cwd, state });

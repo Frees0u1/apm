@@ -319,9 +319,11 @@ export function coherence(config) {
         else if (Array.isArray(d.providers) && d.providers.length && !inAllowed(t)) errors.push(`dispatch.roles.${role}: "${t}" is not in dispatch.providers (${d.providers.join(", ")})`);
       }
   // A check becomes a pre-allowed command prefix: it must be one plain command (the pattern of agysettings.mjs commandValueWarnings).
-  if (isObj(config?.checks))
+  if (config?.checks !== undefined && !isObj(config.checks)) errors.push("checks: must be a mapping of name to command");
+  else if (isObj(config?.checks))
     for (const [name, cmd] of Object.entries(config.checks))
-      if (typeof cmd === "string" && /&&|\|\||[;|`<>()\n]|\$\(/.test(cmd)) errors.push(`checks.${name}: "${cmd}" must be one plain command (no &&, ||, ;, |, backticks, redirects, parentheses or $( )`);
+      if (typeof cmd !== "string" || !cmd.trim()) errors.push(`checks.${name}: must be a non-empty command`);
+      else if (/[&;|`<>()\n]|\$\(/.test(cmd)) errors.push(`checks.${name}: "${cmd}" must be one plain command (no &, ;, |, backticks, redirects, parentheses or $( )`);
   const rp = config?.review?.providers;
   if (Array.isArray(rp))
     for (const t of rp) {
