@@ -59,6 +59,20 @@ export const stageOf = (pr: Pick<Pr, "column" | "draft" | "state" | "blocked">):
   : !pr.state ? (pr.draft ? "Draft" : null)
   : pr.draft ? "Designing" : "Coding";
 
+// The Reviews list: sections in reading order, each holding the PR columns it shows (docs/design.md 2.3). Empty
+// sections are left out, and PRs keep their column order within a section, then their input order.
+export const REVIEW_SECTIONS = [
+  { key: "waits", title: "Waits on you", columns: ["review"] },
+  { key: "revising", title: "Agents revising", columns: ["revise", "working"] },
+  { key: "merging", title: "Merging", columns: ["merge"] },
+] as const satisfies readonly { key: string; title: string; columns: readonly Pr["column"][] }[];
+
+export function reviewSections<T extends Pick<Pr, "column">>(prs: readonly T[]): { key: string; title: string; items: T[] }[] {
+  return REVIEW_SECTIONS
+    .map((s) => ({ key: s.key, title: s.title, items: s.columns.flatMap((col) => prs.filter((p) => p.column === col)) }))
+    .filter((s) => s.items.length > 0);
+}
+
 export type ApprovalConfirm = {
   warning: boolean;
   notice: string | null;
