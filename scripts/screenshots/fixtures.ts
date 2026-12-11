@@ -37,7 +37,7 @@ const out = {
     profiles: [{ name: "claude-only", kind: "local", active: true, file: "claude-only.yml" }, { name: "repo:fast", kind: "template", active: false, file: "fast.yml" }],
     grants: [{ id: "g1", role: "implementer", pattern: "npm test", by: "maintainer", at: "2026-12-09T10:00:00Z" }],
   },
-  // The review sheet of PR #51: a long summary, so the pinned footer is visible, and the actions it can take.
+  // The review sheet of the first PR to review: a long summary, so the pinned footer is visible, and the actions it can take.
   [prSummary.name]: {
     headSha: "abc5100", stats: "+412 −96 in 14 files", checks: ["build · pass", "lint · pass", "typecheck · pass", "test · pass"],
     files: Array.from({ length: 14 }, (_, i) => `client/components/Section${i + 1}.tsx`), verdict: "pass",
