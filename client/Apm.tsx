@@ -595,12 +595,15 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
           {actions(<>
             <DangerBtn label="Deny" a11y={`Deny: ${q.subject}`} disabled={!!busy} onPress={() => void p.a.act(it.key, () => respond({ repo: p.repo, run: q.run, request: q.request, answer: "deny" }), "Denied")} />
             <Btn kind="secondary" label="Allow once" a11y={`Allow once: ${q.subject}`} disabled={!!busy} onPress={() => void p.a.act(it.key, () => respond({ repo: p.repo, run: q.run, request: q.request, answer: "once" }), "Allowed once")} />
-            <Btn kind={always ? "accent" : "secondary"} label={always ? `Allow ${q.pattern ?? q.subject} in all profiles` : "Always allow"} a11y={always ? `Confirm: always allow ${q.pattern} for the ${q.role} in all profiles` : `Always allow: ${q.pattern}`} disabled={!!busy}
-              onPress={() => {
-                if (!always) return setConfirm(it.key);
-                setConfirm(null);
-                void p.a.act(it.key, () => respond({ repo: p.repo, run: q.run, request: q.request, answer: "always" }), `Allowed for ${q.role} in all profiles`);
-              }} />
+            {/* A script-like command has no pattern worth remembering: only Deny and Allow once (#356). */}
+            {q.pattern === null ? null : (
+              <Btn kind={always ? "accent" : "secondary"} label={always ? `Allow ${q.pattern ?? q.subject} in all profiles` : "Always allow"} a11y={always ? `Confirm: always allow ${q.pattern} for the ${q.role} in all profiles` : `Always allow: ${q.pattern}`} disabled={!!busy}
+                onPress={() => {
+                  if (!always) return setConfirm(it.key);
+                  setConfirm(null);
+                  void p.a.act(it.key, () => respond({ repo: p.repo, run: q.run, request: q.request, answer: "always" }), `Allowed for ${q.role} in all profiles`);
+                }} />
+            )}
             {always ? <Btn kind="quiet" label="Cancel" a11y="Cancel" onPress={() => setConfirm(null)} /> : null}
           </>)}
         </Row>
