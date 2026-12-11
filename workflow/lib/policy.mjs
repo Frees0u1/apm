@@ -202,19 +202,26 @@ export function denyCovers(rule, dir, home) {
 // A rule that matches everything in its namespace: never allowed.
 export const isWildcard = (rule) => /^[A-Za-z_]+\(\s*[*/]*\s*(:\*)?\s*\)$/.test(rule) || rule === "Bash";
 
-// The rule grammar of the tool-rule providers (spec: permissions.md section 3). Claude Code matches every file read
-// against Read(path) and every file write (Write, MultiEdit, NotebookEdit included) against Edit(path) rules only; a
-// path on any other tool never matches. CodeBuddy Code's documentation gives no narrower list, so it keeps every file tool.
-const KNOWN_TOOLS = ["Read", "Edit", "Write", "MultiEdit", "NotebookEdit", "NotebookRead", "Grep", "Glob", "LS", "Bash", "BashOutput", "KillShell", "WebFetch", "WebSearch", "Task", "Skill", "SlashCommand", "TodoWrite"];
-const PATH_TOOLS = { claude: ["Read", "Edit"], codebuddy: ["Read", "Edit", "Write", "MultiEdit", "NotebookEdit"] };
-// Tools whose argument is not a path and not a command: free text (a URL pattern, a skill or agent name).
-const FREE_ARG_TOOLS = ["WebFetch", "WebSearch", "Task", "Skill", "SlashCommand"];
+// The rule grammar of the tool-rule providers (spec: permissions.md section 3). Claude Code and CodeBuddy Code match every
+// file read (Read, Grep, Glob, LS) against Read(path) rules and every file write (Write, MultiEdit, NotebookEdit) against
+// Edit(path) rules only; a path on any other tool never matches. Tool names: Claude Code's tools reference
+// (https://code.claude.com/docs/en/tools-reference), plus the older names the kit and CodeBuddy still use.
+const KNOWN_TOOLS = [
+  "Agent", "AskUserQuestion", "Bash", "Edit", "EnterPlanMode", "EnterWorktree", "ExitPlanMode", "ExitWorktree", "Glob", "Grep", "LSP", "Monitor",
+  "NotebookEdit", "PowerShell", "Read", "Skill", "TodoWrite", "WebFetch", "WebSearch", "Write",
+  "LS", "MultiEdit", "Task", "BashOutput", "KillShell", "SlashCommand",
+];
+const PATH_TOOLS = ["Read", "Edit"];
+// A path rule on these tools never matches: the tool whose path rule covers it instead.
+const PATH_TWIN = { Write: "Edit", MultiEdit: "Edit", NotebookEdit: "Edit", Grep: "Read", Glob: "Read", LS: "Read", LSP: "Read" };
+// Tools whose argument is not a path: free text (a URL pattern, a skill or agent name) or a command.
+const FREE_ARG_TOOLS = ["WebFetch", "WebSearch", "Task", "Agent", "Skill", "SlashCommand", "PowerShell", "Monitor"];
 const ABSOLUTE_ROOT = /^\/(Users|home|root|tmp|var|private|opt|usr|etc|mnt|Volumes|[A-Za-z]:)(\/|$)/;
 
-// Whether a rule is a path rule on a tool the provider does not match by path (`Write(~/x/**)` for Claude).
-const offPathTool = (provider, rule) => {
-  const m = /^([A-Za-z_]\w*)\(.+\)$/s.exec(rule);
-  return Boolean(m) && KNOWN_TOOLS.includes(m[1]) && !["Bash", ...FREE_ARG_TOOLS].includes(m[1]) && !PATH_TOOLS[provider].includes(m[1]);
+// The Read or Edit rule that stands in for a path rule on a tool the providers do not match by path (null for any other rule).
+const twinOf = (rule) => {
+  const m = /^([A-Za-z_]\w*)(\(.+\))$/s.exec(rule);
+  return m && PATH_TWIN[m[1]] ? `${PATH_TWIN[m[1]]}${m[2]}` : null;
 };
 
 // The problems of one compiled tool rule ([] when the provider reads it as written).
@@ -230,17 +237,17 @@ function ruleProblems(provider, rule) {
     const at = arg.indexOf(":*");
     return at !== -1 && at !== arg.length - 2 ? [`rule ${rule}: :* is the prefix wildcard and must end the Bash rule`] : [];
   }
-  if (!PATH_TOOLS[provider].includes(tool)) return [`rule ${rule}: ${provider} does not match a path on ${tool} (use ${PATH_TOOLS[provider].includes("Edit") ? "Edit(path)" : "a path tool"})`];
+  if (!PATH_TOOLS.includes(tool)) return [`rule ${rule}: ${provider} does not match a path on ${tool} (use ${PATH_TWIN[tool] ?? "Read or Edit"}(path))`];
   if (arg === "") return [`rule ${rule} has an empty path`];
   if (arg.startsWith("~") && !arg.startsWith("~/")) return [`rule ${rule}: a home path starts with ~/`];
-  if (ABSOLUTE_ROOT.test(arg) && !arg.startsWith("//")) return [`rule ${rule}: /path is relative to the project, an absolute path starts with //`];
+  if (ABSOLUTE_ROOT.test(arg) && !arg.startsWith("//")) return [`rule ${rule}: /path is relative to the settings source, an absolute path starts with //`];
   return [];
 }
 
 // Checks every allow, ask and deny rule of a compiled { permissions } settings object against the provider's rule
 // grammar. Returns the problems as strings ([] when every rule means what it says).
 export function validateRules(provider, settings) {
-  if (!PATH_TOOLS[provider]) return [];
+  if (provider !== "claude" && provider !== "codebuddy") return [];
   const out = [];
   for (const list of ["allow", "ask", "deny"])
     for (const rule of settings?.permissions?.[list] ?? []) for (const p of ruleProblems(provider, rule)) out.push(`${list} ${p}`);
@@ -293,12 +300,13 @@ export function compile(config, role, provider, vars = {}) {
   const apmRule = (c) => (provider === "agy" ? `command(apm-flow ${c})` : `Bash(apm-flow ${c}:*)`);
   const allowRaw = [...known.flatMap((c) => table[c] || []), ...apm.allow.filter((c) => provider === "agy" || !BROKER_JUDGED_APM.includes(c)).map(apmRule)];
   const denyRaw = [...(provider === "agy" ? [...AGY_TIER0_DENY, ...(role === "overseer" ? [] : AGY_APPROVE_WORK_DENY)] : TIER0_TOOL_DENY), ...(provider === "agy" ? [] : Object.entries(TOOL_DENY).filter(([c]) => !known.includes(c)).flatMap(([, r]) => r)), ...apm.deny.map(apmRule)];
-  // Claude Code matches every file write (Write, MultiEdit and NotebookEdit included) against Edit(path) rules only: a
-  // path rule on another tool never matches and warns at every start (#380). Such a rule is dropped when the Edit(path)
-  // rule on the same path stays in the same list, so no protection is lost; without a twin it stays and validateRules flags it.
+  // Claude Code and CodeBuddy match file writes (Write, MultiEdit, NotebookEdit) against Edit(path) rules and file reads
+  // (Grep, Glob, LS) against Read(path) rules only: a path rule on another tool never matches and warns at every start
+  // (#380). Such a rule is dropped when its Edit or Read twin on the same path stays in the same list, so no protection is
+  // lost; without a twin it stays and validateRules flags it.
   const keptIn = (list) => (r) => {
-    if (provider !== "claude" || !offPathTool(provider, r)) return true;
-    return !list.includes(`Edit${r.slice(r.indexOf("("))}`);
+    const twin = twinOf(r);
+    return !twin || !list.includes(twin);
   };
   const allow = [...new Set(allowRaw.filter(keptIn(allowRaw)).map((r) => fill(r, vars)).filter(Boolean))];
   const deny = [];
