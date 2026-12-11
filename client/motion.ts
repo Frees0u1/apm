@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, Animated, Easing, Platform } from "react-native";
 import { EXIT_BEZIER, PRESS_SCALE, VIEW_SHIFT, countPops, enterStart, exitMs, reduced, spring, viewDirection, type Feel } from "./motion-tokens";
 
@@ -91,7 +91,8 @@ export function useViewEnter<T extends string>(viewKey: T, order: readonly T[], 
   const progress = useAnimatedValue(1);
   const side = useAnimatedValue(0);
   const last = useRef<T>(viewKey);
-  useEffect(() => {
+  // A layout effect, so the new view never paints one frame at rest before it starts from its offset.
+  useLayoutEffect(() => {
     const from = last.current;
     last.current = viewKey;
     if (from === viewKey) return;
