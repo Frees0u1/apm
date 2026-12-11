@@ -42,3 +42,9 @@ export const tabStep = (count: number, index: number, key: string): number | nul
     : key === "Home" ? 0
     : key === "End" ? count - 1
     : null;
+
+// The board's two surfaces (docs/design.md "Design direction", Color): the canvas columns sit on and the cards one step up.
+// A light theme draws the canvas on surface2 and the cards on surface0; a dark one the canvas on surface0 and the cards on surface1.
+export function boardSurfaces(c: { surface0: string; surface1: string; surface2: string }): { canvas: string; card: string } {
+  return isDarkSurface(c.surface0) ? { canvas: c.surface0, card: c.surface1 } : { canvas: c.surface2, card: c.surface0 };
+}

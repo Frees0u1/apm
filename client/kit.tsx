@@ -8,7 +8,7 @@ import { GH_SIGNED_OUT } from "../shared/contracts";
 import { errorText } from "./format";
 import { reduced, springTo, useAnimatedValue, useCountPop, useEnter, usePressScale } from "./motion";
 import { hoverStep } from "./tint";
-import { radius, space, tabStep, TABULAR, type } from "./tokens";
+import { lift, radius, space, tabStep, TABULAR, type } from "./tokens";
 
 export type C = PluginScreenProps["theme"]["colors"];
 // multi: several repositories are on the boards, so cards name their repository.
@@ -120,19 +120,19 @@ export function Sheet(p: { title: string; open: boolean; onOpenChange(open: bool
 }
 
 export function Btn(p: {
-  kind: "quiet" | "secondary" | "accent" | "primary" | "warning"; label: ReactNode; a11y: string; onPress(): void;
+  kind: "quiet" | "secondary" | "accent" | "primary" | "warning" | "danger"; label: ReactNode; a11y: string; onPress(): void;
   icon?: string; iconRight?: string; disabled?: boolean; full?: boolean; expanded?: boolean;
 }) {
   const { c, touch } = useUi();
-  const fg = p.kind === "accent" ? c.accentForeground : p.kind === "primary" ? c.surface0 : p.kind === "warning" ? c.statusWarning : p.kind === "quiet" ? c.foregroundMuted : c.foreground;
+  const fg = p.kind === "accent" ? c.accentForeground : p.kind === "primary" ? c.surface0 : p.kind === "warning" ? c.statusWarning : p.kind === "danger" ? c.statusDanger : p.kind === "quiet" ? c.foregroundMuted : c.foreground;
   return (
     <Press accessibilityRole="button" accessibilityLabel={p.a11y} aria-expanded={p.expanded} disabled={p.disabled} onPress={p.onPress}
       hitSlop={touch ? undefined : 2}
       style={{
         minHeight: touch || p.full ? 44 : 32, paddingHorizontal: p.kind === "quiet" ? space[2] : space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center",
         justifyContent: "center", gap: 6, alignSelf: p.full ? "stretch" : undefined,
-        borderWidth: p.kind === "warning" ? 1 : 0, borderColor: p.kind === "warning" ? c.statusWarning : "transparent",
-        backgroundColor: p.kind === "accent" ? c.accent : p.kind === "primary" ? c.foreground : p.kind === "secondary" || p.kind === "warning" ? c.surface2 : "transparent",
+        borderWidth: p.kind === "warning" || p.kind === "danger" ? 1 : 0, borderColor: p.kind === "warning" ? c.statusWarning : p.kind === "danger" ? c.statusDanger : "transparent",
+        backgroundColor: p.kind === "accent" ? c.accent : p.kind === "primary" ? c.foreground : p.kind === "secondary" || p.kind === "warning" || p.kind === "danger" ? c.surface2 : "transparent",
       }}>
       {p.icon ? <Icon name={p.icon} size={14} color={fg} /> : null}
       <Text style={{ fontSize: type.body.fontSize, fontWeight: p.kind === "quiet" ? "500" : "600", color: fg }}>{p.label}</Text>
@@ -200,13 +200,15 @@ export function InlineError({ text, onRetry }: { text: string; onRetry?(): void 
 }
 
 // A small label with a count, a state dot or a check: tags, filters, status. `selected` fills it.
-export function Chip(p: { label: string; dot?: string; check?: boolean; count?: number; selected?: boolean }) {
+// `icon` (an icon name) and `tone` (a status color) make a result chip: the icon and the word carry the meaning, the color only backs it.
+export function Chip(p: { label: string; dot?: string; check?: boolean; count?: number; selected?: boolean; icon?: string; tone?: string }) {
   const { c } = useUi();
-  const fg = p.selected ? c.surface0 : c.foreground;
+  const fg = p.selected ? c.surface0 : p.tone ?? c.foreground;
   return (
     <View style={{ height: 20, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: space[2], borderRadius: radius.pill, borderWidth: 1, borderColor: p.selected ? "transparent" : c.border, backgroundColor: p.selected ? c.foreground : c.surface2 }}>
       {p.dot ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: p.dot }} /> : null}
       {p.check ? <Icon name="Check" size={11} color={fg} /> : null}
+      {p.icon ? <Icon name={p.icon} size={11} color={fg} /> : null}
       <Text style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: fg }}>{p.label}</Text>
       {p.count !== undefined ? <Text style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: p.selected ? fg : c.foregroundMuted, fontVariant: TABULAR }}>{p.count}</Text> : null}
     </View>
@@ -321,12 +323,21 @@ export function Tabs<T extends string>(p: { options: { value: T; label: string; 
   );
 }
 
-export function Card({ children, outlined }: { children: ReactNode; outlined?: boolean }) {
+// board: a card of the Tasks and Reviews boards. More room (12 x 14, gap 10), and on web the lift shadow with a 1 px rise while hovered.
+// The wrapper is not a control (no role, not focusable): the title link and the buttons inside are.
+export function Card({ children, outlined, board }: { children: ReactNode; outlined?: boolean; board?: boolean }) {
   const { c } = useUi();
+  const border = outlined ? 2 : 1;
+  const box: ViewStyle = board
+    ? { backgroundColor: c.surface1, borderRadius: radius.card, borderWidth: border, borderColor: outlined ? c.accent : c.border, paddingVertical: space[3] + 1 - border, paddingHorizontal: 15 - border, gap: 10 }
+    : { backgroundColor: c.surface1, borderRadius: radius.card, borderWidth: border, borderColor: outlined ? c.accent : c.border, padding: outlined ? 11 : space[3], gap: space[2] };
+  if (!board) return <View style={box}>{children}</View>;
+  // Native has no hover: a plain View. On web the Pressable only reports hover; "inherit" keeps the drag cursor of the Draggable around it.
+  if (Platform.OS !== "web") return <View style={box}>{children}</View>;
   return (
-    <View style={{ backgroundColor: c.surface1, borderRadius: radius.card, borderWidth: outlined ? 2 : 1, borderColor: outlined ? c.accent : c.border, padding: outlined ? 11 : space[3], gap: space[2] }}>
+    <Pressable accessible={false} focusable={false} style={(s) => [box, { cursor: "inherit" } as unknown as ViewStyle, (s as PressState).hovered ? { ...lift(c.surface0), transform: [{ translateY: -1 }] } : null]}>
       {children}
-    </View>
+    </Pressable>
   );
 }
 

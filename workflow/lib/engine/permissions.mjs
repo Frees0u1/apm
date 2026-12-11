@@ -147,7 +147,8 @@ export async function answerPermission(engine, run, requestId, answer, { by, bac
   if (!r) throw Object.assign(new Error(`no run ${run}`), { code: "NO_RUN" });
   if (r.permissions?.[requestId] !== "pending") throw Object.assign(new Error(`run ${run} has no pending request ${requestId}`), { code: "NOT_PENDING" });
   const ask = r.asks?.[requestId] ?? null;
-  const grant = answer === "always" ? alwaysAllow(engine, { run }, { id: requestId }, { by, pattern: ask?.pattern ?? null }) : null;
+  // A script-like command has no pattern (patternFor returns null): "always" is answered once and no grant is written.
+  const grant = answer === "always" && ask?.pattern !== null ? alwaysAllow(engine, { run }, { id: requestId }, { by, pattern: ask?.pattern ?? null }) : null;
   const response = answer === "deny" ? { behavior: "deny", message: `The maintainer (${by}) denied this. Say so in your report instead of working around it.` } : { behavior: "allow" };
   await backend.respondToPermission(r.backend, requestId, response);
   // Merged inside the run's mutex: a broker tick writing other requests meanwhile keeps them, and this answer.

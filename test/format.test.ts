@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { age, approvalConfirmation, enterChoice, errorText, firstLine, matchesRepo, neededPreview, stageOf } from "../client/format.ts";
+import { age, approvalConfirmation, enterChoice, errorText, firstLine, matchesRepo, neededPreview, reviewSections, stageOf } from "../client/format.ts";
 import { bodyExcerpt } from "../server/logic.ts";
 
 test("card age is compact and rounds down", () => {
@@ -144,4 +144,16 @@ test("approvalConfirmation: passing verdict, verdicts disabled, and draft design
     confirmA11y: "Accept design PR #135 at commit 3f9c1e2",
     actionKind: "accept",
   });
+});
+
+test("Reviews sections: Waits on you first, revise before working, empty sections left out", () => {
+  const pr = (id: number, column: "review" | "revise" | "working" | "merge") => ({ id, column });
+  const all = [pr(1, "merge"), pr(2, "working"), pr(3, "review"), pr(4, "revise"), pr(5, "review")];
+  const sections = reviewSections(all);
+  assert.deepEqual(sections.map((s) => s.title), ["Waits on you", "Agents revising", "Merging"]);
+  assert.deepEqual(sections[0].items.map((p) => p.id), [3, 5]);
+  assert.deepEqual(sections[1].items.map((p) => p.id), [4, 2]);
+  assert.deepEqual(sections[2].items.map((p) => p.id), [1]);
+  assert.deepEqual(reviewSections([pr(1, "working")]).map((s) => s.key), ["revising"]);
+  assert.deepEqual(reviewSections([]), []);
 });

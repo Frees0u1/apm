@@ -5,7 +5,7 @@ import {
   TextInput, useToast,
 } from "@getpaseo/plugin/client/ui";
 import { type QueryClient, useIsFetching, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   ActivityIndicator, Animated, Platform, Pressable, RefreshControl, Text, View,
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
@@ -14,19 +14,22 @@ import {
   acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, moveIssue, prSummary, repoName,
   repoFormats, repoWorkflows, requestProviders, runGet, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, webhookDirty, webhookNewSecret, webhookScopes, webhookSetupCommand, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type RepoEngineSnapshot, type Settings, type StatsWindow,
 } from "../shared/contracts";
+import { applied, prActKey, type PrAct, type PrList } from "./prAction";
 import { alreadyRunningDescription, waitForRunAgent, type AlreadyRunningTarget } from "./startWorkFlow";
 import { Draggable, DropZone } from "./dnd";
-import { useAnimatedValue, useReduceMotion, useViewEnter } from "./motion";
-import { Banner, Btn, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, Tabs, TABULAR, UiContext, useUi, type Ui, Press, Card, Skeleton } from "./kit";
+import { reduced, springTo, useAnimatedValue, useEnter, useReduceMotion, useViewEnter } from "./motion";
+import { Banner, Btn, Chip, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, Tabs, TABULAR, UiContext, useUi, type Ui, Press, Card, Skeleton } from "./kit";
 import { ApmView, EngineChip, useCollapsed, useRepoEngineSnapshot, type ApmTab } from "./Apm";
 import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
+
 import { cleanCheckouts, PrAgents, refreshStats, StatsSettings, StatsView, usePrAgents } from "./Stats";
 import { NewRequestButton, RequestFab, RequestsIndicator, RequestsProvider, useRequests } from "./Requests";
-import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededPreview, stageOf } from "./format";
+import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededPreview, reviewSections, stageOf } from "./format";
 import { progressDetail, progressParts } from "../shared/progress";
 import { ApmBrandMark, ApmLockup } from "./brand";
-import { space, type } from "./tokens";
-import { boardFamilies, cachedTone, columnFamily, MANUAL_FAMILY, stateFamily, type Family, type Tone } from "./tint";
+import { boardFamilies, cachedTone, hoverStep, isDarkSurface, MANUAL_FAMILY, mutedOn, parse, stateFamily, type Family, type Tone } from "./tint";
+import { columnTitle, stateIcon, stateShape, type StateShape } from "./state-icon";
+import { boardSurfaces, radius, space, type } from "./tokens";
 
 type BoardView = "tasks" | "reviews" | "stats" | "apm";
 // The tab order: a view enters from the side of the tab that was chosen (the settings page is not a tab, so it fades in).
@@ -51,7 +54,16 @@ function useIssues() {
 function usePrs(enabled = true, ms?: number) {
   const list = useRpc(boardPrs);
   const every = useRefreshMs();
-  return useQuery({ queryKey: ["apm", "prs"], queryFn: () => list({}), refetchInterval: ms ?? every, staleTime: LIST_STALE_MS, enabled });
+  // What the user just did is laid over the server's list until the server shows it (client/prAction.ts).
+  const version = useSyncExternalStore(applied.subscribe, applied.version);
+  const select = useCallback((d: PrList) => applied.overlay(d), [version]); // eslint-disable-line react-hooks/exhaustive-deps -- re-selects when a record is added or dropped
+  const q = useQuery({ queryKey: ["apm", "prs"], queryFn: () => list({}), refetchInterval: ms ?? every, staleTime: LIST_STALE_MS, enabled, select });
+  const qc = useQueryClient();
+  useEffect(() => {
+    const raw = qc.getQueryData<PrList>(["apm", "prs"]);
+    if (raw) applied.settle(raw);
+  }, [qc, q.dataUpdatedAt]);
+  return q;
 }
 
 // One-time import of the pre-0.2.0 settings file. Runs once per host; legacyImported stops it for good.
@@ -78,7 +90,8 @@ const ReposContext = createContext<string[]>([]);
 // Opens the APM panel on a repository, optionally opening a specific run's sheet (docs/design.md 9.2, issue #191).
 const OpenApmContext = createContext<(repo: string, runId?: string) => void>(() => {});
 // Opens the Reviews view focused on a PR (expanding its summary) from a Tasks card's Review / Review design button.
-const FocusPrContext = createContext<{ key: string; nonce: number } | null>(null);
+// consume clears the request once the Reviews list has opened it.
+const FocusPrContext = createContext<{ focus: { key: string; nonce: number } | null; consume(): void }>({ focus: null, consume: () => {} });
 
 export function ApmScreen({ theme, layout, params, navigation }: PluginScreenProps) {
   const reduceMotion = useReduceMotion();
@@ -110,6 +123,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const [apmTab, setApmTab] = useState<ApmTab>("status");
   const [apmRun, setApmRun] = useState<{ run: string; nonce: number } | null>(null);
   const [focusPr, setFocusPr] = useState<{ key: string; nonce: number } | null>(null);
+  const focusValue = useMemo(() => ({ focus: focusPr, consume: () => setFocusPr(null) }), [focusPr]);
   const openApm = (repo: string, runId?: string) => {
     setApmRepo(repo);
     setApmTab("status");
@@ -123,7 +137,6 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     setSettingsOpen(false);
     if (pr) {
       const k = keyOf(pr);
-      setPicked((p) => ({ ...p, reviews: pr.column }));
       setHighlight(k);
       setFocusPr((prev) => ({ key: k, nonce: (prev?.nonce ?? 0) + 1 }));
     }
@@ -173,7 +186,9 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   }, [highlight]);
   // Screen params from a notification or the command center: issue (+repo), preview, requests, compose.
   const paramKey = JSON.stringify(params ?? {});
+  // A navigation command from outside: showIssue also invalidates a query, which must not run during render, so this stays an effect.
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- applies a one-shot navigation command (params) that arrives from outside; it cannot be derived from state
     if (params?.issue && params.repo) showIssue(params.repo, Number(params.issue));
     if (params?.preview) setCompose((x) => ({ ...x, preview: { id: params.preview!, nonce: (x.preview?.nonce ?? 0) + 1 } }));
     else if (params?.requests) setCompose((x) => ({ ...x, list: x.list + 1 }));
@@ -205,13 +220,13 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
           <LiveContext.Provider value={live}>
           <ReposContext.Provider value={repos}>
           <OpenApmContext.Provider value={openApm}>
-          <FocusPrContext.Provider value={focusPr}>
+          <FocusPrContext.Provider value={focusValue}>
           <Animated.View style={[{ flex: 1 }, enter]}>
           {settingsOpen ? <SettingsView data={data} onRetry={retry} onDone={() => setSettingsOpen(false)} />
             : view === "tasks" ? <TaskBoard picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} />
             : view === "stats" ? <StatsView repos={repos} window={statsWindow} onWindow={setStatsWindow} repo={statsRepo} onRepo={setStatsRepo} onOpenSettings={() => setSettingsOpen(true)} />
             : view === "apm" ? <ApmView repos={repos} repo={repos.includes(apmRepo) ? apmRepo : repos[0]} onRepo={setApmRepo} tab={apmTab} onTab={setApmTab} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} onOpenReviews={() => setView("reviews")} />
-            : <ReviewBoard q={prs} picked={picked.reviews} onPick={pick} openAgent={openAgent} />}
+            : <ReviewBoard q={prs} openAgent={openAgent} />}
           </Animated.View>
           </FocusPrContext.Provider>
           </OpenApmContext.Provider>
@@ -301,17 +316,15 @@ function RepoEngineSub({ repo, onUpdate }: { repo: string; onUpdate(repo: string
 function RepoEnginesProvider({ repos, children }: { repos: string[]; children: ReactNode }) {
   const [map, setMap] = useState<Map<string, RepoEngineSnapshot>>(() => new Map());
   const repoKey = repos.map((r) => r.toLowerCase()).join("\0");
-  useEffect(() => {
-    const keep = new Set(repoKey ? repoKey.split("\0") : []);
-    setMap((prev) => {
-      let stale = false;
-      for (const k of prev.keys()) if (!keep.has(k)) { stale = true; break; }
-      if (!stale) return prev;
-      const next = new Map<string, RepoEngineSnapshot>();
-      for (const [k, v] of prev) if (keep.has(k)) next.set(k, v);
-      return next;
-    });
-  }, [repoKey]);
+  // Snapshots of repositories that left the list are dropped (adjusted during render).
+  const keep = new Set(repoKey ? repoKey.split("\0") : []);
+  let stale = false;
+  for (const k of map.keys()) if (!keep.has(k)) { stale = true; break; }
+  if (stale) {
+    const next = new Map<string, RepoEngineSnapshot>();
+    for (const [k, v] of map) if (keep.has(k)) next.set(k, v);
+    setMap(next);
+  }
   const onUpdate = useMemo(() => (repo: string, snap: RepoEngineSnapshot) => {
     const k = repo.toLowerCase();
     setMap((prev) => {
@@ -351,7 +364,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
   const [pickingKey, setPicking] = useState<string | null>(null);
   const picking = q.data?.issues.find((i) => keyOf(i) === pickingKey) ?? null;
   // An issue gone from a refresh closes the sheet for good, so it does not reopen when the issue comes back.
-  useEffect(() => { if (pickingKey && q.data && !picking) setPicking(null); }, [pickingKey, q.data, picking]);
+  if (pickingKey && q.data && !picking) setPicking(null);
   const [detail, setDetail] = useState<string | null>(null); // key of the blocked issue whose sheet is open
   const [blocking, setBlocking] = useState<{ repo: string; number: number; from: string | null } | null>(null);
   const [alreadyRunning, setAlreadyRunning] = useState<AlreadyRunningTarget | null>(null);
@@ -455,7 +468,8 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
       <Board
         noun="issues" width={272} query={q} picked={picked} onPick={onPick}
         cols={columns.map(([state, items]) => ({
-          key: state, title: state === NONE ? "No state" : state, items, family: families.get(state) ?? null,
+          key: state, title: state === NONE ? "No state" : columnTitle(state), name: state === NONE ? "No state" : state, items, family: families.get(state) ?? null,
+          shape: stateShape(state === NONE ? null : state, blockedLabels),
           // A state the repository's workflow lacks is not a cell there (No state is in every repository).
           has: (repo: string) => {
             const own = q.data?.repoStates[repo] ?? states;
@@ -473,7 +487,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
           },
         }))}
         render={(i: Issue) => (
-          <IssueCard issue={i} states={statesOf(i)} stage={issueStage(i.state, statesOf(i))} working={i.state !== null && columnOf(i.state, statesOf(i)) === "Working"} blocked={!!blocked && i.state === blocked}
+          <IssueCard issue={i} icon={{ shape: stateShape(i.state === null ? null : columnOf(i.state, statesOf(i)), blockedLabels), family: i.state === null ? null : families.get(columnOf(i.state, statesOf(i))) ?? null, label: i.state === null ? "No state" : columnTitle(columnOf(i.state, statesOf(i))) }} states={statesOf(i)} stage={issueStage(i.state, statesOf(i))} working={i.state !== null && columnOf(i.state, statesOf(i)) === "Working"} blocked={!!blocked && i.state === blocked}
             moving={moving.includes(keyOf(i))} starting={starting.includes(keyOf(i))} togglingManual={togglingManual.includes(keyOf(i))} prs={prs} openAgent={openAgent}
             onMove={() => setPicking(keyOf(i))} onReady={() => moveTo(keyOf(i), "PendingPick")} onStart={() => startMut.mutate({ repo: i.repo, issue: i.number })}
             onToggleManual={() => manualMut.mutate({ repo: i.repo, number: i.number, manual: !i.manual })} onOpenBlocked={() => setDetail(keyOf(i))} onOpenReview={onOpenReview}
@@ -483,7 +497,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
       <Sheet title={picking ? `Move #${picking.number}` : "Move"} open={!!picking} onOpenChange={(o) => { if (!o) setPicking(null); }} contentContainerStyle={{ padding: 8, gap: 0 }}>
           {/* Every column in board order; the card's state is checked, and steps the state machine forbids are disabled. */}
           {picking ? cols.map((s) => (
-            <PickRow key={s} label={s} current={picking.state === s} disabled={!canMoveTo(picking.state, s, statesOf(picking))}
+            <PickRow key={s} label={columnTitle(s)} current={picking.state === s} disabled={!canMoveTo(picking.state, s, statesOf(picking))}
               onPress={() => { const k = keyOf(picking); setPicking(null); moveTo(k, s); }} />
           )) : null}
       </Sheet>
@@ -522,11 +536,15 @@ function BlockDialog({ target, onClose, submit }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [resets, setResets] = useState(0);
-  useEffect(() => {
-    if (number !== null) return;
-    setReason(""); setNeeded(""); setBusy(false); setError(null);
-    setResets((n) => n + 1); // remount the uncontrolled fields empty for the next open
-  }, [number]);
+  // Closing the sheet clears it (adjusted during render when `number` becomes null).
+  const [seenNumber, setSeenNumber] = useState(number);
+  if (seenNumber !== number) {
+    setSeenNumber(number);
+    if (number === null) {
+      setReason(""); setNeeded(""); setBusy(false); setError(null);
+      setResets((n) => n + 1); // remount the uncontrolled fields empty for the next open
+    }
+  }
   const go = () => {
     if (!reason.trim() || !needed.trim()) return setError("Fill in both fields");
     setBusy(true);
@@ -566,11 +584,16 @@ function AlreadyRunningDialog({ target, openAgent, onClose }: {
   const abortRef = useRef<AbortController | null>(null);
   const targetKey = target ? `${target.repo}\0${target.issue}\0${target.run ?? ""}` : null;
 
+  // A new target starts clean (adjusted during render).
+  const [seenTarget, setSeenTarget] = useState(targetKey);
+  if (seenTarget !== targetKey) {
+    setSeenTarget(targetKey);
+    setWaiting(false);
+    setFallbackNote(null);
+  }
   useEffect(() => {
     abortRef.current?.abort();
     abortRef.current = null;
-    setWaiting(false);
-    setFallbackNote(null);
     return () => {
       abortRef.current?.abort();
       abortRef.current = null;
@@ -581,6 +604,7 @@ function AlreadyRunningDialog({ target, openAgent, onClose }: {
     if (!target || !waiting || !resolvedAgentId) return;
     abortRef.current?.abort();
     abortRef.current = null;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reacts to the engine snapshot delivering the agent id: waiting must clear in the same pass that navigates away
     setWaiting(false);
     onClose();
     if (openAgent) openAgent(resolvedAgentId);
@@ -687,7 +711,7 @@ function Multiline({ label, initial, onChange, hideLabel, mono, minHeight = 88, 
 }
 
 function IssueCard(p: {
-  issue: Issue; states: string[]; stage: string | null; working: boolean; blocked: boolean; moving: boolean; starting: boolean; togglingManual: boolean;
+  issue: Issue; icon: { shape: StateShape; family: Family | null; label: string }; states: string[]; stage: string | null; working: boolean; blocked: boolean; moving: boolean; starting: boolean; togglingManual: boolean;
   prs: Pr[]; openAgent?: (agentId: string) => void;
   onMove(): void; onReady(): void; onStart(): void; onToggleManual(): void; onOpenBlocked(): void; onOpenReview(pr: Pr | null): void; onDragStart(): void; onDragEnd(): void;
 }) {
@@ -706,6 +730,8 @@ function IssueCard(p: {
       ? `${action.label} #${issue.number} disabled: ${disabledReason}`
       : `${action.label} #${issue.number}`
     : "";
+  // The one emphasised control: what waits on the maintainer (Review, Answer) is filled, Triage's Ready is outlined, the rest is quiet.
+  const emphasis = action?.kind === "review" || action?.kind === "review-design" || action?.kind === "answer" ? "filled" : action?.kind === "ready" ? "outline" : "quiet";
   const onPrimary = () => {
     if (!action || primaryDisabled) return;
     switch (action.kind) {
@@ -739,38 +765,33 @@ function IssueCard(p: {
   };
   const manualLabel = issue.manual ? "Hand back" : "Take over";
   const manualTitle = issue.manual ? "Hand back to APM" : "Take over manually";
+  const quiet = { height: 24, paddingHorizontal: space[2], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: 4 } as const;
   return (
-    <Draggable id={keyOf(issue)}onStart={p.onDragStart} onEnd={p.onDragEnd}>
-      <Card outlined={highlight === keyOf(issue)}>
-        <TitleLink title={issue.title} url={issue.url} label={`Open issue ${refOf(issue, multi)}`} />
-        {issue.manual || issue.chips.shown.length || issue.chips.more.length ? (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-            {issue.manual ? <ManualBadge /> : null}
-            <IssueChips chips={issue.chips} />
-          </View>
-        ) : null}
+    <Draggable id={keyOf(issue)} onStart={p.onDragStart} onEnd={p.onDragEnd}>
+      <Card board outlined={highlight === keyOf(issue)}>
+        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space[2] }}>
+          <View style={{ paddingTop: 2 }}><StateMark shape={p.icon.shape} family={p.icon.family} label={p.icon.label} /></View>
+          <View style={{ flex: 1 }}><TitleLink title={issue.title} url={issue.url} label={`Open issue ${refOf(issue, multi)}`} /></View>
+        </View>
+        <IssueTags issue={issue} />
         {p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, minHeight: 24 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2], minHeight: 24 }}>
+          <Meta shrink label={`${refOf(issue, multi)}, updated ${age(issue.updatedAt)} ago`}>#{issue.number}</Meta>
           {stage ? <StageChip label={stage} /> : null}
-          <Meta shrink label={`${refOf(issue, multi)}, updated ${age(issue.updatedAt)} ago`}>#{issue.number} · {age(issue.updatedAt)}</Meta>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: compact ? 10 : 8, marginLeft: "auto" }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: compact ? 10 : space[2], marginLeft: "auto" }}>
             <AgentRow item={issue} refText={refOf(issue, multi)} activeOnly={!p.working} />
             <Press accessibilityRole="button" accessibilityLabel={`${manualTitle} #${issue.number}`} disabled={p.togglingManual} onPress={p.onToggleManual}
               title={manualTitle}
               hitSlop={compact ? 10 : 6}
-              style={{
-                height: 24, paddingHorizontal: 6, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 4,
-              }}>
+              style={quiet}>
               <Icon name="Hand" size={12} color={c.foregroundMuted} />
-              <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{p.togglingManual ? "Saving…" : manualLabel}</Text>
+              <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{p.togglingManual ? "Saving…" : manualLabel}</Text>
             </Press>
             {p.moving ? <Meta>Moving…</Meta> : (
               <Press accessibilityRole="button" accessibilityLabel={`Move #${issue.number}`} onPress={p.onMove}
                 hitSlop={compact ? 10 : 6}
-                style={{
-                  height: 24, paddingHorizontal: 6, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 2,
-                }}>
-                <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>Move</Text>
+                style={{ ...quiet, gap: 2 }}>
+                <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Move</Text>
                 <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
               </Press>
             )}
@@ -779,40 +800,33 @@ function IssueCard(p: {
                 disabled={primaryDisabled} onPress={onPrimary} hitSlop={compact ? 6 : 4}
                 title={disabledReason ?? undefined}
                 style={{
-                  height: compact ? 32 : 24, paddingHorizontal: compact ? 12 : 10, borderRadius: 6, flexDirection: "row", alignItems: "center", justifyContent: "center",
-                  backgroundColor: c.foreground,
+                  height: compact ? 32 : 24, paddingHorizontal: compact ? space[3] : 10, borderRadius: radius.control, flexDirection: "row", alignItems: "center", justifyContent: "center",
+                  backgroundColor: emphasis === "filled" ? c.foreground : "transparent",
+                  borderWidth: emphasis === "outline" ? 1 : 0, borderColor: c.foregroundMuted,
                 }}>
-                <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: "600", color: c.surface0 }}>{primaryLabel}</Text>
+                <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: emphasis === "quiet" ? "500" : "600", color: emphasis === "filled" ? c.surface0 : c.foreground }}>{primaryLabel}</Text>
               </Press>
             ) : null}
           </View>
         </View>
         {disabledReason ? (
-          <Text numberOfLines={2} style={{ fontSize: 11, lineHeight: 15, color: c.foregroundMuted }}>{disabledReason}</Text>
+          <Text numberOfLines={2} style={{ fontSize: type.caption.fontSize, lineHeight: 15, color: c.foregroundMuted }}>{disabledReason}</Text>
         ) : null}
       </Card>
     </Draggable>
   );
 }
 
-// Priority, size, issue type and mode (shared/chips.ts): a wrapping row of small chips under the title, the first two
-// priorities in the status colors (already readable in the column's tone), the rest outlined; "+N" names what is left.
-function IssueChips({ chips }: { chips: Issue["chips"] }) {
-  const { c } = useUi();
-  const { shown } = chips, more = chips.more.length;
-  if (!shown.length && !more) return null;
+// The tags under the title (docs/design.md "Design direction", Copy): only what changes how the maintainer reads the card,
+// the two highest priorities and Design, then Manual. Size, issue type and the rest of the labels stay off the card.
+function IssueTags({ issue }: { issue: Issue }) {
+  const tags = [...issue.chips.shown, ...issue.chips.more].filter((x) => (x.kind === "priority" && x.emphasis !== null) || (x.kind === "mode" && x.text === "Design"));
+  if (!issue.manual && !tags.length) return null;
   return (
-    <View accessible accessibilityLabel={[...shown, ...chips.more].map((x) => `${x.kind} ${x.text}`).join(", ")}
+    <View accessible accessibilityLabel={[...tags.map((x) => `${x.kind} ${x.text}`), ...(issue.manual ? ["Manual mode: maintainer-managed"] : [])].join(", ")}
       style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-      {shown.map((x) => {
-        const color = x.emphasis === 0 ? c.statusDanger : x.emphasis === 1 ? c.statusWarning : c.foregroundMuted;
-        return (
-          <View key={`${x.kind}:${x.text}`} style={{ borderWidth: 1, borderColor: x.emphasis === null ? c.border : color, borderRadius: 4, paddingHorizontal: 6 }}>
-            <Text style={{ fontSize: 11, fontWeight: x.emphasis === null ? "500" : "600", lineHeight: 16, color }}>{x.text}</Text>
-          </View>
-        );
-      })}
-      {more ? <Text style={{ fontSize: 11, fontWeight: "500", lineHeight: 16, color: c.foregroundMuted }}>+{more}</Text> : null}
+      {issue.manual ? <ManualBadge /> : null}
+      {tags.map((x) => <Chip key={`${x.kind}:${x.text}`} label={x.text} />)}
     </View>
   );
 }
@@ -828,7 +842,7 @@ function BlockedPreview({ issue, onOpen }: { issue: Issue; onOpen(): void }) {
       }}>
       <View style={{ flex: 1, gap: 2 }}>
         {about ? <Text numberOfLines={1} style={{ fontSize: 12, lineHeight: 16, color: c.foregroundMuted }}>{about}</Text> : null}
-        <Text numberOfLines={2} style={{ fontSize: 13, lineHeight: 18, color: issue.blocker ? c.foreground : c.foregroundMuted }}>
+        <Text numberOfLines={2} style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: issue.blocker ? c.foreground : c.foregroundMuted }}>
           {issue.blocker ? neededPreview(issue.blocker.body) : "No reason given"}
         </Text>
       </View>
@@ -936,41 +950,228 @@ function BlockedSheet({ issue, onClose, setState }: {
   );
 }
 
-/* ---------- Reviews: to review, revise, working, pending merge (server/logic.ts prColumn) ---------- */
+/* ---------- Reviews: a list in sections, one row per PR, and a review sheet (docs/design.md 2.3, server/logic.ts prColumn) ---------- */
 
-const PR_TITLES: Record<Pr["column"], string> = { review: "To review", revise: "Revise", working: "Working", merge: "Pending merge" };
-// The verifier's verdict on the head (its Verdict:* label), shown on code reviews in To review and Revise: a shield
-// in the status color, named for screen readers and on hover. None in a repository without verdict labels.
+// The verifier's verdict on the head (its Verdict:* label), shown on code reviews: an icon and a word in the status
+// color, so it never reads from color alone. None in a repository without verdict labels.
 const VERDICTS = {
-  pass: { icon: "ShieldCheck", color: "statusSuccess", label: "Verification passed" },
-  fail: { icon: "ShieldX", color: "statusDanger", label: "Verification failed" },
-  none: { icon: "Shield", color: "foregroundMuted", label: "No verdict" },
+  pass: { icon: "ShieldCheck", color: "statusSuccess", text: "Pass", label: "Verification passed" },
+  fail: { icon: "ShieldX", color: "statusDanger", text: "Fail", label: "Verification failed" },
+  none: { icon: "Shield", color: "foregroundMuted", text: "None", label: "No verdict" },
 } as const;
 // Code reviews only: a design review (a draft, or an accepted design still labeled PendingDesign) has no verdict.
 const verdictShown = (pr: Pr) => !pr.draft && pr.state !== "PendingDesign" && (pr.column === "review" || pr.column === "revise");
-function ReviewBoard({ q, picked, onPick, openAgent }: { q: ReturnType<typeof usePrs>; picked?: string; onPick(k: string): void; openAgent?: (agentId: string) => void }) {
+// The maintainer can act on it: any design review, and code reviews except their own PRs in a repository that does not approve them with a comment.
+const canActOn = (pr: Pr) => pr.column === "review" && (pr.draft || !pr.mine || !!pr.selfApprove);
+
+// Wide rows: the grid the header and every row share. Compact rows drop Agent and Updated.
+const COL = { agent: 168, checks: 112, verdict: 96, updated: 52, action: 96 } as const;
+
+function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent?: (agentId: string) => void }) {
+  const { c, compact } = useUi();
   const prs = q.data?.prs ?? NO_PRS;
+  const { focus: focusPr, consume } = useContext(FocusPrContext);
+  const [sel, setSel] = useState<{ key: string; snapshot: Pr } | null>(null);
+  // The row the sheet is on, as the list has it now; the last copy seen stands in when the PR leaves the list
+  // (merged, or its repository failed to load). Then the sheet offers no action: the copy may be a stale head.
+  const listed = sel ? prs.find((p) => keyOf(p) === sel.key) ?? null : null;
+  const live = sel ? listed ?? sel.snapshot : null;
+  // Keep the last copy seen (adjusted during render, as the list changes).
+  if (listed && sel && listed !== sel.snapshot) setSel({ key: sel.key, snapshot: listed });
+  // A focus request (Review on a Tasks card) opens its PR as soon as the list has it, then is consumed so coming
+  // back to Reviews later does not open it again.
+  const target = focusPr ? prs.find((p) => keyOf(p) === focusPr.key) ?? null : null;
+  if (target && sel?.key !== keyOf(target)) setSel({ key: keyOf(target), snapshot: target });
+  useEffect(() => {
+    if (target) consume();
+  }, [target, consume]);
+  const sections = reviewSections(prs);
+  const open = (pr: Pr) => setSel({ key: keyOf(pr), snapshot: pr });
+  const pad = compact ? 12 : 16;
+  let body: ReactNode;
+  if (q.isLoading) body = <View style={{ padding: pad, gap: 8 }}><Skeleton h={48} /><Skeleton h={48} /><Skeleton h={48} /></View>;
+  else if (!q.data) body = null;
+  else if (!sections.length) {
+    body = <Text style={{ padding: pad, fontSize: type.body.fontSize, color: c.foregroundMuted }}>No pull requests</Text>;
+  } else {
+    body = (
+      <>
+        {compact ? null : <ReviewHeader />}
+        {sections.map((s) => <ReviewSection key={s.key} title={s.title} items={s.items} onOpen={open} openAgent={openAgent} />)}
+      </>
+    );
+  }
+  const errors = q.data?.errors ?? [];
   return (
     <AgentsProvider items={prs} overseers={q.data?.overseers ?? NO_OVERSEERS} openAgent={openAgent}>
-      <Board noun="pull requests" width={304} query={q} picked={picked} onPick={onPick}
-        cols={(Object.keys(PR_TITLES) as Pr["column"][]).map((col) => ({ key: col, title: PR_TITLES[col], family: columnFamily(col), items: prs.filter((p) => p.column === col) }))}
-        render={(p: Pr) => <PrCard pr={p} />} />
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: 8, paddingBottom: 24, gap: 4 }}
+        refreshControl={compact ? <RefreshControl refreshing={q.isRefetching && !q.isLoading} onRefresh={() => void q.refetch()} tintColor={c.foregroundMuted} /> : undefined}>
+        {q.error ? <LoadError what="pull requests" error={q.error} onRetry={() => void q.refetch()} /> : null}
+        {errors.map((e) => <Banner key={e.repo} text={`Couldn't load pull requests from ${e.repo}: ${e.message}`} onRetry={() => void q.refetch()} />)}
+        {body}
+      </ScrollView>
+      {live ? <ReviewSheet key={sel!.key} pr={live} listed={!!listed} onClose={() => setSel(null)} /> : null}
     </AgentsProvider>
   );
 }
 
-// To review holds the card's one action, in two steps and pinned to the head commit: Approve on a code review, or
-// Accept on a design review (marks the draft Ready for review). On your own PRs (GitHub forbids self-approval)
-// Approve posts the repository's approve comment instead.
-// A blocked PR takes the Blocked state's colors, whatever column it sits in.
-function PrCard({ pr }: { pr: Pr }) {
-  const toneFor = useTone();
-  return <ToneScope t={pr.blocked ? toneFor(stateFamily(pr.state, pr.state)) : null}><PrCardBody pr={pr} /></ToneScope>;
+function ReviewHeader() {
+  const { c } = useUi();
+  const head = (label: string, width?: number) => (
+    <Text style={{ width, flex: width ? undefined : 1, fontSize: type.caption.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{label}</Text>
+  );
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space[3], paddingHorizontal: space[3], paddingVertical: space[2], borderBottomWidth: 1, borderColor: c.border }}>
+      <View style={{ width: 16 }} />
+      {head("Pull request")}
+      {head("Agent", COL.agent)}
+      {head("Checks", COL.checks)}
+      {head("Verifier", COL.verdict)}
+      {head("Updated", COL.updated)}
+      <View style={{ width: COL.action }} />
+    </View>
+  );
 }
 
-function PrCardBody({ pr }: { pr: Pr }) {
+// A section folds on `glide` (opacity and a small slide, no height animation); its header names it with a count.
+function ReviewSection({ title, items, onOpen, openAgent }: { title: string; items: Pr[]; onOpen(pr: Pr): void; openAgent?: (agentId: string) => void }) {
+  const { c, reduceMotion } = useUi();
+  const [open, setOpen] = useState(true);
+  const enter = useEnter(open, { reduceMotion });
+  const turn = useAnimatedValue(open ? 1 : 0);
+  useEffect(() => {
+    if (reduced("translate", reduceMotion)) turn.setValue(open ? 1 : 0);
+    else springTo(turn, open ? 1 : 0, "snap");
+  }, [open, reduceMotion, turn]);
+  return (
+    <View style={{ gap: 0 }}>
+      <Press accessibilityRole="button" aria-expanded={open} accessibilityState={{ expanded: open }} accessibilityLabel={`${open ? "Collapse" : "Expand"} ${title}, ${items.length}`}
+        onPress={() => setOpen(!open)} hitSlop={4}
+        style={{ minHeight: 40, paddingHorizontal: space[3], marginTop: space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[2] }}>
+        <Animated.View style={{ transform: [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ["-90deg", "0deg"] }) }] }}>
+          <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
+        </Animated.View>
+        <Text accessibilityRole="header" style={{ fontSize: type.section.fontSize, lineHeight: type.section.lineHeight, fontWeight: type.section.fontWeight, color: c.foreground }}>{title}</Text>
+        <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{items.length}</Text>
+      </Press>
+      {enter.mounted ? (
+        <Animated.View style={enter.style}>
+          {items.map((pr) => <ReviewRow key={keyOf(pr)} pr={pr} onOpen={() => onOpen(pr)} openAgent={openAgent} />)}
+        </Animated.View>
+      ) : null}
+    </View>
+  );
+}
+
+const CHECK_WORD = { pass: "Passed", fail: "Failed", pending: "Running" } as const;
+
+function ChecksChip({ pr }: { pr: Pr }) {
+  const { c } = useUi();
+  const check = CHECKS[pr.checks];
+  if (!check) return null;
+  return <Chip icon={check.icon} tone={c[check.color]} label={CHECK_WORD[pr.checks as keyof typeof CHECK_WORD]} />;
+}
+
+function VerdictChip({ pr }: { pr: Pr }) {
+  const { c } = useUi();
+  const v = pr.verdict && verdictShown(pr) ? VERDICTS[pr.verdict] : null;
+  if (!v) return null;
+  return <Chip icon={v.icon} tone={c[v.color]} label={v.text} />;
+}
+
+// One PR: state icon, #n and title, agent, checks, verifier, age and one action. Pressing the title opens the review sheet.
+// A blocked PR takes the Blocked state's colors, whatever section it sits in.
+function ReviewRow({ pr, onOpen, openAgent }: { pr: Pr; onOpen(): void; openAgent?: (agentId: string) => void }) {
+  const toneFor = useTone();
+  return <ToneScope t={pr.blocked ? toneFor(stateFamily(pr.state, pr.state)) : null}><ReviewRowBody pr={pr} onOpen={onOpen} openAgent={openAgent} /></ToneScope>;
+}
+
+function ReviewRowBody({ pr, onOpen, openAgent }: { pr: Pr; onOpen(): void; openAgent?: (agentId: string) => void }) {
+  const { c, compact, multi, reduceMotion } = useUi();
+  const enter = useEnter(true, { appear: true, reduceMotion });
+  const highlight = useContext(HighlightContext);
+  const liveAgentId = useLiveAgentId(pr);
+  const ref = refOf(pr, multi);
+  const stage = stageOf(pr);
+  const acting = canActOn(pr);
+  const agentOpen = !acting && pr.column !== "merge" && liveAgentId && openAgent ? () => openAgent(liveAgentId) : null;
+  const progress = pr.progress ? { line: progressParts(pr.progress, { checks: pr.checks, verdict: pr.verdict }).join(" · "), detail: progressDetail(pr.progress) } : null;
+  const icon = pr.blocked ? { name: "OctagonAlert", color: c.statusDanger }
+    : pr.column === "review" ? { name: "CircleDot", color: c.statusSuccess }
+    : pr.column === "merge" ? { name: "GitMerge", color: c.foregroundMuted }
+    : { name: "CircleDashed", color: c.statusWarning };
+  const action = acting ? (
+    <Btn kind="primary" label="Review" a11y={`Review PR ${ref}`} onPress={onOpen} />
+  ) : agentOpen ? (
+    <Btn kind="quiet" label="Open agent" a11y={`Open the agent on PR ${ref}`} onPress={agentOpen} />
+  ) : (
+    <Btn kind="quiet" label="Open" a11y={`Open PR ${ref}`} onPress={onOpen} />
+  );
+  const flags = (
+    <>
+      {pr.manual ? <ManualBadge /> : null}
+      {stage ? <StageChip label={stage} /> : null}
+      {pr.mine ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Your PR</Text> : null}
+      {pr.column === "review" && pr.changes ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>You requested changes</Text> : null}
+    </>
+  );
+  const titleBlock = (
+    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+      <Press accessibilityRole="button" accessibilityLabel={`Open review of PR ${ref}: ${pr.title}`} onPress={onOpen} hover={false}
+        title={progress?.detail || undefined}>
+        <Text numberOfLines={compact ? 2 : 1} style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: type.title.fontWeight, color: c.foreground }}>
+          <Text style={{ color: c.foregroundMuted, fontVariant: TABULAR }}>{ref}  </Text>{pr.title}
+        </Text>
+      </Press>
+      {pr.blocked ? (
+        <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: pr.blocker ? c.foreground : c.foregroundMuted }}>{pr.blocker ? neededPreview(pr.blocker) : "No reason given"}</Text>
+      ) : progress ? (
+        <Text accessibilityLabel={`Progress: ${progress.line}`} numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{progress.line}</Text>
+      ) : null}
+      {(pr.manual || stage || pr.mine || pr.changes) && compact ? <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>{flags}</View> : null}
+    </View>
+  );
+  return (
+    <Animated.View style={[enter.style, {
+      borderBottomWidth: 1, borderColor: c.border, paddingHorizontal: space[3], paddingVertical: space[2], minHeight: compact ? 64 : 52,
+      boxShadow: highlight === keyOf(pr) ? `inset 0 0 0 2px ${c.accent}` : undefined,
+    }]}>
+      {compact ? (
+        <View style={{ gap: space[2] }}>
+          <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space[2] }}>
+            <View style={{ paddingTop: 2 }}><Icon name={icon.name} size={16} color={icon.color} /></View>
+            {titleBlock}
+          </View>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 24 }}>
+            <ChecksChip pr={pr} />
+            <VerdictChip pr={pr} />
+            <View style={{ marginLeft: "auto" }}>{action}</View>
+          </View>
+        </View>
+      ) : (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
+          <Icon name={icon.name} size={16} color={icon.color} />
+          <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space[2] }}>
+            {titleBlock}
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>{flags}</View>
+          </View>
+          <View style={{ width: COL.agent }}><AgentRow item={pr} refText={ref} /></View>
+          <View style={{ width: COL.checks, flexDirection: "row" }}><ChecksChip pr={pr} /></View>
+          <View style={{ width: COL.verdict, flexDirection: "row" }}><VerdictChip pr={pr} /></View>
+          <Text accessibilityLabel={`Updated ${age(pr.updatedAt)} ago`} style={{ width: COL.updated, fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{age(pr.updatedAt)}</Text>
+          <View style={{ width: COL.action, alignItems: "flex-end" }}>{action}</View>
+        </View>
+      )}
+    </Animated.View>
+  );
+}
+
+// The review sheet holds the one action, in two steps and pinned to the head commit: Approve on a code review, or
+// Accept on a design review (marks the draft Ready for review). On your own PRs (GitHub forbids self-approval)
+// Approve posts the repository's approve comment instead. Hooks stay out here, in the component that renders the Sheet.
+function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose(): void }) {
   const selfApprove = pr.selfApprove ?? "";
-  const { c, multi } = useUi();
+  const { c, multi, reduceMotion } = useUi();
   const qc = useQueryClient();
   const toast = useToast();
   const summarize = useRpc(prSummary);
@@ -1000,134 +1201,165 @@ function PrCardBody({ pr }: { pr: Pr }) {
   });
   const own = pr.mine;
   const design = pr.draft;
-  const [expanded, setExpanded] = useState(false);
   const [confirmSha, setConfirmSha] = useState<string | null>(null);
-  const canAct = pr.column === "review" && (design || !own || !!selfApprove);
-  const confirming = canAct && confirmSha !== null;
-  const highlight = useContext(HighlightContext);
-  const focusPr = useContext(FocusPrContext);
-  useEffect(() => {
-    if (focusPr && focusPr.key === keyOf(pr)) setExpanded(true);
-  }, [focusPr?.nonce, focusPr?.key]); // eslint-disable-line react-hooks/exhaustive-deps -- expand only when the focus request changes
-  const sum = useQuery({ queryKey: ["apm", "summary", pr.repo, pr.number, pr.headSha], queryFn: () => summarize({ repo: pr.repo, number: pr.number }), enabled: expanded });
-  const agents = usePrAgents(pr.repo, pr.number, expanded);
+  // Set once the action went through: the sheet shows a settled check for a moment, then closes.
+  const [done, setDone] = useState<string | null>(null);
+  // A PR that dropped out of the list is shown as last seen, without an action: its head may have moved or it may be merged.
+  const sum = useQuery({ queryKey: ["apm", "summary", pr.repo, pr.number, pr.headSha], queryFn: () => summarize({ repo: pr.repo, number: pr.number }) });
+  const agents = usePrAgents(pr.repo, pr.number, true);
   const sha = sum.data?.headSha ?? pr.headSha;
   const activeSha = confirmSha ?? sha;
   // The action and commit are fixed when confirmed, so Retry repeats exactly that: after the refetch an accepted
   // design is no longer a draft, and Retry must not turn into Approve.
-  type Act = { kind: "accept" | "own" | "approve"; headSha: string };
+  const actKey = prActKey(pr.repo, pr.number);
   const mut = useMutation({
-    mutationFn: ({ kind, headSha }: Act) => ({ accept, own: approveOwn, approve })[kind]({ repo: pr.repo, number: pr.number, headSha }),
-    onSuccess: (_, { kind }) => toast.show(kind === "accept" ? `Accepted #${pr.number}, now ready for review` : kind === "own" ? `Commented ${selfApprove} on #${pr.number}` : `Approved #${pr.number}`, { variant: "success" }),
-    onError: (e) => { if (isStale(e)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.repo, pr.number] }); },
+    mutationKey: actKey,
+    mutationFn: ({ kind, headSha }: PrAct) => ({ accept, own: approveOwn, approve })[kind]({ repo: pr.repo, number: pr.number, headSha }),
+    // The list shows the result at once and keeps showing it until the server does; a refusal drops it (client/prAction.ts).
+    onMutate: ({ kind, headSha }: PrAct) => applied.add({ ...pr, headSha }, kind),
+    onSuccess: (_, { kind }) => {
+      const text = kind === "accept" ? `Accepted #${pr.number}, now ready for review` : kind === "own" ? `Commented ${selfApprove} on #${pr.number}` : `Approved #${pr.number}`;
+      toast.show(text, { variant: "success" });
+      setDone(text);
+    },
+    onError: (e) => {
+      applied.drop(pr);
+      if (isStale(e)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.repo, pr.number] });
+    },
+    // The refetch brings the server's view; the list keeps showing the action until that view has caught up.
     onSettled: () => { setConfirmSha(null); void qc.invalidateQueries({ queryKey: ["apm", "prs"] }); },
   });
+  // The failed action's error is read from the mutation cache, not from `mut`: the card moves columns while the action
+  // is pending and remounts when it is rolled back, and a fresh useMutation there knows nothing of it. Only the newest
+  // action counts, so a later success clears it; a refused action for an older head goes once the head moved on.
+  const last = useMutationState({
+    filters: { mutationKey: actKey },
+    select: (m) => ({ status: m.state.status, error: m.state.error, variables: m.state.variables as PrAct | undefined }),
+  }).at(-1);
+  // Pending comes from the same place: after a refetch brings the card back to To review, the fresh `mut` is idle while
+  // the first request still runs, and the buttons must not allow a second one.
+  const pending = last?.status === "pending";
+  // A card no longer in To review cannot retry: the refetch already moved it, so the error is not offered there.
+  const failed = pr.column === "review" && last?.status === "error" && last.error && last.variables && (isStale(last.error) || last.variables.headSha === pr.headSha) ? { error: last.error, variables: last.variables } : null;
+  // While the action runs the list already shows the PR as merging or ready, so the button stays for the "…ing" label.
+  const canAct = (canActOn(pr) || pending) && listed;
+  const confirming = canAct && confirmSha !== null;
   const confirm = approvalConfirmation(pr, activeSha);
   useEffect(() => {
-    if (!confirming || confirm.warning || mut.isPending) return;
+    if (!confirming || confirm.warning || pending) return;
     const t = setTimeout(() => setConfirmSha(null), 5000);
     return () => clearTimeout(t);
-  }, [confirming, confirm.warning, mut.isPending]);
-  const check = CHECKS[pr.checks];
-  const stale = mut.error && isStale(mut.error);
-  const stage = stageOf(pr);
-  const progress = pr.progress ? { line: progressParts(pr.progress, { checks: pr.checks, verdict: pr.verdict }).join(" · "), detail: progressDetail(pr.progress) } : null;
+  }, [confirming, confirm.warning, pending]);
+  const stale = failed && isStale(failed.error);
   const verb = design ? "Accept" : "Approve";
-  // The state pill is left out where the column already says it: PendingReview or PendingDesign in To review, and
-  // Pending merge. A PR in To review on a passing verdict while still labeled Working shows that label, and a PR in
-  // Revise shows whether it still waits on review or an agent is already revising it.
+  // The state pill is left out where the section already says it: PendingReview or PendingDesign in Waits on you, and
+  // Merging. A PR in Waits on you on a passing verdict while still labeled Working shows that label, and a PR in
+  // Agents revising shows whether it still waits on review or an agent is already revising it.
   const pill = pr.column === "working" || pr.column === "revise" || (pr.column === "review" && pr.state !== "PendingReview" && pr.state !== "PendingDesign") ? pr.state : null;
-  // The pill takes its own state's tone, not the column's: a revised PR in To review still reads as Working.
+  // The pill takes its own state's tone, not the section's: a revised PR in Waits on you still reads as Working.
   const pillTone = toneFor(stateFamily(pill, pr.blocked ? pill : null));
-  const verdict = pr.verdict && verdictShown(pr) ? VERDICTS[pr.verdict] : null;
+  const stage = stageOf(pr);
+  // The confirm grows from the pressed button on `glide`: its notice enters with it, and the sheet settles on a check after success.
+  const noticeShown = confirming && confirm.warning;
+  const notice = useEnter(noticeShown, { reduceMotion });
+  const settle = useAnimatedValue(0);
+  useEffect(() => {
+    if (done === null) return;
+    if (reduced("scale", reduceMotion)) settle.setValue(1);
+    else springTo(settle, 1, "pop");
+    const t = setTimeout(onClose, reduceMotion ? 300 : 800);
+    return () => clearTimeout(t);
+  }, [done]); // eslint-disable-line react-hooks/exhaustive-deps -- runs once, when the action succeeded
+  const facts: { label: string; value: ReactNode }[] = [
+    { label: "Checks", value: <ChecksChip pr={pr} /> },
+    ...(verdictShown(pr) ? [{ label: "Verifier", value: <VerdictChip pr={pr} /> }] : []),
+    ...(sum.data ? [{ label: "Changes", value: <Text style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{sum.data.stats}</Text> }] : []),
+  ];
 
   return (
-    <Card outlined={highlight === keyOf(pr)}>
-      <TitleLink title={pr.title} url={pr.url} label={`Open PR ${refOf(pr, multi)}`} />
-      <Meta label={`${refOf(pr, multi)} by ${pr.author}, updated ${age(pr.updatedAt)} ago`}>#{pr.number} · {pr.author} · {age(pr.updatedAt)}</Meta>
-      {pr.manual || stage || verdict || pr.mine || pill || check ? (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-          {pr.manual ? <ManualBadge /> : null}
-          {stage ? <StageChip label={stage} /> : null}
-          {verdict ? (
-            // @ts-expect-error title is react-native-web's hover tooltip (as in Agents.tsx)
-            <View accessibilityRole="image" accessibilityLabel={verdict.label} title={verdict.label}>
-              <Icon name={verdict.icon} size={16} color={c[verdict.color]} />
-            </View>
-          ) : null}
-          {pr.mine ? <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>Your PR</Text> : null}
-          {pr.column === "review" && pr.changes ? <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>You requested changes</Text> : null}
-          {pill ? (
-            <View style={{ backgroundColor: pillTone?.chip ?? c.surface2, borderRadius: 4, paddingHorizontal: 6 }}>
-              <Text style={{ fontSize: 12, fontWeight: "500", lineHeight: 20, color: pillTone?.muted ?? c.foregroundMuted }}>{pill}</Text>
-            </View>
-          ) : null}
-          {check ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-              <Icon name={check.icon} size={14} color={c[check.color]} />
-              <Text style={{ fontSize: 12, fontWeight: "500", color: c[check.color] }}>{check.text}</Text>
-            </View>
-          ) : null}
+    <Sheet title={`${pr.title} ${refOf(pr, multi)}`} open onOpenChange={(o) => { if (!o && !pending) onClose(); }} contentContainerStyle={{ gap: space[4] }}>
+      {done !== null ? (
+        <View accessibilityRole="alert" style={{ alignItems: "center", gap: space[2], paddingVertical: space[6] }}>
+          <Animated.View style={{ transform: [{ scale: settle }], opacity: settle }}>
+            <Icon name="CircleCheck" size={40} color={c.statusSuccess} />
+          </Animated.View>
+          <Text style={{ fontSize: type.title.fontSize, fontWeight: type.title.fontWeight, color: c.foreground }}>{done}</Text>
         </View>
-      ) : null}
-      {progress ? (
-        // @ts-expect-error title is react-native-web's hover tooltip (as in Agents.tsx)
-        <Text accessibilityLabel={`Progress: ${progress.line}`} title={progress.detail || undefined} numberOfLines={2} style={{ fontSize: 12, lineHeight: 16, color: c.foregroundMuted }}>
-          {progress.line}
-        </Text>
-      ) : null}
-      {pr.blocked ? (
-        <Text numberOfLines={2} style={{ fontSize: 13, lineHeight: 18, color: pr.blocker ? c.foreground : c.foregroundMuted }}>
-          {pr.blocker ? neededPreview(pr.blocker) : "No reason given"}
-        </Text>
-      ) : null}
-      {mut.error && mut.variables ? <InlineError text={stale ? (mut.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(mut.error)} onRetry={stale ? undefined : () => mut.mutate(mut.variables!)} /> : null}
-      {confirming && confirm.warning ? (
-        <View accessibilityRole="alert" style={{ backgroundColor: c.surface2, borderWidth: 1, borderColor: c.statusWarning, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 8, gap: 4 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <Icon name="TriangleAlert" size={14} color={c.statusWarning} />
-            <Text style={{ flex: 1, fontSize: 12, fontWeight: "600", color: c.statusWarning }}>{confirm.notice}</Text>
+      ) : (
+        <>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
+            <AgentRow item={pr} refText={refOf(pr, multi)} />
+            <Meta label={`by ${pr.author}, updated ${age(pr.updatedAt)} ago`}>{pr.author} · {age(pr.updatedAt)}</Meta>
+            {pr.manual ? <ManualBadge /> : null}
+            {stage ? <StageChip label={stage} /> : null}
+            {pr.mine ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Your PR</Text> : null}
+            {pr.column === "review" && pr.changes ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>You requested changes</Text> : null}
+            {pill ? (
+              <View style={{ backgroundColor: pillTone?.chip ?? c.surface2, borderRadius: 4, paddingHorizontal: 6 }}>
+                <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", lineHeight: 20, color: pillTone?.muted ?? c.foregroundMuted }}>{pill}</Text>
+              </View>
+            ) : null}
           </View>
-          <Text style={{ fontSize: 12, color: c.foregroundMuted }}>
-            {confirm.comment ? <>Comments <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.comment}</Text> on commit <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.sha7}</Text></>
-              : <>Commit <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.sha7}</Text></>}
-          </Text>
-        </View>
-      ) : null}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-        <AgentRow item={pr} refText={refOf(pr, multi)} />
-        <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: 8, marginLeft: "auto" }}>
-          {mut.isPending || confirming ? null : (
-            <Btn kind="quiet" icon="Hand" disabled={manualMut.isPending}
-              label={manualMut.isPending ? "Saving…" : pr.manual ? "Hand back to APM" : "Take over manually"}
-              a11y={pr.manual ? `Hand PR #${pr.number} back to APM` : `Take over PR #${pr.number} manually`}
-              onPress={() => manualMut.mutate(!pr.manual)} />
-          )}
-          {mut.isPending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirmSha(null)} />
-            : <Btn kind="quiet" label="Summary" a11y={`Summary of PR #${pr.number}`} iconRight={expanded ? "ChevronUp" : "ChevronDown"} expanded={expanded} onPress={() => setExpanded(!expanded)} />}
-          {canAct ? (
-            <Btn kind={confirming || mut.isPending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || mut.isPending ? undefined : "Check"} disabled={mut.isPending}
-              a11y={confirming ? confirm.confirmA11y : design ? `Accept design PR #${pr.number}` : `Approve PR #${pr.number}`}
-              label={mut.isPending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…" }[mut.variables!.kind]
-                : confirming ? (confirm.warning ? confirm.confirmLabel
-                  : confirm.comment ? <>Comment <Text style={{ fontFamily: MONO }}>{confirm.comment}</Text></>
-                  : <>{verb} <Text style={{ fontFamily: MONO }}>{confirm.sha7}</Text></>)
-                : verb}
-              onPress={() => { if (confirmSha !== null) mut.mutate({ kind: confirm.actionKind, headSha: confirmSha }); else { mut.reset(); setConfirmSha(sha); } }} />
+          {pr.blocked ? (
+            <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: pr.blocker ? c.foreground : c.foregroundMuted }}>
+              {pr.blocker ? neededPreview(pr.blocker) : "No reason given"}
+            </Text>
           ) : null}
-        </View>
-      </View>
-      {expanded ? (
-        <View style={{ borderTopWidth: 1, borderColor: c.border, paddingTop: 12, gap: 12 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[4], padding: space[3], borderRadius: radius.card, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }}>
+            {facts.map((f) => (
+              <View key={f.label} style={{ gap: 4, alignItems: "flex-start" }}>
+                <Text style={{ fontSize: type.caption.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{f.label}</Text>
+                {f.value}
+              </View>
+            ))}
+          </View>
           {sum.data ? <Summary pr={pr} data={sum.data} agents={<PrAgents data={agents.data} />} />
             : sum.error ? <InlineError text="Couldn't load summary" onRetry={() => void sum.refetch()} />
             : <View style={{ gap: 8 }}><Bar width="60%" /><Bar width="85%" /></View>}
-        </View>
-      ) : null}
-    </Card>
+          {failed ? <InlineError text={stale ? (failed.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(failed.error)} onRetry={stale ? undefined : () => mut.mutate(failed.variables)} /> : null}
+          {notice.mounted && confirm.warning ? (
+            <Animated.View accessibilityRole="alert" style={[notice.style, { backgroundColor: c.surface2, borderWidth: 1, borderColor: c.statusWarning, borderRadius: radius.control, paddingHorizontal: 10, paddingVertical: 8, gap: 4 }]}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Icon name="TriangleAlert" size={14} color={c.statusWarning} />
+                <Text style={{ flex: 1, fontSize: type.meta.fontSize, fontWeight: "600", color: c.statusWarning }}>{confirm.notice}</Text>
+              </View>
+              <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>
+                {confirm.comment ? <>Comments <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.comment}</Text> on commit <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.sha7}</Text></>
+                  : <>Commit <Text style={{ fontFamily: MONO, color: c.foreground }}>{confirm.sha7}</Text></>}
+              </Text>
+            </Animated.View>
+          ) : null}
+          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: space[2] }}>
+            {pending || confirming ? null : (
+              <Btn kind="quiet" icon="Hand" disabled={manualMut.isPending}
+                label={manualMut.isPending ? "Saving…" : pr.manual ? "Hand back to APM" : "Take over manually"}
+                a11y={pr.manual ? `Hand PR #${pr.number} back to APM` : `Take over PR #${pr.number} manually`}
+                onPress={() => manualMut.mutate(!pr.manual)} />
+            )}
+            {pending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirmSha(null)} />
+              : <Btn kind="secondary" icon="ExternalLink" label="Open on GitHub" a11y={`Open PR #${pr.number} on GitHub`} onPress={() => open(pr.url)} />}
+            {canAct ? (
+              <Btn kind={confirming || pending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || pending ? undefined : "Check"} disabled={pending}
+                a11y={confirming ? confirm.confirmA11y : design ? `Accept design PR #${pr.number}` : `Approve PR #${pr.number}`}
+                label={pending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…" }[last!.variables!.kind]
+                  : confirming ? (confirm.warning ? confirm.confirmLabel
+                    : confirm.comment ? <>Comment <Text style={{ fontFamily: MONO }}>{confirm.comment}</Text></>
+                    : <>{verb} <Text style={{ fontFamily: MONO }}>{confirm.sha7}</Text></>)
+                  : verb}
+                onPress={() => { if (confirmSha !== null) mut.mutate({ kind: confirm.actionKind, headSha: confirmSha }); else { clearActErrors(qc, actKey); setConfirmSha(sha); } }} />
+            ) : null}
+          </View>
+        </>
+      )}
+    </Sheet>
   );
 }
 
+// A new confirmation starts clean: drop the earlier failed action of this PR from the mutation cache.
+const clearActErrors = (qc: QueryClient, key: readonly unknown[]) => {
+  const cache = qc.getMutationCache();
+  for (const m of cache.findAll({ mutationKey: key })) if (m.state.status === "error") cache.remove(m);
+};
 const isStale = (e: unknown) => msg(e).includes(STALE_HEAD) || msg(e).includes(STALE_DESIGN);
 
 const CHECKS: Record<Pr["checks"], { icon: string; color: "statusSuccess" | "statusDanger" | "statusWarning"; text: string } | null> = {
@@ -1165,10 +1397,6 @@ function Summary({ pr, data, agents }: { pr: Pr; data: SummaryData; agents?: Rea
         </Section>
       ) : null}
       {agents}
-      <Pressable accessibilityRole="link" onPress={() => open(pr.url)} style={{ flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", minHeight: 24 }}>
-        <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>Open on GitHub</Text>
-        <Icon name="ExternalLink" size={12} color={c.foregroundMuted} />
-      </Pressable>
     </>
   );
 }
@@ -1539,10 +1767,13 @@ function RepoPicker({ open, selected, onClose, onDone }: { open: boolean; select
   const [searchKey, setSearchKey] = useState(0); // bumped on close only; while open, clear() keeps focus
   const searchRef = useRef<NativeTextInput>(null);
   const [sel, setSel] = useState<string[]>(selected);
-  useEffect(() => {
+  // Reset only when the sheet opens or closes (adjusted during render).
+  const [wasOpen, setWasOpen] = useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
     if (open) setSel(selected);
     else { setSearch(""); setSearchKey((n) => n + 1); }
-  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps -- reset only when the sheet opens or closes
+  }
   const typed = search.trim();
   const repos = q.data?.repos ?? [];
   const toggle = (name: string) => setSel((s) => (s.includes(name) ? s.filter((x) => x !== name) : [...s, name]));
@@ -1622,6 +1853,8 @@ function CheckRow({ label, checked, onPress, detail }: { label: string; checked:
 // every lane.
 type Col<T> = {
   key: string; title: string; items: T[]; family: Family | null;
+  // name: the state label when the title is its plain name (shown as the tooltip); shape: the state icon's shape.
+  name?: string; shape?: StateShape;
   has?(repo: string): boolean; target?(repo: string): boolean; zone?(repo: string, children: ReactNode): ReactNode;
 };
 type BoardQuery = { isLoading: boolean; isRefetching: boolean; error: unknown; data: { errors: RepoError[] } | undefined; refetch(): unknown };
@@ -1637,7 +1870,11 @@ function Board<T extends { repo: string; number: number }>(p: {
   const ui = useUi();
   const { c, compact } = ui;
   const repos = useContext(ReposContext);
-  const toneFor = useTone();
+  const { canvas, card } = boardSurfaces(ui.base);
+  // Text that sits on the canvas itself (headers, counts, notes) reads at 4.5:1 on the canvas and the card.
+  const muted = mutedOn(c.foregroundMuted, c.foreground, [canvas, card]);
+  // One step off the canvas, for what hovers or is dropped on it: surface2 is the canvas itself in a light theme.
+  const step = hoverStep(canvas, c.foreground, 0.07) ?? c.surface2;
   const q = p.query;
   const loading = q.isLoading;
   const lanes = useCollapsed();
@@ -1664,8 +1901,8 @@ function Board<T extends { repo: string; number: number }>(p: {
   ));
   const toggle = (repo: string, shut: boolean, size: number) => single ? null : (
     <Press accessibilityRole="button" aria-expanded={!shut} accessibilityState={{ expanded: !shut }} accessibilityLabel={`${shut ? "Expand" : "Collapse"} ${repo}`} onPress={() => lanes.toggle(repo)}
-      hitSlop={compact ? 6 : 4}
-      style={{ width: size, height: size, marginLeft: -6, borderRadius: 6, alignItems: "center", justifyContent: "center" }}>
+      hitSlop={compact ? 6 : 4} hover={false}
+      style={(l) => ({ width: size, height: size, marginLeft: -6, borderRadius: 6, alignItems: "center", justifyContent: "center", backgroundColor: l.hovered || l.pressed ? step : "transparent" })}>
       <Icon name={shut ? "ChevronRight" : "ChevronDown"} size={14} color={c.foregroundMuted} />
     </Press>
   );
@@ -1688,14 +1925,13 @@ function Board<T extends { repo: string; number: number }>(p: {
       else for (const item of items) rows.push({ key: keyOf(item), item });
     }
     const heads = rows.flatMap((r, i) => (r.head ? [i] : []));
-    const t = toneFor(sel?.family ?? null);
     return (
-      <View style={{ flex: 1 }}>
+      <View style={{ flex: 1, backgroundColor: canvas }}>
         {top}
         <Pills cols={p.cols} selected={sel?.key} count={count} onPick={p.onPick} />
-        <ToneScope t={t}>
+        <CardScope card={card}>
         <FlatList
-          style={{ flex: 1, backgroundColor: t?.lane }}
+          style={{ flex: 1, backgroundColor: canvas }}
           data={rows}
           keyExtractor={(r) => r.key}
           stickyHeaderIndices={heads}
@@ -1706,10 +1942,10 @@ function Board<T extends { repo: string; number: number }>(p: {
               // The section header keeps the host's colors (the chip is not a card of this column).
               return (
                 <UiContext.Provider value={ui}>
-                <View accessibilityRole="header" style={{ minHeight: 44, paddingHorizontal: 12, marginTop: index ? 8 : 0, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: t?.lane ?? c.surface0 }}>
+                <View accessibilityRole="header" style={{ minHeight: 44, paddingHorizontal: 12, marginTop: index ? 8 : 0, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: canvas }}>
                   {toggle(repo, shut, 32)}
-                  <Text numberOfLines={1} style={{ flex: 1, fontSize: 13, fontWeight: "600", color: c.foreground }}>{repo}</Text>
-                  {shut && sel && has(sel, repo) && !loading ? <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{inLane(sel, repo).length}</Text> : null}
+                  <Text numberOfLines={1} style={{ flex: 1, fontSize: type.body.fontSize, fontWeight: "600", color: c.foreground }}>{repo}</Text>
+                  {shut && sel && has(sel, repo) && !loading ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: muted, fontVariant: TABULAR }}>{inLane(sel, repo).length}</Text> : null}
                   {chip(repo)}
                 </View>
                 </UiContext.Provider>
@@ -1718,13 +1954,13 @@ function Board<T extends { repo: string; number: number }>(p: {
             const body = r.item ? p.render(r.item)
               : r.errors ? <View style={{ gap: 8 }}>{r.errors}</View>
               : r.note === "" ? <Skeletons />
-              : <Text style={{ fontSize: 13, color: t?.muted ?? c.foregroundMuted, paddingVertical: 4 }}>{r.note}</Text>;
+              : <Text style={{ fontSize: type.body.fontSize, color: muted, paddingVertical: 4 }}>{r.note}</Text>;
             return <View style={{ paddingHorizontal: 12, paddingBottom: 8 }}>{body}</View>;
           }}
           contentContainerStyle={{ paddingBottom: 16 }}
           refreshControl={<RefreshControl refreshing={q.isRefetching && !loading} onRefresh={() => void q.refetch()} tintColor={c.foregroundMuted} />}
         />
-        </ToneScope>
+        </CardScope>
       </View>
     );
   }
@@ -1734,45 +1970,44 @@ function Board<T extends { repo: string; number: number }>(p: {
   const pinned = { transform: [{ translateX: scrollX }] };
   const cell = (col: Col<T>, repo: string) => {
     if (!has(col, repo)) {
-      return <Text style={{ width: p.width, fontSize: 12, color: c.foregroundMuted, paddingHorizontal: 4, paddingVertical: 10 }}>Not a state here</Text>;
+      return <Text style={{ width: p.width, fontSize: type.meta.fontSize, color: muted, paddingHorizontal: 4, paddingVertical: 10 }}>Not a state here</Text>;
     }
     const items = inLane(col, repo);
     const target = !!col.target?.(repo);
-    const t = toneFor(col.family);
     const content = (
-      <ToneScope t={t}>
-        <View style={{ gap: 8 }}>
+      <CardScope card={card}>
+        <View style={{ gap: space[2] }}>
           {loading ? <Skeletons /> : null}
-          {target ? <Slot color={c.accent} height={40} /> : !loading && !items.length ? <Slot color={t?.border ?? c.border} height={40} /> : null}
+          {target ? <Slot color={c.accent} height={40} /> : !loading && !items.length ? <Slot color={muted} height={40} /> : null}
           {items.map((item) => <View key={keyOf(item)}>{p.render(item)}</View>)}
         </View>
-      </ToneScope>
+      </CardScope>
     );
-    // The cell is the column's state color in every lane. The bleed and the outline are always there, so
+    // The cell sits on the canvas, with no fill of its own. The bleed and the outline are always there, so
     // highlighting never shifts the layout.
     const style: ViewStyle = {
-      width: p.width + 8, margin: -4, padding: 3, borderRadius: 12, borderWidth: 1,
-      borderColor: target ? c.accent : "transparent", backgroundColor: target ? c.surface2 : t?.lane ?? "transparent",
+      width: p.width + 8, margin: -4, padding: 3, borderRadius: radius.panel, borderWidth: 1,
+      borderColor: target ? c.accent : "transparent", backgroundColor: target ? step : "transparent",
     };
     return <View key={col.key} style={style}>{col.zone ? col.zone(repo, content) : content}</View>;
   };
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1, backgroundColor: canvas }}>
       {top}
       <Animated.ScrollView horizontal style={{ flex: 1 }} scrollEventThrottle={16} contentContainerStyle={{ paddingHorizontal: 16, alignItems: "stretch" }}
         onScroll={Animated.event([{ nativeEvent: { contentOffset: { x: scrollX } } }], { useNativeDriver: Platform.OS !== "web" })}>
         <ScrollView style={{ width: gridWidth }} stickyHeaderIndices={[0]} contentContainerStyle={{ paddingBottom: 24 }}>
-          <View style={{ flexDirection: "row", gap: GAP, paddingTop: 12, paddingBottom: 8, backgroundColor: c.surface0, borderBottomWidth: 1, borderColor: c.border }}>
-            {p.cols.map((col) => {
-              const t = toneFor(col.family);
-              return (
-                <View key={col.key} style={{ width: p.width, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4 }}>
-                  {t ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: t.dot }} /> : null}
-                  <Text accessibilityRole="header" numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, fontWeight: "600", color: c.foreground }}>{col.title}</Text>
-                  <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{count(col)}</Text>
+          <View style={{ flexDirection: "row", gap: GAP, paddingTop: 12, paddingBottom: 8, backgroundColor: canvas, borderBottomWidth: 1, borderColor: c.border }}>
+            {p.cols.map((col) => (
+              // The state label is the tooltip when the title is its plain name; the title is the header either way.
+              <Press key={col.key} disabled dim={false} hover={false} title={col.name && col.name !== col.title ? col.name : undefined} accessible={false} style={{ width: p.width }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: 4 }}>
+                  <StateMark shape={col.shape ?? "ring"} family={col.family} />
+                  <Text accessibilityRole="header" accessibilityLabel={col.name} numberOfLines={1} style={{ flexShrink: 1, fontSize: type.section.fontSize, lineHeight: type.section.lineHeight, fontWeight: type.section.fontWeight, color: c.foreground }}>{col.title}</Text>
+                  <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: muted, fontVariant: TABULAR }}>{count(col)}</Text>
                 </View>
-              );
-            })}
+              </Press>
+            ))}
           </View>
           {repos.map((repo, i) => {
             const shut = !single && lanes.isCollapsed(repo);
@@ -1782,11 +2017,11 @@ function Board<T extends { repo: string; number: number }>(p: {
                 <Animated.View style={[{ height: 40, flexDirection: "row", alignItems: "center", gap: 12, alignSelf: "flex-start" }, pinned]}>
                   {toggle(repo, shut, 28)}
                   <Press accessibilityRole="link" accessibilityLabel={`Open ${repo} on GitHub`} onPress={() => open(`https://github.com/${repo}`)} hover={false}
-                    style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                    style={(l) => ({ flexDirection: "row", alignItems: "center", gap: 4, borderRadius: 6, backgroundColor: l.hovered || l.pressed ? step : "transparent" })}>
                     <Text accessibilityRole="header" numberOfLines={1} style={{ fontSize: 14, fontWeight: "600", color: c.foreground }}>{repo}</Text>
                     <Icon name="ExternalLink" size={12} color={c.foregroundMuted} />
                   </Press>
-                  <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>
+                  <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: muted, fontVariant: TABULAR }}>
                     {loading ? "–" : laneTotal(repo)} {p.noun === "issues" ? (laneTotal(repo) === 1 ? "issue" : "issues") : laneTotal(repo) === 1 ? "PR" : "PRs"}
                   </Text>
                   {chip(repo)}
@@ -1796,7 +2031,7 @@ function Board<T extends { repo: string; number: number }>(p: {
                   <View style={{ flexDirection: "row", gap: GAP }}>
                     {p.cols.map((col) => (
                       <Text key={col.key} accessibilityLabel={has(col, repo) ? `${col.title}: ${inLane(col, repo).length}` : `${col.title}: not a state here`}
-                        style={{ width: p.width, paddingHorizontal: 4, fontSize: 12, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>
+                        style={{ width: p.width, paddingHorizontal: 4, fontSize: type.meta.fontSize, fontWeight: "500", color: muted, fontVariant: TABULAR }}>
                         {loading ? "–" : has(col, repo) ? inLane(col, repo).length : "–"}
                       </Text>
                     ))}
@@ -1816,8 +2051,8 @@ function Board<T extends { repo: string; number: number }>(p: {
 }
 
 function Pills<T>({ cols, selected, count, onPick }: { cols: Col<T>[]; selected?: string; count(c: Col<T>): string; onPick(k: string): void }) {
-  const { c, reduceMotion } = useUi();
-  const toneFor = useTone();
+  const { c, base, reduceMotion } = useUi();
+  const { card } = boardSurfaces(base); // an unselected pill is a card on the canvas, so it keeps a shape in a light theme
   const ref = useRef<NativeScrollView>(null);
   const xs = useRef<Record<string, number>>({});
   const reveal = (animated: boolean) => {
@@ -1830,20 +2065,18 @@ function Pills<T>({ cols, selected, count, onPick }: { cols: Col<T>[]; selected?
       <ScrollView ref={ref} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ padding: 12, gap: 8 }}>
         {cols.map((col) => {
           const on = col.key === selected;
-          // The selected pill takes its state's tone with a colored outline and bold text; a neutral column keeps
-          // the inverted pill. Others stay neutral, marked only by their dot.
-          const t = toneFor(col.family);
-          const fg = on && !t ? c.surface0 : c.foreground;
+          // The selected pill is inverted (neutral); every pill carries its state icon, the selected one in the inverted text color.
+          const fg = on ? c.surface0 : c.foreground;
           return (
             <Press key={col.key} accessibilityRole="tab" aria-selected={on} onPress={() => onPick(col.key)} hitSlop={6}
               onLayout={(e) => { xs.current[col.key] = e.nativeEvent.layout.x; if (on) reveal(false); }}
               style={{
-                height: 32, paddingHorizontal: 12, borderRadius: 16, borderWidth: 1, flexDirection: "row", alignItems: "center", gap: 6,
-                borderColor: on && t ? t.dot : "transparent", backgroundColor: on ? t?.strong ?? c.foreground : c.surface2,
+                height: 32, paddingHorizontal: space[3], borderRadius: radius.pill, flexDirection: "row", alignItems: "center", gap: 6,
+                backgroundColor: on ? c.foreground : card, borderWidth: 1, borderColor: on ? c.foreground : c.border,
               }}>
-              {t ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: t.dot }} /> : null}
-              <Text style={{ fontSize: 13, fontWeight: on ? "600" : "500", color: fg }}>{col.title}</Text>
-              <Text style={{ fontSize: 12, fontWeight: "500", color: on && !t ? c.surface0 : on ? t!.muted : c.foregroundMuted, opacity: on && !t ? 0.7 : 1, fontVariant: TABULAR }}>{count(col)}</Text>
+              <StateMark shape={col.shape ?? "ring"} family={col.family} size={14} color={on ? c.surface0 : undefined} />
+              <Text style={{ fontSize: type.body.fontSize, fontWeight: on ? "600" : "500", color: fg }}>{col.title}</Text>
+              <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: on ? c.surface0 : c.foregroundMuted, opacity: on ? 0.7 : 1, fontVariant: TABULAR }}>{count(col)}</Text>
             </Press>
           );
         })}
@@ -1873,23 +2106,38 @@ function ToneScope({ t, children }: { t: Tone | null; children: ReactNode }) {
   return <UiContext.Provider value={value}>{children}</UiContext.Provider>;
 }
 
+// The cards of a board sit one step above its canvas (client/tokens.ts boardSurfaces): a light theme draws them on surface0.
+function CardScope({ card, children }: { card: string; children: ReactNode }) {
+  const ui = useUi();
+  const value = useMemo(() => (ui.base.surface1 === card ? ui : { ...ui, c: { ...ui.base, surface1: card } }), [ui, card]);
+  return <UiContext.Provider value={value}>{children}</UiContext.Provider>;
+}
+
 /* ---------- Small components ---------- */
 
 function TitleLink({ title, url, label }: { title: string; url: string; label: string }) {
   const { c } = useUi();
   return (
     <Press accessibilityRole="link" accessibilityLabel={label} onPress={() => open(url)} hover={false}>
-      <Text numberOfLines={3} style={{ fontSize: 14, fontWeight: "500", lineHeight: 20, color: c.foreground }}>{title}</Text>
+      <Text numberOfLines={3} style={{ fontSize: type.title.fontSize, fontWeight: type.title.fontWeight, lineHeight: type.title.lineHeight, color: c.foreground }}>{title}</Text>
     </Press>
   );
 }
 
-// What a card's work is at: outlined, so it reads before the muted text beside it.
+// What a card's work is at: the kit chip, so it reads before the muted text beside it.
 function StageChip({ label }: { label: string }) {
-  const { c } = useUi();
+  return <Chip label={label} />;
+}
+
+// The state icon (client/state-icon.ts): its shape tells the state, the family's hue adds to it. `label` names the state for
+// screen readers; without one the mark is decorative (a pill whose text already names it). `color` overrides the hue, for a
+// mark on an inverted fill. A host theme whose surface cannot be read gets a neutral gray.
+function StateMark({ shape, family, label, size = 16, color }: { shape: StateShape; family: Family | null; label?: string; size?: number; color?: string }) {
+  const { base } = useUi();
+  const known = !!parse(base.surface0);
   return (
-    <View style={{ borderWidth: 1, borderColor: c.border, borderRadius: 4, paddingHorizontal: 6 }}>
-      <Text style={{ fontSize: 12, fontWeight: "600", lineHeight: 18, color: c.foreground }}>{label}</Text>
+    <View accessible={!!label} accessibilityRole={label ? "image" : undefined} accessibilityLabel={label} style={{ width: size, height: size }}>
+      <Icon icon={stateIcon(shape, family, isDarkSurface(base.surface0), color ?? (known ? undefined : "#8a8a8a"))} size={size} />
     </View>
   );
 }
@@ -1899,9 +2147,9 @@ function ManualBadge() {
   const tone = useTone()(MANUAL_FAMILY);
   return (
     <View accessible accessibilityLabel="Manual mode: maintainer-managed"
-      style={{ flexDirection: "row", alignItems: "center", gap: 4, borderWidth: 1, borderColor: tone?.border ?? c.border, backgroundColor: tone?.chip ?? c.surface2, borderRadius: 4, paddingHorizontal: 6 }}>
+      style={{ height: 20, flexDirection: "row", alignItems: "center", gap: 4, borderWidth: 1, borderColor: tone?.border ?? c.border, backgroundColor: tone?.chip ?? c.surface2, borderRadius: radius.pill, paddingHorizontal: space[2] }}>
       <Icon name="Hand" size={11} color={tone?.dot ?? c.foreground} />
-      <Text style={{ fontSize: 11, fontWeight: "600", lineHeight: 16, color: tone?.muted ?? c.foreground }}>Manual</Text>
+      <Text style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: tone?.muted ?? c.foreground }}>Manual</Text>
     </View>
   );
 }
@@ -1911,7 +2159,7 @@ function Meta({ children, label, shrink }: { children: ReactNode; label?: string
   const { c } = useUi();
   return (
     <Text accessibilityLabel={label} numberOfLines={shrink ? 1 : undefined}
-      style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR, flexShrink: shrink ? 1 : undefined }}>
+      style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR, flexShrink: shrink ? 1 : undefined }}>
       {children}
     </Text>
   );
@@ -1925,11 +2173,14 @@ function LoadError({ what, error, onRetry }: { what: string; error: unknown; onR
   return signedOut(error) ? <GhBanner toast={toast} /> : <Banner text={`Couldn't load ${what}: ${msg(error)}`} onRetry={onRetry} />;
 }
 
+// Two cards on their way: card surface and border, grey bars inside. A kit Skeleton block would vanish on a light canvas (both surface2).
 function Skeletons() {
+  const { c } = useUi();
+  const card = { backgroundColor: c.surface1, borderRadius: radius.card, borderWidth: 1, borderColor: c.border, padding: space[3], gap: space[2] } as const;
   return (
-    <View style={{ gap: 8 }}>
-      <Skeleton h={76} />
-      <Skeleton h={96} />
+    <View aria-busy style={{ gap: space[2] }}>
+      <View style={card}><Bar width="80%" /><Bar width="40%" /></View>
+      <View style={card}><Bar width="90%" /><Bar width="70%" /><Bar width="30%" /></View>
     </View>
   );
 }
@@ -1939,6 +2190,7 @@ function Bar({ width }: { width: `${number}%` }) {
   return <View style={{ height: 12, width, borderRadius: 4, backgroundColor: c.surface2 }} />;
 }
 
+// The empty column slot and the drop slot: a dashed outline, no text.
 function Slot({ color, height = 64 }: { color: string; height?: number }) {
-  return <View style={{ height, borderRadius: 8, borderWidth: 1, borderStyle: "dashed", borderColor: color }} />;
+  return <View style={{ height, borderRadius: radius.card, borderWidth: 1, borderStyle: "dashed", borderColor: color }} />;
 }

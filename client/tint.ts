@@ -103,6 +103,19 @@ export function cachedTone(c: Tokens, f: Family | null): Tone | null {
   return byFamily.get(f)!;
 }
 
+// The color of a state icon (client/state-icon.ts): the family's hue, dark enough on a light card and light enough on a
+// dark one to keep 3:1 non-text contrast (WCAG 1.4.11). A neutral family gives a gray.
+export function iconColor(f: Family | null, dark: boolean): string {
+  const { hue, sat } = f ?? { hue: 0, sat: 0 };
+  return hex(hsl(hue, (dark ? 0.55 : 0.65) * sat, dark ? 0.62 : 0.36));
+}
+
+// `muted` moved towards `fg` until it reads at 4.5:1 on every given background; any color that does not parse is returned as given.
+export function mutedOn(muted: string, fg: string, bgs: string[]): string {
+  const m = parse(muted), f = parse(fg), b = bgs.map(parse);
+  return m && f && b.every((x): x is Rgb => !!x) ? hex(readable(m, f, b)) : muted;
+}
+
 // The muted color moved towards the foreground until it reads at 4.5:1 on every given background.
 function readable(muted: Rgb, fg: Rgb, bgs: Rgb[]): Rgb {
   for (let i = 0; i <= 20; i++) {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EXIT_EASING, EXIT_RATIO, FEELS, PRESS_SCALE, VIEW_SHIFT, countPops, enterStart, exitMs, reduced, spring, viewDirection, type Feel } from "../client/motion-tokens.ts";
+import { EXIT_EASING, EXIT_RATIO, FEELS, PRESS_SCALE, VIEW_SHIFT, countPops, enterStart, exitMs, meterFraction, meterShouldAnimate, reduced, spring, viewDirection, type Feel } from "../client/motion-tokens.ts";
 
 const ALL: Feel[] = ["snap", "glide", "flow", "pop"];
 
@@ -56,4 +56,21 @@ test("a count badge pops only when its shown number changes, never under reduce 
   assert.equal(countPops(0, 2, false), false);
   assert.equal(countPops(2, 0, false), false);
   assert.equal(countPops(3, 4, true), false);
+});
+
+test("a meter fraction is clamped to [0, 1] and empty without a value or a max", () => {
+  assert.equal(meterFraction(2, 4), 0.5);
+  assert.equal(meterFraction(9, 4), 1);
+  assert.equal(meterFraction(-1, 4), 0);
+  assert.equal(meterFraction(3, 0), 0);
+  assert.equal(meterFraction(null, 4), 0);
+  assert.equal(meterFraction(undefined), 0);
+  assert.equal(meterFraction(Number.NaN, 4), 0);
+  assert.equal(meterFraction(50, 100), 0.5);
+});
+
+test("a meter animates only when its fraction really changed", () => {
+  assert.equal(meterShouldAnimate(0.5, 0.5), false);
+  assert.equal(meterShouldAnimate(0.5, 0.75), true);
+  assert.equal(meterShouldAnimate(0, 0), false);
 });

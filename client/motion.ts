@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, Animated, Easing, Platform } from "react-native";
-import { EXIT_BEZIER, PRESS_SCALE, VIEW_SHIFT, countPops, enterStart, exitMs, reduced, spring, viewDirection, type Feel } from "./motion-tokens";
+import { EXIT_BEZIER, PRESS_SCALE, VIEW_SHIFT, countPops, enterStart, exitMs, meterShouldAnimate, reduced, spring, viewDirection, type Feel } from "./motion-tokens";
 
 export * from "./motion-tokens";
 
@@ -48,9 +48,10 @@ export function useEnter(visible: boolean, opts: { feel?: Feel; distance?: numbe
   const { feel = "glide", distance = 8, reduceMotion = false, appear = false } = opts;
   const progress = useAnimatedValue(enterStart(visible, appear));
   const [mounted, setMounted] = useState(visible);
+  // Becoming visible mounts at once (adjusted during render); the exit callback below unmounts.
+  if (visible && !mounted) setMounted(true);
   useEffect(() => {
     if (visible) {
-      setMounted(true);
       springTo(progress, 1, feel);
     } else exitTo(progress, 0, feel, () => setMounted(false));
     return () => progress.stopAnimation();
@@ -61,6 +62,22 @@ export function useEnter(visible: boolean, opts: { feel?: Feel; distance?: numbe
     [progress, dy],
   );
   return { mounted: mounted || visible, style };
+}
+
+// A meter's fill (0..1) for `scaleX`. It starts at the current fraction, so nothing animates on mount; it springs with
+// `glide` only when the fraction really changes, and sets it at once under reduce motion.
+export function useMeter(fraction: number, reduceMotion = false) {
+  const v = useAnimatedValue(fraction);
+  const last = useRef(fraction);
+  useEffect(() => {
+    if (!meterShouldAnimate(last.current, fraction)) return;
+    last.current = fraction;
+    if (reduced("scale", reduceMotion)) {
+      v.stopAnimation();
+      v.setValue(fraction);
+    } else springTo(v, fraction, "glide");
+  }, [fraction, reduceMotion, v]);
+  return v;
 }
 
 // A count that eases to its new value with `pop` (it may overshoot a little, so the shown number is rounded). The number
