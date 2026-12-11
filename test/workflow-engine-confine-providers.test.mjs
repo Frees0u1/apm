@@ -78,7 +78,7 @@ test("codex: the launch options are Paseo's providerOptions of the role's sandbo
   assert.deepEqual(planner.launch, { sandbox_mode: "workspace-write", sandbox_workspace_write: { network_access: true } });
 });
 
-for (const provider of ["agy", "muse"]) {
+for (const provider of ["agy", "muse", "opencode"]) {
   test(`${provider}: no channel at create, so the gap is declared and nothing is delivered`, async (t) => {
     const { dir, mem, engine, wt } = setup(t, provider);
     assert.equal(capabilityGaps(provider).engineRules, "broker-only");
@@ -93,7 +93,7 @@ for (const provider of ["agy", "muse"]) {
 
 test("delivered worktree files are listed in WORKTREE_SETTINGS and git-excluded; a provider with a launch option only has none", (t) => {
   assert.deepEqual(WORKTREE_SETTINGS, [".claude/settings.local.json", ".codebuddy/settings.local.json"]);
-  for (const id of ["codex", "muse", "agy"]) assert.deepEqual(providerFor(id).protectedPaths(), [], `${id} writes no worktree file`);
+  for (const id of ["codex", "muse", "agy", "opencode"]) assert.deepEqual(providerFor(id).protectedPaths(), [], `${id} writes no worktree file`);
   const root = tmp(t);
   git(root, "init", "-q");
   excludeOutbox(root);
