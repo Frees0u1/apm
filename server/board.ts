@@ -5,7 +5,7 @@ import { BLOCKED_STATE, acceptRefusal, blockerOf, bodyExcerpt, changesRequested,
 import { checkRepo, gh, ghJson, reposOf, whoami } from "./gh";
 import { repoWorkflow } from "./workflow";
 import { issueChips } from "../shared/chips";
-import { agentsOf, engineRecordsOf, repoAgents, repoSnapshot } from "./agents";
+import { agentsOf, engineRecordsOf, markWritten, repoAgents, repoSnapshot } from "./agents";
 import { progressOf } from "../shared/progress.ts";
 
 type Label = { name: string };
@@ -116,6 +116,7 @@ const postComment = (repo: string, number: number, body: string) =>
 // With unblock, the comment goes first and the label moves only after it posted.
 export async function replyBlocked(repo: string, number: number, body: string, unblock: boolean): Promise<string | null> {
   await checkRepo(repo);
+  markWritten(repo);
   const config = (await repoWorkflow(repo)).workflow;
   const blocked = blockedLabel(config);
   const have = (await ghJson<{ labels: Label[] }>(["issue", "view", String(number), "-R", repo, "--json", "labels"])).labels.map((l) => l.name);
@@ -134,6 +135,7 @@ export async function replyBlocked(repo: string, number: number, body: string, u
 // Moving into the blocked label posts the blocker comment first; if that fails, nothing moves.
 export async function moveIssue(repo: string, number: number, to: string, note?: { reason?: string; needed?: string }): Promise<Issue> {
   await checkRepo(repo);
+  markWritten(repo);
   const config = (await repoWorkflow(repo)).workflow;
   const { stateLabels } = config;
   if (!stateLabels.includes(to)) throw new Error(`"${to}" is not a state in ${repo}'s workflow.`);
@@ -268,6 +270,7 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
 // Stands in for approval on my own PR: posts the configured comment, refusing others' PRs, closed PRs and a moved head.
 export async function selfApprovePr(repo: string, number: number, headSha: string): Promise<void> {
   await checkRepo(repo);
+  markWritten(repo);
   const { selfApprove } = (await repoWorkflow(repo)).workflow;
   if (!selfApprove) throw new Error(`Approving your own pull requests with a comment is off for ${repo}.`);
   const [pr, me] = await Promise.all([
@@ -284,6 +287,7 @@ export async function selfApprovePr(repo: string, number: number, headSha: strin
 // Uses REST for the pre-check so maintainer actions stay off the GraphQL quota.
 export async function approvePr(repo: string, number: number, headSha: string): Promise<void> {
   await checkRepo(repo);
+  markWritten(repo);
   const [pr, me] = await Promise.all([
     ghJson<{ head: { sha: string }; user: { login: string } }>(["api", `repos/${repo}/pulls/${number}`]),
     whoami(),
@@ -303,6 +307,7 @@ export async function approvePr(repo: string, number: number, headSha: string): 
 // is in Working and offers no Accept to retry with.
 export async function acceptDesign(repo: string, number: number, headSha: string): Promise<void> {
   await checkRepo(repo);
+  markWritten(repo);
   const { stateLabels } = (await repoWorkflow(repo)).workflow;
   if (!stateLabels.includes(REVIEW_STATE)) throw new Error(`${repo}'s workflow has no ${REVIEW_STATE} state, so there are no design reviews to accept.`);
   type View = { headRefOid: string; isDraft: boolean; state: string; labels: Label[]; comments: { body: string }[] };
@@ -364,6 +369,7 @@ export async function summarize(repo: string, number: number) {
 // removes Manual from any linked issue carrying it so the PR does not remain stuck in manual mode.
 export async function setManual(repo: string, kind: "issue" | "pr", number: number, manual: boolean): Promise<{ manual: boolean }> {
   await checkRepo(repo);
+  markWritten(repo);
   const addLabel = async (itemKind: "issue" | "pr", n: number) => {
     try {
       await gh([itemKind, "edit", String(n), "-R", repo, "--add-label", MANUAL_LABEL]);

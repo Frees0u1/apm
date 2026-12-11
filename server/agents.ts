@@ -98,9 +98,16 @@ export type CachedSnapshotPr = {
 };
 export type CachedSnapshot = { v: number; repo: string; at: string; issues: CachedSnapshotIssue[]; prs: CachedSnapshotPr[] };
 
+// A write from the board (an approval, a move, a reply) makes the cached snapshot wrong until the engine refreshes it:
+// for a minute after one, reads of that repository go to GitHub, so the refetch does not undo what the card just showed.
+const WRITE_FRESH_MS = 60_000;
+const written = new Map<string, number>();
+export const markWritten = (repo: string, now = Date.now()) => void written.set(repo.toLowerCase(), now);
+
 // Reads the engine's cached snapshot.json when present and younger than maxAgeMs (default 15 min, matching the
 // webhook-backed 10 min cache with margin); null when missing, stale, or unreadable.
 export function repoSnapshot(repo: string, maxAgeMs = 15 * 60_000, base = stateBase(), now = Date.now()): CachedSnapshot | null {
+  if (now - (written.get(repo.toLowerCase()) ?? -Infinity) < WRITE_FRESH_MS) return null;
   const dir = stateDirOf(repo, base);
   if (!dir) return null;
   const s = json(path.join(dir, "snapshot.json")) as CachedSnapshot | null;

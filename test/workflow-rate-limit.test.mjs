@@ -8,7 +8,7 @@ import { readHealth, tick } from "../workflow/lib/engine/tick.mjs";
 import { formatEngineStatus } from "../workflow/lib/engine/cli.mjs";
 import { listRuns } from "../workflow/lib/engine/runs.mjs";
 import { githubRateLimitCheck } from "../workflow/lib/preflight.mjs";
-import { repoSnapshot } from "../server/agents.ts";
+import { markWritten, repoSnapshot } from "../server/agents.ts";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "apm-rl-"));
 
@@ -155,4 +155,16 @@ test("repoSnapshot reads fresh snapshot.json and rejects stale ones", () => {
   }));
   assert.ok(repoSnapshot("acme/widgets", 15 * 60_000, base, now));
   assert.equal(repoSnapshot("acme/widgets", 60_000, base, now), null);
+});
+
+test("after a board write the cached snapshot is skipped for a minute, so the refetch cannot undo it (#370)", () => {
+  const base = tmp();
+  const dir = path.join(base, "acme-gadgets");
+  fs.mkdirSync(dir, { recursive: true });
+  const now = Date.parse("2026-12-08T00:10:00Z");
+  fs.writeFileSync(path.join(dir, "snapshot.json"), JSON.stringify({ v: 1, repo: "acme/gadgets", at: "2026-12-08T00:09:00Z", issues: [], prs: [] }));
+  assert.ok(repoSnapshot("acme/gadgets", 15 * 60_000, base, now));
+  markWritten("Acme/Gadgets", now - 1_000);
+  assert.equal(repoSnapshot("acme/gadgets", 15 * 60_000, base, now), null);
+  assert.ok(repoSnapshot("acme/gadgets", 15 * 60_000, base, now + 60_000));
 });
