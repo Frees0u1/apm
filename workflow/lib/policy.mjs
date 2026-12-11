@@ -12,6 +12,7 @@
 import path from "node:path";
 import { CAPABILITY_NAMES, POLICY_NAMES } from "../../shared/config-schema.mjs";
 import { apmRules } from "./manifest.mjs";
+import { PROVIDER_IDS, providerFor, WORKTREE_SETTINGS } from "./providers/index.mjs";
 
 export { CAPABILITY_NAMES, POLICY_NAMES };
 
@@ -52,7 +53,8 @@ export const POLICY_ROLES = Object.keys(ROLE_POLICY);
 // maintainer.
 export const FORBIDDEN_UNLESS_GRANTED = ["write", "git", "push", "gh-write", "primary", "test"];
 
-export const COMPILED_PROVIDERS = ["claude", "codebuddy", "codex", "agy", "muse"];
+// The providers with a compiler: the registry's `rules` capability (providers/index.mjs).
+export const COMPILED_PROVIDERS = PROVIDER_IDS.filter((id) => providerFor(id).capabilities.rules === "supported");
 export const PLACEHOLDERS = ["repo", "worktree", "state", "skills", "gitdir", "gitcommon", "test", "setup"];
 
 const bash = (...cmds) => cmds.map((c) => `Bash(${c}:*)`);
@@ -98,7 +100,7 @@ export const TIER0_TOOL_DENY = [
   ...bash("git push --mirror", "git push --all"),
   "Read(~/.config/apm/**)", "Edit(~/.config/apm/**)", "Write(~/.config/apm/**)",
   ...PASEO_STATE.flatMap((p) => [`Read(~/.paseo/${p})`, `Edit(~/.paseo/${p})`, `Write(~/.paseo/${p})`]),
-  ...[".claude", ".codebuddy"].flatMap((d) => [`Edit(**/${d}/settings.local.json)`, `Write(**/${d}/settings.local.json)`]),
+  ...WORKTREE_SETTINGS.flatMap((f) => [`Edit(**/${f})`, `Write(**/${f})`]),
   "Read(**/.git/hooks/**)", "Edit(**/.git/hooks/**)", "Write(**/.git/hooks/**)", "Edit(**/.git/config)", "Write(**/.git/config)",
   // Only the engine process merges (merge-engine-only).
   ...bash("gh pr merge", "apm-flow merge", "node bin/apm-flow.mjs merge"),

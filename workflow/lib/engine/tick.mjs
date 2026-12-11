@@ -28,6 +28,7 @@ import path from "node:path";
 import { conditionMet } from "../config/runtime.mjs";
 import { backlogCandidates, hasManualLabel, isMaintainer, isSignalItem, issueFromBranch, marker, pickIssue, STATES, typeOf } from "../protocol.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
+import { BYPASS_MODES } from "../providers/index.mjs";
 import { formatLine, pidAlive, routeOf } from "../report.mjs";
 import { scan, signalKeys, signalOpts, summarize } from "../status.mjs";
 import { admit, capacityFor, gatherAdmitContext, maxOpenIssuesFor, runtimeGates } from "./admit.mjs";
@@ -177,13 +178,12 @@ export async function brokerPass(engine, { agent = null } = {}) {
   return out;
 }
 
-// A provider mode that stops the provider asking Paseo, so no APM rule is consulted (full-access in Paseo's UI).
-export const BYPASS_MODES = ["full-access", "bypassPermissions", "danger-full-access"];
-
+// A provider mode that stops the provider asking Paseo, so no APM rule is consulted (full-access in Paseo's UI): the
+// registry's bypass modes (providers/index.mjs).
 // Records (once per change) that a live run's agent was switched to a bypass mode by hand: the run carries `bypass`, the
 // board warns, and the event tells replay why nothing was brokered.
 export function noteBypass(engine, r, agent) {
-  const mode = BYPASS_MODES.includes(agent?.modeId) ? agent.modeId : null;
+  const mode = BYPASS_MODES.has(agent?.modeId) ? agent.modeId : null;
   if ((r.bypass ?? null) === mode) return;
   updateRun(engine.dir, r.run, { bypass: mode }, engine.now());
   appendEvent(engine.dir, { kind: mode ? "permission.bypass_detected" : "permission.bypass_cleared", run: r.run, mode }, engine.now());
