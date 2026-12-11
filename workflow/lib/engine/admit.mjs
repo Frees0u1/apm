@@ -155,7 +155,7 @@ export function admit(job, ctx) {
 }
 
 // The runtime layer as admit() reads it: { paused: {all, providers}, held: [{issue, pr, reason}], deferred: Map issue ->
-// reason }. store is a ConfigStore (null: no runtime entries). A deferral whose label condition is met no longer counts
+// reason }. store is a ConfigStore (null: no runtime entries). A deferral whose label condition is met no longer counts.
 // An unreadable runtime.json refuses everything: a pause written there must never be skipped.
 export function runtimeGates(store, { issue = null } = {}) {
   const out = { paused: { all: null, noNew: null, providers: {} }, held: [], deferred: new Map() };
@@ -247,7 +247,8 @@ export function gatherAdmitContext(config, dir, { store = null, gh = null, job =
   };
 }
 
-// One line for people: `admit #12 implementer: ok on claude (model sonnet, thinking medium; policy implement, mode accept-edits)` or `admit ...: refused: reason; reason`.
+// One line for people: `admit #12 implementer: ok on claude (model sonnet, thinking medium; policy implement, mode
+// accept-edits)` or `admit ...: refused: reason; reason`.
 export function formatAdmit(d) {
   const j = d.job;
   const target = [j.issue ? `#${j.issue}` : null, j.pr ? `PR #${j.pr}` : null].filter(Boolean).join(" ");

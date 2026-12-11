@@ -70,7 +70,7 @@ const configs = [
   },
   {
     // Browser / React Native + React: the plugin's panel UI. Unused
-    // disable directives are reported (the default), so a stale
+    // eslint-disable directives are reported (the default), so a stale
     // react-hooks disable comment fails the lint.
     name: "client (react)",
     files: ["client/**/*.{ts,tsx}", "index.client.tsx"],

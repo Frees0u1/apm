@@ -1,7 +1,21 @@
 // A disable directive says why: the rule names are followed by ` -- <reason>`.
-// Prose that only mentions the word does not start with it and is ignored.
-export const DIRECTIVE = /^eslint-disable(-line|-next-line)?(\s|$)/;
-export const REASON = /\s--\s+\S/;
+// ESLint applies a bare directive only in a block comment; a line comment needs the -line or -next-line form.
+// Prose that merely starts with the word in a line comment is not a directive and is ignored.
+const BLOCK_DIRECTIVE = /^eslint-disable(-line|-next-line)?(\s|$)/;
+const LINE_DIRECTIVE = /^eslint-disable-(line|next-line)(\s|$)/;
+// ESLint splits the reason off at two or more dashes between spaces.
+const REASON = /\s-{2,}\s+\S/;
+
+// Whether a comment (an ESLint AST comment node) is a disable directive ESLint would apply.
+export function isDisableDirective(comment) {
+  if (comment.type === "Shebang") return false;
+  const text = comment.value.trim();
+  return (comment.type === "Block" ? BLOCK_DIRECTIVE : LINE_DIRECTIVE).test(text);
+}
+
+export function needsReason(comment) {
+  return isDisableDirective(comment) && !REASON.test(comment.value.trim());
+}
 
 export default {
   meta: {
@@ -14,9 +28,7 @@ export default {
     return {
       Program() {
         for (const comment of sourceCode.getAllComments()) {
-          if (comment.type === "Shebang") continue;
-          const text = comment.value.trim();
-          if (DIRECTIVE.test(text) && !REASON.test(text)) context.report({ messageId: "needsReason", loc: comment.loc });
+          if (needsReason(comment)) context.report({ messageId: "needsReason", loc: comment.loc });
         }
       },
     };

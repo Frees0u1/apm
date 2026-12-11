@@ -301,7 +301,7 @@ export function compile(config, role, provider, vars = {}) {
   const allowRaw = [...known.flatMap((c) => table[c] || []), ...apm.allow.filter((c) => provider === "agy" || !BROKER_JUDGED_APM.includes(c)).map(apmRule)];
   const denyRaw = [...(provider === "agy" ? [...AGY_TIER0_DENY, ...(role === "overseer" ? [] : AGY_APPROVE_WORK_DENY)] : TIER0_TOOL_DENY), ...(provider === "agy" ? [] : Object.entries(TOOL_DENY).filter(([c]) => !known.includes(c)).flatMap(([, r]) => r)), ...apm.deny.map(apmRule)];
   // Claude Code and CodeBuddy match file writes (Write, MultiEdit, NotebookEdit) against Edit(path) rules and file reads
-  // (Grep, Glob, LS) against Read(path) rules only: a path rule on another tool never matches and warns at every start
+  // (Grep, Glob, LS) against Read(path) rules only: a path rule on another tool never matches and warns at every start.
   // Such a rule is dropped when its Edit or Read twin on the same path stays in the same list, so no protection is
   // lost; without a twin it stays and validateRules flags it.
   const keptIn = (list) => (r) => {

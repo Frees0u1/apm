@@ -3,9 +3,23 @@
 const MESSAGE =
   "Issue references do not belong in comments: history and issue numbers go in the commit message and the PR. Keep only the non-obvious why, or delete the comment. Put a format example in backticks.";
 
-// Blank out backtick spans (they may run across the lines of a block comment) without moving any index.
+// Blank backtick spans without moving any index; a span may run across newlines.
 function blankBackticks(text) {
   return text.replace(/`[^`]*`/g, (span) => span.replace(/[^\n]/g, " "));
+}
+
+// A block comment stands alone; consecutive `//` comments on adjacent lines are one run, so a backtick span can wrap.
+function groupComments(comments) {
+  const groups = [];
+  for (const comment of comments) {
+    const last = groups.at(-1)?.at(-1);
+    if (comment.type === "Line" && last?.type === "Line" && last.loc.end.line + 1 === comment.loc.start.line) {
+      groups.at(-1).push(comment);
+    } else {
+      groups.push([comment]);
+    }
+  }
+  return groups;
 }
 
 export default {
@@ -14,12 +28,20 @@ export default {
     const sourceCode = context.sourceCode;
     return {
       Program() {
-        for (const comment of sourceCode.getAllComments()) {
-          if (comment.type === "Shebang") continue;
-          const scrubbed = blankBackticks(comment.value);
-          for (const match of scrubbed.matchAll(/#\d+/g)) {
+        const comments = sourceCode.getAllComments().filter((c) => c.type !== "Shebang");
+        for (const group of groupComments(comments)) {
+          // Join the group's text, one newline between comments, remembering where each comment's text starts.
+          let joined = "";
+          const starts = [];
+          for (const comment of group) {
+            starts.push(joined.length);
+            joined += `${comment.value}\n`;
+          }
+          for (const match of blankBackticks(joined).matchAll(/#\d+/g)) {
+            let k = starts.length - 1;
+            while (starts[k] > match.index) k -= 1;
             // A comment's value starts after its two-character opener (`//` or `/*`).
-            const start = comment.range[0] + 2 + match.index;
+            const start = group[k].range[0] + 2 + (match.index - starts[k]);
             context.report({
               messageId: "issueRef",
               loc: { start: sourceCode.getLocFromIndex(start), end: sourceCode.getLocFromIndex(start + match[0].length) },

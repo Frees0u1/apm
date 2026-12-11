@@ -6,6 +6,10 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { ESLint } from "eslint";
+import tseslint from "typescript-eslint";
+import { isDisableDirective, needsReason } from "../eslint/rules/disable-needs-reason.mjs";
+
+const tsParser = tseslint.parser;
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const eslint = new ESLint({ cwd: root });
@@ -53,21 +57,46 @@ test("no-issue-refs applies to the cleaned directories only", async () => {
   assert.equal((await messages("// #1\n", "apm/no-issue-refs", "server/x.ts")).length, 0);
 });
 
-test("disable-needs-reason reports a directive without a reason", async () => {
-  for (const form of ["", "-line", "-next-line"]) {
+test("no-issue-refs ignores a backtick example wrapped over two // lines, and reports one outside it", async () => {
+  const wrapped = "// One line: `admit #12 implementer: ok on claude (model sonnet;\n// mode accept-edits)` or `admit ...: refused`.\n";
+  assert.deepEqual(await messages(wrapped, "apm/no-issue-refs"), []);
+  const after = await messages(`${wrapped}// but #9 is not an example\n`, "apm/no-issue-refs");
+  assert.deepEqual(
+    after.map((m) => [m.line, m.column]),
+    [[3, 8]],
+  );
+  // Comments on lines that are not adjacent do not share a span.
+  assert.equal((await messages("// open `a #1\nexport const x = 1;\n// close` b\n", "apm/no-issue-refs")).length, 1);
+});
+
+test("disable-needs-reason reports a line-comment directive without a reason", async () => {
+  for (const form of ["-line", "-next-line"]) {
     const found = await messages(`// ${DISABLE}${form} no-undef\nexport const a = b;\n`, "apm/disable-needs-reason");
     assert.equal(found.length, 1, `${DISABLE}${form}`);
   }
 });
 
-test("disable-needs-reason accepts a reason and ignores prose that mentions the word", async () => {
+test("disable-needs-reason accepts a reason (two or more dashes) and ignores prose in a line comment", async () => {
   const code = [
     `// ${DISABLE}-next-line no-undef -- the global comes from the host`,
     "export const a = b;",
+    `// ${DISABLE}-next-line no-undef --- the global comes from the host`,
+    "export const c = d;",
+    `// ${DISABLE} directives are reported (the default); ESLint ignores this line comment`,
     `// The ${DISABLE} directives are counted by a test.`,
     "",
   ].join("\n");
   assert.deepEqual(await messages(code, "apm/disable-needs-reason"), []);
+});
+
+test("a bare directive counts only in a block comment", () => {
+  const block = (value) => ({ type: "Block", value });
+  const line = (value) => ({ type: "Line", value });
+  assert.equal(needsReason(block(` ${DISABLE} no-console `)), true);
+  assert.equal(needsReason(block(`\n  ${DISABLE} no-console -- why\n`)), false);
+  assert.equal(isDisableDirective(line(` ${DISABLE} no-console`)), false);
+  assert.equal(isDisableDirective(line(` ${DISABLE}-line no-console`)), true);
+  assert.equal(isDisableDirective({ type: "Shebang", value: `${DISABLE}` }), false);
 });
 
 // Lower BASELINE when a directive is removed; never raise it. Fix the cause instead of adding a directive.
@@ -79,12 +108,17 @@ test(`tracked sources hold at most ${BASELINE} ${DISABLE} directives`, () => {
     encoding: "utf8",
   })
     .split("\n")
-    .filter(Boolean)
-    .filter((f) => f !== "test/lint-ratchet.test.mjs");
-  const directive = new RegExp(`(?://|/\\*)\\s*${DISABLE}(?:-line|-next-line)?(?:\\s|$)`);
+    .filter(Boolean);
+  // Parse each file and count the comments the rule treats as directives (so strings and prose never count).
   let count = 0;
   for (const file of files) {
-    for (const line of readFileSync(path.join(root, file), "utf8").split("\n")) if (directive.test(line)) count += 1;
+    const { ast } = tsParser.parseForESLint(readFileSync(path.join(root, file), "utf8"), {
+      comment: true,
+      jsx: file.endsWith(".tsx"),
+      range: true,
+      loc: true,
+    });
+    count += ast.comments.filter(isDisableDirective).length;
   }
   assert.ok(
     count <= BASELINE,
