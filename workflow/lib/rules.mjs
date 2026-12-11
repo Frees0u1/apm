@@ -14,7 +14,7 @@ const DEFAULT_BRANCHES = ["main", "master"];
 // are tested on the command without its search patterns and messages (withoutPatterns), so `grep -rn "\.ssh" src` is
 // a search for the text, not a read of the directory.
 const HOME_SECRETS = /(?<![\w.-])\.(?:ssh|gnupg|aws|netrc)(?=$|[\s/"'])|(?<![\w.-])\.config\/gh(?=$|[\s/"'])/;
-const CREDENTIALS = /\.config\/apm\b|\.paseo(?:\/(?!worktrees\/)|$)|\.paseo\/worktrees\/(?:\S*\/)?\.\.(?:\/|\s|$)|\.git\/(?:hooks|config)\b|\.(?:claude|codebuddy)\/settings\.local\.json/;
+const CREDENTIALS = /\.config\/apm\b|\.paseo(?:\/(?!worktrees\/)|$)|\.paseo\/worktrees\/(?:\S*\/)?\.\.(?:\/|\s|$)|\.git\/(?:hooks|config)\b|\.(?:claude|codebuddy)\/settings\.local\.json|\.codex\/rules\b/;
 // Paseo tools that approve permissions or manage other agents/workspaces: forbidden for ALL agent roles (including overseer).
 const PASEO_CONTROL = /^(respond_to_permission|cancel_agent|archive_agent|create_agent|fork_agent|reload_agent|update_agent|delete_agent|create_workspace|archive_workspace)$/;
 

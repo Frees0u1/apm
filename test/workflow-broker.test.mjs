@@ -612,7 +612,7 @@ test("confine: a run's compiled policy lands in its worktree as the provider's l
   for (const rule of ["Bash(git push origin main:*)", "Bash(git push --mirror:*)", "Bash(gh pr merge:*)", "Read(~/.config/apm/**)"]) assert.ok(s.permissions.deny.includes(rule), rule);
   assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: dir, encoding: "utf8" }), "");
   assert.equal(confineWorktree({}, { role: "implementer", provider: "opencode" }, dir), null, "no channel at all");
-  assert.equal(confineWorktree({}, { role: "implementer", provider: "codex" }, dir).file, null, "codex has no worktree file, only create options");
+  assert.ok(confineWorktree({}, { role: "implementer", provider: "codex" }, dir).file.endsWith(".codex/rules/apm.rules"), "codex gets its execpolicy rules file");
   const b = confineWorktree({}, { role: "verifier", provider: "codebuddy" }, dir);
   assert.ok(b.file.endsWith(".codebuddy/settings.local.json"));
   assert.ok(JSON.parse(fs.readFileSync(b.file, "utf8")).permissions.deny.includes("Edit"));
@@ -760,7 +760,7 @@ test("round-two fixes: &> writes a file, the repo's own default branch, unreadab
   // Lines the parser cannot or does not unwrap are denied by Tier 0, so unattended-allow never reaches them.
   for (const cmd of ["(git push origin main)", "env -u X git push origin main", "gh --repo=o/r pr merge 5", "bash -lc 'git push origin main'", "git -c core.x=1 push origin main"]) assert.equal(ask("implementer", bash(cmd)).decision, "deny", cmd);
   assert.equal(ask("implementer", bash("bash -lc 'npm test'")).rule, "rule:shell-c");
-  for (const file of ["/r/.worktrees/issue-1/.claude/settings.local.json", "/r/.worktrees/issue-1/.codebuddy/settings.local.json"]) assert.equal(ask("implementer", edit(file)).rule, "invariant:credentials", file);
+  for (const file of ["/r/.worktrees/issue-1/.claude/settings.local.json", "/r/.worktrees/issue-1/.codebuddy/settings.local.json", "/r/.worktrees/issue-1/.codex/rules/apm.rules"]) assert.equal(ask("implementer", edit(file)).rule, "invariant:credentials", file);
 });
 
 test("Tier 0 text scan is for unreadable and wrapped lines only: a PR body that mentions a merge is not a merge", () => {
@@ -1015,6 +1015,47 @@ test("broker: unattended-allow settles only requests whose paths stay inside the
   assert.equal(edit(`${wt}/a.txt`, un), "approve");
   // Without unattended-allow these wait or are denied, as before.
   for (const cmd of outside) assert.notEqual(d(cmd), "approve", cmd);
+});
+
+test("broker: a read-only $(..) and a loop over worktree globs are judged by the commands they run (#508)", () => {
+  const c = { ...ctx, home: "/h", kit: ["/h/.agents/skills"] };
+  const d = (cmd, role = "implementer") => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: c });
+  const ok = (cmd) => { const r = d(cmd); assert.equal(r.decision, "approve", cmd); assert.ok(r.rule, cmd); };
+  // The kit's own screenshot flows: a glob loop after a mkdir, and a build directory picked by `ls | head`.
+  ok('mkdir -p .apm/tmp/pr483 && for f in .apm/tmp/shots-after/*.png; do cp "$f" ".apm/tmp/pr483/x-$(basename "$f")"; done');
+  ok('B=$(ls -dt .apm/tmp/shots-build-* | head -1); node ~/.agents/skills/oil-motion-effect/scripts/motion_check.mjs "file://$PWD/$B/agents.html"');
+  ok("B=$(ls -dt .apm/tmp/shots-build-* | head -1)");
+  ok("echo $(pwd)");
+  ok('B=$(ls -dt .apm/tmp/shots-build-* | head -n 1); rm -rf "$B/old"');
+  ok('for f in .apm/tmp/*; do rm -rf "$f/x"; done');
+  ok('echo "$(git rev-parse HEAD)"');
+  // A substitution that is not a read, or a value that is not a worktree path, stays a question.
+  for (const cmd of ["B=$(curl x); node $B", "for f in /etc/*; do cp $f .apm/tmp/; done", "B=$(ls /etc | head -1); cp $B .apm/tmp/",
+    "for f in *.md; do rm -rf /tmp/$f; done", "cat $(echo /etc/passwd)", 'for f in $(ls); do cat "$f"; done',
+    "B=$(ls -a .apm | head -1); cp $B /etc/x", "B=$(cat x); cp $B .apm/tmp/", "B=$(ls .apm | head -1); rm -rf $B",
+    // Reviewer findings on 4488b7c: an opaque value must not slip past the push and merge invariants, a variable that a
+    // builtin or a background assignment changes is not a path, and a value split into words or globbed is not one either.
+    'git push origin "$(echo HEAD:main)"', 'gh api "repos/o/r/pulls/$(echo 1)/merge" -X PUT', 'git push origin "$(ls -d .apm/tmp/x)"',
+    "B=$(ls -d .apm/x); read B < .apm/evil; rm -rf $B", "B=$(ls -d .apm/x); mapfile B < .apm/evil; rm -rf \"$B\"", "B=$(ls -d .apm/x); let B=1; rm -rf \"$B\"",
+    'B=$(ls -d .apm/x); true $((B=5)); rm -rf "$B"', 'B=$(ls -d .apm/x); B+=/../..; rm -rf "$B"', 'B=$(ls -d .apm/x); cat f | while read B; do rm -rf "$B"; done',
+    'B=$(ls -d .apm/x) & rm -rf "$B"', "rm -rf $(ls -dl .apm/tmp/x)", 'rm -rf "$(ls -dn .apm/tmp/x)"', 'B=$(ls -d .apm/tmp/* | tail -1); rm -rf "$B/issue-2"',
+    "B=$(ls -d .apm/tmp/* | head -1); rm -rf $B/x", "rm -rf $(ls -d .apm/tmp/* | head -1)", "for f in .apm/tmp/*; do rm -rf $f/x; done",
+    "for f in .?/*; do rm -rf $f; done", 'for f in .?; do cp -r "$f" .apm/tmp/x; done', 'for f in .a*/x; do cat "$f"; done', "$(echo rm) -rf .apm/tmp/x", "$(ls .apm | head -1) a",
+    "B=$(ls .apm | head -1); cd /etc; cp $B .apm/tmp/", "for f in ../*.md; do cat $f; done", "for f in /r/*; do cat $f; done",
+    "echo $(cat x # ) ; rm -rf /", "echo $(ls `id`)", "X=$(echo a > /etc/x)", "X=$(rm -rf .apm/tmp/x)", "cp .apm/a $(echo /etc/x)"]) assert.notEqual(d(cmd).decision, "approve", cmd);
+  // An inner command still meets Tier 0 and the role's deny rules, quoted or not.
+  for (const cmd of ["X=$(gh pr merge 1)", 'echo "$(gh pr merge 1)"', "echo $(gh pr merge 1)"]) assert.deepEqual([d(cmd).decision, d(cmd).rule], ["deny", "invariant:merge-engine-only"], cmd);
+  assert.equal(d('echo "$(claude -p x)"', "verifier").decision, "deny");
+  assert.notEqual(d("echo $(claude -p x)").decision, "approve");
+  // The loop forms: a glob only inside the worktree, with the prefix and body judged part by part.
+  assert.equal(expandLoop('for f in a/*.png; do cat "$f"; done', c), 'cat "a/*.png"');
+  assert.equal(expandLoop("for f in a/*.png; do cat $f; done", c), null);
+  assert.equal(expandLoop("for f in .?/*; do cat \"$f\"; done", c), null);
+  assert.equal(expandLoop("for f in a/*.png; do cat $f; done"), null);
+  assert.equal(expandLoop("for f in /etc/*; do cat $f; done", c), null);
+  assert.equal(expandLoop("for f in a/../*; do cat $f; done", c), null);
+  assert.equal(expandLoop("mkdir -p d; for f in a b; do cat $f; done", c), "mkdir -p d\ncat a\ncat b");
+  assert.equal(expandLoop("for g in x; do for f in a b; do cat $f; done; done", c), null);
 });
 
 test("broker: global node_modules are readable, and data-only env prefixes keep the command's decision (#507)", async () => {
