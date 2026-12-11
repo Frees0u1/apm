@@ -324,7 +324,7 @@ function RepoEngineSub({ repo, onUpdate }: { repo: string; onUpdate(repo: string
   const snap = useRepoEngineSnapshot(repo);
   useEffect(() => {
     onUpdate(repo, snap);
-  }, [repo, snap.status, snap.inbox, snap.runs, snap.runtime, onUpdate]); // eslint-disable-line react-hooks/exhaustive-deps -- snap is a new object each render; its fields are listed
+  }, [repo, snap.status, snap.inbox, snap.inboxError, snap.runs, snap.runtime, onUpdate]); // eslint-disable-line react-hooks/exhaustive-deps -- snap is a new object each render; its fields are listed
   return null;
 }
 
@@ -344,7 +344,7 @@ function RepoEnginesProvider({ repos, children }: { repos: string[]; children: R
     const k = repo.toLowerCase();
     setMap((prev) => {
       const cur = prev.get(k);
-      if (cur && cur.status === snap.status && cur.inbox === snap.inbox && cur.runs === snap.runs && cur.runtime === snap.runtime) return prev;
+      if (cur && cur.status === snap.status && cur.inbox === snap.inbox && cur.inboxError === snap.inboxError && cur.runs === snap.runs && cur.runtime === snap.runtime) return prev;
       const next = new Map(prev);
       next.set(k, snap);
       return next;
@@ -1014,7 +1014,7 @@ function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent
   // Needs you: one source per repository, from the same cached feeds as Tasks. The engine chip scrolls to it.
   const repos = useContext(ReposContext);
   const engines = useContext(RepoEnginesContext);
-  const sources = repos.map((repo) => ({ repo, inbox: engines.get(repo.toLowerCase())?.inbox ?? null, status: engines.get(repo.toLowerCase())?.status ?? null }));
+  const sources = repos.map((repo) => { const e = engines.get(repo.toLowerCase()); return { repo, inbox: e?.inbox ?? null, status: e?.status ?? null, error: e?.inboxError ?? null }; });
   const prOf = (repo: string, n: number) => prs.find((x) => x.number === n && x.repo.toLowerCase() === repo.toLowerCase());
   const needs = useContext(OpenNeedsContext);
   const scroller = useRef<NativeScrollView | null>(null);

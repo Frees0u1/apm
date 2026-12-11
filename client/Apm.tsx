@@ -37,6 +37,7 @@ export function useRepoEngineSnapshot(repo: string): RepoEngineSnapshot {
   return {
     status: status.data,
     inbox: box.data,
+    inboxError: !box.data && box.state.status === "error" ? msg(box.state.error) : null,
     runs: runs.data?.runs ?? null,
     runtime: runtime.data?.entries ?? null,
   };
@@ -577,7 +578,7 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
 const KIND_TITLES: Record<string, string> = { "implementer-handoff": "Move to another model", stalled: "Stalled" };
 
 // One repository's inbox and engine status, as the Reviews tab hands them to Needs you.
-export type NeedsSource = { repo: string; inbox: Inbox | null; status: EngineStatus | null };
+export type NeedsSource = { repo: string; inbox: Inbox | null; status: EngineStatus | null; error?: string | null };
 type NeedsCard = { src: NeedsSource; it: InboxItem };
 
 // Needs you (9.3.1): the cards at the top of the Reviews tab, across every repository. Every row has an icon, one
@@ -596,7 +597,8 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
   const now = useNow(1000);
   const multi = p.sources.length > 1;
   const items: NeedsCard[] = p.sources.flatMap((src) => (src.inbox ? inboxItems(src.inbox) : []).map((it) => ({ src, it })));
-  const errors = p.sources.filter((s) => s.inbox?.error);
+  // A source that failed to read: its inbox says so, or its subscription failed before the first event.
+  const errors = p.sources.map((s) => ({ repo: s.repo, error: s.inbox?.error ?? (s.inbox ? null : s.error ?? null) })).filter((s) => s.error);
   if (!items.length && !errors.length && p.sources.every((s) => s.inbox)) return null;
   if (!items.length && !errors.length) return <View style={{ gap: space[2] }}><Title text="Needs you" /><Skeleton h={88} r={radius.panel} /></View>;
   const shown = compact && !more ? items.slice(0, 2) : items;
@@ -696,7 +698,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
   return (
     <View style={{ gap: space[2] }}>
       <Title text="Needs you" count={items.length} />
-      {errors.map((s) => <InlineError key={s.repo} text={`Couldn't read what waits${multi ? ` in ${s.repo}` : ""}: ${s.inbox!.error}`} />)}
+      {errors.map((s) => <InlineError key={s.repo} text={`Couldn't read what waits${multi ? ` in ${s.repo}` : ""}: ${s.error}`} />)}
       {items.length ? (
         <Group>
           {shown.map(row)}
