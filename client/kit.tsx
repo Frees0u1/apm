@@ -114,7 +114,8 @@ export function Sheet(p: { title: string; open: boolean; onOpenChange(open: bool
   return (
     <Modal title={p.title} open={p.open} onOpenChange={p.onOpenChange}>
       {p.footer ? (
-        <Modal.Content scrollable={false}>
+        // The host pads its content by default (24px, gap 16); the footer divider must run edge to edge, so the body pads itself.
+        <Modal.Content scrollable={false} contentContainerStyle={{ padding: 0, gap: 0 }}>
           <UiContext.Provider value={ui}>
             <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ padding: space[4], ...p.contentContainerStyle }}>{p.children}</ScrollView>
             <View style={{ borderTopWidth: 1, borderTopColor: ui.c.border, backgroundColor: ui.c.surface0, paddingHorizontal: space[4], paddingVertical: space[3], gap: space[2] }}>{p.footer}</View>

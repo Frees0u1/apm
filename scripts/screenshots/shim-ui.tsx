@@ -51,7 +51,8 @@ function ModalImpl({ open, title, children }: { open?: boolean; title?: string; 
 // Content scrolls by default; with scrollable={false} it is a bounded body that holds its own ScrollView and footer.
 const ModalContent = ({ children, scrollable = true, contentContainerStyle }: { children?: ReactNode; scrollable?: boolean; contentContainerStyle?: object }) =>
   scrollable ? <RNScrollView contentContainerStyle={{ padding: 24, gap: 16, ...contentContainerStyle }}>{children}</RNScrollView>
-    : <View style={{ flexShrink: 1, minHeight: 0 }}>{children}</View>;
+    // As the host draws it: the default 24px padding and 16px gap (contentContainerStyle overrides them) and a bounded body of 85% of the window.
+    : <View style={{ padding: 24, gap: 16, ...contentContainerStyle, height: "85vh" as unknown as number, flexShrink: 1, minHeight: 0 }}>{children}</View>;
 export const Modal = Object.assign(ModalImpl, { Content: ModalContent });
 
 const box = ({ children }: { children?: ReactNode; title?: string }) => <View style={{ padding: 8 }}>{children}</View>;
