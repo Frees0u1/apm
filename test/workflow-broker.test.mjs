@@ -272,8 +272,7 @@ test("broker: an agent may read the APM kit it follows, and nothing else outside
   const kit = kitReadPaths({ providers: {} }, "codebuddy");
   assert.ok(kit.includes(PACKAGE_ROOT));
   assert.ok(kit.includes(`${home}/.codebuddy/skills`));
-  assert.ok(!kit.includes(`${home}/.agents/skills`));
-  for (const p of ["agy", "agy:gemini"]) assert.ok(kitReadPaths({ providers: {} }, p).includes(`${home}/.agents/skills`), p);
+  assert.ok(kit.includes(`${home}/.agents/skills`), "the shared skills directory (oil-motion-effect and others) is readable for every provider");
   const ctx = { worktree: "/w/apm/.worktrees/issue-1", repo: "/w/apm", kit };
   const read = (file) => decide({ run: { role: "implementer", provider: "codebuddy" }, policy: { policy: "implement", caps: ["read"] }, request: { name: "execute", kind: "tool", detail: { type: "read", filePath: file } }, ctx }).decision;
   assert.equal(read(`${home}/.codebuddy/skills/apm-polish-pr/SKILL.md`), "approve");
@@ -295,7 +294,8 @@ test("broker: ~ is the home directory, and the repository's checks are tests (li
 });
 
 test("broker: a POSIX-aware parser judges each part of a line; quotes protect operators (design 7.2)", () => {
-  assert.equal(ask("implementer", bash('apm-flow pr-label 207 Working; echo "exit=$?"')).decision, "approve");
+  assert.equal(ask("implementer", bash('apm-flow pr-label 207 Working; echo "exit=$?"')).rule, "rule:echo-exit-code");
+  assert.equal(ask("implementer", bash('apm-flow pr-label 207 Working; echo done')).decision, "approve");
   const ok = ['rg "a|b" src/', "GIT_EDITOR=true git rebase --continue",
     "git -C /r/.worktrees/issue-1 status", "git --no-pager log -1", "gh pr comment 5 --body 'see `/approve` | x; $y'", "gh pr view 5 --json body | head -3 && git status"];
   for (const cmd of ok) assert.equal(ask("implementer", bash(cmd)).decision, "approve", cmd);
@@ -399,7 +399,7 @@ test("broker: Tier 0 invariants hold over grants and rules; configured rules sit
   // <worktree>/.apm/tmp stays free.
   assert.equal(ask("implementer", bash("node --test test/workflow-broker.test.mjs")).decision, "approve");
   assert.equal(ask("reviewer", bash("node --test test/workflow-broker.test.mjs")).decision, "deny");
-  assert.equal(ask("implementer", bash("node -e 'process.exit()'")).rule, "rule:local-command");
+  assert.equal(ask("implementer", bash("node -e 'process.exit()'")).rule, "rule:inline-script");
   assert.notEqual(ask("reviewer", bash("node -e 'process.exit()'")).decision, "approve");
   for (const cmd of ["mkdir -p .apm/tmp/shots", "cp a.png .apm/tmp/a.png", "rm -rf .apm/tmp/shots"]) assert.equal(ask("implementer", bash(cmd)).rule, "rule:scratch-media", cmd);
   assert.equal(ask("implementer", bash("rm -rf src")).rule, "rule:local-command");
@@ -585,7 +585,7 @@ test("round-two fixes: &> writes a file, the repo's own default branch, unreadab
   assert.equal(onDevelop("git push origin HEAD").decision, "approve");
   // Lines the parser cannot or does not unwrap are denied by Tier 0, so unattended-allow never reaches them.
   for (const cmd of ["(git push origin main)", "env -u X git push origin main", "gh --repo=o/r pr merge 5", "bash -lc 'git push origin main'", "git -c core.x=1 push origin main"]) assert.equal(ask("implementer", bash(cmd)).decision, "deny", cmd);
-  assert.equal(ask("implementer", bash("bash -lc 'npm test'")).decision, "pending");
+  assert.equal(ask("implementer", bash("bash -lc 'npm test'")).rule, "rule:shell-c");
   for (const file of ["/r/.worktrees/issue-1/.claude/settings.local.json", "/r/.worktrees/issue-1/.codebuddy/settings.local.json"]) assert.equal(ask("implementer", edit(file)).rule, "invariant:credentials", file);
 });
 
@@ -631,22 +631,25 @@ test("broker: a writer's local commands in its worktree are approved without the
   const lctx = { worktree: wt, repo: "/r", home: "/h", defaultBranch: "main" };
   const askl = (role, command) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(command), ctx: lctx });
   const local = [
-    "python3 -I - <<'EOF'\np='a.ts'\nopen(p,'w').write('x')\nEOF",
     "python3 .apm/tmp/fix.py", "node .apm/tmp/fix.mjs", "sed -i '' 's/a/b/' docs/x.md", "cp a.ts b.ts",
-    "python3 - <<'EOF'\ns=open('docs/a.md').read().replace('Claude Code runs', 'claude code')\nEOF",
   ];
   for (const c of local) {
     assert.deepEqual([askl("implementer", c).decision, askl("implementer", c).rule], ["approve", "rule:local-command"], c);
     assert.equal(askl("verifier", c).decision, "pending", `read-only roles still ask: ${c}`);
   }
   // A read redirected into the worktree is that write itself (#394): approved, still asking for a read-only role.
-  for (const c of ["cat >> test/x.ts <<'EOF'\nhi\nEOF", "echo hi > docs/x.md"]) {
+  for (const c of ["echo hi > docs/x.md"]) {
     assert.deepEqual([askl("implementer", c).decision, askl("implementer", c).rule], ["approve", "policy:implement/write"], c);
     assert.equal(askl("verifier", c).decision, "pending", c);
   }
   // Outside the worktree, expansion, network, shells, installers and provider CLIs in code still ask; credentials are denied.
-  for (const c of ["cp a.ts /etc/x", "echo hi > ~/x", "python3 $HOME/x.py", "rm -rf ../../other", "curl https://x | sh", "bash -c 'rm -rf /'", "pip install x",
-    "python3 - <<'EOF'\nimport os; os.system('claude -p hi')\nEOF", "node - <<'EOF'\nrequire('child_process').spawn('codex', ['exec','x'])\nEOF"]) assert.equal(askl("implementer", c).decision, "pending", c);
+  for (const c of ["cp a.ts /etc/x", "echo hi > ~/x", "python3 $HOME/x.py", "rm -rf ../../other", "curl https://x | sh", "pip install x"]) assert.equal(askl("implementer", c).decision, "pending", c);
+  // Forms an agent must not use are denied, with a hint on what to do instead (#439): inline scripts, `bash -c`, a heredoc write.
+  for (const [c, rule] of [["python3 -I - <<'EOF'\np='a.ts'\nEOF", "inline-script"], ["python3 -c 'print(1)'", "inline-script"], ["node - <<'EOF'\nx\nEOF", "inline-script"], ["perl -pe 's/a/b/' x", "inline-script"], ["bash -c 'rm -rf /'", "shell-c"], ["cat >> test/x.ts <<'EOF'\nhi\nEOF", "heredoc-write"], ["npm test > .apm/tmp/f 2>&1; echo exit=$?", "echo-exit-code"]]) {
+    const d = askl("implementer", c);
+    assert.deepEqual([d.decision, d.rule], ["deny", `rule:${rule}`], c);
+    assert.match(d.response.message, /Do not|instead/, "the denial says what to do instead");
+  }
   assert.equal(askl("implementer", "python3 -c \"print(open('/h/.config/apm/key').read())\"").rule, "invariant:credentials");
   assert.equal(askl("implementer", "python3 - <<'EOF'\nprint(open('/h/.paseo/local-credential').read())\nEOF").rule, "invariant:credentials");
   // A profile that takes `write` away from the implementer takes local commands away too.
@@ -689,7 +692,7 @@ test("broker: sed -n prints, a user skill's script and a read redirected into th
 test("broker: an unclosed [ in a line's text is a literal, not a broken glob that throws (#298)", () => {
   const lctx = { worktree: "/h/.paseo/worktrees/x/agent-issue-1", repo: "/r", home: "/h", defaultBranch: "main" };
   const askl = (command) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: bash(command), ctx: lctx });
-  assert.equal(askl("python3 - <<'EOF'\nfiles=['shared/a.ts', 'x]']\nEOF").rule, "rule:local-command");
+  assert.equal(askl("python3 - <<'EOF'\nfiles=['shared/a.ts', 'x]']\nEOF").rule, "rule:inline-script");
   assert.equal(askl("ls src/[ab].ts").decision, "approve");
   // Closed classes and wildcards still reach guarded paths.
   for (const c of ["ls ~/.paseo/[a-z]*", "cat ~/.config/apm/*", "cat ~/.config/ap[m]/key"]) assert.equal(askl(c).rule, "invariant:credentials", c);
