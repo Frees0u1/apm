@@ -343,7 +343,7 @@ The state icon on the card repeats the column's, so a card still tells its state
 1. Press Move. A host `Modal` opens titled `Move #214`. On compact it presents as a bottom sheet (assumed; see section 5).
 2. The body lists every column in board order as full-width rows, min height 44 (48 on compact), 14/500 `foreground`.
 3. The row of the card's state is `foregroundMuted`, has a trailing `Check` icon, `accessibilityState={{ selected: true, disabled: true }}`, and does nothing on press. A row the state machine does not allow from the card's state (`canMoveTo`, [states.md](../workflow/spec/states.md) section 1) is `foregroundMuted` and disabled the same way, without the check. A `PendingDesign` card has no checked row: it can move to `Working`, the column it shows in (the design accepted, or feedback), though a drop on that column is no move.
-4. Choosing a row closes the modal at once and runs the same optimistic move as a drop.
+4. Choosing a row closes the modal at once and runs the same optimistic move as a drop. The card travels to its new place on `glide` (3), and the wide board scrolls sideways to the column on `flow` when it is off screen.
 5. Escape, the scrim, and the host close button dismiss it. Focus returns to the Move control.
 
 There is no "Cancel" row; the host close is enough.
@@ -352,10 +352,10 @@ There is no "Cancel" row; the host close is enough.
 
 | Phase | Visual |
 | --- | --- |
-| Pick up (`dragstart`) | The source card drops to opacity 0.4 and stays in place (keeps the gap). The browser draws the drag image; we add none. Cursor: `grab` at rest, `grabbing` while dragging. |
-| Over a valid target (`dragover` on another state column the state machine allows from the card's state) | That column's cell (4px around its cards, radius 12) gets a neutral fill one step off the canvas (the canvas moved 7% towards `foreground`; `surface2` is the canvas itself in a light theme) and a 1px `accent` outline; the outline is always there, transparent, so nothing shifts. A 64px dashed 1px `accent` slot appears at the top of its list (where the card will land). The source column is never highlighted. |
+| Pick up (`dragstart`) | The drag image is taken lifted: the card at scale 1.02 with the lift shadow, set synchronously in the handler (reduce motion: no scale). In the next tick the card goes back to scale 1 and drops to opacity 0.4, and stays in place (keeps the gap). We draw no image of our own. Cursor: `grab` at rest, `grabbing` while dragging. |
+| Over a valid target (`dragover` on another state column the state machine allows from the card's state) | That column's cell (4px around its cards, radius 12) gets a neutral fill one step off the canvas (the canvas moved 7% towards `foreground`; `surface2` is the canvas itself in a light theme) and a 1px `accent` outline; the outline is always there, transparent, so nothing shifts. A 40px dashed 1px `accent` slot opens at the top of its list (where the card will land) on `glide`, and the cards below slide down on `glide`. The fill and outline are one layer behind the cards whose opacity springs on `snap`. The source column is never highlighted. |
 | Over an invalid area, the source column, or a column the state machine does not allow | No highlight; `dropEffect` stays `none`. |
-| Drop | Optimistic: the card leaves the source and appears first in the target, fading in (3). Its meta row shows `Moving…` (12 muted) in place of the Move control until the server answers. The rest of the card is unchanged. |
+| Drop | Optimistic: the card leaves the source and appears in the target, travelling from where it was (3). Its meta row shows `Moving…` (12 muted) in place of the Move control until the server answers. The rest of the card is unchanged. |
 | Success | Nothing extra; the card's new place is the confirmation. A background refetch reconciles order. |
 | Failure | The card returns to its original column (same insert motion). Then `toast.error("Couldn't move #203. Moved back to Working.")`. The toast carries the reason when the server gives one. |
 | Cancel (Esc or drop outside) | `dragend` restores opacity and clears the highlight. |
@@ -606,9 +606,13 @@ When `AccessibilityInfo.isReduceMotionEnabled()` is true (react-native-web maps 
 
 | Trigger | Element | Purpose | Spec |
 | --- | --- | --- | --- |
-| `dragstart` | Source card | Feedback | Opacity 1 → 0.4, 120ms ease-out. Back on `dragend`. |
-| `dragover` target | Column fill, outline, slot | Feedback | Instant (≤100ms). It follows the pointer and must not lag. |
-| Drop, move, or rollback | The card at its new place | Origin | Opacity 0 → 1 and translateY 4 → 0, 160ms ease-out. Reduced: instant. |
+| `dragstart` | Dragged card | Feedback | The drag image is lifted (scale 1.02, lift shadow); the card left in place goes to scale 1 and opacity 0.4, 120ms ease-out. Back on `dragend`. Reduced: no scale. |
+| `dragover` target | Column fill and outline | Feedback | One layer behind the cards, opacity on `snap`. |
+| `dragover` target | Drop slot, cards below it | Origin | The slot opens on `glide` (`useEnter`); the cards below slide down on `glide` (`useCardMotion`). |
+| Drop, Move sheet, Ready, Start now, or rollback | The card | Origin | Wide board: the card is drawn at its old place and springs to the new one on `glide`; the old copy is gone at once. Compact, or the old place off screen: it exits on the exit curve 24px towards the target column's side and enters from the other side. A rollback is the same motion back. Reduced: no translate, opacity still fades. |
+| Cards that stay | Neighbours | Origin | A card whose position changes is drawn where it was and springs to the new one on `glide`; a second change mid-slide continues from where it is drawn. Reduced: instant. |
+| A refresh adds or removes cards | The card | Origin | Added: fades in with a rise of 8px on `glide`; removed: stays until its exit on the exit curve ends, then unmounts. A batch is staggered 60ms per card (`staggerDelay`), the whole batch inside 800ms. Nothing animates on the first load, when another column is picked on compact, or when the window changes between wide and compact. A card removed while its lane is collapsed is dropped, not played later. |
+| Move lands in an off-screen column; a pill is selected | Board scroll, pill row | Origin | One `flow` spring drives `scrollTo` (`useFlowScroll`). Reduced: lands at once. |
 | Press any button | Button | Feedback | `snap` scale 0.97 on press and back (`Press`, section 1.7). No opacity change. Reduced: no scale. |
 | Approve → confirm | Same button | Feedback | Fill and label swap instantly; the color change is the signal. |
 | Approve success | Card | Origin | Opacity 1 → 0 over 120ms ease-in before the refetch moves it. Reduced: instant. |
@@ -617,7 +621,7 @@ When `AccessibilityInfo.isReduceMotionEnabled()` is true (react-native-web maps 
 
 ### Motion tokens and helpers (issue #288)
 
-The vocabulary of "Motion personality" (Design direction) lives in code. `client/motion-tokens.ts` holds the plain values (no `react-native` import, tested in `test/motion.test.ts`); `client/motion.ts` holds the hooks and re-exports the tokens. Surfaces (#289–#300) import from `./motion` and pick a feel; they do not write their own spring numbers. The press row in the table above is already replaced (`Press`); the insert and fade rows are replaced by these feels as each surface issue lands.
+The vocabulary of "Motion personality" (Design direction) lives in code. `client/motion-tokens.ts` holds the plain values (no `react-native` import, tested in `test/motion.test.ts`); `client/motion.ts` holds the hooks and re-exports the tokens. Surfaces (#289–#300) import from `./motion` and pick a feel; they do not write their own spring numbers. The press row in the table above is already replaced (`Press`); the insert and fade rows are replaced by these feels as each surface issue lands (the board's drag, move and list rows by #292).
 
 | Feel | Stiffness / damping | Entry · exit | Use for |
 | --- | --- | --- | --- |
@@ -630,6 +634,11 @@ Entry is `Animated.spring` with the stiffness and damping above (mass 1). Exit i
 
 - `usePressScale(reduceMotion)` returns `{ style, handlers }`: spread `handlers` on a `Pressable`, put `style` on the `Animated.View` inside it. Scale 0.97 on press, `snap` back.
 - `useEnter(visible, { feel = "glide", distance = 8, reduceMotion, appear = false })` returns `{ mounted, style }`. Render the element only while `mounted` is true; it stays mounted until the exit finishes. Opacity and a `translateY` from `distance` px. With `appear`, the entry also plays on mount (otherwise an element that is visible on mount starts shown).
+- A card's slide needs its position change. Native fires `onLayout` for that; react-native-web does not (it fires on size changes only), so on web the card reads its `offsetTop` after every render. The cell's list owns the drop slot's mount state, so the cards render again when the slot opens or closes. A card travelling between columns is raised (`zIndex`, and its column's) until its spring ends, so it is not painted under the columns it crosses.
+- `useCardMotion({ id, leaving, fresh, order, wide, reduceMotion, onGone })` returns `{ bind, onLayout, style }` for one board card: put `bind` (the ref), `onLayout` and `style` on an `Animated.View`. It plays the enter (from the recorded old place on the wide board, else from the move's direction, else a rise), the exit and the slide when its layout y changes.
+- `recordTravel(key, dir)` is called just before a move (and its rollback): it keeps the card's window position and the move's direction (`moveDirection(from, to)`) for 4 seconds, for the card that shows up in the target column.
+- `usePresence(items, keyOf, loading, scope)` returns `{ shown, gone }`: the current cards plus the removed ones kept (leaving) until `gone(key)`. One entry per key, so a card moved and refetched is never shown twice, and a card that returns stops leaving. `mergePresence`, `dropLeaving`, `staggerDelay` and `slideFrom` are the pure parts, tested in `test/motion.test.ts`.
+- `useFlowScroll(reduceMotion)` returns `{ scrollTo(view, x, from), notify(x) }`: scrolls a horizontal ScrollView on `flow`. Call `notify` from the view's `onScroll`: an offset the spring did not just write means the user scrolled, and the spring stops so it never pulls the view back.
 - `useAnimatedNumber(value, reduceMotion)` returns the integer to show; it eases with `pop` (so it may overshoot by one and settle). It drives rendered text, so it uses the JS driver.
 - `useReduceMotion()` is the one subscription to `AccessibilityInfo`. `ApmScreen` calls it once and shares it as `useUi().reduceMotion`; `RunningRing`, `Draggable` and any surface read it from there.
 
