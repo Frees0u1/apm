@@ -15,6 +15,7 @@ import { handoverRange, readBinding, turnText } from "./implementers.mjs";
 import { readReview, reviewSummary } from "./reviews.mjs";
 import { readSnapshot } from "./snapshot.mjs";
 import { enqueueJobs, readQueue } from "./tick.mjs";
+import { ensureCheckout } from "./checkouts.mjs";
 
 // The roles `apm-flow start` can ask for, and what its <n> names for each. Only roles with a report envelope (ROUTES):
 // the engine could not collect any other role's report.
@@ -60,9 +61,9 @@ export function queueStart(dir, job, now = Date.now()) {
   return { added: queue.length > before, job, queue: queue.length };
 }
 
-// The worktree a job runs in, in the backend's terms (Paseo's agents.create `worktree`). One worktree per issue (or per
-// PR without an issue), keyed by `key`: the backend reuses the live workspace of an earlier run with that key, so an
-// implementer and its verifier share one checkout instead of a new worktree each.
+// The worktree the implementer runs in, in the backend's terms (Paseo's agents.create `worktree`). One worktree per
+// issue, keyed by `key`: the backend reuses the live workspace of an earlier run with that key, so every turn of the
+// issue's implementer shares it. The other roles never use it: each reads in its own detached checkout (checkouts.mjs).
 //   a PR:                     { mode: "checkout-pr", prNumber }
 //   the issue branch exists:  { mode: "checkout-branch", branch }
 //   otherwise:                { mode: "branch-off", newBranch }   (a new implementation)
@@ -107,18 +108,18 @@ function task(job, config) {
         ...(job.turn ? ["", ...turnText(job.turn)] : []),
       ];
     case "verifier":
-      return [verifierRules(), "", `Verify ${target(job)}. You are in this ${job.issue ? "issue" : "PR"}'s worktree, which may be behind the PR: pin the head as the rules say (\`git fetch origin\`, then check out the PR head).`, ...verifyFacts(job.verify)];
+      return [verifierRules(), "", `Verify ${target(job)}. You are in your own detached checkout of the PR's head as it was when you started, which may be behind the PR now: pin the head as the rules say (\`git fetch origin\`, then check out the PR head, detached).`, ...verifyFacts(job.verify)];
     case "planner":
       return [
         `Use the apm-plan-issue skill to plan issue #${job.issue}: read the issue, every maintainer comment and the code it touches, then end with the plan (goal, scope, non-goals, files and interfaces, risks, the acceptance criteria and the review requirement, closed by one \`\`\`apm-plan block) followed by your report.`,
         ...(job.issueType === "Bug" ? ["This is a Bug issue: the plan's apm-plan block must carry `check`, the deterministic check that would have caught the bug (`<lint|type|test|doctor|api>: …`) or `none: <reason>`."] : []),
-        "Read only: change no code, start no worker. The engine posts your plan on the issue and sets its Size label; for a split you create the child issues yourself, as the skill says.",
+        "You are in your own checkout of the default branch, not the issue's worktree. Read only: change no code, start no worker. The engine posts your plan on the issue and sets its Size label; for a split you create the child issues yourself, as the skill says.",
       ];
     case "reviewer": {
       const r = job.review ?? {};
       return [
         `You are an independent reviewer of ${target(job)}. Your focus: ${r.focus ?? "the whole change"}${r.paths?.length ? ` (files: ${r.paths.join(", ")}, and the code they call)` : ""}.`,
-        `Review head ${r.head ?? "the PR's current head"} exactly: \`git fetch origin\`, then check out that commit in this worktree (detached). Read the issue's plan (\`<!-- apm:plan -->\` on the issue) and the diff against the base.`,
+        `Review head ${r.head ?? "the PR's current head"} exactly: \`git fetch origin\`, then check out that commit in this checkout (detached; it is your own, not the issue's worktree). Read the issue's plan (\`<!-- apm:plan -->\` on the issue) and the diff against the base.`,
         "Read only: no edits, commits, pushes, GitHub comments or labels; run no tests or builds. You see neither the implementer's self-review nor other reviewers; do not ask for them.",
         "Report findings only: each with file, line (or null), a concrete scenario that goes wrong, and the smallest suggestion. Do not rank them, do not say whether they must be fixed, no style nits. The implementer addresses every finding, so report only what holds up when you read the code.",
         `Report \`reviewed\` with \`head\` (the full SHA you reviewed), \`focus\` and \`findings\` (empty when you found nothing); \`failed\` only when you could not review at all.`,
@@ -196,23 +197,28 @@ export function rolePrompt(job, run, config) {
 
 // The launcher the engine host plugs into the engine: { backend, build(job, decision, run) }. deps: branchExists
 // (default: git in config.root), snapshot() (default: the engine's cached snapshot, for the title).
-export function createLauncher(config, dir, { backend = "paseo", branchExists = gitBranchExists(config.root), snapshot = () => readSnapshot(dir) } = {}) {
+export function createLauncher(config, dir, { backend = "paseo", branchExists = gitBranchExists(config.root), snapshot = () => readSnapshot(dir), checkout = ensureCheckout } = {}) {
   return {
     backend,
     build(job, decision, run) {
       const snap = snapshot();
       const item = (job.pr && snap?.prs?.find((p) => p.number === job.pr)) || (job.issue && snap?.issues?.find((i) => i.number === job.issue)) || null;
-      const wt = worktreeFor(job, config, { branchExists });
       const verify = job.role === "verifier" && job.pr ? { range: handoverRange(readBinding(dir, job.issue)), reviews: reviewSummary(readReview(dir, job.pr)) } : null;
-      return {
+      const common = {
         prompt: rolePrompt({ ...job, phase: decision.job?.phase ?? job.phase, ...(verify ? { verify } : {}) }, run.run, config),
-        cwd: config.root,
         title: item?.title ?? "",
         workspaceTitle: workspaceTitle({ issue: job.issue, pr: job.pr, title: item?.title ?? "" }),
-        worktree: wt.spec,
-        worktreeKey: wt.key,
         outputSchema: codexOutputSchema(job, run.run),
       };
+      // Only the implementer uses the issue worktree. The other roles read in their own detached checkout, at the head
+      // they are about to judge (the reviewer's slot head, else the PR's current head) or the default branch.
+      if (job.role !== "implementer") {
+        const head = job.role === "reviewer" ? job.review?.head ?? item?.headRefOid ?? null : item?.headRefOid ?? null;
+        const cwd = checkout(config.root, dir, run.run, job.pr ? { pr: job.pr, head } : { branch: snap?.defaultBranch || "main" });
+        return { ...common, cwd, worktree: null, worktreeKey: null };
+      }
+      const wt = worktreeFor(job, config, { branchExists });
+      return { ...common, cwd: config.root, worktree: wt.spec, worktreeKey: wt.key };
     },
   };
 }
