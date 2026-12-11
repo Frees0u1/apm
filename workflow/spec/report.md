@@ -60,6 +60,21 @@ The `Check` cell names what now catches that kind of mistake: `<kind>: <path or 
 
 `apm-flow corrections <pr>` (or `--body-file <f> [--base <ref>]` for a draft body) reads the tables and lists every problem: an empty cell, an unknown kind, `none:` without a reason, a `test:` or `lint:` file outside the diff, a table without a `Check` column, a row with too few cells. It exits 1 with problems and prints `ok` otherwise; a body with no such tables or no rows passes. The verifier runs it and counts every problem as blocking.
 
+## Quality metrics
+
+`apm-flow stats --quality` measures the inner loop from GitHub alone (`workflow/lib/quality.mjs`); it reads merged PRs in the window (`--since`, at most `--limit`) and the issues that name a regression, and nothing about the repository's language, layout or toolchain. Without `--quality`, `stats` calls no GitHub. Definitions:
+
+- **Merged PR**: a PR merged inside the window. Every metric below counts over these.
+- **Revert**: a merged PR whose title starts with `Revert` (after an optional `[agent]` prefix), or whose body has `Reverts #<n>` or `This reverts commit`.
+- **Escaped bug**: an issue whose title contains, or whose body has at the start of a line, `Regression of #<n>` or `Regressed by #<n>`, where `#<n>` is a merged PR of the window. The line is the convention for marking one; nothing writes it automatically.
+- **Hotfix**: a merged PR that closes (its closing issue references) an escaped bug.
+- **Hotfixes and reverts per merged PR**: (hotfixes + reverts) / merged PRs; none without merged PRs.
+- **Corrections by kind**: the rows of the merged PRs' tables ("PR body tables" above): **Corrections** rows by their `From` cell (a cell naming the verifier is a verifier fail, any other a maintainer comment) and **Reviewer findings** rows as reviewer findings.
+- **Named-check share**: rows whose `Check` cell is a valid `<kind>: <target>` (not `none:`) over all rows, with a count per kind; `none:` rows are counted apart.
+- **Verifier fail reasons**: each `### Blocking` item of a trusted verifier `apm:report` comment with status `fail` on those PRs, sorted by keyword into one area of the verifier's checklist (corrections, reviewer findings, self-review, screenshots, local tests, verifier memory, plan/AC, maintainer comment) or `other`.
+
+**Autonomy rule.** More agent autonomy (fewer reviewers, fewer maintainer approvals) is not granted until these numbers say the loop is clean. A baseline is recorded on the tracking issue (#382) when the metrics land and a reading when each workstream closes; the maintainer reads the trend. The tool enforces nothing.
+
 ## Reading a report
 
 `apm-flow report parse` reads a message on stdin, or with `--pr <n>` / `--issue <n>` the newest trusted `apm:report` comment there; `--issue` also reads the issue's agent PR (branch `<branchPrefix><n>`). `--since <iso>` (with a second of slack), `--role` and `--run <id>` narrow it to one run: a report that names another run is skipped, and one that names this run beats a legacy one. A malformed block inside the window is invalid, not missing. It prints one line, `#12 implementer awaiting-approval -> verify` (with ` · needs: …` when set), or `invalid report · <reasons>`, and exits 1 on an invalid or missing report; `--json` prints the report with its routed action. It records nothing.
