@@ -538,6 +538,7 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     const approval = latestApproval(pr, config);
     if (!approval && !names(pr).includes("PendingReview") && !names(issue).includes("PendingReview")) continue;
     const gate = mergeGate(pr, { config, snap, items: items.get(pr.number) ?? pr.comments ?? [], now });
+    const partial = pr.complete === false && !items.has(pr.number);
     const rec = records[String(pr.number)];
     const onHead = rec?.head === pr.headRefOid ? rec : null;
     const approvedHead = approval ? approval.sha : null;
@@ -560,6 +561,11 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
       why = `the merge failed: ${onHead.error ?? "transient error"}`;
       attempts = onHead.attempts ?? null;
       until = onHead.until;
+    } else if (partial && (gate.ok || ["later-words", "no-approval", "verifier-fail", "verifier-needs-user"].includes(gate.code))) {
+      // The snapshot cut this PR's comments and the merge step did not read the rest this tick: the verdict (and the
+      // maintainer's later words) cannot be judged, so the record does not claim a stage that depends on them.
+      stage = "unknown";
+      why = "the snapshot's comments on this PR are partial; the verifier's verdict could not be read this tick";
     } else if (!gate.ok) {
       code = gate.code;
       why = gate.why;
@@ -576,7 +582,7 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     const info = code ? HOLDS[code] : null;
     entries.push({
       pr: pr.number, issue: n, title: pr.title ?? null, head: pr.headRefOid ?? null, approvedHead, approvedBy: approval?.by ?? null,
-      stage, why, clears: info?.clears ?? null, needsYou: Boolean(info?.needsYou || (code === "refused" && !n)), attempts, until,
+      stage, why, clears: info?.clears ?? null, needsYou: Boolean(info?.needsYou || (code === "refused" && !n)), attempts, until, ...(stage === "unknown" ? { partial: true } : {}),
     });
   }
   return { v: 1, at: new Date(now).toISOString(), snapshotAt: snap?.at ?? null, paused: pause, prs: entries };

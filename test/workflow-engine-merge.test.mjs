@@ -482,3 +482,16 @@ test("merge queue: an implementer turn, a running verifier, a back-off and a ref
   assert.deepEqual(recentMerges(dir, now).map((m) => m.pr), [28]);
   assert.match(formatMergeQueue({ ...readMergeQueue(dir), merged: recentMerges(dir, now) }, now), /Merge queue \(snapshot .*\):\n {2}PR #30 {2}backing-off|Merged \(15 min\):\n {2}PR #28/);
 });
+
+test("merge queue: a PR with partial snapshot comments whose items were not read is unknown, not next (#409 review)", (t) => {
+  const { engine } = engineFor(t, fakeGh());
+  const pr = prOf({ complete: false, comments: [] });
+  const snap = snapOf([pr]);
+  const e = mergeQueue(engine, snap).prs[0];
+  assert.deepEqual([e.stage, e.partial, e.needsYou], ["unknown", true, false]);
+  // With the full items the merge step read, the verdict decides again.
+  const full = mergeQueue(engine, snap, { items: new Map([[30, [report("needs-user")]]]) }).prs[0];
+  assert.deepEqual([full.stage, full.needsYou, full.partial], ["held", true, undefined]);
+  // A reason that does not depend on comments is still shown.
+  assert.equal(mergeQueue(engine, snapOf([prOf({ complete: false, comments: [], statusCheckRollup: [{ name: "t", status: "COMPLETED", conclusion: "FAILURE" }] })])).prs[0].stage, "held");
+});
