@@ -5,8 +5,6 @@
 //            manifest does not give the role), with the rule's name
 //   pending  anything else: left for the maintainer to allow once or always
 // The engine's hook (engine/permissions.mjs) applies it; nothing here reads files or talks to Paseo.
-import { spawnSync } from "node:child_process";
-import fs from "node:fs";
 import path from "node:path";
 import { grantCovers } from "./config/store.mjs";
 import { allows, lookup } from "./manifest.mjs";
@@ -293,7 +291,8 @@ const SPAWN_IN_CODE = /(?:^|[\s;&|(`'"[,])(?:\S*\/)?(?:claude|codex|agy|antigrav
 // Two npm forms stay local: `npm pkg get|set|delete|fix` edits the worktree's package.json, and `npx <bin>` /
 // `npm exec <bin>` runs a tool the worktree already installed (node_modules/.bin/<bin>), which npx never downloads.
 // npx options that could install (`-p`, `--yes`, `-c`) are not local. Returns the words the path checks read, or null.
-const localBin = (name, ctx) => /^[\w@][\w@.-]*$/.test(name) && (ctx.binExists ?? ((p) => fs.existsSync(p)))(path.join(ctx.worktree, "node_modules", ".bin", name));
+// ctx.binExists is the caller's disk check (hostContext); without it nothing is known to be installed.
+const localBin = (name, ctx) => /^[\w@][\w@.-]*$/.test(name) && Boolean(ctx.binExists?.(path.join(ctx.worktree, "node_modules", ".bin", name)));
 function localProgram(words, ctx) {
   const name = path.basename(words[0]);
   if (name === "npm" && words[1] === "pkg" && /^(?:get|set|delete|fix)$/.test(words[2] || "")) return words.slice(2);
@@ -383,19 +382,9 @@ export function unitsOf(req, ctx) {
 // { decision, rule, cap, grant, subject, response } where response is the Paseo answer for approve and deny (null for
 // pending). Tiers (design 7.1): invariants, grants, configured rules, kit rules, then the manifest and capabilities.
 
-const defaultBranches = new Map();
-// The repository's default branch (origin/HEAD), read once per checkout; null when it cannot be told.
-function defaultBranchOf(repo) {
-  if (!repo) return null;
-  if (!defaultBranches.has(repo)) {
-    const r = spawnSync("git", ["-C", repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { encoding: "utf8" });
-    defaultBranches.set(repo, r.status === 0 ? r.stdout.trim().replace(/^origin\//, "") || null : null);
-  }
-  return defaultBranches.get(repo);
-}
-
-export function decide({ run, policy, grants = [], request, ctx: given = {} }) {
-  const ctx = given.defaultBranch ? given : { ...given, defaultBranch: defaultBranchOf(given.repo) };
+// The broker does no IO: the caller passes the host facts in ctx (home, defaultBranch, binExists; see hostContext in
+// engine/permissions.mjs).
+export function decide({ run, policy, grants = [], request, ctx = {} }) {
   const req = normalize(request);
   const out = (decision, rule, extra = {}) => ({
     decision, rule, subject: req.subject, cap: null, grant: null, tier: 3, ...extra,
