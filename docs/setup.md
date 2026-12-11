@@ -38,6 +38,8 @@ The global npm package is named `apm`. If you installed the older `paseo-apm` pa
 
 If your GitHub repository was renamed, see the [local migration steps](../workflow/spec/config.md).
 
+**Checks for your stack.** `apm-flow init --propose` detects the stack from its marker files (Go, Maven, Gradle, npm, Rust, Python; it reads files only and runs no toolchain) and prints proposed `checks`, a CI workflow that runs the same commands and recommended lint presets. Nothing is written until you choose: `apm-flow init --checks` adds the checks to `.github/apm.example.yml` when it has none, `apm-flow init --ci` writes `.github/workflows/apm-checks.yml` when it is missing (`--force` replaces it). Presets (errcheck for Go, ArchUnit for Java, ...) are only printed. A plain `init` just mentions what it detected. Commit the results by PR.
+
 The steps `apm-flow setup` runs, by hand: `apm-flow init`, `apm-flow labels sync`, `apm-flow skills install --provider claude` (and/or `codebuddy`, `codex`, `agy`, `opencode`, `gemini`, `muse`), `apm-flow doctor`.
 
 Keep exactly one `apm-flow` on PATH (`which -a apm-flow`): agents may run with another PATH than your shell, for example with a tool's own Node first, and would pick up an older copy. Doctor warns about extra copies (`cli.copies`). After upgrading, run `apm-flow skills update --provider <name>` and restart agent sessions. Upgrading from a version with a lander needs no migrate command: loading the config removes the keys that version had (a backup of each changed profile stays next to it), the engine's first tick upgrades its state, and the overseer reports both ([engine.md](../workflow/spec/engine.md#upgrade-on-restart)).
