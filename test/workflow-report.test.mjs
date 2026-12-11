@@ -204,7 +204,7 @@ test("isReportComment: apm:report among the leading marker lines, not further do
   assert.equal(isReportComment("x\n<!-- apm:report -->"), false);
 });
 
-// Report correlation (issue #115): a new run never reads an older run's report; runId separates same-role runs.
+// Report correlation: a new run never reads an older run's report; runId separates same-role runs.
 test("selectReport: a report older than the run's start is stale, so a worker that posted nothing is missing", async () => {
   const { selectReport } = await import("../workflow/lib/report.mjs");
   const config = { maintainers: ["alice"], identity: "human" };

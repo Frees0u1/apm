@@ -478,7 +478,7 @@ test("paseo: refuses BYPASS_MODES and pre-confines a new worktree before the fir
 });
 
 test("paseo: a closed agent's quota death is still recovered from the timeline after a restart", async () => {
-  // Quota-detection accuracy case, tracked in #255: a quota death ending in a closed session must not be missed
+  // Quota-detection accuracy case: a quota death ending in a closed session must not be missed
   // after a daemon restart.
   const api = fakeApi();
   const b = paseoBackend(api);
