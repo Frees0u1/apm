@@ -18,6 +18,7 @@ import { installed, VERSION } from "./skills.mjs";
 import { quotaSettingsFor, readUsage, usageFor } from "./engine/quota.mjs";
 import { ConfigStore } from "./config/store.mjs";
 import { ACTIVE_STATES, listRuns } from "./engine/runs.mjs";
+import { patternFor } from "./broker.mjs";
 import { explain } from "./explain.mjs";
 import { FORBIDDEN, MANDATED } from "./named-commands.mjs";
 import { COMPILED_PROVIDERS, compile, POLICY_ROLES, rolePolicy } from "./policy.mjs";
@@ -320,6 +321,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
   try {
     const store = new ConfigStore({ root, slug });
     add(rulesGapsCheck(config, { grants: store.grants(), cwd: root, state: dir || stateDir(root) }));
+    add(grantsCheck(store.grants()));
     add(providerConfineCheck(config, { runs: listRuns(dir || stateDir(root)).filter((r) => ACTIVE_STATES.includes(r.state)), entries: store.runtime() }));
   } catch (e) {
     add(check("rules.gaps", false, `could not evaluate the rules: ${String(e.message).split("\n")[0]}`, "apm-flow config check", "warn"));
@@ -388,6 +390,23 @@ export function rulesGapsCheck(config, { grants = [], cwd = config.root, state =
   for (const [role, commands] of Object.entries(FORBIDDEN))
     for (const command of commands) if (explain({ config, grants, role, command, cwd, state }).decision !== "deny") gaps.push(`${role} is not denied \`${command}\``);
   return check("rules.gaps", !gaps.length, gaps.length ? `${gaps.length} gap(s): ${gaps.slice(0, 3).join("; ")}${gaps.length > 3 ? "; ..." : ""}` : "every command the workflow mandates is allowed, every forbidden one denied", "apm-flow permissions explain <role> '<command>' shows the rule; add one under permissions.rules.<role> in your local profile, or fix the rule that allows too much", "warn");
+}
+
+// permissions.grants: grants that can no longer do anything (#394): a literal command line "Always allow" would not record
+// today (it never comes back verbatim), a Paseo control tool Tier 0 denies whatever the grant says, and a path under
+// /tmp or /var/folders (scratch files live in the worktree's .apm/tmp since v3).
+export function grantsCheck(grants = []) {
+  const stale = [];
+  for (const g of grants) {
+    const p = String(g.pattern ?? "");
+    const why =
+      /^(?:mcp_paseo_|mcp__paseo__|mcp paseo\/)(?:respond_to_permission|cancel_agent|archive_agent|create_agent|fork_agent|reload_agent|update_agent|delete_agent|create_workspace|archive_workspace)\b/.test(p) ? "Tier 0 denies it"
+      : /(?:^|[\s=])\/(?:tmp|var\/folders|private\/tmp)\//.test(p) ? "scratch path outside the worktree"
+      : !/^(?:Read|Edit|Write|MultiEdit|NotebookEdit) /.test(p) && !/^\S+: /.test(p) && !p.includes("*") && patternFor({ name: "Bash", kind: "tool", input: { command: p } }) === null ? "one-off command line"
+      : null;
+    if (why) stale.push(`${g.id} (${why})`);
+  }
+  return check("permissions.grants", !stale.length, stale.length ? `${stale.length} grant(s) that never match or no longer apply: ${stale.slice(0, 4).join(", ")}${stale.length > 4 ? ", ..." : ""}` : `${grants.length} grant(s), none stale`, "apm-flow permissions ls; the maintainer removes each with apm-flow permissions revoke <id>", "warn");
 }
 
 // provider.confine: a provider whose compiled policy has a problem, a run switched to native full-access in Paseo (the
