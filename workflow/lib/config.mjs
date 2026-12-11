@@ -47,6 +47,7 @@ const DEFAULTS = {
   nativeStatus: false,
   commands: { test: "npm test", setup: "", deploy: "" },
   checks: {},
+  verification: [],
   designSkills: { primary: "", secondary: [] },
   schedule: { jobs: [], intervalMinutes: 10 },
   review: { providers: [], maxReviewers: 2, domains: DEFAULT_DOMAINS, criticalPaths: DEFAULT_CRITICAL_PATHS },
