@@ -14,6 +14,7 @@ import {
   acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, moveIssue, prSummary, repoName,
   repoFormats, repoWorkflows, requestProviders, runGet, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, webhookDirty, webhookNewSecret, webhookScopes, webhookSetupCommand, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type RepoEngineSnapshot, type Settings, type StatsWindow,
 } from "../shared/contracts";
+import { optimisticAct, prActKey, type PrAct } from "./prAction";
 import { alreadyRunningDescription, waitForRunAgent, type AlreadyRunningTarget } from "./startWorkFlow";
 import { Draggable, DropZone } from "./dnd";
 import { useAnimatedValue, useReduceMotion } from "./motion";
@@ -1021,21 +1022,41 @@ function PrCardBody({ pr }: { pr: Pr }) {
   const activeSha = confirmSha ?? sha;
   // The action and commit are fixed when confirmed, so Retry repeats exactly that: after the refetch an accepted
   // design is no longer a draft, and Retry must not turn into Approve.
-  type Act = { kind: "accept" | "own" | "approve"; headSha: string };
+  const actKey = prActKey(pr.repo, pr.number);
+  const optimistic = optimisticAct(qc, pr);
   const mut = useMutation({
-    mutationFn: ({ kind, headSha }: Act) => ({ accept, own: approveOwn, approve })[kind]({ repo: pr.repo, number: pr.number, headSha }),
+    mutationKey: actKey,
+    mutationFn: ({ kind, headSha }: PrAct) => ({ accept, own: approveOwn, approve })[kind]({ repo: pr.repo, number: pr.number, headSha }),
+    // The card shows the result at once; a refusal puts this PR back (client/prAction.ts).
+    onMutate: optimistic.onMutate,
     onSuccess: (_, { kind }) => toast.show(kind === "accept" ? `Accepted #${pr.number}, now ready for review` : kind === "own" ? `Commented ${selfApprove} on #${pr.number}` : `Approved #${pr.number}`, { variant: "success" }),
-    onError: (e) => { if (isStale(e)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.repo, pr.number] }); },
+    onError: (e, _v, ctx) => {
+      optimistic.rollback(ctx);
+      if (isStale(e)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.repo, pr.number] });
+    },
+    // The refetch is the truth: a card left looking approved after a refusal goes back to what GitHub says.
     onSettled: () => { setConfirmSha(null); void qc.invalidateQueries({ queryKey: ["apm", "prs"] }); },
   });
+  // The failed action's error is read from the mutation cache, not from `mut`: the card moves columns while the action
+  // is pending and remounts when it is rolled back, and a fresh useMutation there knows nothing of it. Only the newest
+  // action counts, so a later success clears it; a refused action for an older head goes once the head moved on.
+  const last = useMutationState({
+    filters: { mutationKey: actKey },
+    select: (m) => ({ status: m.state.status, error: m.state.error, variables: m.state.variables as PrAct | undefined }),
+  }).at(-1);
+  // Pending comes from the same place: after a refetch brings the card back to To review, the fresh `mut` is idle while
+  // the first request still runs, and the buttons must not allow a second one.
+  const pending = last?.status === "pending";
+  // A card no longer in To review cannot retry: the refetch already moved it, so the error is not offered there.
+  const failed = pr.column === "review" && last?.status === "error" && last.error && last.variables && (isStale(last.error) || last.variables.headSha === pr.headSha) ? { error: last.error, variables: last.variables } : null;
   const confirm = approvalConfirmation(pr, activeSha);
   useEffect(() => {
-    if (!confirming || confirm.warning || mut.isPending) return;
+    if (!confirming || confirm.warning || pending) return;
     const t = setTimeout(() => setConfirmSha(null), 5000);
     return () => clearTimeout(t);
-  }, [confirming, confirm.warning, mut.isPending]);
+  }, [confirming, confirm.warning, pending]);
   const check = CHECKS[pr.checks];
-  const stale = mut.error && isStale(mut.error);
+  const stale = failed && isStale(failed.error);
   const stage = stageOf(pr);
   const progress = pr.progress ? { line: progressParts(pr.progress, { checks: pr.checks, verdict: pr.verdict }).join(" · "), detail: progressDetail(pr.progress) } : null;
   const verb = design ? "Accept" : "Approve";
@@ -1087,7 +1108,7 @@ function PrCardBody({ pr }: { pr: Pr }) {
           {pr.blocker ? neededPreview(pr.blocker) : "No reason given"}
         </Text>
       ) : null}
-      {mut.error && mut.variables ? <InlineError text={stale ? (mut.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(mut.error)} onRetry={stale ? undefined : () => mut.mutate(mut.variables!)} /> : null}
+      {failed ? <InlineError text={stale ? (failed.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(failed.error)} onRetry={stale ? undefined : () => mut.mutate(failed.variables)} /> : null}
       {confirming && confirm.warning ? (
         <View accessibilityRole="alert" style={{ backgroundColor: c.surface2, borderWidth: 1, borderColor: c.statusWarning, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 8, gap: 4 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -1103,23 +1124,23 @@ function PrCardBody({ pr }: { pr: Pr }) {
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
         <AgentRow item={pr} refText={refOf(pr, multi)} />
         <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: 8, marginLeft: "auto" }}>
-          {mut.isPending || confirming ? null : (
+          {pending || confirming ? null : (
             <Btn kind="quiet" icon="Hand" disabled={manualMut.isPending}
               label={manualMut.isPending ? "Saving…" : pr.manual ? "Hand back to APM" : "Take over manually"}
               a11y={pr.manual ? `Hand PR #${pr.number} back to APM` : `Take over PR #${pr.number} manually`}
               onPress={() => manualMut.mutate(!pr.manual)} />
           )}
-          {mut.isPending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirmSha(null)} />
+          {pending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirmSha(null)} />
             : <Btn kind="quiet" label="Summary" a11y={`Summary of PR #${pr.number}`} iconRight={expanded ? "ChevronUp" : "ChevronDown"} expanded={expanded} onPress={() => setExpanded(!expanded)} />}
           {canAct ? (
-            <Btn kind={confirming || mut.isPending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || mut.isPending ? undefined : "Check"} disabled={mut.isPending}
+            <Btn kind={confirming || pending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || pending ? undefined : "Check"} disabled={pending}
               a11y={confirming ? confirm.confirmA11y : design ? `Accept design PR #${pr.number}` : `Approve PR #${pr.number}`}
-              label={mut.isPending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…" }[mut.variables!.kind]
+              label={pending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…" }[last!.variables!.kind]
                 : confirming ? (confirm.warning ? confirm.confirmLabel
                   : confirm.comment ? <>Comment <Text style={{ fontFamily: MONO }}>{confirm.comment}</Text></>
                   : <>{verb} <Text style={{ fontFamily: MONO }}>{confirm.sha7}</Text></>)
                 : verb}
-              onPress={() => { if (confirmSha !== null) mut.mutate({ kind: confirm.actionKind, headSha: confirmSha }); else { mut.reset(); setConfirmSha(sha); } }} />
+              onPress={() => { if (confirmSha !== null) mut.mutate({ kind: confirm.actionKind, headSha: confirmSha }); else { clearActErrors(qc, actKey); setConfirmSha(sha); } }} />
           ) : null}
         </View>
       </View>
@@ -1134,6 +1155,11 @@ function PrCardBody({ pr }: { pr: Pr }) {
   );
 }
 
+// A new confirmation starts clean: drop the earlier failed action of this PR from the mutation cache.
+const clearActErrors = (qc: QueryClient, key: readonly unknown[]) => {
+  const cache = qc.getMutationCache();
+  for (const m of cache.findAll({ mutationKey: key })) if (m.state.status === "error") cache.remove(m);
+};
 const isStale = (e: unknown) => msg(e).includes(STALE_HEAD) || msg(e).includes(STALE_DESIGN);
 
 const CHECKS: Record<Pr["checks"], { icon: string; color: "statusSuccess" | "statusDanger" | "statusWarning"; text: string } | null> = {
