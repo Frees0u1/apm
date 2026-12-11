@@ -142,7 +142,8 @@ test("broker: read means the worktree, the repository and the APM state, nothing
   assert.equal(askc("verifier", bash('grep -rn "foo" /r/workflow')).decision, "approve");
   assert.equal(askc("verifier", bash("git diff HEAD~1 -- src")).decision, "approve");
   for (const cmd of ["cat ~/.paseo/local-credential", "cat /home/u/.config/apm/app.pem"]) assert.equal(askc("verifier", bash(cmd)).decision, "deny", cmd);
-  for (const cmd of ['cat "$HOME/.ssh/id_rsa"', "grep -f/etc/passwd x", "grep --file=/etc/passwd x"]) {
+  assert.equal(askc("verifier", bash('cat "$HOME/.ssh/id_rsa"')).decision, "deny");
+  for (const cmd of ["grep -f/etc/passwd x", "grep --file=/etc/passwd x"]) {
     assert.equal(askc("verifier", bash(cmd)).decision, "pending", cmd);
   }
   // A plain read of a path known to be outside is denied at once.
@@ -305,7 +306,8 @@ test("broker: ~ is the home directory, and the repository's checks are tests (li
   assert.equal(d("implementer", "ls -la ~/.codebuddy/skills"), "approve");
   assert.equal(d("implementer", "cat ~/.codebuddy/skills/apm-polish-pr/SKILL.md"), "approve");
   assert.equal(d("implementer", "cat ~/.config/apm/key.pem"), "deny");
-  assert.equal(d("implementer", "cat ~root/.ssh/id_rsa"), "pending");
+  assert.equal(d("implementer", "cat ~root/.ssh/id_rsa"), "deny");
+  assert.equal(d("implementer", "cat ~root/notes.txt"), "pending");
   for (const cmd of ["npm run typecheck", "npm test", "npm run lint:skills", "npm run build"]) assert.equal(d("verifier", cmd), "deny", cmd);
   for (const cmd of ["npm run release", "npm run deploy", "npm publish"]) assert.notEqual(d("implementer", cmd), "approve", cmd);
   assert.equal(d("planner", "npm run typecheck"), "deny");

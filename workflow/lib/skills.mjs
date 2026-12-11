@@ -82,6 +82,25 @@ export function kitReadPaths(config, providerName) {
   return out;
 }
 
+// The maintainer's `permissions.readable` entries, each as { entry, dirs: [written, real] }: `~` expanded, symlinks
+// resolved (both spellings stay, so either reads). Relative and missing entries are skipped (doctor warns about them).
+export function readableDirs(config, home = process.env.HOME || "") {
+  const out = [];
+  for (const entry of config?.permissions?.readable || []) {
+    const written = entry === "~" ? home : entry.startsWith("~/") ? path.join(home, entry.slice(2)) : entry;
+    if (!path.isAbsolute(written)) continue;
+    let real;
+    try {
+      real = fs.realpathSync(written);
+    } catch (e) {
+      ignore("missing readable entry", e);
+      continue;
+    }
+    out.push({ entry, dirs: [...new Set([path.resolve(written), real])] });
+  }
+  return out;
+}
+
 // Install units: { entry (file carrying the stamp), remove (path to delete on uninstall), files: [{path, text|copyFrom}] }.
 export function plan(config, providerName, scope, root) {
   const d = dirs(config, providerName, scope, root);

@@ -159,7 +159,7 @@ export function apmFlowCommand(cmd) {
 export const ownProjectDir = (ctx) => (ctx.worktree && ctx.home ? path.join(ctx.home, ".claude", "projects", ctx.worktree.replace(/[/.]/g, "-")) : null);
 const readable = (p, ctx) => {
   const own = ownProjectDir(ctx);
-  const dirs = [ctx.worktree, ctx.repo, ctx.state, own, ...(ctx.kit || [])].filter(Boolean);
+  const dirs = [ctx.worktree, ctx.repo, ctx.state, own, ...(ctx.kit || []), ...(ctx.readable || []).flatMap((r) => r.dirs)].filter(Boolean);
   if (!dirs.length) return false;
   if (expands(p)) return false;
   // `~` and `~/x` are the home directory (ctx.home), as the shell expands them; `~user` is not.
@@ -170,6 +170,17 @@ const readable = (p, ctx) => {
   const file = path.resolve(ctx.worktree || ctx.repo || ctx.state, p);
   return dirs.some((d) => inside(file, d));
 };
+// The `permissions.readable` entry that makes `p` readable, or null (for `permissions explain`).
+export const readableEntry = (p, ctx) => {
+  if (!ctx.readable?.length || expands(p)) return null;
+  if (p.startsWith("~")) {
+    if (!ctx.home || !(p === "~" || p.startsWith("~/"))) return null;
+    p = path.join(ctx.home, p.slice(1));
+  }
+  const file = path.resolve(ctx.worktree || ctx.repo || ctx.state || "/", p);
+  return ctx.readable.find((r) => r.dirs.some((d) => inside(file, d)))?.entry ?? null;
+};
+export { pathWords };
 // The arguments of a read command that may be paths: every word but the command itself, quotes removed; an option
 // that carries a value (`--file=x`, `-f/etc/x`) contributes that value.
 const TEXT_ONLY = /^(echo|printf|true|which|basename|dirname)\b/;
