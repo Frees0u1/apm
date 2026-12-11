@@ -1693,12 +1693,24 @@ function Board<T extends { repo: string; number: number }>(p: {
   useEffect(() => { if (!loading) setReady(true); }, [loading]);
   // Compact shows one column; its cards come and go with presence, and picking another pill starts the list over.
   const sel = p.cols.find((col) => col.key === p.picked) ?? p.cols[0];
-  const compactCards = usePresence(compact && sel && !loading ? sel.items : NO_CARDS as T[], keyOf, ready, sel?.key ?? "");
+  const compactCards = usePresence(compact && sel && !loading ? sel.items : NO_CARDS as T[], keyOf, ready, `${compact}:${sel?.key ?? ""}`);
+  // A card removed while its lane is collapsed is never rendered, so nothing would end its exit: drop it now, and it
+  // does not reappear when the lane opens.
+  const { shown: compactShown, gone: compactGone } = compactCards;
+  useEffect(() => {
+    for (const e of compactShown) if (e.leaving && repos.length > 1 && lanes.isCollapsed(e.item.repo)) compactGone(e.key);
+  }, [compactShown, compactGone, lanes, repos.length]);
+  // Cells that have a card travelling through them are raised, so the card is not painted under the columns it crosses.
+  const [flying, setFlying] = useState<Record<string, number>>({});
+  const fly = useCallback((cell: string, on: boolean) => setFlying((f) => ({ ...f, [cell]: Math.max(0, (f[cell] ?? 0) + (on ? 1 : -1)) })), []);
   // The wide board scrolls sideways to a column a Move-sheet move landed in, when that column is off screen.
-  const flowScroll = useFlowScroll(ui.reduceMotion);
+  const { scrollTo: flowScroll, notify: flowNotify } = useFlowScroll(ui.reduceMotion);
   const wideRef = useRef<NativeScrollView>(null);
   const [wideView] = useState(() => ({ x: 0, width: 0 })); // a mutable record read in events and effects, never in render
-  const trackX = useCallback((e: unknown) => { wideView.x = (e as { nativeEvent: { contentOffset: { x: number } } }).nativeEvent.contentOffset.x; }, [wideView]);
+  const trackX = useCallback((e: unknown) => {
+    wideView.x = (e as { nativeEvent: { contentOffset: { x: number } } }).nativeEvent.contentOffset.x;
+    flowNotify(wideView.x);
+  }, [wideView, flowNotify]);
   const onWideScroll = useMemo(() => Animated.event([{ nativeEvent: { contentOffset: { x: scrollX } } }], { useNativeDriver: Platform.OS !== "web", listener: trackX }), [scrollX, trackX]);
   useEffect(() => {
     if (!p.reveal || compact) return;
@@ -1777,7 +1789,7 @@ function Board<T extends { repo: string; number: number }>(p: {
                 </UiContext.Provider>
               );
             }
-            const body = r.entry ? <MotionCard entry={r.entry} wide={false} gone={compactCards.gone} settled={compactCards.settled} render={p.render} />
+            const body = r.entry ? <MotionCard entry={r.entry} wide={false} gone={compactCards.gone} settled={compactCards.settled} onFly={NOOP} render={p.render} />
               : r.errors ? <View style={{ gap: 8 }}>{r.errors}</View>
               : r.note === "" ? <Skeletons />
               : <Text style={{ fontSize: type.body.fontSize, color: muted, paddingVertical: 4 }}>{r.note}</Text>;
@@ -1800,18 +1812,18 @@ function Board<T extends { repo: string; number: number }>(p: {
     }
     const items = inLane(col, repo);
     const target = !!col.target?.(repo);
+    const cellId = `${repo}\0${col.key}`;
     const content = (
       <CardScope card={card}>
         <View style={{ gap: space[2] }}>
           {loading ? <Skeletons /> : null}
-          <DropSlot target={target} empty={!loading && !items.length} accent={c.accent} muted={muted} />
-          <CardList items={items} loading={loading} ready={ready} wide render={p.render} />
+          <CardList items={items} loading={loading} ready={ready} wide render={p.render} target={target} accent={c.accent} muted={muted} onFly={(on) => fly(cellId, on)} />
         </View>
       </CardScope>
     );
     // The cell sits on the canvas, with no fill of its own: the highlight is a layer behind the cards that fades in on
     // `snap`. The bleed and the transparent border are always there, so highlighting never shifts the layout.
-    const style: ViewStyle = { width: p.width + 8, margin: -4, padding: 3, borderRadius: radius.panel, borderWidth: 1, borderColor: "transparent" };
+    const style: ViewStyle = { width: p.width + 8, margin: -4, padding: 3, borderRadius: radius.panel, borderWidth: 1, borderColor: "transparent", zIndex: flying[cellId] ? 20 : 0 };
     return (
       <View key={col.key} style={style}>
         <DropGlow on={target} fill={step} border={c.accent} />
@@ -1867,7 +1879,7 @@ function Board<T extends { repo: string; number: number }>(p: {
                   </View>
                 ) : (
                   <View style={{ flexDirection: "row", gap: GAP, alignItems: "flex-start", paddingHorizontal: 4 }}>
-                    {p.cols.map((col) => <View key={col.key} style={{ width: p.width }}>{cell(col, repo)}</View>)}
+                    {p.cols.map((col) => <View key={col.key} style={{ width: p.width, zIndex: flying[`${repo}\0${col.key}`] ? 20 : 0 }}>{cell(col, repo)}</View>)}
                   </View>
                 )}
               </View>
@@ -1885,7 +1897,7 @@ function Pills<T>({ cols, selected, count, onPick }: { cols: Col<T>[]; selected?
   const ref = useRef<NativeScrollView>(null);
   const xs = useRef<Record<string, number>>({});
   const at = useRef(0); // the row's scroll offset now
-  const flowScroll = useFlowScroll(reduceMotion);
+  const { scrollTo: flowScroll, notify: flowNotify } = useFlowScroll(reduceMotion);
   // The selected pill is brought into view on `flow`; the first layout and a layout shift place it at once.
   const reveal = (animated: boolean) => {
     const x = selected ? xs.current[selected] : undefined;
@@ -1897,7 +1909,7 @@ function Pills<T>({ cols, selected, count, onPick }: { cols: Col<T>[]; selected?
   return (
     <View style={{ borderBottomWidth: 1, borderColor: c.border }}>
       <ScrollView ref={ref} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ padding: 12, gap: 8 }}
-        scrollEventThrottle={16} onScroll={(e) => { at.current = e.nativeEvent.contentOffset.x; }}>
+        scrollEventThrottle={16} onScroll={(e) => { at.current = e.nativeEvent.contentOffset.x; flowNotify(at.current); }}>
         {cols.map((col) => {
           const on = col.key === selected;
           // The selected pill is inverted (neutral); every pill carries its state icon, the selected one in the inverted text color.
@@ -2020,18 +2032,31 @@ function Skeletons() {
   );
 }
 
-// The cards of one wide cell, with presence: a card a refresh removes stays until its exit ends.
-function CardList<T extends { repo: string; number: number }>(p: { items: T[]; loading: boolean; ready: boolean; wide: boolean; render(t: T): ReactNode }) {
+// The cards of one wide cell, with presence (a card a refresh removes stays until its exit ends), and the drop slot above
+// them. The slot's own mount state lives here, so the cards render again, and measure their new place, when it opens or closes.
+function CardList<T extends { repo: string; number: number }>(p: {
+  items: T[]; loading: boolean; ready: boolean; wide: boolean; render(t: T): ReactNode; target: boolean; accent: string; muted: string; onFly(on: boolean): void;
+}) {
+  const { reduceMotion } = useUi();
   const { shown, gone, settled } = usePresence(p.loading ? NO_CARDS as T[] : p.items, keyOf, p.ready);
-  return <>{shown.map((e) => <MotionCard key={e.key} entry={e} wide={p.wide} gone={gone} settled={settled} render={p.render} />)}</>;
+  // The drop slot opens on `glide`; the empty column's own slot shows when no drop is offered.
+  const slot = useEnter(p.target, { feel: "glide", reduceMotion });
+  const empty = !p.loading && !p.items.length;
+  return (
+    <>
+      {slot.mounted ? <Animated.View style={slot.style}><Slot color={p.accent} height={40} /></Animated.View> : empty ? <Slot color={p.muted} height={40} /> : null}
+      {shown.map((e) => <MotionCard key={e.key} entry={e} wide={p.wide} gone={gone} settled={settled} onFly={p.onFly} render={p.render} />)}
+    </>
+  );
 }
+const NOOP = () => {};
 const NO_CARDS: { repo: string; number: number }[] = [];
 
 // One card of a board, with its enter, exit and slide (useCardMotion). A leaving card takes no input.
-function MotionCard<T extends { repo: string; number: number }>(p: { entry: Entry<T>; wide: boolean; gone(key: string): void; settled(key: string): void; render(t: T): ReactNode }) {
+function MotionCard<T extends { repo: string; number: number }>(p: { entry: Entry<T>; wide: boolean; gone(key: string): void; settled(key: string): void; onFly(on: boolean): void; render(t: T): ReactNode }) {
   const { reduceMotion } = useUi();
   const { entry: e } = p;
-  const { bind, onLayout, style } = useCardMotion({ id: e.key, leaving: e.leaving, fresh: e.fresh, order: e.order, wide: p.wide, reduceMotion, onGone: () => p.gone(e.key), onSettled: () => p.settled(e.key) });
+  const { bind, onLayout, style } = useCardMotion({ id: e.key, leaving: e.leaving, fresh: e.fresh, order: e.order, wide: p.wide, reduceMotion, onGone: () => p.gone(e.key), onSettled: () => p.settled(e.key), onFly: p.onFly });
   return (
     <Animated.View ref={bind as never} onLayout={onLayout} style={style} pointerEvents={e.leaving ? "none" : "auto"}>
       {p.render(e.item)}
@@ -2047,14 +2072,6 @@ function DropGlow({ on, fill, border }: { on: boolean; fill: string; border: str
     <Animated.View pointerEvents="none"
       style={{ position: "absolute", top: -1, left: -1, right: -1, bottom: -1, borderRadius: radius.panel, borderWidth: 1, borderColor: border, backgroundColor: fill, opacity: o }} />
   );
-}
-
-// The slot where a dragged card will land opens on `glide`; the empty column's own slot shows when no drop is offered.
-function DropSlot({ target, empty, accent, muted }: { target: boolean; empty: boolean; accent: string; muted: string }) {
-  const { reduceMotion } = useUi();
-  const { mounted, style } = useEnter(target, { feel: "glide", reduceMotion });
-  if (mounted) return <Animated.View style={style}><Slot color={accent} height={40} /></Animated.View>;
-  return empty ? <Slot color={muted} height={40} /> : null;
 }
 
 function Bar({ width }: { width: `${number}%` }) {

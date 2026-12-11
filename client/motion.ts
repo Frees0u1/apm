@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, Animated, Easing, Platform, type LayoutChangeEvent, type View } from "react-native";
 import { EXIT_BEZIER, PRESS_SCALE, dropLeaving, settle, enterStart, exitMs, mergePresence, reduced, slideFrom, spring, staggerDelay, type Entry, type Feel } from "./motion-tokens";
 
 export * from "./motion-tokens";
 
 // Transform and opacity run on the native driver everywhere except web, where react-native-web has none.
-const useNativeDriver = Platform.OS !== "web";
+const isWeb = Platform.OS === "web";
+const useNativeDriver = !isWeb;
 
 // The system Reduce Motion setting, read once and kept current. ApmScreen calls it once and shares it through useUi().
 export function useReduceMotion() {
@@ -20,8 +21,8 @@ export function useReduceMotion() {
 
 // Every helper drives one Animated.Value. A new animation starts from wherever the value is now (Animated stops the
 // running one first), so an interrupted press or a toggled panel never jumps back to its start.
-export const springTo = (v: Animated.Value, toValue: number, feel: Feel) =>
-  Animated.spring(v, { toValue, ...spring(feel), useNativeDriver }).start();
+export const springTo = (v: Animated.Value, toValue: number, feel: Feel, done?: () => void) =>
+  Animated.spring(v, { toValue, ...spring(feel), useNativeDriver }).start(done && (() => done()));
 const exitTo = (v: Animated.Value, toValue: number, feel: Feel, done?: () => void) =>
   Animated.timing(v, { toValue, duration: exitMs(feel), easing: Easing.bezier(...EXIT_BEZIER), useNativeDriver }).start(({ finished }) => finished && done?.());
 
@@ -127,8 +128,8 @@ export function usePresence<T>(items: T[], keyOf: (t: T) => string, ready: boole
 
 // Everything one card does: enter (from where it was, or from the move's direction, or a small rise), exit, and slide when
 // the cards around it change places. Put `style` and `onLayout` on an Animated.View, and `ref` on the same view.
-export function useCardMotion(o: { id: string; leaving: boolean; fresh: boolean; order: number; wide: boolean; reduceMotion: boolean; onGone(): void; onSettled(): void }) {
-  const { id, leaving, fresh, order, wide, reduceMotion, onGone, onSettled } = o;
+export function useCardMotion(o: { id: string; leaving: boolean; fresh: boolean; order: number; wide: boolean; reduceMotion: boolean; onGone(): void; onSettled(): void; onFly(on: boolean): void }) {
+  const { id, leaving, fresh, order, wide, reduceMotion, onGone, onSettled, onFly } = o;
   const opacity = useAnimatedValue(fresh ? 0 : 1);
   const dx = useAnimatedValue(0);
   const dy = useAnimatedValue(0);
@@ -136,6 +137,16 @@ export function useCardMotion(o: { id: string; leaving: boolean; fresh: boolean;
   const ref = useCallback((n: View | null) => { node.current = n; }, []);
   const lastY = useRef<number | null>(null);
   const mounted = useRef(false);
+  const leavingNow = useRef(leaving); // read by the entry timers, which may fire after the card started to leave
+  const flew = useRef(false);
+  // While a card travels between columns it is raised above the cards it crosses (and its column, through onFly).
+  const [flying, setFlying] = useState(false);
+  const fly = useCallback((on: boolean) => {
+    if (flew.current === on) return;
+    flew.current = on;
+    setFlying(on);
+    onFly(on);
+  }, [onFly]);
   const noTranslate = reduced("translate", reduceMotion);
 
   useEffect(() => {
@@ -144,19 +155,24 @@ export function useCardMotion(o: { id: string; leaving: boolean; fresh: boolean;
     return () => { if (cardViews.get(id) === view) cardViews.delete(id); };
   }, [id]);
 
+  useEffect(() => { leavingNow.current = leaving; }, [leaving]);
+  useEffect(() => () => { if (flew.current) onFly(false); }, []); // eslint-disable-line react-hooks/exhaustive-deps -- unmount only
+
   // Enter: a fresh card shows from the spot it left on the wide board; otherwise it fades in from the move's direction.
   useEffect(() => {
     if (!fresh) return;
     let done = false;
     const timers: ReturnType<typeof setTimeout>[] = [];
     const reveal = (fromX: number, fromY: number, instant: boolean) => {
-      if (done) return;
+      if (done || leavingNow.current) return; // a card that started to leave during its stagger delay keeps its exit
       done = true;
       onSettled();
+      const travels = instant && !noTranslate && (fromX !== 0 || fromY !== 0);
       if (!noTranslate) { dx.setValue(fromX); dy.setValue(fromY); }
       if (instant) opacity.setValue(1); else springTo(opacity, 1, "glide");
+      if (travels) fly(true);
       springTo(dx, 0, "glide");
-      springTo(dy, 0, "glide");
+      springTo(dy, 0, "glide", travels ? () => fly(false) : undefined);
     };
     const t = peekTravel(id);
     const start = () => {
@@ -188,8 +204,7 @@ export function useCardMotion(o: { id: string; leaving: boolean; fresh: boolean;
   }, [leaving]); // eslint-disable-line react-hooks/exhaustive-deps -- reacts to the card starting or stopping to leave
 
   // Slide: when a neighbour opens or closes a gap, the card is drawn where it was and springs to its new place.
-  const onLayout = useCallback((e: LayoutChangeEvent) => {
-    const y = e.nativeEvent.layout.y;
+  const slide = useCallback((y: number) => {
     const was = lastY.current;
     lastY.current = y;
     if (was === null || was === y || noTranslate) return;
@@ -198,21 +213,44 @@ export function useCardMotion(o: { id: string; leaving: boolean; fresh: boolean;
       springTo(dy, 0, "glide");
     });
   }, [dy, noTranslate]);
+  // Native fires onLayout when a view only moves. react-native-web does not (its ResizeObserver fires on size changes), so
+  // on web the card reads its own offsetTop after every render, and the list renders again whenever a card or the slot
+  // above it comes or goes.
+  const onLayout = useCallback((e: LayoutChangeEvent) => { if (!isWeb) slide(e.nativeEvent.layout.y); }, [slide]);
+  useLayoutEffect(() => {
+    if (!isWeb) return;
+    const top = (node.current as unknown as { offsetTop?: number } | null)?.offsetTop;
+    if (typeof top === "number") slide(top);
+  });
 
-  const style = useMemo(() => ({ opacity, transform: [{ translateX: dx }, { translateY: dy }] }), [opacity, dx, dy]);
+  const style = useMemo(() => ({ opacity, zIndex: flying ? 30 : 0, transform: [{ translateX: dx }, { translateY: dy }] }), [opacity, dx, dy, flying]);
   return { bind: ref, onLayout, style };
 }
 
 // Scroll a ScrollView horizontally to `x` on `flow`: one spring whose value drives scrollTo. Reduce motion lands at once.
+// `notify(x)` goes in the view's onScroll: an offset the spring did not write (the user scrolled meanwhile) stops it, so
+// the user's scroll is never pulled back onto the spring's path.
 export function useFlowScroll(reduceMotion: boolean) {
   const pos = useAnimatedValue(0);
-  return useCallback((view: { scrollTo(o: { x: number; animated: boolean }): void } | null, x: number, from: number) => {
+  const stopRef = useRef<(() => void) | null>(null);
+  const written = useRef<{ t: number; v: number }[]>([]);
+  const scrollTo = useCallback((view: { scrollTo(o: { x: number; animated: boolean }): void } | null, x: number, from: number) => {
     if (!view) return;
+    stopRef.current?.();
     if (reduceMotion) { view.scrollTo({ x, animated: false }); return; }
-    pos.stopAnimation();
     pos.setValue(from);
-    const id = pos.addListener(({ value }) => view.scrollTo({ x: value, animated: false }));
+    written.current = [];
+    const id = pos.addListener(({ value }) => {
+      written.current = [...written.current.filter((w) => Date.now() - w.t < 250), { t: Date.now(), v: value }];
+      view.scrollTo({ x: value, animated: false });
+    });
+    const stop = () => { pos.stopAnimation(); pos.removeListener(id); if (stopRef.current === stop) stopRef.current = null; };
+    stopRef.current = stop;
     // Animated.spring on the JS driver: scrollTo needs every frame on the JS thread.
-    Animated.spring(pos, { toValue: x, ...spring("flow"), useNativeDriver: false }).start(() => pos.removeListener(id));
+    Animated.spring(pos, { toValue: x, ...spring("flow"), useNativeDriver: false }).start(() => stop());
   }, [pos, reduceMotion]);
+  const notify = useCallback((x: number) => {
+    if (stopRef.current && !written.current.some((w) => Math.abs(w.v - x) <= 2)) stopRef.current();
+  }, []);
+  return { scrollTo, notify };
 }
