@@ -33,3 +33,9 @@ const LIFT_DARK = "0 1px 2px rgba(0,0,0,.4), 0 8px 20px rgba(0,0,0,.35)";
 export function lift(surface0: string): Pick<ViewStyle, "boxShadow"> {
   return { boxShadow: parse(surface0) && !isDarkSurface(surface0) ? LIFT_LIGHT : LIFT_DARK };
 }
+
+// The board's two surfaces (docs/design.md "Design direction", Color): the canvas columns sit on and the cards one step up.
+// A light theme draws the canvas on surface2 and the cards on surface0; a dark one the canvas on surface0 and the cards on surface1.
+export function boardSurfaces(c: { surface0: string; surface1: string; surface2: string }): { canvas: string; card: string } {
+  return isDarkSurface(c.surface0) ? { canvas: c.surface0, card: c.surface1 } : { canvas: c.surface2, card: c.surface0 };
+}
