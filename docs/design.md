@@ -62,7 +62,7 @@ Chosen on #286 by the maintainer: the prototype in `docs/design/redesign.html` (
 
 Exits use `cubic-bezier(0.55, 0, 1, 0.45)` and take 60–70% of the entry time. With reduced motion, translate and scale land at once and only fades remain.
 
-**Settings.** Settings opens from a gear in the sub-bar. It is not a main tab. It holds two panes, Board (this host's board configuration) and APM (the repository's run configuration and profile). This supersedes the toolbar Settings button of 2.1 and the Status | Settings tabs and "Board settings" gear of 9.1 once #299 lands.
+**Settings.** Settings opens from a gear in the sub-bar. It is not a main tab. It holds two panes, Board (this host's board configuration) and APM (the repository's run configuration and profile). This replaced the Status | Settings tabs and the "Board settings" gear of 9.1 (#299): the gear is labeled **Settings**, and the APM view is the Status page only.
 
 **Accepted points from #305:**
 
@@ -201,7 +201,7 @@ The kit components use these tokens at the values they rendered before. Values o
 | Icons | `Icon` with Lucide names: `Check`, `X`, `CircleCheck`, `CircleX`, `CircleDashed`, `ChevronDown`, `ChevronUp`, `RefreshCw`, `Settings`, `AlertCircle`, `ExternalLink`, `Copy` | Glyphs such as `●` |
 | Move-to picker | `Modal` + `Modal.Content`. Host-styled, keyboard-dismissable, and pr-views uses it for dialogs | Inline chip expansion |
 | Transient results | `useToast()`: `.error(...)` for a failed move, `.show(..., { variant: "success" })` for an approval | A persistent `ErrorLine` above the board |
-| Settings form | `SettingsSection`, `SettingsCard`, `SettingsRow` (`error` prop for field errors), `SettingsInput` | Hand-made `TextInput` fields |
+| Settings form | kit `SettingGroup`, `SettingRow` (`error` for field errors), `SettingInput`, `Switch` (1.7) | Hand-made `TextInput` fields |
 | Rich text | `Markdown` for the verdict comment and the PR description | Plain `Text` with `numberOfLines` |
 | Links out | `openExternalUrl` from `@getpaseo/plugin/client`, or `ExternalLink` | `client/web.ts` (duplicates the SDK) |
 | Copy | `copyText` for `gh auth login` | — |
@@ -286,6 +286,11 @@ On native the animated view animates only `transform`; hover and focus are plain
 | `Tabs` | `options` (`value`, `label`, `count`), `value` (or null), `onChange`, `a11y` | The board's views as underline tabs: variable-width `tab`s in a `tablist`, a 2px ink that slides on `snap`, a `CountBadge` for a count above 0 |
 | `CountBadge` | `count` | A filled caption badge that pops on `pop` when the number changes while shown |
 | `Card` | `outlined` | The card surface: `surface1`, `radius.card`, a `space[3]` padding |
+| `SettingGroup` | `title`, `aside`, children (rows) | A titled card (`surface1`, `radius.panel`, 1px `border`) of setting rows with hairline dividers. `type.section` title. |
+| `SettingRow` | `label`, `children` (the control), `badge`, `trailing`, `error`, `note`, `inline`, `mono` | One setting: wide has a 200 px label column and the control beside it, at least 52 high; compact stacks the label above the control, except `inline` (a switch) keeps it on the label's line. `error` and `note` (a status line, never advice) sit under the control. |
+| `Switch` | `value`, `onValueChange`, `label` | `role="switch"`. The track (`statusSuccess` when on) and the callback update first; the thumb moves by `translateX` on `snap` from where it is, so a second tap mid-way reverses it. Under reduce motion it lands at once. |
+| `SettingInput` | `value`, `onChangeText`, `label`, `invalid`, `secure`, `mono`, `resetKey` | The text field of a row. Uncontrolled: typing never resets the cursor; a new `resetKey` shows another value. |
+| `AnchoredMenu` | `anchor` (the trigger's window box), `onClose`, `label` | A menu that opens from its trigger (`menuPlacement`: below, flipped above, clamped), grows from the trigger's corner on `snap`, closes on an outside press or Escape. The close backdrop sits behind the menu, not around it. |
 | `Skeleton` | `h` (76, or 56 for a short one), `r` | The one loading block: card surface and border, static, no shimmer |
 | `Empty` | `title`, `text`, `icon`, `iconColor`, children (the action) | The one empty form: optional icon, title 16/600, optional muted line, optional action |
 | `Slot` | `color`, `height` | The empty column slot and the drop slot: a dashed outline, no text |
@@ -466,7 +471,7 @@ Validation errors (bad format, repo not found or no access) appear under the inp
 
 #### 2.4.2 Settings
 
-Use the host `SettingsSection` and `SettingsCard` with one `SettingsRow` per field, max width 600, centred, scrolling.
+Settings is one view opened by the gear (labeled **Settings**), with a `Settings` heading and a Board | APM `Segmented` switch at the top, max width 760, centred. **Board** (this section) is the plugin's own settings; **APM** is 9.4. Every setting is a `SettingRow` (label, control, optional source badge) in a titled `SettingGroup` card (1.7): no helper sentences, only the label and the control. Errors, the webhook status and the delivery lines stay. The host `Settings*` components are not used.
 
 - **GitHub**
   - Repository
@@ -474,11 +479,13 @@ Use the host `SettingsSection` and `SettingsCard` with one `SettingsRow` per fie
   - Account (placeholder "Active gh account")
   - gh path (mono)
 - **Board**
-  - **State labels.** P0 is a `SettingsInput`, comma-separated, with the host `hint`: "Comma-separated, in column order". P2 is the tag editor in the mockup: removable tags and an "Add label" input, which drops the hint.
+  - **State labels.** P0 is a kit `SettingInput`, comma-separated, with the host `hint`: "Comma-separated, in column order". P2 is the tag editor in the mockup: removable tags and an "Add label" input, which drops the hint.
   - Verdict pattern (mono).
-- **Footer**: the config file path in mono 12 muted on the left (useful for an open-source user editing JSON by hand), then **Cancel** (secondary) and **Save** (`accent`). Cancel is hidden on onboarding.
+- **Live updates** (webhook): a `Switch`, Listen address, Port, Path, Public URL, Secret with Generate (over a saved secret it asks once, in place: **Replace secret**) and Copy, a Notifications `Switch`, the listener status and a delivery line with Copy setup command per repository.
+- **Requests** (drafting agent, model), **Agent statistics** (a checkout path per repository, with where it was found), and the read-only **Workflow** values per repository.
+- **Footer**, sticky: **Discard** and **Save** (`accent`). Save is disabled until the form differs from what is saved (`boardSettingsDirty`); it shows "Saving", then "Saved" with a check.
 - **Errors**: zod issues go to the matching row's `error`. Unknown errors show under the footer.
-- **After Save**: a success toast `Settings saved`, then return to the last board.
+- **After Save**: a success toast `Settings saved`; Settings stays open.
 
 No paragraph about GH_TOKEN or identity mechanics; that goes in `OVERVIEW.md`.
 
@@ -691,7 +698,7 @@ Everything stays inside `client/`; `shared/contracts.ts` changes are marked as s
 14. Error banner with `AlertCircle` and Retry. A dedicated "gh is not signed in" banner with a copyable `gh auth login` (`copyText`). This needs the server to report the not-signed-in case distinctly: an `error` code or `user: null` already works for config.
 15. Onboarding: a single-field Choose a repository screen with Connect and the identity line, replacing the forced Settings tab.
 16. Settings:
-    - Host `SettingsSection` / `SettingsCard` / `SettingsRow` / `SettingsInput`, in two sections (GitHub, Board).
+    - Kit `SettingGroup` / `SettingRow` / `SettingInput` (9.1), in the Board pane's groups.
     - Field errors via `error`.
     - Footer with the config path, Cancel and Save.
     - Remove the explanatory paragraph; move the GH_TOKEN note to `OVERVIEW.md`.
@@ -1169,7 +1176,7 @@ The engine's status panel, specified in [architecture-v2/06](architecture-v2/06-
 
 - A fourth toolbar tab, **APM**, after Stats. It opens the panel on the repository last shown (the first one at first), with a repository picker as in Stats (8.2).
 - The **engine chip** (9.2) sits in the toolbar with one repository, and in each lane header with several; pressing it opens the panel on that repository, Status tab.
-- Tabs `Status | Settings` as a segmented control under the toolbar (32 high, hit area 44 on touch). The board's gear is labeled **Board settings** so it cannot be confused with the Settings tab, which holds the repository's run configuration on this host.
+- The APM view is the Status page; it has no tabs. The gear in the toolbar, labeled **Settings**, opens the one Settings view (2.4.2) with a Board | APM `Segmented` switch. The engine's **Profile** row and Capacity **Change** open the APM pane on that repository; Stats **Open Settings** opens the Board pane. With several repositories, the APM pane has a repository picker under the heading.
 - Wide: max width 1120; Status has a flexible main column (Waits on you, Merge queue, Runs, Promoted from Backlog) and a 340 px side column (Engine, Capacity, Providers, Runtime, Overseer, Recent activity), 20 px apart. The engine error and failed preflight checks are banners above both columns. Compact: one column, Waits on you first, then Engine, then Merge queue and the rest; Runs as two-line rows; the confirm and override dialogs are bottom sheets.
 
 ### 9.2 The engine chip
@@ -1193,18 +1200,20 @@ One outlined pill (a `Press`, 1px `border`, `radius.pill`, 28 high, 32 on compac
 - **Runtime:** pauses, holds, deferrals and rules with reason, author and expiry; Release, Extend (+1 h), Done (a rule; both remove the entry). Expired entries stay 10 minutes, struck through.
 - **Capacity:** one row per role with busy and allowed slots (`implementer 2 of 3`, with a 4 px meter under it), and a live override of `dispatch.capacity.<role>` marked in `statusWarning` (`override → 1 until 18:00`); Change opens Settings.
 
-### 9.4 Settings tab
+### 9.4 Settings, APM pane
 
-- **Profile bar:** one card per local profile and repository template (`Active` with a check; Switch, or Create from template), New profile, Diff, Suggest as template (exports the profile and opens a New request with it; copies it when requests are unavailable). Switching first shows the diff, then the toast "Switched to X · takes effect within 30 s". Compact: a picker row.
-- **Overrides strip:** one chip per active override (`capacity.implementer = 1 · until 18:00 · by alice · land one at a time ✕`) with a `statusWarning` 1px outline; ✕ removes it.
-- **Effective config:** groups Providers and policy, Roles and models, Capacity, Quota, Review, Permissions, Engine and notify, then **From the repository** (read-only, "change by PR"). Wide has a group list on the left as a filter, with the override count per group. Each row: key and doc, the value (a switch for booleans, a text field otherwise, an `edited` marker and inline schema errors), the source badge (9.4.1) and a row menu: Change in profile, Override for a while…, Reset to base (or Remove the override), Explain (the chain from `config explain`).
-- **Permissions** lists the grants with the badge `grant · all profiles` and Revoke in two steps.
-- **Saving:** edits collect in a sticky footer (`3 changes to frugal`, Discard, Review and save). The confirm dialog lists each change old → new with the layer it writes to and its errors; Save (`accent`) is disabled while any exists. Success: the toast "Saved to X"; failure: an inline error with Retry. Writes go to the local profile (`profile edit`), never to a committed file.
+The pane is the repository's run settings on this host, in the row anatomy of 1.7 (`SettingGroup`, `SettingRow`, `Switch`). There is no helper text under a field.
+
+- **Profile:** a group with an **Active** row (a picker button) and **Diff** and **New** in the group header. The picker sheet lists the local profiles (choosing one shows the diff, then the toast "Switched to X · takes effect within 30 s"), "Create from template" for each repository template, and Suggest as template (exports the profile and opens a New request with it; copies it when requests are unavailable).
+- **Overrides:** a group with one row per active override (the key, then `capacity.implementer = 1 · until 18:00 · by alice · land one at a time`) and a **Remove** button.
+- **Effective config:** groups Providers and policy, Roles and models, Capacity, Quota, Review, Permissions, Engine and notify, then **From the repository** (read-only, "change by PR"). Every group is shown, one card each (there is no group filter). Each row: the key, the value (a `Switch` for booleans, a text field otherwise, an `edited` marker and inline schema errors), the source badge (9.4.1) and a ⋯ row menu. On wide the menu opens anchored to its trigger (below it, flipped above near the window's bottom, clamped inside the window, growing from the trigger's corner on `snap`; an outside press or Escape closes it); on compact it is a bottom sheet. Its items: Change in profile, Override for a while…, Reset to base (or Remove the override), Explain (the chain from `config explain`).
+- **Permissions** lists the grants as rows (`<role> may run`, the pattern, who and when) with the badge `grant · all profiles` and Revoke in two steps.
+- **Saving:** the footer is always shown. With edits it reads `3 changes to frugal`; **Discard** and **Review and save** are disabled until something is edited. The confirm dialog lists each change old → new with the layer it writes to and its errors; Save (`accent`) is disabled while any exists. It shows "Saving" while the write runs, then a confirmed state (a check per change, **Done**) and the toast "Saved to X"; failure: an inline error with Retry. Writes go to the local profile (`profile edit`), never to a committed file.
 - **Override dialog:** new value, For (1 h, 2 h, Until 09:00, Custom: `45m`, `3h`, `1d` or a time), a reason (required); it writes a runtime entry, and says the profile value comes back when it expires.
 
 #### 9.4.1 The source badge
 
-12/500 text on `surface2`, radius 4, 20 high, padding 6: `kit` and `repo` muted, `profile: <name>` and `grant · all profiles` in `foreground`, `override · until 18:00` in `statusWarning` with a 1px `statusWarning` outline. On compact it sits under the value. It names the layer that set the value, so a value is never shown without where it came from.
+Caption (11/500) text on `surface2`, a pill (radius 999), 20 high, padding 8: `kit` and `repo` muted, `profile: <name>` and `grant · all profiles` in `foreground`, `override · until 18:00` in `statusWarning` with a 1px `statusWarning` outline. In a `SettingRow` it sits at the right of the row (beside the label on compact). It names the layer that set the value, so a value is never shown without where it came from.
 
 ### 9.5 Data
 

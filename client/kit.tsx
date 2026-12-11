@@ -1,14 +1,14 @@
 // UI pieces shared by the boards (Screen.tsx) and New request (Requests.tsx), on the host's tokens.
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { openExternalUrl } from "@getpaseo/plugin/client";
-import { copyText, Icon, Modal, type ToastApi } from "@getpaseo/plugin/client/ui";
+import { copyText, Icon, Modal, TextInput, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Animated, Platform, Pressable, Text, View, type PressableProps, type ViewStyle } from "react-native";
+import { ActivityIndicator, Animated, Modal as RNModal, Platform, Pressable, Text, useWindowDimensions, View, type PressableProps, type ViewStyle } from "react-native";
 import { GH_SIGNED_OUT } from "../shared/contracts";
 import { errorText } from "./format";
 import { reduced, springTo, useAnimatedValue, useCountPop, useEnter, usePressScale } from "./motion";
 import { hoverStep } from "./tint";
-import { lift, radius, space, tabStep, TABULAR, type } from "./tokens";
+import { lift, menuPlacement, radius, space, tabStep, TABULAR, type } from "./tokens";
 
 export type C = PluginScreenProps["theme"]["colors"];
 // multi: several repositories are on the boards, so cards name their repository.
@@ -367,4 +367,126 @@ export function Empty({ title, text, icon, iconColor, children }: { title: strin
 // The empty column slot and the drop slot: a dashed outline, no text.
 export function Slot({ color, height = 64 }: { color: string; height?: number }) {
   return <View style={{ height, borderRadius: radius.card, borderWidth: 1, borderStyle: "dashed", borderColor: color }} />;
+}
+
+/* ---------- Settings: one row anatomy (docs/design.md 9.1) ---------- */
+
+// A titled card of setting rows on surface1 with hairline dividers. Rows divide themselves (SettingRow `first`) through the
+// group, so a row that is conditionally absent never leaves a stray line.
+export function SettingGroup({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
+  const { c } = useUi();
+  const rows = (Array.isArray(children) ? children.flat(2) : [children]).filter((x) => x !== null && x !== false && x !== undefined);
+  return (
+    <View style={{ gap: space[2] }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], minHeight: 20 }}>
+        <Text accessibilityRole="header" style={{ flex: 1, fontSize: type.section.fontSize, lineHeight: type.section.lineHeight, fontWeight: type.section.fontWeight, color: c.foreground }}>{title}</Text>
+        {aside}
+      </View>
+      <View style={{ backgroundColor: c.surface1, borderRadius: radius.panel, borderWidth: 1, borderColor: c.border, overflow: "hidden" }}>
+        {rows.map((r, i) => (
+          <View key={(r as { key?: string }).key ?? i} style={{ borderTopWidth: i ? 1 : 0, borderColor: c.border }}>{r}</View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+// label, control, optional source badge and trailing button. Wide: a 200 px label column, the control beside it. Compact: the label
+// above the control; `inline` (a switch) keeps the control on the label's line. `error` and `note` (status, never advice) sit under the control.
+export function SettingRow(p: { label: string; children?: ReactNode; badge?: ReactNode; trailing?: ReactNode; error?: string | null; note?: ReactNode; inline?: boolean; mono?: boolean; wrapLabel?: boolean }) {
+  const { c, compact } = useUi();
+  const label = (
+    <Text selectable={p.mono} numberOfLines={p.wrapLabel ? undefined : 2} style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "500", color: c.foreground, fontFamily: p.mono ? MONO : undefined }}>{p.label}</Text>
+  );
+  const side = p.badge || p.trailing ? <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>{p.badge}{p.trailing}</View> : null;
+  const below = p.error || p.note ? <View style={{ gap: 4 }}>{p.note}{p.error ? <InlineError text={p.error} /> : null}</View> : null;
+  if (compact) {
+    return (
+      <View style={{ minHeight: 52, paddingHorizontal: space[4], paddingVertical: space[3], gap: space[2] }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], minHeight: 28 }}>
+          <View style={{ flex: 1, minWidth: 0 }}>{label}</View>
+          {p.inline ? p.children : null}
+          {side}
+        </View>
+        {p.inline ? null : <View style={{ alignItems: "flex-start", gap: 4 }}>{p.children}</View>}
+        {below}
+      </View>
+    );
+  }
+  return (
+    <View style={{ minHeight: 52, paddingHorizontal: space[4], paddingVertical: space[2] + 2, flexDirection: "row", alignItems: "center", gap: space[4] }}>
+      <View style={{ width: 200, flexShrink: 0 }}>{label}</View>
+      <View style={{ flex: 1, minWidth: 0, gap: 4, alignItems: "flex-start" }}>{p.children}{below}</View>
+      {side}
+    </View>
+  );
+}
+
+// An on/off control. The thumb moves by transform on `snap` from wherever it is, so a second tap mid-way reverses it; under
+// reduce motion it lands at once. The on/off state, the track and the callback update before the thumb moves.
+export function Switch({ value, onValueChange, label, disabled }: { value: boolean; onValueChange(v: boolean): void; label: string; disabled?: boolean }) {
+  const { c, reduceMotion } = useUi();
+  const x = useAnimatedValue(value ? 16 : 0);
+  const mounted = useRef(false);
+  useEffect(() => {
+    const to = value ? 16 : 0;
+    if (!mounted.current || reduced("translate", reduceMotion)) x.setValue(to);
+    else springTo(x, to, "snap");
+    mounted.current = true;
+  }, [value, reduceMotion, x]);
+  return (
+    <Press accessibilityRole="switch" accessibilityLabel={label} aria-checked={value} accessibilityState={{ checked: value }} disabled={disabled} hover={false} hitSlop={8}
+      onPress={() => onValueChange(!value)}
+      style={{ width: 36, height: 20, borderRadius: 10, padding: 1, justifyContent: "center", borderWidth: 1, borderColor: value ? c.statusSuccess : c.border, backgroundColor: value ? c.statusSuccess : c.surface2 }}>
+      <Animated.View style={{ width: 16, height: 16, borderRadius: 8, backgroundColor: c.surface0, transform: [{ translateX: x }] }} />
+    </Press>
+  );
+}
+
+// The one text field of a settings row. Uncontrolled (typing never resets the cursor): the parent holds the draft and
+// bumps `resetKey` to show another value.
+export function SettingInput(p: { value: string; onChangeText(t: string): void; placeholder?: string; label: string; invalid?: boolean; secure?: boolean; mono?: boolean; resetKey?: string | number }) {
+  const { c, compact, touch } = useUi();
+  return (
+    <TextInput key={p.resetKey} defaultValue={p.value} onChangeText={p.onChangeText} placeholder={p.placeholder} placeholderTextColor={c.foregroundMuted}
+      accessibilityLabel={p.label} secureTextEntry={p.secure} autoCapitalize="none" autoCorrect={false}
+      style={{
+        alignSelf: "stretch", maxWidth: 420, minHeight: touch ? 44 : 36, paddingHorizontal: space[3], borderRadius: radius.control, borderWidth: 1,
+        borderColor: p.invalid ? c.statusDanger : c.border, backgroundColor: c.surface0, color: c.foreground,
+        fontSize: compact ? 16 : type.body.fontSize, fontFamily: p.mono ? MONO : undefined,
+      }} />
+  );
+}
+
+// A menu that opens from its trigger (wide). `anchor` is the trigger's box in window coordinates (View.measureInWindow), null
+// when closed. It grows from the trigger's corner on `snap` (scale and opacity), flips above near the bottom, closes on an outside
+// press or Escape. Content is re-provided with the UI context: a Modal renders outside the plugin tree on native.
+export function AnchoredMenu({ anchor, onClose, label, children }: { anchor: { x: number; y: number; width: number; height: number } | null; onClose(): void; label: string; children: ReactNode }) {
+  const inherited = useUi();
+  const ui = useMemo(() => (inherited.c === inherited.base ? inherited : { ...inherited, c: inherited.base }), [inherited]);
+  const win = useWindowDimensions();
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  const k = useAnimatedValue(0);
+  const place = anchor && size ? menuPlacement(anchor, size, win) : null;
+  useEffect(() => {
+    if (!place) { k.setValue(0); return; }
+    if (reduced("scale", ui.reduceMotion)) k.setValue(1);
+    else springTo(k, 1, "snap");
+  }, [!!place, ui.reduceMotion]); // eslint-disable-line react-hooks/exhaustive-deps -- k is stable; the menu eases in once it has a place
+  if (!anchor) return null;
+  const { c } = ui;
+  return (
+    <RNModal transparent visible animationType="none" onRequestClose={onClose} onDismiss={() => setSize(null)}>
+      <UiContext.Provider value={ui}>
+        <View style={{ flex: 1 }}>
+          {/* The backdrop is a sibling behind the menu, not its parent: a press on the menu's own padding or a disabled item must not close it, and the items stay reachable to assistive technology. */}
+          <Pressable accessibilityLabel={`Close ${label}`} onPress={onClose} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} />
+          <Animated.View accessibilityRole="menu" accessibilityLabel={label} onLayout={(e) => setSize({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}
+            style={[{ position: "absolute", left: place?.left ?? 0, top: place?.top ?? 0, width: 240, padding: space[1], borderRadius: radius.card, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, ...lift(c.surface0), opacity: place ? k : 0, transformOrigin: place?.from === "bottom" ? "100% 100%" : "100% 0%", transform: [{ scale: k.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) }] }]}>
+            {children}
+          </Animated.View>
+        </View>
+      </UiContext.Provider>
+    </RNModal>
+  );
 }

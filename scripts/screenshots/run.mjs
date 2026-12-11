@@ -21,6 +21,8 @@ const wanted = list(args.sizes, "wide,phone");
 // --scenarios loading,empty,error,onboarding,signedout renders those states instead of the happy path (files are <scenario>-<view>-...).
 const scenarios = list(args.scenarios, "");
 const LABEL = { tasks: "Tasks", reviews: "Reviews", apm: "APM", stats: "Stats" };
+// settings opens the gear (the Board pane); settings-apm then picks the APM pane.
+const SETTINGS = { settings: "Board", "settings-apm": "APM" };
 
 // The code to render: this checkout, or the client and shared code of a ref extracted next to a copy of this script.
 fs.mkdirSync(path.join(root, ".apm/tmp"), { recursive: true });
@@ -66,7 +68,16 @@ try {
     await page.waitForTimeout(800);
     // Onboarding has no tabs: one picture is the whole screen.
     for (const view of scenario === "onboarding" || scenario === "signedout" ? [""] : views) {
-      if (view) await page.getByText(LABEL[view], { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
+      if (!view) {
+        // no tab to open
+      } else if (SETTINGS[view]) {
+        // The gear toggles: open Settings only when it is not open yet (a previous settings view left it open).
+        if (!(await page.getByLabel("Settings pane").count())) {
+          await page.getByLabel("Settings", { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
+          await page.waitForTimeout(300);
+        }
+        await page.getByLabel("Settings pane").getByRole("tab", { name: SETTINGS[view], exact: true }).click({ timeout: 3000 }).catch(() => {});
+      } else await page.getByText(LABEL[view], { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
       await page.waitForTimeout(600);
       const file = path.join(out, `${[scenario, view].filter(Boolean).join("-")}-${size}-${theme}.png`);
       await page.screenshot({ path: file });

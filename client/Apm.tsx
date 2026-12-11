@@ -1,5 +1,5 @@
 // The APM status panel (docs/design.md section 9): the engine chip in each lane header, the
-// APM view with its Status and Settings tabs, and the Status tab. Settings is in ApmSettings.tsx. Every read is a
+// APM view (the Status page). Its settings are the APM pane of Settings, in ApmSettings.tsx. Every read is a
 // subscription the server pushes (server/apm.ts); every write is an RPC that answers with what the CLI said.
 import { useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
 import { copyText, Icon, ScrollView, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
@@ -11,14 +11,12 @@ import {
   holdMeta, holdTitle, MERGE_STAGE, mergeMeta, shortSha, overseerStart, permissionRespond, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
   runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type InboxItem, type Narrative, type Promotion, type ProviderBlock, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry, type WatchFact,
 } from "../shared/contracts";
-import { ApmSettingsTab } from "./ApmSettings";
 import { useAnimatedNumber, useMeter, meterFraction } from "./motion";
 import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, TABULAR, useUi, type C, Press, Skeleton, Empty } from "./kit";
 import { cachedTone, stateFamily } from "./tint";
 import { useNow } from "./useNow";
 import { radius, space, type } from "./tokens";
 
-export type ApmTab = "status" | "settings";
 const gh = (repo: string, n: number, pr: boolean) => `https://github.com/${repo}/${pr ? "pull" : "issues"}/${n}`;
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
@@ -168,42 +166,23 @@ export function useCollapsed() {
 
 /* ---------- The APM view (9.2) ---------- */
 
-export function ApmView(p: { repos: string[]; repo: string; onRepo(r: string): void; tab: ApmTab; onTab(t: ApmTab): void; openAgent?: (agentId: string) => void; onOpenReviews(): void; openRun?: { run: string; nonce: number } | null; onConsumeOpenRun?(): void }) {
+export function ApmView(p: { repos: string[]; repo: string; onRepo(r: string): void; onSettings(repo: string): void; openAgent?: (agentId: string) => void; onOpenReviews(): void; openRun?: { run: string; nonce: number } | null; onConsumeOpenRun?(): void }) {
   const { c, compact } = useUi();
   const toast = useToast();
   const [picking, setPicking] = useState(false);
   const repo = p.repos.includes(p.repo) ? p.repo : p.repos[0];
-  const tabs = (
-    <View accessibilityRole="tablist" style={{ flexDirection: "row", backgroundColor: c.surface2, borderRadius: 8, padding: 2 }}>
-      {(["status", "settings"] as const).map((t) => {
-        const on = p.tab === t;
-        return (
-          <Press key={t} accessibilityRole="tab" aria-selected={on} onPress={() => p.onTab(t)} hitSlop={compact ? 6 : { top: 4, bottom: 4 }}
-            style={{ height: compact ? 32 : 28, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, justifyContent: "center",
-              borderColor: on ? c.border : "transparent", backgroundColor: on ? c.surface0 : "transparent" }}>
-            <Text style={{ fontSize: 13, fontWeight: on ? "600" : "500", color: on ? c.foreground : c.foregroundMuted }}>{t === "status" ? "Status" : "Settings"}</Text>
-          </Press>
-        );
-      })}
-    </View>
-  );
-  const picker = (
-    <Press accessibilityRole="button" accessibilityLabel={`Repository: ${repo}. Change`} onPress={() => setPicking(true)} disabled={p.repos.length < 2}
-      style={{ minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6 }}>
-      <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: "600", color: c.foreground }}>{repo}</Text>
-      {p.repos.length > 1 ? <Icon name="ChevronDown" size={14} color={c.foregroundMuted} /> : null}
-    </Press>
-  );
   return (
     <View style={{ flex: 1 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: compact ? 12 : 24, paddingTop: compact ? 12 : 16, paddingBottom: compact ? 4 : 8, width: "100%", maxWidth: 1120 + 48, alignSelf: "center" }}>
-        {compact ? picker : tabs}
-        <View style={{ flex: 1 }} />
-        {compact ? tabs : picker}
-      </View>
-      {p.tab === "status"
-        ? <StatusTab key={repo} repo={repo} toast={toast} openAgent={p.openAgent} onSettings={() => p.onTab("settings")} onOpenReviews={p.onOpenReviews} openRun={p.openRun} onConsumeOpenRun={p.onConsumeOpenRun} />
-        : <ApmSettingsTab key={repo} repo={repo} toast={toast} />}
+      {p.repos.length > 1 ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: compact ? 12 : 24, paddingTop: compact ? 12 : 16, paddingBottom: compact ? 4 : 8, width: "100%", maxWidth: 1120 + 48, alignSelf: "center" }}>
+          <Press accessibilityRole="button" accessibilityLabel={`Repository: ${repo}. Change`} onPress={() => setPicking(true)}
+            style={{ minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: "600", color: c.foreground }}>{repo}</Text>
+            <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
+          </Press>
+        </View>
+      ) : null}
+      <StatusTab key={repo} repo={repo} toast={toast} openAgent={p.openAgent} onSettings={() => p.onSettings(repo)} onOpenReviews={p.onOpenReviews} openRun={p.openRun} onConsumeOpenRun={p.onConsumeOpenRun} />
       <Sheet title="Repository" open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: 8 }}>
         {p.repos.map((r) => <PickRow key={r} label={r} current={r === repo} onPress={() => { setPicking(false); p.onRepo(r); }} />)}
       </Sheet>
