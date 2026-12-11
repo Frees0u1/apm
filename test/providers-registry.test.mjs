@@ -40,7 +40,7 @@ test("registry: Paseo ids, mode words and local profiles match the values the ca
   assert.equal(paseoModeAlias("muse", "accept-edits"), "promptUnmatched");
   assert.equal(paseoModeAlias("muse", "plan"), "denyUnmatched");
   assert.equal(paseoModeAlias("claude", "accept-edits"), null);
-  assert.deepEqual(WORKTREE_SETTINGS, [".claude/settings.local.json", ".codebuddy/settings.local.json"]);
+  assert.deepEqual(WORKTREE_SETTINGS, [".claude/settings.local.json", ".codex/rules/apm.rules", ".codebuddy/settings.local.json"]);
   assert.deepEqual([...PROFILE_PROVIDERS].sort(), ["agy", "claude", "codebuddy", "codex", "muse"]);
   assert.deepEqual([...COMPILED_PROVIDERS].sort(), ["agy", "claude", "codebuddy", "codex", "muse"]);
   assert.deepEqual(settingsFiles("claude", "/r", "/h"), ["/h/.claude/settings.json", "/r/.claude/settings.json", "/r/.claude/settings.local.json"]);

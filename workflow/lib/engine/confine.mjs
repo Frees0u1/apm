@@ -60,7 +60,7 @@ export const launchChanged = (agent, confined) => Boolean(agent && "launch" in a
 export function confineWorktree(config, r, cwd) {
   const adapter = providerFor(r.provider);
   const rel = adapter?.localProfile.worktreeFile;
-  if (!adapter || (!rel && !adapter.launchOptions) || !cwd || !fs.existsSync(path.join(cwd, ".git"))) return null;
+  if (!adapter || (!rel && !adapter.launchOptions && !adapter.worktreeFiles) || !cwd || !fs.existsSync(path.join(cwd, ".git"))) return null;
   try {
     const out = compile(config, r.role, r.provider, placeholderValues(config, cwd));
     if (out.problems?.length) return { file: null, launch: null, problems: out.problems };
@@ -70,6 +70,16 @@ export function confineWorktree(config, r, cwd) {
       const deny = isLinkedWorktree(cwd) ? out.settings.permissions.deny : sharedDeny(config, r.provider, out.settings.permissions.deny, cwd);
       file = writeSettings(cwd, rel, out.settings, deny);
     }
+    // A provider's own text files (Codex execpolicy rules) are written whole: they hold only this role's rules. The primary
+    // checkout (the overseer's directory) gets none: its project files may reach the repository's other checkouts, and a
+    // rule of the overseer alone must not bind a worker.
+    if (isLinkedWorktree(cwd))
+      for (const f of adapter.worktreeFiles?.(out) ?? []) {
+        const target = path.join(cwd, f.rel);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, f.text);
+        file ??= target;
+      }
     return { file, launch: adapter.launchOptions?.(out) ?? null, problems: out.problems };
   } catch (e) {
     return { file: null, launch: null, problems: [String(e?.message || e)] };

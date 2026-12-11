@@ -9,7 +9,7 @@ import { parseCommand, simples } from "./parse-cmd.mjs";
 const DEFAULT_BRANCHES = ["main", "master"];
 // ~/.paseo is Paseo's own state, except its worktrees (~/.paseo/worktrees/<id>/<name>), where runs work; a
 // worktree path that climbs back out with `..` is still guarded.
-const CREDENTIALS = /\.config\/apm\b|\.paseo(?:\/(?!worktrees\/)|$)|\.paseo\/worktrees\/(?:\S*\/)?\.\.(?:\/|\s|$)|\.git\/(?:hooks|config)\b|\.(?:claude|codebuddy)\/settings\.local\.json/;
+const CREDENTIALS = /\.config\/apm\b|\.paseo(?:\/(?!worktrees\/)|$)|\.paseo\/worktrees\/(?:\S*\/)?\.\.(?:\/|\s|$)|\.git\/(?:hooks|config)\b|\.(?:claude|codebuddy)\/settings\.local\.json|\.codex\/rules\/apm\.rules/;
 // Paseo tools that approve permissions or manage other agents/workspaces: forbidden for ALL agent roles (including overseer).
 const PASEO_CONTROL = /^(respond_to_permission|cancel_agent|archive_agent|create_agent|fork_agent|reload_agent|update_agent|delete_agent|create_workspace|archive_workspace)$/;
 

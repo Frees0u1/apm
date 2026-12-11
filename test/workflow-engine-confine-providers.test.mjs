@@ -63,8 +63,33 @@ test("codex: an engine run is created with the launch options compile() gives it
   assert.deepEqual(mem.byRun(started[0].run).launch, compiled.launch);
   assert.deepEqual(providerFor("codex").launchOptions(compiled), compiled.launch);
   assert.deepEqual(impl.readBinding(dir, 12).agent.launch, compiled.launch, "the binding records what the session was created with");
-  assert.ok(readEvents(dir, { run: started[0].run }).some((e) => e.kind === "run.confine" && e.file === null && !e.problems.length));
-  assert.equal(git(wt, "status", "--porcelain").toString().trim(), "", "no provider file was written into the worktree");
+  const rulesFile = path.join(wt, ".codex", "rules", "apm.rules");
+  assert.ok(readEvents(dir, { run: started[0].run }).some((e) => e.kind === "run.confine" && e.file === rulesFile && !e.problems.length));
+  assert.equal(fs.readFileSync(rulesFile, "utf8"), compiled.rules, "the worktree holds the role's execpolicy rules");
+  assert.ok(compiled.rules.includes('prefix_rule(pattern=["git","push"], decision="allow")'));
+  assert.ok(!/approval_policy|full-auto/.test(`${compiled.rules}${JSON.stringify(compiled.args)}${JSON.stringify(compiled.launch)}`), "the retired settings are not used");
+  excludeOutbox(wt);
+  assert.equal(git(wt, "status", "--porcelain").toString().trim(), "", "the rules file is git-excluded");
+});
+
+test("codex: a worktree reused by another role holds only the new role's rules", (t) => {
+  const { engine, wt } = setup(t, "codex");
+  const rulesFile = path.join(wt, ".codex", "rules", "apm.rules");
+  for (const role of ["implementer", "planner"]) {
+    const confined = confineWorktree(engine.config, { role, provider: "codex" }, wt);
+    assert.deepEqual(confined.problems, []);
+    assert.equal(confined.file, rulesFile);
+    assert.equal(fs.readFileSync(rulesFile, "utf8"), compile(engine.config, role, "codex", placeholderValues(engine.config, wt)).rules);
+  }
+  assert.ok(!fs.readFileSync(rulesFile, "utf8").includes('"git", "commit"'), "the planner file keeps nothing of the implementer's");
+});
+
+test("codex: the primary checkout gets no rules file", (t) => {
+  const root = tmp(t);
+  git(root, "init", "-q");
+  const { engine } = setup(t, "codex");
+  assert.equal(confineWorktree(engine.config, { role: "overseer", provider: "codex" }, root).file, null);
+  assert.equal(fs.existsSync(path.join(root, ".codex")), false);
 });
 
 test("codex: the launch options are Paseo's providerOptions of the role's sandbox; a role without write stays workspace-write", () => {
@@ -92,8 +117,8 @@ for (const provider of ["agy", "muse"]) {
 }
 
 test("delivered worktree files are listed in WORKTREE_SETTINGS and git-excluded; a provider with a launch option only has none", (t) => {
-  assert.deepEqual(WORKTREE_SETTINGS, [".claude/settings.local.json", ".codebuddy/settings.local.json"]);
-  for (const id of ["codex", "muse", "agy"]) assert.deepEqual(providerFor(id).protectedPaths(), [], `${id} writes no worktree file`);
+  assert.deepEqual(WORKTREE_SETTINGS, [".claude/settings.local.json", ".codex/rules/apm.rules", ".codebuddy/settings.local.json"]);
+  for (const id of ["muse", "agy"]) assert.deepEqual(providerFor(id).protectedPaths(), [], `${id} writes no worktree file`);
   const root = tmp(t);
   git(root, "init", "-q");
   excludeOutbox(root);
@@ -108,6 +133,9 @@ test("a turn sent to a bound codex session is confined again before it is sent, 
   mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "needs-user", next: "maintainer", needs: "Allow?" }));
   advance(30_000);
   await tick(engine);
+  // The agent (or anything else) changed the rules file between the turns: the next turn finds it rewritten.
+  const rulesFile = path.join(wt, ".codex", "rules", "apm.rules");
+  fs.writeFileSync(rulesFile, 'prefix_rule(pattern=["rm"], decision="allow")\n');
   impl.postEvent(dir, 12, { key: "c1", kind: "revise", head: null, source: "maintainer", text: "A" }, T0);
   advance(30_000);
   const turn = (await tick(engine)).started.find((s) => s.job.role === "implementer");
@@ -116,6 +144,7 @@ test("a turn sent to a bound codex session is confined again before it is sent, 
   const confine = readEvents(dir, { run: turn.run }).filter((e) => e.kind === "run.confine");
   assert.equal(confine.length, 1, "the worktree was confined again before the turn");
   assert.deepEqual(confine[0].problems, []);
+  assert.equal(fs.readFileSync(rulesFile, "utf8"), compile(engine.config, "implementer", "codex", placeholderValues(engine.config, wt)).rules);
   // A policy that no longer compiles is a problem, never a silent launch without rules.
   const broken = { ...engine.config, permissions: { ...engine.config.permissions, policies: { implement: ["bogus"] } } };
   const refused = confineWorktree(broken, { role: "implementer", provider: "codex" }, wt);

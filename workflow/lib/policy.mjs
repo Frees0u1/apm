@@ -14,12 +14,12 @@ import path from "node:path";
 import { CAPABILITY_NAMES, POLICY_NAMES } from "../../shared/config-schema.mjs";
 import { apmRules } from "./manifest.mjs";
 import { AGY_APPROVE_WORK_DENY, AGY_TIER0_DENY } from "./providers/agy.mjs";
-import { checkCommands } from "./providers/common.mjs";
+import { checkCommands, fill, PLACEHOLDERS } from "./providers/common.mjs";
 import { PROVIDER_IDS, providerFor, WORKTREE_SETTINGS } from "./providers/index.mjs";
 import { PASEO_STATE, tier0ToolDeny } from "./providers/tool-rules.mjs";
 
 export { CAPABILITY_NAMES, POLICY_NAMES };
-export { AGY_APPROVE_WORK_DENY, AGY_TIER0_DENY, checkCommands, PASEO_STATE };
+export { AGY_APPROVE_WORK_DENY, AGY_TIER0_DENY, checkCommands, fill, PASEO_STATE, PLACEHOLDERS };
 
 // What a run may do. The kit's policies use read, test, write, git, push, gh-read, gh-write and state; primary, install,
 // paseo-plugin and admin are never in a kit policy. There is no merge capability: no agent merges, whatever its policy
@@ -60,7 +60,6 @@ export const FORBIDDEN_UNLESS_GRANTED = ["write", "git", "push", "gh-write", "pr
 
 // The providers with a compiler: the registry's `rules` capability (providers/index.mjs).
 export const COMPILED_PROVIDERS = PROVIDER_IDS.filter((id) => providerFor(id).capabilities.rules === "supported");
-export const PLACEHOLDERS = ["repo", "worktree", "state", "skills", "gitdir", "gitcommon", "test", "setup"];
 
 // What every tool-rule policy denies (Tier 0, rules.mjs; the Claude and CodeBuddy rule format): the provider's own deny
 // rules say it before the broker is asked. A deny wins over every allow, so no grant or mode lifts them.
@@ -87,18 +86,6 @@ export function rolePolicy(config, role) {
   const policy = ROLE_POLICY[role];
   if (!policy) throw new Error(`no permission policy for role "${role}" (roles: ${POLICY_ROLES.join(", ")})`);
   return { role, policy, caps: policyCaps(config, policy) };
-}
-
-// Fills {placeholders}; null when an allow rule's value is empty (the rule is left out).
-export function fill(rule, vars) {
-  let empty = false;
-  const out = rule.replace(/\{(\w+)\}/g, (m, k) => {
-    if (!PLACEHOLDERS.includes(k)) return m; // {owner} and {repo} inside a gh regex are literal for gh
-    const v = vars[k] ?? "";
-    if (v === "") empty = true;
-    return v;
-  });
-  return empty ? null : out;
 }
 
 // Whether a Claude Code file deny rule (`Read(~/x/**)`, `Edit(//abs/**)`) covers the directory dir: only plain
@@ -150,6 +137,11 @@ export function compile(config, role, provider, vars = {}) {
   if (raw.args) {
     out.args = raw.args;
     if (raw.launch) out.launch = raw.launch;
+    if (raw.rules !== undefined) {
+      // The provider's own command-rule text (Codex execpolicy): its grammar check refuses a bad file like a bad tool rule.
+      out.rules = raw.rules;
+      problems.push(...validateRules(provider, raw.rules));
+    }
     return out;
   }
   const allow = [...new Set(raw.allow.map((r) => fill(r, vars)).filter(Boolean))];
