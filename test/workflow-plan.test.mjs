@@ -8,6 +8,8 @@ import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { admit } from "../workflow/lib/engine/admit.mjs";
 import { commentBody } from "../workflow/lib/engine/publisher.mjs";
 import { planJobs } from "../workflow/lib/engine/planning.mjs";
+import { launch } from "../workflow/lib/engine/tick.mjs";
+import { readRun } from "../workflow/lib/engine/runs.mjs";
 import { bindAgent } from "../workflow/lib/engine/implementers.mjs";
 import { criticalHits, extractPlan, isSplit, pathsOverlap, planBlock, planOptions, planState, validatePlan } from "../workflow/lib/plan.mjs";
 import { reportIn } from "../workflow/lib/engine/delivery.mjs";
@@ -138,4 +140,19 @@ test("plan check: the planner job carries the issue's type; delivery asks a Bug 
   assert.match(reportIn(text, { ...run, issueType: "Bug" }, config).plan, /a Bug plan names the check/);
   assert.ok(reportIn(text, { ...run, issueType: "Task" }, config).report);
   assert.ok(reportIn(text, run, config).report, "a run queued before the upgrade has no type");
+});
+
+test("plan check: launch() records the issue type on a planner run, also for a job built without one", async (t) => {
+  const { dir, snap } = engineFor(t, [issue(7, ["PendingPick"], { type: { name: "Bug" } }), issue(8)]);
+  const built = [];
+  const engine = {
+    dir, config, repo: "o/r", now: () => Date.parse("2026-03-01T00:00:00Z"), store: null, backends: { fake: { kind: "fake" } },
+    launcher: { backend: "fake", build: async (job) => { built.push(job); throw new Error("stop after the record is written"); } },
+  };
+  const decision = { provider: "claude", model: "m", thinking: null, permission: "accept-edits", job: { phase: "plan" } };
+  const bug = await launch(engine, { role: "planner", issue: 7, phase: "plan" }, decision, snap);
+  assert.equal(readRun(dir, bug.run).issueType, "Bug");
+  assert.equal(built[0].issueType, "Bug", "the launcher sees the type for the prompt");
+  const task = await launch(engine, { role: "planner", issue: 8, phase: "plan" }, decision, snap);
+  assert.equal(readRun(dir, task.run).issueType ?? null, null);
 });
