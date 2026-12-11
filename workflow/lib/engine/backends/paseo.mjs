@@ -307,7 +307,8 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
         if (!workspaceId || !preTargetDir) throw new Error("Paseo created no workspace directory for the new worktree");
       }
       if (preTargetDir && typeof spec.preConfine === "function") {
-        await spec.preConfine(preTargetDir);
+        const launch = await spec.preConfine(preTargetDir);
+        if (launch) options.config.providerOptions = launch;
       }
       if (reused && client && typeof client.updateAgent === "function") {
         for (const a of reused.earlier) {

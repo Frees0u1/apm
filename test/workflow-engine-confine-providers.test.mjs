@@ -1,0 +1,124 @@
+// Engine runs of codex, muse and agy under the memory backend: the compiled rules of the role reach the provider through its
+// adapter's channels. No provider binary, port or network: the create spec and the worktree are inspected.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { placeholderValues } from "../workflow/lib/agysettings.mjs";
+import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
+import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
+import { confineWorktree } from "../workflow/lib/engine/confine.mjs";
+import { excludeOutbox } from "../workflow/lib/engine/delivery.mjs";
+import * as impl from "../workflow/lib/engine/implementers.mjs";
+import * as runs from "../workflow/lib/engine/runs.mjs";
+import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
+import { readEvents } from "../workflow/lib/engine/store.mjs";
+import { tick } from "../workflow/lib/engine/tick.mjs";
+import { compile } from "../workflow/lib/policy.mjs";
+import { capabilityGaps, providerFor, WORKTREE_SETTINGS } from "../workflow/lib/providers/index.mjs";
+import { planItem } from "./plan-helper.mjs";
+
+const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
+const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
+const T0 = Date.parse("2026-12-06T10:00:00Z");
+const report = (r) => "Done.\n\n```apm-report\n" + JSON.stringify({ v: 1, needs: null, summary: "ok", ...r }) + "\n```\n";
+const issue = (number, labels) => ({ number, title: `Issue ${number}`, body: "", labels: labels.map((name) => ({ name })), items: [planItem()], complete: true });
+const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd });
+
+function tmp(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-confine-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+// A linked worktree of a fresh repository, and an engine whose implementer runs on `provider`.
+function setup(t, provider) {
+  const root = tmp(t);
+  git(root, "init", "-q");
+  git(root, "commit", "-q", "--allow-empty", "-m", "x");
+  const wt = path.join(root, "wt");
+  git(root, "worktree", "add", "-q", "-b", "agent/issue-12", wt);
+  const dir = tmp(t);
+  let clock = T0;
+  const mem = memoryBackend();
+  const snapshot = { v: 1, repo: "acme/widgets", at: new Date(clock).toISOString(), defaultBranch: "main", issues: [issue(12, ["PendingPick"])], prs: [] };
+  writeSnapshot(dir, snapshot);
+  const config = { ...base, dispatch: { ...base.dispatch, provider, providers: [provider], roles: {}, maxImplementers: 1 } };
+  const engine = {
+    dir, config, repo: "acme/widgets", now: () => clock, backends: { memory: mem },
+    launcher: { backend: "memory", build: (job) => ({ prompt: `work on ${job.issue}`, cwd: wt, title: "Fix it" }) },
+    github: { refresh: () => ({ ...snapshot, at: new Date(clock).toISOString() }) },
+  };
+  return { dir, mem, engine, wt, advance: (ms) => (clock += ms) };
+}
+
+for (const provider of ["codex", "muse"]) {
+  test(`${provider}: an engine run is created with the launch options compile() gives its role`, async (t) => {
+    const { dir, mem, engine, wt } = setup(t, provider);
+    const started = (await tick(engine)).started;
+    assert.equal(started.length, 1);
+    const expected = compile(engine.config, "implementer", provider, placeholderValues(engine.config, wt)).launch;
+    assert.ok(expected, "the adapter compiles launch options");
+    assert.deepEqual(mem.byRun(started[0].run).launch, expected);
+    assert.deepEqual(providerFor(provider).launchOptions(compile(engine.config, "implementer", provider, placeholderValues(engine.config, wt))), expected);
+    assert.ok(readEvents(dir, { run: started[0].run }).some((e) => e.kind === "run.confine" && e.file === null && !e.problems.length));
+    assert.equal(git(wt, "status", "--porcelain").toString().trim(), "", "no provider file was written into the worktree");
+  });
+}
+
+test("codex: the launch options are Paseo's providerOptions of the role's sandbox", () => {
+  const config = { ...base, dispatch: { ...base.dispatch, provider: "codex" } };
+  const writer = compile(config, "implementer", "codex", { gitcommon: "/r/.git" });
+  assert.deepEqual(writer.launch, { sandbox_mode: "workspace-write", sandbox_workspace_write: { network_access: true, writable_roots: ["/r/.git"] } });
+  assert.deepEqual(writer.args, ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "-c", 'sandbox_workspace_write.writable_roots=["/r/.git"]']);
+  assert.deepEqual(compile(config, "planner", "codex", {}).launch.sandbox_mode, "read-only");
+  assert.equal(compile(config, "planner", "codex", {}).launch.sandbox_workspace_write, undefined);
+});
+
+test("agy: no channel at create, so the gap is declared and nothing is delivered", async (t) => {
+  const { dir, mem, engine, wt } = setup(t, "agy");
+  assert.deepEqual(capabilityGaps("agy").engineRules, "broker-only");
+  assert.equal(confineWorktree(engine.config, { role: "implementer", provider: "agy" }, wt), null);
+  const started = (await tick(engine)).started;
+  assert.equal(started.length, 1);
+  assert.equal(runs.readRun(dir, started[0].run).state, "running");
+  assert.equal(mem.byRun(started[0].run).launch, null);
+  assert.equal(git(wt, "status", "--porcelain").toString().trim(), "");
+});
+
+test("delivered worktree files are listed in WORKTREE_SETTINGS and git-excluded; a provider with a launch option only has none", (t) => {
+  assert.deepEqual(WORKTREE_SETTINGS, [".claude/settings.local.json", ".codebuddy/settings.local.json"]);
+  for (const id of ["codex", "muse", "agy"]) assert.deepEqual(providerFor(id).protectedPaths(), [], `${id} writes no worktree file`);
+  const root = tmp(t);
+  git(root, "init", "-q");
+  excludeOutbox(root);
+  const exclude = fs.readFileSync(path.join(root, ".git", "info", "exclude"), "utf8");
+  for (const f of WORKTREE_SETTINGS) assert.ok(exclude.includes(f), `${f} is git-excluded`);
+});
+
+test("a turn sent to a bound codex session delivers the role's launch options again; a policy that does not compile fails it", async (t) => {
+  const { dir, mem, engine, wt, advance } = setup(t, "codex");
+  const first = (await tick(engine)).started[0].run;
+  const agentId = mem.byRun(first).handle.agentId;
+  mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "needs-user", next: "maintainer", needs: "Allow?" }));
+  advance(30_000);
+  await tick(engine);
+  impl.postEvent(dir, 12, { key: "c1", kind: "revise", head: null, source: "maintainer", text: "A" }, T0);
+  advance(30_000);
+  const turn = (await tick(engine)).started.find((s) => s.job.role === "implementer");
+  assert.ok(turn, "the reply starts a turn");
+  assert.equal(runs.readRun(dir, turn.run).backend.agentId, agentId, "the same session takes it");
+  const confine = readEvents(dir, { run: turn.run }).filter((e) => e.kind === "run.confine");
+  assert.equal(confine.length, 1, "the worktree was confined again before the turn");
+  assert.deepEqual(confine[0].problems, []);
+  // The session keeps the options it was created with: a policy change reaches it with its next session.
+  const out = confineWorktree(engine.config, { role: "implementer", provider: "codex" }, wt);
+  assert.deepEqual(out.launch, compile(engine.config, "implementer", "codex", placeholderValues(engine.config, wt)).launch);
+  // A policy that no longer compiles is a problem, never a silent launch without rules.
+  const broken = { ...engine.config, permissions: { ...engine.config.permissions, policies: { implement: ["bogus"] } } };
+  const refused = confineWorktree(broken, { role: "implementer", provider: "codex" }, wt);
+  assert.equal(refused.launch, null);
+  assert.match(refused.problems.join(";"), /unknown capabilities: bogus/);
+});

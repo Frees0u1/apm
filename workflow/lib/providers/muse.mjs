@@ -6,16 +6,22 @@ import { needsNetwork, writes } from "./common.mjs";
 // (the built-in :read-only profile refuses to combine with --disable-approval, so a headless run cannot use it); network
 // follows the gh/push capabilities, because the default proxy-only mode can stop for an approval that a headless run
 // (approvals off) can never give, which would strand `gh` and `git push` instead of asking the broker.
-const compile = ({ caps }) => ({ args: [...(writes(caps) ? [] : ["--disable-write"]), "--sandbox-network", needsNetwork(caps) ? "enabled" : "restricted"] });
+// Paseo's Muse provider takes only `providerOptions.sandbox` { enabled, network } (and trustWorkspace): the network setting
+// is delivered to engine runs as `launch`; --disable-write has no Paseo channel, and Paseo starts Muse with its sandbox off.
+const compile = ({ caps }) => {
+  const network = needsNetwork(caps) ? "enabled" : "restricted";
+  return { args: [...(writes(caps) ? [] : ["--disable-write"]), "--sandbox-network", network], launch: { sandbox: { network } } };
+};
 
 export default {
   id: "muse",
   paseoId: "muse",
   modes: { cli: undefined, flag: null, paseo: { "accept-edits": "promptUnmatched", plan: "denyUnmatched" }, bypass: ["allowAll"] },
   localProfile: { init: true, binary: "muse", worktreeFile: null, settingsDir: null },
-  capabilities: { rules: "supported", paths: "broker-only", sandbox: "supported", askChannel: "supported", modes: "supported" },
+  capabilities: { rules: "supported", paths: "broker-only", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "broker-only" },
   protectedPaths: () => [],
   compile,
+  launchOptions: (compiled) => compiled.launch ?? null,
   headlessGaps(read, root, local = {}) {
     // Muse's sandbox fails at the OS level, before any approval or broker decision. In-worktree git and gh work through
     // it, but writes outside the worktree (the APM state directory, the local profiles) are refused, so an agent-run

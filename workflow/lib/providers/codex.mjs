@@ -1,16 +1,24 @@
-// Codex: compiled to sandbox arguments; no settings file in the worktree.
+// Codex: compiled to sandbox arguments (headless) and to the same sandbox as Paseo `providerOptions` (engine runs, which
+// Paseo starts with no extra arguments); no settings file in the worktree.
 import path from "node:path";
 import { needsNetwork, writes } from "./common.mjs";
 
-// The sandbox arguments of a role: read-only, or workspace-write with network by capability and the shared git
-// directory writable when the policy has `git`. c: { caps, vars }.
+// The sandbox of a role: read-only, or workspace-write with network by capability and the shared git directory writable
+// when the policy has `git`. `args` is what a headless command line takes, `launch` the same as Paseo's Codex
+// providerOptions (sandbox_mode, sandbox_workspace_write). c: { caps, vars }.
 function compile({ caps, vars }) {
   const args = ["--sandbox", writes(caps) ? "workspace-write" : "read-only"];
+  const launch = { sandbox_mode: args[1] };
   if (writes(caps)) {
-    args.push("-c", `sandbox_workspace_write.network_access=${needsNetwork(caps)}`);
-    if (caps.includes("git") && vars.gitcommon) args.push("-c", `sandbox_workspace_write.writable_roots=${JSON.stringify([vars.gitcommon])}`);
+    const network = needsNetwork(caps);
+    launch.sandbox_workspace_write = { network_access: network };
+    args.push("-c", `sandbox_workspace_write.network_access=${network}`);
+    if (caps.includes("git") && vars.gitcommon) {
+      launch.sandbox_workspace_write.writable_roots = [vars.gitcommon];
+      args.push("-c", `sandbox_workspace_write.writable_roots=${JSON.stringify([vars.gitcommon])}`);
+    }
   }
-  return { args };
+  return { args, launch };
 }
 
 export default {
@@ -18,9 +26,10 @@ export default {
   paseoId: "codex",
   modes: { cli: undefined, flag: null, paseo: {}, bypass: ["full-access", "fullAccess", "danger-full-access"] },
   localProfile: { init: true, binary: "codex", worktreeFile: null, settingsDir: null },
-  capabilities: { rules: "supported", paths: "broker-only", sandbox: "supported", askChannel: "supported", modes: "supported" },
+  capabilities: { rules: "supported", paths: "broker-only", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "supported" },
   protectedPaths: () => [],
   compile,
+  launchOptions: (compiled) => compiled.launch ?? null,
   tools: { shell: ["exec_command"], edit: ["apply_patch"], read: [], fetch: [], subagent: ["spawn_agent"] },
   headlessGaps(read, root, local = {}, env = {}) {
     const config = read(path.join(env.codexHome, "config.toml")) || "";

@@ -676,7 +676,10 @@
       "args": [
         "--sandbox",
         "read-only"
-      ]
+      ],
+      "launch": {
+        "sandbox_mode": "read-only"
+      }
     },
     "codex/reviewer": {
       "provider": "codex",
@@ -691,7 +694,10 @@
       "args": [
         "--sandbox",
         "read-only"
-      ]
+      ],
+      "launch": {
+        "sandbox_mode": "read-only"
+      }
     },
     "codex/verifier": {
       "provider": "codex",
@@ -706,7 +712,10 @@
       "args": [
         "--sandbox",
         "read-only"
-      ]
+      ],
+      "launch": {
+        "sandbox_mode": "read-only"
+      }
     },
     "codex/implementer": {
       "provider": "codex",
@@ -730,7 +739,16 @@
         "sandbox_workspace_write.network_access=true",
         "-c",
         "sandbox_workspace_write.writable_roots=[\"/w/.git\"]"
-      ]
+      ],
+      "launch": {
+        "sandbox_mode": "workspace-write",
+        "sandbox_workspace_write": {
+          "network_access": true,
+          "writable_roots": [
+            "/w/.git"
+          ]
+        }
+      }
     },
     "codex/setup": {
       "provider": "codex",
@@ -753,7 +771,16 @@
         "sandbox_workspace_write.network_access=true",
         "-c",
         "sandbox_workspace_write.writable_roots=[\"/w/.git\"]"
-      ]
+      ],
+      "launch": {
+        "sandbox_mode": "workspace-write",
+        "sandbox_workspace_write": {
+          "network_access": true,
+          "writable_roots": [
+            "/w/.git"
+          ]
+        }
+      }
     },
     "codex/overseer": {
       "provider": "codex",
@@ -770,7 +797,10 @@
       "args": [
         "--sandbox",
         "read-only"
-      ]
+      ],
+      "launch": {
+        "sandbox_mode": "read-only"
+      }
     },
     "agy/planner": {
       "provider": "agy",
@@ -1855,7 +1885,12 @@
         "--disable-write",
         "--sandbox-network",
         "enabled"
-      ]
+      ],
+      "launch": {
+        "sandbox": {
+          "network": "enabled"
+        }
+      }
     },
     "muse/reviewer": {
       "provider": "muse",
@@ -1871,7 +1906,12 @@
         "--disable-write",
         "--sandbox-network",
         "enabled"
-      ]
+      ],
+      "launch": {
+        "sandbox": {
+          "network": "enabled"
+        }
+      }
     },
     "muse/verifier": {
       "provider": "muse",
@@ -1887,7 +1927,12 @@
         "--disable-write",
         "--sandbox-network",
         "enabled"
-      ]
+      ],
+      "launch": {
+        "sandbox": {
+          "network": "enabled"
+        }
+      }
     },
     "muse/implementer": {
       "provider": "muse",
@@ -1907,7 +1952,12 @@
       "args": [
         "--sandbox-network",
         "enabled"
-      ]
+      ],
+      "launch": {
+        "sandbox": {
+          "network": "enabled"
+        }
+      }
     },
     "muse/setup": {
       "provider": "muse",
@@ -1926,7 +1976,12 @@
       "args": [
         "--sandbox-network",
         "enabled"
-      ]
+      ],
+      "launch": {
+        "sandbox": {
+          "network": "enabled"
+        }
+      }
     },
     "muse/overseer": {
       "provider": "muse",
@@ -1944,7 +1999,12 @@
         "--disable-write",
         "--sandbox-network",
         "enabled"
-      ]
+      ],
+      "launch": {
+        "sandbox": {
+          "network": "enabled"
+        }
+      }
     }
   },
   "agyKitSpec": {

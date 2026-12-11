@@ -647,13 +647,12 @@ async function createAgent(engine, run, backend, built) {
     }
   }
   const preConfine = (targetDir) => {
-    if (!targetDir) return;
+    if (!targetDir) return null;
     excludeOutbox(targetDir);
     const confined = confineWorktree(engine.config, run, targetDir);
-    if (confined?.problems?.length) {
-      throw new Error(`worktree confinement failed: ${confined.problems.join("; ")}`);
-    }
+    if (confined?.problems?.length) throw new Error(`worktree confinement failed: ${confined.problems.join("; ")}`);
     if (confined) appendEvent(engine.dir, { kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems }, engine.now());
+    return confined?.launch ?? null; // the provider's create options, which the backend applies at create
   };
   let handle;
   try {

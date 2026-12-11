@@ -2,9 +2,12 @@
 // providerFor(id) and the exports below. Adapters are leaf modules (they import nothing from engine/, policy.mjs or
 // permissions.mjs). Command, tier and model tables stay in ../providers.mjs.
 //
-// An adapter: { id, paseoId, modes, localProfile, capabilities, protectedPaths, compile?, validateRules?, tools?, headlessGaps? }
+// An adapter: { id, paseoId, modes, localProfile, capabilities, protectedPaths, compile?, launchOptions?, validateRules?, tools?, headlessGaps? }
 //   protectedPaths()  the provider's local settings files in a worktree (Tier 0 denies editing them, git excludes them)
-//   compile(input)    the role's raw rules ({ allow, deny }) or sandbox { args }; policy.mjs fills and checks them
+//   compile(input)    the role's raw rules ({ allow, deny }) or sandbox { args, launch? }; policy.mjs fills and checks them
+//   launchOptions(compiled) the Paseo create `providerOptions` of an engine run, or null. With localProfile.worktreeFile
+//                           these are the two channels engine/confine.mjs delivers a role's rules through (a provider with
+//                           neither declares capabilities.engineRules "broker-only")
 //   validateRules     the rule grammar check of a compiled settings object
 //   tools             the tool names its requests carry, by shell, edit, read, fetch, subagent (none: the union, TOOL_UNION)
 //   headlessGaps      what doctor's headless check reports, from the settings files (pure: read and env come in as arguments)

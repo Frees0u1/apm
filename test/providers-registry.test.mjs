@@ -87,8 +87,10 @@ test("bypass union: recovery does not align a run to fullAccess, which its own l
 
 test("capabilities: a provider with no compiler is named broker-only, in doctor's check and the preflight policies detail", () => {
   assert.deepEqual(capabilityGaps("claude"), {});
-  assert.deepEqual(capabilityGaps("opencode"), { rules: "broker-only", paths: "broker-only", sandbox: "broker-only" });
-  assert.deepEqual(capabilityGaps("agy"), { askChannel: "none" });
+  assert.deepEqual(capabilityGaps("opencode"), { rules: "broker-only", paths: "broker-only", sandbox: "broker-only", engineRules: "broker-only" });
+  assert.deepEqual(capabilityGaps("agy"), { askChannel: "none", engineRules: "broker-only" });
+  assert.deepEqual(capabilityGaps("muse"), { paths: "broker-only", engineRules: "broker-only" });
+  assert.deepEqual(capabilityGaps("codex"), { paths: "broker-only" });
   assert.deepEqual(capabilityGaps("my-custom-agent"), {});
 
   const clean = providerCapabilitiesCheck(withProviders(["claude"]));
@@ -96,8 +98,8 @@ test("capabilities: a provider with no compiler is named broker-only, in doctor'
 
   const gaps = providerCapabilitiesCheck(withProviders(["claude", "opencode", "agy", "my-custom-agent"]));
   assert.deepEqual([gaps.ok, gaps.level], [false, "warn"]);
-  assert.match(gaps.detail, /opencode: rules broker-only, paths broker-only, sandbox broker-only \(no compiled profile\)/);
-  assert.match(gaps.detail, /agy: askChannel none/);
+  assert.match(gaps.detail, /opencode: rules broker-only, paths broker-only, sandbox broker-only, engineRules broker-only \(no compiled profile\)/);
+  assert.match(gaps.detail, /agy: askChannel none, engineRules broker-only/);
   assert.match(gaps.detail, /my-custom-agent: not a built-in provider/);
   assert.doesNotMatch(gaps.detail, /claude:/);
 
