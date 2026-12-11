@@ -759,7 +759,7 @@ function RunAvatar({ r }: { r: RunRow }) {
   const pill = runPill(r.state);
   const color = pill.outline ? c[pill.outline] : pill.family === "blocked" ? c.statusDanger : pill.family === "working" ? c.statusSuccess : c.border;
   return (
-    <View style={{ width: 28, height: 28 }}>
+    <View style={{ width: 28, height: 28, margin: space[1] }}>
       {r.state === "running" ? <RunningRing size={28} radius={{ borderTopLeftRadius: 14, borderTopRightRadius: 14, borderBottomLeftRadius: 14, borderBottomRightRadius: 14 }} color={color} /> : null}
       <View style={{ width: 28, height: 28, borderRadius: 14, borderWidth: 1.5, borderStyle: r.state === "lost" ? "dashed" : "solid", borderColor: color, alignItems: "center", justifyContent: "center", backgroundColor: c.surface0 }}>
         <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground }}>{initials}</Text>
@@ -790,7 +790,11 @@ function Runs({ data, me, onOpen }: { data: RunRow[] | null; me: string | null; 
   if (!data) return <View style={{ gap: space[2] }}><Title text="Runs" /><Skeleton h={132} r={radius.panel} /></View>;
   const count = (f: RunFilter) => filterRuns(data, f).length;
   const label = (f: RunFilter) => (f === "active" ? `Active ${count(f)}` : f === "attention" ? `${compact ? "Attention" : "Needs attention"} ${count(f)}` : compact ? "All" : "All · 24 h");
-  const pills = <Segmented<RunFilter> a11y="Show runs" value={filter} onChange={setFilter} options={RUN_FILTERS.map((f): { value: RunFilter; label: string } => ({ value: f, label: label(f) }))} />;
+  const pills = (
+    <View style={{ width: compact ? undefined : 400 }}>
+      <Segmented<RunFilter> a11y="Show runs" value={filter} onChange={setFilter} options={RUN_FILTERS.map((f): { value: RunFilter; label: string } => ({ value: f, label: label(f) }))} />
+    </View>
+  );
   const head = (t: string, flex: number) => <Text style={{ flex, fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{t}</Text>;
   return (
     <View style={{ gap: space[2] }}>
@@ -799,7 +803,7 @@ function Runs({ data, me, onOpen }: { data: RunRow[] | null; me: string | null; 
       {!rows.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{filter === "attention" ? "No run needs attention." : filter === "active" ? "No run is active." : "No runs in the last 24 hours."}</Text> : (
         <Group>
           {compact ? null : (
-            <View style={{ flexDirection: "row", gap: space[3], paddingHorizontal: space[4], paddingVertical: space[2], paddingLeft: space[4] + 28 + space[3] }}>
+            <View style={{ flexDirection: "row", gap: space[3], paddingHorizontal: space[4], paddingVertical: space[2], paddingLeft: space[4] + 36 + space[3] }}>
               {head("Run", 3)}{head("Provider", 2)}{head("State", 2)}{head("Age", 1)}{head("Started by", 1.4)}
             </View>
           )}

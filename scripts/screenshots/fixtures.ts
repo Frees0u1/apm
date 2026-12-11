@@ -103,10 +103,25 @@ const apmEvents = {
     runs: [{
       run: "r1", role: "implementer", phase: "implement", ref: { issue: 70, pr: null }, state: "running", attempt: 1, provider: "claude", model: "sonnet", startedBy: { kind: "engine" },
       times: { admitted: ago(5 * minute), updated: ago(5_000) }, note: null, agentId: "a1", result: null, delivery: null, routed: null,
+    }, {
+      run: "r2", role: "verifier", phase: "verify", ref: { issue: 68, pr: 65 }, state: "running", attempt: 1, provider: "claude", model: "sonnet", startedBy: { kind: "engine" },
+      times: { admitted: ago(2 * minute), updated: ago(4_000) }, note: null, agentId: "a2", result: null, delivery: null, routed: null,
+    }, {
+      run: "r3", role: "implementer", phase: "implement", ref: { issue: 71, pr: null }, state: "waiting", attempt: 1, provider: "claude", model: "opus", startedBy: { kind: "engine" },
+      times: { admitted: ago(9 * minute), updated: ago(9_000) }, note: "waiting for claude quota", agentId: null, result: null, delivery: null, routed: null,
     }],
   }),
   "apm.runtime": runtimeFeedSchema.parse({ repo: REPO, entries: [], error: null }),
 } as Record<string, unknown>;
+// The run sheet's read of one run (the call a row's press makes).
+out["apm.run.get"] = {
+  run: { run: "r1" },
+  events: [
+    { at: ago(5 * minute), kind: "run", to: "queued" },
+    { at: ago(5 * minute - 4_000), kind: "run", from: "queued", to: "starting" },
+    { at: ago(5 * minute - 9_000), kind: "run", from: "starting", to: "running" },
+  ],
+};
 out[webhookStatus.name] = { listening: true, address: "0.0.0.0:7842", error: null, lastDelivery: Date.now() - 20_000, repos: [{ repo: REPO, lastDelivery: Date.now() - 20_000, lastEvent: "pull_request" }], recent: [] };
 
 export const fixtureFor = (method: string): unknown => {
