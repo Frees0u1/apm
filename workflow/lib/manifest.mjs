@@ -48,6 +48,8 @@ export const MANIFEST = {
   hold: e(["state"], OVERSEER, { list: read, ls: read }),
   overseer: e(["state"], OVERSEER, { start: e(["state", "gh-read"], OVERSEER), checkpoint: read, status: read, watch: read, say: e(["state"], OVERSEER) }),
   start: e(["state"], OVERSEER),
+  // The maintainer's words for a bound agent, through the engine's state (no GitHub comment; a bot comment is ignored).
+  say: e(["state"], OVERSEER),
   admit: read,
   decide: e(["state"], OVERSEER, { list: read, show: read, recommend: e(["state"], OVERSEER) }),
   engine: e(["read"], ALL, { tick: e(["state", "gh-read"], OVERSEER), ack: e(["state"], OVERSEER), cancel: admin, retry: admin, handoff: admin, permission: admin }),

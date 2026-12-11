@@ -634,3 +634,20 @@ test("recovery: a bound session on a pre-v3 Paseo branch (agent-issue-<n>) takes
   assert.match((await liveSession(engine, b, backend({ id: "a1", status: "idle", archived: true }))).why, /archived/);
   assert.match((await liveSession(engine, { ...b, model: "opus" }, backend({ id: "a1" }))).why, /runs claude\/sonnet, but the issue is pinned to claude\/opus/);
 });
+
+test("relay: the maintainer's words go into the bound issue's inbox without GitHub; a PR number maps to its issue; workers and unbound targets are refused", (t) => {
+  const dir = tmp(t);
+  impl.editBinding(dir, 7, (b) => ({ ...b, pr: 70 }), T0);
+  const snapshot = { prs: [pr(70, 7, H0)] };
+  const r = impl.relayEvent(dir, { target: 70, text: "redo the figma part", by: "admin", snapshot, branchPrefix: "agent/issue-" }, T0);
+  assert.deepEqual([r.issue, r.pr, r.added], [7, 70, true]);
+  const ev = impl.readBinding(dir, 7).inbox.at(-1);
+  assert.deepEqual([ev.kind, ev.source], ["revise", "maintainer"]);
+  assert.match(ev.text, /relayed by admin.*redo the figma part/);
+  assert.ok(readEvents(dir).some((e) => e.kind === "relay" && e.issue === 7 && e.by === "admin"));
+  assert.throws(() => impl.relayEvent(dir, { target: 99, text: "x", by: "admin", snapshot, branchPrefix: "agent/issue-" }, T0), /no implementer bound/);
+  assert.throws(() => impl.relayEvent(dir, { target: 7, text: "  ", by: "admin" }, T0), /words to relay/);
+  assert.match(impl.relayEvent(dir, { target: "#7", text: "again", by: "admin", snapshot, branchPrefix: "agent/issue-" }, T0 + 1).message, /relayed to #7/);
+  runs.createRun(dir, runs.newRun({ role: "verifier", issue: 7, pr: 70, provider: "claude", backend: { kind: "memory", agentId: "abcd1234-0000" } }, T0), T0);
+  assert.throws(() => impl.relayEvent(dir, { target: 7, text: "x", by: "agent:abcd1234", callerAgentId: "abcd1234", snapshot }, T0), /worker run cannot relay/);
+});

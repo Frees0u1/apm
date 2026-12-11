@@ -248,6 +248,7 @@ Code: `engine/reviews.mjs`; design: [docs/architecture-v3](../../docs/architectu
 - **The reviewer gate.** No verifier starts on the PR while a planned reviewer is open, while their findings are not sent, or while a `review-fix` event or turn is pending (`verifierHold`).
 - **The maintainer's skip.** A maintainer's approval of the PR's current head releases the gate: every open reviewer is `skipped` (by that maintainer, running ones cancelled), the stall is cleared, and the findings that did come back still go to the implementer (a new head then needs a new approval).
 - **By hand.** `apm-flow start reviewer <pr>` starts one reviewer on the whole change; it is outside the gate.
+- **Relay.** `apm-flow say <issue|pr> <text>` (overseer, administrator or maintainer; a worker run is refused) posts an inbox event on the issue's binding (`implementers.mjs` `relayEvent`: kind `revise` with a PR else `implement`, source `maintainer`, text "The maintainer said (relayed by <who>): …") and logs a `relay` event. A PR number maps to its issue through the snapshot's branch. It needs no GitHub comment and never parses one.
 
 ## Backend interface
 

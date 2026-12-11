@@ -23,7 +23,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { appendEvent, locked, readJson, readRecords, writeJson } from "./store.mjs";
 import { clearStall, recordStall } from "./stalls.mjs";
-import { readRun, transition } from "./runs.mjs";
+import { listRuns, readRun, transition } from "./runs.mjs";
+import { issueFromBranch } from "../protocol.mjs";
 
 export const IMPLEMENTERS = "implementers";
 export const TURN_KINDS = ["implement", "review-fix", "revise", "ci-fix", "sync-main"];
@@ -107,6 +108,35 @@ export function postEvent(dir, issue, event, now = Date.now()) {
   }, now);
   if (added) appendEvent(dir, { kind: "implementer.event", issue, event: event.kind, key: binding.inbox.at(-1)?.key ?? null, source: event.source ?? "engine", head: event.head ?? null }, now);
   return { added, binding };
+}
+
+// The maintainer's words, relayed by the overseer or the administrator through `apm-flow say`: an inbox event on the
+// issue's binding (source `maintainer`, `relayedBy` says who), so the bound agent gets them in its next turn without
+// any GitHub comment. `target` is an issue or a PR number of this repository; a PR is mapped to its issue through the
+// snapshot's branch. Refused (a thrown Error) for a target without a binding, and for a caller that is a worker run.
+export function relayEvent(dir, { target, text, by, callerAgentId = null, snapshot = null, branchPrefix = "" }, now = Date.now()) {
+  const said = String(text ?? "").trim();
+  const usage = (message) => Object.assign(new Error(message), { usage: true });
+  if (!/^#?\d+$/.test(String(target ?? "")) || !said) throw usage("needs an issue or PR number and the words to relay");
+  target = Number(String(target).replace("#", ""));
+  if (callerAgentId && listRuns(dir).some((r) => r.backend?.agentId?.startsWith(callerAgentId) || callerAgentId.startsWith(r.backend?.agentId ?? "\0"))) {
+    throw new Error("a worker run cannot relay the maintainer's words; only the overseer, the administrator or the maintainer can");
+  }
+  let issue = readBinding(dir, target) ? target : null;
+  if (!issue) {
+    const pr = snapshot?.prs?.find((p) => p.number === target);
+    const n = pr && branchPrefix ? issueFromBranch(branchPrefix, pr.headRefName) : null;
+    if (n && readBinding(dir, n)) issue = n;
+  }
+  if (!issue) throw new Error(`#${target} has no implementer bound to it (an issue or PR of this repository with an agent)`);
+  const b = readBinding(dir, issue);
+  const pr = b.pr ?? snapshot?.prs?.find((p) => branchPrefix && issueFromBranch(branchPrefix, p.headRefName) === issue)?.number ?? null;
+  const { added } = postEvent(dir, issue, {
+    key: `relay:${issue}@${new Date(now).toISOString()}`, kind: pr ? "revise" : "implement", source: "maintainer", pr,
+    text: `The maintainer said (relayed by ${by}): ${said}`,
+  }, now);
+  if (added) appendEvent(dir, { kind: "relay", issue, pr, by, text: said.slice(0, 500) }, now);
+  return { issue, pr, added, message: added ? `relayed to #${issue}'s agent; its next turn carries it (the engine starts that turn on its next tick)` : "already relayed" };
 }
 
 // The source an implementer job's cause names: a maintainer signal or local start, an agent's start, or the engine.

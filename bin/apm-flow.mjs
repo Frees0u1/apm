@@ -46,6 +46,7 @@ import { botGh } from "../workflow/lib/engine/publisher.mjs";
 import { describeMerge, formatMergeQueue, mergeNow, readMergeQueue, recentMerges } from "../workflow/lib/engine/merge.mjs";
 import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";
 import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES } from "../workflow/lib/engine/runs.mjs";
+import { relayEvent } from "../workflow/lib/engine/implementers.mjs";
 import * as engineSignals from "../workflow/lib/engine/signals.mjs";
 import { freshSnapshot, readSnapshot, snapshotAge, snapshotGh } from "../workflow/lib/engine/snapshot.mjs";
 import { answerOverseerPermission } from "../workflow/lib/engine/overseer.mjs";
@@ -285,6 +286,8 @@ Work
   verdict [<pr>]                            set the PR's verdict label from the verifier reports on its
                                             current head (Verdict:Pass, Verdict:Fail, or neither); without
                                             <pr>, every open PR that carries a verdict label
+  say <issue|pr> <text...> [--by <name>]    relay the maintainer's words to that issue's bound agent through the engine's state,
+                                            not a GitHub comment (the engine ignores the bot's); a worker run is refused
   issue-state <issue> <state>               move an issue to one state label and drop its other state labels (the
                                             only way to change an issue's state; never add or remove them by hand)
   ci <pr> [--timeout <minutes>] [--head <sha>] [--json]
@@ -534,15 +537,18 @@ const byLogin = (root) => {
   }
   return actor({ by: given, maintainers });
 };
-function emit(cmd, run) {
-  let r;
+// Runs a command's work: a usage error prints the command's usage, any other error its message, both exit 1.
+function guarded(cmd, run) {
   try {
-    r = run();
+    return run();
   } catch (e) {
     if (e.usage) fail(`apm-flow ${cmd}: ${e.message}\n${usage(cmd)}`);
     console.error(e.message);
     process.exit(1);
   }
+}
+function emit(cmd, run) {
+  const r = guarded(cmd, run);
   if (r.json !== undefined) console.log(JSON.stringify(r.json, null, 2));
   else if (r.out) console.log(r.out);
   if (r.exit) process.exit(r.exit);
@@ -1199,14 +1205,7 @@ async function main() {
           const dir = stateDir(root);
           requeued = requeueStoppedRuns(dir, stopped, { by, drop: dropStopped ? stopped.map((s) => s.run) : drop });
         }
-        let res;
-        try {
-          res = v2.resume(store, { provider, all, by });
-        } catch (e) {
-          if (e.usage) fail(`apm-flow ${cmd}: ${e.message}\n${usage(cmd)}`);
-          console.error(e.message);
-          process.exit(1);
-        }
+        const res = guarded(cmd, () => v2.resume(store, { provider, all, by }));
         if (requeued) {
           const { queued, dropped } = requeued;
           const parts = [res.out];
@@ -1235,14 +1234,7 @@ async function main() {
         for (const e of store.runtime({ kind: "pause" }).filter((x) => x.by === "engine" && String(x.reason || "").startsWith("quota:") && x.provider)) quotaTargets.push(e.provider);
       }
       const scopedTargets = provider ? quotaTargets.filter((t) => t === provider || t.startsWith(`${provider}:`)) : quotaTargets;
-      let res;
-      try {
-        res = v2.pause(store, { provider, ...timing(), reason: option("--reason"), by, now, noNew, autoResumeOnQuota, quotaTargets: scopedTargets, quotaArmed: scopedTargets.length > 0 });
-      } catch (e) {
-        if (e.usage) fail(`apm-flow ${cmd}: ${e.message}\n${usage(cmd)}`);
-        console.error(e.message);
-        process.exit(1);
-      }
+      const res = guarded(cmd, () => v2.pause(store, { provider, ...timing(), reason: option("--reason"), by, now, noNew, autoResumeOnQuota, quotaTargets: scopedTargets, quotaArmed: scopedTargets.length > 0 }));
       if (!now) {
         console.log(res.out);
         return;
@@ -1928,6 +1920,12 @@ async function main() {
       const { gh, config } = ctx();
       if (!/^\d+$/.test(sub || "") || !rest[0]) fail("pr-label <pr> <state|none>");
       return console.log(`PR #${sub}: ${prLabel(gh, Number(sub), rest[0], config)}`);
+    }
+    case "say": {
+      const { config } = ctx();
+      const fromAgent = process.env.PASEO_AGENT_ID;
+      const by = option("--by", fromAgent ? `agent:${fromAgent.slice(0, 8)}` : os.userInfo().username);
+      return emit(cmd, () => ({ out: relayEvent(stateDir(primaryRoot(config.root)), { target: sub, text: positional(2).join(" "), callerAgentId: fromAgent ?? null, by, snapshot: readSnapshot(stateDir(primaryRoot(config.root))), branchPrefix: config.branchPrefix || "" }).message }));
     }
     case "issue-state": {
       const { gh } = ctx();

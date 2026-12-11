@@ -57,6 +57,9 @@ test("checks: configured checks are the implementer's test rules on every provid
   assert.ok(exampleProfile("claude", config).permissions.allow.includes("Bash(go vet ./...:*)"));
 });
 
+// Kit commands added after the golden file was cut: allowed on purpose, not a check.
+const NEW_KIT = ["apm-flow say"];
+
 test("checks: the main branch's allow and deny lists hold for this repository's config, except for the npm scripts it does not define", () => {
   const golden = JSON.parse(fs.readFileSync(path.join(ROOT, "test", "fixtures", "policy-golden-main.json"), "utf8"));
   const example = yaml(".github/apm.example.yml");
@@ -78,7 +81,7 @@ test("checks: the main branch's allow and deny lists hold for this repository's 
       const removed = golden[key].allow.filter((r) => !allow.includes(r));
       const added = allow.filter((r) => !golden[key].allow.includes(r));
       assert.ok(removed.every(droppedRule), `${key} removed: ${removed.filter((r) => !droppedRule(r)).join(", ")}`);
-      assert.ok(added.every(isCheckRule), `${key} added: ${added.filter((r) => !isCheckRule(r)).join(", ")}`);
+      assert.ok(added.every((r) => isCheckRule(r) || NEW_KIT.some((c) => r.includes(c))), `${key} added: ${added.filter((r) => !isCheckRule(r)).join(", ")}`);
     }
   }
   for (const provider of ["codex", "muse"]) for (const role of POLICY_ROLES) assert.deepEqual(compile(config, role, provider, v).args ?? null, golden[`${provider}/${role}`].args, `${provider}/${role}`);
@@ -87,7 +90,7 @@ test("checks: the main branch's allow and deny lists hold for this repository's 
     assert.deepEqual(kit.groups[g]?.deny ?? [], def.deny, `agy group ${g} deny`);
     const allow = kit.groups[g]?.allow ?? [];
     assert.ok(def.allow.filter((r) => !allow.includes(r)).every(droppedRule), `agy group ${g} removed`);
-    assert.ok(allow.filter((r) => !def.allow.includes(r)).every(isCheckRule), `agy group ${g} added`);
+    assert.ok(allow.filter((r) => !def.allow.includes(r)).every((r) => isCheckRule(r) || NEW_KIT.some((c) => r.includes(c))), `agy group ${g} added`);
   }
   // The roles the golden file knows are unchanged; setup and overseer are new for agy.
   assert.deepEqual(Object.fromEntries(Object.entries(kit.roles).filter(([r]) => r in golden.agy.roles)), golden.agy.roles);
