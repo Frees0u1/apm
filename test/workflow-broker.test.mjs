@@ -432,6 +432,22 @@ test("broker: Tier 0 invariants hold over grants and rules; configured rules sit
     assert.notEqual(unattendedDecision("implementer", cmd), "approve", cmd);
     assert.equal(unattendedDecision("verifier", cmd), "deny", cmd);
   }
+  // A provider CLI asked only for its version or help starts no agent: a read for every role, unattended or not.
+  const unattendedFor = (role, cmd) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: { ...ctx, unattended: true } });
+  for (const cmd of ["opencode --version", "codex --version", "claude --help", "agy version", "muse -V", "codex -h", "claude help"]) {
+    for (const role of ["implementer", "verifier", "planner"]) {
+      assert.equal(ask(role, bash(cmd)).decision, "approve", `${role}: ${cmd}`);
+      assert.equal(ask(role, bash(cmd)).rule, "rule:read-search", `${role}: ${cmd}`);
+      assert.equal(unattendedFor(role, cmd).decision, "approve", `${role} unattended: ${cmd}`);
+      assert.equal(unattendedFor(role, cmd).rule, "rule:read-search", `${role} unattended: ${cmd}`);
+    }
+  }
+  // Anything more is still a spawn: extra words, another command on the line, a path or runner, a redirect, a variable.
+  for (const cmd of ["codex exec hi", "codex --version; codex exec hi", "codex --version && codex exec hi", "claude --version --dangerously-skip-permissions", "codex --version --help", "npx codex --version", "./bin/codex --version", "/usr/local/bin/codex --version", "codex --version > out.txt", "FOO=1 codex --version", "codex --version $(claude -p hi)"]) {
+    assert.equal(ask("implementer", bash(cmd)).decision, "pending", cmd);
+    assert.notEqual(unattendedFor("implementer", cmd).decision, "approve", cmd);
+    assert.equal(ask("verifier", bash(cmd)).decision, "deny", cmd);
+  }
   // Git and gh options that run a command are judged by that command. A provider there is a spawn: never
   // approved (implementer) and denied (verifier), unattended-allow or not.
   for (const cmd of [
