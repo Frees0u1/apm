@@ -283,33 +283,34 @@ const PURE_MESSAGE =
   "broker.mjs and policy.mjs do no IO. Read it in the caller and pass it in: through ctx (broker) or vars (policy); see hostContext in engine/permissions.mjs.";
 const pureBans = bans(["fs", "child_process", "os"], PURE_MESSAGE);
 const noProcess = [{ selector: "Identifier[name='process']", message: PURE_MESSAGE }];
+// The engine never waits (workflow/spec/engine.md): the host re-ticks, locked() retries locks.
+const ENGINE_WAIT =
+  "The engine never waits: return and let server/engine-host.ts tick again; for a lock retry use locked() from workflow/lib/engine/store.mjs.";
+const TIMER_NAMES = "/^(setTimeout|setInterval|setImmediate)$/";
+const noEngineTimers = [
+  {
+    selector: `CallExpression[callee.name=${TIMER_NAMES}]`,
+    message: ENGINE_WAIT,
+  },
+  {
+    selector: `CallExpression[callee.type='MemberExpression'][callee.object.name=/^(globalThis|global)$/][callee.property.name=${TIMER_NAMES}]`,
+    message: ENGINE_WAIT,
+  },
+  {
+    selector: "CallExpression[callee.object.name='Atomics'][callee.property.name='wait']:not(FunctionDeclaration[id.name='locked'] CallExpression)",
+    message: ENGINE_WAIT,
+  },
+];
+const engineTimerImports = bans(["timers", "timers/promises"], ENGINE_WAIT);
 const syntax = (...parts) => ["error", ...parts.flat()];
 
 for (const block of [
   {
     // One rule ID per rule merges across blocks, so a single block covers every linted file.
-    name: "apm: disable needs reason, no silent catch",
+    name: "apm: no issue refs, disable needs reason, no silent catch",
     files: ["**/*.{js,mjs,cjs,ts,tsx,mts}"],
     plugins: { apm },
-    rules: { "apm/disable-needs-reason": "error", "apm/no-silent-catch": "error" },
-  },
-  {
-    // Extend `files` as more directories are cleaned.
-    name: "apm: no issue refs (workflow, bin, scripts, root, server, shared, client)",
-    files: [
-      "workflow/**/*.mjs",
-      "bin/**/*.mjs",
-      "scripts/**/*.mjs",
-      "eslint/**/*.mjs",
-      "*.mjs",
-      "server/**/*.{ts,mts,mjs}",
-      "shared/**/*.{ts,mts,mjs}",
-      "client/**/*.{ts,tsx}",
-      "index.server.ts",
-      "index.client.tsx",
-    ],
-    plugins: { apm },
-    rules: { "apm/no-issue-refs": "error" },
+    rules: { "apm/no-issue-refs": "error", "apm/disable-needs-reason": "error", "apm/no-silent-catch": "error" },
   },
   {
     name: "constraints: node: prefix everywhere",
@@ -327,11 +328,20 @@ for (const block of [
     },
   },
   {
+    name: "constraints: workflow/lib/engine",
+    files: ["workflow/lib/engine/**/*.mjs"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": imports(engineTimerImports),
+      "no-restricted-syntax": syntax(noConsoleLog, noEngineTimers),
+    },
+  },
+  {
+    // After the engine block: it also covers the backends, and the last matching block's options win.
     name: "constraints: engine backends",
     files: ["workflow/lib/engine/backends/**/*.mjs"],
     rules: {
-      "@typescript-eslint/no-restricted-imports": imports(backendBans),
-      "no-restricted-syntax": syntax(noConsoleLog),
+      "@typescript-eslint/no-restricted-imports": imports(engineTimerImports, backendBans),
+      "no-restricted-syntax": syntax(noConsoleLog, noEngineTimers),
     },
   },
   {

@@ -92,6 +92,41 @@ test("the catch rule did not replace the other restrictions of its block", async
   assert.ok(silent(shared).length >= 1);
 });
 
+const ENGINE_FILE = "workflow/lib/engine/x.mjs";
+const waits = (ms) => ms.filter((m) => /engine never waits/.test(m.message));
+
+test("engine files fail lint on timers, Atomics.wait and timers imports; the message names the owners", async () => {
+  const cases = [
+    "setTimeout(f, 1);\n",
+    "setInterval(f, 1);\n",
+    "setImmediate(f);\n",
+    "globalThis.setTimeout(f, 1);\n",
+    "Atomics.wait(a, 0, 0, 5);\n",
+    "await new Promise((r) => setTimeout(r, 10));\n",
+    'import { setTimeout as sleep } from "node:timers/promises";\nsleep(1);\n',
+  ];
+  for (const code of cases) {
+    const ms = waits(await messages(code, ENGINE_FILE));
+    assert.ok(ms.length >= 1, code);
+    assert.match(ms[0].message, /server\/engine-host\.ts/);
+    assert.match(ms[0].message, /locked\(\) from workflow\/lib\/engine\/store\.mjs/);
+  }
+});
+
+test("Atomics.wait is allowed only inside locked() of the engine store", async () => {
+  const inLocked = "function locked(p, fn) {\n  Atomics.wait(a, 0, 0, 5);\n  return fn();\n}\n";
+  assert.deepEqual(waits(await messages(inLocked, "workflow/lib/engine/store.mjs")), []);
+  const elsewhere = "function other() {\n  Atomics.wait(a, 0, 0, 5);\n}\n";
+  assert.ok(waits(await messages(elsewhere, "workflow/lib/engine/store.mjs")).length >= 1);
+});
+
+test("the timer rule is limited to the engine and keeps the other engine restrictions", async () => {
+  assert.deepEqual(waits(await messages("setTimeout(f, 1);\n", "workflow/lib/x.mjs")), []);
+  const ms = await messages('console.log(1);\nimport fs from "fs";\nfs.x;\n', ENGINE_FILE);
+  assert.ok(ms.some((m) => /console\.log/.test(m.message)));
+  assert.ok(ms.some((m) => /node: prefix/.test(m.message)));
+});
+
 test("ignore() needs a reason, is silent by default and writes to stderr under APM_DEBUG", () => {
   for (const bad of ["", "  ", undefined, 3]) assert.throws(() => ignore(bad, new Error("x")), TypeError);
   const lines = [];

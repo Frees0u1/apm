@@ -210,7 +210,7 @@ test("issue cards: lookup by #<issue>, Working shows active and past, other colu
     const r = repoAgents("acme/widgets", base);
     const snapshots = new Map([["ov", snap("ov")]]);
 
-    // Issue #101 has a running agent and a past one.
+    // Issue 101 has a running agent and a past one.
     const activeIssue = cardAgents({ repo: "acme/widgets", number: 101, ledger: agentsOf(r, 101), snapshots, overseer: r.overseer });
     assert.deepEqual(activeIssue.map((a) => [a.id, a.status, a.provider, a.open]), [
       ["cur1", "running", "agy", "overseer"],
@@ -219,13 +219,13 @@ test("issue cards: lookup by #<issue>, Working shows active and past, other colu
     assert.deepEqual(issueCardAgents(activeIssue, true).map((a) => a.id), ["cur1", "old1"]);
     assert.deepEqual(issueCardAgents(activeIssue, false).map((a) => a.id), ["cur1", "old1"]);
 
-    // Issue #102 has only an idle (past) agent: shown in Working, hidden in other columns.
+    // Issue 102 has only an idle (past) agent: shown in Working, hidden in other columns.
     const idleIssue = cardAgents({ repo: "acme/widgets", number: 102, ledger: agentsOf(r, 102), snapshots, overseer: r.overseer });
     assert.deepEqual(idleIssue.map((a) => [a.id, a.status]), [["done1", "idle"]]);
     assert.deepEqual(issueCardAgents(idleIssue, true).map((a) => a.id), ["done1"]);
     assert.deepEqual(issueCardAgents(idleIssue, false), []);
 
-    // Issue #103 has no agents in the ledger or Paseo: hidden everywhere.
+    // Issue 103 has no agents in the ledger or Paseo: hidden everywhere.
     const emptyIssue = cardAgents({ repo: "acme/widgets", number: 103, ledger: agentsOf(r, 103), snapshots, overseer: r.overseer });
     assert.deepEqual(emptyIssue, []);
     assert.deepEqual(issueCardAgents(emptyIssue, true), []);

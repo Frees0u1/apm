@@ -12,7 +12,7 @@ const TIERS = ["tier-0 (hard invariant)", "tier-1 (grant or configured rule)", "
 
 // The context a run of `role` is judged in: the engine's own (engine/permissions.mjs), for a worktree at `cwd`.
 export function brokerContext(config, { role, provider, cwd, state }) {
-  return { ...hostContext(config.root), commands: config.commands, checks: config.checks, rules: config.permissions?.rules?.[role], state, kit: provider ? kitReadPaths(config, provider) : [], repo: config.root, worktree: cwd };
+  return { ...hostContext(config.root), commands: config.commands, checks: config.checks, verification: config.verification, rules: config.permissions?.rules?.[role], state, kit: provider ? kitReadPaths(config, provider) : [], repo: config.root, worktree: cwd };
 }
 
 // A Paseo-shaped request for a command line, or for a named tool and its input.

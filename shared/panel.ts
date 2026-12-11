@@ -133,7 +133,7 @@ export const panelSchema = z.object({
   runtimeError: z.string().nullable(),
   decisions: z.array(decisionSchema),
   permissions: z.array(askSchema),
-  noVerdict: z.array(z.object({ pr: z.number(), issue: z.number().nullable(), title: z.string().nullable(), since: z.string().nullable() })),
+  noVerdict: z.array(z.object({ pr: z.number(), issue: z.number().nullable(), title: z.string().nullable(), since: z.string().nullable(), waiting: z.string().nullable().default(null) })),
   toApprove: z.array(z.object({ pr: z.number(), title: z.string().nullable(), head: z.string().nullable() })),
   mergeQueue: mergeQueueSchema.nullable().default(null),
   runs: z.array(runRowSchema),
@@ -300,7 +300,7 @@ export function capacityOverride(role: string, overrides: RuntimeEntry[], now: n
 export type InboxItem =
   | { kind: "permission"; key: string; ask: Ask }
   | { kind: "decision"; key: string; decision: Decision }
-  | { kind: "noVerdict"; key: string; pr: number; title: string | null; since: string | null }
+  | { kind: "noVerdict"; key: string; pr: number; title: string | null; since: string | null; waiting: string | null }
   | { kind: "review"; key: string; pr: number; title: string | null; head: string | null }
   | { kind: "mergeHold"; key: string; entry: MergeEntry };
 
