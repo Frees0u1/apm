@@ -1,7 +1,7 @@
 import type { Snapshot } from "./notices";
 import { blockedLabel, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts";
 import { MANUAL_LABEL_DEF } from "../shared/config-schema.mjs";
-import { BLOCKED_STATE, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict } from "./logic";
+import { BLOCKED_STATE, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, columnWhileTurn, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict } from "./logic";
 import { checkRepo, gh, ghJson, reposOf, whoami } from "./gh";
 import { repoWorkflow } from "./workflow";
 import { issueChips } from "../shared/chips";
@@ -226,13 +226,15 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
     if (isBlocked && !states.includes(BLOCKED_STATE)) states.push(BLOCKED_STATE);
     const shown = cardVerdict(config.labels, p.labels.map((l) => l.name));
     const sp = snapPrs?.get(p.number);
-    const column = await placePr({ ...p, states, verdict: shown === "none" ? null : shown }, { me, mine, selfApprove: selfApprove || null },
+    const implIssue = issues.find((n) => engine.bindings.has(n)) ?? issues[0];
+    const placed = await placePr({ ...p, states, verdict: shown === "none" ? null : shown }, { me, mine, selfApprove: selfApprove || null },
       sp?.complete
         ? async () => ({
           comments: sp.comments.map((c) => ({ author: { login: c.login }, body: c.body, createdAt: c.at })),
           commits: sp.headAt ? [{ oid: sp.headRefOid, committedDate: sp.headAt }] : [],
         })
         : () => ghJson<PrDetail>(["pr", "view", String(p.number), "-R", repo, "--json", "comments,commits"]));
+    const column = columnWhileTurn(placed, !!(implIssue !== undefined && engine.bindings.get(implIssue)?.turn));
     // The Needed text comes from the blocking issue's newest blocker comment. A PR labeled Blocked whose issue is not
     // blocked has none (an older comment there would be stale); `apm-flow audit` flags that mismatch.
     const reasonOf = blockingIssue;
@@ -246,7 +248,7 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
       repo, number: p.number, title: p.title, url: p.url, author: p.author.login, column,
       draft: p.isDraft, changes: changesRequested(p.reviews, me), verdict: shown, blocker,
       progress: (() => {
-        const issue = issues.find((n) => engine.bindings.has(n)) ?? issues[0];
+        const issue = implIssue;
         const planItems = issue !== undefined ? snapIssues?.get(issue)?.items : undefined;
         return progressOf({
           binding: issue !== undefined ? engine.bindings.get(issue) ?? null : null,

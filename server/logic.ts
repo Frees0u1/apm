@@ -73,6 +73,10 @@ export const cardVerdict = (repoLabels: { group: string }[], labels: string[]) =
 // verdict does not hold a PR labeled PendingReview back: the label says when it waits again. Otherwise it waits on
 // the author until new commits arrive. Other labels (Blocked, PendingDesign after Accept) keep their meaning:
 // Working.
+// A PR placed to review while its implementer runs a turn on it (a ci-fix, a review fix, a sync) is not ready for the
+// maintainer: it is being revised. Only the review column changes; a PR to merge stays where it is.
+export const columnWhileTurn = (column: Pr["column"], turnActive: boolean): Pr["column"] => (column === "review" && turnActive ? "revise" : column);
+
 export function prColumn(
   p: { isDraft: boolean; reviews: Review[]; headRefOid?: string; states?: string[] },
   me: string, selfOk = false, verdict: "pass" | "fail" | null = null,

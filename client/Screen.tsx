@@ -1115,7 +1115,7 @@ function ReviewRowBody({ pr, onOpen, openAgent }: { pr: Pr; onOpen(): void; open
     : pr.column === "merge" ? { name: "GitMerge", color: c.foregroundMuted }
     : { name: "CircleDashed", color: c.statusWarning };
   const action = acting ? (
-    <Btn kind="primary" label="Review" a11y={`Review PR ${ref}`} onPress={onOpen} />
+    <Btn kind={pr.verdict === "pass" ? "primary" : "secondary"} label="Review" a11y={`Review PR ${ref}`} onPress={onOpen} />
   ) : agentOpen ? (
     <Btn kind="quiet" label="Open agent" a11y={`Open the agent on PR ${ref}`} onPress={agentOpen} />
   ) : (
