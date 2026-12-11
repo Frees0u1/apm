@@ -199,6 +199,16 @@ test("panel: a PR with a pass verdict waits for approval; a PendingReview PR wit
   assert.deepEqual(p.noVerdict.map((x) => x.pr), [144]);
 });
 
+test("panel: with a merge queue record, toApprove lists only the PRs the maintainer's approval holds back", (t) => {
+  const { dir, store, config } = setup(t);
+  const pr = (number, labels) => ({ number, title: `P${number}`, isDraft: false, headRefName: "x", headRefOid: "c".repeat(40), labels: labels.map((name) => ({ name })), reviewDecision: "", comments: [] });
+  writeJson(path.join(dir, "snapshot.json"), { v: 1, at: new Date(T0).toISOString(), issues: [], prs: [pr(1, ["Verdict:Pass"]), pr(2, ["Verdict:Pass"]), pr(3, ["PendingReview"])] });
+  writeJson(path.join(dir, "merge-queue.json"), { v: 1, at: new Date(T0).toISOString(), prs: [
+    { pr: 1, stage: "awaiting-approval" }, { pr: 2, stage: "waiting" }, { pr: 3, stage: "stale-approval" },
+  ] });
+  assert.deepEqual(panelState({ config, dir, store, now: T0 }).toApprove.map((x) => x.pr), [1, 3]);
+});
+
 test("panel: a PR whose verifier job is queued stays listed with the queue reason", (t) => {
   const { dir, store, config } = setup(t);
   writeJson(path.join(dir, "snapshot.json"), {

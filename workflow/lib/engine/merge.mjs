@@ -34,6 +34,7 @@ import { filedChildren } from "./publisher.mjs";
 import { ACTIVE_STATES, listRuns, ownsTarget, updateRun } from "./runs.mjs";
 import { enqueue } from "./signals.mjs";
 import { CHECKS_GRACE_MS, ciState, isRateLimitError, readSnapshot } from "./snapshot.mjs";
+import { reviewGate } from "./reviews.mjs";
 import { clearStall, recordStall } from "./stalls.mjs";
 import { appendEvent, locked, readEvents, readJson, writeJson } from "./store.mjs";
 
@@ -432,6 +433,8 @@ export const HOLDS = {
   working: { clears: "the implementer hands over", needsYou: false },
   conflicting: { clears: "the implementer merges the default branch in and pushes", needsYou: false },
   "no-approval": { clears: "a maintainer approves this head", needsYou: false },
+  reviewers: { clears: "the reviewers report and the implementer addresses their findings", needsYou: false },
+  "no-verdict": { clears: "the verifier is started and reports on this head", needsYou: false },
   "later-words": { clears: "the implementer answers the maintainer's words", needsYou: false },
   "verifier-fail": { clears: "the implementer pushes a fix", needsYou: false },
   "verifier-needs-user": { clears: "the maintainer answers the verifier", needsYou: true },
@@ -526,6 +529,42 @@ export async function mergeStep(engine, snap, { items: seen = null } = {}) {
   return out;
 }
 
+// The conflict hold of a PR whose gate code is `gateCode`, or null. GitHub runs no CI on a conflicting PR, so the gate's
+// no-checks would mislead: the engine sends the implementer a sync-main (snapshot-events.mjs conflictEvents). A hold the
+// maintainer must clear, and a stalled implementer, keep their own entry.
+function conflictHold(engine, pr, gateCode) {
+  const n = issueNumberOf(pr, engine.config);
+  if (pr.mergeable !== "CONFLICTING" || CONFLICT_KEEPS.includes(gateCode)) return null;
+  const b = n ? readBinding(engine.dir, n) : null;
+  if (b?.stall) return null;
+  const sent = [...(b?.inbox || []), ...(b?.turn?.events || [])].some((e) => e.kind === "sync-main" && e.head === pr.headRefOid)
+    || (b?.seen || []).some((k) => k.startsWith(`sync-main:conflict:${pr.headRefOid}:`) || k === `sync-main:${pr.headRefOid}`);
+  return { code: "conflicting", why: sent ? "conflicting: sync-main sent" : "conflicting" };
+}
+
+// For a PR with no maintainer approval of its head: the first other hold, { code, why }, in the order a merge would meet
+// them, or null when the approval is the only thing missing. Reads only the engine's own files and the snapshot.
+function unapprovedHold(engine, pr, { gate, items, now }) {
+  const n = issueNumberOf(pr, engine.config);
+  const implementer = implementerHoldOf(engine, pr);
+  if (implementer) return implementer;
+  const reviewers = reviewGate(engine.dir, pr.number, n);
+  if (reviewers) return { code: "reviewers", why: reviewers };
+  const verdict = verifiedFor(items, pr.headRefOid, engine.config);
+  if (verdict === "fail") return { code: "verifier-fail", why: `the verifier failed head ${short(pr.headRefOid)}` };
+  if (verdict === "needs-user") return { code: "verifier-needs-user", why: "the verifier asked the maintainer" };
+  const verifier = verdict ? null : runningVerifier(engine, pr);
+  if (verifier) return { code: "verifier-running", why: `the verifier is still checking head ${short(pr.headRefOid)}` };
+  const conflict = conflictHold(engine, pr, gate.code);
+  if (conflict) return conflict;
+  const ci = ciState(pr);
+  if (ci === "red") return { code: "checks-red", why: `checks failed on head ${short(pr.headRefOid)}` };
+  if (ci === "pending") return { code: "checks-pending", why: "checks pending" };
+  if (ci === "none" && !(now - Date.parse(pr.headSeenAt ?? "") >= CHECKS_GRACE_MS)) return { code: "no-checks", why: `no checks yet on head ${short(pr.headRefOid)}` };
+  if (!verdict) return { code: "no-verdict", why: `no verifier verdict on head ${short(pr.headRefOid)} yet` };
+  return null;
+}
+
 // The merge queue record (merge-queue.json, spec: workflow/spec/merge.md): for every open, non-draft, non-Manual PR that
 // is in PendingReview or has a maintainer approval, where it stands and why it has not merged. Built from the snapshot
 // and the engine's own files; it calls nothing on GitHub (items: the comment lists mergeStep already read for partial PRs).
@@ -553,6 +592,7 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     let code = null;
     let why = null;
     let stage;
+    let conflict;
     let attempts = null;
     let until = null;
     if (done || ["merging", "merged"].includes(onHead?.state)) {
@@ -573,18 +613,21 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
       // maintainer's later words) cannot be judged, so the record does not claim a stage that depends on them.
       stage = "unknown";
       why = "the snapshot's comments on this PR are partial; the verifier's verdict could not be read this tick";
-    } else if (pr.mergeable === "CONFLICTING" && !CONFLICT_KEEPS.includes(gate.code) && !(n && readBinding(engine.dir, n)?.stall)) {
-      // GitHub runs no CI on a conflicting PR, so the gate's no-approval / no-checks would mislead: the engine sends
-      // the implementer a sync-main (snapshot-events.mjs conflictEvents). A hold the maintainer must clear, and a
-      // stalled implementer, keep their own entry.
-      const b = n ? readBinding(engine.dir, n) : null;
-      const sent = [...(b?.inbox || []), ...(b?.turn?.events || [])].some((e) => e.kind === "sync-main" && e.head === pr.headRefOid)
-        || (b?.seen || []).some((k) => k.startsWith(`sync-main:conflict:${pr.headRefOid}:`) || k === `sync-main:${pr.headRefOid}`);
-      [stage, code, why] = ["waiting", "conflicting", sent ? "conflicting: sync-main sent" : "conflicting"];
+    } else if (gate.code === "no-approval") {
+      // Unapproved: the approval is the only thing missing only when nothing else holds the PR. Otherwise the first
+      // hold someone else clears, in the order a merge would meet them, is the entry's reason.
+      const other = unapprovedHold(engine, pr, { gate, items: items.get(pr.number) ?? pr.comments ?? [], now });
+      if (other) [stage, code, why] = ["waiting", other.code, other.why];
+      else {
+        [code, why] = [gate.code, gate.why];
+        stage = approvedHead && approvedHead !== pr.headRefOid ? "stale-approval" : "awaiting-approval";
+      }
+    } else if ((conflict = conflictHold(engine, pr, gate.code))) {
+      [stage, code, why] = ["waiting", conflict.code, conflict.why];
     } else if (!gate.ok) {
       code = gate.code;
       why = gate.why;
-      stage = code === "no-approval" ? (approvedHead && approvedHead !== pr.headRefOid ? "stale-approval" : "awaiting-approval") : gate.wait ? "waiting" : "held";
+      stage = gate.wait ? "waiting" : "held";
     } else {
       const hold = implementerHoldOf(engine, pr);
       const verifier = !gate.verdict || gate.verdict === "approved without a verdict" ? runningVerifier(engine, pr) : null;

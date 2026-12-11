@@ -143,6 +143,18 @@ test("a PR still labeled Working (CI gate running) is not awaiting the maintaine
   assert.deepEqual(sum.toAct.map((a) => a.number), [32]);
 });
 
+test("Your review follows the merge queue: only entries waiting on the maintainer; no entry or no record keeps the old rule", () => {
+  const prs = [30, 31, 32, 33, 34].map((n) => ({ number: n, issue: n - 20, signal: null }));
+  const queue = { prs: [
+    { pr: 30, stage: "awaiting-approval", needsYou: false },
+    { pr: 31, stage: "waiting", needsYou: false },
+    { pr: 32, stage: "stale-approval", needsYou: false },
+    { pr: 33, stage: "waiting", needsYou: true },
+  ] };
+  assert.deepEqual(summarize(scanOf({ prs }), { queue }).awaitingReview.map((p) => p.number), [30, 32, 33, 34]);
+  assert.deepEqual(summarize(scanOf({ prs })).awaitingReview.map((p) => p.number), [30, 31, 32, 33, 34]);
+});
+
 test("native Status from labels and agent PRs", () => {
   assert.equal(nativeStatusFor(["Triage"], []), "Backlog");
   assert.equal(nativeStatusFor(["PendingPick"], []), "Todo");
