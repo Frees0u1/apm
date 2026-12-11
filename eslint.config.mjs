@@ -26,8 +26,8 @@ const apm = {
 // once the file is under MAX_LINES. test/lint-rules.test.mjs fails on a pin above the file's real length.
 export const MAX_LINES = 1000;
 export const MAX_LINES_PINS = {
-  "client/Screen.tsx": 2355,
-  "bin/apm-flow.mjs": 2248,
+  "client/Screen.tsx": 2344,
+  "bin/apm-flow.mjs": 2287,
   "workflow/lib/mcp.mjs": 1317,
   "workflow/lib/engine/tick.mjs": 1307,
   "client/Apm.tsx": 1127,
@@ -284,15 +284,34 @@ const noPressOpacity = [
     message: "Do not fade a pressed control: use Press from client/kit.tsx (snap scale, hover, focus ring).",
   },
 ];
+// The engine never waits (workflow/spec/engine.md): the host re-ticks, locked() retries locks.
+const ENGINE_WAIT =
+  "The engine never waits: return and let server/engine-host.ts tick again; for a lock retry use locked() from workflow/lib/engine/store.mjs.";
+const TIMER_NAMES = "/^(setTimeout|setInterval|setImmediate)$/";
+const noEngineTimers = [
+  {
+    selector: `CallExpression[callee.name=${TIMER_NAMES}]`,
+    message: ENGINE_WAIT,
+  },
+  {
+    selector: `CallExpression[callee.type='MemberExpression'][callee.object.name=/^(globalThis|global)$/][callee.property.name=${TIMER_NAMES}]`,
+    message: ENGINE_WAIT,
+  },
+  {
+    selector: "CallExpression[callee.object.name='Atomics'][callee.property.name='wait']:not(FunctionDeclaration[id.name='locked'] CallExpression)",
+    message: ENGINE_WAIT,
+  },
+];
+const engineTimerImports = bans(["timers", "timers/promises"], ENGINE_WAIT);
 const syntax = (...parts) => ["error", ...parts.flat()];
 
 for (const block of [
   {
     // One rule ID per rule merges across blocks, so a single block covers every linted file.
-    name: "apm: disable needs reason, no silent catch",
+    name: "apm: no issue refs, disable needs reason, no silent catch",
     files: ["**/*.{js,mjs,cjs,ts,tsx,mts}"],
     plugins: { apm },
-    rules: { "apm/disable-needs-reason": "error", "apm/no-silent-catch": "error" },
+    rules: { "apm/no-issue-refs": "error", "apm/disable-needs-reason": "error", "apm/no-silent-catch": "error" },
   },
   {
     // Every linted source file except tests; the pins below come after and override the limit per file.
@@ -309,24 +328,6 @@ for (const block of [
     rules: { "apm/max-lines": ["error", { max }] },
   })),
   {
-    // Extend `files` as more directories are cleaned.
-    name: "apm: no issue refs (workflow, bin, scripts, root, server, shared, client)",
-    files: [
-      "workflow/**/*.mjs",
-      "bin/**/*.mjs",
-      "scripts/**/*.mjs",
-      "eslint/**/*.mjs",
-      "*.mjs",
-      "server/**/*.{ts,mts,mjs}",
-      "shared/**/*.{ts,mts,mjs}",
-      "client/**/*.{ts,tsx}",
-      "index.server.ts",
-      "index.client.tsx",
-    ],
-    plugins: { apm },
-    rules: { "apm/no-issue-refs": "error" },
-  },
-  {
     name: "constraints: node: prefix everywhere",
     files: ["**/*.{js,mjs,cjs,ts,tsx,mts}"],
     // The plugin is registered here for JS files too: the recommended set above covers TS only.
@@ -339,6 +340,14 @@ for (const block of [
     rules: {
       "@typescript-eslint/no-restricted-imports": imports(),
       "no-restricted-syntax": syntax(noConsoleLog),
+    },
+  },
+  {
+    name: "constraints: workflow/lib/engine",
+    files: ["workflow/lib/engine/**/*.mjs"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": imports(engineTimerImports),
+      "no-restricted-syntax": syntax(noConsoleLog, noEngineTimers),
     },
   },
   {

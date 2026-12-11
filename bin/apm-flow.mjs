@@ -31,6 +31,7 @@ import * as repos from "../workflow/lib/repos.mjs";
 import * as review from "../workflow/lib/review.mjs";
 import * as schedule from "../workflow/lib/schedule.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
+import { formatProposal, proposeBaseline } from "../workflow/lib/stack.mjs";
 import * as stats from "../workflow/lib/stats.mjs";
 import { formatQuality, qualityStats, readQualityInputs } from "../workflow/lib/quality.mjs";
 import { describeVerdict, sweepVerdicts, syncVerdict } from "../workflow/lib/verdict.mjs";
@@ -74,6 +75,10 @@ Setup
                                             with the exact command at anything that needs you, and ends with what is left
   init [--maintainer <login>] [--force]     write ${EXAMPLE_PATH} (shared), issue forms and PR template, and
                                             create and activate your local profile "default" when none is active
+  init --propose [--json]                   detect the stack and print proposed checks, a CI workflow and lint
+                                            presets; writes nothing
+  init --checks                             add the proposed checks to ${EXAMPLE_PATH} when it has none
+  init --ci [--force]                       write the proposed CI workflow when it is missing (--force replaces it)
   config [--json] [--sources]              the effective config: ${EXAMPLE_PATH}, then the active local profile,
                                             then runtime overrides; --sources names the layer behind every value
   config get <key> [--json]                 one effective value
@@ -364,7 +369,7 @@ const fail = (msg) => {
 // error before the command runs, so an unsupported flag never reaches a command that writes (`labels sync --help`
 // once ran the sync).
 const FLAGS = {
-  init: { "--maintainer": true, "--force": false },
+  init: { "--maintainer": true, "--force": false, "--propose": false, "--json": false, "--checks": false, "--ci": false },
   doctor: { "--json": false, "--offline": false },
   "permissions init": { "--example": false },
   config: { "--json": false, "--sources": false },
@@ -893,6 +898,38 @@ async function main() {
       const force = flag("--force");
       const example = path.join(root, EXAMPLE_PATH);
       const personal = path.join(root, CONFIG_PATH);
+      // Stack proposals are opt-in: each of these modes does only its own job and returns.
+      const propose = flag("--propose");
+      const json = flag("--json");
+      const wantChecks = flag("--checks");
+      const wantCi = flag("--ci");
+      if (propose || wantChecks || wantCi) {
+        const p = proposeBaseline(root);
+        if (propose) return console.log(json ? JSON.stringify(p, null, 2) : formatProposal(p));
+        if (!p.stacks.length) return console.log(formatProposal(p));
+        if (wantChecks) {
+          if (!fs.existsSync(example)) fail(`${EXAMPLE_PATH} is missing. Run apm-flow init first.`);
+          const doc = YAML.parseDocument(fs.readFileSync(example, "utf8"));
+          const have = doc.toJS()?.checks;
+          if (have && typeof have === "object" && Object.keys(have).length) console.log(`${EXAMPLE_PATH} already has checks, kept: ${Object.keys(have).join(", ")}`);
+          else if (!Object.keys(p.checks).length) console.log("No checks to propose.");
+          else {
+            doc.set("checks", doc.createNode(p.checks));
+            fs.writeFileSync(example, doc.toString());
+            console.log(`wrote checks to ${EXAMPLE_PATH}: ${Object.keys(p.checks).join(", ")} (commit it by PR)`);
+          }
+        }
+        if (wantCi) {
+          const ciFile = path.join(root, p.ci.path);
+          if (fs.existsSync(ciFile) && !force) console.log(`${p.ci.path} exists, kept (use --force to replace)`);
+          else {
+            fs.mkdirSync(path.dirname(ciFile), { recursive: true });
+            fs.writeFileSync(ciFile, p.ci.text);
+            console.log(`wrote ${p.ci.path} (commit it by PR)`);
+          }
+        }
+        return;
+      }
       let maintainer = option("--maintainer");
       // Before the split a repository committed .github/apm.yml itself; it keeps working until it is moved.
       const legacy = !fs.existsSync(example) && isTracked(root, CONFIG_PATH);
@@ -930,6 +967,8 @@ async function main() {
         fs.copyFileSync(path.join(gh, rel), to);
         console.log(`wrote .github/${rel}`);
       }
+      const detected = proposeBaseline(root).stacks;
+      if (detected.length) console.log(`detected ${detected.map((s) => s.stack).join(", ")}: \`apm-flow init --propose\` shows proposed checks, a CI workflow and lint presets (nothing is written unless you choose)`);
       let memoryRel;
       try {
         memoryRel = loadConfig(root).verifierMemory;
