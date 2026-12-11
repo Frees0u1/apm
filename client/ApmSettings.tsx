@@ -13,6 +13,7 @@ import {
 } from "../shared/contracts";
 import { Banner, Btn, IconButton, InlineError, MONO, msg, PickRow, Sheet, TABULAR, useUi, Press } from "./kit";
 import { useRequests } from "./Requests";
+import { nowMs, useNow } from "./useNow";
 
 type Edits = Record<string, unknown>;
 const KEY = (repo: string) => ["apm", "config", repo];
@@ -112,7 +113,7 @@ export function ApmSettingsTab({ repo, toast }: { repo: string; toast: ToastApi 
 // The source badge (9.4.1): 12/500 on surface2, radius 4; an override has a statusWarning 1px outline.
 export function SourceBadge({ source }: { source: Source | "grant" }) {
   const { c } = useUi();
-  const b = sourceBadge(source, Date.now());
+  const b = sourceBadge(source, useNow());
   return (
     <View accessibilityLabel={`Source: ${b.text}`} style={{ alignSelf: "flex-start", height: 20, paddingHorizontal: 6, borderRadius: 4, justifyContent: "center", backgroundColor: c.surface2, borderWidth: 1, borderColor: b.kind === "override" ? c.statusWarning : "transparent" }}>
       <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: "500", color: b.kind === "override" ? c.statusWarning : b.kind === "kit" || b.kind === "repo" ? c.foregroundMuted : c.foreground }}>{b.text}</Text>
@@ -314,7 +315,7 @@ function NewProfile({ open, from, view, toast, onClose, onDone }: { open: boolea
 function OverridesStrip({ repo, view, toast, onChanged }: { repo: string; view: ConfigView; toast: ToastApi; onChanged(): void }) {
   const { c } = useUi();
   const release = useRpc(runtimeRelease);
-  const now = Date.now();
+  const now = useNow();
   const entries: RuntimeEntry[] = Object.entries(view.sources)
     .filter(([, s]) => s.layer === "runtime" && s.id)
     .map(([key, s]) => ({ id: s.id!, kind: "override" as const, at: "", by: s.by ?? "", reason: s.reason, until: s.until, key, value: valueAt(view.config, key) }));
@@ -526,7 +527,8 @@ function OverrideDialog(p: { row: ConfigRow | null; repo: string; toast: ToastAp
   const r = p.row;
   const value = r ? parseValue(text ?? showValue(r.value), r.key) : null;
   const errors = r ? changeErrors(r.key, value) : [];
-  const until = overrideUntil(choice, custom, Date.now());
+  const now = useNow();
+  const until = overrideUntil(choice, custom, now);
   const label = choice === "custom" ? (custom.trim() ? `Override for ${custom.trim()}` : "Override") : choice === "tomorrow" ? "Override until 09:00" : `Override for ${FOR_TEXT[choice]}`;
   const close = () => { setText(null); setReason(""); setError(null); p.onClose(); };
   const submit = async () => {
@@ -534,7 +536,7 @@ function OverrideDialog(p: { row: ConfigRow | null; repo: string; toast: ToastAp
     setBusy(true);
     setError(null);
     try {
-      await add({ repo: p.repo, key: r.key, value, for: until, reason: reason.trim() });
+      await add({ repo: p.repo, key: r.key, value, for: overrideUntil(choice, custom, nowMs()), reason: reason.trim() });
       p.toast.show(`${r.key} overridden`, { variant: "success" });
       setText(null);
       setReason("");

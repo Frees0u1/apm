@@ -574,7 +574,7 @@ test("Tasks card helpers: linkedPrForIssue, workingRunForIssue, and action row l
   // Layout order: agent avatars, Move, then the primary button as the right-most control.
   assert.deepEqual(ISSUE_CARD_ACTIONS_ORDER, ["agents", "move", "primary"]);
   const screenSrc = fs.readFileSync(path.resolve(import.meta.dirname, "../client/Screen.tsx"), "utf8");
-  const cardMatch = screenSrc.match(/function IssueCard[\s\S]*?\n\}\n\n\/\/ Priority/);
+  const cardMatch = screenSrc.match(/function IssueCard[\s\S]*?\n\}\n\n\/\/ The tags under the title/);
   assert.ok(cardMatch, "IssueCard exists in client/Screen.tsx");
   const cardBody = cardMatch[0];
   const agentsPos = cardBody.indexOf("<AgentRow");
