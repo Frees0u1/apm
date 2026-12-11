@@ -275,8 +275,19 @@ for (const block of [
   },
   {
     // Extend `files` as more directories are cleaned.
-    name: "apm: no issue refs (workflow, bin, scripts, root)",
-    files: ["workflow/**/*.mjs", "bin/**/*.mjs", "scripts/**/*.mjs", "eslint/**/*.mjs", "*.mjs"],
+    name: "apm: no issue refs (workflow, bin, scripts, root, server, shared, client)",
+    files: [
+      "workflow/**/*.mjs",
+      "bin/**/*.mjs",
+      "scripts/**/*.mjs",
+      "eslint/**/*.mjs",
+      "*.mjs",
+      "server/**/*.{ts,mts,mjs}",
+      "shared/**/*.{ts,mts,mjs}",
+      "client/**/*.{ts,tsx}",
+      "index.server.ts",
+      "index.client.tsx",
+    ],
     plugins: { apm },
     rules: { "apm/no-issue-refs": "error" },
   },

@@ -303,7 +303,7 @@ export function createIntake(deps: IntakeDeps) {
       }
       return fail(h, meta, "The agent answered to close it; nothing was filed");
     }
-    // Never auto-file on GitHub: hold the draft in preview until the user explicitly confirms (issue #70).
+    // Never auto-file on GitHub: hold the draft in preview until the user explicitly confirms.
     await ready(h, meta, answer, turn.turnId, workflow.intake.state);
   }
 
@@ -731,7 +731,7 @@ export function createIntake(deps: IntakeDeps) {
       return { repo };
     },
 
-    // Confirms the previewed draft and files it on GitHub (issue #70).
+    // Confirms the previewed draft and files it on GitHub.
     async confirm(api: Api, id: string): Promise<{ number: number; url: string }> {
       touch(api);
       const row = rowOf(id);
@@ -758,7 +758,7 @@ export function createIntake(deps: IntakeDeps) {
       return result;
     },
 
-    // Sends user feedback to the drafting agent to regenerate the draft for preview again (issue #70).
+    // Sends user feedback to the drafting agent to regenerate the draft for preview again.
     async revise(api: Api, id: string, feedback: string): Promise<void> {
       touch(api);
       const row = rowOf(id);
@@ -802,7 +802,7 @@ export function createIntake(deps: IntakeDeps) {
       }
     },
 
-    // Discards an unfiled draft without posting anything to GitHub (issue #70).
+    // Discards an unfiled draft without posting anything to GitHub.
     async discard(api: Api, id: string): Promise<void> {
       touch(api);
       const row = rowOf(id);

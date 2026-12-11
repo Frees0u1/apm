@@ -1,4 +1,4 @@
-// Deep Space Blue three-peak brand components for the Paseo board and sidebar (issue #105).
+// Deep Space Blue three-peak brand components for the Paseo board and sidebar.
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { View } from "react-native";
 import { apmSidebarIcon, BRAND_TOKENS, LOCKUP_DARK, LOCKUP_LIGHT, TILE_DARK, TILE_LIGHT } from "./brand-svg";

@@ -222,7 +222,7 @@ export function createApm(deps: ApmDeps) {
       return write(repo, ["override", "add", key, JSON.stringify(value), "--for", forWhat, "--reason", reason]);
     },
     revoke: (repo: string, id: string) => write(repo, ["permissions", "revoke", id]),
-    // "Start now" on a PendingPick card (issue #191, #228): check admission first so a refusal returns the exact
+    // "Start now" on a PendingPick card: check admission first so a refusal returns the exact
     // `apm-flow admit` reasons without queueing, then queue `apm-flow start implementer <n>` and nudge the engine.
     // When `admit` refuses solely because the same implementer run is already active, return the live run's metadata
     // instead of throwing so the board can offer to open its conversation.
