@@ -982,7 +982,12 @@ test("broker: unattended-allow settles only requests whose paths stay inside the
   const d = (command, extra) => run("Bash", { command }, extra);
   const edit = (file_path, extra) => run("Edit", { file_path }, extra);
   const un = { unattended: true };
-  const outside = ["rm /etc/hosts", "rm {a,/etc/hosts}", "mv x ~/y", "touch ../../outside", "echo x > /tmp/y", "cd /tmp && rm x", "rm -rf $HOME/x", "rm a{b,{c,d}}", 'rm "$(echo /etc/hosts)"', "cd && rm x", "tee x < ~/y", "sed -i s/a/b/ /etc/hosts", "sort -o /etc/hosts a.txt"];
+  const outside = ["rm /etc/hosts", "rm {a,/etc/hosts}", "mv x ~/y", "touch ../../outside", "echo x > /tmp/y", "cd /tmp && rm x", "rm -rf $HOME/x", "rm a{b,{c,d}}", 'rm "$(echo /etc/hosts)"', "cd && rm x", "tee x < ~/y", "sed -i s/a/b/ /etc/hosts", "sort -o /etc/hosts a.txt",
+    // review findings: substitutions, spaced paths, the primary checkout and kit, `cd` out, `key=/abs`, implicit targets
+    'cat "$(touch /tmp/p)"', "cat `touch /tmp/p`", 'X="$(touch /tmp/p)" rm a', "cat <<EOF\n$(touch /tmp/p)\nEOF",
+    'rm -rf "/Users/u/Library/Application Support"', 'mv x "$HOME/a b"', "rm -rf /r/src", "rm -rf ~/.claude/skills/oil", "cp x /h/.apm/runs/y.json",
+    "cd /r && rm -rf src", "cd -P && rm -rf Documents", "cd -- && rm -rf Documents", "dd if=x of=/etc/hosts", "make DESTDIR=/ install", "make --out=/etc/x",
+    "npm uninstall -g typescript", "crontab -r", "defaults write com.x k v", "git config --global alias.x 'touch /tmp/p'"];
   for (const cmd of outside) assert.notEqual(d(cmd, un), "approve", cmd);
   assert.notEqual(edit("/etc/hosts", un), "approve");
   assert.notEqual(edit("/r2/x", un), "approve");
