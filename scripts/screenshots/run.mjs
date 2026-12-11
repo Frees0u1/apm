@@ -18,6 +18,8 @@ const themes = list(args.themes, "light,dark");
 const sizes = { wide: { width: 1280, height: 800, compact: false }, phone: { width: 390, height: 844, compact: true } };
 const wanted = list(args.sizes, "wide,phone");
 const LABEL = { tasks: "Tasks", reviews: "Reviews", apm: "APM", stats: "Stats" };
+// settings opens the gear (the Board pane); settings-apm then picks the APM pane.
+const SETTINGS = { settings: "Board", "settings-apm": "APM" };
 
 const chrome = process.env.CHROME_PATH || ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find((p) => fs.existsSync(p));
 if (!chrome) { console.error("No Chrome found: install Google Chrome or set CHROME_PATH."); process.exit(1); }
@@ -47,7 +49,14 @@ try {
     await page.goto(`file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}`);
     await page.waitForTimeout(800);
     for (const view of views) {
-      await page.getByText(LABEL[view], { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
+      if (SETTINGS[view]) {
+        // The gear toggles: open Settings only when it is not open yet (a previous settings view left it open).
+        if (!(await page.getByLabel("Settings pane").count())) {
+          await page.getByLabel("Settings", { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
+          await page.waitForTimeout(300);
+        }
+        await page.getByLabel("Settings pane").getByRole("tab", { name: SETTINGS[view], exact: true }).click({ timeout: 3000 }).catch(() => {});
+      } else await page.getByText(LABEL[view], { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
       await page.waitForTimeout(600);
       const file = path.join(out, `${view}-${size}-${theme}.png`);
       await page.screenshot({ path: file });

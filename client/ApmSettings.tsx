@@ -1,17 +1,17 @@
-// The APM panel's Settings tab (docs/design.md 9.4): the profile bar, the
-// overrides strip, the effective config grouped with a source badge per value, the sticky save footer and its confirm
-// dialog, and the override dialog. Writes go to a local profile or the runtime layer, never to a committed file.
+// The APM pane of Settings (docs/design.md 9.4): the profile, the overrides, the effective config grouped with a source badge per
+// value, the sticky save footer and its confirm dialog, and the override dialog. Writes go to a local profile or the runtime layer, never to a committed file.
 import { useRpc } from "@getpaseo/plugin/client";
 import { copyText, Icon, ScrollView, TextInput, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
   changeErrors, CONFIG_GROUPS, configExplain, configGet, configRows, grantRevoke, OVERRIDE_FOR, overrideAdd, overrideUntil, parseValue, profileDiff, profileExport,
   profileNew, profileSave, profileUse, runtimeRelease, runtimeWhat, showValue, sourceBadge, untilText, valueAt,
-  type ConfigGroup, type ConfigRow, type ConfigView, type OverrideFor, type RuntimeEntry, type Source,
+  type ConfigRow, type ConfigView, type OverrideFor, type RuntimeEntry, type Source,
 } from "../shared/contracts";
-import { Banner, Btn, IconButton, InlineError, MONO, msg, PickRow, Sheet, TABULAR, useUi, Press } from "./kit";
+import { AnchoredMenu, Banner, Btn, IconButton, InlineError, MONO, msg, PickRow, SettingGroup, SettingInput, SettingRow, Sheet, Skeleton, Switch, useUi } from "./kit";
+import { radius, space, type } from "./tokens";
 import { useRequests } from "./Requests";
 import { nowMs, useNow } from "./useNow";
 
@@ -27,79 +27,58 @@ export function ApmSettingsTab({ repo, toast }: { repo: string; toast: ToastApi 
   // Bumped when the edits are discarded or saved, so the value fields show the saved values again.
   const [gen, setGen] = useState(0);
   const clear = () => { setEdits({}); setGen((g) => g + 1); };
-  const [group, setGroup] = useState<ConfigGroup | null>(null);
   const [review, setReview] = useState(false);
-  const [menu, setMenu] = useState<ConfigRow | null>(null);
+  const [menu, setMenu] = useState<{ row: ConfigRow; anchor: Box } | null>(null);
   const [overriding, setOverriding] = useState<ConfigRow | null>(null);
   const [explaining, setExplaining] = useState<string | null>(null);
   const refresh = () => qc.invalidateQueries({ queryKey: KEY(repo) });
   const v = q.data;
   const rows = useMemo(() => (v ? configRows(v) : null), [v]);
-  if (q.error && !v) return <View style={{ padding: compact ? 12 : 24 }}><Banner text={`Couldn't read the run settings of ${repo}: ${msg(q.error)}`} onRetry={() => void q.refetch()} /></View>;
-  if (!v || !rows) return <View style={{ padding: compact ? 12 : 24, gap: 12 }}>{[0, 1, 2].map((i) => <View key={i} aria-busy style={{ height: 88, borderRadius: 12, backgroundColor: c.surface2 }} />)}</View>;
+  const pad = compact ? space[3] : space[6];
+  if (q.error && !v) return <View style={{ padding: pad }}><Banner text={`Couldn't read the run settings of ${repo}: ${msg(q.error)}`} onRetry={() => void q.refetch()} /></View>;
+  if (!v || !rows) return <View style={{ padding: pad, gap: space[3] }}>{[0, 1, 2].map((i) => <Skeleton key={i} h={88} r={radius.panel} />)}</View>;
   const changed = Object.keys(edits);
   const groups = CONFIG_GROUPS.filter((g) => (rows.get(g)?.length ?? 0) > 0 || g === "Permissions");
-  const shown = group ? [group] : groups;
   return (
     <View style={{ flex: 1 }}>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: compact ? 12 : 24, paddingTop: 8, paddingBottom: 32 }}>
-        <View style={{ width: "100%", maxWidth: 1120, alignSelf: "center", gap: 24 }}>
-          <Text style={{ fontSize: 12, color: c.foregroundMuted }}>Run settings for {repo} on this machine · never written to the repository</Text>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
+        <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", gap: space[6] }}>
           {v.errors.map((e) => <Banner key={e} text={e} />)}
           <Profiles view={v} toast={toast} onChanged={refresh} />
           <OverridesStrip repo={repo} view={v} toast={toast} onChanged={refresh} />
-          <View style={{ flexDirection: compact ? "column" : "row", gap: 24, alignItems: "flex-start" }}>
-            {compact ? null : (
-              <View accessibilityRole="tablist" style={{ width: 208, gap: 2 }}>
-                {[null, ...groups].map((g) => {
-                  const on = g === group;
-                  const n = g ? (rows.get(g) ?? []).filter((r) => r.source.layer === "runtime").length : 0;
-                  return (
-                    <Press key={g ?? "all"} accessibilityRole="tab" aria-selected={on} onPress={() => setGroup(g)}
-                      style={(s) => ({ minHeight: 36, paddingHorizontal: 12, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 8,
-                        backgroundColor: on ? c.surface2 : s.hovered ? c.surface1 : "transparent" })}>
-                      <Text style={{ flex: 1, fontSize: 13, fontWeight: on ? "600" : "500", color: on ? c.foreground : c.foregroundMuted }}>{g ?? "All groups"}</Text>
-                      {n ? <Text style={{ fontSize: 12, fontWeight: "500", color: c.statusWarning }}>{n} override{n === 1 ? "" : "s"}</Text> : g === "From the repository" ? <Text style={{ fontSize: 12, color: c.foregroundMuted }}>read-only</Text> : null}
-                    </Press>
-                  );
-                })}
-              </View>
-            )}
-            <View style={{ flex: 1, alignSelf: "stretch", gap: 24, minWidth: 0 }}>
-              {shown.map((g) => (
-                <View key={g} style={{ gap: 8 }}>
-                  <Text accessibilityRole="header" style={{ fontSize: 13, fontWeight: "600", color: c.foreground }}>{g}{g === "From the repository" ? <Text style={{ fontWeight: "500", color: c.foregroundMuted }}>  · change by PR</Text> : null}</Text>
-                  <View style={{ backgroundColor: c.surface1, borderRadius: 12, borderWidth: 1, borderColor: c.border, overflow: "hidden" }}>
-                    {g === "Permissions" ? <Grants repo={repo} view={v} toast={toast} onChanged={refresh} /> : null}
-                    {(rows.get(g) ?? []).map((r, i) => (
-                      <ValueRow key={r.key} row={r} gen={gen} first={i === 0 && g !== "Permissions"} edit={r.key in edits ? edits[r.key] : undefined}
-                        onEdit={(val) => setEdits((e) => {
-                          const next = { ...e };
-                          if (JSON.stringify(val) === JSON.stringify(r.value)) delete next[r.key];
-                          else next[r.key] = val;
-                          return next;
-                        })}
-                        onMenu={() => setMenu(r)} />
-                    ))}
-                  </View>
-                </View>
+          {groups.map((g) => (
+            <SettingGroup key={g} title={g === "From the repository" ? "From the repository · change by PR" : g}>
+              {g === "Permissions" ? <Grants repo={repo} view={v} toast={toast} onChanged={refresh} /> : null}
+              {(rows.get(g) ?? []).map((r) => (
+                <ValueRow key={r.key} row={r} gen={gen} edit={r.key in edits ? edits[r.key] : undefined}
+                  onEdit={(val) => setEdits((e) => {
+                    const next = { ...e };
+                    if (JSON.stringify(val) === JSON.stringify(r.value)) delete next[r.key];
+                    else next[r.key] = val;
+                    return next;
+                  })}
+                  onMenu={(anchor) => setMenu({ row: r, anchor })} />
               ))}
-            </View>
-          </View>
+            </SettingGroup>
+          ))}
         </View>
       </ScrollView>
-      {changed.length ? (
-        <View style={{ borderTopWidth: 1, borderColor: c.border, backgroundColor: c.surface1, paddingHorizontal: compact ? 12 : 24, paddingVertical: 12, flexDirection: "row", alignItems: "center", gap: 12 }}>
+      <View style={{ borderTopWidth: 1, borderColor: c.border, backgroundColor: c.surface1, paddingHorizontal: pad, paddingVertical: space[3] }}>
+        <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: space[3] }}>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={{ fontSize: 13, fontWeight: "600", color: c.foreground }}>{changed.length} change{changed.length === 1 ? "" : "s"} to {v.profile ?? "no profile"}</Text>
-            {compact ? null : <Text numberOfLines={1} style={{ fontSize: 12, color: c.foregroundMuted }}>{changed.join(" · ")}</Text>}
+            {changed.length ? (
+              <>
+                <Text style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.foreground }}>{changed.length} change{changed.length === 1 ? "" : "s"} to {v.profile ?? "no profile"}</Text>
+                {compact ? null : <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{changed.join(" · ")}</Text>}
+              </>
+            ) : null}
           </View>
-          <Btn kind="quiet" label="Discard" a11y="Discard the changes" onPress={clear} />
-          <Btn kind="accent" label="Review and save" a11y="Review and save the changes" disabled={!v.profile} onPress={() => setReview(true)} />
+          <Btn kind="quiet" label="Discard" a11y="Discard the changes" disabled={!changed.length} onPress={clear} />
+          <Btn kind="accent" label="Review and save" a11y="Review and save the changes" disabled={!changed.length || !v.profile} onPress={() => setReview(true)} />
         </View>
-      ) : null}
-      <SaveDialog open={review} repo={repo} view={v} edits={edits} toast={toast} onClose={() => setReview(false)} onSaved={() => { clear(); setReview(false); void refresh(); }} />
-      <RowMenu row={menu} repo={repo} view={v} toast={toast} onClose={() => setMenu(null)} onChanged={refresh}
+      </View>
+      <SaveDialog open={review} repo={repo} view={v} edits={edits} toast={toast} onClose={() => setReview(false)} onSaved={() => { clear(); void refresh(); }} />
+      <RowMenu row={menu?.row ?? null} anchor={menu?.anchor ?? null} repo={repo} view={v} toast={toast} onClose={() => setMenu(null)} onChanged={refresh}
         onOverride={(r) => { setMenu(null); setOverriding(r); }} onExplain={(k) => { setMenu(null); setExplaining(k); }}
         onEdit={() => setMenu(null)} />
       <OverrideDialog row={overriding} repo={repo} toast={toast} onClose={() => setOverriding(null)} onDone={() => { setOverriding(null); void refresh(); }} />
@@ -110,21 +89,21 @@ export function ApmSettingsTab({ repo, toast }: { repo: string; toast: ToastApi 
 
 /* ---------- Badges ---------- */
 
-// The source badge (9.4.1): 12/500 on surface2, radius 4; an override has a statusWarning 1px outline.
+// The source badge (9.4.1): a pill on surface2 (caption type); an override has a statusWarning 1px outline.
 export function SourceBadge({ source }: { source: Source | "grant" }) {
   const { c } = useUi();
   const b = sourceBadge(source, useNow());
   return (
-    <View accessibilityLabel={`Source: ${b.text}`} style={{ alignSelf: "flex-start", height: 20, paddingHorizontal: 6, borderRadius: 4, justifyContent: "center", backgroundColor: c.surface2, borderWidth: 1, borderColor: b.kind === "override" ? c.statusWarning : "transparent" }}>
-      <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: "500", color: b.kind === "override" ? c.statusWarning : b.kind === "kit" || b.kind === "repo" ? c.foregroundMuted : c.foreground }}>{b.text}</Text>
+    <View accessibilityLabel={`Source: ${b.text}`} style={{ alignSelf: "center", height: 20, paddingHorizontal: space[2], borderRadius: radius.pill, justifyContent: "center", backgroundColor: c.surface2, borderWidth: 1, borderColor: b.kind === "override" ? c.statusWarning : "transparent" }}>
+      <Text numberOfLines={1} style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: b.kind === "override" ? c.statusWarning : b.kind === "kit" || b.kind === "repo" ? c.foregroundMuted : c.foreground }}>{b.text}</Text>
     </View>
   );
 }
 
-/* ---------- Profile bar (9.4.2) ---------- */
+/* ---------- Profile (9.4.2) ---------- */
 
 function Profiles({ view, toast, onChanged }: { view: ConfigView; toast: ToastApi; onChanged(): void }) {
-  const { c, compact } = useUi();
+  const { c } = useUi();
   const switchProfile = useRpc(profileUse);
   const diff = useRpc(profileDiff);
   const exp = useRpc(profileExport);
@@ -168,46 +147,21 @@ function Profiles({ view, toast, onChanged }: { view: ConfigView; toast: ToastAp
       toast.error(msg(e));
     }
   };
-  const card = (p: (typeof view.profiles)[number]) => {
-    const name = p.name.replace(/^repo:/, "");
-    const tpl = p.kind === "template";
-    return (
-      <View key={p.name} style={{ flexBasis: 220, flexGrow: 1, maxWidth: compact ? undefined : 270, padding: 16, gap: 8, borderRadius: 12, borderWidth: 1, borderColor: p.active ? c.accent : c.border, backgroundColor: c.surface1 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <Text numberOfLines={1} style={{ flex: 1, fontSize: 14, fontWeight: "600", color: c.foreground }}>{name}</Text>
-          {p.active ? <><Icon name="Check" size={14} color={c.statusSuccess} /><Text style={{ fontSize: 12, fontWeight: "500", color: c.statusSuccess }}>Active</Text></> : null}
-        </View>
-        <Text numberOfLines={1} style={{ fontSize: 12, color: c.foregroundMuted }}>{tpl ? `repo template · ${p.file.split("/").slice(-1)[0]}` : "local profile"}</Text>
-        {p.active ? null : tpl
-          ? <Btn kind="secondary" label="Create from template" a11y={`Create a local profile from the template ${name}`} onPress={() => setCreating(p.name)} />
-          : <Btn kind="secondary" label="Switch" a11y={`Switch to ${name}`} onPress={() => ask(name)} />}
-      </View>
-    );
-  };
   return (
-    <View style={{ gap: 8 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        <Text accessibilityRole="header" style={{ fontSize: 13, fontWeight: "600", color: c.foreground }}>Profiles</Text>
-        <Text style={{ fontSize: 13, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{view.profiles.length}</Text>
-        <View style={{ flex: 1 }} />
-        {view.profile ? <Btn kind="quiet" label="Diff" a11y="Compare the active profile with another" onPress={() => setDiffing(true)} /> : null}
-        <Btn kind="secondary" label="New profile" a11y="New profile" onPress={() => setCreating(null)} />
-        {view.profile && !compact ? <Btn kind="secondary" label="Suggest as template" a11y="Suggest the active profile as a template, by a request" onPress={() => void suggest()} /> : null}
-      </View>
-      {compact ? (
-        <Pressable accessibilityRole="button" accessibilityLabel={`Profile: ${view.profile ?? "none"}. Switch`} onPress={() => setPicking(true)}
-          style={{ minHeight: 44, paddingHorizontal: 12, borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Icon name="SlidersHorizontal" size={14} color={c.foregroundMuted} />
-          <Text style={{ flex: 1, fontSize: 14, fontWeight: "600", color: c.foreground }}>{view.profile ?? "No active profile"}</Text>
-          <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
-        </Pressable>
-      ) : (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>{[...locals, ...templates].map(card)}</View>
-      )}
-      {!view.profile ? <Text style={{ fontSize: 13, color: c.foregroundMuted }}>No active profile: create one from a template, then switch to it. Until then the repository config and kit defaults apply.</Text> : null}
+    <>
+      <SettingGroup title="Profile" aside={
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+          {view.profile ? <Btn kind="quiet" label="Diff" a11y="Compare the active profile with another" onPress={() => setDiffing(true)} /> : null}
+          <Btn kind="quiet" label="New" a11y="New profile" onPress={() => setCreating(null)} />
+        </View>
+      }>
+        <SettingRow label="Active" note={!view.profile ? <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>No active profile: the repository config and kit defaults apply</Text> : null}>
+          <Btn kind="secondary" label={view.profile ?? "None"} iconRight="ChevronDown" a11y={`Profile: ${view.profile ?? "none"}. Switch`} onPress={() => setPicking(true)} />
+        </SettingRow>
+      </SettingGroup>
       <Sheet title="Profile" open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: 8 }}>
         {locals.map((p) => <PickRow key={p.name} label={p.name} current={p.active} onPress={() => { setPicking(false); ask(p.name); }} />)}
-        {templates.map((p) => <PickRow key={p.name} label={`${p.name.replace(/^repo:/, "")} (template)`} current={false} onPress={() => { setPicking(false); setCreating(p.name); }} />)}
+        {templates.map((p) => <PickRow key={p.name} label={`Create from template ${p.name.replace(/^repo:/, "")}`} current={false} onPress={() => { setPicking(false); setCreating(p.name); }} />)}
         <PickRow label="Suggest the active profile as a template" current={false} disabled={!view.profile} onPress={() => { setPicking(false); void suggest(); }} />
       </Sheet>
       <Sheet title={switching ? `Switch to ${switching}?` : "Switch profile"} open={!!switching} onOpenChange={(o) => { if (!o) setSwitching(null); }} contentContainerStyle={{ gap: 12 }}>
@@ -220,7 +174,7 @@ function Profiles({ view, toast, onChanged }: { view: ConfigView; toast: ToastAp
       </Sheet>
       <NewProfile open={creating !== false} from={creating || null} view={view} toast={toast} onClose={() => setCreating(false)} onDone={() => { setCreating(false); onChanged(); }} />
       <DiffSheet open={diffing} view={view} onClose={() => setDiffing(false)} />
-    </View>
+    </>
   );
 }
 
@@ -310,7 +264,7 @@ function NewProfile({ open, from, view, toast, onClose, onDone }: { open: boolea
   );
 }
 
-/* ---------- Overrides strip (9.4.3) ---------- */
+/* ---------- Overrides (9.4.3) ---------- */
 
 function OverridesStrip({ repo, view, toast, onChanged }: { repo: string; view: ConfigView; toast: ToastApi; onChanged(): void }) {
   const { c } = useUi();
@@ -321,64 +275,60 @@ function OverridesStrip({ repo, view, toast, onChanged }: { repo: string; view: 
     .map(([key, s]) => ({ id: s.id!, kind: "override" as const, at: "", by: s.by ?? "", reason: s.reason, until: s.until, key, value: valueAt(view.config, key) }));
   if (!entries.length) return null;
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-      <Text style={{ fontSize: 13, fontWeight: "600", color: c.foreground }}>Overrides</Text>
+    <SettingGroup title="Overrides">
       {entries.map((e) => (
-        <View key={e.id} style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingLeft: 8, borderRadius: 6, borderWidth: 1, borderColor: c.statusWarning, backgroundColor: c.surface1 }}>
-          <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: "500", color: c.foreground }}>{[runtimeWhat(e), untilText(e.until, now), `by ${e.by}`, e.reason].filter(Boolean).join(" · ")}</Text>
-          <IconButton icon="X" label={`Remove the override of ${e.key}`} onPress={() => void release({ repo, id: e.id }).then(() => { toast.show("Override removed", { variant: "success" }); onChanged(); }, (err) => toast.error(msg(err)))} />
-        </View>
+        <SettingRow key={e.id} label={e.key ?? ""} mono wrapLabel
+          trailing={<Btn kind="quiet" label="Remove" a11y={`Remove the override of ${e.key}`} onPress={() => void release({ repo, id: e.id }).then(() => { toast.show("Override removed", { variant: "success" }); onChanged(); }, (err) => toast.error(msg(err)))} />}>
+          <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{[runtimeWhat(e), untilText(e.until, now), `by ${e.by}`, e.reason].filter(Boolean).join(" · ")}</Text>
+        </SettingRow>
       ))}
-    </View>
+    </SettingGroup>
   );
 }
 
 /* ---------- Value rows (9.4.4) ---------- */
 
-function ValueRow({ row, gen, first, edit, onEdit, onMenu }: { row: ConfigRow; gen: number; first: boolean; edit: unknown; onEdit(v: unknown): void; onMenu(): void }) {
-  const { c, compact } = useUi();
+type Box = { x: number; y: number; width: number; height: number };
+
+// The ⋯ trigger of a menu. It reports its own box in window coordinates, which an anchored menu opens from.
+function MenuTrigger({ label, onOpen }: { label: string; onOpen(anchor: Box): void }) {
+  const ref = useRef<View>(null);
+  return (
+    <View ref={ref} collapsable={false}>
+      <IconButton icon="Ellipsis" label={label} onPress={() => {
+        if (ref.current) ref.current.measureInWindow((x, y, width, height) => onOpen({ x, y, width, height }));
+        else onOpen({ x: 0, y: 0, width: 0, height: 0 });
+      }} />
+    </View>
+  );
+}
+
+function ValueRow({ row, gen, edit, onEdit, onMenu }: { row: ConfigRow; gen: number; edit: unknown; onEdit(v: unknown): void; onMenu(anchor: Box): void }) {
+  const { c } = useUi();
   const edited = edit !== undefined;
   const value = edited ? edit : row.value;
   const bool = typeof row.value === "boolean";
   const mono = typeof value !== "string";
   const errors = edited ? changeErrors(row.key, value) : [];
   const control: ReactNode = !row.editable ? (
-    <Text selectable numberOfLines={3} style={{ fontFamily: MONO, fontSize: 12, color: c.foreground }}>{showValue(row.value)}</Text>
+    <Text selectable numberOfLines={3} style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{showValue(row.value)}</Text>
   ) : bool ? (
-    <Pressable accessibilityRole="switch" aria-checked={value === true} accessibilityState={{ checked: value === true }} accessibilityLabel={row.key} onPress={() => onEdit(!value)} hitSlop={8}
-      style={{ width: 36, height: 20, borderRadius: 10, padding: 2, backgroundColor: value ? c.foreground : c.surface2, borderWidth: 1, borderColor: c.border, alignItems: value ? "flex-end" : "flex-start" }}>
-      <View style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: c.surface0 }} />
-    </Pressable>
+    <Switch label={row.key} value={value === true} onValueChange={onEdit} />
   ) : (
-    <TextInput key={`${gen}:${showValue(row.value)}`} defaultValue={showValue(value)} accessibilityLabel={row.key} autoCapitalize="none"
-      onChangeText={(t) => onEdit(parseValue(t, row.key))}
-      style={{ minHeight: 32, minWidth: compact ? undefined : 200, fontSize: 13, fontFamily: mono ? MONO : undefined }} />
+    <SettingInput key={`${gen}:${showValue(row.value)}`} label={row.key} value={showValue(value)} mono={mono} onChangeText={(t) => onEdit(parseValue(t, row.key))} invalid={!!errors.length} />
   );
   return (
-    <View style={{ paddingHorizontal: 16, paddingVertical: 12, gap: 8, borderTopWidth: first ? 0 : 1, borderColor: c.border, flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center" }}>
-      <View style={{ flex: compact ? undefined : 2, minWidth: 0, gap: 2 }}>
-        <Text selectable style={{ fontSize: 13, fontWeight: "600", color: c.foreground }}>{row.key}</Text>
-        {row.doc ? <Text style={{ fontSize: 12, color: c.foregroundMuted }}>{row.doc}</Text> : null}
-      </View>
-      <View style={{ flex: compact ? undefined : 2, gap: 4, minWidth: 0 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <View style={{ flexShrink: 1 }}>{control}</View>
-          {edited ? <><View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: c.foreground }} /><Text style={{ fontSize: 12, fontWeight: "500", color: c.foreground }}>edited</Text></> : null}
-        </View>
-        {errors.length ? <InlineError text={errors.join("; ")} /> : null}
-        {compact ? <SourceBadge source={row.source} /> : null}
-      </View>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 4, justifyContent: "flex-end", position: compact ? "absolute" : "relative", right: compact ? 8 : undefined, top: compact ? 8 : undefined }}>
-        {compact ? null : <SourceBadge source={row.source} />}
-        <IconButton icon="Ellipsis" label={`More for ${row.key}`} onPress={onMenu} />
-      </View>
-    </View>
+    <SettingRow label={row.key} mono wrapLabel inline={bool && row.editable} error={errors.length ? errors.join("; ") : null}
+      badge={<SourceBadge source={row.source} />} trailing={<MenuTrigger label={`More for ${row.key}`} onOpen={onMenu} />}
+      note={edited ? <Text style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: c.foregroundMuted }}>● edited</Text> : null}>
+      {control}
+    </SettingRow>
   );
 }
 
-// The row menu: Change in profile, Override for a while, Reset to base, Explain.
-function RowMenu(p: { row: ConfigRow | null; repo: string; view: ConfigView; toast: ToastApi; onClose(): void; onChanged(): void; onOverride(r: ConfigRow): void; onExplain(k: string): void; onEdit(): void }) {
-  const { c } = useUi();
+// The row menu: Change in profile, Override for a while, Reset to base, Explain. Wide opens from the ⋯ trigger; compact is a bottom sheet.
+function RowMenu(p: { row: ConfigRow | null; anchor: Box | null; repo: string; view: ConfigView; toast: ToastApi; onClose(): void; onChanged(): void; onOverride(r: ConfigRow): void; onExplain(k: string): void; onEdit(): void }) {
+  const { c, compact } = useUi();
   const save = useRpc(profileSave);
   const release = useRpc(runtimeRelease);
   const r = p.row;
@@ -395,21 +345,21 @@ function RowMenu(p: { row: ConfigRow | null; repo: string; view: ConfigView; toa
     }
   };
   const resettable = !!r && r.editable && (r.source.layer === "runtime" || (r.source.layer === "profile" && !!p.view.profile));
-  return (
-    <Sheet title={r?.key ?? "Value"} open={!!r} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: 8 }}>
-      {r ? (
+  const items = r ? (
+    <>
+      {r.editable ? (
         <>
-          {r.editable ? (
-            <>
-              <PickRow label={`Change in profile${p.view.profile ? ` ${p.view.profile}` : ""}`} current={false} disabled={!p.view.profile} onPress={p.onEdit} />
-              <PickRow label="Override for a while…" current={false} onPress={() => p.onOverride(r)} />
-              <PickRow label={r.source.layer === "runtime" ? "Remove the override" : "Reset to base"} current={false} disabled={!resettable} onPress={() => void reset()} />
-            </>
-          ) : <Text style={{ fontSize: 13, color: c.foregroundMuted, padding: 8 }}>A repository fact: change it in .github/apm.example.yml by PR.</Text>}
-          <PickRow label="Explain" current={false} onPress={() => p.onExplain(r.key)} />
+          <PickRow label={`Change in profile${p.view.profile ? ` ${p.view.profile}` : ""}`} current={false} disabled={!p.view.profile} onPress={p.onEdit} />
+          <PickRow label="Override for a while…" current={false} onPress={() => p.onOverride(r)} />
+          <PickRow label={r.source.layer === "runtime" ? "Remove the override" : "Reset to base"} current={false} disabled={!resettable} onPress={() => void reset()} />
         </>
-      ) : null}
-    </Sheet>
+      ) : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted, padding: space[2] }}>A repository fact: change it in .github/apm.example.yml by PR.</Text>}
+      <PickRow label="Explain" current={false} onPress={() => p.onExplain(r.key)} />
+    </>
+  ) : null;
+  if (!compact) return <AnchoredMenu anchor={r ? p.anchor : null} onClose={p.onClose} label={r ? `Actions for ${r.key}` : "Actions"}>{items}</AnchoredMenu>;
+  return (
+    <Sheet title={r?.key ?? "Value"} open={!!r} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: 8 }}>{items}</Sheet>
   );
 }
 
@@ -442,23 +392,20 @@ function Grants({ repo, view, toast, onChanged }: { repo: string; view: ConfigVi
   const { c } = useUi();
   const revoke = useRpc(grantRevoke);
   const [sure, setSure] = useState<string | null>(null);
-  if (!view.grants.length) return <View style={{ paddingHorizontal: 16, paddingVertical: 12 }}><Text style={{ fontSize: 12, color: c.foregroundMuted }}>No grants. "Always allow" on a permission request adds one, applied under every profile.</Text></View>;
+  if (!view.grants.length) return <SettingRow label="Grants"><Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>None</Text></SettingRow>;
   return (
     <>
-      {view.grants.map((g, i) => (
-        <View key={g.id} style={{ paddingHorizontal: 16, paddingVertical: 12, gap: 8, borderTopWidth: i ? 1 : 0, borderColor: c.border, flexDirection: "row", alignItems: "center" }}>
-          <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
-            <Text style={{ fontSize: 13, fontWeight: "600", color: c.foreground }}>{g.role} may run <Text style={{ fontFamily: MONO, fontSize: 12 }}>{g.pattern}</Text></Text>
-            <Text style={{ fontSize: 12, color: c.foregroundMuted }}>{[`by ${g.by}`, g.at.slice(0, 10), g.reason].filter(Boolean).join(" · ")}</Text>
-          </View>
-          <SourceBadge source="grant" />
-          <Btn kind={sure === g.id ? "secondary" : "quiet"} label={sure === g.id ? "Confirm revoke" : "Revoke"} a11y={`Revoke ${g.role}: ${g.pattern}`}
+      {view.grants.map((g) => (
+        <SettingRow key={g.id} label={`${g.role} may run`} wrapLabel badge={<SourceBadge source="grant" />}
+          trailing={<Btn kind={sure === g.id ? "secondary" : "quiet"} label={sure === g.id ? "Confirm revoke" : "Revoke"} a11y={`Revoke ${g.role}: ${g.pattern}`}
             onPress={() => {
               if (sure !== g.id) return setSure(g.id);
               setSure(null);
               void revoke({ repo, id: g.id }).then(() => { toast.show("Grant revoked", { variant: "success" }); onChanged(); }, (e) => toast.error(msg(e)));
-            }} />
-        </View>
+            }} />}
+          note={<Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{[`by ${g.by}`, g.at.slice(0, 10), g.reason].filter(Boolean).join(" · ")}</Text>}>
+          <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{g.pattern}</Text>
+        </SettingRow>
       ))}
     </>
   );
@@ -466,21 +413,28 @@ function Grants({ repo, view, toast, onChanged }: { repo: string; view: ConfigVi
 
 /* ---------- Save (9.4.5) and override (9.4.6) dialogs ---------- */
 
+// What was saved, kept when the dialog switches to its confirmed state: the edits are cleared and the config refetched by then.
+type Saved = { k: string; a: unknown; b: unknown }[];
+
 function SaveDialog(p: { open: boolean; repo: string; view: ConfigView; edits: Edits; toast: ToastApi; onClose(): void; onSaved(): void }) {
   const { c } = useUi();
   const save = useRpc(profileSave);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<Saved | null>(null);
   const keys = Object.keys(p.edits);
   const errors = Object.fromEntries(keys.map((k) => [k, changeErrors(k, p.edits[k])]));
   const bad = keys.some((k) => errors[k].length);
   const name = p.view.profile ?? "";
+  const rows: Saved = done ?? keys.map((k) => ({ k, a: valueAt(p.view.config, k), b: p.edits[k] === null ? undefined : p.edits[k] }));
   const submit = async () => {
     setBusy(true);
     setError(null);
+    const snapshot = rows;
     try {
       await save({ repo: p.repo, name, changes: p.edits });
       p.toast.show(`Saved to ${name}`, { variant: "success" });
+      setDone(snapshot);
       p.onSaved();
     } catch (e) {
       setError(msg(e));
@@ -488,26 +442,31 @@ function SaveDialog(p: { open: boolean; repo: string; view: ConfigView; edits: E
       setBusy(false);
     }
   };
+  const close = () => { setDone(null); setError(null); p.onClose(); };
   return (
-    <Sheet title={`Save ${keys.length} change${keys.length === 1 ? "" : "s"} to ${name}?`} open={p.open} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ gap: 12 }}>
+    <Sheet title={done ? `Saved to ${name}` : `Save ${keys.length} change${keys.length === 1 ? "" : "s"} to ${name}?`} open={p.open} onOpenChange={(o) => { if (!o) close(); }} contentContainerStyle={{ gap: 12 }}>
       <Text style={{ fontSize: 13, color: c.foregroundMuted }}>They take effect at the engine's next tick (within 30 s). Running agents keep their current settings.</Text>
-      <View style={{ borderRadius: 12, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }}>
-        {keys.map((k, i) => (
-          <View key={k} style={{ paddingHorizontal: 12, paddingVertical: 8, gap: 4, borderTopWidth: i ? 1 : 0, borderColor: c.border }}>
+      <View style={{ borderRadius: radius.panel, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }}>
+        {rows.map((r, i) => (
+          <View key={r.k} style={{ paddingHorizontal: 12, paddingVertical: 8, gap: 4, borderTopWidth: i ? 1 : 0, borderColor: c.border }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <Text style={{ flex: 1, fontSize: 13, fontWeight: "600", color: c.foreground }}>{k}</Text>
-              <SourceBadge source={{ layer: "profile", profile: name }} />
+              <Text style={{ flex: 1, fontSize: 13, fontWeight: "600", color: c.foreground }}>{r.k}</Text>
+              {done ? <Icon name="Check" size={14} color={c.statusSuccess} /> : <SourceBadge source={{ layer: "profile", profile: name }} />}
             </View>
-            <OldNew a={valueAt(p.view.config, k)} b={p.edits[k] === null ? undefined : p.edits[k]} />
-            {errors[k].length ? <InlineError text={errors[k].join("; ")} /> : null}
+            <OldNew a={r.a} b={r.b} />
+            {!done && errors[r.k]?.length ? <InlineError text={errors[r.k].join("; ")} /> : null}
           </View>
         ))}
       </View>
       {p.view.file ? <Text selectable style={{ fontSize: 12, color: c.foregroundMuted }}>Saved to {p.view.file} · recorded with your GitHub login in events.jsonl</Text> : null}
       {error ? <InlineError text={`Not saved: ${error}`} onRetry={() => void submit()} /> : null}
       <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-        <Btn kind="secondary" label="Cancel" a11y="Cancel" onPress={p.onClose} />
-        <Btn kind="accent" label={`Save to ${name}`} a11y={`Save to ${name}`} disabled={bad || busy || !keys.length} onPress={() => void submit()} />
+        {done ? <Btn kind="accent" label="Done" icon="Check" a11y="Close" onPress={close} /> : (
+          <>
+            <Btn kind="secondary" label="Cancel" a11y="Cancel" disabled={busy} onPress={close} />
+            <Btn kind="accent" label={busy ? "Saving" : `Save to ${name}`} a11y={`Save to ${name}`} disabled={bad || busy || !keys.length} onPress={() => void submit()} />
+          </>
+        )}
       </View>
     </Sheet>
   );

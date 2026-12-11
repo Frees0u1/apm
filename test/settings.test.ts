@@ -1,0 +1,49 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { boardSettingsDirty, settingsSchema, type BoardDraft } from "../shared/contracts.ts";
+import { menuPlacement } from "../client/tokens.ts";
+
+const saved: BoardDraft = settingsSchema.parse({ repos: ["a/b"], ghUser: "me", statsCheckouts: { "a/b": "/x" } });
+const draft = (patch: Partial<BoardDraft>): BoardDraft => ({ ...saved, ...patch });
+
+test("boardSettingsDirty: false for an untouched form", () => {
+  assert.equal(boardSettingsDirty(saved, draft({})), false);
+});
+
+test("boardSettingsDirty: true when any field differs", () => {
+  const patches: Partial<BoardDraft>[] = [
+    { repos: ["a/b", "c/d"] }, { ghUser: "you" }, { ghPath: "/usr/bin/gh" },
+    { requests: { provider: "claude", model: "" } }, { requests: { provider: "", model: "m" } },
+    { statsCheckouts: { "a/b": "/y" } }, { webhook: { ...saved.webhook, enabled: true } }, { webhook: { ...saved.webhook, notify: true } },
+  ];
+  for (const p of patches) assert.equal(boardSettingsDirty(saved, draft(p)), true, JSON.stringify(p));
+});
+
+test("boardSettingsDirty: checkout paths compare as Save stores them", () => {
+  assert.equal(boardSettingsDirty(saved, draft({ statsCheckouts: { "a/b": " /x ", "c/d": "  " } })), false);
+  assert.equal(boardSettingsDirty(saved, draft({ statsCheckouts: {} })), true);
+});
+
+const win = { width: 800, height: 600 };
+const menu = { width: 200, height: 120 };
+
+test("menuPlacement: opens below the trigger, right edges aligned", () => {
+  assert.deepEqual(menuPlacement({ x: 500, y: 100, width: 32, height: 32 }, menu, win), { left: 332, top: 136, from: "top" });
+});
+
+test("menuPlacement: flips above near the bottom", () => {
+  assert.deepEqual(menuPlacement({ x: 500, y: 540, width: 32, height: 32 }, menu, win), { left: 332, top: 416, from: "bottom" });
+});
+
+test("menuPlacement: clamps inside the window", () => {
+  const p = menuPlacement({ x: 0, y: 100, width: 32, height: 32 }, menu, win);
+  assert.equal(p.left, 8);
+  const q = menuPlacement({ x: 790, y: 100, width: 32, height: 32 }, menu, win);
+  assert.equal(q.left, 592);
+});
+
+test("menuPlacement: stays below when neither side fits", () => {
+  const p = menuPlacement({ x: 100, y: 20, width: 32, height: 32 }, { width: 200, height: 580 }, { width: 800, height: 600 });
+  assert.equal(p.from, "top");
+  assert.equal(p.top, 12);
+});

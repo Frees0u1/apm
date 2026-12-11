@@ -1,7 +1,7 @@
 // Agent statistics (docs/design.md section 8): the Stats view, the PR summary's Agents section and the Settings section.
 // Figures come from the server's agentStats RPC, which runs `apm-flow stats --json` in a checkout on the Paseo host.
 import { useRpc } from "@getpaseo/plugin/client";
-import { Icon, ScrollView, SettingsCard, SettingsInput, SettingsSection } from "@getpaseo/plugin/client/ui";
+import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { type QueryClient, useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Pressable, RefreshControl, Text, View } from "react-native";
@@ -11,7 +11,8 @@ import {
 } from "../shared/contracts";
 import { human, minutes, money } from "../shared/stats-view.mjs";
 import { age } from "./format";
-import { Banner, Btn, MONO, msg, open, PickRow, Sheet, TABULAR, useUi, Press } from "./kit";
+import { Banner, Btn, MONO, msg, open, PickRow, SettingGroup, SettingInput, SettingRow, Sheet, TABULAR, useUi, Press } from "./kit";
+import { type } from "./tokens";
 
 export const STATS_KEY = ["apm", "stats"];
 type Result = AgentStats | { status: "no-checkout" } | { status: "error"; message: string };
@@ -322,24 +323,30 @@ export function PrAgents({ data }: { data: Result | undefined }) {
 
 /* ---------- Settings: Agent statistics (8.6) ---------- */
 
-export function StatsSettings({ repos, value, errors, onChange }: { repos: string[]; value: Record<string, string>; errors: Record<string, string>; onChange(v: Record<string, string>): void }) {
+export function StatsSettings({ repos, value, errors, gen, onChange }: { repos: string[]; value: Record<string, string>; errors: Record<string, string>; gen: number; onChange(v: Record<string, string>): void }) {
+  const { c } = useUi();
   const fetch = useRpc(statsCheckouts);
   const q = useQuery({ queryKey: ["apm", "stats-checkouts", repos.join()], queryFn: () => fetch({}) });
-  const hint = (repo: string) => {
+  // Where the checkout is found: a status line under the field, not advice.
+  const status = (repo: string) => {
     const found = q.data?.checkouts.find((x) => x.repo === repo);
     if (!found) return q.isLoading ? "Looking for a checkout…" : undefined;
     if (!found.path) return "No checkout found on this host";
     return found.source === "settings" ? `Using ${found.path}` : found.source === "registry" ? `From this machine's repository list: ${found.path}` : `From the Paseo workspace ${found.path}`;
   };
   return (
-    <SettingsSection title="Agent statistics">
-      <SettingsCard>
-        {repos.map((repo) => (
-          <SettingsInput key={repo} label={repo} hint={hint(repo)} error={errors[repo]} placeholder="Found automatically" initialValue={value[repo] ?? ""}
-            onChangeText={(t) => onChange({ ...value, [repo]: t })} />
-        ))}
-      </SettingsCard>
-    </SettingsSection>
+    <SettingGroup title="Agent statistics">
+      {repos.map((repo) => {
+        const t = status(repo);
+        return (
+          <SettingRow key={repo} label={repo} error={errors[repo]} mono
+            note={t ? <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{t}</Text> : null}>
+            <SettingInput label={`Checkout path of ${repo}`} value={value[repo] ?? ""} resetKey={gen} placeholder="Found automatically" mono invalid={!!errors[repo]}
+              onChangeText={(t2) => onChange({ ...value, [repo]: t2 })} />
+          </SettingRow>
+        );
+      })}
+    </SettingGroup>
   );
 }
 
