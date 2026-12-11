@@ -4,7 +4,7 @@ import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { Icon, Markdown, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Platform, Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
 import {
   canSendRequest, confirmRequest, discardRequest, firstLineOf, MAX_IMAGES, paginate, partitionRequests, refreshRequests, requestChips, withEditedImages, withEditedWords, newRequestId, reopenRequest, requestProviders, requestsFeed, retryRequest, reviseRequest, submitRequest, SUBMITTED_PAGE_SIZE, undoRequest,
@@ -63,13 +63,13 @@ export function RequestsProvider(p: {
   // `opened` counts compose() calls, so the form reloads the draft even when it is already open (Edit on a failed request).
   const [sheet, setSheet] = useState<{ open: boolean; repo: string | null; opened: number }>({ open: false, repo: null, opened: 0 });
   const sheetOpen = useRef(false);
-  sheetOpen.current = sheet.open;
+  useLayoutEffect(() => { sheetOpen.current = sheet.open; }, [sheet.open]);
   const [listOpen, setListOpen] = useState(false);
   const listOpenRef = useRef(false);
-  listOpenRef.current = listOpen;
+  useLayoutEffect(() => { listOpenRef.current = listOpen; }, [listOpen]);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const previewIdRef = useRef<string | null>(null);
-  previewIdRef.current = previewId;
+  useLayoutEffect(() => { previewIdRef.current = previewId; }, [previewId]);
   const [refreshing, setRefreshing] = useState(false);
   const refreshSeq = useRef(0);
   const [toast, setToast] = useState<Toast | null>(null);

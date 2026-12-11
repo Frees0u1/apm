@@ -4,7 +4,7 @@
 import { useAgents, type Group, type AgentRef } from "@getpaseo/plugin/client";
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Animated, Easing, Platform, Text, View, type ViewStyle } from "react-native";
 import {
   AGENT_COLORS, AGENT_ROLES, agentLabel, agentWho, cardAgents, issueCardAgents, profileAction, ROLE_ICON, ROLE_LABEL, rowLabel, stateWord, statusRank, time, visibleAgents,
@@ -13,6 +13,7 @@ import {
 import type { LedgerAgentView } from "../shared/contracts";
 import { age } from "./format";
 import { Btn, Sheet, TABULAR, useUi, Press } from "./kit";
+import { useAnimatedValue } from "./motion";
 
 type AgentsCtx = { snapshots: Map<string, PaseoAgentInfo>; overseers: Map<string, string>; openAgent?: (agentId: string) => void };
 const AgentsContext = createContext<AgentsCtx | null>(null);
@@ -174,7 +175,7 @@ const BREATH_MS = 1000;
 // Respects reduceMotion (the shared useReduceMotion of ./motion, through useUi) by rendering a static solid ring.
 function RunningRing({ size, radius, color }: { size: number; radius: ReturnType<Shape["radius"]>; color: string }) {
   const { reduceMotion } = useUi();
-  const breath = useRef(new Animated.Value(0)).current;
+  const breath = useAnimatedValue(0);
   useEffect(() => {
     if (reduceMotion) {
       breath.setValue(1);

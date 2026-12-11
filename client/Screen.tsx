@@ -5,18 +5,18 @@ import {
   TextInput, useToast,
 } from "@getpaseo/plugin/client/ui";
 import { type QueryClient, useIsFetching, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator, Animated, Platform, Pressable, RefreshControl, Text, View,
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_WINDOW, columnOf, commentIssue, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, moveIssue, prSummary, repoName,
+  acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, moveIssue, prSummary, repoName,
   repoFormats, repoWorkflows, requestProviders, runGet, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, webhookDirty, webhookNewSecret, webhookScopes, webhookSetupCommand, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type RepoEngineSnapshot, type Settings, type StatsWindow,
 } from "../shared/contracts";
 import { alreadyRunningDescription, waitForRunAgent, type AlreadyRunningTarget } from "./startWorkFlow";
 import { Draggable, DropZone } from "./dnd";
-import { useReduceMotion } from "./motion";
+import { useAnimatedValue, useReduceMotion } from "./motion";
 import { Banner, Btn, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, TABULAR, UiContext, useUi, type Ui, Press, Card, Skeleton } from "./kit";
 import { ApmView, EngineChip, useCollapsed, useRepoEngineSnapshot, type ApmTab } from "./Apm";
 import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
@@ -34,18 +34,21 @@ type ConfigData = { settings: Settings; user: string | null; error: string | nul
 const REFRESH_MS = 60_000;
 // While the webhook listener is up the lists are refetched on each delivery; polling only catches a missed one.
 const LIVE_REFRESH_MS = 10 * 60_000;
+// A list fetched this recently is reused when a view mounts or the window gains focus; webhook deliveries, mutations and
+// the Refresh button invalidate the query and still refetch.
+const LIST_STALE_MS = 30_000;
 const LiveContext = createContext(false);
 const useRefreshMs = () => (useContext(LiveContext) ? LIVE_REFRESH_MS : REFRESH_MS);
 
 function useIssues() {
   const list = useRpc(boardIssues);
   const ms = useRefreshMs();
-  return useQuery({ queryKey: ["apm", "issues"], queryFn: () => list({}), refetchInterval: ms });
+  return useQuery({ queryKey: ["apm", "issues"], queryFn: () => list({}), refetchInterval: ms, staleTime: LIST_STALE_MS });
 }
 function usePrs(enabled = true, ms?: number) {
   const list = useRpc(boardPrs);
   const every = useRefreshMs();
-  return useQuery({ queryKey: ["apm", "prs"], queryFn: () => list({}), refetchInterval: ms ?? every, enabled });
+  return useQuery({ queryKey: ["apm", "prs"], queryFn: () => list({}), refetchInterval: ms ?? every, staleTime: LIST_STALE_MS, enabled });
 }
 
 // One-time import of the pre-0.2.0 settings file. Runs once per host; legacyImported stops it for good.
@@ -125,16 +128,19 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   // lists the burst's events can change (an issue-only burst skips the PR lists, a check-only burst the issue list).
   const [live, setLive] = useState(false);
   const lastChangeVersion = useRef<number | null>(null);
+  // Bursts more than the server's coalescing window apart are merged again here into one refetch per list. A fetch
+  // already running (a poll, say) is restarted, never reused: it may have read GitHub before the delivery.
+  const merger = useMemo(() => createScopeMerger((scopes) => {
+    if (scopes.issues) void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
+    if (scopes.prs) {
+      void qc.invalidateQueries({ queryKey: ["apm", "prs"] });
+      void qc.invalidateQueries({ queryKey: ["apm", "summary"] });
+    }
+  }), [qc]);
+  useEffect(() => () => merger.cancel(), [merger]);
   useSubscription(boardChanges, {}, (event) => {
     setLive(event.live);
-    if (lastChangeVersion.current !== null && event.version > lastChangeVersion.current) {
-      const scopes = webhookScopes(event.events);
-      if (scopes.issues) void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
-      if (scopes.prs) {
-        void qc.invalidateQueries({ queryKey: ["apm", "prs"] });
-        void qc.invalidateQueries({ queryKey: ["apm", "summary"] });
-      }
-    }
+    if (lastChangeVersion.current !== null && event.version > lastChangeVersion.current) merger.push(webhookScopes(event.events));
     lastChangeVersion.current = event.version;
   });
   const prs = usePrs(configured, live ? LIVE_REFRESH_MS : REFRESH_MS);
@@ -200,7 +206,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
             : view === "tasks" ? <TaskBoard picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} />
             : view === "stats" ? <StatsView repos={repos} window={statsWindow} onWindow={setStatsWindow} repo={statsRepo} onRepo={setStatsRepo} onOpenSettings={() => setSettingsOpen(true)} />
             : view === "apm" ? <ApmView repos={repos} repo={repos.includes(apmRepo) ? apmRepo : repos[0]} onRepo={setApmRepo} tab={apmTab} onTab={setApmTab} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} onOpenReviews={() => setView("reviews")} />
-            : <ReviewBoard picked={picked.reviews} onPick={pick} openAgent={openAgent} />}
+            : <ReviewBoard q={prs} picked={picked.reviews} onPick={pick} openAgent={openAgent} />}
           </FocusPrContext.Provider>
           </OpenApmContext.Provider>
           </ReposContext.Provider>
@@ -851,6 +857,8 @@ function BlockedSheet({ issue, onClose, setState }: {
   // Per repository, from its .github/apm.yml (board.unblockTo).
   const unblockTo = issue?.unblockTo ?? null;
   const draft = useRef("");
+  // What the input starts with when it remounts: the draft kept when the sheet closed, so the ref is never read in render.
+  const [saved, setSaved] = useState("");
   const [hasText, setHasText] = useState(false);
   const [forKey, setForKey] = useState<string | null>(null);
   const [more, setMore] = useState(false);
@@ -858,10 +866,14 @@ function BlockedSheet({ issue, onClose, setState }: {
   // A draft survives an accidental dismiss of the same issue, not a switch to another.
   if (issue && keyOf(issue) !== forKey) {
     setForKey(keyOf(issue));
-    draft.current = "";
+    setSaved("");
     setHasText(false);
     setMore(false);
   }
+  useLayoutEffect(() => { draft.current = ""; }, [forKey]);
+  // Keep the draft on every way the sheet closes (dismiss, a send, or the issue dropping out of the board data).
+  const closed = !issue;
+  useLayoutEffect(() => { if (closed) setSaved(draft.current); }, [closed]);
   type Vars = { repo: string; number: number; body: string; unblock: boolean; from: string | null };
   const mut = useMutation({
     mutationKey: ISSUE_REPLY,
@@ -875,6 +887,7 @@ function BlockedSheet({ issue, onClose, setState }: {
     onSuccess: ({ movedTo }) => {
       toast.show(movedTo ? `Replied and moved to ${movedTo}` : "Replied", { variant: "success" });
       draft.current = "";
+      setSaved("");
       setHasText(false);
       setResets((n) => n + 1);
       onClose();
@@ -912,7 +925,7 @@ function BlockedSheet({ issue, onClose, setState }: {
             <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>Open on GitHub</Text>
             <Icon name="ExternalLink" size={12} color={c.foregroundMuted} />
           </Pressable>
-          <Multiline key={`${forKey}-${resets}`} label="Reply" initial={draft.current} minHeight={128} autoFocus={Platform.OS === "web"}
+          <Multiline key={`${forKey}-${resets}`} label="Reply" initial={saved} minHeight={128} autoFocus={Platform.OS === "web"}
             onChange={(v) => { draft.current = v; setHasText(!!v.trim()); }} />
           {mut.error ? <InlineError text={msg(mut.error)} /> : null}
           <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>
@@ -941,8 +954,7 @@ const VERDICTS = {
 } as const;
 // Code reviews only: a design review (a draft, or an accepted design still labeled PendingDesign) has no verdict.
 const verdictShown = (pr: Pr) => !pr.draft && pr.state !== "PendingDesign" && (pr.column === "review" || pr.column === "revise");
-function ReviewBoard({ picked, onPick, openAgent }: { picked?: string; onPick(k: string): void; openAgent?: (agentId: string) => void }) {
-  const q = usePrs();
+function ReviewBoard({ q, picked, onPick, openAgent }: { q: ReturnType<typeof usePrs>; picked?: string; onPick(k: string): void; openAgent?: (agentId: string) => void }) {
   const prs = q.data?.prs ?? NO_PRS;
   return (
     <AgentsProvider items={prs} overseers={q.data?.overseers ?? NO_OVERSEERS} openAgent={openAgent}>
@@ -1312,7 +1324,7 @@ function SettingsView({ data, onRetry, onDone }: { data: ConfigData; onRetry(): 
     mut.mutate(parsed.data);
   };
   const input = (k: "ghUser" | "ghPath", label: string, placeholder: string) => (
-    <SettingsInput label={label} initialValue={form.current[k]} error={errors[k]} placeholder={placeholder}
+    <SettingsInput label={label} initialValue={data.settings[k]} error={errors[k]} placeholder={placeholder}
       onChangeText={(v) => { form.current = { ...form.current, [k]: v }; }} />
   );
   return (
@@ -1636,7 +1648,7 @@ function Board<T extends { repo: string; number: number }>(p: {
   const loading = q.isLoading;
   const lanes = useCollapsed();
   const openApm = useContext(OpenApmContext);
-  const scrollX = useRef(new Animated.Value(0)).current;
+  const scrollX = useAnimatedValue(0);
   const single = repos.length === 1;
   const repoErrors = q.data?.errors ?? [];
   // Errors of a repository sit in its lane; any other (none expected) stays above the board.

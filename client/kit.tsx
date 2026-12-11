@@ -6,7 +6,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { ActivityIndicator, Animated, Platform, Pressable, Text, View, type PressableProps, type ViewStyle } from "react-native";
 import { GH_SIGNED_OUT } from "../shared/contracts";
 import { errorText } from "./format";
-import { reduced, springTo, useEnter, usePressScale } from "./motion";
+import { reduced, springTo, useAnimatedValue, useEnter, usePressScale } from "./motion";
 import { hoverStep } from "./tint";
 import { radius, space, TABULAR, type } from "./tokens";
 
@@ -219,7 +219,7 @@ export function Segmented<T extends string>(p: { options: { value: T; label: str
   const { c, reduceMotion } = useUi();
   const [width, setWidth] = useState(0);
   const index = Math.max(0, p.options.findIndex((o) => o.value === p.value));
-  const x = useRef(new Animated.Value(0)).current;
+  const x = useAnimatedValue(0);
   const seg = Math.max(0, width - 4) / Math.max(1, p.options.length);
   const placed = useRef(false);
   useEffect(() => {
