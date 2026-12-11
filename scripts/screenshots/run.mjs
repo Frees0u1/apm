@@ -25,7 +25,7 @@ const openText = args.open ?? null;
 // --scenarios loading,empty,error,onboarding,signedout renders those states instead of the happy path (files are <scenario>-<view>-...).
 const scenarios = list(args.scenarios, "");
 // The agents view is the Agents tab prototype (agents-harness.tsx), one picture per --states entry (default all),
-// named agents-<state>-<size>-<theme>.png. It is a page of its own, not a tab of the board.
+// named agents-<state>-<size>.png (the line has one theme of its own). It is a page of its own, not a tab of the board.
 const AGENT_STATES = ["live", "engine", "replay", "crowded", "many", "empty", "loading", "error"];
 const agentStates = views.includes("agents") ? list(args.states, AGENT_STATES.join(",")) : [];
 const boardViews = views.filter((v) => v !== "agents");
@@ -120,20 +120,14 @@ try {
     }
     await page.close();
   }
-  for (const state of agentStates) for (const size of wanted) for (const theme of themes) {
+  // One theme: the line draws its own, so --themes does not apply.
+  for (const state of agentStates) for (const size of wanted) {
     const s = sizes[size];
     const page = await browser.newPage({ viewport: { width: s.width, height: s.height }, deviceScaleFactor: 1 });
     page.on("pageerror", (e) => failures.push(e.stack || String(e)));
-    await page.goto(`file://${path.join(tmp, "agents.html")}?state=${state}&theme=${theme}${s.compact ? "&compact=1" : ""}`);
+    await page.goto(`file://${path.join(tmp, "agents.html")}?state=${state}${s.compact ? "&compact=1" : ""}`);
     await page.waitForTimeout(800);
-    // The many-items state shows the far end of the matrix, where the items without an agent fold.
-    if (state === "many") {
-      await page.locator("div").evaluateAll((els) => {
-        for (const el of els) if (el.scrollWidth > el.clientWidth + 1 && ["auto", "scroll"].includes(el.ownerDocument.defaultView.getComputedStyle(el).overflowX)) el.scrollLeft = el.scrollWidth;
-      });
-      await page.waitForTimeout(300);
-    }
-    const file = path.join(out, `agents-${state}-${size}-${theme}.png`);
+    const file = path.join(out, `agents-${state}-${size}.png`);
     await page.screenshot({ path: file });
     console.log(file);
     await page.close();

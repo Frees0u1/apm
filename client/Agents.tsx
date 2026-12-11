@@ -95,6 +95,8 @@ const SHAPES: Record<AgentProvider, Shape> = {
   muse: { radius: (s) => corners(s * 0.36, s / 2) },
   other: { radius: (s) => corners(s / 2, s / 2) },
 };
+// The provider's shape at a size, for other drawings of the same agent (the Agents tab's robots).
+export const providerRadius = (provider: AgentProvider, size: number) => SHAPES[provider].radius(size);
 const grow = (r: ReturnType<Shape["radius"]>, by: number) =>
   Object.fromEntries(Object.entries(r).map(([k, v]) => [k, (v as number) + by])) as ReturnType<Shape["radius"]>;
 
@@ -102,7 +104,7 @@ const grow = (r: ReturnType<Shape["radius"]>, by: number) =>
 const dot = (s: number, x: number, y: number, w: number, h: number, radius: number, color = "#fff"): ViewStyle =>
   ({ position: "absolute", left: x * s, top: y * s, width: w * s, height: h * s, borderRadius: radius * s, backgroundColor: color });
 
-function Face({ provider, size: s, fill }: { provider: AgentProvider; size: number; fill: string }) {
+export function Face({ provider, size: s, fill }: { provider: AgentProvider; size: number; fill: string }) {
   switch (provider) {
     case "claude": // dot eyes and a smile: the bottom half of a ring
       return (

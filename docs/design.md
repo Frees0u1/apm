@@ -10,7 +10,7 @@ The file has three pages, because the Starter plan allows no more:
 
 Colors are bound to the variable collections `Paseo theme / Light` and `Paseo theme / Dark`. Starter allows one mode per collection, so dark frames bind to the Dark collection instead of switching modes. On a Professional plan the two collections can be merged into one collection with Light/Dark modes.
 
-APM (Agent Program Manager) is a Paseo screen for one GitHub repository worked on by a person and several agents. It has three views: **Tasks** (issues by state label), **Reviews** (pull requests by what they wait on), and **Settings**. Section 8 adds a fourth, **Stats** (agent statistics), and section 9 a fifth, **APM** (the engine's status panel); the gear is **Board settings**. Section 10 proposes a sixth, **Agents** (the agent matrix, live and replayed).
+APM (Agent Program Manager) is a Paseo screen for one GitHub repository worked on by a person and several agents. It has three views: **Tasks** (issues by state label), **Reviews** (pull requests by what they wait on), and **Settings**. Section 8 adds a fourth, **Stats** (agent statistics), and section 9 a fifth, **APM** (the engine's status panel); the gear is **Board settings**. Section 10 proposes a sixth, **Agents** (the agent production line, live and replayed).
 
 **Redesign (epic #285):** the direction is chosen. It is the interactive prototype `docs/design/redesign.html`, benchmarked against Asana, recorded in "Design direction" below. That section is the target for every redesign child issue. Sections 1 to 9 remain the spec of the shipped board, and each child issue updates its own section when it lands. Where they disagree, the shipped board follows sections 1 to 9 and new work follows "Design direction".
 
@@ -1222,98 +1222,126 @@ The board's server (`server/apm.ts`) cannot import the engine (the plugin bounda
 
 One screen for the whole agent production line: who works on what, who is idle, what the engine waits for, and how an item got from plan to merge. Today that answer is spread over Tasks (avatars on cards), Reviews and the APM tab (Runs, Merge queue).
 
-Status: **design draft** (issue #461). The prototype is the real client on fixtures: `client/AgentsMatrix.tsx` (the view), `client/agents-matrix.ts` (ordering, folding, the scrubber's track, which avatars enter; tested in `test/agents-matrix.test.ts`) and `scripts/screenshots/agents-fixtures.ts`. `npm run screenshots -- --views agents [--states live,engine,replay,crowded,many,empty,loading,error]` renders it through its own page (`scripts/screenshots/agents-harness.tsx`); the board's tab bar does not show it until the implementation slices (10.10) land.
+Status: **design draft** (issue #461), second direction: a factory production line, after the maintainer's review of the first draft (a roles-by-items matrix). The prototype is the real client on fixtures: `client/AgentsLine.tsx` (the view and its theme), `client/agents-line.ts` (where every crate stands, the order at a station, a crate's route, what is new, the scrubber's track; tested in `test/agents-line.test.ts`) and `scripts/screenshots/agents-fixtures.ts`. `npm run screenshots -- --views agents [--states live,engine,replay,crowded,many,empty,loading,error]` renders it through its own page (`scripts/screenshots/agents-harness.tsx`), one picture per state and size (`agents-<state>-<size>.png`); the board's tab bar does not show it until the implementation slices (10.10) land.
+
+Direction, in the six lines of oil-ui:
+
+| | |
+| --- | --- |
+| User and task | The maintainer, at a glance on the phone: is the line running, where is each item, which robot is stuck or waiting on me, how did an item get here |
+| Hero and main action | The line itself, with the items moving on it; the main action is reading it, then pressing a crate for its robots |
+| Baseline and deviation | The board's kit and motion tokens; deviation: a theme of its own instead of the host's tokens (10.1) |
+| Direction | Skeuomorphic factory floor: steel bays, a running belt, kraft crates, robots standing on the crates, a hazard stripe and lamps |
+| Fonts, colors, visual | System sans for labels, monospace for numbers and stencils; dark steel, hazard yellow, lamp green, amber and red; the provider colors stay on the robots |
+| Motion and states | Crates ride the belt to their station, robots step on, the belt runs while the engine runs (10.7); empty, loading, error, crowded and 30+ items (10.6) |
 
 ### 10.1 Where it lives
 
 - A sixth toolbar tab, **Agents**, after APM, with the repository picker of Stats and APM when several repositories are on the board. Read-only: it reads the engine's records on this host and changes nothing.
-- Live and replay are one view. The bar at the bottom scrubs the engine's history, and its right end is now.
+- Live and replay are one view. The console at the bottom scrubs the line's run history, and its right end is now.
+- **One theme.** The tab draws the factory floor whatever the host's theme: `FACTORY` in `client/AgentsLine.tsx`, handed to the kit through `UiContext` (surface0 floor `#14161a`, surface1 panel `#1e2126`, surface2 plate `#2a2f36`, border `#3a4049`, foreground `#eceef1`, muted `#9aa1ab`, accent hazard `#f2b705`, success `#3ddc84`, warning `#ffb020`, danger `#ff5a4f`; and for the line only belt, tread, roller, steel, crate `#b8854e`, crate edge, crate ink, sticker and visor). It is the one place the board leaves the host's tokens (1.2): the maintainer asked for a single theme, and the line's materials (kraft, steel, a hazard stripe) do not survive a light remap. Sheets opened from it (a robot's profile) take the same theme.
 
 ### 10.2 Layout, phone first
 
 | Part | Phone (390x844) | Wide (1280x800) |
 | --- | --- | --- |
-| Title row | `Agents`, the item count (meta, muted), and on the right the mode tag: `● Live` (success dot), or `● Replay · 09:42 ×` (warning dot; pressing it goes back to now) | The same |
-| Engine | A strip under the title (`surface1`, card radius): `Engine`, the state dot and word in its tone, then the facts in meta | The engine column's header (10.4) |
-| Matrix | Full bleed. A sticky role column (144): the role icon on `surface2`, the role at 13/600, under it the engine's word for that role (11/500 in its tone). The items scroll sideways under it: cells 76×64, avatar 28, about three items in view | A `radius.panel` panel. Role column 148, cells 92×60, avatar 24, and the engine column (216, `surface1`) pinned on the right |
-| Header | Two levels over each item: `#212` (12/600) and its title (11, one line), then one sub-column per column: `Issue`, `PR 230`, `PR 236` (caption, muted). A dot in `statusWarning` before the number when an agent on it needs input | The same |
-| Replay bar | Pinned at the bottom, in thumb reach: the range button and the event at the knob, then Play, the track, Next event, speed | The same, plus **Now** |
+| Title row | `Agents`, and on the right the mode tag: `● Live` (green lamp), or `● Replay · 09:42 ×` (hazard lamp; pressing it goes back to now) | The same |
+| Control booth | A riveted steel panel: the engine's lamp, `ENGINE` and its word in its tone, then the facts in monospace on one line; on the right the robots that work for the repository (setup) | The same on one row |
+| The line | A zig-zag: five bays stacked, one per station, each running the other way from the last (Plan →, Implement ←, Verify →, Review ←, Merge →), joined at their exit ends by a chute; the Shipped bin at the end of the merge bay. The whole line fits between the booth and the console (596 px) | One straight line across five bays left to right, the bin at the right end; under it the **Log**, the last ten events up to the shown time |
+| Station plate | Lamp, `PLAN` (11/800, tracked), the direction arrow, the engine's word for the station in its tone, the slots (`1 of 2`) in monospace; a hazard stripe under it | Two lines: lamp, name and arrow; word and slots |
+| Crate | 56×32, kraft with a frame, `#212` stencilled (monospace 12/900), a sticker with the latest PR (`236 +1` for two). Up to five a bay | 64×40, three a bay |
+| Console | Pinned at the bottom, in thumb reach: the range button and the event at the knob, then Play, the track, Next event, speed | The same, plus **Now** |
 
-A matrix of roles by items reads on a phone because the roles are few (four rows, five with setup) and stay put, while the items, which are many, scroll. A transposed list (one card per item, roles inside) was the alternative: it loses the row of a role, which is the point of the view (is the reviewer line idle?).
+The line was chosen over a table because the maintainer asks "where is it and is it moving", which a position answers at a glance. On a phone it zig-zags rather than scrolling sideways, so all five stations and the bin are on one screen.
 
-### 10.3 Cells
+### 10.3 Crates and robots
 
-- Each cell holds the agents of that role on that column, as the card avatar of 2.6 draws them: provider shape and face, role shade and badge, the breathing ring while running, the dashed `statusWarning` ring when it needs input. An empty cell draws nothing.
-- Up to two agents per cell; from three, the first (needs input first, then running) and a `+N` chip.
-- A run waiting for quota: the avatar without a ring and an hourglass badge (`statusWarning` outline) in the cell's corner.
-- Press: one agent opens its profile (2.6.4); several open the list, titled `Implementers on #212`. The label names every agent and state: "brave_turing, claude implementer for #236, running. Open".
-- An issue's own column holds the planner and the implementer until a PR exists; the PR columns hold the implementer, reviewer and verifier of that PR. One issue with several PRs shows each PR as its own column, so a retry or a split is visible. Merged and closed work leaves the live view and stays in history.
+- **One crate per work item** (an issue and its PRs), standing at its station on the belt. Slot 0 is the bay's exit end. At a station, crates that need you come first (a robot asking, or `You`), then crates with a robot on them, then the queue; the longest waiting first within each (`stationOrder`).
+- **A robot per agent**, standing on the crate it works on: an antenna whose lamp says its state (green and lit while running, amber with a ring when it needs input, dark when idle); a head in its provider's shape and color (the avatar shapes of 2.6, `providerRadius`) with a dark visor and the provider's face lit in it (`Face`); steel bolts for ears; a body in the same color with its role's icon. Up to two robots on a crate; from three, two and a `+N` chip.
+- **Waits on you:** a hazard-yellow `✋ You` tag on the crate (an approval or a decision is the maintainer's).
+- **Quota wait:** the robot dims to 55 % and an amber hourglass sits on the crate's corner.
+- **Repository agents** (setup) stand in the control booth, not on a crate.
+- **Press a crate:** one robot opens its profile (2.6.4); several open the list, titled `#212 Webhook retries back off`. A crate with no robot is not a button; its label still reads its number, title and PRs.
+- **A full bay** shows what fits and stacks the rest as a pile at the entry end with its count stencilled (`+10 more`). A pile only hides crates nobody works on.
+- **Shipped:** a merged item's crate rides into the bin and fades there; the bin's count pops.
 
-### 10.4 Engine column and header
+### 10.4 Station plates and the booth
 
-Per role, two or three words in the role's tone, and the slots under them on wide (`2 of 3`):
+Per station, two or three words in the station's tone, and the slots (`2 of 3`):
 
 | Word | Tone | When |
 | --- | --- | --- |
-| Admitted | success | The engine starts runs of this role as slots free up |
-| Idle | muted | No run of this role and nothing queued |
-| Quota wait | warning | A run of this role waits for its provider's quota |
+| Admitted | success | The engine starts runs here as slots free up |
+| Running | success | A run here is working |
+| Idle | muted | No run here and nothing queued |
+| Queued | muted | Items wait here with no run |
+| Quota wait | warning | A run here waits for its provider's quota |
 | Paused | warning | The role or the engine is paused (a runtime pause) |
 | Backing off 3m | warning | The last start failed; the engine retries after the back-off |
-| Permission ask | warning | A run of this role waits on a permission request |
-| Next: PR 240 | success | Verifier: the PR that is next (its next start, or next in the merge queue) |
-| Verdict: fail | danger | Replay only: the event at the knob is a failed verdict |
+| Permission ask | warning | A run here waits on a permission request |
+| Needs approval | warning | Merge: an item waits on the maintainer |
+| Next: PR 240 | success | The PR that is next (its next start, or next in the merge queue) |
 
-The header is the engine's own state, with the words of the APM chip (9.2): Running, Paused · quota, Paused, Stopped, Error, Overseer missing; then the facts: tick age, holds, Live updates on or off, the next merge, and for a quota pause the provider, its usage and when it resumes (`claude 5h 92% · resumes 17:20`). On a phone the facts are in the strip and the words in the role column; the slots are left out there (the APM tab's Capacity has them).
+The booth is the engine's own state, with the words of the APM chip (9.2): Running, Paused · quota, Paused, Stopped, Error, Overseer missing; then the facts: tick age, holds, live updates on or off, and for a quota pause the provider, its usage and when it resumes (`claude 5h 92% · resumes 17:20`). The overseer has no robot: there is one per repository and it is never on an item, so the booth's facts name it when it matters (Overseer missing).
 
 ### 10.5 Replay
 
+The replay is the line's run history: the same line as it stood at an earlier time.
+
 - **Range:** the button opens Today, an issue's life (`#212`) or Since a merge (`Since PR 228 merged`).
-- **Track:** one tick per event (a run started or ended, a PR opened, a verdict, a hold, a quota wait, a merge). A gap longer than 30 minutes takes only 30 minutes of track and is drawn dashed, so a quiet night does not push the day into a corner. The played part is `foreground`, the rest `border`; now is the green dot at the right end.
-- **Controls:** Play steps event to event, 1.2 s per event at 1× (quiet time is skipped, never played), speeds 1×, 4× and 16×; Next event jumps one; a tick can be pressed. **Now** (wide) or the Replay tag's × (phone) goes back to live. The label above the track names the event at the knob: `09:42 · verifier failed PR 230`.
-- **The matrix at t** is the last event at or before t, rebuilt from the run records (10.10, slice 1); the title row says `Replay · 09:42` so a past matrix is never read as live.
+- **Track:** one tick per event (a run started or ended, a PR opened, a verdict, a hold, a quota wait, a merge). A gap longer than 30 minutes takes only 30 minutes of track and is drawn dashed, so a quiet night does not push the day into a corner. The played part and the knob are hazard yellow, the rest `border`; now is the green lamp at the right end.
+- **Controls:** Play steps event to event, 1.6 s per event at 1× (a trip through a chute lands in about 1.5 s; quiet time is skipped, never played), speeds 1×, 4× and 16×; Next event jumps one; a tick can be pressed. **Now** (wide) or the Replay tag's × (phone) goes back to live. The label above the track names the event at the knob: `09:42 · verifier failed PR 230`.
+- **The line at t** is the last event at or before t, rebuilt from the run records (10.10, slice 1); the title row says `Replay · 09:42` so a past line is never read as live. Between two frames the crates travel (10.7), so a failed verdict shows as the crate going back up from Verify to Implement.
 
 ### 10.6 States
 
 | State | Treatment |
 | --- | --- |
-| Empty | No agent on any item: kit `Empty` with `Bot`, "No agents at work" ("No agents at this time" in replay). The engine strip stays, with each role's word |
-| Loading | Static skeleton blocks in the grid's shape (a role block and item blocks per row) |
-| Error | The kit `Banner`: "Couldn't read the engine's records" with the cause and **Retry**. The replay bar stays |
-| Several agents in a cell | Two, or the first and `+N`, as 10.3 |
-| 30+ items | Items with no agent in any role fold into one trailing column, `+20 no agent` with `ChevronsRight`; pressing it shows them and turns it into **Fold**. The rest scroll sideways in the 10.8 order, so the busy work is first |
-| A split issue | Its children sit together under a band (`surface1`, caption): `#217 split · Agents tab` over the first child, continued over the others |
+| Empty | The line stands with its belts running and no crate; `No work on the line` in the plan bay; the bin keeps its count |
+| Loading | The bays and plates with a blank bar for each word, the belt still, no crates, the booth `Starting` |
+| Error | The booth's lamp red, `No records`; the kit `Banner` under it: "Couldn't read the engine's records" with the cause and **Retry**. The line stands empty with `—` on its plates; the console stays |
+| Engine paused | The booth `Paused · quota` in amber with the provider's usage and resume time; the belts stop; the paused robots dim with an hourglass |
+| Several robots on a crate | Two, then `+N` (10.3); setup robots in the booth |
+| 30+ items | Each bay shows what fits and piles the rest at its entry end with a count; crates with robots and crates that need you are never in a pile |
 
 ### 10.7 Motion
 
-| Trigger | Element | Spec |
-| --- | --- | --- |
-| A run starts (live, Play, Next event) | Its avatar | Rises in from 8 px with opacity on `glide` (`useEnter`, `appear`). Only an agent that is new in its column (`freshIds`); nothing animates on the first render. Built |
-| The knob moves | Knob and played part | `translateX` and `scaleX` of the track on `glide` (`useMeter`), so a press on a tick or Next glides there. Built |
-| A run ends | Its ring | The ring stops (2.6.3); no other motion |
-| An item merges or closes (live) | Its columns | Exit on the exit curve, opacity and `translateX` -8; the columns to its right slide over on `glide`, as cards do (`useCardMotion`). Implementation slice 2 |
-| Dragging the knob | The matrix | Swaps at once: motion only for Play, Next event and live changes, so scrubbing stays readable |
-| Reduce motion | All | Fades only (`reduced`) |
+Designed with oil-motion-effect: transform and opacity only, springs from the board's feels (`client/motion-tokens.ts`), interruptible (a new place starts from wherever the crate is).
 
-Only transform and opacity animate, and the breathing ring stays the only loop. The oil-motion-effect checker on the prototype page (phone, replay, Next event then Play): ✗ 0, one ! for long frames (the development build of react-native-web runs `Animated` on the JS driver). The checker counts CSS and Web Animations only, so the `Animated` motion was checked in its frame-by-frame images.
+| Trigger | Object | Purpose | Motion |
+| --- | --- | --- | --- |
+| The engine runs | Belt treads | State (the one loop) | Treads slide one pitch (12 px) every 700 ms, linear, in each bay's direction; they stop when the engine pauses or the line loads. Static under reduce motion |
+| An item moves on (Play, Next event, live) | Its crate and robots | Origin | Rides to its new slot (`route`): on one row a `flow` slide; to another row it rides to the turn column, drops through the chute and slides to its slot, three `glide` legs, about 1.5 s. Sent back (a failed verdict), it rises at the bay it returns to. While travelling it rides above the other crates |
+| A new item | Its crate | Origin | Drops 24 px onto its bay with a fade, `glide` |
+| An item ships | Its crate, the bin's count | Origin, feedback | Rides into the bin, then fades on the exit curve (65 % of the entry); the count pops (`useCountPop`) |
+| A crate goes into or out of a pile | Its crate | Origin | Fades after it reaches the pile; fades in as it leaves |
+| A robot steps on | The robot | Origin | Rises 10 px onto the crate with a fade, `glide` (`useEnter`, `appear`); only a robot new on that crate (`arrivals`), never on the first render |
+| The knob moves | Knob and played part | Feedback | `translateX` and `scaleX` on `glide` (`useMeter`) |
+| Press a crate, a robot or a control | It | Feedback | The kit's press scale (0.97, `snap`) |
+| Reduce motion | All | | Crates and robots land at once; fades stay (`reduced`) |
+
+Not built in the prototype: a robot leaving (it is removed at once; the implementation gives it the exit curve), and dragging the knob (the line swaps at once while dragging, so scrubbing stays readable).
+
+Checked with the skill's `motion_check.mjs` on the prototype page, phone (390x844) and wide (1280x800), replay state, Next event and a 1.6–1.8 s real-time film: ✗ 0, ! 1 (long frames). A blank HTML page shows the same long frames in that headless Chrome (about 18 fps against the line's 26), so they come from the environment, not the line. The checker counts CSS and Web Animations only and react-native-web runs `Animated` on the JS driver, so the motion was judged in the frame-by-frame images: the crate leaves at the exit end above its neighbour, drops through the chute, lands at the next bay's entry end and slides to slot 0; the shipped crate fades in the bin as the count pops.
 
 ### 10.8 Decisions (the open questions of #460)
 
-1. **Which roles get a row:** planner, implementer, reviewer and verifier always, also when idle, because a row that comes and goes would move every avatar under it. Setup gets a row only while it has an agent, drawn in the engine column, since it works for the repository and not for an item. The overseer gets no row: there is one per repository and it is never on an item, so the engine header names it.
-2. **Item order and grouping:** items with an agent that needs input first, then by newest activity, because what changed last is what the maintainer looks for. Grouping by state would repeat the Tasks board. The children of a split issue stay together under a band naming the parent, placed at the busiest child. Items without agents fold into one column.
-3. **The engine column's words:** the table in 10.4, two or three words each, colored by tone and never by color alone.
-4. **Replay on a phone:** the bar is at the bottom in thumb reach. The track compresses gaps over 30 minutes and Play skips quiet time, so there is no waiting through gaps. "Now" is the right end with its green dot; in replay the title row's tag reads `Replay · 09:42 ×` and its × returns to live.
+1. **What gets a station, what gets a robot:** the five stations are the item's path (plan, implement, verify, review, merge), and every agent on an item is a robot on its crate. Setup works for the repository, so its robot stands in the booth. The overseer gets no robot (one per repository, never on an item); the booth names it when it is missing.
+2. **Order at a station:** needs you first, then crates with a robot, then the queue, the longest waiting first. A pile only ever hides the queue. Splits show as separate crates, each with its own PRs.
+3. **The station words:** the table in 10.4, two or three words each, colored by tone and never by color alone (the words and lamps carry it too).
+4. **Replay on a phone:** the console is at the bottom in thumb reach. The track compresses gaps over 30 minutes and Play skips quiet time. "Now" is the right end with its green lamp; in replay the title row's tag reads `Replay · 09:42 ×` and its × returns to live.
 
 ### 10.9 Not verified
 
 - Dragging the knob: the prototype presses ticks; the implementation adds a pan gesture on the track.
 - How many events a busy day has, and whether ticks need merging at the track's width.
+- Smoothness on a device: the prototype runs `Animated` on the JS driver in a headless browser; on iOS and Android the native driver moves the crates.
 - Icons and the sheet frame are the screenshot shims' approximations (section 5 of the design-review spec).
 
 ### 10.10 Implementation slices (children of #460, filed once this design is accepted)
 
-1. **History read model:** a time-indexed record of the run lifecycle (runs with start and end, bindings, handovers, merges, holds, quota waits) from the engine's state directory, its retention, and an RPC that returns the matrix at t (`MatrixData` of `client/agents-matrix.ts`) and the events of a range.
-2. **Live matrix:** the Agents tab in the tab bar, `AgentsMatrix` on the live subscription, the column exit and slide of 10.7.
-3. **Replay scrubber:** the range picker, the pan gesture, Play over fetched events.
-4. **Engine column and header:** the 10.4 words from `engine panel --json`.
-5. **Docs and screenshots:** README, the reference views, the motion pass.
+1. **History read model:** a time-indexed record of the run lifecycle (runs with start and end, bindings, handovers, merges, holds, quota waits) from the engine's state directory, its retention, and an RPC that returns the line at t (`LineData` of `client/agents-line.ts`) and the events of a range.
+2. **Live line:** the Agents tab in the tab bar, `AgentsLine` on the live subscription, the robot exit of 10.7.
+3. **Replay console:** the range picker, the pan gesture, Play over fetched events.
+4. **Plates and booth:** the 10.4 words from `engine panel --json`.
+5. **Docs and screenshots:** README, the reference views, the motion pass on a device.
