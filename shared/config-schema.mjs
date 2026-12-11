@@ -10,7 +10,7 @@
 // or `prepend` (the later layer's items come first, for ordered rules where the first match wins).
 
 export const LAYERS = ["kit", "repo", "profile", "runtime"];
-export const KNOWN_PROVIDERS = ["claude", "codex", "agy", "codebuddy", "opencode", "gemini", "muse"];
+export const KNOWN_PROVIDERS = ["claude", "codex", "agy", "codebuddy", "opencode", "muse"];
 export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer", "setup"];
 export const MODEL_ROLES = ["verifier", "reviewer", "planner", "setup"];
 export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
@@ -77,6 +77,7 @@ export const SCHEMA = obj({
   nativeStatus: bool({ scope: "repo", default: false }),
   commands: obj({ test: str({ default: "npm test" }), setup: str({ default: "" }), deploy: str({ default: "" }) }, { scope: "repo" }),
   checks: map(str({ min: 1 }), { scope: "repo", default: {}, keyPattern: "^[a-z][a-z0-9-]*$", doc: "the repository's own checks, name to one plain command (for example typecheck: go vet ./...); the implementer runs them and its policy pre-allows them" }),
+  verification: list(obj({ paths: list(str({ min: 1 }), { min: 1 }), artifact: str({ min: 1 }), command: str({ min: 1 }) }, { required: ["paths", "artifact", "command"] }), { scope: "repo", default: [], doc: "what a change under some paths must show: the artifact the PR body carries and the one plain command that makes it (for example paths client/** and artifact Before/After screenshots from npm run screenshots); the verifier reads it, the implementer runs the command, and the broker treats it as a test" }),
   designSkills: obj({ primary: str({ default: "" }), secondary: list(str(), { default: [], max: 2 }) }, { scope: "any" }),
   schedule: obj({ jobs: list(oneOf(SCHEDULE_JOBS), { default: [] }), intervalMinutes: int({ default: 10, min: 1 }) }, { scope: "policy" }),
   review: obj(
@@ -324,6 +325,12 @@ export function coherence(config) {
     for (const [name, cmd] of Object.entries(config.checks))
       if (typeof cmd !== "string" || !cmd.trim()) errors.push(`checks.${name}: must be a non-empty command`);
       else if (/[&;|`<>()\n]|\$\(/.test(cmd)) errors.push(`checks.${name}: "${cmd}" must be one plain command (no &, ;, |, backticks, redirects, parentheses or $( )`);
+  // A verification command is classified as a test by the broker: one plain command, like a check.
+  if (Array.isArray(config?.verification))
+    config.verification.forEach((v, i) => {
+      const cmd = v?.command;
+      if (typeof cmd === "string" && /[&;|`<>()\n]|\$\(/.test(cmd)) errors.push(`verification[${i}].command: "${cmd}" must be one plain command (no &, ;, |, backticks, redirects, parentheses or $( )`);
+    });
   const rp = config?.review?.providers;
   if (Array.isArray(rp))
     for (const t of rp) {

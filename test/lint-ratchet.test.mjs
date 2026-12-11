@@ -51,10 +51,13 @@ test("no-issue-refs ignores backticked examples, clean comments and a shebang", 
   assert.deepEqual(await messages(code, "apm/no-issue-refs"), []);
 });
 
-test("no-issue-refs applies to the cleaned directories only", async () => {
+test("no-issue-refs applies to every source file", async () => {
   assert.equal((await messages("// #1\n", "apm/no-issue-refs", "bin/x.mjs")).length, 1);
   assert.equal((await messages("// #1\n", "apm/no-issue-refs", "scripts/x.mjs")).length, 1);
-  assert.equal((await messages("// #1\n", "apm/no-issue-refs", "server/x.ts")).length, 0);
+  assert.equal((await messages("// #1\n", "apm/no-issue-refs", "server/apm.ts")).length, 1);
+  assert.equal((await messages("// #1\n", "apm/no-issue-refs", "client/kit.tsx")).length, 1);
+  assert.equal((await messages("// #1\n", "apm/no-issue-refs", "test/x.mjs")).length, 1);
+  assert.equal((await messages("// #1\n", "apm/no-issue-refs", "shared/x.mjs")).length, 1);
 });
 
 test("no-issue-refs ignores a backtick example wrapped over two // lines, and reports one outside it", async () => {

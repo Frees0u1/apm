@@ -143,7 +143,7 @@ export function useCountPop(value: number, reduceMotion = false) {
   return useMemo(() => ({ transform: [{ scale }] }), [scale]);
 }
 
-/* ---------- Board cards: where a card was, where it goes, and the cards a refresh adds or removes (#292) ---------- */
+/* ---------- Board cards: where a card was, where it goes, and the cards a refresh adds or removes ---------- */
 
 // Where a card was when a move started, kept by key until the card shows up in its new place (a Move-sheet move, a primary
 // button, a rollback). x and y are window coordinates, missing when the card was off screen; dir is the move's direction.

@@ -313,7 +313,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
         "quota",
         !unknown.length,
         `guard (${summary || "no provider"})${unknown.length ? `; no fresh Paseo usage for ${unknown.join(", ")}, so admission counts it available` : ""}`,
-        "keep Paseo running with the APM plugin: the engine reads provider usage every tick (paseo usage ls shows it); CodeBuddy, OpenCode and Gemini CLI have no usage source",
+        "keep Paseo running with the APM plugin: the engine reads provider usage every tick (paseo usage ls shows it); CodeBuddy and OpenCode have no usage source",
         "warn",
       ),
     );
@@ -473,7 +473,7 @@ export function grantsCheck(grants = []) {
 export function providerConfineCheck(config, { runs = [], entries = [] } = {}) {
   const problems = [];
   const providers = [...new Set(allParticipatingTargets(config).map((t) => parseTarget(t).provider))];
-  // OpenCode and Gemini CLI have no compiled profile; the broker alone answers their requests. Muse compiles
+  // OpenCode has no compiled profile; the broker alone answers their requests. Muse compiles
   // to sandbox flags (policy.mjs), so its roles are checked here like the other compiled providers.
   for (const provider of providers.filter((x) => COMPILED_PROVIDERS.includes(x))) for (const role of POLICY_ROLES) for (const p of compile(config, role, provider, {}).problems.filter((x) => !/empty placeholder/.test(x))) problems.push(`${role} on ${provider}: ${p}`);
   for (const r of runs.filter((x) => x.bypass)) problems.push(`run ${r.run} (${r.role}${r.ref?.issue ? ` #${r.ref.issue}` : ""}) is in native ${r.bypass}: its provider bypasses APM's deny rules; switch it back in Paseo`);

@@ -8,9 +8,12 @@ import tseslint from "typescript-eslint";
 import reactHooks from "eslint-plugin-react-hooks";
 import disableNeedsReason from "./eslint/rules/disable-needs-reason.mjs";
 import noIssueRefs from "./eslint/rules/no-issue-refs.mjs";
+import noSilentCatch from "./eslint/rules/no-silent-catch.mjs";
 
 // The repository's own rules (eslint/rules/), registered as plugin `apm`.
-const apm = { rules: { "no-issue-refs": noIssueRefs, "disable-needs-reason": disableNeedsReason } };
+const apm = {
+  rules: { "no-issue-refs": noIssueRefs, "disable-needs-reason": disableNeedsReason, "no-silent-catch": noSilentCatch },
+};
 
 const TS = "**/*.{ts,tsx,mts}";
 const JS = "**/*.{js,mjs,cjs}";
@@ -49,8 +52,7 @@ const configs = [
       // `x == null` / `x != null` deliberately matches both null and undefined;
       // every other comparison must be strict.
       eqeqeq: ["error", "always", { null: "ignore" }],
-      // An empty `catch {}` is a deliberate "ignore the failure" in this code.
-      "no-empty": ["error", { allowEmptyCatch: true }],
+      "no-empty": "error",
     },
   },
   {
@@ -268,17 +270,11 @@ const syntax = (...parts) => ["error", ...parts.flat()];
 
 for (const block of [
   {
-    name: "apm: disable needs reason",
+    // One rule ID per rule merges across blocks, so a single block covers every linted file.
+    name: "apm: no issue refs, disable needs reason, no silent catch",
     files: ["**/*.{js,mjs,cjs,ts,tsx,mts}"],
     plugins: { apm },
-    rules: { "apm/disable-needs-reason": "error" },
-  },
-  {
-    // Extend `files` as more directories are cleaned.
-    name: "apm: no issue refs (workflow, bin, scripts, root)",
-    files: ["workflow/**/*.mjs", "bin/**/*.mjs", "scripts/**/*.mjs", "eslint/**/*.mjs", "*.mjs"],
-    plugins: { apm },
-    rules: { "apm/no-issue-refs": "error" },
+    rules: { "apm/no-issue-refs": "error", "apm/disable-needs-reason": "error", "apm/no-silent-catch": "error" },
   },
   {
     name: "constraints: node: prefix everywhere",
@@ -290,7 +286,10 @@ for (const block of [
   {
     name: "constraints: workflow/lib",
     files: ["workflow/lib/**/*.mjs"],
-    rules: { "@typescript-eslint/no-restricted-imports": imports(), "no-restricted-syntax": syntax(noConsoleLog) },
+    rules: {
+      "@typescript-eslint/no-restricted-imports": imports(),
+      "no-restricted-syntax": syntax(noConsoleLog),
+    },
   },
   {
     name: "constraints: server",

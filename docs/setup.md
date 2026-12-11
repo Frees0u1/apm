@@ -4,7 +4,7 @@ The three commands to start are in the [README quick start](../README.md#quick-s
 
 ## Adopt the kit
 
-You need [Node.js](https://nodejs.org) 22+ and [git](https://git-scm.com/downloads). `apm-flow setup` tells you about anything else it needs: the [GitHub CLI](https://cli.github.com) 2.48+ signed in with `gh auth login`, and an agent CLI ([Claude Code](https://claude.com/claude-code), [CodeBuddy Code](https://codebuddy.ai), [Codex](https://github.com/openai/codex), Antigravity CLI (`agy`), [OpenCode](https://opencode.ai), [Gemini CLI](https://github.com/google-gemini/gemini-cli), or [Muse](https://dev.meta.ai)). Then three commands:
+You need [Node.js](https://nodejs.org) 22+ and [git](https://git-scm.com/downloads). `apm-flow setup` tells you about anything else it needs: the [GitHub CLI](https://cli.github.com) 2.48+ signed in with `gh auth login`, and an agent CLI ([Claude Code](https://claude.com/claude-code), [CodeBuddy Code](https://codebuddy.ai), [Codex](https://github.com/openai/codex), Antigravity CLI (`agy`), [OpenCode](https://opencode.ai), or [Muse](https://dev.meta.ai)). Then three commands:
 
 ```sh
 npm install -g github:Frees0u1/apm           # the newest code; pin a release with #v<version> (see Releases); a fork uses its own owner
@@ -38,7 +38,7 @@ The global npm package is named `apm`. If you installed the older `paseo-apm` pa
 
 If your GitHub repository was renamed, see the [local migration steps](../workflow/spec/config.md).
 
-The steps `apm-flow setup` runs, by hand: `apm-flow init`, `apm-flow labels sync`, `apm-flow skills install --provider claude` (and/or `codebuddy`, `codex`, `agy`, `opencode`, `gemini`, `muse`), `apm-flow doctor`.
+The steps `apm-flow setup` runs, by hand: `apm-flow init`, `apm-flow labels sync`, `apm-flow skills install --provider claude` (and/or `codebuddy`, `codex`, `agy`, `opencode`, `muse`), `apm-flow doctor`.
 
 Keep exactly one `apm-flow` on PATH (`which -a apm-flow`): agents may run with another PATH than your shell, for example with a tool's own Node first, and would pick up an older copy. Doctor warns about extra copies (`cli.copies`). After upgrading, run `apm-flow skills update --provider <name>` and restart agent sessions. Upgrading from a version with a lander needs no migrate command: loading the config removes the keys that version had (a backup of each changed profile stays next to it), the engine's first tick upgrades its state, and the overseer reports both ([engine.md](../workflow/spec/engine.md#upgrade-on-restart)).
 

@@ -122,9 +122,11 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
   const overseerAsks = Object.entries(lock?.permissions?.asks || {}).filter(([id]) => lock.permissions.seen?.[id] === "pending");
   for (const [request, ask] of overseerAsks) permissions.push({ run: "overseer", request, role: "overseer", provider: lock.agent?.provider ?? null, model: null, ref: null, agentId: lock.permissions.agentId ?? null, ...ask });
 
-  const noVerdict = pendingReviewJobs({ config, gh: null }, snap, runs, queued.map((q) => q.job)).map((j) => {
+  // A PR whose verifier job waits in the queue (a quota pause, no free slot) stays listed, with why it waits.
+  const noVerdict = pendingReviewJobs({ config, gh: null }, snap, runs, []).map((j) => {
     const pr = snap?.prs?.find((p) => p.number === j.pr);
-    return { pr: j.pr, issue: j.issue ?? null, title: pr?.title ?? null, since: pr?.updated_at ?? null };
+    const q = queued.find((e) => e.job.role === "verifier" && e.job.pr === j.pr);
+    return { pr: j.pr, issue: j.issue ?? null, title: pr?.title ?? null, since: pr?.updated_at ?? null, waiting: q?.reasons?.[0] ?? null };
   });
   const toApprove = (snap?.prs || [])
     .filter((p) => !p.isDraft && names(p).includes(VERDICT_LABELS.pass) && p.reviewDecision !== "APPROVED")
