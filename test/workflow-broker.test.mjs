@@ -857,7 +857,12 @@ test("broker: safe brace words are judged as the paths they expand to; a read ou
   assert.equal(d("implementer", sh(`cat ${own}/s/tool-results/x.txt`)).decision, "approve");
   assert.equal(d("implementer", sh(`cat ${bad}`), {}, [{ id: "g", role: "*", pattern: `cat ${bad}` }]).decision, "approve");
   // An option's value is not a path.
+  for (const cmd of ["cut -d/ -f1 a.txt", "cut -d / -f1 a.txt", "sort -t / -k2 a.txt", "git ls-files | cut -d / -f 1 | sort -u", "diff -u /dev/null new.mjs"]) assert.notEqual(d("implementer", sh(cmd)).rule, "rule:read-outside", cmd);
   assert.equal(d("implementer", sh("cut -d/ -f1 a.txt")).decision, "approve");
+  // A quoted or escaped space inside a brace group does not hide the group: it stays unexpanded and unsafe.
+  for (const cmd of ['cat {README.md,/Users/u/Library/"Application Support"/x}', "cat {a,/x/b\\ c}", 'cat {a,/x/"b c"}']) assert.notEqual(d("implementer", sh(cmd)).decision, "approve", cmd);
+  // A part made of expanded brace words is never a local command: the whole-line spawn scans read the raw line.
+  assert.notEqual(d("implementer", sh("python3 .apm/tmp/run.py {claude,-p} hi")).decision, "approve");
   // AC-6: setup and the overseer keep asking.
   for (const role of ["setup", "overseer"]) assert.equal(d(role, sh(`cat ${bad}`)).decision, "pending", role);
 });

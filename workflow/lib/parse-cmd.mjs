@@ -86,7 +86,7 @@ function lex(src) {
         tokens.push({ op });
         i += op.length - 1;
       } else {
-        if (c === "{" ) flags.brace ||= /^\{[^}\s]*,[^}\s]*\}/.test(src.slice(i));
+        if (c === "{") flags.brace ||= /^\{[^}]*,[^}]*\}/.test(src.slice(i));
         add(c);
       }
     }
@@ -133,6 +133,7 @@ function simple(tokens) {
   const redirects = [];
   let hasSubstitution = false;
   let hasBrace = false;
+  let braced = false;
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
     if (t.op) {
@@ -153,14 +154,14 @@ function simple(tokens) {
     }
     // Brace expansion matters only for a word the shell would expand: it was flagged as unquoted by the lexer.
     const expanded = t.brace && !t.quoted && !t.sub ? expandBraces(t.word) : null;
-    if (expanded) words.push(...expanded);
+    if (expanded) { words.push(...expanded); braced = true; }
     else {
       hasBrace ||= t.brace;
       words.push(t.word);
     }
   }
   if (!words.length) return env.length ? { kind: "simple", words, env, redirects, hasSubstitution, hasBrace } : null;
-  return { kind: "simple", words, env, redirects, hasSubstitution, hasBrace };
+  return { kind: "simple", words, env, redirects, hasSubstitution, hasBrace, braced };
 }
 
 // Heredoc bodies are stdin text: cut them out before lexing, noting whether the delimiter was quoted (literal body).

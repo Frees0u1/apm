@@ -348,7 +348,7 @@ export function expandLoop(command) {
 }
 
 // A path the broker knows lies outside every readable directory: nothing in it expands (`$VAR`, `~user`).
-const knownOutside = (p, ctx) => !!ctx.worktree && !expands(p) && !(p.startsWith("~") && p !== "~" && !p.startsWith("~/")) && !readable(p, ctx);
+const knownOutside = (p, ctx) => !!ctx.worktree && p !== "/dev/null" && !expands(p) && !(p.startsWith("~") && p !== "~" && !p.startsWith("~/")) && !readable(p, ctx);
 const PLAIN_READS = /^(cat|head|tail|wc|ls|grep|rg|stat|file|diff|sort|cut|sed)$/;
 // A plain read (not git) whose path words include one known to lie outside every readable directory. Option words are
 // not paths here: only the words that do not start with `-`.
@@ -357,7 +357,8 @@ function outsideRead(words, ctx) {
   const cmd = words.join(" ");
   if (READ_UNSAFE.test(cmd) || SORT_WRITE.test(cmd)) return false;
   if (words[0] === "sed" && !sedPrint(words)) return false;
-  const plain = new Set(words.slice(1).filter((w) => !w.startsWith("-")));
+  // A one-character word after a short option (`cut -d /`, `sort -t /`) is that option's value, not a path.
+  const plain = new Set(words.slice(1).filter((w, i) => !w.startsWith("-") && !(w.length <= 1 && /^-[A-Za-z]$/.test(words[i]))));
   return pathWords(cmd, words).some((w) => plain.has(w) && knownOutside(w, ctx));
 }
 
@@ -377,7 +378,8 @@ export function unitsOf(req, ctx) {
       const args = words.slice(1).filter((w) => !w.startsWith("-"));
       const inScratch = (w) => !w.includes("~") && !expands(w) && inside(path.resolve(ctx.worktree, w), dirs.scratch);
       const media = !bad && !!dirs.scratch && args.length > 0 && (["mkdir", "rm"].includes(words[0]) ? args.every(inScratch) : ["cp", "mv"].includes(words[0]) && inScratch(args.at(-1)) && args.slice(0, -1).every((w) => readable(w, ctx)));
-      const local = !c && !media && isLocal(part, withoutWrappers(part.words), ctx);
+      // The whole-line text scans below read the raw line, which does not show the words a brace word expands to.
+      const local = !c && !media && !part.braced && isLocal(part, withoutWrappers(part.words), ctx);
       const outside = !bad && !!git && !c && !local && !media && outsideRead(words, ctx);
       return { kind: "command", words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), unsafe: (bad || !git) && !local };
     });
