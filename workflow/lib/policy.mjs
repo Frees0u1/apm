@@ -80,7 +80,7 @@ const TOOL_RULES = {
 };
 // Paseo's own state under ~/.paseo: its credentials, the daemon database, its launchers and agent records. Paseo also
 // creates the runs' worktrees there (~/.paseo/worktrees), and a deny rule wins over every allow, so a blanket
-// ~/.paseo/** deny would refuse a run its own files (#298): the state is named entry by entry instead. The broker's
+// ~/.paseo/** deny would refuse a run its own files: the state is named entry by entry instead. The broker's
 // Tier 0 check (rules.mjs) still guards everything under ~/.paseo but the worktrees.
 export const PASEO_STATE = [
   "local-credential", "cli-client-id", "daemon-keypair.json", "*.json*", "*.bak*", "*.log", "*.txt", "*.pid", "paseo.db*",
@@ -302,7 +302,7 @@ export function compile(config, role, provider, vars = {}) {
   const denyRaw = [...(provider === "agy" ? [...AGY_TIER0_DENY, ...(role === "overseer" ? [] : AGY_APPROVE_WORK_DENY)] : TIER0_TOOL_DENY), ...(provider === "agy" ? [] : Object.entries(TOOL_DENY).filter(([c]) => !known.includes(c)).flatMap(([, r]) => r)), ...apm.deny.map(apmRule)];
   // Claude Code and CodeBuddy match file writes (Write, MultiEdit, NotebookEdit) against Edit(path) rules and file reads
   // (Grep, Glob, LS) against Read(path) rules only: a path rule on another tool never matches and warns at every start
-  // (#380). Such a rule is dropped when its Edit or Read twin on the same path stays in the same list, so no protection is
+  // Such a rule is dropped when its Edit or Read twin on the same path stays in the same list, so no protection is
   // lost; without a twin it stays and validateRules flags it.
   const keptIn = (list) => (r) => {
     const twin = twinOf(r);
@@ -316,7 +316,7 @@ export function compile(config, role, provider, vars = {}) {
     else deny.push(f);
   }
   // A deny rule that covers the run's own worktree leaves the agent unable to read its files: refuse the launch
-  // rather than start an agent that can only report it is blocked (#298).
+  // rather than start an agent that can only report it is blocked.
   const covering = deny.filter((r) => denyCovers(r, vars.worktree, vars.home ?? os.homedir()));
   if (covering.length) problems.push(`deny rules cover the run's worktree ${vars.worktree}: ${covering.join(", ")}`);
   const wide = allow.filter(isWildcard);

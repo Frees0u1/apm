@@ -7,7 +7,7 @@
 //   backends: { [kind]: backend }   launcher backends (backend.mjs); runs are reconciled by the backend of their kind
 //   launcher: { backend, build(job, decision, run) -> { prompt, cwd, title } } | null
 //                                    null: the engine admits ready work but starts nothing; it queues a `ready` signal
-//                                    for the overseer instead (only when a slot is free, #138)
+//                                    for the overseer instead (only when a slot is free)
 //   publisher: async (run) -> { published: true, ... } | null   (publisher.mjs; without one, reports stay `reported` and
 //                                    are routed as they are)
 //   store: the ConfigStore (runtime layer: pauses, holds, deferrals) | null
@@ -215,8 +215,8 @@ export async function publish(engine, runs) {
   return out;
 }
 
-// A Working issue on GitHub that no implementer or planner run of the registry covers (a v1 orphan, such as #88 or
-// #109 when v2 was installed, or a label set by hand) is adopted as one lost implementer run. It is never retried
+// A Working issue on GitHub that no implementer or planner run of the registry covers (a v1 orphan left from before v2
+// was installed, or a label set by hand) is adopted as one lost implementer run. It is never retried
 // by itself: routing puts it to the overseer as a decision, because the work may no longer be wanted. Returns the runs.
 export function adoptOrphans(engine, snap, runsList) {
   if (!snap) return [];
@@ -617,7 +617,7 @@ async function sendToBound(engine, record, job, b, prior, backend) {
   const usable = agent && (await sessionModeMatches(backend, { ...record, backend: prior }, agent) || await alignMode(engine, backend, { ...record, backend: prior }));
   if (!usable) return { unusable: live.why ?? "its permission mode could not be switched to the role's policy" };
   // Every turn runs under the role's policy as compiled now: the worktree's provider settings are written again before
-  // the turn is sent, so a policy fix reaches a bound session without a new agent (#298). A policy that does not
+  // the turn is sent, so a policy fix reaches a bound session without a new agent. A policy that does not
   // compile fails the turn rather than send it under stale rules.
   const confined = confineWorktree(engine.config, record, b.worktree);
   if (confined?.problems?.length) return transition(engine.dir, record.run, "failed", { note: `confinement failed: ${confined.problems.join("; ")}` }, engine.now());
@@ -749,7 +749,7 @@ export function openTarget(job, snap, config) {
 }
 
 // 4. Fill capacity: route's jobs first, then ready work. Each job passes admit(); admitted ones are launched, or, with no
-// launcher, announced once as a `ready` signal. Work refused for capacity is never announced (#138). Without a
+// launcher, announced once as a `ready` signal. Work refused for capacity is never announced. Without a
 // launcher a queued job stays queued (and keeps its slot) until a run for it exists, so an ignored signal loses nothing.
 export async function fill(engine, jobs, snap) {
   const out = { started: [], admitted: [], refused: [], dropped: [] };
@@ -986,7 +986,7 @@ export async function promoteBacklog(engine, snap, filled = null) {
 // again when no implementer was ever bound to it. One job per
 // signal: none while an implementer run on the target was admitted at or after the signal. The target is the PR or its
 // issue: one session works an issue, so a reply that resumed the issue (a run with no PR in its ref) also answered the
-// PR's feedback, and must not start a second turn on it (#298). An approval starts nothing:
+// PR's feedback, and must not start a second turn on it. An approval starts nothing:
 // the engine's merge step reads it (merge.mjs). `/reject` starts nothing; it stays a GitHub signal for the maintainer.
 export function maintainerJobs(engine, snap, runsList = []) {
   if (!snap || !engine.gh) return [];
