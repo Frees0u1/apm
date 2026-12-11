@@ -147,7 +147,7 @@ export function makePublisher({ config, gh, backends = {} }) {
     const body = commentBody(run.delivery?.text || "", { ...report, run: run.run });
     const strict = extractReport(body);
     if (strict.errors.length) throw new Error(`run ${run.run}: the comment would not parse: ${strict.errors.join("; ")}`);
-    const planned = run.role === "planner" && report.status === "planned" ? extractPlan(body, planOptions(config)) : null;
+    const planned = run.role === "planner" && report.status === "planned" ? extractPlan(body, planOptions(config, { issueType: run.issueType })) : null;
     if (planned && !planned.plan) throw new Error(`run ${run.run}: invalid plan: ${planned.errors.join("; ")}`);
     const target = targetOf(run);
     const out = { published: true, target, comment: null, verdict: null, archived: false };

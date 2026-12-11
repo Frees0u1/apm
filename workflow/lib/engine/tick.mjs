@@ -25,7 +25,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { conditionMet } from "../config/runtime.mjs";
-import { backlogCandidates, hasManualLabel, isMaintainer, isSignalItem, issueFromBranch, marker, pickIssue, STATES } from "../protocol.mjs";
+import { backlogCandidates, hasManualLabel, isMaintainer, isSignalItem, issueFromBranch, marker, pickIssue, STATES, typeOf } from "../protocol.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
 import { formatLine, pidAlive, routeOf } from "../report.mjs";
 import { scan, signalKeys, signalOpts, summarize } from "../status.mjs";
@@ -521,6 +521,13 @@ export async function launch(engine, job, decision, snap = null) {
   createRun(engine.dir, record, now);
   transition(engine.dir, record.run, "starting", {}, now);
   const targetPr = job.pr ? snap?.prs.find((pr) => pr.number === job.pr) : null;
+  // A planner's issue type comes from the snapshot, whichever path built the job (a re-plan after a question, a retry,
+  // a hand-off, `apm-flow start`), so the Bug rule on `check` applies to every planner run.
+  if (job.role === "planner" && job.issue) {
+    const issueType = job.issueType ?? typeOf(snap?.issues.find((i) => i.number === job.issue) ?? {}) ?? null;
+    job = { ...job, issueType };
+    if (issueType) record = updateRun(engine.dir, record.run, { issueType }, now);
+  }
   if (targetPr) record = updateRun(engine.dir, record.run, { targetHead: targetPr.headRefOid ?? null }, now);
   // A reviewer reviews its PR's first head (reviews.mjs), named by its slot of the plan.
   if (job.review) record = updateRun(engine.dir, record.run, { review: job.review, targetHead: job.review.head ?? record.targetHead ?? null }, now);

@@ -213,7 +213,7 @@ The kit components use these tokens at the values they rendered before. Values o
 
 - `layout.compact` is true below 600px wide (host breakpoints xs/sm). Two modes are enough:
   - **Wide (≥600)**: the board scrolls horizontally, and columns sit side by side.
-  - **Compact (<600)**: one column at a time, picked from a horizontally scrolling pill row. Cards are full width, refresh is pull-to-refresh (`RefreshControl`, as in pr-views), and the toolbar loses the repo link and the Refresh button.
+  - **Compact (<600)**: one column at a time, picked from a horizontally scrolling pill row. Cards are full width, refresh is pull-to-refresh (`RefreshControl`, as in pr-views), and the toolbar loses New request (the floating button replaces it) and the Refresh button.
 - `layout.platform === "web"` is the only place drag and drop exists (HTML5 DnD). On iOS and Android the Move control is the only way to move a card. It is visible on every platform, so the two are equal entry points.
 - Do not rely on hover. Hover may add a `surface2` background to quiet buttons on web (`({ hovered, pressed })` style function), but nothing is revealed only on hover.
 
@@ -282,6 +282,8 @@ On native the animated view animates only `transform`; hover and focus are plain
 | `Banner`, `InlineError` | `text`, `onRetry` (`Banner` also takes children) | Errors. They come in with `glide` (`useEnter` with `appear`); under reduce motion they only fade |
 | `Chip` / `Pill` | `label`, `dot` (state color), `check`, `count` (tabular), `selected` | A tag, filter or status; `radius.pill`, `caption` type |
 | `Segmented` | `options`, `value`, `onChange`, `a11y` | One of a few. Equal-width `tab`s in a `tablist`, selected state, an indicator that slides on `snap` |
+| `Tabs` | `options` (`value`, `label`, `count`), `value` (or null), `onChange`, `a11y` | The board's views as underline tabs: variable-width `tab`s in a `tablist`, a 2px ink that slides on `snap`, a `CountBadge` for a count above 0 |
+| `CountBadge` | `count` | A filled caption badge that pops on `pop` when the number changes while shown |
 | `Card` | `outlined` | The card surface: `surface1`, `radius.card`, a `space[3]` padding |
 | `Skeleton` | `h`, `r` | A grey placeholder block |
 | `Sheet` | `title`, `open`, `onOpenChange` | The one way to open a host Modal; it re-provides `useUi()` |
@@ -292,18 +294,15 @@ On native the animated view animates only `transform`; hover and focus are plain
 
 ### 2.1 Shell
 
-Below the host header there is one toolbar row and then content. The toolbar is 48px tall on wide and 52px on compact, has 16/12 horizontal padding, and a 1px `border` bottom divider.
+Below the host header there is one toolbar and then content. The toolbar has 16/12 horizontal padding and a 1px `border` bottom divider. It has two rows: the title row (56px tall on wide, 52 on compact) and the view tabs under it.
 
-- **Left: segmented control `Tasks | Reviews 3`.**
-  - Track is `surface2`, radius 8, padding 2.
-  - Segments are 28px tall (36 on compact), 13/500 `foregroundMuted`.
-  - Active segment: `surface0` fill, 1px `border`, 13/600 `foreground`.
-  - The number on Reviews is the count of **To review** PRs I can act on (all design reviews; code reviews except my own PRs in a repository with no approve comment). It is the one number worth carrying across views because it means "someone is waiting on me". It is 13/500 muted and hidden at 0.
-- **Right:**
-  - `owner/name ↗`, 12 muted, wide only. It opens the repo and shows which repo this is.
-  - **Refresh** (`RefreshCw` 16, icon button 32/40). While a refetch runs, the icon is replaced by a small `ActivityIndicator` in `foregroundMuted`.
-  - **Settings** (`Settings` 16). When Settings is open, this button shows `surface2` fill with `foreground` color and `aria-pressed`, and no segment is selected.
-- **Why Settings is a button, not a third segment:** the coordinator asked for tabs "Tasks, Reviews, Settings", and all three are still reachable with those labels. Settings is visited once and the boards daily, so a peer segment would give a rare action the same weight as the two boards. If a third segment is preferred, the rest of this spec still holds.
+- **Title row, left:** the brand tile, then the repository name in the `heading` role (20/600) when one repository is configured, or `N repos` (same role, the names in its accessible label) when there are several.
+- **Title row, right:** Live (a dot, with the word on wide), the **engine chip** (9.2, one repository only), the Requests indicator, **New request** (wide), **Refresh** (wide, `RefreshCw` 16, icon button 32/40; while a refetch runs the icon becomes a small `ActivityIndicator`) and **Settings** (`Settings` 16; when open it shows `surface2` fill with `foreground` color and `aria-pressed`, and no tab is selected). #299 moves the gear to the sub-bar.
+- **Engine chip placement:** with one repository the chip is here and not in the lane header, so the engine shows once; with several repositories each lane header keeps its chip. On compact the toolbar chip shrinks to its status dot and keeps its full accessible label.
+- **View tabs** (`Tabs`, 1.7): `Reviews 3 | Tasks | Stats | APM`, 14/500, `foregroundMuted`, the chosen one `foreground`. Each tab is 36 tall (40 on compact) and as wide as its text plus 12 padding. A 2px `foreground` ink under the chosen tab slides to the next on `snap` (transforms only; the first placement and reduce motion land at once). The row is a `tablist`, each tab a `tab` with its selected state, and keyboard focus shows the `Press` ring. On web the chosen tab (the first when none is chosen) is the row's one Tab stop, and Left, Right, Home and End move focus and choose the tab (`tabStep`, wrapping at the ends).
+- **Reviews count:** the number of **To review** PRs I can act on (all design reviews; code reviews except my own PRs in a repository with no approve comment). It is a `CountBadge` (caption 11/600, `foreground` fill, `surface0` text, radius pill) that pops on `pop` only when the number changes while it is shown (not on mount, not when it appears from or drops to 0, never under reduce motion). Hidden at 0.
+- **View switch:** the view state changes on press; the incoming view then enters with opacity and a 16px `translateX` on `flow` from the side of the chosen tab (`viewDirection`: from the right when the new tab is to the right of the old one). The settings page, which is not a tab, only fades in. Enter-only: the old view is gone at once, so a heavy board never renders twice. Under reduce motion the view lands at once.
+- **Why Settings is a button, not a tab:** Settings is visited once and the boards daily, so a peer tab would give a rare action the same weight as the boards.
 - **Not configured:** the toolbar is hidden and onboarding fills the screen (2.4.1).
 
 ### 2.2 Tasks
@@ -640,6 +639,8 @@ Entry is `Animated.spring` with the stiffness and damping above (mass 1). Exit i
 - `usePresence(items, keyOf, loading, scope)` returns `{ shown, gone }`: the current cards plus the removed ones kept (leaving) until `gone(key)`. One entry per key, so a card moved and refetched is never shown twice, and a card that returns stops leaving. `mergePresence`, `dropLeaving`, `staggerDelay` and `slideFrom` are the pure parts, tested in `test/motion.test.ts`.
 - `useFlowScroll(reduceMotion)` returns `{ scrollTo(view, x, from), notify(x) }`: scrolls a horizontal ScrollView on `flow`. Call `notify` from the view's `onScroll`: an offset the spring did not just write means the user scrolled, and the spring stops so it never pulls the view back.
 - `useAnimatedNumber(value, reduceMotion)` returns the integer to show; it eases with `pop` (so it may overshoot by one and settle). It drives rendered text, so it uses the JS driver.
+- `useViewEnter(viewKey, order, reduceMotion)` returns an animated style for the view area: when `viewKey` changes it enters with opacity and a `VIEW_SHIFT` (16px) `translateX` on `flow`, from the side `viewDirection(order, from, to)` gives (0 for a key outside `order`, such as the settings page). The first render does not animate.
+- `useCountPop(value, reduceMotion)` returns a scale style that pops from 1.2 on `pop` when `countPops(prev, next, reduceMotion)` says so: the number changed while shown, not on mount, not from or to 0, never under reduce motion.
 - `useReduceMotion()` is the one subscription to `AccessibilityInfo`. `ApmScreen` calls it once and shares it as `useUi().reduceMotion`; `RunningRing`, `Draggable` and any surface read it from there.
 
 **Interruption.** Each helper drives one `Animated.Value`, and a new animation starts from the value's current position (Animated stops the running one), so a press released early or a panel closed mid-entry reverses from where it is and never jumps.
@@ -1161,16 +1162,16 @@ The engine's status panel, specified in [architecture-v2/06](architecture-v2/06-
 
 ### 9.1 Where it lives
 
-- A fourth toolbar segment, **APM**, after Stats. It opens the panel on the repository last shown (the first one at first), with a repository picker as in Stats (8.2).
-- The lane header's chip is the **engine chip** (9.2); pressing it opens the panel on that repository, Status tab.
+- A fourth toolbar tab, **APM**, after Stats. It opens the panel on the repository last shown (the first one at first), with a repository picker as in Stats (8.2).
+- The **engine chip** (9.2) sits in the toolbar with one repository, and in each lane header with several; pressing it opens the panel on that repository, Status tab.
 - Tabs `Status | Settings` as a segmented control under the toolbar (32 high, hit area 44 on touch). The board's gear is labeled **Board settings** so it cannot be confused with the Settings tab, which holds the repository's run configuration on this host.
 - Wide: max width 1120; Status has a flexible main column (Waits on you, Runs, Promoted from Backlog) and a 340 px side column (Engine, Capacity, Providers, Runtime, Overseer, Recent activity), 20 px apart. The engine error and failed preflight checks are banners above both columns. Compact: one column, Waits on you first, then Engine, then the rest; Runs as two-line rows; the confirm and override dialogs are bottom sheets.
 
 ### 9.2 The engine chip
 
-One outlined pressable (1px `border`, radius 6, 28 high, 32 on compact, `surface0`): `[icon] State · profile | N runs · M wait`.
+One outlined pill (a `Press`, 1px `border`, `radius.pill`, 28 high, 32 on compact, `surface0`): `[dot] State · profile | N runs · M wait`. In the toolbar on compact it is the dot alone.
 
-- **State:** icon at 14 and word at 12/600 in the state's color, from the same rules as the panel header (9.3): Running (`Activity`, success), Paused (`CirclePause`, warning), Paused (quota) (`CirclePause`, warning), Stopped (`CircleStop`, muted), Error (`AlertCircle`, danger), Overseer missing (`UserX`, warning), Not set up (`CircleHelp`, muted).
+- **State:** an 8px dot and the word at 12/600 in the state's color, from the same rules as the panel header (9.3): Running (success), Paused (warning), Paused (quota) (warning), Stopped (muted), Error (danger), Overseer missing (warning), Not set up (muted).
 - **Profile** (wide only), 12/500 muted.
 - **Counts:** runs that are queued, starting, running or waiting, then the items in Waits on you in `statusDanger` text (left out at 0).
 - Loading: a `surface2` block. Unreadable: `Status unavailable` with `AlertCircle`, muted, still pressable. The lane and its cards never depend on it.
