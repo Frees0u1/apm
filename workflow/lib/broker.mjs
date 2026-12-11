@@ -270,7 +270,8 @@ function spawnsAgent(cmd) {
 // A provider CLI asked only for its version or help: the bare provider name and exactly one such argument. A path
 // (`./codex`) or a package runner (`npx codex`) is not this form: it may be any binary, or one that is downloaded.
 const PROVIDER_NAME = /^(?:claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)$/;
-const PROVIDER_INFO_ARG = /^(?:--version|-V|version|--help|-h|help)$/;
+// Option forms only: a bare `help` or `version` is a prompt or a directory for most of these CLIs (`claude help`, `opencode help`).
+const PROVIDER_INFO_ARG = /^(?:--version|-V|--help|-h)$/;
 const providerInfoQuery = (words) => words.length === 2 && PROVIDER_NAME.test(words[0]) && PROVIDER_INFO_ARG.test(words[1]);
 
 function classifyPart(part, ctx) {
