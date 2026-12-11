@@ -1810,3 +1810,46 @@ test("resume: one run's backend error does not stall its siblings, and a failed 
   assert.equal(runs.readRun(dir, e.run).state, "running");
   mem.send = realSend;
 });
+
+test("tick: the merge queue record is written on every path (normal, rate limited, paused) and never on a dry run (#409)", async (t) => {
+  const H = "a".repeat(40);
+  const pr = { ...bare(30, 12), headRefOid: H, labels: [{ name: "PendingReview" }], reviewItems: [{ login: "alice", approved: true, changes: false, commit: H, at: "2026-12-06T09:00:00Z", bot: false }] };
+  const file = (dir) => path.join(dir, "merge-queue.json");
+  const read = (dir) => JSON.parse(fs.readFileSync(file(dir), "utf8"));
+  // Normal pass: the PR waits for its verdict/checks; its entry is there with the snapshot's date.
+  const a = setup(t, { issues: [issue(12, ["PendingReview"])], prs: [pr] });
+  await tick(a.engine);
+  assert.deepEqual(read(a.dir).prs.map((e) => [e.pr, e.approvedBy]), [[30, "alice"]]);
+  assert.equal(read(a.dir).snapshotAt, a.snapshot.at);
+  // Rate limited: the merge step is skipped, the record is still written from the snapshot on disk, and says why.
+  const b = setup(t, { issues: [issue(12, ["PendingReview"])], prs: [pr] });
+  b.engine.github = { refresh: () => { throw new Error("API rate limit exceeded"); } };
+  await tick(b.engine);
+  assert.match(read(b.dir).paused, /^GitHub rate limited until /);
+  assert.equal(read(b.dir).prs.length, 1);
+  // A dry run writes nothing.
+  const c = setup(t, { issues: [issue(12, ["PendingReview"])], prs: [pr] });
+  c.engine.dryRun = true;
+  await tick(c.engine);
+  assert.equal(fs.existsSync(file(c.dir)), false);
+  // No snapshot at all: an empty record with no snapshot date.
+  const d = setup(t);
+  fs.rmSync(path.join(d.dir, "snapshot.json"));
+  d.engine.github = null;
+  await tick(d.engine);
+  assert.deepEqual([read(d.dir).prs, read(d.dir).snapshotAt], [[], null]);
+});
+
+test("tick: under a dispatch-wide pause the merge queue still records, and says why nothing merges (#409)", async (t) => {
+  const H = "a".repeat(40);
+  const pr = { ...bare(30, 12), headRefOid: H, labels: [{ name: "PendingReview" }], reviewItems: [{ login: "alice", approved: true, changes: false, commit: H, at: "2026-12-06T09:00:00Z", bot: false }], statusCheckRollup: [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS" }] };
+  const { dir, engine } = setup(t, { issues: [issue(12, ["PendingReview"])], prs: [pr] });
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-mq-home-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  engine.store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
+  pauseCmd(engine.store, { by: "alice", reason: "freeze", now: true });
+  await tick(engine);
+  const q = JSON.parse(fs.readFileSync(path.join(dir, "merge-queue.json"), "utf8"));
+  assert.ok(q.paused);
+  assert.deepEqual(q.prs.map((e) => [e.pr, e.stage, e.needsYou]), [[30, "held", false]]);
+});

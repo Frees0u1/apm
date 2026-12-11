@@ -11,6 +11,7 @@ import { allParticipatingTargets, parseTarget } from "../providers.mjs";
 import { capacityFor } from "./admit.mjs";
 import { handoffTargets } from "./control.mjs";
 import { openDecisions } from "./decisions.mjs";
+import { readMergeQueue, recentMerges } from "./merge.mjs";
 import { readStalls } from "./stalls.mjs";
 import { readNarrative, readWatch, reportRates } from "./watch.mjs";
 import { pendingReviewJobs } from "./delivery.mjs";
@@ -129,6 +130,7 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
     .filter((p) => !p.isDraft && names(p).includes(VERDICT_LABELS.pass) && p.reviewDecision !== "APPROVED")
     .map((p) => ({ pr: p.number, title: p.title ?? null, head: p.headRefOid ? p.headRefOid.slice(0, 7) : null }));
 
+  const queue = readMergeQueue(dir);
   const active = activeByRole(runs);
   const capacity = [...new Set([...CAPACITY_ROLES, ...Object.keys(active)])].map((role) => ({ role, active: active[role] || 0, max: capacityFor(config, role) }));
   const recent = runs.filter((r) => ownsTarget(r) || attentionRuns([r]).length || now - Date.parse(r.times?.updated || r.times?.admitted) < RECENT_MS);
@@ -158,6 +160,7 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
     permissions,
     noVerdict,
     toApprove,
+    mergeQueue: queue ? { ...queue, merged: recentMerges(dir, now) } : null,
     runs: recent.reverse().map((r) => slimRun(r, { config, dir, now: () => now })),
     attention: attentionRuns(runs).length,
     capacity,

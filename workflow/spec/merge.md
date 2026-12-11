@@ -43,6 +43,31 @@ In this order, each step tried once; a step that fails is a leftover named in th
 
 Anything that should follow a merge (upgrading the machine that runs the kit, a deploy) subscribes to `merged` events; it is not part of the merge. The APM repository's [maintainer checklist](../../.github/apm/post-merge.md) lists the upgrade steps a maintainer runs by hand until such a flow exists. `commands.deploy` is kept for that flow; the engine never runs it.
 
+## 3a. The merge queue record
+
+Every tick, on every path (a normal pass, a dispatch-wide pause, a tick that finished a merge cleanup, GitHub rate limiting; never on a dry run), the engine writes `merge-queue.json` in the state directory after the merge step: `{ v: 1, at, snapshotAt, paused, prs: [...] }`. It is built from the snapshot and the engine's own files and calls nothing on GitHub (for a PR whose snapshot comments are partial it reuses the items the merge step already read). `snapshotAt` is the date of the snapshot it judged (`null` without one); `paused` is the reason nothing merges (a dispatch-wide pause, `GitHub rate limited until <time>`) or `null`. `apm-flow engine panel --json` (`mergeQueue`, plus `merged`: the `merged` events of the last 15 minutes as `{ pr, issue, sha, at }`) and `apm-flow status` (a "Merge queue" section, and `mergeQueue` in `--json`) show it from the file.
+
+One entry per open, non-draft PR without the `Manual` label (on the PR or its issue) that is in `PendingReview` or has a maintainer approval: `{ pr, issue, title, head, approvedHead, approvedBy, stage, why, clears, needsYou, attempts, until }`. `approvedHead` is the commit of the newest maintainer approval that no later change request on that commit takes back; when it is not `head`, the approval is stale.
+
+Stages (first match wins): `merging` (a `merges.json` record `merging` or `merged` on this head, or a merge finished this tick); `refused` (GitHub refused this head); `backing-off` (a transient failure, `attempts` of `MERGE_ATTEMPTS` and `until`); `stale-approval` (approved only an older commit); `awaiting-approval`; `waiting` (checks pending or not registered yet, the implementer in a turn or with events waiting, a verifier still running); `held` (any other gate failure, a runtime hold, a pause); `next` (the gate passes and nothing holds it: it merges when its turn comes, one merge per tick).
+
+`why` is the gate's reason and `clears` what ends the hold, by a stable hold code (`needsYou` is true for `blocked`, `verifier-needs-user` and a refused stand-alone PR):
+
+| Code | Clears when | Needs you |
+|---|---|---|
+| `no-head`, `draft`, `fork`, `base`, `manual` | the PR has a head, is ready for review, targets the default branch, loses `Manual` (a fork's PR is merged by hand) | no |
+| `blocked` | the maintainer answers the blocker | yes |
+| `working` | the implementer hands over | no |
+| `no-approval` | a maintainer approves this head | no |
+| `later-words` | the implementer answers the maintainer's words after the approval | no |
+| `verifier-fail`, `checks-red` | the implementer pushes a fix | no |
+| `verifier-needs-user` | the maintainer answers the verifier | yes |
+| `checks-pending`, `no-checks` | the checks finish or register | no |
+| `runtime-hold`, `paused` | the hold is lifted, dispatch resumes | no |
+| `implementer-turn`, `implementer-inbox`, `verifier-running` | the turn ends, the events are handled, the verifier reports | no |
+| `backoff` | the back-off ends | no |
+| `refused` | the branch is updated and the new head approved | stand-alone PR only |
+
 ## 4. What an approval authorizes
 
 A maintainer's approval of a PR's head authorizes the engine to merge that commit and clean up after it, nothing else: no change to the branch, no deploy, no change to repository settings, labels or workflows, no other PR. Tier 0 ([permissions.md](permissions.md)) forbids every agent to run `gh pr merge`, the merge API or `apm-flow merge`, and to push to the default branch, whatever its policy or grants; only the engine process merges.
