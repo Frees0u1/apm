@@ -49,7 +49,7 @@ export const MANIFEST = {
   overseer: e(["state"], OVERSEER, { start: e(["state", "gh-read"], OVERSEER), checkpoint: read, status: read, watch: read, say: e(["state"], OVERSEER) }),
   start: e(["state"], OVERSEER),
   admit: read,
-  decide: e(["state"], OVERSEER, { list: read, recommend: e(["state"], OVERSEER) }),
+  decide: e(["state"], OVERSEER, { list: read, show: read, recommend: e(["state"], OVERSEER) }),
   engine: e(["read"], ALL, { tick: e(["state", "gh-read"], OVERSEER), ack: e(["state"], OVERSEER), cancel: admin, retry: admin, handoff: admin, permission: admin }),
   // The engine merges; by hand only the maintainer (Tier 0 denies it to every agent).
   merge: e(["gh-read", "gh-write"], NONE),

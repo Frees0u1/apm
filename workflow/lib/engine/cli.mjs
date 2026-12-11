@@ -100,14 +100,24 @@ export function formatEngineStatus(dir, runs, now = Date.now()) {
   return lines.join("\n");
 }
 
-export function formatDecisions(dir, { all = false } = {}) {
-  const ds = all ? allDecisions(dir) : openDecisions(dir);
-  if (!ds.length) return all ? "no decision requests" : "no open decision requests";
-  return ds.map((d) => (d.status === "open" ? describeDecision(d) : d.status === "dismissed"
+export function formatDecision(d) {
+  return d.status === "open" ? describeDecision(d) : d.status === "dismissed"
     ? `${d.id} dismissed: ${d.dismissed?.reason ?? "resolved"} · ${d.question}`
     : d.status === "superseded"
     ? `${d.id} superseded by ${d.supersededBy} · ${d.question}`
-    : `${d.id} ${d.status}: ${d.answer?.option}${d.answer?.note ? ` (${d.answer.note})` : ""} by ${d.answer?.by ?? "-"} · ${d.question}`)).join("\n");
+    : `${d.id} ${d.status}: ${d.answer?.option}${d.answer?.note ? ` (${d.answer.note})` : ""} by ${d.answer?.by ?? "-"} · ${d.question}`;
+}
+
+export function formatDecisions(dir, { all = false } = {}) {
+  const ds = all ? allDecisions(dir) : openDecisions(dir);
+  if (!ds.length) return all ? "no decision requests" : "no open decision requests";
+  return ds.map(formatDecision).join("\n");
+}
+
+// One line per pending permission request, newest first.
+export function formatAsks(asks) {
+  if (!asks.length) return "no pending permission requests";
+  return asks.map((a) => `${a.run} ${a.request} ${a.role} · ${a.subject ?? "-"} · rule ${a.rule ?? "-"} · since ${a.at ?? "-"}`).join("\n");
 }
 
 export { ACTIVE_STATES };
