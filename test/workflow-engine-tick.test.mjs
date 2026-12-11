@@ -1912,3 +1912,87 @@ test("tick: a CONFLICTING PR gets one sync-main per (PR head, default-branch hea
   implementers.editBinding(dir, 12, (b) => ({ ...b, turn: null, stall: { reason: "x", at: new Date(engine.now()).toISOString() } }));
   assert.deepEqual(conflictEvents(engine, snapOf([prOf()], "e".repeat(40))), []);
 });
+
+// One start hold for a verifier and a reviewer on every start path.
+const reviewable = (number, issueNo) => ({ ...bare(number, issueNo), labels: [{ name: "PendingReview" }] });
+const holdSetup = (t) => {
+  const s = setup(t, { issues: [issue(12, ["PendingReview"])], prs: [reviewable(30, 12)] });
+  implementers.bindAgent(s.dir, 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", model: "opus", pr: 30 }, "test", s.engine.now());
+  return s;
+};
+const reviewerJob = { role: "reviewer", issue: 12, pr: 30, cause: "review:pr-30:0", attempt: 1, review: { focus: "x", paths: [], head: "f".repeat(40), slot: 0 } };
+const reviewerIntent = { provider: "claude", model: "", thinking: null, permission: { mode: "plan" }, paseo: { provider: "claude", model: "", thinking: null } };
+const syncEvent = { key: "sync-main:x", kind: "sync-main", head: "f".repeat(40), source: "engine", pr: 30, text: "sync" };
+
+test("start hold: a sync-main event waiting for the implementer keeps the verifier and the reviewer queued; they start once its turn is over (#521)", async (t) => {
+  const { dir, engine, advance } = holdSetup(t);
+  implementers.postEvent(dir, 12, syncEvent, engine.now());
+  // A stalled binding keeps its event waiting (no turn is sent), so the hold stays visible across the tick.
+  implementers.editBinding(dir, 12, (b) => ({ ...b, stall: { reason: "x", at: new Date(engine.now()).toISOString() } }));
+  enqueueJobs(dir, [{ role: "verifier", issue: 12, pr: 30, cause: "x" }, reviewerJob], engine.now());
+  const t1 = await tick(engine);
+  assert.deepEqual(t1.errors, []);
+  assert.deepEqual(runs.listRuns(dir).filter((r) => ["verifier", "reviewer"].includes(r.role)), [], "no verifier or reviewer starts beside the implementer's waiting event");
+  assert.equal(readQueue(dir).length, 2);
+  assert.ok(readQueue(dir).every((q) => /implementer of #12/.test(q.reasons?.[0] ?? "")), "each job keeps its hold reason");
+  implementers.editBinding(dir, 12, (b) => ({ ...b, inbox: [], stall: null }));
+  advance(30_000);
+  await tick(engine);
+  const started = runs.listRuns(dir).map((r) => r.role);
+  assert.ok(started.includes("reviewer"), "the reviewer starts once the implementer has no turn and an empty inbox");
+  assert.ok(started.includes("verifier"));
+});
+
+test("start hold: a PR the snapshot shows CONFLICTING or red holds a reviewer before the event is posted (#521)", async (t) => {
+  const { engine } = holdSetup(t);
+  const { startHold } = await import("../workflow/lib/engine/delivery.mjs");
+  const snap = (pr) => ({ issues: [issue(12, ["PendingReview"])], prs: [{ ...reviewable(30, 12), ...pr }] });
+  assert.match(startHold(engine, snap({ mergeable: "CONFLICTING" }), reviewerJob).why, /conflicts/);
+  assert.match(startHold(engine, snap({ checkState: "FAILURE" }), reviewerJob).why, /CI is red/);
+  assert.equal(startHold(engine, snap({ checkState: "FAILURE" }), { role: "verifier", pr: 30 }).red, true);
+  assert.equal(startHold(engine, snap({}), reviewerJob), null);
+});
+
+test("start hold: a held reviewer's create intent stays starting, and a suspended one is not re-created (#521)", async (t) => {
+  const { dir, mem, engine, advance } = holdSetup(t);
+  implementers.postEvent(dir, 12, syncEvent, engine.now());
+  const mk = (id) => runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "reviewer", provider: "claude", run: id }, engine.now()), engine.now());
+  const a = mk("rv-start");
+  runs.transition(dir, a.run, "starting", { backend: { kind: "memory" }, startIntent: { job: reviewerJob, decision: reviewerIntent } }, engine.now());
+  const b = mk("rv-susp");
+  runs.transition(dir, b.run, "starting", { startIntent: { job: reviewerJob, decision: reviewerIntent } }, engine.now());
+  runs.transition(dir, b.run, "suspended", { backend: { kind: "memory" }, suspension: { pool: "claude", failures: 1 } }, engine.now());
+  advance(60_000);
+  await tick(engine);
+  const startRun = runs.readRun(dir, a.run);
+  assert.equal(startRun.state, "starting");
+  assert.match(startRun.note, /^waiting: the implementer of #12/);
+  assert.equal(runs.readRun(dir, b.run).state, "suspended");
+  assert.equal([...mem.agents.values()].filter((x) => ["rv-start", "rv-susp"].includes(x.labels?.["apm.run"])).length, 0);
+});
+
+test("run.confine names the role whose profile the implementer's turn replaced (#521)", async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])], prs: [bare(55, 12)] });
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-wt-"));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd });
+  fs.mkdirSync(path.join(base, "primary"));
+  git(path.join(base, "primary"), "init", "-q");
+  git(path.join(base, "primary"), "commit", "-q", "--allow-empty", "-m", "x");
+  const wt = path.join(base, "wt");
+  git(path.join(base, "primary"), "worktree", "add", "-q", "-b", "agent/issue-12", wt);
+  engine.launcher.build = () => ({ prompt: "work", cwd: wt, worktreeKey: "issue-12", title: "Fix it" });
+  enqueueJobs(dir, [{ role: "implementer", issue: 12, phase: "implement" }], engine.now());
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "needs-user", next: "maintainer", needs: "review" }), new Date(engine.now()).toISOString());
+  await tick(engine);
+  // A reviewer's compiled profile is in the shared worktree file now.
+  const file = path.join(wt, ".claude", "settings.local.json");
+  const reviewer = compile(engine.config, "reviewer", "claude", placeholderValues(engine.config, wt)).settings.permissions;
+  fs.writeFileSync(file, JSON.stringify({ permissions: { allow: reviewer.allow, deny: reviewer.deny } }));
+  enqueueJobs(dir, [{ role: "implementer", issue: 12, pr: 55, phase: "revise" }], engine.now());
+  await tick(engine);
+  assert.deepEqual(readEvents(dir).filter((e) => e.kind === "run.confine" && e.replaced).map((e) => e.replaced), ["reviewer"]);
+  const implementer = compile(engine.config, "implementer", "claude", placeholderValues(engine.config, wt)).settings.permissions;
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).permissions.deny, implementer.deny);
+});
