@@ -181,7 +181,9 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   }, [highlight]);
   // Screen params from a notification or the command center: issue (+repo), preview, requests, compose.
   const paramKey = JSON.stringify(params ?? {});
+  // A navigation command from outside: showIssue also invalidates a query, which must not run during render, so this stays an effect.
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- applies a one-shot navigation command (params) that arrives from outside; it cannot be derived from state
     if (params?.issue && params.repo) showIssue(params.repo, Number(params.issue));
     if (params?.preview) setCompose((x) => ({ ...x, preview: { id: params.preview!, nonce: (x.preview?.nonce ?? 0) + 1 } }));
     else if (params?.requests) setCompose((x) => ({ ...x, list: x.list + 1 }));
@@ -319,17 +321,15 @@ function RepoEngineSub({ repo, onUpdate }: { repo: string; onUpdate(repo: string
 function RepoEnginesProvider({ repos, children }: { repos: string[]; children: ReactNode }) {
   const [map, setMap] = useState<Map<string, RepoEngineSnapshot>>(() => new Map());
   const repoKey = repos.map((r) => r.toLowerCase()).join("\0");
-  useEffect(() => {
-    const keep = new Set(repoKey ? repoKey.split("\0") : []);
-    setMap((prev) => {
-      let stale = false;
-      for (const k of prev.keys()) if (!keep.has(k)) { stale = true; break; }
-      if (!stale) return prev;
-      const next = new Map<string, RepoEngineSnapshot>();
-      for (const [k, v] of prev) if (keep.has(k)) next.set(k, v);
-      return next;
-    });
-  }, [repoKey]);
+  // Snapshots of repositories that left the list are dropped (adjusted during render).
+  const keep = new Set(repoKey ? repoKey.split("\0") : []);
+  let stale = false;
+  for (const k of map.keys()) if (!keep.has(k)) { stale = true; break; }
+  if (stale) {
+    const next = new Map<string, RepoEngineSnapshot>();
+    for (const [k, v] of map) if (keep.has(k)) next.set(k, v);
+    setMap(next);
+  }
   const onUpdate = useMemo(() => (repo: string, snap: RepoEngineSnapshot) => {
     const k = repo.toLowerCase();
     setMap((prev) => {
@@ -369,7 +369,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
   const [pickingKey, setPicking] = useState<string | null>(null);
   const picking = q.data?.issues.find((i) => keyOf(i) === pickingKey) ?? null;
   // An issue gone from a refresh closes the sheet for good, so it does not reopen when the issue comes back.
-  useEffect(() => { if (pickingKey && q.data && !picking) setPicking(null); }, [pickingKey, q.data, picking]);
+  if (pickingKey && q.data && !picking) setPicking(null);
   const [detail, setDetail] = useState<string | null>(null); // key of the blocked issue whose sheet is open
   const [blocking, setBlocking] = useState<{ repo: string; number: number; from: string | null } | null>(null);
   const [alreadyRunning, setAlreadyRunning] = useState<AlreadyRunningTarget | null>(null);
@@ -541,11 +541,15 @@ function BlockDialog({ target, onClose, submit }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [resets, setResets] = useState(0);
-  useEffect(() => {
-    if (number !== null) return;
-    setReason(""); setNeeded(""); setBusy(false); setError(null);
-    setResets((n) => n + 1); // remount the uncontrolled fields empty for the next open
-  }, [number]);
+  // Closing the sheet clears it (adjusted during render when `number` becomes null).
+  const [seenNumber, setSeenNumber] = useState(number);
+  if (seenNumber !== number) {
+    setSeenNumber(number);
+    if (number === null) {
+      setReason(""); setNeeded(""); setBusy(false); setError(null);
+      setResets((n) => n + 1); // remount the uncontrolled fields empty for the next open
+    }
+  }
   const go = () => {
     if (!reason.trim() || !needed.trim()) return setError("Fill in both fields");
     setBusy(true);
@@ -585,11 +589,16 @@ function AlreadyRunningDialog({ target, openAgent, onClose }: {
   const abortRef = useRef<AbortController | null>(null);
   const targetKey = target ? `${target.repo}\0${target.issue}\0${target.run ?? ""}` : null;
 
+  // A new target starts clean (adjusted during render).
+  const [seenTarget, setSeenTarget] = useState(targetKey);
+  if (seenTarget !== targetKey) {
+    setSeenTarget(targetKey);
+    setWaiting(false);
+    setFallbackNote(null);
+  }
   useEffect(() => {
     abortRef.current?.abort();
     abortRef.current = null;
-    setWaiting(false);
-    setFallbackNote(null);
     return () => {
       abortRef.current?.abort();
       abortRef.current = null;
@@ -600,6 +609,7 @@ function AlreadyRunningDialog({ target, openAgent, onClose }: {
     if (!target || !waiting || !resolvedAgentId) return;
     abortRef.current?.abort();
     abortRef.current = null;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reacts to the engine snapshot delivering the agent id: waiting must clear in the same pass that navigates away
     setWaiting(false);
     onClose();
     if (openAgent) openAgent(resolvedAgentId);
@@ -1016,9 +1026,13 @@ function PrCardBody({ pr }: { pr: Pr }) {
   const confirming = canAct && confirmSha !== null;
   const highlight = useContext(HighlightContext);
   const focusPr = useContext(FocusPrContext);
-  useEffect(() => {
-    if (focusPr && focusPr.key === keyOf(pr)) setExpanded(true);
-  }, [focusPr?.nonce, focusPr?.key]); // eslint-disable-line react-hooks/exhaustive-deps -- expand only when the focus request changes
+  // Expand only when a focus request for this PR arrives (adjusted during render when its nonce changes).
+  const focusNonce = focusPr && focusPr.key === keyOf(pr) ? focusPr.nonce : null;
+  const [seenFocus, setSeenFocus] = useState<number | null>(null);
+  if (focusNonce !== seenFocus) {
+    setSeenFocus(focusNonce);
+    if (focusNonce !== null) setExpanded(true);
+  }
   const sum = useQuery({ queryKey: ["apm", "summary", pr.repo, pr.number, pr.headSha], queryFn: () => summarize({ repo: pr.repo, number: pr.number }), enabled: expanded });
   const agents = usePrAgents(pr.repo, pr.number, expanded);
   const sha = sum.data?.headSha ?? pr.headSha;
@@ -1573,10 +1587,13 @@ function RepoPicker({ open, selected, onClose, onDone }: { open: boolean; select
   const [searchKey, setSearchKey] = useState(0); // bumped on close only; while open, clear() keeps focus
   const searchRef = useRef<NativeTextInput>(null);
   const [sel, setSel] = useState<string[]>(selected);
-  useEffect(() => {
+  // Reset only when the sheet opens or closes (adjusted during render).
+  const [wasOpen, setWasOpen] = useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
     if (open) setSel(selected);
     else { setSearch(""); setSearchKey((n) => n + 1); }
-  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps -- reset only when the sheet opens or closes
+  }
   const typed = search.trim();
   const repos = q.data?.repos ?? [];
   const toggle = (name: string) => setSel((s) => (s.includes(name) ? s.filter((x) => x !== name) : [...s, name]));
