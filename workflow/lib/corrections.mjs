@@ -46,15 +46,15 @@ export function parseCorrections(body) {
 }
 
 // A Check cell: `<kind>: <target>` or `none: <reason>`. Returns the problem text, or "" when it is valid.
-export function checkCell(cell, changedFiles) {
+export function checkCell(cell, changedFiles, checkNames = []) {
   const text = String(cell || "").replace(/[`*_]/g, "").trim();
   if (!text) return "the Check cell is empty";
-  const m = text.match(/^([A-Za-z]+)\s*:\s*(.*)$/s);
+  const m = text.match(/^([A-Za-z][A-Za-z0-9-]*)\s*:\s*(.*)$/s);
   if (!m) return `the Check cell "${text}" is not \`<kind>: <target>\` or \`none: <reason>\``;
   const kind = m[1].toLowerCase();
   const rest = m[2].trim();
   if (kind === "none") return rest ? "" : "`none:` names no reason";
-  if (!CHECK_KINDS.includes(kind)) return `unknown check kind "${m[1]}" (use ${CHECK_KINDS.join(", ")} or none)`;
+  if (!CHECK_KINDS.includes(kind) && !checkNames.includes(kind)) return `unknown check kind "${m[1]}" (use ${[...CHECK_KINDS, ...checkNames].join(", ")} or none)`;
   if (!rest) return `\`${kind}:\` names no path or name`;
   if (FILE_KINDS.includes(kind) && changedFiles && !changedFiles.some((f) => rest === f || rest.startsWith(`${f} `) || rest.startsWith(`${f}:`) || rest.startsWith(`${f}#`)))
     return `\`${kind}: ${rest}\` is not a file in the PR's diff`;
@@ -62,7 +62,7 @@ export function checkCell(cell, changedFiles) {
 }
 
 // Problems of the parsed tables, each naming the table and the row. No tables, or tables without rows, pass.
-export function checkCorrections(tables, changedFiles) {
+export function checkCorrections(tables, changedFiles, checkNames = []) {
   const problems = [];
   for (const t of tables) {
     if (!t.rows.length) continue;
@@ -73,7 +73,7 @@ export function checkCorrections(tables, changedFiles) {
     }
     t.rows.forEach((r, i) => {
       if (r.length < t.header.length) return problems.push(`${t.table} row ${i + 1}: ${r.length} cells, the header has ${t.header.length}`);
-      const p = checkCell(r[col], changedFiles);
+      const p = checkCell(r[col], changedFiles, checkNames);
       if (p) problems.push(`${t.table} row ${i + 1}: ${p}`);
     });
   }

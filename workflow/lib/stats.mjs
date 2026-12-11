@@ -56,7 +56,7 @@ export function classify(text) {
   const phase = /\b(implement|revise|land)\b["”]?\s+phase\b/i.exec(s)?.[1] || /\bphase\s*[:"“]?\s*(implement|revise|land)\b/i.exec(s)?.[1];
   // The overseer is never classified from text (a prompt may mention it); readClaude finds it by what the session ran.
   let role = null;
-  // The specific verbs come first: a call-back such as "the verifier passed PR #45, land it" is a lander's.
+  // The specific verbs come first: a call-back such as `the verifier passed PR #45, land it` is a lander's.
   if (phase) role = phase.toLowerCase() === "land" ? "lander" : "implementer";
   else if (/\bland (?:PR|pull request|it)\b/i.test(s)) role = "lander";
   else if (/\b(?:implement|design draft for|fix) issue\b/i.test(s) || /\brevise (?:PR|issue)\b/i.test(s)) role = "implementer";

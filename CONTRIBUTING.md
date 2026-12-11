@@ -12,6 +12,8 @@ npm run lint                   # ESLint over every source directory (eslint.conf
                                # no empty catch: handle or rethrow, or ignore("why", e) from shared/ignore.mjs (APM_DEBUG logs it);
                                # old sites are in eslint-suppressions.json, which only shrinks (docs/development.md)
 node bin/apm-flow.mjs lint     # skills and agents, not ESLint; `npm run lint:skills` runs the same check
+# Comments carry no issue numbers (`apm/no-issue-refs` in workflow/, bin/, scripts/, root *.mjs) and every eslint-disable
+# gives ` -- <reason>` (`apm/disable-needs-reason`); history belongs in the commit message and the PR.
 ```
 
 People working here run the commands above. Of the in-flow APM agents only the implementer does, in its worktree: the typecheck, `npm run lint` and the related tests before each push, the full suite before each handover. Every other role runs no tests; CI on the PR is the engine's final gate before it merges. `test/setup.mjs` points temporary files at a fresh `.apm/tmp/test-*` folder and gives git an empty config of its own, so no test writes outside the checkout or depends on the machine's git setup. No test opens a real port or socket or reaches the network: inject the boundary and fake it (the webhook tests pass a fake `createServer`). What cannot be faked gets no test.
