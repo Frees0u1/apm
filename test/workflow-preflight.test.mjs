@@ -7,6 +7,7 @@ import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { identityChecks } from "../workflow/lib/doctor.mjs";
 import { commandPaths, engineCheck, hooksCheck, paseoRequirement, paseoVersionCheck, policiesCheck, preflight, PREFLIGHT, staleHooks } from "../workflow/lib/preflight.mjs";
+import { TIER0_TOOL_DENY } from "../workflow/lib/policy.mjs";
 import { writeJson } from "../workflow/lib/state.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -38,6 +39,19 @@ test("preflight: a hook command naming a file that is gone is found, with the fi
   assert.match(c.detail, /PreToolUse hook in \/home\/m\/\.claude\/settings\.json runs \/opt\/paseo-apm/);
   assert.match(c.fix, /apm-flow hooks install --provider claude/);
   assert.equal(hooksCheck([]).ok, true);
+});
+
+test("preflight: a deny rule covering a real worktree location fails the policies check (#393)", () => {
+  assert.equal(policiesCheck(config, "/r", "/home/m").ok, true);
+  TIER0_TOOL_DENY.push("Read(~/.paseo/**)");
+  try {
+    const bad = policiesCheck(config, "/r", "/home/m");
+    assert.equal(bad.ok, false);
+    assert.match(bad.detail, /\/home\/m\/\.paseo\/worktrees\/x\/agent-issue-0/);
+  } finally {
+    TIER0_TOOL_DENY.pop();
+  }
+  assert.equal(policiesCheck(config, "/r", "/home/m").ok, true);
 });
 
 test("preflight: compiled policies and the engine's health", () => {
