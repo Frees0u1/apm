@@ -200,16 +200,45 @@ export function classify(req, ctx = {}) {
 
 // Whether a simple command of a parsed line hides or writes something the broker cannot see: a substitution, a brace
 // expansion, a variable that changes how it runs, a file written or a file read from outside.
-const unsafePart = (part, ctx) =>
+const unsafePart = (part, ctx, { treeWrites = false } = {}) =>
   part.hasSubstitution || part.hasBrace || part.env.some((e) => !SAFE_ENV.test(e.name) || expands(e.value)) ||
-  fileWrites(part).length > 0 || fileReads(part).some((r) => !readable(r.target, ctx));
+  (treeWrites ? !writesIntoTree(part, ctx) : fileWrites(part).length > 0) || fileReads(part).some((r) => !readable(r.target, ctx));
+// Whether every file the part writes (its redirects) lies in the run's worktree.
+const writesIntoTree = (part, ctx) => fileWrites(part).length === 0 || (!!ctx.worktree && fileWrites(part).every((r) => !r.target.includes("~") && !expands(r.target) && inside(path.resolve(ctx.worktree, r.target), ctx.worktree)));
 
 // One simple command: its words as the shell runs them (git's safe global options removed) and what it is, or null.
+// A read whose output goes to a file in the worktree (`gh pr view 1 --json body --jq .body > .apm/tmp/body.md`) is a
+// write there (#394); `redirect` lets a role without `write` wait for the maintainer as before instead of being denied.
 function classifyPart(part, ctx) {
-  if (unsafePart(part, ctx)) return null;
+  const writes = fileWrites(part).length > 0;
+  if (unsafePart(part, ctx, { treeWrites: true })) return null;
   const git = stripGitGlobals(withoutWrappers(part.words));
   if (!git || (git.dir && !readable(git.dir, ctx))) return null;
-  return classifyWords(git.words.join(" "), ctx, git.words);
+  const c = classifyWords(git.words.join(" "), ctx, git.words);
+  if (!writes) return c;
+  return c && ["read", "gh-read"].includes(c.cap) ? { cap: "write", redirect: true } : null;
+}
+
+// `sed -n` that only prints: options -n (required), -E, -r, -e, and a script of line or pattern ranges ending in `p`
+// (`1,80p`, `/re/p`, `/a/,/b/p`, several joined by `;`). Any other script command (`w`, `e`, `r`, `s`) or option (-i,
+// -f) is not a read (#394).
+const SED_ADDR = String.raw`(?:\d+|/(?:[^/\\]|\\.)*/)`;
+const SED_PRINT = new RegExp(String.raw`^(?:\s*(?:${SED_ADDR}(?:\s*,\s*${SED_ADDR})?)?\s*p\s*)(?:;(?:\s*(?:${SED_ADDR}(?:\s*,\s*${SED_ADDR})?)?\s*p\s*))*;?$`);
+function sedPrint(words) {
+  if (words[0] !== "sed") return false;
+  let quiet = false;
+  let script = null;
+  const rest = [];
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i];
+    if (script === null && (w === "-e" || w === "--expression")) { script = words[++i] ?? ""; continue; }
+    if (/^-[nEr]+$/.test(w)) { if (w.includes("n")) quiet = true; continue; }
+    if (w === "--quiet" || w === "--silent") { quiet = true; continue; }
+    if (w.startsWith("-")) return false;
+    if (script === null) script = w;
+    else rest.push(w);
+  }
+  return quiet && script !== null && !expands(script.replace(ARITH, "0")) && SED_PRINT.test(script.replace(ARITH, "0"));
 }
 
 function classifyWords(cmd, ctx, words = null) {
@@ -219,6 +248,7 @@ function classifyWords(cmd, ctx, words = null) {
     const c = ctx.commands?.[key];
     if (c && (cmd === c || cmd.startsWith(`${c} `))) return { cap: "test" };
   }
+  if (sedPrint(words || cmd.split(/\s+/))) return pathWords(cmd, words).every((w) => readable(w, ctx)) ? { cap: "read" } : null;
   for (const [re, cap] of CLASSIFIERS) {
     if (!re.test(cmd)) continue;
     const c = cap === "gh-api" ? ghApiCap(cmd) : cap;
@@ -270,14 +300,29 @@ function localProgram(words, ctx) {
   while (/^(?:--no-install|--no|--offline|--)$/.test(rest[0] || "")) rest = rest.slice(1);
   return rest.length && !NOT_LOCAL.test(rest[0]) && localBin(rest[0], ctx) ? rest : null;
 }
+// An interpreter's script that lies in a kit read path (ctx.kit: the provider's user skills, which the agent may read):
+// a skill's own tool, such as `node ~/.claude/skills/<skill>/scripts/check.mjs` (#394). Only the script position counts:
+// a kit path given to any other program (`rm`, `cp` as a target) is still outside the worktree.
+const INTERPRETER = /^(?:node|python3?)$/;
+const kitScript = (w, ctx) => {
+  if (expands(w) || !/\.(?:m?js|cjs|py)$/.test(w)) return false;
+  const p = w === "~" || w.startsWith("~/") ? (ctx.home ? path.join(ctx.home, w.slice(1)) : null) : w.includes("~") ? null : path.resolve(ctx.worktree, w);
+  // A skills directory only: the kit's own package (also a kit read path) holds apm-flow and its scripts, judged elsewhere.
+  return !!p && p.split(path.sep).includes("skills") && (ctx.kit || []).some((d) => inside(p, d));
+};
 function isLocal(part, all, ctx) {
   if (!ctx.worktree || !all.length || part.hasSubstitution || part.hasBrace) return false;
   if (part.env.some((e) => !SAFE_ENV.test(e.name) || expands(e.value))) return false;
-  const words = localProgram(all, ctx);
+  let words = localProgram(all, ctx);
   if (!words) return false;
+  // `$PWD` is the worktree while no part of the line changes directory (ctx.staysPut, from unitsOf).
+  if (ctx.staysPut) words = words.map((w) => w.replace(/\$\{PWD\}|\$PWD(?![A-Za-z0-9_])/g, ctx.worktree));
   const inTree = (w) => w === "/dev/null" || (!w.includes("~") && !expands(w) && inside(path.resolve(ctx.worktree, w), ctx.worktree));
-  for (const w of words.slice(1)) {
+  const script = INTERPRETER.test(path.basename(words[0])) ? words.slice(1).findIndex((w) => !w.startsWith("-")) + 1 : 0;
+  for (const [i, w] of words.entries()) {
+    if (i === 0) continue;
     if (/\s/.test(w)) continue; // inline code (`-c "..."`, `-e '...'`): the text scan reads it
+    if (i === script && kitScript(w, ctx)) continue;
     if (w.includes("~") || expands(w)) return false;
     if ((w.includes("/") || w.startsWith(".")) && !w.startsWith("-") && !inTree(w)) return false;
   }
@@ -306,7 +351,9 @@ export function unitsOf(req, ctx) {
   if (req.kind === "command") {
     const tree = parseCommand(expandLoop(req.command) ?? req.command);
     if (!tree) return [{ kind: "command", words: req.command.split(/\s+/), cmd: req.command, c: null, unsafe: true, unparsed: true }];
-    return simples(tree).map((part) => {
+    const parts = simples(tree);
+    ctx = { ...ctx, staysPut: !parts.some((p) => /^(?:cd|pushd|popd)$/.test(p.words[0])) };
+    return parts.map((part) => {
       const bad = unsafePart(part, ctx);
       const git = bad ? null : stripGitGlobals(part.words);
       const words = git ? git.words : part.words;
@@ -405,6 +452,7 @@ function judge(c, run, policy) {
     return out("deny", `manifest:${c.apm.key}`);
   }
   if (policy.caps.includes(c.cap)) return out("approve", `policy:${policy.policy}/${c.cap}`, c.cap);
+  if (c.redirect) return out("pending", `policy:${policy.policy}/no-${c.cap}`, c.cap);
   if (FORBIDDEN_UNLESS_GRANTED.includes(c.cap)) return out("deny", `policy:${policy.policy}/no-${c.cap}`, c.cap);
   return out("pending", `policy:${policy.policy}/no-${c.cap}`, c.cap);
 }
@@ -417,14 +465,16 @@ function judge(c, run, policy) {
 // record it (the answer is "once"), instead of a one-off grant that never matches again.
 export const MAX_GRANT_PATTERN = 160;
 export const tooSpecific = (command) => /\n/.test(command) || command.length > MAX_GRANT_PATTERN;
+// A literal command line longer than two words (`grep -n "x" a.ts`, `git push origin agent/issue-1`, `a && b`) never comes
+// back verbatim, so its grant would never match again (#394: 45 of 51 grants were such lines): it has no pattern either,
+// and "Always allow" is answered once.
 export function patternFor(request) {
   const req = normalize(request);
   if (req.kind !== "command") return req.subject;
-  if (tooSpecific(req.command)) return null;
-  if (!isPlain(req.command)) return req.command;
-  const c = classify(req, {});
-  if (c?.cap === "spawn-agent") return req.command;
+  if (tooSpecific(req.command) || !isPlain(req.command)) return null;
   const words = req.command.split(/\s+/);
-  if (words.length <= 2 || !/^[a-z][\w-]*$/.test(words[1]) || apmFlowCommand(req.command) || CLASSIFIERS.some(([re]) => re.test(req.command))) return req.command;
+  if (words.length <= 2) return req.command;
+  if (classify(req, {})?.cap === "spawn-agent") return null;
+  if (!/^[a-z][\w-]*$/.test(words[1]) || apmFlowCommand(req.command) || CLASSIFIERS.some(([re]) => re.test(req.command))) return null;
   return `${words.slice(0, 2).join(" ")} *`;
 }
