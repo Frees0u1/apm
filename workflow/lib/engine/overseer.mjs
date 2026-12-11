@@ -15,6 +15,7 @@
 // and the `apm-flow decide` line to answer it. It is sent while the agent is idle (a busy agent gets it on a later
 // tick), and each open decision is sent once to each agent: one briefed to an agent that is gone goes to its
 // replacement. The answer is applied by the engine's route step (tick.mjs).
+import { ignore } from "../../../shared/ignore.mjs";
 import { decide, patternFor } from "../broker.mjs";
 import { hostContext } from "./permissions.mjs";
 import { activeOverseer, editOverseer, readOverseer } from "../overseer.mjs";
@@ -313,7 +314,9 @@ export async function briefOverseer(engine) {
       try {
         const attachment = await backend.forkContext(lock.agent);
         if (attachment) attachments = [attachment];
-      } catch {}
+      } catch (e) {
+        ignore("the previous overseer's context cannot be forked: start without an attachment", e);
+      }
     }
     // The overseer runs in the repo root, so it is confined like any other agent: the backend invokes preConfine
     // with the root before the agent starts, so its first turn already carries the overseer's deny list.

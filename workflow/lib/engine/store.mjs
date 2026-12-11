@@ -12,6 +12,7 @@
 //   stalls.json       stall facts the engine recorded (stalls.mjs)
 //   merges.json       the engine's merges in flight: intent, backoff, a head GitHub refused (merge.mjs)
 import crypto from "node:crypto";
+import { ignore } from "../../../shared/ignore.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { withMutex } from "../mutex.mjs";
@@ -72,8 +73,8 @@ export function appendEvent(dir, event, now = Date.now(), { maxBytes = EVENTS_MA
   const file = path.join(dir, EVENTS);
   try {
     if (fs.statSync(file).size > maxBytes) fs.renameSync(file, path.join(dir, "events.1.jsonl"));
-  } catch {
-    // no log yet
+  } catch (e) {
+    ignore("no event log yet: nothing to rotate", e);
   }
   fs.appendFileSync(file, `${line}\n`);
   return line;

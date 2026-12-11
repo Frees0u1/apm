@@ -24,6 +24,7 @@ import { explain } from "./explain.mjs";
 import { FORBIDDEN, MANDATED } from "./named-commands.mjs";
 import { COMPILED_PROVIDERS, checkCommands, compile, POLICY_ROLES, rolePolicy } from "./policy.mjs";
 import { preflight } from "./preflight.mjs";
+import { ignore } from "../../shared/ignore.mjs";
 import { repoSlug, stateDir } from "./state.mjs";
 
 const SETUP = "run the apm-setup skill";
@@ -133,7 +134,9 @@ function defaultAppFacts(slug) {
   try {
     const facts = JSON.parse(r.stdout || "");
     if (facts && typeof facts === "object") return facts;
-  } catch {}
+  } catch (e) {
+    ignore("identity facts output is not JSON: report a network error below", e);
+  }
   return { error: "network", detail: (r.error?.message || r.stderr || "no answer from GitHub").trim().split("\n")[0] };
 }
 

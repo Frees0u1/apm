@@ -20,6 +20,7 @@ import { CONFIG_PATH, EXAMPLE_PATH, legacyPersonalFile, resolveConfig } from "./
 import { validateConfig } from "../config.mjs";
 import { createRun, newRun, readRun, RUN_ROLES } from "../engine/runs.mjs";
 import { unitName } from "../schedule.mjs";
+import { ignore } from "../../../shared/ignore.mjs";
 
 // The errors the config would have once the profile is active: the repository config and the profile, checked as
 // loadConfig checks them. A repository from before the split keeps its facts (maintainers, labels, ...) only in
@@ -86,7 +87,9 @@ export function runtimeFromState(stateDir, existing, now) {
   let holdFiles = [];
   try {
     holdFiles = fs.readdirSync(path.join(stateDir, "holds")).filter((f) => !f.endsWith(".tmp")).sort();
-  } catch {}
+  } catch (e) {
+    ignore("no holds directory: no holds to migrate", e);
+  }
   for (const f of holdFiles) {
     const h = readJsonFile(path.join(stateDir, "holds", f));
     const n = Number(/^#?(\d+):/.exec(String(h?.key ?? ""))?.[1]);
@@ -101,7 +104,9 @@ export function runtimeFromState(stateDir, existing, now) {
   let files = [];
   try {
     files = fs.readdirSync(stateDir).filter((f) => /^override(-.+)?\.json$/.test(f)).sort();
-  } catch {}
+  } catch (e) {
+    ignore("no state directory: no overrides to migrate", e);
+  }
   for (const f of files) {
     const until = Number(readJsonFile(path.join(stateDir, f))?.until);
     if (!(until > now)) continue;
@@ -125,7 +130,9 @@ export function lostRunsFromLedger(stateDir, { repo = null, now = Date.now() } =
   const files = [path.join(stateDir, "agents.md")];
   try {
     for (const d of fs.readdirSync(path.join(stateDir, "previous"))) files.push(path.join(stateDir, "previous", d, "agents.md"));
-  } catch {}
+  } catch (e) {
+    ignore("no previous directory: only the current agents.md is read", e);
+  }
   const byKey = new Map();
   for (const file of files) {
     for (const line of (readText(file) ?? "").split("\n")) {

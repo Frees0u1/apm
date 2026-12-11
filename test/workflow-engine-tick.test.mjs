@@ -1632,6 +1632,31 @@ test("createAgent: a fresh-worktree build is confined before the agent starts", 
   assert.equal(mem.agents.size, 1);
 });
 
+test("createAgent: a confinement failure after create archives the agent, and a failed archive is named in the note", async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const wt = fs.mkdtempSync(path.join(os.tmpdir(), "apm-wt-"));
+  t.after(() => fs.rmSync(wt, { recursive: true, force: true }));
+  // A directory that looks like a worktree, with local settings that are not valid JSON: confinement reports a problem.
+  execFileSync("git", ["init", "-q"], { cwd: wt });
+  fs.mkdirSync(path.join(wt, ".claude"));
+  fs.writeFileSync(path.join(wt, ".claude", "settings.local.json"), "{ not json");
+  // A backend that makes its own worktree: the engine does not confine before create, and this one never calls preConfine.
+  engine.launcher.build = () => ({ prompt: "work", cwd: wt, worktree: { branch: "agent/issue-12" }, worktreeKey: "issue-12", title: "Fix it" });
+  mem.create = () => ({ agentId: "a1", cwd: wt });
+  mem.archive = async () => {
+    throw new Error("daemon unreachable");
+  };
+  const started = (await tick(engine)).started;
+  const run = runs.readRun(dir, started[0].run);
+  assert.equal(run.state, "failed");
+  assert.match(run.note, /confinement failed: .*settings\.local\.json/);
+  assert.match(run.note, /could not be archived and may still be running: daemon unreachable/);
+  assert.equal(fs.readFileSync(path.join(wt, ".claude", "settings.local.json"), "utf8"), "{ not json", "the user's file is left untouched");
+  const ev = readEvents(dir, { run: run.run }).find((e) => e.kind === "run.archive-failed");
+  assert.equal(ev?.agentId, "a1", "an event records the agent that may still be running");
+  assert.match(ev.error, /daemon unreachable/);
+});
+
 test("reconcileQuotaBlockedIssues: a real failure before a quota failure keeps Blocked; an engine marker does not", async (t) => {
   const { reconcileQuotaBlockedIssues } = await import("../workflow/lib/ops.mjs");
   const { dir, engine, advance } = setup(t, { issues: [issue(21, ["Blocked"]), issue(22, ["Blocked"])] });
