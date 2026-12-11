@@ -366,7 +366,7 @@ function listsTreePaths(p, ctx) {
     (LISTS_PATHS.test(w[0]) && opts.some((x) => /^-[A-Za-z]*l[A-Za-z]*$/.test(x) || x === "--files-with-matches" || (w[0] === "rg" && x === "--files")));
   return lists && pathWords(w.join(" "), w).every((x) => treePath(x, ctx));
 }
-function xargsScript(command, top, ctx, depth) {
+function xargsScript(top, ctx, depth) {
   if (depth >= 3 || top.length !== 2) return null;
   const [producer, x] = top;
   if (x.words[0] !== "xargs" || x.env.length || x.redirects.length || x.hasSubstitution || x.hasBrace || x.subs.length) return null;
@@ -384,8 +384,9 @@ function xargsScript(command, top, ctx, depth) {
   }
   const [shell, dashC, script, ...rest] = x.words.slice(i);
   if (!/^(?:sh|bash)$/.test(shell ?? "") || dashC !== "-c" || script == null) return null;
-  // The script must be the single-quoted text of the line: a double-quoted one is expanded by the shell before xargs runs it.
-  if (!command.includes(`'${script}'`)) return null;
+  // The script must be one single-quoted word, nothing unquoted next to it: a double-quoted one is expanded by the shell
+  // before xargs runs it, and an unquoted part (`'cat '*`) is globbed into file names.
+  if (!x.single?.[i + 2]) return null;
   let text;
   if (repl != null) {
     if (!/^[^\s'"$`\\]+$/.test(repl) || rest.length) return null;
@@ -406,8 +407,7 @@ function xargsScript(command, top, ctx, depth) {
 // The parts of a command line (a loop written out, substitutions resolved) and, in `extras`, the inner commands of its
 // substitutions; null when the line cannot be read.
 function prepare(command, ctx, scope = new Map(), depth = 0) {
-  const line = expandLoop(command, ctx) ?? command;
-  const tree = parseCommand(line);
+  const tree = parseCommand(expandLoop(command, ctx) ?? command);
   if (!tree) return null;
   const own = new Map(scope);
   const extras = [];
@@ -425,7 +425,7 @@ function prepare(command, ctx, scope = new Map(), depth = 0) {
   const free = (name) => !top.some((p) => [...p.words, ...p.env.map((e) => e.value)].some((w) => new RegExp(`\\b${name}\\b`).test(w.replace(REF, (m, a, b) => ((a ?? b) === name ? "" : m)))));
   const parts = top.map((p) => resolve(p, ctx, own, extras, depth, vars, free));
   // A pipeline into `xargs sh -c` whose script is all reads: its commands are judged as units, and the xargs stage is marked.
-  const script = tree.kind === "pipeline" && tree.ops.length === 1 && tree.ops[0] === "|" ? xargsScript(line, top, ctx, depth) : null;
+  const script = tree.kind === "pipeline" && tree.ops.length === 1 && tree.ops[0] === "|" ? xargsScript(top, ctx, depth) : null;
   if (script) {
     extras.push(...script);
     parts[1] = { ...parts[1], xargsOk: true };
@@ -534,7 +534,10 @@ function testRead(words, ctx) {
   if (!args) return null;
   for (let i = 0; i < args.length; i++) {
     const w = args[i];
-    if (FILE_TESTS.test(w)) {
+    // `-a` and `-o` join two tests in the middle; first, or after `!`, `-a FILE` is a file test and `-o OPT` a shell-option test.
+    const unary = i === 0 || args[i - 1] === "!";
+    if (unary && w === "-o") return null;
+    if (FILE_TESTS.test(w) || (unary && w === "-a")) {
       if (i + 1 >= args.length || !readable(args[++i], ctx)) return null;
     } else if (/^-(?:nt|ot|ef|[A-Za-z])$/.test(w) && !TEST_TEXT_OPS.test(w)) return null;
   }
@@ -725,6 +728,8 @@ function escapes(part, ctx) {
   if (fileWrites(part).some((r) => !inTree(r.target, ctx)) || fileReads(part).some((r) => !readable(r.target, ctx))) return true;
   const words = withoutWrappers(part.words);
   if (!words.length) return false;
+  // A shell's `-c` string, also behind a wrapper (`xargs sh -c '…'`), is code this check does not read.
+  if (/^(?:sh|bash|zsh)$/.test(words[0]) && words.slice(1).some((w) => /^-[a-z]*c$/.test(w))) return true;
   const cmd = words.join(" ");
   // `sed -i`, `sort -o` and the like write: they are not plain reads here.
   if (PLAIN_READS.test(words[0]) && !READ_UNSAFE.test(cmd) && !SORT_WRITE.test(cmd) && (words[0] !== "sed" || sedPrint(words))) return outsideRead(words, ctx);

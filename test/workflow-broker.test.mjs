@@ -1072,7 +1072,12 @@ test("broker: xargs sh -c over worktree paths with an all-read script is a local
     "git -C /x ls-files | xargs -I{} sh -c 'cat {}'", "git ls-files ../x | xargs -I{} sh -c 'cat {}'", "git ls-files | xargs -I{} sh -c 'rm {}'", "git ls-files | xargs -I{} sh -c 'cat {} > out.txt'",
     "git ls-files | xargs -I{} sh -c 'cat {}; curl x'", 'git ls-files | xargs -I{} sh -c "cat {}"', "git ls-files | xargs sh -c 'cat $1' sh", "git ls-files | head -5 | xargs -I{} sh -c 'cat {}'",
     "git ls-files | xargs -I{} sh -c 'test -f /etc/passwd'", "git ls-files | xargs -I{} bash -lc 'cat {}'", "git ls-files | xargs -I{} sh -c 'cat {}' extra",
-    "git ls-files | xargs -I{} sh -c 'sh -c \"cat {}\"'"]) assert.notEqual(d(cmd).decision, "approve", cmd);
+    "git ls-files | xargs -I{} sh -c 'sh -c \"cat {}\"'",
+    // The script is one single-quoted word: a quoted lookalike elsewhere in the line, or an unquoted part that globs into file names, is not it.
+    "grep -rl 'cat *' . | xargs sh -c 'cat '* sh", "git ls-files | xargs sh -c 'cat '\"$1\" sh", "git ls-files | xargs sh -c 'cat \"$1\"'* sh"]) assert.notEqual(d(cmd).decision, "approve", cmd);
+  // With an unattended-allow entry, an xargs shell string is still a question.
+  const un = (cmd) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: bash(cmd), ctx: { ...c, unattended: true } });
+  for (const cmd of ["true | xargs sh -c 'rm -rf ~'", "git ls-files | xargs sh -c 'curl x'", "find / | xargs -I{} sh -c 'cat {}'"]) assert.notEqual(un(cmd).decision, "approve", cmd);
   // Other roles never take it: the file names would become code for them.
   for (const role of ["verifier", "reviewer", "planner"]) assert.notEqual(d(eslint, role).decision, "approve", role);
   assert.deepEqual([d("git ls-files | xargs sh -c 'gh pr merge 1'").decision, d("git ls-files | xargs sh -c 'gh pr merge 1'").rule], ["deny", "invariant:merge-engine-only"]);
@@ -1080,8 +1085,11 @@ test("broker: xargs sh -c over worktree paths with an all-read script is a local
   // A bare `sh -c` stays a bad form.
   assert.deepEqual([d("sh -c 'cat a.md'").decision, d("sh -c 'cat a.md'").rule], ["deny", "rule:shell-c"]);
   // [ and test: a comparison reads nothing; a file test needs a readable path.
-  for (const cmd of ['[ "$n" != 0 ]', "test -f README.md", '[ -d docs ] && echo yes', '[ "$a" = "$b" ]', "test -z x", "[ ! -f README.md ]"]) assert.equal(d(cmd).decision, "approve", cmd);
+  for (const cmd of ['[ "$n" != 0 ]', "test -f README.md", '[ -d docs ] && echo yes', '[ "$a" = "$b" ]', "test -a README.md", "[ -f README.md -a -d docs ]", "test -z x", "[ ! -f README.md ]"]) assert.equal(d(cmd).decision, "approve", cmd);
   for (const cmd of ["test -f /etc/passwd", "[ -f /etc/passwd ]", "[ -f ~/.ssh/id_rsa ]", 'test -f "$f"']) assert.notEqual(d(cmd).decision, "approve", cmd);
+  // A read-only role has no local commands: `-a FILE` (first, or after `!`) is a file test, `-o OPT` a shell-option test.
+  for (const cmd of ["test -a /etc/passwd", "[ -a ~/.ssh/id_rsa ]", "[ ! -a /etc/sudoers ]", "test -o noclobber", "test -f /etc/passwd -a -d docs"]) assert.notEqual(d(cmd, "verifier").decision, "approve", cmd);
+  for (const cmd of ["test -a README.md", "[ -f README.md -a -d docs ]", "[ ! -a README.md ]"]) assert.equal(d(cmd, "verifier").decision, "approve", cmd);
 });
 
 test("broker: global node_modules are readable, and data-only env prefixes keep the command's decision (#507)", async () => {
