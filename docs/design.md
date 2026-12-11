@@ -954,7 +954,7 @@ No Figma frames were added for this section (see 7.8). The prototype's lane chip
 
 ### 7.1 Lanes (wide)
 
-Both boards become a grid: columns across, one **lane** per repository down. Columns stay what they are today (Tasks: every repository's state labels in order of first appearance; Reviews: To review, Working, Pending merge).
+The Tasks board becomes a grid: columns across, one **lane** per repository down (every repository's state labels in order of first appearance). Reviews is a list without lanes since #293 (2.3, 7.4).
 
 - **One scroll area** for the whole board, both directions. The column header row sticks to the top; it keeps today's header style (13/600 title, 12/500 muted count), and its count is the total across lanes. Each lane header sticks to the left edge, so the repository and its status stay in view while the board scrolls sideways. Columns keep their widths (272 Tasks, 304 Reviews) and 16 gap, so a column lines up through every lane.
 - **Lane order** is the order of `repos` in Settings. Lanes are separated by 24px of space and a 1px `border` rule above the lane header; the lane itself has no box or fill (1.5: no box in a box).
@@ -976,7 +976,7 @@ Both boards become a grid: columns across, one **lane** per repository down. Col
 
 - The column pill row stays, with counts summed across repositories.
 - The list of the selected column is split into one **section per repository**, in Settings order. The section header (min 44 high, sticky at the top of the list, `surface0`): collapse control (32, hitSlop to 44), repository name 13/600 (one line, ellipsized), then the engine chip without its profile (9.2). 16px between sections.
-- An empty section shows `No issues in Working` / `No pull requests in To review` (13 muted), so every repository's status stays visible in every column. A state the repository does not have shows `Not a state in acme/docs-site`.
+- An empty section shows `No issues in Working` (13 muted, Tasks only; the Reviews list has no lanes), so every repository's status stays visible in every column. A state the repository does not have shows `Not a state in acme/docs-site`.
 - A collapsed section keeps its header and shows its count in that column after the name.
 - With one repository there is one section header, without the collapse control.
 
