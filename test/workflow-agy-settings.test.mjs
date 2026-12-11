@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import YAML from "yaml";
-import { AGY_APPROVE_WORK_DENY, AGY_TIER0_DENY, agyKitSpec } from "../workflow/lib/policy.mjs";
+import { AGY_APPROVE_WORK_DENY, AGY_TIER0_DENY, agyKitSpec, POLICY_ROLES } from "../workflow/lib/policy.mjs";
 import { additionProblems, AGY_SETTINGS_PATH, gitDirs, mergeSettings, isAgy, removeDirSettings, renderProblems, renderRules, settingsFor, settingsSource, validateSettings, wildcardRules, withSettings, writeRoleSettings } from "../workflow/lib/agysettings.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { agySettingsCheck } from "../workflow/lib/doctor.mjs";
@@ -130,10 +130,10 @@ test("agy settings: placeholders fill in, a rule with an empty one is left out, 
 
 test("agy settings: validation names each problem; wildcards are found", () => {
   assert.deepEqual(validateSettings([]), ["the file must be a JSON object"]);
-  const all = Object.fromEntries(["implementer", "verifier", "reviewer", "planner"].map((r) => [r, ["toString"]]));
+  const all = Object.fromEntries(POLICY_ROLES.map((r) => [r, ["toString"]]));
   assert.ok(validateSettings({ groups: {}, roles: all }).includes('roles.verifier names an unknown group "toString"'));
   const bad = validateSettings({ groups: { a: { allow: "read_file(/x)" }, b: { allow: ["oops", "read_file({home})"] } }, roles: { verifier: ["c"], reviewer: "a", planner: [] } });
-  assert.ok(bad.includes("roles has no entry for implementer"));
+  assert.ok(bad.includes("roles has no entry for implementer, setup, overseer"));
   assert.ok(bad.includes("groups.a.allow must be a list of rules"));
   assert.ok(bad.includes('roles.verifier names an unknown group "c"'));
   assert.ok(bad.includes("roles.reviewer must be a list of group names"));
@@ -211,7 +211,8 @@ test("agy settings: written per role and directory with real absolute paths, fro
     assert.ok(v.allow.includes("command(make check)") && v.deny.includes("command(sudo)") && v.allow.includes(`read_file(${real})`));
     assert.ok(v.allow.includes("command(git status)") && v.allow.includes("command(apm-flow identity check)")); // the kit's rules stay
     assert.ok(!read(writeRoleSettings(config, "implementer", wt)).permissions.allow.includes("command(make check)"));
-    assert.throws(() => writeRoleSettings(config, "setup", wt), /no rules for role "setup"/);
+    assert.ok(read(writeRoleSettings(config, "setup", wt)).permissions.allow.includes("command(git push)"));
+    assert.throws(() => writeRoleSettings(config, "nobody", wt), /no rules for role "nobody"/);
     // A file that redefines a kit group, or gives a role an apm-flow command the manifest keeps from it, is refused.
     fs.writeFileSync(path.join(root, AGY_SETTINGS_PATH), JSON.stringify({ groups: { read: { allow: ["read_file(/)"] } } }));
     assert.throws(() => writeRoleSettings(config, "verifier", wt), /groups\.read redefines the kit's group/);

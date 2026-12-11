@@ -377,8 +377,8 @@ for (const block of [
     },
   },
   {
-    name: "constraints: pure broker and policy",
-    files: ["workflow/lib/broker.mjs", "workflow/lib/policy.mjs"],
+    name: "constraints: pure broker, policy and provider adapters",
+    files: ["workflow/lib/broker.mjs", "workflow/lib/policy.mjs", "workflow/lib/providers/**/*.mjs"],
     rules: {
       "@typescript-eslint/no-restricted-imports": imports(pureBans),
       "no-restricted-syntax": syntax(noConsoleLog, noProcess),

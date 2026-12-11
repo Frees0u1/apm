@@ -66,7 +66,7 @@ export function overseerChoice(config, { available } = {}) {
   const model = switched ? "" : (config.overseer?.model || "");
   const effort = switched ? "" : (config.overseer?.effort || "");
   const caps = rolePolicy(config, "overseer").caps;
-  return { provider, model, effort, switched, paseo: toPaseo(provider, model, effort), mode: modeFor(parseTarget(provider).provider, caps) };
+  return { provider, model, effort, switched, paseo: toPaseo(provider, model, effort), mode: modeFor(caps) };
 }
 
 // The choice for a replacement overseer: the provider its predecessor ran on while the profile still lists it (the
@@ -75,7 +75,7 @@ export function pinnedChoice(config, provider) {
   const primary = overseerChoice(config);
   if (!provider || provider === primary.provider || !overseerCandidates(config).includes(provider)) return primary;
   const caps = rolePolicy(config, "overseer").caps;
-  return { provider, model: "", effort: "", switched: true, paseo: toPaseo(provider, "", ""), mode: modeFor(parseTarget(provider).provider, caps) };
+  return { provider, model: "", effort: "", switched: true, paseo: toPaseo(provider, "", ""), mode: modeFor(caps) };
 }
 
 // The maintainer's standing rules (runtime `rule` entries). An unreadable runtime layer gives none here; admission
@@ -171,7 +171,9 @@ export async function brokerOverseer(engine, found, backend) {
   const agentId = found.handle.agentId;
   const lock = readOverseer(engine.dir);
   const seen = lock?.permissions?.agentId === agentId ? { ...lock.permissions.seen } : {};
-  const provider = engine.config.overseer?.provider || overseerChoice(engine.config).provider;
+  // The provider the agent runs on (after a fallback it is not the configured one); unknown reads its requests by every adapter's tool names.
+  const running = lock?.agent?.agentId === agentId ? lock.agent.provider ?? null : null;
+  const provider = running || engine.config.overseer?.provider || overseerChoice(engine.config).provider;
   const grants = engine.store ? engine.store.grants() : [];
   const asks = {};
   let left = 0;
@@ -179,7 +181,7 @@ export async function brokerOverseer(engine, found, backend) {
     // A request left pending is decided again on every pass: a grant added since, or a newer rule, may settle it.
     if (seen[q.id] && seen[q.id] !== "pending") continue;
     const again = seen[q.id] === "pending";
-    const d = decide({ run: { role: "overseer", provider }, policy: rolePolicy(engine.config, "overseer"), grants, request: q, ctx: { ...hostContext(engine.config.root), commands: engine.config.commands, checks: engine.config.checks, verification: engine.config.verification, rules: engine.config.permissions?.rules?.overseer, state: engine.dir, repo: engine.config.root, worktree: null, kit: provider ? kitReadPaths(engine.config, provider) : [] } });
+    const d = decide({ run: { role: "overseer", provider: running }, policy: rolePolicy(engine.config, "overseer"), grants, request: q, ctx: { ...hostContext(engine.config.root), commands: engine.config.commands, checks: engine.config.checks, verification: engine.config.verification, rules: engine.config.permissions?.rules?.overseer, state: engine.dir, repo: engine.config.root, worktree: null, kit: provider ? kitReadPaths(engine.config, provider) : [] } });
     if (!again || d.response) appendEvent(engine.dir, { kind: "permission", run: null, role: "overseer", provider, agentId, request: q.id, decision: d.decision, rule: d.rule, subject: d.subject, ...(again ? { again: true } : {}) }, now);
     if (again && !d.response) {
       left++;
@@ -195,7 +197,7 @@ export async function brokerOverseer(engine, found, backend) {
     } else {
       seen[q.id] = "pending";
       left++;
-      asks[q.id] = { subject: d.subject, rule: d.rule, pattern: patternFor(q), at: new Date(now).toISOString() };
+      asks[q.id] = { subject: d.subject, rule: d.rule, pattern: patternFor(q, running), at: new Date(now).toISOString() };
       enqueue(engine.dir, { key: `permission:overseer:${String(q.id).replace(/[^\w#@.:+-]/g, "_")}`.slice(0, 200), kind: "permission", text: `the overseer asks to run \`${d.subject}\` (${d.rule}); approve once or always`, ref: null }, now);
     }
   }

@@ -24,7 +24,7 @@ export function explain({ config, grants = [], role, provider = "claude", comman
   const ctx = brokerContext(config, { role, provider, cwd, state });
   const policy = rolePolicy(config, role);
   const d = decide({ run: { role, provider }, policy, grants, request, ctx });
-  const req = normalize(request);
+  const req = normalize(request, provider);
   const units = unitsOf(req, ctx);
   const tree = req.kind === "command" ? parseCommand(req.command) : null;
   const parsed = tree ? simples(tree).map((s) => `command ${s.words[0]} ${JSON.stringify(s.words.slice(1))}${s.env.length ? ` env ${s.env.map((e) => e.name).join(",")}` : ""}${s.hasSubstitution ? " (substitution)" : ""}`) : [`${req.kind}${req.path ? ` ${req.path}` : req.server ? ` ${req.server}/${req.tool}` : ""}`];
@@ -33,7 +33,7 @@ export function explain({ config, grants = [], role, provider = "claude", comman
     decision: d.decision === "approve" ? "allow" : d.decision === "pending" ? "ask" : "deny",
     tier: TIERS[d.tier ?? 3], rule: d.rule, subject: d.subject, parsed,
     capability: cap ? `${cap} (${rolePolicy(config, role).caps.includes(cap) ? "in" : "not in"} policy: ${policy.policy})` : null,
-    hint: d.decision === "pending" && req.kind === "command" ? `add { match: "command ${patternFor(request)}", decision: allow } under permissions.rules.${role}, or answer "Always allow"` : null,
+    hint: d.decision === "pending" && req.kind === "command" ? `add { match: "command ${patternFor(request, provider)}", decision: allow } under permissions.rules.${role}, or answer "Always allow"` : null,
   };
 }
 
@@ -56,7 +56,7 @@ export function replayRequests(dir, { since = null } = {}) {
     const who = ev.run ? roles.get(ev.run) : { role: ev.role ?? "overseer", provider: ev.provider ?? null };
     if (!who || !ev.subject) { skipped++; continue; }
     const m = /^(Read|Edit|Write) (.+)$/.exec(ev.subject);
-    const request = m ? { id: key, name: m[1], kind: "tool", input: { file_path: m[2] } } : /^[^:]+: /.test(ev.subject) && ev.rule === "unknown" ? null : { id: key, name: "Bash", kind: "tool", input: { command: ev.subject } };
+    const request = m ? { id: key, name: "execute", kind: "tool", input: {}, detail: { type: m[1] === "Read" ? "read" : "edit", filePath: m[2] } } : /^[^:]+: /.test(ev.subject) && ev.rule === "unknown" ? null : { id: key, name: "Bash", kind: "tool", input: { command: ev.subject } };
     if (!request) { skipped++; continue; }
     out.push({ ...who, ev, request });
   }

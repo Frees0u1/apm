@@ -17,14 +17,14 @@ import { primaryRoot } from "./config.mjs";
 import { AGY_LOCAL_ROLES, readPermissions } from "./permissions.mjs";
 import { apmFlowCommand } from "./broker.mjs";
 import { allows, lookup } from "./manifest.mjs";
-import { agyKitSpec } from "./policy.mjs";
+import { agyKitSpec, POLICY_ROLES } from "./policy.mjs";
 import { PROVIDERS } from "./providers.mjs";
 import { stateDir } from "./state.mjs";
 
 export const AGY_SETTINGS_PATH = ".github/apm/agy-settings.json";
 const PLACEHOLDERS = ["repo", "worktree", "state", "skills", "gitdir", "gitcommon", "test", "setup", "deploy"];
 // Every role an agy run can have: a file without one would stop that run only once it starts.
-export const AGY_ROLES = ["implementer", "verifier", "reviewer", "planner"];
+export const AGY_ROLES = POLICY_ROLES;
 
 // The repository's additions when it has the file, else the kit's rules alone. { file, source: "repository" } or
 // { file: null, source: "kit", text } (the kit's rules are generated, not a file).
