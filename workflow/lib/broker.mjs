@@ -251,7 +251,7 @@ export function classify(req, ctx = {}) {
 
 // Variables that change how code is loaded or which program runs: a `NAME=value` in front of a command never keeps the
 // command's own decision (PROGRAM_ENV names are judged apart: only a harmless editor passes).
-const LOADER_ENV = /^(?:PATH|NODE_OPTIONS|LD_.*|DYLD_.*|BASH_ENV|ENV|BASH_FUNC_.*|IFS|CDPATH|PROMPT_COMMAND|PS4|HOME|SHELL|XDG_.*|GNUPGHOME|PYTHON.*|PERL5.*|PERLLIB|RUBY.*|GEM_.*|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|GOFLAGS|RUSTC_WRAPPER|RUSTFLAGS|GIT_.*)$|^npm_config_/i;
+const LOADER_ENV = /^(?:PATH|NODE_OPTIONS|LD_.*|DYLD_.*|BASH_ENV|ENV|BASH_FUNC_.*|IFS|CDPATH|PROMPT_COMMAND|PS4|HOME|SHELL|XDG_.*|GNUPGHOME|PYTHON.*|PERL5.*|PERLLIB|RUBY.*|GEM_.*|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|GOFLAGS|RUSTC_WRAPPER|RUSTFLAGS|LESSOPEN|LESSCLOSE|MANPAGER|BROWSER|OPENSSL_CONF|NLSPATH|LOCPATH|GIT_.*)$|^npm_config_/i;
 // `$PWD` is the worktree while no part of the line changes directory (ctx.staysPut, from unitsOf).
 const withPwd = (v, ctx) => (ctx.staysPut && ctx.worktree ? v.replace(/\$\{PWD\}|\$PWD(?![A-Za-z0-9_])/g, ctx.worktree) : v);
 // Whether a `NAME=value` in front of a command only sets data. A harmless editor (`GIT_EDITOR=true`) is data. NODE_PATH
