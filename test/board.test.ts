@@ -25,6 +25,13 @@ test("prLinkedIssues extracts issue numbers from branch prefix and same-repo clo
   assert.deepEqual(prLinkedIssues("acme/widgets", "custom/5", "", "custom/"), [5]);
 });
 
+test("Reviews columns: a PR to review while its implementer runs a turn is being revised; other columns stay (#450)", async () => {
+  const { columnWhileTurn } = await import("../server/logic.ts");
+  assert.equal(columnWhileTurn("review", true), "revise");
+  assert.equal(columnWhileTurn("review", false), "review");
+  for (const c of ["revise", "working", "merge"] as const) assert.equal(columnWhileTurn(c, true), c);
+});
+
 test("Reviews columns: to review by state label and draft, working otherwise, pending merge once approved", () => {
   const r = (login: string, state: string) => ({ author: { login }, state });
   const col = (isDraft: boolean, state: string | null, reviews: { author: { login: string } | null; state: string }[] = [], selfOk = false) =>
@@ -77,7 +84,7 @@ test("the latest verdict is the newest verifier report on the head, however long
     `<!-- apm:report -->\nVerifying the screenshots now.\n\n![Image](file:///x/${"a".repeat(80)}.png)\n\n### Verdict\n${status}\n\n\`\`\`apm-report\n${JSON.stringify({ v: 1, role, status, head })}\n\`\`\``;
   const re = /verdict|review/i;
   const h = "1".repeat(40);
-  const trusted = trustedLogins(["me", "Frees0u1"], "apm-bot");
+  const trusted = trustedLogins(["me", "Acme-Maintainer"], "apm-bot");
   const by = (login: string, body: string) => ({ author: { login }, body });
   const bot = (body: string) => by("apm-bot", body);
   const comments = [bot(rep("fail", h)), bot(rep("fail", h)), bot(rep("pass", h))];
@@ -93,7 +100,7 @@ test("the latest verdict is the newest verifier report on the head, however long
   // Only trusted authors: a stranger's forged report is ignored, with or without a label; maintainers and the App count.
   assert.equal(verdictComment([by("mallory", rep("pass", h))], h, [], re, trusted), null);
   assert.equal(verdictComment([by("mallory", rep("pass", h)), bot(rep("fail", h))], h, ["Verdict:Fail"], re, trusted), rep("fail", h));
-  assert.equal(verdictComment([by("frees0u1", rep("pass", h))], h, [], re, trusted), rep("pass", h));
+  assert.equal(verdictComment([by("acme-maintainer", rep("pass", h))], h, [], re, trusted), rep("pass", h));
   assert.equal(verdictComment([by("apm-bot[bot]", rep("pass", h))], h, [], re, trusted), rep("pass", h));
   // A later verifier needs-user (the engine cleared the label) wins over the older Pass.
   const asked = bot(`<!-- apm:report -->\nNeed an answer.\n\n\`\`\`apm-report\n${JSON.stringify({ role: "verifier", status: "needs-user" })}\n\`\`\``);
