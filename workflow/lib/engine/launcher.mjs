@@ -32,9 +32,9 @@ export function issueOfPr(snap, pr, branchPrefix = "agent/issue-") {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
-// The cause carries the time, so each start is its own event: a repeated start is not dropped as already seen.
 // `apm-flow start <role> <n>` -> the job. <n> is the issue for implementer and planner, the PR for the PR roles; an
-// implementer with a PR is a revise. Throws { code: "USAGE" }.
+// implementer with a PR is a revise. The cause carries the time, so each start is its own event: a repeated start is
+// not dropped as already seen. Throws { code: "USAGE" }.
 export function startJob({ role, target: n = null, issue = null, pr = null, phase = null, provider = null, model = null, effort = null, force = false, by = null, snapshot = null, branchPrefix = "agent/issue-", now = Date.now() }) {
   if (!START_ROLES.includes(role)) throw usage(`role is one of ${START_ROLES.join(", ")}`);
   if (n != null) {
