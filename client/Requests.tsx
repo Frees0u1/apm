@@ -819,7 +819,7 @@ export function IssueCardItem({ item, theme }: PluginTimelineItemProps<IssueCard
   }
   const tags = [d.type, d.state, ...d.labels.filter((l) => l !== d.state)].filter((x): x is string => !!x);
   return (
-    <Press accessibilityRole={d.url ? "link" : undefined} disabled={!d.url} onPress={() => d.url && open(d.url)}
+    <Press accessibilityRole={d.url ? "link" : undefined} disabled={!d.url} dim={false} onPress={() => d.url && open(d.url)}
       style={{ borderWidth: 1, borderColor: c.border, borderRadius: 8, padding: 12, gap: 6, backgroundColor: c.surface1 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         <Icon name={d.verb === "drafted" ? "FileText" : "CircleCheck"} size={14} color={d.verb === "drafted" ? c.accent : d.verb === "closed" ? c.foregroundMuted : c.statusSuccess} />

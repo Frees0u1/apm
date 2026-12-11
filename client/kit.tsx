@@ -7,6 +7,7 @@ import { ActivityIndicator, Animated, Platform, Pressable, Text, View, type Pres
 import { GH_SIGNED_OUT } from "../shared/contracts";
 import { errorText } from "./format";
 import { reduced, springTo, useEnter, usePressScale } from "./motion";
+import { hoverStep } from "./tint";
 import { radius, space, TABULAR, type } from "./tokens";
 
 export type C = PluginScreenProps["theme"]["colors"];
@@ -50,7 +51,7 @@ const IDLE: PressLook = { pressed: false, hovered: false, focused: false, disabl
 // The one pressable of the plugin. The Pressable outside holds the handlers, accessibility props and placement;
 // the Animated.View inside holds the look and the press scale (snap, none under reduce motion).
 // Hover (web) gives a transparent control one surface step; keyboard focus (web) a 2px accent ring; disabled is 0.5 with no scale or hover.
-// `title` is react-native-web's hover tooltip. `style` is one ViewStyle (or a function of the state); `dim={false}` keeps an inert control at full opacity; `hover={false}` drops the hover step.
+// The outer Pressable gets no browser outline: the inner ring is the one focus indicator. `title` is react-native-web's hover tooltip. `style` is one ViewStyle (or a function of the state); `dim={false}` keeps an inert control at full opacity; `hover={false}` drops the hover step.
 export function Press({ style, disabled, dim = true, hover = true, children, onPressIn, onPressOut, onFocus, onBlur, ...rest }: Omit<PressableProps, "style" | "children"> & {
   style?: ViewStyle | ((s: PressLook) => ViewStyle); title?: string; dim?: boolean; hover?: boolean; children?: ReactNode | ((s: PressLook) => ReactNode);
 }) {
@@ -64,18 +65,23 @@ export function Press({ style, disabled, dim = true, hover = true, children, onP
       onPressOut={(e) => { scale.handlers.onPressOut(); onPressOut?.(e); }}
       onFocus={(e) => { setFocus(keyboardFocus); onFocus?.(e); }}
       onBlur={(e) => { setFocus(false); onBlur?.(e); }}
-      style={outerOf(styleOf(IDLE))}>
+      style={{ ...outerOf(styleOf(IDLE)), outlineWidth: 0 }}>
       {(s) => {
         const st: PressLook = { pressed: s.pressed, hovered: !!(s as PressState).hovered && !disabled, focused: focus && !disabled, disabled: !!disabled };
         const look = lookOf(styleOf(st));
-        const bare = look.backgroundColor === undefined || look.backgroundColor === "transparent";
+        const fill = look.backgroundColor;
+        const bare = fill === undefined || fill === "transparent";
+        // A filled control with a fixed look steps from its fill on hover; one with a state function decides its hover itself.
+        const stepped = hover && !disabled && st.hovered && !bare && typeof style !== "function" && typeof fill === "string"
+          ? hoverStep(fill, fill === c.foreground ? c.surface0 : c.foreground) : null;
         return (
           <Animated.View style={[
             { flexGrow: 1, alignSelf: "stretch" }, look,
             hover && bare && !disabled && (st.hovered || st.pressed) ? { backgroundColor: c.surface2 } : null,
+            stepped ? { backgroundColor: stepped } : null,
             st.focused ? { boxShadow: `0 0 0 2px ${c.accent}` } : null,
             disabled && dim ? { opacity: 0.5 } : null,
-            disabled ? null : scale.style,
+            scale.style,
           ]}>
             {typeof children === "function" ? children(st) : children}
           </Animated.View>
@@ -214,7 +220,7 @@ export function Segmented<T extends string>(p: { options: { value: T; label: str
   const [width, setWidth] = useState(0);
   const index = Math.max(0, p.options.findIndex((o) => o.value === p.value));
   const x = useRef(new Animated.Value(0)).current;
-  const seg = width / Math.max(1, p.options.length);
+  const seg = Math.max(0, width - 4) / Math.max(1, p.options.length);
   const placed = useRef(false);
   useEffect(() => {
     if (width === 0) return;
@@ -225,7 +231,7 @@ export function Segmented<T extends string>(p: { options: { value: T; label: str
   return (
     <View accessibilityRole="tablist" accessibilityLabel={p.a11y} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
       style={{ flexDirection: "row", padding: 2, borderRadius: radius.control, backgroundColor: c.surface2 }}>
-      <Animated.View pointerEvents="none" style={{ position: "absolute", top: 2, bottom: 2, left: 2, width: Math.max(0, seg - 4), borderRadius: radius.control - 2, backgroundColor: c.surface0, transform: [{ translateX: x }] }} />
+      <Animated.View pointerEvents="none" style={{ position: "absolute", top: 2, bottom: 2, left: 2, width: seg, borderRadius: radius.control - 2, backgroundColor: c.surface0, transform: [{ translateX: x }] }} />
       {p.options.map((o) => (
         <Press key={o.value} accessibilityRole="tab" accessibilityLabel={o.label} accessibilityState={{ selected: o.value === p.value }} hover={false}
           onPress={() => p.onChange(o.value)} style={{ flex: 1, minHeight: 28, alignItems: "center", justifyContent: "center", borderRadius: radius.control - 2 }}>

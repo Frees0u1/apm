@@ -253,6 +253,16 @@ const noPressOpacity = [
     selector: "Property[key.name='opacity'] :matches(Identifier[name='pressed'], MemberExpression[property.name='pressed'])",
     message: "Do not fade a pressed control: use Press from client/kit.tsx (snap scale, hover, focus ring).",
   },
+  {
+    // `pressed && { opacity: .85 }`, `pressed ? { opacity: .85 } : null`: the opacity sits in a branch that tests pressed.
+    selector: ":matches(LogicalExpression, ConditionalExpression):has(:matches(Identifier[name='pressed'], MemberExpression[property.name='pressed'])) Property[key.name='opacity']",
+    message: "Do not fade a pressed control: use Press from client/kit.tsx (snap scale, hover, focus ring).",
+  },
+  {
+    // An opacity worked out from pressed first, then used: `const o = pressed ? .85 : 1`.
+    selector: "VariableDeclarator[id.name=/[oO]pacity/]:has(:matches(Identifier[name='pressed'], MemberExpression[property.name='pressed']))",
+    message: "Do not fade a pressed control: use Press from client/kit.tsx (snap scale, hover, focus ring).",
+  },
 ];
 const syntax = (...parts) => ["error", ...parts.flat()];
 

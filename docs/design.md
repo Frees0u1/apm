@@ -268,9 +268,9 @@ Line numbers refer to `client/Screen.tsx` as of this review (310 lines, English 
 | State | Look |
 | --- | --- |
 | Pressed | Scale 0.97 on `snap` and back. Under reduce motion, no scale. Opacity never changes. |
-| Hover (web) | A control with no background (or `transparent`) takes `surface2`. A control with its own background decides its hover from the state function. |
-| Focus (web, after a key press) | A 2 px `accent` ring (`boxShadow`). A mouse click that focuses shows no ring: a module flag is set by `keydown` and cleared by `pointerdown`. Native has no ring. |
-| Disabled | Opacity 0.5, no scale, no hover, `accessibilityState.disabled`. |
+| Hover (web) | A control with no background (or `transparent`) takes `surface2`. A filled control with a fixed look steps its fill 12% towards the foreground (towards `surface0` for a foreground-colored fill; `hoverStep` in `client/tint.ts`). A control whose `style` is a function decides its own hover. |
+| Focus (web, after a key press) | A 2 px `accent` ring (`boxShadow` on the inner view; the outer Pressable has no outline, so it is the only indicator). A mouse click that focuses shows no ring: a module flag is set by `keydown` and cleared by `pointerdown`. Native has no ring. |
+| Disabled | Opacity 0.5, no hover, `accessibilityState.disabled`; it never starts a press. |
 
 On native the animated view animates only `transform`; hover and focus are plain style values.
 
