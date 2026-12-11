@@ -1016,27 +1016,33 @@ test("broker: unattended-allow settles only requests whose paths stay inside the
 });
 
 test("broker: global node_modules are readable, and data-only env prefixes keep the command's decision (#507)", async () => {
-  const { kitReadPaths } = await import("../workflow/lib/skills.mjs");
   const root = "/h/.npm-global/lib/node_modules";
-  const kit = kitReadPaths({ providers: {} }, "claude", root);
-  assert.ok(kit.includes(root));
-  assert.ok(!kitReadPaths({ providers: {} }, "claude", null).includes(root), "no npm root: nothing added");
-  const c = { ...ctx, home: "/h", kit };
+  // An `npm link`ed package: a symlink in the root to a folder elsewhere. The disk check is the caller's (ctx.realpath).
+  const realpath = (p) => (p === root || p.startsWith(`${root}/`) ? p.replace(`${root}/linked`, "/h/src/linked") : p);
+  const c = { ...ctx, home: "/h", readOnly: [root], realpath, kit: ["/h/.claude/skills"] };
   const run = (cmd, extra = {}) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: bash(cmd), ctx: { ...c, ...extra } });
   // The global npm root is a read, not a write or a script run.
   assert.equal(run(`grep -rl acquireCurrent ${root}/@getpaseo --include=*.js`).rule, "rule:read-search");
   assert.notEqual(run("cat /etc/hosts").decision, "approve");
   assert.notEqual(run(`rm -rf ${root}/@getpaseo`).decision, "approve");
   assert.notEqual(run(`node ${root}/@getpaseo/cli/x.js`).decision, "approve");
+  assert.notEqual(run(`node ${root}/pkg/skills/run.mjs`).decision, "approve", "no script runs from the npm root");
+  assert.notEqual(run(`grep -rl x ${root}/linked/src`).decision, "approve", "a symlink out of the root");
+  assert.notEqual(run(`cat ${root}/pkg/../../.ssh/id_rsa`).decision, "approve", "a .. in a path under the root");
+  assert.notEqual(run(`grep -rl x ${root}/pkg`, { realpath: undefined }).decision, "approve", "no disk check: nothing under the root is readable");
+  assert.notEqual(run(`NODE_PATH=${root} node .apm/tmp/x.mjs`).decision, "approve", "NODE_PATH does not load from the npm root");
   // Data-only prefixes.
   const yes = ["UPDATE_SNAPSHOT=1 node --experimental-strip-types --import ./test/setup.mjs --test test/permissions-snapshot.test.mjs 2>&1 | tail -12",
-    `NODE_PATH=$PWD/node_modules node .apm/tmp/perf.mjs "file://$PWD/x.html"`, "NODE_PATH=./node_modules:$PWD/lib node .apm/tmp/p.mjs", "GIT_EDITOR=true git rebase --continue", "CI=1 npm test"];
+    `NODE_PATH=$PWD/node_modules node .apm/tmp/perf.mjs "file://$PWD/x.html"`, "NODE_PATH=./node_modules:$PWD/lib node .apm/tmp/p.mjs", "GIT_EDITOR=true git rebase --continue", "CI=1 npm test", "TZ=America/New_York npm test", "X=out/a.txt node .apm/tmp/w.mjs", "APM_KEEP_BUILD=1 npm test"];
   for (const cmd of yes) assert.equal(run(cmd).decision, "approve", cmd);
   // Names that load code or run a program keep today's decision.
   const no = ["NODE_OPTIONS=--require=/tmp/x.js npm test", "PATH=/tmp:$PATH npm test", "NODE_PATH=/tmp node .apm/tmp/x.mjs", "NODE_PATH=$PWD/node_modules:/tmp node .apm/tmp/x.mjs",
     "NODE_PATH= node .apm/tmp/x.mjs", "LD_PRELOAD=x npm test", "DYLD_INSERT_LIBRARIES=x npm test", "GIT_SSH_COMMAND=x git fetch", "GIT_CONFIG_COUNT=1 git status", "npm_config_script_shell=/tmp/x npm test",
     "NPM_CONFIG_SCRIPT_SHELL=/tmp/x npm test", "BASH_ENV=/tmp/x npm test", "PYTHONPATH=/tmp node .apm/tmp/x.mjs", "HOME=/tmp npm test", "GIT_EDITOR=vim git rebase --continue",
-    "LESSOPEN=x git log", "OPENSSL_CONF=/tmp/x npm test", "FOO=$(id) npm test", "FOO=$HOME npm test"];
+    "LESSOPEN=x git log", "OPENSSL_CONF=/tmp/x npm test", "FOO=$(id) npm test", "FOO=$HOME npm test",
+    "APM_IDENTITY=human gh pr comment 5 --body x", "APM_IDENTITY_FORCED=1 git push origin HEAD", "GH_TOKEN=x gh pr view 5", "GITHUB_TOKEN=x gh pr view 5", "CLAUDECODE= gh pr view 5",
+    "CC=/tmp/x/cc make", "CC=cc make", "NODE_REDIRECT_WARNINGS=/h/.zshrc node .apm/tmp/w.mjs", "NODE_V8_COVERAGE=/h/x node .apm/tmp/w.mjs", "ZDOTDIR=x npm test", "RIPGREP_CONFIG_PATH=docs/rgrc rg foo",
+    "X=~/.zshrc node .apm/tmp/w.mjs", "X=../../x node .apm/tmp/w.mjs", "X=/etc/hosts node .apm/tmp/w.mjs"];
   for (const cmd of no) assert.notEqual(run(cmd).decision, "approve", cmd);
   // `$PWD` is the worktree only while the line does not change directory.
   assert.notEqual(run("cd /tmp && NODE_PATH=$PWD/node_modules node x.mjs").decision, "approve");

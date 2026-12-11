@@ -69,7 +69,7 @@ function dirs(config, providerName, scope, root) {
 // secrets; agents look for their skills there; for agy also the shared `~/.agents/skills`) and the apm-flow package itself (skills, specs, templates). Paths only;
 // nothing is read. A provider without a known skills directory contributes only the package.
 // The global npm root (`npm root -g`): globally installed packages (the paseo CLI, apm-flow) are code an agent reads to
-// understand its tools. Resolved once per process without a shell; null when npm fails or prints nothing.
+// understand its tools. It is read-only (ctx.readOnly, not the kit: no script runs from it). Resolved once per process without a shell; null when npm fails or prints nothing.
 // APM_GLOBAL_NPM_ROOT overrides it (empty: none); the test setup sets it empty so no test spawns npm.
 let npmRootCache;
 export function globalNpmRoot() {
@@ -86,9 +86,8 @@ export function globalNpmRoot() {
   return npmRootCache;
 }
 
-export function kitReadPaths(config, providerName, npmRoot = globalNpmRoot()) {
+export function kitReadPaths(config, providerName) {
   const out = [PACKAGE_ROOT];
-  if (npmRoot) out.push(npmRoot);
   try {
     const d = dirs(config, providerName, "user", PACKAGE_ROOT);
     out.push(d.skills);

@@ -157,18 +157,28 @@ export function apmFlowCommand(cmd) {
 // The run's own Claude project directory (~/.claude/projects/<worktree path with / and . as ->): its tool-results files
 // hold the output of its own earlier tool calls, which the agent may read again.
 export const ownProjectDir = (ctx) => (ctx.worktree && ctx.home ? path.join(ctx.home, ".claude", "projects", ctx.worktree.replace(/[/.]/g, "-")) : null);
-const readable = (p, ctx) => {
+// ctx.readOnly: directories a read may name but a script may not run from, a path may not be loaded from (NODE_PATH) and
+// that may hold symlinks to anywhere (the global npm root): a path there must have no `..` and, by ctx.realpath (the
+// caller's disk check; without it nothing there is readable), must resolve to a file inside the same directory.
+const readableIn = (file, p, ctx) => (ctx.readOnly || []).some((d) => {
+  if (!inside(file, d) || !ctx.realpath || p.split("/").includes("..")) return false;
+  const real = ctx.realpath(file);
+  const root = ctx.realpath(d);
+  return !!real && !!root && inside(real, root);
+});
+const readable = (p, ctx, { readOnly = true } = {}) => {
   const own = ownProjectDir(ctx);
   const dirs = [ctx.worktree, ctx.repo, ctx.state, own, ...(ctx.kit || [])].filter(Boolean);
-  if (!dirs.length) return false;
+  if (!dirs.length && !(readOnly && ctx.readOnly?.length)) return false;
   if (expands(p)) return false;
   // `~` and `~/x` are the home directory (ctx.home), as the shell expands them; `~user` is not.
+  const raw = p;
   if (p.startsWith("~")) {
     if (!ctx.home || !(p === "~" || p.startsWith("~/"))) return false;
     p = path.join(ctx.home, p.slice(1));
   }
   const file = path.resolve(ctx.worktree || ctx.repo || ctx.state, p);
-  return dirs.some((d) => inside(file, d));
+  return dirs.some((d) => inside(file, d)) || (readOnly && readableIn(file, raw, ctx));
 };
 // The arguments of a read command that may be paths: every word but the command itself, quotes removed; an option
 // that carries a value (`--file=x`, `-f/etc/x`) contributes that value.
@@ -251,17 +261,29 @@ export function classify(req, ctx = {}) {
 
 // Variables that change how code is loaded or which program runs: a `NAME=value` in front of a command never keeps the
 // command's own decision (PROGRAM_ENV names are judged apart: only a harmless editor passes).
-const LOADER_ENV = /^(?:PATH|NODE_OPTIONS|LD_.*|DYLD_.*|BASH_ENV|ENV|BASH_FUNC_.*|IFS|CDPATH|PROMPT_COMMAND|PS4|HOME|SHELL|XDG_.*|GNUPGHOME|PYTHON.*|PERL5.*|PERLLIB|RUBY.*|GEM_.*|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|GOFLAGS|RUSTC_WRAPPER|RUSTFLAGS|LESSOPEN|LESSCLOSE|MANPAGER|BROWSER|OPENSSL_CONF|NLSPATH|LOCPATH|GIT_.*)$|^npm_config_/i;
+const LOADER_ENV = new RegExp(`^(?:${[
+  "PATH", "NODE_OPTIONS", "LD_.*", "DYLD_.*", "BASH_ENV", "ENV", "BASH_FUNC_.*", "IFS", "CDPATH", "PROMPT_COMMAND", "PS4", "HOME", "SHELL", "XDG_.*", "GNUPGHOME",
+  "PYTHON.*", "PERL5.*", "PERLLIB", "RUBY.*", "GEM_.*", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "JAVA_HOME", "GOFLAGS", "GOTOOLCHAIN", "RUSTC_WRAPPER", "RUSTFLAGS",
+  "RUSTC", "CARGO_.*", "RUSTUP_.*", "CC", "CXX", "CPP", "LD", "AR", "AS", "NM", "MAKE", "MAKEFLAGS", "MFLAGS", "CONFIG_SHELL", "ZDOTDIR",
+  "LESSOPEN", "LESSCLOSE", "MANPAGER", "BROWSER", "OPENSSL_CONF", "NLSPATH", "LOCPATH", "RIPGREP_CONFIG_PATH", "GREP_OPTIONS",
+  "NODE_REDIRECT_WARNINGS", "NODE_V8_COVERAGE", "NODE_COMPILE_CACHE",
+  // The names the identity wrappers and the agent-session check read, and the gh and GitHub credentials and settings.
+  "GIT_.*", "GH_.*", "GITHUB_.*", "APM_(?!KEEP_BUILD$).*", "PASEO_.*", "CLAUDE.*", "CODEX_.*", "ANTIGRAVITY_.*",
+].join("|")})$|^npm_config_`, "i");
 // `$PWD` is the worktree while no part of the line changes directory (ctx.staysPut, from unitsOf).
 const withPwd = (v, ctx) => (ctx.staysPut && ctx.worktree ? v.replace(/\$\{PWD\}|\$PWD(?![A-Za-z0-9_])/g, ctx.worktree) : v);
 // Whether a `NAME=value` in front of a command only sets data. A harmless editor (`GIT_EDITOR=true`) is data. NODE_PATH
-// is data when every `:`-separated entry is a readable directory. Any other value may not expand, except `$PWD`.
+// is data when every `:`-separated entry is a readable directory (not a read-only one: node loads code from it). Any
+// other value may not expand, except `$PWD`, and a value that is a path (starts with `/` or `.`, has a `..` segment or a
+// `~`) must lie in the worktree: a name the list does not know may still hold a program or an output file.
 const dataEnv = (e, ctx) => {
   if (PROGRAM_ENV.test(e.name)) return HARMLESS_EDITOR.test(e.value.trim());
   if (LOADER_ENV.test(e.name)) return false;
   const value = withPwd(e.value, ctx);
-  if (e.name === "NODE_PATH") return value.split(":").every((d) => d !== "" && readable(d, ctx));
-  return !expands(value);
+  if (e.name === "NODE_PATH") return value.split(":").every((d) => d !== "" && readable(d, ctx, { readOnly: false }));
+  if (expands(value)) return false;
+  const pathLike = /^[/.]/.test(value) || value.includes("~") || value.split("/").includes("..");
+  return !pathLike || value === "/dev/null" || (!!ctx.worktree && !value.includes("~") && inside(path.resolve(ctx.worktree, value), ctx.worktree));
 };
 
 // Whether a simple command of a parsed line hides or writes something the broker cannot see: a substitution, a brace

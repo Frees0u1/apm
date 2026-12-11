@@ -1,6 +1,7 @@
 // The policy compiler and the broker do no IO: the home directory and the other host facts come in from the caller.
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import os from "node:os";
 import { compile, denyCovers } from "../workflow/lib/policy.mjs";
 import { placeholderValues } from "../workflow/lib/agysettings.mjs";
@@ -26,4 +27,7 @@ test("hostContext gives the broker the home, the default branch and a disk check
   assert.equal(h.defaultBranch, null);
   assert.equal(h.binExists(os.homedir()), true);
   assert.equal(h.binExists("/no/such/path/here"), false);
+  assert.deepEqual(h.readOnly, [], "the test setup turns the global npm root off");
+  assert.equal(h.realpath("/no/such/path/here"), null);
+  assert.equal(h.realpath(os.homedir()), fs.realpathSync(os.homedir()));
 });
