@@ -1,7 +1,7 @@
 // UI pieces shared by the boards (Screen.tsx) and New request (Requests.tsx), on the host's tokens.
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { openExternalUrl } from "@getpaseo/plugin/client";
-import { copyText, Icon, Modal, TextInput, type ToastApi } from "@getpaseo/plugin/client/ui";
+import { copyText, Icon, Modal, ScrollView, TextInput, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Animated, Modal as RNModal, Platform, Pressable, Text, useWindowDimensions, View, type PressableProps, type ViewStyle } from "react-native";
 import { GH_SIGNED_OUT } from "../shared/contracts";
@@ -107,14 +107,24 @@ export function PickRow({ label, current, onPress, detail, disabled }: { label: 
 
 // Host Modal content renders outside the plugin's React tree on native, so context does not reach it: re-provide it.
 // Every host Modal in this plugin goes through Sheet. It draws on the host theme, never a board column's tone.
-export function Sheet(p: { title: string; open: boolean; onOpenChange(open: boolean): void; contentContainerStyle?: ViewStyle; children: ReactNode }) {
+// With `footer` the body scrolls in its own ScrollView and the footer sits below it, outside the scroll area, under a divider.
+export function Sheet(p: { title: string; open: boolean; onOpenChange(open: boolean): void; contentContainerStyle?: ViewStyle; footer?: ReactNode; children: ReactNode }) {
   const inherited = useUi();
   const ui = useMemo(() => (inherited.c === inherited.base ? inherited : { ...inherited, c: inherited.base }), [inherited]);
   return (
     <Modal title={p.title} open={p.open} onOpenChange={p.onOpenChange}>
-      <Modal.Content contentContainerStyle={p.contentContainerStyle}>
-        <UiContext.Provider value={ui}>{p.children}</UiContext.Provider>
-      </Modal.Content>
+      {p.footer ? (
+        <Modal.Content scrollable={false}>
+          <UiContext.Provider value={ui}>
+            <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ padding: space[4], ...p.contentContainerStyle }}>{p.children}</ScrollView>
+            <View style={{ borderTopWidth: 1, borderTopColor: ui.c.border, backgroundColor: ui.c.surface0, paddingHorizontal: space[4], paddingVertical: space[3], gap: space[2] }}>{p.footer}</View>
+          </UiContext.Provider>
+        </Modal.Content>
+      ) : (
+        <Modal.Content contentContainerStyle={p.contentContainerStyle}>
+          <UiContext.Provider value={ui}>{p.children}</UiContext.Provider>
+        </Modal.Content>
+      )}
     </Modal>
   );
 }
