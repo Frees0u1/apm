@@ -12,7 +12,7 @@ import { grantCovers } from "./config/store.mjs";
 import { allows, lookup } from "./manifest.mjs";
 import { SAFE_ENV, fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
 import { FORBIDDEN_UNLESS_GRANTED } from "./policy.mjs";
-import { KIT_RULES, firstRule, invariant, runs, withoutWrappers } from "./rules.mjs";
+import { DENY_HINTS, KIT_RULES, firstRule, invariant, runs, withoutWrappers } from "./rules.mjs";
 
 const EDIT_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit", "write_file", "edit_file", "apply_patch"];
 const READ_TOOLS = ["Read", "Grep", "Glob", "LS", "read_file", "view_file", "list_dir", "grep_search", "find_by_name"];
@@ -111,7 +111,10 @@ export function apmFlowCommand(cmd) {
 // follows (ctx.worktree, ctx.repo, ctx.state, ctx.kit: its provider's skills and agents directories, the apm-flow package). Relative paths are taken from the worktree (the run's working directory); a path the shell would
 // expand ($VAR, ~) is never inside.
 const readable = (p, ctx) => {
-  const dirs = [ctx.worktree, ctx.repo, ctx.state, ...(ctx.kit || [])].filter(Boolean);
+  // The run's own Claude project directory (~/.claude/projects/<worktree path with / and . as ->): its tool-results files
+  // hold the output of its own earlier tool calls, which the agent may read again.
+  const own = ctx.worktree && ctx.home ? path.join(ctx.home, ".claude", "projects", ctx.worktree.replace(/[/.]/g, "-")) : null;
+  const dirs = [ctx.worktree, ctx.repo, ctx.state, own, ...(ctx.kit || [])].filter(Boolean);
   if (!dirs.length) return false;
   if (expands(p)) return false;
   // `~` and `~/x` are the home directory (ctx.home), as the shell expands them; `~user` is not.
@@ -363,7 +366,7 @@ export function unitsOf(req, ctx) {
       const inScratch = (w) => !w.includes("~") && !expands(w) && inside(path.resolve(ctx.worktree, w), dirs.scratch);
       const media = !bad && !!dirs.scratch && args.length > 0 && (["mkdir", "rm"].includes(words[0]) ? args.every(inScratch) : ["cp", "mv"].includes(words[0]) && inScratch(args.at(-1)) && args.slice(0, -1).every((w) => readable(w, ctx)));
       const local = !c && !media && isLocal(part, withoutWrappers(part.words), ctx);
-      return { kind: "command", words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, unsafe: (bad || !git) && !local };
+      return { kind: "command", words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, heredoc: part.redirects.some((r) => r.op === "<<"), unsafe: (bad || !git) && !local };
     });
   }
   if (req.kind === "read") { const c = classify(req, ctx); return [{ kind: "read", path: req.path, readable: readable(req.path ?? ".", ctx), c, cap: c?.cap }]; }
@@ -397,7 +400,7 @@ export function decide({ run, policy, grants = [], request, ctx: given = {} }) {
   const req = normalize(request);
   const out = (decision, rule, extra = {}) => ({
     decision, rule, subject: req.subject, cap: null, grant: null, tier: 3, ...extra,
-    response: decision === "approve" ? { behavior: "allow", ...actionFor(request, "allow") } : decision === "deny" ? { behavior: "deny", ...actionFor(request, "deny"), message: `APM denied this for the ${run.role} (rule ${rule}). Say so in your report instead of working around it.` } : null,
+    response: decision === "approve" ? { behavior: "allow", ...actionFor(request, "allow") } : decision === "deny" ? { behavior: "deny", ...actionFor(request, "deny"), message: `APM denied this for the ${run.role} (rule ${rule}). ${DENY_HINTS[rule.replace(/^rule:/, "")] ?? "Say so in your report instead of working around it."}` } : null,
   });
   const units = unitsOf(req, ctx);
   // Tier 0: nothing overrides these, not a grant, a profile or an unattended run.
@@ -420,7 +423,9 @@ export function decide({ run, policy, grants = [], request, ctx: given = {} }) {
   if (grant) return out("approve", `grant:${grant.id}`, { grant: grant.id, tier: 1 });
   const rules = [...(ctx.rules || []).map((r) => ({ ...r, tier: 1 })), ...(KIT_RULES[run.role] || []).map((r) => ({ ...r, tier: 2 }))];
   const ds = units.map((u) => {
-    let r = u.unsafe ? null : firstRule(rules, u);
+    // A unit the broker could not read safely takes no allowance from a rule, but a deny still holds.
+    let r = firstRule(rules, u);
+    if (u.unsafe && r?.decision !== "deny") r = null;
     // A kit default never allows more than the role's policy (pinning the PR head is the one step a read-only role takes beyond it): a profile that narrows `permissions.policies` still narrows.
     if (r?.tier === 2 && r.decision === "allow" && u.cap && !u.pin && !r.beyondPolicy && !policy.caps.includes(u.cap)) r = null;
     if (r) return { decision: r.decision === "ask" ? "pending" : r.decision === "allow" ? "approve" : "deny", rule: `rule:${r.match}`, cap: u.cap || null, tier: r.tier };

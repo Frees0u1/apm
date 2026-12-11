@@ -69,7 +69,7 @@ test("panel: a pending request is a Waits-on-you item; Always allow writes a gra
 test("panel: Always allow on a script-like command answers once and writes no grant (#356)", async (t) => {
   const { dir, store, backend, engine, start } = setup(t);
   const r = start({ issue: 98, role: "implementer" });
-  const script = "curl -s example.com | tee out.txt <<'EOF'\nline one\nline two\nEOF";
+  const script = "curl -s example.com | sort <<'EOF'\nline one\nline two\nEOF";
   backend.ask(r.run, bash(script, "req-9"));
   await brokerRequests(engine, readRun(dir, r.run), backend.status(readRun(dir, r.run).backend), backend);
   assert.equal(readRun(dir, r.run).asks["req-9"].pattern, null);
