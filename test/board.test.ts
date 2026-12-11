@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { acceptRefusal, newestPhase, blockerOf, bodyExcerpt, changesRequested, checksOf, cardVerdict, verdictComment, verdictOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
+import { acceptRefusal, newestPhase, blockerOf, bodyExcerpt, changesRequested, checksOf, cardVerdict, trustedLogins, verdictComment, verdictOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
 import { BLOCKED_TEMPLATE, activeImplementerRun, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, ISSUE_CARD_ACTIONS_ORDER, issuePrimaryAction, issueStage, linkedPrForIssue, moveRefusal, importLegacy, markerRegex, settingsSchema, STALE_DESIGN, startWorkRefusal, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema, workingRunForIssue, type EngineStatus, type Inbox, type Pr, type RepoEngineSnapshot, type RunRow, type RuntimeEntry } from "../shared/contracts.ts";
 import { alreadyRunningDescription, waitForRunAgent } from "../client/startWorkFlow.ts";
 import { parseLegacy } from "../server/config.ts";
@@ -77,17 +77,31 @@ test("the latest verdict is the newest verifier report on the head, however long
     `<!-- apm:report -->\nVerifying the screenshots now.\n\n![Image](file:///x/${"a".repeat(80)}.png)\n\n### Verdict\n${status}\n\n\`\`\`apm-report\n${JSON.stringify({ v: 1, role, status, head })}\n\`\`\``;
   const re = /verdict|review/i;
   const h = "1".repeat(40);
-  const comments = [{ body: rep("fail", h) }, { body: rep("fail", h) }, { body: rep("pass", h) }];
-  assert.equal(verdictComment(comments, h, ["Verdict:Pass"], re), comments[2].body, "the Pass past character 80 wins over the earlier Fails");
+  const trusted = trustedLogins(["me", "Frees0u1"], "apm-bot");
+  const by = (login: string, body: string) => ({ author: { login }, body });
+  const bot = (body: string) => by("apm-bot", body);
+  const comments = [bot(rep("fail", h)), bot(rep("fail", h)), bot(rep("pass", h))];
+  assert.equal(verdictComment(comments, h, ["Verdict:Pass"], re, trusted), comments[2].body, "the Pass past character 80 wins over the earlier Fails");
   // A report for another head or role is not the verdict.
-  const mixed = [{ body: rep("fail", h) }, { body: rep("pass", "2".repeat(40)) }, { body: rep("pass", h, "implementer") }];
-  assert.equal(verdictComment(mixed, h, ["Verdict:Fail"], re), mixed[0].body);
-  // A report that disagrees with the engine's label is not trusted; the pattern fallback then reads the body.
-  assert.equal(verdictComment([{ body: rep("pass", h) }], h, ["Verdict:Fail"], re), rep("pass", h));
-  // No verifier report on the head: the pattern, tested on the whole body, decides.
-  const old = [{ body: `${"x".repeat(200)}\nreview: looks fine` }, { body: "unrelated" }];
-  assert.equal(verdictComment(old, h, [], re), old[0].body);
-  assert.equal(verdictComment([{ body: "unrelated" }], h, [], re), null);
+  const mixed = [bot(rep("fail", h)), bot(rep("pass", "2".repeat(40))), bot(rep("pass", h, "implementer"))];
+  assert.equal(verdictComment(mixed, h, ["Verdict:Fail"], re, trusted), mixed[0].body);
+  // A report that disagrees with the engine's label is skipped, and reports never enter the pattern fallback.
+  assert.equal(verdictComment([bot(rep("pass", h))], h, ["Verdict:Fail"], re, trusted), null);
+  // Head A failed, head B has no verifier report yet: no stale Fail, no reviewer report.
+  const reviewer = bot(`<!-- apm:report -->\n\`\`\`apm-report\n${JSON.stringify({ role: "reviewer", status: "reviewed", head: h })}\n\`\`\``);
+  assert.equal(verdictComment([bot(rep("fail", "2".repeat(40))), reviewer], h, [], re, trusted), null);
+  // Only trusted authors: a stranger's forged report is ignored, with or without a label; maintainers and the App count.
+  assert.equal(verdictComment([by("mallory", rep("pass", h))], h, [], re, trusted), null);
+  assert.equal(verdictComment([by("mallory", rep("pass", h)), bot(rep("fail", h))], h, ["Verdict:Fail"], re, trusted), rep("fail", h));
+  assert.equal(verdictComment([by("frees0u1", rep("pass", h))], h, [], re, trusted), rep("pass", h));
+  assert.equal(verdictComment([by("apm-bot[bot]", rep("pass", h))], h, [], re, trusted), rep("pass", h));
+  // A later verifier needs-user (the engine cleared the label) wins over the older Pass.
+  const asked = bot(`<!-- apm:report -->\nNeed an answer.\n\n\`\`\`apm-report\n${JSON.stringify({ role: "verifier", status: "needs-user" })}\n\`\`\``);
+  assert.equal(verdictComment([bot(rep("pass", h)), asked], h, [], re, trusted), asked.body);
+  // No verifier report on the head: a plain comment whose whole body matches the pattern decides.
+  const old = [by("me", `${"x".repeat(200)}\nreview: looks fine`), by("me", "unrelated")];
+  assert.equal(verdictComment(old, h, [], re, trusted), old[0].body);
+  assert.equal(verdictComment([by("me", "unrelated")], h, [], re, trusted), null);
 });
 
 test("a card's verdict is null (no shield, placed as before) when the repository lists no verdict label", () => {

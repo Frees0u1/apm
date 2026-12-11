@@ -1,7 +1,7 @@
 import type { Snapshot } from "./notices";
 import { blockedLabel, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts";
 import { MANUAL_LABEL_DEF } from "../shared/config-schema.mjs";
-import { BLOCKED_STATE, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, verdictComment } from "./logic";
+import { BLOCKED_STATE, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic";
 import { checkRepo, gh, ghJson, reposOf, whoami } from "./gh";
 import { repoWorkflow } from "./workflow";
 import { issueChips } from "../shared/chips";
@@ -336,13 +336,15 @@ export async function acceptDesign(repo: string, number: number, headSha: string
 
 type Detail = {
   headRefOid: string; body: string; additions: number; deletions: number; changedFiles: number;
-  files: { path: string }[]; statusCheckRollup: Check[]; comments: { body: string }[]; labels: Label[];
+  files: { path: string }[]; statusCheckRollup: Check[]; comments: { body: string; author?: { login: string } | null }[]; labels: Label[];
 };
 
 // The quick summary only gathers facts already on GitHub, no model call: size, checks, files, latest verdict comment.
 export async function summarize(repo: string, number: number) {
   await checkRepo(repo);
-  const { verdictPattern } = (await repoWorkflow(repo)).workflow;
+  const { verdictPattern, maintainers, appSlug } = (await repoWorkflow(repo)).workflow;
+  const me = await whoami();
+  const owner = repo.split("/")[0];
   const d = await ghJson<Detail>(["pr", "view", String(number), "-R", repo, "--json", "headRefOid,body,additions,deletions,changedFiles,files,statusCheckRollup,comments,labels"]);
   let re: RegExp;
   try {
@@ -355,7 +357,7 @@ export async function summarize(repo: string, number: number) {
     stats: `+${d.additions} −${d.deletions} · ${d.changedFiles} ${d.changedFiles === 1 ? "file" : "files"}`,
     checks: d.statusCheckRollup.map((c) => `${c.name ?? c.context ?? "check"}: ${result(c).toLowerCase()}`),
     files: d.files.map((f) => f.path),
-    verdict: verdictComment(d.comments, d.headRefOid, d.labels.map((l) => l.name), re),
+    verdict: verdictComment(d.comments, d.headRefOid, d.labels.map((l) => l.name), re, trustedLogins([me, ...maintainers.map((m) => (m === "@owner" ? owner : m))], appSlug)),
     body: d.body.slice(0, 1500),
   };
 }
