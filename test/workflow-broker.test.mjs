@@ -919,7 +919,7 @@ test("broker: unattended-allow settles only requests whose paths stay inside the
   const d = (command, extra) => run("Bash", { command }, extra);
   const edit = (file_path, extra) => run("Edit", { file_path }, extra);
   const un = { unattended: true };
-  const outside = ["rm /etc/hosts", "rm {a,/etc/hosts}", "mv x ~/y", "touch ../../outside", "echo x > /tmp/y", "cd /tmp && rm x", "rm -rf $HOME/x", "rm a{b,{c,d}}", 'rm "$(echo /etc/hosts)"', "cd && rm x", "tee x < ~/y"];
+  const outside = ["rm /etc/hosts", "rm {a,/etc/hosts}", "mv x ~/y", "touch ../../outside", "echo x > /tmp/y", "cd /tmp && rm x", "rm -rf $HOME/x", "rm a{b,{c,d}}", 'rm "$(echo /etc/hosts)"', "cd && rm x", "tee x < ~/y", "sed -i s/a/b/ /etc/hosts", "sort -o /etc/hosts a.txt"];
   for (const cmd of outside) assert.notEqual(d(cmd, un), "approve", cmd);
   assert.notEqual(edit("/etc/hosts", un), "approve");
   assert.notEqual(edit("/r2/x", un), "approve");

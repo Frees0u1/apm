@@ -426,7 +426,9 @@ function escapes(part, ctx) {
   const writeOut = (t) => t.includes("~") || expands(t) || !inside(path.resolve(ctx.worktree, t), ctx.worktree);
   if (fileWrites(part).some((r) => writeOut(r.target)) || fileReads(part).some((r) => !readable(r.target, ctx))) return true;
   const words = withoutWrappers(part.words);
-  if (!words.length || PLAIN_READS.test(words[0])) return false;
+  const cmd = words.join(" ");
+  // `sed -i`, `sort -o` and the like write: they are not plain reads here.
+  if (!words.length || (PLAIN_READS.test(words[0]) && !READ_UNSAFE.test(cmd) && !SORT_WRITE.test(cmd) && (words[0] !== "sed" || sedPrint(words)))) return false;
   if (/^(?:cd|pushd)$/.test(words[0]) && (words.length === 1 || words[1] === "-")) return true;
   return pathWords(words.join(" "), words).some((w) => (/\s/.test(w) ? /\$\(|`/.test(w) : isPathLike(w) && !readable(w, ctx)));
 }
