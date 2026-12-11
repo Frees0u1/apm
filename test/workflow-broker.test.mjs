@@ -566,6 +566,17 @@ test("permissions explain and replay: the same decision as the broker, tier and 
   assert.match(formatReplay(r), /Now allowed by rules \(1\):[\s\S]*Would still ask \(1\):\n {2}#1 {2}implementer {2}npm view react version/);
 });
 
+test("permissions replay: a Read or Edit subject is rebuilt provider-neutrally, so it reads the same for every provider", async (t) => {
+  const { replay } = await import("../workflow/lib/explain.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-replay-neutral-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const ev = (request, provider, subject) => JSON.stringify({ at: "2026-12-06T10:00:00Z", kind: "permission", run: null, role: "implementer", provider, request, subject, decision: "pending", rule: "unknown" });
+  fs.writeFileSync(path.join(dir, "events.jsonl"), [ev("a", "codex", "Edit /r/.worktrees/issue-1/a.js"), ev("b", "codex", "Read /r/.worktrees/issue-1/a.js"), ev("c", "agy", "Edit /r/.worktrees/issue-1/b.js")].join("\n") + "\n");
+  const r = replay({ config: { commands: { test: "npm test" }, dispatch: {}, root: "/r" }, dir, cwd: "/r/.worktrees/issue-1" });
+  assert.equal(r.asks.length, 0);
+  assert.equal([...r.allowed.values()].reduce((a, b) => a + b, 0), 3);
+});
+
 test("grants v2: scoped to the repository, expiring, listed with the config sources, and pruned (design 7.7)", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-grants-"));
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-grants-home-"));

@@ -12,12 +12,12 @@ import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
-import { briefOverseer, overseerBrief, overseerChoice } from "../workflow/lib/engine/overseer.mjs";
+import { briefOverseer, brokerOverseer, overseerBrief, overseerChoice } from "../workflow/lib/engine/overseer.mjs";
 import { formatQuota, normalizeUsage, readUsage, syncManualQuotaPauses, syncQuotaPauses, usageFor, usageProviderStatus } from "../workflow/lib/engine/quota.mjs";
 import { pendingSignals } from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
-import { claimOverseer, readOverseer } from "../workflow/lib/overseer.mjs";
+import { claimOverseer, editOverseer, readOverseer } from "../workflow/lib/overseer.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -352,4 +352,17 @@ test("overseer: a busy overseer lock defers creating the overseer instead of cre
   const created = await briefOverseer(engine);
   assert.equal(created.created, true);
   assert.equal(overseers(mem).length, 1);
+});
+
+test("overseer: its requests are read by the provider it runs on after a fallback, not the configured one", async (t) => {
+  const { dir, engine } = setup(t);
+  engine.config.overseer = { provider: "codex" };
+  claimOverseer(dir, { now: T0, paseoAgentId: "ag1" });
+  editOverseer(dir, (cur) => ({ ...cur, agent: { kind: "memory", agentId: "ag1", provider: "claude" } }), T0);
+  const answers = [];
+  const backend = { respondToPermission: async (h, id, response) => answers.push([id, response.behavior]) };
+  const request = { id: "q1", name: "Read", kind: "tool", input: { file_path: path.join(dir, "README.md") } };
+  const left = await brokerOverseer(engine, { handle: { agentId: "ag1" }, view: { labels: { "apm.role": "overseer" }, requests: [request] } }, backend);
+  assert.equal(left, 0);
+  assert.deepEqual(answers, [["q1", "allow"]]);
 });
