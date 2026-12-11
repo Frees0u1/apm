@@ -25,14 +25,14 @@ export function snapshotQuery({ withType = true } = {}) {
   return `query($owner:String!,$name:String!,$issuesAfter:String,$prsAfter:String,$issues:Boolean!,$prs:Boolean!){
   rateLimit{limit remaining resetAt cost}
   repository(owner:$owner,name:$name){
-    defaultBranchRef{name}
+    defaultBranchRef{name target{oid}}
     issues(states:OPEN,first:${PAGE},after:$issuesAfter,orderBy:{field:CREATED_AT,direction:DESC}) @include(if:$issues){
       pageInfo{hasNextPage endCursor}
       nodes{number title body createdAt updatedAt lastEditedAt editor{login} ${AUTHOR}${withType ? " issueType{name}" : ""} labels(first:50){nodes{name}} blockedBy(first:20){nodes{number}} parent{number} comments(last:${COMMENTS}){${COMMENT}}}
     }
     pullRequests(states:OPEN,first:${PAGE},after:$prsAfter,orderBy:{field:CREATED_AT,direction:DESC}) @include(if:$prs){
       pageInfo{hasNextPage endCursor}
-      nodes{number title body isDraft headRefName headRefOid baseRefName isCrossRepository reviewDecision updatedAt ${AUTHOR}
+      nodes{number title body isDraft headRefName headRefOid baseRefName isCrossRepository mergeable reviewDecision updatedAt ${AUTHOR}
         labels(first:50){nodes{name}}
         comments(last:${COMMENTS}){${COMMENT}}
         reviews(last:${REVIEWS}){totalCount nodes{state submittedAt body ${AUTHOR} commit{oid} comments(last:${REVIEW_COMMENTS}){${COMMENT}}}}
@@ -68,7 +68,7 @@ export function normalizePr(n) {
   const headCommit = n.commits?.nodes?.[0]?.commit;
   return {
     number: n.number, title: n.title, body: n.body || "", isDraft: n.isDraft, headRefName: n.headRefName, headRefOid: n.headRefOid, baseRefName: n.baseRefName,
-    isCrossRepository: n.isCrossRepository, reviewDecision: n.reviewDecision || "", author: { login: login(n.author) },
+    isCrossRepository: n.isCrossRepository, mergeable: n.mergeable ?? "UNKNOWN", reviewDecision: n.reviewDecision || "", author: { login: login(n.author) },
     labels: (n.labels?.nodes || []).map((l) => ({ name: l.name })), updated_at: n.updatedAt,
     comments: (n.comments?.nodes || []).map((c) => item(c)).sort(byAt),
     reviewItems: [
@@ -139,6 +139,7 @@ export function fetchSnapshot({ graphql, repo, now = () => Date.now(), identity 
   const issues = [];
   const prs = [];
   let defaultBranch = null;
+  let defaultBranchOid = null;
   let rateLimit = null;
   let withType = true;
   let vars = { owner, name, issuesAfter: null, prsAfter: null, issues: true, prs: true };
@@ -169,6 +170,7 @@ export function fetchSnapshot({ graphql, repo, now = () => Date.now(), identity 
     if (!r) throw new Error(`GitHub GraphQL: no repository ${repo}`);
     pages++;
     defaultBranch ??= r.defaultBranchRef?.name ?? null;
+    defaultBranchOid ??= r.defaultBranchRef?.target?.oid ?? null;
     if (vars.issues) issues.push(...(r.issues?.nodes || []).map(normalizeIssue));
     if (vars.prs) prs.push(...(r.pullRequests?.nodes || []).map(normalizePr));
     vars = {
@@ -178,7 +180,7 @@ export function fetchSnapshot({ graphql, repo, now = () => Date.now(), identity 
     };
   }
   const done = now();
-  return { v: SNAPSHOT_VERSION, repo, at: new Date(done).toISOString(), tookMs: done - started, pages, defaultBranch, ...(rateLimit ? { rateLimit } : {}), issues, prs };
+  return { v: SNAPSHOT_VERSION, repo, at: new Date(done).toISOString(), tookMs: done - started, pages, defaultBranch, defaultBranchOid, ...(rateLimit ? { rateLimit } : {}), issues, prs };
 }
 
 // Runs a query through the gh CLI (makeGh(root).gh). Variables: strings with -f, booleans with -F; nulls are left out.

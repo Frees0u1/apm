@@ -421,6 +421,7 @@ const runningVerifier = (engine, pr) => listRuns(engine.dir).find((r) => r.role 
 
 // Why a PR is not merged, by a stable code: what clears the hold, and whether only the maintainer can clear it. The
 // codes come from mergeGate (its `code`) and from the merge step (the rest). Documented in workflow/spec/merge.md.
+const CONFLICT_KEEPS = ["no-head", "draft", "fork", "base", "manual", "blocked", "working", "verifier-needs-user"];
 export const HOLDS = {
   "no-head": { clears: "a head commit on the PR", needsYou: false },
   draft: { clears: "the maintainer marks the PR ready for review", needsYou: false },
@@ -429,6 +430,7 @@ export const HOLDS = {
   manual: { clears: "the Manual label is removed", needsYou: false },
   blocked: { clears: "the maintainer answers the blocker", needsYou: true },
   working: { clears: "the implementer hands over", needsYou: false },
+  conflicting: { clears: "the implementer merges the default branch in and pushes", needsYou: false },
   "no-approval": { clears: "a maintainer approves this head", needsYou: false },
   "later-words": { clears: "the implementer answers the maintainer's words", needsYou: false },
   "verifier-fail": { clears: "the implementer pushes a fix", needsYou: false },
@@ -571,6 +573,14 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
       // maintainer's later words) cannot be judged, so the record does not claim a stage that depends on them.
       stage = "unknown";
       why = "the snapshot's comments on this PR are partial; the verifier's verdict could not be read this tick";
+    } else if (pr.mergeable === "CONFLICTING" && !CONFLICT_KEEPS.includes(gate.code) && !(n && readBinding(engine.dir, n)?.stall)) {
+      // GitHub runs no CI on a conflicting PR, so the gate's no-approval / no-checks would mislead: the engine sends
+      // the implementer a sync-main (snapshot-events.mjs conflictEvents). A hold the maintainer must clear, and a
+      // stalled implementer, keep their own entry.
+      const b = n ? readBinding(engine.dir, n) : null;
+      const sent = [...(b?.inbox || []), ...(b?.turn?.events || [])].some((e) => e.kind === "sync-main" && e.head === pr.headRefOid)
+        || (b?.seen || []).some((k) => k.startsWith(`sync-main:conflict:${pr.headRefOid}:`) || k === `sync-main:${pr.headRefOid}`);
+      [stage, code, why] = ["waiting", "conflicting", sent ? "conflicting: sync-main sent" : "conflicting"];
     } else if (!gate.ok) {
       code = gate.code;
       why = gate.why;
@@ -642,12 +652,12 @@ export async function mergeNow(engine, prNumber, { gh, read = gh }) {
 // One open PR from gh in the snapshot's shape (snapshot.mjs normalizePr), or null. headSeenAt comes from the engine's
 // snapshot when it shows the same head (null otherwise: the approve command and a head without checks wait for it).
 export function readPr(gh, n, snap = null) {
-  const p = gh.json("pr", "view", String(n), "--json", "number,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,author,labels,commits,statusCheckRollup");
+  const p = gh.json("pr", "view", String(n), "--json", "number,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,mergeable,author,labels,commits,statusCheckRollup");
   if (!p || p.state !== "OPEN") return null;
   const items = gh.prItems(n);
   return {
     number: p.number, isDraft: p.isDraft, headRefName: p.headRefName, headRefOid: p.headRefOid, baseRefName: p.baseRefName,
-    isCrossRepository: p.isCrossRepository, author: { login: p.author?.login ?? "" }, labels: p.labels || [],
+    isCrossRepository: p.isCrossRepository, mergeable: p.mergeable ?? "UNKNOWN", author: { login: p.author?.login ?? "" }, labels: p.labels || [],
     headAt: (p.commits || []).at(-1)?.committedDate ?? null,
     headSeenAt: snap?.prs?.find((x) => x.number === p.number && x.headRefOid === p.headRefOid)?.headSeenAt ?? null,
     statusCheckRollup: (p.statusCheckRollup || []).map((c) => ({ __typename: c.__typename, name: c.name, context: c.context, status: c.status, conclusion: c.conclusion || null, state: c.state })),
