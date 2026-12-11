@@ -3,6 +3,15 @@
 // indicator is local state set by the user's own pull or press, never the query's fetching state.
 import { useCallback, useEffect, useRef, useState } from "react";
 
+export const REFRESH_MS = 60_000;
+// While the webhook listener is up the lists are refetched on each delivery; polling only catches a missed one.
+export const LIVE_REFRESH_MS = 10 * 60_000;
+// A list fetched this recently is reused when a view mounts or the window gains focus; webhook deliveries, mutations and
+// the Refresh button invalidate the query and still refetch.
+export const LIST_STALE_MS = 30_000;
+// A PR summary (keyed by head) is reused this long when its sheet reopens; a webhook with PR scope invalidates it.
+export const SUMMARY_STALE_MS = 60_000;
+
 export type UserRefresh = { readonly active: boolean; start(): void };
 
 // Pure core, testable in node: `run` starts one refresh; `active` is true from `start` until the latest started

@@ -22,7 +22,7 @@ import { ApmSettingsTab } from "./ApmSettings";
 import { ApmView, EngineChip, useCollapsed, useRepoEngineSnapshot } from "./Apm";
 import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
 
-import { useUserRefresh } from "./refresh";
+import { LIST_STALE_MS, LIVE_REFRESH_MS, REFRESH_MS, SUMMARY_STALE_MS, useUserRefresh } from "./refresh";
 import { cleanCheckouts, PrAgents, refreshStats, StatsSettings, StatsView, usePrAgents } from "./Stats";
 import { NewRequestButton, RequestFab, RequestsIndicator, RequestsProvider, useRequests } from "./Requests";
 import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededPreview, reviewSections, stageOf } from "./format";
@@ -38,14 +38,6 @@ const VIEW_ORDER: readonly string[] = ["reviews", "tasks", "stats", "apm"];
 // Plugin settings as loaded, the gh login, and a save that throws so mutations can show why it failed.
 type ConfigData = { settings: Settings; user: string | null; error: string | null; save(next: Settings): Promise<void> };
 
-const REFRESH_MS = 60_000;
-// While the webhook listener is up the lists are refetched on each delivery; polling only catches a missed one.
-const LIVE_REFRESH_MS = 10 * 60_000;
-// A list fetched this recently is reused when a view mounts or the window gains focus; webhook deliveries, mutations and
-// the Refresh button invalidate the query and still refetch.
-const LIST_STALE_MS = 30_000;
-// A PR summary (keyed by head) is reused this long when its sheet reopens; a webhook with PR scope invalidates it.
-const SUMMARY_STALE_MS = 60_000;
 const LiveContext = createContext(false);
 const useRefreshMs = () => (useContext(LiveContext) ? LIVE_REFRESH_MS : REFRESH_MS);
 

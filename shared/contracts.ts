@@ -553,15 +553,17 @@ export function webhookSetupCommand(repo: string, url: string, secret: string): 
 // Which board lists a burst of webhook deliveries may have changed. Each entry of `events` is `event.action` (just
 // `event` when the payload has no action). Check and status events only move PR cards and their summaries; a PR reads
 // its linked issue's labels (Blocked, Manual), so an issue's labels, title, body, state or comments move both lists.
-// Deliveries no card field reads (assignments, milestones, locks, a new label definition, inline review comments and
-// threads, auto-merge and merge-queue changes) refetch nothing. An unknown event or action, or an entry with no
-// action, refreshes both lists, so nothing new leaves a list stale.
+// Cards show GitHub's `updated_at`, which assignments, milestones, locks, review requests, auto-merge and merge-queue
+// changes and inline review comments and threads also bump, so those refetch only the list of their own item (an
+// issue's silent actions never move a PR card; a PR's never move an issue card). Only a new label definition touches
+// no card and refetches nothing. An unknown event or action, or an entry with no action, refreshes both lists, so
+// nothing new leaves a list stale.
 type Scope = { issues: boolean; prs: boolean };
 const BOTH: Scope = { issues: true, prs: true };
 const PRS: Scope = { issues: false, prs: true };
+const ISSUES: Scope = { issues: true, prs: false };
 const NONE: Scope = { issues: false, prs: false };
 const ISSUE_SILENT = new Set(["assigned", "unassigned", "milestoned", "demilestoned", "pinned", "unpinned", "locked", "unlocked"]);
-const PR_SILENT = new Set(["assigned", "unassigned", "review_requested", "review_request_removed", "milestoned", "demilestoned", "locked", "unlocked", "auto_merge_enabled", "auto_merge_disabled", "enqueued", "dequeued"]);
 const PR_ONLY_EVENTS = new Set(["check_run", "check_suite", "status", "workflow_run"]);
 function entryScope(entry: string): Scope {
   const dot = entry.indexOf(".");
@@ -569,11 +571,9 @@ function entryScope(entry: string): Scope {
   const action = dot < 0 ? "" : entry.slice(dot + 1);
   if (PR_ONLY_EVENTS.has(event)) return PRS;
   if (!action) return BOTH;
-  if (event === "issues") return ISSUE_SILENT.has(action) ? NONE : BOTH;
+  if (event === "issues") return ISSUE_SILENT.has(action) ? ISSUES : BOTH;
   if (event === "label") return action === "created" ? NONE : BOTH;
-  if (event === "pull_request") return PR_SILENT.has(action) ? NONE : PRS;
-  if (event === "pull_request_review") return PRS;
-  if (event === "pull_request_review_comment" || event === "pull_request_review_thread") return NONE;
+  if (event.startsWith("pull_request")) return PRS; // pull_request, _review, _review_comment, _review_thread
   return BOTH;
 }
 export function webhookScopes(events: string[]): Scope {
