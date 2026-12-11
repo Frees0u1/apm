@@ -421,6 +421,7 @@ const runningVerifier = (engine, pr) => listRuns(engine.dir).find((r) => r.role 
 
 // Why a PR is not merged, by a stable code: what clears the hold, and whether only the maintainer can clear it. The
 // codes come from mergeGate (its `code`) and from the merge step (the rest). Documented in workflow/spec/merge.md.
+const CONFLICT_KEEPS = ["no-head", "draft", "fork", "base", "manual", "blocked", "working", "verifier-needs-user"];
 export const HOLDS = {
   "no-head": { clears: "a head commit on the PR", needsYou: false },
   draft: { clears: "the maintainer marks the PR ready for review", needsYou: false },
@@ -572,9 +573,10 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
       // maintainer's later words) cannot be judged, so the record does not claim a stage that depends on them.
       stage = "unknown";
       why = "the snapshot's comments on this PR are partial; the verifier's verdict could not be read this tick";
-    } else if (pr.mergeable === "CONFLICTING") {
+    } else if (pr.mergeable === "CONFLICTING" && !CONFLICT_KEEPS.includes(gate.code) && !(n && readBinding(engine.dir, n)?.stall)) {
       // GitHub runs no CI on a conflicting PR, so the gate's no-approval / no-checks would mislead: the engine sends
-      // the implementer a sync-main (tick.mjs conflictEvents).
+      // the implementer a sync-main (snapshot-events.mjs conflictEvents). A hold the maintainer must clear, and a
+      // stalled implementer, keep their own entry.
       const b = n ? readBinding(engine.dir, n) : null;
       const sent = [...(b?.inbox || []), ...(b?.turn?.events || [])].some((e) => e.kind === "sync-main" && e.head === pr.headRefOid)
         || (b?.seen || []).some((k) => k.startsWith(`sync-main:conflict:${pr.headRefOid}:`) || k === `sync-main:${pr.headRefOid}`);

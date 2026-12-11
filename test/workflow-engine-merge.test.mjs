@@ -475,6 +475,11 @@ test("merge queue: an implementer turn, a running verifier, a back-off and a ref
   assert.deepEqual([conflicting.stage, conflicting.why, conflicting.clears], ["waiting", "conflicting", HOLDS.conflicting.clears]);
   impl.postEvent(w.dir, 12, { key: "sync-main:conflict:" + H + ":x", kind: "sync-main", head: H, source: "engine", pr: 30, text: "t" }, w.engine.now());
   assert.equal(mergeQueue(w.engine, snapOf([prOf({ reviewItems: [], mergeable: "CONFLICTING" })])).prs[0].why, "conflicting: sync-main sent");
+  // A hold only the maintainer clears keeps its own entry, and so does a stalled implementer.
+  const blockedConflict = mergeQueue(w.engine, snapOf([prOf({ mergeable: "CONFLICTING", labels: [{ name: "Blocked" }, { name: "PendingReview" }] })])).prs[0];
+  assert.deepEqual([blockedConflict.needsYou, blockedConflict.why], [true, "Blocked"]);
+  impl.stallBinding(w.dir, 12, "needs a decision", w.engine.now());
+  assert.notEqual(mergeQueue(w.engine, snapOf([prOf({ reviewItems: [], mergeable: "CONFLICTING" })])).prs[0].stage, "waiting");
   // This tick's merge shows as merging; the record and the merged tail are files.
   assert.equal(mergeQueue(engine, snap, { outcomes: [{ pr: 30, state: "merged" }] }).prs[0].stage, "merging");
   recordMergeQueue(engine, snap);

@@ -1900,6 +1900,12 @@ test("tick: a CONFLICTING PR gets one sync-main per (PR head, default-branch hea
   assert.equal(inbox().length, 2);
   // Nothing for MERGEABLE, UNKNOWN or a draft.
   for (const extra of [{ mergeable: "MERGEABLE" }, { mergeable: "UNKNOWN" }, { isDraft: true }]) assert.deepEqual(conflictEvents(engine, snapOf([prOf(extra)], "d".repeat(40))), []);
+  // A snapshot older than the end of the last turn (the implementer may have synced since) sends nothing; neither does a head whose refused merge already sent its sync-main.
+  implementers.editBinding(dir, 12, (b) => ({ ...b, history: [...b.history, { at: new Date(engine.now() + 60_000).toISOString(), what: "turn.end", outcome: "awaiting-approval" }] }));
+  assert.deepEqual(conflictEvents(engine, snapOf([prOf()], "9".repeat(40))), [], "stale snapshot");
+  implementers.editBinding(dir, 12, (b) => ({ ...b, history: [], seen: [...b.seen, `sync-main:${"f".repeat(40)}`] }));
+  assert.deepEqual(conflictEvents(engine, snapOf([prOf()], "9".repeat(40))), [], "refused merge's key seen");
+  implementers.editBinding(dir, 12, (b) => ({ ...b, seen: [] }));
   // Nothing while the implementer is in a turn or stalled.
   implementers.editBinding(dir, 12, (b) => ({ ...b, turn: { kind: "ci-fix", events: [] } }));
   assert.deepEqual(conflictEvents(engine, snapOf([prOf()], "e".repeat(40))), []);

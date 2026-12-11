@@ -60,6 +60,10 @@ export function conflictEvents(engine, snap) {
     if (b.turn || b.stall) continue;
     const pr = prOfBinding(engine, snap, b);
     if (!pr?.headRefOid || pr.isDraft || pr.mergeable !== "CONFLICTING" || hasManualLabel(pr)) continue;
+    // The snapshot predates the end of the last turn (the implementer may have synced since), or the refused merge
+    // already sent this head's sync-main: nothing new to say.
+    const end = [...(b.history || [])].reverse().find((h) => h.what === "turn.end");
+    if ((end && Date.parse(end.at) >= Date.parse(snap.at)) || (b.seen || []).includes(`sync-main:${pr.headRefOid}`)) continue;
     const { added } = postEvent(engine.dir, b.issue, {
       key: `sync-main:conflict:${pr.headRefOid}:${snap.defaultBranchOid ?? ""}`, kind: "sync-main", head: pr.headRefOid, source: "engine", pr: pr.number,
       text: `PR #${pr.number} conflicts with ${base} at head ${pr.headRefOid.slice(0, 12)}, so GitHub runs no CI on it. Bring the branch up to date with ${base} (merge it in and resolve the conflicts; never rebase or force-push), run the tests, push, and hand back awaiting-approval: the new head is verified and approved anew.`,
