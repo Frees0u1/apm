@@ -428,6 +428,18 @@ test("broker: Tier 0 invariants hold over grants and rules; configured rules sit
     assert.notEqual(unattendedDecision("implementer", cmd), "approve", cmd);
     assert.equal(unattendedDecision("verifier", cmd), "deny", cmd);
   }
+  // Review findings: a program that may run its quoted argument (tmux, screen, watch), and a quote hidden by a `#`
+  // comment or a heredoc across lines, keep the raw scan, so a provider there is still a spawn.
+  for (const cmd of [
+    `tmux new -d "cd src && claude 'fix the failing tests'"`,
+    `tmux new -d "cd src && claude 'fix the tests'" 2>/tmp/tmux.log`,
+    `screen -dm bash -c "x; claude 'fix'"`,
+    `watch "claude 'x'"`,
+    "echo ok # it's fine\ngemini < .apm/tmp/task.md\necho 'done'",
+  ]) {
+    assert.notEqual(unattendedDecision("implementer", cmd), "approve", cmd);
+    assert.equal(unattendedDecision("verifier", cmd), "deny", cmd);
+  }
   for (const cmd of [`git commit -m "$(claude -p hi)"`, `find . -exec "claude" -p hi \\;`]) assert.equal(unattendedDecision("implementer", cmd), "pending", cmd);
   // A configured rule widens (npm view) or tightens (git-push) a kit rule without dropping the rest.
   const withRules = (role, rules, cmd) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: { ...ctx, rules } });

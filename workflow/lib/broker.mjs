@@ -29,9 +29,20 @@ const SPAWN_AGENT = /^(?:(?:npx|bunx|pnpm\s+dlx|yarn\s+dlx)(?:\s+-[^\s]+(?:\s+[^
 // so a read command searching for the word is not mistaken for a spawn.
 const SPAWN_AGENT_TEXT = /(?:^|[\s;&|(`])(?:\S*\/)?(claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)(?=$|[\s);&|`])/;
 
+// Programs that never run their quoted arguments as commands. Any other program (tmux, screen, watch, a shell) may,
+// so a line with one is scanned raw, and so is a multi-line or unparsed line (a `#` comment or a heredoc body can
+// hide a quote from the scan below).
+const DATA_PROGRAMS = new Set(["sed", "git", "gh", "echo", "printf"]);
+
+function spawnText(line, units) {
+  const data = !line.includes("\n") && units.every((u) => u.kind === "command" && !u.unparsed && DATA_PROGRAMS.has(u.words[0]));
+  // The raw scan reads quote characters as spaces, so a name right after a quote (`watch "claude ..."`) still matches.
+  return SPAWN_AGENT_TEXT.test(data ? unquoted(line) : line.replace(/['"]/g, " ")) || SPAWN_IN_CODE.test(line);
+}
+
 // The line without quoted text, which is data (a sed replacement, a commit message), not a command word: single-quoted
 // text goes, and double-quoted text keeps only its `$(..)` and backtick parts, which run. An unterminated quote is kept.
-export function unquoted(line) {
+function unquoted(line) {
   let out = "";
   let i = 0;
   while (i < line.length) {
@@ -441,7 +452,7 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
     // "gh pr merge") only keeps the line from passing as local, so it waits for the maintainer as before.
     const inv = invariant(whole, run.role, ctx);
     if (inv === "credentials") return out("deny", "invariant:credentials", { tier: 0 });
-    if (inv || SPAWN_AGENT_TEXT.test(unquoted(req.command)) || SPAWN_IN_CODE.test(req.command)) for (const u of units) if (u.local) Object.assign(u, { local: false, cap: u.c?.cap, unsafe: true });
+    if (inv || spawnText(req.command, units)) for (const u of units) if (u.local) Object.assign(u, { local: false, cap: u.c?.cap, unsafe: true });
   }
   // Leaving plan mode only hands the plan back to the user: no side effect, allowed for every role.
   if (req.kind === "other" && req.subject === "plan: ExitPlanMode") return out("approve", "kit:exit-plan-mode");
@@ -462,8 +473,7 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
   // An unattended-allow entry settles what would wait for the maintainer; a deny (Tier 0, a rule, a manifest) never yields.
   // Agent creation (sub_agent or nested provider CLI spawn-agent) is exempt from unattended-allow.
   const isAgentSpawn = worst?.cap === "spawn-agent" || units.some((u) => u.kind === "sub_agent" || u.cap === "spawn-agent" ||
-    (u.kind === "command" && (u.unsafe || u.unparsed) && req.kind === "command" &&
-      (SPAWN_AGENT_TEXT.test(unquoted(req.command)) || SPAWN_IN_CODE.test(req.command))) ||
+    (u.kind === "command" && (u.unsafe || u.unparsed) && req.kind === "command" && spawnText(req.command, units)) ||
     (u.kind === "command" && runs(u.words).some((w) => SPAWN_AGENT.test(w.join(" ")))));
   // A spawn the classifier could not name (a substitution) is still denied for a role whose rules deny spawning.
   if (isAgentSpawn && worst?.decision === "pending" && (KIT_RULES[run.role] || []).some((r) => r.match === "spawn-agent" && r.decision === "deny")) {
