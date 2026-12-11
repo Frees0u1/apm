@@ -205,7 +205,7 @@ test("broker: commands the maintainer was asked about and the broker can read (#
     'sed -n "$(($(id)+1))p" Apm.tsx', 'sed -n "$((1; id))p" Apm.tsx', 'sed -n "$(( $(id) ))p" Apm.tsx', 'sed -n "$((1)" Apm.tsx', 'sed -n -f /etc/passwd Apm.tsx', 'sed -nf /etc/passwd Apm.tsx',
   ];
   for (const cmd of stay) assert.notEqual(ask("implementer", bash(cmd)).decision, "approve", cmd);
-  // Without a configured verification command nothing is a screenshot run (#420).
+  // Without a configured verification command nothing is a screenshot run.
   assert.equal(classify({ kind: "command", command: "npm run screenshots" }, { ...ctx, verification: [] }), null);
   assert.equal(classify({ kind: "command", command: "npm run screenshots" }, ctx).cap, "test");
   assert.equal(expandLoop("for f in a b; do cat $f; done"), "cat a\ncat b");
