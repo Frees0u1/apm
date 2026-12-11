@@ -15,7 +15,8 @@ import { fileURLToPath } from "node:url";
 import { atLeast, check, identityChecks, parseVersion } from "./doctor.mjs";
 import { engineStale, readHealth } from "./engine/tick.mjs";
 import { COMPILED_PROVIDERS, policyProblems } from "./policy.mjs";
-import { allParticipatingProviders } from "./providers.mjs";
+import { allParticipatingProviders, settingsFiles } from "./providers.mjs";
+import { capabilityGaps, providerFor, SETTINGS_PROVIDERS } from "./providers/index.mjs";
 import { readJson, writeJson } from "./state.mjs";
 
 export const PREFLIGHT = "preflight.json";
@@ -39,7 +40,7 @@ export function paseoVersionCheck(run, want = paseoRequirement()) {
 
 // The settings files whose hooks run commands: Claude Code and CodeBuddy Code, user and repository scope.
 export function hookSettingsFiles(root, home = process.env.HOME || os.homedir()) {
-  return ["claude", "codebuddy"].flatMap((p) => [path.join(home, `.${p}`, "settings.json"), path.join(root, `.${p}`, "settings.json"), path.join(root, `.${p}`, "settings.local.json")]);
+  return SETTINGS_PROVIDERS.flatMap((p) => settingsFiles(p, root, home));
 }
 
 // The files a hook command names: absolute or ~ paths, and relative paths of a script (.mjs, .js, .sh ...).
@@ -78,7 +79,9 @@ export function hooksCheck(stale) {
 // Compiled against a sample worktree of each backend (Paseo's and the local one), so a deny rule that covers where
 // worktrees really live fails here, not only one that covers the repository root.
 export function policiesCheck(config, root, home = process.env.HOME || os.homedir()) {
-  const providers = allParticipatingProviders(config).filter((p) => COMPILED_PROVIDERS.includes(p));
+  const participating = allParticipatingProviders(config);
+  const providers = participating.filter((p) => COMPILED_PROVIDERS.includes(p));
+  const brokerOnly = participating.filter((p) => !COMPILED_PROVIDERS.includes(p));
   const samples = [path.join(home, ".paseo", "worktrees", "x", "agent-issue-0"), path.resolve(root, config.worktreeDir || ".worktrees", "issue-0")];
   const problems = [
     ...new Set(
@@ -87,7 +90,19 @@ export function policiesCheck(config, root, home = process.env.HOME || os.homedi
       ),
     ),
   ];
-  return check("policies", !problems.length, problems.length ? problems.join("; ") : `every role compiles for ${providers.join(", ") || "no provider"}`, "fix permissions.policies in your local profile (apm-flow profile set; workflow/spec/permissions.md)");
+  return check("policies", !problems.length, problems.length ? problems.join("; ") : `every role compiles for ${providers.join(", ") || "no provider"}${brokerOnly.length ? `; no compiler, broker-only: ${brokerOnly.join(", ")}` : ""}`, "fix permissions.policies in your local profile (apm-flow profile set; workflow/spec/permissions.md)");
+}
+
+// provider.capabilities: each participating provider's capabilities the registry does not list as supported (a provider
+// with no compiler is broker-only), so a provider's gap is named, not skipped (providers/index.mjs).
+export function providerCapabilitiesCheck(config) {
+  const providers = allParticipatingProviders(config);
+  const gaps = providers.flatMap((p) => {
+    const g = Object.entries(capabilityGaps(p));
+    if (providerFor(p) === null) return [`${p}: not a built-in provider; the broker alone enforces its rules`];
+    return g.length ? [`${p}: ${g.map(([k, v]) => `${k} ${v}`).join(", ")}${providerFor(p).capabilities.rules === "supported" ? "" : " (no compiled profile)"}`] : [];
+  });
+  return check("provider.capabilities", !gaps.length, gaps.length ? gaps.join("; ") : `${providers.join(", ") || "no provider"}: no capability gaps`, "the broker alone enforces each gap named (workflow/spec/permissions.md, Providers); nothing to fix unless you need provider-side rules there", "warn");
 }
 
 export const GITHUB_RATE_LIMIT_WARN = 500;
