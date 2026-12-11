@@ -100,6 +100,19 @@ test("budgets: past a bounded loop the binding stalls; the maintainer's next eve
   assert.deepEqual(readStalls(dir), []);
 });
 
+test("start causes: an agent's start is source agent and never lifts a stall; a local start does", (t) => {
+  assert.equal(impl.sourceOf({ cause: "start:agent:paseo-ag" }), "agent");
+  assert.equal(impl.sourceOf({ cause: "start:alice" }), "maintainer");
+  assert.equal(impl.sourceOf({ cause: "signal:abc" }), "maintainer");
+  assert.equal(impl.sourceOf({ cause: "route:x" }), "engine");
+  const dir = tmp(t);
+  impl.stallBinding(dir, 12, "CI fix budget spent", T0);
+  impl.postEvent(dir, 12, impl.eventFromJob({ role: "implementer", issue: 12, pr: 30, cause: "start:agent:paseo-ag" }), T0);
+  assert.match(impl.readBinding(dir, 12).stall.reason, /CI fix budget/, "an agent start leaves the stall");
+  impl.postEvent(dir, 12, impl.eventFromJob({ role: "implementer", issue: 12, pr: 30, cause: "start:alice" }), T0);
+  assert.equal(impl.readBinding(dir, 12).stall, null, "a maintainer's local start lifts it");
+});
+
 test("ci red: one ci-fix event per failing head of a bound PR", (t) => {
   const dir = tmp(t);
   impl.postEvent(dir, 12, { key: "s", kind: "implement", source: "engine" }, T0);
