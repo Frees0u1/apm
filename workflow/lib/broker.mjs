@@ -262,7 +262,14 @@ const isReadPart = (p, ctx) => {
   return !!c && c.cap === "read" && !c.redirect && !/^(?:cd|pushd|popd)$/.test(p.words[0] ?? "");
 };
 const optionless = (words, re) => words.every((w) => re.test(w));
-const treePath = (w, ctx) => inTree(w, ctx) && !w.split("/").includes("..");
+// A glob component that starts with `.` can match `..` (bash before 5.2: `.?`, `.*`).
+const dotGlob = (w) => w.split("/").some((c) => c.startsWith(".") && /[*?[]/.test(c));
+const treePath = (w, ctx) => inTree(w, ctx) && !w.split("/").includes("..") && !dotGlob(w);
+// The programs a substituted worktree path may be an argument of (it is taken as a path, never as a branch, a ref or an
+// API route); `git`, `gh` and the like keep a substitution unsafe.
+const PATH_PROGRAM = /^(?:echo|printf|cat|head|tail|wc|ls|grep|rg|stat|file|diff|sort|cut|sed|basename|dirname|cp|mv|mkdir|rm|node|python3?|touch)$/;
+const takesPaths = (p) => PATH_PROGRAM.test(path.basename(p.words[0] ?? ""));
+const REF = /\$\{(\w+)\}|\$(\w+)(?![A-Za-z0-9_])/g;
 // What an all-read substitution stands for: { path } or {} (opaque).
 function subValue(inner, ctx) {
   const [first] = inner.parts;
@@ -275,46 +282,55 @@ function subValue(inner, ctx) {
     return { path: base ? path.basename(plain[0], plain[1]) : path.dirname(plain[0]) };
   }
   if (inner.tree.kind === "list" || (inner.tree.kind === "pipeline" && inner.tree.ops.some((o) => o !== "|"))) return {};
-  // Only `ls -d` prints the path words themselves; without it the names are relative to the listed directory, and a
-  // later `rm $B` would name something else in the working directory.
-  if (first.words[0] !== "ls" || !plain.length || !args.some((w) => /^-[A-Za-z1]*d/.test(w)) ||!optionless(args.filter((w) => w.startsWith("-")), /^-[A-Za-z1]+$/) || args.some((w) => /^-[A-Za-z]*[aAfR]/.test(w)) || !plain.every((w) => treePath(w, ctx))) return {};
-  for (const p of inner.parts.slice(1)) {
-    const a = p.words.slice(1);
-    const ok = p.redirects.length === 0 && ((/^(?:head|tail|sort)$/.test(p.words[0]) && optionless(a, /^(?:-(?:\d+|[nruV]+)|\d+)$/)) ||
-      (p.words[0] === "grep" && a.filter((w) => w.startsWith("-")).every((w) => /^-[ivEFwxc]+$/.test(w)) && a.filter((w) => !w.startsWith("-")).length === 1));
-    if (!ok) return {};
-  }
-  return { path: plain[0] ?? "." };
+  // Only `ls -d` prints the path words themselves (without it the names are relative to the listed directory), and only
+  // options that keep each line the path alone: -l, -n, -o, -g print `name -> target` for a symlink.
+  const opts = args.filter((w) => w.startsWith("-"));
+  if (first.words[0] !== "ls" || !plain.length || !opts.some((w) => w.includes("d")) || !optionless(opts, /^-[dtr1Scu]+$/) || !plain.every((w) => treePath(w, ctx))) return {};
+  // The only filter: `head -1`, whose line starts at the start of a listed path (`tail` or `grep` can pick the end of a
+  // file name that holds a newline).
+  const rest = inner.parts.slice(1);
+  if (rest.length > 1 || (rest.length === 1 && !(rest[0].words[0] === "head" && !rest[0].redirects.length && /^(?:-1|-n 1)$/.test(rest[0].words.slice(1).join(" "))))) return {};
+  return { path: plain[0] };
 }
 
 // A part with its substitutions and known variables resolved. extras collects the inner commands; scope the variables
 // holding a worktree path.
-function resolve(part, ctx, scope, extras, depth, vars) {
+function resolve(part, ctx, scope, extras, depth, vars, free) {
   let p = part;
   if (part.subs.length) {
     const values = part.subs.map(({ text }) => {
       const inner = depth < 3 ? prepare(text, ctx, scope, depth + 1) : null;
-      if (!inner) { extras.push({ kind: "simple", words: text.split(/\s+/), env: [], redirects: [], hasSubstitution: true, hasBrace: false, subs: [], subsReadable: false }); return null; }
+      if (!inner) { extras.push({ kind: "simple", words: text.split(/\s+/), env: [], redirects: [], hasSubstitution: true, hasBrace: false, subs: [], subsReadable: false, qrefs: {} }); return null; }
       extras.push(...inner.parts, ...inner.extras);
       return [...inner.parts, ...inner.extras].every((x) => isReadPart(x, ctx)) ? subValue(inner, ctx) : null;
     });
     const at = (n) => part.subs.findIndex((x) => x.n === Number(n));
     // A part that stays unsafe shows the substitution's text again, as the shell line wrote it.
     const text = (s) => s.replace(MARK, (m, n) => `$(${part.subs[at(n)]?.text ?? ""})`);
-    if (part.subsReadable && values.every(Boolean)) {
+    // The part is settled by what the substitutions stand for only when that is safe in the place they stand: in an
+    // assignment value (never word-split) any read; in a word of `echo`/`printf` (text only) any read; in a word of a
+    // program that takes paths, a worktree path inside double quotes (unquoted, the output is split into words).
+    const inWords = new Set(part.words.flatMap((w) => [...w.matchAll(MARK)].map((m) => at(m[1]))));
+    const textOnly = /^(?:echo|printf)$/.test(part.words[0] ?? "");
+    const safe = part.subsReadable && part.subs.every((sub, i) => values[i] && (!inWords.has(i) || textOnly || (takesPaths(part) && values[i].path && sub.quoted)));
+    if (safe) {
       const fill = (s) => s.replace(MARK, (m, n) => values[at(n)]?.path ?? m);
       p = { ...part, hasSubstitution: false, words: part.words.map(fill), env: part.env.map((e) => ({ ...e, value: fill(e.value) })) };
-    } else p = { ...part, words: part.words.map(text), env: part.env.map((e) => ({ ...e, value: text(e.value) })) };
+    } else p ={ ...part, words: part.words.map(text), env: part.env.map((e) => ({ ...e, value: text(e.value) })) };
   }
   if (!p.hasSubstitution && !part.subs.length && !scope.size) return p;
   if (vars && scope.size) {
-    const use = (s) => s.replace(/\$\{(\w+)\}|\$(\w+)(?![A-Za-z0-9_])/g, (m, a, b) => scope.get(a ?? b) ?? m);
-    p = { ...p, words: p.words.map((w, i) => (i ? use(w) : w)), env: p.env.map((e) => ({ ...e, value: use(e.value) })) };
+    // A variable stands for its path in an assignment value, and in a word only when the program takes paths and every
+    // reference to it in the part is inside double quotes (unquoted, the value is split into words and globbed).
+    const seen = {};
+    for (const w of p.words.slice(1)) for (const m of w.matchAll(REF)) seen[m[1] ?? m[2]] = (seen[m[1] ?? m[2]] ?? 0) + 1;
+    const inWord = (m, a, b) => ((takesPaths(p) && seen[a ?? b] === (part.qrefs[a ?? b] ?? 0)) ? scope.get(a ?? b) ?? m : m);
+    p = { ...p, words: p.words.map((w, i) => (i ? w.replace(REF, inWord) : w)), env: p.env.map((e) => ({ ...e, value: e.value.replace(REF, (m, a, b) => scope.get(a ?? b) ?? m) })) };
   }
   if (!p.words.length && p.env.length && part.subs.length && !p.hasSubstitution && !p.redirects.length && p.env.every((e) => !expands(e.value.replace(MARK, "")))) p = { ...p, assignOnly: true };
   if (vars) {
     for (const e of p.env) {
-      if (p.assignOnly && part.subs.length && !/[\s"'`$]/.test(e.value) && e.value) scope.set(e.name, e.value);
+      if (p.assignOnly && part.subs.length && !/[\s"'`$]/.test(e.value) && e.value && free(e.name)) scope.set(e.name, e.value);
       else scope.delete(e.name);
     }
   }
@@ -333,9 +349,14 @@ function prepare(command, ctx, scope = new Map(), depth = 0) {
   // line stays one unparsed unit, read whole by Tier 0.
   if (top.some((p) => (p.words[0] ?? "").includes("$("))) return null;
   // A `cd` changes what a relative path means: no variable carries a path across it.
-  const vars = !top.some((p) => /^(?:cd|pushd|popd)$/.test(p.words[0]));
+  // A variable also travels only across `;`, `&&` and newlines: in a pipeline or after `&` the assignment may run in a
+  // subshell and never set it in the shell that runs the later parts.
+  const seq = tree.kind === "simple" || (tree.kind === "list" && tree.ops.every((o) => o === ";" || o === "&&" || o === "\n"));
+  const vars = seq && !top.some((p) => /^(?:cd|pushd|popd)$/.test(p.words[0]));
   if (!vars) own.clear();
-  return { tree, parts: top.map((p) => resolve(p, ctx, own, extras, depth, vars)), extras };
+  // No part may name the variable other than as `$B` or `${B}`: `read B`, `mapfile B`, `B+=x`, `$((B=5))` assign it too.
+  const free = (name) => !top.some((p) => [...p.words, ...p.env.map((e) => e.value)].some((w) => new RegExp(`\\b${name}\\b`).test(w.replace(REF, (m, a, b) => ((a ?? b) === name ? "" : m)))));
+  return { tree, parts: top.map((p) => resolve(p, ctx, own, extras, depth, vars, free)), extras };
 }
 
 // Whether a simple command of a parsed line hides or writes something the broker cannot see: a substitution, a brace
@@ -519,16 +540,34 @@ function isLocal(part, all, ctx) {
 // The loop may follow a prefix of commands (`mkdir -p d && for ...`, `a; for ...`) that parses on its own and holds no
 // loop. A list word may be a glob (`*`, `?`) that lies inside the worktree (ctx.worktree, no `..`, not absolute): `$NAME`
 // then stands for the glob itself, the representative of every file it matches.
-const LOOP = /^(?:([\s\S]*?) *(?:&&|;) +)?for (\w+) in ((?:[\w./:@=+%,*?-]+|"[^"$`\\]*"|'[^']*')(?: +(?:[\w./:@=+%,*?-]+|"[^"$`\\]*"|'[^']*'))*) *; *do\b *([\s\S]*?) *; *done *$/;
+// Whether the character at `at` of a shell text lies inside double quotes (single quotes and escapes respected; the text of
+// a `$(..)` starts unquoted again, even inside double quotes).
+function inDoubleQuotes(text, at) {
+  let dq = false;
+  const subs = []; // one entry per open `$(`: the enclosing quote state and the paren depth
+  for (let i = 0; i < at; i++) {
+    const c = text[i];
+    if (c === "\\") i++;
+    else if (!dq && c === "'") { i = text.indexOf("'", i + 1); if (i < 0) return false; }
+    else if (c === "$" && text[i + 1] === "(") { subs.push({ dq, depth: 0 }); dq = false; i++; }
+    else if (c === '"') dq = !dq;
+    else if (subs.length && !dq && c === "(") subs.at(-1).depth++;
+    else if (subs.length && !dq && c === ")") { if (subs.at(-1).depth === 0) dq = subs.pop().dq; else subs.at(-1).depth--; }
+  }
+  return dq;
+}
+const LOOP =/^(?:([\s\S]*?) *(?:&&|;) +)?for (\w+) in ((?:[\w./:@=+%,*?-]+|"[^"$`\\]*"|'[^']*')(?: +(?:[\w./:@=+%,*?-]+|"[^"$`\\]*"|'[^']*'))*) *; *do\b *([\s\S]*?) *; *done *$/;
 export function expandLoop(command, ctx = {}) {
   const m = LOOP.exec(String(command ?? "").trim());
   if (!m) return null;
   const [, prefix, name, list, body] = m;
   if (prefix && (/\b(?:for|do|done)\b/.test(prefix) || !parseCommand(prefix))) return null;
-  const globOk = (w) => !/[*?]/.test(w) || (!!ctx.worktree && !path.isAbsolute(w) && !w.split("/").includes("..") && inside(path.resolve(ctx.worktree, w), ctx.worktree));
+  const globOk = (w) => !/[*?]/.test(w) || (!!ctx.worktree && !path.isAbsolute(w) && !w.split("/").includes("..") && !dotGlob(w) && inside(path.resolve(ctx.worktree, w), ctx.worktree));
   const words = (list.match(/"[^"]*"|'[^']*'|\S+/g) || []).map((w) => w.replace(/^["']|["']$/g, ""));
   if (!words.length || words.length > 40 || /\bfor\b.*\bdo\b/.test(body) || !words.every(globOk)) return null;
   const ref = new RegExp(`\\$\\{${name}\\}|\\$${name}(?![A-Za-z0-9_])`, "g");
+  // A glob stands for a file name that may hold spaces: every reference to it must sit inside double quotes.
+  if (words.some((w) => /[*?]/.test(w)) && [...body.matchAll(ref)].some((m) => !inDoubleQuotes(body, m.index))) return null;
   const lines = words.map((w) => body.replace(ref, () => w));
   return lines.some((l) => new RegExp(`\\$\\{?${name}\\b`).test(l)) ? null : [prefix, ...lines].filter(Boolean).join("\n");
 }

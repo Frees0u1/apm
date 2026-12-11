@@ -1024,11 +1024,21 @@ test("broker: a read-only $(..) and a loop over worktree globs are judged by the
   ok('B=$(ls -dt .apm/tmp/shots-build-* | head -1); node ~/.agents/skills/oil-motion-effect/scripts/motion_check.mjs "file://$PWD/$B/agents.html"');
   ok("B=$(ls -dt .apm/tmp/shots-build-* | head -1)");
   ok("echo $(pwd)");
+  ok('B=$(ls -dt .apm/tmp/shots-build-* | head -n 1); rm -rf "$B/old"');
+  ok('for f in .apm/tmp/*; do rm -rf "$f/x"; done');
   ok('echo "$(git rev-parse HEAD)"');
   // A substitution that is not a read, or a value that is not a worktree path, stays a question.
   for (const cmd of ["B=$(curl x); node $B", "for f in /etc/*; do cp $f .apm/tmp/; done", "B=$(ls /etc | head -1); cp $B .apm/tmp/",
     "for f in *.md; do rm -rf /tmp/$f; done", "cat $(echo /etc/passwd)", 'for f in $(ls); do cat "$f"; done',
-    "B=$(ls -a .apm | head -1); cp $B /etc/x", "B=$(cat x); cp $B .apm/tmp/", "B=$(ls .apm | head -1); rm -rf $B", "$(echo rm) -rf .apm/tmp/x", "$(ls .apm | head -1) a",
+    "B=$(ls -a .apm | head -1); cp $B /etc/x", "B=$(cat x); cp $B .apm/tmp/", "B=$(ls .apm | head -1); rm -rf $B",
+    // Reviewer findings on 4488b7c: an opaque value must not slip past the push and merge invariants, a variable that a
+    // builtin or a background assignment changes is not a path, and a value split into words or globbed is not one either.
+    'git push origin "$(echo HEAD:main)"', 'gh api "repos/o/r/pulls/$(echo 1)/merge" -X PUT', 'git push origin "$(ls -d .apm/tmp/x)"',
+    "B=$(ls -d .apm/x); read B < .apm/evil; rm -rf $B", "B=$(ls -d .apm/x); mapfile B < .apm/evil; rm -rf \"$B\"", "B=$(ls -d .apm/x); let B=1; rm -rf \"$B\"",
+    'B=$(ls -d .apm/x); true $((B=5)); rm -rf "$B"', 'B=$(ls -d .apm/x); B+=/../..; rm -rf "$B"', 'B=$(ls -d .apm/x); cat f | while read B; do rm -rf "$B"; done',
+    'B=$(ls -d .apm/x) & rm -rf "$B"', "rm -rf $(ls -dl .apm/tmp/x)", 'rm -rf "$(ls -dn .apm/tmp/x)"', 'B=$(ls -d .apm/tmp/* | tail -1); rm -rf "$B/issue-2"',
+    "B=$(ls -d .apm/tmp/* | head -1); rm -rf $B/x", "rm -rf $(ls -d .apm/tmp/* | head -1)", "for f in .apm/tmp/*; do rm -rf $f/x; done",
+    "for f in .?/*; do rm -rf $f; done", 'for f in .?; do cp -r "$f" .apm/tmp/x; done', 'for f in .a*/x; do cat "$f"; done', "$(echo rm) -rf .apm/tmp/x", "$(ls .apm | head -1) a",
     "B=$(ls .apm | head -1); cd /etc; cp $B .apm/tmp/", "for f in ../*.md; do cat $f; done", "for f in /r/*; do cat $f; done",
     "echo $(cat x # ) ; rm -rf /", "echo $(ls `id`)", "X=$(echo a > /etc/x)", "X=$(rm -rf .apm/tmp/x)", "cp .apm/a $(echo /etc/x)"]) assert.notEqual(d(cmd).decision, "approve", cmd);
   // An inner command still meets Tier 0 and the role's deny rules, quoted or not.
@@ -1036,7 +1046,9 @@ test("broker: a read-only $(..) and a loop over worktree globs are judged by the
   assert.equal(d('echo "$(claude -p x)"', "verifier").decision, "deny");
   assert.notEqual(d("echo $(claude -p x)").decision, "approve");
   // The loop forms: a glob only inside the worktree, with the prefix and body judged part by part.
-  assert.equal(expandLoop("for f in a/*.png; do cat $f; done", c), "cat a/*.png");
+  assert.equal(expandLoop('for f in a/*.png; do cat "$f"; done', c), 'cat "a/*.png"');
+  assert.equal(expandLoop("for f in a/*.png; do cat $f; done", c), null);
+  assert.equal(expandLoop("for f in .?/*; do cat \"$f\"; done", c), null);
   assert.equal(expandLoop("for f in a/*.png; do cat $f; done"), null);
   assert.equal(expandLoop("for f in /etc/*; do cat $f; done", c), null);
   assert.equal(expandLoop("for f in a/../*; do cat $f; done", c), null);
