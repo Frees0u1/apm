@@ -210,7 +210,7 @@ test("broker: commands the maintainer was asked about and the broker can read (#
   const seen = (cmd) => decide({ run: { role: "overseer", provider: "claude" }, policy: rolePolicy({}, "overseer"), grants: [], request: bash(cmd), ctx: { ...ctx, state } }).decision;
   assert.equal(seen(`cd ${state} && cat state.json | head -c 2000; echo; head -c 300 queue.json`), "approve");
   assert.notEqual(seen(`cd ${state} && cat ../../../../etc/passwd`), "approve");
-  // The apm-flow reads the overseer works from are approved; its bad forms are denied with a hint (#442).
+  // The apm-flow reads the overseer works from are approved; its bad forms are denied with a hint.
   const overseerAsk = (cmd) => decide({ run: { role: "overseer", provider: "claude" }, policy: rolePolicy({}, "overseer"), grants: [], request: bash(cmd), ctx: { ...ctx, state } });
   for (const c of ["apm-flow engine runs --state lost,failed --json", "apm-flow decide show d-120", "apm-flow engine asks --json", "gh pr view 5 --json title", "gh issue view 5"]) assert.equal(overseerAsk(c).decision, "approve", c);
   for (const [c, rule] of [["node -e 'console.log(1)'", "inline-script"], ["python3 -c 'print(1)'", "inline-script"], ["bash -c 'ls'", "shell-c"], ["cat > f <<'EOF'\nx\nEOF", "heredoc-write"], ["apm-flow status; echo $?", "echo-exit-code"]]) {
