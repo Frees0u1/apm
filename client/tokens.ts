@@ -33,3 +33,12 @@ const LIFT_DARK = "0 1px 2px rgba(0,0,0,.4), 0 8px 20px rgba(0,0,0,.35)";
 export function lift(surface0: string): Pick<ViewStyle, "boxShadow"> {
   return { boxShadow: parse(surface0) && !isDarkSurface(surface0) ? LIFT_LIGHT : LIFT_DARK };
 }
+
+// The tab a key moves to in a row of `count` tabs: Left and Right step and wrap, Home and End jump. Null for any other key.
+export const tabStep = (count: number, index: number, key: string): number | null =>
+  count < 1 ? null
+    : key === "ArrowRight" ? (index + 1) % count
+    : key === "ArrowLeft" ? (index - 1 + count) % count
+    : key === "Home" ? 0
+    : key === "End" ? count - 1
+    : null;

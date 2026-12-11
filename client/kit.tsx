@@ -8,7 +8,7 @@ import { GH_SIGNED_OUT } from "../shared/contracts";
 import { errorText } from "./format";
 import { reduced, springTo, useAnimatedValue, useCountPop, useEnter, usePressScale } from "./motion";
 import { hoverStep } from "./tint";
-import { radius, space, TABULAR, type } from "./tokens";
+import { radius, space, tabStep, TABULAR, type } from "./tokens";
 
 export type C = PluginScreenProps["theme"]["colors"];
 // multi: several repositories are on the boards, so cards name their repository.
@@ -281,12 +281,29 @@ export function Tabs<T extends string>(p: { options: { value: T; label: string; 
     }
     placed.current = true;
   }, [span?.x, span?.w, reduceMotion, x, w, shown]); // eslint-disable-line react-hooks/exhaustive-deps -- span is read through its two numbers
+  // Web: one Tab stop (the chosen tab, or the first when none is chosen), and the arrow keys, Home and End move between tabs.
+  const els = useRef<Record<string, { focus(): void } | null>>({});
+  const focused = useRef<string | null>(null);
+  const web = Platform.OS === "web";
+  const stop = Math.max(0, p.options.findIndex((o) => o.value === p.value));
+  const onKeyDown = (e: { key: string; preventDefault(): void }) => {
+    const at = p.options.findIndex((o) => o.value === focused.current);
+    const to = tabStep(p.options.length, at < 0 ? stop : at, e.key);
+    if (to === null) return;
+    e.preventDefault();
+    const next = p.options[to];
+    focused.current = next.value;
+    els.current[next.value]?.focus();
+    p.onChange(next.value);
+  };
+  const webProps = web ? ({ onKeyDown } as object) : {};
   return (
-    <View accessibilityRole="tablist" accessibilityLabel={p.a11y} style={{ flexDirection: "row", alignItems: "stretch" }}>
-      {p.options.map((o) => {
+    <View accessibilityRole="tablist" accessibilityLabel={p.a11y} {...webProps} style={{ flexDirection: "row", alignItems: "stretch" }}>
+      {p.options.map((o, i) => {
         const on = o.value === p.value;
+        const webTab = web ? ({ tabIndex: i === stop ? 0 : -1, ref: (el: { focus(): void } | null) => { els.current[o.value] = el; }, onFocus: () => { focused.current = o.value; } } as object) : {};
         return (
-          <Press key={o.value} accessibilityRole="tab" accessibilityLabel={o.count ? `${o.label}, ${o.count}` : o.label} aria-selected={on} accessibilityState={{ selected: on }}
+          <Press key={o.value} {...webTab} accessibilityRole="tab" accessibilityLabel={o.count ? `${o.label}, ${o.count}` : o.label} aria-selected={on} accessibilityState={{ selected: on }}
             onPress={() => p.onChange(o.value)} hitSlop={{ top: 4, bottom: 4 }}
             onLayout={(e) => {
               const { x: lx, width } = e.nativeEvent.layout;
