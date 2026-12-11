@@ -1,7 +1,6 @@
 // One engine tick: snapshot -> reconcile -> collect -> route -> fill -> signals -> health.
 // Deterministic code with no LLM context. Every step catches its own error, so one failing step never stops the
 // others, and the health record says what failed.
-//
 // engine = {
 //   dir, config, repo,
 //   backends: { [kind]: backend }   launcher backends (backend.mjs); runs are reconciled by the backend of their kind
@@ -54,6 +53,7 @@ import { reconcileQuotaBlockedIssues } from "../ops.mjs";
 import { brokerRequests } from "./permissions.mjs";
 import { backlogBudget, readUsage, refreshQuota } from "./quota.mjs";
 import { alignMode, dispatchContinuation, expireQuotaProbes, liveSession, messageId, quotaRejection, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, sessionModeMatches, sessionPolicy, suspendRun } from "./recovery.mjs";
+import { pruneCheckouts } from "./checkouts.mjs";
 import { ACTIVE_STATES, activeByRole, createRun, hasHandle, listRuns, newRun, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
 import { activeBindings, beginTurn, bindAgent, dropStale, editBinding, endTurn, eventFromJob, listBindings, markSplit, overBudget, planTurn, postEvent, readBinding, recordHandover, requeueTurn, settleHandover, sourceOf, stallBinding, TURN_KINDS } from "./implementers.mjs";
 import { enqueue, pruneSignals } from "./signals.mjs";
@@ -1117,8 +1117,8 @@ async function tickOnce(engine) {
   const result = { at: new Date(started).toISOString(), hints: (engine.hints || []).length };
   // Upgrade on restart (docs/architecture-v3 section 18): the first v3 tick upgrades the state directory once.
   if (!engine.dryRun) result.upgraded = await step("upgrade", () => upgradeState(engine.dir, { now: started }), null);
-  // Grants past their `until` are dropped like expired runtime entries.
-  await step("grants-prune", () => engine.store?.pruneGrants?.() ?? [], []);
+  // Grants past their `until` go like expired runtime entries; so do the detached checkouts of runs that are over (and any no run names, left by a crash).
+  await step("prune", async () => [...(engine.store?.pruneGrants?.() ?? []), ...(engine.dryRun || !engine.config?.root ? [] : pruneCheckouts(engine.config.root, engine.dir))], []);
   // 0. Permission requests first: a slow or failing GitHub call never holds a tool call.
   result.brokered = await step("broker", () => brokerPass(engine), null);
   result.asked = await step("ask-timeout", () => askTimeouts(engine), null);
