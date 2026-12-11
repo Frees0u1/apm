@@ -6,7 +6,7 @@
   },
   "workflow/lib/agysettings.mjs": {
     "apm/no-provider-branch": {
-      "count": 2
+      "count": 4
     }
   },
   "workflow/lib/engine/backends/paseo.mjs": {
@@ -31,7 +31,7 @@
   },
   "workflow/lib/mcp.mjs": {
     "apm/no-provider-branch": {
-      "count": 7
+      "count": 18
     }
   },
   "workflow/lib/permissions.mjs": {

@@ -270,6 +270,11 @@ const BRANCH_SHAPES = {
   has: 'export const f = (s) => s.has("codex");\n',
   indexOf: 'export const f = (l) => l.indexOf("codex");\n',
   "table of two ids": "export const t = { claude: 1, codex: 2 };\n",
+  "dot access": "export const f = (c) => c.agy;\n",
+  "optional dot access": "export const f = (c) => c.providers?.agy?.dir;\n",
+  "in operator": 'export const f = (t) => "codex" in t;\n',
+  "array of two ids": 'export const l = ["claude", "codex"];\n',
+  "map of id pairs": 'export const m = new Map([["claude", 1], ["codex", 2]]);\n',
 };
 
 test("apm/no-provider-branch fires on every shape in workflow/lib and bin, and names the adapter", async () => {
@@ -295,6 +300,9 @@ test("apm/no-provider-branch is silent on a non-provider literal and a single pr
   assert.deepEqual(branch(await messages('export const f = (p) => p === "other";\n', file)), []);
   assert.deepEqual(branch(await messages("export const t = { claude: 1, other: 2 };\n", file)), []);
   assert.deepEqual(branch(await messages('export const f = (l) => l.includes("other");\n', file)), []);
+  assert.deepEqual(branch(await messages("export const f = (c) => c.other;\n", file)), []);
+  assert.deepEqual(branch(await messages('export const l = ["claude", "other"];\n', file)), []);
+  assert.deepEqual(branch(await messages('export const f = (t) => "other" in t;\n', file)), []);
 });
 
 test("eslint-suppressions.json suppresses only apm/no-provider-branch", () => {
