@@ -610,7 +610,7 @@ test("confine: a run's compiled policy lands in its worktree as the provider's l
   for (const rule of ["Bash(git push origin main:*)", "Bash(git push --mirror:*)", "Bash(gh pr merge:*)", "Read(~/.config/apm/**)"]) assert.ok(s.permissions.deny.includes(rule), rule);
   assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: dir, encoding: "utf8" }), "");
   assert.equal(confineWorktree({}, { role: "implementer", provider: "opencode" }, dir), null, "no channel at all");
-  assert.equal(confineWorktree({}, { role: "implementer", provider: "codex" }, dir).file, null, "codex has no worktree file, only create options");
+  assert.ok(confineWorktree({}, { role: "implementer", provider: "codex" }, dir).file.endsWith(".codex/rules/apm.rules"), "codex gets its execpolicy rules file");
   const b = confineWorktree({}, { role: "verifier", provider: "codebuddy" }, dir);
   assert.ok(b.file.endsWith(".codebuddy/settings.local.json"));
   assert.ok(JSON.parse(fs.readFileSync(b.file, "utf8")).permissions.deny.includes("Edit"));
@@ -758,7 +758,7 @@ test("round-two fixes: &> writes a file, the repo's own default branch, unreadab
   // Lines the parser cannot or does not unwrap are denied by Tier 0, so unattended-allow never reaches them.
   for (const cmd of ["(git push origin main)", "env -u X git push origin main", "gh --repo=o/r pr merge 5", "bash -lc 'git push origin main'", "git -c core.x=1 push origin main"]) assert.equal(ask("implementer", bash(cmd)).decision, "deny", cmd);
   assert.equal(ask("implementer", bash("bash -lc 'npm test'")).rule, "rule:shell-c");
-  for (const file of ["/r/.worktrees/issue-1/.claude/settings.local.json", "/r/.worktrees/issue-1/.codebuddy/settings.local.json"]) assert.equal(ask("implementer", edit(file)).rule, "invariant:credentials", file);
+  for (const file of ["/r/.worktrees/issue-1/.claude/settings.local.json", "/r/.worktrees/issue-1/.codebuddy/settings.local.json", "/r/.worktrees/issue-1/.codex/rules/apm.rules"]) assert.equal(ask("implementer", edit(file)).rule, "invariant:credentials", file);
 });
 
 test("Tier 0 text scan is for unreadable and wrapped lines only: a PR body that mentions a merge is not a merge", () => {

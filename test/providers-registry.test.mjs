@@ -40,7 +40,7 @@ test("registry: Paseo ids, mode words and local profiles match the values the ca
   assert.equal(paseoModeAlias("muse", "accept-edits"), "promptUnmatched");
   assert.equal(paseoModeAlias("muse", "plan"), "denyUnmatched");
   assert.equal(paseoModeAlias("claude", "accept-edits"), null);
-  assert.deepEqual(WORKTREE_SETTINGS, [".claude/settings.local.json", ".codebuddy/settings.local.json"]);
+  assert.deepEqual(WORKTREE_SETTINGS, [".claude/settings.local.json", ".codex/rules/**", ".codebuddy/settings.local.json"]);
   assert.deepEqual([...PROFILE_PROVIDERS].sort(), ["agy", "claude", "codebuddy", "codex", "muse"]);
   assert.deepEqual([...COMPILED_PROVIDERS].sort(), ["agy", "claude", "codebuddy", "codex", "muse"]);
   assert.deepEqual(settingsFiles("claude", "/r", "/h"), ["/h/.claude/settings.json", "/r/.claude/settings.json", "/r/.claude/settings.local.json"]);
@@ -90,7 +90,7 @@ test("capabilities: a provider with no compiler is named broker-only, in doctor'
   assert.deepEqual(capabilityGaps("opencode"), { rules: "broker-only", paths: "broker-only", sandbox: "broker-only", engineRules: "broker-only" });
   assert.deepEqual(capabilityGaps("agy"), { askChannel: "none", engineRules: "broker-only" });
   assert.deepEqual(capabilityGaps("muse"), { paths: "broker-only", engineRules: "broker-only" });
-  assert.deepEqual(capabilityGaps("codex"), { paths: "broker-only" });
+  assert.deepEqual(capabilityGaps("codex"), { paths: "broker-only", projectRules: "broker-only" });
   assert.deepEqual(capabilityGaps("my-custom-agent"), {});
 
   const clean = providerCapabilitiesCheck(withProviders(["claude"]));
