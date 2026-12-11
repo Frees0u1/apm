@@ -63,7 +63,7 @@ function Line(p: { data: LineData | null; loading: boolean; error: string | null
     return () => loop.stop();
   }, [running, reduceMotion, tread]);
   const side = compact ? 0 : space[4];
-  const g = width ? lineGeometry(compact, width - 2 * side) : null;
+  const g = useMemo(() => (width ? lineGeometry(compact, width - 2 * side) : null), [compact, width, side]);
   return (
     <View style={{ flex: 1, backgroundColor: F.floor }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[4], paddingTop: space[3], paddingBottom: space[2], minHeight: 44 }}>
@@ -205,7 +205,7 @@ function BayFrame({ g, bay: b, state, loading, tread, last }: { g: Geometry; bay
             {state?.slots && !loading ? <Text style={{ fontSize: type.caption.fontSize, color: F.muted, fontFamily: MONO }}>{state.slots}</Text> : null}
           </View>
         </View>
-        <Hazard />
+        <Hazard w={b.w} />
       </View>
       <Belt g={g} x={b.x + 4} y={top} w={b.w - 8} dir={b.dir} tread={tread} />
       {g.compact && !last ? (
@@ -219,10 +219,10 @@ function BayFrame({ g, bay: b, state, loading, tread, last }: { g: Geometry; bay
 }
 
 // A hazard stripe under the plate: yellow and black, the edge of the work area.
-function Hazard() {
+function Hazard({ w }: { w: number }) {
   return (
     <View style={{ height: 4, overflow: "hidden", flexDirection: "row", backgroundColor: F.belt }}>
-      {Array.from({ length: 60 }, (_, n) => (
+      {Array.from({ length: Math.ceil(w / 12) + 1 }, (_, n) => (
         <View key={n} style={{ width: 6, height: 12, marginTop: -4, marginRight: 6, backgroundColor: F.hazard, opacity: 0.85, transform: [{ skewX: "-40deg" }] }} />
       ))}
     </View>
@@ -253,7 +253,7 @@ function Bin({ g, count }: { g: Geometry; count: number | null }) {
       <View style={{ height: merge.plateH, alignItems: "center", justifyContent: "center", backgroundColor: F.plate, borderBottomWidth: 1, borderColor: F.edge }}>
         <Text style={{ fontSize: type.caption.fontSize, fontWeight: "800", color: F.text, letterSpacing: 1 }}>SHIPPED</Text>
       </View>
-      <Hazard />
+      <Hazard w={b.w} />
       <View style={{ position: "absolute", left: 6, right: 6, bottom: 4, height: g.crateH + 8, borderLeftWidth: 3, borderRightWidth: 3, borderBottomWidth: 3, borderColor: F.roller, borderBottomLeftRadius: 4, borderBottomRightRadius: 4 }} />
       <View style={{ flex: 1, alignItems: "center", justifyContent: "flex-start", paddingTop: g.compact ? 6 : 14 }}>
         {count === null ? null : <Animated.Text style={{ fontSize: g.compact ? 20 : 28, fontWeight: "800", color: F.ok, fontFamily: MONO, ...pop }}>{count}</Animated.Text>}
@@ -403,7 +403,7 @@ function Rider({ agent, size, paused, fresh, overlap }: { agent: CardAgent; size
 // The agent as a robot: an antenna whose lamp says its state (green running, amber asking, dark idle), a head in its
 // provider's shape and color with a dark visor and the provider's face glowing in it, bolts for ears, and a body with
 // its role's icon. `size` is the head's width.
-export function Robot({ agent: a, size: s }: { agent: CardAgent; size: number }) {
+function Robot({ agent: a, size: s }: { agent: CardAgent; size: number }) {
   const fill = AGENT_COLORS[a.provider][a.role];
   const headH = Math.round(0.78 * s);
   const visorH = Math.round(0.62 * headH);
