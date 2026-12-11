@@ -3,7 +3,7 @@
 //   { kind: "simple", words, env, redirects, hasSubstitution, hasBrace, hasHeredoc }
 //   { kind: "pipeline" | "list", ops, parts }       `|` joins a pipeline; `&&`, `||`, `;`, a newline or `&` a list
 // Single quotes are literal; in double quotes only an unescaped `$(` or backtick substitutes; an unquoted `{a,b}` is a
-// brace expansion: plain relative alternatives are expanded into the words the shell passes, any other stays `hasBrace`. Anything the lexer cannot read (an unterminated quote, a subshell) answers `null`: the broker then
+// brace expansion: plain path alternatives (absolute and `..` ones too) are expanded into the words the shell passes, any other stays `hasBrace`. Anything the lexer cannot read (an unterminated quote, a subshell) answers `null`: the broker then
 // leaves the line pending instead of guessing.
 
 const OPS = ["&&", "||", "|&", "|", ";", "&", "\n"];
@@ -86,7 +86,8 @@ function lex(src) {
         tokens.push({ op });
         i += op.length - 1;
       } else {
-        if (c === "{") flags.brace ||= /^\{[^}]*,[^}]*\}/.test(src.slice(i));
+        // A comma group or a `{x..y}` sequence: the shell turns either into several words.
+        if (c === "{") flags.brace ||= /^\{[^}]*(?:,|\.\.)[^}]*\}/.test(src.slice(i));
         add(c);
       }
     }
@@ -98,8 +99,9 @@ function lex(src) {
 const ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
 // The words an unquoted brace word stands for (`dir/{a,b}.mjs` -> `dir/a.mjs`, `dir/b.mjs`), or null when the broker
-// cannot be sure what the shell passes: a nested group, a group with one alternative, an empty, absolute or `..`
-// alternative, text outside the plain path characters, or more than 64 words. The caller judges every expanded word.
+// cannot be sure what the shell passes: a nested group, a group with one alternative, an empty alternative, text
+// outside the plain path characters, or more than 64 words. An absolute or `..` alternative expands like any other: the
+// caller judges every expanded word, so a path outside the worktree is seen as one.
 const PLAIN = /^[\w.@+/-]+$/;
 function expandBraces(word) {
   let out = [""];
@@ -117,7 +119,7 @@ function expandBraces(word) {
     const end = word.indexOf("}", i);
     if (end < 0) return null;
     const alts = word.slice(i + 1, end).split(",");
-    if (alts.length < 2 || alts.some((a) => !PLAIN.test(a) || a.startsWith("/") || a.split("/").includes(".."))) return null;
+    if (alts.length < 2 || alts.some((a) => !PLAIN.test(a))) return null;
     out = out.flatMap((p) => alts.map((a) => p + a));
     if (out.length > 64) return null;
     groups++;
@@ -134,6 +136,7 @@ function simple(tokens) {
   let hasSubstitution = false;
   let hasBrace = false;
   let braced = false;
+  let braceTarget = false;
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
     if (t.op) {
@@ -143,6 +146,8 @@ function simple(tokens) {
       if (!target || target.op) return null;
       redirects.push({ op: t.op, target: target.word });
       hasSubstitution ||= target.sub;
+      // zsh expands a brace group in a redirect target too; the broker does not expand it, so the line stays hidden.
+      if (target.brace && !target.quoted) hasBrace = braceTarget = true;
       i++;
       continue;
     }
@@ -161,7 +166,7 @@ function simple(tokens) {
     }
   }
   if (!words.length) return env.length ? { kind: "simple", words, env, redirects, hasSubstitution, hasBrace } : null;
-  return { kind: "simple", words, env, redirects, hasSubstitution, hasBrace, braced };
+  return { kind: "simple", words, env, redirects, hasSubstitution, hasBrace, braceTarget, braced };
 }
 
 // Heredoc bodies are stdin text: cut them out before lexing, noting whether the delimiter was quoted (literal body).
