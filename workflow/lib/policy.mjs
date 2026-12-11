@@ -109,8 +109,6 @@ export const AGY_APPROVE_WORK_DENY = [
 ];
 // The same merge invariant for agy, in every role's group of the kit's agy settings.
 export const AGY_TIER0_DENY = ["command(gh pr merge)", "command(apm-flow merge)", "command(node bin/apm-flow.mjs merge)"];
-// A path-scoped Write rule (`Write(~/x/**)`); a bare `Write` names the whole tool and stays.
-export const PATH_WRITE_RULE = /^Write\(.+\)$/;
 const TOOL_DENY = { write: ["Edit", "Write", "MultiEdit", "NotebookEdit"], push: bash("git push") };
 
 // agy (Antigravity CLI) rules: action(target); a command rule matches word by word from the start, a regex rule the
@@ -204,6 +202,58 @@ export function denyCovers(rule, dir, home) {
 // A rule that matches everything in its namespace: never allowed.
 export const isWildcard = (rule) => /^[A-Za-z_]+\(\s*[*/]*\s*(:\*)?\s*\)$/.test(rule) || rule === "Bash";
 
+// The rule grammar of the tool-rule providers (spec: permissions.md section 3). Claude Code and CodeBuddy Code match every
+// file read (Read, Grep, Glob, LS) against Read(path) rules and every file write (Write, MultiEdit, NotebookEdit) against
+// Edit(path) rules only; a path on any other tool never matches. Tool names: Claude Code's tools reference
+// (https://code.claude.com/docs/en/tools-reference), plus the older names the kit and CodeBuddy still use.
+const KNOWN_TOOLS = [
+  "Agent", "AskUserQuestion", "Bash", "Edit", "EnterPlanMode", "EnterWorktree", "ExitPlanMode", "ExitWorktree", "Glob", "Grep", "LSP", "Monitor",
+  "NotebookEdit", "PowerShell", "Read", "Skill", "TodoWrite", "WebFetch", "WebSearch", "Write",
+  "LS", "MultiEdit", "Task", "BashOutput", "KillShell", "SlashCommand",
+];
+const PATH_TOOLS = ["Read", "Edit"];
+// A path rule on these tools never matches: the tool whose path rule covers it instead.
+const PATH_TWIN = { Write: "Edit", MultiEdit: "Edit", NotebookEdit: "Edit", Grep: "Read", Glob: "Read", LS: "Read", LSP: "Read" };
+// Tools whose argument is not a path: free text (a URL pattern, a skill or agent name) or a command.
+const FREE_ARG_TOOLS = ["WebFetch", "WebSearch", "Task", "Agent", "Skill", "SlashCommand", "PowerShell", "Monitor"];
+const ABSOLUTE_ROOT = /^\/(Users|home|root|tmp|var|private|opt|usr|etc|mnt|Volumes|[A-Za-z]:)(\/|$)/;
+
+// The Read or Edit rule that stands in for a path rule on a tool the providers do not match by path (null for any other rule).
+const twinOf = (rule) => {
+  const m = /^([A-Za-z_]\w*)(\(.+\))$/s.exec(rule);
+  return m && PATH_TWIN[m[1]] ? `${PATH_TWIN[m[1]]}${m[2]}` : null;
+};
+
+// The problems of one compiled tool rule ([] when the provider reads it as written).
+function ruleProblems(provider, rule) {
+  const m = /^([A-Za-z_][\w]*)(?:\((.*)\))?$/s.exec(rule);
+  if (!m) return [`rule ${rule} is not Tool or Tool(argument)`];
+  const [, tool, arg] = m;
+  if (arg !== undefined && arg.replace(/[^()]/g, "").length % 2 && tool !== "Bash") return [`rule ${rule} has unbalanced parentheses`];
+  if (tool.startsWith("mcp__")) return [];
+  if (!KNOWN_TOOLS.includes(tool)) return [`rule ${rule} names unknown tool ${tool}`];
+  if (arg === undefined || FREE_ARG_TOOLS.includes(tool)) return [];
+  if (tool === "Bash") {
+    const at = arg.indexOf(":*");
+    return at !== -1 && at !== arg.length - 2 ? [`rule ${rule}: :* is the prefix wildcard and must end the Bash rule`] : [];
+  }
+  if (!PATH_TOOLS.includes(tool)) return [`rule ${rule}: ${provider} does not match a path on ${tool} (use ${PATH_TWIN[tool] ?? "Read or Edit"}(path))`];
+  if (arg === "") return [`rule ${rule} has an empty path`];
+  if (arg.startsWith("~") && !arg.startsWith("~/")) return [`rule ${rule}: a home path starts with ~/`];
+  if (ABSOLUTE_ROOT.test(arg) && !arg.startsWith("//")) return [`rule ${rule}: /path is relative to the settings source, an absolute path starts with //`];
+  return [];
+}
+
+// Checks every allow, ask and deny rule of a compiled { permissions } settings object against the provider's rule
+// grammar. Returns the problems as strings ([] when every rule means what it says).
+export function validateRules(provider, settings) {
+  if (provider !== "claude" && provider !== "codebuddy") return [];
+  const out = [];
+  for (const list of ["allow", "ask", "deny"])
+    for (const rule of settings?.permissions?.[list] ?? []) for (const p of ruleProblems(provider, rule)) out.push(`${list} ${p}`);
+  return out;
+}
+
 // Compiles a role's policy for one provider. vars: placeholder values for the run (worktree, repo, state, skills,
 // gitdir, gitcommon, test, setup). Returns { provider, role, policy, caps, mode, settings | args, problems }.
 // problems lists what makes the result unusable; it never throws for a policy problem.
@@ -250,12 +300,17 @@ export function compile(config, role, provider, vars = {}) {
   const apmRule = (c) => (provider === "agy" ? `command(apm-flow ${c})` : `Bash(apm-flow ${c}:*)`);
   const allowRaw = [...known.flatMap((c) => table[c] || []), ...apm.allow.filter((c) => provider === "agy" || !BROKER_JUDGED_APM.includes(c)).map(apmRule)];
   const denyRaw = [...(provider === "agy" ? [...AGY_TIER0_DENY, ...(role === "overseer" ? [] : AGY_APPROVE_WORK_DENY)] : TIER0_TOOL_DENY), ...(provider === "agy" ? [] : Object.entries(TOOL_DENY).filter(([c]) => !known.includes(c)).flatMap(([, r]) => r)), ...apm.deny.map(apmRule)];
-  // Claude Code matches every file write (the Write tool included) against Edit(path) rules only: a path-scoped Write(path)
-  // rule never matches and warns at every start (#380). Each one has an Edit(path) twin, so Claude gets only the twin.
-  const kept = (r) => provider !== "claude" || !PATH_WRITE_RULE.test(r);
-  const allow = [...new Set(allowRaw.filter(kept).map((r) => fill(r, vars)).filter(Boolean))];
+  // Claude Code and CodeBuddy match file writes (Write, MultiEdit, NotebookEdit) against Edit(path) rules and file reads
+  // (Grep, Glob, LS) against Read(path) rules only: a path rule on another tool never matches and warns at every start
+  // (#380). Such a rule is dropped when its Edit or Read twin on the same path stays in the same list, so no protection is
+  // lost; without a twin it stays and validateRules flags it.
+  const keptIn = (list) => (r) => {
+    const twin = twinOf(r);
+    return !twin || !list.includes(twin);
+  };
+  const allow = [...new Set(allowRaw.filter(keptIn(allowRaw)).map((r) => fill(r, vars)).filter(Boolean))];
   const deny = [];
-  for (const r of new Set(denyRaw.filter(kept))) {
+  for (const r of new Set(denyRaw.filter(keptIn(denyRaw)))) {
     const f = fill(r, vars);
     if (f === null) problems.push(`deny rule ${r} has an empty placeholder`);
     else deny.push(f);
@@ -267,6 +322,7 @@ export function compile(config, role, provider, vars = {}) {
   const wide = allow.filter(isWildcard);
   if (wide.length) problems.push(`allows everything with ${wide.join(", ")}`);
   out.settings = { permissions: { allow, ...(deny.length ? { deny } : {}) } };
+  problems.push(...validateRules(provider, out.settings));
   return out;
 }
 

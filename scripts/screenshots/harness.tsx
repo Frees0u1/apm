@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot } from "react-dom/client";
 import { PluginRpcProvider } from "../../node_modules/@getpaseo/plugin/dist/client/rpc-context.js";
 import { ApmScreen } from "../../client/Screen.tsx";
-import { fixtureFor } from "./fixtures.ts";
+import { eventFor, fixtureFor } from "./fixtures.ts";
 
 const q = new URLSearchParams(location.search);
 const dark = q.get("theme") === "dark";
@@ -16,7 +16,13 @@ document.body.style.background = colors.surface0;
 document.body.style.margin = "0";
 
 const invoke = async (method: string) => await fixtureFor(method);
-const subscribe = (() => Object.assign(() => {}, { ready: Promise.resolve() })) as never;
+// A subscription pushes its fixture event once (the APM view's four feeds); the others stay quiet.
+const subscribe = ((name: string, _input: unknown, h: { event(e: unknown): void }) => {
+  const e = eventFor(name);
+  let live = true;
+  if (e !== undefined) setTimeout(() => live && h.event(e), 0);
+  return Object.assign(() => { live = false; }, { ready: Promise.resolve() });
+}) as never;
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
 createRoot(document.getElementById("root")!).render(

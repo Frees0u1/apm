@@ -296,6 +296,27 @@ test("tick: a session whose permission mode cannot be switched stalls; the maint
   assert.deepEqual(decisions.openDecisions(dir), []);
 });
 
+test("tick: a closed session (not running) takes the next turn itself: no replacement, no decision (#414)", async (t) => {
+  const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const first = (await tick(engine)).started[0].run;
+  const agentId = mem.byRun(first).handle.agentId;
+  snapshot.prs.push(pr(30, 12, H1));
+  mem.finish(first, report({ role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify", head: H1 }));
+  advance(30_000);
+  await tick(engine);
+  const verifier = runs.listRuns(dir, { role: "verifier" })[0];
+  mem.byRun(first).status = "closed"; // Paseo's resting state after a turn; a message wakes the agent
+  mem.finish(verifier.run, report({ role: "verifier", issue: null, pr: 30, status: "fail", next: "implementer", head: H1 }));
+  mem.byRun(first).status = "closed";
+  advance(30_000);
+  const t2 = await tick(engine);
+  const next = runs.readRun(dir, t2.started.find((s) => s.job.role === "implementer").run);
+  assert.notEqual(next.state, "cancelled");
+  assert.equal(next.backend.agentId, agentId, "the same session");
+  assert.equal(impl.readBinding(dir, 12).stall ?? null, null);
+  assert.deepEqual(decisions.openDecisions(dir), []);
+});
+
 test("handover head: from the implementer's report, else settled by the verifier's checked head; never a guessed one", async (t) => {
   const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
   const first = (await tick(engine)).started[0].run;
@@ -573,8 +594,10 @@ test("recovery: a bound session on a pre-v3 Paseo branch (agent-issue-<n>) takes
   const b = { issue: 218, provider: "claude", model: "sonnet", worktree: wt, agent: { kind: "paseo", agentId: "a1", provider: "claude", model: "sonnet" } };
   const backend = (agent) => ({ kind: "paseo", status: async () => agent });
   assert.equal((await liveSession(engine, b, backend({ id: "a1", status: "idle" }))).agent.id, "a1", "the dashed branch is the issue's branch");
+  assert.equal((await liveSession(engine, b, backend({ id: "a1", status: "closed" }))).agent.id, "a1", "closed is Paseo's resting state: usable");
   execFileSync("git", ["checkout", "-q", "-b", "other"], { cwd: wt });
   assert.equal((await liveSession(engine, b, backend({ id: "a1", status: "idle" }))).why, "its worktree is on branch other, not agent/issue-218");
   assert.match((await liveSession(engine, b, backend(null))).why, /no longer exists/);
+  assert.match((await liveSession(engine, b, backend({ id: "a1", status: "idle", archived: true }))).why, /archived/);
   assert.match((await liveSession(engine, { ...b, model: "opus" }, backend({ id: "a1" }))).why, /runs claude\/sonnet, but the issue is pinned to claude\/opus/);
 });

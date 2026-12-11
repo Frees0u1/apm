@@ -8,7 +8,7 @@
 // and passes the maintainer's gh login as --by, so the CLI records it in events.jsonl. Dependencies are injected so
 // test/apm-panel.test.ts drives it with fakes.
 import { LIVE_RUN_STATES } from "../shared/cards.ts";
-import { changeErrors, configViewSchema, panelSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
+import { changeErrors, configViewSchema, inboxItems, panelSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
 
 export type ApmDeps = {
   // The repository's checkout on this host, or null.
@@ -62,14 +62,15 @@ async function cliJson(deps: ApmDeps, checkout: string, args: string[]): Promise
   }
 }
 
-export function inboxCount(p: Pick<Panel, "decisions" | "permissions" | "noVerdict" | "toApprove">) {
-  return p.decisions.length + p.permissions.length + p.noVerdict.length + p.toApprove.length;
+// The chip's badge counts what Waits on you lists: one card per PR, held approved PRs included.
+export function inboxCount(p: Pick<Panel, "decisions" | "permissions" | "noVerdict" | "toApprove" | "mergeQueue">) {
+  return inboxItems(p).length;
 }
 
 // The part of a read each subscription pushes.
 export function partOf(repo: string, part: Part, r: Read, host: HostState | null, now: number) {
   const p = r.panel;
-  if (part === "inbox") return { repo, decisions: p?.decisions ?? [], permissions: p?.permissions ?? [], noVerdict: p?.noVerdict ?? [], toApprove: p?.toApprove ?? [], error: r.error } satisfies Inbox;
+  if (part === "inbox") return { repo, decisions: p?.decisions ?? [], permissions: p?.permissions ?? [], noVerdict: p?.noVerdict ?? [], toApprove: p?.toApprove ?? [], mergeQueue: p?.mergeQueue ?? null, error: r.error } satisfies Inbox;
   if (part === "runs") return { repo, runs: p?.runs ?? [], error: r.error };
   if (part === "runtime") return { repo, entries: p?.runtime ?? [], error: r.error ?? p?.runtimeError ?? null };
   const status: EngineStatus = {

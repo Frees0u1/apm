@@ -98,6 +98,25 @@ export type WatchFact = z.infer<typeof watchFactSchema>;
 export const watchSchema = z.object({ at: z.string().nullable(), digest: z.string().nullable(), facts: z.array(watchFactSchema) });
 export const modelRateSchema = z.object({ role: z.string(), provider: z.string(), model: z.string().nullable(), runs: z.number(), noReport: z.number(), rate: z.number() });
 
+// The merge queue record (workflow/spec/merge.md section 3a): one entry per PR that waits to merge, plus the merges of
+// the last 15 minutes. Null: the engine has not written a record.
+export const MERGE_STAGES = ["merging", "refused", "backing-off", "stale-approval", "awaiting-approval", "waiting", "held", "unknown", "next"] as const;
+export type MergeStage = (typeof MERGE_STAGES)[number];
+export const MERGE_ATTEMPTS = 5;
+export const mergeEntrySchema = z.object({
+  pr: z.number(), issue: z.number().nullable().optional(), title: z.string().nullable().optional(),
+  head: z.string().nullable(), approvedHead: z.string().nullable(), approvedBy: z.string().nullable().optional(),
+  stage: z.enum(MERGE_STAGES), why: z.string(), clears: z.string().nullable().optional(), needsYou: z.boolean(),
+  attempts: z.number().nullable().optional(), until: z.string().nullable().optional(), partial: z.boolean().optional(),
+});
+export type MergeEntry = z.infer<typeof mergeEntrySchema>;
+export const mergeQueueSchema = z.object({
+  v: z.number().optional(), at: z.string().nullable().optional(), snapshotAt: z.string().nullable(), paused: z.string().nullable().optional(),
+  prs: z.array(mergeEntrySchema),
+  merged: z.array(z.object({ pr: z.number(), issue: z.number().nullable().optional(), sha: z.string().nullable().optional(), at: z.union([z.string(), z.number()]) })).default([]),
+});
+export type MergeQueue = z.infer<typeof mergeQueueSchema>;
+
 // `engine panel --json` (workflow/lib/engine/panel.mjs).
 export const panelSchema = z.object({
   at: z.string(),
@@ -116,6 +135,7 @@ export const panelSchema = z.object({
   permissions: z.array(askSchema),
   noVerdict: z.array(z.object({ pr: z.number(), issue: z.number().nullable(), title: z.string().nullable(), since: z.string().nullable() })),
   toApprove: z.array(z.object({ pr: z.number(), title: z.string().nullable(), head: z.string().nullable() })),
+  mergeQueue: mergeQueueSchema.nullable().default(null),
   runs: z.array(runRowSchema),
   attention: z.number(),
   capacity: z.array(z.object({ role: z.string(), active: z.number(), max: z.number() })),
@@ -145,7 +165,7 @@ export const engineStatusSchema = z.object({
   counts: z.object({ runs: z.number(), waits: z.number() }),
 });
 export type EngineStatus = z.infer<typeof engineStatusSchema>;
-export const inboxSchema = z.object({ repo: z.string(), decisions: z.array(decisionSchema), permissions: z.array(askSchema), noVerdict: panelSchema.shape.noVerdict, toApprove: panelSchema.shape.toApprove, error: z.string().nullable() });
+export const inboxSchema = z.object({ repo: z.string(), decisions: z.array(decisionSchema), permissions: z.array(askSchema), noVerdict: panelSchema.shape.noVerdict, toApprove: panelSchema.shape.toApprove, mergeQueue: mergeQueueSchema.nullable().default(null), error: z.string().nullable() });
 export type Inbox = z.infer<typeof inboxSchema>;
 export const runsFeedSchema = z.object({ repo: z.string(), runs: z.array(runRowSchema), error: z.string().nullable() });
 export const runtimeFeedSchema = z.object({ repo: z.string(), entries: z.array(runtimeEntrySchema), error: z.string().nullable() });
@@ -281,17 +301,54 @@ export type InboxItem =
   | { kind: "permission"; key: string; ask: Ask }
   | { kind: "decision"; key: string; decision: Decision }
   | { kind: "noVerdict"; key: string; pr: number; title: string | null; since: string | null }
-  | { kind: "review"; key: string; pr: number; title: string | null; head: string | null };
+  | { kind: "review"; key: string; pr: number; title: string | null; head: string | null }
+  | { kind: "mergeHold"; key: string; entry: MergeEntry };
 
-// Newest-urgent first: permissions block a running agent, then decisions, PRs without a verdict, PRs to approve.
-export function inboxItems(i: Pick<Inbox, "decisions" | "permissions" | "noVerdict" | "toApprove">): InboxItem[] {
+// Newest-urgent first: permissions block a running agent, then decisions, held approved PRs, PRs without a verdict,
+// PRs to approve. A held PR (a merge queue entry that needs you) is one card: it replaces that PR's other items.
+export function inboxItems(i: Pick<Inbox, "decisions" | "permissions" | "noVerdict" | "toApprove"> & { mergeQueue?: MergeQueue | null }): InboxItem[] {
   const newest = <T extends { at?: string | null }>(xs: T[]) => [...xs].sort((a, b) => String(b.at ?? "").localeCompare(String(a.at ?? "")));
+  const holds = (i.mergeQueue?.prs ?? []).filter((e) => e.needsYou);
+  const held = new Set(holds.map((e) => e.pr));
   return [
     ...newest(i.permissions).map((ask) => ({ kind: "permission" as const, key: `p:${ask.run}:${ask.request}`, ask })),
     ...newest(i.decisions).map((decision) => ({ kind: "decision" as const, key: `d:${decision.id}`, decision })),
-    ...i.noVerdict.map((x) => ({ kind: "noVerdict" as const, key: `n:${x.pr}`, ...x })),
-    ...i.toApprove.map((x) => ({ kind: "review" as const, key: `r:${x.pr}`, ...x })),
+    ...holds.map((entry) => ({ kind: "mergeHold" as const, key: `m:${entry.pr}`, entry })),
+    ...i.noVerdict.filter((x) => !held.has(x.pr)).map((x) => ({ kind: "noVerdict" as const, key: `n:${x.pr}`, ...x })),
+    ...i.toApprove.filter((x) => !held.has(x.pr)).map((x) => ({ kind: "review" as const, key: `r:${x.pr}`, ...x })),
   ];
+}
+
+/* ---------- Merge queue ---------- */
+
+export const MERGE_STAGE: Record<MergeStage, { icon: string; word: string; color: "statusSuccess" | "statusWarning" | "statusDanger" | "foregroundMuted" }> = {
+  merging: { icon: "GitMerge", word: "merging", color: "statusSuccess" },
+  next: { icon: "ArrowRight", word: "next", color: "statusSuccess" },
+  waiting: { icon: "Clock", word: "waiting", color: "foregroundMuted" },
+  "awaiting-approval": { icon: "Eye", word: "awaiting approval", color: "foregroundMuted" },
+  "stale-approval": { icon: "AlertCircle", word: "stale approval", color: "statusWarning" },
+  "backing-off": { icon: "RotateCw", word: "backing off", color: "statusWarning" },
+  held: { icon: "CirclePause", word: "held", color: "statusWarning" },
+  refused: { icon: "CircleX", word: "refused", color: "statusDanger" },
+  unknown: { icon: "CircleHelp", word: "unknown", color: "foregroundMuted" },
+};
+export const shortSha = (s: string | null | undefined) => (s ? s.slice(0, 7) : "-");
+// The hold card's title and meta. "approved" only when the approval covers the current head: a Blocked hold is
+// checked before any approval, so the entry can carry an older approval or none.
+export const holdTitle = (e: MergeEntry) => `PR #${e.pr} ${e.approvedHead && e.approvedHead === e.head ? "approved, held" : "held"}: ${e.why}`;
+export const holdMeta = (e: MergeEntry) => [
+  e.clears ? `clears when ${e.clears}` : null, `head ${shortSha(e.head)}`,
+  e.approvedHead ? `approved ${shortSha(e.approvedHead)}${e.approvedHead !== e.head ? " (stale)" : ""}` : "not approved", e.issue ? `#${e.issue}` : null,
+].filter(Boolean).join(" · ");
+// The row's second line: head vs approved head (a stale approval says so), the retry count with its end, partial.
+export function mergeMeta(e: MergeEntry, now: number): string {
+  const stale = !!e.approvedHead && e.approvedHead !== e.head;
+  const approved = e.approvedHead ? `approved ${shortSha(e.approvedHead)}${e.approvedBy ? ` by ${e.approvedBy}` : ""}${stale ? " (stale)" : ""}` : "not approved";
+  return [
+    e.title ?? null, `head ${shortSha(e.head)}`, approved,
+    e.attempts ? `attempt ${e.attempts} of ${MERGE_ATTEMPTS}${e.until ? ` · until ${clock(e.until, now)}` : ""}` : null,
+    e.partial ? "partial: comments not read this tick" : null,
+  ].filter(Boolean).join(" · ");
 }
 export const refText = (r: z.infer<typeof ref> | undefined, role?: string) =>
   r?.pr && role !== "implementer" ? `PR #${r.pr}` : r?.issue ? `#${r.issue}` : r?.pr ? `PR #${r.pr}` : role ?? "";

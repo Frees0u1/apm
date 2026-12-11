@@ -38,7 +38,7 @@ import { confineWorktree } from "./confine.mjs";
 import { evidenceText } from "./evidence.mjs";
 import { collect, excludeOutbox, pendingReviewJobs, stopRedVerifiers, verifierHold, verifierTimeouts } from "./delivery.mjs";
 import { answeredDecisions } from "./decisions.mjs";
-import { mergeStep, retireBinding } from "./merge.mjs";
+import { mergeStep, recordMergeQueue, retireBinding } from "./merge.mjs";
 import { planJobs, sizeFromPlans } from "./planning.mjs";
 import { reviewStep } from "./reviews.mjs";
 import { applyDecision, openStallDecisions } from "./stalled.mjs";
@@ -615,7 +615,7 @@ async function sendToBound(engine, record, job, b, prior, backend) {
   // The session takes the turn only in the run's permission mode: switched when the role policy changed; a mode that
   // cannot be switched makes it unusable, and the recovery order goes on with a replacement.
   const usable = agent && (await sessionModeMatches(backend, { ...record, backend: prior }, agent) || await alignMode(engine, backend, { ...record, backend: prior }));
-  if (!usable) return { unusable: live.why ?? "its permission mode could not be switched to the role's policy" };
+  if (!usable) return { unusable: live.why ?? "its permission mode could not be switched to the role's policy"};
   // Every turn runs under the role's policy as compiled now: the worktree's provider settings are written again before
   // the turn is sent, so a policy fix reaches a bound session without a new agent (#298). A policy that does not
   // compile fails the turn rather than send it under stale rules.
@@ -1215,7 +1215,13 @@ async function tickOnce(engine) {
   result.routed = routed.routed;
   // The engine merge: an approved, verified, green head is merged and cleaned up (merge.mjs); a refusal goes to the
   // issue's implementer. Not while GitHub is rate limited.
-  result.merged = rateLimited ? [] : await step("merge", () => mergeStep(engine, snap), []);
+  const mergeItems = new Map();
+  result.merged = rateLimited ? [] : await step("merge", () => mergeStep(engine, snap, { items: mergeItems }), []);
+  // The merge queue record, on every path (paused, a finished cleanup and rate limited included); a dry run writes nothing.
+  if (!engine.dryRun) {
+    const queue = await step("merge-queue", () => recordMergeQueue(engine, snap, { outcomes: result.merged, items: mergeItems, paused: rateLimited ? `GitHub rate limited until ${rateLimitBackoff?.until}` : null, now: engine.now() }), null);
+    result.mergeQueue = queue ? queue.prs.length : null;
+  }
   // Work the maintainer gave up (a `drop` answer, drop.mjs): runs cancelled, agents archived, PR closed, issue to Triage.
   result.givenUp = rateLimited ? [] : await step("drop", () => dropStep(engine, snap), []);
   // Maintainer signals: revise on feedback, resume a Blocked issue.

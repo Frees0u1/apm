@@ -475,7 +475,7 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
     counts: { runs: 0, waits: 0 },
     ...over,
   });
-  const emptyInbox: Inbox = { repo: "acme/widgets", decisions: [], permissions: [], noVerdict: [], toApprove: [], error: null };
+  const emptyInbox: Inbox = { repo: "acme/widgets", decisions: [], permissions: [], noVerdict: [], toApprove: [], mergeQueue: null, error: null };
   const engine = (over: Partial<RepoEngineSnapshot> = {}): RepoEngineSnapshot => ({
     status: baseStatus(),
     inbox: emptyInbox,

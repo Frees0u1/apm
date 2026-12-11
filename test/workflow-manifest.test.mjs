@@ -6,7 +6,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { CLI_COMMANDS } from "../workflow/lib/lint.mjs";
 import { apmRules, COMMANDS, entries, lookup, MANIFEST } from "../workflow/lib/manifest.mjs";
-import { agyKitSpec, CAPABILITIES, CAPABILITY_NAMES, compile, exampleProfile, isWildcard, modeFor, POLICIES, POLICY_NAMES, POLICY_ROLES, policyCaps, policyProblems, rolePolicy, ROLE_POLICY } from "../workflow/lib/policy.mjs";
+import { agyKitSpec, CAPABILITIES, CAPABILITY_NAMES, compile, exampleProfile, isWildcard, modeFor, POLICIES, POLICY_NAMES, POLICY_ROLES, policyCaps, policyProblems, rolePolicy, ROLE_POLICY, validateRules } from "../workflow/lib/policy.mjs";
 import { RUN_ROLES } from "../workflow/lib/engine/runs.mjs";
 import { validateSettings } from "../workflow/lib/agysettings.mjs";
 
@@ -99,18 +99,52 @@ test("compile: claude and codebuddy get tool allowlists and deny rules from the 
   assert.ok(!compile(noTest, "implementer", "claude", vars).settings.permissions.allow.some((r) => /^Bash\(npm /.test(r)));
 });
 
-test("compile: claude gets no path-scoped Write rule, each keeps its Edit twin; codebuddy keeps both (#380)", () => {
-  const pathWrite = (r) => /^Write\(.+\)$/.test(r);
-  for (const role of POLICY_ROLES) {
-    const claude = compile({}, role, "claude", vars).settings.permissions;
-    const buddy = compile({}, role, "codebuddy", vars).settings.permissions;
-    assert.ok(![...claude.allow, ...claude.deny].some(pathWrite), `${role}: claude has no Write(path) rule`);
-    for (const r of buddy.deny.filter(pathWrite)) assert.ok(claude.deny.includes(`Edit(${r.slice(6)}`), `${role}: claude denies Edit for ${r}`);
-    for (const r of buddy.allow.filter(pathWrite)) assert.ok(claude.allow.includes(`Edit(${r.slice(6)}`), `${role}: claude allows Edit for ${r}`);
-    assert.ok(buddy.deny.includes("Write(**/.git/config)"), `${role}: codebuddy output unchanged`);
+test("compile: claude and codebuddy get no path rule on Write, MultiEdit or NotebookEdit; the Edit twin stays (#380, #392)", () => {
+  const offTool = (r) => /^(Write|MultiEdit|NotebookEdit)\(.+\)$/.test(r);
+  for (const provider of ["claude", "codebuddy"])
+    for (const role of POLICY_ROLES) {
+      const p = compile({}, role, provider, vars).settings.permissions;
+      assert.ok(![...p.allow, ...(p.deny ?? [])].some(offTool), `${role}: ${provider} has no off-tool path rule`);
+    }
+  for (const provider of ["claude", "codebuddy"]) {
+    const impl = compile({}, "implementer", provider, vars).settings.permissions;
+    assert.ok(impl.allow.includes("Edit(//r/.worktrees/issue-1/**)"), `${provider}: the Edit allow stays`);
+    assert.ok(impl.deny.includes("Edit(**/.git/config)"), `${provider}: the Edit deny stays`);
+    assert.ok(compile({}, "verifier", provider, vars).settings.permissions.deny.includes("Write"), `${provider}: a bare Write tool deny stays`);
   }
-  assert.ok(compile({}, "verifier", "claude", vars).settings.permissions.deny.includes("Write"), "a bare Write tool deny stays");
 });
+
+test("a grammar problem reaches compile().problems and policyProblems (#392)", () => {
+  // A worktree path with a parenthesis makes the filled Edit rule unbalanced.
+  const odd = { ...vars, worktree: "/r/a(b" };
+  for (const provider of ["claude", "codebuddy"]) {
+    assert.match(compile({}, "implementer", provider, odd).problems.join(), /unbalanced parentheses/);
+    assert.match(policyProblems({}, [provider], odd).join(), /implementer on .*unbalanced parentheses/);
+  }
+});
+
+test("validateRules: every role compiles with no grammar problem on claude and codebuddy (#392)", () => {
+  for (const provider of ["claude", "codebuddy"])
+    for (const role of POLICY_ROLES) assert.deepEqual(compile({}, role, provider, vars).problems, [], `${role} on ${provider}`);
+});
+
+test("validateRules: names the rules a provider would never match or read differently (#392)", () => {
+  const check = (provider, allow, deny = []) => validateRules(provider, { permissions: { allow, deny } });
+  assert.deepEqual(check("claude", ["Read", "Edit(//r/**)", "Read(~/x/**)", "Bash(git push:*)", "Bash(npm run *)", "mcp__x__y", "WebFetch(domain:example.com)"]), []);
+  assert.match(check("claude", ["Write(//r/**)"]).join(), /claude does not match a path on Write/);
+  assert.match(check("claude", [], ["MultiEdit(//r/**)"]).join(), /^deny .*MultiEdit/);
+  assert.match(check("codebuddy", ["Write(//r/**)"]).join(), /codebuddy does not match a path on Write \(use Edit\(path\)\)/);
+  assert.match(check("claude", [], ["Grep(~/x/**)"]).join(), /use Read\(path\)/);
+  assert.deepEqual(check("claude", ["Agent(apm-verifier)", "PowerShell(Get-Date)", "AskUserQuestion", "Read(//r/**)"]), []);
+  assert.match(check("claude", ["Nope(x)"]).join(), /unknown tool Nope/);
+  assert.match(check("claude", ["Bash(git:* push)"]).join(), /must end the Bash rule/);
+  assert.match(check("claude", ["Edit(/Users/me/r/**)"]).join(), /relative to the settings source, an absolute path starts with \/\//);
+  assert.match(check("claude", ["Edit(~me/x)"]).join(), /starts with ~\//);
+  assert.match(check("claude", ["Edit(//r/**"]).join(), /not Tool or Tool\(argument\)/);
+  assert.match(check("claude", ["Edit((//r/**)"]).join(), /unbalanced/);
+  assert.deepEqual(validateRules("codex", { permissions: { allow: ["Nope(x)"] } }), []);
+});
+
 
 test("compile: codex gets sandbox arguments, agy action rules; a profile override changes the result; problems are named", () => {
   assert.deepEqual(compile({}, "planner", "codex", vars).args, ["--sandbox", "read-only"]);
