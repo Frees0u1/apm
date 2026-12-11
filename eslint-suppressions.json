@@ -77,14 +77,6 @@
       "count": 2
     }
   },
-  "workflow/lib/engine/asktimeout.mjs": {
-    "no-empty": {
-      "count": 1
-    },
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
   "workflow/lib/engine/confine.mjs": {
     "no-empty": {
       "count": 1
