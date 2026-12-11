@@ -431,7 +431,9 @@ export function unitsOf(req, ctx) {
       // The whole-line text scans below read the raw line, which does not show the words a brace word expands to.
       const local = !c && !media && !part.braced && isLocal(part, withoutWrappers(part.words), ctx);
       const outside = !bad && !!git && !c && !local && !media && outsideRead(words, ctx);
-      return { kind: "command", words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), unsafe: (bad || !git) && !local };
+      // A read whose brace word the broker could not expand: it may name any path, so unattended-allow does not settle it.
+      const braceRead = !!part.hasBrace && PLAIN_READS.test(withoutWrappers(part.words)[0] ?? "");
+      return { kind: "command", braceRead, words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), unsafe: (bad || !git) && !local };
     });
   }
   if (req.kind === "read") {
@@ -502,7 +504,7 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
   if (isAgentSpawn && worst?.decision === "pending" && (KIT_RULES[run.role] || []).some((r) => r.match === "spawn-agent" && r.decision === "deny")) {
     return out("deny", "rule:spawn-agent");
   }
-  if (worst?.decision === "pending" && ctx.unattended && !isAgentSpawn) return out("approve", "unattended-allow", { cap: worst.cap, tier: 3 });
+  if (worst?.decision === "pending" && ctx.unattended && !isAgentSpawn && !units.some((u) => u.braceRead)) return out("approve", "unattended-allow", { cap: worst.cap, tier: 3 });
   if (worst) return out(worst.decision, worst.rule, { cap: worst.cap, tier: worst.tier });
   return out("approve", [...new Set(ds.map((d) => d.rule))].join(" + "), { cap: ds[0].cap, tier: Math.max(...ds.map((d) => d.tier)) });
 }

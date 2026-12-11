@@ -3,7 +3,7 @@
 //   { kind: "simple", words, env, redirects, hasSubstitution, hasBrace, hasHeredoc }
 //   { kind: "pipeline" | "list", ops, parts }       `|` joins a pipeline; `&&`, `||`, `;`, a newline or `&` a list
 // Single quotes are literal; in double quotes only an unescaped `$(` or backtick substitutes; an unquoted `{a,b}` is a
-// brace expansion: plain relative alternatives are expanded into the words the shell passes, any other stays `hasBrace`. Anything the lexer cannot read (an unterminated quote, a subshell) answers `null`: the broker then
+// brace expansion: plain path alternatives (absolute and `..` ones too) are expanded into the words the shell passes, any other stays `hasBrace`. Anything the lexer cannot read (an unterminated quote, a subshell) answers `null`: the broker then
 // leaves the line pending instead of guessing.
 
 const OPS = ["&&", "||", "|&", "|", ";", "&", "\n"];
@@ -98,8 +98,9 @@ function lex(src) {
 const ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
 // The words an unquoted brace word stands for (`dir/{a,b}.mjs` -> `dir/a.mjs`, `dir/b.mjs`), or null when the broker
-// cannot be sure what the shell passes: a nested group, a group with one alternative, an empty, absolute or `..`
-// alternative, text outside the plain path characters, or more than 64 words. The caller judges every expanded word.
+// cannot be sure what the shell passes: a nested group, a group with one alternative, an empty alternative, text
+// outside the plain path characters, or more than 64 words. An absolute or `..` alternative expands like any other: the
+// caller judges every expanded word, so a path outside the worktree is seen as one.
 const PLAIN = /^[\w.@+/-]+$/;
 function expandBraces(word) {
   let out = [""];
@@ -117,7 +118,7 @@ function expandBraces(word) {
     const end = word.indexOf("}", i);
     if (end < 0) return null;
     const alts = word.slice(i + 1, end).split(",");
-    if (alts.length < 2 || alts.some((a) => !PLAIN.test(a) || a.startsWith("/") || a.split("/").includes(".."))) return null;
+    if (alts.length < 2 || alts.some((a) => !PLAIN.test(a))) return null;
     out = out.flatMap((p) => alts.map((a) => p + a));
     if (out.length > 64) return null;
     groups++;
