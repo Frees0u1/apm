@@ -57,7 +57,7 @@ export async function stallRecheck(engine) {
     }
     if (!live.agent) continue;
     const reason = b.stall.reason;
-    unstallBinding(engine.dir, b.issue, "engine", engine.now());
+    unstallBinding(engine.dir, b.issue, "engine", engine.now(), { keepCounts: true });
     appendEvent(engine.dir, { kind: "stall.resolved", issue: b.issue, reason, why: "the session can take turns again" }, engine.now());
     out.push({ issue: b.issue, reason });
   }

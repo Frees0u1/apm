@@ -1936,8 +1936,10 @@ test("tick: a sessionGone stall lifts once the bound session can take turns agai
   current = () => ({ id: "a1", status: "idle", provider: "claude", model: "sonnet" });
   assert.deepEqual(await stallRecheck({ ...engine, dryRun: true }), []);
   assert.ok(implementers.readBinding(dir, 13).stall);
-  // Usable: the stall and its entry are gone, the same agent stays bound, and the event is recorded.
+  // Usable: the stall and its entry are gone, the same agent stays bound, the budgets are kept, and the event is recorded.
+  implementers.editBinding(dir, 13, (b) => ({ ...b, counts: { ...b.counts, recoveries: 2 } }));
   assert.equal((await stallRecheck(engine)).length, 1);
+  assert.equal(implementers.readBinding(dir, 13).counts.recoveries, 2);
   assert.equal(implementers.readBinding(dir, 13).stall, null);
   assert.equal(implementers.readBinding(dir, 13).agent.agentId, "a1");
   assert.equal(readStalls(dir).length, 0);
