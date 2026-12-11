@@ -97,6 +97,51 @@
       },
       "x-apm-scope": "repo"
     },
+    "checks": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      },
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]*$"
+      },
+      "x-apm-scope": "repo",
+      "description": "the repository's own checks, name to one plain command (for example typecheck: go vet ./...); the implementer runs them and its policy pre-allows them",
+      "default": {}
+    },
+    "verification": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1
+          },
+          "artifact": {
+            "type": "string",
+            "minLength": 1
+          },
+          "command": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "paths",
+          "artifact",
+          "command"
+        ]
+      },
+      "x-apm-scope": "repo",
+      "description": "what a change under some paths must show: the artifact the PR body carries and the one plain command that makes it (for example paths client/** and artifact Before/After screenshots from npm run screenshots); the verifier reads it, the implementer runs the command, and the broker treats it as a test",
+      "default": []
+    },
     "designSkills": {
       "type": "object",
       "properties": {

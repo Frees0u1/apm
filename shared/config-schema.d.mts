@@ -15,6 +15,7 @@ export interface SchemaNode {
   open?: boolean;
   required?: string[];
   keys?: string[];
+  keyPattern?: string;
   additive?: boolean;
   prepend?: boolean;
   variants?: SchemaNode[];

@@ -10,6 +10,11 @@ export const CLI_COMMANDS = COMMANDS;
 const PORTABLE_KEYS = ["name", "description", "license", "compatibility", "metadata", "allowed-tools"];
 const NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const MAX_LINES = 500;
+// Shipped skills and agents run in every repository: they must not name this repository's own paths or commands.
+export const REPO_ONLY = [
+  { re: /(?<![\w./-])client\/[\w.-]*/g, label: "path" },
+  { re: /\bnpm run screenshots\b/g, label: "command" },
+];
 
 // kind: "skill" (SKILL.md in a folder named like the skill) or "agent" (agents/<name>.md).
 export function lintText(text, { kind, dirName, exists = () => true, commands = [] }) {
@@ -41,6 +46,7 @@ export function lintText(text, { kind, dirName, exists = () => true, commands = 
   }
   const used = new Set([...body.matchAll(/\bapm-flow ([a-z][a-z-]*)/g)].map((m) => m[1]));
   for (const c of used) if (commands.length && !commands.includes(c)) problems.push(`mentions unknown command: apm-flow ${c}`);
+  for (const { re, label } of REPO_ONLY) for (const m of body.matchAll(re)) problems.push(`names an APM-repository ${label}: ${m[0].trim()}; repository rules belong in the config (checks, verification)`);
   return problems;
 }
 

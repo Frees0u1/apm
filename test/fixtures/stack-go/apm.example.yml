@@ -1,0 +1,7 @@
+maintainers: [octocat]
+commands:
+  test: go test ./...
+  setup: go mod download
+checks:
+  typecheck: go vet ./...
+  lint: golangci-lint run

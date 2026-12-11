@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import YAML from "yaml";
 import { AGY_SETTINGS_PATH, commandValueWarnings, effectiveSpec, isAgy, renderProblems, settingsSource, wildcardRules } from "./agysettings.mjs";
 import { EXAMPLE_PATH, KIT_ROOT, loadConfig, memoryFile, repoRoot } from "./config.mjs";
 import { configuredWrapperLocations, GH_HELPER_RE, isAgentSession, isWrapperDir, LEVEL, appDir, missingPermissions, requiredPermissions } from "./identity.mjs";
@@ -21,8 +22,9 @@ import { ACTIVE_STATES, listRuns } from "./engine/runs.mjs";
 import { patternFor } from "./broker.mjs";
 import { explain } from "./explain.mjs";
 import { FORBIDDEN, MANDATED } from "./named-commands.mjs";
-import { COMPILED_PROVIDERS, compile, POLICY_ROLES, rolePolicy } from "./policy.mjs";
+import { COMPILED_PROVIDERS, checkCommands, compile, POLICY_ROLES, rolePolicy } from "./policy.mjs";
 import { preflight } from "./preflight.mjs";
+import { ignore } from "../../shared/ignore.mjs";
 import { repoSlug, stateDir } from "./state.mjs";
 
 const SETUP = "run the apm-setup skill";
@@ -45,7 +47,7 @@ export function memoryCheck(rel, text) {
   return check("memory", !problems.length, problems.length ? `${rel}: ${problems.join("; ")}` : `${rel} within limits`, `prune or fix ${rel} (rules: the kit's workflow/spec/memory.md)`, oversize ? "warn" : "error");
 }
 
-// agy's permission rules for headless runs (issue #58). text: the file's content; source: "repository" (additions to
+// agy's permission rules for headless runs. text: the file's content; source: "repository" (additions to
 // the kit's rules) or "kit". A file that does not parse or is not usable stops every agy run, so it fails; a bare
 // wildcard or a command value agy cannot match only warns.
 // rendered: problems rendering every role with this machine's values (renderProblems), [] when none.
@@ -132,7 +134,9 @@ function defaultAppFacts(slug) {
   try {
     const facts = JSON.parse(r.stdout || "");
     if (facts && typeof facts === "object") return facts;
-  } catch {}
+  } catch (e) {
+    ignore("identity facts output is not JSON: report a network error below", e);
+  }
   return { error: "network", detail: (r.error?.message || r.stderr || "no answer from GitHub").trim().split("\n")[0] };
 }
 
@@ -312,7 +316,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
         "quota",
         !unknown.length,
         `guard (${summary || "no provider"})${unknown.length ? `; no fresh Paseo usage for ${unknown.join(", ")}, so admission counts it available` : ""}`,
-        "keep Paseo running with the APM plugin: the engine reads provider usage every tick (paseo usage ls shows it); CodeBuddy, OpenCode and Gemini CLI have no usage source",
+        "keep Paseo running with the APM plugin: the engine reads provider usage every tick (paseo usage ls shows it); CodeBuddy and OpenCode have no usage source",
         "warn",
       ),
     );
@@ -326,6 +330,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
   } catch (e) {
     add(check("rules.gaps", false, `could not evaluate the rules: ${String(e.message).split("\n")[0]}`, "apm-flow config check", "warn"));
   }
+  for (const r of checksCheck(config.checks, { root, which: p.which, exists: p.exists, workflows: (p.listWorkflows || listWorkflows)(root, read) })) add(r);
   // The engine's preflight, run fresh and cached for the engine (preflight.mjs). Its identity line repeats the
   // identity checks above, so doctor leaves it out.
   const pre = preflight({ config, root, dir: dir || stateDir(root), probe: p, now, force: true });
@@ -333,7 +338,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
   return results;
 }
 
-// Who agents write to GitHub as (#119): the identity setting, the gh wrappers, the App's keys and installation, and
+// Who agents write to GitHub as: the identity setting, the gh wrappers, the App's keys and installation, and
 // the gh sign-in. One list, used by doctor, `apm-flow identity check` and the preflight.
 export function identityChecks(config, p, { offline = false, root = config.root, slug = repoSlug(root) } = {}) {
   const results = [];
@@ -381,7 +386,7 @@ export function identityChecks(config, p, { offline = false, root = config.root,
 // setup commands included, or one no role may run that would not be denied. Both are holes in the rules (design 7.5).
 export function rulesGapsCheck(config, { grants = [], cwd = config.root, state = null } = {}) {
   const gaps = [];
-  const mandated = Object.fromEntries(Object.entries(MANDATED).map(([role, cmds]) => [role, [...cmds, ...(rolePolicy(config, role).caps.includes("test") ? ["test", "setup"].map((k) => config.commands?.[k]).filter(Boolean) : [])]]));
+  const mandated = Object.fromEntries(Object.entries(MANDATED).map(([role, cmds]) => [role, [...cmds, ...(rolePolicy(config, role).caps.includes("test") ? [...["test", "setup"].map((k) => config.commands?.[k]), ...checkCommands(config)].filter(Boolean) : [])]]));
   for (const [role, commands] of Object.entries(mandated))
     for (const command of new Set(commands)) {
       const e = explain({ config, grants, role, command, cwd, state });
@@ -392,7 +397,64 @@ export function rulesGapsCheck(config, { grants = [], cwd = config.root, state =
   return check("rules.gaps", !gaps.length, gaps.length ? `${gaps.length} gap(s): ${gaps.slice(0, 3).join("; ")}${gaps.length > 3 ? "; ..." : ""}` : "every command the workflow mandates is allowed, every forbidden one denied", "apm-flow permissions explain <role> '<command>' shows the rule; add one under permissions.rules.<role> in your local profile, or fix the rule that allows too much", "warn");
 }
 
-// permissions.grants: grants that can no longer do anything (#394): a literal command line "Always allow" would not record
+// The workflow files of the repository, [{ file, text }].
+function listWorkflows(root, read) {
+  const dir = path.join(root, ".github", "workflows");
+  let names = [];
+  try {
+    names = fs.readdirSync(dir).filter((f) => /\.ya?ml$/.test(f)).sort();
+  } catch {
+    return [];
+  }
+  return names.map((f) => ({ file: `.github/workflows/${f}`, text: read(path.join(dir, f)) || "" }));
+}
+
+// The program of a check command: its first word, after any leading NAME=value words.
+const checkProgram = (command) => command.trim().split(/\s+/).find((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) || "";
+
+// The commands of every `run:` step of the workflows, split on newlines, `&&`, `||` and `;`, whitespace normalised.
+function workflowCommands(workflows) {
+  const commands = [];
+  const bad = [];
+  for (const { file, text } of workflows) {
+    let doc;
+    try {
+      doc = YAML.parse(text);
+    } catch {
+      bad.push(file);
+      continue;
+    }
+    for (const job of Object.values(doc?.jobs && typeof doc.jobs === "object" ? doc.jobs : {}))
+      for (const step of Array.isArray(job?.steps) ? job.steps : [])
+        if (typeof step?.run === "string") for (const c of step.run.split(/\n|&&|\|\||;/)) if (c.trim()) commands.push(c.trim().replace(/\s+/g, " "));
+  }
+  return { commands, bad };
+}
+
+// checks.resolve and checks.ci: a configured `checks` command whose program does not resolve on this machine, and one
+// no workflow `run:` step runs (as the command itself or with more arguments). Warnings: the implementer still runs
+// the check and fails visibly. `workflows` is [{ file, text }]; nothing is executed.
+export function checksCheck(checks, { root, which, exists, workflows = [] } = {}) {
+  const entries = Object.entries(checks && typeof checks === "object" && !Array.isArray(checks) ? checks : {}).filter(([, c]) => typeof c === "string" && c.trim());
+  if (!entries.length) return [];
+  const unresolved = entries.filter(([, c]) => {
+    const program = checkProgram(c);
+    return program.includes("/") ? !exists(path.resolve(root, program)) : !which(program);
+  });
+  const { commands, bad } = workflowCommands(workflows);
+  const notRun = entries.filter(([, c]) => {
+    const n = c.trim().replace(/\s+/g, " ");
+    return !commands.some((x) => x === n || x.startsWith(`${n} `));
+  });
+  const names = (list) => list.map(([k]) => k).join(", ");
+  const read = workflows.length ? `read ${workflows.map((w) => w.file).join(", ")}` : "no workflow file found in .github/workflows";
+  return [
+    check("checks.resolve", !unresolved.length, unresolved.length ? `check program not found for ${names(unresolved)}: ${unresolved.map(([, c]) => `\`${checkProgram(c)}\``).join(", ")}` : `every configured check's program resolves (${names(entries)})`, "install the program, or fix the command under checks in .github/apm.example.yml", "warn"),
+    check("checks.ci", !notRun.length, notRun.length ? `no CI step runs ${names(notRun)} (${read}${bad.length ? `; could not parse ${bad.join(", ")}` : ""})` : `CI runs every configured check (${names(entries)})`, "run the same command in a `run:` step of a workflow under .github/workflows, or rename the check to the command CI runs", "warn"),
+  ];
+}
+
+// permissions.grants: grants that can no longer do anything: a literal command line "Always allow" would not record
 // today (it never comes back verbatim), a Paseo control tool Tier 0 denies whatever the grant says, and a path under
 // /tmp or /var/folders (scratch files live in the worktree's .apm/tmp since v3).
 export function grantsCheck(grants = []) {
@@ -414,7 +476,7 @@ export function grantsCheck(grants = []) {
 export function providerConfineCheck(config, { runs = [], entries = [] } = {}) {
   const problems = [];
   const providers = [...new Set(allParticipatingTargets(config).map((t) => parseTarget(t).provider))];
-  // OpenCode and Gemini CLI have no compiled profile; the broker alone answers their requests. Muse compiles
+  // OpenCode has no compiled profile; the broker alone answers their requests. Muse compiles
   // to sandbox flags (policy.mjs), so its roles are checked here like the other compiled providers.
   for (const provider of providers.filter((x) => COMPILED_PROVIDERS.includes(x))) for (const role of POLICY_ROLES) for (const p of compile(config, role, provider, {}).problems.filter((x) => !/empty placeholder/.test(x))) problems.push(`${role} on ${provider}: ${p}`);
   for (const r of runs.filter((x) => x.bypass)) problems.push(`run ${r.run} (${r.role}${r.ref?.issue ? ` #${r.ref.issue}` : ""}) is in native ${r.bypass}: its provider bypasses APM's deny rules; switch it back in Paseo`);

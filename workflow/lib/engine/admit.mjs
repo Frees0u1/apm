@@ -7,6 +7,7 @@
 //   { ok, provider, model, thinking, permission, reasons[], notes[], paseo, job }
 // where reasons[] lists every gate that refused (all of them, not just the first) and notes[] what the caller should
 // know without refusing (a fallback provider, a thinking level mapped down).
+import { ignore } from "../../../shared/ignore.mjs";
 import { hasManualLabel, issueDependencies, issueFromBranch, modelChoice, modelForRole, effortForRole } from "../protocol.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
 import { resolveProvider, roleProviders, parseTarget } from "../providers.mjs";
@@ -155,8 +156,8 @@ export function admit(job, ctx) {
 }
 
 // The runtime layer as admit() reads it: { paused: {all, providers}, held: [{issue, pr, reason}], deferred: Map issue ->
-// reason }. store is a ConfigStore (null: no runtime entries). A deferral whose label condition is met no longer counts
-// (#139). An unreadable runtime.json refuses everything: a pause written there must never be skipped.
+// reason }. store is a ConfigStore (null: no runtime entries). A deferral whose label condition is met no longer counts.
+// An unreadable runtime.json refuses everything: a pause written there must never be skipped.
 export function runtimeGates(store, { issue = null } = {}) {
   const out = { paused: { all: null, noNew: null, providers: {} }, held: [], deferred: new Map() };
   if (!store) return out;
@@ -214,7 +215,9 @@ export function gatherAdmitContext(config, dir, { store = null, gh = null, job =
     if (iss && !Array.isArray(iss.blockedBy)) {
       try {
         iss = { ...iss, blockedBy: (gh.json("api", `repos/{owner}/{repo}/issues/${job.issue}/dependencies/blocked_by`) || []).map((b) => b.number) };
-      } catch {}
+      } catch (e) {
+        ignore("the blocked_by endpoint is unavailable: only the body's Depends on lines count", e);
+      }
     }
     const deps = dependenciesOf(iss, config.dependsPattern, job.issue);
     open = new Set();
@@ -233,7 +236,9 @@ export function gatherAdmitContext(config, dir, { store = null, gh = null, job =
     if (!Array.isArray(iss.items) && gh && job.issue) {
       try {
         withItems = { ...iss, number: iss.number ?? job.issue, items: gh.issueItems(job.issue) };
-      } catch {}
+      } catch (e) {
+        ignore("the issue's comments cannot be read: the plan is judged without them", e);
+      }
     }
     const st = planState({ ...withItems, number: withItems.number ?? job.issue }, config);
     plan = st.ok ? { ...st, split: isSplit(st.plan, config) } : st;

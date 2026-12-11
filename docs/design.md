@@ -62,7 +62,7 @@ Chosen on #286 by the maintainer: the prototype in `docs/design/redesign.html` (
 
 Exits use `cubic-bezier(0.55, 0, 1, 0.45)` and take 60–70% of the entry time. With reduced motion, translate and scale land at once and only fades remain.
 
-**Settings.** Settings opens from a gear in the sub-bar. It is not a main tab. It holds two panes, Board (this host's board configuration) and APM (the repository's run configuration and profile). This supersedes the toolbar Settings button of 2.1 and the Status | Settings tabs and "Board settings" gear of 9.1 once #299 lands.
+**Settings.** Settings opens from a gear in the sub-bar. It is not a main tab. It holds two panes, Board (this host's board configuration) and APM (the repository's run configuration and profile). This replaced the Status | Settings tabs and the "Board settings" gear of 9.1 (#299): the gear is labeled **Settings**, and the APM view is the Status page only.
 
 **Accepted points from #305:**
 
@@ -201,7 +201,7 @@ The kit components use these tokens at the values they rendered before. Values o
 | Icons | `Icon` with Lucide names: `Check`, `X`, `CircleCheck`, `CircleX`, `CircleDashed`, `ChevronDown`, `ChevronUp`, `RefreshCw`, `Settings`, `AlertCircle`, `ExternalLink`, `Copy` | Glyphs such as `●` |
 | Move-to picker | `Modal` + `Modal.Content`. Host-styled, keyboard-dismissable, and pr-views uses it for dialogs | Inline chip expansion |
 | Transient results | `useToast()`: `.error(...)` for a failed move, `.show(..., { variant: "success" })` for an approval | A persistent `ErrorLine` above the board |
-| Settings form | `SettingsSection`, `SettingsCard`, `SettingsRow` (`error` prop for field errors), `SettingsInput` | Hand-made `TextInput` fields |
+| Settings form | kit `SettingGroup`, `SettingRow` (`error` for field errors), `SettingInput`, `Switch` (1.7) | Hand-made `TextInput` fields |
 | Rich text | `Markdown` for the verdict comment and the PR description | Plain `Text` with `numberOfLines` |
 | Links out | `openExternalUrl` from `@getpaseo/plugin/client`, or `ExternalLink` | `client/web.ts` (duplicates the SDK) |
 | Copy | `copyText` for `gh auth login` | — |
@@ -286,6 +286,11 @@ On native the animated view animates only `transform`; hover and focus are plain
 | `Tabs` | `options` (`value`, `label`, `count`), `value` (or null), `onChange`, `a11y` | The board's views as underline tabs: variable-width `tab`s in a `tablist`, a 2px ink that slides on `snap`, a `CountBadge` for a count above 0 |
 | `CountBadge` | `count` | A filled caption badge that pops on `pop` when the number changes while shown |
 | `Card` | `outlined` | The card surface: `surface1`, `radius.card`, a `space[3]` padding |
+| `SettingGroup` | `title`, `aside`, children (rows) | A titled card (`surface1`, `radius.panel`, 1px `border`) of setting rows with hairline dividers. `type.section` title. |
+| `SettingRow` | `label`, `children` (the control), `badge`, `trailing`, `error`, `note`, `inline`, `mono` | One setting: wide has a 200 px label column and the control beside it, at least 52 high; compact stacks the label above the control, except `inline` (a switch) keeps it on the label's line. `error` and `note` (a status line, never advice) sit under the control. |
+| `Switch` | `value`, `onValueChange`, `label` | `role="switch"`. The track (`statusSuccess` when on) and the callback update first; the thumb moves by `translateX` on `snap` from where it is, so a second tap mid-way reverses it. Under reduce motion it lands at once. |
+| `SettingInput` | `value`, `onChangeText`, `label`, `invalid`, `secure`, `mono`, `resetKey` | The text field of a row. Uncontrolled: typing never resets the cursor; a new `resetKey` shows another value. |
+| `AnchoredMenu` | `anchor` (the trigger's window box), `onClose`, `label` | A menu that opens from its trigger (`menuPlacement`: below, flipped above, clamped), grows from the trigger's corner on `snap`, closes on an outside press or Escape. The close backdrop sits behind the menu, not around it. |
 | `Skeleton` | `h` (76, or 56 for a short one), `r` | The one loading block: card surface and border, static, no shimmer |
 | `Empty` | `title`, `text`, `icon`, `iconColor`, children (the action) | The one empty form: optional icon, title 16/600, optional muted line, optional action |
 | `Slot` | `color`, `height` | The empty column slot and the drop slot: a dashed outline, no text |
@@ -418,7 +423,7 @@ A blocked PR is drawn in the Blocked color family. The state-label pill moves in
 
 #### 2.3.2 Review sheet and approve in two steps
 
-The review sheet (the kit `Sheet`) holds everything the old card did. Its title is the PR title and reference. Top to bottom: the agents, author and age, the Manual badge, stage chip, "Your PR", "You requested changes" and the state pill; a facts box (**Checks**, **Verifier** and **Changes**, each with its icon and word); the summary (2.3.3); then the actions row: **Take over manually** / **Hand back to APM**, **Open on GitHub** and **Approve** or **Accept**. It reads from the live list, so it follows the PR while open. Retry, the stale-head errors and the 5s auto-cancel below work as they did on the card; the confirm notice and button label grow from the pressed button on `glide`. On success the toast names the result, a `CircleCheck` pops in the sheet (`pop`; at once under reduce motion), and the sheet closes after about 0.8s. Nothing waits on that animation: the lists refetch immediately.
+The review sheet (the kit `Sheet`) holds everything the old card did. Its title is the PR title and reference. Top to bottom: the agents, author and age, the Manual badge, stage chip, "Your PR", "You requested changes" and the state pill; a facts box (**Checks**, **Verifier** and **Changes**, each with its icon and word); the summary (2.3.3). Below them, outside the scroll area, is a footer pinned to the bottom of the sheet at every width and in both themes: the failure error with Retry, the no-verdict notice, and the actions row (**Take over manually** / **Hand back to APM**, **Open on GitHub** and **Approve** or **Accept**). The content scrolls above it and the footer's top divider keeps it from covering the last lines, so confirming and retrying never need a scroll. The kit `Sheet` takes this as its optional `footer` (`Modal.Content scrollable={false}` with its own `ScrollView`); a sheet without one scrolls as before. The host gives a bounded body a fixed height (85% of the window on wide), so a short summary leaves empty space above the footer; that is accepted, the footer stays where the eye expects it. The body pads itself, since the footer divider runs edge to edge. It reads from the live list, so it follows the PR while open. Retry, the stale-head errors and the 5s auto-cancel below work as they did on the card; the confirm notice and button label grow from the pressed button on `glide`. On success the toast is the one message naming the result and the sheet closes at once; the lists refetch immediately.
 
 1. **Approve** pins the 7-character head SHA (from `pr.headSha`, or `summary.headSha` when loaded) and enters the confirm state without sending a GitHub write. Summary is replaced by a quiet **Cancel**:
    - **Verification passed**, repositories with verdicts disabled (`pr.verdict === null`), and draft design **Accept**: the same button takes `accent` fill and `accentForeground` text, with label `Approve 3f9c1e2` (or `Comment /approve` on your own PRs). Accessible label: "Approve PR #231 at commit 3f9c1e2" (or "Comment /approve on your PR #231 at commit 3f9c1e2").
@@ -426,7 +431,7 @@ The review sheet (the kit `Sheet`) holds everything the old card did. Its title 
    - Focus stays on the button, so keyboard users press Enter twice.
 2. Press again to submit. On the standard accent confirmation, Cancel or 5s without a second press returns to step 0 with no message; the missing-verdict warning confirmation stays open until you press Cancel or Approve anyway so it does not disappear while reading.
 3. **Submitting**: label `Approving…`, disabled at opacity 0.5. Cancel is hidden.
-4. **Success**: `toast.show("Approved #231", { variant: "success" })`. The sheet settles on a check and closes, and the refetch places the PR in Merging.
+4. **Success**: `toast.show("Approved #231", { variant: "success" })`. The sheet closes with no line of its own, and the refetch places the PR in Merging.
 5. **Head changed** (server refuses a stale SHA): the button returns to Approve. An inline error appears under meta line 2 in `statusDanger` 12 with `AlertCircle`: "New commits since you looked. Not approved." The summary query is invalidated so the next look shows the new head.
 6. **Other failure**: the same inline error with the server message, plus Retry in the same row.
 
@@ -466,7 +471,7 @@ Validation errors (bad format, repo not found or no access) appear under the inp
 
 #### 2.4.2 Settings
 
-Use the host `SettingsSection` and `SettingsCard` with one `SettingsRow` per field, max width 600, centred, scrolling.
+Settings is one view opened by the gear (labeled **Settings**), with a `Settings` heading and a Board | APM `Segmented` switch at the top, max width 760, centred. **Board** (this section) is the plugin's own settings; **APM** is 9.4. Every setting is a `SettingRow` (label, control, optional source badge) in a titled `SettingGroup` card (1.7): no helper sentences, only the label and the control. Errors, the webhook status and the delivery lines stay. The host `Settings*` components are not used.
 
 - **GitHub**
   - Repository
@@ -474,11 +479,13 @@ Use the host `SettingsSection` and `SettingsCard` with one `SettingsRow` per fie
   - Account (placeholder "Active gh account")
   - gh path (mono)
 - **Board**
-  - **State labels.** P0 is a `SettingsInput`, comma-separated, with the host `hint`: "Comma-separated, in column order". P2 is the tag editor in the mockup: removable tags and an "Add label" input, which drops the hint.
+  - **State labels.** P0 is a kit `SettingInput`, comma-separated, with the host `hint`: "Comma-separated, in column order". P2 is the tag editor in the mockup: removable tags and an "Add label" input, which drops the hint.
   - Verdict pattern (mono).
-- **Footer**: the config file path in mono 12 muted on the left (useful for an open-source user editing JSON by hand), then **Cancel** (secondary) and **Save** (`accent`). Cancel is hidden on onboarding.
+- **Live updates** (webhook): a `Switch`, Listen address, Port, Path, Public URL, Secret with Generate (over a saved secret it asks once, in place: **Replace secret**) and Copy, a Notifications `Switch`, the listener status and a delivery line with Copy setup command per repository.
+- **Requests** (drafting agent, model), **Agent statistics** (a checkout path per repository, with where it was found), and the read-only **Workflow** values per repository.
+- **Footer**, sticky: **Discard** and **Save** (`accent`). Save is disabled until the form differs from what is saved (`boardSettingsDirty`); it shows "Saving", then "Saved" with a check.
 - **Errors**: zod issues go to the matching row's `error`. Unknown errors show under the footer.
-- **After Save**: a success toast `Settings saved`, then return to the last board.
+- **After Save**: a success toast `Settings saved`; Settings stays open.
 
 No paragraph about GH_TOKEN or identity mechanics; that goes in `OVERVIEW.md`.
 
@@ -540,7 +547,6 @@ Three things identify an agent, each with its own cue: the **provider** by the a
 | `agy` | Helmet: top corners fully round, bottom corners 18% | A white visor bar across the face with two eye dots in the fill color showing through it | Blue-indigo |
 | `codebuddy` | Rounded square (corner radius 36%) | Two tall pill eyes and a short flat mouth | Violet |
 | `opencode` | Leaf: top corners fully round, bottom corners 10% | Angle brackets `< >` of four slanted strokes | Rose |
-| `gemini` | Inverted helmet: top corners 18%, bottom corners fully round | Two diamond eyes (rotated squares) | Cyan |
 | `muse` | Softened top, round bottom: top corners 36%, bottom corners fully round | Two dot eyes and a diamond spark | Amber |
 | anything else, or unknown | Circle | Two dot eyes, no mouth | Neutral gray |
 
@@ -561,13 +567,13 @@ The provider comes from the Paseo snapshot (`provider`) or the ledger's `provide
 
 Colors: one family per provider (its hue), one shade per role within it. Within a family the planner is the deepest and the reviewer the lightest (planner, implementer, verifier, reviewer), with the hue turning slightly from step to step; setup is the family's muted shade. Every shade is at least 3.1:1 against `surface1` in both bundled themes (`#fafafa` and `#1E2120`), and the white features and badge icon are at least 3.5:1 on it (WCAG 1.4.11 for graphics: they are shapes, never text). So one palette serves both themes and there is no theme detection.
 
-| Role | Badge icon | `claude` | `codex` | `agy` | `codebuddy` | `opencode` | `gemini` | `muse` | other |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Planner | `ListTree` | `#C3412E` | `#167E4D` | `#2C6FBB` | `#8A4DD0` | `#C03F80` | `#0F7A99` | `#9C7300` | `#6E6E6E` |
-| Implementer | `Hammer` | `#C0592D` | `#188766` | `#4A73D4` | `#9453CC` | `#C4457F` | `#14829E` | `#A86E00` | `#777777` |
-| Reviewer | `ScanSearch` | `#B87B2B` | `#1B9793` | `#7B7EE0` | `#A860C0` | `#CC5282` | `#2292A5` | `#B57E00` | `#888888` |
-| Verifier | `ShieldCheck` | `#BD6B2C` | `#19907C` | `#6578DB` | `#9E59C6` | `#C84B80` | `#1A8AA2` | `#B07600` | `#808080` |
-| Setup | `Wrench` | `#906856` | `#4A7B6C` | `#5E719C` | `#8A6AA6` | `#94607C` | `#4B7F8E` | `#8A6D2B` | `#717171` |
+| Role | Badge icon | `claude` | `codex` | `agy` | `codebuddy` | `opencode` | `muse` | other |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Planner | `ListTree` | `#C3412E` | `#167E4D` | `#2C6FBB` | `#8A4DD0` | `#C03F80` | `#9C7300` | `#6E6E6E` |
+| Implementer | `Hammer` | `#C0592D` | `#188766` | `#4A73D4` | `#9453CC` | `#C4457F` | `#A86E00` | `#777777` |
+| Reviewer | `ScanSearch` | `#B87B2B` | `#1B9793` | `#7B7EE0` | `#A860C0` | `#CC5282` | `#B57E00` | `#888888` |
+| Verifier | `ShieldCheck` | `#BD6B2C` | `#19907C` | `#6578DB` | `#9E59C6` | `#C84B80` | `#B07600` | `#808080` |
+| Setup | `Wrench` | `#906856` | `#4A7B6C` | `#5E719C` | `#8A6AA6` | `#94607C` | `#8A6D2B` | `#717171` |
 
 Lowest ratios: 3.17:1 (`codex` planner on `#1E2120`), 3.41:1 (the `claude` reviewer on `#fafafa`), 3.56:1 (white on the `claude` reviewer).
 
@@ -691,7 +697,7 @@ Everything stays inside `client/`; `shared/contracts.ts` changes are marked as s
 14. Error banner with `AlertCircle` and Retry. A dedicated "gh is not signed in" banner with a copyable `gh auth login` (`copyText`). This needs the server to report the not-signed-in case distinctly: an `error` code or `user: null` already works for config.
 15. Onboarding: a single-field Choose a repository screen with Connect and the identity line, replacing the forced Settings tab.
 16. Settings:
-    - Host `SettingsSection` / `SettingsCard` / `SettingsRow` / `SettingsInput`, in two sections (GitHub, Board).
+    - Kit `SettingGroup` / `SettingRow` / `SettingInput` (9.1), in the Board pane's groups.
     - Field errors via `error`.
     - Footer with the config path, Cancel and Save.
     - Remove the explanatory paragraph; move the GH_TOKEN note to `OVERVIEW.md`.
@@ -1169,7 +1175,7 @@ The engine's status panel, specified in [architecture-v2/06](architecture-v2/06-
 
 - A fourth toolbar tab, **APM**, after Stats. It opens the panel on the repository last shown (the first one at first), with a repository picker as in Stats (8.2).
 - The **engine chip** (9.2) sits in the toolbar with one repository, and in each lane header with several; pressing it opens the panel on that repository, Status tab.
-- Tabs `Status | Settings` as a segmented control under the toolbar (32 high, hit area 44 on touch). The board's gear is labeled **Board settings** so it cannot be confused with the Settings tab, which holds the repository's run configuration on this host.
+- The APM view is the Status page; it has no tabs. The gear in the toolbar, labeled **Settings**, opens the one Settings view (2.4.2) with a Board | APM `Segmented` switch. The engine's **Profile** row and Capacity **Change** open the APM pane on that repository; Stats **Open Settings** opens the Board pane. With several repositories, the APM pane has a repository picker under the heading.
 - Wide: max width 1120; Status has a flexible main column (Waits on you, Merge queue, Runs, Promoted from Backlog) and a 340 px side column (Engine, Capacity, Providers, Runtime, Overseer, Recent activity), 20 px apart. The engine error and failed preflight checks are banners above both columns. Compact: one column, Waits on you first, then Engine, then Merge queue and the rest; Runs as two-line rows; the confirm and override dialogs are bottom sheets.
 
 ### 9.2 The engine chip
@@ -1188,23 +1194,25 @@ One outlined pill (a `Press`, 1px `border`, `radius.pill`, 28 high, 32 on compac
 - **One row anatomy** for every panel (Waits on you, Engine, Capacity, Providers, Runtime, Overseer, Promoted, Recent activity): icon at 16, then the title (`type.title`, 600) with an optional tag and the meta (`type.meta`, muted) on the left, and the actions on the right (on compact they wrap under the text). Rows sit in a `radius.panel` group on `surface1` with `space[3]`/`space[4]` padding; panel titles are `type.section`, and their counts ease to a new value (`useAnimatedNumber`) without animating on mount. A destructive confirmation is a `Btn` of kind `danger` (1px `statusDanger` border and text on `surface2`).
 - **Waits on you** (the lead block): decisions (titled by kind, Stalled or Model change, with their facts: original model, proposed model, quota now) with their options as small buttons, each option's effect beside it, and the overseer's recommendation with its reason as the primary button; permission requests with **Deny** (danger outline), **Allow once** and **Always allow**, which asks once more in place ("Allow for implementer in all profiles") before it writes a grant; reviews (Verdict:Pass, not yet approved) with **Open in Reviews**; PRs with no verdict and no verifier with **Start now** (ticks the engine; disabled while every verifier slot is busy); and one `mergeHold` card for each merge queue entry with `needsYou` (an approved head held by a verifier `needs-user`, a Blocked issue or a refused stand-alone PR): `GitMerge` in `statusWarning`, the title "PR #n approved, held: <why>" ("PR #n held: <why>" when no approval covers the current head), the meta "clears when …" with the head, the approved head (marked stale when it differs, or "not approved") and the issue, and **Open in Reviews**. It is a card, not a decision record (`needs-user` is not a decision, [engine.md](../workflow/spec/engine.md)), has no answer buttons, and replaces that PR's no-verdict and review cards, so each PR has one. A pending permission request leaves the block once the agent no longer lists it (answered in Paseo, or its turn cancelled). Empty: "All clear" (kit `Empty` with a check icon).
 - **Merge queue** (after Waits on you; left out while `mergeQueue` is null): the title with the PR count and, right-aligned in muted meta text, `snapshot 40 s ago · Live updates on` (`Live updates off`, or `Live updates on · no delivery yet` when the listener is up but this repository has had no delivery, since the engine then does not use its 2-minute snapshot cache; `paused: <reason>` when nothing merges). Live updates is the `apm.webhook.status` query Recent activity uses (same key, no extra request). One row per PR in the row anatomy: the stage icon and word in the stage color (`merging`/`next` success, `waiting`/`awaiting approval`/`unknown` muted, `stale approval`/`backing off`/`held` warning, `refused` danger), then `PR #n: <why>`, a `needs you` tag, and the meta "clears when …", the head, the approved head (the meta is `statusWarning` for a stale approval), `attempt n of 5 · until hh:mm` and `partial`. A row opens the PR on GitHub. Then a row per merge of the last 15 minutes (`PR #n merged`, sha and age). Empty record: "No PR waits to merge". While the inbox is loading it shows a skeleton and a failed read an inline error; only a successful read without a record leaves the section out.
-- **Runs:** filter pills Active, Needs attention, All (24 h); wide is a table (avatar, role and target, provider and model, state pill, age, started by: `engine`, `overseer …`, or `you` for the signed-in gh login), compact two-line rows. State pills use the tint families (1.1.1): `running` working, `waiting` blocked, `lost` and `no report` a `statusDanger` outline, the rest muted. A row opens the run sheet: the timeline from `events.jsonl`, the delivery sources the engine checked, Retry (failed, lost, no report, cancelled), Cancel (queued, starting, running, waiting; in two steps; an ended run is left to deliver its report) and Open conversation.
+- **Runs:** the kit `Segmented` filter Active, Needs attention, All (24 h; "Attention" and "All" on compact); wide is a table (avatar, role and target, provider and model, state pill, age, started by: `engine`, `overseer …`, or `you` for the signed-in gh login), compact two-line rows. Only running work moves: the avatar shows the breathing ring (the agents' `RunningRing`) only while the run is running, static under reduce motion. A run the feed adds glides in and a run it drops fades out on the exit curve (65% of the entry time) and stays in place, not pressable, until the exit ends; a refresh with the same runs, the first data and a filter switch animate nothing, and reduce motion keeps only the opacity (`usePresence` with `useRowMotion`, section 3). State pills use the tint families (1.1.1); on a state change the pill's frame stays put, its tone eases and the old word and icon cross-fade into the new (instant under reduce motion), and its accessible label ("State: …") changes at once: `running` working, `waiting` blocked, `lost` and `no report` a `statusDanger` outline, the rest muted. A row opens the run sheet: the timeline from `events.jsonl`, the delivery sources the engine checked, Retry (failed, lost, no report, cancelled), Cancel (queued, starting, running, waiting; in two steps; an ended run is left to deliver its report) and Open conversation.
 - **Providers:** `allowed`, `not in profile`, `paused` or `paused · quota` (the engine's quota pause, or over its quota gate with `Pause threshold 90% · resumes 17:20`), running count, the usage windows Paseo reported as thin meters (a full-width bar scaled from the left with `scaleX` on `glide`; capacity meters the same, and neither animates on mount, on an unchanged refresh or under reduce motion) (`5h 41% · resets 17:20`), and Pause provider / Resume.
 - **Runtime:** pauses, holds, deferrals and rules with reason, author and expiry; Release, Extend (+1 h), Done (a rule; both remove the entry). Expired entries stay 10 minutes, struck through.
 - **Capacity:** one row per role with busy and allowed slots (`implementer 2 of 3`, with a 4 px meter under it), and a live override of `dispatch.capacity.<role>` marked in `statusWarning` (`override → 1 until 18:00`); Change opens Settings.
 
-### 9.4 Settings tab
+### 9.4 Settings, APM pane
 
-- **Profile bar:** one card per local profile and repository template (`Active` with a check; Switch, or Create from template), New profile, Diff, Suggest as template (exports the profile and opens a New request with it; copies it when requests are unavailable). Switching first shows the diff, then the toast "Switched to X · takes effect within 30 s". Compact: a picker row.
-- **Overrides strip:** one chip per active override (`capacity.implementer = 1 · until 18:00 · by alice · land one at a time ✕`) with a `statusWarning` 1px outline; ✕ removes it.
-- **Effective config:** groups Providers and policy, Roles and models, Capacity, Quota, Review, Permissions, Engine and notify, then **From the repository** (read-only, "change by PR"). Wide has a group list on the left as a filter, with the override count per group. Each row: key and doc, the value (a switch for booleans, a text field otherwise, an `edited` marker and inline schema errors), the source badge (9.4.1) and a row menu: Change in profile, Override for a while…, Reset to base (or Remove the override), Explain (the chain from `config explain`).
-- **Permissions** lists the grants with the badge `grant · all profiles` and Revoke in two steps.
-- **Saving:** edits collect in a sticky footer (`3 changes to frugal`, Discard, Review and save). The confirm dialog lists each change old → new with the layer it writes to and its errors; Save (`accent`) is disabled while any exists. Success: the toast "Saved to X"; failure: an inline error with Retry. Writes go to the local profile (`profile edit`), never to a committed file.
+The pane is the repository's run settings on this host, in the row anatomy of 1.7 (`SettingGroup`, `SettingRow`, `Switch`). There is no helper text under a field.
+
+- **Profile:** a group with an **Active** row (a picker button) and **Diff** and **New** in the group header. The picker sheet lists the local profiles (choosing one shows the diff, then the toast "Switched to X · takes effect within 30 s"), "Create from template" for each repository template, and Suggest as template (exports the profile and opens a New request with it; copies it when requests are unavailable).
+- **Overrides:** a group with one row per active override (the key, then `capacity.implementer = 1 · until 18:00 · by alice · land one at a time`) and a **Remove** button.
+- **Effective config:** groups Providers and policy, Roles and models, Capacity, Quota, Review, Permissions, Engine and notify, then **From the repository** (read-only, "change by PR"). Every group is shown, one card each (there is no group filter). Each row: the key, the value (a `Switch` for booleans, a text field otherwise, an `edited` marker and inline schema errors), the source badge (9.4.1) and a ⋯ row menu. On wide the menu opens anchored to its trigger (below it, flipped above near the window's bottom, clamped inside the window, growing from the trigger's corner on `snap`; an outside press or Escape closes it); on compact it is a bottom sheet. Its items: Change in profile, Override for a while…, Reset to base (or Remove the override), Explain (the chain from `config explain`).
+- **Permissions** lists the grants as rows (`<role> may run`, the pattern, who and when) with the badge `grant · all profiles` and Revoke in two steps.
+- **Saving:** the footer is always shown. With edits it reads `3 changes to frugal`; **Discard** and **Review and save** are disabled until something is edited. The confirm dialog lists each change old → new with the layer it writes to and its errors; Save (`accent`) is disabled while any exists. It shows "Saving" while the write runs, then a confirmed state (a check per change, **Done**) and the toast "Saved to X"; failure: an inline error with Retry. Writes go to the local profile (`profile edit`), never to a committed file.
 - **Override dialog:** new value, For (1 h, 2 h, Until 09:00, Custom: `45m`, `3h`, `1d` or a time), a reason (required); it writes a runtime entry, and says the profile value comes back when it expires.
 
 #### 9.4.1 The source badge
 
-12/500 text on `surface2`, radius 4, 20 high, padding 6: `kit` and `repo` muted, `profile: <name>` and `grant · all profiles` in `foreground`, `override · until 18:00` in `statusWarning` with a 1px `statusWarning` outline. On compact it sits under the value. It names the layer that set the value, so a value is never shown without where it came from.
+Caption (11/500) text on `surface2`, a pill (radius 999), 20 high, padding 8: `kit` and `repo` muted, `profile: <name>` and `grant · all profiles` in `foreground`, `override · until 18:00` in `statusWarning` with a 1px `statusWarning` outline. In a `SettingRow` it sits at the right of the row (beside the label on compact). It names the layer that set the value, so a value is never shown without where it came from.
 
 ### 9.5 Data
 

@@ -8,6 +8,7 @@
 // Dependencies are injected so test/engine-host.test.ts drives it with fakes and a fake clock.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { ignore } from "../shared/ignore.mjs";
 import { locateCli } from "./stats.ts";
 
 export type HostTick = { skipped?: string; errors: { step: string; error: string }[]; health?: { intervalSeconds?: number } | null };
@@ -42,13 +43,13 @@ export type EngineHostDeps = {
 export type RepoState = { repo: string; checkout: string | null; running: boolean; lastTick: number | null; error: string | null; nextAt: number | null };
 
 export const DEFAULT_INTERVAL_MS = 30_000;
-// While the GitHub webhook listener is up, ticks reuse the cached snapshot for up to 2 min unless a delivery nudges a refresh: a webhook that stops delivering delays the engine by at most that, not by the old 10 minutes (#405).
+// While the GitHub webhook listener is up, ticks reuse the cached snapshot for up to 2 min unless a delivery nudges a refresh: a webhook that stops delivering delays the engine by at most that, not by the old 10 minutes.
 // A delivery also promises a second fresh read this long after it, for a read that lagged behind GitHub's own delivery.
 export const RECHECK_MS = 10_000;
 export const LIVE_SNAPSHOT_MAX_AGE_SEC = 2 * 60;
 // A forced refresh (a webhook delivery, a board action) refetches the snapshot at most this often: a busy repository
 // sends many deliveries a minute (CI check runs above all), and a fresh snapshot costs ~30 GraphQL points, so one per
-// delivery spent the App's 5,000 an hour (#298). Deliveries inside the window share the next refresh; none is lost.
+// delivery spent the App's 5,000 an hour. Deliveries inside the window share the next refresh; none is lost.
 export const FORCED_REFRESH_MIN_MS = 60_000;
 
 export function createEngineHost(deps: EngineHostDeps) {
@@ -220,7 +221,9 @@ export function parseTick(stdout: string, stderr = ""): HostTick {
   try {
     const r = JSON.parse(stdout) as HostTick;
     if (r && Array.isArray(r.errors)) return r;
-  } catch { /* not a tick result: report the CLI error below */ }
+  } catch (e) {
+    ignore("stdout is not a tick result: report the CLI error below", e);
+  }
   const line = stderr.trim().split("\n").filter(Boolean).at(-1) ?? "apm-flow engine tick printed no result";
   throw new Error(line.replace(/^apm-flow:\s*/, ""));
 }

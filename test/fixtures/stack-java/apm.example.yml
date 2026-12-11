@@ -1,0 +1,7 @@
+maintainers: [octocat]
+commands:
+  test: ./gradlew test
+  setup: ./gradlew --version
+checks:
+  typecheck: ./gradlew compileJava
+  lint: ./gradlew checkstyleMain

@@ -8,6 +8,7 @@
 // and passes the maintainer's gh login as --by, so the CLI records it in events.jsonl. Dependencies are injected so
 // test/apm-panel.test.ts drives it with fakes.
 import { LIVE_RUN_STATES } from "../shared/cards.ts";
+import { ignore } from "../shared/ignore.mjs";
 import { changeErrors, configViewSchema, inboxItems, panelSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
 
 export type ApmDeps = {
@@ -56,7 +57,9 @@ async function cliJson(deps: ApmDeps, checkout: string, args: string[]): Promise
     if (out) {
       try {
         return JSON.parse(out);
-      } catch { /* not JSON: fall through to the original error */ }
+      } catch (parseError) {
+        ignore("stdout is not JSON: fall through to the original error", parseError);
+      }
     }
     throw e;
   }
@@ -222,7 +225,7 @@ export function createApm(deps: ApmDeps) {
       return write(repo, ["override", "add", key, JSON.stringify(value), "--for", forWhat, "--reason", reason]);
     },
     revoke: (repo: string, id: string) => write(repo, ["permissions", "revoke", id]),
-    // "Start now" on a PendingPick card (issue #191, #228): check admission first so a refusal returns the exact
+    // "Start now" on a PendingPick card: check admission first so a refusal returns the exact
     // `apm-flow admit` reasons without queueing, then queue `apm-flow start implementer <n>` and nudge the engine.
     // When `admit` refuses solely because the same implementer run is already active, return the live run's metadata
     // instead of throwing so the board can offer to open its conversation.
@@ -254,8 +257,8 @@ export function createApm(deps: ApmDeps) {
                 state = detail.run.state ?? state;
                 agentId = detail.run.backend?.agentId ?? agentId;
               }
-            } catch {
-              // Run detail unavailable; fall back to parsedRunId with null state/agentId.
+            } catch (detailError) {
+              ignore("run detail unavailable: fall back to parsedRunId with null state/agentId", detailError);
             }
           }
           changed(repo);

@@ -1,4 +1,4 @@
-// Tasks card primary action button (issue #191): maps each kit-workflow state to its one-click v2 action,
+// Tasks card primary action button: maps each kit-workflow state to its one-click v2 action,
 // computes Start now refusal reasons from the repository's engine panel data, and resolves linked PRs / runs.
 // No Node imports: loaded by both client and tests.
 import type { Issue, Pr } from "./contracts.ts";
@@ -77,7 +77,7 @@ export function startWorkRefusal(
   return reasons.length ? reasons.join("; ") : null;
 }
 
-// Active (live) implementer run for an issue, if any (issue #228).
+// Active (live) implementer run for an issue, if any.
 export function activeImplementerRun(runs: readonly RunRow[] | null | undefined, issueNumber: number): RunRow | null {
   return (runs ?? []).find((r) => r.role === "implementer" && r.ref?.issue === issueNumber && ((LIVE_RUN_STATES as readonly string[]).includes(r.state) || r.state === "suspended")) ?? null;
 }

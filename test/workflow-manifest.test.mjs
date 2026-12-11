@@ -90,10 +90,13 @@ test("compile: claude and codebuddy get tool allowlists and deny rules from the 
     assert.ok(impl.allow.includes("Edit(//r/.worktrees/issue-1/**)") && impl.allow.includes("Bash(git push:*)") && impl.allow.includes("Bash(apm-flow pr-label:*)"));
     assert.ok(impl.deny.includes("Bash(gh pr merge:*)") && !impl.deny.includes("Edit"));
   }
-  // The implementer's checks: commands.test, commands.setup and the npm check scripts. An allow rule whose
+  // The implementer's checks: commands.test, commands.setup and the configured `checks`. An allow rule whose
   // placeholder is empty is left out (no setup command: no setup rule), and a profile that drops test drops them all.
-  const checks = compile({}, "implementer", "claude", { ...vars, test: "make check" }).settings.permissions.allow;
-  for (const r of ["Bash(make check:*)", "Bash(npm ci:*)", "Bash(npm test:*)", "Bash(npm run typecheck:*)"]) assert.ok(checks.includes(r), r);
+  const withChecks = { checks: { typecheck: "npm run typecheck", vet: "go vet ./..." } };
+  const checks = compile(withChecks, "implementer", "claude", { ...vars, test: "make check" }).settings.permissions.allow;
+  for (const r of ["Bash(make check:*)", "Bash(npm ci:*)", "Bash(npm run typecheck:*)", "Bash(go vet ./...:*)"]) assert.ok(checks.includes(r), r);
+  // Nothing configured, nothing pre-allowed beyond commands.test and commands.setup.
+  assert.ok(!compile({}, "implementer", "claude", vars).settings.permissions.allow.some((r) => /^Bash\(npm run /.test(r)));
   assert.ok(!compile({}, "implementer", "claude", { ...vars, setup: "" }).settings.permissions.allow.some((r) => r === "Bash(:*)"));
   const noTest = { permissions: { policies: { implement: POLICIES.implement.filter((c) => c !== "test") } } };
   assert.ok(!compile(noTest, "implementer", "claude", vars).settings.permissions.allow.some((r) => /^Bash\(npm /.test(r)));
@@ -158,7 +161,7 @@ test("compile: codex gets sandbox arguments, agy action rules; a profile overrid
   assert.equal(loose.mode, "accept-edits");
   assert.ok(loose.settings.permissions.allow.includes("Edit(//r/.worktrees/issue-1/**)"));
   assert.match(compile({ permissions: { policies: { read: ["read", "fly"] } } }, "planner", "claude", vars).problems.join(), /unknown capabilities: fly/);
-  assert.match(compile({}, "implementer", "gemini", vars).problems.join(), /no compiler for provider "gemini"/);
+  assert.match(compile({}, "implementer", "nosuch", vars).problems.join(), /no compiler for provider "nosuch"/);
   assert.deepEqual(policyProblems({}, ["claude", "codebuddy", "codex", "agy"], vars), []);
   // Muse compiles to sandbox flags: read-only roles get the read-only profile, network follows the gh/push caps.
   assert.deepEqual(compile({}, "planner", "muse", vars).args, ["--disable-write", "--sandbox-network", "enabled"]);

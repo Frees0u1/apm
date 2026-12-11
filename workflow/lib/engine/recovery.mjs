@@ -1,5 +1,6 @@
 // Recovery state is separate from a worker's report: infrastructure must never publish a verdict or Blocked label.
 import { createHash } from "node:crypto";
+import { ignore } from "../../../shared/ignore.mjs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { parseTarget } from "../providers.mjs";
@@ -180,7 +181,8 @@ export async function readyToSend(backend, handle, view, expectedSession = null)
   const current = view.status === "error" && backend.reload ? await backend.reload(handle) : view;
   // A provider quota rejection can leave the agent marked `error` even though its conversation is intact.
   // Preserve Resume as a user-authorized attempt; only a missing/replaced/archived session proves it is unusable.
-  if (!current || current.archived || current.status === "closed" ||
+  // `closed` is Paseo's resting state for an agent that is not running: a message wakes it with its conversation.
+  if (!current || current.archived ||
       current.pendingPermissions || current.activeTurn || current.status === "running" || current.status === "initializing") return false;
   const original = expectedSession ?? view.sessionKey;
   // A status that omits the persisted session id is unknown, not changed: the conversation may still be the original.
@@ -240,7 +242,9 @@ export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.no
       try {
         turn = await backend.lastTurn(r.backend);
         quota = assistantQuotaRejection(r.provider, turn, r, now) ?? quotaRejection(r.provider, turn?.text, turn?.at ?? now, now, r.quotaRecoveries);
-      } catch {}
+      } catch (e) {
+        ignore("the last turn cannot be read: no quota rejection is found for this run", e);
+      }
     }
     // The probe is the expensive part (a timeline read, sometimes a status): at most two looks per historical run.
     const checked = () => updateRun(engine.dir, r.run, { quotaChecks: (r.quotaChecks ?? 0) + 1 }, now);
@@ -261,7 +265,9 @@ export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.no
     let agent = null;
     try {
       agent = await backend.status(r.backend);
-    } catch {}
+    } catch (e) {
+      ignore("the agent's status cannot be read: treated as gone, the check is counted", e);
+    }
     if (!agent || agent.archived || agent.status === "closed") {
       checked();
       continue;
@@ -419,7 +425,9 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
           let delivered = false;
           try {
             delivered = (await backend.hasMessage?.(run.backend, intent.id)) ?? false;
-          } catch {}
+          } catch (probeError) {
+            ignore("the delivery probe failed: the message counts as not delivered", probeError);
+          }
           if (!delivered) {
             updateRun(engine.dir, run.run, { note: `resume send failed: ${error.message}`, suspension: { ...hold, intent: null } }, now);
           }
@@ -469,13 +477,15 @@ export async function liveSession(engine, b, backend) {
   if (b.agent.sessionKey && agent.sessionKey && agent.sessionKey !== b.agent.sessionKey) return { why: "its agent now holds a different conversation" };
   if (b.agent.provider && (b.agent.provider !== b.provider || (b.agent.model ?? null) !== (b.model ?? null))) return { why: `its agent runs ${b.agent.provider}${b.agent.model ? `/${b.agent.model}` : ""}, but the issue is pinned to ${b.provider}${b.model ? `/${b.model}` : ""}` };
   // A Paseo workspace can be switched in its UI. Confirm it still has the issue's branch before sending. Worktrees
-  // Paseo made before v3 name the branch with dashes (agent-issue-218 for agent/issue-218): the same branch (#298).
+  // Paseo made before v3 name the branch with dashes (agent-issue-218 for agent/issue-218): the same branch.
   if (backend.kind === "paseo" && b.worktree) {
     const want = `${engine.config.branchPrefix}${b.issue}`;
     let branch = null;
     try {
       branch = execFileSync("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], { cwd: b.worktree, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-    } catch {}
+    } catch (e) {
+      ignore("the worktree has no readable branch: reported as not on a branch below", e);
+    }
     if (!branch) return { why: `its worktree ${b.worktree} is not on a branch (or is gone)` };
     if (branch !== want && branch !== want.replace(/\//g, "-")) return { why: `its worktree is on branch ${branch}, not ${want}` };
   }

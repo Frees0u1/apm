@@ -10,7 +10,7 @@
 // or `prepend` (the later layer's items come first, for ordered rules where the first match wins).
 
 export const LAYERS = ["kit", "repo", "profile", "runtime"];
-export const KNOWN_PROVIDERS = ["claude", "codex", "agy", "codebuddy", "opencode", "gemini", "muse"];
+export const KNOWN_PROVIDERS = ["claude", "codex", "agy", "codebuddy", "opencode", "muse"];
 export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer", "setup"];
 export const MODEL_ROLES = ["verifier", "reviewer", "planner", "setup"];
 export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
@@ -76,6 +76,8 @@ export const SCHEMA = obj({
   intake: obj({ state: str({ default: "Triage" }), language: str({ default: "" }), guidance: str({ default: "" }) }, { scope: "repo" }),
   nativeStatus: bool({ scope: "repo", default: false }),
   commands: obj({ test: str({ default: "npm test" }), setup: str({ default: "" }), deploy: str({ default: "" }) }, { scope: "repo" }),
+  checks: map(str({ min: 1 }), { scope: "repo", default: {}, keyPattern: "^[a-z][a-z0-9-]*$", doc: "the repository's own checks, name to one plain command (for example typecheck: go vet ./...); the implementer runs them and its policy pre-allows them" }),
+  verification: list(obj({ paths: list(str({ min: 1 }), { min: 1 }), artifact: str({ min: 1 }), command: str({ min: 1 }) }, { required: ["paths", "artifact", "command"] }), { scope: "repo", default: [], doc: "what a change under some paths must show: the artifact the PR body carries and the one plain command that makes it (for example paths client/** and artifact Before/After screenshots from npm run screenshots); the verifier reads it, the implementer runs the command, and the broker treats it as a test" }),
   designSkills: obj({ primary: str({ default: "" }), secondary: list(str(), { default: [], max: 2 }) }, { scope: "any" }),
   schedule: obj({ jobs: list(oneOf(SCHEDULE_JOBS), { default: [] }), intervalMinutes: int({ default: 10, min: 1 }) }, { scope: "policy" }),
   review: obj(
@@ -257,6 +259,7 @@ export function validateValue(value, n = SCHEMA, at = []) {
             const s = suggest(k, n.keys);
             errors.push(`${joinKey([...at, k])}: "${k}" is not one of ${n.keys.join(", ")}${s ? ` (did you mean ${s}?)` : ""}`);
           }
+          if (n.keyPattern && !new RegExp(n.keyPattern).test(k)) errors.push(`${joinKey([...at, k])}: the name "${k}" must match ${n.keyPattern}`);
           check(v, n.values, [...at, k]);
         }
       break;
@@ -316,6 +319,18 @@ export function coherence(config) {
         if (parseOnly.has(base(t))) errors.push(`dispatch.roles.${role}: "${t}" is parseOnly and never receives work`);
         else if (Array.isArray(d.providers) && d.providers.length && !inAllowed(t)) errors.push(`dispatch.roles.${role}: "${t}" is not in dispatch.providers (${d.providers.join(", ")})`);
       }
+  // A check becomes a pre-allowed command prefix: it must be one plain command (the pattern of agysettings.mjs commandValueWarnings).
+  if (config?.checks !== undefined && !isObj(config.checks)) errors.push("checks: must be a mapping of name to command");
+  else if (isObj(config?.checks))
+    for (const [name, cmd] of Object.entries(config.checks))
+      if (typeof cmd !== "string" || !cmd.trim()) errors.push(`checks.${name}: must be a non-empty command`);
+      else if (/[&;|`<>()\n]|\$\(/.test(cmd)) errors.push(`checks.${name}: "${cmd}" must be one plain command (no &, ;, |, backticks, redirects, parentheses or $( )`);
+  // A verification command is classified as a test by the broker: one plain command, like a check.
+  if (Array.isArray(config?.verification))
+    config.verification.forEach((v, i) => {
+      const cmd = v?.command;
+      if (typeof cmd === "string" && /[&;|`<>()\n]|\$\(/.test(cmd)) errors.push(`verification[${i}].command: "${cmd}" must be one plain command (no &, ;, |, backticks, redirects, parentheses or $( )`);
+    });
   const rp = config?.review?.providers;
   if (Array.isArray(rp))
     for (const t of rp) {
@@ -358,7 +373,7 @@ export function toJsonSchema(n = SCHEMA, top = true) {
       out = { type: "object", properties: Object.fromEntries(Object.entries(n.fields).map(([k, f]) => [k, toJsonSchema(f, false)])), ...(n.required ? { required: n.required } : {}) };
       break;
     case "map":
-      out = { type: "object", additionalProperties: toJsonSchema(n.values, false), ...(n.keys ? { propertyNames: { enum: n.keys } } : {}) };
+      out = { type: "object", additionalProperties: toJsonSchema(n.values, false), ...(n.keys ? { propertyNames: { enum: n.keys } } : n.keyPattern ? { propertyNames: { pattern: n.keyPattern } } : {}) };
       break;
     case "union":
       out = { anyOf: n.variants.map((v) => toJsonSchema(v, false)) };

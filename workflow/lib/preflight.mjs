@@ -1,13 +1,14 @@
 // Preflight (spec: workflow/spec/permissions.md): the checks the engine and
 // `apm-flow doctor` run before work starts, cached in the state directory (preflight.json) so the engine can ask on
 // every start-up without paying for them each time.
-//   preflight.identity  who agents write to GitHub as (doctor's identity checks, one line) (#119)
+//   preflight.identity  who agents write to GitHub as (doctor's identity checks, one line)
 //   paseo.version       the Paseo CLI is at least paseo-plugin.json requirements.paseo
 //   hooks.paths         every hook command in the providers' settings names a file that exists (a stale plugin path)
 //   policies            every role's policy compiles for every participating provider
 //   engine              engine.json is fresh (a crashed engine is not restarted by Paseo)
 // Each check is { id, ok, level, detail, fix } as doctor.mjs makes them.
 import fs from "node:fs";
+import { ignore } from "../../shared/ignore.mjs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -142,8 +143,8 @@ export function preflight(opts) {
   try {
     fs.mkdirSync(dir, { recursive: true });
     writeJson(file, out);
-  } catch {
-    // a read-only state directory only loses the cache
+  } catch (e) {
+    ignore("a read-only state directory only loses the cache", e);
   }
   return { ...out, cached: false };
 }

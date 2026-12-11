@@ -1,6 +1,7 @@
 // What the board shows in a screenshot: a small, fixed set of cards, checked against the real contracts so the data
 // cannot drift from what the server sends.
-import { boardIssues, boardPrs, DEFAULT_STATES, DEFAULT_WORKFLOW, engineStatusSchema, inboxSchema, listRepos, repoWorkflows, runsFeedSchema, runtimeFeedSchema, settingsSchema, webhookStatus, whoami } from "../../shared/contracts.ts";
+import { acceptDesign, approvePr, boardIssues, boardPrs, prSummary, selfApprovePr, configGet, DEFAULT_STATES, DEFAULT_WORKFLOW, engineStatusSchema, inboxSchema, legacyConfig, listRepos, repoFormats, repoWorkflows, requestProviders, runsFeedSchema, runtimeFeedSchema, settingsSchema, webhookStatus, whoami } from "../../shared/contracts.ts";
+import { statsCheckouts } from "../../shared/stats.ts";
 
 export const REPO = "acme/widgets";
 const at = "2026-12-11T01:00:00Z";
@@ -20,6 +21,32 @@ const out = {
   [whoami.name]: { user: "maintainer", error: null },
   [listRepos.name]: { repos: [] },
   [repoWorkflows.name]: { workflows: [{ repo: REPO, source: "defaults", file: null, url: `https://github.com/${REPO}`, error: null, workflow: DEFAULT_WORKFLOW }] },
+  // Settings: the Board pane's status reads and the APM pane's configuration of one repository.
+  [requestProviders.name]: { providers: [{ id: "claude", label: "Claude", mode: "plan", available: true }, { id: "codex", label: "Codex", mode: "plan", available: true }], current: "claude", models: [{ id: "opus", label: "Opus" }] },
+  [repoFormats.name]: { formats: [{ repo: REPO, source: "kit", names: ["Bug", "Feature", "Task"], error: null }] },
+  [webhookStatus.name]: { listening: true, address: "127.0.0.1:8787", error: null, lastDelivery: null, repos: [{ repo: REPO, lastDelivery: null, lastEvent: null }], recent: [] },
+  [statsCheckouts.name]: { checkouts: [{ repo: REPO, path: "/work/widgets", source: "workspace" }] },
+  [configGet.name]: {
+    repo: REPO, profile: "claude-only", revision: "r1", warnings: [], errors: [], file: "profiles/claude-only.yml",
+    config: { dispatch: { maxImplementers: 2, provider: "claude", permissionMode: "accept-edits", backlog: { enabled: true } }, quota: { enabled: true, pausePercent: 90 }, review: { maxReviewers: 1 }, maintainers: ["maintainer"] },
+    sources: {
+      "dispatch.maxImplementers": { layer: "runtime", id: "o1", by: "maintainer", reason: "land one at a time", until: "2026-12-11T18:00:00Z" },
+      "dispatch.provider": { layer: "profile", profile: "claude-only" }, "dispatch.backlog.enabled": { layer: "kit" }, "dispatch.permissionMode": { layer: "profile", profile: "claude-only" },
+      "quota.enabled": { layer: "kit" }, "quota.pausePercent": { layer: "profile", profile: "claude-only" }, "review.maxReviewers": { layer: "kit" }, maintainers: { layer: "repo", file: ".github/apm.example.yml" },
+    },
+    profiles: [{ name: "claude-only", kind: "local", active: true, file: "claude-only.yml" }, { name: "repo:fast", kind: "template", active: false, file: "fast.yml" }],
+    grants: [{ id: "g1", role: "implementer", pattern: "npm test", by: "maintainer", at: "2026-12-09T10:00:00Z" }],
+  },
+  // The review sheet of the first PR to review: a long summary, so the pinned footer is visible, and the actions it can take.
+  [prSummary.name]: {
+    headSha: "abc5100", stats: "+412 −96 in 14 files", checks: ["build · pass", "lint · pass", "typecheck · pass", "test · pass"],
+    files: Array.from({ length: 14 }, (_, i) => `client/components/Section${i + 1}.tsx`), verdict: "pass",
+    body: Array.from({ length: 8 }, (_, i) => `Paragraph ${i + 1}. The card now stays in its new column after Approve, until the server's view has caught up with the action; a refusal puts it back. This is long on purpose so that the sheet has to scroll.`).join("\n\n"),
+  },
+  [legacyConfig.name]: { found: null, path: "", error: null },
+  [approvePr.name]: { ok: true },
+  [selfApprovePr.name]: { ok: true },
+  [acceptDesign.name]: { ok: true },
   [boardIssues.name]: {
     issues: [
       issue(41, "Export the board as CSV", "Backlog"), issue(42, "Dark theme contrast on cards", "Triage"),
@@ -31,7 +58,7 @@ const out = {
   },
   [boardPrs.name]: {
     prs: [
-      pr(51, "Board: keep the card moved after Approve", "review"), pr(52, "Design: Reviews board layout", "review", { draft: true, verdict: "none", state: "PendingDesign" }),
+      pr(51, "Board: keep the card moved after Approve", "review", { agents: [{ id: "a1", role: "implementer", status: "idle", since: at, provider: "claude" }, { id: "a2", role: "reviewer", status: "running", since: at, provider: "claude" }, { id: "a3", role: "verifier", status: "idle", since: at, provider: "claude" }] }), pr(52, "Design: Reviews board layout", "review", { draft: true, verdict: "none", state: "PendingDesign" }),
       pr(53, "Engine: coalesce webhook refreshes", "revise", { verdict: "fail", checks: "fail" }), pr(54, "Client: settings sheet", "working", { state: "Working", verdict: "none", checks: "pending" }),
       pr(55, "Broker: allow arithmetic expansion", "merge"),
     ],
@@ -86,10 +113,25 @@ const apmEvents = {
     runs: [{
       run: "r1", role: "implementer", phase: "implement", ref: { issue: 70, pr: null }, state: "running", attempt: 1, provider: "claude", model: "sonnet", startedBy: { kind: "engine" },
       times: { admitted: ago(5 * minute), updated: ago(5_000) }, note: null, agentId: "a1", result: null, delivery: null, routed: null,
+    }, {
+      run: "r2", role: "verifier", phase: "verify", ref: { issue: 68, pr: 65 }, state: "running", attempt: 1, provider: "claude", model: "sonnet", startedBy: { kind: "engine" },
+      times: { admitted: ago(2 * minute), updated: ago(4_000) }, note: null, agentId: "a2", result: null, delivery: null, routed: null,
+    }, {
+      run: "r3", role: "implementer", phase: "implement", ref: { issue: 71, pr: null }, state: "waiting", attempt: 1, provider: "claude", model: "opus", startedBy: { kind: "engine" },
+      times: { admitted: ago(9 * minute), updated: ago(9_000) }, note: "waiting for claude quota", agentId: null, result: null, delivery: null, routed: null,
     }],
   }),
   "apm.runtime": runtimeFeedSchema.parse({ repo: REPO, entries: [], error: null }),
 } as Record<string, unknown>;
+// The run sheet's read of one run (the call a row's press makes).
+out["apm.run.get"] = {
+  run: { run: "r1" },
+  events: [
+    { at: ago(5 * minute), kind: "run", to: "queued" },
+    { at: ago(5 * minute - 4_000), kind: "run", from: "queued", to: "starting" },
+    { at: ago(5 * minute - 9_000), kind: "run", from: "starting", to: "running" },
+  ],
+};
 out[webhookStatus.name] = { listening: true, address: "0.0.0.0:7842", error: null, lastDelivery: Date.now() - 20_000, repos: [{ repo: REPO, lastDelivery: Date.now() - 20_000, lastEvent: "pull_request" }], recent: [] };
 
 export const fixtureFor = (method: string): unknown => {

@@ -143,7 +143,7 @@ export function useCountPop(value: number, reduceMotion = false) {
   return useMemo(() => ({ transform: [{ scale }] }), [scale]);
 }
 
-/* ---------- Board cards: where a card was, where it goes, and the cards a refresh adds or removes (#292) ---------- */
+/* ---------- Board cards: where a card was, where it goes, and the cards a refresh adds or removes ---------- */
 
 // Where a card was when a move started, kept by key until the card shows up in its new place (a Move-sheet move, a primary
 // button, a rollback). x and y are window coordinates, missing when the card was off screen; dir is the move's direction.
@@ -184,6 +184,31 @@ export function usePresence<T>(items: T[], keyOf: (t: T) => string, loading: boo
   const gone = useCallback((key: string) => setList((l) => dropLeaving(l, key)), []);
   const settled = useCallback((key: string) => setList((l) => settle(l, key)), []);
   return { shown, gone, settled };
+}
+
+// A list row's enter and exit, for rows from `usePresence`: a `fresh` row springs in (`glide`, rising 8 px) and reports `onSettled`;
+// when `leaving` turns true it fades out on the exit curve and calls `onGone`; a row that comes back springs in again.
+// Reduce motion keeps only the opacity. Put the returned style on an Animated.View around the row.
+export function useRowMotion(o: { leaving: boolean; fresh: boolean; reduceMotion: boolean; onGone(): void; onSettled(): void }) {
+  const { leaving, fresh, reduceMotion, onGone, onSettled } = o;
+  const progress = useAnimatedValue(fresh ? 0 : 1);
+  const latest = useRef({ onGone, onSettled });
+  useEffect(() => {
+    latest.current = { onGone, onSettled };
+  });
+  useEffect(() => {
+    if (fresh) latest.current.onSettled();
+  }, [fresh]);
+  useEffect(() => {
+    if (leaving) exitTo(progress, 0, "glide", () => latest.current.onGone());
+    else springTo(progress, 1, "glide");
+    return () => progress.stopAnimation();
+  }, [leaving, progress]);
+  const dy = reduced("translate", reduceMotion) ? 0 : 8;
+  return useMemo(
+    () => ({ opacity: progress, transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [dy, 0] }) }] }),
+    [progress, dy],
+  );
 }
 
 // Everything one card does: enter (from where it was, or from the move's direction, or a small rise), exit, and slide when

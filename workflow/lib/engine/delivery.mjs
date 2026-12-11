@@ -10,6 +10,7 @@
 // (a verifier starts on a head whose checks are green and whose implementer is not mid-turn; a red head stops a live
 // one), and "every PendingReview PR has a verdict for its head or a live verifier run; otherwise the engine queues one"
 // (subject to admit(), like every job).
+import { ignore } from "../../../shared/ignore.mjs";
 import { reviewGate } from "./reviews.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -91,7 +92,9 @@ export function removeOutbox(r) {
   if (!r?.cwd || !r.run) return;
   try {
     fs.rmSync(outboxDir(r.cwd, r.run), { recursive: true, force: true });
-  } catch {}
+  } catch (e) {
+    ignore("an outbox that cannot be removed only stays on disk", e);
+  }
 }
 
 // Also creates the run's scratch directory `<cwd>/.apm/tmp/`: screenshots, a PR body and other temporary files go there

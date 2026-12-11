@@ -5,8 +5,6 @@
 //            manifest does not give the role), with the rule's name
 //   pending  anything else: left for the maintainer to allow once or always
 // The engine's hook (engine/permissions.mjs) applies it; nothing here reads files or talks to Paseo.
-import { spawnSync } from "node:child_process";
-import fs from "node:fs";
 import path from "node:path";
 import { grantCovers } from "./config/store.mjs";
 import { allows, lookup } from "./manifest.mjs";
@@ -18,7 +16,7 @@ const EDIT_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit", "write_file", 
 const READ_TOOLS = ["Read", "Grep", "Glob", "LS", "read_file", "view_file", "list_dir", "grep_search", "find_by_name"];
 const FETCH_TOOLS = ["WebFetch", "WebSearch", "search_web", "read_url_content"];
 const SUBAGENT_TOOLS = ["Agent", "Task", "invoke_subagent", "define_subagent", "run_workflow", "swarm", "spawn_agent"];
-const SHELL_TOOLS = ["Bash", "Shell", "shell", "command", "run_shell_command", "exec_command"];
+const SHELL_TOOLS = ["Bash", "Shell", "shell", "command", "exec_command"];
 // Whether a grant or "Always allow" may use a glob for this line: only a plain one-command line, never one that
 // joins or hides commands.
 const isPlain = (cmd) => {
@@ -57,9 +55,6 @@ const CLASSIFIERS = [
   [/^(npm (install|i) (-g|--global)|pnpm add -g|yarn global add|brew install|pip3? install)\b/, "install"],
   [/^paseo plugin\b/, "paseo-plugin"],
   [SPAWN_AGENT, "spawn-agent"],
-  // The repository's own checks run its code like the test command: `npm test`, `npm run test|typecheck|lint|check|build`
-  // (also `npm run lint:skills`). Other scripts (release, deploy, publish) stay unclassified.
-  [/^npm (test|run (test|typecheck|lint|check|build)(:[\w-]+)?)(\s|$)/, "test"],
   // A test runner pointed at files (the worktree's own): `node --test test/x.mjs`, never `node -e`.
   [/^node( --[\w-]+(=\S+)?| --import \S+)* --test( \S+)+$/, "test"],
   [/^(npx vitest run|pytest|cargo test|go test)\b/, "test"],
@@ -67,9 +62,11 @@ const CLASSIFIERS = [
   // `cd` to a readable directory (the paths check below), and npm's read-only questions about the installed packages (`npm view` reaches the network and stays a question).
   [/^cd( |$)/, "read"],
   [/^npm (ls|list|explain|why)\b/, "read"],
-  // The repository's own screenshot script (scripts/screenshots): it renders client/ in Chrome and writes PNGs, like a test run.
-  [/^npm run screenshots(?: --(?: --[a-z]+(?: (?![\w,./-]*\.\.)[\w,.][\w,./-]*)?)*)?$/, "test"],
 ];
+// A configured verification command (config `verification`): the command alone, or `--` and `--flag [plain words]`
+// (`--open Open details`), each word relative: none starts with `/` or `-` or holds `..`, so `--out /etc` and
+// `--out ../x` stay questions.
+const verificationRe = (command) => new RegExp(`^${command.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?: --(?: --[a-z]+(?: (?![\\w,./-]*\\.\\.)[\\w,.][\\w,./-]*)*)*)?$`);
 // A line that joins commands (`&&`, `||`, `;`, `|`), hides one (`$(..)`, backticks) or writes a file is judged part by
 // part (parse-cmd.mjs); quotes protect an operator, so `rg "a|b"` is one command.
 // What the verifier does to pin the PR head before reading its diff.
@@ -180,7 +177,7 @@ export function normalize(request = {}) {
   return { kind: "other", subject: `${tool}${request.title ? `: ${request.title}` : ""}` };
 }
 
-// The capability a normalized request needs, or null when the broker cannot tell. ctx: { worktree, repo, commands:
+// The capability a normalized request needs, or null when the broker cannot tell. ctx: { worktree, repo, checks (config `checks`), verification (config `verification`), commands:
 // { test, setup } }. A command naming an apm-flow command answers { apm: entry } instead.
 export function classify(req, ctx = {}) {
   if (req.kind === "read") return readable(req.path ?? ".", ctx) ? { cap: "read" } : null;
@@ -211,7 +208,7 @@ const writesIntoTree = (part, ctx) => fileWrites(part).length === 0 || (!!ctx.wo
 
 // One simple command: its words as the shell runs them (git's safe global options removed) and what it is, or null.
 // A read whose output goes to a file in the worktree (`gh pr view 1 --json body --jq .body > .apm/tmp/body.md`) is a
-// write there (#394); `redirect` lets a role without `write` wait for the maintainer as before instead of being denied.
+// write there; `redirect` lets a role without `write` wait for the maintainer as before instead of being denied.
 function classifyPart(part, ctx) {
   const writes = fileWrites(part).length > 0;
   if (unsafePart(part, ctx, { treeWrites: true })) return null;
@@ -224,7 +221,7 @@ function classifyPart(part, ctx) {
 
 // `sed -n` that only prints: options -n (required), -E, -r, -e, and a script of line or pattern ranges ending in `p`
 // (`1,80p`, `/re/p`, `/a/,/b/p`, several joined by `;`). Any other script command (`w`, `e`, `r`, `s`) or option (-i,
-// -f) is not a read (#394).
+// -f) is not a read.
 const SED_ADDR = String.raw`(?:\d+|/(?:[^/\\]|\\.)*/)`;
 const SED_PRINT = new RegExp(String.raw`^(?:\s*(?:${SED_ADDR}(?:\s*,\s*${SED_ADDR})?)?\s*p\s*)(?:;(?:\s*(?:${SED_ADDR}(?:\s*,\s*${SED_ADDR})?)?\s*p\s*))*;?$`);
 function sedPrint(words) {
@@ -247,10 +244,10 @@ function sedPrint(words) {
 function classifyWords(cmd, ctx, words = null) {
   const apm = apmFlowCommand(cmd);
   if (apm) return { apm: lookup(apm[0], apm[1]), name: apm.filter(Boolean).join(" ") };
-  for (const key of ["test", "setup"]) {
-    const c = ctx.commands?.[key];
-    if (c && (cmd === c || cmd.startsWith(`${c} `))) return { cap: "test" };
-  }
+  // commands.test, commands.setup and every configured check (config `checks`): the command itself or with arguments.
+  const configured = [ctx.commands?.test, ctx.commands?.setup, ...(ctx.checks && typeof ctx.checks === "object" && !Array.isArray(ctx.checks) ? Object.values(ctx.checks) : [])];
+  for (const c of configured) if (typeof c === "string" && c && (cmd === c || cmd.startsWith(`${c} `))) return { cap: "test" };
+  for (const v of Array.isArray(ctx.verification) ? ctx.verification : []) if (typeof v?.command === "string" && v.command && verificationRe(v.command).test(cmd)) return { cap: "test" };
   if (sedPrint(words || cmd.split(/\s+/))) return pathWords(cmd, words).every((w) => readable(w, ctx)) ? { cap: "read" } : null;
   for (const [re, cap] of CLASSIFIERS) {
     if (!re.test(cmd)) continue;
@@ -280,7 +277,7 @@ const actionFor = (request, behavior) => {
   return a ? { selectedActionId: a.id } : {};
 };
 
-// A local command (#298): one the broker cannot classify, run by a writer (implementer, setup) inside its own worktree,
+// A local command: one the broker cannot classify, run by a writer (implementer, setup) inside its own worktree,
 // such as `python3 - <<'EOF'`, `node .apm/tmp/fix.mjs`, `sed -i`, `cp a b` or `cat >> file <<'EOF'`. A writer already runs
 // any code its checks run (`npm test`), so asking the maintainer about these protects nothing. It is local when it is
 // none of the programs below (network, privilege, installers, system control, shells and wrappers that hide another
@@ -291,10 +288,11 @@ const NOT_LOCAL = /^(?:sudo|su|doas|ssh|scp|sftp|rsync|curl|wget|nc|ncat|telnet|
 // A provider CLI started from inside code (`os.system('claude -p ...')`, `spawn("codex", ["exec", ...])`): the name, in
 // quotes or after a separator, followed by an option or a run verb.
 const SPAWN_IN_CODE = /(?:^|[\s;&|(`'"[,])(?:\S*\/)?(?:claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)['"]?(?:\s*,\s*\[?\s*['"])?\s*(?:-{1,2}[a-z]|exec\b|run\b|chat\b|agent\b)/;
-// Two npm forms stay local (#298): `npm pkg get|set|delete|fix` edits the worktree's package.json, and `npx <bin>` /
+// Two npm forms stay local: `npm pkg get|set|delete|fix` edits the worktree's package.json, and `npx <bin>` /
 // `npm exec <bin>` runs a tool the worktree already installed (node_modules/.bin/<bin>), which npx never downloads.
 // npx options that could install (`-p`, `--yes`, `-c`) are not local. Returns the words the path checks read, or null.
-const localBin = (name, ctx) => /^[\w@][\w@.-]*$/.test(name) && (ctx.binExists ?? ((p) => fs.existsSync(p)))(path.join(ctx.worktree, "node_modules", ".bin", name));
+// ctx.binExists is the caller's disk check (hostContext); without it nothing is known to be installed.
+const localBin = (name, ctx) => /^[\w@][\w@.-]*$/.test(name) && Boolean(ctx.binExists?.(path.join(ctx.worktree, "node_modules", ".bin", name)));
 function localProgram(words, ctx) {
   const name = path.basename(words[0]);
   if (name === "npm" && words[1] === "pkg" && /^(?:get|set|delete|fix)$/.test(words[2] || "")) return words.slice(2);
@@ -304,7 +302,7 @@ function localProgram(words, ctx) {
   return rest.length && !NOT_LOCAL.test(rest[0]) && localBin(rest[0], ctx) ? rest : null;
 }
 // An interpreter's script that lies in a kit read path (ctx.kit: the provider's user skills, which the agent may read):
-// a skill's own tool, such as `node ~/.claude/skills/<skill>/scripts/check.mjs` (#394). Only the script position counts:
+// a skill's own tool, such as `node ~/.claude/skills/<skill>/scripts/check.mjs`. Only the script position counts:
 // a kit path given to any other program (`rm`, `cp` as a target) is still outside the worktree.
 const INTERPRETER = /^(?:node|python3?)$/;
 const kitScript = (w, ctx) => {
@@ -384,19 +382,9 @@ export function unitsOf(req, ctx) {
 // { decision, rule, cap, grant, subject, response } where response is the Paseo answer for approve and deny (null for
 // pending). Tiers (design 7.1): invariants, grants, configured rules, kit rules, then the manifest and capabilities.
 
-const defaultBranches = new Map();
-// The repository's default branch (origin/HEAD), read once per checkout; null when it cannot be told.
-function defaultBranchOf(repo) {
-  if (!repo) return null;
-  if (!defaultBranches.has(repo)) {
-    const r = spawnSync("git", ["-C", repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { encoding: "utf8" });
-    defaultBranches.set(repo, r.status === 0 ? r.stdout.trim().replace(/^origin\//, "") || null : null);
-  }
-  return defaultBranches.get(repo);
-}
-
-export function decide({ run, policy, grants = [], request, ctx: given = {} }) {
-  const ctx = given.defaultBranch ? given : { ...given, defaultBranch: defaultBranchOf(given.repo) };
+// The broker does no IO: the caller passes the host facts in ctx (home, defaultBranch, binExists; see hostContext in
+// engine/permissions.mjs).
+export function decide({ run, policy, grants = [], request, ctx = {} }) {
   const req = normalize(request);
   const out = (decision, rule, extra = {}) => ({
     decision, rule, subject: req.subject, cap: null, grant: null, tier: 3, ...extra,
@@ -471,7 +459,7 @@ function judge(c, run, policy) {
 export const MAX_GRANT_PATTERN = 160;
 export const tooSpecific = (command) => /\n/.test(command) || command.length > MAX_GRANT_PATTERN;
 // A literal command line longer than two words (`grep -n "x" a.ts`, `git push origin agent/issue-1`, `a && b`) never comes
-// back verbatim, so its grant would never match again (#394: 45 of 51 grants were such lines): it has no pattern either,
+// back verbatim, so its grant would never match again: it has no pattern either,
 // and "Always allow" is answered once.
 export function patternFor(request) {
   const req = normalize(request);

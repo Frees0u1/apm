@@ -4,6 +4,7 @@
 //   Codex:       ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl (session_meta.cwd, cumulative token_count events)
 // Antigravity keeps binary conversations (docs/reports/agent-stats.md), so its runs are not counted.
 import fs from "node:fs";
+import { ignore } from "../../shared/ignore.mjs";
 import os from "node:os";
 import path from "node:path";
 import { addTokens, GROUP_BY, group, human, minutes, money, ROLES, TOKEN_KEYS, zeroTokens as zero } from "../../shared/stats-view.mjs";
@@ -56,7 +57,7 @@ export function classify(text) {
   const phase = /\b(implement|revise|land)\b["”]?\s+phase\b/i.exec(s)?.[1] || /\bphase\s*[:"“]?\s*(implement|revise|land)\b/i.exec(s)?.[1];
   // The overseer is never classified from text (a prompt may mention it); readClaude finds it by what the session ran.
   let role = null;
-  // The specific verbs come first: a call-back such as "the verifier passed PR #45, land it" is a lander's.
+  // The specific verbs come first: a call-back such as `the verifier passed PR #45, land it` is a lander's.
   if (phase) role = phase.toLowerCase() === "land" ? "lander" : "implementer";
   else if (/\bland (?:PR|pull request|it)\b/i.test(s)) role = "lander";
   else if (/\b(?:implement|design draft for|fix) issue\b/i.test(s) || /\brevise (?:PR|issue)\b/i.test(s)) role = "implementer";
@@ -160,7 +161,9 @@ const jsonl = (file) => {
   let lines = [];
   try {
     lines = fs.readFileSync(file, "utf8").split("\n").filter(Boolean);
-  } catch {}
+  } catch (e) {
+    ignore("a missing or unreadable log counts as no lines", e);
+  }
   return {
     lines,
     *entries() {
@@ -264,7 +267,9 @@ export function readClaude(root, worktreeDir, { since = 0, prices = {}, projects
           let meta = {};
           try {
             meta = JSON.parse(fs.readFileSync(file.replace(/\.jsonl$/, ".meta.json"), "utf8"));
-          } catch {}
+          } catch (e) {
+            ignore("a subagent without a readable meta file has no description to classify by", e);
+          }
           const fromMeta = meta.agentType === "apm-verifier" ? { ...classify(meta.description), role: "verifier" } : classify(meta.description);
           return { file, meta, id: s.replace(/^agent-|\.jsonl$/g, ""), fromMeta };
         });

@@ -17,7 +17,8 @@ const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=octocat", "-
 const read = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 const ownFile = read(path.join(PACKAGE_ROOT, AGY_SETTINGS_PATH));
 // This repository's file only adds to the kit's rules; "repository" is the effective result.
-const shipped = { kit: agyKitSpec(), repository: mergeSettings(agyKitSpec(), ownFile) };
+const CHECKS = { typecheck: "npm run typecheck", lint: "npm run lint", "lint-skills": "npm run lint:skills" };
+const shipped = { kit: agyKitSpec({ checks: CHECKS }), repository: mergeSettings(agyKitSpec({ checks: CHECKS }), ownFile) };
 const vars = { repo: "/r", worktree: "/r/.worktrees/issue-1", state: "/s", skills: "/k", test: "npm test", setup: "npm ci", deploy: "" };
 
 test("agy settings: the kit's defaults and this repository's file are valid, narrow, and only the implementer runs checks", () => {
@@ -106,14 +107,14 @@ test("agy settings: the read rules for git history and gh api refuse their write
 
 test("agy settings: only the implementer runs the related tests and the npm checks, as one plain command", () => {
   const lineRules = (allow) => allow.filter((r) => r.startsWith("command(regex:")).map((r) => new RegExp(`^(?:${r.slice("command(regex:".length, -1)})$`));
-  const runs = ["node --experimental-strip-types --import ./test/setup.mjs --test test/x.test.mjs", "node --test test/a.test.mjs test/b.test.ts", "npm run lint:skills", "npm run typecheck", "npm test", "npm test -- --grep x", "npm test -- test/workflow-broker.test.mjs", "npm run typecheck -- --pretty"];
+  const runs = ["node --experimental-strip-types --import ./test/setup.mjs --test test/x.test.mjs", "node --test test/a.test.mjs test/b.test.ts", "npm run lint:skills", "npm run typecheck", "npm run typecheck -- --pretty", "npm run lint -- --fix"];
   for (const [name, spec] of Object.entries(shipped)) {
     for (const role of ["implementer", "verifier", "reviewer", "planner"]) {
       const rules = lineRules(renderRules(spec, role, vars).allow);
       for (const line of runs) assert.equal(rules.some((re) => re.test(line)), role === "implementer", `${name} ${role}: ${line}`);
     }
     const rules = lineRules(renderRules(spec, "implementer", vars).allow);
-    for (const no of ["node -e 'x' --test a", "node --test test/x.mjs; rm -rf x", "node --test $(rm x)", "node --test test/*.mjs", "npm run lint:skills && rm x", "npm run release", "npm run lint-fix", "npm test | sh", "npm test > /tmp/x", "npm test -- --grep x; rm x", "npm test -- $(rm x)", "npm test -- '--grep' x", "npm test -- test/*.mjs"]) assert.ok(!rules.some((re) => re.test(no)), `${name}: ${no}`);
+    for (const no of ["node -e 'x' --test a", "node --test test/x.mjs; rm -rf x", "node --test $(rm x)", "node --test test/*.mjs", "npm run lint:skills && rm x", "npm run release", "npm run build", "npm run lint-fix", "npm run typecheck && rm x", "npm test | sh", "npm test > /tmp/x", "npm test -- --grep x; rm x", "npm test -- $(rm x)", "npm test -- '--grep' x", "npm test -- test/*.mjs"]) assert.ok(!rules.some((re) => re.test(no)), `${name}: ${no}`);
   }
 });
 
@@ -193,7 +194,7 @@ test("agy settings: written per role and directory with real absolute paths, fro
     assert.ok(permissions.allow.includes(`write_file(${path.join(real, ".worktrees", "issue-1")})`));
     assert.ok(permissions.allow.includes("command(npm test)"), "the implement policy includes test");
     assert.ok(permissions.allow.every((r) => !/\{(repo|worktree|state|skills|test|setup|deploy)\}/.test(r))); // a regex rule keeps its literal \{owner\}
-    // The kit's deny rules: Tier 0's merge (no role merges), no agent approving work (#298) and the apm-flow
+    // The kit's deny rules: Tier 0's merge (no role merges), no agent approving work and the apm-flow
     // sub-commands the manifest keeps from the role.
     assert.ok((permissions.deny || []).every((r) => r.startsWith("command(apm-flow ") || AGY_TIER0_DENY.includes(r) || AGY_APPROVE_WORK_DENY.includes(r)));
     for (const r of AGY_APPROVE_WORK_DENY) assert.ok(permissions.deny.includes(r), r);
