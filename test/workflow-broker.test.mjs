@@ -530,7 +530,8 @@ test("confine: a run's compiled policy lands in its worktree as the provider's l
   // Tier 0 and the role's missing capabilities are deny rules of the provider itself.
   for (const rule of ["Bash(git push origin main:*)", "Bash(git push --mirror:*)", "Bash(gh pr merge:*)", "Read(~/.config/apm/**)"]) assert.ok(s.permissions.deny.includes(rule), rule);
   assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: dir, encoding: "utf8" }), "");
-  assert.equal(confineWorktree({}, { role: "implementer", provider: "codex" }, dir), null);
+  assert.equal(confineWorktree({}, { role: "implementer", provider: "opencode" }, dir), null, "no channel at all");
+  assert.equal(confineWorktree({}, { role: "implementer", provider: "codex" }, dir).file, null, "codex has no worktree file, only create options");
   const b = confineWorktree({}, { role: "verifier", provider: "codebuddy" }, dir);
   assert.ok(b.file.endsWith(".codebuddy/settings.local.json"));
   assert.ok(JSON.parse(fs.readFileSync(b.file, "utf8")).permissions.deny.includes("Edit"));

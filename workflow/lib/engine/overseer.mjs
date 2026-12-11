@@ -323,10 +323,11 @@ export async function briefOverseer(engine) {
     // The overseer runs in the repo root, so it is confined like any other agent: the backend invokes preConfine
     // with the root before the agent starts, so its first turn already carries the overseer's deny list.
     const preConfine = (targetDir) => {
-      if (!targetDir) return;
+      if (!targetDir) return null;
       const confined = confineWorktree(engine.config, { role: "overseer", provider: parseTarget(choice.provider).provider }, targetDir);
       if (confined?.problems?.length) throw new Error(`overseer worktree confinement failed: ${confined.problems.join("; ")}`);
       if (confined) appendEvent(engine.dir, { kind: "overseer.confine", file: confined.file, problems: confined.problems }, now);
+      return confined?.launch ?? null;
     };
     const handle = await backend.create({
       run: null, title: `Overseer · ${engine.repo}`, workspaceTitle: workspaceTitle(), cwd: engine.config.root, worktree: null, worktreeKey: NO_ISSUE_KEY,

@@ -65,7 +65,9 @@ export default {
   paseoId: "antigravity",
   modes: { cli: { "accept-edits": "accept-edits", auto: "auto", plan: "plan" }, flag: "--mode", paseo: {}, bypass: [] },
   localProfile: { init: true, binary: null, worktreeFile: null, settingsDir: null },
-  capabilities: { rules: "supported", paths: "supported", sandbox: "supported", askChannel: "none", modes: "supported" },
+  // engineRules: Paseo's Antigravity provider takes no rules, settings or arguments at create, and no worktree file of agy
+  // is known to be read, so only the broker confines an engine run (headless runs get `--settings`).
+  capabilities: { rules: "supported", paths: "supported", sandbox: "supported", askChannel: "none", modes: "supported", engineRules: "broker-only" },
   // The rules of every capability, whatever a role's policy lists (the groups of the kit's rule file).
   allRules: AGY_RULES,
   checkRules,

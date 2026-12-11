@@ -149,6 +149,7 @@ export function compile(config, role, provider, vars = {}) {
   const raw = adapter.compile(adapterInput(config, role, known, vars));
   if (raw.args) {
     out.args = raw.args;
+    if (raw.launch) out.launch = raw.launch;
     return out;
   }
   const allow = [...new Set(raw.allow.map((r) => fill(r, vars)).filter(Boolean))];

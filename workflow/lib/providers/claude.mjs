@@ -8,7 +8,7 @@ export default {
   paseoId: "claude",
   modes: { cli: { "accept-edits": "acceptEdits", auto: "auto", plan: "plan" }, flag: "--permission-mode", paseo: {}, bypass: ["bypassPermissions"] },
   localProfile,
-  capabilities: { rules: "supported", paths: "supported", sandbox: "supported", askChannel: "supported", modes: "supported" },
+  capabilities: { rules: "supported", paths: "supported", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "supported" },
   protectedPaths: () => [localProfile.worktreeFile],
   compile: compileToolRules,
   validateRules: (settings) => validateToolRules("claude", settings),

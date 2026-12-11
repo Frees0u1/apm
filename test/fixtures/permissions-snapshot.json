@@ -676,7 +676,13 @@
       "args": [
         "--sandbox",
         "read-only"
-      ]
+      ],
+      "launch": {
+        "sandbox_mode": "workspace-write",
+        "sandbox_workspace_write": {
+          "network_access": true
+        }
+      }
     },
     "codex/reviewer": {
       "provider": "codex",
@@ -691,7 +697,13 @@
       "args": [
         "--sandbox",
         "read-only"
-      ]
+      ],
+      "launch": {
+        "sandbox_mode": "workspace-write",
+        "sandbox_workspace_write": {
+          "network_access": true
+        }
+      }
     },
     "codex/verifier": {
       "provider": "codex",
@@ -706,7 +718,13 @@
       "args": [
         "--sandbox",
         "read-only"
-      ]
+      ],
+      "launch": {
+        "sandbox_mode": "workspace-write",
+        "sandbox_workspace_write": {
+          "network_access": true
+        }
+      }
     },
     "codex/implementer": {
       "provider": "codex",
@@ -730,7 +748,16 @@
         "sandbox_workspace_write.network_access=true",
         "-c",
         "sandbox_workspace_write.writable_roots=[\"/w/.git\"]"
-      ]
+      ],
+      "launch": {
+        "sandbox_mode": "workspace-write",
+        "sandbox_workspace_write": {
+          "network_access": true,
+          "writable_roots": [
+            "/w/.git"
+          ]
+        }
+      }
     },
     "codex/setup": {
       "provider": "codex",
@@ -753,7 +780,16 @@
         "sandbox_workspace_write.network_access=true",
         "-c",
         "sandbox_workspace_write.writable_roots=[\"/w/.git\"]"
-      ]
+      ],
+      "launch": {
+        "sandbox_mode": "workspace-write",
+        "sandbox_workspace_write": {
+          "network_access": true,
+          "writable_roots": [
+            "/w/.git"
+          ]
+        }
+      }
     },
     "codex/overseer": {
       "provider": "codex",
@@ -770,7 +806,13 @@
       "args": [
         "--sandbox",
         "read-only"
-      ]
+      ],
+      "launch": {
+        "sandbox_mode": "workspace-write",
+        "sandbox_workspace_write": {
+          "network_access": true
+        }
+      }
     },
     "agy/planner": {
       "provider": "agy",

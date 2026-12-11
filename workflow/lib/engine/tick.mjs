@@ -36,7 +36,7 @@ import { runLabels, runTitle, stateFromAgent } from "./backend.mjs";
 import { requeueStoppedRuns, stopRunsForHardOff } from "./control.mjs";
 import { preapprovedTools } from "../rules.mjs";
 import { askTimeouts } from "./asktimeout.mjs";
-import { confineWorktree } from "./confine.mjs";
+import { confineWorktree, launchChanged } from "./confine.mjs";
 import { evidenceText } from "./evidence.mjs";
 import { collect, excludeOutbox, pendingReviewJobs, stopRedVerifiers, verifierHold, verifierTimeouts } from "./delivery.mjs";
 import { answeredDecisions } from "./decisions.mjs";
@@ -622,6 +622,7 @@ async function sendToBound(engine, record, job, b, prior, backend) {
   // the turn is sent, so a policy fix reaches a bound session without a new agent. A policy that does not
   // compile fails the turn rather than send it under stale rules.
   const confined = confineWorktree(engine.config, record, b.worktree);
+  if (launchChanged(b.agent, confined)) return { unusable: "its create options differ from the role's policy now" };
   if (confined?.problems?.length) return transition(engine.dir, record.run, "failed", { note: `confinement failed: ${confined.problems.join("; ")}` }, engine.now());
   if (confined) appendEvent(engine.dir, { kind: "run.confine", run: record.run, file: confined.file, problems: confined.problems }, engine.now());
   const lastRun = lastTurnRun(b, record.run);
@@ -636,8 +637,7 @@ async function sendToBound(engine, record, job, b, prior, backend) {
 async function createAgent(engine, run, backend, built) {
   const { job, decision } = run.startIntent;
   built ??= await engine.launcher.build(job, decision, run);
-  // Handoff: when retrying a previous run on the same backend, carry its conversation context via forkContext
-  // (Paseo's buildAgentForkContext) so a replacement agent (including after a provider/model switch) continues seamlessly.
+  // Handoff: a retry on the same backend carries the previous run's conversation via forkContext (Paseo's buildAgentForkContext).
   let attachments;
   if (job.handoffFrom?.agentId && !job.freshContext && job.handoffFrom.kind === backend.kind && typeof backend.forkContext === "function") {
     try {
@@ -647,14 +647,14 @@ async function createAgent(engine, run, backend, built) {
       ignore("the previous session's context cannot be forked: start without an attachment", e);
     }
   }
+  let launch = null; // the create options the session starts with, recorded in the binding
   const preConfine = (targetDir) => {
-    if (!targetDir) return;
+    if (!targetDir) return null;
     excludeOutbox(targetDir);
     const confined = confineWorktree(engine.config, run, targetDir);
-    if (confined?.problems?.length) {
-      throw new Error(`worktree confinement failed: ${confined.problems.join("; ")}`);
-    }
+    if (confined?.problems?.length) throw new Error(`worktree confinement failed: ${confined.problems.join("; ")}`);
     if (confined) appendEvent(engine.dir, { kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems }, engine.now());
+    return (launch = confined?.launch ?? null); // the provider's create options, which the backend applies at create
   };
   let handle;
   try {
@@ -681,8 +681,7 @@ async function createAgent(engine, run, backend, built) {
   }
   // A replacement records how it took over: with the old conversation attached (fork), or reading GitHub (github).
   if (job.handoffFrom?.agentId) appendEvent(engine.dir, { kind: "run.handoff", run: run.run, from: job.handoffFrom.run ?? job.handoffFrom.agentId, fromAgentId: job.handoffFrom.agentId, toProvider: decision.provider, context: attachments ? "fork" : "github" }, engine.now());
-  // cwd: the agent's worktree, where the outbox is read; git never commits it. The backend's, else the launcher's
-  // when the run has no worktree of its own (a backend that makes the worktree must return its cwd).
+  // cwd: the agent's worktree (the outbox is read there): the backend's, else the launcher's when the run has none of its own.
   const cwd = handle.cwd ?? (built.worktree ? null : built.cwd ?? null);
   excludeOutbox(cwd);
   const confined = confineWorktree(engine.config, run, cwd);
@@ -701,7 +700,7 @@ async function createAgent(engine, run, backend, built) {
   appendEvent(engine.dir, { kind: "run.created", run: run.run, role: run.role, provider: decision.provider, model: decision.model }, engine.now());
   if (run.role === "implementer" && run.ref?.issue) {
     bindAgent(engine.dir, run.ref.issue, {
-      agent: { kind: backend.kind, agentId: handle.agentId, sessionKey: handle.sessionKey ?? null, ...(handle.workspaceId ? { workspaceId: handle.workspaceId } : {}), run: run.run },
+      agent: { kind: backend.kind, agentId: handle.agentId, sessionKey: handle.sessionKey ?? null, ...(handle.workspaceId ? { workspaceId: handle.workspaceId } : {}), run: run.run, launch },
       provider: decision.provider, model: decision.model, thinking: decision.thinking, worktree: cwd, worktreeKey: built.worktreeKey ?? null, pr: run.ref.pr,
     }, job.freshContext ? "fresh" : job.handoffFrom?.agentId ? (attachments ? "fork" : "github") : "create", engine.now());
     // Single writer: the replaced session must not go on working on the issue.
