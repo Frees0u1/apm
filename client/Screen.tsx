@@ -5,7 +5,7 @@ import {
   TextInput, useToast,
 } from "@getpaseo/plugin/client/ui";
 import { type QueryClient, useIsFetching, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   ActivityIndicator, Animated, Platform, Pressable, RefreshControl, Text, View,
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
@@ -14,7 +14,7 @@ import {
   acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, moveIssue, prSummary, repoName,
   repoFormats, repoWorkflows, requestProviders, runGet, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, webhookDirty, webhookNewSecret, webhookScopes, webhookSetupCommand, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type RepoEngineSnapshot, type Settings, type StatsWindow,
 } from "../shared/contracts";
-import { optimisticAct, prActKey, type PrAct } from "./prAction";
+import { applied, prActKey, type PrAct, type PrList } from "./prAction";
 import { alreadyRunningDescription, waitForRunAgent, type AlreadyRunningTarget } from "./startWorkFlow";
 import { Draggable, DropZone } from "./dnd";
 import { useAnimatedValue, useReduceMotion } from "./motion";
@@ -49,7 +49,16 @@ function useIssues() {
 function usePrs(enabled = true, ms?: number) {
   const list = useRpc(boardPrs);
   const every = useRefreshMs();
-  return useQuery({ queryKey: ["apm", "prs"], queryFn: () => list({}), refetchInterval: ms ?? every, staleTime: LIST_STALE_MS, enabled });
+  // What the user just did is laid over the server's list until the server shows it (client/prAction.ts).
+  const version = useSyncExternalStore(applied.subscribe, applied.version);
+  const select = useCallback((d: PrList) => applied.overlay(d), [version]); // eslint-disable-line react-hooks/exhaustive-deps -- re-selects when a record is added or dropped
+  const q = useQuery({ queryKey: ["apm", "prs"], queryFn: () => list({}), refetchInterval: ms ?? every, staleTime: LIST_STALE_MS, enabled, select });
+  const qc = useQueryClient();
+  useEffect(() => {
+    const raw = qc.getQueryData<PrList>(["apm", "prs"]);
+    if (raw) applied.settle(raw);
+  }, [qc, q.dataUpdatedAt]);
+  return q;
 }
 
 // One-time import of the pre-0.2.0 settings file. Runs once per host; legacyImported stops it for good.
@@ -1023,18 +1032,17 @@ function PrCardBody({ pr }: { pr: Pr }) {
   // The action and commit are fixed when confirmed, so Retry repeats exactly that: after the refetch an accepted
   // design is no longer a draft, and Retry must not turn into Approve.
   const actKey = prActKey(pr.repo, pr.number);
-  const optimistic = optimisticAct(qc, pr);
   const mut = useMutation({
     mutationKey: actKey,
     mutationFn: ({ kind, headSha }: PrAct) => ({ accept, own: approveOwn, approve })[kind]({ repo: pr.repo, number: pr.number, headSha }),
-    // The card shows the result at once; a refusal puts this PR back (client/prAction.ts).
-    onMutate: optimistic.onMutate,
+    // The card shows the result at once and keeps showing it until the server does; a refusal drops it (client/prAction.ts).
+    onMutate: ({ kind, headSha }: PrAct) => applied.add({ ...pr, headSha }, kind),
     onSuccess: (_, { kind }) => toast.show(kind === "accept" ? `Accepted #${pr.number}, now ready for review` : kind === "own" ? `Commented ${selfApprove} on #${pr.number}` : `Approved #${pr.number}`, { variant: "success" }),
-    onError: (e, _v, ctx) => {
-      optimistic.rollback(ctx);
+    onError: (e) => {
+      applied.drop(pr);
       if (isStale(e)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.repo, pr.number] });
     },
-    // The refetch is the truth: a card left looking approved after a refusal goes back to what GitHub says.
+    // The refetch brings the server's view; the card keeps showing the action until that view has caught up.
     onSettled: () => { setConfirmSha(null); void qc.invalidateQueries({ queryKey: ["apm", "prs"] }); },
   });
   // The failed action's error is read from the mutation cache, not from `mut`: the card moves columns while the action

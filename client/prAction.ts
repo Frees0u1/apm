@@ -1,6 +1,7 @@
-// The review card's Approve / Accept / approve-as-comment, shown at once in the ["apm","prs"] cache and rolled back
-// when GitHub refuses. Pure and node-importable (no react-native), so test/pr-action.test.ts runs it.
-import type { QueryClient } from "@tanstack/react-query";
+// The review card's Approve / Accept / approve-as-comment. The query cache keeps what the server says; an action the
+// user took is recorded here and laid over that data when the board renders, until the server shows its result (or the
+// PR moved on, or a refusal), so a refetch that is still behind cannot bring the card back. Pure and node-importable
+// (no react-native), so test/pr-action.test.ts runs it.
 import type { Pr } from "../shared/contracts.ts";
 
 export type PrActKind = "accept" | "own" | "approve";
@@ -10,40 +11,59 @@ export type PrList = { prs: Pr[]; errors: { repo: string; message: string }[]; o
 // One mutation key per PR, so the error outlives the card: a card that moves to Pending merge and back remounts.
 export const prActKey = (repo: string, number: number) => ["apm", "pr-act", repo, number] as const;
 
-// What the board would show after a refetch if the action lands: Approve and the own comment put the PR in Pending
-// merge; Accept makes the design ready and its label Working, which prColumn puts in Working. The state label is left
-// to the refetch.
+// What the board shows once the action has landed: Approve and the own comment put the PR in Pending merge; Accept
+// makes the design ready and its label Working, which prColumn puts in Working.
 export function optimisticPr(pr: Pr, kind: PrActKind): Pr {
   return kind === "accept" ? { ...pr, draft: false, column: "working" } : { ...pr, column: "merge" };
 }
 
-const same = (a: Pr, b: Pr) => a.repo === b.repo && a.number === b.number;
+// The server data is behind for as long as the engine's cached snapshot can be (server/agents.ts: 15 minutes).
+export const APPLIED_TTL_MS = 15 * 60_000;
 
-// Replaces the PR in the cached list; every other card and a missing cache stay as they are.
-export function replacePr(list: PrList | undefined, next: Pr): PrList | undefined {
-  return list && { ...list, prs: list.prs.map((p) => (same(p, next) ? next : p)) };
-}
+type Applied = { kind: PrActKind; headSha: string; at: number };
+const keyOf = (p: { repo: string; number: number }) => `${p.repo}#${p.number}`;
 
-// The cache copies objects it stores (structural sharing), so "still the patch" is compared by what a refetch would change.
-const untouched = (a: Pr | undefined, b: Pr) => !!a && a.column === b.column && a.draft === b.draft && a.headSha === b.headSha && a.updatedAt === b.updatedAt && a.state === b.state;
+// Still to be shown: the PR is on the commit the user acted on, the server has not shown the result yet, and the
+// action is not older than the data can lag.
+const pending = (pr: Pr, a: Applied, now: number) => {
+  const want = optimisticPr(pr, a.kind);
+  return pr.headSha === a.headSha && now - a.at < APPLIED_TTL_MS && !(pr.column === want.column && pr.draft === want.draft);
+};
 
-const LIST = ["apm", "prs"] as const;
-const find = (list: PrList | undefined, pr: Pr) => list?.prs.find((p) => same(p, pr));
-
-// The mutation's onMutate / onError for one card. The snapshot is this PR alone, so a rollback does not undo another
-// card's change or a refetch that landed meanwhile.
-export function optimisticAct(qc: QueryClient, pr: Pr) {
+export function createApplied() {
+  const records = new Map<string, Applied>();
+  const listeners = new Set<() => void>();
+  let version = 0;
+  const changed = () => { version++; listeners.forEach((f) => f()); };
   return {
-    onMutate: async ({ kind }: PrAct) => {
-      await qc.cancelQueries({ queryKey: LIST });
-      const prev = find(qc.getQueryData<PrList>(LIST), pr) ?? pr;
-      const optimistic = optimisticPr(prev, kind);
-      qc.setQueryData<PrList>(LIST, (d) => replacePr(d, optimistic));
-      return { prev, optimistic };
+    subscribe: (f: () => void) => { listeners.add(f); return () => void listeners.delete(f); },
+    version: () => version,
+    // The action starts: the card shows its result from now on.
+    add(pr: Pr, kind: PrActKind, now = Date.now()) {
+      records.set(keyOf(pr), { kind, headSha: pr.headSha, at: now });
+      changed();
     },
-    // Only while the cache still holds the patch: a refetch that landed meanwhile is fresher than the snapshot.
-    rollback: (ctx: { prev: Pr; optimistic: Pr } | undefined) => {
-      if (ctx) qc.setQueryData<PrList>(LIST, (d) => (untouched(find(d, ctx.optimistic), ctx.optimistic) ? replacePr(d, ctx.prev) : d));
+    // The action was refused: the card is whatever the server says.
+    drop(pr: { repo: string; number: number }) {
+      if (records.delete(keyOf(pr))) changed();
+    },
+    // The server data with the recorded actions laid over it.
+    overlay<T extends { prs: Pr[] }>(list: T, now = Date.now()): T {
+      if (!records.size) return list;
+      return { ...list, prs: list.prs.map((p) => { const a = records.get(keyOf(p)); return a && pending(p, a, now) ? optimisticPr(p, a.kind) : p; }) };
+    },
+    // Forgets the actions the server data has caught up with, or that no longer apply (result shown, head moved, PR
+    // gone, expired): a later change on the server, such as a dismissed approval, then shows as it is.
+    settle(list: { prs: Pr[] }, now = Date.now()) {
+      const byKey = new Map(list.prs.map((p) => [keyOf(p), p]));
+      let any = false;
+      for (const [k, a] of records) {
+        const p = byKey.get(k);
+        if (!p || !pending(p, a, now)) { records.delete(k); any = true; }
+      }
+      if (any) changed();
     },
   };
 }
+
+export const applied = createApplied();
