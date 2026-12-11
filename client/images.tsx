@@ -1,4 +1,4 @@
-// Images with a New request (issue #57, docs/design.md 6.3): web and Electron only, through the browser's own file
+// Images with a New request (docs/design.md 6.3): web and Electron only, through the browser's own file
 // picker, paste and drop. The plugin SDK has no image picker or clipboard images on iOS/Android, so nothing shows there.
 // The images go only to the drafting agent; nothing is uploaded to GitHub.
 import { Icon } from "@getpaseo/plugin/client/ui";

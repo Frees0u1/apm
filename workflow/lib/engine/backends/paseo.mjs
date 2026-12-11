@@ -106,8 +106,7 @@ export function pickMode(modes = [], wanted) {
 }
 
 // Mode ids that differ from the APM word or its camelCase form: OpenCode's editing agent is `build` (it has no
-// accept-edits mode). Gemini CLI's `autoEdit` is deliberately not used: Gemini refuses it in an untrusted folder, which
-// every worktree is, so accept-edits runs in its default mode and the permission broker answers the requests.
+// accept-edits mode).
 // Muse's modes are approval postures: a writer asks when no rule covers the action (the broker answers), a
 // read-only role denies what no rule covers. Without this mapping the expected mode resolved to null, which
 // sessionModeMatches then compared against the agent's live `onRequest` and resume could never pass.

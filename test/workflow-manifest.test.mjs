@@ -161,7 +161,7 @@ test("compile: codex gets sandbox arguments, agy action rules; a profile overrid
   assert.equal(loose.mode, "accept-edits");
   assert.ok(loose.settings.permissions.allow.includes("Edit(//r/.worktrees/issue-1/**)"));
   assert.match(compile({ permissions: { policies: { read: ["read", "fly"] } } }, "planner", "claude", vars).problems.join(), /unknown capabilities: fly/);
-  assert.match(compile({}, "implementer", "gemini", vars).problems.join(), /no compiler for provider "gemini"/);
+  assert.match(compile({}, "implementer", "nosuch", vars).problems.join(), /no compiler for provider "nosuch"/);
   assert.deepEqual(policyProblems({}, ["claude", "codebuddy", "codex", "agy"], vars), []);
   // Muse compiles to sandbox flags: read-only roles get the read-only profile, network follows the gh/push caps.
   assert.deepEqual(compile({}, "planner", "muse", vars).args, ["--disable-write", "--sandbox-network", "enabled"]);

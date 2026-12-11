@@ -256,19 +256,19 @@ test("paseo: helpers for turns, modes and agent views", () => {
   assert.equal(agentView({ id: "a", status: "idle" }).pendingPermissions, 0);
 });
 
-test("paseo: accept-edits becomes OpenCode's build mode; Gemini CLI stays in its default mode", async () => {
+test("paseo: accept-edits becomes OpenCode's build mode", async () => {
   const created = [];
   const api = {
     providers: {
       listModels: async () => ({ models: [{ id: "m", isDefault: true }] }),
-      listModes: async (p) => ({ modes: p === "gemini" ? [{ id: "default" }, { id: "autoEdit" }, { id: "plan" }] : [{ id: "build" }, { id: "plan" }] }),
+      listModes: async () => ({ modes: [{ id: "build" }, { id: "plan" }] }),
     },
     agents: { create: async (o) => (created.push(o.config), { id: "a", cwd: "/w", workspaceId: "w" }), list: async () => ({ entries: [], pageInfo: {} }) },
     workspaces: { ref: () => ({ refresh: async () => null }) },
   };
   const b = paseoBackend(api);
-  for (const [provider, mode] of [["gemini", "accept-edits"], ["opencode", "accept-edits"], ["gemini", "plan"]]) await b.create({ provider, mode, prompt: "x", title: "t", labels: {}, metadata: {}, cwd: "/w" }).catch(() => {});
-  assert.deepEqual(created.map((c) => c.modeId), [undefined, "build", "plan"]);
+  for (const [provider, mode] of [["opencode", "accept-edits"], ["opencode", "plan"]]) await b.create({ provider, mode, prompt: "x", title: "t", labels: {}, metadata: {}, cwd: "/w" }).catch(() => {});
+  assert.deepEqual(created.map((c) => c.modeId), ["build", "plan"]);
 });
 
 test("paseo: muse modes map to its approval postures, so an expected mode exists", async () => {

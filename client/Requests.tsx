@@ -387,7 +387,7 @@ function ComposeBody(p: {
   );
 }
 
-/* ---------- Preview before filing (issue #70) ---------- */
+/* ---------- Preview before filing ---------- */
 
 function PreviewSheet(p: {
   open: boolean; row: RequestRow | null; busy: string | null; signedIn: boolean; toast: ToastApi;
