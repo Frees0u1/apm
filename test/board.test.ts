@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { acceptRefusal, newestPhase, blockerOf, bodyExcerpt, changesRequested, checksOf, cardVerdict, verdictOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
+import { acceptRefusal, newestPhase, blockerOf, bodyExcerpt, changesRequested, checksOf, cardVerdict, trustedLogins, verdictComment, verdictOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
 import { BLOCKED_TEMPLATE, activeImplementerRun, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, ISSUE_CARD_ACTIONS_ORDER, issuePrimaryAction, issueStage, linkedPrForIssue, moveRefusal, importLegacy, markerRegex, settingsSchema, STALE_DESIGN, startWorkRefusal, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema, workingRunForIssue, type EngineStatus, type Inbox, type Pr, type RepoEngineSnapshot, type RunRow, type RuntimeEntry } from "../shared/contracts.ts";
 import { alreadyRunningDescription, waitForRunAgent } from "../client/startWorkFlow.ts";
 import { parseLegacy } from "../server/config.ts";
@@ -23,6 +23,13 @@ test("prLinkedIssues extracts issue numbers from branch prefix and same-repo clo
   assert.deepEqual(prLinkedIssues("acme/widgets", "feat/url", "Fixes https://github.com/acme/widgets/issues/21 and closes https://github.com/other/repo/issues/22", "agent/issue-"), [21]);
   assert.deepEqual(prLinkedIssues("acme/widgets", "agent/issue-72-extra", "", "agent/issue-"), []);
   assert.deepEqual(prLinkedIssues("acme/widgets", "custom/5", "", "custom/"), [5]);
+});
+
+test("Reviews columns: a PR to review while its implementer runs a turn is being revised; other columns stay (#450)", async () => {
+  const { columnWhileTurn } = await import("../server/logic.ts");
+  assert.equal(columnWhileTurn("review", true), "revise");
+  assert.equal(columnWhileTurn("review", false), "review");
+  for (const c of ["revise", "working", "merge"] as const) assert.equal(columnWhileTurn(c, true), c);
 });
 
 test("Reviews columns: to review by state label and draft, working otherwise, pending merge once approved", () => {
@@ -70,6 +77,38 @@ test("the verdict comes from the PR's Verdict labels; both labels count as fail"
   assert.equal(verdictOf(["Verdict:Pass", "Verdict:Fail"]), "fail");
   assert.equal(verdictOf(["PendingReview", "verdict:pass"]), null); // exact names, as the workflow sets them
   assert.equal(verdictOf([]), null);
+});
+
+test("the latest verdict is the newest verifier report on the head, however long its preamble", () => {
+  const rep = (status: string, head: string, role = "verifier") =>
+    `<!-- apm:report -->\nVerifying the screenshots now.\n\n![Image](file:///x/${"a".repeat(80)}.png)\n\n### Verdict\n${status}\n\n\`\`\`apm-report\n${JSON.stringify({ v: 1, role, status, head })}\n\`\`\``;
+  const re = /verdict|review/i;
+  const h = "1".repeat(40);
+  const trusted = trustedLogins(["me", "Acme-Maintainer"], "apm-bot");
+  const by = (login: string, body: string) => ({ author: { login }, body });
+  const bot = (body: string) => by("apm-bot", body);
+  const comments = [bot(rep("fail", h)), bot(rep("fail", h)), bot(rep("pass", h))];
+  assert.equal(verdictComment(comments, h, ["Verdict:Pass"], re, trusted), comments[2].body, "the Pass past character 80 wins over the earlier Fails");
+  // A report for another head or role is not the verdict.
+  const mixed = [bot(rep("fail", h)), bot(rep("pass", "2".repeat(40))), bot(rep("pass", h, "implementer"))];
+  assert.equal(verdictComment(mixed, h, ["Verdict:Fail"], re, trusted), mixed[0].body);
+  // A report that disagrees with the engine's label is skipped, and reports never enter the pattern fallback.
+  assert.equal(verdictComment([bot(rep("pass", h))], h, ["Verdict:Fail"], re, trusted), null);
+  // Head A failed, head B has no verifier report yet: no stale Fail, no reviewer report.
+  const reviewer = bot(`<!-- apm:report -->\n\`\`\`apm-report\n${JSON.stringify({ role: "reviewer", status: "reviewed", head: h })}\n\`\`\``);
+  assert.equal(verdictComment([bot(rep("fail", "2".repeat(40))), reviewer], h, [], re, trusted), null);
+  // Only trusted authors: a stranger's forged report is ignored, with or without a label; maintainers and the App count.
+  assert.equal(verdictComment([by("mallory", rep("pass", h))], h, [], re, trusted), null);
+  assert.equal(verdictComment([by("mallory", rep("pass", h)), bot(rep("fail", h))], h, ["Verdict:Fail"], re, trusted), rep("fail", h));
+  assert.equal(verdictComment([by("acme-maintainer", rep("pass", h))], h, [], re, trusted), rep("pass", h));
+  assert.equal(verdictComment([by("apm-bot[bot]", rep("pass", h))], h, [], re, trusted), rep("pass", h));
+  // A later verifier needs-user (the engine cleared the label) wins over the older Pass.
+  const asked = bot(`<!-- apm:report -->\nNeed an answer.\n\n\`\`\`apm-report\n${JSON.stringify({ role: "verifier", status: "needs-user" })}\n\`\`\``);
+  assert.equal(verdictComment([bot(rep("pass", h)), asked], h, [], re, trusted), asked.body);
+  // No verifier report on the head: a plain comment whose whole body matches the pattern decides.
+  const old = [by("me", `${"x".repeat(200)}\nreview: looks fine`), by("me", "unrelated")];
+  assert.equal(verdictComment(old, h, [], re, trusted), old[0].body);
+  assert.equal(verdictComment([by("me", "unrelated")], h, [], re, trusted), null);
 });
 
 test("a card's verdict is null (no shield, placed as before) when the repository lists no verdict label", () => {
@@ -341,7 +380,7 @@ test("Accept: only a design draft, or an accepted design whose label move failed
   assert.match(acceptRefusal(pr({ comments: [{ body: "see <!-- apm:design-review -->" }] }), head)!, /no design draft posted/);
   assert.match(acceptRefusal(pr({ comments: [{ body: "<!-- apm:report -->\ntext\n<!-- apm:design-review -->" }] }), head)!, /no design draft posted/);
   assert.match(acceptRefusal(pr({ comments: [{ body: "```\n<!-- apm:design-review -->\n```" }] }), head)!, /no design draft posted/);
-  // A report that is also a phase change: the marker on the second line counts (issue #122).
+  // A report that is also a phase change: the marker on the second line counts.
   const both = { body: "<!-- apm:report -->\n<!-- apm:design-review -->\n[claude] Revised: x" };
   assert.equal(acceptRefusal(pr({ comments: [marker("plan"), both] }), head), null);
   assert.equal(newestPhase([marker("plan"), both]), "design-review");
@@ -506,7 +545,7 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
   };
   assert.match(startWorkRefusal("acme/widgets", 191, engine({ runs: [liveRun] })) ?? "", /already running: #191 implementer \(run r9\)/);
   assert.equal(startWorkRefusal("acme/widgets", 191, engine({ runs: [{ ...liveRun, state: "recorded" }] })), null);
-  // When the engine snapshot already has a live implementer run, PendingPick shows Open agent directly (#228).
+  // When the engine snapshot already has a live implementer run, PendingPick shows Open agent directly.
   for (const state of ["queued", "starting", "running", "waiting"]) {
     assert.deepEqual(issuePrimaryAction(issue("PendingPick"), K, engine({ runs: [{ ...liveRun, state }] })), { kind: "open-agent", label: "Open agent" });
     assert.equal(activeImplementerRun([{ ...liveRun, state }], 191)?.state, state);

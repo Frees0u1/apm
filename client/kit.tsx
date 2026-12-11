@@ -468,11 +468,12 @@ export function AnchoredMenu({ anchor, onClose, label, children }: { anchor: { x
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   const k = useAnimatedValue(0);
   const place = anchor && size ? menuPlacement(anchor, size, win) : null;
+  const placed = !!place;
   useEffect(() => {
-    if (!place) { k.setValue(0); return; }
+    if (!placed) { k.setValue(0); return; }
     if (reduced("scale", ui.reduceMotion)) k.setValue(1);
     else springTo(k, 1, "snap");
-  }, [!!place, ui.reduceMotion]); // eslint-disable-line react-hooks/exhaustive-deps -- k is stable; the menu eases in once it has a place
+  }, [k, placed, ui.reduceMotion]);
   if (!anchor) return null;
   const { c } = ui;
   return (

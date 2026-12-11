@@ -206,7 +206,7 @@ export const providerPause = defineRpc({
   output: ok,
 });
 export const engineTickNow = defineRpc({ name: "apm.engine.tick", input: repoIn, output: ok });
-// "Start now" on a PendingPick card (issue #191, #228): checks admission and queues the implementer ahead of other ready
+// "Start now" on a PendingPick card: checks admission and queues the implementer ahead of other ready
 // work, or returns alreadyRunning with the live run's metadata when the same implementer run is already active.
 export const startWork = defineRpc({ name: "apm.work.start", input: repoIn.extend({ issue: z.number().int().positive() }), output: startWorkResultSchema });
 // "Start overseer": ticks the engine, which creates the overseer agent while a decision is open.
@@ -237,7 +237,9 @@ export const workflowSchema = z.object({
   labels: z.array(labelSchema).default([]),
   // Whose closing keywords link a PR to its issue, with the signed-in user: maintainers ("@owner" = the repository owner).
   maintainers: z.array(z.string()).default([]),
-  // Branch prefix that maps a PR branch back to its issue (e.g. "agent/issue-72" -> #72).
+  // The App the agents write as (`identity: app`), whose reports the board shows as the latest verdict; "" otherwise.
+  appSlug: z.string().default(""),
+  // Branch prefix that maps a PR branch back to its issue (e.g. "agent/issue-72" -> `#72`).
   branchPrefix: z.string().min(1).default("agent/issue-"),
 });
 export type Workflow = z.infer<typeof workflowSchema>;
@@ -451,7 +453,7 @@ export const prSummary = defineRpc({
 
 const requestId = z.string().regex(requestIdPattern, "Not a request id");
 // Starts the drafting agent and returns at once. repo, or cwd: a checkout of a board repository (the /request command).
-// images: for the drafting agent only, never uploaded to GitHub (issue #57).
+// images: for the drafting agent only, never uploaded to GitHub.
 export const submitRequest = defineRpc({
   name: "apm.request.submit",
   input: z.object({
@@ -460,19 +462,19 @@ export const submitRequest = defineRpc({
   }),
   output: z.object({ repo: z.string() }),
 });
-// Confirms the current previewed draft and files it on GitHub (issue #70).
+// Confirms the current previewed draft and files it on GitHub.
 export const confirmRequest = defineRpc({
   name: "apm.request.confirm",
   input: z.object({ requestId }),
   output: z.object({ number: z.number(), url: z.string() }),
 });
-// Sends user feedback to the drafting agent so it regenerates the draft for preview again (issue #70).
+// Sends user feedback to the drafting agent so it regenerates the draft for preview again.
 export const reviseRequest = defineRpc({
   name: "apm.request.revise",
   input: z.object({ requestId, feedback: z.string().trim().min(1) }),
   output: z.object({ ok: z.literal(true) }),
 });
-// Discards an unfiled draft: archives the agent and cleans up without filing anything on GitHub (issue #70).
+// Discards an unfiled draft: archives the agent and cleans up without filing anything on GitHub.
 export const discardRequest = defineRpc({
   name: "apm.request.discard",
   input: z.object({ requestId }),
