@@ -162,18 +162,87 @@ test("open issues, open PRs, live runs, Manual and runtime holds are left alone"
   assert.deepEqual(w.archived, []);
 });
 
-test("without GitHub's answer the issue must stay gone for the grace", async (t) => {
+test("without GitHub's answer the issue must stay gone for the grace; agents are archived, the worktree waits for an answer", async (t) => {
   const w = world(t);
   const wt = w.tree(12);
+  w.run(12, "implementer", { agentId: "i12", workspaceId: "ws-12" });
+  const answer = w.engine.gh;
   w.engine.gh = null;
   let clock = NOW;
   w.engine.now = () => clock;
   assert.deepEqual(await cleanClosedIssues(w.engine, w.snap()), []);
-  assert.ok(fs.existsSync(wt));
+  assert.deepEqual(w.archived, []);
   clock += 2 * 60_000;
-  const out = await cleanClosedIssues(w.engine, { ...w.snap(), at: new Date(clock).toISOString() });
-  assert.deepEqual(out.map((x) => x.issue), [12]);
+  const later = { ...w.snap(), at: new Date(clock).toISOString() };
+  assert.deepEqual(await cleanClosedIssues(w.engine, later), []);
+  assert.deepEqual(w.archived, ["i12"]);
+  assert.ok(fs.existsSync(wt), "no removal without GitHub saying closed");
+  w.closedIssues.add(12);
+  w.engine.gh = answer;
+  assert.deepEqual((await cleanClosedIssues(w.engine, later)).map((x) => x.issue), [12]);
   assert.equal(fs.existsSync(wt), false);
+});
+
+test("a reopened issue starts over: its earlier clean-up record is dropped and the next close sweeps again", async (t) => {
+  const w = world(t, { gh: { closed: [13] } });
+  const wt = w.tree(13);
+  w.run(13, "implementer", { agentId: "i13", workspaceId: "ws-13" });
+  assert.equal((await cleanClosedIssues(w.engine, w.snap())).length, 1);
+  await cleanClosedIssues(w.engine, w.snap([13])); // reopened
+  git(w.root, "branch", "-q", "-D", `${PREFIX}13`);
+  const wt2 = w.tree(13);
+  assert.equal(wt2, wt);
+  w.run(13, "implementer", { agentId: "i13b", workspaceId: "ws-13b" });
+  const out = await cleanClosedIssues(w.engine, w.snap());
+  assert.equal(out.length, 1);
+  assert.deepEqual(out[0].agents.length, 1);
+  assert.ok(w.archived.includes("i13b"));
+  assert.equal(fs.existsSync(wt2), false);
+});
+
+test("a kept worktree is removed only after GitHub says closed and not Manual", async (t) => {
+  const w = world(t, { gh: { closed: [14] } });
+  const wt = w.tree(14);
+  fs.writeFileSync(path.join(wt, "x.txt"), "wip");
+  await cleanClosedIssues(w.engine, w.snap());
+  fs.rmSync(path.join(wt, "x.txt"));
+  const orig = w.engine.gh.json;
+  w.engine.gh.json = (...args) => { const got = orig(...args); return args[0] === "api" ? { ...got, labels: [{ name: "Manual" }] } : got; };
+  assert.deepEqual(await cleanClosedIssues(w.engine, w.snap()), []);
+  assert.ok(fs.existsSync(wt), "Manual keeps it");
+  w.engine.gh.json = () => { throw new Error("network"); };
+  assert.deepEqual(await cleanClosedIssues(w.engine, w.snap()), []);
+  assert.ok(fs.existsSync(wt), "a failed read keeps it");
+  w.engine.gh.json = orig;
+  assert.equal((await cleanClosedIssues(w.engine, w.snap())).length, 1);
+  assert.equal(fs.existsSync(wt), false);
+});
+
+test("a dispatch-wide pause, unreadable runtime state and a hold on the issue's PR stop the sweep", async (t) => {
+  const store = { runtime: () => [{ kind: "pause", by: "alice" }] };
+  const w = world(t, { gh: { closed: [15, 16] }, store });
+  const a = w.tree(15);
+  const b = w.tree(16);
+  const r = runs.newRun({ repo: "acme/widgets", issue: 16, pr: 160, role: "verifier", phase: runs.ROLE_PHASE.verifier, startedBy: { kind: "engine" } }, NOW);
+  r.state = "cancelled";
+  runs.createRun(w.dir, r, NOW);
+  assert.deepEqual(await cleanClosedIssues(w.engine, w.snap()), []);
+  w.engine.store = { runtime: () => { throw new Error("unreadable"); } };
+  assert.deepEqual(await cleanClosedIssues(w.engine, w.snap()), []);
+  w.engine.store = { runtime: () => [{ kind: "hold", pr: 160, by: "alice" }] };
+  assert.deepEqual((await cleanClosedIssues(w.engine, w.snap())).map((x) => x.issue), [15]);
+  assert.equal(fs.existsSync(a), false);
+  assert.ok(fs.existsSync(b));
+});
+
+test("a worktree folder deleted by hand is pruned, not kept", async (t) => {
+  const w = world(t, { gh: { closed: [17] } });
+  const wt = w.tree(17);
+  fs.rmSync(wt, { recursive: true, force: true });
+  const out = await cleanClosedIssues(w.engine, w.snap());
+  assert.equal(out.length, 1);
+  assert.doesNotMatch(listed(w.root), /issue-17/);
+  assert.equal(allSignals(w.dir).filter((s) => s.key.startsWith("cleanup:")).length, 0);
 });
 
 test("archiveAgents archives the workspace of an issue whose runs were all archived earlier", async (t) => {

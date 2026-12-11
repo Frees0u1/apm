@@ -3,6 +3,7 @@
 // git worktree, and planner, verifier and reviewer runs are archived when they report, so nothing else collects them.
 // State lives in `cleanup.json` in the engine dir: { cleaned, goneAt, archived, kept } keyed by issue number.
 import { execFileSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { ignore } from "../../../shared/ignore.mjs";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
@@ -46,10 +47,11 @@ export function issueWorktrees(git, root, prefix) {
   const out = [];
   for (const block of text.split(/\n\s*\n/)) {
     const wt = /^worktree (.+)$/m.exec(block)?.[1];
+    const prunable = /^prunable/m.test(block) || (wt ? !fs.existsSync(wt) : false);
     const branch = /^branch refs\/heads\/(.+)$/m.exec(block)?.[1];
     if (!wt || !branch || path.resolve(wt) === path.resolve(root)) continue;
     const issue = (prefix ? issueFromBranch(prefix, branch) : null) ?? (LEGACY_BRANCH.test(branch) ? Number(LEGACY_BRANCH.exec(branch)[1]) : null);
-    if (issue) out.push({ path: wt, branch, issue });
+    if (issue) out.push({ path: wt, branch, issue, prunable });
   }
   return out;
 }
@@ -90,6 +92,8 @@ export async function cleanClosedIssues(engine, snap) {
   const candidates = new Set([...runsList.map((r) => r.ref?.issue), ...listBindings(dir).map((b) => b.issue), ...trees.map((t) => t.issue)].filter(Boolean));
   const open = new Set((snap.issues || []).map((i) => i.number));
   const gates = runtimeGates(engine.store ?? null);
+  // A dispatch-wide pause, or runtime state that cannot be read, stops the sweep as it stops the merge step.
+  if (gates.paused.all) return [];
   const out = [];
   let dirty = false;
   let reads = 0;
@@ -97,35 +101,46 @@ export async function cleanClosedIssues(engine, snap) {
 
   for (const n of [...candidates].sort((a, b) => a - b)) {
     const key = String(n);
-    if (state.cleaned[key]) continue;
+    // An issue that is open again starts over: what was recorded about its earlier close no longer applies.
     if (open.has(n)) {
-      if (state.goneAt[key]) { delete state.goneAt[key]; dirty = true; }
+      for (const k of ["cleaned", "archived", "kept", "goneAt"]) if (state[k][key]) { delete state[k][key]; dirty = true; }
       continue;
     }
+    if (state.cleaned[key]) continue;
     const branch = `${prefix}${n}`;
     if ((snap.prs || []).some((p) => p.headRefName === branch || p.headRefName === `agent-issue-${n}`)) continue;
     if (runsList.some((r) => ownsTarget(r) && r.ref?.issue === n) || listBindings(dir).some((b) => b.issue === n)) continue;
-    if (gates.held.some((h) => h.issue === n)) continue;
+    const prs = new Set([...runsList.filter((r) => r.ref?.issue === n).map((r) => r.ref?.pr), ...listBindings(dir).filter((b) => b.issue === n).map((b) => b.pr)].filter(Boolean));
+    if (gates.held.some((h) => h.issue === n || (h.pr && prs.has(h.pr)))) continue;
 
-    // Closure: GitHub says closed, or the issue stayed gone from the snapshot for the grace.
-    // At most MAX_READS GitHub reads per tick: the first tick after an upgrade meets every old closed issue.
-    if (!state.kept[key] && !state.archived[key] && reads >= MAX_READS) continue;
-    if (!state.kept[key] && !state.archived[key]) reads += 1;
-    const facts = state.kept[key] || state.archived[key] ? null : await readIssue(engine, n);
-    if (facts?.state === "open") {
-      delete state.goneAt[key];
-      dirty = true;
-      continue;
-    }
-    if (facts?.labels && hasManualLabel({ labels: facts.labels })) continue;
-    if (!state.kept[key] && !state.archived[key] && facts?.state !== "closed") {
-      const at = Date.parse(snap.at) || now;
-      if (!state.goneAt[key]) {
-        state.goneAt[key] = new Date(at).toISOString();
-        dirty = true;
-        continue;
+    // GitHub's answer, read at most once per issue and tick, and at most MAX_READS times per tick: the first tick
+    // after an upgrade meets every old closed issue.
+    let facts;
+    const confirm = async () => {
+      if (facts !== undefined) return facts;
+      if (reads >= MAX_READS) return (facts = null);
+      reads += 1;
+      return (facts = await readIssue(engine, n));
+    };
+    const closedByGitHub = async () => {
+      const f = await confirm();
+      return f?.state === "closed" && !hasManualLabel({ labels: f.labels });
+    };
+
+    // Closure before anything is archived: GitHub says closed, or the issue stayed gone from the snapshot for the grace.
+    if (!state.archived[key]) {
+      if (reads >= MAX_READS) continue;
+      const f = await confirm();
+      if (f?.state === "open" || (f && hasManualLabel({ labels: f.labels }))) continue;
+      if (f?.state !== "closed") {
+        const at = Date.parse(snap.at) || now;
+        if (!state.goneAt[key]) {
+          state.goneAt[key] = new Date(at).toISOString();
+          dirty = true;
+          continue;
+        }
+        if (at - Date.parse(state.goneAt[key]) < 2 * 60_000) continue;
       }
-      if (at - Date.parse(state.goneAt[key]) < 2 * 60_000) continue;
     }
 
     // 1. Archive the issue's agents and every workspace recorded on its runs (also those of runs archived earlier).
@@ -137,7 +152,19 @@ export async function cleanClosedIssues(engine, snap) {
     }
     // 2. Remove the worktree when nothing would be lost.
     const removed = [];
+    let waiting = false;
     for (const t of trees.filter((x) => x.issue === n)) {
+      // A folder deleted by hand has nothing to lose: only git's record of it is pruned.
+      if (t.prunable) {
+        try {
+          git(config.root, "worktree", "prune");
+          removed.push(t.path);
+        } catch (e) {
+          ignore("a record that cannot be pruned stays listed; the next tick tries again", e);
+          waiting = true;
+        }
+        continue;
+      }
       let merged = null;
       const mergedHeads = () => {
         if (merged) return merged;
@@ -158,6 +185,12 @@ export async function cleanClosedIssues(engine, snap) {
         }
         continue;
       }
+      // Only a fresh answer that the issue is closed (and not Manual) lets a worktree go: it may have been reopened
+      // or taken over by the maintainer since it was kept. Without one the next tick asks again.
+      if (!(await closedByGitHub())) {
+        waiting = true;
+        continue;
+      }
       try {
         git(config.root, "worktree", "remove", t.path);
         git(config.root, "worktree", "prune");
@@ -171,7 +204,7 @@ export async function cleanClosedIssues(engine, snap) {
         }
       }
     }
-    if (trees.some((t) => t.issue === n && !removed.includes(t.path))) continue;
+    if (waiting || trees.some((t) => t.issue === n && !removed.includes(t.path))) continue;
     const done = { issue: n, agents: state.archived[key].agents, workspaces: state.archived[key].workspaces, worktrees: removed };
     delete state.kept[key];
     delete state.goneAt[key];
