@@ -739,8 +739,8 @@ export function enqueueJobs(dir, jobs, now = Date.now()) {
       const key = jobKey(job);
       const at = next.findIndex((entry) => entry.key === key);
       if (at < 0) next.push({ key, job, at: new Date(now).toISOString(), reasons: [] });
-      // A maintainer-approved job replaces the same job still waiting without approval.
-      else if (job.approvedDecision && !next[at].job.approvedDecision) next[at] = { ...next[at], job: { ...next[at].job, ...job }, reasons: [] };
+      // A maintainer-approved job replaces the same job still waiting without approval; a person's start replaces an agent's (it lifts a stall).
+      else if ((job.approvedDecision && !next[at].job.approvedDecision) || (sourceOf(job) === "maintainer" && sourceOf(next[at].job) === "agent")) next[at] = { ...next[at], job: { ...next[at].job, ...job }, reasons: [] };
     }
     return next;
   });

@@ -243,7 +243,7 @@ test("cli: start from an agent session queues the job as the agent's own; --forc
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /^queued verifier for PR #30/);
   const queue = JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")).jobs;
-  assert.equal(queue[0].job.cause, "start:agent:paseo-ag", "the cause names the agent");
+  assert.match(queue[0].job.cause, /^start:agent:paseo-ag@/,"the cause names the agent");
   assert.equal(agent("implementer", "12", "--pr", "30", "--force").status, 2);
   assert.equal(agent("implementer", "12", "--pr", "30", "--model", "x").status, 2);
 });

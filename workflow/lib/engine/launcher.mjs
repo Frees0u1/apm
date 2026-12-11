@@ -32,9 +32,10 @@ export function issueOfPr(snap, pr, branchPrefix = "agent/issue-") {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
+// The cause carries the time, so each start is its own event: a repeated start is not dropped as already seen.
 // `apm-flow start <role> <n>` -> the job. <n> is the issue for implementer and planner, the PR for the PR roles; an
 // implementer with a PR is a revise. Throws { code: "USAGE" }.
-export function startJob({ role, target: n = null, issue = null, pr = null, phase = null, provider = null, model = null, effort = null, force = false, by = null, snapshot = null, branchPrefix = "agent/issue-" }) {
+export function startJob({ role, target: n = null, issue = null, pr = null, phase = null, provider = null, model = null, effort = null, force = false, by = null, snapshot = null, branchPrefix = "agent/issue-", now = Date.now() }) {
   if (!START_ROLES.includes(role)) throw usage(`role is one of ${START_ROLES.join(", ")}`);
   if (n != null) {
     if (!/^#?\d+$/.test(String(n))) throw usage(`<n> is a number, not ${n}`);
@@ -46,7 +47,7 @@ export function startJob({ role, target: n = null, issue = null, pr = null, phas
   if (role === "implementer") phase ??= pr ? "revise" : "implement";
   if (role === "implementer" && !["implement", "revise"].includes(phase)) throw usage("an implementer's phase is implement or revise");
   if (phase === "revise" && !pr) throw usage("a revise needs --pr <n>");
-  const job = { role, issue: issue ?? null, pr: pr ?? null, ...(phase ? { phase } : {}), provider, model, effort, force: Boolean(force), cause: `start${by ? `:${by}` : ""}` };
+  const job = { role, issue: issue ?? null, pr: pr ?? null, ...(phase ? { phase } : {}), provider, model, effort, force: Boolean(force), cause: `start${by ? `:${by}` : ""}@${new Date(now).toISOString()}` };
   const problems = jobProblems(job);
   if (problems.length) throw usage(problems.join("; "));
   return job;

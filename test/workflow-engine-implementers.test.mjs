@@ -13,7 +13,8 @@ import * as impl from "../workflow/lib/engine/implementers.mjs";
 import { readStalls } from "../workflow/lib/engine/stalls.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
-import { ciRedEvents, tick } from "../workflow/lib/engine/tick.mjs";
+import { startJob } from "../workflow/lib/engine/launcher.mjs";
+import { ciRedEvents, enqueueJobs, readQueue, tick } from "../workflow/lib/engine/tick.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -111,6 +112,25 @@ test("start causes: an agent's start is source agent and never lifts a stall; a 
   assert.match(impl.readBinding(dir, 12).stall.reason, /CI fix budget/, "an agent start leaves the stall");
   impl.postEvent(dir, 12, impl.eventFromJob({ role: "implementer", issue: 12, pr: 30, cause: "start:alice" }), T0);
   assert.equal(impl.readBinding(dir, 12).stall, null, "a maintainer's local start lifts it");
+});
+
+test("start causes: a repeated start is a new event, and a person's start replaces an agent's queued one", (t) => {
+  const dir = tmp(t);
+  const job = (at) => startJob({ role: "implementer", target: "12", pr: 30, by: "alice", now: at, snapshot: null });
+  const first = impl.eventFromJob(job(T0));
+  impl.postEvent(dir, 12, first, T0);
+  impl.beginTurn(dir, 12, { run: "r1", kind: "revise", head: null, events: impl.readBinding(dir, 12).inbox }, T0);
+  impl.endTurn(dir, 12, "r1", "awaiting-approval", T0);
+  impl.stallBinding(dir, 12, "CI fix budget spent", T0);
+  assert.equal(impl.postEvent(dir, 12, impl.eventFromJob(job(T0 + 60_000)), T0 + 60_000).added, true, "the same start again is not dropped as seen");
+  assert.equal(impl.readBinding(dir, 12).stall, null);
+  const q = tmp(t);
+  const agentJob = startJob({ role: "implementer", target: "12", pr: 30, by: "agent:paseo-ag", now: T0 });
+  enqueueJobs(q, [agentJob], T0);
+  enqueueJobs(q, [job(T0 + 1000)], T0 + 1000);
+  const queued = readQueue(q);
+  assert.equal(queued.length, 1);
+  assert.match(queued[0].job.cause, /^start:alice@/);
 });
 
 test("ci red: one ci-fix event per failing head of a bound PR", (t) => {
