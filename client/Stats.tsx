@@ -237,7 +237,7 @@ function Table({ title, head, count, rows, width, more }: { title: string; head:
     const style = { minHeight: compact ? 56 : 44, paddingHorizontal: 12, justifyContent: "center" as const, borderTopWidth: i || !compact ? 1 : 0, borderColor: c.border };
     const label = cell.label ?? rowLabel(cell.ref ? `Issue ${cell.ref} ${cell.name}` : cell.name, r);
     return cell.url ? (
-      <Press key={r.key} accessibilityRole="link" accessibilityLabel={label} onPress={() => open(cell.url!)} style={style}>{body}</Press>
+      <Press key={r.key} accessibilityRole="link" accessibilityLabel={label} onPress={() => open(cell.url!)} hover={false} style={style}>{body}</Press>
     ) : <View key={r.key} accessible accessibilityLabel={label} style={style}>{body}</View>;
   };
   return (

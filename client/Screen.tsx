@@ -1775,7 +1775,7 @@ function Board<T extends { repo: string; number: number }>(p: {
               <View key={repo} style={{ paddingTop: 16, marginTop: i ? 8 : 0, borderTopWidth: i ? 1 : 0, borderColor: c.border, gap: 8 }}>
                 <Animated.View style={[{ height: 40, flexDirection: "row", alignItems: "center", gap: 12, alignSelf: "flex-start" }, pinned]}>
                   {toggle(repo, shut, 28)}
-                  <Press accessibilityRole="link" accessibilityLabel={`Open ${repo} on GitHub`} onPress={() => open(`https://github.com/${repo}`)}
+                  <Press accessibilityRole="link" accessibilityLabel={`Open ${repo} on GitHub`} onPress={() => open(`https://github.com/${repo}`)} hover={false}
                     style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                     <Text accessibilityRole="header" numberOfLines={1} style={{ fontSize: 14, fontWeight: "600", color: c.foreground }}>{repo}</Text>
                     <Icon name="ExternalLink" size={12} color={c.foregroundMuted} />
@@ -1872,7 +1872,7 @@ function ToneScope({ t, children }: { t: Tone | null; children: ReactNode }) {
 function TitleLink({ title, url, label }: { title: string; url: string; label: string }) {
   const { c } = useUi();
   return (
-    <Press accessibilityRole="link" accessibilityLabel={label} onPress={() => open(url)}>
+    <Press accessibilityRole="link" accessibilityLabel={label} onPress={() => open(url)} hover={false}>
       <Text numberOfLines={3} style={{ fontSize: 14, fontWeight: "500", lineHeight: 20, color: c.foreground }}>{title}</Text>
     </Press>
   );

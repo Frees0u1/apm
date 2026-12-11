@@ -284,14 +284,14 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
       {shown.map((a) => {
         const label = profileLabel(a, refText);
         return (
-          <Press key={a.id} accessibilityRole="button" accessibilityLabel={label} onPress={() => setProfileId(a.id)} hitSlop={6}
+          <Press key={a.id} accessibilityRole="button" accessibilityLabel={label} onPress={() => setProfileId(a.id)} hitSlop={6} hover={false}
             title={agentLabel(a, refText, false)}>
             <AgentAvatar agent={a} size={size} cut={c.surface1} />
           </Press>
         );
       })}
       {more ? (
-        <Press accessibilityRole="button" accessibilityLabel={`${list.length} agents on ${refText}, show all`} onPress={() => setListOpen(true)} hitSlop={6}>
+        <Press accessibilityRole="button" accessibilityLabel={`${list.length} agents on ${refText}, show all`} onPress={() => setListOpen(true)} hitSlop={6} hover={false}>
           {more}
         </Press>
       ) : null}
