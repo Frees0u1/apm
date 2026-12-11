@@ -17,7 +17,7 @@ async function messages(code, filePath) {
   const [result] = await eslint.lintText(code, { filePath: path.join(repo, filePath) });
   return result.messages;
 }
-const silent = (ms) => ms.filter((m) => m.message.includes("ignore("));
+const silent = (ms) => ms.filter((m) => m.ruleId === "apm/no-silent-catch");
 
 // One file per linted directory; the TypeScript ones avoid syntax the type-aware rules would need a project for.
 const DIRS = [
@@ -25,6 +25,8 @@ const DIRS = [
   ["workflow/hooks/x.mjs", "mjs"],
   ["bin/x.mjs", "mjs"],
   ["scripts/x.mjs", "mjs"],
+  ["scripts/screenshots/fixtures.ts", "ts"],
+  ["scripts/screenshots/harness.tsx", "ts"],
   ["shared/x.mjs", "mjs"],
   ["server/x.mjs", "mjs"],
   ["client/Agents.tsx", "ts"],
@@ -47,6 +49,39 @@ for (const [file] of DIRS) {
     assert.deepEqual(silent(await messages("try { f(); } catch (e) { throw e; }\n", file)), []);
   });
 }
+
+test("a recorded catch cannot absorb another violation: console.log still fails next to suppressed catches", () => {
+  const base = path.join(repo, ".apm", "tmp");
+  fs.mkdirSync(base, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(base, "absorb-"));
+  try {
+    // The fixture reuses the repository's own config, with today's kind of suppression for the catch.
+    fs.writeFileSync(
+      path.join(dir, "eslint.config.mjs"),
+      `export { default } from ${JSON.stringify(path.join(repo, "eslint.config.mjs"))};\n`,
+    );
+    fs.mkdirSync(path.join(dir, "workflow", "lib"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "workflow", "lib", "a.mjs"),
+      "console.log(1);\ntry { globalThis.f(); } catch {}\n",
+    );
+    fs.writeFileSync(
+      path.join(dir, "eslint-suppressions.json"),
+      JSON.stringify({
+        "workflow/lib/a.mjs": { "apm/no-silent-catch": { count: 1 }, "no-empty": { count: 1 } },
+      }),
+    );
+    const out = spawnSync(process.execPath, [path.join(repo, "node_modules", "eslint", "bin", "eslint.js"), "."], {
+      cwd: dir,
+      encoding: "utf8",
+    });
+    assert.notEqual(out.status, 0, "console.log is not absorbed by the catch suppression");
+    assert.match(out.stdout, /console\.log/);
+    assert.doesNotMatch(out.stdout, /Empty catch/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("the catch rule did not replace the other restrictions of its block", async () => {
   const ms = await messages("console.log(1);\ntry { f(); } catch {}\n", "workflow/lib/x.mjs");

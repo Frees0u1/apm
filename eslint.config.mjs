@@ -260,38 +260,43 @@ const noPressOpacity = [
     message: "Do not fade a pressed control: use Press from client/kit.tsx (snap scale, hover, focus ring).",
   },
 ];
-// A catch with no statement (comment-only included, which `no-empty` allows) hides a failure (#424).
-// Existing sites sit in eslint-suppressions.json (a ratchet that only goes down).
-const noSilentCatch = [
-  {
-    selector: "CatchClause > BlockStatement[body.length=0]",
-    message:
-      'Empty catch: fix the root cause (handle or rethrow the error), or call ignore("why", e) from shared/ignore.mjs.',
-  },
-];
 const syntax = (...parts) => ["error", ...parts.flat()];
+
+// A catch with no statement (comment-only included, which `no-empty` allows) hides a failure (#424). It is a rule of
+// its own (`apm/no-silent-catch`), not a `no-restricted-syntax` selector: bulk suppressions count per file and rule
+// ID, so a shared ID would let a recorded catch absorb a new console.log or import.meta violation. One rule ID also
+// merges across blocks, so a single block covers every linted file. Existing sites sit in eslint-suppressions.json
+// (a ratchet that only goes down).
+const apmPlugin = {
+  rules: {
+    "no-silent-catch": {
+      meta: { type: "problem", schema: [] },
+      create: (context) => ({
+        "CatchClause > BlockStatement[body.length=0]": (node) =>
+          context.report({
+            node,
+            message:
+              'Empty catch: fix the root cause (handle or rethrow the error), or call ignore("why", e) from shared/ignore.mjs.',
+          }),
+      }),
+    },
+  },
+};
 
 for (const block of [
   {
     name: "constraints: node: prefix everywhere",
     files: ["**/*.{js,mjs,cjs,ts,tsx,mts}"],
     // The plugin is registered here for JS files too: the recommended set above covers TS only.
-    plugins: { "@typescript-eslint": tseslint.plugin },
-    rules: { "@typescript-eslint/no-restricted-imports": imports() },
-  },
-  {
-    // Everything outside the blocks below (bin/, scripts/, workflow/ outside lib/, root *.mjs). Listed first so
-    // the more specific blocks that follow override it with their full list.
-    name: "constraints: bin, scripts, workflow, root",
-    files: ["bin/**/*.mjs", "scripts/**/*.mjs", "workflow/**/*.mjs", "*.mjs"],
-    rules: { "no-restricted-syntax": syntax(noSilentCatch) },
+    plugins: { "@typescript-eslint": tseslint.plugin, apm: apmPlugin },
+    rules: { "@typescript-eslint/no-restricted-imports": imports(), "apm/no-silent-catch": "error" },
   },
   {
     name: "constraints: workflow/lib",
     files: ["workflow/lib/**/*.mjs"],
     rules: {
       "@typescript-eslint/no-restricted-imports": imports(),
-      "no-restricted-syntax": syntax(noConsoleLog, noSilentCatch),
+      "no-restricted-syntax": syntax(noConsoleLog),
     },
   },
   {
@@ -299,7 +304,7 @@ for (const block of [
     files: ["server/**/*.{ts,mts,mjs}", "index.server.ts"],
     rules: {
       "@typescript-eslint/no-restricted-imports": imports(),
-      "no-restricted-syntax": syntax(noConsoleLog, noImportMetaPath, noSilentCatch),
+      "no-restricted-syntax": syntax(noConsoleLog, noImportMetaPath),
     },
   },
   {
@@ -307,7 +312,7 @@ for (const block of [
     files: ["shared/**/*.{ts,mts,mjs}"],
     rules: {
       "@typescript-eslint/no-restricted-imports": imports(nodeImports),
-      "no-restricted-syntax": syntax(noConsoleLog, noImportMetaPath, dynamicNodeImports, noSilentCatch),
+      "no-restricted-syntax": syntax(noConsoleLog, noImportMetaPath, dynamicNodeImports),
     },
   },
   {
@@ -316,7 +321,7 @@ for (const block of [
     files: ["shared/**/*.d.{ts,mts}"],
     rules: {
       "@typescript-eslint/no-restricted-imports": imports(),
-      "no-restricted-syntax": syntax(noConsoleLog, noImportMetaPath, noSilentCatch),
+      "no-restricted-syntax": syntax(noConsoleLog, noImportMetaPath),
     },
   },
   {
@@ -324,16 +329,13 @@ for (const block of [
     files: ["client/**/*.{ts,tsx}", "index.client.tsx"],
     rules: {
       "@typescript-eslint/no-restricted-imports": imports(clientBans),
-      "no-restricted-syntax": syntax(noConsoleLog, noImportMetaPath, noPressOpacity, noSilentCatch),
+      "no-restricted-syntax": syntax(noConsoleLog, noImportMetaPath, noPressOpacity),
     },
   },
   {
     name: "constraints: test",
     files: ["test/**/*.{ts,mts,mjs}"],
-    rules: {
-      "@typescript-eslint/no-restricted-imports": imports(testBans),
-      "no-restricted-syntax": syntax(noSilentCatch),
-    },
+    rules: { "@typescript-eslint/no-restricted-imports": imports(testBans) },
   },
 ]) {
   configs.push(block);

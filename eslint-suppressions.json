@@ -1,230 +1,230 @@
 {
   "bin/apm-flow.mjs": {
-    "no-empty": {
+    "apm/no-silent-catch": {
       "count": 9
     },
-    "no-restricted-syntax": {
+    "no-empty": {
       "count": 9
     }
   },
   "client/Agents.tsx": {
-    "no-restricted-syntax": {
+    "apm/no-silent-catch": {
       "count": 1
     }
   },
   "scripts/pack-main.mjs": {
-    "no-restricted-syntax": {
+    "apm/no-silent-catch": {
       "count": 2
     }
   },
   "server/agents.ts": {
-    "no-restricted-syntax": {
+    "apm/no-silent-catch": {
       "count": 1
     }
   },
   "server/apm.ts": {
-    "no-restricted-syntax": {
+    "apm/no-silent-catch": {
       "count": 2
     }
   },
   "server/engine-host.ts": {
-    "no-restricted-syntax": {
+    "apm/no-silent-catch": {
       "count": 1
     }
   },
   "server/logic.ts": {
-    "no-restricted-syntax": {
+    "apm/no-silent-catch": {
       "count": 1
     }
   },
   "workflow/hooks/overseer-guard.mjs": {
-    "no-empty": {
+    "apm/no-silent-catch": {
       "count": 1
     },
-    "no-restricted-syntax": {
+    "no-empty": {
       "count": 1
     }
   },
   "workflow/lib/config/migrate.mjs": {
-    "no-empty": {
+    "apm/no-silent-catch": {
       "count": 3
     },
-    "no-restricted-syntax": {
+    "no-empty": {
       "count": 3
     }
   },
   "workflow/lib/config/store.mjs": {
-    "no-empty": {
+    "apm/no-silent-catch": {
       "count": 2
     },
-    "no-restricted-syntax": {
+    "no-empty": {
       "count": 2
     }
   },
   "workflow/lib/doctor.mjs": {
-    "no-empty": {
+    "apm/no-silent-catch": {
       "count": 1
     },
-    "no-restricted-syntax": {
+    "no-empty": {
       "count": 1
     }
   },
   "workflow/lib/engine/admit.mjs": {
-    "no-empty": {
+    "apm/no-silent-catch": {
       "count": 2
     },
-    "no-restricted-syntax": {
+    "no-empty": {
       "count": 2
     }
   },
   "workflow/lib/engine/confine.mjs": {
-    "no-empty": {
+    "apm/no-silent-catch": {
       "count": 1
     },
-    "no-restricted-syntax": {
+    "no-empty": {
       "count": 1
     }
   },
   "workflow/lib/engine/delivery.mjs": {
-    "no-empty": {
+    "apm/no-silent-catch": {
       "count": 1
     },
-    "no-restricted-syntax": {
+    "no-empty": {
       "count": 1
     }
   },
   "workflow/lib/engine/merge.mjs": {
+    "apm/no-silent-catch": {
+      "count": 6
+    },
     "no-empty": {
       "count": 3
-    },
-    "no-restricted-syntax": {
-      "count": 6
     }
   },
   "workflow/lib/engine/overseer.mjs": {
-    "no-empty": {
+    "apm/no-silent-catch": {
       "count": 1
     },
-    "no-restricted-syntax": {
+    "no-empty": {
       "count": 1
     }
   },
   "workflow/lib/engine/permissions.mjs": {
-    "no-empty": {
+    "apm/no-silent-catch": {
       "count": 1
     },
-    "no-restricted-syntax": {
+    "no-empty": {
       "count": 1
     }
   },
   "workflow/lib/engine/publisher.mjs": {
-    "no-empty": {
+    "apm/no-silent-catch": {
       "count": 1
     },
-    "no-restricted-syntax": {
+    "no-empty": {
       "count": 1
     }
   },
   "workflow/lib/engine/quota.mjs": {
-    "no-empty": {
+    "apm/no-silent-catch": {
       "count": 1
     },
-    "no-restricted-syntax": {
+    "no-empty": {
       "count": 1
     }
   },
   "workflow/lib/engine/recovery.mjs": {
-    "no-empty": {
+    "apm/no-silent-catch": {
       "count": 4
     },
-    "no-restricted-syntax": {
+    "no-empty": {
       "count": 4
     }
   },
   "workflow/lib/engine/reviews.mjs": {
-    "no-empty": {
+    "apm/no-silent-catch": {
       "count": 1
     },
-    "no-restricted-syntax": {
+    "no-empty": {
       "count": 1
     }
   },
   "workflow/lib/engine/session.mjs": {
-    "no-empty": {
+    "apm/no-silent-catch": {
       "count": 1
     },
-    "no-restricted-syntax": {
+    "no-empty": {
       "count": 1
     }
   },
   "workflow/lib/engine/store.mjs": {
-    "no-restricted-syntax": {
+    "apm/no-silent-catch": {
       "count": 1
     }
   },
   "workflow/lib/engine/tick.mjs": {
+    "apm/no-silent-catch": {
+      "count": 4
+    },
     "no-empty": {
       "count": 3
-    },
-    "no-restricted-syntax": {
-      "count": 4
     }
   },
   "workflow/lib/identity.mjs": {
-    "no-empty": {
+    "apm/no-silent-catch": {
       "count": 5
     },
-    "no-restricted-syntax": {
+    "no-empty": {
       "count": 5
     }
   },
   "workflow/lib/notify.mjs": {
-    "no-empty": {
+    "apm/no-silent-catch": {
       "count": 1
     },
-    "no-restricted-syntax": {
+    "no-empty": {
       "count": 1
     }
   },
   "workflow/lib/preflight.mjs": {
-    "no-restricted-syntax": {
+    "apm/no-silent-catch": {
       "count": 1
     }
   },
   "workflow/lib/repos.mjs": {
-    "no-empty": {
+    "apm/no-silent-catch": {
       "count": 3
     },
-    "no-restricted-syntax": {
+    "no-empty": {
       "count": 3
     }
   },
   "workflow/lib/schedule.mjs": {
-    "no-empty": {
+    "apm/no-silent-catch": {
       "count": 4
     },
-    "no-restricted-syntax": {
+    "no-empty": {
       "count": 4
     }
   },
   "workflow/lib/skills.mjs": {
-    "no-restricted-syntax": {
+    "apm/no-silent-catch": {
       "count": 1
     }
   },
   "workflow/lib/state.mjs": {
-    "no-empty": {
+    "apm/no-silent-catch": {
       "count": 1
     },
-    "no-restricted-syntax": {
+    "no-empty": {
       "count": 1
     }
   },
   "workflow/lib/stats.mjs": {
-    "no-empty": {
+    "apm/no-silent-catch": {
       "count": 2
     },
-    "no-restricted-syntax": {
+    "no-empty": {
       "count": 2
     }
   }
