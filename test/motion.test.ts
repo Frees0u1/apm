@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EXIT_EASING, EXIT_RATIO, FEELS, PRESS_SCALE, enterStart, exitMs, meterFraction, meterShouldAnimate, reduced, spring, type Feel } from "../client/motion-tokens.ts";
+import { EXIT_EASING, EXIT_RATIO, FEELS, PRESS_SCALE, enterStart, exitMs, meterFraction, meterShouldAnimate, presenceDiff, presenceMerge, reduced, spring, type Feel } from "../client/motion-tokens.ts";
 
 const ALL: Feel[] = ["snap", "glide", "flow", "pop"];
 
@@ -54,4 +54,47 @@ test("a meter animates only when its fraction really changed", () => {
   assert.equal(meterShouldAnimate(0.5, 0.5), false);
   assert.equal(meterShouldAnimate(0.5, 0.75), true);
   assert.equal(meterShouldAnimate(0, 0), false);
+});
+
+test("a presence diff lists entering keys, leaving keys with their old index, and the kept ones", () => {
+  const d = presenceDiff(["a", "b", "c"], ["b", "d", "a"]);
+  assert.deepEqual(d.entering, ["d"]);
+  assert.deepEqual(d.leaving, [{ key: "c", index: 2 }]);
+  assert.deepEqual(d.kept, ["b", "a"]);
+});
+
+test("an unchanged list, or a reorder, enters and leaves nothing", () => {
+  for (const next of [["a", "b"], ["b", "a"]]) {
+    const d = presenceDiff(["a", "b"], next);
+    assert.deepEqual(d.entering, []);
+    assert.deepEqual(d.leaving, []);
+  }
+  assert.deepEqual(presenceDiff([], []), { kept: [], entering: [], leaving: [] });
+});
+
+const key = (s: string) => s;
+test("the first mount animates nothing", () => {
+  const rows = presenceMerge(null, ["a", "b"], key);
+  assert.deepEqual(rows.map((r) => [r.key, r.entering, r.leaving]), [["a", false, false], ["b", false, false]]);
+});
+
+test("a refresh with the same keys enters and leaves nothing", () => {
+  const first = presenceMerge(null, ["a", "b"], key);
+  const again = presenceMerge(first, ["a", "b"], key);
+  assert.deepEqual(again.map((r) => [r.key, r.entering, r.leaving]), [["a", false, false], ["b", false, false]]);
+});
+
+test("a removed row stays at its old position, leaving, and an added row is entering", () => {
+  const first = presenceMerge(null, ["a", "b", "c"], key);
+  const next = presenceMerge(first, ["a", "c", "d"], key);
+  assert.deepEqual(next.map((r) => [r.key, r.entering, r.leaving]), [["a", false, false], ["b", false, true], ["c", false, false], ["d", true, false]]);
+});
+
+test("a row that is still leaving keeps leaving through the next refresh; one that comes back is revived under its one key", () => {
+  const first = presenceMerge(null, ["a", "b"], key);
+  const gone = presenceMerge(first, ["a"], key);
+  const still = presenceMerge(gone, ["a"], key);
+  assert.deepEqual(still.map((r) => [r.key, r.leaving]), [["a", false], ["b", true]]);
+  const back = presenceMerge(gone, ["a", "b"], key);
+  assert.deepEqual(back.map((r) => [r.key, r.leaving]), [["a", false], ["b", false]]);
 });

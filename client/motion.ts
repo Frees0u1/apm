@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, Animated, Easing, Platform } from "react-native";
-import { EXIT_BEZIER, PRESS_SCALE, enterStart, exitMs, meterShouldAnimate, reduced, spring, type Feel } from "./motion-tokens";
+import { EXIT_BEZIER, PRESS_SCALE, enterStart, exitMs, meterShouldAnimate, presenceMerge, reduced, spring, type Feel, type PresenceEntry } from "./motion-tokens";
 
 export * from "./motion-tokens";
 
@@ -99,4 +99,40 @@ export function useAnimatedNumber(value: number, reduceMotion = false) {
     return () => v.stopAnimation();
   }, [value, reduceMotion, v]);
   return reduceMotion ? value : shown;
+}
+
+// A row's enter and exit inside a presence list. It springs in (`glide`) only when `enter` is set (the row was added after the
+// first mount), and when `leaving` turns true it fades out on the exit curve and then calls `onGone`. A revived row (leaving
+// back to false) springs back. Reduce motion keeps only the opacity.
+export function usePresence(leaving: boolean, enter: boolean, reduceMotion: boolean, onGone: () => void) {
+  const progress = useAnimatedValue(enter ? 0 : 1);
+  const gone = useRef(onGone);
+  useEffect(() => {
+    gone.current = onGone;
+  });
+  useEffect(() => {
+    if (leaving) exitTo(progress, 0, "glide", () => gone.current());
+    else springTo(progress, 1, "glide");
+    return () => progress.stopAnimation();
+  }, [leaving, progress]);
+  const dy = reduced("translate", reduceMotion) ? 0 : 8;
+  return useMemo(
+    () => ({ opacity: progress, transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [dy, 0] }) }] }),
+    [progress, dy],
+  );
+}
+
+// The rows to render for a feed that refreshes: each has `leaving` (still mounted while it exits) and `entering`. `remove(key)` drops a
+// row once its exit ended (a row that came back meanwhile stays). The list is derived while rendering, so the first mount and a
+// refresh with the same keys give back the same rows and animate nothing; a changed `resetKey` starts the list over the same way.
+export function usePresenceList<T>(items: readonly T[], keyOf: (t: T) => string, resetKey = "") {
+  const [state, setState] = useState<{ src: readonly T[]; reset: string; rows: PresenceEntry<T>[] }>(() => ({ src: items, reset: resetKey, rows: presenceMerge(null, items, keyOf) }));
+  let rows = state.rows;
+  if (state.src !== items || state.reset !== resetKey) {
+    // A new `resetKey` (the user switched the filter) is a different list, not a feed change: it replaces the rows without motion.
+    rows = presenceMerge(state.reset === resetKey ? state.rows : null, items, keyOf);
+    setState({ src: items, reset: resetKey, rows });
+  }
+  const remove = useCallback((key: string) => setState((s) => ({ ...s, rows: s.rows.filter((e) => e.key !== key || !e.leaving) })), []);
+  return { rows, remove };
 }

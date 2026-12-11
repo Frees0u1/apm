@@ -38,3 +38,34 @@ export const meterShouldAnimate = (from: number, to: number) => from !== to;
 
 // Where an enter animation starts on mount: shown already, unless `appear` asks for the entry to play on mount too.
 export const enterStart = (visible: boolean, appear: boolean) => (visible && !appear ? 1 : 0);
+
+// A list whose rows enter and exit (docs/design.md section 3). `presenceDiff` compares two lists of keys: `entering` are the keys
+// new in `next`, `leaving` the keys gone from it with the index each had in `prev`, `kept` the rest in `next` order.
+export function presenceDiff(prev: readonly string[], next: readonly string[]) {
+  const was = new Set(prev);
+  const is = new Set(next);
+  return {
+    kept: next.filter((k) => was.has(k)),
+    entering: next.filter((k) => !was.has(k)),
+    leaving: prev.flatMap((key, index) => (is.has(key) ? [] : [{ key, index }])),
+  };
+}
+
+export type PresenceEntry<T> = { key: string; item: T; leaving: boolean; entering: boolean };
+
+// The rows to render after a feed update: every row of `next` in order (a row that was leaving and is back is revived under its one
+// key), plus each row that just left (or is still leaving), kept at its old position until its exit ends. `prev` null is the first
+// mount: nothing enters.
+export function presenceMerge<T>(prev: readonly PresenceEntry<T>[] | null, next: readonly T[], keyOf: (t: T) => string): PresenceEntry<T>[] {
+  const rows: PresenceEntry<T>[] = next.map((item) => ({ key: keyOf(item), item, leaving: false, entering: prev !== null }));
+  if (!prev) return rows;
+  const { entering, leaving } = presenceDiff(prev.map((e) => e.key), rows.map((e) => e.key));
+  const fresh = new Set(entering);
+  for (const r of rows) r.entering = fresh.has(r.key);
+  // Leaving rows go back at their old index, lowest first, so each insert lands after the ones before it.
+  for (const { key, index } of leaving) {
+    const old = prev.find((e) => e.key === key)!;
+    rows.splice(Math.min(index, rows.length), 0, { key, item: old.item, leaving: true, entering: false });
+  }
+  return rows;
+}

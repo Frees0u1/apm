@@ -173,7 +173,7 @@ const BREATH_MS = 1000;
 
 // Breathing glow around an active (running) avatar, matched to its color scheme.
 // Respects reduceMotion (the shared useReduceMotion of ./motion, through useUi) by rendering a static solid ring.
-function RunningRing({ size, radius, color }: { size: number; radius: ReturnType<Shape["radius"]>; color: string }) {
+export function RunningRing({ size, radius, color }: { size: number; radius: ReturnType<Shape["radius"]>; color: string }) {
   const { reduceMotion } = useUi();
   const breath = useAnimatedValue(0);
   useEffect(() => {
