@@ -470,6 +470,11 @@ test("merge queue: an implementer turn, a running verifier, a back-off and a ref
   impl.postEvent(w.dir, 12, { key: "k", kind: "ci-fix", source: "engine", text: "t" }, w.engine.now());
   const hold = mergeQueue(w.engine, snap).prs[0];
   assert.deepEqual([hold.stage, hold.clears], ["waiting", HOLDS["implementer-inbox"].clears]);
+  // A conflicting PR (no CI, no approval) says so, and whether the sync-main went out.
+  const conflicting = mergeQueue(w.engine, snapOf([prOf({ reviewItems: [], mergeable: "CONFLICTING" })])).prs[0];
+  assert.deepEqual([conflicting.stage, conflicting.why, conflicting.clears], ["waiting", "conflicting", HOLDS.conflicting.clears]);
+  impl.postEvent(w.dir, 12, { key: "sync-main:conflict:" + H + ":x", kind: "sync-main", head: H, source: "engine", pr: 30, text: "t" }, w.engine.now());
+  assert.equal(mergeQueue(w.engine, snapOf([prOf({ reviewItems: [], mergeable: "CONFLICTING" })])).prs[0].why, "conflicting: sync-main sent");
   // This tick's merge shows as merging; the record and the merged tail are files.
   assert.equal(mergeQueue(engine, snap, { outcomes: [{ pr: 30, state: "merged" }] }).prs[0].stage, "merging");
   recordMergeQueue(engine, snap);

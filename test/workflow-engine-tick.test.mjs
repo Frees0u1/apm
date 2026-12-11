@@ -25,7 +25,7 @@ import { quotaRejection } from "../workflow/lib/engine/recovery.mjs";
 import * as implementers from "../workflow/lib/engine/implementers.mjs";
 import { readStalls, recordStall } from "../workflow/lib/engine/stalls.mjs";
 import { planItem } from "./plan-helper.mjs";
-import { acquireLease, engineStale, enqueueJobs, GONE_GRACE_MS, LEASE_MS, readHealth, readQueue, reask, reportMatches, tick, brokerPass } from "../workflow/lib/engine/tick.mjs";
+import { acquireLease, conflictEvents, engineStale, enqueueJobs, GONE_GRACE_MS, LEASE_MS, readHealth, readQueue, reask, reportMatches, tick, brokerPass } from "../workflow/lib/engine/tick.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -1883,4 +1883,26 @@ test("tick: under a dispatch-wide pause the merge queue still records, and says 
   const q = JSON.parse(fs.readFileSync(path.join(dir, "merge-queue.json"), "utf8"));
   assert.ok(q.paused);
   assert.deepEqual(q.prs.map((e) => [e.pr, e.stage, e.needsYou]), [[30, "held", false]]);
+});
+
+test("tick: a CONFLICTING PR gets one sync-main per (PR head, default-branch head); a turn, a stall, a draft or a state other than CONFLICTING gets none (#478)", (t) => {
+  const prOf = (extra = {}) => ({ ...bare(30, 12), mergeable: "CONFLICTING", ...extra });
+  const { dir, engine } = setup(t, { issues: [issue(12, ["PendingReview"])], prs: [prOf()] });
+  implementers.bindAgent(dir, 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
+  const snapOf = (prs, oid = "b".repeat(40)) => ({ v: 1, repo: "acme/widgets", at: new Date(engine.now()).toISOString(), defaultBranch: "main", defaultBranchOid: oid, issues: [], prs });
+  const inbox = () => implementers.readBinding(dir, 12).inbox.filter((e) => e.kind === "sync-main");
+  assert.deepEqual(conflictEvents(engine, snapOf([prOf()])).map((e) => e.pr), [30]);
+  assert.equal(inbox().length, 1);
+  assert.equal(inbox()[0].head, "f".repeat(40));
+  assert.deepEqual(conflictEvents(engine, snapOf([prOf()])), [], "the same heads send nothing more");
+  assert.equal(inbox().length, 1);
+  assert.equal(conflictEvents(engine, snapOf([prOf()], "c".repeat(40))).length, 1, "a new default-branch head is a new event");
+  assert.equal(inbox().length, 2);
+  // Nothing for MERGEABLE, UNKNOWN or a draft.
+  for (const extra of [{ mergeable: "MERGEABLE" }, { mergeable: "UNKNOWN" }, { isDraft: true }]) assert.deepEqual(conflictEvents(engine, snapOf([prOf(extra)], "d".repeat(40))), []);
+  // Nothing while the implementer is in a turn or stalled.
+  implementers.editBinding(dir, 12, (b) => ({ ...b, turn: { kind: "ci-fix", events: [] } }));
+  assert.deepEqual(conflictEvents(engine, snapOf([prOf()], "e".repeat(40))), []);
+  implementers.editBinding(dir, 12, (b) => ({ ...b, turn: null, stall: { reason: "x", at: new Date(engine.now()).toISOString() } }));
+  assert.deepEqual(conflictEvents(engine, snapOf([prOf()], "e".repeat(40))), []);
 });
