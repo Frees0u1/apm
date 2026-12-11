@@ -857,7 +857,7 @@ function BlockedSheet({ issue, onClose, setState }: {
   // Per repository, from its .github/apm.yml (board.unblockTo).
   const unblockTo = issue?.unblockTo ?? null;
   const draft = useRef("");
-  // What the input starts with when it remounts: the draft kept at dismiss, so the ref is never read in render.
+  // What the input starts with when it remounts: the draft kept when the sheet closed, so the ref is never read in render.
   const [saved, setSaved] = useState("");
   const [hasText, setHasText] = useState(false);
   const [forKey, setForKey] = useState<string | null>(null);
@@ -871,6 +871,9 @@ function BlockedSheet({ issue, onClose, setState }: {
     setMore(false);
   }
   useLayoutEffect(() => { draft.current = ""; }, [forKey]);
+  // Keep the draft on every way the sheet closes (dismiss, a send, or the issue dropping out of the board data).
+  const closed = !issue;
+  useLayoutEffect(() => { if (closed) setSaved(draft.current); }, [closed]);
   type Vars = { repo: string; number: number; body: string; unblock: boolean; from: string | null };
   const mut = useMutation({
     mutationKey: ISSUE_REPLY,
@@ -896,7 +899,7 @@ function BlockedSheet({ issue, onClose, setState }: {
   const long = !!issue?.context && (issue.context.length > 320 || issue.context.split("\n").length > 6);
   return (
     <Sheet title={issue ? `${issue.title} ${refOf(issue, multi)}` : "Blocked"} open={!!issue} contentContainerStyle={{ gap: 16 }}
-      onOpenChange={(o) => { if (!o && !mut.isPending) { setSaved(draft.current); mut.reset(); onClose(); } }}>
+      onOpenChange={(o) => { if (!o && !mut.isPending) { mut.reset(); onClose(); } }}>
       {issue ? (
         <>
           {issue.context ? (
