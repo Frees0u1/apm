@@ -521,6 +521,7 @@ export async function launch(engine, job, decision, snap = null) {
   createRun(engine.dir, record, now);
   transition(engine.dir, record.run, "starting", {}, now);
   const targetPr = job.pr ? snap?.prs.find((pr) => pr.number === job.pr) : null;
+  if (job.role === "planner" && job.issueType) record = updateRun(engine.dir, record.run, { issueType: job.issueType }, now);
   if (targetPr) record = updateRun(engine.dir, record.run, { targetHead: targetPr.headRefOid ?? null }, now);
   // A reviewer reviews its PR's first head (reviews.mjs), named by its slot of the plan.
   if (job.review) record = updateRun(engine.dir, record.run, { review: job.review, targetHead: job.review.head ?? record.targetHead ?? null }, now);

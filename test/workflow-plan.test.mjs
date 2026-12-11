@@ -9,7 +9,8 @@ import { admit } from "../workflow/lib/engine/admit.mjs";
 import { commentBody } from "../workflow/lib/engine/publisher.mjs";
 import { planJobs } from "../workflow/lib/engine/planning.mjs";
 import { bindAgent } from "../workflow/lib/engine/implementers.mjs";
-import { criticalHits, extractPlan, isSplit, pathsOverlap, planBlock, planState, validatePlan } from "../workflow/lib/plan.mjs";
+import { criticalHits, extractPlan, isSplit, pathsOverlap, planBlock, planOptions, planState, validatePlan } from "../workflow/lib/plan.mjs";
+import { reportIn } from "../workflow/lib/engine/delivery.mjs";
 import { PLAN, planItem, planned } from "./plan-helper.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -111,4 +112,30 @@ test("plan: a split (size L) names at least two children that fit one PR each, d
   assert.match(errs([A, { ...A }]), /children\[1\]\.key is a short unique id/);
   assert.match(errs([A, { ...B, extra: 1 }]), /children\[1\] has only/);
   assert.match(validatePlan({ ...PLAN, children: [A, B] }).join(";"), /children belong to a plan of size L only/);
+});
+
+test("plan check: required for a Bug plan when it arrives, optional for others, and posted Bug plans stay valid", () => {
+  const bug = { issueType: "Bug" };
+  assert.match(validatePlan(PLAN, bug).join(), /a Bug plan names the check/);
+  assert.deepEqual(validatePlan({ ...PLAN, check: "test: a plan without check fails validation" }, bug), []);
+  assert.deepEqual(validatePlan({ ...PLAN, check: "none: a race only a live run shows" }, bug), []);
+  assert.match(validatePlan({ ...PLAN, check: "somehow" }, bug).join(), /lint\|type\|test\|doctor\|api/);
+  assert.match(validatePlan({ ...PLAN, check: "lint:" }).join(), /none: <reason>/, "a malformed check is rejected for any type");
+  for (const issueType of ["Task", "Feature", null]) assert.deepEqual(validatePlan(PLAN, { issueType }), []);
+  assert.deepEqual(extractPlan(planBlock(PLAN), planOptions(config)).errors, [], "planOptions without a type asks nothing");
+  assert.match(extractPlan(planBlock(PLAN), planOptions(config, { issueType: "Bug" })).errors.join(), /a Bug plan names the check/);
+  const posted = planState(planned(issue(5, ["PendingPick"], { type: { name: "Bug" } })), config);
+  assert.equal(posted.ok, true, "planState passes no type, so a posted Bug plan without check stays valid");
+});
+
+test("plan check: the planner job carries the issue's type; delivery asks a Bug plan again without check", (t) => {
+  const { engine, snap } = engineFor(t, [issue(7, ["PendingPick"], { type: { name: "Bug" } }), issue(8)]);
+  const jobs = planJobs(engine, snap, []);
+  assert.equal(jobs.find((j) => j.issue === 7).issueType, "Bug");
+  assert.equal(jobs.find((j) => j.issue === 8).issueType, null);
+  const text = `${planBlock(PLAN)}\n\n\`\`\`apm-report\n{"v":1,"role":"planner","issue":7,"pr":null,"status":"planned","next":"dispatch","needs":null,"summary":"planned","run":"r1"}\n\`\`\``;
+  const run = { run: "r1", role: "planner", ref: { issue: 7, pr: null } };
+  assert.match(reportIn(text, { ...run, issueType: "Bug" }, config).plan, /a Bug plan names the check/);
+  assert.ok(reportIn(text, { ...run, issueType: "Task" }, config).report);
+  assert.ok(reportIn(text, run, config).report, "a run queued before the upgrade has no type");
 });
