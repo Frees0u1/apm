@@ -66,6 +66,7 @@ export const MANIFEST = {
   // Workers never post their own report: the engine collects and publishes it. `report` alone is the scheduled notice.
   report: e(["state", "gh-read"], NONE, { parse: read, template: read }),
   quota: e(["read"], ALL, { set: admin }),
+  corrections: e(["read", "gh-read"], ALL),
   review: e(["read", "gh-read"], ALL, { plan: e(["read", "gh-read"], ["implementer"]) }),
   "agy-settings": e(["state"], NONE),
   state: read,

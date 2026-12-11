@@ -17,7 +17,7 @@ If `npm install -g` fails with a permissions error (EACCES), your Node.js was in
 `apm-flow setup` does the rest in order:
 1. It checks the tools, your `gh` sign-in and your push access.
 2. It writes the config (`apm-flow init`), syncs the labels (`apm-flow labels sync`, or `--prune` with `--prune-labels`), and installs the skills for the agent CLIs it finds (`--provider` to choose).
-3. It runs `apm-flow doctor`, which includes the engine's preflight: identity, a Paseo version that meets the plugin's requirement, hook commands that point at files that exist, role policies that compile, and a fresh engine ([permissions.md](../workflow/spec/permissions.md)). Doctor probes each CLI by running it with its XDG data and cache dirs pointed at a scratch directory, so a CLI that writes a log at startup still probes cleanly inside a sandboxed agent session; a missing or failing CLI still fails.
+3. It runs `apm-flow doctor`, which includes the engine's preflight: identity, a Paseo version that meets the plugin's requirement, hook commands that point at files that exist, role policies that compile against sample Paseo and local worktree paths (a deny rule covering either one fails the check), and a fresh engine ([permissions.md](../workflow/spec/permissions.md)). Doctor probes each CLI by running it with its XDG data and cache dirs pointed at a scratch directory, so a CLI that writes a log at startup still probes cleanly inside a sandboxed agent session; a missing or failing CLI still fails.
 
 When something needs you, it stops with `STOP` and says exactly what to do. Do it, then run `apm-flow setup` again; what it already did is kept.
 

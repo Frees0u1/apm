@@ -213,7 +213,7 @@ The kit components use these tokens at the values they rendered before. Values o
 
 - `layout.compact` is true below 600px wide (host breakpoints xs/sm). Two modes are enough:
   - **Wide (≥600)**: the board scrolls horizontally, and columns sit side by side.
-  - **Compact (<600)**: one column at a time, picked from a horizontally scrolling pill row. Cards are full width, refresh is pull-to-refresh (`RefreshControl`, as in pr-views), and the toolbar loses the repo link and the Refresh button.
+  - **Compact (<600)**: one column at a time, picked from a horizontally scrolling pill row. Cards are full width, refresh is pull-to-refresh (`RefreshControl`, as in pr-views), and the toolbar loses New request (the floating button replaces it) and the Refresh button.
 - `layout.platform === "web"` is the only place drag and drop exists (HTML5 DnD). On iOS and Android the Move control is the only way to move a card. It is visible on every platform, so the two are equal entry points.
 - Do not rely on hover. Hover may add a `surface2` background to quiet buttons on web (`({ hovered, pressed })` style function), but nothing is revealed only on hover.
 
@@ -283,6 +283,8 @@ On native the animated view animates only `transform`; hover and focus are plain
 | `GhBanner` | `toast`, `onRetry` | The gh-not-signed-in banner with the copyable `gh auth login` row; `onRetry` adds **Check again** |
 | `Chip` / `Pill` | `label`, `dot` (state color), `check`, `count` (tabular), `selected` | A tag, filter or status; `radius.pill`, `caption` type |
 | `Segmented` | `options`, `value`, `onChange`, `a11y` | One of a few. Equal-width `tab`s in a `tablist`, selected state, an indicator that slides on `snap` |
+| `Tabs` | `options` (`value`, `label`, `count`), `value` (or null), `onChange`, `a11y` | The board's views as underline tabs: variable-width `tab`s in a `tablist`, a 2px ink that slides on `snap`, a `CountBadge` for a count above 0 |
+| `CountBadge` | `count` | A filled caption badge that pops on `pop` when the number changes while shown |
 | `Card` | `outlined` | The card surface: `surface1`, `radius.card`, a `space[3]` padding |
 | `Skeleton` | `h` (76, or 56 for a short one), `r` | The one loading block: card surface and border, static, no shimmer |
 | `Empty` | `title`, `text`, `icon`, `iconColor`, children (the action) | The one empty form: optional icon, title 16/600, optional muted line, optional action |
@@ -295,18 +297,15 @@ On native the animated view animates only `transform`; hover and focus are plain
 
 ### 2.1 Shell
 
-Below the host header there is one toolbar row and then content. The toolbar is 48px tall on wide and 52px on compact, has 16/12 horizontal padding, and a 1px `border` bottom divider.
+Below the host header there is one toolbar and then content. The toolbar has 16/12 horizontal padding and a 1px `border` bottom divider. It has two rows: the title row (56px tall on wide, 52 on compact) and the view tabs under it.
 
-- **Left: segmented control `Tasks | Reviews 3`.**
-  - Track is `surface2`, radius 8, padding 2.
-  - Segments are 28px tall (36 on compact), 13/500 `foregroundMuted`.
-  - Active segment: `surface0` fill, 1px `border`, 13/600 `foreground`.
-  - The number on Reviews is the count of **To review** PRs I can act on (all design reviews; code reviews except my own PRs in a repository with no approve comment). It is the one number worth carrying across views because it means "someone is waiting on me". It is 13/500 muted and hidden at 0.
-- **Right:**
-  - `owner/name ↗`, 12 muted, wide only. It opens the repo and shows which repo this is.
-  - **Refresh** (`RefreshCw` 16, icon button 32/40). While a refetch runs, the icon is replaced by a small `ActivityIndicator` in `foregroundMuted`.
-  - **Settings** (`Settings` 16). When Settings is open, this button shows `surface2` fill with `foreground` color and `aria-pressed`, and no segment is selected.
-- **Why Settings is a button, not a third segment:** the coordinator asked for tabs "Tasks, Reviews, Settings", and all three are still reachable with those labels. Settings is visited once and the boards daily, so a peer segment would give a rare action the same weight as the two boards. If a third segment is preferred, the rest of this spec still holds.
+- **Title row, left:** the brand tile, then the repository name in the `heading` role (20/600) when one repository is configured, or `N repos` (same role, the names in its accessible label) when there are several.
+- **Title row, right:** Live (a dot, with the word on wide), the **engine chip** (9.2, one repository only), the Requests indicator, **New request** (wide), **Refresh** (wide, `RefreshCw` 16, icon button 32/40; while a refetch runs the icon becomes a small `ActivityIndicator`) and **Settings** (`Settings` 16; when open it shows `surface2` fill with `foreground` color and `aria-pressed`, and no tab is selected). #299 moves the gear to the sub-bar.
+- **Engine chip placement:** with one repository the chip is here and not in the lane header, so the engine shows once; with several repositories each lane header keeps its chip. On compact the toolbar chip shrinks to its status dot and keeps its full accessible label.
+- **View tabs** (`Tabs`, 1.7): `Reviews 3 | Tasks | Stats | APM`, 14/500, `foregroundMuted`, the chosen one `foreground`. Each tab is 36 tall (40 on compact) and as wide as its text plus 12 padding. A 2px `foreground` ink under the chosen tab slides to the next on `snap` (transforms only; the first placement and reduce motion land at once). The row is a `tablist`, each tab a `tab` with its selected state, and keyboard focus shows the `Press` ring. On web the chosen tab (the first when none is chosen) is the row's one Tab stop, and Left, Right, Home and End move focus and choose the tab (`tabStep`, wrapping at the ends).
+- **Reviews count:** the number of **To review** PRs I can act on (all design reviews; code reviews except my own PRs in a repository with no approve comment). It is a `CountBadge` (caption 11/600, `foreground` fill, `surface0` text, radius pill) that pops on `pop` only when the number changes while it is shown (not on mount, not when it appears from or drops to 0, never under reduce motion). Hidden at 0.
+- **View switch:** the view state changes on press; the incoming view then enters with opacity and a 16px `translateX` on `flow` from the side of the chosen tab (`viewDirection`: from the right when the new tab is to the right of the old one). The settings page, which is not a tab, only fades in. Enter-only: the old view is gone at once, so a heavy board never renders twice. Under reduce motion the view lands at once.
+- **Why Settings is a button, not a tab:** Settings is visited once and the boards daily, so a peer tab would give a rare action the same weight as the boards.
 - **Not configured:** the toolbar is hidden and onboarding fills the screen (2.4.1).
 
 ### 2.2 Tasks
@@ -346,7 +345,7 @@ The state icon on the card repeats the column's, so a card still tells its state
 1. Press Move. A host `Modal` opens titled `Move #214`. On compact it presents as a bottom sheet (assumed; see section 5).
 2. The body lists every column in board order as full-width rows, min height 44 (48 on compact), 14/500 `foreground`.
 3. The row of the card's state is `foregroundMuted`, has a trailing `Check` icon, `accessibilityState={{ selected: true, disabled: true }}`, and does nothing on press. A row the state machine does not allow from the card's state (`canMoveTo`, [states.md](../workflow/spec/states.md) section 1) is `foregroundMuted` and disabled the same way, without the check. A `PendingDesign` card has no checked row: it can move to `Working`, the column it shows in (the design accepted, or feedback), though a drop on that column is no move.
-4. Choosing a row closes the modal at once and runs the same optimistic move as a drop.
+4. Choosing a row closes the modal at once and runs the same optimistic move as a drop. The card travels to its new place on `glide` (3), and the wide board scrolls sideways to the column on `flow` when it is off screen.
 5. Escape, the scrim, and the host close button dismiss it. Focus returns to the Move control.
 
 There is no "Cancel" row; the host close is enough.
@@ -355,10 +354,10 @@ There is no "Cancel" row; the host close is enough.
 
 | Phase | Visual |
 | --- | --- |
-| Pick up (`dragstart`) | The source card drops to opacity 0.4 and stays in place (keeps the gap). The browser draws the drag image; we add none. Cursor: `grab` at rest, `grabbing` while dragging. |
-| Over a valid target (`dragover` on another state column the state machine allows from the card's state) | That column's cell (4px around its cards, radius 12) gets a neutral fill one step off the canvas (the canvas moved 7% towards `foreground`; `surface2` is the canvas itself in a light theme) and a 1px `accent` outline; the outline is always there, transparent, so nothing shifts. A 64px dashed 1px `accent` slot appears at the top of its list (where the card will land). The source column is never highlighted. |
+| Pick up (`dragstart`) | The drag image is taken lifted: the card at scale 1.02 with the lift shadow, set synchronously in the handler (reduce motion: no scale). In the next tick the card goes back to scale 1 and drops to opacity 0.4, and stays in place (keeps the gap). We draw no image of our own. Cursor: `grab` at rest, `grabbing` while dragging. |
+| Over a valid target (`dragover` on another state column the state machine allows from the card's state) | That column's cell (4px around its cards, radius 12) gets a neutral fill one step off the canvas (the canvas moved 7% towards `foreground`; `surface2` is the canvas itself in a light theme) and a 1px `accent` outline; the outline is always there, transparent, so nothing shifts. A 40px dashed 1px `accent` slot opens at the top of its list (where the card will land) on `glide`, and the cards below slide down on `glide`. The fill and outline are one layer behind the cards whose opacity springs on `snap`. The source column is never highlighted. |
 | Over an invalid area, the source column, or a column the state machine does not allow | No highlight; `dropEffect` stays `none`. |
-| Drop | Optimistic: the card leaves the source and appears first in the target, fading in (3). Its meta row shows `Moving…` (12 muted) in place of the Move control until the server answers. The rest of the card is unchanged. |
+| Drop | Optimistic: the card leaves the source and appears in the target, travelling from where it was (3). Its meta row shows `Moving…` (12 muted) in place of the Move control until the server answers. The rest of the card is unchanged. |
 | Success | Nothing extra; the card's new place is the confirmation. A background refetch reconciles order. |
 | Failure | The card returns to its original column (same insert motion). Then `toast.error("Couldn't move #203. Moved back to Working.")`. The toast carries the reason when the server gives one. |
 | Cancel (Esc or drop outside) | `dragend` restores opacity and clears the highlight. |
@@ -611,9 +610,13 @@ When `AccessibilityInfo.isReduceMotionEnabled()` is true (react-native-web maps 
 
 | Trigger | Element | Purpose | Spec |
 | --- | --- | --- | --- |
-| `dragstart` | Source card | Feedback | Opacity 1 → 0.4, 120ms ease-out. Back on `dragend`. |
-| `dragover` target | Column fill, outline, slot | Feedback | Instant (≤100ms). It follows the pointer and must not lag. |
-| Drop, move, or rollback | The card at its new place | Origin | Opacity 0 → 1 and translateY 4 → 0, 160ms ease-out. Reduced: instant. |
+| `dragstart` | Dragged card | Feedback | The drag image is lifted (scale 1.02, lift shadow); the card left in place goes to scale 1 and opacity 0.4, 120ms ease-out. Back on `dragend`. Reduced: no scale. |
+| `dragover` target | Column fill and outline | Feedback | One layer behind the cards, opacity on `snap`. |
+| `dragover` target | Drop slot, cards below it | Origin | The slot opens on `glide` (`useEnter`); the cards below slide down on `glide` (`useCardMotion`). |
+| Drop, Move sheet, Ready, Start now, or rollback | The card | Origin | Wide board: the card is drawn at its old place and springs to the new one on `glide`; the old copy is gone at once. Compact, or the old place off screen: it exits on the exit curve 24px towards the target column's side and enters from the other side. A rollback is the same motion back. Reduced: no translate, opacity still fades. |
+| Cards that stay | Neighbours | Origin | A card whose position changes is drawn where it was and springs to the new one on `glide`; a second change mid-slide continues from where it is drawn. Reduced: instant. |
+| A refresh adds or removes cards | The card | Origin | Added: fades in with a rise of 8px on `glide`; removed: stays until its exit on the exit curve ends, then unmounts. A batch is staggered 60ms per card (`staggerDelay`), the whole batch inside 800ms. Nothing animates on the first load, when another column is picked on compact, or when the window changes between wide and compact. A card removed while its lane is collapsed is dropped, not played later. |
+| Move lands in an off-screen column; a pill is selected | Board scroll, pill row | Origin | One `flow` spring drives `scrollTo` (`useFlowScroll`). Reduced: lands at once. |
 | Press any button | Button | Feedback | `snap` scale 0.97 on press and back (`Press`, section 1.7). No opacity change. Reduced: no scale. |
 | Approve → confirm | Same button | Feedback | Fill and label swap instantly; the color change is the signal. |
 | Approve success | Card | Origin | Opacity 1 → 0 over 120ms ease-in before the refetch moves it. Reduced: instant. |
@@ -622,7 +625,7 @@ When `AccessibilityInfo.isReduceMotionEnabled()` is true (react-native-web maps 
 
 ### Motion tokens and helpers (issue #288)
 
-The vocabulary of "Motion personality" (Design direction) lives in code. `client/motion-tokens.ts` holds the plain values (no `react-native` import, tested in `test/motion.test.ts`); `client/motion.ts` holds the hooks and re-exports the tokens. Surfaces (#289–#300) import from `./motion` and pick a feel; they do not write their own spring numbers. The press row in the table above is already replaced (`Press`); the insert and fade rows are replaced by these feels as each surface issue lands.
+The vocabulary of "Motion personality" (Design direction) lives in code. `client/motion-tokens.ts` holds the plain values (no `react-native` import, tested in `test/motion.test.ts`); `client/motion.ts` holds the hooks and re-exports the tokens. Surfaces (#289–#300) import from `./motion` and pick a feel; they do not write their own spring numbers. The press row in the table above is already replaced (`Press`); the insert and fade rows are replaced by these feels as each surface issue lands (the board's drag, move and list rows by #292).
 
 | Feel | Stiffness / damping | Entry · exit | Use for |
 | --- | --- | --- | --- |
@@ -635,7 +638,14 @@ Entry is `Animated.spring` with the stiffness and damping above (mass 1). Exit i
 
 - `usePressScale(reduceMotion)` returns `{ style, handlers }`: spread `handlers` on a `Pressable`, put `style` on the `Animated.View` inside it. Scale 0.97 on press, `snap` back.
 - `useEnter(visible, { feel = "glide", distance = 8, reduceMotion, appear = false })` returns `{ mounted, style }`. Render the element only while `mounted` is true; it stays mounted until the exit finishes. Opacity and a `translateY` from `distance` px. With `appear`, the entry also plays on mount (otherwise an element that is visible on mount starts shown).
+- A card's slide needs its position change. Native fires `onLayout` for that; react-native-web does not (it fires on size changes only), so on web the card reads its `offsetTop` after every render. The cell's list owns the drop slot's mount state, so the cards render again when the slot opens or closes. A card travelling between columns is raised (`zIndex`, and its column's) until its spring ends, so it is not painted under the columns it crosses.
+- `useCardMotion({ id, leaving, fresh, order, wide, reduceMotion, onGone })` returns `{ bind, onLayout, style }` for one board card: put `bind` (the ref), `onLayout` and `style` on an `Animated.View`. It plays the enter (from the recorded old place on the wide board, else from the move's direction, else a rise), the exit and the slide when its layout y changes.
+- `recordTravel(key, dir)` is called just before a move (and its rollback): it keeps the card's window position and the move's direction (`moveDirection(from, to)`) for 4 seconds, for the card that shows up in the target column.
+- `usePresence(items, keyOf, loading, scope)` returns `{ shown, gone }`: the current cards plus the removed ones kept (leaving) until `gone(key)`. One entry per key, so a card moved and refetched is never shown twice, and a card that returns stops leaving. `mergePresence`, `dropLeaving`, `staggerDelay` and `slideFrom` are the pure parts, tested in `test/motion.test.ts`.
+- `useFlowScroll(reduceMotion)` returns `{ scrollTo(view, x, from), notify(x) }`: scrolls a horizontal ScrollView on `flow`. Call `notify` from the view's `onScroll`: an offset the spring did not just write means the user scrolled, and the spring stops so it never pulls the view back.
 - `useAnimatedNumber(value, reduceMotion)` returns the integer to show; it eases with `pop` (so it may overshoot by one and settle). It drives rendered text, so it uses the JS driver.
+- `useViewEnter(viewKey, order, reduceMotion)` returns an animated style for the view area: when `viewKey` changes it enters with opacity and a `VIEW_SHIFT` (16px) `translateX` on `flow`, from the side `viewDirection(order, from, to)` gives (0 for a key outside `order`, such as the settings page). The first render does not animate.
+- `useCountPop(value, reduceMotion)` returns a scale style that pops from 1.2 on `pop` when `countPops(prev, next, reduceMotion)` says so: the number changed while shown, not on mount, not from or to 0, never under reduce motion.
 - `useReduceMotion()` is the one subscription to `AccessibilityInfo`. `ApmScreen` calls it once and shares it as `useUi().reduceMotion`; `RunningRing`, `Draggable` and any surface read it from there.
 
 **Interruption.** Each helper drives one `Animated.Value`, and a new animation starts from the value's current position (Animated stops the running one), so a press released early or a panel closed mid-entry reverses from where it is and never jumps.
@@ -1157,16 +1167,16 @@ The engine's status panel, specified in [architecture-v2/06](architecture-v2/06-
 
 ### 9.1 Where it lives
 
-- A fourth toolbar segment, **APM**, after Stats. It opens the panel on the repository last shown (the first one at first), with a repository picker as in Stats (8.2).
-- The lane header's chip is the **engine chip** (9.2); pressing it opens the panel on that repository, Status tab.
+- A fourth toolbar tab, **APM**, after Stats. It opens the panel on the repository last shown (the first one at first), with a repository picker as in Stats (8.2).
+- The **engine chip** (9.2) sits in the toolbar with one repository, and in each lane header with several; pressing it opens the panel on that repository, Status tab.
 - Tabs `Status | Settings` as a segmented control under the toolbar (32 high, hit area 44 on touch). The board's gear is labeled **Board settings** so it cannot be confused with the Settings tab, which holds the repository's run configuration on this host.
 - Wide: max width 1120; Status has a flexible main column (Waits on you, Runs, Promoted from Backlog) and a 340 px side column (Engine, Capacity, Providers, Runtime, Overseer, Recent activity), 20 px apart. The engine error and failed preflight checks are banners above both columns. Compact: one column, Waits on you first, then Engine, then the rest; Runs as two-line rows; the confirm and override dialogs are bottom sheets.
 
 ### 9.2 The engine chip
 
-One outlined pressable (1px `border`, radius 6, 28 high, 32 on compact, `surface0`): `[icon] State · profile | N runs · M wait`.
+One outlined pill (a `Press`, 1px `border`, `radius.pill`, 28 high, 32 on compact, `surface0`): `[dot] State · profile | N runs · M wait`. In the toolbar on compact it is the dot alone.
 
-- **State:** icon at 14 and word at 12/600 in the state's color, from the same rules as the panel header (9.3): Running (`Activity`, success), Paused (`CirclePause`, warning), Paused (quota) (`CirclePause`, warning), Stopped (`CircleStop`, muted), Error (`AlertCircle`, danger), Overseer missing (`UserX`, warning), Not set up (`CircleHelp`, muted).
+- **State:** an 8px dot and the word at 12/600 in the state's color, from the same rules as the panel header (9.3): Running (success), Paused (warning), Paused (quota) (warning), Stopped (muted), Error (danger), Overseer missing (warning), Not set up (muted).
 - **Profile** (wide only), 12/500 muted.
 - **Counts:** runs that are queued, starting, running or waiting, then the items in Waits on you in `statusDanger` text (left out at 0).
 - Loading: a `surface2` block. Unreadable: `Status unavailable` with `AlertCircle`, muted, still pressable. The lane and its cards never depend on it.

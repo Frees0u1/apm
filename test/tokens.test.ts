@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { lift, radius, space, type } from "../client/tokens.ts";
+import { lift, radius, space, tabStep, type } from "../client/tokens.ts";
 
 // docs/design.md "Design direction" and 1.2.
 test("tokens: spacing is a 4-point scale", () => {
@@ -32,4 +32,14 @@ test("tokens: the lift shadow follows surface0", () => {
 test("tokens: an unreadable surface0 gets the dark lift", () => {
   assert.deepEqual(lift("hsl(0 0% 10%)"), lift("#181B1A"));
   assert.deepEqual(lift("rgba(255, 255, 255, 0.9)"), lift("#181B1A"));
+});
+
+test("tabStep: arrows step and wrap, Home and End jump, other keys do nothing", () => {
+  assert.equal(tabStep(4, 0, "ArrowRight"), 1);
+  assert.equal(tabStep(4, 3, "ArrowRight"), 0);
+  assert.equal(tabStep(4, 0, "ArrowLeft"), 3);
+  assert.equal(tabStep(4, 2, "Home"), 0);
+  assert.equal(tabStep(4, 1, "End"), 3);
+  assert.equal(tabStep(4, 1, "Enter"), null);
+  assert.equal(tabStep(0, 0, "ArrowRight"), null);
 });

@@ -112,7 +112,7 @@ export function pickIssue(issues, openNumbers, dependsPattern, catalog) {
   return issues.filter((i) => !waits(i)).sort((a, b) => priority(a, catalog) - priority(b, catalog) || a.number - b.number)[0] || null;
 }
 
-const typeOf = (issue) => issue.type?.name ?? issue.type ?? null;
+export const typeOf = (issue) => issue.type?.name ?? issue.type ?? null;
 
 // Backlog issues the overseer or dispatcher may move to PendingPick on their own, best first. Mechanical: labels,
 // body and the lists below, no judgment. Ranked by priority, then type in `issueTypes` order, then smaller size,
