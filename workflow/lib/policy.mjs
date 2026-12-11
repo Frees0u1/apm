@@ -314,7 +314,7 @@ export function compile(config, role, provider, vars = {}) {
   const wide = allow.filter(isWildcard);
   if (wide.length) problems.push(`allows everything with ${wide.join(", ")}`);
   out.settings = { permissions: { allow, ...(deny.length ? { deny } : {}) } };
-  if (provider !== "agy") problems.push(...validateRules(provider, out.settings));
+  problems.push(...validateRules(provider, out.settings));
   return out;
 }
 
