@@ -109,6 +109,8 @@ export const AGY_APPROVE_WORK_DENY = [
 ];
 // The same merge invariant for agy, in every role's group of the kit's agy settings.
 export const AGY_TIER0_DENY = ["command(gh pr merge)", "command(apm-flow merge)", "command(node bin/apm-flow.mjs merge)"];
+// A path-scoped Write rule (`Write(~/x/**)`); a bare `Write` names the whole tool and stays.
+export const PATH_WRITE_RULE = /^Write\(.+\)$/;
 const TOOL_DENY = { write: ["Edit", "Write", "MultiEdit", "NotebookEdit"], push: bash("git push") };
 
 // agy (Antigravity CLI) rules: action(target); a command rule matches word by word from the start, a regex rule the
@@ -248,9 +250,12 @@ export function compile(config, role, provider, vars = {}) {
   const apmRule = (c) => (provider === "agy" ? `command(apm-flow ${c})` : `Bash(apm-flow ${c}:*)`);
   const allowRaw = [...known.flatMap((c) => table[c] || []), ...apm.allow.filter((c) => provider === "agy" || !BROKER_JUDGED_APM.includes(c)).map(apmRule)];
   const denyRaw = [...(provider === "agy" ? [...AGY_TIER0_DENY, ...(role === "overseer" ? [] : AGY_APPROVE_WORK_DENY)] : TIER0_TOOL_DENY), ...(provider === "agy" ? [] : Object.entries(TOOL_DENY).filter(([c]) => !known.includes(c)).flatMap(([, r]) => r)), ...apm.deny.map(apmRule)];
-  const allow = [...new Set(allowRaw.map((r) => fill(r, vars)).filter(Boolean))];
+  // Claude Code matches every file write (the Write tool included) against Edit(path) rules only: a path-scoped Write(path)
+  // rule never matches and warns at every start (#380). Each one has an Edit(path) twin, so Claude gets only the twin.
+  const kept = (r) => provider !== "claude" || !PATH_WRITE_RULE.test(r);
+  const allow = [...new Set(allowRaw.filter(kept).map((r) => fill(r, vars)).filter(Boolean))];
   const deny = [];
-  for (const r of new Set(denyRaw)) {
+  for (const r of new Set(denyRaw.filter(kept))) {
     const f = fill(r, vars);
     if (f === null) problems.push(`deny rule ${r} has an empty placeholder`);
     else deny.push(f);

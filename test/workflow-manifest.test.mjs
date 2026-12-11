@@ -99,6 +99,19 @@ test("compile: claude and codebuddy get tool allowlists and deny rules from the 
   assert.ok(!compile(noTest, "implementer", "claude", vars).settings.permissions.allow.some((r) => /^Bash\(npm /.test(r)));
 });
 
+test("compile: claude gets no path-scoped Write rule, each keeps its Edit twin; codebuddy keeps both (#380)", () => {
+  const pathWrite = (r) => /^Write\(.+\)$/.test(r);
+  for (const role of POLICY_ROLES) {
+    const claude = compile({}, role, "claude", vars).settings.permissions;
+    const buddy = compile({}, role, "codebuddy", vars).settings.permissions;
+    assert.ok(![...claude.allow, ...claude.deny].some(pathWrite), `${role}: claude has no Write(path) rule`);
+    for (const r of buddy.deny.filter(pathWrite)) assert.ok(claude.deny.includes(`Edit(${r.slice(6)}`), `${role}: claude denies Edit for ${r}`);
+    for (const r of buddy.allow.filter(pathWrite)) assert.ok(claude.allow.includes(`Edit(${r.slice(6)}`), `${role}: claude allows Edit for ${r}`);
+    assert.ok(buddy.deny.includes("Write(**/.git/config)"), `${role}: codebuddy output unchanged`);
+  }
+  assert.ok(compile({}, "verifier", "claude", vars).settings.permissions.deny.includes("Write"), "a bare Write tool deny stays");
+});
+
 test("compile: codex gets sandbox arguments, agy action rules; a profile override changes the result; problems are named", () => {
   assert.deepEqual(compile({}, "planner", "codex", vars).args, ["--sandbox", "read-only"]);
   assert.deepEqual(compile({}, "implementer", "codex", vars).args, ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "-c", 'sandbox_workspace_write.writable_roots=["/r/.git"]']);
