@@ -188,7 +188,7 @@ test("broker: commands the maintainer was asked about and the broker can read (#
     // A loop over literal words is judged as the commands it runs; `cd` into the worktree is a read.
     'for f in a.ts b.ts; do sed -n 1,3p "$f"; done', "for s in 1 2 3; do echo $s; done", "cd client; sed -n 1,3p Apm.tsx",
     // The repository's screenshot script is a local run like the tests (#374).
-    "npm run screenshots", "npm run screenshots -- --out .apm/tmp/before --views tasks --sizes phone",
+    "npm run screenshots", "npm run screenshots -- --ref origin/main --out .apm/tmp/before --views settings", "npm run screenshots -- --out .apm/tmp/before --views tasks --sizes phone",
     // Pure arithmetic expansion runs nothing (#367).
     'for l in 10 20; do sed -n "$((l-6)),$((l+1))p" Apm.tsx; done',
   ];
