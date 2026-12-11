@@ -267,11 +267,20 @@ function spawnsAgent(cmd) {
   return simples(tree).some((s) => runs(s.words).some((w) => SPAWN_AGENT.test(w.join(" ")))) || SPAWN_IN_CODE.test(cmd);
 }
 
+// A provider CLI asked only for its version or help: the bare provider name and exactly one such argument. A path
+// (`./codex`) or a package runner (`npx codex`) is not this form: it may be any binary, or one that is downloaded.
+const PROVIDER_NAME = /^(?:claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)$/;
+// Option forms only: a bare `help` or `version` is a prompt or a directory for most of these CLIs (`claude help`, `opencode help`).
+const PROVIDER_INFO_ARG = /^(?:--version|-V|--help|-h)$/;
+const providerInfoQuery = (words) => words.length === 2 && PROVIDER_NAME.test(words[0]) && PROVIDER_INFO_ARG.test(words[1]);
+
 function classifyPart(part, ctx) {
   // git and gh options that run a command (rebase --exec, alias '!…', core.editor, ...) are judged by that command: a
   // provider is a spawn-agent, anything else is unclassified, so no rule allows it.
   const opts = optionCommands(withoutWrappers(part.words), part.env);
   if (opts.length) return opts.some(spawnsAgent) ? { cap: "spawn-agent" } : null;
+  // `codex --version` starts no agent: a read, as long as the part has nothing else (a redirect, a variable, a substitution, a brace).
+  if (providerInfoQuery(part.words) && !part.env.length && !part.redirects.length && !part.hasSubstitution && !part.hasBrace) return { cap: "read" };
   const writes = fileWrites(part).length > 0;
   if (unsafePart(part, ctx, { treeWrites: true })) return null;
   const git = stripGitGlobals(withoutWrappers(part.words));
@@ -567,7 +576,7 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
   // Agent creation (sub_agent or nested provider CLI spawn-agent) is exempt from unattended-allow.
   const isAgentSpawn = worst?.cap === "spawn-agent" || units.some((u) => u.kind === "sub_agent" || u.cap === "spawn-agent" ||
     (u.kind === "command" && (u.unsafe || u.unparsed) && req.kind === "command" && spawnText(req.command, units)) ||
-    (u.kind === "command" && runs(u.words).some((w) => SPAWN_AGENT.test(w.join(" ")))));
+    (u.kind === "command" && runs(u.words).some((w) => SPAWN_AGENT.test(w.join(" ")) && !(u.c?.cap === "read" && providerInfoQuery(w)))));
   // A spawn the classifier could not name (a substitution) is still denied for a role whose rules deny spawning.
   if (isAgentSpawn && worst?.decision === "pending" && (KIT_RULES[run.role] || []).some((r) => r.match === "spawn-agent" && r.decision === "deny")) {
     return out("deny", "rule:spawn-agent");
