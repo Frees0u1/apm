@@ -9,6 +9,20 @@
 const OPS = ["&&", "||", "|&", "|", ";", "&", "\n"];
 const REDIRECT = /^(\d*|&)(>>?|<)(&\d+|)$/;
 
+// The end index of an arithmetic expansion `$((..))` starting at i, or -1. Pure arithmetic runs nothing: only digits,
+// names, operators and grouping, with no `$`, backtick or `;`, so `$((l-6))` stays a literal word like any other.
+function arithEnd(src, i) {
+  if (!src.startsWith("$((", i)) return -1;
+  let depth = 2;
+  for (let j = i + 3; j < src.length; j++) {
+    if (src[j] === "(") depth++;
+    else if (src[j] === ")") {
+      if (--depth === 1) return src[j + 1] === ")" && /^[\w\s+\-*/%()<>=!&|^~?:,]*$/.test(src.slice(i + 3, j)) ? j + 1 : -1;
+    }
+  }
+  return -1;
+}
+
 // Split a line into words and operators. A word keeps what the shell would pass: quotes removed, escapes resolved.
 function lex(src) {
   const tokens = [];
@@ -31,6 +45,7 @@ function lex(src) {
       add("");
       for (i++; i < src.length && src[i] !== '"'; i++) {
         if (src[i] === "\\" && i + 1 < src.length && '"\\$`\n'.includes(src[i + 1])) add(src[++i] === "\n" ? "" : src[i]);
+        else if (arithEnd(src, i) > 0) { const e = arithEnd(src, i); add(src.slice(i, e + 1)); i = e; }
         else if (src[i] === "`" || (src[i] === "$" && src[i + 1] === "(")) { flags.sub = true; add(src[i]); }
         else add(src[i]);
       }
@@ -39,6 +54,10 @@ function lex(src) {
       if (i + 1 >= src.length) return null;
       if (src[i + 1] !== "\n") add(src[i + 1]);
       i++;
+    } else if (c === "$" && arithEnd(src, i) > 0) {
+      const e = arithEnd(src, i);
+      add(src.slice(i, e + 1));
+      i = e;
     } else if (c === "`" || (c === "$" && (src[i + 1] === "(" || src[i + 1] === "'" || src[i + 1] === '"'))) {
       // `$'..'` and `$"..."` change what the quoted text becomes: no word built from them can be read as written.
       flags.sub = true;

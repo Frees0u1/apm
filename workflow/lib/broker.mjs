@@ -89,7 +89,9 @@ const READ_UNSAFE = /\s(--output\b|--no-index\b|--pre\b|--pre-glob\b|--ext-diff\
 // Whether a word (quotes removed) holds something the shell expands: a backtick, or a `$` before a name, a digit, a
 // special parameter, `{` or `(`. A `$` before anything else stays literal (`grep "^$"`, `sed 's/x$//'`).
 const EXPANDS = /`|\$[A-Za-z_0-9{(@*#?!$-]/;
-const expands = (w) => EXPANDS.test(w);
+// Pure arithmetic `$((l-6))` expands to a number and runs nothing: it counts as the plain word `0`.
+const ARITH = /\$\(\([\w\s+\-*/%()<>=!&|^~?:,]*\)\)/g;
+const expands = (w) => EXPANDS.test(w.replace(ARITH, "0"));
 
 const inside = (file, dir) => {
   if (!dir) return false;
@@ -124,8 +126,10 @@ const TEXT_ONLY = /^(echo|printf|true|which|basename|dirname)\b/;
 // The pattern of a search (`grep -nE "<re>" paths`, `rg`, `git grep`) is text, not a path: the first word that is not an
 // option, or the value of -e.
 const searchPattern = (words) => {
-  const i = /^(grep|rg)$/.test(words[0]) ? 1 : words[0] === "git" && words[1] === "grep" ? 2 : -1;
+  const i = /^(grep|rg|sed)$/.test(words[0]) ? 1 : words[0] === "git" && words[1] === "grep" ? 2 : -1;
   if (i < 0) return -1;
+  // sed's script is text, but `-f` makes the next word a file to read.
+  if (words[0] === "sed" && words.some((w) => /^-[A-Za-z]*f|^--file/.test(w))) return -1;
   for (let j = i; j < words.length; j++) {
     if (words[j] === "--") return j + 1 < words.length ? j + 1 : -1;
     if (words[j] === "-e" || words[j] === "--regexp") return j + 1;

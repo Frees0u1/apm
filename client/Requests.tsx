@@ -14,6 +14,7 @@ import { canAttach, ImageTarget, pickImages, readImages, Thumbnails } from "./im
 import { Banner, Btn, GhBanner, IconButton, InlineError, msg, open, PickRow, Sheet, TABULAR, useUi, type C, Press } from "./kit";
 import { cachedTone, stateFamily } from "./tint";
 import { useNow } from "./useNow";
+import { radius, space, type } from "./tokens";
 
 // The words typed and the images added (web only), kept until they are sent, so closing the sheet by accident or changing
 // the repository loses nothing. The repository is not kept: every new form starts with none selected (6.3).
@@ -819,22 +820,22 @@ export function IssueCardItem({ item, theme }: PluginTimelineItemProps<IssueCard
   const tags = [d.type, d.state, ...d.labels.filter((l) => l !== d.state)].filter((x): x is string => !!x);
   return (
     <Press accessibilityRole={d.url ? "link" : undefined} disabled={!d.url} dim={false} onPress={() => d.url && open(d.url)}
-      style={{ borderWidth: 1, borderColor: c.border, borderRadius: 8, padding: 12, gap: 6, backgroundColor: c.surface1 }}>
+      style={{ borderWidth: 1, borderColor: c.border, borderRadius: radius.card, paddingVertical: space[3], paddingHorizontal: 14, gap: space[2], backgroundColor: c.surface1 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         <Icon name={d.verb === "drafted" ? "FileText" : "CircleCheck"} size={14} color={d.verb === "drafted" ? c.accent : d.verb === "closed" ? c.foregroundMuted : c.statusSuccess} />
-        <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{verbLine(d)}</Text>
+        <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{verbLine(d)}</Text>
       </View>
-      {d.title ? <Text style={{ fontSize: 14, fontWeight: "600", color: c.foreground }}>{d.title}</Text> : null}
+      {d.title ? <Text style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: type.title.fontWeight, color: c.foreground }}>{d.title}</Text> : null}
       {tags.length ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
           {tags.map((t) => (
-            <View key={t} style={{ borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, backgroundColor: c.surface2 }}>
-              <Text style={{ fontSize: 11, fontWeight: "500", color: c.foreground }}>{t}</Text>
+            <View key={t} style={{ height: 20, justifyContent: "center", borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, paddingHorizontal: space[2], backgroundColor: c.surface2 }}>
+              <Text style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: c.foreground }}>{t}</Text>
             </View>
           ))}
         </View>
       ) : null}
-      {d.text ? <Text style={{ fontSize: 12, color: c.foregroundMuted }}>{d.text}</Text> : null}
+      {d.text ? <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{d.text}</Text> : null}
     </Press>
   );
 }
