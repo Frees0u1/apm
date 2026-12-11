@@ -545,5 +545,41 @@ export function webhookScopes(events: string[]): { issues: boolean; prs: boolean
   if (events.length > 0 && events.every((event) => PR_ONLY_EVENTS.has(event))) return { issues: false, prs: true };
   return { issues: true, prs: true };
 }
+// Merges the scopes of webhook bursts that arrive close together into one refresh (client/Screen.tsx). Scopes are
+// OR-ed, never replaced; the flush runs `quietMs` after the last push but never later than `maxMs` after the first, so
+// a delivery shows within about 2 s however busy the repository is. `cancel` drops a pending flush (unmount).
+export type ScopeMerger = { push(scopes: { issues: boolean; prs: boolean }): void; cancel(): void };
+export type MergerTimers = { set(fn: () => void, ms: number): unknown; clear(handle: unknown): void; now(): number };
+const realTimers: MergerTimers = { set: (fn, ms) => setTimeout(fn, ms), clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>), now: () => Date.now() };
+export function createScopeMerger(
+  flush: (scopes: { issues: boolean; prs: boolean }) => void,
+  opts: { quietMs?: number; maxMs?: number; timers?: MergerTimers } = {},
+): ScopeMerger {
+  const quietMs = opts.quietMs ?? 1000;
+  const maxMs = opts.maxMs ?? 2000;
+  const timers = opts.timers ?? realTimers;
+  let pending: { issues: boolean; prs: boolean } | null = null;
+  let first = 0;
+  let handle: unknown = null;
+  const run = () => {
+    handle = null;
+    const scopes = pending;
+    pending = null;
+    if (scopes) flush(scopes);
+  };
+  return {
+    push(scopes) {
+      const now = timers.now();
+      if (pending) { pending = { issues: pending.issues || scopes.issues, prs: pending.prs || scopes.prs }; if (handle !== null) timers.clear(handle); }
+      else { pending = { ...scopes }; first = now; }
+      handle = timers.set(run, Math.max(0, Math.min(quietMs, first + maxMs - now)));
+    },
+    cancel() {
+      if (handle !== null) timers.clear(handle);
+      handle = null;
+      pending = null;
+    },
+  };
+}
 // Refreshes the Requests list and syncs submitted issues' type, GitHub status and APM state from GitHub.
 export const refreshRequests = defineRpc({ name: "apm.requests.refresh", input: z.object({}), output: z.object({ ok: z.literal(true) }) });

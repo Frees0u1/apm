@@ -11,7 +11,7 @@ import {
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_WINDOW, columnOf, commentIssue, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, moveIssue, prSummary, repoName,
+  acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, moveIssue, prSummary, repoName,
   repoFormats, repoWorkflows, requestProviders, runGet, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, webhookDirty, webhookNewSecret, webhookScopes, webhookSetupCommand, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type RepoEngineSnapshot, type Settings, type StatsWindow,
 } from "../shared/contracts";
 import { alreadyRunningDescription, waitForRunAgent, type AlreadyRunningTarget } from "./startWorkFlow";
@@ -34,18 +34,21 @@ type ConfigData = { settings: Settings; user: string | null; error: string | nul
 const REFRESH_MS = 60_000;
 // While the webhook listener is up the lists are refetched on each delivery; polling only catches a missed one.
 const LIVE_REFRESH_MS = 10 * 60_000;
+// A list fetched this recently is reused when a view mounts or the window gains focus; webhook deliveries, mutations and
+// the Refresh button invalidate the query and still refetch.
+const LIST_STALE_MS = 30_000;
 const LiveContext = createContext(false);
 const useRefreshMs = () => (useContext(LiveContext) ? LIVE_REFRESH_MS : REFRESH_MS);
 
 function useIssues() {
   const list = useRpc(boardIssues);
   const ms = useRefreshMs();
-  return useQuery({ queryKey: ["apm", "issues"], queryFn: () => list({}), refetchInterval: ms });
+  return useQuery({ queryKey: ["apm", "issues"], queryFn: () => list({}), refetchInterval: ms, staleTime: LIST_STALE_MS });
 }
 function usePrs(enabled = true, ms?: number) {
   const list = useRpc(boardPrs);
   const every = useRefreshMs();
-  return useQuery({ queryKey: ["apm", "prs"], queryFn: () => list({}), refetchInterval: ms ?? every, enabled });
+  return useQuery({ queryKey: ["apm", "prs"], queryFn: () => list({}), refetchInterval: ms ?? every, staleTime: LIST_STALE_MS, enabled });
 }
 
 // One-time import of the pre-0.2.0 settings file. Runs once per host; legacyImported stops it for good.
@@ -125,16 +128,19 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   // lists the burst's events can change (an issue-only burst skips the PR lists, a check-only burst the issue list).
   const [live, setLive] = useState(false);
   const lastChangeVersion = useRef<number | null>(null);
+  // Bursts more than the server's coalescing window apart are merged again here into one refetch per list. A fetch
+  // already running (a poll, say) is restarted, never reused: it may have read GitHub before the delivery.
+  const merger = useMemo(() => createScopeMerger((scopes) => {
+    if (scopes.issues) void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
+    if (scopes.prs) {
+      void qc.invalidateQueries({ queryKey: ["apm", "prs"] });
+      void qc.invalidateQueries({ queryKey: ["apm", "summary"] });
+    }
+  }), [qc]);
+  useEffect(() => () => merger.cancel(), [merger]);
   useSubscription(boardChanges, {}, (event) => {
     setLive(event.live);
-    if (lastChangeVersion.current !== null && event.version > lastChangeVersion.current) {
-      const scopes = webhookScopes(event.events);
-      if (scopes.issues) void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
-      if (scopes.prs) {
-        void qc.invalidateQueries({ queryKey: ["apm", "prs"] });
-        void qc.invalidateQueries({ queryKey: ["apm", "summary"] });
-      }
-    }
+    if (lastChangeVersion.current !== null && event.version > lastChangeVersion.current) merger.push(webhookScopes(event.events));
     lastChangeVersion.current = event.version;
   });
   const prs = usePrs(configured, live ? LIVE_REFRESH_MS : REFRESH_MS);
@@ -200,7 +206,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
             : view === "tasks" ? <TaskBoard picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} />
             : view === "stats" ? <StatsView repos={repos} window={statsWindow} onWindow={setStatsWindow} repo={statsRepo} onRepo={setStatsRepo} onOpenSettings={() => setSettingsOpen(true)} />
             : view === "apm" ? <ApmView repos={repos} repo={repos.includes(apmRepo) ? apmRepo : repos[0]} onRepo={setApmRepo} tab={apmTab} onTab={setApmTab} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} onOpenReviews={() => setView("reviews")} />
-            : <ReviewBoard picked={picked.reviews} onPick={pick} openAgent={openAgent} />}
+            : <ReviewBoard q={prs} picked={picked.reviews} onPick={pick} openAgent={openAgent} />}
           </FocusPrContext.Provider>
           </OpenApmContext.Provider>
           </ReposContext.Provider>
@@ -947,8 +953,7 @@ const VERDICTS = {
 } as const;
 // Code reviews only: a design review (a draft, or an accepted design still labeled PendingDesign) has no verdict.
 const verdictShown = (pr: Pr) => !pr.draft && pr.state !== "PendingDesign" && (pr.column === "review" || pr.column === "revise");
-function ReviewBoard({ picked, onPick, openAgent }: { picked?: string; onPick(k: string): void; openAgent?: (agentId: string) => void }) {
-  const q = usePrs();
+function ReviewBoard({ q, picked, onPick, openAgent }: { q: ReturnType<typeof usePrs>; picked?: string; onPick(k: string): void; openAgent?: (agentId: string) => void }) {
   const prs = q.data?.prs ?? NO_PRS;
   return (
     <AgentsProvider items={prs} overseers={q.data?.overseers ?? NO_OVERSEERS} openAgent={openAgent}>
