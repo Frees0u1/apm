@@ -414,6 +414,21 @@ test("broker: Tier 0 invariants hold over grants and rules; configured rules sit
     assert.equal(ask("verifier", bash(cmd)).decision, "deny", cmd);
     assert.equal(decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: bash(cmd), ctx: { ...ctx, unattended: true } }).decision, "pending", cmd);
   }
+  // A provider name inside quoted text is data, not a spawn: unattended-allow approves it. A real spawn hidden in a
+  // wrapper, a substitution or a quoted command word still waits (implementer) or is denied (verifier).
+  const unattendedDecision = (role, cmd) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: { ...ctx, unattended: true } }).decision;
+  for (const cmd of [
+    `sed -i 's/old/setup and overseer are new for agy (#433)./' docs/a.md`,
+    `git commit -m "fix codex quota"`,
+    `gh issue comment 1 --body "ask claude later"`,
+    `sed -i "s/a/note: claude is a provider/" docs/a.md`,
+  ]) assert.equal(unattendedDecision("implementer", cmd), "approve", cmd);
+  for (const cmd of [`sh -c "agy chat"`, `git commit -m "$(claude -p hi)"`, `git commit -m "\`claude -p hi\`"`, `find . -exec "claude" -p hi \\;`]) {
+    // Tier 0 may deny a wrapped line outright (sh -c); either way unattended-allow never approves it.
+    assert.notEqual(unattendedDecision("implementer", cmd), "approve", cmd);
+    assert.equal(unattendedDecision("verifier", cmd), "deny", cmd);
+  }
+  for (const cmd of [`git commit -m "$(claude -p hi)"`, `find . -exec "claude" -p hi \\;`]) assert.equal(unattendedDecision("implementer", cmd), "pending", cmd);
   // A configured rule widens (npm view) or tightens (git-push) a kit rule without dropping the rest.
   const withRules = (role, rules, cmd) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: { ...ctx, rules } });
   assert.equal(withRules("implementer", [{ match: "command npm view *", decision: "allow" }], "npm view react version").decision, "approve");

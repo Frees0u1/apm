@@ -28,6 +28,45 @@ const SPAWN_AGENT = /^(?:(?:npx|bunx|pnpm\s+dlx|yarn\s+dlx)(?:\s+-[^\s]+(?:\s+[^
 // The same names anywhere in a line the parser could not read (a substitution, an unknown wrapper): only used there,
 // so a read command searching for the word is not mistaken for a spawn.
 const SPAWN_AGENT_TEXT = /(?:^|[\s;&|(`])(?:\S*\/)?(claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)(?=$|[\s);&|`])/;
+
+// The line without quoted text, which is data (a sed replacement, a commit message), not a command word: single-quoted
+// text goes, and double-quoted text keeps only its `$(..)` and backtick parts, which run. An unterminated quote is kept.
+export function unquoted(line) {
+  let out = "";
+  let i = 0;
+  while (i < line.length) {
+    const c = line[i];
+    if (c === "\\") { out += line.slice(i, i + 2); i += 2; continue; }
+    if (c === "'") {
+      const end = line.indexOf("'", i + 1);
+      if (end < 0) { out += line.slice(i); break; }
+      out += " "; i = end + 1; continue;
+    }
+    if (c !== '"') { out += c; i++; continue; }
+    let j = i + 1;
+    let kept = "";
+    while (j < line.length && line[j] !== '"') {
+      if (line[j] === "\\") { j += 2; continue; }
+      if (line.startsWith("$(", j)) {
+        let depth = 0;
+        const from = j;
+        for (; j < line.length; j++) {
+          if (line[j] === "(") depth++;
+          else if (line[j] === ")" && --depth === 0) { j++; break; }
+        }
+        kept += ` ${line.slice(from, j)} `;
+      } else if (line[j] === "`") {
+        const end = line.indexOf("`", j + 1);
+        const stop = end < 0 ? line.length : end + 1;
+        kept += ` ${line.slice(j, stop)} `;
+        j = stop;
+      } else j++;
+    }
+    if (j >= line.length) { out += line.slice(i); break; }
+    out += ` ${kept} `; i = j + 1;
+  }
+  return out;
+}
 const CLASSIFIERS = [
   [/^git (status|diff|log|show|rev-parse|merge-base|ls-files|ls-tree|ls-remote|diff-tree|blame|describe|cat-file|grep|rev-list|for-each-ref|name-rev|shortlog)\b/, "read"],
   // reflog reads unless it expires or deletes; branch, tag and worktree only in their listing forms.
@@ -402,7 +441,7 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
     // "gh pr merge") only keeps the line from passing as local, so it waits for the maintainer as before.
     const inv = invariant(whole, run.role, ctx);
     if (inv === "credentials") return out("deny", "invariant:credentials", { tier: 0 });
-    if (inv || SPAWN_AGENT_TEXT.test(req.command) || SPAWN_IN_CODE.test(req.command)) for (const u of units) if (u.local) Object.assign(u, { local: false, cap: u.c?.cap, unsafe: true });
+    if (inv || SPAWN_AGENT_TEXT.test(unquoted(req.command)) || SPAWN_IN_CODE.test(req.command)) for (const u of units) if (u.local) Object.assign(u, { local: false, cap: u.c?.cap, unsafe: true });
   }
   // Leaving plan mode only hands the plan back to the user: no side effect, allowed for every role.
   if (req.kind === "other" && req.subject === "plan: ExitPlanMode") return out("approve", "kit:exit-plan-mode");
@@ -423,7 +462,8 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
   // An unattended-allow entry settles what would wait for the maintainer; a deny (Tier 0, a rule, a manifest) never yields.
   // Agent creation (sub_agent or nested provider CLI spawn-agent) is exempt from unattended-allow.
   const isAgentSpawn = worst?.cap === "spawn-agent" || units.some((u) => u.kind === "sub_agent" || u.cap === "spawn-agent" ||
-    (u.kind === "command" && (u.unsafe || u.unparsed) && SPAWN_AGENT_TEXT.test(u.cmd || "")) ||
+    (u.kind === "command" && (u.unsafe || u.unparsed) && req.kind === "command" &&
+      (SPAWN_AGENT_TEXT.test(unquoted(req.command)) || SPAWN_IN_CODE.test(req.command))) ||
     (u.kind === "command" && runs(u.words).some((w) => SPAWN_AGENT.test(w.join(" ")))));
   // A spawn the classifier could not name (a substitution) is still denied for a role whose rules deny spawning.
   if (isAgentSpawn && worst?.decision === "pending" && (KIT_RULES[run.role] || []).some((r) => r.match === "spawn-agent" && r.decision === "deny")) {
