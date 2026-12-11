@@ -347,10 +347,67 @@ function resolve(part, ctx, scope, extras, depth, vars, free) {
   return p;
 }
 
+// `<producer> | xargs [-I{}] sh -c '<script>' [name]`. The producer lists worktree paths only (`git ls-files`, `ls`,
+// `grep -l`, `rg -l`, `rg --files`, every path word in the worktree); the script is a single-quoted word whose placeholder
+// (the -I string, else `$1`/`$@` inside double quotes) stands for one such path. Returns the commands the script runs, written
+// out with a worktree path for the placeholder, or null for any other form (the line then keeps today's decision). The
+// caller needs every returned part to be a read; the xargs stage itself is a local command for a writer only, because the
+// file names it substitutes become script text.
+const XARGS_ITEM = "xargs-item";
+const LISTS_PATHS = /^(?:grep|rg)$/;
+function listsTreePaths(p, ctx) {
+  if (!isReadPart(p, ctx) || p.hasSubstitution || p.env.length || p.redirects.length) return false;
+  const git = stripGitGlobals(p.words);
+  if (!git || git.dir) return false;
+  const w = git.words;
+  const opts = w.slice(1).filter((x) => x.startsWith("-"));
+  const lists = (w[0] === "git" && w[1] === "ls-files") ||
+    (w[0] === "ls" && optionless(opts, /^-[1AdrtSU]+$/)) ||
+    (LISTS_PATHS.test(w[0]) && opts.some((x) => /^-[A-Za-z]*l[A-Za-z]*$/.test(x) || x === "--files-with-matches" || (w[0] === "rg" && x === "--files")));
+  return lists && pathWords(w.join(" "), w).every((x) => treePath(x, ctx));
+}
+function xargsScript(command, top, ctx, depth) {
+  if (depth >= 3 || top.length !== 2) return null;
+  const [producer, x] = top;
+  if (x.words[0] !== "xargs" || x.env.length || x.redirects.length || x.hasSubstitution || x.hasBrace || x.subs.length) return null;
+  if (!listsTreePaths(producer, ctx)) return null;
+  let repl = null;
+  let i = 1;
+  for (; i < x.words.length; i++) {
+    const w = x.words[i];
+    if (w === "-I" && x.words[i + 1] != null) repl = x.words[++i];
+    else if (/^-I./.test(w)) repl = w.slice(2);
+    else if (w === "--replace") repl = "{}";
+    else if (w.startsWith("--replace=")) repl = w.slice(10);
+    else if (w === "-r" || w === "--no-run-if-empty") continue;
+    else break;
+  }
+  const [shell, dashC, script, ...rest] = x.words.slice(i);
+  if (!/^(?:sh|bash)$/.test(shell ?? "") || dashC !== "-c" || script == null) return null;
+  // The script must be the single-quoted text of the line: a double-quoted one is expanded by the shell before xargs runs it.
+  if (!command.includes(`'${script}'`)) return null;
+  let text;
+  if (repl != null) {
+    if (!/^[^\s'"$`\\]+$/.test(repl) || rest.length) return null;
+    text = script.split(repl).join(XARGS_ITEM);
+  } else {
+    // `sh -c '<script>' name`: the paths arrive as $1…, so every reference must sit in double quotes.
+    if (rest.length !== 1 || !/^[\w.-]+$/.test(rest[0])) return null;
+    const ref = /\$(?:\{[1-9@*]\}|[1-9@*])/g;
+    if ([...script.matchAll(ref)].some((m) => !inDoubleQuotes(script, m.index))) return null;
+    text = script.replace(ref, XARGS_ITEM);
+  }
+  const inner = prepare(text, ctx, new Map(), depth + 1);
+  if (!inner) return null;
+  const all = [...inner.parts, ...inner.extras];
+  return all.length && all.every((p) => isReadPart(p, ctx)) ? all : null;
+}
+
 // The parts of a command line (a loop written out, substitutions resolved) and, in `extras`, the inner commands of its
 // substitutions; null when the line cannot be read.
 function prepare(command, ctx, scope = new Map(), depth = 0) {
-  const tree = parseCommand(expandLoop(command, ctx) ?? command);
+  const line = expandLoop(command, ctx) ?? command;
+  const tree = parseCommand(line);
   if (!tree) return null;
   const own = new Map(scope);
   const extras = [];
@@ -366,7 +423,14 @@ function prepare(command, ctx, scope = new Map(), depth = 0) {
   if (!vars) own.clear();
   // No part may name the variable other than as `$B` or `${B}`: `read B`, `mapfile B`, `B+=x`, `$((B=5))` assign it too.
   const free = (name) => !top.some((p) => [...p.words, ...p.env.map((e) => e.value)].some((w) => new RegExp(`\\b${name}\\b`).test(w.replace(REF, (m, a, b) => ((a ?? b) === name ? "" : m)))));
-  return { tree, parts: top.map((p) => resolve(p, ctx, own, extras, depth, vars, free)), extras };
+  const parts = top.map((p) => resolve(p, ctx, own, extras, depth, vars, free));
+  // A pipeline into `xargs sh -c` whose script is all reads: its commands are judged as units, and the xargs stage is marked.
+  const script = tree.kind === "pipeline" && tree.ops.length === 1 && tree.ops[0] === "|" ? xargsScript(line, top, ctx, depth) : null;
+  if (script) {
+    extras.push(...script);
+    parts[1] = { ...parts[1], xargsOk: true };
+  }
+  return { tree, parts, extras };
 }
 
 // Variables that change how code is loaded or which program runs: a `NAME=value` in front of a command never keeps the
@@ -461,9 +525,26 @@ function sedPrint(words) {
   return quiet && script !== null && !expands(script.replace(ARITH, "0")) && SED_PRINT.test(script.replace(ARITH, "0"));
 }
 
+// `[ … ]` and `test …` only compare text or look at a file: a read. A string operand may expand (`"$n" != 0`); the operand
+// of a file test (`-f`, `-d`, …) is a path and must be readable. The file-comparing forms (-nt, -ot, -ef) are not here.
+const FILE_TESTS = /^-[bcdefghLkpOGrsSuwxN]$/;
+const TEST_TEXT_OPS = /^(?:!|-a|-o|-z|-n|=|==|!=|<|>|-eq|-ne|-lt|-le|-gt|-ge)$/;
+function testRead(words, ctx) {
+  const args = words[0] === "[" ? (words.at(-1) === "]" ? words.slice(1, -1) : null) : words.slice(1);
+  if (!args) return null;
+  for (let i = 0; i < args.length; i++) {
+    const w = args[i];
+    if (FILE_TESTS.test(w)) {
+      if (i + 1 >= args.length || !readable(args[++i], ctx)) return null;
+    } else if (/^-(?:nt|ot|ef|[A-Za-z])$/.test(w) && !TEST_TEXT_OPS.test(w)) return null;
+  }
+  return { cap: "read" };
+}
+
 function classifyWords(cmd, ctx, words = null) {
   const apm = apmFlowCommand(cmd);
   if (apm) return { apm: lookup(apm[0], apm[1]), name: apm.filter(Boolean).join(" ") };
+  if (words && (words[0] === "[" || words[0] === "test")) return testRead(words, ctx);
   // commands.test, commands.setup and every configured check (config `checks`): the command itself or with arguments.
   const configured = [ctx.commands?.test, ctx.commands?.setup, ...(ctx.checks && typeof ctx.checks === "object" && !Array.isArray(ctx.checks) ? Object.values(ctx.checks) : [])];
   for (const c of configured) if (typeof c === "string" && c && (cmd === c || cmd.startsWith(`${c} `))) return { cap: "test" };
@@ -680,7 +761,7 @@ export function unitsOf(req, ctx) {
       const media = !bad && !!dirs.scratch && args.length > 0 && (["mkdir", "rm"].includes(words[0]) ? args.every(inScratch) : ["cp", "mv"].includes(words[0]) && inScratch(args.at(-1)) && args.slice(0, -1).every((w) => readable(w, ctx)));
       const opts = optionCommands(withoutWrappers(part.words), part.env);
       // The whole-line text scans below read the raw line, which does not show the words a brace word expands to.
-      const local = !c && !media && !part.braced && !opts.length && isLocal(part, withoutWrappers(part.words), ctx);
+      const local = !c && !media && !part.braced && !opts.length && ((!!part.xargsOk && !!ctx.worktree && !ctx.leaves) || isLocal(part, withoutWrappers(part.words), ctx));
       const outside = !bad && !!git && !c && !local && !media && !opts.length && outsideRead(withoutWrappers(words), ctx);
       return { kind: "command", escapes: !ctx.worktree || escapes(part, ctx), words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), envCmds: optionCommands([], part.env), rawScan: opts.includes(UNREADABLE_COMMAND), unsafe: (bad || !git || opts.length > 0) && !local };
     });

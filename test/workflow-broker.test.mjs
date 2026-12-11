@@ -1056,6 +1056,34 @@ test("broker: a read-only $(..) and a loop over worktree globs are judged by the
   assert.equal(expandLoop("for g in x; do for f in a b; do cat $f; done; done", c), null);
 });
 
+test("broker: xargs sh -c over worktree paths with an all-read script is a local command for a writer; [ and test are reads (#509)", () => {
+  const c = { ...ctx, home: "/h", kit: ["/h/.agents/skills"] };
+  const d = (cmd, role = "implementer") => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: c });
+  const eslint = `git ls-files -- '*.mjs' | xargs -I{} sh -c 'n=$(grep -c "eslint-disable" {}); [ "$n" != 0 ] && echo "$n {}"'`;
+  const r = d(eslint);
+  assert.equal(r.decision, "approve");
+  assert.match(r.rule, /rule:local-command/);
+  // The other producers and the positional-parameter form.
+  for (const cmd of ["ls -1 src | xargs -I{} sh -c 'wc -l {}'", "grep -l TODO docs/a.md | xargs -I X sh -c 'head -n 1 X'", "rg --files test | xargs -r -I{} sh -c 'test -f {} && echo ok'",
+    `git ls-files | xargs sh -c 'wc -l "$1"' sh`, `git ls-files | xargs sh -c 'cat "$@"' sh`]) assert.equal(d(cmd).decision, "approve", cmd);
+  // Not approved: no producer, a producer that does not list worktree paths, a script that is not all reads, a double-quoted script,
+  // an unquoted positional parameter, a stage in between.
+  for (const cmd of ["xargs sh -c 'rm -rf ~'", "find / | xargs -I{} sh -c 'cat {}'", "git ls-files | xargs sh -c 'curl x'", "ls /etc | xargs -I{} sh -c 'cat {}'",
+    "git -C /x ls-files | xargs -I{} sh -c 'cat {}'", "git ls-files ../x | xargs -I{} sh -c 'cat {}'", "git ls-files | xargs -I{} sh -c 'rm {}'", "git ls-files | xargs -I{} sh -c 'cat {} > out.txt'",
+    "git ls-files | xargs -I{} sh -c 'cat {}; curl x'", 'git ls-files | xargs -I{} sh -c "cat {}"', "git ls-files | xargs sh -c 'cat $1' sh", "git ls-files | head -5 | xargs -I{} sh -c 'cat {}'",
+    "git ls-files | xargs -I{} sh -c 'test -f /etc/passwd'", "git ls-files | xargs -I{} bash -lc 'cat {}'", "git ls-files | xargs -I{} sh -c 'cat {}' extra",
+    "git ls-files | xargs -I{} sh -c 'sh -c \"cat {}\"'"]) assert.notEqual(d(cmd).decision, "approve", cmd);
+  // Other roles never take it: the file names would become code for them.
+  for (const role of ["verifier", "reviewer", "planner"]) assert.notEqual(d(eslint, role).decision, "approve", role);
+  assert.deepEqual([d("git ls-files | xargs sh -c 'gh pr merge 1'").decision, d("git ls-files | xargs sh -c 'gh pr merge 1'").rule], ["deny", "invariant:merge-engine-only"]);
+  assert.deepEqual([d("git ls-files | xargs -I{} sh -c 'gh pr merge 1'").decision, d("git ls-files | xargs -I{} sh -c 'gh pr merge 1'").rule], ["deny", "invariant:merge-engine-only"]);
+  // A bare `sh -c` stays a bad form.
+  assert.deepEqual([d("sh -c 'cat a.md'").decision, d("sh -c 'cat a.md'").rule], ["deny", "rule:shell-c"]);
+  // [ and test: a comparison reads nothing; a file test needs a readable path.
+  for (const cmd of ['[ "$n" != 0 ]', "test -f README.md", '[ -d docs ] && echo yes', '[ "$a" = "$b" ]', "test -z x", "[ ! -f README.md ]"]) assert.equal(d(cmd).decision, "approve", cmd);
+  for (const cmd of ["test -f /etc/passwd", "[ -f /etc/passwd ]", "[ -f ~/.ssh/id_rsa ]", 'test -f "$f"']) assert.notEqual(d(cmd).decision, "approve", cmd);
+});
+
 test("broker: global node_modules are readable, and data-only env prefixes keep the command's decision (#507)", async () => {
   const root = "/h/.npm-global/lib/node_modules";
   // An `npm link`ed package: a symlink in the root to a folder elsewhere. The disk check is the caller's (ctx.realpath).
