@@ -17,6 +17,7 @@ import { createRun, newRun, readRun, transition, updateRun } from "../workflow/l
 import { formatPromotion, recentPromotions } from "../workflow/lib/engine/cli.mjs";
 import { appendEvent, readEvents, writeJson } from "../workflow/lib/engine/store.mjs";
 import { readQueue } from "../workflow/lib/engine/tick.mjs";
+import { postEvent } from "../workflow/lib/engine/implementers.mjs";
 
 const T0 = Date.parse("2026-12-06T10:00:00Z");
 const bash = (command, id) => ({ id, provider: "codebuddy", name: "Bash", kind: "tool", input: { command } });
@@ -295,6 +296,18 @@ test("panel: recent Backlog promotions appear in panelState and formatPromotion 
   const recent = recentPromotions(dir, T0);
   assert.equal(recent.length, 1);
   assert.match(formatPromotion(recent[0], T0), /#152 Add export · Priority:P1, Bug, Size:S · claude: 5h 42%/);
+});
+
+test("panel: relays are the relayed implementer events of the last 24 h, newest first (#499)", (t) => {
+  const { dir, store, config } = setup(t);
+  const relayed = (issue, text, at) => postEvent(dir, issue, { key: `relay:${issue}@${at}`, kind: "revise", source: "maintainer", relayed: true, relayedBy: "maintainer:ann", origin: "maintainer", text }, at);
+  postEvent(dir, 7, { key: "seed", kind: "implement", source: "engine", text: "go" }, T0 - 3600_000);
+  relayed(8, "too old", T0 - 25 * 3600_000);
+  relayed(7, "first", T0 - 120_000);
+  relayed(9, "line one\nline two", T0 - 60_000);
+  const p = panelState({ config, dir, store, now: T0 });
+  assert.deepEqual(p.relays.map((r) => r.issue), [9, 7]);
+  assert.deepEqual(p.relays[0], { at: new Date(T0 - 60_000).toISOString(), issue: 9, relayedBy: "maintainer:ann", origin: "maintainer", text: "line one line two" });
 });
 
 test("panel: mergeQueue is the record plus the PRs merged in the last 15 minutes; null without a record (#409)", (t) => {

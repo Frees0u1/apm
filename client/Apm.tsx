@@ -9,9 +9,10 @@ import { Animated, Pressable, Text, View } from "react-native";
 import {
   ago, apmView, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, needsAttention,
   MERGE_STAGE, mergeMeta, shortSha, overseerStart, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
-  runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type Narrative, type Promotion, type ProviderBlock, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry, type WatchFact,
+  runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type Narrative, type ProviderBlock, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry, type WatchFact,
 } from "../shared/contracts";
 import { RunningRing } from "./Agents";
+import { Promotions, Relays } from "./ApmFeeds";
 import { exitMs, meterFraction, useAnimatedNumber, useAnimatedValue, useMeter, usePresence, useRowMotion } from "./motion";
 import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Segmented, Sheet, TABULAR, useUi, type C, Press, Skeleton } from "./kit";
 import { cachedTone, stateFamily } from "./tint";
@@ -218,7 +219,7 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   const lost = status.state.status === "error" && !status.data;
   const queue = <MergeQueuePanel repo={p.repo} inbox={box.data} />;
   const runsPanel = <Runs data={runs.data?.runs ?? null} me={me} onOpen={setSheet} />;
-  const promoted = <Promotions repo={p.repo} items={status.data?.panel?.promotions ?? null} />;
+  const promoted = <><Promotions repo={p.repo} items={status.data?.panel?.promotions ?? null} /><Relays repo={p.repo} items={status.data?.panel?.relays ?? null} /></>;
   const engine = <Header repo={p.repo} data={status.data} runs={runs.data?.runs ?? null} a={a} openAgent={p.openAgent} onSettings={p.onSettings} />;
   const side = (
     <>
@@ -1023,29 +1024,6 @@ function OverseerSays({ narrative, facts }: { narrative: Narrative | null; facts
         {facts.map((f, i) => (
           <Row key={f.key} first={!parts.length && i === 0} label={f.text} icon="Eye" title={f.text} />
         ))}
-      </Group>
-    </View>
-  );
-}
-
-// Recent Backlog promotions (24 h): shows why the engine started Backlog work (rank inputs and quota note).
-function Promotions({ repo, items }: { repo: string; items: Promotion[] | null }) {
-  const { c } = useUi();
-  const now = useNow(1000);
-  if (!items?.length) return null;
-  return (
-    <View style={{ gap: space[2] }}>
-      <Title text="Promoted from Backlog" count={items.length} />
-      <Group>
-        {items.map((p, i) => {
-          const meta = [p.why, p.quota].filter(Boolean).join(" · ");
-          const a11y = `${p.title ? `#${p.issue} ${p.title}` : `#${p.issue}`}${p.why ? `, ${p.why}` : ""}. Open on GitHub`;
-          return (
-            <Row key={`${p.issue}-${p.at}`} first={i === 0} label={a11y} onPress={() => open(gh(repo, p.issue, false))}
-              icon="ArrowUpFromLine" title={`#${p.issue}${p.title ? ` ${p.title}` : ""}`} meta={meta}
-              right={<Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{ago(p.at, now)}</Text>} />
-          );
-        })}
       </Group>
     </View>
   );

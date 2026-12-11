@@ -504,6 +504,7 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
       attention: 0,
       queue: 0,
       promotions: [],
+      relays: [],
       narrative: null,
       watch: { at: null, digest: null, facts: [] },
       models: [],

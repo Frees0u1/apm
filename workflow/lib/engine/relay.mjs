@@ -6,6 +6,7 @@ import { STALE_MS } from "../overseer.mjs";
 import { isMaintainer } from "../protocol.mjs";
 import { issueOfPr } from "./launcher.mjs";
 import { postEvent, readBinding } from "./implementers.mjs";
+import { readEvents } from "./store.mjs";
 
 export const RELAY_MARKER = "<!-- apm:relay -->";
 const MAX_TEXT = 4000;
@@ -72,6 +73,14 @@ export async function sayCommand(dir, { config, target, text, label = null, clai
     console.error(`warning: the record comment was not posted (${e.message}); the instruction stands`);
   }
   return { ok: true, message: r.added ? `relayed to the implementer of #${r.issue}; the engine sends it as the next turn` : `already relayed (${r.key})` };
+}
+
+// Relays of the last 24 h from events.jsonl (newest first), for the APM panel.
+export function recentRelays(dir, now = Date.now(), windowMs = 24 * 3600_000) {
+  return readEvents(dir, { kind: "implementer.event", since: new Date(now - windowMs).toISOString() })
+    .filter((e) => e.relayed && e.issue)
+    .map((e) => ({ at: e.at, issue: e.issue, relayedBy: e.relayedBy ?? null, origin: e.origin ?? null, text: e.preview ?? "" }))
+    .reverse();
 }
 
 // The record comment: for the trail only. Its marker line makes it an agent item, never a maintainer signal.

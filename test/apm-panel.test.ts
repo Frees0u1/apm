@@ -22,7 +22,7 @@ const panel = (over: Partial<Panel> = {}): Panel => ({
   overseer: { id: "o1", host: "mira", since: iso(3600_000), seen: iso(60_000), agentId: "agent-o", online: true },
   preflight: { at: iso(0), failed: [] }, profile: { name: "codebuddy-only", overrides: 2 }, runtime: [], runtimeError: null,
   decisions: [], permissions: [], noVerdict: [], toApprove: [], mergeQueue: null, runs: [run()], attention: 0,
-  capacity: [{ role: "implementer", active: 1, max: 3 }], providers: [{ name: "codebuddy", allowed: true, running: [], pause: null, quota: null }], queue: 0, signals: 0, promotions: [], narrative: null, watch: { at: null, digest: null, facts: [] }, models: [], ...over,
+  capacity: [{ role: "implementer", active: 1, max: 3 }], providers: [{ name: "codebuddy", allowed: true, running: [], pause: null, quota: null }], queue: 0, signals: 0, promotions: [], relays: [], narrative: null, watch: { at: null, digest: null, facts: [] }, models: [], ...over,
 });
 
 function fakes(over: Partial<ApmDeps> = {}) {
@@ -233,6 +233,13 @@ test("merge queue: a needsYou entry is one mergeHold card that replaces the PR's
   assert.equal(inboxPart.mergeQueue?.prs.length, 2);
   assert.equal(status(p).counts.waits, 2);
   assert.deepEqual(inboxItems({ ...base, mergeQueue: null }).map((i) => i.key), ["n:9", "n:11", "r:9"]);
+});
+
+test("relays: the panel schema keeps them and defaults to none for an older CLI (#499)", () => {
+  const relays = [{ at: iso(60_000), issue: 7, relayedBy: "maintainer:ann", origin: "maintainer", text: "use the shared helper" }];
+  assert.deepEqual(panelSchema.parse(panel({ relays })).relays, relays);
+  const { relays: _drop, ...older } = panel();
+  assert.deepEqual(panelSchema.parse(older).relays, []);
 });
 
 test("merge queue: the schemas accept every stage, partial and merged, and a panel without the key", () => {

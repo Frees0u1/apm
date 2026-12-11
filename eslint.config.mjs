@@ -30,7 +30,7 @@ export const MAX_LINES_PINS = {
   "bin/apm-flow.mjs": 2038,
   "workflow/lib/mcp.mjs": 1317,
   "workflow/lib/engine/tick.mjs": 1259,
-  "client/Apm.tsx": 1054,
+  "client/Apm.tsx": 1032,
 };
 
 const TS = "**/*.{ts,tsx,mts}";
