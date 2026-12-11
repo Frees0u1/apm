@@ -24,6 +24,9 @@ export function replacePr(list: PrList | undefined, next: Pr): PrList | undefine
   return list && { ...list, prs: list.prs.map((p) => (same(p, next) ? next : p)) };
 }
 
+// The cache copies objects it stores (structural sharing), so "still the patch" is compared by what a refetch would change.
+const untouched = (a: Pr | undefined, b: Pr) => !!a && a.column === b.column && a.draft === b.draft && a.headSha === b.headSha && a.updatedAt === b.updatedAt && a.state === b.state;
+
 const LIST = ["apm", "prs"] as const;
 const find = (list: PrList | undefined, pr: Pr) => list?.prs.find((p) => same(p, pr));
 
@@ -34,11 +37,13 @@ export function optimisticAct(qc: QueryClient, pr: Pr) {
     onMutate: async ({ kind }: PrAct) => {
       await qc.cancelQueries({ queryKey: LIST });
       const prev = find(qc.getQueryData<PrList>(LIST), pr) ?? pr;
-      qc.setQueryData<PrList>(LIST, (d) => replacePr(d, optimisticPr(prev, kind)));
-      return { prev };
+      const optimistic = optimisticPr(prev, kind);
+      qc.setQueryData<PrList>(LIST, (d) => replacePr(d, optimistic));
+      return { prev, optimistic };
     },
-    rollback: (ctx: { prev: Pr } | undefined) => {
-      if (ctx) qc.setQueryData<PrList>(LIST, (d) => replacePr(d, ctx.prev));
+    // Only while the cache still holds the patch: a refetch that landed meanwhile is fresher than the snapshot.
+    rollback: (ctx: { prev: Pr; optimistic: Pr } | undefined) => {
+      if (ctx) qc.setQueryData<PrList>(LIST, (d) => (untouched(find(d, ctx.optimistic), ctx.optimistic) ? replacePr(d, ctx.prev) : d));
     },
   };
 }

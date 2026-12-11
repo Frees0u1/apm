@@ -18,7 +18,7 @@ function setup(pr: Pr, run: (a: PrAct) => Promise<void>) {
   const qc = new QueryClient();
   qc.setQueryData(["apm", "prs"], list(pr, mkPr(2)));
   const o = optimisticAct(qc, pr);
-  const obs = new MutationObserver<void, Error, PrAct, { prev: Pr }>(qc, {
+  const obs = new MutationObserver<void, Error, PrAct, { prev: Pr; optimistic: Pr }>(qc, {
     mutationKey: prActKey(pr.repo, pr.number), mutationFn: run, onMutate: o.onMutate, onError: (_e, _v, ctx) => o.rollback(ctx),
   });
   return { qc, obs };
@@ -62,4 +62,32 @@ test("when the refetch disagrees with the patch, the server state wins", async (
   // The approval did not land: GitHub still has the PR in review.
   await qc.fetchQuery({ queryKey: ["apm", "prs"], queryFn: async () => list(pr, mkPr(2)), staleTime: 0 });
   assert.equal(col(qc, 1), "review");
+});
+
+test("a card that unmounts while the action is pending still gets the rollback and keeps the error", async () => {
+  const pr = mkPr(1);
+  let fail!: (e: Error) => void;
+  const { qc, obs } = setup(pr, () => new Promise<void>((_, rej) => { fail = rej; }));
+  void obs.mutate({ kind: "approve", headSha: "abc" }).catch(() => {});
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(col(qc, 1), "merge");
+  obs.reset(); // what the card's unmount does
+  fail(new Error("refused"));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(col(qc, 1), "review");
+  const ms = qc.getMutationCache().findAll({ mutationKey: prActKey(pr.repo, pr.number) });
+  assert.equal(ms.at(-1)!.state.status, "error");
+});
+
+test("a refusal does not overwrite a fresher entry a refetch brought meanwhile", async () => {
+  const pr = mkPr(1);
+  let fail!: (e: Error) => void;
+  const { qc, obs } = setup(pr, () => new Promise<void>((_, rej) => { fail = rej; }));
+  void obs.mutate({ kind: "approve", headSha: "abc" }).catch(() => {});
+  await new Promise((r) => setTimeout(r, 0));
+  const fresher = mkPr(1, { headSha: "def", column: "revise" });
+  qc.setQueryData(["apm", "prs"], list(fresher, mkPr(2)));
+  fail(new Error("refused"));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(qc.getQueryData<PrList>(["apm", "prs"])!.prs[0], fresher);
 });

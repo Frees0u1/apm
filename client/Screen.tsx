@@ -1044,13 +1044,17 @@ function PrCardBody({ pr }: { pr: Pr }) {
     filters: { mutationKey: actKey },
     select: (m) => ({ status: m.state.status, error: m.state.error, variables: m.state.variables as PrAct | undefined }),
   }).at(-1);
-  const failed = last?.status === "error" && last.error && last.variables && (isStale(last.error) || last.variables.headSha === pr.headSha) ? { error: last.error, variables: last.variables } : null;
+  // Pending comes from the same place: after a refetch brings the card back to To review, the fresh `mut` is idle while
+  // the first request still runs, and the buttons must not allow a second one.
+  const pending = last?.status === "pending";
+  // A card no longer in To review cannot retry: the refetch already moved it, so the error is not offered there.
+  const failed = pr.column === "review" && last?.status === "error" && last.error && last.variables && (isStale(last.error) || last.variables.headSha === pr.headSha) ? { error: last.error, variables: last.variables } : null;
   const confirm = approvalConfirmation(pr, activeSha);
   useEffect(() => {
-    if (!confirming || confirm.warning || mut.isPending) return;
+    if (!confirming || confirm.warning || pending) return;
     const t = setTimeout(() => setConfirmSha(null), 5000);
     return () => clearTimeout(t);
-  }, [confirming, confirm.warning, mut.isPending]);
+  }, [confirming, confirm.warning, pending]);
   const check = CHECKS[pr.checks];
   const stale = failed && isStale(failed.error);
   const stage = stageOf(pr);
@@ -1120,18 +1124,18 @@ function PrCardBody({ pr }: { pr: Pr }) {
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
         <AgentRow item={pr} refText={refOf(pr, multi)} />
         <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: 8, marginLeft: "auto" }}>
-          {mut.isPending || confirming ? null : (
+          {pending || confirming ? null : (
             <Btn kind="quiet" icon="Hand" disabled={manualMut.isPending}
               label={manualMut.isPending ? "Saving…" : pr.manual ? "Hand back to APM" : "Take over manually"}
               a11y={pr.manual ? `Hand PR #${pr.number} back to APM` : `Take over PR #${pr.number} manually`}
               onPress={() => manualMut.mutate(!pr.manual)} />
           )}
-          {mut.isPending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirmSha(null)} />
+          {pending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirmSha(null)} />
             : <Btn kind="quiet" label="Summary" a11y={`Summary of PR #${pr.number}`} iconRight={expanded ? "ChevronUp" : "ChevronDown"} expanded={expanded} onPress={() => setExpanded(!expanded)} />}
           {canAct ? (
-            <Btn kind={confirming || mut.isPending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || mut.isPending ? undefined : "Check"} disabled={mut.isPending}
+            <Btn kind={confirming || pending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || pending ? undefined : "Check"} disabled={pending}
               a11y={confirming ? confirm.confirmA11y : design ? `Accept design PR #${pr.number}` : `Approve PR #${pr.number}`}
-              label={mut.isPending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…" }[mut.variables!.kind]
+              label={pending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…" }[last!.variables!.kind]
                 : confirming ? (confirm.warning ? confirm.confirmLabel
                   : confirm.comment ? <>Comment <Text style={{ fontFamily: MONO }}>{confirm.comment}</Text></>
                   : <>{verb} <Text style={{ fontFamily: MONO }}>{confirm.sha7}</Text></>)
