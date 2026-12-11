@@ -28,3 +28,6 @@ export const PRESS_SCALE = 0.97;
 // Under reduce motion translate and scale land at once; only opacity still fades.
 export type Channel = "opacity" | "translate" | "scale";
 export const reduced = (channel: Channel, reduceMotion: boolean) => reduceMotion && channel !== "opacity";
+
+// Where an enter animation starts on mount: shown already, unless `appear` asks for the entry to play on mount too.
+export const enterStart = (visible: boolean, appear: boolean) => (visible && !appear ? 1 : 0);

@@ -5,14 +5,14 @@ import { useAgents, type Group, type AgentRef } from "@getpaseo/plugin/client";
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Animated, Easing, Platform, Pressable, Text, View, type ViewStyle } from "react-native";
+import { Animated, Easing, Platform, Text, View, type ViewStyle } from "react-native";
 import {
   AGENT_COLORS, AGENT_ROLES, agentLabel, agentWho, cardAgents, issueCardAgents, profileAction, ROLE_ICON, ROLE_LABEL, rowLabel, stateWord, statusRank, time, visibleAgents,
   type AgentProvider, type CardAgent, type PaseoAgentInfo,
 } from "../shared/agents";
 import type { LedgerAgentView } from "../shared/contracts";
 import { age } from "./format";
-import { Btn, Sheet, TABULAR, useUi } from "./kit";
+import { Btn, Sheet, TABULAR, useUi, Press } from "./kit";
 import { useAnimatedValue } from "./motion";
 
 type AgentsCtx = { snapshots: Map<string, PaseoAgentInfo>; overseers: Map<string, string>; openAgent?: (agentId: string) => void };
@@ -270,11 +270,11 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
     const label = only ? profileLabel(only, refText) : rowLabel(list, refText);
     return (
       <>
-        <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={8}
-          style={({ pressed }) => ({ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 6, opacity: pressed ? 0.85 : 1 })}>
+        <Press accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={8}
+          style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 6 }}>
           {shown.map((a) => <AgentAvatar key={a.id} agent={a} size={size} cut={c.surface1} />)}
           {more}
-        </Pressable>
+        </Press>
         {sheet}
         {profileSheet}
       </>
@@ -285,19 +285,16 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
       {shown.map((a) => {
         const label = profileLabel(a, refText);
         return (
-          <Pressable key={a.id} accessibilityRole="button" accessibilityLabel={label} onPress={() => setProfileId(a.id)} hitSlop={6}
-            // @ts-expect-error react-native-web renders `title` as the tooltip; RN's types do not declare it.
-            title={agentLabel(a, refText, false)}
-            style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}>
+          <Press key={a.id} accessibilityRole="button" accessibilityLabel={label} onPress={() => setProfileId(a.id)} hitSlop={6} hover={false}
+            title={agentLabel(a, refText, false)}>
             <AgentAvatar agent={a} size={size} cut={c.surface1} />
-          </Pressable>
+          </Press>
         );
       })}
       {more ? (
-        <Pressable accessibilityRole="button" accessibilityLabel={`${list.length} agents on ${refText}, show all`} onPress={() => setListOpen(true)} hitSlop={6}
-          style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}>
+        <Press accessibilityRole="button" accessibilityLabel={`${list.length} agents on ${refText}, show all`} onPress={() => setListOpen(true)} hitSlop={6} hover={false}>
           {more}
-        </Pressable>
+        </Press>
       ) : null}
       {sheet}
       {profileSheet}
@@ -372,8 +369,8 @@ function AgentListRow({ agent: a, refText, onPress }: { agent: CardAgent; refTex
   const { c } = useUi();
   const detail = [a.provider === "other" ? null : a.provider, a.model, STATE_TEXT(a), a.since ? age(a.since) : null, a.open ? null : "no Paseo conversation"].filter(Boolean).join(" · ");
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={profileLabel(a, refText)} onPress={onPress}
-      style={({ pressed }) => ({ minHeight: 56, paddingHorizontal: 16, paddingVertical: 8, flexDirection: "row", alignItems: "center", gap: 12, opacity: pressed ? 0.85 : 1 })}>
+    <Press accessibilityRole="button" accessibilityLabel={profileLabel(a, refText)} onPress={onPress}
+      style={{ minHeight: 56, paddingHorizontal: 16, paddingVertical: 8, flexDirection: "row", alignItems: "center", gap: 12 }}>
       <AgentAvatar agent={a} size={28} cut={c.surface0} />
       <View style={{ flex: 1, minWidth: 0 }}>
         <View style={{ flexDirection: "row", gap: 6, minWidth: 0 }}>
@@ -383,7 +380,7 @@ function AgentListRow({ agent: a, refText, onPress }: { agent: CardAgent; refTex
         <Text numberOfLines={2} style={{ fontSize: 12, lineHeight: 16, color: c.foregroundMuted }}>{detail}</Text>
       </View>
       <Icon name="ChevronRight" size={16} color={c.foregroundMuted} />
-    </Pressable>
+    </Press>
   );
 }
 

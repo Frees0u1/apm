@@ -11,7 +11,7 @@ import {
 } from "../shared/contracts";
 import { human, minutes, money } from "../shared/stats-view.mjs";
 import { age } from "./format";
-import { Banner, Btn, MONO, msg, open, PickRow, Sheet, TABULAR, useUi } from "./kit";
+import { Banner, Btn, MONO, msg, open, PickRow, Sheet, TABULAR, useUi, Press } from "./kit";
 
 export const STATS_KEY = ["apm", "stats"];
 type Result = AgentStats | { status: "no-checkout" } | { status: "error"; message: string };
@@ -103,11 +103,11 @@ export function StatsView(p: { repos: string[]; window: StatsWindow; onWindow(w:
           <View style={{ flexDirection: "row", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             {compact ? null : <WindowSegments value={p.window} onPick={choose} />}
             {p.repos.length > 1 ? (
-              <Pressable accessibilityRole="button" accessibilityLabel={`Repository: ${repo}. Change`} onPress={() => setPicking(true)}
-                style={({ pressed }) => ({ minHeight: 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6, opacity: pressed ? 0.85 : 1 })}>
+              <Press accessibilityRole="button" accessibilityLabel={`Repository: ${repo}. Change`} onPress={() => setPicking(true)}
+                style={{ minHeight: 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6 }}>
                 <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: "500", color: c.foreground }}>{repo}</Text>
                 <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
-              </Pressable>
+              </Press>
             ) : null}
             <View style={{ flex: 1 }} />
             {shown || updating ? (
@@ -143,13 +143,13 @@ function WindowSegments({ value, onPick }: { value: StatsWindow; onPick(w: Stats
       {STATS_WINDOWS.map((w) => {
         const on = w === value;
         return (
-          <Pressable key={w} accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onPick(w)} hitSlop={{ top: 4, bottom: 4 }}
-            style={({ pressed }) => ({
+          <Press key={w} accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onPick(w)} hitSlop={{ top: 4, bottom: 4 }}
+            style={{
               height: 28, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, justifyContent: "center",
-              borderColor: on ? c.border : "transparent", backgroundColor: on ? c.surface0 : "transparent", opacity: pressed ? 0.85 : 1,
-            })}>
+              borderColor: on ? c.border : "transparent", backgroundColor: on ? c.surface0 : "transparent",
+            }}>
             <Text style={{ fontSize: 13, fontWeight: on ? "600" : "500", color: on ? c.foreground : c.foregroundMuted }}>{w === "all" ? "All" : w}</Text>
-          </Pressable>
+          </Press>
         );
       })}
     </View>
@@ -163,10 +163,10 @@ function WindowPills({ value, onPick }: { value: StatsWindow; onPick(w: StatsWin
       {STATS_WINDOWS.map((w) => {
         const on = w === value;
         return (
-          <Pressable key={w} accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onPick(w)} hitSlop={6}
-            style={({ pressed }) => ({ height: 32, paddingHorizontal: 12, borderRadius: 16, justifyContent: "center", backgroundColor: on ? c.foreground : c.surface2, opacity: pressed ? 0.85 : 1 })}>
+          <Press key={w} accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onPick(w)} hitSlop={6}
+            style={{ height: 32, paddingHorizontal: 12, borderRadius: 16, justifyContent: "center", backgroundColor: on ? c.foreground : c.surface2 }}>
             <Text style={{ fontSize: 13, fontWeight: on ? "600" : "500", color: on ? c.surface0 : c.foreground }}>{w === "all" ? "All" : w}</Text>
-          </Pressable>
+          </Press>
         );
       })}
     </View>
@@ -237,7 +237,7 @@ function Table({ title, head, count, rows, width, more }: { title: string; head:
     const style = { minHeight: compact ? 56 : 44, paddingHorizontal: 12, justifyContent: "center" as const, borderTopWidth: i || !compact ? 1 : 0, borderColor: c.border };
     const label = cell.label ?? rowLabel(cell.ref ? `Issue ${cell.ref} ${cell.name}` : cell.name, r);
     return cell.url ? (
-      <Pressable key={r.key} accessibilityRole="link" accessibilityLabel={label} onPress={() => open(cell.url!)} style={({ pressed }) => ({ ...style, opacity: pressed ? 0.85 : 1 })}>{body}</Pressable>
+      <Press key={r.key} accessibilityRole="link" accessibilityLabel={label} onPress={() => open(cell.url!)} hover={false} style={style}>{body}</Press>
     ) : <View key={r.key} accessible accessibilityLabel={label} style={style}>{body}</View>;
   };
   return (

@@ -17,7 +17,7 @@ import {
 import { alreadyRunningDescription, waitForRunAgent, type AlreadyRunningTarget } from "./startWorkFlow";
 import { Draggable, DropZone } from "./dnd";
 import { useAnimatedValue, useReduceMotion } from "./motion";
-import { Banner, Btn, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, TABULAR, UiContext, useUi, type PressState, type Ui } from "./kit";
+import { Banner, Btn, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, signedOut, TABULAR, UiContext, useUi, type Ui, Press, Card, Skeleton } from "./kit";
 import { ApmView, EngineChip, useCollapsed, useRepoEngineSnapshot, type ApmTab } from "./Apm";
 import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
 import { cleanCheckouts, PrAgents, refreshStats, StatsSettings, StatsView, usePrAgents } from "./Stats";
@@ -242,14 +242,14 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; toReview: number;
   const segment = (v: BoardView, label: string, count?: number) => {
     const active = p.view === v;
     return (
-      <Pressable key={v} accessibilityRole="tab" aria-selected={active} onPress={() => p.onView(v)} hitSlop={compact ? 4 : { top: 4, bottom: 4 }}
-        style={({ pressed }) => ({
+      <Press key={v} accessibilityRole="tab" aria-selected={active} onPress={() => p.onView(v)} hitSlop={compact ? 4 : { top: 4, bottom: 4 }}
+        style={{
           height: compact ? 36 : 28, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, flexDirection: "row", alignItems: "center", gap: 6,
-          borderColor: active ? c.border : "transparent", backgroundColor: active ? c.surface0 : "transparent", opacity: pressed ? 0.85 : 1,
-        })}>
+          borderColor: active ? c.border : "transparent", backgroundColor: active ? c.surface0 : "transparent",
+        }}>
         <Text style={{ fontSize: 13, fontWeight: active ? "600" : "500", color: active ? c.foreground : c.foregroundMuted }}>{label}</Text>
         {count ? <Text style={{ fontSize: 13, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{count}</Text> : null}
-      </Pressable>
+      </Press>
     );
   };
   return (
@@ -761,40 +761,35 @@ function IssueCard(p: {
           <Meta shrink label={`${refOf(issue, multi)}, updated ${age(issue.updatedAt)} ago`}>#{issue.number} · {age(issue.updatedAt)}</Meta>
           <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: compact ? 10 : 8, marginLeft: "auto" }}>
             <AgentRow item={issue} refText={refOf(issue, multi)} activeOnly={!p.working} />
-            <Pressable accessibilityRole="button" accessibilityLabel={`${manualTitle} #${issue.number}`} disabled={p.togglingManual} onPress={p.onToggleManual}
-              // @ts-expect-error title is react-native-web's hover tooltip
+            <Press accessibilityRole="button" accessibilityLabel={`${manualTitle} #${issue.number}`} disabled={p.togglingManual} onPress={p.onToggleManual}
               title={manualTitle}
               hitSlop={compact ? 10 : 6}
-              style={(s) => ({
+              style={{
                 height: 24, paddingHorizontal: 6, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 4,
-                opacity: p.togglingManual ? 0.5 : 1,
-                backgroundColor: (s as PressState).pressed || (s as PressState).hovered ? c.surface2 : "transparent",
-              })}>
+              }}>
               <Icon name="Hand" size={12} color={c.foregroundMuted} />
               <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{p.togglingManual ? "Saving…" : manualLabel}</Text>
-            </Pressable>
+            </Press>
             {p.moving ? <Meta>Moving…</Meta> : (
-              <Pressable accessibilityRole="button" accessibilityLabel={`Move #${issue.number}`} onPress={p.onMove}
+              <Press accessibilityRole="button" accessibilityLabel={`Move #${issue.number}`} onPress={p.onMove}
                 hitSlop={compact ? 10 : 6}
-                style={(s) => ({
+                style={{
                   height: 24, paddingHorizontal: 6, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 2,
-                  backgroundColor: (s as PressState).pressed || (s as PressState).hovered ? c.surface2 : "transparent",
-                })}>
+                }}>
                 <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>Move</Text>
                 <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
-              </Pressable>
+              </Press>
             )}
             {action && primaryLabel ? (
-              <Pressable accessibilityRole="button" accessibilityLabel={primaryA11y} accessibilityState={{ disabled: primaryDisabled }}
+              <Press accessibilityRole="button" accessibilityLabel={primaryA11y} accessibilityState={{ disabled: primaryDisabled }}
                 disabled={primaryDisabled} onPress={onPrimary} hitSlop={compact ? 6 : 4}
-                // @ts-expect-error react-native-web renders `title` as the hover tooltip
                 title={disabledReason ?? undefined}
-                style={(s) => ({
+                style={{
                   height: compact ? 32 : 24, paddingHorizontal: compact ? 12 : 10, borderRadius: 6, flexDirection: "row", alignItems: "center", justifyContent: "center",
-                  backgroundColor: c.foreground, opacity: primaryDisabled ? 0.45 : s.pressed ? 0.85 : 1,
-                })}>
+                  backgroundColor: c.foreground,
+                }}>
                 <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: "600", color: c.surface0 }}>{primaryLabel}</Text>
-              </Pressable>
+              </Press>
             ) : null}
           </View>
         </View>
@@ -833,11 +828,10 @@ function BlockedPreview({ issue, onOpen }: { issue: Issue; onOpen(): void }) {
   const { c, touch, multi } = useUi();
   const about = issue.context ? firstLine(issue.context) : "";
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`Blocked ${refOf(issue, multi)}: read and reply`} onPress={onOpen}
-      style={(s) => ({
+    <Press accessibilityRole="button" accessibilityLabel={`Blocked ${refOf(issue, multi)}: read and reply`} onPress={onOpen}
+      style={{
         minHeight: touch ? 44 : 36, paddingLeft: 10, paddingRight: 4, borderLeftWidth: 2, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6,
-        backgroundColor: (s as PressState).pressed || (s as PressState).hovered ? c.surface2 : "transparent",
-      })}>
+      }}>
       <View style={{ flex: 1, gap: 2 }}>
         {about ? <Text numberOfLines={1} style={{ fontSize: 12, lineHeight: 16, color: c.foregroundMuted }}>{about}</Text> : null}
         <Text numberOfLines={2} style={{ fontSize: 13, lineHeight: 18, color: issue.blocker ? c.foreground : c.foregroundMuted }}>
@@ -845,7 +839,7 @@ function BlockedPreview({ issue, onOpen }: { issue: Issue; onOpen(): void }) {
         </Text>
       </View>
       <Icon name="ChevronRight" size={14} color={c.foregroundMuted} />
-    </Pressable>
+    </Press>
   );
 }
 
@@ -1482,7 +1476,7 @@ function Workflows() {
   const value = (text: string) => <Text selectable style={{ flexShrink: 1, fontSize: 13, color: c.foreground, fontFamily: MONO }}>{text}</Text>;
   return (
     <SettingsSection title="Workflow">
-      {q.isLoading ? <Skeleton />
+      {q.isLoading ? <Skeletons />
         : !q.data ? <LoadError what="the workflow files" error={q.error} onRetry={() => void q.refetch()} />
         : q.data.workflows.map((w) => (
           <SettingsCard key={w.repo}>
@@ -1521,17 +1515,17 @@ function RepoField({ value, invalid, tall, onChange }: { value: string[]; invali
   const text = value.length === 0 ? "owner/name" : value.length === 1 ? value[0] : `${value.length} repositories`;
   return (
     <>
-      <Pressable accessibilityRole="button" accessibilityLabel={value.length ? `Repositories: ${value.join(", ")}. Change` : "Choose repositories"} onPress={() => setOpen(true)}
-        style={({ pressed }) => ({
+      <Press accessibilityRole="button" accessibilityLabel={value.length ? `Repositories: ${value.join(", ")}. Change` : "Choose repositories"} onPress={() => setOpen(true)}
+        style={{
           minHeight: tall || touch ? 44 : 36, paddingHorizontal: 12,
           // Full width on the first-run screen; in a settings row it may shrink so a 320px screen never scrolls sideways.
           ...(tall ? { alignSelf: "stretch" as const } : { width: 240, flexShrink: 1, maxWidth: "100%" as const }),
           borderRadius: 6, borderWidth: 1, flexDirection: "row", alignItems: "center", gap: 8,
-          borderColor: invalid ? c.statusDanger : c.border, backgroundColor: c.surface0, opacity: pressed ? 0.85 : 1,
-        })}>
+          borderColor: invalid ? c.statusDanger : c.border, backgroundColor: c.surface0,
+        }}>
         <Text numberOfLines={1} style={{ flex: 1, fontSize: 14, color: value.length ? c.foreground : c.foregroundMuted }}>{text}</Text>
         <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
-      </Pressable>
+      </Press>
       <RepoPicker open={open} selected={value} onClose={() => setOpen(false)} onDone={(list) => { setOpen(false); onChange(list); }} />
     </>
   );
@@ -1614,15 +1608,14 @@ function RepoPicker({ open, selected, onClose, onDone }: { open: boolean; select
 function CheckRow({ label, checked, onPress, detail }: { label: string; checked: boolean; onPress(): void; detail?: ReactNode }) {
   const { c, compact } = useUi();
   return (
-    <Pressable accessibilityRole="checkbox" aria-checked={checked} accessibilityLabel={label} onPress={onPress}
-      style={(s) => ({
+    <Press accessibilityRole="checkbox" aria-checked={checked} accessibilityLabel={label} onPress={onPress}
+      style={{
         minHeight: compact ? 48 : 44, paddingHorizontal: 16, borderRadius: 6, flexDirection: "row", alignItems: "center", gap: 12,
-        backgroundColor: (s as PressState).pressed || (s as PressState).hovered ? c.surface2 : "transparent",
-      })}>
+      }}>
       <Icon name={checked ? "SquareCheck" : "Square"} size={18} color={checked ? c.foreground : c.foregroundMuted} />
       <Text numberOfLines={1} style={{ flex: 1, fontSize: 14, fontWeight: "500", color: c.foreground }}>{label}</Text>
       {detail}
-    </Pressable>
+    </Press>
   );
 }
 
@@ -1676,12 +1669,11 @@ function Board<T extends { repo: string; number: number }>(p: {
     <Banner key={i} text={`Couldn't load ${p.noun} from ${repo}: ${e.message}`} onRetry={() => void q.refetch()} />
   ));
   const toggle = (repo: string, shut: boolean, size: number) => single ? null : (
-    <Pressable accessibilityRole="button" aria-expanded={!shut} accessibilityState={{ expanded: !shut }} accessibilityLabel={`${shut ? "Expand" : "Collapse"} ${repo}`} onPress={() => lanes.toggle(repo)}
+    <Press accessibilityRole="button" aria-expanded={!shut} accessibilityState={{ expanded: !shut }} accessibilityLabel={`${shut ? "Expand" : "Collapse"} ${repo}`} onPress={() => lanes.toggle(repo)}
       hitSlop={compact ? 6 : 4}
-      style={(s) => ({ width: size, height: size, marginLeft: -6, borderRadius: 6, alignItems: "center", justifyContent: "center",
-        backgroundColor: (s as PressState).hovered || s.pressed ? c.surface2 : "transparent" })}>
+      style={{ width: size, height: size, marginLeft: -6, borderRadius: 6, alignItems: "center", justifyContent: "center" }}>
       <Icon name={shut ? "ChevronRight" : "ChevronDown"} size={14} color={c.foregroundMuted} />
-    </Pressable>
+    </Press>
   );
 
   if (compact) {
@@ -1731,7 +1723,7 @@ function Board<T extends { repo: string; number: number }>(p: {
             }
             const body = r.item ? p.render(r.item)
               : r.errors ? <View style={{ gap: 8 }}>{r.errors}</View>
-              : r.note === "" ? <Skeleton />
+              : r.note === "" ? <Skeletons />
               : <Text style={{ fontSize: 13, color: t?.muted ?? c.foregroundMuted, paddingVertical: 4 }}>{r.note}</Text>;
             return <View style={{ paddingHorizontal: 12, paddingBottom: 8 }}>{body}</View>;
           }}
@@ -1756,7 +1748,7 @@ function Board<T extends { repo: string; number: number }>(p: {
     const content = (
       <ToneScope t={t}>
         <View style={{ gap: 8 }}>
-          {loading ? <Skeleton /> : null}
+          {loading ? <Skeletons /> : null}
           {target ? <Slot color={c.accent} height={40} /> : !loading && !items.length ? <Slot color={t?.border ?? c.border} height={40} /> : null}
           {items.map((item) => <View key={keyOf(item)}>{p.render(item)}</View>)}
         </View>
@@ -1795,11 +1787,11 @@ function Board<T extends { repo: string; number: number }>(p: {
               <View key={repo} style={{ paddingTop: 16, marginTop: i ? 8 : 0, borderTopWidth: i ? 1 : 0, borderColor: c.border, gap: 8 }}>
                 <Animated.View style={[{ height: 40, flexDirection: "row", alignItems: "center", gap: 12, alignSelf: "flex-start" }, pinned]}>
                   {toggle(repo, shut, 28)}
-                  <Pressable accessibilityRole="link" accessibilityLabel={`Open ${repo} on GitHub`} onPress={() => open(`https://github.com/${repo}`)}
-                    style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 4, opacity: pressed ? 0.85 : 1 })}>
+                  <Press accessibilityRole="link" accessibilityLabel={`Open ${repo} on GitHub`} onPress={() => open(`https://github.com/${repo}`)} hover={false}
+                    style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                     <Text accessibilityRole="header" numberOfLines={1} style={{ fontSize: 14, fontWeight: "600", color: c.foreground }}>{repo}</Text>
                     <Icon name="ExternalLink" size={12} color={c.foregroundMuted} />
-                  </Pressable>
+                  </Press>
                   <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>
                     {loading ? "–" : laneTotal(repo)} {p.noun === "issues" ? (laneTotal(repo) === 1 ? "issue" : "issues") : laneTotal(repo) === 1 ? "PR" : "PRs"}
                   </Text>
@@ -1849,16 +1841,16 @@ function Pills<T>({ cols, selected, count, onPick }: { cols: Col<T>[]; selected?
           const t = toneFor(col.family);
           const fg = on && !t ? c.surface0 : c.foreground;
           return (
-            <Pressable key={col.key} accessibilityRole="tab" aria-selected={on} onPress={() => onPick(col.key)} hitSlop={6}
+            <Press key={col.key} accessibilityRole="tab" aria-selected={on} onPress={() => onPick(col.key)} hitSlop={6}
               onLayout={(e) => { xs.current[col.key] = e.nativeEvent.layout.x; if (on) reveal(false); }}
-              style={({ pressed }) => ({
+              style={{
                 height: 32, paddingHorizontal: 12, borderRadius: 16, borderWidth: 1, flexDirection: "row", alignItems: "center", gap: 6,
-                borderColor: on && t ? t.dot : "transparent", backgroundColor: on ? t?.strong ?? c.foreground : c.surface2, opacity: pressed ? 0.85 : 1,
-              })}>
+                borderColor: on && t ? t.dot : "transparent", backgroundColor: on ? t?.strong ?? c.foreground : c.surface2,
+              }}>
               {t ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: t.dot }} /> : null}
               <Text style={{ fontSize: 13, fontWeight: on ? "600" : "500", color: fg }}>{col.title}</Text>
               <Text style={{ fontSize: 12, fontWeight: "500", color: on && !t ? c.surface0 : on ? t!.muted : c.foregroundMuted, opacity: on && !t ? 0.7 : 1, fontVariant: TABULAR }}>{count(col)}</Text>
-            </Pressable>
+            </Press>
           );
         })}
       </ScrollView>
@@ -1889,21 +1881,12 @@ function ToneScope({ t, children }: { t: Tone | null; children: ReactNode }) {
 
 /* ---------- Small components ---------- */
 
-function Card({ children, outlined }: { children: ReactNode; outlined?: boolean }) {
-  const { c } = useUi();
-  return (
-    <View style={{ backgroundColor: c.surface1, borderRadius: 8, borderWidth: outlined ? 2 : 1, borderColor: outlined ? c.accent : c.border, padding: outlined ? 11 : 12, gap: 8 }}>
-      {children}
-    </View>
-  );
-}
-
 function TitleLink({ title, url, label }: { title: string; url: string; label: string }) {
   const { c } = useUi();
   return (
-    <Pressable accessibilityRole="link" accessibilityLabel={label} onPress={() => open(url)} style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}>
+    <Press accessibilityRole="link" accessibilityLabel={label} onPress={() => open(url)} hover={false}>
       <Text numberOfLines={3} style={{ fontSize: 14, fontWeight: "500", lineHeight: 20, color: c.foreground }}>{title}</Text>
-    </Pressable>
+    </Press>
   );
 }
 
@@ -1948,12 +1931,11 @@ function LoadError({ what, error, onRetry }: { what: string; error: unknown; onR
   return signedOut(error) ? <GhBanner toast={toast} /> : <Banner text={`Couldn't load ${what}: ${msg(error)}`} onRetry={onRetry} />;
 }
 
-function Skeleton() {
-  const { c } = useUi();
+function Skeletons() {
   return (
     <View style={{ gap: 8 }}>
-      <View style={{ height: 76, borderRadius: 8, backgroundColor: c.surface2 }} />
-      <View style={{ height: 96, borderRadius: 8, backgroundColor: c.surface2 }} />
+      <Skeleton h={76} />
+      <Skeleton h={96} />
     </View>
   );
 }

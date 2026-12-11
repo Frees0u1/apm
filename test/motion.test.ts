@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EXIT_EASING, EXIT_RATIO, FEELS, PRESS_SCALE, exitMs, reduced, spring, type Feel } from "../client/motion-tokens.ts";
+import { EXIT_EASING, EXIT_RATIO, FEELS, PRESS_SCALE, enterStart, exitMs, reduced, spring, type Feel } from "../client/motion-tokens.ts";
 
 const ALL: Feel[] = ["snap", "glide", "flow", "pop"];
 
@@ -30,4 +30,11 @@ test("reduce motion snaps translate and scale and keeps only the opacity fade", 
   assert.equal(reduced("scale", true), true);
   assert.equal(reduced("opacity", true), false);
   for (const c of ["translate", "scale", "opacity"] as const) assert.equal(reduced(c, false), false);
+});
+
+test("an enter that appears starts hidden on mount; without it a visible element starts shown", () => {
+  assert.equal(enterStart(true, true), 0);
+  assert.equal(enterStart(true, false), 1);
+  assert.equal(enterStart(false, true), 0);
+  assert.equal(enterStart(false, false), 0);
 });
