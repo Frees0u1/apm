@@ -101,6 +101,9 @@ test("readable: a search for the text of a credential name is not a read of it",
   }
   const msg = ["git", "commit", "-m", "docs: mention ~/.ssh"];
   assert.equal(invariant({ kind: "command", words: msg, cmd: msg.join(" ") }, "implementer"), null);
+  // `-m` of another git command is not a message: `git log -m` takes paths.
+  const log = ["git", "log", "-m", "~/.ssh/id_rsa"];
+  assert.equal(invariant({ kind: "command", words: log, cmd: log.join(" ") }, "implementer"), "credentials");
   // Through the broker, where the parser splits the words.
   assert.notEqual(ask("implementer", bash(`git commit -m "docs: mention ~/.ssh"`), ctxFor([])).rule, "invariant:credentials");
   for (const cmd of ["grep -rn key ~/.ssh", "jq . ~/.aws/credentials", "grep -f ~/.netrc src", "grep -e key ~/.gnupg/x"]) {

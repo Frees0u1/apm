@@ -77,7 +77,7 @@ function withoutPatterns(words) {
   }
   if (cmd === "git" || cmd === "gh") {
     words.forEach((w, i) => {
-      if (/^(?:--message|--body|--title)$/.test(w) || (cmd === "git" && /^-[A-Za-z]*m$/.test(w))) skip.add(i + 1);
+      if (/^(?:--message|--body|--title)$/.test(w) || (cmd === "git" && /^(?:commit|tag|merge|stash)$/.test(words[1]) && /^-[A-Za-z]*m$/.test(w))) skip.add(i + 1);
     });
   }
   return words.filter((_, i) => !skip.has(i));
