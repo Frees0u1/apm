@@ -270,7 +270,7 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; prs: Pr[]; settin
   // repository that does not approve them with a comment) plus the Needs you cards, a PR counted once.
   const badge = reviewBadge(
     p.prs.filter((x) => x.column === "review" && (x.draft || !x.mine || !!x.selfApprove)),
-    p.repos.flatMap((repo) => (engines.get(repo.toLowerCase())?.inbox ? inboxItems(engines.get(repo.toLowerCase())!.inbox!) : []).map((it) => ({ repo, kind: it.kind, pr: it.kind === "review" ? it.pr : undefined }))),
+    p.repos.flatMap((repo) => (engines.get(repo.toLowerCase())?.inbox ? inboxItems(engines.get(repo.toLowerCase())!.inbox!) : []).map((it) => ({ repo, pr: it.kind === "mergeHold" ? it.entry.pr : "pr" in it ? it.pr : undefined }))),
   );
   const qc = useQueryClient();
   const key = ["apm", p.settings ? "workflows" : p.view === "tasks" ? "issues" : p.view === "stats" ? "stats" : p.view === "apm" ? "config" : "prs"];

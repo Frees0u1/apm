@@ -150,11 +150,12 @@ test("Reviews badge: PRs to review plus the cards, a PR to approve counted once"
   const prs = [{ repo: "o/r", number: 1 }, { repo: "o/r", number: 2 }];
   assert.equal(reviewBadge([], []), 0);
   assert.equal(reviewBadge(prs, []), 2);
-  // A "review" card for a listed PR adds nothing (repository compared without case); other cards each add one.
-  assert.equal(reviewBadge(prs, [{ repo: "O/R", kind: "review", pr: 2 }]), 2);
-  assert.equal(reviewBadge(prs, [{ repo: "o/r", kind: "review", pr: 9 }, { repo: "o/r", kind: "decision" }, { repo: "o/r", kind: "mergeHold", pr: 1 }]), 5);
+  // A card for a listed PR adds nothing (repository compared without case).
+  assert.equal(reviewBadge(prs, [{ repo: "O/R", pr: 2 }]), 2);
+  // A card with no PR (a decision, a permission) and a card for a PR not listed each add one; a listed one (here PR 1) adds none.
+  assert.equal(reviewBadge(prs, [{ repo: "o/r", pr: 9 }, { repo: "o/r" }, { repo: "o/r", pr: 1 }]), 4);
   // The same PR number in another repository is a different PR.
-  assert.equal(reviewBadge(prs, [{ repo: "o/other", kind: "review", pr: 1 }]), 3);
+  assert.equal(reviewBadge(prs, [{ repo: "o/other", pr: 1 }]), 3);
 });
 
 test("Reviews sections: To review first, revise before working, empty sections left out", () => {
