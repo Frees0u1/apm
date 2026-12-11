@@ -74,7 +74,8 @@ test("checks: the main branch's allow and deny lists hold for this repository's 
       const now = compile(config, role, provider, v);
       assert.deepEqual(now.problems, [], key);
       const { allow, deny = [] } = now.settings.permissions;
-      assert.deepEqual(deny, golden[key].deny, `${key} deny`);
+      // The Codex rules file is the one deny added since main's lists were recorded; permissions-codex-execpolicy.test.mjs covers it.
+      assert.deepEqual(deny.filter((r) => r !== "Edit(**/.codex/rules/**)"), golden[key].deny, `${key} deny`);
       const removed = golden[key].allow.filter((r) => !allow.includes(r));
       const added = allow.filter((r) => !golden[key].allow.includes(r));
       assert.ok(removed.every(droppedRule), `${key} removed: ${removed.filter((r) => !droppedRule(r)).join(", ")}`);

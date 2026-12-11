@@ -364,13 +364,14 @@ export function approveReplacement(dir, issue, by, now = Date.now()) {
 }
 
 // Lifts the binding's stall on a `retry` answer to its stalled decision (stalled.mjs): the budgets start over, as on a
-// maintainer's event. Returns the binding, or null when it was not stalled.
-export function unstallBinding(dir, issue, by, now = Date.now()) {
+// maintainer's event; `keepCounts` (the engine lifting a stall whose cause went away) leaves them as they are. Returns the
+// binding, or null when it was not stalled.
+export function unstallBinding(dir, issue, by, now = Date.now(), { keepCounts = false } = {}) {
   const b = editBinding(dir, issue, (b, cur) => {
     if (!cur || !b.stall) return null;
     remember(b, "unstall", now, { by, reason: b.stall.reason });
     b.stall = null;
-    b.counts = emptyCounts();
+    if (!keepCounts) b.counts = emptyCounts();
     return b;
   }, now);
   clearStall(dir, stallKey(issue), now, `retry by ${by}`);

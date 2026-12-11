@@ -818,7 +818,7 @@ async function main() {
         if (json) return console.log(JSON.stringify(role ? out[0] : out, null, 2));
         for (const c of out) {
           console.log(`${c.role}: policy ${c.policy} (${c.caps.join(", ")}) on ${provider}, mode ${c.mode}${c.problems.length ? `\n  problems: ${c.problems.join("; ")}` : ""}`);
-          if (role) console.log(c.args ? `  args: ${c.args.join(" ")}` : JSON.stringify(c.settings, null, 2));
+          if (role) console.log(c.args ? `  args: ${c.args.join(" ")}${c.rules ? `\n  rules (execpolicy, written to the worktree's .codex/rules/apm.rules):\n${c.rules.replace(/^(?=.)/gm, "    ")}` : ""}` : JSON.stringify(c.settings, null, 2));
         }
         return process.exit(out.some((c) => c.problems.length) ? 1 : 0);
       }
