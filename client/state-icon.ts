@@ -26,13 +26,14 @@ export const columnTitle = (state: string): string => TITLES[state.toLowerCase()
 // Drawn in a 16 x 16 box. The colors are baked in: the host draws an inline SVG as it is.
 const RING = (color: string, extra = "") => `<circle cx="8" cy="8" r="6.25" fill="none" stroke="${color}" stroke-width="1.5"${extra}/>`;
 const PIE = (color: string, d: string) => `<path d="${d}" fill="${color}"/>`;
-function body(shape: StateShape, color: string, dark: boolean): string {
+function body(shape: StateShape, color: string): string {
   switch (shape) {
     case "dashed": return RING(color, ' stroke-dasharray="3.27 3.27"');
     case "ring": return RING(color);
     case "half": return RING(color) + PIE(color, "M8 8 L8 4.25 A3.75 3.75 0 0 1 8 11.75 Z");
     case "threeQuarter": return RING(color) + PIE(color, "M8 8 L8 4.25 A3.75 3.75 0 1 1 4.25 8 Z");
-    case "blocked": return `<circle cx="8" cy="8" r="7" fill="${color}"/><rect x="4.5" y="7.25" width="7" height="1.5" rx=".75" fill="${dark ? "#111111" : "#ffffff"}"/>`;
+    // The bar is cut out of the disc, so it shows whatever is behind the icon (a pill's fill included).
+    case "blocked": return `<path fill-rule="evenodd" fill="${color}" d="M1 8a7 7 0 1 0 14 0A7 7 0 1 0 1 8ZM4.5 7.25v1.5h7v-1.5Z"/>`;
     case "dotted": return `<circle cx="8" cy="8" r="6.25" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-dasharray="0 3.27"/>`;
   }
 }
@@ -44,6 +45,6 @@ export function stateIcon(shape: StateShape, family: Family | null, dark: boolea
   const fill = color ?? iconColor(family, dark);
   const key = `${shape}:${fill}:${dark}`;
   let icon = cache.get(key);
-  if (!icon) cache.set(key, (icon = { svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">${body(shape, fill, dark)}</svg>` }));
+  if (!icon) cache.set(key, (icon = { svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">${body(shape, fill)}</svg>` }));
   return icon;
 }

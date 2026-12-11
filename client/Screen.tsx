@@ -25,7 +25,7 @@ import { NewRequestButton, RequestFab, RequestsIndicator, RequestsProvider, useR
 import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededPreview, stageOf } from "./format";
 import { progressDetail, progressParts } from "../shared/progress";
 import { ApmBrandMark, ApmLockup } from "./brand";
-import { boardFamilies, cachedTone, columnFamily, isDarkSurface, MANUAL_FAMILY, mutedOn, parse, stateFamily, type Family, type Tone } from "./tint";
+import { boardFamilies, cachedTone, columnFamily, hoverStep, isDarkSurface, MANUAL_FAMILY, mutedOn, parse, stateFamily, type Family, type Tone } from "./tint";
 import { columnTitle, stateIcon, stateShape, type StateShape } from "./state-icon";
 import { boardSurfaces, radius, space, type } from "./tokens";
 
@@ -1642,6 +1642,8 @@ function Board<T extends { repo: string; number: number }>(p: {
   const { canvas, card } = boardSurfaces(ui.base);
   // Text that sits on the canvas itself (headers, counts, notes) reads at 4.5:1 on the canvas and the card.
   const muted = mutedOn(c.foregroundMuted, c.foreground, [canvas, card]);
+  // One step off the canvas, for what hovers or is dropped on it: surface2 is the canvas itself in a light theme.
+  const step = hoverStep(canvas, c.foreground, 0.07) ?? c.surface2;
   const q = p.query;
   const loading = q.isLoading;
   const lanes = useCollapsed();
@@ -1668,8 +1670,8 @@ function Board<T extends { repo: string; number: number }>(p: {
   ));
   const toggle = (repo: string, shut: boolean, size: number) => single ? null : (
     <Press accessibilityRole="button" aria-expanded={!shut} accessibilityState={{ expanded: !shut }} accessibilityLabel={`${shut ? "Expand" : "Collapse"} ${repo}`} onPress={() => lanes.toggle(repo)}
-      hitSlop={compact ? 6 : 4}
-      style={{ width: size, height: size, marginLeft: -6, borderRadius: 6, alignItems: "center", justifyContent: "center" }}>
+      hitSlop={compact ? 6 : 4} hover={false}
+      style={(l) => ({ width: size, height: size, marginLeft: -6, borderRadius: 6, alignItems: "center", justifyContent: "center", backgroundColor: l.hovered || l.pressed ? step : "transparent" })}>
       <Icon name={shut ? "ChevronRight" : "ChevronDown"} size={14} color={c.foregroundMuted} />
     </Press>
   );
@@ -1754,7 +1756,7 @@ function Board<T extends { repo: string; number: number }>(p: {
     // highlighting never shifts the layout.
     const style: ViewStyle = {
       width: p.width + 8, margin: -4, padding: 3, borderRadius: radius.panel, borderWidth: 1,
-      borderColor: target ? c.accent : "transparent", backgroundColor: target ? c.surface2 : "transparent",
+      borderColor: target ? c.accent : "transparent", backgroundColor: target ? step : "transparent",
     };
     return <View key={col.key} style={style}>{col.zone ? col.zone(repo, content) : content}</View>;
   };
@@ -1784,7 +1786,7 @@ function Board<T extends { repo: string; number: number }>(p: {
                 <Animated.View style={[{ height: 40, flexDirection: "row", alignItems: "center", gap: 12, alignSelf: "flex-start" }, pinned]}>
                   {toggle(repo, shut, 28)}
                   <Press accessibilityRole="link" accessibilityLabel={`Open ${repo} on GitHub`} onPress={() => open(`https://github.com/${repo}`)} hover={false}
-                    style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                    style={(l) => ({ flexDirection: "row", alignItems: "center", gap: 4, borderRadius: 6, backgroundColor: l.hovered || l.pressed ? step : "transparent" })}>
                     <Text accessibilityRole="header" numberOfLines={1} style={{ fontSize: 14, fontWeight: "600", color: c.foreground }}>{repo}</Text>
                     <Icon name="ExternalLink" size={12} color={c.foregroundMuted} />
                   </Press>
@@ -1818,7 +1820,8 @@ function Board<T extends { repo: string; number: number }>(p: {
 }
 
 function Pills<T>({ cols, selected, count, onPick }: { cols: Col<T>[]; selected?: string; count(c: Col<T>): string; onPick(k: string): void }) {
-  const { c, reduceMotion } = useUi();
+  const { c, base, reduceMotion } = useUi();
+  const { card } = boardSurfaces(base); // an unselected pill is a card on the canvas, so it keeps a shape in a light theme
   const ref = useRef<NativeScrollView>(null);
   const xs = useRef<Record<string, number>>({});
   const reveal = (animated: boolean) => {
@@ -1838,7 +1841,7 @@ function Pills<T>({ cols, selected, count, onPick }: { cols: Col<T>[]; selected?
               onLayout={(e) => { xs.current[col.key] = e.nativeEvent.layout.x; if (on) reveal(false); }}
               style={{
                 height: 32, paddingHorizontal: space[3], borderRadius: radius.pill, flexDirection: "row", alignItems: "center", gap: 6,
-                backgroundColor: on ? c.foreground : c.surface2,
+                backgroundColor: on ? c.foreground : card, borderWidth: 1, borderColor: on ? c.foreground : c.border,
               }}>
               <StateMark shape={col.shape ?? "ring"} family={col.family} size={14} color={on ? c.surface0 : undefined} />
               <Text style={{ fontSize: type.body.fontSize, fontWeight: on ? "600" : "500", color: fg }}>{col.title}</Text>

@@ -353,7 +353,7 @@ There is no "Cancel" row; the host close is enough.
 | Phase | Visual |
 | --- | --- |
 | Pick up (`dragstart`) | The source card drops to opacity 0.4 and stays in place (keeps the gap). The browser draws the drag image; we add none. Cursor: `grab` at rest, `grabbing` while dragging. |
-| Over a valid target (`dragover` on another state column the state machine allows from the card's state) | That column's cell (4px around its cards, radius 12) gets a neutral `surface2` fill and a 1px `accent` outline; the outline is always there, transparent, so nothing shifts. A 64px dashed 1px `accent` slot appears at the top of its list (where the card will land). The source column is never highlighted. |
+| Over a valid target (`dragover` on another state column the state machine allows from the card's state) | That column's cell (4px around its cards, radius 12) gets a neutral fill one step off the canvas (the canvas moved 7% towards `foreground`; `surface2` is the canvas itself in a light theme) and a 1px `accent` outline; the outline is always there, transparent, so nothing shifts. A 64px dashed 1px `accent` slot appears at the top of its list (where the card will land). The source column is never highlighted. |
 | Over an invalid area, the source column, or a column the state machine does not allow | No highlight; `dropEffect` stays `none`. |
 | Drop | Optimistic: the card leaves the source and appears first in the target, fading in (3). Its meta row shows `Moving…` (12 muted) in place of the Move control until the server answers. The rest of the card is unchanged. |
 | Success | Nothing extra; the card's new place is the confirmation. A background refetch reconciles order. |
@@ -365,7 +365,7 @@ During a move, that card's Move control is disabled, so a second move cannot rac
 #### 2.2.5 Compact
 
 1. The column pill row sits under the toolbar: a horizontal ScrollView with 12px padding, 8px gaps and a bottom divider.
-2. Each pill is 32 high (44 hit), pill radius, `surface2`, the state icon (14), the plain column name in `body`, with the count in `meta` muted.
+2. Each pill is 32 high (44 hit), pill radius, a card surface with a 1px `border` (so it keeps a shape on the canvas), the state icon (14), the plain column name in `body`, with the count in `meta` muted.
 3. The selected pill is a `foreground` fill with `surface0` text at 600, the icon in `surface0`, and the count at 0.7 opacity.
 4. The selected pill is scrolled into view on mount and on change. The selection persists per view across visits.
 5. Below the row is the full-width list of the selected column on the canvas (2.2.1): padding 12, gap 8, and pull-to-refresh.

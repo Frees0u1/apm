@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { findSvgIconProblem } from "@getpaseo/plugin";
 import { DEFAULT_STATES } from "../shared/contracts.ts";
 import { columnTitle, stateIcon, stateShape, type StateShape } from "../client/state-icon.ts";
-import { boardFamilies, columnFamily, contrast, iconColor, mutedOn, parse, stateFamily } from "../client/tint.ts";
+import { boardFamilies, columnFamily, contrast, hoverStep, iconColor, mutedOn, parse, stateFamily } from "../client/tint.ts";
 import { boardSurfaces } from "../client/tokens.ts";
 
 // Paseo's built-in light theme and default dark theme (docs/design.md 1.1).
@@ -59,4 +59,20 @@ test("the board's canvas and cards: one step apart, muted text readable on both"
     assert.ok(contrast(rgb(theme.foreground), rgb(card)) >= 7);
   }
   assert.equal(mutedOn("hsl(0 0% 50%)", "#000000", ["#ffffff"]), "hsl(0 0% 50%)"); // unreadable: as the host gives it
+});
+
+test("the Blocked bar is cut out of the disc, so it shows on any fill", () => {
+  const svg = stateIcon("blocked", stateFamily("Blocked"), false, "#ffffff").svg;
+  assert.match(svg, /fill-rule="evenodd"/);
+  assert.ok(!svg.includes("<rect"));
+  assert.equal(findSvgIconProblem(svg), null);
+});
+
+test("a drop target or hover one step off the canvas differs from the canvas in both themes", () => {
+  for (const theme of [LIGHT, DARK]) {
+    const { canvas } = boardSurfaces(theme);
+    const step = hoverStep(canvas, theme.foreground, 0.07)!;
+    assert.notEqual(step, canvas);
+    assert.ok(contrast(rgb(step), rgb(canvas)) >= 1.05, `${step} vs ${canvas}`);
+  }
 });
