@@ -3,6 +3,7 @@
 // engine.json, usage.json, merges.json), overseer.json, preflight.json, report.json, logs/. Config and runtime
 // entries live in the config directory instead (workflow/spec/config.md).
 import { execFileSync } from "node:child_process";
+import { ignore } from "../../shared/ignore.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -14,7 +15,9 @@ export function repoSlug(root) {
     const url = execFileSync("git", ["remote", "get-url", "origin"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
     const m = /[/:]([^/:]+)\/([^/]+?)(?:\.git)?\/?$/.exec(url);
     if (m) return `${m[1]}/${m[2]}`;
-  } catch {}
+  } catch (e) {
+    ignore("no origin remote: the repository is named after its folder", e);
+  }
   return `local/${path.basename(root)}`;
 }
 

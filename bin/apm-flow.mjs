@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
+import { ignore } from "../shared/ignore.mjs";
 import * as agy from "../workflow/lib/agysettings.mjs";
 import * as ci from "../workflow/lib/ci.mjs";
 import { activeProfile, CONFIG_PATH, configStore, NO_PROFILE, ensureIgnored, EXAMPLE_PATH, identitySettings, isTracked, KIT_ROOT, loadConfig, memoryFile, primaryRoot, repoCheckNames, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
@@ -31,6 +32,7 @@ import * as repos from "../workflow/lib/repos.mjs";
 import * as review from "../workflow/lib/review.mjs";
 import * as schedule from "../workflow/lib/schedule.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
+import { formatProposal, proposeBaseline } from "../workflow/lib/stack.mjs";
 import * as stats from "../workflow/lib/stats.mjs";
 import { formatQuality, qualityStats, readQualityInputs } from "../workflow/lib/quality.mjs";
 import { describeVerdict, sweepVerdicts, syncVerdict } from "../workflow/lib/verdict.mjs";
@@ -74,6 +76,10 @@ Setup
                                             with the exact command at anything that needs you, and ends with what is left
   init [--maintainer <login>] [--force]     write ${EXAMPLE_PATH} (shared), issue forms and PR template, and
                                             create and activate your local profile "default" when none is active
+  init --propose [--json]                   detect the stack and print proposed checks, a CI workflow and lint
+                                            presets; writes nothing
+  init --checks                             add the proposed checks to ${EXAMPLE_PATH} when it has none
+  init --ci [--force]                       write the proposed CI workflow when it is missing (--force replaces it)
   config [--json] [--sources]              the effective config: ${EXAMPLE_PATH}, then the active local profile,
                                             then runtime overrides; --sources names the layer behind every value
   config get <key> [--json]                 one effective value
@@ -364,7 +370,7 @@ const fail = (msg) => {
 // error before the command runs, so an unsupported flag never reaches a command that writes (`labels sync --help`
 // once ran the sync).
 const FLAGS = {
-  init: { "--maintainer": true, "--force": false },
+  init: { "--maintainer": true, "--force": false, "--propose": false, "--json": false, "--checks": false, "--ci": false },
   doctor: { "--json": false, "--offline": false },
   "permissions init": { "--example": false },
   config: { "--json": false, "--sources": false },
@@ -507,7 +513,9 @@ const v2ctx = () => {
   let primary = null;
   try {
     primary = primaryRoot(root);
-  } catch {}
+  } catch (e) {
+    ignore("no primary checkout found: primary stays null", e);
+  }
   return { root, primary, store: configStore(root) };
 };
 const byLogin = (root) => {
@@ -515,7 +523,9 @@ const byLogin = (root) => {
   let maintainers = [];
   try {
     maintainers = loadConfig(root).maintainers;
-  } catch {}
+  } catch (e) {
+    ignore("config cannot be loaded: no maintainers are known for the actor", e);
+  }
   return actor({ by: given, maintainers });
 };
 function emit(cmd, run) {
@@ -680,7 +690,9 @@ async function identityCommand(sub) {
     let claudePath = null;
     try {
       claudePath = JSON.parse(fs.readFileSync(path.join(root, ".claude", "settings.local.json"), "utf8")).env?.PATH;
-    } catch {}
+    } catch (e) {
+      ignore("no readable .claude/settings.local.json: no PATH override to check", e);
+    }
     const ghFirst = first(process.env.PATH) || first(claudePath) || ident.shellHasWrapper();
     const done = (b) => (b ? "[x]" : "[ ]");
     const keyNote = !keys ? "" : facts.error === "keys" ? ` (keys saved, but ${facts.detail})` : !facts.app ? ` (keys saved, not checked: ${facts.detail})` : "";
@@ -731,7 +743,9 @@ async function identityCommand(sub) {
     if (!clientId) {
       try {
         clientId = execFileSync("gh", ["api", `apps/${appSlug}`, "--jq", ".client_id"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-      } catch {}
+      } catch (e) {
+        ignore("a private App returns 404 for its Client ID: the failure below tells the user to pass --client-id", e);
+      }
       if (!clientId) fail(`could not look up Client ID for App ${appSlug} via GET /apps/${appSlug} (GitHub returns 404 for private Apps, which is the default from \`apm-flow identity guide\`). Copy the "Client ID" from the App's settings page (github.com/settings/apps/${appSlug}, or under your organization's Developer settings) and run again with --client-id <Client ID>.`);
     }
     if (pem) console.log(`using ${pem}`);
@@ -893,6 +907,38 @@ async function main() {
       const force = flag("--force");
       const example = path.join(root, EXAMPLE_PATH);
       const personal = path.join(root, CONFIG_PATH);
+      // Stack proposals are opt-in: each of these modes does only its own job and returns.
+      const propose = flag("--propose");
+      const json = flag("--json");
+      const wantChecks = flag("--checks");
+      const wantCi = flag("--ci");
+      if (propose || wantChecks || wantCi) {
+        const p = proposeBaseline(root);
+        if (propose) return console.log(json ? JSON.stringify(p, null, 2) : formatProposal(p));
+        if (!p.stacks.length) return console.log(formatProposal(p));
+        if (wantChecks) {
+          if (!fs.existsSync(example)) fail(`${EXAMPLE_PATH} is missing. Run apm-flow init first.`);
+          const doc = YAML.parseDocument(fs.readFileSync(example, "utf8"));
+          const have = doc.toJS()?.checks;
+          if (have && typeof have === "object" && Object.keys(have).length) console.log(`${EXAMPLE_PATH} already has checks, kept: ${Object.keys(have).join(", ")}`);
+          else if (!Object.keys(p.checks).length) console.log("No checks to propose.");
+          else {
+            doc.set("checks", doc.createNode(p.checks));
+            fs.writeFileSync(example, doc.toString());
+            console.log(`wrote checks to ${EXAMPLE_PATH}: ${Object.keys(p.checks).join(", ")} (commit it by PR)`);
+          }
+        }
+        if (wantCi) {
+          const ciFile = path.join(root, p.ci.path);
+          if (fs.existsSync(ciFile) && !force) console.log(`${p.ci.path} exists, kept (use --force to replace)`);
+          else {
+            fs.mkdirSync(path.dirname(ciFile), { recursive: true });
+            fs.writeFileSync(ciFile, p.ci.text);
+            console.log(`wrote ${p.ci.path} (commit it by PR)`);
+          }
+        }
+        return;
+      }
       let maintainer = option("--maintainer");
       // Before the split a repository committed .github/apm.yml itself; it keeps working until it is moved.
       const legacy = !fs.existsSync(example) && isTracked(root, CONFIG_PATH);
@@ -930,6 +976,8 @@ async function main() {
         fs.copyFileSync(path.join(gh, rel), to);
         console.log(`wrote .github/${rel}`);
       }
+      const detected = proposeBaseline(root).stacks;
+      if (detected.length) console.log(`detected ${detected.map((s) => s.stack).join(", ")}: \`apm-flow init --propose\` shows proposed checks, a CI workflow and lint presets (nothing is written unless you choose)`);
       let memoryRel;
       try {
         memoryRel = loadConfig(root).verifierMemory;
@@ -1198,7 +1246,9 @@ async function main() {
       if (live.some((r) => r.backend?.kind === "paseo" && r.backend.agentId)) {
         try {
           paseo = await connectEngine();
-        } catch {}
+        } catch (e) {
+          ignore("no Paseo daemon reachable: the pause is recorded without touching live agents", e);
+        }
       }
       const backend = paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null;
       try {
@@ -1334,7 +1384,9 @@ async function main() {
     case "doctor": {
       try {
         repos.tryRegisterRepo(repoRoot());
-      } catch {}
+      } catch (e) {
+        ignore("not inside a repository: doctor runs without registering one", e);
+      }
       const results = runDoctor({ offline: flag("--offline") });
       console.log(argv.includes("--json") ? JSON.stringify({ ok: !failures(results).length, version: skills.VERSION, checks: results }, null, 2) : formatDoctor(results));
       return process.exit(failures(results).length ? 1 : 0);
@@ -1396,7 +1448,9 @@ async function main() {
         let pre = null;
         try {
           pre = runPreflight({ config, root, dir, probe: defaultProbe(root) });
-        } catch {}
+        } catch (e) {
+          ignore("preflight could not run: the overseer starts without a preflight section", e);
+        }
         return console.log(overseerStart({ config, dir, store: configStore(root), claim: r, gh, preflight: pre }));
       }
       if (sub === "checkpoint") {
@@ -1526,7 +1580,9 @@ async function main() {
       let dispatchPause = null;
       try {
         dispatchPause = store.runtime({ kind: "pause" }).find((e) => !e.provider) ?? null;
-      } catch {}
+      } catch (e) {
+        ignore("runtime records unreadable: dispatch is shown as not paused", e);
+      }
       const off = dispatchPause
         ? {
             state: dispatchPause.noNew ? "no-new" : !dispatchPause.hard && live.length > 0 ? "draining" : "off",
@@ -1656,7 +1712,9 @@ async function main() {
         let maintainers = [];
         try {
           maintainers = ctx().config?.maintainers ?? [];
-        } catch {}
+        } catch (e) {
+          ignore("no config: the maintainer check is skipped", e);
+        }
         if (maintainers.length && !isMaintainer(by, maintainers)) {
           fail(`decision ${id} is maintainer-only: "${by}" is not in configured maintainers (${maintainers.join(", ")})`);
         }

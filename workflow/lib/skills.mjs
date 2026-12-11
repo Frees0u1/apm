@@ -2,6 +2,7 @@
 // the `[<agent>]` placeholder, stamps `metadata.version` with the CLI version (doctor compares them), and translates
 // agents into the provider's format (Markdown for Claude Code, TOML for Codex, a skill where there is none).
 import fs from "node:fs";
+import { ignore } from "../../shared/ignore.mjs";
 import path from "node:path";
 import YAML from "yaml";
 import { KIT_ROOT } from "./config.mjs";
@@ -75,8 +76,8 @@ export function kitReadPaths(config, providerName) {
     // The shared `~/.agents/skills` (the directory Codex installs to; Antigravity looks there too) holds skills other
     // tools install, such as oil-motion-effect: any provider may read and run them.
     out.push(path.join(process.env.HOME || "", ".agents", "skills"));
-  } catch {
-    // unknown provider: the package only
+  } catch (e) {
+    ignore("unknown provider: the package only", e);
   }
   return out;
 }

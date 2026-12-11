@@ -13,6 +13,7 @@
 // has no usage source for (CodeBuddy, OpenCode), or a failed fetch (status error, or no measured window) counts as unknown:
 // available, and never clears a quota pause.
 import path from "node:path";
+import { ignore } from "../../../shared/ignore.mjs";
 import { parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
 import { DISPATCH_ROLES } from "../protocol.mjs";
 import { requeueStoppedRuns } from "./control.mjs";
@@ -70,7 +71,9 @@ export function usageFor(config, usage, target, now = Date.now()) {
   let group = null;
   try {
     group = resolveProvider(config, target).quotaGroup ?? null;
-  } catch {}
+  } catch (e) {
+    ignore("an unknown provider has no quota group: all measured windows apply", e);
+  }
   if (group) {
     const words = String(group).toLowerCase().split("-");
     const mine = windows.filter((w) => words.some((g) => `${w.id} ${w.label}`.toLowerCase().includes(g)));

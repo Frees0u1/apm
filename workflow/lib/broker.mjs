@@ -5,8 +5,6 @@
 //            manifest does not give the role), with the rule's name
 //   pending  anything else: left for the maintainer to allow once or always
 // The engine's hook (engine/permissions.mjs) applies it; nothing here reads files or talks to Paseo.
-import { spawnSync } from "node:child_process";
-import fs from "node:fs";
 import path from "node:path";
 import { grantCovers } from "./config/store.mjs";
 import { allows, lookup } from "./manifest.mjs";
@@ -64,9 +62,11 @@ const CLASSIFIERS = [
   // `cd` to a readable directory (the paths check below), and npm's read-only questions about the installed packages (`npm view` reaches the network and stays a question).
   [/^cd( |$)/, "read"],
   [/^npm (ls|list|explain|why)\b/, "read"],
-  // The repository's own screenshot script (scripts/screenshots): it renders client/ in Chrome and writes PNGs, like a test run.
-  [/^npm run screenshots(?: --(?: --[a-z]+(?: (?![\w,./-]*\.\.)[\w,.][\w,./-]*)?)*)?$/, "test"],
 ];
+// A configured verification command (config `verification`): the command alone, or `--` and `--flag [plain words]`
+// (`--open Open details`), each word relative: none starts with `/` or `-` or holds `..`, so `--out /etc` and
+// `--out ../x` stay questions.
+const verificationRe = (command) => new RegExp(`^${command.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?: --(?: --[a-z]+(?: (?![\\w,./-]*\\.\\.)[\\w,.][\\w,./-]*)*)*)?$`);
 // A line that joins commands (`&&`, `||`, `;`, `|`), hides one (`$(..)`, backticks) or writes a file is judged part by
 // part (parse-cmd.mjs); quotes protect an operator, so `rg "a|b"` is one command.
 // What the verifier does to pin the PR head before reading its diff.
@@ -177,7 +177,7 @@ export function normalize(request = {}) {
   return { kind: "other", subject: `${tool}${request.title ? `: ${request.title}` : ""}` };
 }
 
-// The capability a normalized request needs, or null when the broker cannot tell. ctx: { worktree, repo, checks (config `checks`), commands:
+// The capability a normalized request needs, or null when the broker cannot tell. ctx: { worktree, repo, checks (config `checks`), verification (config `verification`), commands:
 // { test, setup } }. A command naming an apm-flow command answers { apm: entry } instead.
 export function classify(req, ctx = {}) {
   if (req.kind === "read") return readable(req.path ?? ".", ctx) ? { cap: "read" } : null;
@@ -247,6 +247,7 @@ function classifyWords(cmd, ctx, words = null) {
   // commands.test, commands.setup and every configured check (config `checks`): the command itself or with arguments.
   const configured = [ctx.commands?.test, ctx.commands?.setup, ...(ctx.checks && typeof ctx.checks === "object" && !Array.isArray(ctx.checks) ? Object.values(ctx.checks) : [])];
   for (const c of configured) if (typeof c === "string" && c && (cmd === c || cmd.startsWith(`${c} `))) return { cap: "test" };
+  for (const v of Array.isArray(ctx.verification) ? ctx.verification : []) if (typeof v?.command === "string" && v.command && verificationRe(v.command).test(cmd)) return { cap: "test" };
   if (sedPrint(words || cmd.split(/\s+/))) return pathWords(cmd, words).every((w) => readable(w, ctx)) ? { cap: "read" } : null;
   for (const [re, cap] of CLASSIFIERS) {
     if (!re.test(cmd)) continue;
@@ -290,7 +291,8 @@ const SPAWN_IN_CODE = /(?:^|[\s;&|(`'"[,])(?:\S*\/)?(?:claude|codex|agy|antigrav
 // Two npm forms stay local: `npm pkg get|set|delete|fix` edits the worktree's package.json, and `npx <bin>` /
 // `npm exec <bin>` runs a tool the worktree already installed (node_modules/.bin/<bin>), which npx never downloads.
 // npx options that could install (`-p`, `--yes`, `-c`) are not local. Returns the words the path checks read, or null.
-const localBin = (name, ctx) => /^[\w@][\w@.-]*$/.test(name) && (ctx.binExists ?? ((p) => fs.existsSync(p)))(path.join(ctx.worktree, "node_modules", ".bin", name));
+// ctx.binExists is the caller's disk check (hostContext); without it nothing is known to be installed.
+const localBin = (name, ctx) => /^[\w@][\w@.-]*$/.test(name) && Boolean(ctx.binExists?.(path.join(ctx.worktree, "node_modules", ".bin", name)));
 function localProgram(words, ctx) {
   const name = path.basename(words[0]);
   if (name === "npm" && words[1] === "pkg" && /^(?:get|set|delete|fix)$/.test(words[2] || "")) return words.slice(2);
@@ -380,19 +382,9 @@ export function unitsOf(req, ctx) {
 // { decision, rule, cap, grant, subject, response } where response is the Paseo answer for approve and deny (null for
 // pending). Tiers (design 7.1): invariants, grants, configured rules, kit rules, then the manifest and capabilities.
 
-const defaultBranches = new Map();
-// The repository's default branch (origin/HEAD), read once per checkout; null when it cannot be told.
-function defaultBranchOf(repo) {
-  if (!repo) return null;
-  if (!defaultBranches.has(repo)) {
-    const r = spawnSync("git", ["-C", repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { encoding: "utf8" });
-    defaultBranches.set(repo, r.status === 0 ? r.stdout.trim().replace(/^origin\//, "") || null : null);
-  }
-  return defaultBranches.get(repo);
-}
-
-export function decide({ run, policy, grants = [], request, ctx: given = {} }) {
-  const ctx = given.defaultBranch ? given : { ...given, defaultBranch: defaultBranchOf(given.repo) };
+// The broker does no IO: the caller passes the host facts in ctx (home, defaultBranch, binExists; see hostContext in
+// engine/permissions.mjs).
+export function decide({ run, policy, grants = [], request, ctx = {} }) {
   const req = normalize(request);
   const out = (decision, rule, extra = {}) => ({
     decision, rule, subject: req.subject, cap: null, grant: null, tier: 3, ...extra,

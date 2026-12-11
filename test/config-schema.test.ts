@@ -81,6 +81,15 @@ test("config schema: runtime entries are typed by kind", () => {
   for (const kind of ["providerCooldown", "fleetHold"]) assert.ok(validateRuntimeEntry({ ...base, kind }).length, kind);
 });
 
+test("config schema: verification entries need paths, an artifact and one plain command (#420)", () => {
+  const entry = { paths: ["client/**"], artifact: "screenshots", command: "npm run screenshots" };
+  assert.deepEqual(validateValue({ verification: [entry] }), { errors: [], warnings: [] });
+  assert.deepEqual(coherence({ verification: [entry] }), []);
+  assert.ok(validateValue({ verification: [{ artifact: "x", command: "x" }] }).errors.length, "paths are required");
+  assert.ok(validateValue({ verification: [{ ...entry, paths: [] }] }).errors.length, "paths need an entry");
+  for (const command of ["npm run a && rm -rf /", "x; y", "x | y", "x $(id)", "x > f"]) assert.equal(coherence({ verification: [{ ...entry, command }] }).length, 1, command);
+});
+
 test("config schema: workflow/spec/config.schema.json is generated from the schema", () => {
   const file = JSON.parse(fs.readFileSync(path.join(ROOT, "workflow", "spec", "config.schema.json"), "utf8")) as { properties: Record<string, Record<string, unknown>> };
   assert.deepEqual(file, toJsonSchema(), "regenerate workflow/spec/config.schema.json from toJsonSchema()");

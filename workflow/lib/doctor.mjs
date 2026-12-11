@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import YAML from "yaml";
 import { AGY_SETTINGS_PATH, commandValueWarnings, effectiveSpec, isAgy, renderProblems, settingsSource, wildcardRules } from "./agysettings.mjs";
 import { EXAMPLE_PATH, KIT_ROOT, loadConfig, memoryFile, repoRoot } from "./config.mjs";
 import { configuredWrapperLocations, GH_HELPER_RE, isAgentSession, isWrapperDir, LEVEL, appDir, missingPermissions, requiredPermissions } from "./identity.mjs";
@@ -24,6 +25,7 @@ import { FORBIDDEN, MANDATED } from "./named-commands.mjs";
 import { BYPASS_MODES } from "./providers/index.mjs";
 import { COMPILED_PROVIDERS, checkCommands, compile, POLICY_ROLES, rolePolicy } from "./policy.mjs";
 import { preflight, providerCapabilitiesCheck } from "./preflight.mjs";
+import { ignore } from "../../shared/ignore.mjs";
 import { repoSlug, stateDir } from "./state.mjs";
 
 const SETUP = "run the apm-setup skill";
@@ -133,7 +135,9 @@ function defaultAppFacts(slug) {
   try {
     const facts = JSON.parse(r.stdout || "");
     if (facts && typeof facts === "object") return facts;
-  } catch {}
+  } catch (e) {
+    ignore("identity facts output is not JSON: report a network error below", e);
+  }
   return { error: "network", detail: (r.error?.message || r.stderr || "no answer from GitHub").trim().split("\n")[0] };
 }
 
@@ -330,6 +334,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
   } catch (e) {
     add(check("rules.gaps", false, `could not evaluate the rules: ${String(e.message).split("\n")[0]}`, "apm-flow config check", "warn"));
   }
+  for (const r of checksCheck(config.checks, { root, which: p.which, exists: p.exists, workflows: (p.listWorkflows || listWorkflows)(root, read) })) add(r);
   // The engine's preflight, run fresh and cached for the engine (preflight.mjs). Its identity line repeats the
   // identity checks above, so doctor leaves it out.
   const pre = preflight({ config, root, dir: dir || stateDir(root), probe: p, now, force: true });
@@ -395,6 +400,63 @@ export function rulesGapsCheck(config, { grants = [], cwd = config.root, state =
   for (const [role, commands] of Object.entries(FORBIDDEN))
     for (const command of commands) if (explain({ config, grants, role, command, cwd, state }).decision !== "deny") gaps.push(`${role} is not denied \`${command}\``);
   return check("rules.gaps", !gaps.length, gaps.length ? `${gaps.length} gap(s): ${gaps.slice(0, 3).join("; ")}${gaps.length > 3 ? "; ..." : ""}` : "every command the workflow mandates is allowed, every forbidden one denied", "apm-flow permissions explain <role> '<command>' shows the rule; add one under permissions.rules.<role> in your local profile, or fix the rule that allows too much", "warn");
+}
+
+// The workflow files of the repository, [{ file, text }].
+function listWorkflows(root, read) {
+  const dir = path.join(root, ".github", "workflows");
+  let names = [];
+  try {
+    names = fs.readdirSync(dir).filter((f) => /\.ya?ml$/.test(f)).sort();
+  } catch {
+    return [];
+  }
+  return names.map((f) => ({ file: `.github/workflows/${f}`, text: read(path.join(dir, f)) || "" }));
+}
+
+// The program of a check command: its first word, after any leading NAME=value words.
+const checkProgram = (command) => command.trim().split(/\s+/).find((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) || "";
+
+// The commands of every `run:` step of the workflows, split on newlines, `&&`, `||` and `;`, whitespace normalised.
+function workflowCommands(workflows) {
+  const commands = [];
+  const bad = [];
+  for (const { file, text } of workflows) {
+    let doc;
+    try {
+      doc = YAML.parse(text);
+    } catch {
+      bad.push(file);
+      continue;
+    }
+    for (const job of Object.values(doc?.jobs && typeof doc.jobs === "object" ? doc.jobs : {}))
+      for (const step of Array.isArray(job?.steps) ? job.steps : [])
+        if (typeof step?.run === "string") for (const c of step.run.split(/\n|&&|\|\||;/)) if (c.trim()) commands.push(c.trim().replace(/\s+/g, " "));
+  }
+  return { commands, bad };
+}
+
+// checks.resolve and checks.ci: a configured `checks` command whose program does not resolve on this machine, and one
+// no workflow `run:` step runs (as the command itself or with more arguments). Warnings: the implementer still runs
+// the check and fails visibly. `workflows` is [{ file, text }]; nothing is executed.
+export function checksCheck(checks, { root, which, exists, workflows = [] } = {}) {
+  const entries = Object.entries(checks && typeof checks === "object" && !Array.isArray(checks) ? checks : {}).filter(([, c]) => typeof c === "string" && c.trim());
+  if (!entries.length) return [];
+  const unresolved = entries.filter(([, c]) => {
+    const program = checkProgram(c);
+    return program.includes("/") ? !exists(path.resolve(root, program)) : !which(program);
+  });
+  const { commands, bad } = workflowCommands(workflows);
+  const notRun = entries.filter(([, c]) => {
+    const n = c.trim().replace(/\s+/g, " ");
+    return !commands.some((x) => x === n || x.startsWith(`${n} `));
+  });
+  const names = (list) => list.map(([k]) => k).join(", ");
+  const read = workflows.length ? `read ${workflows.map((w) => w.file).join(", ")}` : "no workflow file found in .github/workflows";
+  return [
+    check("checks.resolve", !unresolved.length, unresolved.length ? `check program not found for ${names(unresolved)}: ${unresolved.map(([, c]) => `\`${checkProgram(c)}\``).join(", ")}` : `every configured check's program resolves (${names(entries)})`, "install the program, or fix the command under checks in .github/apm.example.yml", "warn"),
+    check("checks.ci", !notRun.length, notRun.length ? `no CI step runs ${names(notRun)} (${read}${bad.length ? `; could not parse ${bad.join(", ")}` : ""})` : `CI runs every configured check (${names(entries)})`, "run the same command in a `run:` step of a workflow under .github/workflows, or rename the check to the command CI runs", "warn"),
+  ];
 }
 
 // permissions.grants: grants that can no longer do anything: a literal command line "Always allow" would not record

@@ -9,7 +9,6 @@
 // The apm-flow commands a role may run come from the command manifest (manifest.mjs), so no allowlist names an
 // apm-flow command by hand. Rule paths are placeholders filled in per run ({worktree}, {repo}, ...): an allow rule
 // whose placeholder is empty on this machine is left out, a deny rule never is (compiling fails instead).
-import os from "node:os";
 import path from "node:path";
 import { CAPABILITY_NAMES, POLICY_NAMES } from "../../shared/config-schema.mjs";
 import { apmRules } from "./manifest.mjs";
@@ -200,6 +199,7 @@ export function denyCovers(rule, dir, home) {
   const m = /^(?:Read|Edit|Write|MultiEdit|NotebookEdit)\((.+)\)$/.exec(rule);
   if (!m || !dir || !m[1].endsWith("/**")) return false;
   const p = m[1].slice(0, -3);
+  if (p.startsWith("~/") && !home) return false;
   const prefix = p.startsWith("~/") ? path.join(home, p.slice(2)) : p.startsWith("//") ? p.slice(1) : null;
   if (!prefix || /[*?[]/.test(prefix)) return false;
   return dir === prefix || dir.startsWith(`${prefix}/`);
@@ -323,7 +323,7 @@ export function compile(config, role, provider, vars = {}) {
   }
   // A deny rule that covers the run's own worktree leaves the agent unable to read its files: refuse the launch
   // rather than start an agent that can only report it is blocked.
-  const covering = deny.filter((r) => denyCovers(r, vars.worktree, vars.home ?? os.homedir()));
+  const covering = deny.filter((r) => denyCovers(r, vars.worktree, vars.home));
   if (covering.length) problems.push(`deny rules cover the run's worktree ${vars.worktree}: ${covering.join(", ")}`);
   const wide = allow.filter(isWildcard);
   if (wide.length) problems.push(`allows everything with ${wide.join(", ")}`);

@@ -1,6 +1,6 @@
 // What the board shows in a screenshot: a small, fixed set of cards, checked against the real contracts so the data
 // cannot drift from what the server sends.
-import { boardIssues, boardPrs, configGet, DEFAULT_STATES, DEFAULT_WORKFLOW, engineStatusSchema, inboxSchema, listRepos, repoFormats, repoWorkflows, requestProviders, runsFeedSchema, runtimeFeedSchema, settingsSchema, webhookStatus, whoami } from "../../shared/contracts.ts";
+import { acceptDesign, approvePr, boardIssues, boardPrs, prSummary, selfApprovePr, configGet, DEFAULT_STATES, DEFAULT_WORKFLOW, engineStatusSchema, inboxSchema, legacyConfig, listRepos, repoFormats, repoWorkflows, requestProviders, runsFeedSchema, runtimeFeedSchema, settingsSchema, webhookStatus, whoami } from "../../shared/contracts.ts";
 import { statsCheckouts } from "../../shared/stats.ts";
 
 export const REPO = "acme/widgets";
@@ -37,6 +37,16 @@ const out = {
     profiles: [{ name: "claude-only", kind: "local", active: true, file: "claude-only.yml" }, { name: "repo:fast", kind: "template", active: false, file: "fast.yml" }],
     grants: [{ id: "g1", role: "implementer", pattern: "npm test", by: "maintainer", at: "2026-12-09T10:00:00Z" }],
   },
+  // The review sheet of the first PR to review: a long summary, so the pinned footer is visible, and the actions it can take.
+  [prSummary.name]: {
+    headSha: "abc5100", stats: "+412 −96 in 14 files", checks: ["build · pass", "lint · pass", "typecheck · pass", "test · pass"],
+    files: Array.from({ length: 14 }, (_, i) => `client/components/Section${i + 1}.tsx`), verdict: "pass",
+    body: Array.from({ length: 8 }, (_, i) => `Paragraph ${i + 1}. The card now stays in its new column after Approve, until the server's view has caught up with the action; a refusal puts it back. This is long on purpose so that the sheet has to scroll.`).join("\n\n"),
+  },
+  [legacyConfig.name]: { found: null, path: "", error: null },
+  [approvePr.name]: { ok: true },
+  [selfApprovePr.name]: { ok: true },
+  [acceptDesign.name]: { ok: true },
   [boardIssues.name]: {
     issues: [
       issue(41, "Export the board as CSV", "Backlog"), issue(42, "Dark theme contrast on cards", "Triage"),
@@ -103,10 +113,25 @@ const apmEvents = {
     runs: [{
       run: "r1", role: "implementer", phase: "implement", ref: { issue: 70, pr: null }, state: "running", attempt: 1, provider: "claude", model: "sonnet", startedBy: { kind: "engine" },
       times: { admitted: ago(5 * minute), updated: ago(5_000) }, note: null, agentId: "a1", result: null, delivery: null, routed: null,
+    }, {
+      run: "r2", role: "verifier", phase: "verify", ref: { issue: 68, pr: 65 }, state: "running", attempt: 1, provider: "claude", model: "sonnet", startedBy: { kind: "engine" },
+      times: { admitted: ago(2 * minute), updated: ago(4_000) }, note: null, agentId: "a2", result: null, delivery: null, routed: null,
+    }, {
+      run: "r3", role: "implementer", phase: "implement", ref: { issue: 71, pr: null }, state: "waiting", attempt: 1, provider: "claude", model: "opus", startedBy: { kind: "engine" },
+      times: { admitted: ago(9 * minute), updated: ago(9_000) }, note: "waiting for claude quota", agentId: null, result: null, delivery: null, routed: null,
     }],
   }),
   "apm.runtime": runtimeFeedSchema.parse({ repo: REPO, entries: [], error: null }),
 } as Record<string, unknown>;
+// The run sheet's read of one run (the call a row's press makes).
+out["apm.run.get"] = {
+  run: { run: "r1" },
+  events: [
+    { at: ago(5 * minute), kind: "run", to: "queued" },
+    { at: ago(5 * minute - 4_000), kind: "run", from: "queued", to: "starting" },
+    { at: ago(5 * minute - 9_000), kind: "run", from: "starting", to: "running" },
+  ],
+};
 out[webhookStatus.name] = { listening: true, address: "0.0.0.0:7842", error: null, lastDelivery: Date.now() - 20_000, repos: [{ repo: REPO, lastDelivery: Date.now() - 20_000, lastEvent: "pull_request" }], recent: [] };
 
 export const fixtureFor = (method: string): unknown => {

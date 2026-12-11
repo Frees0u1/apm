@@ -159,7 +159,7 @@ test("stats: reads the primary checkout, its worktrees and their subagents, and 
   // Run from a worktree, the caller passes the primary checkout as root.
   assert.equal(collect(config, { projects, sessions: path.join(tmp, "none") }).length, 1);
   assert.equal(collect(config, { root, projects, sessions: path.join(tmp, "none") }).length, 5);
-  assert.equal(collect(config, { root, projects, sessions: path.join(tmp, "none"), since: Date.parse("2026-12-04T10:04:00Z") }).length, 2); // runs ending since then: the verifier and #9
+  assert.equal(collect(config, { root, projects, sessions: path.join(tmp, "none"), since: Date.parse("2026-12-04T10:04:00Z") }).length, 2); // runs ending since then: the verifier and issue 9
   assert.deepEqual(group(runs, "role").map((r) => r.key), ["overseer", "implementer", "verifier", "reviewer"]);
   assert.deepEqual(group(runs, "issue").map((r) => r.key).sort(), ["#27", "#9", "-"].sort());
   fs.rmSync(tmp, { recursive: true, force: true });

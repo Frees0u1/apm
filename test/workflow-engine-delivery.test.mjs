@@ -349,6 +349,23 @@ test("publisher: target, archive policy, trimming and the bot identity", async (
   assert.match(body, /details trimmed/);
   assert.equal(extractReport(body).report.run, "r1");
 
+  // Local file links never reach GitHub; the report block stays parseable.
+  const withImg = `Looked.\n\n![Image](file:///Users/x/.paseo/paseo-attachments/h.png)\nsee [log](file:///tmp/a.log) and file:///tmp/b\n\n${block({ role: "verifier", issue: 12, pr: 30, status: "pass", next: "maintainer", head: "a".repeat(40) })}`;
+  const clean = commentBody(withImg, { ...extractReport(withImg).report, run: "r2" });
+  assert.doesNotMatch(clean, /file:\/\//);
+  assert.match(clean, /\(local image not published\)/);
+  assert.equal(extractReport(clean).report.run, "r2");
+  // Quoted code is not prose: an inline span and a js fence keep their text, quotes and backticks.
+  const quoted = "Uses `new URL(\"file:///tmp/x\")` and\n\n```js\nconst u = 'file:///tmp/y';\n```\n\nbut see file:///tmp/z.";
+  const kept = commentBody(`${quoted}\n\n${block({ role: "verifier", issue: 12, pr: 30, status: "pass", next: "maintainer", head: "a".repeat(40) })}`, { v: 1, role: "verifier", issue: 12, pr: 30, status: "pass", next: "maintainer", needs: null, summary: "ok", head: "a".repeat(40), run: "r3" });
+  assert.ok(kept.includes("`new URL(\"file:///tmp/x\")`") && kept.includes("'file:///tmp/y'"));
+  assert.doesNotMatch(kept, /file:\/\/\/tmp\/z/);
+  // A local path in the report's own fields is taken out of the posted block.
+  const leaky = { v: 1, role: "verifier", issue: 12, pr: 30, status: "needs-user", next: "maintainer", needs: "see file:///Users/x/h.png", summary: "ok", run: "r4" };
+  const posted = commentBody(`Details.\n\n${block(leaky)}`, leaky);
+  assert.doesNotMatch(posted, /file:\/\//);
+  assert.match(extractReport(posted).report.needs, /local path not published/);
+
   const made = [];
   const make = (root, opts) => (made.push({ root, opts }), { kind: "gh" });
   await botGh({ identity: "human", root: "/repo" }, "/repo", { make });

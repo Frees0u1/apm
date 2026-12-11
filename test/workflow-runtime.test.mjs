@@ -159,5 +159,10 @@ test("lint: format rules, links and command references", () => {
   const p = lintText(bad, { kind: "skill", dirName: "other", exists: () => false, commands: CLI_COMMANDS }).join("\n");
   for (const want of ["name:", "folder name", "description", "portable set: model", "stamped at install", "broken link: missing.md", "unknown command: apm-flow upgrade"]) assert.ok(p.includes(want), want);
   assert.deepEqual(lintText("no frontmatter", { kind: "skill", dirName: "x" }), ["frontmatter must start on line 1 with ---"]);
+  const withBody = (body, kind = "skill") => lintText(`---\nname: x\ndescription: Does a thing. Use when asked.\n---\n${body}\n`, { kind, dirName: "x", commands: CLI_COMMANDS });
+  assert.match(withBody("Run `npm run screenshots`.").join("\n"), /APM-repository command: npm run screenshots/);
+  assert.match(withBody("Look in `client/app.js`.", "agent").join("\n"), /APM-repository path: client\/app\.js/);
+  assert.match(withBody("client/ is the UI").join("\n"), /APM-repository path/);
+  assert.deepEqual(withBody("See https://github.com/user-attachments/x and apm-client/ and `npm ci`."), []);
   assert.deepEqual(lintAll(skills.SKILLS_SRC, skills.AGENTS_SRC, CLI_COMMANDS), []);
 });
