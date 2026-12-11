@@ -13,7 +13,7 @@ import {
 } from "../shared/contracts";
 import { ApmSettingsTab } from "./ApmSettings";
 import { useAnimatedNumber, useMeter, meterFraction } from "./motion";
-import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, TABULAR, useUi, type C, Press, Skeleton } from "./kit";
+import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, TABULAR, useUi, type C, Press, Skeleton, Empty } from "./kit";
 import { cachedTone, stateFamily } from "./tint";
 import { useNow } from "./useNow";
 import { radius, space, type } from "./tokens";
@@ -691,7 +691,7 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
     <View style={{ gap: space[2] }}>
       <Title text="Waits on you" count={items.length} />
       {p.data.error ? <InlineError text={`Couldn't read what waits: ${p.data.error}`} /> : null}
-      {!items.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>Nothing waits on you.</Text> : (
+      {!items.length ? <Empty title="All clear" icon="Check" iconColor={c.statusSuccess} /> : (
         <Group>
           {shown.map(row)}
           {shown.length < items.length ? (
@@ -853,7 +853,7 @@ function RunSheet(p: { repo: string; run: RunRow | null; me: string | null; a: A
             <StatePill state={r.state} run={r} />
           </View>
           <View style={{ gap: 4 }}>
-            {shown?.error ? <InlineError text={`Couldn't read the run: ${shown.error}`} /> : !shown?.data ? <View style={{ height: 48, borderRadius: 8, backgroundColor: c.surface2 }} /> :
+            {shown?.error ? <InlineError text={`Couldn't read the run: ${shown.error}`} /> : !shown?.data ? <Skeleton h={56} /> :
               shown.data.events.filter((e) => e.kind !== "run.update").map((e, i) => (
                 <View key={i} style={{ flexDirection: "row", gap: 12 }}>
                   <Text style={{ width: 44, fontFamily: MONO, fontSize: 12, color: c.foregroundMuted }}>{e.at ? clock(e.at, now) : ""}</Text>

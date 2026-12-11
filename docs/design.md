@@ -279,11 +279,14 @@ On native the animated view animates only `transform`; hover and focus are plain
 | `Btn` | `kind` (`quiet`, `secondary`, `accent`, `primary`, `warning`), `label`, `a11y`, `onPress`, `icon`, `iconRight`, `disabled`, `full`, `expanded` | Every labelled action |
 | `IconButton` | `icon`, `label`, `onPress`, `busy`, `pressed` (a toggle: filled and `aria-pressed`) | Icon-only actions |
 | `PickRow` | `label`, `current`, `onPress`, `detail`, `disabled` | One choice in a Sheet list; the current one is checked and inert |
-| `Banner`, `InlineError` | `text`, `onRetry` (`Banner` also takes children) | Errors. They come in with `glide` (`useEnter` with `appear`); under reduce motion they only fade |
+| `Banner`, `InlineError` | `text`, `onRetry` (`Banner` also takes `detail`, `retryLabel` and children) | Errors. `detail` is the cause, muted after the short message. They come in with `glide` (`useEnter` with `appear`); under reduce motion they only fade |
+| `GhBanner` | `toast`, `onRetry` | The gh-not-signed-in banner with the copyable `gh auth login` row; `onRetry` adds **Check again** |
 | `Chip` / `Pill` | `label`, `dot` (state color), `check`, `count` (tabular), `selected` | A tag, filter or status; `radius.pill`, `caption` type |
 | `Segmented` | `options`, `value`, `onChange`, `a11y` | One of a few. Equal-width `tab`s in a `tablist`, selected state, an indicator that slides on `snap` |
 | `Card` | `outlined` | The card surface: `surface1`, `radius.card`, a `space[3]` padding |
-| `Skeleton` | `h`, `r` | A grey placeholder block |
+| `Skeleton` | `h` (76, or 56 for a short one), `r` | The one loading block: card surface and border, static, no shimmer |
+| `Empty` | `title`, `text`, `icon`, `iconColor`, children (the action) | The one empty form: optional icon, title 16/600, optional muted line, optional action |
+| `Slot` | `color`, `height` | The empty column slot and the drop slot: a dashed outline, no text |
 | `Sheet` | `title`, `open`, `onOpenChange` | The one way to open a host Modal; it re-provides `useUi()` |
 
 `Chip`, `Segmented` and the other new pieces are available now; each surface issue of #285 adopts them where it rebuilds a surface.
@@ -456,7 +459,9 @@ A single column, max width 420, centred horizontally, with 96px top padding (48 
 3. **Connect**: full width, 44 high, `accent` fill.
 4. An identity line, 13 muted: an 8px dot plus `Acting as mira via gh`.
    - With gh signed in, the dot is `statusSuccess`.
-   - With gh not signed in, the identity line is replaced by the gh banner (2.5) and Connect is disabled.
+   - With gh not signed in, the identity line is replaced by the gh banner (2.5), with its **Check again** button that re-reads the login, and Connect is disabled.
+
+The ApmLockup and the column enter once per app session with opacity and a short rise (`useEnter` with `appear`, `glide`, under 800 ms; a module flag skips it on later visits). Under reduce motion it only fades. Nothing waits on it.
 
 Validation errors (bad format, repo not found or no access) appear under the input in `statusDanger` 12 with `AlertCircle`. Everything else keeps its default and lives in Settings.
 
@@ -485,11 +490,11 @@ Frames: `states-wide-light.png`, `states-wide-dark.png`.
 | State | Treatment |
 | --- | --- |
 | First config load | Host `Loading`. |
-| Board loading | Real column headers with count `–`, plus 2 `surface2` blocks per column, 76 and 96 high (card shapes). No shimmer, so nothing to disable for reduced motion. |
-| Board error | Banner at the top of the content: `surface1`, 1px `statusDanger` outline, radius 8, padding 10×12. `AlertCircle` in `statusDanger`, message 13 `foreground` ("Couldn't load issues: GitHub returned 502"), secondary **Retry**. Stale data, if any, stays visible below. |
-| gh not signed in | The same banner with "gh is not signed in" and a mono row `gh auth login` on `surface2` with a Copy icon button (`copyText`, label "Copy command"). Shown on boards, onboarding and Settings. |
+| Loading | Real column headers with count `–`, plus 2 kit `Skeleton` blocks per column (76 and 56 high, card surface and border). The Reviews list, the APM panels, ApmSettings, the Summary and the repository list use the same block. No shimmer, so nothing to disable for reduced motion. |
+| Board error | Banner at the top of the content: `surface1`, 1px `statusDanger` outline, radius 8, padding 10×12. `AlertCircle` in `statusDanger`, message 13 `foreground` ("Couldn't load issues") with the cause muted after it (`· GitHub returned 502`), secondary **Retry** in place. Stale data, if any, stays visible below. |
+| gh not signed in | The same banner with "gh is not signed in", a mono row `gh auth login` on `surface2` with a Copy icon button (`copyText`, label "Copy command") and a secondary **Check again**. Shown on boards, onboarding and Settings. |
 | Empty column | Wide: dashed 1px `border` slot, 64 high, no text. Compact: `No issues in <State>` / `No pull requests in <Column>`. |
-| Everything empty | The same per column. No special hero. |
+| Everything empty | Tasks, read without error and with no issue in any repository: kit `Empty` "No open issues" with **New request**, instead of the columns. Errors and loading take precedence. Reviews: `Empty` "No pull requests". Waits on you: `Empty` "All clear" with a `Check` icon in `statusSuccess`. |
 | Moving / approving / summary | See 2.2.4, 2.3.2, 2.3.3. |
 
 ### 2.6 Agent avatars on PR and issue cards
@@ -1171,7 +1176,7 @@ One outlined pressable (1px `border`, radius 6, 28 high, 32 on compact, `surface
 
 - **Engine panel** (top of the side column; on compact right after Waits on you): the title `Engine` with the state pill (icon at 14 and word at 13/600 in the state's color), then key-value rows in the row anatomy below: the detail line (`tick 12 s ago · overseer idle · 0 need attention`), Host, GitHub (rate limit, or `rate limited until 14:05` in `statusDanger`) and Profile (`frugal · 2 overrides`; the row opens Settings), then the state's actions: the on/off menu (Turn off, Resume), Retry now (error), Start overseer (overseer missing: ticks the engine, which creates the overseer agent on the profile's `overseer.*` provider and model while a decision is open), Open overseer (the claiming session while its claim is fresh, else the engine's overseer agent), Set up (not set up: a sheet with the commands). **Paused (quota)** shows when every allowed provider is paused or out for quota and at least one for quota: the engine's quota pause (by `engine`, reason `quota: …`, written from Paseo's usage), or usage in `usage.json` over the gate admission applies: `quota: claude 5h 92% · resumes 17:20`. It lifts when the engine clears its pause at the window's reset. A stale panel (the last tick failed) keeps its data and says since when. The engine's error is a `Banner`, and a failed preflight a `statusWarning` 1px outline banner with the fix and a copy button, both above the columns.
 - **One row anatomy** for every panel (Waits on you, Engine, Capacity, Providers, Runtime, Overseer, Promoted, Recent activity): icon at 16, then the title (`type.title`, 600) with an optional tag and the meta (`type.meta`, muted) on the left, and the actions on the right (on compact they wrap under the text). Rows sit in a `radius.panel` group on `surface1` with `space[3]`/`space[4]` padding; panel titles are `type.section`, and their counts ease to a new value (`useAnimatedNumber`) without animating on mount. A destructive confirmation is a `Btn` of kind `danger` (1px `statusDanger` border and text on `surface2`).
-- **Waits on you** (the lead block): decisions (titled by kind, Stalled or Model change, with their facts: original model, proposed model, quota now) with their options as small buttons, each option's effect beside it, and the overseer's recommendation with its reason as the primary button; permission requests with **Deny** (danger outline), **Allow once** and **Always allow**, which asks once more in place ("Allow for implementer in all profiles") before it writes a grant; reviews (Verdict:Pass, not yet approved) with **Open in Reviews**; PRs with no verdict and no verifier with **Start now** (ticks the engine; disabled while every verifier slot is busy). A pending permission request leaves the block once the agent no longer lists it (answered in Paseo, or its turn cancelled). Empty: "Nothing waits on you."
+- **Waits on you** (the lead block): decisions (titled by kind, Stalled or Model change, with their facts: original model, proposed model, quota now) with their options as small buttons, each option's effect beside it, and the overseer's recommendation with its reason as the primary button; permission requests with **Deny** (danger outline), **Allow once** and **Always allow**, which asks once more in place ("Allow for implementer in all profiles") before it writes a grant; reviews (Verdict:Pass, not yet approved) with **Open in Reviews**; PRs with no verdict and no verifier with **Start now** (ticks the engine; disabled while every verifier slot is busy). A pending permission request leaves the block once the agent no longer lists it (answered in Paseo, or its turn cancelled). Empty: "All clear" (kit `Empty` with a check icon).
 - **Runs:** filter pills Active, Needs attention, All (24 h); wide is a table (avatar, role and target, provider and model, state pill, age, started by: `engine`, `overseer …`, or `you` for the signed-in gh login), compact two-line rows. State pills use the tint families (1.1.1): `running` working, `waiting` blocked, `lost` and `no report` a `statusDanger` outline, the rest muted. A row opens the run sheet: the timeline from `events.jsonl`, the delivery sources the engine checked, Retry (failed, lost, no report, cancelled), Cancel (queued, starting, running, waiting; in two steps; an ended run is left to deliver its report) and Open conversation.
 - **Providers:** `allowed`, `not in profile`, `paused` or `paused · quota` (the engine's quota pause, or over its quota gate with `Pause threshold 90% · resumes 17:20`), running count, the usage windows Paseo reported as thin meters (a full-width bar scaled from the left with `scaleX` on `glide`; capacity meters the same, and neither animates on mount, on an unchanged refresh or under reduce motion) (`5h 41% · resets 17:20`), and Pause provider / Resume.
 - **Runtime:** pauses, holds, deferrals and rules with reason, author and expiry; Release, Extend (+1 h), Done (a rule; both remove the entry). Expired entries stay 10 minutes, struck through.
