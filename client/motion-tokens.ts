@@ -74,6 +74,9 @@ export function mergePresence<T>(prev: Entry<T>[], items: T[], keyOf: (t: T) => 
   return out;
 }
 
+// The entry started: the card is no longer fresh, so a remount (a collapsed lane opened, a row scrolled back) shows it at once.
+export const settle = <T>(list: Entry<T>[], key: string) => list.map((e) => (e.key === key && e.fresh ? { ...e, fresh: false } : e));
+
 // The exit finished: drop the card, unless it came back meanwhile.
 export const dropLeaving = <T>(list: Entry<T>[], key: string) => list.filter((e) => !(e.key === key && e.leaving));
 

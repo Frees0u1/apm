@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BATCH_MS, DRAG_SCALE, EXIT_EASING, EXIT_RATIO, FEELS, PRESS_SCALE, STAGGER_MS, dropLeaving, enterStart, exitMs, mergePresence, moveDirection, reduced, slideFrom, spring, staggerDelay, type Feel } from "../client/motion-tokens.ts";
+import { BATCH_MS, DRAG_SCALE, EXIT_EASING, EXIT_RATIO, FEELS, PRESS_SCALE, STAGGER_MS, dropLeaving, enterStart, exitMs, mergePresence, moveDirection, reduced, settle, slideFrom, spring, staggerDelay, type Feel } from "../client/motion-tokens.ts";
 
 const ALL: Feel[] = ["snap", "glide", "flow", "pop"];
 
@@ -91,4 +91,12 @@ test("dropping a card after its exit never removes one that came back", () => {
   assert.deepEqual(dropLeaving(list, "b").map((e) => e.key), ["a"]);
   const back = mergePresence(list, ["a", "b"], k, true);
   assert.deepEqual(dropLeaving(back, "b").map((e) => e.key), ["a", "b"]);
+});
+
+test("a card is no longer fresh once its entry started, so a remount shows it at once", () => {
+  const list = mergePresence(mergePresence([], ["a"], k, false), ["a", "b"], k, true);
+  assert.equal(list.find((e) => e.key === "b")?.fresh, true);
+  const done = settle(list, "b");
+  assert.equal(done.find((e) => e.key === "b")?.fresh, false);
+  assert.equal(done.find((e) => e.key === "a")?.fresh, false);
 });

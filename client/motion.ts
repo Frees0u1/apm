@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, Animated, Easing, Platform, type LayoutChangeEvent, type View } from "react-native";
-import { EXIT_BEZIER, PRESS_SCALE, dropLeaving, enterStart, exitMs, mergePresence, reduced, slideFrom, spring, staggerDelay, type Entry, type Feel } from "./motion-tokens";
+import { EXIT_BEZIER, PRESS_SCALE, dropLeaving, settle, enterStart, exitMs, mergePresence, reduced, slideFrom, spring, staggerDelay, type Entry, type Feel } from "./motion-tokens";
 
 export * from "./motion-tokens";
 
@@ -121,13 +121,14 @@ export function usePresence<T>(items: T[], keyOf: (t: T) => string, ready: boole
   const latest = new Map(items.map((t) => [keyOf(t), t]));
   const shown = list.map((e) => (e.leaving ? e : { ...e, item: latest.get(e.key) ?? e.item }));
   const gone = useCallback((key: string) => setList((l) => dropLeaving(l, key)), []);
-  return { shown, gone };
+  const settled = useCallback((key: string) => setList((l) => settle(l, key)), []);
+  return { shown, gone, settled };
 }
 
 // Everything one card does: enter (from where it was, or from the move's direction, or a small rise), exit, and slide when
 // the cards around it change places. Put `style` and `onLayout` on an Animated.View, and `ref` on the same view.
-export function useCardMotion(o: { id: string; leaving: boolean; fresh: boolean; order: number; wide: boolean; reduceMotion: boolean; onGone(): void }) {
-  const { id, leaving, fresh, order, wide, reduceMotion, onGone } = o;
+export function useCardMotion(o: { id: string; leaving: boolean; fresh: boolean; order: number; wide: boolean; reduceMotion: boolean; onGone(): void; onSettled(): void }) {
+  const { id, leaving, fresh, order, wide, reduceMotion, onGone, onSettled } = o;
   const opacity = useAnimatedValue(fresh ? 0 : 1);
   const dx = useAnimatedValue(0);
   const dy = useAnimatedValue(0);
@@ -151,6 +152,7 @@ export function useCardMotion(o: { id: string; leaving: boolean; fresh: boolean;
     const reveal = (fromX: number, fromY: number, instant: boolean) => {
       if (done) return;
       done = true;
+      onSettled();
       if (!noTranslate) { dx.setValue(fromX); dy.setValue(fromY); }
       if (instant) opacity.setValue(1); else springTo(opacity, 1, "glide");
       springTo(dx, 0, "glide");

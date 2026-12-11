@@ -1745,9 +1745,10 @@ function Board<T extends { repo: string; number: number }>(p: {
       if (loading) { rows.push({ key: `s:${repo}`, note: "" }); continue; }
       if (!sel) continue;
       const items = inLane(sel, repo);
+      const shownHere = compactCards.shown.filter((e) => e.item.repo === repo);
       if (!has(sel, repo)) rows.push({ key: `n:${repo}`, note: `Not a state in ${repo}` });
-      else if (!items.length) rows.push({ key: `n:${repo}`, note: `No ${p.noun} in ${sel.title}` });
-      else for (const entry of compactCards.shown) if (entry.item.repo === repo) rows.push({ key: entry.key, entry });
+      else if (!items.length && !shownHere.length) rows.push({ key: `n:${repo}`, note: `No ${p.noun} in ${sel.title}` });
+      else for (const entry of shownHere) rows.push({ key: entry.key, entry });
     }
     const heads = rows.flatMap((r, i) => (r.head ? [i] : []));
     return (
@@ -1776,7 +1777,7 @@ function Board<T extends { repo: string; number: number }>(p: {
                 </UiContext.Provider>
               );
             }
-            const body = r.entry ? <MotionCard entry={r.entry} wide={false} gone={compactCards.gone} render={p.render} />
+            const body = r.entry ? <MotionCard entry={r.entry} wide={false} gone={compactCards.gone} settled={compactCards.settled} render={p.render} />
               : r.errors ? <View style={{ gap: 8 }}>{r.errors}</View>
               : r.note === "" ? <Skeletons />
               : <Text style={{ fontSize: type.body.fontSize, color: muted, paddingVertical: 4 }}>{r.note}</Text>;
@@ -2021,16 +2022,16 @@ function Skeletons() {
 
 // The cards of one wide cell, with presence: a card a refresh removes stays until its exit ends.
 function CardList<T extends { repo: string; number: number }>(p: { items: T[]; loading: boolean; ready: boolean; wide: boolean; render(t: T): ReactNode }) {
-  const { shown, gone } = usePresence(p.loading ? NO_CARDS as T[] : p.items, keyOf, p.ready);
-  return <>{shown.map((e) => <MotionCard key={e.key} entry={e} wide={p.wide} gone={gone} render={p.render} />)}</>;
+  const { shown, gone, settled } = usePresence(p.loading ? NO_CARDS as T[] : p.items, keyOf, p.ready);
+  return <>{shown.map((e) => <MotionCard key={e.key} entry={e} wide={p.wide} gone={gone} settled={settled} render={p.render} />)}</>;
 }
 const NO_CARDS: { repo: string; number: number }[] = [];
 
 // One card of a board, with its enter, exit and slide (useCardMotion). A leaving card takes no input.
-function MotionCard<T extends { repo: string; number: number }>(p: { entry: Entry<T>; wide: boolean; gone(key: string): void; render(t: T): ReactNode }) {
+function MotionCard<T extends { repo: string; number: number }>(p: { entry: Entry<T>; wide: boolean; gone(key: string): void; settled(key: string): void; render(t: T): ReactNode }) {
   const { reduceMotion } = useUi();
   const { entry: e } = p;
-  const { bind, onLayout, style } = useCardMotion({ id: e.key, leaving: e.leaving, fresh: e.fresh, order: e.order, wide: p.wide, reduceMotion, onGone: () => p.gone(e.key) });
+  const { bind, onLayout, style } = useCardMotion({ id: e.key, leaving: e.leaving, fresh: e.fresh, order: e.order, wide: p.wide, reduceMotion, onGone: () => p.gone(e.key), onSettled: () => p.settled(e.key) });
   return (
     <Animated.View ref={bind as never} onLayout={onLayout} style={style} pointerEvents={e.leaving ? "none" : "auto"}>
       {p.render(e.item)}
