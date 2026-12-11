@@ -3,7 +3,7 @@
 // subscription the server pushes (server/apm.ts); every write is an RPC that answers with what the CLI said.
 import { useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
 import { copyText, Icon, ScrollView, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Animated, Pressable, Text, View } from "react-native";
 import {
@@ -11,8 +11,9 @@ import {
   holdMeta, holdTitle, MERGE_STAGE, mergeMeta, shortSha, overseerStart, permissionRespond, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
   runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type InboxItem, type Narrative, type Promotion, type ProviderBlock, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry, type WatchFact,
 } from "../shared/contracts";
-import { useAnimatedNumber, useMeter, meterFraction } from "./motion";
-import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, TABULAR, useUi, type C, Press, Skeleton, Empty } from "./kit";
+import { RunningRing } from "./Agents";
+import { exitMs, meterFraction, useAnimatedNumber, useAnimatedValue, useMeter, usePresence, useRowMotion } from "./motion";
+import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Segmented, Sheet, TABULAR, useUi, type C, Press, Skeleton, Empty } from "./kit";
 import { cachedTone, stateFamily } from "./tint";
 import { useNow } from "./useNow";
 import { radius, space, type } from "./tokens";
@@ -696,22 +697,61 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
   );
 }
 
-// The run state pill: word plus icon; waiting and running take client/tint.ts families.
-export function StatePill({ state, run }: { state: string; run?: RunRow | null }) {
+// The run state pill: word plus icon; waiting and running take client/tint.ts families. The frame keeps its place when the state
+// changes: its tone eases to the new one and the old text and icon cross-fade into the new (instant under reduce motion). The
+// accessible label names the new state at once.
+type PillLook = { word: string; icon: string; fg: string; dot: string; border: string; bg: string };
+function usePillLook(state: string, run?: RunRow | null): PillLook {
   const { c, base } = useUi();
   const pill = runPill(state, run);
   const tone = pill.family ? cachedTone(base, stateFamily(pill.family)) : null;
   const fg = pill.outline ? c[pill.outline] : tone ? c.foreground : c.foregroundMuted;
+  return { word: pill.word, icon: pill.icon, fg, dot: tone ? tone.dot : fg, border: pill.outline ? c[pill.outline] : tone ? tone.border : "transparent", bg: tone ? tone.chip : pill.outline ? c.surface0 : c.surface2 };
+}
+const pillSame = (a: PillLook, b: PillLook) => a.word === b.word && a.icon === b.icon && a.fg === b.fg && a.dot === b.dot && a.border === b.border && a.bg === b.bg;
+function PillContent({ look }: { look: PillLook }) {
   return (
-    <View accessibilityLabel={`State: ${pill.word}`} style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 4, height: 24, paddingHorizontal: 8, borderRadius: 4, borderWidth: 1,
-      borderColor: pill.outline ? c[pill.outline] : tone ? tone.border : "transparent", backgroundColor: tone ? tone.chip : pill.outline ? c.surface0 : c.surface2 }}>
-      <Icon name={pill.icon} size={12} color={tone ? tone.dot : fg} />
-      <Text style={{ fontSize: 12, fontWeight: "600", color: fg }}>{pill.word}</Text>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+      <Icon name={look.icon} size={12} color={look.dot} />
+      <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: look.fg }}>{look.word}</Text>
     </View>
   );
 }
+export function StatePill({ state, run }: { state: string; run?: RunRow | null }) {
+  const { reduceMotion } = useUi();
+  const look = usePillLook(state, run);
+  const [shown, setShown] = useState<{ cur: PillLook; prev: PillLook | null }>({ cur: look, prev: null });
+  const t = useAnimatedValue(1);
+  if (!pillSame(shown.cur, look)) setShown({ cur: look, prev: reduceMotion ? null : shown.cur });
+  const moving = shown.prev !== null;
+  useLayoutEffect(() => {
+    if (!moving) return;
+    t.setValue(0); // before paint, so the new state never shows at full opacity for a frame
+    Animated.timing(t, { toValue: 1, duration: exitMs("glide"), useNativeDriver: false }).start(({ finished }) => finished && setShown((s) => ({ ...s, prev: null })));
+    return () => t.stopAnimation();
+  }, [shown.cur, moving, t]);
+  const { cur, prev } = shown;
+  const from = prev ?? cur;
+  return (
+    <Animated.View accessible accessibilityLabel={`State: ${look.word}`} style={{ alignSelf: "flex-start", height: 24, paddingHorizontal: space[2], borderRadius: radius.control - 4, borderWidth: 1, justifyContent: "center",
+      borderColor: t.interpolate({ inputRange: [0, 1], outputRange: [from.border, cur.border] }), backgroundColor: t.interpolate({ inputRange: [0, 1], outputRange: [from.bg, cur.bg] }) }}>
+      <View>
+        <Animated.View style={{ opacity: prev ? t : 1 }}><PillContent look={cur} /></Animated.View>
+        {prev ? (
+          // The old copy is hidden from assistive tech. A zero-height twin keeps the frame as wide as the wider word while it fades, so it stays in place.
+          <>
+            <View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none" style={{ height: 0, overflow: "hidden" }}><PillContent look={prev} /></View>
+            <Animated.View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none"
+              style={{ position: "absolute", left: 0, top: 0, opacity: t.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }) }}><PillContent look={prev} /></Animated.View>
+          </>
+        ) : null}
+      </View>
+    </Animated.View>
+  );
+}
 
-// A provider's initials in a circle, outlined by the run's state (lost runs dashed), as the agent avatars (2.6).
+// A provider's initials in a circle, outlined by the run's state (lost runs dashed), as the agent avatars (2.6). Only a running
+// run gets the breathing ring (the same RunningRing as the agents), which is static under reduce motion.
 function RunAvatar({ r }: { r: RunRow }) {
   const { c } = useUi();
   const name = (r.provider ?? "?").split(":")[0];
@@ -719,8 +759,11 @@ function RunAvatar({ r }: { r: RunRow }) {
   const pill = runPill(r.state);
   const color = pill.outline ? c[pill.outline] : pill.family === "blocked" ? c.statusDanger : pill.family === "working" ? c.statusSuccess : c.border;
   return (
-    <View style={{ width: 28, height: 28, borderRadius: 14, borderWidth: 1.5, borderStyle: r.state === "lost" ? "dashed" : "solid", borderColor: color, alignItems: "center", justifyContent: "center", backgroundColor: c.surface0 }}>
-      <Text style={{ fontSize: 12, fontWeight: "600", color: c.foreground }}>{initials}</Text>
+    <View style={{ width: 28, height: 28, margin: space[1] }}>
+      {r.state === "running" ? <RunningRing size={28} radius={{ borderTopLeftRadius: 14, borderTopRightRadius: 14, borderBottomLeftRadius: 14, borderBottomRightRadius: 14 }} color={color} /> : null}
+      <View style={{ width: 28, height: 28, borderRadius: 14, borderWidth: 1.5, borderStyle: r.state === "lost" ? "dashed" : "solid", borderColor: color, alignItems: "center", justifyContent: "center", backgroundColor: c.surface0 }}>
+        <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground }}>{initials}</Text>
+      </View>
     </View>
   );
 }
@@ -729,68 +772,74 @@ const runTitle = (r: RunRow) => `${r.role} · ${refText(r.ref, r.role)}`;
 const runSub = (r: RunRow) => r.note ?? r.result?.summary ?? (r.delivery?.lastError ? `no report: ${r.delivery.lastError}` : "");
 const runAge = (r: RunRow, now: number) => ago(r.times.started ?? r.times.admitted ?? null, now).replace(" ago", "");
 
-// Runs (9.3.2): a table like Stats By role; two-line rows on compact.
+// One run row inside the presence list: it glides in when the feed adds the run and fades out on the exit curve when the feed
+// drops it; a leaving row cannot be pressed.
+function RunPresence({ leaving, fresh, onGone, onSettled, children }: { leaving: boolean; fresh: boolean; onGone(): void; onSettled(): void; children: ReactNode }) {
+  const { reduceMotion } = useUi();
+  const style = useRowMotion({ leaving, fresh, reduceMotion, onGone, onSettled });
+  return <Animated.View pointerEvents={leaving ? "none" : "auto"} accessibilityElementsHidden={leaving} style={style}>{children}</Animated.View>;
+}
+
+// Runs (9.3.2): a table like Stats By role; two-line rows on compact. Only a run the feed adds or drops animates.
 function Runs({ data, me, onOpen }: { data: RunRow[] | null; me: string | null; onOpen(r: RunRow): void }) {
   const { c, compact } = useUi();
   const [filter, setFilter] = useState<RunFilter>("active");
   const now = useNow(1000);
-  if (!data) return <View style={{ gap: 8 }}><Title text="Runs" /><Skeleton h={132} r={radius.panel} /></View>;
+  const shown = useMemo(() => (data ? filterRuns(data, filter) : []), [data, filter]);
+  const { shown: rows, gone, settled } = usePresence(shown, (r) => r.run, !data, filter);
+  if (!data) return <View style={{ gap: space[2] }}><Title text="Runs" /><Skeleton h={132} r={radius.panel} /></View>;
   const count = (f: RunFilter) => filterRuns(data, f).length;
-  const label = (f: RunFilter) => (f === "active" ? `Active ${count(f)}` : f === "attention" ? `Needs attention ${count(f)}` : "All · 24 h");
-  const shown = filterRuns(data, filter);
+  const label = (f: RunFilter) => (f === "active" ? `Active ${count(f)}` : f === "attention" ? `${compact ? "Attention" : "Needs attention"} ${count(f)}` : compact ? "All" : "All · 24 h");
   const pills = (
-    <View accessibilityRole="radiogroup" accessibilityLabel="Show runs" style={{ flexDirection: "row", backgroundColor: c.surface2, borderRadius: 8, padding: 2 }}>
-      {RUN_FILTERS.map((f) => {
-        const on = f === filter;
-        return (
-          <Pressable key={f} accessibilityRole="radio" aria-checked={on} accessibilityState={{ checked: on }} onPress={() => setFilter(f)} hitSlop={{ top: 6, bottom: 6 }}
-            style={{ height: 28, paddingHorizontal: compact ? 8 : 12, borderRadius: 6, borderWidth: 1, justifyContent: "center", borderColor: on ? c.border : "transparent", backgroundColor: on ? c.surface0 : "transparent" }}>
-            <Text style={{ fontSize: 13, fontWeight: on ? "600" : "500", color: on ? c.foreground : c.foregroundMuted, fontVariant: TABULAR }}>{compact && f === "attention" ? `Attention ${count(f)}` : label(f)}</Text>
-          </Pressable>
-        );
-      })}
+    <View style={{ width: compact ? undefined : 400 }}>
+      <Segmented<RunFilter> a11y="Show runs" value={filter} onChange={setFilter} options={RUN_FILTERS.map((f): { value: RunFilter; label: string } => ({ value: f, label: label(f) }))} />
     </View>
   );
-  const head = (t: string, flex: number) => <Text style={{ flex, fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{t}</Text>;
+  const head = (t: string, flex: number) => <Text style={{ flex, fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{t}</Text>;
   return (
-    <View style={{ gap: 8 }}>
+    <View style={{ gap: space[2] }}>
       <Title text="Runs" count={shown.length} right={compact ? null : pills} />
       {compact ? pills : null}
-      {!shown.length ? <Text style={{ fontSize: 13, color: c.foregroundMuted }}>{filter === "attention" ? "No run needs attention." : filter === "active" ? "No run is active." : "No runs in the last 24 hours."}</Text> : (
+      {!rows.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{filter === "attention" ? "No run needs attention." : filter === "active" ? "No run is active." : "No runs in the last 24 hours."}</Text> : (
         <Group>
           {compact ? null : (
-            <View style={{ flexDirection: "row", gap: 12, paddingHorizontal: 16, paddingVertical: 8, paddingLeft: 56 }}>
+            <View style={{ flexDirection: "row", gap: space[3], paddingHorizontal: space[4], paddingVertical: space[2], paddingLeft: space[4] + 36 + space[3] }}>
               {head("Run", 3)}{head("Provider", 2)}{head("State", 2)}{head("Age", 1)}{head("Started by", 1.4)}
             </View>
           )}
-          {shown.map((r, i) => (
-            <Row key={r.run} first={compact && i === 0} onPress={() => onOpen(r)} label={`${runTitle(r)}, ${runPill(r.state, r).word}. Open details`}>
-              {compact ? (
-                <View style={{ flexDirection: "row", gap: 12, alignItems: "center" }}>
-                  <RunAvatar r={r} />
-                  <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                      <Text numberOfLines={1} style={{ flex: 1, fontSize: 14, fontWeight: "600", color: c.foreground }}>{runTitle(r)}</Text>
-                      <StatePill state={r.state} run={r} />
+          {rows.map((e, i) => {
+            const r = e.item;
+            return (
+              <RunPresence key={e.key} leaving={e.leaving} fresh={e.fresh} onGone={() => gone(e.key)} onSettled={() => settled(e.key)}>
+                <Row first={compact && i === 0} onPress={e.leaving ? undefined : () => onOpen(r)} label={`${runTitle(r)}, ${runPill(r.state, r).word}. Open details`}>
+                  {compact ? (
+                    <View style={{ flexDirection: "row", gap: space[3], alignItems: "center" }}>
+                      <RunAvatar r={r} />
+                      <View style={{ flex: 1, gap: space[1], minWidth: 0 }}>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+                          <Text numberOfLines={1} style={{ flex: 1, fontSize: type.title.fontSize, fontWeight: "600", color: c.foreground }}>{runTitle(r)}</Text>
+                          <StatePill state={r.state} run={r} />
+                        </View>
+                        <Meta text={[r.queueReason?.detail, r.provider, r.model, runAge(r, now), startedByText(r, me)].filter(Boolean).join(" · ")} />
+                      </View>
                     </View>
-                    <Meta text={[r.queueReason?.detail, r.provider, r.model, runAge(r, now), startedByText(r, me)].filter(Boolean).join(" · ")} />
-                  </View>
-                </View>
-              ) : (
-                <View style={{ flexDirection: "row", gap: 12, alignItems: "center" }}>
-                  <RunAvatar r={r} />
-                  <View style={{ flex: 3, minWidth: 0 }}>
-                    <Text numberOfLines={1} style={{ fontSize: 14, fontWeight: "600", color: c.foreground }}>{runTitle(r)}</Text>
-                    {runSub(r) ? <Text numberOfLines={1} style={{ fontSize: 12, color: c.foregroundMuted }}>{runSub(r)}</Text> : null}
-                  </View>
-                  <Text numberOfLines={1} style={{ flex: 2, fontSize: 13, color: c.foregroundMuted }}>{[r.provider, r.model].filter(Boolean).join(" · ")}</Text>
-                  <View style={{ flex: 2 }}><StatePill state={r.state} run={r} /></View>
-                  <Text style={{ flex: 1, fontSize: 13, color: c.foregroundMuted, fontVariant: TABULAR }}>{runAge(r, now)}</Text>
-                  <Text numberOfLines={1} style={{ flex: 1.4, fontSize: 13, color: c.foregroundMuted }}>{startedByText(r, me)}</Text>
-                </View>
-              )}
-            </Row>
-          ))}
+                  ) : (
+                    <View style={{ flexDirection: "row", gap: space[3], alignItems: "center" }}>
+                      <RunAvatar r={r} />
+                      <View style={{ flex: 3, minWidth: 0 }}>
+                        <Text numberOfLines={1} style={{ fontSize: type.title.fontSize, fontWeight: "600", color: c.foreground }}>{runTitle(r)}</Text>
+                        {runSub(r) ? <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{runSub(r)}</Text> : null}
+                      </View>
+                      <Text numberOfLines={1} style={{ flex: 2, fontSize: type.body.fontSize, color: c.foregroundMuted }}>{[r.provider, r.model].filter(Boolean).join(" · ")}</Text>
+                      <View style={{ flex: 2 }}><StatePill state={r.state} run={r} /></View>
+                      <Text style={{ flex: 1, fontSize: type.body.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{runAge(r, now)}</Text>
+                      <Text numberOfLines={1} style={{ flex: 1.4, fontSize: type.body.fontSize, color: c.foregroundMuted }}>{startedByText(r, me)}</Text>
+                    </View>
+                  )}
+                </Row>
+              </RunPresence>
+            );
+          })}
         </Group>
       )}
     </View>
@@ -835,54 +884,54 @@ function RunSheet(p: { repo: string; run: RunRow | null; me: string | null; a: A
   const del = r?.delivery;
   const checked = Array.isArray(del?.checked) ? (del!.checked as unknown[]).map(String).join(" · ") : null;
   return (
-    <Sheet title={r ? runTitle(r) : "Run"} open={!!r} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ gap: 12 }}>
+    <Sheet title={r ? runTitle(r) : "Run"} open={!!r} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ gap: space[3] }}>
       {r ? (
         <>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
             <RunAvatar r={r} />
-            <View style={{ flex: 1 }}><Text selectable style={{ fontFamily: MONO, fontSize: 12, color: c.foregroundMuted }}>{`run ${r.run} · ${[r.provider, r.model].filter(Boolean).join(" · ")} · attempt ${r.attempt} · started by ${startedByText(r, p.me)} ${runAge(r, now)} ago`}</Text></View>
+            <View style={{ flex: 1 }}><Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{`run ${r.run} · ${[r.provider, r.model].filter(Boolean).join(" · ")} · attempt ${r.attempt} · started by ${startedByText(r, p.me)} ${runAge(r, now)} ago`}</Text></View>
             <StatePill state={r.state} run={r} />
           </View>
-          <View style={{ gap: 4 }}>
+          <View style={{ gap: space[1] }}>
             {shown?.error ? <InlineError text={`Couldn't read the run: ${shown.error}`} /> : !shown?.data ? <Skeleton h={56} /> :
               shown.data.events.filter((e) => e.kind !== "run.update").map((e, i) => (
-                <View key={i} style={{ flexDirection: "row", gap: 12 }}>
-                  <Text style={{ width: 44, fontFamily: MONO, fontSize: 12, color: c.foregroundMuted }}>{e.at ? clock(e.at, now) : ""}</Text>
-                  <Text selectable style={{ flex: 1, fontSize: 13, color: e.to && ["lost", "no_report", "failed"].includes(e.to) ? c.statusDanger : c.foreground }}>{eventText(e)}</Text>
+                <View key={i} style={{ flexDirection: "row", gap: space[3] }}>
+                  <Text style={{ width: 44, fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{e.at ? clock(e.at, now) : ""}</Text>
+                  <Text selectable style={{ flex: 1, fontSize: type.body.fontSize, color: e.to && ["lost", "no_report", "failed"].includes(e.to) ? c.statusDanger : c.foreground }}>{eventText(e)}</Text>
                 </View>
               ))}
           </View>
           {del || ["lost", "no_report"].includes(r.state) ? (
-            <Text selectable style={{ fontSize: 12, color: needsAttention(r) ? c.statusDanger : c.foregroundMuted }}>
+            <Text selectable style={{ fontSize: type.meta.fontSize, color: needsAttention(r) ? c.statusDanger : c.foregroundMuted }}>
               Delivery: {del?.source ? `report from ${del.source}` : "no report yet"}{checked ? ` · checked ${checked}` : ""}{del?.lastError ? ` · ${del.lastError}` : ""}{del?.publishError ? ` · publish failed: ${del.publishError}` : ""}
             </Text>
           ) : null}
           {(del?.evidence ?? []).length ? (
-            <View style={{ gap: 2 }}>
-              <Text style={{ fontSize: 12, color: c.foregroundMuted }}>What its turns left behind (a turn that ends within seconds is usually the provider, not the task):</Text>
+            <View style={{ gap: space[1] }}>
+              <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>What its turns left behind (a turn that ends within seconds is usually the provider, not the task):</Text>
               {(del!.evidence ?? []).map((e, i) => (
-                <Text key={i} selectable style={{ fontSize: 12, fontFamily: MONO, color: c.foreground }}>
+                <Text key={i} selectable style={{ fontSize: type.meta.fontSize, fontFamily: MONO, color: c.foreground }}>
                   {`${e.seconds != null ? `${e.seconds} s` : "?"} · ${e.text ? `“${e.text}”` : "no last message"}${e.error ? ` · ${e.error}` : ""}`}
                 </Text>
               ))}
             </View>
           ) : null}
           {canHandOff(r) ? (
-            <View style={{ gap: 6 }}>
-              <Text style={{ fontSize: 13, color: c.foregroundMuted }}>
+            <View style={{ gap: space[2] }}>
+              <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>
                 {`Waiting for ${r.queueReason?.pool ?? r.provider ?? "its provider"} quota${r.queueReason?.resetsAt ? ` (resets ${clock(r.queueReason.resetsAt, now)})` : ""}. It resumes here by itself, or hand it off to a provider with quota:`}
               </Text>
               {(r.handoff ?? []).length ? (
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
                   {(r.handoff ?? []).map((t) => (
                     <Btn key={t.target} kind={t.available ? "secondary" : "quiet"} label={`Hand off to ${t.target}${t.available ? "" : " (no quota)"}`} a11y={`Hand off ${runTitle(r)} to ${t.target}`} disabled={!!p.a.busy}
                       onPress={() => void p.a.act(r.run, () => handoff({ repo: p.repo, run: r.run, to: t.target })).then((ok) => ok && p.onClose())} />
                   ))}
                 </View>
-              ) : <Text style={{ fontSize: 13, color: c.foregroundMuted }}>No other provider in the active profile.</Text>}
+              ) : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No other provider in the active profile.</Text>}
             </View>
           ) : null}
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
             {canRetry(r) ? <Btn kind="accent" label="Retry" a11y={`Retry ${runTitle(r)}`} disabled={!!p.a.busy} onPress={() => void p.a.act(r.run, () => retry({ repo: p.repo, run: r.run })).then((ok) => ok && p.onClose())} /> : null}
             {r.agentId && p.openAgent ? <Btn kind="secondary" label="Open conversation" a11y="Open the agent's conversation" onPress={() => { p.onClose(); p.openAgent!(r.agentId!); }} /> : null}
             {canCancel(r) ? (sure
