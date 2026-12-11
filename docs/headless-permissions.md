@@ -49,3 +49,5 @@ The broker reads a command the way the shell does and judges each part of a join
 - Agents write screenshots under the worktree's `.apm/tmp/` and publish them with `apm-flow pr-assets push <pr> <file...>`.
 
 The design this implements is [docs/architecture-v2/07-permissions-design.md](architecture-v2/07-permissions-design.md).
+
+**Always allow is for patterns.** A command that is multi-line or longer than 160 characters (a script, a heredoc, a long `node -e`) is never recorded as a grant: it would only match that exact line again. The board offers Deny and Allow once for it; edit files with the Edit and Write tools instead of one-off scripts.

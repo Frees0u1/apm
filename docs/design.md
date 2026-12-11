@@ -192,7 +192,7 @@ The prototype (`docs/design/prototype.html`) applies the same math to its tokens
 
 `lift(surface0)` returns the one shadow as a React Native `boxShadow` (0.81), the prototype's `--lift` verbatim, so web, iOS and Android draw the same two layers: light `0 1px 2px rgba(16,18,20,.06), 0 6px 16px rgba(16,18,20,.08)`, dark `0 1px 2px rgba(0,0,0,.4), 0 8px 20px rgba(0,0,0,.35)`. It is the dark one when `surface0` is dark (`isDarkSurface`) and also when `surface0` cannot be read (`hsl()`, `rgba()`, 8-digit hex), because the dark lift still shows on a light canvas and the light one vanishes on a dark canvas.
 
-The kit components use these tokens at the values they rendered before. Values off the scale stay literal until their surface issue (`Btn` height 32/44, `IconButton` 32/40, padding 10, gap 6). The other screens migrate in their own issues of #285.
+The kit components use these tokens at the values they rendered before. Values off the scale stay literal where a control's own size is the spec (`Btn` height 32/44, `IconButton` 32/40, the 20 px `Chip`), and the surfaces' own paddings (10, gap 6) move to the scale in their surface issues of #285. The states every control shares (press, hover, focus, disabled) are in section 1.7.
 
 ### 1.3 Host components to reuse (`@getpaseo/plugin/client/ui` and `/client`)
 
@@ -258,6 +258,35 @@ Line numbers refer to `client/Screen.tsx` as of this review (310 lines, English 
 | L274–292 `Chip`, `SmallButton` | `minHeight: 32` on touch. | 36 pointer / 44 touch (hitSlop is fine). Pressed opacity 0.85. Disabled 0.5. |
 | `client/dnd.tsx` | The source card is not dimmed. There is no `dragend`, so the hover highlight can stick after a cancelled drag. `dragleave` fires when the pointer enters a child card, so the highlight flickers. | Dim the source in `dragstart` and restore it in `dragend`. Count `dragenter`/`dragleave`, or check `relatedTarget` containment. Clear on `drop` and `dragend`. |
 | Everywhere | No reduced-motion handling (now `useReduceMotion` in `client/motion.ts`, section 3). | `AccessibilityInfo.isReduceMotionEnabled()` plus `reduceMotionChanged`. With it on, skip translate and keep instant swaps (section 3). |
+
+### 1.7 Kit components (`client/kit.tsx`, issue #289)
+
+`kit.tsx` is the one place that sets how a control looks and responds. A surface puts these together and adds no press, hover or disabled styling of its own. The linter fails a `client/` style whose `opacity` depends on `pressed`.
+
+**`Press`** is the one pressable. The outer `Pressable` carries the handlers, accessibility props, `hitSlop` and placement (`width`, `height`, `min*`, `max*`, `flex*`, `alignSelf`, `margin*`, `position` and its offsets, `zIndex`); an `Animated.View` inside carries everything else of `style` and the press scale. `style` is one `ViewStyle`, or a function of `{ pressed, hovered, focused, disabled }` when the look depends on them. Props `title` (web tooltip), `dim={false}` (an inert control stays at full opacity: `PickRow`'s current choice) and `hover={false}` (no hover step: a link).
+
+| State | Look |
+| --- | --- |
+| Pressed | Scale 0.97 on `snap` and back. Under reduce motion, no scale. Opacity never changes. |
+| Hover (web) | A control with no background (or `transparent`) takes `surface2`. A filled control with a fixed look steps its fill 12% towards the foreground (towards `surface0` for a foreground-colored fill; `hoverStep` in `client/tint.ts`). A control whose `style` is a function decides its own hover. |
+| Focus (web, after a key press) | A 2 px `accent` ring (`boxShadow` on the inner view; the outer Pressable has no outline, so it is the only indicator). A mouse click that focuses shows no ring: a module flag is set by `keydown` and cleared by `pointerdown`. Native has no ring. |
+| Disabled | Opacity 0.5, no hover, `accessibilityState.disabled`; it never starts a press. |
+
+On native the animated view animates only `transform`; hover and focus are plain style values.
+
+| Component | Props | Use |
+| --- | --- | --- |
+| `Btn` | `kind` (`quiet`, `secondary`, `accent`, `primary`, `warning`), `label`, `a11y`, `onPress`, `icon`, `iconRight`, `disabled`, `full`, `expanded` | Every labelled action |
+| `IconButton` | `icon`, `label`, `onPress`, `busy`, `pressed` (a toggle: filled and `aria-pressed`) | Icon-only actions |
+| `PickRow` | `label`, `current`, `onPress`, `detail`, `disabled` | One choice in a Sheet list; the current one is checked and inert |
+| `Banner`, `InlineError` | `text`, `onRetry` (`Banner` also takes children) | Errors. They come in with `glide` (`useEnter` with `appear`); under reduce motion they only fade |
+| `Chip` / `Pill` | `label`, `dot` (state color), `check`, `count` (tabular), `selected` | A tag, filter or status; `radius.pill`, `caption` type |
+| `Segmented` | `options`, `value`, `onChange`, `a11y` | One of a few. Equal-width `tab`s in a `tablist`, selected state, an indicator that slides on `snap` |
+| `Card` | `outlined` | The card surface: `surface1`, `radius.card`, a `space[3]` padding |
+| `Skeleton` | `h`, `r` | A grey placeholder block |
+| `Sheet` | `title`, `open`, `onOpenChange` | The one way to open a host Modal; it re-provides `useUi()` |
+
+`Chip`, `Segmented` and the other new pieces are available now; each surface issue of #285 adopts them where it rebuilds a surface.
 
 ## 2. Screens
 
@@ -530,7 +559,7 @@ The ring is the one status signal on the card. Words are in the accessible label
 
 #### 2.6.4 Press, label, list
 
-- **Press** (every avatar on a card, issue #94): opens the agent's **profile** (below), not the conversation. Pressed opacity 0.85. On web, hover adds no fill, because the avatar is already a filled shape, and shows the tooltip; hover does not open the profile, so mouse and touch behave the same. On touch, a row with one agent opens its profile; with several, it opens the list, whose rows open the profiles.
+- **Press** (every avatar on a card, issue #94): opens the agent's **profile** (below), not the conversation. Press feedback is the `snap` scale of `Press` (section 1.7). On web, hover adds no fill, because the avatar is already a filled shape, and shows the tooltip; hover does not open the profile, so mouse and touch behave the same. On touch, a row with one agent opens its profile; with several, it opens the list, whose rows open the profiles.
 - **Profile**: a host `Modal` (`Sheet`, a bottom sheet on compact) titled `Agent profile`: the avatar at 40 with its ring, the name at 16/600 and the role under it, then rows for Role, Provider, Model (when the snapshot has one), State, Since (`6m ago`) and Working on (`#198`), at 13. Under them one full-width primary button, **Open conversation**, which closes the sheet and opens the agent. A subagent's button reads **Open overseer conversation** with a 12/400 muted note saying why. With a conversation but no `navigation` (an older host) there is no button and the note reads "Paseo navigation is not available here." The no-conversation line reads "No Paseo conversation: the agent is archived or gone, or was never a Paseo agent." Provider shows "Unknown" when it is not claude, codex or agy. An agent with no conversation (archived or gone, or never a Paseo agent) has no button, and a muted line says so. The conversation opens in Paseo's own navigation, as before. Choosing a row in the agents list closes the list and opens that agent's profile, so on touch every agent's profile is reachable.
 - **Accessible label**: the avatar is a button labeled "Profile of brave_turing, claude implementer for #28, running" (the same for an agent without a conversation). The profile's button is labeled "Open brave_turing, claude implementer for #28, running"; for a subagent "Open the overseer's conversation for brave_turing, …". An agent without a conversation is described as "brave_turing, claude implementer for #28, no Paseo conversation" in the tooltip and the list. An agent of unknown provider drops the provider word ("brave_turing, implementer …"). On touch, the row's label lists them: "Agents on #28: brave_turing implementer running, quirky_hopper verifier idle. Open". On web, the tooltip (`title`) is the plain description ("brave_turing, claude implementer for #28, running"). Nothing depends on hover.
 - **Agents list** (the `+N` chip, or the row on touch): a host `Modal` titled `Agents on #198`, the same component as the Move picker, so it is a bottom sheet on compact. One row per agent, min height 56: avatar 28, then the name at 14/500 `foreground` with the role after it at 14/400 muted (`brave_turing · Implementer`), under it `claude · opus · Running · 6m` at 12 muted (the provider, from the snapshot or the ledger, omitted when unknown; the model from the Paseo snapshot when there is one; then the state word, always; then the time since the status changed), and a trailing `ChevronRight`. A long name truncates at the end, never the role. A row for an agent without a conversation keeps the name, role and avatar at full color, ends its second line with `· no Paseo conversation`, and its profile has no button. Every row has the chevron. Choosing a row closes the modal and opens that agent's profile (issue #94; it used to open the conversation).
@@ -557,7 +586,7 @@ When `AccessibilityInfo.isReduceMotionEnabled()` is true (react-native-web maps 
 | `dragstart` | Source card | Feedback | Opacity 1 → 0.4, 120ms ease-out. Back on `dragend`. |
 | `dragover` target | Column fill, outline, slot | Feedback | Instant (≤100ms). It follows the pointer and must not lag. |
 | Drop, move, or rollback | The card at its new place | Origin | Opacity 0 → 1 and translateY 4 → 0, 160ms ease-out. Reduced: instant. |
-| Press any button | Button | Feedback | Pressed opacity 0.85. No scale, to match host controls. |
+| Press any button | Button | Feedback | `snap` scale 0.97 on press and back (`Press`, section 1.7). No opacity change. Reduced: no scale. |
 | Approve → confirm | Same button | Feedback | Fill and label swap instantly; the color change is the signal. |
 | Approve success | Card | Origin | Opacity 1 → 0 over 120ms ease-in before the refetch moves it. Reduced: instant. |
 | Summary open | Summary block | Origin | Content opacity 0 → 1, 140ms. No height animation; the chevron icon swaps. |
@@ -565,7 +594,7 @@ When `AccessibilityInfo.isReduceMotionEnabled()` is true (react-native-web maps 
 
 ### Motion tokens and helpers (issue #288)
 
-The vocabulary of "Motion personality" (Design direction) lives in code. `client/motion-tokens.ts` holds the plain values (no `react-native` import, tested in `test/motion.test.ts`); `client/motion.ts` holds the hooks and re-exports the tokens. Surfaces (#289–#300) import from `./motion` and pick a feel; they do not write their own spring numbers. The press, insert and fade rows in the table above are replaced by these feels as each surface issue lands.
+The vocabulary of "Motion personality" (Design direction) lives in code. `client/motion-tokens.ts` holds the plain values (no `react-native` import, tested in `test/motion.test.ts`); `client/motion.ts` holds the hooks and re-exports the tokens. Surfaces (#289–#300) import from `./motion` and pick a feel; they do not write their own spring numbers. The press row in the table above is already replaced (`Press`); the insert and fade rows are replaced by these feels as each surface issue lands.
 
 | Feel | Stiffness / damping | Entry · exit | Use for |
 | --- | --- | --- | --- |
@@ -577,7 +606,7 @@ The vocabulary of "Motion personality" (Design direction) lives in code. `client
 Entry is `Animated.spring` with the stiffness and damping above (mass 1). Exit is `Animated.timing` on `EXIT_EASING` (`cubic-bezier(0.55, 0, 1, 0.45)`) for 65% of the entry time (`exitMs(feel)`).
 
 - `usePressScale(reduceMotion)` returns `{ style, handlers }`: spread `handlers` on a `Pressable`, put `style` on the `Animated.View` inside it. Scale 0.97 on press, `snap` back.
-- `useEnter(visible, { feel = "glide", distance = 8, reduceMotion })` returns `{ mounted, style }`. Render the element only while `mounted` is true; it stays mounted until the exit finishes. Opacity and a `translateY` from `distance` px.
+- `useEnter(visible, { feel = "glide", distance = 8, reduceMotion, appear = false })` returns `{ mounted, style }`. Render the element only while `mounted` is true; it stays mounted until the exit finishes. Opacity and a `translateY` from `distance` px. With `appear`, the entry also plays on mount (otherwise an element that is visible on mount starts shown).
 - `useAnimatedNumber(value, reduceMotion)` returns the integer to show; it eases with `pop` (so it may overshoot by one and settle). It drives rendered text, so it uses the JS driver.
 - `useReduceMotion()` is the one subscription to `AccessibilityInfo`. `ApmScreen` calls it once and shares it as `useUi().reduceMotion`; `RunningRing`, `Draggable` and any surface read it from there.
 
