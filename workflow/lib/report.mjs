@@ -194,7 +194,26 @@ export const formatLine = (r) => `${ref(r)} ${r.role} ${r.status} -> ${r.next}${
 export const routeOf = (r) => ROUTES[r.role][r.status];
 
 // The comment that carries the report on GitHub: the marker, then the agent's message (details first, block last).
-export const reportComment = (text) => `${REPORT_MARKER}\n${String(text).trim()}\n`;
+// Local file links (an agent's inline images are file:// attachments on its machine) never render on GitHub and leak a
+// path: an image becomes a short note, a link keeps its text, a bare URL goes. The fenced apm-report and apm-plan blocks
+// are left byte for byte, so strict readers still parse them.
+export function stripLocalLinks(text) {
+  const clean = (s) =>
+    s
+      .replace(/!\[[^\]]*\]\(\s*file:\/\/[^)]*\)/gi, "(local image not published)")
+      .replace(/\[([^\]]*)\]\(\s*file:\/\/[^)]*\)/gi, "$1")
+      .replace(/<?file:\/\/[^\s)>\]]*>?/gi, "(local path not published)");
+  const source = String(text);
+  let out = "";
+  let at = 0;
+  for (const m of source.matchAll(/```apm-(?:report|plan)[ \t]*\n[\s\S]*?\n?```/g)) {
+    out += clean(source.slice(at, m.index)) + m[0];
+    at = m.index + m[0].length;
+  }
+  return out + clean(source.slice(at));
+}
+
+export const reportComment = (text) => `${REPORT_MARKER}\n${stripLocalLinks(String(text).trim())}\n`;
 export const isReportComment = (body = "") => hasMarker(body, "report");
 // Reports count only from a maintainer's login, or with identity: app the App's bot login; anyone else could forge one.
 export const trustedReport = (item, config) => isReportComment(item.body) && isTrustedActor(item.login, item.bot, config);

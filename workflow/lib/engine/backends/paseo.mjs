@@ -76,7 +76,14 @@ export function finalTurn(entries = []) {
   const turn = id ? entries.filter((e) => e.turnId === id) : entries;
   const said = turn.filter((e) => e.item?.type === "assistant_message");
   if (!said.length) return null;
-  return { id, text: said.map((e) => e.item.text).join("\n\n"), at: said.at(-1).timestamp ?? null };
+  // The delivered text starts at the last message that holds the report block, so the progress lines the agent wrote
+  // earlier in its turn are not published. When that message is only the block(s), the details are in the messages
+  // before it and stay. No message with a block (a re-ask is coming): all of them, as before.
+  const holds = (e) => /```apm-report/.test(e.item.text ?? "");
+  const last = said.findLastIndex(holds);
+  const onlyBlocks = (t) => t.replace(/```apm-(?:report|plan)[ \t]*\n[\s\S]*?\n?```/g, "").trim() === "";
+  const from = last > 0 && !onlyBlocks(said[last].item.text) ? last : 0;
+  return { id, text: said.slice(from).map((e) => e.item.text).join("\n\n"), at: said.at(-1).timestamp ?? null };
 }
 
 // An APM permission mode word (accept-edits, auto, plan) to one of the provider's Paseo mode ids, or null for the

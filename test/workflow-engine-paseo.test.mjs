@@ -235,6 +235,12 @@ test("paseo: a missing SDK says so instead of blaming the daemon", async () => {
 test("paseo: helpers for turns, modes and agent views", () => {
   assert.equal(finalTurn([]), null);
   assert.equal(finalTurn([{ item: { type: "user_message", text: "x" } }]), null);
+  // The delivered text starts at the last message holding the block; a block-only message keeps the details before it.
+  const say = (...texts) => texts.map((text, i) => ({ turnId: "t", timestamp: String(i), item: { type: "assistant_message", text } }));
+  const blk = "```apm-report\n{}\n```";
+  assert.equal(finalTurn(say("progress line", `details\n\n${blk}`)).text, `details\n\n${blk}`);
+  assert.equal(finalTurn(say("details", blk)).text, `details\n\n${blk}`);
+  assert.equal(finalTurn(say("one", "two")).text, "one\n\ntwo");
   assert.equal(pickMode([{ id: "accept-edits" }], "accept-edits"), "accept-edits");
   assert.equal(pickMode([{ id: "plan" }], "auto"), null);
   assert.equal(pickMode([{ id: "plan" }], null), null);

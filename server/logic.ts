@@ -1,4 +1,4 @@
-import { phaseOf } from "../shared/markers.mjs";
+import { hasMarker, phaseOf, reportBlockOf } from "../shared/markers.mjs";
 import { type Pr, type Repo, STALE_DESIGN, VERDICT_LABELS } from "../shared/contracts.ts";
 
 // Pure functions with no gh dependency, so they are testable.
@@ -53,6 +53,20 @@ export const changesRequested = (reviews: Review[], me: string) => myVerdict(rev
 export function verdictOf(labels: string[]): "pass" | "fail" | null {
   if (labels.includes(VERDICT_LABELS.fail)) return "fail";
   return labels.includes(VERDICT_LABELS.pass) ? "pass" : null;
+}
+
+// The comment the quick summary shows as the latest verdict: the newest verifier apm:report (pass or fail) whose head is
+// the PR's current head and whose status agrees with the PR's Verdict label (the engine sets the label from trusted
+// reports, so a forged comment cannot disagree and win). Only when the head has no such report, the newest comment
+// whose whole body matches the repository's verdictPattern.
+export function verdictComment(comments: { body: string }[], headRefOid: string, labels: string[], re: RegExp): string | null {
+  const label = verdictOf(labels);
+  const report = comments.filter((c) => {
+    if (!hasMarker(c.body, "report")) return false;
+    const r = reportBlockOf(c.body);
+    return r?.role === "verifier" && (r.status === "pass" || r.status === "fail") && r.head === headRefOid && (!label || r.status === label);
+  }).at(-1);
+  return report?.body ?? comments.filter((c) => re.test(c.body)).at(-1)?.body ?? null;
 }
 
 // A card's verdict (Pr.verdict): null when the repository lists no verdict label, which turns verdicts off

@@ -349,6 +349,13 @@ test("publisher: target, archive policy, trimming and the bot identity", async (
   assert.match(body, /details trimmed/);
   assert.equal(extractReport(body).report.run, "r1");
 
+  // Local file links never reach GitHub; the report block stays parseable.
+  const withImg = `Looked.\n\n![Image](file:///Users/x/.paseo/paseo-attachments/h.png)\nsee [log](file:///tmp/a.log) and file:///tmp/b\n\n${block({ role: "verifier", issue: 12, pr: 30, status: "pass", next: "maintainer", head: "a".repeat(40) })}`;
+  const clean = commentBody(withImg, { ...extractReport(withImg).report, run: "r2" });
+  assert.doesNotMatch(clean, /file:\/\//);
+  assert.match(clean, /\(local image not published\)/);
+  assert.equal(extractReport(clean).report.run, "r2");
+
   const made = [];
   const make = (root, opts) => (made.push({ root, opts }), { kind: "gh" });
   await botGh({ identity: "human", root: "/repo" }, "/repo", { make });
