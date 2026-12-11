@@ -669,7 +669,7 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
     if (it.kind === "noVerdict") {
       return (
         <Row key={it.key} first={i === 0} icon="CircleDashed" title={strong(`PR #${it.pr} has no verdict and no verifier`)}
-          meta={["The engine starts one at the next free slot", verifier ? `verifier ${verifier.active}/${verifier.max} busy` : null, it.since ? ago(it.since, now) : null].filter(Boolean).join(" · ")}
+          meta={[it.waiting ? `Verifier queued: ${it.waiting}` : "The engine starts one at the next free slot", verifier ? `verifier ${verifier.active}/${verifier.max} busy` : null, it.since ? ago(it.since, now) : null].filter(Boolean).join(" · ")}
           right={<Btn kind="secondary" label="Start now" a11y={full ? "Every verifier slot is busy; the engine starts it at the next free slot" : `Start a verifier for PR #${it.pr} now`} disabled={!!busy || full}
             onPress={() => void p.a.act(it.key, () => tick({ repo: p.repo }), `The engine starts a verifier for PR #${it.pr} at its next tick`)} />} />
       );

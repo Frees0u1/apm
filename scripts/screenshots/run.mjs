@@ -26,6 +26,8 @@ const openText = args.open ?? null;
 const scenarios = list(args.scenarios, "");
 const LABEL = { tasks: "Tasks", reviews: "Reviews", apm: "APM", stats: "Stats" };
 // settings opens the gear (the Board pane); settings-apm then picks the APM pane.
+// review-sheet: the sheet of the first PR to review; -confirm: after one press of Approve; -approved: right after confirming.
+const SHEETS = ["review-sheet", "review-sheet-confirm", "review-sheet-approved"];
 const SETTINGS = { settings: "Board", "settings-apm": "APM" };
 
 // The code to render: this checkout, or the client and shared code of a ref extracted next to a copy of this script.
@@ -74,6 +76,22 @@ try {
     for (const view of scenario === "onboarding" || scenario === "signedout" ? [""] : views) {
       if (!view) {
         // no tab to open
+      } else if (SHEETS.includes(view)) {
+        // Each review-sheet view starts from a fresh page: open Reviews, press Review on the first card, then go as far as the view says.
+        await page.reload();
+        await page.waitForTimeout(800);
+        await page.getByText(LABEL.reviews, { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
+        await page.waitForTimeout(400);
+        await page.getByRole("button", { name: /^Review PR/ }).first().click({ timeout: 3000 }).catch(() => {});
+        await page.waitForTimeout(600);
+        if (view !== "review-sheet") {
+          await page.getByRole("button", { name: /^Approve PR #\d+$/ }).first().click({ timeout: 3000 }).catch(() => {});
+          await page.waitForTimeout(300);
+        }
+        if (view === "review-sheet-approved") {
+          await page.getByRole("button", { name: /^Approve PR #\d+ at commit/ }).first().click({ timeout: 3000 }).catch(() => {});
+          await page.waitForTimeout(50); // the shot follows 600 ms later, inside the old sheet's 800 ms result line
+        }
       } else if (SETTINGS[view]) {
         // The gear toggles: open Settings only when it is not open yet (a previous settings view left it open).
         if (!(await page.getByLabel("Settings pane").count())) {

@@ -88,6 +88,7 @@ export function resolveWorkflow(text: string | null): { workflow: Workflow; erro
     issueTypes: doc.issueTypes,
     labels,
     maintainers: doc.maintainers,
+    appSlug: doc.identity === "app" && typeof doc.appSlug === "string" ? doc.appSlug : undefined,
     branchPrefix: doc.branchPrefix,
   };
   // The YAML keys behind each workflow field, for error messages.

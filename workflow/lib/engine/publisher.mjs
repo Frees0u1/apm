@@ -22,7 +22,7 @@
 // issueItems, comment, json, gh, list); tests pass a fake.
 import { makeGh } from "../github.mjs";
 import { token as appToken } from "../identity.mjs";
-import { extractReport, replaceBlock, reportComment, trustedReport, validateReport } from "../report.mjs";
+import { extractReport, replaceBlock, reportComment, stripReportLinks, trustedReport, validateReport } from "../report.mjs";
 import { repoSlug } from "../state.mjs";
 import { STATES } from "../protocol.mjs";
 import { syncVerdict } from "../verdict.mjs";
@@ -115,7 +115,8 @@ export const archiveAfterPublish = (role, status) => (ARCHIVE[role] === "always"
 // ```apm-plan block is kept whole when the details are trimmed.
 export function commentBody(text, report) {
   const isPlan = report.role === "planner" && report.status === "planned";
-  const body = isPlan ? withPlanMarker(reportComment(replaceBlock(String(text).replace(/^\s*<!-- apm:plan -->[ \t]*\n/, ""), report))) : reportComment(replaceBlock(text, report));
+  const clean = stripReportLinks(report);
+  const body = isPlan ? withPlanMarker(reportComment(replaceBlock(String(text).replace(/^\s*<!-- apm:plan -->[ \t]*\n/, ""), clean))) : reportComment(replaceBlock(text, clean));
   if (body.length <= COMMENT_MAX) return body;
   let i = body.lastIndexOf("```apm-report");
   const plan = isPlan ? body.lastIndexOf("```" + PLAN_FENCE) : -1;
