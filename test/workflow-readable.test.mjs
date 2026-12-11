@@ -53,8 +53,10 @@ test("readable: writes, deletes and running a program from it are not approved t
 
 test("readable: `~` cannot reach the credential directories (AC-3)", () => {
   const ctx = ctxFor(["~"]);
-  assert.equal(ask("implementer", bash("cat ~/notes.txt"), ctx).decision, "approve");
-  for (const cmd of ["cat ~/.ssh/id_rsa", "cat ~/.config/apm/x", "cat ~/.gnupg/pubring.kbx", "cat ~/.aws/credentials", "cat ~/.netrc", "cat ~/.config/gh/hosts.yml", "cat ~/.ss*/id_rsa", `cat ${home}/.ssh/id_rsa`]) {
+  // The entry itself is refused (it holds the credential directories), so a recursive search of ~ is not approved either.
+  for (const cmd of ["cat ~/notes.txt", "grep -r PRIVATE ~", "rg -uu aws_secret ~"]) assert.notEqual(ask("implementer", bash(cmd), ctx).decision, "approve", cmd);
+  assert.notEqual(ask("implementer", { id: "p", provider: "claude", name: "Grep", kind: "tool", input: { path: home, pattern: "KEY" } }, ctx).decision, "approve");
+  for (const cmd of ["cat ~/.ssh/id_rsa", "cat ~/.config/apm/x", "cat ~/.gnupg/pubring.kbx", "cat ~/.aws/credentials", "cat ~/.netrc", "cat ~/.config/gh/hosts.yml", "cat ~/.ss*/id_rsa", "cat ~/.netr?", "cat ~/.n*rc", `cat ${home}/.ssh/id_rsa`]) {
     const d = ask("implementer", bash(cmd), ctx);
     assert.deepEqual([d.decision, d.rule], ["deny", "invariant:credentials"], cmd);
   }
@@ -62,6 +64,47 @@ test("readable: `~` cannot reach the credential directories (AC-3)", () => {
   // Ordinary text that only resembles a credential path stays unaffected.
   for (const cmd of ["grep -rn sshd src", "cat docs/.sshd_config", "grep aws package.json", "cat notes.aws", "grep -rn x ./not.ssh"]) {
     assert.equal(invariant({ kind: "command", words: cmd.split(/\s+/), cmd }, "implementer"), null, cmd);
+  }
+});
+
+test("readable: git, mv and cd cannot change a readable directory", () => {
+  const ctx = ctxFor([dir]);
+  for (const cmd of [`git -C ${dir} reset --hard`, `git -C ${dir} commit -am x`, `git -C ${dir} push origin feature`, `cd ${dir} && git reset --hard`, `mv ${dir}/x.js .apm/tmp/`]) {
+    for (const role of ["implementer", "verifier"]) assert.notEqual(ask(role, bash(cmd), ctx).decision, "approve", `${role}: ${cmd}`);
+  }
+  // Reading stays possible: git read commands and cp into the scratch directory.
+  assert.equal(ask("reviewer", bash(`git -C ${dir} log --oneline`), ctx).decision, "approve");
+  assert.equal(ask("implementer", bash(`cp ${dir}/x.js .apm/tmp/x.js`), ctx).decision, "approve");
+  // A git command on the worktree itself is unchanged.
+  assert.equal(ask("implementer", bash("git -C /r/.worktrees/issue-1 commit -am x"), ctx).decision, "approve");
+});
+
+test("readable: an entry that is, holds, links to or lies in a credential path is refused", () => {
+  const keys = path.join(base, "keys");
+  fs.symlinkSync(path.join(home, ".ssh"), keys);
+  fs.mkdirSync(path.join(home, "dotfiles"), { recursive: true });
+  fs.symlinkSync(path.join(home, "dotfiles"), path.join(home, ".codex"));
+  for (const entry of ["/", base, "~", home, "~/.ssh", keys, "~/.codex", "~/.claude", "~/.config"]) {
+    fs.mkdirSync(path.join(home, ".claude"), { recursive: true });
+    fs.mkdirSync(path.join(home, ".config"), { recursive: true });
+    assert.deepEqual(readableDirs({ permissions: { readable: [entry] } }, home), [], entry);
+    assert.equal(readableCheck({ permissions: { readable: [entry] } }, home).ok, false, entry);
+  }
+  assert.equal(ask("implementer", bash(`cat ${keys}/id_rsa`), ctxFor([keys])).decision === "approve", false);
+  fs.mkdirSync(path.join(home, ".paseo", "worktrees", "w"), { recursive: true });
+  assert.equal(readableDirs({ permissions: { readable: ["~/.paseo/worktrees/w"] } }, home).length, 1);
+});
+
+test("readable: a search for the text of a credential name is not a read of it", () => {
+  for (const cmd of [`grep -rn "\\.ssh" workflow/`, `rg -n "\\.netrc|\\.aws" .`, "jq .aws config.json", "grep -rn -e .gnupg src"]) {
+    assert.equal(invariant({ kind: "command", words: cmd.split(/\s+/), cmd }, "implementer"), null, cmd);
+  }
+  const msg = ["git", "commit", "-m", "docs: mention ~/.ssh"];
+  assert.equal(invariant({ kind: "command", words: msg, cmd: msg.join(" ") }, "implementer"), null);
+  // Through the broker, where the parser splits the words.
+  assert.notEqual(ask("implementer", bash(`git commit -m "docs: mention ~/.ssh"`), ctxFor([])).rule, "invariant:credentials");
+  for (const cmd of ["grep -rn key ~/.ssh", "jq . ~/.aws/credentials", "grep -f ~/.netrc src", "grep -e key ~/.gnupg/x"]) {
+    assert.equal(invariant({ kind: "command", words: cmd.split(/\s+/), cmd }, "implementer"), "credentials", cmd);
   }
 });
 

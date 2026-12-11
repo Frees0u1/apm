@@ -10,15 +10,18 @@ const DEFAULT_BRANCHES = ["main", "master"];
 // ~/.paseo is Paseo's own state, except its worktrees (~/.paseo/worktrees/<id>/<name>), where runs work; a
 // worktree path that climbs back out with `..` is still guarded.
 // Home secret directories (~/.ssh, ~/.gnupg, ~/.aws, ~/.netrc, ~/.config/gh) are matched as path components: nothing
-// word-like or dotted before the dot, a separator or the end after it, so `.sshd` and `x.aws` stay ordinary text.
-const CREDENTIALS = /(?<![\w.-])\.(?:ssh|gnupg|aws|netrc)(?=$|[\s/"'])|(?<![\w.-])\.config\/gh(?=$|[\s/"'])|\.config\/apm\b|\.paseo(?:\/(?!worktrees\/)|$)|\.paseo\/worktrees\/(?:\S*\/)?\.\.(?:\/|\s|$)|\.git\/(?:hooks|config)\b|\.(?:claude|codebuddy)\/settings\.local\.json/;
+// word-like or dotted before the dot, a separator or the end after it, so `.sshd` and `x.aws` stay ordinary text. They
+// are tested on the command without its search patterns and messages (withoutPatterns), so `grep -rn "\.ssh" src` is
+// a search for the text, not a read of the directory.
+const HOME_SECRETS = /(?<![\w.-])\.(?:ssh|gnupg|aws|netrc)(?=$|[\s/"'])|(?<![\w.-])\.config\/gh(?=$|[\s/"'])/;
+const CREDENTIALS = /\.config\/apm\b|\.paseo(?:\/(?!worktrees\/)|$)|\.paseo\/worktrees\/(?:\S*\/)?\.\.(?:\/|\s|$)|\.git\/(?:hooks|config)\b|\.(?:claude|codebuddy)\/settings\.local\.json/;
 // Paseo tools that approve permissions or manage other agents/workspaces: forbidden for ALL agent roles (including overseer).
 const PASEO_CONTROL = /^(respond_to_permission|cancel_agent|archive_agent|create_agent|fork_agent|reload_agent|update_agent|delete_agent|create_workspace|archive_workspace)$/;
 
 // A mutating `gh api` call against a repository-admin endpoint. The leading slash is optional: `gh api
 // repos/o/r/actions/...` and `gh api /repos/o/r/actions/...` are the same call, so the pattern must match both.
 const GH_ADMIN_PATH = /(?:^|[\s"'])\/?repos\/[^/\s]+\/[^/\s]+\/(?:settings|collaborators|hooks|releases|actions|merges|environments|branches|deployments|keys|secrets)\b/;
-const GUARDED = [[".ssh", "*"], [".gnupg", "*"], [".aws", "*"], [".config", "gh", "*"], [".config", "apm", "*"], [".paseo", "*"], [".git", "hooks", "*"], [".git", "config"]];
+const GUARDED = [[".netrc"], [".ssh", "*"], [".gnupg", "*"], [".aws", "*"], [".config", "gh", "*"], [".config", "apm", "*"], [".paseo", "*"], [".git", "hooks", "*"], [".git", "config"]];
 // One glob segment as a regular expression: `*`, `?` and a closed `[...]` class match within the segment; every other
 // character, an unclosed `[` or a stray `]` included (`['shared` in a script's text), is literal.
 const segRx = (seg) => new RegExp(`^${seg.replace(/\[[^\]]*\]|[*?]|[.+^${}()|[\]\\]/g, (m) => (m === "*" ? "[^/]*" : m === "?" || m.length > 1 ? "[^/]" : `\\${m}`))}$`);
@@ -34,7 +37,7 @@ const globsGuarded = (word, dots = true) => {
   return GUARDED.some((g) => segs.some((_, j) => {
     if (g[0] === ".paseo" && segs[j + 1] === "worktrees" && !segs.includes("..")) return false; // a run's worktree
     const n = Math.min(g.length, segs.length - j);
-    return n >= 2 && g.slice(0, n).every((part, i) => part === "*" || segMatches(segs[j + i], part, dots));
+    return n >= Math.min(2, g.length) && g.slice(0, n).every((part, i) => part === "*" || segMatches(segs[j + i], part, dots));
   }));
 };
 // Putting an issue in Backlog or PendingPick approves it as work the engine plans and starts: the maintainer's call.
@@ -58,6 +61,27 @@ function approvesWork(words) {
 }
 const APPROVE_WORK_TEXT = /\bgh\s+issue\s+(?:create|edit)\b[^\n]*(?:--label|--add-label|\s-l)[=\s]*['"]?[\w:,-]*\b(?:PendingPick|Backlog)\b|\bapm-flow(?:\.mjs)?\s+issue-state\s+\S+\s+(?:PendingPick|Backlog)\b/;
 const tidy = (t) => t.replace(/\/(?:\.?\/)+/g, "/");
+
+// The command's words without the ones that are text, not paths: the pattern of grep, rg, sed, jq and awk (the first
+// word that is not an option, or the value of -e; none when -f names a file to read) and the message of a git or gh
+// command (-m, --message, --body, --title). Any other command, wrapper or shell string is kept whole.
+function withoutPatterns(words) {
+  const cmd = words[0];
+  const skip = new Set();
+  const search = /^(?:grep|egrep|fgrep|rg|sed|jq|awk|gawk|mawk)$/.test(cmd) ? 1 : cmd === "git" && words[1] === "grep" ? 2 : 0;
+  if (search && !words.some((w) => /^-[A-Za-z]*f|^--file/.test(w))) {
+    const e = words.findIndex((w, i) => i >= search && (w === "-e" || w === "--regexp" || w === "--expression"));
+    const first = words.findIndex((w, i) => i >= search && !w.startsWith("-"));
+    if (e >= 0) skip.add(e + 1);
+    else if (first >= 0) skip.add(first);
+  }
+  if (cmd === "git" || cmd === "gh") {
+    words.forEach((w, i) => {
+      if (/^(?:--message|--body|--title)$/.test(w) || (cmd === "git" && /^-[A-Za-z]*m$/.test(w))) skip.add(i + 1);
+    });
+  }
+  return words.filter((_, i) => !skip.has(i));
+}
 
 // Prefixes that run the words after them: `env`, `command`, `nohup`, `time`, `exec`, `nice`, `stdbuf`, `timeout`,
 // `eval` and `xargs`. Each entry skips its own options and values, so a wrapper cannot hide a push, a merge or a
@@ -238,7 +262,8 @@ function pushesDefault(words, ctx) {
 //   unit: { kind, words?, cmd?, path?, paths?, server?, tool? }
 export function invariant(unit, role, ctx = {}) {
   const text = tidy([unit.cmd, unit.path, ...(unit.paths || [])].filter(Boolean).join(" "));
-  if (CREDENTIALS.test(text) || text.split(/\s+/).some((w) => globsGuarded(w, DOT_GLOBS.test(text)))) return "credentials";
+  const pathText = unit.kind === "command" && unit.words?.length && !unit.unparsed ? tidy([withoutPatterns(unit.words).join(" "), unit.path, ...(unit.paths || [])].filter(Boolean).join(" ")) : text;
+  if (CREDENTIALS.test(text) || HOME_SECRETS.test(pathText) || text.split(/\s+/).some((w) => globsGuarded(w, DOT_GLOBS.test(text)))) return "credentials";
   if (unit.kind === "command") {
     // A line the parser could not read (not one that merely has `$(...)` or a redirect: its words are real), or one led by a wrapper or a shell (`env -u X git push`, `bash -lc '...'`, a
     // subshell), is scanned as text: better a deny than a push or a merge slipping through unread.

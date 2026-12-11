@@ -15,7 +15,7 @@ import { agyEffortProblem, commandPassesEffort, defaultDepthProblem, isMaintaine
 import { allParticipatingProviders, allParticipatingTargets, applyPermissionMode, HEADLESS_ACCESS, isUnsandboxed, parseTarget, PROVIDERS, resolveProvider, roleProviders } from "./providers.mjs";
 import { reviewProviders } from "./review.mjs";
 import { isInstalled, platformKind, unitName } from "./schedule.mjs";
-import { installed, VERSION } from "./skills.mjs";
+import { installed, readableProblem, VERSION } from "./skills.mjs";
 import { quotaSettingsFor, readUsage, usageFor } from "./engine/quota.mjs";
 import { ConfigStore } from "./config/store.mjs";
 import { ACTIVE_STATES, listRuns } from "./engine/runs.mjs";
@@ -477,23 +477,17 @@ export function grantsCheck(grants = []) {
   return check("permissions.grants", !stale.length, stale.length ? `${stale.length} grant(s) that never match or no longer apply: ${stale.slice(0, 4).join(", ")}${stale.length > 4 ? ", ..." : ""}` : `${grants.length} grant(s), none stale`, "apm-flow permissions ls; the maintainer removes each with apm-flow permissions revoke <id>", "warn");
 }
 
-// permissions.readable: entries that are relative, missing, `/`, the home directory or an ancestor of it, or that
-// contain a credential path (Tier 0 still denies those paths, but the entry is almost surely a mistake).
-const CREDENTIAL_HOME_PATHS = [".ssh", ".gnupg", ".aws", ".netrc", ".config/gh", ".config/apm", ".paseo"];
+// permissions.readable: entries the broker ignores, each with the reason: relative, missing, `/`, the home directory or
+// an ancestor, or one that holds or lies inside a credential path (readableProblem, by real path too).
 export function readableCheck(config, home = process.env.HOME || os.homedir()) {
   const entries = config?.permissions?.readable || [];
   const problems = [];
   for (const entry of entries) {
     const abs = entry === "~" ? home : entry.startsWith("~/") ? path.join(home, entry.slice(2)) : entry;
-    if (!path.isAbsolute(abs)) { problems.push(`${entry} (relative)`); continue; }
-    const p = path.resolve(abs);
-    if (!fs.existsSync(p)) { problems.push(`${entry} (missing)`); continue; }
-    const rel = path.relative(p, home);
-    if (p === path.parse(p).root) problems.push(`${entry} (the whole filesystem)`);
-    else if (rel === "" || !rel.startsWith("..")) problems.push(`${entry} (the home directory or an ancestor)`);
-    else if (CREDENTIAL_HOME_PATHS.some((c) => !path.relative(p, path.join(home, c)).startsWith(".."))) problems.push(`${entry} (contains credentials)`);
+    const why = !path.isAbsolute(abs) ? "relative" : !fs.existsSync(abs) ? "missing" : readableProblem(abs, home);
+    if (why) problems.push(`${entry} (${why})`);
   }
-  return check("permissions.readable", !problems.length, problems.length ? `risky or unusable permissions.readable entries: ${problems.join(", ")}` : `${entries.length} entr${entries.length === 1 ? "y" : "ies"}, none risky`, "narrow or remove the entry under permissions.readable in .github/apm.example.yml or your profile", "warn");
+  return check("permissions.readable", !problems.length, problems.length ? `permissions.readable entries the broker ignores: ${problems.join(", ")}` : `${entries.length} entr${entries.length === 1 ? "y" : "ies"}, none risky`, "narrow or remove the entry under permissions.readable in .github/apm.example.yml or your profile", "warn");
 }
 
 // provider.confine: a provider whose compiled policy has a problem, a run switched to native full-access in Paseo (the
