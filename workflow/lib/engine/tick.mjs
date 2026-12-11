@@ -26,11 +26,11 @@ import { ignore } from "../../../shared/ignore.mjs";
 import os from "node:os";
 import path from "node:path";
 import { conditionMet } from "../config/runtime.mjs";
-import { backlogCandidates, hasManualLabel, isMaintainer, isSignalItem, issueFromBranch, marker, pickIssue, STATES, typeOf } from "../protocol.mjs";
+import { backlogCandidates, hasManualLabel, isMaintainer, issueFromBranch, marker, pickIssue, STATES, typeOf } from "../protocol.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
 import { BYPASS_MODES } from "../providers/index.mjs";
 import { formatLine, pidAlive, routeOf } from "../report.mjs";
-import { scan, signalKeys, signalOpts, summarize } from "../status.mjs";
+import { scan, signalKeys, summarize } from "../status.mjs";
 import { admit, capacityFor, gatherAdmitContext, maxOpenIssuesFor, runtimeGates } from "./admit.mjs";
 import { runLabels, runTitle, stateFromAgent } from "./backend.mjs";
 import { requeueStoppedRuns, stopRunsForHardOff } from "./control.mjs";
@@ -45,6 +45,7 @@ import { planJobs, sizeFromPlans } from "./planning.mjs";
 import { reviewStep } from "./reviews.mjs";
 import { applyDecision, openStallDecisions } from "./stalled.mjs";
 import { recordStall } from "./stalls.mjs";
+import { stallRecheck, stallReplies } from "./stall-lift.mjs";
 import { isSplit, planState } from "../plan.mjs";
 import { briefOverseer, brokerOverseer, findOverseer } from "./overseer.mjs";
 import { updateWatch } from "./watch.mjs";
@@ -1035,31 +1036,6 @@ export function maintainerJobs(engine, snap, runsList = []) {
 
 export { ciRedEvents, conflictEvents, failedChecks };
 
-// A stalled binding waits for the maintainer: their first comment after the stall, on the issue or its PR (whatever the
-// labels say), is the maintainer's event for the binding, which lifts the stall and starts the budgets over
-// (implementers.mjs postEvent). The bound session takes it as its next turn.
-export function stallReplies(engine, snap) {
-  if (!snap || engine.dryRun) return [];
-  const prefix = engine.config?.branchPrefix || "";
-  const opts = signalOpts(engine.config);
-  const out = [];
-  for (const b of listBindings(engine.dir)) {
-    if (!b.stall) continue;
-    const issue = snap.issues.find((i) => i.number === b.issue);
-    const pr = snap.prs.find((p) => (b.pr && p.number === b.pr) || (prefix && issueFromBranch(prefix, p.headRefName) === b.issue));
-    const items = [...(issue?.items || []), ...(pr?.comments || []), ...(pr?.reviewItems || [])];
-    const reply = items.filter((i) => isSignalItem(i, opts) && Date.parse(i.at) > Date.parse(b.stall.at)).sort((x, y) => String(x.at).localeCompare(String(y.at))).at(-1);
-    if (!reply) continue;
-    const where = pr ? `PR #${pr.number}` : `issue #${b.issue}`;
-    const { added } = postEvent(engine.dir, b.issue, {
-      key: `reply:${b.issue}@${reply.at}`, kind: pr ? "revise" : "implement", source: "maintainer", pr: pr?.number ?? null,
-      text: `The maintainer replied on ${where} after the issue stalled (${b.stall.reason}): read the reply and continue from it.`,
-    }, engine.now());
-    if (added) out.push({ issue: b.issue, pr: pr?.number ?? null, at: reply.at });
-  }
-  return out;
-}
-
 // The GitHub signals the snapshot shows (the keys `ack` takes), via scan() on the snapshot.
 export function githubSignals(engine, snap) {
   if (!snap || !engine.gh) return [];
@@ -1186,6 +1162,8 @@ async function tickOnce(engine) {
   result.conflicts = await step("conflict", () => conflictEvents(engine, snap), []);
   // A maintainer's reply on a stalled issue or its PR: the maintainer's event that lifts the stall.
   result.stallReplies = await step("stall-replies", () => stallReplies(engine, snap), []);
+  // A stall whose cause is gone (a worktree back on its branch) lifts itself; the waiting turn goes to the same session.
+  result.stallsResolved = await step("stall-recheck", () => stallRecheck(engine), []);
   result.routed = routed.routed;
   // The engine merge: an approved, verified, green head is merged and cleaned up (merge.mjs); a refusal goes to the
   // issue's implementer. Not while GitHub is rate limited.
