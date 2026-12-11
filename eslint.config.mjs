@@ -9,10 +9,28 @@ import reactHooks from "eslint-plugin-react-hooks";
 import disableNeedsReason from "./eslint/rules/disable-needs-reason.mjs";
 import noIssueRefs from "./eslint/rules/no-issue-refs.mjs";
 import noSilentCatch from "./eslint/rules/no-silent-catch.mjs";
+import maxLines from "./eslint/rules/max-lines.mjs";
 
 // The repository's own rules (eslint/rules/), registered as plugin `apm`.
 const apm = {
-  rules: { "no-issue-refs": noIssueRefs, "disable-needs-reason": disableNeedsReason, "no-silent-catch": noSilentCatch },
+  rules: {
+    "no-issue-refs": noIssueRefs,
+    "disable-needs-reason": disableNeedsReason,
+    "no-silent-catch": noSilentCatch,
+    "max-lines": maxLines,
+  },
+};
+
+// File-size ratchet: no source file is longer than MAX_LINES. The files that were over it when the rule landed are
+// pinned at their length here. A pin may only be lowered, in the same change that shrinks the file; delete the entry
+// once the file is under MAX_LINES. test/lint-rules.test.mjs fails on a pin above the file's real length.
+export const MAX_LINES = 1000;
+export const MAX_LINES_PINS = {
+  "client/Screen.tsx": 2355,
+  "bin/apm-flow.mjs": 2248,
+  "workflow/lib/mcp.mjs": 1317,
+  "workflow/lib/engine/tick.mjs": 1307,
+  "client/Apm.tsx": 1127,
 };
 
 const TS = "**/*.{ts,tsx,mts}";
@@ -276,6 +294,20 @@ for (const block of [
     plugins: { apm },
     rules: { "apm/disable-needs-reason": "error", "apm/no-silent-catch": "error" },
   },
+  {
+    // Every linted source file except tests; the pins below come after and override the limit per file.
+    name: "apm: max lines",
+    files: ["**/*.{js,mjs,cjs,ts,tsx,mts}"],
+    ignores: ["test/**"],
+    plugins: { apm },
+    rules: { "apm/max-lines": ["error", { max: MAX_LINES }] },
+  },
+  ...Object.entries(MAX_LINES_PINS).map(([file, max]) => ({
+    name: `apm: max lines pin (${file})`,
+    files: [file],
+    plugins: { apm },
+    rules: { "apm/max-lines": ["error", { max }] },
+  })),
   {
     // Extend `files` as more directories are cleaned.
     name: "apm: no issue refs (workflow, bin, scripts, root, server, shared, client)",

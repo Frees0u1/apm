@@ -9,6 +9,8 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { ESLint } from "eslint";
 import { ignore } from "../shared/ignore.mjs";
+import { MAX_LINES, MAX_LINES_PINS } from "../eslint.config.mjs";
+import { countLines } from "../eslint/rules/max-lines.mjs";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const eslint = new ESLint({ cwd: repo });
@@ -154,3 +156,41 @@ test("suppressions ratchet: recorded site passes, a new one and a stale entry fa
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// File-size ratchet (apm/max-lines): a limit for every source file, a pin for each file that was over it.
+const sizeMessages = async (code, file) => (await messages(code, file)).filter((m) => m.ruleId === "apm/max-lines");
+const lines = (n) => "// filler\n".repeat(n);
+
+test("max-lines: a new source file over the limit fails and says to split it; at the limit it passes", async () => {
+  const over = await sizeMessages(lines(MAX_LINES + 1), "workflow/lib/x.mjs");
+  assert.equal(over.length, 1);
+  assert.match(over[0].message, /Split it by responsibility/);
+  assert.deepEqual(await sizeMessages(lines(MAX_LINES), "workflow/lib/x.mjs"), []);
+});
+
+test("max-lines: a pinned file may not grow past its pin", async () => {
+  const pin = MAX_LINES_PINS["bin/apm-flow.mjs"];
+  assert.equal((await sizeMessages(lines(pin + 1), "bin/apm-flow.mjs")).length, 1);
+  assert.deepEqual(await sizeMessages(lines(pin), "bin/apm-flow.mjs"), []);
+});
+
+test("max-lines: test files have no limit", async () => {
+  assert.deepEqual(await sizeMessages(lines(1500), "test/x.test.mjs"), []);
+});
+
+test("max-lines: countLines equals wc -l", () => {
+  assert.equal(countLines(""), 0);
+  assert.equal(countLines("a"), 1);
+  assert.equal(countLines("a\n"), 1);
+  assert.equal(countLines("a\nb\n"), 2);
+});
+
+for (const [file, pin] of Object.entries(MAX_LINES_PINS)) {
+  test(`max-lines: the pin for ${file} is not above its length`, () => {
+    const full = path.join(repo, file);
+    assert.ok(fs.existsSync(full), `${file} is pinned but missing: remove its pin in eslint.config.mjs`);
+    const actual = countLines(fs.readFileSync(full, "utf8"));
+    assert.ok(pin <= actual, `${file} has ${actual} lines, its pin is ${pin}: lower its pin in eslint.config.mjs`);
+    assert.ok(pin > MAX_LINES, `${file} is under ${MAX_LINES} lines: delete its pin in eslint.config.mjs`);
+  });
+}

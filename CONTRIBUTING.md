@@ -11,6 +11,7 @@ npm test                       # board and kit tests
 npm run lint                   # ESLint over every source directory (eslint.config.mjs)
                                # no empty catch: handle or rethrow, or ignore("why", e) from shared/ignore.mjs (APM_DEBUG logs it);
                                # old sites are in eslint-suppressions.json, which only shrinks (docs/development.md)
+                               # no source file over 1000 lines (`apm/max-lines`; split by responsibility; pins in eslint.config.mjs only shrink)
 node bin/apm-flow.mjs lint     # skills and agents, not ESLint; `npm run lint:skills` runs the same check
 # Comments carry no issue numbers (`apm/no-issue-refs` in workflow/, bin/, scripts/, root *.mjs) and every eslint-disable
 # gives ` -- <reason>` (`apm/disable-needs-reason`); history belongs in the commit message and the PR.
