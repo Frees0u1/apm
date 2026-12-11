@@ -547,7 +547,6 @@ Three things identify an agent, each with its own cue: the **provider** by the a
 | `agy` | Helmet: top corners fully round, bottom corners 18% | A white visor bar across the face with two eye dots in the fill color showing through it | Blue-indigo |
 | `codebuddy` | Rounded square (corner radius 36%) | Two tall pill eyes and a short flat mouth | Violet |
 | `opencode` | Leaf: top corners fully round, bottom corners 10% | Angle brackets `< >` of four slanted strokes | Rose |
-| `gemini` | Inverted helmet: top corners 18%, bottom corners fully round | Two diamond eyes (rotated squares) | Cyan |
 | `muse` | Softened top, round bottom: top corners 36%, bottom corners fully round | Two dot eyes and a diamond spark | Amber |
 | anything else, or unknown | Circle | Two dot eyes, no mouth | Neutral gray |
 
@@ -568,13 +567,13 @@ The provider comes from the Paseo snapshot (`provider`) or the ledger's `provide
 
 Colors: one family per provider (its hue), one shade per role within it. Within a family the planner is the deepest and the reviewer the lightest (planner, implementer, verifier, reviewer), with the hue turning slightly from step to step; setup is the family's muted shade. Every shade is at least 3.1:1 against `surface1` in both bundled themes (`#fafafa` and `#1E2120`), and the white features and badge icon are at least 3.5:1 on it (WCAG 1.4.11 for graphics: they are shapes, never text). So one palette serves both themes and there is no theme detection.
 
-| Role | Badge icon | `claude` | `codex` | `agy` | `codebuddy` | `opencode` | `gemini` | `muse` | other |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Planner | `ListTree` | `#C3412E` | `#167E4D` | `#2C6FBB` | `#8A4DD0` | `#C03F80` | `#0F7A99` | `#9C7300` | `#6E6E6E` |
-| Implementer | `Hammer` | `#C0592D` | `#188766` | `#4A73D4` | `#9453CC` | `#C4457F` | `#14829E` | `#A86E00` | `#777777` |
-| Reviewer | `ScanSearch` | `#B87B2B` | `#1B9793` | `#7B7EE0` | `#A860C0` | `#CC5282` | `#2292A5` | `#B57E00` | `#888888` |
-| Verifier | `ShieldCheck` | `#BD6B2C` | `#19907C` | `#6578DB` | `#9E59C6` | `#C84B80` | `#1A8AA2` | `#B07600` | `#808080` |
-| Setup | `Wrench` | `#906856` | `#4A7B6C` | `#5E719C` | `#8A6AA6` | `#94607C` | `#4B7F8E` | `#8A6D2B` | `#717171` |
+| Role | Badge icon | `claude` | `codex` | `agy` | `codebuddy` | `opencode` | `muse` | other |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Planner | `ListTree` | `#C3412E` | `#167E4D` | `#2C6FBB` | `#8A4DD0` | `#C03F80` | `#9C7300` | `#6E6E6E` |
+| Implementer | `Hammer` | `#C0592D` | `#188766` | `#4A73D4` | `#9453CC` | `#C4457F` | `#A86E00` | `#777777` |
+| Reviewer | `ScanSearch` | `#B87B2B` | `#1B9793` | `#7B7EE0` | `#A860C0` | `#CC5282` | `#B57E00` | `#888888` |
+| Verifier | `ShieldCheck` | `#BD6B2C` | `#19907C` | `#6578DB` | `#9E59C6` | `#C84B80` | `#B07600` | `#808080` |
+| Setup | `Wrench` | `#906856` | `#4A7B6C` | `#5E719C` | `#8A6AA6` | `#94607C` | `#8A6D2B` | `#717171` |
 
 Lowest ratios: 3.17:1 (`codex` planner on `#1E2120`), 3.41:1 (the `claude` reviewer on `#fafafa`), 3.56:1 (white on the `claude` reviewer).
 

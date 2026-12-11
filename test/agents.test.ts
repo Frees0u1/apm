@@ -28,7 +28,7 @@ test("providers: pools are cut at the colon, anything else is other", () => {
   assert.equal(providerOf("agy:gemini"), "agy");
   assert.equal(providerOf("agy:claude-gpt"), "agy");
   assert.equal(providerOf("Codex"), "codex");
-  for (const p of ["codebuddy", "opencode", "gemini", "muse"]) assert.equal(providerOf(p), p);
+  for (const p of ["codebuddy", "opencode", "muse"]) assert.equal(providerOf(p), p);
   assert.equal(providerOf("cursor"), "other");
   assert.equal(providerOf(null), "other");
 });

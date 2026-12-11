@@ -18,7 +18,7 @@ const EDIT_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit", "write_file", 
 const READ_TOOLS = ["Read", "Grep", "Glob", "LS", "read_file", "view_file", "list_dir", "grep_search", "find_by_name"];
 const FETCH_TOOLS = ["WebFetch", "WebSearch", "search_web", "read_url_content"];
 const SUBAGENT_TOOLS = ["Agent", "Task", "invoke_subagent", "define_subagent", "run_workflow", "swarm", "spawn_agent"];
-const SHELL_TOOLS = ["Bash", "Shell", "shell", "command", "run_shell_command", "exec_command"];
+const SHELL_TOOLS = ["Bash", "Shell", "shell", "command", "exec_command"];
 // Whether a grant or "Always allow" may use a glob for this line: only a plain one-command line, never one that
 // joins or hides commands.
 const isPlain = (cmd) => {
