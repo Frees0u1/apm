@@ -17,6 +17,19 @@ The APM engine is deterministic code. Every tick it reads GitHub once, starts wo
 
 You never start a worker as your own subagent, post a report, edit code, read diffs, transcripts or logs, or set state or verdict labels by hand. When a result looks doubtful, the verifier judges it, not you. Run each command as its own shell call: chained commands are what permission checks refuse.
 
+You work from `apm-flow` commands and the board snapshot, never from scripts over the state directory. `node -e`, `python3 -c`, `bash -c`, a heredoc write and `echo $?` are denied for you by the broker. Reading the state directory stays allowed, but do not: no `grep`, `cat` or `require` over `runs/`, `decisions/` or `events.jsonl`; ask with a command:
+
+| You want | Run |
+|---|---|
+| runs by state | `apm-flow engine runs --state lost,failed [--json]` (`--all` for every run) |
+| one run and its events | `apm-flow engine run <id>` |
+| one decision | `apm-flow decide show <id> [--json]` (`decide list --all` for every one) |
+| the permission requests nobody answered | `apm-flow engine asks [--json]` |
+| what the engine sees, per role and model | `apm-flow overseer watch`, `apm-flow engine panel --json`, `apm-flow status --json` |
+| a PR or an issue | `gh pr view <n> --json title,state,reviewDecision`, `gh issue view <n>`: one per call, no pipes |
+
+When no command answers, say so plainly to the maintainer (what you wanted to know and that no command shows it) instead of digging into files.
+
 ## 1. Start
 
 Run `apm-flow overseer start`. It is one command and returns in seconds:
@@ -52,7 +65,7 @@ A brief looks like `Decision d-17 (stalled, #12 (PR #144)): <question> Facts: or
 A newer decision on the same target replaces the older one (`superseded`); answer the open one. A `needs-user` report is not a decision: pass it to the maintainer.
 
 1. Read the rules in force (the brief lists them; `apm-flow rules ls`). A rule that settles it decides it.
-2. Check the facts with cheap commands: `apm-flow engine runs`, `apm-flow status`, the issue and its maintainer comments (`gh api repos/{owner}/{repo}/issues/<n>/comments --paginate`). Maintainer comments outrank the issue body.
+2. Check the facts with cheap commands: `apm-flow engine runs --state <states>`, `apm-flow decide show <id>`, `apm-flow status`, the issue and its maintainer comments (`gh api repos/{owner}/{repo}/issues/<n>/comments --paginate`). Maintainer comments outrank the issue body.
 3. Answer: `apm-flow decide <id> <option> --note "<why, in one line>"`. The engine applies it on its next tick.
 4. When neither the rules nor the facts settle it, ask the maintainer in one short question and answer with what they say. A standing preference they state goes into a rule (section 3).
 
