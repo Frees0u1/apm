@@ -88,8 +88,10 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
 export function summarize(s, { queue = null } = {}) {
   const entries = new Map((queue?.prs || []).map((e) => [e.pr, e]));
   const yours = (p) => {
+    // An entry judges only the head it was written for, and an `unknown` one (cut comments) judged nothing.
     const e = entries.get(p.number);
-    return e ? ["awaiting-approval", "stale-approval"].includes(e.stage) || Boolean(e.needsYou) : true;
+    if (!e || e.stage === "unknown" || e.head !== p.headSha) return true;
+    return ["awaiting-approval", "stale-approval"].includes(e.stage) || Boolean(e.needsYou);
   };
   const toAct = [
     ...s.prs.filter((p) => p.signal).map((p) => ({ kind: "pr", number: p.number, issue: p.issue, signal: p.signal.action, at: p.signal.at })),

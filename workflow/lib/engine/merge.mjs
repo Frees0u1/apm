@@ -546,13 +546,14 @@ function conflictHold(engine, pr, gateCode) {
 // them, or null when the approval is the only thing missing. Reads only the engine's own files and the snapshot.
 function unapprovedHold(engine, pr, { gate, items, now }) {
   const n = issueNumberOf(pr, engine.config);
+  // The verifier's question to the maintainer comes first: nothing else clears it, and it must stay in "Your review".
+  const verdict = verifiedFor(items, pr.headRefOid, engine.config);
+  if (verdict === "needs-user") return { code: "verifier-needs-user", why: "the verifier asked the maintainer" };
   const implementer = implementerHoldOf(engine, pr);
   if (implementer) return implementer;
   const reviewers = reviewGate(engine.dir, pr.number, n);
   if (reviewers) return { code: "reviewers", why: reviewers };
-  const verdict = verifiedFor(items, pr.headRefOid, engine.config);
   if (verdict === "fail") return { code: "verifier-fail", why: `the verifier failed head ${short(pr.headRefOid)}` };
-  if (verdict === "needs-user") return { code: "verifier-needs-user", why: "the verifier asked the maintainer" };
   const verifier = verdict ? null : runningVerifier(engine, pr);
   if (verifier) return { code: "verifier-running", why: `the verifier is still checking head ${short(pr.headRefOid)}` };
   const conflict = conflictHold(engine, pr, gate.code);

@@ -548,6 +548,9 @@ test("merge queue: an unapproved PR waits on the first hold someone else clears;
   impl.bindAgent(dir, 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
   impl.postEvent(dir, 12, { key: "k", kind: "ci-fix", source: "engine", text: "t" }, engine.now());
   assert.equal(entry({ comments: [report("fail")] }).clears, HOLDS["implementer-inbox"].clears);
+  // The verifier's question to the maintainer comes before every hold that is not theirs.
+  const asked = entry({ comments: [report("needs-user")] });
+  assert.deepEqual([asked.clears, asked.needsYou], [HOLDS["verifier-needs-user"].clears, true]);
   // An approved PR keeps the gate's own codes.
   assert.equal(mergeQueue(engine, snapOf([prOf({ comments: [report("fail")] })])).prs[0].clears, HOLDS["verifier-fail"].clears);
 });
