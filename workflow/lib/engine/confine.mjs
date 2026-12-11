@@ -49,6 +49,10 @@ function writeSettings(cwd, rel, settings, deny) {
   return file;
 }
 
+// Whether a bound session was created with other options than the role's policy gives now (the options apply at create,
+// so only a new session takes them). A session whose binding records none (created before they were recorded) is not judged.
+export const launchChanged = (agent, confined) => Boolean(agent && "launch" in agent && confined && !confined.problems?.length && JSON.stringify(agent.launch ?? null) !== JSON.stringify(confined.launch ?? null));
+
 // Delivers the compiled policy of run `r` through the provider's channels: its settings file in the worktree (the
 // adapter's localProfile.worktreeFile) and its Paseo create options (the adapter's `launchOptions`). Returns
 // { file, launch, problems } or null when the provider has neither channel or the worktree has no git. Never throws: a

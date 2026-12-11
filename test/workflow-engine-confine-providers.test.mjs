@@ -9,7 +9,7 @@ import test from "node:test";
 import { placeholderValues } from "../workflow/lib/agysettings.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
-import { confineWorktree } from "../workflow/lib/engine/confine.mjs";
+import { confineWorktree, launchChanged } from "../workflow/lib/engine/confine.mjs";
 import { excludeOutbox } from "../workflow/lib/engine/delivery.mjs";
 import * as impl from "../workflow/lib/engine/implementers.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
@@ -54,39 +54,42 @@ function setup(t, provider) {
   return { dir, mem, engine, wt, advance: (ms) => (clock += ms) };
 }
 
-for (const provider of ["codex", "muse"]) {
-  test(`${provider}: an engine run is created with the launch options compile() gives its role`, async (t) => {
-    const { dir, mem, engine, wt } = setup(t, provider);
-    const started = (await tick(engine)).started;
-    assert.equal(started.length, 1);
-    const expected = compile(engine.config, "implementer", provider, placeholderValues(engine.config, wt)).launch;
-    assert.ok(expected, "the adapter compiles launch options");
-    assert.deepEqual(mem.byRun(started[0].run).launch, expected);
-    assert.deepEqual(providerFor(provider).launchOptions(compile(engine.config, "implementer", provider, placeholderValues(engine.config, wt))), expected);
-    assert.ok(readEvents(dir, { run: started[0].run }).some((e) => e.kind === "run.confine" && e.file === null && !e.problems.length));
-    assert.equal(git(wt, "status", "--porcelain").toString().trim(), "", "no provider file was written into the worktree");
-  });
-}
+test("codex: an engine run is created with the launch options compile() gives its role", async (t) => {
+  const { dir, mem, engine, wt } = setup(t, "codex");
+  const started = (await tick(engine)).started;
+  assert.equal(started.length, 1);
+  const compiled = compile(engine.config, "implementer", "codex", placeholderValues(engine.config, wt));
+  assert.ok(compiled.launch, "the adapter compiles launch options");
+  assert.deepEqual(mem.byRun(started[0].run).launch, compiled.launch);
+  assert.deepEqual(providerFor("codex").launchOptions(compiled), compiled.launch);
+  assert.deepEqual(impl.readBinding(dir, 12).agent.launch, compiled.launch, "the binding records what the session was created with");
+  assert.ok(readEvents(dir, { run: started[0].run }).some((e) => e.kind === "run.confine" && e.file === null && !e.problems.length));
+  assert.equal(git(wt, "status", "--porcelain").toString().trim(), "", "no provider file was written into the worktree");
+});
 
-test("codex: the launch options are Paseo's providerOptions of the role's sandbox", () => {
+test("codex: the launch options are Paseo's providerOptions of the role's sandbox; a role without write stays workspace-write", () => {
   const config = { ...base, dispatch: { ...base.dispatch, provider: "codex" } };
   const writer = compile(config, "implementer", "codex", { gitcommon: "/r/.git" });
   assert.deepEqual(writer.launch, { sandbox_mode: "workspace-write", sandbox_workspace_write: { network_access: true, writable_roots: ["/r/.git"] } });
   assert.deepEqual(writer.args, ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "-c", 'sandbox_workspace_write.writable_roots=["/r/.git"]']);
-  assert.deepEqual(compile(config, "planner", "codex", {}).launch.sandbox_mode, "read-only");
-  assert.equal(compile(config, "planner", "codex", {}).launch.sandbox_workspace_write, undefined);
+  // The headless command line stays read-only; an engine run must still write its scratch files and outbox under .apm/.
+  const planner = compile(config, "planner", "codex", { gitcommon: "/r/.git" });
+  assert.deepEqual(planner.args, ["--sandbox", "read-only"]);
+  assert.deepEqual(planner.launch, { sandbox_mode: "workspace-write", sandbox_workspace_write: { network_access: true } });
 });
 
-test("agy: no channel at create, so the gap is declared and nothing is delivered", async (t) => {
-  const { dir, mem, engine, wt } = setup(t, "agy");
-  assert.deepEqual(capabilityGaps("agy").engineRules, "broker-only");
-  assert.equal(confineWorktree(engine.config, { role: "implementer", provider: "agy" }, wt), null);
-  const started = (await tick(engine)).started;
-  assert.equal(started.length, 1);
-  assert.equal(runs.readRun(dir, started[0].run).state, "running");
-  assert.equal(mem.byRun(started[0].run).launch, null);
-  assert.equal(git(wt, "status", "--porcelain").toString().trim(), "");
-});
+for (const provider of ["agy", "muse"]) {
+  test(`${provider}: no channel at create, so the gap is declared and nothing is delivered`, async (t) => {
+    const { dir, mem, engine, wt } = setup(t, provider);
+    assert.equal(capabilityGaps(provider).engineRules, "broker-only");
+    assert.equal(confineWorktree(engine.config, { role: "implementer", provider }, wt), null);
+    const started = (await tick(engine)).started;
+    assert.equal(started.length, 1);
+    assert.equal(runs.readRun(dir, started[0].run).state, "running");
+    assert.equal(mem.byRun(started[0].run).launch, null);
+    assert.equal(git(wt, "status", "--porcelain").toString().trim(), "");
+  });
+}
 
 test("delivered worktree files are listed in WORKTREE_SETTINGS and git-excluded; a provider with a launch option only has none", (t) => {
   assert.deepEqual(WORKTREE_SETTINGS, [".claude/settings.local.json", ".codebuddy/settings.local.json"]);
@@ -113,12 +116,28 @@ test("a turn sent to a bound codex session is confined again before it is sent, 
   const confine = readEvents(dir, { run: turn.run }).filter((e) => e.kind === "run.confine");
   assert.equal(confine.length, 1, "the worktree was confined again before the turn");
   assert.deepEqual(confine[0].problems, []);
-  // The session keeps the options it was created with: a policy change reaches it with its next session.
-  const out = confineWorktree(engine.config, { role: "implementer", provider: "codex" }, wt);
-  assert.deepEqual(out.launch, compile(engine.config, "implementer", "codex", placeholderValues(engine.config, wt)).launch);
   // A policy that no longer compiles is a problem, never a silent launch without rules.
   const broken = { ...engine.config, permissions: { ...engine.config.permissions, policies: { implement: ["bogus"] } } };
   const refused = confineWorktree(broken, { role: "implementer", provider: "codex" }, wt);
   assert.equal(refused.launch, null);
   assert.match(refused.problems.join(";"), /unknown capabilities: bogus/);
+});
+
+test("a bound codex session created with other options than the role's policy gives now cannot take the turn; a legacy binding is not judged", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, "codex");
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "needs-user", next: "maintainer", needs: "Allow?" }));
+  advance(30_000);
+  await tick(engine);
+  // The maintainer takes push and gh away from the implementer: the sandbox a new session gets has no network.
+  engine.config = { ...engine.config, permissions: { ...engine.config.permissions, policies: { implement: ["read", "write", "git"] } } };
+  impl.postEvent(dir, 12, { key: "c1", kind: "revise", head: null, source: "maintainer", text: "A" }, T0);
+  advance(30_000);
+  await tick(engine);
+  const turns = runs.listRuns(dir, { issue: 12 }).filter((r) => r.run !== first);
+  assert.ok(turns.some((r) => /create options differ/.test(r.note ?? "")), "the turn is not sent to the session; the maintainer decides on a replacement");
+  assert.equal([...mem.agents.values()].filter((a) => a.labels["apm.role"] === "implementer").length, 1, "the engine started no replacement by itself");
+  assert.equal(launchChanged({ run: "r" }, { launch: { a: 1 }, problems: [] }), false, "a binding that recorded no options is not judged");
+  assert.equal(launchChanged({ launch: null }, { launch: null, problems: [] }), false);
+  assert.equal(launchChanged({ launch: { a: 1 } }, { launch: { a: 2 }, problems: [] }), true);
 });
