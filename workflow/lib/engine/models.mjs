@@ -3,8 +3,9 @@
 // `paseo provider models --json` is not done yet.
 import { EFFORT_LEVELS } from "../protocol.mjs";
 import { parseTarget } from "../providers.mjs";
+import { providerFor } from "../providers/index.mjs";
 
-export const PASEO_PROVIDER = { claude: "claude", codex: "codex", agy: "antigravity", codebuddy: "codebuddy-code", muse: "muse" };
+export const paseoProviderId = (base) => providerFor(base)?.paseoId ?? base;
 // Claude aliases Paseo does not list (it lists `opus`, but not `haiku` or `sonnet`): resolved to full ids.
 const CLAUDE_ALIASES = { haiku: "claude-haiku-5-5", sonnet: "claude-sonnet-5-5", opus: "claude-opus-5-5" };
 const SUFFIX = new RegExp(`^(.*)-(${EFFORT_LEVELS.join("|")})$`, "i");
@@ -16,7 +17,7 @@ const AGY_CLAUDE_MAX = "high";
 export function toPaseo(target, model = "", effort = "") {
   const base = parseTarget(target).provider;
   const notes = [];
-  const provider = PASEO_PROVIDER[base] ?? base;
+  const provider = paseoProviderId(base);
   let m = String(model || "");
   let thinking = effort || null;
   if (base === "claude") {

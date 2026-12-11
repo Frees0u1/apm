@@ -4,6 +4,7 @@ import { ignore } from "../../../shared/ignore.mjs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { parseTarget } from "../providers.mjs";
+import { BYPASS_MODES } from "../providers/index.mjs";
 import { admit, gatherAdmitContext } from "./admit.mjs";
 import { requeueStoppedRuns, stoppedSnapshot } from "./control.mjs";
 import { readUsage, usageProviderStatus } from "./quota.mjs";
@@ -29,8 +30,6 @@ const ASSISTANT_QUOTA_BANNERS = [
   /^(?:⚠\s*)?(?:额度已用尽|Quota exceeded|Insufficient quota|Billing hard limit reached)\b/im,
 ];
 const MINUTE = 60_000;
-// Modes the engine never switches an agent into.
-const BYPASS = ["full-access", "bypassPermissions", "danger-full-access", "allowAll"];
 const MAX_RESET_MS = 24 * 60 * MINUTE;
 const FILE = "quota-rejections.json";
 
@@ -496,7 +495,7 @@ export async function liveSession(engine, b, backend) {
 // bypass mode. Returns the agent's view once it matches, else null.
 export async function alignMode(engine, backend, run) {
   const expected = await expectedModeId(backend, run);
-  if (!expected || BYPASS.includes(expected) || typeof backend.setMode !== "function") return null;
+  if (!expected || BYPASS_MODES.has(expected) || typeof backend.setMode !== "function") return null;
   const view = await Promise.resolve(backend.setMode(run.backend, expected)).catch(() => null);
   if (!view || !await sessionModeMatches(backend, run, view)) return null;
   appendEvent(engine.dir, { kind: "run.mode", run: run.run, agentId: run.backend?.agentId ?? null, mode: expected }, engine.now());

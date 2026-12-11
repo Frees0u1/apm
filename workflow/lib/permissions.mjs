@@ -5,9 +5,9 @@ import path from "node:path";
 import { gitCommonDir } from "./config.mjs";
 import { exampleProfile } from "./policy.mjs";
 import { isUnsandboxed } from "./providers.mjs";
+import { PROFILE_PROVIDERS, providerFor } from "./providers/index.mjs";
 
-export const PERMISSION_PROVIDERS = ["agy", "claude", "codex", "codebuddy", "muse"];
-const native = { claude: "claude", codex: "codex", codebuddy: "codebuddy", muse: "muse" };
+export const PERMISSION_PROVIDERS = PROFILE_PROVIDERS;
 export const AGY_LOCAL_ROLES = ["implementer"];
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
@@ -92,7 +92,8 @@ export function permissionRunCwd(provider, args) {
 }
 
 export function supportsLocalPermissions(command, provider) {
-  if (path.basename(command[0]) !== native[provider]) return false;
+  const binary = providerFor(provider)?.localProfile.binary;
+  if (!binary || path.basename(command[0]) !== binary) return false;
   const separator = command.indexOf("--");
   const options = separator < 0 ? command : command.slice(0, separator);
   if (isUnsandboxed(options) || hasValue(options, ["--mode", "--permission-mode"], "plan")) return false;
