@@ -696,7 +696,7 @@ test("refresh skips missing/deleted GitHub issues in a GraphQL batch and still s
   await s.drain();
   await s.intake.confirm(s.paseo, "req-0001-aaaa");
   await s.intake.confirm(s.paseo, "req-0002-bbbb");
-  // Delete the first filed issue (#240) from GitHub; update the second (#241).
+  // Delete the first filed issue (240) from GitHub; update the second (241).
   s.issues.delete(240);
   s.issues.get(241)!.labels = [{ name: "Working" }];
   s.issues.get(241)!.type = { name: "Task" };

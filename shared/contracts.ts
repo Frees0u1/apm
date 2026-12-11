@@ -237,6 +237,8 @@ export const workflowSchema = z.object({
   labels: z.array(labelSchema).default([]),
   // Whose closing keywords link a PR to its issue, with the signed-in user: maintainers ("@owner" = the repository owner).
   maintainers: z.array(z.string()).default([]),
+  // The App the agents write as (`identity: app`), whose reports the board shows as the latest verdict; "" otherwise.
+  appSlug: z.string().default(""),
   // Branch prefix that maps a PR branch back to its issue (e.g. "agent/issue-72" -> `#72`).
   branchPrefix: z.string().min(1).default("agent/issue-"),
 });

@@ -89,11 +89,11 @@ test("maintainerJobs: skips Manual issues and PRs for approve, feedback, design-
       { number: 4, title: "Manual design", body: "", labels: [{ name: "PendingDesign" }, { name: "Manual" }], items: [], complete: true },
     ],
     prs: [
-      // Linked to Manual issue #1 (approved) -> skipped
+      // Linked to Manual issue 1 (approved) -> skipped
       { number: 10, title: "PR 10", isDraft: false, headRefName: "agent/issue-1", headRefOid: SHA, baseRefName: "main", isCrossRepository: false, reviewDecision: "APPROVED", author: { login: "bot" }, labels: [{ name: "PendingReview" }], comments: [], reviewItems: [{ body: "LGTM", at: "2026-12-06T09:10:00Z", login: "alice", bot: false, approved: true, commit: SHA }], headAt: "2026-12-06T09:00:00Z", complete: true },
       // PR itself carries Manual (feedback comment) -> skipped
       { number: 11, title: "PR 11", isDraft: false, headRefName: "agent/issue-2", headRefOid: SHA, baseRefName: "main", isCrossRepository: false, reviewDecision: "", author: { login: "bot" }, labels: [{ name: "PendingReview" }, { name: "Manual" }], comments: [{ body: "Please rename foo", at: "2026-12-06T09:10:00Z", login: "alice", bot: false }], reviewItems: [], headAt: "2026-12-06T09:00:00Z", complete: true },
-      // Accepted design draft linked to Manual issue #4 -> skipped
+      // Accepted design draft linked to Manual issue 4 -> skipped
       { number: 12, title: "PR 12", isDraft: false, headRefName: "agent/issue-4", headRefOid: SHA, baseRefName: "main", isCrossRepository: false, reviewDecision: "", author: { login: "bot" }, labels: [{ name: "PendingDesign" }], comments: [{ body: "<!-- apm:design-review -->\ndraft", at: "2026-12-06T09:00:00Z", login: "bot[bot]", bot: true }], reviewItems: [], headAt: "2026-12-06T09:00:00Z", complete: true },
       // Standalone non-manual approved PR -> no job either: an approval starts no agent, the engine merges
       { number: 13, title: "PR 13", isDraft: false, headRefName: "fix-typo", headRefOid: SHA, baseRefName: "main", isCrossRepository: false, reviewDecision: "APPROVED", author: { login: "bot" }, labels: [{ name: "PendingReview" }], comments: [], reviewItems: [{ body: "LGTM", at: "2026-12-06T09:10:00Z", login: "alice", bot: false, approved: true, commit: SHA }], headAt: "2026-12-06T09:00:00Z", complete: true },
@@ -164,7 +164,7 @@ test("stopManualWork & tick: cancels active non-forced run when Manual is added,
   const now = () => clock;
   const mem = memoryBackend();
 
-  // Start a normal running implementer on #7 and a forced running verifier on PR #70 (linked to #7).
+  // Start a normal running implementer on issue 7 and a forced running verifier on PR 70 (linked to issue 7).
   const normalHandle = await mem.create({ run: "r-normal", title: "Implementer", cwd: "/tmp/wt", prompt: "go", provider: "claude", model: "sonnet", labels: { "apm.repo": "acme/widgets", "apm.run": "r-normal" } });
   const forcedHandle = await mem.create({ run: "r-forced", title: "Verifier", cwd: "/tmp/wt", prompt: "verify", provider: "claude", model: "sonnet", labels: { "apm.repo": "acme/widgets", "apm.run": "r-forced" } });
   const r1 = runs.newRun({ run: "r-normal", repo: "acme/widgets", issue: 7, role: "implementer", backend: { ...normalHandle, kind: "memory" } }, clock);
@@ -189,7 +189,7 @@ test("stopManualWork & tick: cancels active non-forced run when Manual is added,
   };
   writeSnapshot(dir, snap);
 
-  // Also queue a non-forced job on #7 and a forced job on PR #70.
+  // Also queue a non-forced job on issue 7 and a forced job on PR 70.
   enqueueJobs(dir, [{ role: "implementer", issue: 7, phase: "revise", pr: 70 }], clock);
 
   const engine = {
@@ -207,7 +207,7 @@ test("stopManualWork & tick: cancels active non-forced run when Manual is added,
   assert.match(runs.readRun(dir, "r-normal").note, /Manual label added/);
   assert.equal(runs.readRun(dir, "r-forced").state, "running");
   assert.ok(readEvents(dir, { kind: "run.cancel" }).some((e) => e.run === "r-normal" && e.reason === "Manual label added"));
-  // Non-forced queued job on Manual #7 was refused and dropped from the queue.
+  // Non-forced queued job on Manual issue 7 was refused and dropped from the queue.
   assert.equal(readQueue(dir).length, 0);
   assert.ok(res.refused.some((r) => r.job.issue === 7 && r.reasons.some((x) => x.includes("manual: #7 is managed manually"))));
 });

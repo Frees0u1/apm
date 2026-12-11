@@ -9,7 +9,7 @@ A policy is a list of capabilities:
 | Capability | Means |
 | --- | --- |
 | `read` | read files in the repository, its worktrees and the APM state; read-only git |
-| `test` | run `commands.test` and `commands.setup`, and the repository's `checks` (config.md: name to one plain command, none by default); other commands (release, deploy) are not tests; and `node --test <files>` (with `--import`/`--experimental-*` flags, never `-e`). Only the `implement` policy includes it: the implementer runs the local checks in its worktree (section 1a); every other role reads the PR's check status |
+| `test` | run `commands.test` and `commands.setup`, and the repository's `checks` (config.md: name to one plain command, none by default); other commands (release, deploy) are not tests; the `command` of each `verification` entry (broker only: alone or with plain `--flag [word]` arguments, no `..` or absolute path; not in the compiled rules); and `node --test <files>` (with `--import`/`--experimental-*` flags, never `-e`). Only the `implement` policy includes it: the implementer runs the local checks in its worktree (section 1a); every other role reads the PR's check status |
 | `write` | edit files in the run's own worktree |
 | `git` | git commands that change the worktree's branch |
 | `push` | push the run's branch |

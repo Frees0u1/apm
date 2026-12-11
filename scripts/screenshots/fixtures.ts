@@ -1,6 +1,6 @@
 // What the board shows in a screenshot: a small, fixed set of cards, checked against the real contracts so the data
 // cannot drift from what the server sends.
-import { boardIssues, boardPrs, configGet, DEFAULT_STATES, DEFAULT_WORKFLOW, engineStatusSchema, inboxSchema, listRepos, repoFormats, repoWorkflows, requestProviders, runsFeedSchema, runtimeFeedSchema, settingsSchema, webhookStatus, whoami } from "../../shared/contracts.ts";
+import { acceptDesign, approvePr, boardIssues, boardPrs, prSummary, selfApprovePr, configGet, DEFAULT_STATES, DEFAULT_WORKFLOW, engineStatusSchema, inboxSchema, legacyConfig, listRepos, repoFormats, repoWorkflows, requestProviders, runsFeedSchema, runtimeFeedSchema, settingsSchema, webhookStatus, whoami } from "../../shared/contracts.ts";
 import { statsCheckouts } from "../../shared/stats.ts";
 
 export const REPO = "acme/widgets";
@@ -37,6 +37,16 @@ const out = {
     profiles: [{ name: "claude-only", kind: "local", active: true, file: "claude-only.yml" }, { name: "repo:fast", kind: "template", active: false, file: "fast.yml" }],
     grants: [{ id: "g1", role: "implementer", pattern: "npm test", by: "maintainer", at: "2026-12-09T10:00:00Z" }],
   },
+  // The review sheet of the first PR to review: a long summary, so the pinned footer is visible, and the actions it can take.
+  [prSummary.name]: {
+    headSha: "abc5100", stats: "+412 −96 in 14 files", checks: ["build · pass", "lint · pass", "typecheck · pass", "test · pass"],
+    files: Array.from({ length: 14 }, (_, i) => `client/components/Section${i + 1}.tsx`), verdict: "pass",
+    body: Array.from({ length: 8 }, (_, i) => `Paragraph ${i + 1}. The card now stays in its new column after Approve, until the server's view has caught up with the action; a refusal puts it back. This is long on purpose so that the sheet has to scroll.`).join("\n\n"),
+  },
+  [legacyConfig.name]: { found: null, path: "", error: null },
+  [approvePr.name]: { ok: true },
+  [selfApprovePr.name]: { ok: true },
+  [acceptDesign.name]: { ok: true },
   [boardIssues.name]: {
     issues: [
       issue(41, "Export the board as CSV", "Backlog"), issue(42, "Dark theme contrast on cards", "Triage"),

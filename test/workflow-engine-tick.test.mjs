@@ -173,7 +173,7 @@ test("tick: ready work starts on a free slot, ends with a report, and routing st
 
 test("tick: capacity full means no ready signal; a freed slot announces the work once (A7, #138)", async (t) => {
   const { dir, engine, advance } = setup(t, { launcher: false, issues: [issue(12, ["PendingPick"]), issue(14, ["Working"])] });
-  // A live implementer run on #14 takes the one implementer slot.
+  // A live implementer run on issue 14 takes the one implementer slot.
   const busy = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 14, role: "implementer", run: "i14" }, engine.now()), engine.now());
   runs.transition(dir, busy.run, "starting", {}, engine.now());
   const t1 = await tick(engine);
@@ -188,7 +188,7 @@ test("tick: capacity full means no ready signal; a freed slot announces the work
   assert.deepEqual(t2.signals, ["ready:implementer:issue-12"]);
   advance(30_000);
   assert.deepEqual((await tick(engine)).signals, []);
-  assert.equal(runs.listRuns(dir).length, 1); // no launcher: nothing started (only #14's run)
+  assert.equal(runs.listRuns(dir).length, 1); // no launcher: nothing started (only issue 14's run)
 });
 
 test("tick: a dead implementer session stalls the issue; the maintainer's retry replaces it on the same model (A4, v3 section 5)", async (t) => {
@@ -424,7 +424,7 @@ test("tick: queued jobs of closed work start nothing and are dropped; a PR role 
   ], engine.now());
   const t1 = await tick(engine);
   assert.deepEqual(t1.errors, []);
-  // Only the open work starts: #7's verifier on its PR (the PendingReview rule then has nothing to add).
+  // Only the open work starts: issue 7's verifier on its PR (the PendingReview rule then has nothing to add).
   assert.deepEqual(t1.started.map((s) => [s.job.role, s.job.pr]).sort(), [["verifier", 70]]);
   assert.ok(built.every((b) => b.job.issue === 7));
   assert.deepEqual(readQueue(dir).map((q) => q.reasons[0].split(" (")[0]).sort(), ["#43 has no open PR", "#64 is not open"]);
@@ -458,7 +458,7 @@ test("tick: a v1 ledger line for closed work rebuilds a lost run through lostRun
 });
 
 test("tick: work the overseer queues with apm-flow start goes before other ready work (A11, a rule such as Size:S first)", async (t) => {
-  // #20 (Size:M) comes first in pick order; the overseer applies "Size:S first" by queueing #21 (Size:S).
+  // Issue 20 (Size:M) comes first in pick order; the overseer applies "Size:S first" by queueing issue 21 (Size:S).
   const { dir, engine } = setup(t, { issues: [issue(20, ["PendingPick", "Size:M"]), issue(21, ["PendingPick", "Size:S"])] });
   enqueueJobs(dir, [{ role: "implementer", issue: 21, phase: "implement", cause: "rule" }], engine.now());
   const t1 = await tick(engine);
@@ -590,7 +590,7 @@ test("tick: drain (graceful off) lets live implementer and verifier finish and r
   const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
   engine.store = store;
 
-  // Start implementer (#10) and verifier (PR #50).
+  // Start implementer (issue 10) and verifier (PR 50).
   const t1 = await tick(engine);
   assert.deepEqual(t1.started.map((s) => s.job.role).sort(), ["implementer", "verifier"]);
   const imp = t1.started.find((s) => s.job.role === "implementer").run;
@@ -609,9 +609,9 @@ test("tick: drain (graceful off) lets live implementer and verifier finish and r
   assert.equal(runs.readRun(dir, imp).state, "reported");
   assert.equal(runs.readRun(dir, ver).state, "reported");
   assert.equal(t2.routed.length, 2);
-  // Nothing starts while draining/off — neither #12 nor the routed verifier/revise jobs.
+  // Nothing starts while draining/off — neither issue 12 nor the routed verifier/revise jobs.
   assert.deepEqual(t2.started, []);
-  // Routed work is preserved for when the engine resumes: the verifier in the queue, the revise in #11's inbox.
+  // Routed work is preserved for when the engine resumes: the verifier in the queue, the revise in issue 11's inbox.
   const qRoles = readQueue(dir).map((q) => `${q.job.role}:${q.job.pr}`).sort();
   assert.deepEqual(qRoles, ["verifier:51"]);
   assert.deepEqual(implementers.readBinding(dir, 11).inbox.map((e) => [e.kind, e.source, e.head]), [["revise", "verifier", "a".repeat(40)]]);
@@ -627,7 +627,7 @@ test("tick: hard off stops and archives live implementer and verifier within one
   const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
   engine.store = store;
 
-  // Start implementer (#10) and verifier (PR #50).
+  // Start implementer (issue 10) and verifier (PR 50).
   const t1 = await tick(engine);
   assert.deepEqual(t1.started.map((s) => s.job.role).sort(), ["implementer", "verifier"]);
   const [r1, r2] = t1.started.map((s) => s.run);
@@ -666,7 +666,7 @@ test("tick: hard off stops and archives live implementer and verifier within one
   const t3 = await tick(engine);
   assert.deepEqual(t3.errors, []);
   assert.deepEqual(t3.started.map((s) => s.job.role).sort(), ["implementer", "verifier"]);
-  // The verifier continues as a continuation of PR #50; #10's stopped turn goes to its bound implementer's inbox and
+  // The verifier continues as a continuation of PR 50; issue 10's stopped turn goes to its bound implementer's inbox and
   // its next turn replaces the archived session on the same model, carrying the old conversation.
   const continued = built.slice(2);
   const ver = continued.find((b) => b.job.role === "verifier");
@@ -690,7 +690,7 @@ test("tick: hard-off stopped snapshots survive plain pause, expiry, and preserve
   // pause --now rejects --for / --until.
   assert.throws(() => pauseCmd(store, { by: "alice", now: true, for: "1h" }), /cannot be combined with --for or --until/);
 
-  // Start implementer (#10), hard off, stop within one tick.
+  // Start implementer (issue 10), hard off, stop within one tick.
   const t1 = await tick(engine);
   assert.equal(t1.started.length, 1);
   const p1 = pauseCmd(store, { by: "alice", now: true });
@@ -724,7 +724,7 @@ test("tick: Backlog promotion promotes best eligible issue when PendingPick is e
     number, title: `Issue ${number}`, body, labels: labels.map((name) => ({ name })),
     type: type ? { name: type } : null, user: { login, type: "User" }, items: [planItem()], complete: true,
   });
-  // Live-check scenario (#152 and #154): #154 depends on #152; #155 is Size:L (planner, skipped); #156 is lower priority.
+  // Live-check scenario (issues 152 and 154): issue 154 depends on issue 152; issue 155 is Size:L (planner, skipped); issue 156 is lower priority.
   const issues = [
     bIssue(154, ["Backlog", "Priority:P0", "Size:S"], { body: "Depends on #152" }),
     bIssue(152, ["Backlog", "Priority:P1", "Size:S"]),
@@ -744,7 +744,7 @@ test("tick: Backlog promotion promotes best eligible issue when PendingPick is e
     labeler: () => null,
   };
 
-  // Tick 1: PendingPick empty, maxPerRun: 1 -> promotes #152 only (#154 depends on #152, #155 is Size:L).
+  // Tick 1: PendingPick empty, maxPerRun: 1 -> promotes issue 152 only (issue 154 depends on issue 152, issue 155 is Size:L).
   const t1 = await tick(engine);
   assert.deepEqual(t1.promoted.map((p) => p.issue), [152]);
   assert.deepEqual(calls, [
@@ -757,13 +757,13 @@ test("tick: Backlog promotion promotes best eligible issue when PendingPick is e
   assert.equal(ev[0].why, "Priority:P1, Bug, Size:S");
   assert.match(ev[0].quota, /below 70%/);
 
-  // Tick 2: #152 is now PendingPick -> fill starts #152; 1 slot still free, so #156 is promoted (#154 still waits on #152).
+  // Tick 2: issue 152 is now PendingPick -> fill starts issue 152; 1 slot still free, so issue 156 is promoted (issue 154 still waits on issue 152).
   advance(30_000);
   const t2 = await tick(engine);
   assert.deepEqual(t2.started.map((s) => s.job.issue), [152]);
   assert.deepEqual(t2.promoted.map((p) => p.issue), [156]);
 
-  // Tick 3: #152 finishes and closes, #156 starts -> 1 slot free, #154's dependency is closed -> #154 is promoted!
+  // Tick 3: issue 152 finishes and closes, issue 156 starts -> 1 slot free, issue 154's dependency is closed -> issue 154 is promoted!
   const r152 = t2.started[0].run;
   mem.finish(r152, report({ role: "implementer", issue: 152, pr: 200, status: "awaiting-approval", next: "verify" }));
   snapshot.issues = snapshot.issues.filter((i) => i.number !== 152);
@@ -1407,7 +1407,7 @@ test("pause --no-new blocks new issues and Backlog promotion while allowing revi
   assert.equal(admit({ role: "implementer", issue: 12, phase: "implement", continuation: true }, baseCtx).ok, true);
   assert.equal(admit({ role: "verifier", issue: 12, pr: 50 }, baseCtx).ok, true);
 
-  // Tick with store + a queued verifier: new PendingPick #10 and Backlog #11 do not start/promote, while the queued
+  // Tick with store + a queued verifier: new PendingPick issue 10 and Backlog issue 11 do not start/promote, while the queued
   // in-flight verifier starts normally.
   const promoted = [];
   const eng = {
@@ -1439,7 +1439,7 @@ test("Slice 4: single-run pool probing and multi-provider isolation", async (t) 
   assert.equal(runs.readRun(dir, r1).state, "suspended");
   assert.equal(runs.readRun(dir, r2).state, "suspended");
 
-  // New unstarted work (#15) admits on healthy claude without replacing r1/r2.
+  // New unstarted work (issue 15) admits on healthy claude without replacing r1/r2.
   engine.github.refresh = () => ({ v: 1, repo: "acme/widgets", at: new Date(engine.now()).toISOString(), defaultBranch: "main", issues: [issue(12, ["Working"]), issue(13, ["Working"]), issue(14, ["Working"]), issue(15, ["PendingPick"])], prs: [] });
   const t2 = await tick(engine);
   const r15 = t2.started.find((s) => s.job.issue === 15);
@@ -1742,7 +1742,7 @@ test("Slice 5: reconcileHistoricalQuotaRuns and reconcileQuotaBlockedIssues rest
 });
 
 test("reconcile: a failed snapshot reconciles nothing, so dead runs on closed issues stay dead", async (t) => {
-  // Quota-detection accuracy case, tracked in #255: a failed GitHub snapshot must not resurrect dead runs.
+  // Quota-detection accuracy case: a failed GitHub snapshot must not resurrect dead runs.
   const { reconcileHistoricalQuotaRuns } = await import("../workflow/lib/engine/recovery.mjs");
   const { dir, mem, engine, snapshot } = setup(t, { issues: [issue(12, ["PendingPick"])] });
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
@@ -1760,7 +1760,7 @@ test("reconcile: a failed snapshot reconciles nothing, so dead runs on closed is
 });
 
 test("reconcile: an already-published quota-failed report is cancelled and requeued as a continuation", async (t) => {
-  // Quota-detection accuracy case, tracked in #255: a published quota-failed report resumes the work instead of
+  // Quota-detection accuracy case: a published quota-failed report resumes the work instead of
   // only getting its label fixed, while a published non-quota failure is left alone.
   const { reconcileHistoricalQuotaRuns } = await import("../workflow/lib/engine/recovery.mjs");
   const { dir, mem, engine, snapshot } = setup(t, { issues: [issue(12, ["PendingPick"])] });
@@ -1788,7 +1788,7 @@ test("reconcile: an already-published quota-failed report is cancelled and reque
 });
 
 test("resume: one run's backend error does not stall its siblings, and a failed send clears its probe intent", async (t) => {
-  // Quota-detection accuracy case, tracked in #255: a flaky backend call must not stall every resumption, and a
+  // Quota-detection accuracy case: a flaky backend call must not stall every resumption, and a
   // probe that was never delivered must not starve its siblings on the pool.
   const { resumeSuspended } = await import("../workflow/lib/engine/recovery.mjs");
   const { dir, mem, engine, snapshot } = setup(t, { issues: [issue(12, ["PendingPick"]), issue(13, ["PendingPick"]), issue(14, ["PendingPick"]), issue(15, ["PendingPick"]), issue(16, ["PendingPick"])] });
