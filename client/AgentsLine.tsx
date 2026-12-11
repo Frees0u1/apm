@@ -44,9 +44,7 @@ const LOG_W = 280; // the log beside the line on wide
 // lane's exit back long after the crate looks still.
 const REST = { restDisplacementThreshold: 0.5, restSpeedThreshold: 0.5 };
 
-type Fresh = Arrivals;
-
-export function AgentsLine(p: { data: LineData | null; loading: boolean; error: string | null; onRetry(): void; fresh: Fresh; replay: ReplayProps }) {
+export function AgentsLine(p: { data: LineData | null; loading: boolean; error: string | null; onRetry(): void; fresh: Arrivals; replay: ReplayProps }) {
   const ui = useUi();
   const factory = useMemo(() => ({ ...ui, c: FACTORY_C, base: FACTORY_C }), [ui]);
   return (
@@ -56,7 +54,7 @@ export function AgentsLine(p: { data: LineData | null; loading: boolean; error: 
   );
 }
 
-function Line(p: { data: LineData | null; loading: boolean; error: string | null; onRetry(): void; fresh: Fresh; replay: ReplayProps }) {
+function Line(p: { data: LineData | null; loading: boolean; error: string | null; onRetry(): void; fresh: Arrivals; replay: ReplayProps }) {
   const { compact, reduceMotion } = useUi();
   const [width, setWidth] = useState(0);
   const live = p.replay.at >= p.replay.now;
@@ -163,7 +161,7 @@ function Booth({ head, repo, loading, error }: { head: EngineHead | null; repo: 
 
 type Open = { kind: "profile"; agent: CardAgent; ref: string } | { kind: "list"; crate: Crate } | null;
 
-function Floor({ g, data, loading, tread, fresh }: { g: Geometry; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: Fresh }) {
+function Floor({ g, data, loading, tread, fresh }: { g: Geometry; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: Arrivals }) {
   const [open, setOpen] = useState<Open>(null);
   const [expanded, setExpanded] = useState(false);
   const crates = useMemo(() => data?.crates ?? [], [data]);
@@ -257,7 +255,7 @@ function StationColumn({ g, stations, loading, shipped }: { g: Geometry; station
 // robots at its station. The crate rides to a new station with a spring on translateY (`glide` for one row, `flow` for
 // more), interruptible; the lane slides sideways when the order changes; a new lane fades in with its crate dropping in;
 // a shipped crate drops into the bin and the lane fades out on the exit curve.
-function Lane({ g, crate: c, x, tread, fresh, onOpen }: { g: Geometry; crate: Crate; x: number | null; tread: Animated.Value; fresh: Fresh; onOpen(): void }) {
+function Lane({ g, crate: c, x, tread, fresh, onOpen }: { g: Geometry; crate: Crate; x: number | null; tread: Animated.Value; fresh: Arrivals; onOpen(): void }) {
   const { reduceMotion } = useUi();
   const noMove = reduced("translate", reduceMotion);
   const isNew = fresh.crates.has(c.issue);

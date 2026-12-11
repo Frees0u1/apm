@@ -35,8 +35,8 @@ function Prototype() {
     const i = eventAt(EVENTS, at) + 1;
     move(i < EVENTS.length ? EVENTS[i].at : NOW);
   };
-  // Play steps event to event (a quiet gap is skipped), 1.6 s per event at 1× (a crate's trip through a chute lands in
-  // about 1.5 s), and stops at now.
+  // Play steps event to event (a quiet gap is skipped), 1.6 s per event at 1× (a crate lands in its next row well inside
+  // that), and stops at now.
   useEffect(() => {
     if (!playing) return;
     if (at >= NOW) { setPlaying(false); return; }
