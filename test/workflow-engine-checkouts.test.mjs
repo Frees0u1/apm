@@ -71,17 +71,47 @@ test("checkout: a reviewer, verifier or planner leaves the implementer's worktre
   assert.deepEqual([fs.readFileSync(path.join(wt, ".claude", "settings.local.json"), "utf8"), git(wt, "rev-parse", "HEAD")], before);
 });
 
-test("checkout: pruned once the run is over or no run names it; kept while it can still report", (t) => {
+// Each run gets a checkout; `fields` set its state, backend handle and timing.
+function runsWithCheckouts(root, dir, now, specs) {
+  for (const [run, fields] of Object.entries(specs)) {
+    createRun(dir, { ...newRun({ run, role: "verifier", issue: 12, pr: 30 }, now), ...fields }, now);
+    ensureCheckout(root, dir, run, { branch: "main" });
+  }
+}
+
+test("checkout: pruned once the run is over or no run names it; kept while it can still report or be revived", async (t) => {
   const { root, dir } = repo(t);
   const now = Date.now();
-  for (const state of ["running", "reported", "published", "recorded", "cancelled", "failed", "lost", "no_report"]) {
-    createRun(dir, { ...newRun({ run: state, role: "verifier", issue: 12, pr: 30 }, now), state }, now);
-    ensureCheckout(root, dir, state, { branch: "main" });
-  }
+  const handle = { kind: "memory", agentId: "a1" };
+  const ended = { ended: new Date(now - 60_000).toISOString() };
+  runsWithCheckouts(root, dir, now, {
+    running: { state: "running" }, reported: { state: "reported" }, published: { state: "published" },
+    recorded: { state: "recorded" }, cancelled: { state: "cancelled" }, lost: { state: "lost" },
+    failed: { state: "failed", times: ended }, // no agent: nothing to revive
+    revivable: { state: "no_report", backend: handle, times: ended }, // a quota recovery may suspend and resume it here
+    stale: { state: "no_report", backend: handle, times: { ended: new Date(now - 25 * 3_600_000).toISOString() } },
+    checked: { state: "failed", backend: handle, quotaChecks: 2, times: ended },
+  });
   ensureCheckout(root, dir, "orphan", { branch: "main" });
-  const removed = pruneCheckouts(root, dir).sort();
-  assert.deepEqual(removed, ["cancelled", "failed", "lost", "no_report", "orphan", "recorded"]);
-  for (const kept of ["running", "reported", "published"]) assert.ok(fs.existsSync(checkoutDir(dir, kept)), `${kept} keeps its checkout`);
+  const engine = { dir, config: { root }, backends: {}, now: () => now };
+  const removed = (await pruneCheckouts(engine)).sort();
+  assert.deepEqual(removed, ["cancelled", "checked", "failed", "lost", "orphan", "recorded", "stale"]);
+  for (const kept of ["running", "reported", "published", "revivable"]) assert.ok(fs.existsSync(checkoutDir(dir, kept)), `${kept} keeps its checkout`);
   for (const gone of removed) assert.ok(!fs.existsSync(checkoutDir(dir, gone)));
-  assert.deepEqual(pruneCheckouts(root, dir), []);
+  assert.deepEqual(await pruneCheckouts(engine), []);
 });
+
+test("checkout: removing a run's checkout archives its Paseo workspace unless a run that owns work shares it", async (t) => {
+  const { root, dir } = repo(t);
+  const now = Date.now();
+  const backend = { kind: "paseo", archived: [], archiveWorkspace(id) { this.archived.push(id); } };
+  const on = (workspaceId) => ({ backend: { kind: "paseo", agentId: "a", workspaceId } });
+  runsWithCheckouts(root, dir, now, {
+    done: { state: "recorded", ...on("ws-1") },
+    sharedDone: { state: "recorded", ...on("ws-2") },
+    sharer: { state: "running", ...on("ws-2") },
+  });
+  await pruneCheckouts({ dir, config: { root }, backends: { paseo: backend }, now: () => now });
+  assert.deepEqual(backend.archived, ["ws-1"]);
+});
+

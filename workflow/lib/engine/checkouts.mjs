@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { ignore } from "../../../shared/ignore.mjs";
-import { listRuns, TERMINAL_STATES } from "./runs.mjs";
+import { hasHandle, listRuns, ownsTarget, TERMINAL_STATES } from "./runs.mjs";
 import { fileKey, unfileKey } from "./store.mjs";
 
 const CHECKOUTS = "checkouts";
@@ -58,10 +58,19 @@ export function removeCheckout(root, target) {
   }
 }
 
-// Removes the checkout of every run that is over (terminal) and every one no run record names (left by a crashed
-// engine). A run that is running, suspended, ended, reported or published keeps its checkout: its outbox is read there
-// until the report is recorded. Returns the removed run ids.
-export function pruneCheckouts(root, dir) {
+// A failed or no_report run whose agent is still there can be revived as suspended by the quota recovery
+// (recovery.mjs reconcileHistoricalQuotaRuns: a handle, fewer than 2 checks, ended within 24 hours), and it resumes in
+// this checkout: that run keeps it.
+const REVIVABLE_MS = 24 * 60 * 60_000;
+const revivable = (r, now) => ["failed", "no_report"].includes(r.state) && hasHandle(r.backend) && !r.quotaReconciledAt && (r.quotaChecks ?? 0) < 2
+  && !(now - Date.parse(r.times?.ended ?? r.times?.updated ?? "") > REVIVABLE_MS);
+
+// Removes the checkout of every run that is over (terminal, and not still revivable) and every one no run record names
+// (left by a crashed engine). A run that is running, suspended, ended, reported or published keeps its checkout: its
+// outbox is read there until the report is recorded. The Paseo workspace a removed run's agent got for its checkout is
+// archived unless a run that still owns work shares it. Returns the removed run ids.
+export async function pruneCheckouts(engine) {
+  const { dir, config: { root } } = engine;
   const base = checkoutsDir(dir);
   let names;
   try {
@@ -69,13 +78,24 @@ export function pruneCheckouts(root, dir) {
   } catch {
     return [];
   }
-  const state = new Map(listRuns(dir).map((r) => [fileKey(r.run), r.state]));
+  const all = listRuns(dir);
+  const byKey = new Map(all.map((r) => [fileKey(r.run), r]));
+  const now = engine.now();
   const removed = [];
   for (const name of names) {
-    const s = state.get(name);
-    if (s && !TERMINAL_STATES.includes(s)) continue;
+    const r = byKey.get(name);
+    if (r && (!TERMINAL_STATES.includes(r.state) || revivable(r, now))) continue;
     removeCheckout(root, path.join(base, name));
     removed.push(unfileKey(name));
+    const backend = engine.backends?.[r?.backend?.kind];
+    const ws = r?.backend?.workspaceId;
+    if (ws && typeof backend?.archiveWorkspace === "function" && !all.some((x) => x.run !== r.run && ownsTarget(x) && x.backend?.workspaceId === ws)) {
+      try {
+        await backend.archiveWorkspace(ws);
+      } catch (e) {
+        ignore("a workspace that cannot be archived only stays listed", e);
+      }
+    }
   }
   return removed;
 }
