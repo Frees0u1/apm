@@ -333,6 +333,13 @@ export const MERGE_STAGE: Record<MergeStage, { icon: string; word: string; color
   unknown: { icon: "CircleHelp", word: "unknown", color: "foregroundMuted" },
 };
 export const shortSha = (s: string | null | undefined) => (s ? s.slice(0, 7) : "-");
+// The hold card's title and meta. "approved" only when the approval covers the current head: a Blocked hold is
+// checked before any approval, so the entry can carry an older approval or none.
+export const holdTitle = (e: MergeEntry) => `PR #${e.pr} ${e.approvedHead && e.approvedHead === e.head ? "approved, held" : "held"}: ${e.why}`;
+export const holdMeta = (e: MergeEntry) => [
+  e.clears ? `clears when ${e.clears}` : null, `head ${shortSha(e.head)}`,
+  e.approvedHead ? `approved ${shortSha(e.approvedHead)}${e.approvedHead !== e.head ? " (stale)" : ""}` : "not approved", e.issue ? `#${e.issue}` : null,
+].filter(Boolean).join(" · ");
 // The row's second line: head vs approved head (a stale approval says so), the retry count with its end, partial.
 export function mergeMeta(e: MergeEntry, now: number): string {
   const stale = !!e.approvedHead && e.approvedHead !== e.head;

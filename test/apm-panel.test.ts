@@ -6,7 +6,7 @@ import { createApm, inboxCount, partOf, type ApmDeps } from "../server/apm.ts";
 import { configExplain, profileDiff, startWork } from "../shared/contracts.ts";
 import {
   canCancel, capacityOverride, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, runtimeFeedSchema, runtimeWhat, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
-  inboxSchema, MERGE_STAGE, MERGE_STAGES, mergeMeta, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
+  holdMeta, holdTitle, inboxSchema, MERGE_STAGE, MERGE_STAGES, mergeMeta, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
 const NOW = Date.parse("2026-12-06T10:00:00Z");
@@ -253,6 +253,17 @@ test("merge queue: the row meta shows head against approved head, a stale approv
   assert.match(mergeMeta(entry({ stage: "backing-off", attempts: 2, until: iso(-60_000) }), NOW), /attempt 2 of 5 · until \d\d:\d\d/);
   assert.match(mergeMeta(entry({ stage: "unknown", partial: true }), NOW), /partial/);
   assert.deepEqual(Object.keys(MERGE_STAGE).sort(), [...MERGE_STAGES].sort());
+});
+
+test("merge queue: the hold card says approved only when the approval covers the current head", () => {
+  const e = entry({ stage: "held", why: "blocked", needsYou: true });
+  assert.equal(holdTitle(e), "PR #7 approved, held: blocked");
+  const stale = entry({ stage: "held", why: "blocked", needsYou: true, approvedHead: "bbbbbbb2222" });
+  assert.equal(holdTitle(stale), "PR #7 held: blocked");
+  assert.match(holdMeta(stale), /approved bbbbbbb \(stale\)/);
+  const none = entry({ stage: "held", why: "blocked", needsYou: true, approvedHead: null, approvedBy: null });
+  assert.equal(holdTitle(none), "PR #7 held: blocked");
+  assert.match(holdMeta(none), /not approved/);
 });
 
 test("panel view: config rows are grouped, badges name their source, values parse and validate by the schema", () => {

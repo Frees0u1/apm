@@ -8,7 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Animated, Pressable, Text, View } from "react-native";
 import {
   ago, apmView, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, decideRpc, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, inboxItems, needsAttention,
-  MERGE_STAGE, mergeMeta, shortSha, type MergeQueue, overseerStart, permissionRespond, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
+  holdMeta, holdTitle, MERGE_STAGE, mergeMeta, shortSha, overseerStart, permissionRespond, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
   runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type InboxItem, type Narrative, type Promotion, type ProviderBlock, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry, type WatchFact,
 } from "../shared/contracts";
 import { ApmSettingsTab } from "./ApmSettings";
@@ -234,7 +234,7 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   const me = useMe();
   const lost = status.state.status === "error" && !status.data;
   const waits = <WaitsOnYou repo={p.repo} data={box.data} status={status.data} a={a} openAgent={p.openAgent} onOpenReviews={p.onOpenReviews} />;
-  const queue = <MergeQueuePanel repo={p.repo} queue={box.data?.mergeQueue ?? null} />;
+  const queue = <MergeQueuePanel repo={p.repo} inbox={box.data} />;
   const runsPanel = <Runs data={runs.data?.runs ?? null} me={me} onOpen={setSheet} />;
   const promoted = <Promotions repo={p.repo} items={status.data?.panel?.promotions ?? null} />;
   const engine = <Header repo={p.repo} data={status.data} runs={runs.data?.runs ?? null} a={a} openAgent={p.openAgent} onSettings={p.onSettings} />;
@@ -682,8 +682,7 @@ function WaitsOnYou(p: { repo: string; data: Inbox | null; status: EngineStatus 
     if (it.kind === "mergeHold") {
       const e = it.entry;
       return (
-        <Row key={it.key} first={i === 0} icon="GitMerge" iconColor={c.statusWarning} title={strong(`PR #${e.pr} approved, held: ${e.why}`)}
-          meta={[e.clears ? `clears when ${e.clears}` : null, `head ${shortSha(e.head)}`, e.approvedHead ? `approved ${shortSha(e.approvedHead)}` : null, e.issue ? `#${e.issue}` : null].filter(Boolean).join(" · ")}
+        <Row key={it.key} first={i === 0} icon="GitMerge" iconColor={c.statusWarning} title={strong(holdTitle(e))} meta={holdMeta(e)}
           right={<Btn kind="quiet" label="Open in Reviews" a11y={`Open PR #${e.pr} in Reviews`} onPress={p.onOpenReviews} />} />
       );
     }
@@ -1040,12 +1039,15 @@ function Runtime({ repo, entries, error, a }: { repo: string; entries: RuntimeEn
 
 // The merge queue (workflow/spec/merge.md section 3a): one row per PR with its stage, the gate's reason, what clears it,
 // the head next to the approved head and the retry count; then the merges of the last 15 minutes. Left out without a record.
-function MergeQueuePanel({ repo, queue }: { repo: string; queue: MergeQueue | null }) {
+function MergeQueuePanel({ repo, inbox: box }: { repo: string; inbox: Inbox | null }) {
   const { c } = useUi();
   const read = useRpc(webhookStatus);
   const q = useQuery({ queryKey: ["apm", "webhook-status"], queryFn: () => read({}), refetchInterval: 30_000 });
   const now = useNow(1000);
-  if (!queue) return null;
+  // Loading and a failed read show; only a successful read without a record leaves the section out.
+  if (!box) return <View style={{ gap: space[2] }}><Title text="Merge queue" /><Skeleton h={88} r={radius.panel} /></View>;
+  const queue = box.mergeQueue;
+  if (!queue) return box.error ? <View style={{ gap: space[2] }}><Title text="Merge queue" /><InlineError text={`Couldn't read the merge queue: ${box.error}`} /></View> : null;
   // Live updates is on when the listener is up; with no delivery for this repository yet the engine keeps its normal snapshot.
   const hook = q.data?.listening ? (q.data.repos.find((r) => r.repo.toLowerCase() === repo.toLowerCase())?.lastDelivery ? "Live updates on" : "Live updates on · no delivery yet") : q.data ? "Live updates off" : null;
   const header = [queue.snapshotAt ? `snapshot ${ago(queue.snapshotAt, now)}` : "no snapshot", hook, queue.paused ? `paused: ${queue.paused}` : null].filter(Boolean).join(" · ");
