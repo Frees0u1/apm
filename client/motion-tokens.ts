@@ -29,5 +29,12 @@ export const PRESS_SCALE = 0.97;
 export type Channel = "opacity" | "translate" | "scale";
 export const reduced = (channel: Channel, reduceMotion: boolean) => reduceMotion && channel !== "opacity";
 
+// A meter's fill as a fraction in [0, 1]: a missing value, a max of 0 or a non-finite number is empty.
+export const meterFraction = (value: number | null | undefined, max = 1) =>
+  value == null || !Number.isFinite(value) || !Number.isFinite(max) || max <= 0 ? 0 : Math.min(1, Math.max(0, value / max));
+
+// A meter animates only when its fraction really changed; mount and an unchanged refresh leave it alone.
+export const meterShouldAnimate = (from: number, to: number) => from !== to;
+
 // Where an enter animation starts on mount: shown already, unless `appear` asks for the entry to play on mount too.
 export const enterStart = (visible: boolean, appear: boolean) => (visible && !appear ? 1 : 0);

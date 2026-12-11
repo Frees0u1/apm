@@ -120,19 +120,19 @@ export function Sheet(p: { title: string; open: boolean; onOpenChange(open: bool
 }
 
 export function Btn(p: {
-  kind: "quiet" | "secondary" | "accent" | "primary" | "warning"; label: ReactNode; a11y: string; onPress(): void;
+  kind: "quiet" | "secondary" | "accent" | "primary" | "warning" | "danger"; label: ReactNode; a11y: string; onPress(): void;
   icon?: string; iconRight?: string; disabled?: boolean; full?: boolean; expanded?: boolean;
 }) {
   const { c, touch } = useUi();
-  const fg = p.kind === "accent" ? c.accentForeground : p.kind === "primary" ? c.surface0 : p.kind === "warning" ? c.statusWarning : p.kind === "quiet" ? c.foregroundMuted : c.foreground;
+  const fg = p.kind === "accent" ? c.accentForeground : p.kind === "primary" ? c.surface0 : p.kind === "warning" ? c.statusWarning : p.kind === "danger" ? c.statusDanger : p.kind === "quiet" ? c.foregroundMuted : c.foreground;
   return (
     <Press accessibilityRole="button" accessibilityLabel={p.a11y} aria-expanded={p.expanded} disabled={p.disabled} onPress={p.onPress}
       hitSlop={touch ? undefined : 2}
       style={{
         minHeight: touch || p.full ? 44 : 32, paddingHorizontal: p.kind === "quiet" ? space[2] : space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center",
         justifyContent: "center", gap: 6, alignSelf: p.full ? "stretch" : undefined,
-        borderWidth: p.kind === "warning" ? 1 : 0, borderColor: p.kind === "warning" ? c.statusWarning : "transparent",
-        backgroundColor: p.kind === "accent" ? c.accent : p.kind === "primary" ? c.foreground : p.kind === "secondary" || p.kind === "warning" ? c.surface2 : "transparent",
+        borderWidth: p.kind === "warning" || p.kind === "danger" ? 1 : 0, borderColor: p.kind === "warning" ? c.statusWarning : p.kind === "danger" ? c.statusDanger : "transparent",
+        backgroundColor: p.kind === "accent" ? c.accent : p.kind === "primary" ? c.foreground : p.kind === "secondary" || p.kind === "warning" || p.kind === "danger" ? c.surface2 : "transparent",
       }}>
       {p.icon ? <Icon name={p.icon} size={14} color={fg} /> : null}
       <Text style={{ fontSize: type.body.fontSize, fontWeight: p.kind === "quiet" ? "500" : "600", color: fg }}>{p.label}</Text>
