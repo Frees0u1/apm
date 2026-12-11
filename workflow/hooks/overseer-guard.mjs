@@ -4,6 +4,7 @@
 // or run logs. Subagent tool calls (input carries agent_id) are not touched. Spec: workflow/spec/report.md.
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
+import { ignore } from "../../shared/ignore.mjs";
 
 const WHY = "APM overseer: you orchestrate only. Route by the table in the apm-overseer skill (\"Routing\") using `apm-flow report parse`; any doubt about quality -> dispatch the verifier.";
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
@@ -27,7 +28,9 @@ if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
   let input = {};
   try {
     input = JSON.parse(fs.readFileSync(0, "utf8") || "{}");
-  } catch {}
+  } catch (e) {
+    ignore("hook input is not JSON: decide on an empty input", e);
+  }
   const reason = decide(input);
   if (reason) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }));
 }

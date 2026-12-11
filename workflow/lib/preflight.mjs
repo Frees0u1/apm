@@ -8,6 +8,7 @@
 //   engine              engine.json is fresh (a crashed engine is not restarted by Paseo)
 // Each check is { id, ok, level, detail, fix } as doctor.mjs makes them.
 import fs from "node:fs";
+import { ignore } from "../../shared/ignore.mjs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -142,8 +143,8 @@ export function preflight(opts) {
   try {
     fs.mkdirSync(dir, { recursive: true });
     writeJson(file, out);
-  } catch {
-    // a read-only state directory only loses the cache
+  } catch (e) {
+    ignore("a read-only state directory only loses the cache", e);
   }
   return { ...out, cached: false };
 }

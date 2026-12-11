@@ -11,6 +11,7 @@ import {
   type AgentProvider, type CardAgent, type PaseoAgentInfo,
 } from "../shared/agents";
 import type { LedgerAgentView } from "../shared/contracts";
+import { ignore } from "../shared/ignore.mjs";
 import { age } from "./format";
 import { Btn, Sheet, TABULAR, useUi, Press } from "./kit";
 import { useAnimatedValue } from "./motion";
@@ -38,7 +39,9 @@ function useSnapshots(wanted: Set<string>): Map<string, PaseoAgentInfo> {
       try {
         const s = JSON.parse(k) as PaseoAgentInfo;
         m.set(s.id, s);
-      } catch { /* skip a snapshot that is not valid JSON */ }
+      } catch (e) {
+        ignore("a snapshot that is not valid JSON is skipped", e);
+      }
     }
     return m;
   }, [keys]);

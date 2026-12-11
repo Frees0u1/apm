@@ -20,6 +20,7 @@
 //   4. archives the agent when the role's policy says so (ARCHIVE), and then removes its outbox folder.
 // The engine then records `published`. Every GitHub write goes through the injected gh layer (github.mjs shape:
 // issueItems, comment, json, gh, list); tests pass a fake.
+import { ignore } from "../../../shared/ignore.mjs";
 import { makeGh } from "../github.mjs";
 import { token as appToken } from "../identity.mjs";
 import { extractReport, replaceBlock, reportComment, trustedReport, validateReport } from "../report.mjs";
@@ -77,7 +78,9 @@ function fileChildren(g, config, parent, number, children, state) {
     if (c.type) {
       try {
         g.gh("api", "-X", "PATCH", `repos/{owner}/{repo}/issues/${made.number}`, "-f", `type=${c.type}`);
-      } catch {} // a repository without issue types
+      } catch (e) {
+        ignore("a repository without issue types", e);
+      }
     }
     if (!/^#{1,6} Children\s*$/m.test(body)) body += "\n\n## Children\n";
     body += `\n- [ ] #${made.number} ${c.title} <!-- apm:child ${c.key} -->`;

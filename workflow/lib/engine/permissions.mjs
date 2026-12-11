@@ -5,6 +5,7 @@
 // run is marked `waiting` and a `permission` signal is queued, so the board and the overseer see it; once the
 // maintainer answers in Paseo the agent lists no request and reconcile moves the run back to `running`. The maintainer's "Always allow" calls
 // alwaysAllow(), which writes a grant into permissions.yml (applied under every profile).
+import { ignore } from "../../../shared/ignore.mjs";
 import { decide, normalize, patternFor } from "../broker.mjs";
 import os from "node:os";
 import { waitMsOf } from "./asktimeout.mjs";
@@ -91,7 +92,9 @@ export async function brokerRequests(engine, r, agent, backend) {
           decided[q.id] = again.decision;
           appendEvent(engine.dir, { kind: "permission", run: r.run, role: r.role, provider: r.provider ?? null, request: q.id, decision: again.decision, rule: again.rule, subject: again.subject, again: true, waitMs: waitMsOf(r.asks?.[q.id], engine.now()), resolution: "broker" }, engine.now());
           continue;
-        } catch {}
+        } catch (e) {
+          ignore("the repeated answer could not be sent: the request stays open for the maintainer", e);
+        }
       }
       left++;
       continue;

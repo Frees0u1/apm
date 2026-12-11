@@ -1,6 +1,7 @@
 // Scheduled jobs: launchd (macOS), systemd user timers (Linux), a printed cron line elsewhere.
 // Every unit sets PATH explicitly: schedulers start with a minimal PATH that lacks node, gh and agent CLIs.
 import { execFileSync } from "node:child_process";
+import { ignore } from "../../shared/ignore.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -112,7 +113,9 @@ export function install(kind, spec) {
     const domain = `gui/${process.getuid()}`;
     try {
       run("launchctl", ["bootout", domain, files[0]]);
-    } catch {} // not loaded yet
+    } catch (e) {
+      ignore("the job is not loaded yet: nothing to boot out", e);
+    }
     run("launchctl", ["bootstrap", domain, files[0]]);
   } else if (kind === "systemd") {
     const { service, timer } = renderSystemd(spec);
@@ -130,18 +133,24 @@ export function uninstall(kind, name) {
   if (kind === "launchd" && fs.existsSync(files[0])) {
     try {
       run("launchctl", ["bootout", `gui/${process.getuid()}`, files[0]]);
-    } catch {}
+    } catch (e) {
+      ignore("the job is already unloaded: the unit file is removed below", e);
+    }
   }
   if (kind === "systemd" && fs.existsSync(files[1])) {
     try {
       run("systemctl", ["--user", "disable", "--now", `${name}.timer`]);
-    } catch {}
+    } catch (e) {
+      ignore("the timer is already disabled: the unit files are removed below", e);
+    }
   }
   for (const f of files) fs.rmSync(f, { force: true });
   if (kind === "systemd") {
     try {
       run("systemctl", ["--user", "daemon-reload"]);
-    } catch {}
+    } catch (e) {
+      ignore("systemd is not reachable for a reload: the unit files are already gone", e);
+    }
   }
   return files;
 }

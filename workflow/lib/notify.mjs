@@ -1,6 +1,7 @@
 // The scheduled report (`apm-flow report`, schedule job `report`): a notification through `notify` when what needs the
 // maintainer changes, and when the engine looks stalled. It polls GitHub with gh only: zero LLM tokens.
 import { execFileSync } from "node:child_process";
+import { ignore } from "../../shared/ignore.mjs";
 import path from "node:path";
 import { engineStale, readHealth } from "./engine/tick.mjs";
 import { expandCommand } from "./providers.mjs";
@@ -12,7 +13,9 @@ export const sendNotify = (config, title, message) => {
   try {
     const [cmd, ...args] = expandCommand(config.notify, { title, message });
     execFileSync(cmd, args, { stdio: "ignore" });
-  } catch {}
+  } catch (e) {
+    ignore("a notification is best effort: a failing notify command must not stop the caller", e);
+  }
 };
 
 export function report(config, gh, { force = false, dryRun = false, now = Date.now() } = {}) {

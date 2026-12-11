@@ -2,6 +2,7 @@
 // installation token into GH_TOKEN for gh and for git's network commands. Attribution only, not isolation:
 // an agent can still reach the person's own gh login.
 import { spawnSync } from "node:child_process";
+import { ignore } from "../../shared/ignore.mjs";
 import { createSign } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -122,12 +123,16 @@ export function configuredWrapperLocations(root, { env = process.env, h = home()
     try {
       const p = JSON.parse(fs.readFileSync(path.join(root, ".claude", "settings.local.json"), "utf8")).env?.PATH || "";
       if (p.split(path.delimiter)[0] === wrapperDir) found.push(".claude/settings.local.json");
-    } catch {}
+    } catch (e) {
+      ignore("no readable .claude/settings.local.json: it does not put the wrapper first", e);
+    }
   }
   for (const f of defaultShellProfiles(env, h)) {
     try {
       if (fs.readFileSync(f, "utf8").includes(wrapperDir)) found.push(f);
-    } catch {}
+    } catch (e) {
+      ignore("a shell profile that cannot be read does not name the wrapper", e);
+    }
   }
   try {
     const cfg = JSON.parse(fs.readFileSync(path.join(h, ".paseo", "config.json"), "utf8"));
@@ -135,7 +140,9 @@ export function configuredWrapperLocations(root, { env = process.env, h = home()
     if (Object.values(providers).some((pv) => typeof pv?.env?.PATH === "string" && pv.env.PATH.split(path.delimiter)[0] === wrapperDir)) {
       found.push(path.join(h, ".paseo", "config.json"));
     }
-  } catch {}
+  } catch (e) {
+    ignore("no readable Paseo config: it does not put the wrapper first", e);
+  }
   return found;
 }
 
@@ -185,7 +192,9 @@ export async function token(slug) {
   let cached;
   try {
     cached = JSON.parse(fs.readFileSync(file, "utf8"));
-  } catch {}
+  } catch (e) {
+    ignore("no readable token cache: a new token is minted", e);
+  }
   if (!tokenIsFresh(cached)) {
     const dir = appDir(slug);
     cached = await installationToken({ clientId: fs.readFileSync(path.join(dir, "client-id"), "utf8").trim(), privateKey: fs.readFileSync(path.join(dir, "app.pem"), "utf8"), repo: slug });
@@ -283,7 +292,9 @@ export function findDownloadedKey(appSlug, dir = downloadsDir()) {
     try {
       const st = fs.statSync(path.join(dir, n));
       if (st.isFile()) keys.push({ file: path.join(dir, n), mtime: st.mtimeMs });
-    } catch {}
+    } catch (e) {
+      ignore("a key file that cannot be stat'ed is not a candidate", e);
+    }
   }
   return keys.sort((a, b) => b.mtime - a.mtime)[0]?.file || null;
 }

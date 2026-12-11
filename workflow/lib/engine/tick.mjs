@@ -22,6 +22,7 @@
 // Delivery (collect, the verifier timeout, the PendingReview rule) lives in delivery.mjs.
 // }
 import fs from "node:fs";
+import { ignore } from "../../../shared/ignore.mjs";
 import os from "node:os";
 import path from "node:path";
 import { conditionMet } from "../config/runtime.mjs";
@@ -318,8 +319,8 @@ export async function stopClosedWork(engine, snap, runsList) {
         if (!shared) {
           try {
             await backend.archiveWorkspace(r.backend.workspaceId);
-          } catch {
-            // only leaves the workspace listed
+          } catch (e) {
+            ignore("a workspace that cannot be archived only stays listed", e);
           }
         }
       }
@@ -641,7 +642,9 @@ async function createAgent(engine, run, backend, built) {
     try {
       const attachment = await backend.forkContext(job.handoffFrom);
       if (attachment) attachments = [attachment];
-    } catch {}
+    } catch (e) {
+      ignore("the previous session's context cannot be forked: start without an attachment", e);
+    }
   }
   const preConfine = (targetDir) => {
     if (!targetDir) return;
@@ -684,8 +687,13 @@ async function createAgent(engine, run, backend, built) {
   const confined = confineWorktree(engine.config, run, cwd);
   if (confined?.problems?.length) {
     // The pre-confined path makes this rare, but never leave a live agent running under a broken confinement.
-    try { await backend.archive(handle); } catch {}
-    return transition(engine.dir, run.run, "failed", { backend: { ...handle, kind: backend.kind }, cwd, note: `confinement failed: ${confined.problems.join("; ")}` }, engine.now());
+    let archiveFailure = "";
+    try {
+      await backend.archive(handle);
+    } catch (e) {
+      archiveFailure = `; the agent could not be archived and may still be running: ${e?.message || e}`;
+    }
+    return transition(engine.dir, run.run, "failed", { backend: { ...handle, kind: backend.kind }, cwd, note: `confinement failed: ${confined.problems.join("; ")}${archiveFailure}` }, engine.now());
   }
   if (confined) appendEvent(engine.dir, { kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems }, engine.now());
   appendEvent(engine.dir, { kind: "run.created", run: run.run, role: run.role, provider: decision.provider, model: decision.model }, engine.now());
@@ -698,7 +706,9 @@ async function createAgent(engine, run, backend, built) {
     if (job.handoffFrom?.agentId && job.handoffFrom.kind === backend.kind) {
       try {
         await backend.archive(job.handoffFrom);
-      } catch {}
+      } catch (e) {
+        ignore("the replaced session cannot be archived: the new run still starts", e);
+      }
     }
   }
   return transition(engine.dir, run.run, "running", { backend: { ...handle, kind: backend.kind }, providerSessionKey: handle.sessionKey ?? run.providerSessionKey ?? null, cwd, startIntent: null, suspension: null, note: null }, engine.now());

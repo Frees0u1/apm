@@ -44,7 +44,11 @@ export function confineWorktree(config, r, cwd) {
     let cur = {};
     try {
       cur = JSON.parse(fs.readFileSync(file, "utf8"));
-    } catch {}
+    } catch (e) {
+      // Only a missing file counts as empty settings. An unreadable or invalid one is returned as a problem by the outer
+      // catch and left untouched: overwriting it would silently drop every key the user keeps there (env.PATH, say).
+      if (e?.code !== "ENOENT") throw new Error(`cannot read ${rel}: ${e?.message || e}`);
+    }
     const next = { ...cur, permissions: { ...cur.permissions, allow: out.settings.permissions.allow, deny } };
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`);

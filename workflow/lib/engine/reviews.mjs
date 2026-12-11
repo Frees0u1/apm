@@ -13,6 +13,7 @@
 //   { v: 1, pr, issue, h0, at, planned, why, sent, released: { by, at } | null,
 //     slots: [{ i, focus, paths, status: pending|running|returned|missing|skipped, attempts, budget?, providers: [], run, findings, summary, by }] }
 import fs from "node:fs";
+import { ignore } from "../../../shared/ignore.mjs";
 import path from "node:path";
 import { extractPlan, latestPlanItem, planOptions } from "../plan.mjs";
 import { issueFromBranch } from "../protocol.mjs";
@@ -113,7 +114,9 @@ async function cancelRun(engine, run, why) {
   if (backend && hasHandle(run.backend)) {
     try {
       await backend.archive(run.backend);
-    } catch {}
+    } catch (e) {
+      ignore("a reviewer that cannot be archived is still marked cancelled below", e);
+    }
   }
   try {
     transition(engine.dir, run.run, "cancelled", { note: `stopped by the engine: ${why}`, routed: { at: new Date(engine.now()).toISOString(), next: "none", by: "engine" } }, engine.now());

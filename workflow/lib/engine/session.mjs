@@ -1,6 +1,7 @@
 // What `apm-flow overseer start` prints after the claim: everything an overseer session needs on one
 // screen, from files the engine keeps (no GitHub scan when the snapshot covers it), so it returns in seconds.
 // `overseer checkpoint` closes a turn: it fails while a decision request is unanswered.
+import { ignore } from "../../../shared/ignore.mjs";
 import { describeEntry } from "../config/runtime.mjs";
 import { describe as describeClaim, readOverseer } from "../overseer.mjs";
 import { formatSummary, scan, summarize } from "../status.mjs";
@@ -56,7 +57,9 @@ function providerPauses(store) {
   const out = {};
   try {
     for (const e of store ? store.runtime({ kind: "pause" }) : []) if (e.provider) out[e.provider] ??= `${e.reason || "no reason"}${typeof e.until === "string" ? ` until ${e.until}` : ""}, by ${e.by}`;
-  } catch {}
+  } catch (err) {
+    ignore("unreadable runtime records: no provider is shown as paused", err);
+  }
   return out;
 }
 
