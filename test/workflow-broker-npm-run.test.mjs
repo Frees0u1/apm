@@ -52,9 +52,9 @@ test("an unchanged npm run script is denied for a role without the test capabili
   }
 });
 
-test("a fetch or pull that writes a local ref through a refspec is not allowed (#671)", () => {
-  for (const cmd of ["git fetch origin x:refs/remotes/origin/main", "git fetch origin +HEAD:refs/remotes/origin/main", "git pull origin a:b"]) assert.notEqual(run(cmd).decision, "approve", cmd);
-  assert.equal(run("git fetch origin").decision, "approve");
+test("npm run behind a wrapper is not the plain form: env assignments, env -C and xargs add what the words do not show (#671)", () => {
+  for (const cmd of ["env npm_config_script_shell=./x.sh npm run trace", "env NODE_OPTIONS=--require=./x.js npm run trace", "env -C sub npm run trace", "echo --script-shell=./x.sh | xargs npm run trace"]) assert.notEqual(run(cmd).decision, "approve", cmd);
+  assert.equal(run("npm run trace").decision, "approve");
 });
 
 test("the broker decides from ctx alone: no repository on disk is read (#671, AC-3)", () => {

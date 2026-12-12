@@ -524,7 +524,8 @@ function classifyPart(part, ctx) {
   if (unsafePart(part, ctx, { treeWrites: true })) return null;
   const git = stripGitGlobals(withoutWrappers(part.words));
   if (!git || (git.dir && !readable(git.dir, ctx))) return null;
-  const c = classifyWords(git.words.join(" "), ctx, git.words, git.words.length === part.words.length ? part.single?.map((s, i) => s || !!part.plain?.[i]) ?? null : null);
+  // `npm run` is judged only as the part's own command: a wrapper (`env npm_config_…=x npm run`, `env -C`, `xargs`) is dropped by withoutWrappers.
+  const c = classifyWords(git.words.join(" "), git.words.length === part.words.length ? ctx : { ...ctx, npmScripts: null }, git.words, git.words.length === part.words.length ? part.single?.map((s, i) => s || !!part.plain?.[i]) ?? null : null);
   // git run on a repository outside the worktree (`-C <dir>`, or after a `cd` out of it) may only read there: a reset,
   // commit or push would change a directory the worktree's rules never covered (a `permissions.readable` entry).
   if (c && ["git", "push"].includes(c.cap) && (ctx.leaves || (git.dir && !(ctx.worktree && inTree(git.dir, ctx))))) return null;
@@ -603,8 +604,6 @@ function classifyWords(cmd, ctx, words = null, literal = null) {
   for (const v of Array.isArray(ctx.verification) ? ctx.verification : []) if (typeof v?.command === "string" && v.command && verificationRe(v.command).test(cmd)) return { cap: "test" };
   const npmRun = npmRunScript(words, ctx);
   if (npmRun) return npmRun;
-  // A fetch or pull with a refspec (`x:refs/remotes/origin/main`) writes a local ref, maybe `origin/<default>` that npmRunScript trusts.
-  if (words && /^(?:fetch|pull)$/.test(words[1] ?? "") && words[0] === "git" && words.some((w, i) => i > 1 && w.includes(":"))) return null;
   if (sedPrint(words || cmd.split(/\s+/))) return pathWords(cmd, words).every((w) => readable(w, ctx)) ? { cap: "read" } : null;
   // `cd`, `cd -`, `cd -P`, `cd --`: home or the previous directory, not a readable directory.
   if (/^cd(?: |$)/.test(cmd) && !cdTarget(words || cmd.split(/\s+/))) return null;

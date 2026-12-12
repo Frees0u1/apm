@@ -13,6 +13,7 @@ import os from "node:os";
 import { waitMsOf } from "./asktimeout.mjs";
 import { rolePolicy } from "../policy.mjs";
 import { globalNpmRoot, kitReadPaths, readableDirs } from "../skills.mjs";
+import { npmScriptsContext } from "./npm-scripts.mjs";
 import { listRuns, readRun, transition, updateRun } from "./runs.mjs";
 import { enqueue, permissionKey } from "./signals.mjs";
 import { appendEvent } from "./store.mjs";
@@ -45,39 +46,7 @@ export const hostContext = (repo) => {
   return { home: os.homedir(), defaultBranch: defaultBranchOf(repo), binExists: (p) => fs.existsSync(p), readOnly: npmRoot ? [npmRoot] : [], realpath: realpathOrNull };
 };
 
-const scriptsOf = (text) => {
-  const s = JSON.parse(text)?.scripts;
-  if (!s || typeof s !== "object" || Array.isArray(s)) return {};
-  return Object.fromEntries(Object.entries(s).filter(([, v]) => typeof v === "string"));
-};
-// What the broker needs to allow `npm run <script>` the branch did not change (ctx.npmScripts): the worktree's package.json
-// scripts, the default branch's (`refs/remotes/origin/<default>` of the primary checkout, which the broker keeps agents
-// from rewriting) and whether `.npmrc` is the same. Read only when the command runs an npm script; null when anything
-// cannot be read, so the command keeps the decision it had.
-export function npmScriptsContext({ worktree, repo, defaultBranch, command }) {
-  if (!worktree || !repo || !defaultBranch || !/\bnpm run\b/.test(command ?? "")) return null;
-  const ref = `refs/remotes/origin/${defaultBranch}`;
-  const show = (file) => {
-    const r = spawnSync("git", ["-C", repo, "show", `${ref}:${file}`], { encoding: "utf8" });
-    return r.status === 0 ? r.stdout : null;
-  };
-  try {
-    const base = show("package.json");
-    if (base === null) return null;
-    const baseRc = show(".npmrc");
-    let treeRc = null;
-    try {
-      treeRc = fs.readFileSync(`${worktree}/.npmrc`, "utf8");
-    } catch (e) {
-      ignore("a worktree without .npmrc has none to compare", e);
-    }
-    return { tree: scriptsOf(fs.readFileSync(`${worktree}/package.json`, "utf8")), base: scriptsOf(base), npmrcSame: treeRc === baseRc };
-  } catch (e) {
-    ignore("an unreadable or invalid package.json: no npm script is known to be unchanged", e);
-    return null;
-  }
-}
-const withNpmScripts = (ctx, request) => ({ ...ctx, npmScripts: npmScriptsContext({ worktree: ctx.worktree, repo: ctx.repo, defaultBranch: ctx.defaultBranch, command: request?.input?.command }) });
+const withNpmScripts = (ctx, request) => ({ ...ctx, npmScripts: npmScriptsContext({ worktree: ctx.worktree, repo: ctx.repo, defaultBranch: ctx.defaultBranch, state: ctx.state, command: request?.input?.command }) });
 
 // The distinct worktrees of the repository's run records (the overseer may read them), never the primary checkout.
 const runWorktrees = (state, root) => [...new Set(listRuns(state).map((r) => r.cwd).filter((c) => c && c !== root))];
