@@ -108,7 +108,8 @@ test("launcher: build gives the backend the prompt, worktree, title and, for Cod
   assert.equal(b.worktreeKey, null);
   assert.deepEqual(made[0].ref, { pr: 30, head: "a".repeat(40), base: "main" });
   // ...and is attached to the role's project of this repository, never made a project of its own (agent-projects.mjs).
-  assert.deepEqual(b.project, { name: "widgets · verifier", root: "/state/projects/verifier" });
+  assert.deepEqual(b.project, { name: "widgets/agents", root: "/state/projects/agents" });
+  assert.equal(b.workspaceTitle, "#12 Add export · verifier"); // one project for every role: the title names the role
   const rv = l.build({ role: "reviewer", issue: 12, pr: 30, review: { head: "b".repeat(40) } }, { job: {} }, { run: "run-r" });
   assert.deepEqual([rv.worktree, rv.worktreeKey], [null, null]);
   assert.deepEqual(made[1].ref, { pr: 30, head: "b".repeat(40), base: "main" });
@@ -146,7 +147,7 @@ test("engine: a queued start is admitted and launched on the next tick, with lab
   assert.match(run.startedBy.cause, /^start:alice@/);
   const agent = backend.byRun(run.run);
   assert.equal(agent.spec.title, "Verifier");
-  assert.equal(agent.spec.workspaceTitle, "#12 Add export");
+  assert.equal(agent.spec.workspaceTitle, "#12 Add export · verifier");
   assert.equal(agent.spec.worktreeKey, null, "a verifier never shares the issue's workspace");
   assert.equal(agent.spec.worktree, null);
   assert.equal(agent.spec.cwd, `/tmp/checkout-${run.run}`);

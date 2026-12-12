@@ -219,8 +219,10 @@ export function createLauncher(config, dir, { backend = "paseo", branchExists = 
       // they are about to judge (the reviewer's slot head, else the PR's current head) or the default branch.
       if (job.role !== "implementer") {
         const head = job.role === "reviewer" ? job.review?.head ?? item?.headRefOid ?? null : item?.headRefOid ?? null;
+        // They share one project, so the workspace title names the role (and the reviewer's slot) after the issue.
+        common.workspaceTitle += ` · ${job.role}${job.role === "reviewer" && job.review ? ` ${job.review.slot + 1}` : ""}`;
         const cwd = checkout(config.root, dir, run.run, job.pr ? { pr: job.pr, head, base: snap?.defaultBranch || "main" } : { branch: snap?.defaultBranch || "main" });
-        return { ...common, cwd, worktree: null, worktreeKey: null, project: agentProject(dir, snap?.repo ?? run.repo, job.role) };
+        return { ...common, cwd, worktree: null, worktreeKey: null, project: agentProject(dir, snap?.repo ?? run.repo) };
       }
       const wt = worktreeFor(job, config, { branchExists });
       return { ...common, cwd: config.root, worktree: wt.spec, worktreeKey: wt.key };
