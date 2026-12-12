@@ -437,13 +437,7 @@ async function identityCommand(sub) {
     const keys = ["client-id", "app.pem"].every((f) => fs.existsSync(path.join(dir, f)));
     const facts = keys ? await ident.appFacts(slug) : null;
     const first = (p) => (p || "").split(path.delimiter)[0] === WRAPPER_DIR;
-    let claudePath = null;
-    try {
-      claudePath = JSON.parse(fs.readFileSync(path.join(root, ".claude", "settings.local.json"), "utf8")).env?.PATH;
-    } catch (e) {
-      ignore("no readable .claude/settings.local.json: no PATH override to check", e);
-    }
-    const ghFirst = first(process.env.PATH) || first(claudePath) || ident.shellHasWrapper();
+    const ghFirst = first(process.env.PATH) || ident.localWrapperFiles(root).length > 0 || ident.shellHasWrapper();
     const done = (b) => (b ? "[x]" : "[ ]");
     const keyNote = !keys ? "" : facts.error === "keys" ? ` (keys saved, but ${facts.detail})` : !facts.app ? ` (keys saved, not checked: ${facts.detail})` : "";
     const perms = facts?.installation ? ident.missingPermissions(facts.installation.permissions, ident.requiredPermissions({ hasWorkflows })) : null;
