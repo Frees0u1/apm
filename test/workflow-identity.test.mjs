@@ -152,6 +152,15 @@ test("identity: writePathEnv shares confine's writer: keeps other keys, refuses 
   writePathEnv(file, WRAPPER_DIR, (m) => { failed = m; });
   assert.match(failed, /local\.json/);
   assert.equal(fs.readFileSync(file, "utf8"), "{ not json");
+  // Valid JSON that is not an object is refused the same way, by both writers.
+  for (const text of ["[1,2]", "null", '"x"']) {
+    fs.writeFileSync(file, text);
+    failed = null;
+    writePathEnv(file, WRAPPER_DIR, (m) => { failed = m; });
+    assert.match(failed, /not a JSON object/, text);
+    assert.throws(() => updateLocalSettings(file, (cur) => cur, "local.json"), /cannot read local\.json: not a JSON object/, text);
+    assert.equal(fs.readFileSync(file, "utf8"), text);
+  }
 });
 
 test("identity: the newest downloaded key of the App is found, others are not", () => {

@@ -345,7 +345,7 @@ for (const block of [
   {
     // Its own block: the adapter path tables and the two settings writers are exempt.
     name: "apm: no settings path",
-    files: ["workflow/**/*.mjs", "bin/**/*.mjs", "server/**/*.{ts,mts,mjs}", "shared/**/*.{ts,mts,mjs}", "scripts/**/*.mjs"],
+    files: ["workflow/**/*.mjs", "bin/**/*.mjs", "server/**/*.{ts,mts,mjs}", "index.server.ts", "shared/**/*.{ts,mts,mjs}", "scripts/**/*.{mjs,ts,tsx}"],
     ignores: ["workflow/lib/providers/**", "workflow/lib/providers.mjs", "workflow/lib/engine/confine.mjs", "workflow/lib/hooks.mjs"],
     plugins: { apm },
     rules: { "apm/no-settings-path": "error" },

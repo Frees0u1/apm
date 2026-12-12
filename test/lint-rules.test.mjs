@@ -320,7 +320,7 @@ const SETTINGS_SHAPES = {
 };
 
 test("apm/no-settings-path fires on a settings-file path literal and names both owners", async () => {
-  for (const file of ["workflow/lib/x.mjs", "bin/x.mjs", "server/x.mjs", "shared/x.mjs", "scripts/x.mjs"]) {
+  for (const file of ["workflow/lib/x.mjs", "bin/x.mjs", "server/x.mjs", "index.server.ts", "shared/x.mjs", "scripts/x.mjs"]) {
     for (const [name, code] of Object.entries(SETTINGS_SHAPES)) {
       const ms = settingsPath(await messages(code, file));
       assert.ok(ms.length >= 1, `${file}: ${name}`);

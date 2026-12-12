@@ -40,6 +40,7 @@ export function updateLocalSettings(file, update, label = file) {
     // A blank file holds no keys, so it counts as empty like a missing one.
     const text = fs.readFileSync(file, "utf8");
     if (text.trim()) cur = JSON.parse(text);
+    if (cur === null || typeof cur !== "object" || Array.isArray(cur)) throw new Error("not a JSON object");
   } catch (e) {
     if (e?.code !== "ENOENT") throw new Error(`cannot read ${label}: ${e?.message || e}`);
     ignore("no settings file yet: start from empty settings", e);
