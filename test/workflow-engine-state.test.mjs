@@ -1,0 +1,201 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { cliEngine } from "../workflow/lib/engine/cli.mjs";
+import { listRuns, newRun, readRun, RUN_MUTEX } from "../workflow/lib/engine/runs.mjs";
+import { decide, readDecision, requestDecision } from "../workflow/lib/engine/decisions.mjs";
+import { pendingSignals } from "../workflow/lib/engine/signals.mjs";
+import { locked, readEvents } from "../workflow/lib/engine/store.mjs";
+import { filesState, memoryState } from "../workflow/lib/engine/state/index.mjs";
+
+const T0 = Date.parse("2026-12-06T10:00:00Z");
+const tmp = (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-state-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
+const backends = {
+  files: (t, opts = {}) => filesState(tmp(t), { lockTries: 1, ...opts }),
+  memory: (t, opts = {}) => memoryState(opts),
+};
+
+for (const [kind, make] of Object.entries(backends)) {
+  test(`state/${kind}: runs are created once, updated under the run's lock, and a throwing update changes nothing`, (t) => {
+    const s = make(t);
+    const rec = newRun({ issue: 1, role: "planner", run: "r1" }, T0);
+    s.runs.create(rec);
+    assert.throws(() => s.runs.create(rec), /already exists/);
+    assert.equal(s.runs.get("r1").state, "queued");
+    assert.equal(s.runs.get("nope"), null);
+    assert.throws(() => s.runs.update("nope", () => null), /no run nope/);
+    s.runs.update("r1", (r) => ({ ...r, note: "one" }));
+    assert.throws(() => s.runs.update("r1", () => { throw new Error("boom"); }), /boom/);
+    assert.equal(s.runs.get("r1").note, "one");
+    assert.equal(s.runs.update("r1", () => null).note, "one");
+    // The record handed to fn and the one returned are copies.
+    s.runs.update("r1", (r) => { r.note = "mutated"; return null; });
+    assert.equal(s.runs.get("r1").note, "one");
+    // While another holder has the run's lock, update refuses rather than writing without it.
+    s.runs.update("r1", () => {
+      assert.throws(() => s.runs.update("r1", (x) => x), (e) => e.code === "BUSY");
+      return null;
+    });
+  });
+
+  test(`state/${kind}: runs list, live and since`, (t) => {
+    const s = make(t);
+    const mk = (run, role, state, updated) => ({ ...newRun({ issue: 2, role, run }, T0), state, times: { admitted: new Date(T0).toISOString(), updated: new Date(updated).toISOString() } });
+    s.runs.create(mk("a", "planner", "running", T0));
+    s.runs.create(mk("b", "verifier", "suspended", T0 + 1000));
+    s.runs.create(mk("c", "planner", "recorded", T0 + 2000));
+    assert.deepEqual(s.runs.list().map((r) => r.run), ["a", "b", "c"]);
+    assert.deepEqual(s.runs.list({ role: "planner" }).map((r) => r.run), ["a", "c"]);
+    assert.deepEqual(s.runs.list({ active: true }).map((r) => r.run), ["a"]);
+    assert.deepEqual(s.runs.live().map((r) => r.run), ["a", "b"]);
+    assert.deepEqual(s.runs.since(T0 + 1000).map((r) => r.run), ["b", "c"]);
+  });
+
+  test(`state/${kind}: events append, filter by time and kind, and read by run`, (t) => {
+    const s = make(t);
+    s.events.append({ kind: "run", run: "r1" }, T0);
+    s.events.append({ kind: "signal", key: "k" }, T0 + 1000);
+    s.events.append({ kind: "run", run: "r2" }, T0 + 2000);
+    assert.equal(s.events.append({ kind: "x" }, T0 + 3000).at, new Date(T0 + 3000).toISOString());
+    assert.deepEqual(s.events.since(T0 + 1000).map((e) => e.kind), ["signal", "run", "x"]);
+    assert.deepEqual(s.events.since(new Date(T0 + 1000).toISOString(), ["run"]).map((e) => e.run), ["r2"]);
+    assert.deepEqual(s.events.read({ run: "r1" }).map((e) => e.kind), ["run"]);
+    assert.deepEqual(s.events.read({ kind: "run" }).map((e) => e.run), ["r1", "r2"]);
+  });
+
+  test(`state/${kind}: a signal is queued once, re-opened by a newer one, acked once and removed`, (t) => {
+    const s = make(t);
+    assert.throws(() => s.signals.put({ key: "bad key", kind: "github" }, T0), /signal key/);
+    assert.throws(() => s.signals.put({ key: "k", kind: "nope" }, T0), /signal kind/);
+    const a = s.signals.put({ key: "1:comment@1", kind: "github", text: "hi", at: "2026-12-06T10:00:00Z" }, T0);
+    assert.equal(a.added, true);
+    s.signals.put({ key: "ready:planner", kind: "ready" }, T0 + 1000);
+    assert.equal(s.signals.put({ key: "1:comment@1", kind: "github", at: "2026-12-06T10:00:00Z" }, T0 + 2000).added, false);
+    assert.deepEqual(s.signals.pending().map((x) => x.key), ["1:comment@1", "ready:planner"]);
+    assert.deepEqual(s.signals.ack(["1:comment@1", "gone"], "overseer", T0 + 3000), { acked: ["1:comment@1"], missing: ["gone"] });
+    s.signals.ack(["1:comment@1"], "someone else", T0 + 4000);
+    assert.deepEqual(s.signals.pending().map((x) => x.key), ["ready:planner"]);
+    assert.equal(s.signals.all().find((x) => x.key === "1:comment@1").ack.by, "overseer");
+    const again = s.signals.put({ key: "1:comment@1", kind: "github", at: "2026-12-06T11:00:00Z" }, T0 + 5000);
+    assert.deepEqual([again.added, again.reopened, again.signal.ack], [false, true, null]);
+    assert.deepEqual(s.signals.remove(["1:comment@1", "gone"]), ["1:comment@1"]);
+    assert.deepEqual(s.signals.all().map((x) => x.key), ["ready:planner"]);
+  });
+
+  test(`state/${kind}: a decision is open until its answered record replaces it`, (t) => {
+    const s = make(t);
+    const d = (id, seq, status) => ({ id, seq, status, kind: "ask", question: "q", options: [] });
+    s.decisions.put(d("d-2", 2, "open"));
+    s.decisions.put(d("d-1", 1, "open"));
+    assert.deepEqual(s.decisions.open().map((x) => x.id), ["d-1", "d-2"]);
+    s.decisions.put({ ...s.decisions.get("d-1"), status: "answered", answer: { option: "A" } });
+    assert.deepEqual(s.decisions.open().map((x) => x.id), ["d-2"]);
+    assert.deepEqual(s.decisions.all().map((x) => x.status), ["answered", "open"]);
+    assert.equal(s.decisions.get("nope"), null);
+  });
+
+  test(`state/${kind}: a document is read with a fallback, updated, replaced and deleted`, (t) => {
+    const s = make(t);
+    const works = s.doc("works");
+    assert.deepEqual(works.get({ v: 1, works: [] }), { v: 1, works: [] });
+    assert.equal(works.get(), null);
+    works.update((cur) => ({ v: 1, works: [...(cur?.works ?? []), 1] }));
+    works.update((cur) => ({ ...cur, works: [...cur.works, 2] }));
+    assert.deepEqual(works.get().works, [1, 2]);
+    assert.throws(() => works.update(() => { throw new Error("boom"); }), /boom/);
+    assert.equal(works.update(() => undefined).works.length, 2);
+    assert.deepEqual(works.get().works, [1, 2]);
+    works.delete();
+    assert.equal(works.get(), null);
+    assert.throws(() => s.doc("nope"), /no state document/);
+    s.stalls.set({ v: 1, stalls: [] });
+    assert.deepEqual(s.stalls.get(), { v: 1, stalls: [] });
+    s.bindings.set(7, { v: 1, issue: 7 });
+    s.bindings.set(3, { v: 1, issue: 3 });
+    assert.equal(s.bindings.get(7).issue, 7);
+    assert.deepEqual(s.bindings.list().map((b) => b.issue).sort(), [3, 7]);
+    s.bindings.remove(7);
+    assert.equal(s.bindings.get(7), null);
+    s.reviews.update(5, () => ({ v: 1, pr: 5 }));
+    assert.equal(s.reviews.get(5).pr, 5);
+  });
+
+  test(`state/${kind}: a named lock runs the function, releases on a throw and refuses a second holder`, (t) => {
+    const s = make(t);
+    assert.equal(s.lock("x", () => 42), 42);
+    assert.throws(() => s.lock("x", () => { throw new Error("boom"); }), /boom/);
+    assert.equal(s.lock("x", () => "again"), "again");
+    s.lock("x", () => assert.throws(() => s.lock("x", () => null), (e) => e.code === "BUSY"));
+    assert.equal(s.lock("y", () => s.lock("x", () => "other names nest")), "other names nest");
+  });
+
+  test(`state/${kind}: runtime is the engine store`, (t) => {
+    const store = { runtime: () => [] };
+    assert.equal(make(t, { store }).runtime, store);
+  });
+}
+
+// What only the files backend can show: it reads and writes the files today's modules use.
+test("state/files: it shares its files and locks with the existing modules", (t) => {
+  const dir = tmp(t);
+  const s = filesState(dir);
+  s.runs.create(newRun({ issue: 1, role: "planner", run: "R.1" }, T0));
+  assert.equal(readRun(dir, "R.1").run, "R.1");
+  assert.equal(listRuns(dir).length, 1);
+  // The run's mutex is the one transition() takes.
+  locked(dir, RUN_MUTEX("R.1"), () => assert.throws(() => s.runs.update("R.1", (r) => r), (e) => e.code === "BUSY"), { tries: 1 });
+  s.signals.put({ key: "ready:planner", kind: "ready" }, T0);
+  assert.deepEqual(pendingSignals(dir).map((x) => x.key), ["ready:planner"]);
+  s.events.append({ kind: "run", run: "R.1" }, T0);
+  assert.equal(readEvents(dir, { run: "R.1" }).length, 1);
+  s.decisions.put({ id: "d-1", seq: 1, status: "open" });
+  assert.equal(readDecision(dir, "d-1").status, "open");
+  s.doc("works").set({ v: 1, works: [] });
+  assert.ok(fs.existsSync(path.join(dir, "works.json")));
+  s.bindings.set(7, { v: 1, issue: 7 });
+  assert.ok(fs.existsSync(path.join(dir, "implementers", "7.json")));
+  s.reviews.set(5, { v: 1, pr: 5 });
+  assert.ok(fs.existsSync(path.join(dir, "reviews", "pr-5.json")));
+  s.stalls.set({ v: 1, stalls: [] });
+  assert.ok(fs.existsSync(path.join(dir, "stalls.json")));
+});
+
+test("state/files: a decision the existing module opened is the one open() returns, and the old module sees an answer", (t) => {
+  const dir = tmp(t);
+  const s = filesState(dir);
+  const { decision } = requestDecision(dir, { kind: "ask", key: "k", question: "q?", ref: { issue: 1 }, options: [{ id: "A", effect: "a" }, { id: "B", effect: "b" }] }, T0);
+  assert.deepEqual(s.decisions.open().map((d) => d.id), [decision.id]);
+  decide(dir, decision.id, "A", { by: "me", now: T0 + 1 });
+  assert.deepEqual(s.decisions.open(), []);
+  assert.equal(s.decisions.get(decision.id).answer.option, "A");
+});
+
+test("state/files: the event log rotates once it is past its size, and since() reads the newest generation", (t) => {
+  const dir = tmp(t);
+  const s = filesState(dir, { eventsMaxBytes: 200 });
+  for (let i = 0; i < 12; i++) s.events.append({ kind: "run", run: `r${i}`, pad: "x".repeat(40) }, T0 + i * 1000);
+  assert.ok(fs.existsSync(path.join(dir, "events.1.jsonl")));
+  const seen = s.events.since(0).map((e) => e.run);
+  assert.equal(seen.at(-1), "r11");
+  assert.ok(seen.length < 12 && seen.length > 0);
+});
+
+test("state/memory: events do not rotate", () => {
+  const s = memoryState();
+  for (let i = 0; i < 12; i++) s.events.append({ kind: "run", run: `r${i}`, pad: "x".repeat(40) }, T0 + i * 1000);
+  assert.equal(s.events.since(0).length, 12);
+});
+
+test("state: engine.state is on the object cliEngine returns", (t) => {
+  const dir = tmp(t);
+  const engine = cliEngine({ root: dir, config: {} }, null, dir, { refresh: false });
+  assert.equal(typeof engine.state.runs.get, "function");
+  engine.state.runs.create(newRun({ issue: 1, role: "planner", run: "e1" }, T0));
+  assert.equal(readRun(dir, "e1").run, "e1");
+});

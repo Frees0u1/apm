@@ -13,6 +13,7 @@ import { ghMergedFacts } from "./merge.mjs";
 import { createLauncher } from "./launcher.mjs";
 import { freshSnapshot, refreshSnapshot } from "./snapshot.mjs";
 import { readEvents } from "./store.mjs";
+import { filesState } from "./state/index.mjs";
 import { DEFAULT_INTERVAL_SECONDS, engineStale, readHealth, readQueue } from "./tick.mjs";
 
 // The engine `apm-flow engine tick` runs. Without a backend it starts nothing: admitted work becomes a `ready` signal.
@@ -26,6 +27,8 @@ export function cliEngine(config, gh, dir, { store = null, refresh = true, snaps
   const identity = readIdentity ?? (config.identity === "app" ? "app" : "user");
   return {
     dir, config, store, repo, now, gh,
+    // The storage interface (state/): nothing on the engine path calls it yet.
+    state: filesState(dir, { store, now }),
     backends,
     launcher: backend ? createLauncher(config, dir, { backend: backend.kind, ...launcherDeps }) : null,
     publisher: makePublisher({ config, gh: publishGh ?? (() => botGh(config)), backends, store }),
