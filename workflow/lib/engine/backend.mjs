@@ -24,6 +24,17 @@
 //   respondToPermission(handle, requestId, response)
 //                            -> answers a pending permission request ({ behavior: "allow" | "deny", message? })
 //   archive(handle)          -> archives the agent (after published; never autoArchive)
+//   cancel?(handle)          -> optional: stops a running agent's turn (Paseo: DaemonClient.cancelAgent). The cleanup of a
+//                               finished issue cancels a running or initializing agent before it archives it.
+//   archiveWorkspace?(id)    -> optional: archives a workspace (Paseo keeps a worktree with uncommitted changes).
+//   listWorkspaces?()        -> optional: every workspace as [{ id, directory, projectId }]; fails rather than return a
+//                               cut-off list. With listProjects, deleteProject and archiveWorkspace it lets the cleanup
+//                               of issue N find what lies inside N's paths (its worktrees, its run checkouts, its
+//                               agents' working directories) and remove it.
+//   listProjects?()          -> optional: every project as [{ id, path }].
+//   deleteProject?(projectId) -> optional: deletes a project and its workspaces (Paseo: DaemonClient.removeProject). Only
+//                               called after the git worktree at the project's path is removed or gone. A backend that
+//                               lacks any of these methods skips that step.
 //   forkContext?(handle)     -> optional: returns a handoff attachment carrying the agent's conversation context for a
 //                               replacement agent (Paseo: client.buildAgentForkContext), or null when unavailable.
 //   sessionModeId?(target, mode) -> optional: the backend's mode id for an APM permission mode on a provider target
