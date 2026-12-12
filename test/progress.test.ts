@@ -35,3 +35,11 @@ test("progress: a waiting reviewer holds the verifier and says how to skip; none
   assert.deepEqual(progressParts(none, { checks: "fail", verdict: "fail" }), ["Plan …", "Reviewer —", "CI ✗", "Verifier ✗"]);
   assert.match(progressDetail(none), /stalled: 15 turns spent/);
 });
+
+test("progress: a recorded wait says what it waits on, before standby", () => {
+  const main = progressOf({ binding: { handovers: 1, wait: { on: "main-green" } } })!;
+  assert.equal(main.implementer, "waiting on main CI");
+  assert.match(progressDetail(main), /Implementer: waiting on main CI/);
+  assert.equal(progressOf({ binding: { wait: { on: "pr-merged", pr: 623 } } })!.implementer, "waiting on #623");
+  assert.equal(progressOf({ binding: { wait: { on: "issue-closed", issue: 5 } } })!.implementer, "waiting on #5");
+});

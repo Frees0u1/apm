@@ -8,6 +8,9 @@ import { liveSession } from "./recovery.mjs";
 import { readStalls } from "./stalls.mjs";
 import { appendEvent } from "./store.mjs";
 
+// The tick rechecks what keeps a binding from its turn: a stall whose cause is gone, and a wait that holds (waits.mjs).
+export { waitStep } from "./waits.mjs";
+
 // Two bindings wait for the maintainer, and their first comment after the wait, on the issue or its PR (whatever the
 // labels say), is the maintainer's event for the binding (implementers.mjs postEvent); the bound session takes it as its
 // next turn:
