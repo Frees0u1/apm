@@ -56,6 +56,20 @@ export function bindingWaits(b, runState = () => null) {
   const last = [...(b.history || [])].reverse().find((h) => h.what === "turn.end");
   return !last || WAIT_OUTCOMES.includes(last.outcome);
 }
+// The turn.end entry of the binding's newest turn, when that turn ended needing the maintainer (needs-user) and nothing
+// has started since: no stall, no pause, no turn, an empty inbox. The binding then waits for the maintainer's reply.
+export function needsUserEnd(b) {
+  if (b.stall || b.paused || b.turn || b.inbox?.length) return null;
+  const last = [...(b.history || [])].reverse().find((h) => h.what === "turn.end");
+  return last?.outcome === "needs-user" ? last : null;
+}
+// Whether the binding already holds (waiting, in its running turn, or handled) the reply event of this issue at or after
+// `at`: a maintainer signal at that time is covered by it and starts no second turn.
+export function holdsReply(b, issue, at) {
+  const prefix = `reply:${issue}@`;
+  const keys = [...(b?.inbox || []), ...(b?.turn?.events || [])].map((e) => e.key).concat(b?.seen || []);
+  return keys.some((k) => typeof k === "string" && k.startsWith(prefix) && Date.parse(k.slice(prefix.length)) >= Date.parse(at));
+}
 // The issues whose binding is in the active queue. runs: the run registry (listRuns).
 export function activeBindings(dir, runs = []) {
   const state = new Map(runs.map((r) => [r.run, r.state]));

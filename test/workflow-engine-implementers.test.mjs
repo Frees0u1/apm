@@ -14,7 +14,8 @@ import { readStalls } from "../workflow/lib/engine/stalls.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { startJob } from "../workflow/lib/engine/launcher.mjs";
-import { ciRedEvents, enqueueJobs, readQueue, tick } from "../workflow/lib/engine/tick.mjs";
+import { stallReplies } from "../workflow/lib/engine/stall-lift.mjs";
+import { ciRedEvents, enqueueJobs, maintainerJobs, readQueue, tick } from "../workflow/lib/engine/tick.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -685,4 +686,77 @@ test("recovery: a detached worktree at another commit, with local changes, or wh
   assert.match((await liveSession(f.engine, f.b, f.backend)).why, /not on a branch/);
   assert.equal(f.branch(), null);
   assert.equal(readEvents(f.dir).filter((e) => e.kind === "worktree.reattached").length, 0);
+});
+
+// A binding that waits after a needs-user turn is woken once by the maintainer's reply (a Blocked issue with an open PR
+// and a phase comment after the blocker note, so blockedReply sees nothing).
+function waitingAfterNeedsUser(t, { paused = false } = {}) {
+  const dir = tmp(t);
+  const NU = "2026-12-12T01:00:00.000Z";
+  impl.editBinding(dir, 24, (b) => ({
+    ...b, pr: 30, paused: paused ? { by: "alice", at: NU, reason: "hold" } : null,
+    history: [{ at: NU, what: "turn.end", run: "r1", outcome: "needs-user" }],
+  }), T0);
+  const item = (body, at, login = "alice", bot = false) => ({ body, at, login, bot });
+  const snap = (extra = []) => ({
+    defaultBranch: "main",
+    issues: [{ number: 24, title: "Issue 24", body: "", labels: [{ name: "Blocked" }], complete: true, items: [
+      item("<!-- apm:needs-user -->\n[claude] question", "2026-12-12T00:59:00Z", "bot[bot]", true),
+      item("<!-- apm:awaiting-approval -->\n[claude] ready", "2026-12-12T01:00:30Z", "bot[bot]", true),
+      ...extra,
+    ] }],
+    prs: [pr(30, 24, H1)],
+  });
+  return { dir, snap, item, engine: { dir, config, now: () => T0 + 1000, gh: {} } };
+}
+
+test("replies: a maintainer comment after a needs-user turn wakes the waiting binding once; maintainerJobs adds no second turn (#565)", (t) => {
+  const { dir, snap, item, engine } = waitingAfterNeedsUser(t);
+  const s = snap([item("Use v2.", "2026-12-12T01:05:00Z")]);
+  assert.equal(maintainerJobs(engine, s, []).length, 1, "without the reply event the signal alone would start a turn");
+  const out = stallReplies(engine, s);
+  assert.deepEqual(out, [{ issue: 24, pr: 30, at: "2026-12-12T01:05:00Z" }]);
+  const b = impl.readBinding(dir, 24);
+  assert.equal(b.inbox.length, 1);
+  assert.equal(b.inbox[0].key, "reply:24@2026-12-12T01:05:00Z");
+  assert.equal(b.inbox[0].kind, "revise");
+  assert.equal(b.inbox[0].source, "maintainer");
+  assert.deepEqual(stallReplies(engine, s), [], "a second tick adds nothing");
+  assert.equal(impl.readBinding(dir, 24).inbox.length, 1);
+  assert.deepEqual(maintainerJobs(engine, s, []), [], "no second turn for the same reply");
+  // A later comment is a new reply and still gets its turn.
+  const s2 = snap([item("Use v2.", "2026-12-12T01:05:00Z"), item("Also this.", "2026-12-12T01:10:00Z")]);
+  assert.equal(maintainerJobs(engine, s2, []).length, 1);
+});
+
+test("replies: the same reply on the PR wakes the binding with one revise event naming the PR (#565)", (t) => {
+  const { dir, snap, engine } = waitingAfterNeedsUser(t);
+  const s = snap();
+  s.prs[0].comments = [{ body: "Go with v2.", at: "2026-12-12T01:05:00Z", login: "alice", bot: false }];
+  assert.equal(stallReplies(engine, s).length, 1);
+  const b = impl.readBinding(dir, 24);
+  assert.deepEqual(b.inbox.map((e) => [e.kind, e.source]), [["revise", "maintainer"]]);
+  assert.equal(b.pr, 30);
+  assert.match(b.inbox[0].text, /PR #30/);
+});
+
+test("replies: older comments, agent and marker comments and a paused binding post nothing (#565)", (t) => {
+  const { dir, snap, item, engine } = waitingAfterNeedsUser(t);
+  const quiet = snap([
+    item("early comment", "2026-12-12T00:30:00Z"),
+    item("a bot says hi", "2026-12-12T01:05:00Z", "someone[bot]", true),
+    item("<!-- apm:note -->\nnote", "2026-12-12T01:06:00Z", "alice"),
+    item("stranger", "2026-12-12T01:07:00Z", "stranger"),
+  ]);
+  assert.deepEqual(stallReplies(engine, quiet), []);
+  assert.deepEqual(impl.readBinding(dir, 24).inbox, []);
+  const p = waitingAfterNeedsUser(t, { paused: true });
+  assert.deepEqual(stallReplies(p.engine, p.snap([p.item("Use v2.", "2026-12-12T01:05:00Z")])), []);
+  assert.deepEqual(impl.readBinding(p.dir, 24).inbox, []);
+});
+
+test("replies: a binding waiting after a failed turn is not woken by a comment (#565)", (t) => {
+  const { dir, snap, item, engine } = waitingAfterNeedsUser(t);
+  impl.editBinding(dir, 24, (b) => ({ ...b, history: [{ at: "2026-12-12T01:00:00.000Z", what: "turn.end", run: "r1", outcome: "failed" }] }), T0);
+  assert.deepEqual(stallReplies(engine, snap([item("Use v2.", "2026-12-12T01:05:00Z")])), []);
 });

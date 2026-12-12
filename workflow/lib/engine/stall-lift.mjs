@@ -3,7 +3,7 @@
 import { ignore } from "../../../shared/ignore.mjs";
 import { isSignalItem, issueFromBranch } from "../protocol.mjs";
 import { signalOpts } from "../status.mjs";
-import { listBindings, postEvent, unstallBinding } from "./implementers.mjs";
+import { listBindings, needsUserEnd, postEvent, unstallBinding } from "./implementers.mjs";
 import { liveSession } from "./recovery.mjs";
 import { readStalls } from "./stalls.mjs";
 import { appendEvent } from "./store.mjs";
@@ -17,16 +17,23 @@ export function stallReplies(engine, snap) {
   const opts = signalOpts(engine.config);
   const out = [];
   for (const b of listBindings(engine.dir)) {
-    if (!b.stall) continue;
+    // A stalled binding, or one that waits after a needs-user report (no turn, empty inbox): its worker asked the
+    // maintainer a question. The stalled path takes the newest reply; the waiting one the first after the turn ended.
+    const waitEnd = b.stall ? null : needsUserEnd(b);
+    if (!b.stall && !waitEnd) continue;
+    const since = Date.parse(b.stall ? b.stall.at : waitEnd.at);
     const issue = snap.issues.find((i) => i.number === b.issue);
     const pr = snap.prs.find((p) => (b.pr && p.number === b.pr) || (prefix && issueFromBranch(prefix, p.headRefName) === b.issue));
     const items = [...(issue?.items || []), ...(pr?.comments || []), ...(pr?.reviewItems || [])];
-    const reply = items.filter((i) => isSignalItem(i, opts) && Date.parse(i.at) > Date.parse(b.stall.at)).sort((x, y) => String(x.at).localeCompare(String(y.at))).at(-1);
+    const later = items.filter((i) => isSignalItem(i, opts) && Date.parse(i.at) > since).sort((x, y) => String(x.at).localeCompare(String(y.at)));
+    const reply = b.stall ? later.at(-1) : later[0];
     if (!reply) continue;
     const where = pr ? `PR #${pr.number}` : `issue #${b.issue}`;
     const { added } = postEvent(engine.dir, b.issue, {
       key: `reply:${b.issue}@${reply.at}`, kind: pr ? "revise" : "implement", source: "maintainer", pr: pr?.number ?? null,
-      text: `The maintainer replied on ${where} after the issue stalled (${b.stall.reason}): read the reply and continue from it.`,
+      text: b.stall
+        ? `The maintainer replied on ${where} after the issue stalled (${b.stall.reason}): read the reply and continue from it.`
+        : `The maintainer replied on ${where} to your needs-user question: read the reply and continue from it.`,
     }, engine.now());
     if (added) out.push({ issue: b.issue, pr: pr?.number ?? null, at: reply.at });
   }
