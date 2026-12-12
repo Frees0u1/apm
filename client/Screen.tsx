@@ -18,10 +18,11 @@ import { type AlreadyRunningTarget } from "./startWorkFlow";
 import { AlreadyRunningDialog } from "./AlreadyRunningDialog";
 import { Draggable, DropZone } from "./dnd";
 import { moveDirection, recordTravel, reduced, springTo, useAnimatedValue, useCardMotion, useEnter, useFlowScroll, usePresence, useReduceMotion, useViewEnter, type Entry } from "./motion";
-import { Banner, Btn, Chip, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Segmented, SettingGroup, SettingInput, SettingRow, Sheet, signedOut, Switch, Tabs, TABULAR, UiContext, useUi, type Ui, Press, Card, Skeleton, Empty, Slot } from "./kit";
+import { Banner, Btn, Chip, GhBanner, IconButton, InlineError, MONO, MoreLink, msg, open, PickRow, Segmented, SettingGroup, SettingInput, SettingRow, Sheet, signedOut, Switch, Tabs, TABULAR, UiContext, useUi, type Ui, Press, Card, Skeleton, Empty, Slot } from "./kit";
 import { ApmSettingsTab } from "./ApmSettings";
 import { ApmView, EngineChip, useCollapsed } from "./Apm";
 import { NeedsYou } from "./NeedsYou";
+import { QueuedLine } from "./QueuedLine";
 import { OpenApmContext, RepoEnginesContext, RepoEnginesProvider } from "./RepoEngines";
 import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
 import { CloseWorkDialog } from "./WorkClose";
@@ -647,7 +648,7 @@ function IssueCard(p: {
         <IssueTags issue={issue} />
         {paused ? (
           <Text numberOfLines={2} style={{ fontSize: type.caption.fontSize, lineHeight: 15, color: c.foregroundMuted }}>{pausedLine(paused, age(paused.at))}</Text>
-        ) : p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}
+        ) : p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : <QueuedLine repo={issue.repo} issue={issue.number} size="caption" lines={2} />}
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2], minHeight: 24 }}>
           <Meta shrink label={`${refOf(issue, multi)}, updated ${age(issue.updatedAt)} ago`}>#{issue.number}</Meta>
           {stage ? <StageChip label={stage} /> : null}
@@ -797,7 +798,7 @@ function BlockedSheet({ issue, onClose, setState }: {
             <View style={{ gap: 4 }}>
               <View style={{ maxHeight: long && !more ? 120 : undefined, overflow: "hidden" }}><Markdown>{issue.context}</Markdown></View>
               {long ? (
-                <Pressable accessibilityRole="button" aria-expanded={more} onPress={() => setMore(!more)} hitSlop={10} style={{ alignSelf: "flex-start", minHeight: 24, justifyContent: "center" }}>
+                <Pressable accessibilityRole="button" accessibilityLabel={more ? "Show less" : "Show more"} aria-expanded={more} onPress={() => setMore(!more)} hitSlop={10} style={{ alignSelf: "flex-start", minHeight: 24, justifyContent: "center" }}>
                   <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>{more ? "Show less" : "Show more"}</Text>
                 </Pressable>
               ) : null}
@@ -811,7 +812,7 @@ function BlockedSheet({ issue, onClose, setState }: {
               </>
             ) : <Text style={{ fontSize: 13, color: c.foregroundMuted }}>No reason given</Text>}
           </View>
-          <Pressable accessibilityRole="link" onPress={() => open(b?.url ?? issue.url)} hitSlop={8}
+          <Pressable accessibilityRole="link" accessibilityLabel="Open on GitHub" onPress={() => open(b?.url ?? issue.url)} hitSlop={8}
             style={{ flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", minHeight: 24 }}>
             <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>Open on GitHub</Text>
             <Icon name="ExternalLink" size={12} color={c.foregroundMuted} />
@@ -1026,6 +1027,7 @@ function ReviewRowBody({ pr, onOpen, openAgent }: { pr: Pr; onOpen(): void; open
       ) : progress ? (
         <Text accessibilityLabel={`Progress: ${progress.line}`} numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{progress.line}</Text>
       ) : null}
+      <QueuedLine repo={pr.repo} pr={pr.number} size="meta" lines={1} />
       {(pr.manual || stage || pr.mine || pr.changes) && compact ? <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>{flags}</View> : null}
     </View>
   );
@@ -1299,15 +1301,6 @@ function Section({ title, trailing, children }: { title: string; trailing?: Reac
       </View>
       {children}
     </View>
-  );
-}
-
-function MoreLink({ n, url }: { n: number; url: string }) {
-  const { c } = useUi();
-  return (
-    <Pressable accessibilityRole="link" onPress={() => open(url)} style={{ alignSelf: "flex-start" }}>
-      <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>+{n} more</Text>
-    </Pressable>
   );
 }
 

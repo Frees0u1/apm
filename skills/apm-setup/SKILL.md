@@ -56,11 +56,7 @@ In the repository's primary checkout:
    - **checks, CI workflow, lint presets:** run `apm-flow init --propose`. It detects the stack from `go.mod`, `pom.xml`, `build.gradle(.kts)`, `package.json`, `Cargo.toml` and `pyproject.toml` (files only, no toolchain runs) and prints proposed `checks`, a GitHub Actions workflow that runs the same commands, and recommended lint presets (errcheck for Go, ArchUnit for Java, and so on). Show all three to the maintainer. Only after they choose, run `apm-flow init --checks` (adds the checks to `.github/apm.example.yml` when it has none, keeping its comments) and/or `apm-flow init --ci` (writes `.github/workflows/apm-checks.yml` when missing; `--force` replaces it), and commit the result by PR. Presets are offered, never applied: init writes none.
    - **commands.deploy:** ask; empty is fine. The engine's merge never runs it: it is for a separate flow that follows merges.
    - **designSkills:** recommended design skills for `Design` work, one primary and up to two secondary. The kit recommends only `oil-ui`; put the repository's recommendation in `.github/apm.example.yml`, and each developer may choose their own in their local profile. Nothing requires them; offer to install the named ones for the maintainer's provider.
-   - **branchPrefix:** keep the default unless existing agent branches use another prefix.
-   - **dispatch.provider and models** (local profile): which agent CLI the engine starts workers on.
-   - **issueTypes:** `[]` if the repository has no native issue types.
-   - **area labels:** `Area:*` entries for the repository's main domains.
-   - **approveCommand** and **board** keys: keep the defaults unless the maintainer uses other words.
+   - **issueTypes:** `[]` if the repository has no native issue types. **Area labels:** `Area:*` entries for its main domains. Keep the defaults of `branchPrefix`, `approveCommand` and `board` unless the repository needs others.
 3. Run `apm-flow config check` to validate every layer; `apm-flow config` shows the effective result and `apm-flow config explain <key>` where a value comes from.
 
 ### Verifier memory

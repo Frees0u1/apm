@@ -53,7 +53,7 @@ export async function dropStep(engine, snap) {
           gh.gh("pr", "close", String(d.pr));
         }
         if (issueOpen) {
-          gh.setState(d.issue, STATES, "Triage");
+          gh.setState(d.issue, STATES, "Triage"); // lifecycle: drop
           gh.comment(d.issue, `${marker("dropped")}\n${why(d)} The issue is back in Triage${d.pr ? `; PR #${d.pr} is closed and its branch kept` : ""}. Move it to PendingPick to start over.`);
         }
       }

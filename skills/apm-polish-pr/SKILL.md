@@ -9,21 +9,17 @@ compatibility: Requires git, GitHub CLI 2.48+, the apm-flow CLI, the public pony
 
 Asking for a polish authorizes the whole sequence: commit, push, open the PR, fix review findings and clean up. The merge itself needs the maintainer's approval of the PR's final head and goes through `apm-flow merge` (section 4). The only exceptions are the stop conditions at the end. Inside apm-work-issue, do not run this skill's rounds: the apm-work-issue skill runs one incremental self-review before each handover, and the engine starts the plan's reviewers and merges. The three rounds below are for stand-alone use.
 
-Preflight: `apm-flow doctor --offline` must pass. If it does not, stop and point to the apm-setup skill.
+Preflight: `apm-flow doctor --offline` must pass, else stop and point to the apm-setup skill. With `agentPrefix: true`, every title, body and comment on GitHub starts with `[<agent>]`.
 
-With `agentPrefix: true` in `apm-flow config`, every title, body and comment on GitHub starts with `[<agent>]`.
-
-## Every round
-
-**One command per shell call.** Run every `git`, `gh` and `apm-flow` command as its own call: never chain commands with `&&`, `;`, `||` or `|`, and never put a merge, a push or a deletion in a chain. A provider's permission rules (for example `Bash(gh:*)`) allow a call only when every command in it is allowed; a chain with anything else goes to the provider's approval check, which may refuse an irreversible step because it cannot see that the maintainer authorized it. **When a command is refused** by the permission system, do not retry it in another form or work around it: say so, with the exact command, in the report or comment you post next. A refused push or merge stops the run: hand back `needs-user` with the command in `needs`. After the merge, a refused cleanup command is a leftover listed in the close-out.
+Run every `git`, `gh` and `apm-flow` command as its own shell call and never retry or work around a refused one: apm-work-issue states both rules ("One command per shell call"). A refused push or merge stops the run with `needs-user`; after the merge, a refused cleanup command is a leftover listed in the close-out.
 
 ## 0. Commit and open the PR
 
 - On the default branch? Create a branch first, using a worktree if the primary checkout has someone else's changes.
-- You implement, so you run the local checks in your worktree: before each push every command under `checks` in `apm-flow config` and the tests related to the change, and the full `commands.test` before handing the PR to the maintainer. The PR body lists each check and test command you ran with its result and the head it ran on. Never run `apm-flow ci` (maintainer-only); GitHub CI judges on the PR as well. Follow the repository's own release steps (e.g. asset version bumps) from its `AGENTS.md`.
+- Run the local checks as apm-work-issue's "Local tests" rule says, and follow the repository's own release steps (e.g. asset version bumps) from its `AGENTS.md`.
 - After every push, CI runs on the PR. A failed check is fixed like a review finding: read it with `gh pr checks <n>` and `gh run view <run id> --log-failed`, fix the cause, commit and push. Never weaken or skip a check to make it pass.
 - The PR body has four parts: what users will notice, how it works, how far it is verified (the local checks with their head, CI on the PR, a real environment), and known limits. Reuse the existing PR if there is one.
-- Open it with its human reviewer, the first entry of `maintainers` in `apm-flow config`: `gh pr create … --reviewer <login>` (with `--draft` too). Check GitHub recorded it with `gh pr view <pr> --json author,reviewRequests`; if not, request it with `gh api -X POST repos/{owner}/{repo}/pulls/<pr>/requested_reviewers -f 'reviewers[]=<login>'`. GitHub refuses the PR's own author as reviewer: when you are signed in as that maintainer, leave it out and say so in the PR body. Put any other refusal's exact message in the PR body.
+- Open it with its human reviewer as apm-work-issue's "The reviewer is set when the PR is created" rule says.
 
 ## 1. Round one: self-review with ponytail-review
 
