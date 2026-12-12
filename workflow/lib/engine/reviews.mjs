@@ -53,6 +53,24 @@ export function retryReviewers(dir, pr, by, now = Date.now()) {
   clearStall(dir, stallKeyOf(pr), now, `retry by ${by}`);
   return missing.length;
 }
+// The slot of PR `pr` that waits on reviewer run `run`'s subscription: { slot, state } where state is `waiting`, `parking`
+// (its run reported the subscription and reviewStep has not parked the slot yet) or `gone` (approved, returned, missing or
+// resumed since), or null when no slot names that run.
+export function waitingSlot(dir, pr, run) {
+  const slot = readReview(dir, pr)?.slots.find((s) => s.run === run);
+  if (!slot) return null;
+  return { slot, state: slot.status === "waiting" ? "waiting" : ["queued", "running"].includes(slot.status) ? "parking" : "gone" };
+}
+
+// The subscription held: the waiting slot of reviewer run `run` goes back to pending, to review `head` with `note`.
+export function resumeSlot(dir, pr, run, { head, note }) {
+  const rec = readReview(dir, pr);
+  const slot = rec?.slots.find((s) => s.run === run && s.status === "waiting");
+  if (!slot) return false;
+  Object.assign(slot, { status: "pending", wait: null, head: head ?? null, note });
+  writeReview(dir, rec);
+  return true;
+}
 const causeOf = (pr, slot) => `review:pr-${pr}:${slot.i}:${slot.attempts}`;
 
 // A reviewer job dropped from the queue before it started (a pause): its slot was already `running` and reviewStep waits
@@ -190,7 +208,7 @@ export async function reviewStep(engine, snap, runs = listRuns(engine.dir)) {
     let changed = false;
     // Follow each slot's run.
     for (const slot of rec.slots) {
-      if (DONE_SLOT.includes(slot.status) || slot.status === "missing") continue;
+      if (DONE_SLOT.includes(slot.status) || slot.status === "missing" || slot.status === "waiting") continue;
       if (slot.status === "queued" || slot.status === "running") {
         const run = runs.filter((r) => r.role === "reviewer" && r.startedBy?.cause === causeOf(rec.pr, slot)).at(-1);
         if (!run) {
@@ -210,7 +228,11 @@ export async function reviewStep(engine, snap, runs = listRuns(engine.dir)) {
           slot.attempts += 1;
           slot.status = slot.attempts >= (slot.budget ?? REVIEWER_ATTEMPTS) ? "missing" : "pending";
           changed = true;
-          if (slot.status === "missing") {
+          if (res?.status === "failed" && res.subscribe) {
+            // The reviewer subscribed: no stall and no missing slot. waitStep (waits.mjs) puts it back to pending when the
+            // signal holds; until then the reviewer gate stays closed (a waiting slot is not done).
+            Object.assign(slot, { status: "waiting", run: run.run, budget: slot.attempts + REVIEWER_ATTEMPTS, wait: { signal: res.subscribe.signal, target: res.subscribe.target ?? null } });
+          } else if (slot.status === "missing") {
             recordStall(dir, { key: stallKeyOf(rec.pr), kind: "reviewer", issue: rec.issue, pr: rec.pr, run: run.run, provider: slot.providers.at(-1) ?? null, model: run.model ?? null, reason: `reviewer "${slot.focus}" did not report (run ${run.run} ${run.state}${res?.status === "failed" ? `: ${res.summary || "failed"}` : ""} on ${slot.providers.join(", ")})${evidenceText(run)}; approve the current head to skip it` }, now);
             out.stalled.push(rec.pr);
           }
@@ -224,7 +246,10 @@ export async function reviewStep(engine, snap, runs = listRuns(engine.dir)) {
         const provider = pickProvider(config, slot, binding?.provider ?? null);
         slot.providers = [...new Set([...(slot.providers || []), ...(provider ? [provider] : [])])];
         slot.status = "queued"; // running once its run exists
-        out.jobs.push({ role: "reviewer", issue: rec.issue, pr: rec.pr, cause: causeOf(rec.pr, slot), attempt: slot.attempts + 1, review: { focus: slot.focus, paths: slot.paths, head: rec.h0, slot: slot.i }, ...(provider ? { provider } : {}) });
+        // A slot resumed from a wait reviews the PR's head as it was then (slot.head) and tells the reviewer why it runs again.
+        out.jobs.push({ role: "reviewer", issue: rec.issue, pr: rec.pr, cause: causeOf(rec.pr, slot), attempt: slot.attempts + 1, review: { focus: slot.focus, paths: slot.paths, head: slot.head ?? rec.h0, slot: slot.i }, ...(slot.note ? { note: slot.note } : {}), ...(provider ? { provider } : {}) });
+        delete slot.head;
+        delete slot.note;
         changed = true;
       }
     }
@@ -235,7 +260,7 @@ export async function reviewStep(engine, snap, runs = listRuns(engine.dir)) {
       for (const slot of open) {
         const run = runs.find((r) => r.run === slot.run && LIVE.includes(r.state));
         if (run) await cancelRun(engine, run, `the maintainer ${approval.by} approved the head, skipping the reviewer`);
-        Object.assign(slot, { status: "skipped", by: approval.by });
+        Object.assign(slot, { status: "skipped", by: approval.by, wait: null });
       }
       out.jobs = out.jobs.filter((j) => j.pr !== rec.pr);
       rec.released = { by: approval.by, at: approval.at, head: approval.sha };

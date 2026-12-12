@@ -345,6 +345,7 @@ export function pendingReviewJobs(engine, snap, runs, pending = []) {
     const inReview = names(pr).includes("PendingReview") || (issue && names(issue).includes("PendingReview")) || (linked && names(linked).includes("PendingReview"));
     if (!inReview && !(linked && latestApproval(pr, engine.config))) continue;
     const mine = runs.filter((r) => r.role === "verifier" && r.ref?.pr === pr.number);
+    if (mine.some((r) => r.wait)) continue; // a verifier subscribed (waits.mjs): it starts again when its signal holds
     if (mine.some((r) => [...ACTIVE_STATES, ...OPEN_STATES].includes(r.state))) continue;
     if (mine.some((r) => r.result?.head === pr.headRefOid && COMPLETED.includes(r.result.status))) continue;
     if (pending.some((j) => j.role === "verifier" && j.pr === pr.number)) continue;

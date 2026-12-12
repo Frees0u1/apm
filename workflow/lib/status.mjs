@@ -124,7 +124,7 @@ export function summarize(s, { queue = null, paused = [], decisions = [], waits 
     // Paused work is Blocked on GitHub, but it waits for a resume, not an answer: listed apart.
     blocked: s.blocked.filter((b) => !b.signal && !b.reply && !pausedIssues.has(b.number) && !waiting.has(b.number)).map((b) => ({ number: b.number, title: b.title, buried: b.buried })),
     pausedWork: paused,
-    waitingOn: waits.flatMap((w) => { const sub = subscriptionOf(w.wait); return sub ? [{ issue: w.issue, signal: sub.signal, target: sub.target, why: sub.why ?? "" }] : []; }),
+    waitingOn: waits.flatMap((w) => { const sub = subscriptionOf(w.wait); return sub ? [{ role: w.role ?? "implementer", issue: w.issue ?? null, pr: w.pr ?? null, signal: sub.signal, target: sub.target, why: sub.why ?? "" }] : []; }),
     unanswered: s.unanswered.filter((u) => !waiting.has(u.number)),
     decisions: cards,
     overseerMode,
@@ -149,7 +149,7 @@ export function formatSummary(sum) {
   if (sum.overseerMode === "off") lines.push("Overseer     off: decisions wait for you");
   else if (sum.overseerMode === "recommend") lines.push("Overseer     recommend only");
   if (sum.pausedWork?.length) lines.push(`Paused work  ${list(sum.pausedWork, (p) => `issue #${p.issue}${p.pr ? ` (PR #${p.pr})` : ""} by ${p.by} at ${String(p.at).slice(0, 16)}: ${p.reason}`)}`);
-  if (sum.waitingOn?.length) lines.push(`Waiting on   ${list(sum.waitingOn, (w) => `issue #${w.issue} (waiting on ${subscriptionText(w)})`)}`);
+  if (sum.waitingOn?.length) lines.push(`Waiting on   ${list(sum.waitingOn, (w) => `${w.role && w.role !== "implementer" ? `${w.role} of ` : ""}${w.role === "implementer" || !w.pr ? `issue #${w.issue}` : `PR #${w.pr}`} (waiting on ${subscriptionText(w)})`)}`);
   if (sum.unanswered.length) lines.push(`Unanswered  ${list(sum.unanswered, (u) => `issue #${u.number} (${u.at.slice(0, 16)})`)}`);
   lines.push(`Ready        ${sum.readyQueue}${sum.nextUp[0] ? ` (next: issue #${sum.nextUp[0].number} ${sum.nextUp[0].title})` : ""}`);
   if (sum.dependencyWait.length) lines.push(`Waiting on dependencies  ${sum.dependencyWait.map((n) => `#${n}`).join(", ")}`);

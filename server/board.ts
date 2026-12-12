@@ -255,6 +255,7 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
           binding: issue !== undefined ? engine.bindings.get(issue) ?? null : null,
           stall: engine.stalls.find((s) => (issue !== undefined && s.issue === issue) || s.pr === p.number) ?? null,
           review: engine.reviews.get(p.number) ?? null,
+          runWaits: engine.runWaits.get(p.number) ?? [],
           planned: planItems ? planItems.some((c) => c.body.includes("<!-- apm:plan")) : null,
         });
       })(),

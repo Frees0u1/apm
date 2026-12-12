@@ -13,9 +13,13 @@
 import { readIssue } from "./cleanup.mjs";
 import { listBindings, resumeWait } from "./implementers.mjs";
 import { ciState } from "./snapshot.mjs";
+import { SUBSCRIBE_ROLES } from "../report.mjs";
+import { resumeSlot, waitingSlot } from "./reviews.mjs";
+import { listRuns, updateRun } from "./runs.mjs";
 import { retryStall } from "./stalled.mjs";
 import { readStalls } from "./stalls.mjs";
 import { appendEvent } from "./store.mjs";
+import { enqueueJobs } from "./tick.mjs";
 import { subscriptionOf, subscriptionText } from "./subscription.mjs";
 
 const short = (sha) => (sha ? String(sha).slice(0, 7) : "?");
@@ -90,10 +94,76 @@ async function holds(engine, snap, sub) {
   }
 }
 
-// Resumes every binding whose subscription holds. Returns [{ issue, signal, target, text }]. A dry run writes nothing.
+// The run patch for the wait a failed planner, reviewer or verifier report subscribes to: { wait: { signal, target, since,
+// by, why } }, or {} when it subscribes to nothing. route() stores it on the run instead of a stall.
+export function waitPatch(run, res, now) {
+  if (res.status !== "failed" || !SUBSCRIBE_ROLES.includes(run.role) || !res.subscribe) return {};
+  return { wait: { signal: res.subscribe.signal, target: res.subscribe.target ?? null, since: new Date(now).toISOString(), by: run.role, why: res.summary ?? "" } };
+}
+
+// Everything that waits on a subscription now, for `apm-flow status`: [{ role, issue, pr, wait }] of the implementer
+// bindings and of the planner, reviewer and verifier runs.
+export function listWaits(dir) {
+  return [
+    ...listBindings(dir).filter((b) => b.wait).map((b) => ({ role: "implementer", issue: b.issue, pr: b.pr ?? null, wait: b.wait })),
+    ...listRuns(dir).filter((r) => r.wait && SUBSCRIBE_ROLES.includes(r.role)).map((r) => ({ role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, wait: r.wait })),
+  ];
+}
+
+// Why a planner, reviewer or verifier run's wait is over without its signal: its issue (planner) or PR (reviewer,
+// verifier) is no longer open, a newer run of the role on the same target exists, or its reviewer slot was settled
+// otherwise (a maintainer's approval skipped it). Null while it still waits.
+function dropReason(engine, snap, r, runs) {
+  const { issue, pr } = r.ref ?? {};
+  if (r.role === "planner" ? !snap.issues.some((i) => i.number === issue) : !snap.prs.some((p) => p.number === pr)) return `its ${r.role === "planner" ? "issue" : "PR"} is closed`;
+  if (r.role === "reviewer") {
+    const slot = waitingSlot(engine.dir, pr, r.run);
+    if (!slot || slot.state === "parking") return null;
+    return slot.state === "gone" ? "its reviewer slot was settled" : null;
+  }
+  const newer = runs.some((x) => x.role === r.role && x.run !== r.run && (r.role === "planner" ? x.ref?.issue === issue : x.ref?.pr === pr) && String(x.times?.admitted) > String(r.times?.admitted));
+  return newer ? `a newer ${r.role} run exists` : null;
+}
+
+// Runs of a planner, reviewer or verifier that carry a wait (a failed report's `subscribe`, or a decision option's): one
+// whose signal holds is cleared and the role starts again once, with a note naming the signal. Pushes onto `out`.
+async function runWaitStep(engine, snap, out) {
+  const runs = listRuns(engine.dir);
+  for (const r of runs.filter((x) => x.wait && SUBSCRIBE_ROLES.includes(x.role))) {
+    const sub = subscriptionOf(r.wait);
+    if (!sub) continue;
+    const { issue = null, pr = null } = r.ref ?? {};
+    const dropped = dropReason(engine, snap, r, runs);
+    if (dropped) {
+      if (engine.dryRun) continue;
+      let mine = false;
+      updateRun(engine.dir, r.run, (cur) => (cur.wait?.since === r.wait.since ? ((mine = true), { wait: null }) : null), engine.now());
+      if (mine) appendEvent(engine.dir, { kind: "run.wait.dropped", run: r.run, role: r.role, signal: sub.signal, target: sub.target, reason: dropped }, engine.now());
+      continue;
+    }
+    if (r.role === "reviewer" && waitingSlot(engine.dir, pr, r.run)?.state !== "waiting") continue;
+    if (snap.at && sub.since && Date.parse(sub.since) > Date.parse(snap.at)) continue;
+    const text = await holds(engine, snap, sub);
+    if (!text) continue;
+    out.push({ role: r.role, issue, pr, signal: sub.signal, target: sub.target, text });
+    if (engine.dryRun) continue;
+    // One edit ends the wait, and only for the wait this check read; the job it queues is keyed by the run's next attempt.
+    let mine = false;
+    updateRun(engine.dir, r.run, (cur) => (cur.wait?.since === r.wait.since ? ((mine = true), { wait: null }) : null), engine.now());
+    if (!mine) continue;
+    const note = `${text} Your wait on ${subscriptionText(sub)}${sub.why ? ` (${sub.why})` : ""} is over: continue from the current GitHub state.`;
+    appendEvent(engine.dir, { kind: "run.wait.fired", run: r.run, role: r.role, signal: sub.signal, target: sub.target }, engine.now());
+    if (r.role === "reviewer") resumeSlot(engine.dir, pr, r.run, { head: snap.prs.find((p) => p.number === pr)?.headRefOid ?? null, note });
+    else enqueueJobs(engine.dir, [{ role: r.role, issue, pr, phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: `wait:${r.run}:${sub.since}`, note }], engine.now());
+  }
+}
+
+// Resumes every binding and every planner, reviewer and verifier run whose subscription holds. Returns [{ issue, signal,
+// target, text }] (a run's entry also names its role and pr). A dry run writes nothing.
 export async function waitStep(engine, snap) {
   if (!snap) return [];
   const out = [];
+  await runWaitStep(engine, snap, out);
   for (const b of listBindings(engine.dir)) {
     const sub = subscriptionOf(b.wait);
     if (!sub) continue;

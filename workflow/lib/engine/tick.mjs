@@ -46,7 +46,7 @@ import { planJobs, sizeFromPlans } from "./planning.mjs";
 import { reviewStep } from "./reviews.mjs";
 import { applyDecision, openStallDecisions } from "./stalled.mjs";
 import { recordStall } from "./stalls.mjs";
-import { holdReleaseStep, stallRecheck, stallReplies, waitStep } from "./stall-lift.mjs";
+import { holdReleaseStep, waitPatch, stallRecheck, stallReplies, waitStep } from "./stall-lift.mjs";
 import { isSplit, planState } from "../plan.mjs";
 import { briefOverseer, brokerOverseer, findOverseer } from "./overseer.mjs";
 import { updateWatch } from "./watch.mjs";
@@ -429,10 +429,10 @@ export function route(engine, runs) {
         stallBinding(engine.dir, bound, `the implementer reported failed (run ${r.run}): ${res.summary || "no summary"}`, now, { run: r.run });
         next = "stall";
       } else if (rt.next === "retry" && r.role !== "reviewer") {
-        next = retryOrStall(engine, r, `reported failed: ${res.summary || "no summary"}`, jobs, now);
+        next = res.subscribe ? "wait" : retryOrStall(engine, r, `reported failed: ${res.summary || "no summary"}`, jobs, now);
       }
-      if (r.state === "published") transition(engine.dir, r.run, "recorded", { routed: { at: new Date(now).toISOString(), next } }, now);
-      else updateRun(engine.dir, r.run, { routed: { at: new Date(now).toISOString(), next } }, now);
+      const done = { routed: { at: new Date(now).toISOString(), next }, ...waitPatch(r, res, now) };
+      if (r.state === "published") transition(engine.dir, r.run, "recorded", done, now); else updateRun(engine.dir, r.run, done, now);
       routed.push({ run: r.run, next });
     } else if (["lost", "no_report", "failed"].includes(r.state)) {
       const what = r.state === "lost" ? `was lost (${r.note || "its agent is gone and no end was seen"})` : r.state === "failed" ? `failed to start (${r.note || "no detail"})` : `ended without a report (${r.note || "checked the last turn"})`;

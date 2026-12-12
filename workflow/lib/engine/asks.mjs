@@ -8,8 +8,8 @@
 //                    Reply answers lift that Blocked although the engine did not set it)
 //   askStep          a tick step, after the drop step. For every answered card: post the `<!-- apm:decision -->`
 //                    comment, give the work up on `drop`, else lift the Blocked label the engine set (back to the prior
-//                    state) and wake the worker once; an implementer's option with a `subscribe` registers that wait on
-//                    the binding instead (waitStep resumes it). Each sub-step is recorded on the decision (markStep) when done,
+//                    state) and wake the worker once; an option with a `subscribe` registers that wait instead (on the
+//                    implementer's binding, or on the asking planner's or verifier's run; waitStep resumes it). Each sub-step is recorded on the decision (markStep) when done,
 //                    so a retry after a failure repeats none. A plain maintainer reply (after the asking turn started: the
 //                    same reference as the reply wake-up in stall-lift.mjs), a closed issue, or a newer report of a
 //                    worker on the issue (settleAsks) dismisses an open card.
@@ -22,7 +22,7 @@ import { enqueueJobs } from "./tick.mjs";
 import { editMerge, mergerOf } from "./merge.mjs";
 import { postEvent, readBinding, setWait } from "./implementers.mjs";
 import { subscriptionText } from "./subscription.mjs";
-import { readRun } from "./runs.mjs";
+import { readRun, updateRun } from "./runs.mjs";
 import { appendEvent } from "./store.mjs";
 
 const REPLY = "reply";
@@ -49,7 +49,7 @@ export function openAsk(engine, run, res, now = engine.now()) {
   const target = res.role === "verifier" ? (pr ? `pr-${pr}` : null) : issue ? `issue-${issue}` : null;
   if (!target) return null;
   const options = res.options?.length
-    ? res.options.map((o) => ({ id: o.id, label: o.label, effect: o.does, ...(o.subscribe && res.role === "implementer" ? { subscribe: { signal: o.subscribe.signal, target: o.subscribe.target ?? null } } : {}) }))
+    ? res.options.map((o) => ({ id: o.id, label: o.label, effect: o.does, ...(o.subscribe ? { subscribe: { signal: o.subscribe.signal, target: o.subscribe.target ?? null } } : {}) }))
     : [
       { id: REPLY, label: "Reply", needsNote: true, effect: res.role === "verifier" ? "your answer (the note) is posted on the PR and the verifier runs again" : "your answer (the note) is posted on the issue and the worker goes on with it" },
       { id: DROP, label: "Give up", effect: res.role === "verifier" ? "the PR is given up: its runs stop and it closes" : "the work is given up: its runs stop, its PR closes and the issue goes back to Triage" },
@@ -121,7 +121,7 @@ export function dismissAsks(engine, snap, now = engine.now()) {
 const wording = (d, o) => {
   const by = d.answer.by || "the maintainer";
   const note = d.answer.note ? `\n\n> ${String(d.answer.note).trim().replace(/\n/g, "\n> ")}` : "";
-  const waits = o.subscribe && d.context?.role === "implementer" ? ` The work waits on ${subscriptionText(o.subscribe)}.` : "";
+  const waits = o.subscribe ? ` The work waits on ${subscriptionText(o.subscribe)}.` : "";
   return `${marker("decision")}\nMaintainer decision ${d.id} (by ${by}): ${o.label}${o.effect ? ` — ${o.effect}` : ""}.${waits}${note}\n`;
 };
 
@@ -188,7 +188,19 @@ export async function askStep(engine, snap) {
         }
         markStep(engine.dir, d.id, "unblock", now);
       }
-      if (o.subscribe && ctx.role === "implementer" && readBinding(engine.dir, issue)) {
+      if (o.subscribe && (ctx.role === "planner" || ctx.role === "verifier") && d.run && readRun(engine.dir, d.run)) {
+        // A planner's or verifier's option names a wait: it goes on the asking run (waits.mjs starts the role again when the
+        // signal holds), and no planner or verifier is started now. The run remembers the decision, so a retry registers
+        // nothing twice, even after the wait fired.
+        if (!done.has("subscribe")) {
+          updateRun(engine.dir, d.run, (cur) => (cur.waitDecisions?.includes(d.id) ? null : {
+            wait: { signal: o.subscribe.signal, target: o.subscribe.target ?? null, since: new Date(now).toISOString(), by: "maintainer", decision: d.id, why: `decision ${d.id}: ${o.label}${d.answer.note ? `; note: ${d.answer.note}` : ""}` },
+            waitDecisions: [...(cur.waitDecisions ?? []), d.id],
+          }), now);
+          markStep(engine.dir, d.id, "subscribe", now);
+          markStep(engine.dir, d.id, "wake", now);
+        }
+      } else if (o.subscribe && ctx.role === "implementer" && readBinding(engine.dir, issue)) {
         // The option names a wait: register it instead of waking the implementer (a maintainer event would clear it at
         // once). waitStep resumes the implementer when the signal holds. The wait's history entry names the decision, so
         // a retry after a crash between setWait and the mark does not register it again (the first may even have

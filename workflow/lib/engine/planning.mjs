@@ -57,7 +57,7 @@ export function planJobs(engine, snap, runsList = listRuns(engine.dir), queued =
     const st = planState(i, config);
     if (st.ok) continue;
     const since = st.since ? Date.parse(st.since) : -Infinity;
-    if (runsList.some((r) => r.role === "planner" && r.ref?.issue === i.number && !(Date.parse(r.times?.admitted) < since))) continue;
+    if (runsList.some((r) => r.role === "planner" && r.ref?.issue === i.number && (r.wait || !(Date.parse(r.times?.admitted) < since)))) continue;
     jobs.push({ role: "planner", issue: i.number, phase: "plan", issueType: typeOf(i), cause: `plan:${st.state}@${st.since ?? "-"}` });
     room--;
   }
