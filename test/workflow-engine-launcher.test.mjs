@@ -57,6 +57,7 @@ test("launcher: the prompt names the role's work and carries the report contract
   assert.match(p, /"run": "run-1", "role": "implementer", "issue": 12, "pr": null/);
   assert.match(p, /Do not post your report on GitHub/);
   assert.ok(p.includes(JSON.stringify(reportSchema())));
+  assert.match(p, /needs-user report.*Do not also open a native question/);
   const v = rolePrompt({ role: "verifier", issue: 12, pr: 30 }, "run-2", config);
   assert.ok(v.startsWith(verifierRules().split("\n")[0]));
   assert.match(v, /Verify PR #30 \(issue #12\)/);
