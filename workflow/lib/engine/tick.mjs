@@ -51,7 +51,7 @@ import { briefOverseer, brokerOverseer, findOverseer } from "./overseer.mjs";
 import { updateWatch } from "./watch.mjs";
 import { upgradeState } from "./upgrade.mjs";
 import { dropStep } from "./drop.mjs";
-import { askStep, authorizedMaintainer, openAsk } from "./asks.mjs";
+import { askStep, authorizedMaintainer, settleAsks } from "./asks.mjs";
 import { workStep } from "./work.mjs";
 import { reconcileQuotaBlockedIssues } from "../ops.mjs";
 import { brokerRequests } from "./permissions.mjs";
@@ -413,7 +413,7 @@ export function route(engine, runs) {
         const issue = r.ref?.issue ?? res.issue ?? (pr ? listBindings(engine.dir).find((b) => b.pr === pr)?.issue : null);
         if (issue) settleHandover(engine.dir, issue, res.head, now);
       }
-      if (res.status === "needs-user") openAsk(engine, r, res, now);
+      settleAsks(engine, r, res, now);
       if (rt.next === "verify" && r.ref?.pr) jobs.push({ role: "verifier", issue: r.ref.issue, pr: r.ref.pr, cause: r.run });
       else if (rt.next === "verify" && res.pr) jobs.push({ role: "verifier", issue: r.ref?.issue ?? res.issue, pr: res.pr, cause: r.run });
       else if (rt.next === "implementer" && (r.ref?.pr || res.pr) && (r.ref?.issue ?? res.issue)) { // no issue: outside APM, nobody is bound to the PR

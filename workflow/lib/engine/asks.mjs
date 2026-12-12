@@ -5,15 +5,17 @@
 //   askStep          a tick step, after the drop step. For every answered card: post the `<!-- apm:decision -->`
 //                    comment, give the work up on `drop`, else lift the Blocked label the engine set (back to the prior
 //                    state) and wake the worker once. Each sub-step is recorded on the decision (markStep) when done,
-//                    so a retry after a failure repeats none. A plain maintainer reply, or a closed issue, dismisses
-//                    an open card.
+//                    so a retry after a failure repeats none. A plain maintainer reply (after the asking turn started: the
+//                    same reference as the reply wake-up in stall-lift.mjs), a closed issue, or a newer report of a
+//                    worker on the issue (settleAsks) dismisses an open card.
 import { isMaintainer, isSignalItem, marker, STATES } from "../protocol.mjs";
 import { pausedWork } from "../config/runtime.mjs";
 import { signalOpts } from "../status.mjs";
-import { allDecisions, dismissDecisions, markApplied, markStep, recommend, requestDecision } from "./decisions.mjs";
+import { allDecisions, dismissDecisions, markApplied, markStep, openDecisions, recommend, requestDecision } from "./decisions.mjs";
 import { requestDrop } from "./drop.mjs";
 import { mergerOf } from "./merge.mjs";
 import { postEvent, readBinding } from "./implementers.mjs";
+import { readRun } from "./runs.mjs";
 import { appendEvent } from "./store.mjs";
 
 const REPLY = "reply";
@@ -42,17 +44,41 @@ export function openAsk(engine, run, res, now = engine.now()) {
       { id: REPLY, label: "Reply", needsNote: true, effect: "your answer (the note) is posted on the issue and the worker goes on with it" },
       { id: DROP, label: "Give up", effect: "the work is given up: its runs stop, its PR closes and the issue goes back to Triage" },
     ];
-  const priorState = run.delivery?.published?.priorState ?? null;
+  // What the publisher recorded when it set Blocked for this report. When Blocked was already there (an earlier,
+  // unanswered card is open for the issue), this card carries on that card's record: it supersedes it.
+  const published = run.delivery?.published ?? {};
+  const earlier = openDecisions(engine.dir).find((d) => isAsk(d) && d.target === `issue-${issue}`)?.context ?? {};
+  const priorState = published.priorState ?? earlier.priorState ?? null;
+  const engineBlocked = published.engineBlocked === true || earlier.engineBlocked === true;
   const { decision, created } = requestDecision(engine.dir, {
     kind: "ask", key: `ask:${run.run}`, target: `issue-${issue}`, ref: { issue, pr }, run: run.run, maintainerOnly: true,
-    question: res.needs, options, context: { role: res.role, run: run.run, issue, pr, priorState },
+    question: res.needs, options, context: { role: res.role, run: run.run, issue, pr, priorState, engineBlocked },
   }, now);
   if (created && res.recommend) recommend(engine.dir, decision.id, res.recommend, { why: `the ${res.role} recommends it`, by: res.role, now });
   return decision;
 }
 
-// Dismisses the open cards whose issue is closed, or on which a maintainer has spoken since the card opened (the
-// plain reply is the answer: it wakes the worker itself, so the card must not be answered a second time).
+// route() calls it for every routed report of an implementer or planner: a needs-user opens its card; any other
+// report on the issue means the worker went on, so the open cards of its earlier runs are dismissed (answering one
+// later would wake a second turn on a question that is settled).
+export function settleAsks(engine, run, res, now = engine.now()) {
+  if (res.status === "needs-user") return openAsk(engine, run, res, now);
+  const issue = run.ref?.issue ?? res.issue ?? null;
+  if (!issue || !ASKERS.includes(res.role)) return null;
+  dismissDecisions(engine.dir, (d) => isAsk(d) && d.target === `issue-${issue}` && d.run !== run.run, "a newer report came on the issue", now);
+  return null;
+}
+
+// When the asking turn started: the reference of the reply wake-up (stall-lift.mjs). A reply after it has already
+// woken the worker, even when it is older than the card (the card opens when the engine routes the report).
+const askedAt = (engine, d) => {
+  const b = d.ref?.issue ? readBinding(engine.dir, d.ref.issue) : null;
+  const turn = [...(b?.history ?? [])].reverse().find((h) => h.what === "turn" && h.run === d.run);
+  return turn?.at ?? readRun(engine.dir, d.run)?.times?.started ?? d.at;
+};
+
+// Dismisses the open cards whose issue is closed, or on which a maintainer has spoken since the asking turn started
+// (the plain reply is the answer: it wakes the worker itself, so the card must not be answered a second time).
 export function dismissAsks(engine, snap, now = engine.now()) {
   if (!snap) return [];
   const opts = signalOpts(engine.config);
@@ -60,7 +86,8 @@ export function dismissAsks(engine, snap, now = engine.now()) {
     const issue = snap.issues.find((i) => i.number === d.ref?.issue);
     const pr = d.ref?.pr ? snap.prs.find((p) => p.number === d.ref.pr) : null;
     const items = [...(issue?.items || []), ...(pr?.comments || []), ...(pr?.reviewItems || [])];
-    return items.some((i) => isSignalItem(i, opts) && Date.parse(i.at) > Date.parse(d.at));
+    const since = Date.parse(askedAt(engine, d));
+    return items.some((i) => isSignalItem(i, opts) && Date.parse(i.at) > since);
   };
   const closed = dismissDecisions(engine.dir, (d) => isAsk(d) && !snap.issues.some((i) => i.number === d.ref?.issue), "the issue closed", now);
   const spoke = dismissDecisions(engine.dir, (d) => isAsk(d) && replied(d), "the maintainer replied on GitHub", now);
@@ -75,11 +102,11 @@ const wording = (d, o) => {
 
 const answerText = (d, o) => `The maintainer answered your question (decision ${d.id}): ${o.label}${d.answer.note ? `. Their note: ${d.answer.note}` : ""}. Read the decision comment on GitHub and continue from there.`;
 
-// Whether the Blocked on this issue is one the engine set: every blocker note carries the engine marker.
-function engineBlocked(items) {
-  const notes = items.filter((c) => MANUAL_BLOCKED.test(c.body || ""));
-  return notes.some((c) => ENGINE_BLOCKED.test(c.body || "")) && notes.every((c) => ENGINE_BLOCKED.test(c.body || ""));
-}
+// Whether the Blocked on this issue is still the one the engine set for the card: the publisher recorded it (the
+// comment may have failed), and no blocker note a person wrote came after the card opened.
+const engineBlocked = (d, items) =>
+  d.context?.engineBlocked === true &&
+  !items.some((c) => MANUAL_BLOCKED.test(c.body || "") && !ENGINE_BLOCKED.test(c.body || "") && Date.parse(c.at) > Date.parse(d.at));
 
 // Carries out the answers. Returns the jobs to start (a planner woken by an answer).
 export async function askStep(engine, snap) {
@@ -88,7 +115,11 @@ export async function askStep(engine, snap) {
   dismissAsks(engine, snap);
   for (const d of allDecisions(engine.dir).filter((x) => isAsk(x) && x.status === "answered")) {
     const now = engine.now();
-    // An answer that is not a maintainer's never reaches here: applyDecision marks it rejected-unauthorized.
+    // Checked here too, not only by applyDecision in route(): a tick whose route step failed still runs this step.
+    if (!authorizedMaintainer(engine, d.answer)) {
+      markApplied(engine.dir, d.id, "rejected-unauthorized", now);
+      continue;
+    }
     const o = d.options.find((x) => x.id === d.answer.option);
     if (!o) {
       markApplied(engine.dir, d.id, "ignored", now);
@@ -118,7 +149,7 @@ export async function askStep(engine, snap) {
         const i = gh.json("api", `repos/{owner}/{repo}/issues/${issue}`);
         const blocked = (i?.labels || []).some((l) => (l.name ?? l) === "Blocked");
         const paused = pausedWork(engine.store ?? null).some((p) => p.issue === issue);
-        if (i?.state === "open" && blocked && !paused && engineBlocked(gh.issueItems(issue))) {
+        if (i?.state === "open" && blocked && !paused && engineBlocked(d, gh.issueItems(issue))) {
           const prior = STATES.includes(ctx.priorState) && ctx.priorState !== "Blocked" ? ctx.priorState : null;
           gh.setState(issue, STATES, prior ?? engine.config?.board?.unblockTo ?? "PendingPick");
         }

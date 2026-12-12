@@ -2206,7 +2206,7 @@ function askGh({ blockedNotes = ["<!-- apm:blocked -->\n<!-- apm:engine-blocked 
   const wrote = { comments: [], states: [] };
   return {
     wrote,
-    issueItems: () => [...blockedNotes.map((body) => ({ body })), ...wrote.comments.map(([, body]) => ({ body }))],
+    issueItems: () => [...blockedNotes.map((n) => (typeof n === "string" ? { body: n } : n)), ...wrote.comments.map(([, body]) => ({ body }))],
     json: () => ({ state: "open", labels: labels.map((name) => ({ name })) }),
     comment: (n, body) => wrote.comments.push([n, body]),
     setState: (n, _states, label) => wrote.states.push([n, label]),
@@ -2215,7 +2215,8 @@ function askGh({ blockedNotes = ["<!-- apm:blocked -->\n<!-- apm:engine-blocked 
 const askReport = (run, extra = {}) => report({ role: "implementer", run, issue: 12, pr: null, status: "needs-user", next: "maintainer", needs: "Keep the field?", ...extra });
 const OPTS = [{ id: "A", label: "Keep it", does: "the field stays" }, { id: "B", label: "Drop it", does: "the field goes" }];
 const askEvents = (dir, id) => readEvents(dir).filter((e) => e.kind === "implementer.event" && e.key === `decision:${id}`).length;
-const ask = async (engine, role, run, extra = {}) => (await import("../workflow/lib/engine/asks.mjs")).openAsk(engine, { run, ref: { issue: 12 } }, { role, status: "needs-user", needs: "Which?", options: OPTS, issue: 12, ...extra }, engine.now());
+// A report the publisher set Blocked for (`published`), as route() sees the run.
+const ask = async (engine, role, run, extra = {}, published = { engineBlocked: true }) => (await import("../workflow/lib/engine/asks.mjs")).openAsk(engine, { run, ref: { issue: 12 }, delivery: { published } }, { role, status: "needs-user", needs: "Which?", options: OPTS, issue: 12, ...extra }, engine.now());
 
 test("an implementer's needs-user opens one maintainer-only ask with its options and recommendation (AC-1)", async (t) => {
   const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
@@ -2260,7 +2261,7 @@ test("an answer posts once, wakes the worker once and restores the engine's Bloc
   engine.mergeGh = gh;
   const first = (await tick(engine)).started[0].run;
   mem.finish(first, askReport(first, { options: OPTS }), new Date(engine.now()).toISOString());
-  runs.updateRun(dir, first, { delivery: { published: { priorState: "Working" } } }, engine.now());
+  runs.updateRun(dir, first, { delivery: { published: { priorState: "Working", engineBlocked: true } } }, engine.now());
   await tick(engine);
   const [d] = decisions.openDecisions(dir);
   assert.equal(d.context.priorState, "Working");
@@ -2296,6 +2297,7 @@ test("an answer that fails halfway is retried without repeating the steps alread
   engine.mergeGh = gh;
   const first = (await tick(engine)).started[0].run;
   mem.finish(first, askReport(first, { options: OPTS }), new Date(engine.now()).toISOString());
+  runs.updateRun(dir, first, { delivery: { published: { engineBlocked: true } } }, engine.now());
   await tick(engine);
   const [d] = decisions.openDecisions(dir);
   decisions.decide(dir, d.id, "A", { by: "alice" });
@@ -2314,12 +2316,14 @@ test("an answer that fails halfway is retried without repeating the steps alread
 
 test("a Blocked a person set, and paused work, keep Blocked after an answer (AC-3)", async (t) => {
   const { askStep } = await import("../workflow/lib/engine/asks.mjs");
-  for (const paused of [false, true]) {
+  // The publisher did not set it (it was Blocked already), a person's note came after the card, or the work is paused.
+  for (const how of ["not-set-by-engine", "newer-manual-note", "paused"]) {
     const { dir, engine } = setup(t, { issues: [issue(12, ["Blocked"])] });
-    const gh = askGh(paused ? {} : { blockedNotes: ["<!-- apm:blocked -->\n**Reason**\n\nmine\n"] });
+    const gh = askGh();
     engine.mergeGh = gh;
-    if (paused) engine.store = { runtime: () => [{ kind: "hold", paused: true, issue: 12 }] };
-    const d = await ask(engine, "implementer", "r1");
+    if (how === "paused") engine.store = { runtime: () => [{ kind: "hold", paused: true, issue: 12 }] };
+    const d = await ask(engine, "implementer", "r1", {}, how === "not-set-by-engine" ? {} : { engineBlocked: true });
+    if (how === "newer-manual-note") gh.issueItems = () => [{ body: "<!-- apm:blocked -->\nmine", at: new Date(Date.parse(d.at) + 5000).toISOString() }];
     decisions.decide(dir, d.id, "A", { by: "alice" });
     await askStep(engine, { issues: [issue(12, ["Blocked"])], prs: [] });
     assert.equal(gh.wrote.comments.length, 1);
@@ -2356,4 +2360,46 @@ test("a plain maintainer comment after the card opened, or a closed issue, dismi
   const e = await ask(engine, "implementer", "r2");
   assert.deepEqual(dismissAsks(engine, { issues: [], prs: [] }), [e.id], "a closed issue");
   assert.equal(userSignal([agentText], { maintainers: ["alice"], agents: ["claude"] }), null);
+});
+
+test("a reply made after the asking turn started but before the card opened dismisses the card (the reply already woke the worker)", async (t) => {
+  const { dismissAsks } = await import("../workflow/lib/engine/asks.mjs");
+  const { dir, engine } = setup(t, { issues: [issue(12, ["Blocked"])] });
+  const started = new Date(engine.now() - 60_000).toISOString();
+  runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, role: "implementer", phase: "implement", run: "r1" }, engine.now()), engine.now());
+  runs.updateRun(dir, "r1", { times: { started } }, engine.now());
+  const d = await ask(engine, "implementer", "r1");
+  const reply = { body: "use B", at: new Date(engine.now() - 30_000).toISOString(), login: "alice" };
+  assert.ok(Date.parse(reply.at) < Date.parse(d.at), "older than the card");
+  assert.deepEqual(dismissAsks(engine, { issues: [{ ...issue(12, ["Blocked"]), items: [reply] }], prs: [] }), [d.id]);
+});
+
+test("a card that supersedes an unanswered one keeps its prior state and engine-Blocked record (AC-2)", async (t) => {
+  const { dir, engine } = setup(t, { issues: [issue(12, ["Blocked"])] });
+  const a = await ask(engine, "implementer", "r1", {}, { priorState: "Working", engineBlocked: true });
+  const b = await ask(engine, "implementer", "r2", {}, {});
+  assert.equal(decisions.readDecision(dir, a.id).status, "superseded");
+  assert.deepEqual([b.context.priorState, b.context.engineBlocked], ["Working", true]);
+});
+
+test("a later report on the issue (the worker went on) dismisses the earlier run's open card", async (t) => {
+  const { settleAsks } = await import("../workflow/lib/engine/asks.mjs");
+  const { dir, engine } = setup(t, { issues: [issue(12, ["Blocked"])] });
+  const d = await ask(engine, "implementer", "r1");
+  settleAsks(engine, { run: "r1", ref: { issue: 12 } }, { role: "implementer", status: "needs-user", needs: "Which?", options: OPTS, issue: 12 }, engine.now());
+  assert.equal(decisions.readDecision(dir, d.id).status, "open", "its own run's report keeps its card");
+  settleAsks(engine, { run: "r2", ref: { issue: 12, pr: 55 } }, { role: "implementer", status: "awaiting-approval", issue: 12, pr: 55 }, engine.now());
+  assert.equal(decisions.readDecision(dir, d.id).status, "dismissed");
+});
+
+test("askStep carries out no answer a maintainer did not give, even when route did not reject it", async (t) => {
+  const { askStep } = await import("../workflow/lib/engine/asks.mjs");
+  const { dir, engine } = setup(t, { issues: [issue(12, ["Blocked"])] });
+  const gh = askGh();
+  engine.mergeGh = gh;
+  const d = await ask(engine, "implementer", "r1");
+  decisions.decide(dir, d.id, "A", { by: "mallory" });
+  await askStep(engine, { issues: [issue(12, ["Blocked"])], prs: [] });
+  assert.equal(decisions.readDecision(dir, d.id).answer.applied.what, "rejected-unauthorized");
+  assert.deepEqual([gh.wrote.comments, gh.wrote.states, askEvents(dir, d.id)], [[], [], 0]);
 });
