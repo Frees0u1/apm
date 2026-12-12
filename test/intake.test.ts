@@ -131,6 +131,7 @@ function setup(opts: { modes?: Record<string, { id: string; colorTier?: string }
   };
   let now = Date.parse("2026-12-04T10:00:00Z");
   const discarded: string[] = [];
+  const hooks: { duringSweep?: () => Promise<void> } = {};
   const releaseLeft = new Map<string, string[]>();
   const sweeps: { live: string[]; busy: string[] }[] = [];
   const sweepLeft = new Map<string, string[]>();
@@ -144,7 +145,7 @@ function setup(opts: { modes?: Record<string, { id: string; colorTier?: string }
     notify: async (n) => { notes.push(n); return { status: "sent" }; },
     scratch: async (id) => `/tmp/apm-requests/${id}`,
     release: async (id) => { discarded.push(id); stored.delete(id); return releaseLeft.get(id) ?? []; },
-    sweep: async (live, busy) => { sweeps.push({ live: ["req-0001-abcd", "stray"].filter(live), busy }); return sweepLeft; },
+    sweep: async (live, busy) => { await hooks.duringSweep?.(); sweeps.push({ live: ["req-0001-abcd", "req-0002-abcd", "stray"].filter(live), busy }); return sweepLeft; },
     saveImages: async (id, images) => { stored.set(id, images); },
     loadImages: async (id) => stored.get(id) ?? [],
     dropImages: async (id) => { stored.delete(id); },
@@ -154,7 +155,7 @@ function setup(opts: { modes?: Record<string, { id: string; colorTier?: string }
   const intake = createIntake(deps);
   const drain = async () => { while (intake.inflight.size) await Promise.all([...intake.inflight.values()]); };
   const paseo = api as never;
-  return { intake, paseo, agents, created, calls, notes, issues, drain, discarded, releaseLeft, sweeps, sweepLeft, stored, flags, tick: (ms: number) => { now += ms; } };
+  return { intake, paseo, agents, created, calls, notes, issues, drain, hooks, discarded, releaseLeft, sweeps, sweepLeft, stored, flags, tick: (ms: number) => { now += ms; } };
 }
 
 const ID = "req-0001-abcd";
@@ -558,6 +559,7 @@ test("round 3: the marker lookup allows for a fast local clock; a failed listing
   s.tick(REQUEST_TTL_MS * 2);
   s.agent.updatedAt = new Date(0).toISOString();
   await s.intake.reconcile(s.paseo);
+  await s.drain();
   assert.equal(s.intake.rows().length, 0);
   assert.deepEqual(s.discarded, [ID]);
 });
@@ -796,8 +798,76 @@ test("cleanup: a filed request keeps its workspace and folder through the day; U
   t.tick(REQUEST_TTL_MS * 2);
   t.agent.updatedAt = new Date(0).toISOString();
   await t.intake.reconcile(t.paseo);
+  await t.drain();
   await t.intake.reconcile(t.paseo);
+  await t.drain();
   assert.deepEqual(t.discarded, [ID]);
+});
+
+test("cleanup: the age-out does not release a request that was retried or confirmed since the listing", async () => {
+  // The reconcile lists agents (a snapshot, aged past the day), then `between` runs before the age-out's turn.
+  const aged = async (s: ReturnType<typeof setup>, between: () => Promise<void>) => {
+    const api = s.paseo as { agents: { list(o: unknown): Promise<{ entries: { agent: FakeAgent }[] }> } };
+    const list = api.agents.list;
+    let once = true;
+    api.agents.list = async (o) => {
+      const res = await list(o);
+      const snapshot = res.entries.map(({ agent }) => ({ agent: { id: agent.id, metadata: structuredClone(agent.metadata), archivedAt: agent.archivedAt, updatedAt: new Date(0).toISOString(), status: agent.status, cwd: agent.cwd } }));
+      if (once) { once = false; await between(); }
+      return { ...res, entries: snapshot as never };
+    };
+    s.tick(REQUEST_TTL_MS * 2);
+    await s.intake.reconcile(s.paseo);
+    await s.drain();
+  };
+  const failed = async () => {
+    const s = setup({ script: (a) => { a.entries = [say("t1", "not json")]; } });
+    await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+    await s.drain();
+    return s;
+  };
+  // Untouched: released.
+  const a = await failed();
+  await aged(a, async () => {});
+  assert.deepEqual(a.discarded, [ID]);
+  // Retry ran after the listing: the new attempt keeps its session.
+  const b = await failed();
+  await aged(b, async () => { await b.intake.retry(b.paseo, ID); });
+  assert.equal(b.created.length, 2);
+  assert.deepEqual(b.discarded, []);
+  // Confirm ran after the listing of an unconfirmed draft: the filed request keeps its session.
+  const c = setup({ script: (x) => { x.entries = [say("t1", answer())]; } });
+  await c.intake.submit(c.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+  await c.drain();
+  await aged(c, async () => { await c.intake.confirm(c.paseo, ID); });
+  assert.equal(posts(c.calls).length, 1);
+  assert.deepEqual(c.discarded, []);
+});
+
+test("cleanup: the sweep keeps a request that has a row not yet in the agent listing; Discard after Retry ends the newer attempt", async () => {
+  const s = setup({ script: (a) => { a.entries = [say("t1", "not json")]; } });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+  await s.drain();
+  s.tick(5 * 60_000);
+  await s.intake.reconcile(s.paseo);
+  assert.deepEqual(s.sweeps.at(-1)!.live, [ID], "a failed request's row keeps it");
+  // A request that fails quickly while the sweep runs is not in the listing the sweep started from, but its row keeps it.
+  s.hooks.duringSweep = async () => {
+    s.hooks.duringSweep = undefined;
+    await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "y", requestId: "req-0002-abcd" });
+    await s.drain();
+  };
+  s.tick(5 * 60_000);
+  await s.intake.reconcile(s.paseo);
+  assert.deepEqual(s.sweeps.at(-1)!.live, [ID, "req-0002-abcd"]);
+  // Retry then Discard: the discard acts on the newer attempt, not the archived one.
+  const retrying = s.intake.retry(s.paseo, ID);
+  const discarding = s.intake.discard(s.paseo, ID);
+  await Promise.all([retrying, discarding]);
+  await s.drain();
+  assert.equal(s.created.length, 3);
+  assert.ok(s.created[2].archivedAt, "the new attempt is archived by the discard");
+  assert.equal(s.created[2].meta.closed, true);
 });
 
 test("cleanup: a failed request waiting for Retry keeps its folder; Retry starts in it", async () => {

@@ -566,7 +566,18 @@ export function createIntake(deps: IntakeDeps) {
         if (!active && now - last > REQUEST_TTL_MS) {
           // Filed rows go after a day, and the agent with them.
           if (!agent.archivedAt) await api.agents.ref(agent).archive().catch(() => {});
-          if (!releases.done(meta.id) && !inflight.has(meta.id)) await release(meta.id);
+          if (!releases.done(meta.id) && !inflight.has(meta.id)) {
+            void hold(meta.id, async () => {
+              // A Retry or Confirm queued since the listing may have made the request live again: release only one nothing touched.
+              const current = rows.get(meta.id)?.agentId;
+              if (current && current !== agent.id) return;
+              const got = await fresh(api, agent.id).catch(() => null);
+              if (!got?.meta || got.meta.filing || got.meta.drafting || !!got.meta.filed !== !!meta.filed) return;
+              await release(meta.id);
+              // The row ages out with the request unless something is left (the reconcile that queued this kept it for now).
+              if (!releases.leftOf(meta.id) && rows.delete(meta.id)) publish();
+            });
+          }
           if (releases.leftOf(meta.id)) {
             // Kept on the list, with what is left, until a later reconcile removes it.
             seen.add(meta.id);
@@ -616,7 +627,11 @@ export function createIntake(deps: IntakeDeps) {
       }
     }
     for (const id of [...rows.keys()]) if (!seen.has(id) && !inflight.has(id)) rows.delete(id);
-    if (listed) await releases.sweep(api, (id) => keep.has(id) || inflight.has(id));
+    if (listed) await releases.sweep(api, (id) => {
+      // A request that started or failed after the listing has a row but is not in keep: its folder stays.
+      const row = rows.get(id);
+      return keep.has(id) || inflight.has(id) || (!!row && (!row.archived || row.status === "failed"));
+    });
     const liveKeys = new Set([...rows.values()].filter((r) => r.number != null).map((r) => issueKey(r.repo, r.number!)));
     for (const key of [...synced.keys()]) {
       if (!liveKeys.has(key)) {
@@ -832,8 +847,10 @@ export function createIntake(deps: IntakeDeps) {
       const row = rowOf(id);
       if (row.number) throw new Error("This request is already filed; use Close instead");
       await hold(id, async () => {
-        if (row.agentId) {
-          const { h, meta } = await fresh(api, row.agentId);
+        // A Retry queued before this discard may have started a newer attempt: the discard ends that one.
+        const agentId = rows.get(id)?.agentId ?? row.agentId;
+        if (agentId) {
+          const { h, meta } = await fresh(api, agentId);
           if (meta) {
             if (meta.filed) throw new Error("This request is already filed; use Close instead");
             meta.closed = true;
@@ -871,7 +888,12 @@ export function createIntake(deps: IntakeDeps) {
           }
           return fail(null, next, (e as Error).message);
         }
-        void hold(id, guarded(h, next, () => follow(h, next, FILING_TIMEOUT_MS)));
+        // Read the request again when its turn comes: a discard queued in between must stand.
+        void hold(id, async () => {
+          const got = await fresh(api, h.id);
+          if (!got.meta || got.meta.closed || got.h.archivedAt) return;
+          await guarded(got.h, got.meta, () => follow(got.h, got.meta!, FILING_TIMEOUT_MS))();
+        });
       });
     },
 
