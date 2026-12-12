@@ -7,6 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import * as impl from "../workflow/lib/engine/implementers.mjs";
 import { authorizeRelay, recordComment, relay, resolveTarget, sayCommand } from "../workflow/lib/engine/relay.mjs";
+import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { isAgentItem, isSignalItem } from "../workflow/lib/protocol.mjs";
 import { MANIFEST } from "../workflow/lib/manifest.mjs";
 
@@ -68,6 +69,21 @@ test("target: a PR maps to its issue; other numbers and non-agent PRs are refuse
   assert.match(resolveTarget(snapshot, 99).error, /not an issue or PR/);
   assert.match(resolveTarget(snapshot, NaN).error, /number/);
   assert.match(resolveTarget(null, 7).error, /not an issue or PR/);
+});
+
+test("relay: the event log keeps a bounded preview; other events keep their shape (#499)", (t) => {
+  const dir = tmp(t);
+  impl.postEvent(dir, 7, { key: "seed", kind: "implement", source: "engine", text: "go" }, T0 - 1000);
+  const long = `a\nb ${"x".repeat(300)}`;
+  assert.equal(say(dir, { target: 20, text: long }).ok, true);
+  const [seed, rel] = readEvents(dir, { kind: "implementer.event" });
+  assert.equal(seed.relayed, undefined);
+  assert.equal(seed.preview, undefined);
+  assert.equal(rel.relayed, true);
+  assert.equal(rel.relayedBy, "overseer:overseer");
+  assert.equal(rel.origin, "maintainer");
+  assert.equal(rel.preview.length, 120);
+  assert.match(rel.preview, /^a b x+…$/);
 });
 
 test("relay: the event lands in the bound implementer's inbox and turnText marks it", (t) => {
