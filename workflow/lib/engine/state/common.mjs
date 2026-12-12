@@ -12,7 +12,9 @@ import { ACTIVE_STATES, OWNING_STATES } from "../runs.mjs";
 import { SIGNAL_KINDS, validKey } from "../signals.mjs";
 import { fileKey } from "../store.mjs";
 
-export const SINGLE = ["stalls", "merges", "queue", "snapshot", "health", "drops", "works", "watch", "narrative", "usage", "quota-rejections", "preflight", "seen", "cleanup", "merge-lock"];
+export const SINGLE = ["stalls", "merges", "queue", "snapshot", "health", "drops", "works", "watch", "narrative", "usage", "quota-rejections", "preflight", "seen", "cleanup", "merge-lock", "version", "repo-base"];
+// The real directories the engine keeps files in (checkouts are git worktrees, agent projects are Paseo project roots).
+export const PLACES = ["checkouts", "projects/agents"];
 export const KEYED = ["implementers", "reviews"];
 
 export const clone = (v) => (v === undefined ? v : structuredClone(v));
@@ -178,5 +180,10 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
       return single(name);
     },
     lock: (name, fn) => lock(name, fn),
+    // The directory of a place (PLACES): the only source of a state-directory path outside the backends.
+    place: (name) => {
+      if (!PLACES.includes(name)) throw new Error(`no state place "${name}"; one of ${PLACES.join(", ")}`);
+      return p.place(name);
+    },
   };
 }

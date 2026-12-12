@@ -22,19 +22,20 @@ import { mergerOf, retireBinding } from "./merge.mjs";
 import { rewindQueuedReviewer, rewindReviewer } from "./reviews.mjs";
 import { listRuns, ownsTarget } from "./runs.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
-import { appendEvent, locked, readJson, writeJson } from "./store.mjs";
+import { stateOf } from "./state/index.mjs";
+import { appendEvent } from "./store.mjs";
 import { editQueue } from "./tick.mjs";
 
-export const WORKS = "works.json";
-const MUTEX = "works.lock";
-const fileOf = (dir) => path.join(dir, WORKS);
-
-export const readWorks = (dir) => readJson(fileOf(dir), { v: 1, works: [] }).works ?? [];
-const edit = (dir, fn) => locked(dir, MUTEX, () => {
-  const works = fn(readWorks(dir));
-  writeJson(fileOf(dir), { v: 1, works });
+// `dir`: the state directory or a state.
+export const readWorks = (dir) => stateOf(dir).doc("works").get({ v: 1, works: [] }).works ?? [];
+const edit = (dir, fn) => {
+  let works;
+  stateOf(dir).doc("works").update((cur) => {
+    works = fn(cur?.works ?? []);
+    return { v: 1, works };
+  });
   return works;
-});
+};
 
 // The paused hold entry of an issue, or null.
 export const pausedEntry = (store, issue) => store?.runtime({ kind: "hold" }).find((e) => e.paused && e.issue === issue) ?? null;

@@ -1,22 +1,21 @@
 // Upgrade on restart, the engine state (docs/architecture-v3 section 18): no migrate command. The engine's first v3
 // tick upgrades the state directory once (state.json records the version) and the overseer reports what changed.
-import fs from "node:fs";
 import path from "node:path";
 import { DECISION_KINDS, dismissDecisions } from "./decisions.mjs";
 import { beginTurn, bindAgent, editBinding, readBinding } from "./implementers.mjs";
 import { listRuns, OWNING_STATES, TERMINAL_STATES, updateRun } from "./runs.mjs";
-import { appendEvent, readEvents, readJson, writeJson } from "./store.mjs";
+import { stateOf } from "./state/index.mjs";
+import { appendEvent, readEvents } from "./store.mjs";
 
 export const STATE_VERSION = 3;
-export const STATE_FILE = "state.json";
 
 const iso = (now) => new Date(now).toISOString();
 
 // Upgrades the engine's state directory to v3. Returns null when it already is; else the list of changes, which the
 // "upgrade" event carries to the overseer's watch (an `upgraded` fact for a day).
 export function upgradeState(dir, { now = Date.now() } = {}) {
-  const file = path.join(dir, STATE_FILE);
-  if ((readJson(file, null)?.v ?? 0) >= STATE_VERSION) return null;
+  const state = stateOf(dir);
+  if ((state.doc("version").get()?.v ?? 0) >= STATE_VERSION) return null;
   const changes = [];
   const all = listRuns(dir);
 
@@ -56,9 +55,9 @@ export function upgradeState(dir, { now = Date.now() } = {}) {
   const gone = dismissDecisions(dir, (d) => !DECISION_KINDS.includes(d.kind), "decision kind removed in v3", now);
   if (gone.length) changes.push(`dismissed ${gone.length} open decision(s) of removed kinds: ${gone.join(", ")}`);
 
-  const lock = path.join(dir, "merge-lock.json");
-  if (fs.existsSync(lock)) {
-    fs.rmSync(lock, { force: true });
+  const mergeLock = state.doc("merge-lock");
+  if (mergeLock.get()) {
+    mergeLock.delete();
     changes.push("removed merge-lock.json (the engine merges)");
   }
 
@@ -68,7 +67,7 @@ export function upgradeState(dir, { now = Date.now() } = {}) {
     changes.push(p.error ? `${where}: ${p.error}` : `${where}: removed ${(p.removed ?? []).join(", ")}`);
   }
 
-  writeJson(file, { v: STATE_VERSION, at: iso(now), changes });
+  state.doc("version").set({ v: STATE_VERSION, at: iso(now), changes });
   appendEvent(dir, { kind: "upgrade", to: STATE_VERSION, changes }, now);
   return changes;
 }

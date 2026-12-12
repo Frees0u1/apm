@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { appendEvent, DECISIONS, ENGINE, fileKey, locked, QUEUE, readEvents, readJson, readRecords, RUNS, SIGNALS, SNAPSHOT, writeJson } from "../store.mjs";
+import { REPO_BASE_FILE } from "../../config/repo-base.mjs";
 import { buildState } from "./common.mjs";
 
 const SINGLE_FILES = {
@@ -21,6 +22,8 @@ const SINGLE_FILES = {
   seen: "blocked-seen.json",
   cleanup: "cleanup.json",
   "merge-lock": "merge-lock.json",
+  version: "state.json",
+  "repo-base": REPO_BASE_FILE,
 };
 const KEYED_FILES = {
   implementers: { dir: "implementers", file: (key) => `${fileKey(key)}.json` },
@@ -46,6 +49,7 @@ export function filesState(dir, { store = null, now = () => Date.now(), eventsMa
     },
     del: (space, key) => fs.rmSync(fileOf(space, key), { force: true }),
     all: (space) => readRecords(dir, subdir(space)),
+    place: (name) => path.join(dir, name),
     named: (name, fn) => locked(dir, `${name}.lock`, fn, { tries: lockTries }),
     append: (e, at) => JSON.parse(appendEvent(dir, e, at, eventsMaxBytes ? { maxBytes: eventsMaxBytes } : undefined)),
     read: (filter) => readEvents(dir, filter),

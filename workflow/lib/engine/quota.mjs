@@ -12,7 +12,6 @@
 // new work, is skipped for the next one in the role's list. A report older than USAGE_MAX_AGE_MS, a provider Paseo
 // has no usage source for (CodeBuddy, OpenCode), or a failed fetch (status error, or no measured window) counts as unknown:
 // available, and never clears a quota pause.
-import path from "node:path";
 import { ignore } from "../../../shared/ignore.mjs";
 import { parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
 import { DISPATCH_ROLES } from "../protocol.mjs";
@@ -20,9 +19,9 @@ import { requeueStoppedRuns } from "./control.mjs";
 import { paseoProviderId } from "./models.mjs";
 import { listRuns } from "./runs.mjs";
 import { allDecisions, requestDecision } from "./decisions.mjs";
-import { appendEvent, readJson, writeJson } from "./store.mjs";
+import { stateOf } from "./state/index.mjs";
+import { appendEvent } from "./store.mjs";
 
-export const USAGE = "usage.json";
 export const USAGE_MAX_AGE_MS = 60 * 60_000;
 export const QUOTA_REASON = "quota:";
 
@@ -54,8 +53,9 @@ export function normalizeUsage(payload, now = Date.now()) {
   return { v: 1, at: new Date(now).toISOString(), providers };
 }
 
-export const readUsage = (dir) => readJson(path.join(dir, USAGE), null);
-export const writeUsage = (dir, usage) => writeJson(path.join(dir, USAGE), usage);
+// `dir`: the state directory or a state.
+export const readUsage = (dir) => stateOf(dir).doc("usage").get();
+export const writeUsage = (dir, usage) => stateOf(dir).doc("usage").set(usage);
 
 // The windows that apply to one APM target ("claude", "agy:gemini"): its Paseo provider's, narrowed for a pool with a
 // quotaGroup to the windows naming it. null when unknown (no report, no source, a failed fetch, no measured window, or
@@ -151,7 +151,7 @@ export function syncManualQuotaPauses(engine, usage, now = engine.now?.() ?? Dat
   const entries = engine.store.runtime({ kind: "pause" });
   const manual = entries.filter((e) => e.by !== "engine" && e.autoResumeOnQuota === true);
   if (!manual.length) return [];
-  const rejections = readJson(path.join(engine.dir, "quota-rejections.json"), {});
+  const rejections = stateOf(engine.dir).doc("quota-rejections").get({});
   const suspendedPools = new Set(listRuns(engine.dir, { state: "suspended" }).map((r) => r.suspension?.pool).filter(Boolean));
   const engineQuotaPools = new Set(entries.filter((e) => e.by === "engine" && String(e.reason || "").startsWith(QUOTA_REASON)).map((e) => e.provider).filter(Boolean));
   const activeRejected = new Set(Object.entries(rejections).filter(([, v]) => v?.retryAt > now).map(([k]) => k));

@@ -4,7 +4,6 @@
 // An open Blocked issue is explained by any of: a Manual label; an open or just answered decision on it or its PR; a
 // stall; a run that owns it or whose report is still being delivered; a turn or event waiting in its bound session or a
 // queued job; a pause; or a quota cause (ops.mjs restores it).
-import path from "node:path";
 import { issueFromBranch, STATES } from "../protocol.mjs";
 import { pausedWork } from "../config/runtime.mjs";
 import { quotaBlocked } from "../ops.mjs";
@@ -13,12 +12,12 @@ import { readDrops } from "./drop.mjs";
 import { readBinding } from "./implementers.mjs";
 import { listRuns, OPEN_STATES, OWNING_STATES } from "./runs.mjs";
 import { readStalls } from "./stalls.mjs";
-import { readJson, readQueue, writeJson } from "./store.mjs";
+import { stateOf } from "./state/index.mjs";
+import { readQueue } from "./store.mjs";
 
 // The issues the last tick found unexplained: the snapshot is taken at the start of a tick, so what the engine itself
 // changed on GitHub during that tick (an answer's unblock, a drop, a reply that is about to start a run) is not in it.
 // A card opens only for an issue still unexplained in the next tick's fresh snapshot.
-const SEEN = "blocked-seen.json";
 
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 const KEY = (n) => `blocked:${n}`;
@@ -76,9 +75,9 @@ export function blockedStep(engine, snap, now = engine.now()) {
   const live = new Set(unexplained.map((i) => KEY(i.number)));
   dismissDecisions(engine.dir, (d) => OWN(d) && !live.has(d.key), "the Blocked issue is no longer unexplained", now);
   const had = new Set(allDecisions(engine.dir).filter((d) => OWN(d) && ["open", "answered"].includes(d.status)).map((d) => d.key));
-  const file = path.join(engine.dir, SEEN);
-  const seen = new Set(readJson(file, { v: 1, issues: [] }).issues);
-  writeJson(file, { v: 1, issues: unexplained.map((i) => i.number) });
+  const seenDoc = stateOf(engine.dir).doc("seen");
+  const seen = new Set(seenDoc.get({ v: 1, issues: [] }).issues);
+  seenDoc.set({ v: 1, issues: unexplained.map((i) => i.number) });
   const opened = [];
   for (const i of unexplained) {
     if (had.has(KEY(i.number)) || !seen.has(i.number)) continue;
