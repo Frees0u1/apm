@@ -69,6 +69,9 @@ Setup
   repos [list] [--json] [--scan <dir>]...   list APM repositories on this machine from the registry and optional scan roots
   mcp list [--json] [--provider <name>] [--repo <slug|path>] [--scan <dir>]... [--no-probe]
                                             inventory MCP servers across APM repositories and providers with auth state
+  mcp auth [--expired-only] [--provider <name>] [--repo <slug|path>] [--scan <dir>]... [--no-probe] [--dry-run]
+                                            run each provider's login for every MCP server that needs it, once per
+                                            shared server; exits 1 when anything failed or needs a manual login
   model [<issue>|<role>] [--provider <name>] [--effort <level>] [--json]
                                             the model to start an agent with: for an issue (its implementer) or
                                             a role (verifier, reviewer, planner, setup); "(default)" when none.
