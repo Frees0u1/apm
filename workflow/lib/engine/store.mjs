@@ -135,4 +135,9 @@ export function locked(dir, name, fn, { now = () => Date.now(), tries = 40, wait
   throw e;
 }
 
-export const newId = (bytes = 6) => crypto.randomBytes(bytes).toString("hex");
+// An id source: only the run trace (scripts/trace) sets one, so its run ids repeat; production leaves it null.
+let idSource = null;
+export const setIdSource = (fn) => {
+  idSource = typeof fn === "function" ? fn : null;
+};
+export const newId = (bytes = 6) => (idSource ? idSource(bytes) : crypto.randomBytes(bytes).toString("hex"));
