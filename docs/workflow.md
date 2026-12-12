@@ -31,6 +31,8 @@ The APM engine runs the loop inside Paseo: it starts implementers, sends an inde
 **Merging by hand.** `apm-flow merge <pr>` runs the engine's merge for one PR from your own session: the same gate, merge and cleanup, with the bot identity. A ready, same-repository PR targeting the default branch without an issue branch merges by the same gate; when GitHub refuses it, it goes to `Blocked`.
 
 
+**Orphans.** Work that slipped past an issue's own cleanup (a worktree, a local branch, an agent, a Paseo workspace or project, a run checkout or a request folder that no open issue, running run or live request claims) shows up as the `orphans` warning in `apm-flow doctor` and on the board's APM panel, each with its path or id, size and age. `apm-flow cleanup --orphans` removes them, but keeps anything with uncommitted changes, unpushed commits or a running agent (it prints why and exits 1); `--force` removes those too. A worktree APM did not create is listed as "not APM's" and is never touched. The command needs a fresh engine snapshot (at most 10 minutes old), so start the engine first. See [engine.md](../workflow/spec/engine.md).
+
 ## Throughput
 
 ### Repository snapshot

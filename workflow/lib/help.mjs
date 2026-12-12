@@ -77,6 +77,12 @@ Setup
   doctor [--json] [--offline]               check every requirement, including the engine's preflight (Paseo version,
                                             hook paths, compiled policies, engine health); exits 1 with a fix per
                                             failure
+  cleanup --orphans [--force] [--json]      list and remove what APM made here that no open issue, running run or
+                                            live request claims (worktrees, branches, agents, Paseo workspaces and
+                                            projects, run checkouts, request folders); keeps anything with
+                                            uncommitted or unpushed work or a running agent, and exits 1 when it kept
+                                            something; --force removes those too. Never touches a worktree APM did
+                                            not create. Needs the engine's snapshot
   permissions init <agy|claude|codex|codebuddy|muse> [--example]
                                             create an empty local permission profile, or one compiled from the
                                             implement policy (--example)
