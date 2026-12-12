@@ -19,7 +19,9 @@ import { pendingReviewJobs } from "./delivery.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
 import { activeByRole, isActive, listRuns, ownsTarget } from "./runs.mjs";
 import { pendingSignals } from "./signals.mjs";
-import { readSnapshot } from "./snapshot.mjs";
+import { ciState, readSnapshot } from "./snapshot.mjs";
+import { awaitsMaintainer } from "../status.mjs";
+import { verifiedFor } from "../verdict.mjs";
 import { queuedRefusal, readJson, verifierRefusalText } from "./store.mjs";
 import { reviewHold } from "./reviews.mjs";
 import { engineStale, readHealth, readQueue } from "./tick.mjs";
@@ -149,7 +151,9 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
       if (p.isDraft) return false;
       const e = entries.get(p.number);
       if (e && e.stage !== "unknown" && e.head === p.headRefOid) return ["awaiting-approval", "stale-approval"].includes(e.stage);
-      return names(p).includes(VERDICT_LABELS.pass) && p.reviewDecision !== "APPROVED";
+      // Cut comments hide the verdict: the label stands in for it then.
+      const verdict = p.complete === false ? (names(p).includes(VERDICT_LABELS.pass) ? "pass" : null) : verifiedFor(p.comments || [], p.headRefOid, config);
+      return awaitsMaintainer({ isDraft: false, verdict, ci: ciState(p), conflicting: p.mergeable === "CONFLICTING", approved: p.reviewDecision === "APPROVED" });
     })
     .map((p) => ({ pr: p.number, title: p.title ?? null, head: p.headRefOid ? p.headRefOid.slice(0, 7) : null }));
 

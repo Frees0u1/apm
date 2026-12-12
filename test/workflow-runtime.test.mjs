@@ -137,7 +137,7 @@ test("status: design accepted, buried replies, unanswered comments", () => {
 const scanOf = (over = {}) => ({ prs: [], blocked: [], ready: [], waiting: [], unanswered: [], ...over });
 
 test("a PR still labeled Working (CI gate running) is not awaiting the maintainer's review", () => {
-  const sum = summarize(scanOf({ prs: [{ number: 30, issue: 3, signal: null, working: true }, { number: 31, issue: 4, signal: null }, { number: 32, issue: 5, signal: { action: "revise", at: "t" }, working: true }] }));
+  const sum = summarize(scanOf({ prs: [{ number: 30, issue: 3, signal: null, working: true }, { number: 31, issue: 4, signal: null, verdict: "pass", ci: "green" }, { number: 32, issue: 5, signal: { action: "revise", at: "t" }, working: true }] }));
   assert.deepEqual(sum.awaitingReview.map((p) => p.number), [31]);
   // A maintainer signal on it still counts.
   assert.deepEqual(sum.toAct.map((a) => a.number), [32]);
@@ -168,7 +168,7 @@ test("status: an issue that waits on an open decision is listed under it, not as
 });
 
 test("Your review follows the merge queue: only entries waiting on the maintainer; no entry or no record keeps the old rule", () => {
-  const prs = [30, 31, 32, 33, 34, 35, 36].map((n) => ({ number: n, issue: n - 20, signal: null, headSha: "h" }));
+  const prs = [30, 31, 32, 33, 34, 35, 36].map((n) => ({ number: n, issue: n - 20, signal: null, headSha: "h", verdict: "pass", ci: "green" }));
   // v2: the PRs outside the queue are in `holds`; a queued one (34's stage next) is read too and waits on nobody.
   const queue = { prs: [{ pr: 34, head: "h", stage: "next", needsYou: false }], holds: [
     { pr: 30, head: "h", stage: "awaiting-approval", needsYou: false },
@@ -181,6 +181,16 @@ test("Your review follows the merge queue: only entries waiting on the maintaine
   // 35: the entry is for an older head; 36: unknown judged nothing; both fall back to the earlier rule.
   assert.deepEqual(summarize(scanOf({ prs }), { queue }).awaitingReview.map((p) => p.number), [30, 32, 33, 35, 36]);
   assert.deepEqual(summarize(scanOf({ prs })).awaitingReview.map((p) => p.number), [30, 31, 32, 33, 34, 35, 36]);
+});
+
+test("Your review with no usable entry: only a PR that really waits on the maintainer", () => {
+  const ok = { verdict: "pass", ci: "green", conflicting: false, isDraft: false };
+  const prs = [
+    [40, ok], [41, { ...ok, ci: "red" }], [42, { ...ok, ci: "pending" }], [43, { ...ok, conflicting: true }], [44, { ...ok, verdict: null }],
+    [45, { ...ok, verdict: "fail" }], [46, { ...ok, verdict: "needs-user", ci: "red" }], [47, { ...ok, reviewDecision: "APPROVED" }],
+    [48, { isDraft: true, phase: "design-review" }], [49, { isDraft: true, phase: "awaiting-approval", verdict: "pass", ci: "green" }],
+  ].map(([n, o]) => ({ number: n, issue: n - 20, signal: null, headSha: "h", ...o }));
+  assert.deepEqual(summarize(scanOf({ prs })).awaitingReview.map((p) => p.number), [40, 46, 48]);
 });
 
 test("native Status from labels and agent PRs", () => {
