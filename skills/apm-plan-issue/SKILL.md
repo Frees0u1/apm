@@ -57,7 +57,7 @@ The block is the machine-readable plan and must match the text: `v` 1; `size` on
 
 ## 4. Report
 
-The report block comes last, nothing after it. `planned` when the plan is above it; `needs-user` with one question in `needs` (the engine moves the issue to `Blocked`, and the maintainer's answer brings a new planner); `failed` only when you could not finish.
+The report block comes last, nothing after it. `planned` when the plan is above it; `needs-user` with one question in `needs`, and `options` (2 to 6 of `{"id","label","does"}`, plus `recommend`: the id you suggest) whenever the maintainer is to choose (the engine moves the issue to `Blocked` and opens their decision card; their answer is posted as a `Maintainer decision` comment, `<!-- apm:decision -->`, which you read as the maintainer's answer, and brings a new planner); `failed` only when you could not finish.
 
 ```apm-report
 {"v":1,"run":"<the run id your prompt names>","role":"planner","issue":123,"pr":null,"status":"planned","next":"dispatch","needs":null,"summary":"one line, at most 120 characters"}

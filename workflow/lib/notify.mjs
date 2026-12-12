@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { ignore } from "../../shared/ignore.mjs";
 import path from "node:path";
+import { openDecisions } from "./engine/decisions.mjs";
 import { readMergeQueue } from "./engine/merge.mjs";
 import { engineStale, readHealth } from "./engine/tick.mjs";
 import { expandCommand } from "./providers.mjs";
@@ -23,8 +24,8 @@ export function report(config, gh, { force = false, dryRun = false, now = Date.n
   const dir = stateDir(config.root);
   const file = path.join(dir, "report.json");
   const last = readJson(file, { key: "", at: 0 });
-  const sum = summarize(scan(config, gh, { withUnanswered: true }), { queue: readMergeQueue(dir) });
-  const key = JSON.stringify([sum.toAct, sum.awaitingReview.map((p) => p.number), sum.blocked.map((b) => b.number), sum.unanswered]);
+  const sum = summarize(scan(config, gh, { withUnanswered: true }), { queue: readMergeQueue(dir), decisions: openDecisions(dir) });
+  const key = JSON.stringify([sum.decisions.map((d) => d.id), sum.toAct, sum.awaitingReview.map((p) => p.number), sum.blocked.map((b) => b.number), sum.unanswered]);
   const lines = [];
   if ((force || key !== last.key) && (force || now - last.at >= 10 * 60_000) && (force || needsUser(sum) || sum.toAct.length)) lines.push(formatSummary(sum));
   // The engine host ticks every repository; a stale engine.json with ready work means it stopped.

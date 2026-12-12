@@ -8,7 +8,7 @@ export const FENCE = "apm-report";
 export const REPORT_MARKER = marker("report");
 export const SUMMARY_MAX = 120;
 
-const MAINTAINER = (what) => ({ next: "maintainer", action: `A run signal: the overseer passes \`needs\` to the maintainer verbatim (${what}); the worker left the issue in Blocked.` });
+const MAINTAINER = (what) => ({ next: "maintainer", action: `A run signal, and a maintainer-only \`needs-user\` decision (${what}) with the report's \`options\` (else Reply / Keep it Blocked); the overseer passes \`needs\` to the maintainer verbatim. The maintainer's answer is posted as a \`<!-- apm:decision -->\` comment, lifts the Blocked the engine set and wakes the worker once.` });
 const RETRY = { next: "retry", action: "The target stalls with a `stalled` decision: the engine starts no new agent by itself, and a fresh run of the role is the maintainer's `retry`." };
 const READY = { next: "dispatch", action: "The child issues are ready work: the engine starts them as capacity allows." };
 
@@ -52,7 +52,14 @@ const KEYS = ["v", "role", "issue", "pr", "status", "next", "needs", "summary"];
 // is matched to its run and concurrent or back-to-back runs of one role are told apart. Any role may carry it.
 // The reviewer's `focus` (its part of the plan) and `findings` ([{ file, line, scenario, suggestion }]: findings only, no
 // severity or fix verdict; the implementer addresses every one). Only the reviewer has them.
-const OPTIONAL = ["head", "run", "focus", "findings"];
+// The `options` ([{ id, label, does }], 2 to 6) and `recommend` (one of their ids) a worker's needs-user report may carry:
+// the choices of the decision card the engine opens for the maintainer (engine/decisions.mjs, kind needs-user).
+const OPTIONAL = ["head", "run", "focus", "findings", "options", "recommend"];
+export const ASK_ROLES = ["implementer", "planner", "verifier"];
+export const OPTION_ID = /^[A-Za-z][\w-]{0,31}$/;
+export const OPTIONS_MIN = 2;
+export const OPTIONS_MAX = 6;
+const OPTION_KEYS = ["id", "label", "does"];
 const REVIEWER_KEYS = ["focus", "findings"];
 export const RUN_ID = /^[\w.:-]{1,64}$/;
 export const HEAD_STATUSES = ["pass", "fail"];
@@ -68,6 +75,17 @@ export function findingErrors(findings) {
       ? [`findings[${i}] is { file, line (a positive integer or null), scenario, suggestion }`]
       : [],
   );
+}
+
+export function optionErrors(options) {
+  if (!Array.isArray(options) || options.length < OPTIONS_MIN || options.length > OPTIONS_MAX) return [`options is a list of ${OPTIONS_MIN} to ${OPTIONS_MAX} { id, label, does }`];
+  const errors = options.flatMap((o, i) =>
+    !o || typeof o !== "object" || Array.isArray(o) || typeof o.id !== "string" || !OPTION_ID.test(o.id) || !str(o.label) || !str(o.does) || Object.keys(o).some((k) => !OPTION_KEYS.includes(k))
+      ? [`options[${i}] is { id (a letter, then up to 31 letters, digits, _ or -), label, does }`]
+      : [],
+  );
+  if (!errors.length && new Set(options.map((o) => o.id.toLowerCase())).size !== options.length) errors.push("option ids must differ");
+  return errors;
 }
 
 // What the engine does when a report is missing or invalid (workflow/spec/engine.md, "Delivery").
@@ -104,6 +122,11 @@ export function validateReport(r) {
     if ("focus" in r && typeof r.focus !== "string") errors.push("focus is the reviewer's focus from the plan");
     if (r.status === "reviewed" || "findings" in r) errors.push(...findingErrors(r.findings));
   }
+  if (("options" in r || "recommend" in r) && !(r.status === "needs-user" && ASK_ROLES.includes(r.role))) errors.push("options and recommend are only for a needs-user report of the implementer, the planner or the verifier");
+  else {
+    if ("options" in r) errors.push(...optionErrors(r.options));
+    if ("recommend" in r && !(Array.isArray(r.options) && r.options.some((o) => o?.id === r.recommend))) errors.push("recommend is the id of one of the options");
+  }
   return errors;
 }
 
@@ -112,10 +135,10 @@ export function validateReport(r) {
 export function completeReport(r) {
   if (!r || typeof r !== "object" || Array.isArray(r)) return r;
   const route = ROUTES[r.role]?.[r.status];
-  const { head, focus, findings, ...rest } = r;
-  // A null head, focus or findings (Codex's strict schema makes every key required) is none.
+  const { head, focus, findings, options, recommend, ...rest } = r;
+  // A null head, focus, findings, options or recommend (Codex's strict schema makes every key required) is none.
   const set = (k, v) => (v === null || v === undefined ? {} : { [k]: v });
-  return { v: 1, ...(route ? { next: route.next } : {}), ...rest, ...set("head", head), ...set("focus", focus), ...set("findings", findings) };
+  return { v: 1, ...(route ? { next: route.next } : {}), ...rest, ...set("head", head), ...set("focus", focus), ...set("findings", findings), ...set("options", options), ...set("recommend", recommend) };
 }
 
 // A valid block to fill in, for `apm-flow report template`. A verifier's pass or fail carries `head`: the given SHA,
@@ -296,6 +319,14 @@ export function reportSchema() {
           properties: { file: { type: "string", minLength: 1 }, line: { anyOf: [{ type: "integer", minimum: 1 }, { type: "null" }] }, scenario: { type: "string", minLength: 1 }, suggestion: { type: "string", minLength: 1 } },
         },
       },
+      options: {
+        type: "array", minItems: OPTIONS_MIN, maxItems: OPTIONS_MAX,
+        items: {
+          type: "object", additionalProperties: false, required: OPTION_KEYS,
+          properties: { id: { type: "string", pattern: OPTION_ID.source }, label: { type: "string", minLength: 1 }, does: { type: "string", minLength: 1 } },
+        },
+      },
+      recommend: { type: "string", pattern: OPTION_ID.source },
       run: { type: "string", pattern: RUN_ID.source },
     },
     allOf: ROLES.map((role) => ({
@@ -305,6 +336,7 @@ export function reportSchema() {
         oneOf: Object.entries(ROUTES[role]).map(([status, r]) => ({
           properties: { status: { const: status }, next: { const: r.next }, needs: status === "needs-user" ? { type: "string", minLength: 1 } : { type: "null" } },
           ...(needsHead({ role, status }) ? { required: role === "reviewer" ? ["head", "findings"] : ["head"] } : {}),
+          ...(status === "needs-user" && ASK_ROLES.includes(role) ? {} : { not: { anyOf: [{ required: ["options"] }, { required: ["recommend"] }] } }),
         })),
       },
     })),

@@ -43,6 +43,33 @@ test("report: missing, malformed and off-enum blocks are rejected with the reaso
   }
 });
 
+test("report: a needs-user report may carry options and a recommendation; anything else is rejected (AC-6)", () => {
+  const ask = { ...base, status: "needs-user", next: "maintainer", needs: "A or B?" };
+  const options = [{ id: "A", label: "Keep it", does: "nothing changes" }, { id: "B", label: "Drop it", does: "the field goes" }];
+  for (const role of ["implementer", "planner", "verifier"]) {
+    const r = { ...ask, role, ...(role === "planner" ? { pr: null } : {}) };
+    assert.deepEqual(extractReport(msg({ ...r, options, recommend: "B" })).errors, [], role);
+  }
+  const bad = [
+    [{ ...ask, options: [options[0]] }, /options is a list of 2 to 6/],
+    [{ ...ask, options: [options[0], { id: "1x", label: "x", does: "y" }] }, /options\[1\] is/],
+    [{ ...ask, options: [options[0], { ...options[1], extra: 1 }] }, /options\[1\] is/],
+    [{ ...ask, options: [options[0], { ...options[1], id: "a" }] }, /option ids must differ/],
+    [{ ...ask, options, recommend: "C" }, /recommend is the id of one of the options/],
+    [{ ...ask, recommend: "A" }, /recommend is the id of one of the options/],
+    [{ ...base, options }, /only for a needs-user report/],
+    [{ ...ask, role: "reviewer", status: "failed", next: "review", needs: null, options }, /only for a needs-user report/],
+    [{ ...ask, role: "setup", options }, /only for a needs-user report/],
+  ];
+  for (const [r, re] of bad) assert.match(extractReport(msg(r)).errors.join("; "), re);
+  // The Codex strict schema fills every key: null options and recommend are none.
+  assert.deepEqual(extractReport(msg({ ...base, options: null, recommend: null }), { lenient: true }).errors, []);
+  // The JSON Schema says the same.
+  const entry = reportSchema().allOf.find((x) => x.if.properties.role.const === "implementer").then.oneOf;
+  assert.equal(entry.find((x) => x.properties.status.const === "needs-user").not, undefined);
+  assert.ok(entry.find((x) => x.properties.status.const === "awaiting-approval").not.anyOf.some((c) => c.required[0] === "options"));
+});
+
 test("report: the committed JSON Schema is generated from the routing table", () => {
   const file = JSON.parse(fs.readFileSync(path.join(KIT_ROOT, "spec", "report.schema.json"), "utf8"));
   assert.deepEqual(file, reportSchema());

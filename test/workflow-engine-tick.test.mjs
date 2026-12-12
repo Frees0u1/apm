@@ -1277,7 +1277,7 @@ test("a revision reuses its implementer, rejects the previous turn, and reconcil
   engine.launcher.build = (...args) => ({ ...build(...args), worktreeKey: "issue-12" });
   enqueueJobs(dir, [{ role: "implementer", issue: 12, phase: "implement" }], engine.now());
   const first = (await tick(engine)).started[0].run;
-  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "needs-user", next: "maintainer", needs: "review" }), new Date(engine.now()).toISOString());
+  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "design-review", next: "maintainer" }), new Date(engine.now()).toISOString());
   await tick(engine);
   enqueueJobs(dir, [{ role: "implementer", issue: 12, pr: 55, phase: "revise" }], engine.now());
   const send = mem.send;
@@ -1305,7 +1305,7 @@ test("a revise falls back to an earlier reusable implementer when the latest att
   engine.launcher.build = (...args) => ({ ...build(...args), worktreeKey: "issue-12" });
   enqueueJobs(dir, [{ role: "implementer", issue: 12, phase: "implement" }], engine.now());
   const first = (await tick(engine)).started[0].run;
-  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "needs-user", next: "maintainer", needs: "review" }), new Date(engine.now()).toISOString());
+  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "design-review", next: "maintainer" }), new Date(engine.now()).toISOString());
   await tick(engine);
   // A later attempt that failed to start (no handle) must not block reuse of the earlier session.
   const bad = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, pr: 55, role: "implementer", phase: "revise", run: "bad1" }, engine.now()), engine.now());
@@ -1324,7 +1324,7 @@ test("a quota rejection while sending a reused continuation suspends and auto-re
   enqueueJobs(dir, [{ role: "implementer", issue: 12, phase: "implement" }], engine.now());
   const first = (await tick(engine)).started[0].run;
   const originalAgent = runs.readRun(dir, first).backend.agentId;
-  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "needs-user", next: "maintainer", needs: "review" }), new Date(engine.now()).toISOString());
+  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "design-review", next: "maintainer" }), new Date(engine.now()).toISOString());
   await tick(engine);
   enqueueJobs(dir, [{ role: "implementer", issue: 12, pr: 55, phase: "revise" }], engine.now());
   const send = mem.send;
@@ -2035,7 +2035,7 @@ test("run.confine names the role whose profile the implementer's turn replaced (
   engine.launcher.build = () => ({ prompt: "work", cwd: wt, worktreeKey: "issue-12", title: "Fix it" });
   enqueueJobs(dir, [{ role: "implementer", issue: 12, phase: "implement" }], engine.now());
   const first = (await tick(engine)).started[0].run;
-  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "needs-user", next: "maintainer", needs: "review" }), new Date(engine.now()).toISOString());
+  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "design-review", next: "maintainer" }), new Date(engine.now()).toISOString());
   await tick(engine);
   // A reviewer's compiled profile is in the shared worktree file now.
   const file = path.join(wt, ".claude", "settings.local.json");
@@ -2119,4 +2119,160 @@ test("start hold: a verifier waiting on the hold does not time out; without a sn
   // The hold lifted and the PR head moved on (f..., not a...): the verifier is cancelled, not created for the old head.
   await reconcile(engine, runs.listRuns(dir), snap);
   assert.equal(runs.readRun(dir, r.run).state, "cancelled");
+});
+
+// A fake GitHub layer for the answers step: the labels and comments of issue 12, and what the engine wrote.
+function askGh({ blockedNotes = ["<!-- apm:blocked -->\n<!-- apm:engine-blocked -->\n**Reason**\n\nx\n"], labels = ["Blocked"] } = {}) {
+  const wrote = { comments: [], states: [] };
+  return {
+    wrote,
+    issueItems: () => [...blockedNotes.map((body) => ({ body })), ...wrote.comments.map(([, body]) => ({ body }))],
+    json: () => ({ state: "open", labels: labels.map((name) => ({ name })) }),
+    comment: (n, body) => wrote.comments.push([n, body]),
+    setState: (n, _states, label) => wrote.states.push([n, label]),
+  };
+}
+const askReport = (run, extra = {}) => report({ role: "implementer", run, issue: 12, pr: null, status: "needs-user", next: "maintainer", needs: "Keep the field?", ...extra });
+const OPTS = [{ id: "keep", label: "Keep it", does: "the field stays" }, { id: "drop", label: "Drop it", does: "the field goes" }];
+
+test("a needs-user report opens one maintainer-only decision with its options; a newer question supersedes it (AC-1)", async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, askReport(first, { options: OPTS, recommend: "drop" }), new Date(engine.now()).toISOString());
+  await tick(engine);
+  const [d] = decisions.openDecisions(dir);
+  assert.deepEqual([d.kind, d.target, d.maintainerOnly, d.question, d.options.map((o) => [o.id, o.effect])], ["needs-user", "issue-12", true, "Keep the field?", [["keep", "the field stays"], ["drop", "the field goes"]]]);
+  assert.equal(d.recommendation.option, "drop");
+  await tick(engine);
+  assert.equal(decisions.openDecisions(dir).length, 1, "one decision per run");
+  // A newer question on the same target replaces the older card.
+  const next = decisions.requestDecision(dir, { kind: "needs-user", key: "needs-user:later", target: "issue-12", question: "Again?", options: [{ id: "a", label: "A", effect: "x" }, { id: "b", label: "B", effect: "y" }] }, engine.now());
+  assert.deepEqual(next.superseded, [d.id]);
+});
+
+test("a needs-user report without options offers Reply (needs a note) and Keep it Blocked (AC-3, AC-4)", async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, askReport(first), new Date(engine.now()).toISOString());
+  await tick(engine);
+  const [d] = decisions.openDecisions(dir);
+  assert.deepEqual(d.options.map((o) => [o.id, Boolean(o.needsNote)]), [["reply", true], ["blocked", false]]);
+  assert.throws(() => decisions.decide(dir, d.id, "reply", { by: "alice" }), (e) => e.code === "NOTE_REQUIRED");
+  assert.throws(() => decisions.decide(dir, d.id, "reply", { by: "overseer:1", fromAgent: true, note: "x" }), (e) => e.code === "MAINTAINER_ONLY");
+  // The overseer may recommend, and the decision stays open.
+  decisions.recommend(dir, d.id, "blocked", { why: "wait for the data", by: "overseer:1" });
+  assert.equal(decisions.readDecision(dir, d.id).status, "open");
+  // An answer that is not a maintainer's (here a login outside the maintainers) is void.
+  decisions.decide(dir, d.id, "reply", { by: "mallory", note: "do it" });
+  await tick(engine);
+  assert.equal(decisions.readDecision(dir, d.id).answer.applied.what, "rejected-unauthorized");
+});
+
+test("a maintainer's answer is posted once, lifts the engine's Blocked and wakes the worker once (AC-2)", async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const gh = askGh();
+  engine.mergeGh = gh;
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, askReport(first, { options: OPTS }), new Date(engine.now()).toISOString());
+  await tick(engine);
+  const [d] = decisions.openDecisions(dir);
+  decisions.decide(dir, d.id, "drop", { by: "alice", note: "it is unused" });
+  const events = () => readEvents(dir).filter((e) => e.kind === "implementer.event" && e.key === `decision:${d.id}`).length;
+  await tick(engine);
+  assert.equal(gh.wrote.comments.length, 1);
+  assert.match(gh.wrote.comments[0][1], /^<!-- apm:decision -->\nMaintainer decision d-\d+ \(by alice\): Drop it — the field goes\.\n\n> it is unused/);
+  assert.deepEqual(gh.wrote.states, [[12, "PendingPick"]]);
+  assert.equal(events(), 1);
+  assert.equal(decisions.readDecision(dir, d.id).answer.applied.what, "drop");
+  await tick(engine);
+  await tick(engine);
+  assert.equal(gh.wrote.comments.length, 1, "later ticks post nothing again");
+  assert.equal(events(), 1, "and wake the worker once");
+});
+
+test("an answer that fails halfway is retried without repeating the steps already done", async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const gh = askGh();
+  engine.mergeGh = gh;
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, askReport(first, { options: OPTS }), new Date(engine.now()).toISOString());
+  await tick(engine);
+  const [d] = decisions.openDecisions(dir);
+  decisions.decide(dir, d.id, "keep", { by: "alice" });
+  const setState = gh.setState;
+  gh.setState = () => { throw new Error("GitHub is down"); };
+  await tick(engine);
+  assert.equal(gh.wrote.comments.length, 1);
+  assert.deepEqual(decisions.readDecision(dir, d.id).answer.steps, ["comment"]);
+  assert.equal(decisions.readDecision(dir, d.id).status, "answered");
+  gh.setState = setState;
+  await tick(engine);
+  assert.equal(gh.wrote.comments.length, 1, "the comment is not posted again");
+  assert.deepEqual(gh.wrote.states, [[12, "PendingPick"]]);
+  assert.equal(decisions.readDecision(dir, d.id).status, "applied");
+});
+
+test("answering blocked only posts the comment; a Blocked a person set is never lifted", async (t) => {
+  for (const [option, notes] of [["blocked", undefined], ["keep", ["<!-- apm:blocked -->\n**Reason**\n\nmine\n"]]]) {
+    const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+    const gh = askGh(notes ? { blockedNotes: notes } : {});
+    engine.mergeGh = gh;
+    const first = (await tick(engine)).started[0].run;
+    mem.finish(first, askReport(first, notes ? { options: OPTS } : {}), new Date(engine.now()).toISOString());
+    await tick(engine);
+    const [d] = decisions.openDecisions(dir);
+    decisions.decide(dir, d.id, option, { by: "alice" });
+    await tick(engine);
+    assert.equal(gh.wrote.comments.length, 1);
+    assert.deepEqual(gh.wrote.states, []);
+    assert.equal(readEvents(dir).filter((e) => e.kind === "implementer.event" && e.key === `decision:${d.id}`).length, option === "blocked" ? 0 : 1);
+  }
+});
+
+test("a planner's or verifier's answered question wakes a planner or verifier job, and the verifier's comment goes on the PR", async (t) => {
+  const { answerStep, openNeedsUserDecision } = await import("../workflow/lib/engine/answer.mjs");
+  const { dir, engine } = setup(t, { issues: [issue(12, ["Blocked"])] });
+  const gh = askGh();
+  engine.mergeGh = gh;
+  const snap = { issues: [issue(12, ["Blocked"])], prs: [bare(55, 12)] };
+  const ask = (role, run, ref) => openNeedsUserDecision(engine, { run, ref }, { role, status: "needs-user", needs: "Which?", options: OPTS, issue: ref.issue, pr: ref.pr }, engine.now());
+  const planner = ask("planner", "p1", { issue: 12, pr: null });
+  const verifier = ask("verifier", "v1", { issue: 12, pr: 55 });
+  assert.deepEqual([planner.target, verifier.target], ["issue-12", "issue-12"]);
+  decisions.decide(dir, verifier.id, "keep", { by: "alice" });
+  assert.deepEqual(await answerStep(engine, snap), [{ role: "verifier", issue: 12, pr: 55, cause: `decision:${verifier.id}` }]);
+  assert.equal(gh.wrote.comments[0][0], 55, "the verifier's answer is posted on the PR");
+  assert.deepEqual(gh.wrote.states, [], "a verifier's question never lifted a Blocked");
+  assert.deepEqual(await answerStep(engine, snap), [], "once");
+  // The planner's card was superseded by the newer one on the same target.
+  assert.equal(decisions.readDecision(dir, planner.id).status, "superseded");
+});
+
+test("the decision comment is agent text: it is no maintainer signal and starts no second turn", async () => {
+  const { userSignal } = await import("../workflow/lib/protocol.mjs");
+  const items = [
+    { body: "<!-- apm:needs-user -->\nQuestion", at: "2026-12-06T10:00:00Z", login: "bot", bot: true },
+    { body: "<!-- apm:decision -->\nMaintainer decision d-1 (by alice): Keep it — x.", at: "2026-12-06T11:00:00Z", login: "alice" },
+  ];
+  assert.equal(userSignal(items, { maintainers: ["alice"], agents: ["claude"] }), null);
+});
+
+test("status lists an open ask apart, and a decision whose issue closed is dismissed (AC-5)", async (t) => {
+  const { summarize, formatSummary } = await import("../workflow/lib/status.mjs");
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, askReport(first, { options: OPTS }), new Date(engine.now()).toISOString());
+  await tick(engine);
+  const scanned = { prs: [], blocked: [{ number: 12, title: "T", pr: null, signal: null, reply: null, buried: false }], ready: [], waiting: [], open: new Set([12]), unanswered: [{ number: 12, title: "T", at: "2026-12-06T10:00:00Z" }] };
+  const sum = summarize(scanned, { decisions: decisions.openDecisions(dir) });
+  assert.deepEqual([sum.blocked, sum.unanswered, sum.decisions.map((x) => [x.issue, x.question])], [[], [], [[12, "Keep the field?"]]]);
+  assert.match(formatSummary(sum), /Decisions {4}#12 d-\d+: Keep the field\?/);
+  assert.equal(summarize(scanned).blocked.length, 1, "without the decision it is listed as blocked");
+  // The issue closes: the card is dismissed.
+  const closed = { v: 1, repo: "acme/widgets", at: new Date(engine.now()).toISOString(), defaultBranch: "main", issues: [], prs: [] };
+  writeSnapshot(dir, closed);
+  engine.github = { refresh: () => closed };
+  engine.mergeGh = askGh();
+  await tick(engine);
+  assert.equal(decisions.openDecisions(dir).length, 0);
 });

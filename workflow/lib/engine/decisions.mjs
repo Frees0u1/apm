@@ -1,4 +1,6 @@
-// Decision requests, decisions/ (docs/architecture-v3 section 10). Two kinds only:
+// Decision requests, decisions/ (docs/architecture-v3 section 10). Three kinds:
+//   needs-user           a worker's needs-user report (maintainer-only): the report's options, else Reply / Keep blocked;
+//                        the answer is posted, lifts the engine's Blocked and wakes the worker (engine/answer.mjs)
 //   implementer-handoff  move an issue's implementer to another model (maintainer-only; the overseer may recommend)
 //   stalled              a recorded stall (stalls.json): retry or hold (the overseer or the maintainer answers)
 // At most one decision is open per target (issue or PR) and kind: a newer request supersedes the older one, which is
@@ -8,11 +10,12 @@
 // the answer (tick.mjs route); it never guesses.
 import fs from "node:fs";
 import path from "node:path";
+import { OPTION_ID } from "../report.mjs";
 import { appendEvent, DECISIONS, fileKey, locked, readJson, readRecords, writeJson } from "./store.mjs";
 
-export const DECISION_KINDS = ["implementer-handoff", "stalled"];
+export const DECISION_KINDS = ["implementer-handoff", "stalled", "needs-user"];
 const MUTEX = "decisions.lock";
-const OPTION = /^[A-Za-z][\w-]{0,31}$/;
+const OPTION = OPTION_ID;
 const fileOf = (dir, id) => path.join(dir, DECISIONS, `${fileKey(id)}.json`);
 const err = (message, code) => Object.assign(new Error(message), { code });
 
@@ -53,7 +56,7 @@ export function requestDecision(dir, req, now = Date.now()) {
     const decision = {
       id, seq, kind: req.kind, key: req.key, target, question: req.question.trim(),
       facts: { original: req.facts?.original ?? null, proposed: req.facts?.proposed ?? null, quota: req.facts?.quota ?? null },
-      options: options.map((o) => ({ id: o.id, label: o.label, effect: o.effect, ...(o.maintainerOnly ? { maintainerOnly: true } : {}) })),
+      options: options.map((o) => ({ id: o.id, label: o.label, effect: o.effect, ...(o.maintainerOnly ? { maintainerOnly: true } : {}), ...(o.needsNote ? { needsNote: true } : {}) })),
       ref: req.ref ?? null, run: req.run ?? null,
       ...(req.maintainerOnly ? { maintainerOnly: true } : {}),
       ...(req.context ? { context: req.context } : {}),
@@ -71,16 +74,16 @@ export function requestDecision(dir, req, now = Date.now()) {
 // with its effect, the overseer's recommendation, and the command.
 export function describeDecision(d) {
   const f = d.facts || {};
-  const facts = [
+  const facts = d.kind === "needs-user" ? "" : ` Facts: ${[
     `original model ${f.original ?? "-"}`,
     `proposed model ${f.proposed ?? "-"}`,
     `quota now: ${f.quota ?? "unknown"}`,
-  ].join("; ");
+  ].join("; ")}.`;
   const options = d.options.map((o) => `${o.id} (${o.label}${o.maintainerOnly && !d.maintainerOnly ? ", maintainer only" : ""}): ${o.effect}`).join(" | ");
   const rec = d.recommendation ? ` The overseer recommends ${d.recommendation.option}: ${d.recommendation.why}.` : "";
   const who = d.maintainerOnly ? " Maintainer only; the overseer may recommend with `apm-flow decide recommend " + d.id + " <option> --why <text>`."
     : d.options.some((o) => o.maintainerOnly) ? " Options marked maintainer only are the maintainer's; the overseer may recommend one with `apm-flow decide recommend " + d.id + " <option> --why <text>`." : "";
-  return `Decision ${d.id} (${d.kind}, ${where(d.ref)}): ${d.question} Facts: ${facts}. Options: ${options}.${rec}${who} Answer with \`apm-flow decide ${d.id} <${d.options.map((o) => o.id).join("|")}> [--note ...]\`.`;
+  return `Decision ${d.id} (${d.kind}, ${where(d.ref)}): ${d.question}${facts} Options: ${options}.${rec}${who} Answer with \`apm-flow decide ${d.id} <${d.options.map((o) => o.id).join("|")}> [--note ...]\`.`;
 }
 
 const optionOf = (d, option) => {
@@ -103,6 +106,7 @@ export function decide(dir, id, option, { note = null, by = null, fromAgent = fa
     if (d.maintainerOnly && fromAgent) throw err(`decision ${id} is maintainer-only and cannot be answered by an agent; recommend an option instead`, "MAINTAINER_ONLY");
     const o = optionOf(d, option);
     if (o.maintainerOnly && fromAgent) throw err(`option ${o.id} of decision ${id} is the maintainer's (it starts a new agent or gives the work up); recommend it instead`, "MAINTAINER_ONLY");
+    if (o.needsNote && !String(note || "").trim()) throw err(`option ${o.id} of decision ${id} needs the answer in --note`, "NOTE_REQUIRED");
     const next = { ...d, status: "answered", answer: { option: o.id, note: note || null, by, ...(fromAgent ? { fromAgent: true } : {}), at: new Date(now).toISOString(), applied: null } };
     writeJson(fileOf(dir, id), next);
     appendEvent(dir, { kind: "decision.answer", id, option: o.id, by, ...(note ? { note } : {}) }, now);
@@ -133,6 +137,19 @@ export function markApplied(dir, id, what, now = Date.now()) {
     writeJson(fileOf(dir, id), next);
     appendEvent(dir, { kind: "decision.applied", id, what }, now);
     return next;
+  });
+}
+
+// Records that one sub-step of applying an answer is done (answer.steps), so a step that runs over several ticks (a
+// comment, a label, a wake-up: engine/answer.mjs) never repeats the ones already done. Returns the steps done.
+export function markStep(dir, id, step, now = Date.now()) {
+  return locked(dir, MUTEX, () => {
+    const d = readDecision(dir, id);
+    if (!d?.answer) return [];
+    const steps = [...new Set([...(d.answer.steps ?? []), step])];
+    writeJson(fileOf(dir, id), { ...d, answer: { ...d.answer, steps } });
+    appendEvent(dir, { kind: "decision.step", id, step }, now);
+    return steps;
   });
 }
 
