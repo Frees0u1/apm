@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
-import { verifierHold } from "../workflow/lib/engine/delivery.mjs";
+import { startHold } from "../workflow/lib/engine/delivery.mjs";
 import { bindAgent, readBinding } from "../workflow/lib/engine/implementers.mjs";
 import { pickProvider, readReview, reviewGate, reviewStep, reviewSummary } from "../workflow/lib/engine/reviews.mjs";
 import { decide, readDecision } from "../workflow/lib/engine/decisions.mjs";
@@ -49,7 +49,7 @@ test("reviewer gate: the verifier waits for every reviewer, then for the impleme
   const { dir, engine, snap } = setup(t);
   const { jobs } = await reviewStep(engine, snap(), []);
   assert.match(reviewGate(dir, 30, 12), /waiting for 2 of 2 reviewers/);
-  assert.match(verifierHold(engine, snap(), 30).why, /reviewer gate/);
+  assert.match(startHold(engine, snap(), { role: "verifier", pr: 30 }).why, /reviewer gate/);
   const runs = [run(jobs[0], "recorded", reviewed([{ file: "src/a.mjs", line: 3, scenario: "two ticks take the lease", suggestion: "check the pid" }])), run(jobs[1], "running")];
   await reviewStep(engine, snap(), runs);
   assert.match(reviewGate(dir, 30, 12), /waiting for 1 of 2 reviewers \(running\)/);
