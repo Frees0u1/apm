@@ -9,6 +9,7 @@ import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import * as impl from "../workflow/lib/engine/implementers.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
+import { pendingReviewJobs } from "../workflow/lib/engine/delivery.mjs";
 import { decide, readDecision } from "../workflow/lib/engine/decisions.mjs";
 import { duplicateOf, prLink } from "../workflow/lib/engine/link.mjs";
 import { approvalOf, formatMergeQueue, HOLDS, latestApproval, MERGE_ATTEMPTS, mergeFailure, mergeGate, mergeNow, mergeQueue, mergeStep, readMergeQueue, readMerge, readMerges, recentMerges, recordMergeQueue } from "../workflow/lib/engine/merge.mjs";
@@ -941,4 +942,140 @@ test("merge queue: an outside PR is marked, a refusal names the cause and who ac
   const refused = judge(engine, snapOf([a], issues518)).prs[0];
   assert.deepEqual([refused.stage, refused.needsYou], ["refused", true]);
   assert.equal(refused.why, "conflicts with main: outside APM, so nobody syncs it; update the branch yourself or close it");
+});
+
+// A gh layer for the freshness check: `behind` commits behind main for any head, none for MAIN's own commit, and the
+// commit API answers `commits[sha]`.
+function syncGh({ behind = 2, commits = {}, updateFails = null } = {}) {
+  const g = fakeGh();
+  const baseJson = g.json;
+  const baseGh = g.gh;
+  g.gh = (...args) => {
+    if (args[1] === "-X" && args[2] === "PUT" && updateFails) {
+      g.calls.push(args.join(" "));
+      throw Object.assign(new Error(updateFails), { stderr: updateFails });
+    }
+    return baseGh(...args);
+  };
+  g.json = (...args) => {
+    const url = args[0] === "api" ? args[1] : "";
+    const compare = /compare\/main\.\.\.(\w+)$/.exec(url);
+    if (compare) return compare[1] === MAIN ? { status: "behind", behind_by: 0 } : { behind_by: compare[1] === Y ? 0 : behind };
+    const commit = /commits\/(\w+)$/.exec(url);
+    if (commit) return commits[commit[1]] ?? null;
+    return baseJson(...args);
+  };
+  return g;
+}
+const Y = "d".repeat(40);
+const MAIN = "e".repeat(40);
+const webflow = (parents = [H, MAIN], extra = {}) => ({ parents: parents.map((sha) => ({ sha })), committer: { login: "web-flow" }, commit: { verification: { verified: true } }, ...extra });
+
+test("freshness (#624): an approved green head that is behind main is not merged: the engine asks update-branch pinned to it and records syncing", async (t) => {
+  const gh = syncGh();
+  const { dir, engine, advance } = engineFor(t, gh);
+  const [o] = await mergeStep(engine, snapOf([prOf()]));
+  assert.equal(o.state, "syncing");
+  assert.ok(gh.calls.includes(`api -X PUT repos/{owner}/{repo}/pulls/30/update-branch -f expected_head_sha=${H}`), gh.calls.join("\n"));
+  assert.ok(!gh.calls.some((c) => c.startsWith("pr merge")));
+  const rec = readMerge(dir, 30);
+  assert.deepEqual([rec.state, rec.from, rec.approval.by, rec.verdict], ["syncing", H, "alice", "pass"]);
+  assert.equal(readEvents(dir, { kind: "merge.synced" }).length, 1);
+  // Asked, not yet acted on: the next tick waits without asking again.
+  const again = await mergeStep(engine, snapOf([prOf()]));
+  assert.equal(again[0].state, "syncing");
+  assert.equal(gh.calls.filter((c) => c.includes("update-branch")).length, 1);
+  // The queue shows it: stage waiting, hold code syncing.
+  const q = mergeQueue(engine, snapOf([prOf()]));
+  assert.deepEqual([q.holds[0].stage, q.holds[0].code], ["waiting", "syncing"]);
+  assert.ok(HOLDS.syncing.clears);
+  // GitHub never acted: after SYNC_WAIT_MS the request is dropped and asked again.
+  advance(11 * 60_000);
+  await mergeStep(engine, snapOf([prOf()]));
+  await mergeStep(engine, snapOf([prOf()]));
+  assert.equal(gh.calls.filter((c) => c.includes("update-branch")).length, 2);
+});
+
+test("freshness (#624): GitHub's verified merge of the approved head with main keeps the approval and verdict; it waits for CI, then merges, with no verifier", async (t) => {
+  const gh = syncGh({ behind: 1, commits: { [Y]: webflow() } });
+  const { dir, engine } = engineFor(t, gh);
+  await mergeStep(engine, snapOf([prOf()]));
+  const syncedPr = (extra = {}) => prOf({ headRefOid: Y, reviewItems: [approve(H)], comments: [report("pass", H)], ...extra });
+  const pending = syncedPr({ statusCheckRollup: [{ name: "test", status: "QUEUED", conclusion: null }] });
+  const [w] = await mergeStep(engine, snapOf([pending]));
+  assert.deepEqual([w.state, w.why], ["waiting", "checks pending"]);
+  assert.equal(readMerge(dir, 30).syncedHead, Y);
+  // The queue keeps the approval on the new head; no verifier job is made for it.
+  assert.equal(mergeQueue(engine, snapOf([syncedPr()])).prs[0].approvedHead, Y);
+  assert.deepEqual(pendingReviewJobs(engine, snapOf([syncedPr()]), []), []);
+  const [m] = await mergeStep(engine, snapOf([syncedPr()]));
+  assert.equal(m.state, "merged");
+  assert.equal(m.approvedBy, "alice");
+  assert.ok(gh.calls.includes(`pr merge 30 --squash --match-head-commit ${Y}`));
+  assert.equal(readMerge(dir, 30), null);
+});
+
+test("freshness (#624): a carried approval still yields to the maintainer's words, a verifier fail and red CI on the synced head", async (t) => {
+  const gh = syncGh({ behind: 1, commits: { [Y]: webflow() } });
+  const { engine } = engineFor(t, gh);
+  await mergeStep(engine, snapOf([prOf()]));
+  const pr = (extra) => prOf({ headRefOid: Y, reviewItems: [approve(H)], comments: [report("pass", H)], ...extra });
+  const words = { login: "alice", bot: false, at: "2026-12-06T10:02:00Z", body: "wait, one more thing" };
+  assert.deepEqual(await mergeStep(engine, snapOf([pr({ comments: [report("pass", H), words] })])), []);
+  assert.deepEqual(await mergeStep(engine, snapOf([pr({ comments: [report("fail", Y)] })])), []);
+  assert.deepEqual(await mergeStep(engine, snapOf([pr({ statusCheckRollup: [{ name: "test", status: "COMPLETED", conclusion: "FAILURE" }] })])), []);
+  assert.ok(!gh.calls.some((c) => c.startsWith("pr merge")));
+});
+
+test("freshness (#624): a new head that is not GitHub's clean merge of the approved head needs a new approval", async (t) => {
+  const cases = {
+    "an agent's pushed commit": webflow([H, MAIN], { committer: { login: "claude-agent" } }),
+    "a wrong first parent": webflow([MAIN, H]),
+    "an unverified commit": webflow([H, MAIN], { commit: { verification: { verified: false } } }),
+    "a single parent": webflow([H]),
+    "a second parent that is not on main": webflow([H, "f".repeat(40)]),
+  };
+  for (const [name, commit] of Object.entries(cases)) {
+    const gh = syncGh({ behind: 1, commits: { [Y]: commit } });
+    const { dir, engine } = engineFor(t, gh);
+    await mergeStep(engine, snapOf([prOf()]));
+    const pr = prOf({ headRefOid: Y, reviewItems: [approve(H)], comments: [report("pass", H)] });
+    assert.deepEqual(await mergeStep(engine, snapOf([pr])), [], name);
+    assert.equal(readMerge(dir, 30), null, name);
+    assert.ok(!gh.calls.some((c) => c.startsWith("pr merge")), name);
+    assert.equal(mergeGate(pr, { config, snap: snapOf([pr]), items: pr.comments }).code, "no-approval", name);
+  }
+});
+
+test("freshness (#624): a conflict refusal from update-branch takes the merge's refusal route: sync-main, or Blocked outside APM", async (t) => {
+  const raw = "Merge conflict between base and head (HTTP 422)";
+  const gh = syncGh({ updateFails: raw });
+  const { dir, engine } = engineFor(t, gh);
+  impl.bindAgent(dir, 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
+  const [o] = await mergeStep(engine, snapOf([prOf()]));
+  assert.deepEqual([o.state, o.routed], ["refused", "sync-main"]);
+  assert.ok(impl.readBinding(dir, 12).inbox[0].text.includes(raw));
+  assert.ok(!gh.calls.some((c) => c.startsWith("pr merge")));
+  const gh2 = syncGh({ updateFails: raw });
+  const e2 = engineFor(t, gh2);
+  const [b] = await mergeStep(e2.engine, snapOf([prOf({ number: 44, headRefName: "fix-typo" })], []));
+  assert.deepEqual([b.state, b.routed], ["refused", "blocked"]);
+  assert.ok(gh2.states.some(([n, to]) => n === 44 && to === "Blocked"));
+});
+
+test("freshness (#624): apm-flow merge applies the same check and answers not-ready syncing for a PR that is behind", async (t) => {
+  const gh = syncGh();
+  const read = { ...gh, prItems: () => [approve(), report("pass")], defaultBranch: () => "main", issueItems: () => [report("pass")] };
+  read.json = (...args) => {
+    if (args[0] === "pr" && args[1] === "view" && args[2] === "30" && args.includes("--json") && /headRefOid/.test(args.at(-1))) {
+      return { number: 30, state: "OPEN", isDraft: false, headRefName: "agent/issue-12", headRefOid: H, baseRefName: "main", isCrossRepository: false, mergeable: "MERGEABLE", author: { login: "bot" }, labels: [{ name: "PendingReview" }], commits: [], statusCheckRollup: green, closingIssuesReferences: [] };
+    }
+    return gh.json(...args);
+  };
+  const { dir, engine } = engineFor(t, gh);
+  const out = await mergeNow(engine, 30, { gh, read });
+  assert.equal(out.state, "not-ready");
+  assert.match(out.why, /^syncing/);
+  assert.equal(readMerge(dir, 30).state, "syncing");
+  assert.ok(!gh.calls.some((c) => c.startsWith("pr merge")));
 });
