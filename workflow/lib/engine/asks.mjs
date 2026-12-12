@@ -15,6 +15,7 @@ import { pausedWork } from "../config/runtime.mjs";
 import { signalOpts } from "../status.mjs";
 import { allDecisions, dismissDecisions, markApplied, markStep, openDecisions, recommend, requestDecision } from "./decisions.mjs";
 import { requestDrop } from "./drop.mjs";
+import { enqueueJobs } from "./tick.mjs";
 import { editMerge, mergerOf } from "./merge.mjs";
 import { postEvent, readBinding } from "./implementers.mjs";
 import { readRun } from "./runs.mjs";
@@ -74,7 +75,9 @@ export function settleAsks(engine, run, res, now = engine.now()) {
   // A verifier's new verdict settles the card on its PR (and only that: a verdict says nothing about an implementer's question).
   const target = res.role === "verifier" ? (pr ? `pr-${pr}` : null) : issue ? `issue-${issue}` : null;
   if (!target) return null;
-  dismissDecisions(engine.dir, (d) => isAsk(d) && d.target === target && d.run !== run.run, "a newer report came on the issue", now);
+  // Only a pass or fail replaces a verifier's hold (a `failed` report is no verdict), and only its own cards (not a merge card).
+  if (res.role === "verifier" && !["pass", "fail"].includes(res.status)) return null;
+  dismissDecisions(engine.dir, (d) => isAsk(d) && d.target === target && d.run !== run.run && (res.role !== "verifier" || d.context?.role === "verifier"), "a newer report came on the issue", now);
   return null;
 }
 
@@ -158,13 +161,13 @@ export async function askStep(engine, snap) {
       }
       if (o.id === DROP) {
         if (!done.has("drop")) {
-          requestDrop(engine.dir, { issue, pr, by: d.answer.by || "maintainer", decision: d.id, reason: d.answer.note || d.question }, now);
+          requestDrop(engine.dir, { issue: ctx.role === "verifier" ? null : issue, pr, by: d.answer.by || "maintainer", decision: d.id, reason: d.answer.note || d.question }, now);
           markStep(engine.dir, d.id, "drop", now);
         }
         markApplied(engine.dir, d.id, DROP, now);
         continue;
       }
-      if (o.id === RETRY && ctx.role === "merge" && !done.has("retry")) {
+      if ((o.id === RETRY || o.id === REPLY) && ctx.role === "merge" && !done.has("retry")) {
         // The refused record of this head goes: the next tick tries the merge again (a head that moved already cleared it).
         editMerge(engine.dir, pr, (r) => (r?.state === "refused" && r.head === ctx.head ? null : r));
         markStep(engine.dir, d.id, "retry", now);
@@ -180,7 +183,8 @@ export async function askStep(engine, snap) {
         markStep(engine.dir, d.id, "unblock", now);
       }
       if (!done.has("wake")) {
-        if (ctx.role === "verifier") jobs.push({ role: "verifier", issue, pr, cause: `decision:${d.id}` });
+        // Queued here, not returned: the job is on disk before the step is marked done (the queue keys it, so fill adds none twice).
+        if (ctx.role === "verifier") enqueueJobs(engine.dir, [{ role: "verifier", issue, pr, cause: `decision:${d.id}` }], now);
         else if (ctx.role === "merge") { /* the answer is on the PR; nothing is woken */ } else if (readBinding(engine.dir, issue)) {
           postEvent(engine.dir, issue, { key: `decision:${d.id}`, kind: pr ? "revise" : "implement", source: "maintainer", pr, text: answerText(d, o) }, now);
         } else if (ctx.role === "planner") jobs.push({ role: "planner", issue, phase: "plan", cause: `decision:${d.id}` });

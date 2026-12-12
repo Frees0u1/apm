@@ -446,7 +446,7 @@ async function failed(engine, gh, rec, error) {
       question: `GitHub refused the merge of PR #${rec.pr} (outside APM, so nobody updates it): ${firstLine(raw)}`,
       options: [
         { id: "retry", label: "Retry", effect: "the refusal is forgotten and the engine tries the merge again (after you updated the branch)" },
-        { id: "reply", label: "Reply", needsNote: true, effect: "your note is posted on the PR and the Blocked label is lifted" },
+        { id: "reply", label: "Reply", needsNote: true, effect: "your note is posted on the PR, the Blocked label is lifted and the engine tries the merge again" },
         { id: "drop", label: "Close the PR", effect: "the PR is closed and its branch kept" },
       ],
       context: { role: "merge", pr: rec.pr, issue: null, head: rec.head, engineBlocked: true },

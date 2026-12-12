@@ -251,7 +251,7 @@ test("merge step: a refused stand-alone PR opens an ask with retry / reply / clo
       assert.equal(gh.states.filter(([, s]) => s !== "Blocked").length, 0, "Blocked stays until the PR closes");
       assert.equal(readDrops(dir).length, 1);
     } else assert.deepEqual(gh.states.at(-1), [44, "PendingReview"]);
-    if (choice === "retry") assert.equal(readMerge(dir, 44), null, "the refused record is cleared");
+    if (choice !== "drop") assert.equal(readMerge(dir, 44), null, "the refused record is cleared, so the merge is tried again");
     else assert.equal(readMerge(dir, 44).state, "refused");
   }
 });
