@@ -1,7 +1,7 @@
 // Written-out `for` loops for the permission broker (spec: workflow/spec/permissions.md): a loop over literal words is
 // judged as the commands it runs, once per word.
 import path from "node:path";
-import { subEnd } from "./parse-cmd.mjs";
+import { parseCommand, simples, subEnd } from "./parse-cmd.mjs";
 
 export const inside = (file, dir) => {
   if (!dir) return false;
@@ -34,6 +34,17 @@ export const inDoubleQuotes = (text, at) => quoteAt(text, at) === "double";
 // lowercase: `IFS`, `PATH`, `HOME` and the other variables the shell itself reads are never a loop variable.
 const BARE = /^[\w./:@=+%,*?-]+$/;
 const FOR_HEAD = /^for ([a-z_][a-z0-9_]*) in ((?:[\w./:@=+%,*?-]+|"[\w./:@=+%,*?-]+"|'[\w./:@=+%,*?-]+')(?: +(?:[\w./:@=+%,*?-]+|"[\w./:@=+%,*?-]+"|'[\w./:@=+%,*?-]+'))*)$/;
+// `for NAME in $(ls [-1ArtScu...] [dir] [| head -N])`: [2] the options, [3] the directory.
+const LS_HEAD = /^for ([a-z_][a-z0-9_]*) in \$\(ls((?: +-[1ArtScu]+)*)(?: +([\w./:@=+%,~][\w./:@=+%,~-]*))?(?: *\| *head +(?:-n +|-)[1-9]\d*)?\)$/;
+const DIR_WORD = /^[\w./:@=+%,~][\w./:@=+%,~-]*$/;
+// A listed file name may look like an option (`--files0-from=x`): where the body uses `$NAME`, it only runs these.
+const LIST_PROGRAMS = new Set(["cat", "head", "tail", "wc", "grep", "stat", "echo", "printf", "tr", "cut"]);
+const readOnlyPrograms = (cmd) => {
+  const tree = parseCommand(cmd);
+  return !!tree && simples(tree).every((s) => (!s.hasSubstitution || s.subsReadable) && (!s.words.length || LIST_PROGRAMS.has(s.words[0])) && s.subs.every((sub) => readOnlyPrograms(sub.text)));
+};
+const refsName = (cmd, name) => new RegExp(`\\$\\{${name}\\}|\\$${name}(?![A-Za-z0-9_])`).test(cmd);
+const cmdsOf = (items) => items.flatMap((it) => ("cmd" in it ? [it.cmd] : it.arms ? it.arms.flatMap(cmdsOf) : cmdsOf(it.body)));
 // Shell keywords: one standing alone as a word of a plain command (`a || for ...`, `while`, `if`) is a construct this
 // unroller does not read.
 const SHELL_KEYWORDS = new Set(["for", "do", "done", "while", "until", "if", "then", "else", "elif", "fi", "case", "esac", "select", "function", "{", "}", "!", "time", "coproc"]);
@@ -43,13 +54,34 @@ const FAIL = Symbol("loop");
 // The text split at `;`, `&&` and newlines outside quotes and parentheses: [{ text, sep }], or null for what the scan
 // cannot read (an unterminated quote, a backtick, a `#` comment, unbalanced parentheses, a `$(` inside double quotes that
 // parse-cmd cannot read to its end).
+// A `case WORD in PAT) BODY;; ... esac` is one segment (its `;;`, `)` and newlines cut nothing); `;&`, `;;&`, a nested
+// `case`, a bare `(` and an unterminated `case` are null.
 function splitSegments(text) {
   const segs = [];
   let start = 0;
   let depth = 0;
+  let inCase = false;
   const cut = (i, len, sep) => { segs.push({ text: text.slice(start, i).trim(), sep }); start = i + len; };
+  const isWord = (i, w) => text.startsWith(w, i) && (i === 0 || /[\s;&|]/.test(text[i - 1])) && (i + w.length >= text.length || /[\s;&|]/.test(text[i + w.length]));
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
+    if (c === "c" && !depth && isWord(i, "case")) {
+      const pre = text.slice(start, i).trim();
+      if (inCase || (pre !== "" && pre !== "do")) return null;
+      inCase = true;
+      i += 3;
+      continue;
+    }
+    if (c === "e" && inCase && !depth && isWord(i, "esac")) {
+      let j = i - 1;
+      while (text[j] === " " || text[j] === "\t") j--;
+      if (text[j] === ";" || text[j] === "\n") { inCase = false; i += 3; continue; }
+    }
+    if (inCase && !depth && (c === ";" || c === "&" || c === "\n")) {
+      if (c === ";" && (text[i + 1] === "&" || text[i + 1] === "|" || (text[i + 1] === ";" && (text[i + 2] === "&" || text[i + 2] === "|")))) return null;
+      if (c === ";" && text[i + 1] === ";") i++;
+      continue;
+    }
     if (c === "\\") i++;
     else if (c === "'") { i = text.indexOf("'", i + 1); if (i < 0) return null; }
     else if (c === '"') {
@@ -61,13 +93,13 @@ function splitSegments(text) {
       if (i >= text.length) return null;
     } else if (c === "`") return null;
     else if (c === "#" && (i === 0 || /\s|[;&|(]/.test(text[i - 1]))) return null;
-    else if (c === "(") depth++;
-    else if (c === ")") { if (--depth < 0) return null; }
+    else if (c === "(") { if (inCase && text[i - 1] !== "$") return null; depth++; }
+    else if (c === ")") { if (--depth < 0) { if (!inCase) return null; depth = 0; } }
     else if (!depth && c === ";") { if (text[i + 1] === ";") return null; cut(i, 1, ";"); }
     else if (!depth && c === "&" && text[i + 1] === "&") { cut(i, 2, "&&"); i++; }
     else if (!depth && c === "\n") cut(i, 1, "\n");
   }
-  if (depth) return null;
+  if (depth || inCase) return null;
   cut(text.length, 0, "");
   return segs.filter((s) => s.text || s.sep === "&&");
 }
@@ -79,16 +111,100 @@ function splitSegments(text) {
 // 40), which is then judged as before.
 // A list word may be a glob (`*`, `?`) that lies inside the worktree (ctx.worktree, no `..`, not absolute): `$NAME`
 // then stands for the glob itself, the representative of every file it matches.
-export function expandLoop(command, ctx = {}) {
+// A `for NAME in $(ls [opts] [dir] [| head -N])` loop is written out once, `$NAME` standing for `<cwd>/ls-item` (cwd: the
+// directory of the last plain `cd <dir>` before it, else the worktree; both it and the listed directory must pass
+// `opts.readable`), after a line of its own for the listing. `case WORD in PAT) BODY;; ... esac` is written out as the
+// commands of every arm.
+export function expandLoop(command, ctx = {}, opts = {}) {
   const text = String(command ?? "").trim();
   // A line that mentions IFS may split an unquoted word anywhere.
-  if (!/\bfor\b/.test(text) || text.includes("<<") || /\bIFS\b/.test(text)) return null;
+  if (!/\b(?:for|case)\b/.test(text) || text.includes("<<") || /\bIFS\b/.test(text)) return null;
   const segs = splitSegments(text);
   if (!segs) return null;
   const globOk = (w) => !/[*?]/.test(w) || (!!ctx.worktree && !path.isAbsolute(w) && !w.split("/").includes("..") && !dotGlob(w) && inside(path.resolve(ctx.worktree, w), ctx.worktree));
   let pos = 0;
   let loops = 0;
   const fail = () => { throw FAIL; };
+  // The directory the shell is in (null: unknown) and the directory `dir` names from it.
+  let cwd = ctx.worktree ?? null;
+  const dirOf = (dir) => {
+    if (dir.startsWith("~")) return ctx.home && (dir === "~" || dir.startsWith("~/")) ? path.join(ctx.home, dir.slice(1)) : null;
+    return path.isAbsolute(dir) ? path.resolve(dir) : cwd ? path.resolve(cwd, dir) : null;
+  };
+  // A command of the text: a plain top-level `cd <dir>` moves `cwd`; any other mention of cd, pushd or popd loses it.
+  const command1 = (t, inLoop) => {
+    if (!t || t.split(/\s+/).some((w) => SHELL_KEYWORDS.has(w))) fail();
+    const cd = /^cd +(\S+)$/.exec(t);
+    if (cd && !inLoop && DIR_WORD.test(cd[1])) cwd = dirOf(cd[1]);
+    else if (/(?:^|[^\w-])(?:cd|pushd|popd)(?![\w-])/.test(t)) cwd = null;
+    return { cmd: t };
+  };
+  // `case WORD in PAT[|PAT]) BODY;; ... esac`: the arms' commands. WORD and the patterns are text: no substitution.
+  const parseCase = (t) => {
+    let i = 4;
+    while (/\s/.test(t[i] ?? "")) i++;
+    for (; i < t.length && !/\s/.test(t[i]); i++) {
+      const c = t[i];
+      if (c === "\\") i++;
+      else if (c === "'") { i = t.indexOf("'", i + 1); if (i < 0) fail(); }
+      else if (c === '"') {
+        for (i++; i < t.length && t[i] !== '"'; i++) { if (t[i] === "\\") i++; else if (t[i] === "`" || (t[i] === "$" && t[i + 1] === "(")) fail(); }
+        if (i >= t.length) fail();
+      } else if (/[`()<>;&|]/.test(c) || (c === "$" && t[i + 1] === "(")) fail();
+    }
+    const inM = /^\s+in(?=\s)/.exec(t.slice(i));
+    if (!inM || !t.endsWith("esac")) fail();
+    const s = t.slice(i + inM[0].length, -4);
+    const arms = [];
+    for (let p = 0; ;) {
+      while (p < s.length && /\s/.test(s[p])) p++;
+      if (p >= s.length) break;
+      const ps = p;
+      for (; p < s.length && s[p] !== ")"; p++) {
+        const c = s[p];
+        if (c === "\\") p++;
+        else if (c === "'") { p = s.indexOf("'", p + 1); if (p < 0) fail(); }
+        else if (c === '"') {
+          for (p++; p < s.length && s[p] !== '"'; p++) { if (s[p] === "\\") p++; else if (s[p] === "`" || s[p] === "$") fail(); }
+          if (p >= s.length) fail();
+        } else if (/[$`(;&<>\n]/.test(c)) fail();
+      }
+      if (p >= s.length || !s.slice(ps, p).trim()) fail();
+      const bs = ++p;
+      let depth = 0;
+      for (; p < s.length; p++) {
+        const c = s[p];
+        if (c === "\\") p++;
+        else if (c === "'") { p = s.indexOf("'", p + 1); if (p < 0) fail(); }
+        else if (c === '"') {
+          for (p++; p < s.length && s[p] !== '"'; p++) {
+            if (s[p] === "\\") p++;
+            else if (s[p] === "`") fail();
+            else if (s[p] === "$" && s[p + 1] === "(" && s[p + 2] !== "(") { p = subEnd(s, p); if (p < 0) fail(); }
+          }
+          if (p >= s.length) fail();
+        } else if (c === "`" || (c === "#" && /\s/.test(s[p - 1] ?? " "))) fail();
+        else if (c === "$" && s[p + 1] === "(" && s[p + 2] !== "(") { p = subEnd(s, p); if (p < 0) fail(); }
+        else if (c === "(") depth++;
+        else if (c === ")") { if (--depth < 0) fail(); }
+        else if (!depth && c === ";") {
+          if (s[p + 1] === "&" || s[p + 1] === "|" || (s[p + 1] === ";" && (s[p + 2] === "&" || s[p + 2] === "|"))) fail();
+          if (s[p + 1] === ";") break;
+        }
+      }
+      const bodySegs = splitSegments(s.slice(bs, p));
+      if (!bodySegs) fail();
+      arms.push(bodySegs.map((b) => command1(b.text, true)));
+      p += 2;
+    }
+    return { arms };
+  };
+  // Every program of the body must be a read-only one when the body uses `$NAME` at all: quotes keep a name that looks
+  // like an option (`--target-directory=/etc`) from splitting, not from being an option.
+  const limitBody = (name, body) => {
+    const cmds = cmdsOf(body);
+    if (cmds.some((c) => refsName(c, name)) && !cmds.every(readOnlyPrograms)) fail();
+  };
   // The commands and loops up to the `done` of the loop being read (or the end of the text at the top level).
   const parse = (inLoop) => {
     const items = [];
@@ -99,22 +215,39 @@ export function expandLoop(command, ctx = {}) {
         pos++;
         return items;
       }
+      if (/^case\b/.test(t)) {
+        loops++;
+        items.push(parseCase(t));
+        pos++;
+        continue;
+      }
       if (/^for\b/.test(t)) {
-        const m = FOR_HEAD.exec(t);
+        const ls = LS_HEAD.exec(t);
+        const m = ls ?? FOR_HEAD.exec(t);
         if (!m || segs[pos].sep !== ";") fail();
-        const words = (m[2].match(/"[^"]*"|'[^']*'|\S+/g) || []).map((w) => w.replace(/^["']|["']$/g, ""));
-        if (!words.length || words.length > MAX_LOOP_WORDS || !words.every((w) => BARE.test(w) && globOk(w))) fail();
+        let words;
+        let lsLine = null;
+        if (ls) {
+          const listed = ls[3] ? dirOf(ls[3]) : cwd;
+          if (!cwd || !listed || !opts.readable?.(cwd) || !opts.readable(listed)) fail();
+          words = [path.join(cwd, "ls-item")];
+          lsLine = `ls${ls[2]}${ls[3] ? ` ${ls[3]}` : ""}`;
+        } else {
+          words = (m[2].match(/"[^"]*"|'[^']*'|\S+/g) || []).map((w) => w.replace(/^["']|["']$/g, ""));
+          if (!words.length || words.length > MAX_LOOP_WORDS || !words.every((w) => BARE.test(w) && globOk(w))) fail();
+        }
         pos++;
         const doSeg = segs[pos];
         if (!doSeg || !/^do(?:\s|$)/.test(doSeg.text)) fail();
         const rest = doSeg.text.slice(2).trim();
         if (rest) segs[pos] = { ...doSeg, text: rest }; else pos++;
         loops++;
-        items.push({ name: m[1], words, body: parse(true) });
+        const body = parse(true);
+        if (ls) limitBody(m[1], body);
+        items.push({ name: m[1], words, body, lsLine });
         continue;
       }
-      if (!t || t.split(/\s+/).some((w) => SHELL_KEYWORDS.has(w))) fail();
-      items.push({ cmd: t });
+      items.push(command1(t, inLoop));
       pos++;
     }
     if (inLoop) fail();
@@ -123,10 +256,11 @@ export function expandLoop(command, ctx = {}) {
   // The commands of the items with the loop variables in `vars` (innermost last) replaced. `product` is the number of
   // words the enclosing loops multiply to.
   const emit = (items, vars, product) => items.flatMap((item) => {
+    if (item.arms) return item.arms.flatMap((arm) => emit(arm, vars, product));
     if (!item.cmd) {
       const n = product * item.words.length;
       if (n > MAX_LOOP_WORDS) fail();
-      return item.words.flatMap((w) => emit(item.body, [...vars, [item.name, w]], n));
+      return item.words.flatMap((w) => [...(item.lsLine ? [item.lsLine] : []), ...emit(item.body, [...vars, [item.name, w]], n)]);
     }
     // One pass over the original text, so a word never runs into the name after it (`$a$b` with b = `1`); the innermost
     // loop's word wins for a repeated name.
