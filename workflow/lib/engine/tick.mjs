@@ -40,6 +40,7 @@ import { evidenceText } from "./evidence.mjs";
 import { collect, excludeOutbox, heldRun, pendingReviewJobs, startHold, stopRedVerifiers, verifierTimeouts } from "./delivery.mjs";
 import { answeredDecisions } from "./decisions.mjs";
 import { mergeStep, recordMergeQueue, retireBinding } from "./merge.mjs";
+import { cleanClosedIssues, readIssue } from "./cleanup.mjs";
 import { planJobs, sizeFromPlans } from "./planning.mjs";
 import { reviewStep } from "./reviews.mjs";
 import { applyDecision, openStallDecisions } from "./stalled.mjs";
@@ -255,15 +256,8 @@ export function activeDispatchPause(store) {
 // Whether GitHub itself says issue or PR `n` is closed, read once for a target the snapshot shows gone: true (closed,
 // stop now), false (open: the snapshot lagged), null (no number, no gh client or the read failed: keep the grace).
 async function targetClosed(engine, n) {
-  if (!n || typeof engine.gh?.json !== "function") return null;
-  try {
-    const got = await engine.gh.json("api", `repos/{owner}/{repo}/issues/${n}`);
-    // Only an answer about this repository and number counts: a transferred issue redirects to its new repository.
-    if (!engine.repo || got?.number !== n || String(got.repository_url ?? "").toLowerCase().split("/repos/").at(-1) !== engine.repo.toLowerCase()) return null;
-    return got.state === "closed" ? true : got.state === "open" ? false : null;
-  } catch {
-    return null;
-  }
+  const got = await readIssue(engine, n);
+  return got ? got.state === "closed" : null;
 }
 
 // A live run whose work closed under it (its PR merged or closed, its issue closed) is stopped: it can no longer
@@ -1124,6 +1118,8 @@ async function tickOnce(engine) {
   result.quotaProbesExpired = await step("quota-probe-timeout", () => expireQuotaProbes(engine), []);
   result.orphans = await step("orphans", () => adoptOrphans(engine, snap, listRuns(engine.dir)), []);
   result.stopped = await step("closed-work", () => stopClosedWork(engine, snap, listRuns(engine.dir)), []);
+  // Closed issues: their agents and workspaces archived, their clean worktrees removed. Skipped while rate limited.
+  result.cleaned = engine.cleanup && !rateLimited ? await step("closed-cleanup", () => cleanClosedIssues(engine, snap), []) : [];
   result.resumed = await step("resume", () => resumeSuspended(engine, snap, (run, backend) => createAgent(engine, run, backend)), []);
   // A quota-reconciled run that resumes also restores the Blocked label the engine set for it. Only issues in the
   // tick's snapshot are considered, and only the run that actually caused the label restores it.
