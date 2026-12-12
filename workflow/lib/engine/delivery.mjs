@@ -11,6 +11,7 @@
 // one), and "every PendingReview PR has a verdict for its head or a live verifier run; otherwise the engine queues one"
 // (subject to admit(), like every job).
 import { ignore } from "../../../shared/ignore.mjs";
+import { pausedWork } from "../config/runtime.mjs";
 import { reviewGate } from "./reviews.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -24,6 +25,8 @@ import { assistantQuotaRejection, clearQuotaRejection, deliverMessage, messageId
 import { readBinding } from "./implementers.mjs";
 import { ACTIVE_STATES, hasHandle, OPEN_STATES, transition, updateRun } from "./runs.mjs";
 import { ciState } from "./snapshot.mjs";
+import { prLink } from "./link.mjs";
+import { latestApproval } from "./merge.mjs";
 import { appendEvent } from "./store.mjs";
 import { withEvidence } from "./evidence.mjs";
 
@@ -131,7 +134,9 @@ const turnKey = (turn) => String(turn.id ?? turn.at ?? "");
 export async function collect(engine, runs) {
   const now = engine.now();
   const out = [];
-  for (const r of runs.filter((x) => x.state === "ended")) {
+  // A run on paused work (work.mjs) is left as it is: no re-ask wakes its agent until `work resume`.
+  const paused = pausedWork(engine.store);
+  for (const r of runs.filter((x) => x.state === "ended" && !paused.some((p) => p.issue === x.ref?.issue || (p.pr && p.pr === x.ref?.pr)))) {
     const backend = engine.backends?.[r.backend?.kind];
     if (!backend) continue;
     const checked = [];
@@ -264,7 +269,7 @@ export function startHold(engine, snap, job) {
   if (b?.turn) return { why: `the implementer of #${issue} is in a ${b.turn.kind} turn` };
   if (b?.inbox?.length) return { why: `the implementer of #${issue} has ${b.inbox.length} event${b.inbox.length === 1 ? "" : "s"} waiting` };
   if (ci === "red") return { why: `CI is red on head ${head}; the implementer is sent to fix it` };
-  if (pr.mergeable === "CONFLICTING") return { why: `PR #${pr.number} conflicts with the default branch; the implementer is sent to sync it` };
+  if (pr.mergeable === "CONFLICTING") return { why: `PR #${pr.number} conflicts with the default branch; ${issue ? "the implementer is sent to sync it" : "outside APM, so nobody syncs it"}` };
   const gate = verifier && engine.dir ? reviewGate(engine.dir, job.pr, issue) : null;
   if (gate) return { why: `reviewer gate: ${gate}` };
   return null;
@@ -329,9 +334,14 @@ export function pendingReviewJobs(engine, snap, runs, pending = []) {
   for (const pr of snap.prs || []) {
     if (pr.isDraft || !pr.headRefOid) continue;
     const n = prefix && pr.headRefName?.startsWith(prefix) ? Number(pr.headRefName.slice(prefix.length)) || null : null;
+    // A PR outside the branch scheme that closes exactly one open issue is linked to it (link.mjs): it gets a verifier once
+    // it is in PendingReview or approved, so an approval is never merge-eligible without a verdict.
+    const link = n ? null : prLink(pr, snap, engine.config);
     const issue = n ? (snap.issues || []).find((i) => i.number === n) : null;
-    if (hasManualLabel(pr) || (issue && hasManualLabel(issue))) continue;
-    if (!names(pr).includes("PendingReview") && !(issue && names(issue).includes("PendingReview"))) continue;
+    const linked = link?.via === "closes" ? (snap.issues || []).find((i) => i.number === link.issue) : null;
+    if (hasManualLabel(pr) || (issue && hasManualLabel(issue)) || (linked && hasManualLabel(linked))) continue;
+    const inReview = names(pr).includes("PendingReview") || (issue && names(issue).includes("PendingReview")) || (linked && names(linked).includes("PendingReview"));
+    if (!inReview && !(linked && latestApproval(pr, engine.config))) continue;
     const mine = runs.filter((r) => r.role === "verifier" && r.ref?.pr === pr.number);
     if (mine.some((r) => [...ACTIVE_STATES, ...OPEN_STATES].includes(r.state))) continue;
     if (mine.some((r) => r.result?.head === pr.headRefOid && COMPLETED.includes(r.result.status))) continue;

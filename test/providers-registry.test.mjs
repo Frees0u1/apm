@@ -11,7 +11,8 @@ import { paseoProviderId } from "../workflow/lib/engine/models.mjs";
 import { paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
 import { COMPILED_PROVIDERS } from "../workflow/lib/policy.mjs";
 import { applyPermissionMode, PROVIDERS, settingsFiles } from "../workflow/lib/providers.mjs";
-import { BYPASS_MODES, capabilityGaps, PROFILE_PROVIDERS, PROVIDER_IDS, paseoModeAlias, providerFor, WORKTREE_SETTINGS } from "../workflow/lib/providers/index.mjs";
+import { pathEnvFile } from "../workflow/lib/identity.mjs";
+import { acceptsOutputSchema, BYPASS_MODES, capabilityGaps, PROFILE_PROVIDERS, PROVIDER_IDS, paseoModeAlias, providerFor, WORKTREE_SETTINGS } from "../workflow/lib/providers/index.mjs";
 import { policiesCheck, providerCapabilitiesCheck } from "../workflow/lib/preflight.mjs";
 import { supportsLocalPermissions } from "../workflow/lib/permissions.mjs";
 
@@ -105,4 +106,17 @@ test("capabilities: a provider with no compiler is named broker-only, in doctor'
 
   const policies = policiesCheck(withProviders(["claude", "opencode"]), "/r", "/h");
   assert.match(policies.detail, /every role compiles for claude; no compiler, broker-only: opencode/);
+});
+
+test("adapter facts replace the provider-name branches", () => {
+  assert.equal(acceptsOutputSchema("codex"), true);
+  for (const id of ["claude", "antigravity", "codebuddy-code", "muse", "unknown"]) assert.equal(acceptsOutputSchema(id), false);
+  const quota = providerFor("agy").quota;
+  assert.equal(quota.pooled, true);
+  assert.equal(quota.pool(quota.banner.exec("Third-party quota reached. Please upgrade your subscription to increase your limits.")[0]), "agy:claude-gpt");
+  assert.equal(providerFor("claude").quota, undefined);
+  assert.equal(pathEnvFile("claude"), ".claude/settings.local.json");
+  for (const id of ["codebuddy", "agy", "codex", "nope", undefined]) assert.equal(pathEnvFile(id), null);
+  assert.equal(providerFor("claude").keepsModelFrontmatter, true);
+  assert.equal(providerFor("codex").keepsModelFrontmatter, undefined);
 });

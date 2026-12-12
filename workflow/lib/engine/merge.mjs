@@ -30,13 +30,14 @@ import { signalOpts } from "../status.mjs";
 import { verifiedFor } from "../verdict.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { postEvent, readBinding, unbind } from "./implementers.mjs";
+import { closesOpenIssue, duplicateOf, prLink } from "./link.mjs";
 import { filedChildren } from "./publisher.mjs";
 import { ACTIVE_STATES, listRuns, ownsTarget, updateRun } from "./runs.mjs";
 import { enqueue } from "./signals.mjs";
 import { CHECKS_GRACE_MS, ciState, isRateLimitError, readSnapshot } from "./snapshot.mjs";
 import { reviewGate } from "./reviews.mjs";
 import { clearStall, recordStall } from "./stalls.mjs";
-import { appendEvent, locked, readEvents, readJson, writeJson } from "./store.mjs";
+import { appendEvent, locked, readEvents, readJson, verifierRefusalText, writeJson } from "./store.mjs";
 
 export const MERGES = "merges.json";
 // Transient failures in a row before the merge is recorded as a stall (it keeps backing off).
@@ -123,6 +124,8 @@ export function mergeGate(pr, { config, snap = null, items = pr?.comments || [],
   const verdict = verifiedFor(items, pr.headRefOid, config);
   if (verdict === "fail") return no("verifier-fail", `the verifier failed head ${short(pr.headRefOid)}`);
   if (verdict === "needs-user") return no("verifier-needs-user", "the verifier asked the maintainer");
+  // A PR linked only by a closing reference (link.mjs) never merges on an approval alone: it needs a verdict on its head.
+  if (!verdict && snap && closesOpenIssue(pr, snap, config)) return no("no-verdict", `no verifier verdict on head ${short(pr.headRefOid)} yet (outside APM, closes an open issue)`, true);
   const ci = ciState(pr);
   if (ci === "red") return no("checks-red", `checks failed on head ${short(pr.headRefOid)}`);
   if (ci === "pending") return no("checks-pending", "checks pending", true);
@@ -371,7 +374,7 @@ async function failed(engine, gh, rec, error) {
   }
   try {
     gh.setState(rec.pr, STATES, "Blocked");
-    gh.comment(rec.pr, `${marker("blocked")}\n**Reason**\n\nThe APM engine could not merge this PR at ${short(rec.head)}. GitHub said:\n\n${raw}\n\n**Needed**\n\nUpdate the branch or the repository settings, then approve the new head (or run \`apm-flow merge ${rec.pr}\`).\n`);
+    gh.comment(rec.pr, `${marker("blocked")}\n**Reason**\n\nThe APM engine could not merge this PR at ${short(rec.head)}. GitHub said:\n\n${raw}\n\nThis PR is outside APM (its branch maps to no issue): it has no implementer, so nobody updates it for you.\n\n**Needed**\n\nUpdate the branch yourself (merge the default branch in) or close the PR, then approve the new head (or run \`apm-flow merge ${rec.pr}\`).\n`);
   } catch (e) {
     ignore("the Blocked label or comment failed: the signal below still tells the maintainer", e);
   }
@@ -542,6 +545,9 @@ function conflictHold(engine, pr, gateCode) {
   return { code: "conflicting", why: sent ? "conflicting: sync-main sent" : "conflicting" };
 }
 
+// Why a PR has no verdict on its head: a verifier job that waits in the queue says why admit refused it.
+const noVerdictWhy = (engine, pr) => verifierRefusalText(engine.dir, pr.number) ?? `no verifier verdict on head ${short(pr.headRefOid)} yet`;
+
 // For a PR with no maintainer approval of its head: the first other hold, { code, why }, in the order a merge would meet
 // them, or null when the approval is the only thing missing. Reads only the engine's own files and the snapshot.
 function unapprovedHold(engine, pr, { gate, items, now }) {
@@ -562,7 +568,7 @@ function unapprovedHold(engine, pr, { gate, items, now }) {
   if (ci === "red") return { code: "checks-red", why: `checks failed on head ${short(pr.headRefOid)}` };
   if (ci === "pending") return { code: "checks-pending", why: "checks pending" };
   if (ci === "none" && !(now - Date.parse(pr.headSeenAt ?? "") >= CHECKS_GRACE_MS)) return { code: "no-checks", why: `no checks yet on head ${short(pr.headRefOid)}` };
-  if (!verdict) return { code: "no-verdict", why: `no verifier verdict on head ${short(pr.headRefOid)} yet` };
+  if (!verdict) return { code: "no-verdict", why: noVerdictWhy(engine, pr) };
   return null;
 }
 
@@ -576,12 +582,16 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
   const pause = paused ?? gates.paused.all ?? null;
   const held = new Set(gates.held.flatMap((h) => [h.issue, h.pr]).filter(Boolean));
   const records = readMerges(engine.dir);
+  const dups = duplicateOf(snap, config);
   const entries = [];
   for (const pr of snap?.prs || []) {
     if (pr.isDraft) continue;
     const n = issueNumberOf(pr, config);
     const issue = n ? (snap.issues || []).find((i) => i.number === n) ?? null : null;
     if (hasManualLabel(pr) || hasManualLabel(issue)) continue;
+    const outside = !n;
+    const link = outside ? prLink(pr, snap, config) : null;
+    const linkedBy = link?.via === "closes" ? "closes" : null;
     const approval = latestApproval(pr, config);
     if (!approval && !names(pr).includes("PendingReview") && !names(issue).includes("PendingReview")) continue;
     const gate = mergeGate(pr, { config, snap, items: items.get(pr.number) ?? pr.comments ?? [], now });
@@ -603,6 +613,13 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
       stage = "refused";
       code = "refused";
       why = firstLine(onHead.error ?? "GitHub refused the merge");
+      if (outside) {
+        // Nobody is bound to this branch: say what happened and who acts instead of a bare "needs you".
+        const conflicts = pr.mergeable === "CONFLICTING" || /conflict/i.test(String(onHead.error ?? ""));
+        why = conflicts
+          ? "conflicts with main: outside APM, so nobody syncs it; update the branch yourself or close it"
+          : `GitHub refused the merge: ${why}; outside APM, so nobody updates it`;
+      }
     } else if (onHead?.state === "waiting" && Date.parse(onHead.until) > now) {
       stage = "backing-off";
       code = "backoff";
@@ -641,6 +658,7 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     const info = code ? HOLDS[code] : null;
     entries.push({
       pr: pr.number, issue: n, title: pr.title ?? null, head: pr.headRefOid ?? null, approvedHead, approvedBy: approval?.by ?? null,
+      outside, linkedBy, linkedIssue: linkedBy ? link.issue : null, duplicateOf: dups.get(pr.number) ?? [],
       stage, why, clears: info?.clears ?? null, needsYou: Boolean(info?.needsYou || (code === "refused" && !n)), attempts, until, ...(stage === "unknown" ? { partial: true } : {}),
     });
   }
@@ -663,7 +681,9 @@ export function formatMergeQueue(q, now = Date.now()) {
   for (const e of q.prs || []) {
     const approved = e.approvedHead ? ` approved ${short(e.approvedHead)}${e.approvedBy ? ` by ${e.approvedBy}` : ""}` : "";
     const retry = e.attempts ? ` attempt ${e.attempts}/${MERGE_ATTEMPTS}${e.until ? ` until ${e.until}` : ""}` : "";
-    lines.push(`  PR #${e.pr}  ${e.stage}${e.needsYou ? " (needs you)" : ""}: ${e.why}${e.clears ? `; clears when ${e.clears}` : ""} [head ${short(e.head)}${approved}]${retry}`);
+    const outside = e.outside ? ` [outside APM: ${e.linkedBy === "closes" ? `verifier via #${e.linkedIssue}` : "no implementer, no verifier"}]` : "";
+    const dup = e.duplicateOf?.length ? ` [duplicate of ${e.duplicateOf.map((p) => `PR #${p}`).join(", ")}]` : "";
+    lines.push(`  PR #${e.pr}  ${e.stage}${e.needsYou ? " (needs you)" : ""}: ${e.why}${e.clears ? `; clears when ${e.clears}` : ""} [head ${short(e.head)}${approved}]${retry}${outside}${dup}`);
   }
   if (!q.prs?.length) lines.push("  (none)");
   if (q.merged?.length) lines.push("Merged (15 min):", ...q.merged.map((m) => `  PR #${m.pr}${m.issue ? ` (#${m.issue})` : ""} at ${short(m.sha)}, ${m.at}`));
@@ -678,10 +698,11 @@ export async function mergeNow(engine, prNumber, { gh, read = gh }) {
   if (!pr) return { pr: prNumber, state: "not-ready", why: "not an open PR" };
   const snap = { defaultBranch: read.defaultBranch?.() ?? null, issues: [] };
   const n = issueNumberOf(pr, engine.config);
-  if (n) {
+  // The branch's issue, and the open issues the PR closes: the gate sees the same links as the engine's snapshot.
+  for (const k of new Set([n, ...(pr.closes || [])].filter(Boolean))) {
     try {
-      const i = read.json("api", `repos/{owner}/{repo}/issues/${n}`);
-      if (i?.state === "open") snap.issues.push({ number: n, labels: i.labels || [] });
+      const i = read.json("api", `repos/{owner}/{repo}/issues/${k}`);
+      if (i?.state === "open") snap.issues.push({ number: k, labels: i.labels || [] });
     } catch (e) {
       ignore("the linked issue cannot be read: the gate runs without it", e);
     }
@@ -696,12 +717,13 @@ export async function mergeNow(engine, prNumber, { gh, read = gh }) {
 // One open PR from gh in the snapshot's shape (snapshot.mjs normalizePr), or null. headSeenAt comes from the engine's
 // snapshot when it shows the same head (null otherwise: the approve command and a head without checks wait for it).
 export function readPr(gh, n, snap = null) {
-  const p = gh.json("pr", "view", String(n), "--json", "number,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,mergeable,author,labels,commits,statusCheckRollup");
+  const p = gh.json("pr", "view", String(n), "--json", "number,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,mergeable,author,labels,commits,statusCheckRollup,closingIssuesReferences");
   if (!p || p.state !== "OPEN") return null;
   const items = gh.prItems(n);
   return {
     number: p.number, isDraft: p.isDraft, headRefName: p.headRefName, headRefOid: p.headRefOid, baseRefName: p.baseRefName,
     isCrossRepository: p.isCrossRepository, mergeable: p.mergeable ?? "UNKNOWN", author: { login: p.author?.login ?? "" }, labels: p.labels || [],
+    closes: (p.closingIssuesReferences || []).map((c) => c.number),
     headAt: (p.commits || []).at(-1)?.committedDate ?? null,
     headSeenAt: snap?.prs?.find((x) => x.number === p.number && x.headRefOid === p.headRefOid)?.headSeenAt ?? null,
     statusCheckRollup: (p.statusCheckRollup || []).map((c) => ({ __typename: c.__typename, name: c.name, context: c.context, status: c.status, conclusion: c.conclusion || null, state: c.state })),

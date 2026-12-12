@@ -2,8 +2,39 @@
 // Paseo starts with no extra arguments), plus the role's command rules as a Codex execpolicy file (`prefix_rule(...)`)
 // the engine writes into the run's worktree (`.codex/rules/apm.rules`, see `worktreeFiles`).
 import path from "node:path";
-import { fill, needsNetwork, writes } from "./common.mjs";
+import { fill, hasValue, needsNetwork, writes } from "./common.mjs";
 import { compileToolRules } from "./tool-rules.mjs";
+
+const BOOLEAN_KEYS = ["networkAccess", "allowGitMetadata"];
+// The local profile: { networkAccess, allowGitMetadata }, loaded as `-c` sandbox_workspace_write overrides.
+const localProfile = {
+  init: true, binary: "codex", worktreeFile: null, settingsDir: null,
+  initial: {},
+  expected: "networkAccess and allowGitMetadata booleans",
+  validate: (settings) => Object.entries(settings).every(([key, value]) => BOOLEAN_KEYS.includes(key) && typeof value === "boolean"),
+  example: () => ({ networkAccess: true, allowGitMetadata: true }),
+  // The folder a `permissions run` starts in: codex takes it from --cd/-C.
+  runCwd(args) {
+    let cwd;
+    for (let i = 0; i < args.length && args[i] !== "--"; i++) {
+      const arg = args[i];
+      if (arg === "--cd" || arg === "-C") cwd = args[++i];
+      else if (arg.startsWith("--cd=")) cwd = arg.slice(5);
+      else if (arg.startsWith("-C")) cwd = arg.slice(2).replace(/^=/, "");
+    }
+    return cwd;
+  },
+  supports(options) {
+    const exec = options.indexOf("exec");
+    return exec > 0 && options[exec + 1] !== "review" && hasValue(options, ["--sandbox", "-s"], "workspace-write");
+  },
+  apply(command, profile) {
+    const args = [];
+    if (Object.hasOwn(profile.settings, "networkAccess")) args.push("-c", `sandbox_workspace_write.network_access=${profile.settings.networkAccess}`);
+    if (profile.settings.allowGitMetadata) args.push("-c", `sandbox_workspace_write.writable_roots=${JSON.stringify([profile.gitDir])}`);
+    return args.length ? [command[0], ...args, ...command.slice(1)] : command;
+  },
+};
 
 const RULES_DIR = ".codex/rules/**";
 export const RULES_FILE = ".codex/rules/apm.rules";
@@ -78,12 +109,14 @@ export default {
   id: "codex",
   paseoId: "codex",
   modes: { cli: undefined, flag: null, paseo: {}, bypass: ["full-access", "fullAccess", "danger-full-access"] },
-  localProfile: { init: true, binary: "codex", worktreeFile: null, settingsDir: null },
+  localProfile,
   // projectRules: Codex loads a project's `.codex/rules/` only when it trusts the project, and a worktree Paseo creates is a
   // new path APM cannot show trusted, so the delivered file is a first layer and the broker the authority.
   capabilities: { rules: "supported", paths: "broker-only", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "supported", projectRules: "broker-only" },
   // The whole rules folder: Codex loads every `*.rules` file in it, so a run's own file there would be a rule too.
   protectedPaths: () => [RULES_DIR],
+  // Paseo create takes an outputSchema and Codex enforces it (Antigravity fails on one, the others ignore it).
+  outputSchema: true,
   compile,
   validateRules: validateRulesText,
   launchOptions: (compiled) => compiled.launch ?? null,

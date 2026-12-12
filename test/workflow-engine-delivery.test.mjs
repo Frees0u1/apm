@@ -439,6 +439,16 @@ test("PendingReview rule: what counts as covered", (t) => {
   assert.equal(pendingReviewJobs(e, snap([openPr()]), [run("recorded", { result: { ...pass, head: NEW_HEAD } })]).length, 1);
   // A job already pending covers it.
   assert.deepEqual(pendingReviewJobs(e, snap([openPr()]), [], [{ role: "verifier", pr: 30 }]), []);
+  // A PR outside the branch scheme that closes exactly one open issue: a verifier once it is approved or in
+  // PendingReview, for that issue; none when another open PR links the issue, or when nothing asks for a review yet.
+  const approved = { login: "alice", approved: true, changes: false, commit: HEAD, at: "2026-12-06T09:50:00Z", body: "", bot: false };
+  const outside = (extra = {}) => openPr([], { number: 523, headRefName: "fix/relay-say", closes: [518], reviewItems: [], ...extra });
+  const issues = [{ number: 518, labels: names([]), parent: null }];
+  assert.deepEqual(pendingReviewJobs(e, snap([outside()], issues), []), [], "no approval, no PendingReview");
+  assert.deepEqual(pendingReviewJobs(e, snap([outside({ reviewItems: [approved] })], issues), []), [{ role: "verifier", issue: null, pr: 523, cause: "pending-review" }]);
+  assert.equal(pendingReviewJobs(e, snap([outside()], [{ number: 518, labels: names(["PendingReview"]) }]), []).length, 1);
+  assert.deepEqual(pendingReviewJobs(e, snap([outside({ reviewItems: [approved] }), outside({ number: 524, headRefName: "fix/other" })], issues), []), [], "another open PR closes the issue too");
+  assert.deepEqual(pendingReviewJobs(e, snap([outside({ reviewItems: [approved], closes: [] })], issues), []), [], "no closing reference: not linked");
   // The newest verifier run went to a decision after the head commit: the overseer decides, no new verifier.
   assert.deepEqual(pendingReviewJobs(e, snap([openPr()]), [run("lost", { routed: { next: "decision" } })]), []);
   // ... unless the head moved after that run.
@@ -630,6 +640,19 @@ test("publisher: a planner's split is filed by the engine in the parent's approv
   parent.body = "Adopt ESLint.";
   parent.labels = names(["Backlog", "Size:L"]);
   assert.deepEqual((await pub(run("p3"))).children.map((c) => c.state), ["Backlog", "Backlog", "Backlog"]);
+});
+
+test("publisher: a plan published for a Blocked issue moves it to PendingPick, except while its work is paused", async () => {
+  const run = (id) => ({ run: id, role: "planner", ref: { issue: 325, pr: null }, result: { v: 1, role: "planner", issue: 325, pr: null, status: "planned", next: "dispatch", summary: "s", needs: null }, delivery: { text: planText() } });
+  for (const [paused, expected] of [[false, [[325, "PendingPick"]]], [true, []]]) {
+    const gh = fakeGh();
+    const moved = [];
+    gh.json = (...a) => (a[0] === "api" && /issues\/325$/.test(a[1]) ? { state: "open", labels: names(["Blocked", "Size:M"]) } : null);
+    gh.setState = (n, _group, state) => moved.push([n, state]);
+    const store = { runtime: () => (paused ? [{ kind: "hold", paused: true, issue: 325 }] : []) };
+    await makePublisher({ config, gh, store })(run(`p-${paused}`));
+    assert.deepEqual(moved, expected, `paused: ${paused}`);
+  }
 });
 
 test("dependencies: GitHub's native blocked-by comes first, the body's Depends on lines only without it (#298)", async () => {

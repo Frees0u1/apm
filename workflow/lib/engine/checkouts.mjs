@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { ignore } from "../../../shared/ignore.mjs";
+import { writeRepoBase } from "../config/repo-base.mjs";
 import { hasHandle, listRuns, ownsTarget, TERMINAL_STATES } from "./runs.mjs";
 import { fileKey, unfileKey } from "./store.mjs";
 
@@ -19,12 +20,24 @@ export const checkoutDir = (dir, run) => path.join(checkoutsDir(dir), fileKey(ru
 // (`head` names the commit wanted; the PR's current head when it is gone), else the origin `branch`. An existing
 // checkout of the run is reused (the engine rebuilds a start after a restart). A fetch or checkout failure throws: the
 // run fails to start, it never falls back to the issue worktree. Returns the checkout's path.
-export function ensureCheckout(root, dir, run, { pr = null, head = null, branch = "main" } = {}) {
+export function ensureCheckout(root, dir, run, { pr = null, head = null, branch = "main", base = branch } = {}) {
   const target = checkoutDir(dir, run);
   if (fs.existsSync(path.join(target, ".git"))) return target;
   let sha;
   try {
+    // The default branch's commit is recorded in the state directory: the primary checkout reads the repository config
+    // from it (config/repo-base.mjs). A PR run fetches the base too; a base that cannot be fetched keeps the last record.
+    const recordBase = () => writeRepoBase(dir, { branch: base, sha: git(root, "rev-parse", "FETCH_HEAD^{commit}") });
+    if (pr) {
+      try {
+        git(root, "fetch", "--quiet", "origin", base);
+        recordBase();
+      } catch (e) {
+        ignore("the base branch could not be fetched: the previous record stays", e);
+      }
+    }
     git(root, "fetch", "--quiet", "origin", pr ? `pull/${pr}/head` : branch);
+    if (!pr && branch === base) recordBase();
     const fetched = git(root, "rev-parse", "FETCH_HEAD^{commit}");
     sha = fetched;
     if (head) {
