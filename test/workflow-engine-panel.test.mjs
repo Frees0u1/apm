@@ -238,6 +238,21 @@ test("panel: reviewers running, findings not sent or a review fix pending clear 
   }
 });
 
+test("panel: queued lists every queue.json job with its refusal reasons, or none before the first try (#251)", (t) => {
+  const { dir, store, config } = setup(t);
+  const at = new Date(T0).toISOString();
+  writeJson(path.join(dir, "queue.json"), { v: 1, jobs: [
+    { key: "a", job: { role: "implementer", issue: 246, pr: 246, phase: "revise", attempt: 2 }, at, reasons: ["capacity: 1 of 1 implementer slots busy"], selfClearing: false },
+    { key: "b", job: { role: "verifier", issue: null, pr: 144 }, at },
+  ] });
+  const p = panelState({ config, dir, store, now: T0 });
+  assert.equal(p.queue, 2);
+  assert.deepEqual(p.queued, [
+    { role: "implementer", phase: "revise", issue: 246, pr: 246, attempt: 2, at, reasons: ["capacity: 1 of 1 implementer slots busy"], selfClearing: false },
+    { role: "verifier", phase: null, issue: null, pr: 144, attempt: 1, at, reasons: [], selfClearing: false },
+  ]);
+});
+
 test("panel: a PR whose verifier job is queued stays listed with the queue reason", (t) => {
   const { dir, store, config } = setup(t);
   writeJson(path.join(dir, "snapshot.json"), {

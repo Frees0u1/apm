@@ -190,6 +190,11 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
     capacity,
     providers: providers(config, dir, runs, live.filter((e) => e.kind === "pause"), now),
     queue: queued.length,
+    // Each job waiting in queue.json, with admission's refusal reasons: the board words them on the issue's card and the PR's row.
+    queued: queued.map((e) => ({
+      role: e.job?.role ?? null, phase: e.job?.phase ?? null, issue: e.job?.issue ?? null, pr: e.job?.pr ?? null, attempt: e.job?.attempt ?? 1,
+      at: e.at ?? null, reasons: Array.isArray(e.reasons) ? e.reasons : [], selfClearing: Boolean(e.selfClearing),
+    })),
     signals: pendingSignals(dir).length,
     promotions: recentPromotions(dir, now, RECENT_MS),
     relays: recentRelays(dir, now, RECENT_MS),

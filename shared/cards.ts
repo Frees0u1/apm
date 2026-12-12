@@ -2,7 +2,7 @@
 // computes Start now refusal reasons from the repository's engine panel data, and resolves linked PRs / runs.
 // No Node imports: loaded by both client and tests.
 import type { Issue, Pr } from "./contracts.ts";
-import { quotaText, type EngineStatus, type Inbox, type RunRow, type RuntimeEntry } from "./panel.ts";
+import { quotaText, type EngineStatus, type Inbox, type QueuedJob, type RunRow, type RuntimeEntry } from "./panel.ts";
 
 // The kit's seven workflow states (kept in sync with DEFAULT_STATES in contracts.ts).
 const KIT_STATES = ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked"] as const;
@@ -26,8 +26,26 @@ export type RepoEngineSnapshot = {
   // Why the inbox subscription failed before its first event; null while it is loading or once it has data.
   inboxError?: string | null;
   runs: RunRow[] | null;
+  // Jobs waiting in the engine's queue.json, with admission's refusal reasons.
+  queued?: QueuedJob[] | null;
   runtime: RuntimeEntry[] | null;
 };
+
+// The queued engine jobs of one card: a PR row matches by `pr`, an issue card by `issue`.
+export function queuedJobsFor(queued: readonly QueuedJob[] | null | undefined, ref: { issue?: number | null; pr?: number | null }): QueuedJob[] {
+  return (queued ?? []).filter((j) => (ref.pr != null && j.pr === ref.pr) || (ref.issue != null && j.issue === ref.issue));
+}
+
+// One line for a card, `Queued revise · <reasons>`; `detail` (tooltip / accessibility label) names every job in full.
+export function queuedLine(jobs: readonly QueuedJob[]): { text: string; detail: string } | null {
+  if (!jobs.length) return null;
+  const words = jobs.map((j) => {
+    const what = `Queued ${j.phase ?? j.role ?? "job"}`;
+    const why = j.reasons.length ? j.reasons.join("; ") : "waiting for a tick";
+    return { short: `${what} · ${why}`, full: `${what} · ${why}${j.selfClearing ? "; resumes by itself" : ""}` };
+  });
+  return { text: words.length > 1 ? `${words[0].short} (+${words.length - 1} more)` : words[0].short, detail: words.map((w) => w.full).join("\n") };
+}
 
 // A repository uses the kit's workflow when it has all seven kit state labels.
 export const isKitWorkflow = (states: readonly string[]) => KIT_STATES.every((s) => states.includes(s));
