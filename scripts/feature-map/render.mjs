@@ -2,6 +2,7 @@
 // `node scripts/feature-map/render.mjs` writes the doc; the test compares it with `renderMap()`.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { GROUPS, FEATURES } from "./map.mjs";
 
 const cell = (s) => s.replaceAll("|", "\\|");
@@ -25,6 +26,6 @@ export function renderMap() {
   return out.join("\n") + "\n";
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   writeFileSync(join(import.meta.dirname, "../../docs/board-feature-map.md"), renderMap());
 }

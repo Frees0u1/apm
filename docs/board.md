@@ -20,7 +20,7 @@ The screenshots show the Tasks and Reviews views. The Reviews screenshots show t
 
 ## Feature map
 
-Every view and control of the client has one shared name, written `View › Name` (for example `Review sheet › Approve`). Skills, issues, PRs and the Before/After screenshots use these names, so a change says which feature it touches without screenshots of coordinates. The full list is [board-feature-map.md](board-feature-map.md), generated from `scripts/feature-map/map.mjs`.
+Every view and control of the client has one shared name, written `View › Name` (for example `Review sheet › Approve`). Skills, issues, PRs and the Before/After screenshots use these names, so a change can say in words which feature it touches. The full list is [board-feature-map.md](board-feature-map.md), generated from `scripts/feature-map/map.mjs`.
 
 An entry names one site found by `scripts/feature-map/scan.mjs`: the opening tag of a `Btn`, `IconButton`, `Press`, `Pressable`, `Switch`, `TextInput`, `SettingInput`, `PickRow`, `Tabs`, `Segmented`, `AnchoredMenu` or `Sheet` in `client/*.tsx` (not `kit.tsx`), identified by its file, its component and its accessible name (`a11y`, `accessibilityLabel`, `label`, `title` or `placeholder`; a template literal by its text before the first `${`). `test/board-feature-map.test.mjs` fails, printing the `file component: name` pairs, when the client has a site the map lacks, the map has an entry no site matches, two entries share a name, or `docs/board-feature-map.md` differs from the map.
 
