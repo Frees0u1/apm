@@ -89,7 +89,10 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
       // An option that needs a note opens a note field first; Send stays off until the note has text.
       const noting = noteFor?.key === key ? d.options.find((o) => o.id === noteFor.option) : undefined;
       const answer = (o: (typeof d.options)[number]) => {
-        if (o.needsNote) return setNoteFor({ key, option: o.id });
+        if (o.needsNote) {
+          setNote("");
+          return setNoteFor({ key, option: o.id });
+        }
         void a.act(key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`);
       };
       const role = d.context?.role ?? null;
@@ -101,7 +104,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
           <View style={{ paddingLeft: space[7] - space[1], gap: 2 }}>
             <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{d.question}</Text>
             {facts ? <Meta text={facts} /> : null}
-            {rec ? <Meta text={`${rec.by ? `${rec.by === "overseer" ? "Overseer" : rec.by[0].toUpperCase() + rec.by.slice(1)}` : "Recommended"}${rec.by ? " recommends" : ""} ${rec.option}: ${rec.why}`} /> : null}
+            {rec ? <Meta text={`${rec.by ? `${rec.by.startsWith("overseer") ? "Overseer" : rec.by[0].toUpperCase() + rec.by.slice(1)} recommends` : "Recommended"} ${rec.option}: ${rec.why}`} /> : null}
             {d.options.map((o) => <Meta key={o.id} text={`${o.label}${o.maintainerOnly && !d.maintainerOnly ? " (yours only)" : ""}: ${o.effect}`} />)}
           </View>
           {actions(<>
