@@ -11,6 +11,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ignore } from "../../../shared/ignore.mjs";
+import { checkedSubscription, parseOn } from "./subscription.mjs";
 import { appendEvent, DECISIONS, fileKey, locked, readJson, readRecords, writeJson } from "./store.mjs";
 
 export const DECISION_KINDS = ["implementer-handoff", "stalled", "ask"];
@@ -56,7 +57,7 @@ export function requestDecision(dir, req, now = Date.now()) {
     const decision = {
       id, seq, kind: req.kind, key: req.key, target, question: req.question.trim(),
       facts: { original: req.facts?.original ?? null, proposed: req.facts?.proposed ?? null, quota: req.facts?.quota ?? null, ...(req.facts?.failure ? { failure: req.facts.failure } : {}) },
-      options: options.map((o) => ({ id: o.id, label: o.label, effect: o.effect, ...(o.maintainerOnly ? { maintainerOnly: true } : {}), ...(o.needsNote ? { needsNote: true } : {}), ...(o.subscribe ? { subscribe: o.subscribe } : {}) })),
+      options: options.map((o) => ({ id: o.id, label: o.label, effect: o.effect, ...(o.maintainerOnly ? { maintainerOnly: true } : {}), ...(o.subscribable ? { subscribable: true } : {}), ...(o.needsNote ? { needsNote: true } : {}), ...(o.subscribe ? { subscribe: o.subscribe } : {}) })),
       ref: req.ref ?? null, run: req.run ?? null,
       ...(req.maintainerOnly ? { maintainerOnly: true } : {}),
       ...(req.context ? { context: req.context } : {}),
@@ -109,7 +110,10 @@ const openOne = (dir, id) => {
 
 // Answers an open decision. Option ids match case-insensitively. Throws on an unknown id, a closed decision, an option
 // it does not offer, or an agent answering a maintainer-only decision.
-export function decide(dir, id, option, { note = null, by = null, fromAgent = false, overseerMode = "on", now = Date.now() } = {}) {
+// `on` ({ signal, target }, subscription.mjs) makes a `subscribable` option wait for that signal: the engine carries the
+// option out when it holds. The release retries the work, so an agent may not set it while the decision's `retry`
+// option is the maintainer's.
+export function decide(dir, id, option, { note = null, by = null, fromAgent = false, on = null, overseerMode = "on", now = Date.now() } = {}) {
   return locked(dir, MUTEX, () => {
     if (fromAgent && overseerMode !== "on") throw err(`the overseer is ${overseerMode === "off" ? "off" : "recommend-only"} (overseer.mode): only the maintainer answers decisions`, "OVERSEER_OFF");
     const d = openOne(dir, id);
@@ -117,7 +121,17 @@ export function decide(dir, id, option, { note = null, by = null, fromAgent = fa
     const o = optionOf(d, option);
     if (o.maintainerOnly && fromAgent) throw err(`option ${o.id} of decision ${id} is the maintainer's (it starts a new agent or gives the work up); recommend it instead`, "MAINTAINER_ONLY");
     if (o.needsNote && !String(note || "").trim()) throw err(`option ${o.id} of decision ${id} needs the answer in --note`, "NOTE_REQUIRED");
-    const next = { ...d, status: "answered", answer: { option: o.id, note: note || null, by, ...(fromAgent ? { fromAgent: true } : {}), at: new Date(now).toISOString(), applied: null } };
+    let sub = null;
+    if (on) {
+      if (!o.subscribable) throw err(`option ${o.id} of decision ${id} cannot wait for a signal (--on)`, "BAD_ON");
+      try {
+        sub = typeof on === "string" ? parseOn(on) : checkedSubscription(on);
+      } catch (e) {
+        throw err(e.message, "BAD_ON");
+      }
+      if (fromAgent && d.options.some((x) => x.id === "retry" && x.maintainerOnly)) throw err(`decision ${id}: --on releases the hold into a retry that starts a new agent, which is the maintainer's; recommend instead`, "MAINTAINER_ONLY");
+    }
+    const next = { ...d, status: "answered", answer: { option: o.id, note: note || null, by, ...(fromAgent ? { fromAgent: true } : {}), ...(sub ? { on: { signal: sub.signal, target: sub.target } } : {}), at: new Date(now).toISOString(), applied: null } };
     writeJson(fileOf(dir, id), next);
     appendEvent(dir, { kind: "decision.answer", id, option: o.id, by, ...(note ? { note } : {}) }, now);
     return next;

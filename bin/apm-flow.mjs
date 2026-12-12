@@ -47,8 +47,7 @@ import { botGh } from "../workflow/lib/engine/publisher.mjs";
 import { sayCommand } from "../workflow/lib/engine/relay.mjs";
 import { describeMerge, mergeNow } from "../workflow/lib/engine/merge.mjs";
 import { formatMergeQueue, readMergeQueue, recentMerges } from "../workflow/lib/engine/merge-queue.mjs";
-import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";
-import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES } from "../workflow/lib/engine/runs.mjs";
+import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES } from "../workflow/lib/engine/runs.mjs";
 import * as engineSignals from "../workflow/lib/engine/signals.mjs";
 import { freshSnapshot, readSnapshot, snapshotAge, snapshotGh } from "../workflow/lib/engine/snapshot.mjs";
 import { answerOverseerPermission, overseerChoice } from "../workflow/lib/engine/overseer.mjs";
@@ -166,7 +165,7 @@ const FLAGS = {
   "overseer watch": { "--json": false },
   merge: { "--paseo": false, "--json": false },
   admit: { "--role": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--force": false, "--continue": false, "--json": false, "--dry-run": false },
-  decide: { "--note": true, "--by": true },
+  decide: { "--note": true, "--by": true, "--on": true },
   "decide list": { "--all": false, "--json": false },
   "decide show": { "--json": false },
   "decide recommend": { "--why": true, "--by": true },
@@ -1428,7 +1427,7 @@ async function main() {
       }
       const note = option("--note", null);
       const [id, choice] = positional(1);
-      if (!id || !choice) fail("decide <id> <option> [--note <text>] | decide recommend <id> <option> --why <text> | decide list [--all] [--json]");
+      if (!id || !choice) fail("decide <id> <option> [--note <text>] [--on <signal>[:<number>]] | decide recommend <id> <option> --why <text> | decide list [--all] [--json]");
       const existing = engineDecisions.readDecision(dir, id);
       if (existing?.maintainerOnly) {
         if (fromAgent) fail(`decision ${id} is maintainer-only and cannot be answered from an agent session`);
@@ -1443,10 +1442,10 @@ async function main() {
         }
       }
       try {
-        const d = engineDecisions.decide(dir, id, choice, { note, by, fromAgent, overseerMode: engineDecisions.configuredOverseerMode(() => ctx().config) });
-        return console.log(`${d.id}: ${d.answer.option}${d.answer.note ? ` (${d.answer.note})` : ""}; the engine applies it on its next tick`);
+        const d = engineDecisions.decide(dir, id, choice, { note, by, fromAgent, on: option("--on", null), overseerMode: engineDecisions.configuredOverseerMode(() => ctx().config) });
+        return console.log(`${d.id}: ${d.answer.option}${d.answer.on ? ` until ${d.answer.on.signal}${d.answer.on.target ? ` #${d.answer.on.target}` : ""}` : ""}${d.answer.note ? ` (${d.answer.note})` : ""}; the engine applies it on its next tick`);
       } catch (e) {
-        if (["NO_DECISION", "ANSWERED", "BAD_OPTION", "MAINTAINER_ONLY", "OVERSEER_OFF"].includes(e.code)) fail(e.message);
+        if (["NO_DECISION", "ANSWERED", "BAD_OPTION", "MAINTAINER_ONLY", "BAD_ON", "OVERSEER_OFF"].includes(e.code)) fail(e.message);
         throw e;
       }
     }

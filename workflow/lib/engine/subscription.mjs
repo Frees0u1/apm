@@ -30,5 +30,13 @@ export function checkedSubscription(wait) {
   return sub;
 }
 
+// `pr-merged:627` or `main-green` (the CLI's --on) as a validated { signal, target }, or throws.
+export function parseOn(text) {
+  const [signal, n, ...rest] = String(text ?? "").trim().split(":");
+  if (rest.length || (n !== undefined && !/^\d+$/.test(n))) throw new Error(`--on reads <signal>[:<number>], a signal is one of ${SIGNALS.join(", ")}`);
+  const sub = checkedSubscription({ signal, target: n === undefined ? null : Number(n) });
+  return { signal: sub.signal, target: sub.target };
+}
+
 // `main-green` or `pr-merged #623`: how a subscription reads in logs, status and the board.
 export const subscriptionText = (sub) => (sub.target ? `${sub.signal} #${sub.target}` : sub.signal);

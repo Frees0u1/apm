@@ -21,6 +21,7 @@ import { recoveryProviderStatus } from "./recovery.mjs";
 import { retryReviewers } from "./reviews.mjs";
 import { readRun, updateRun } from "./runs.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
+import { subscriptionOf, subscriptionText } from "./subscription.mjs";
 
 // What a stall is about: its issue (an implementer, an orphan, a planner) or its PR (a reviewer, a merge, a verifier).
 const onIssue = (s) => Boolean(s.issue) && (["implementer", "orphan", "planner"].includes(s.kind) || s.role === "implementer" || !s.pr);
@@ -100,7 +101,7 @@ function stallOptions(engine, s, original) {
   return [
     retry,
     ...fresh,
-    { id: "hold", label: `Hold ${where(s)}`, effect: `${where(s)} gets a runtime hold, so the engine starts nothing on it until the maintainer releases it (apm-flow hold release); the stall stays recorded` },
+    { id: "hold", label: `Hold ${where(s)}`, subscribable: true, effect: `${where(s)} gets a runtime hold, so the engine starts nothing on it until the maintainer releases it (apm-flow hold release); the stall stays recorded. With --on <signal>[:<number>] the engine releases the hold itself when the signal holds and retries the stall once` },
     { id: "drop", label: `Give up ${where(s)}`, maintainerOnly: true, effect: `every live run on ${where(s)} is cancelled and its agents archived${s.issue ? `, #${s.issue}'s implementer session is released` : ""}, ${gone}; the stall ends` },
   ];
 }
@@ -196,35 +197,49 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
     return done("fresh");
   }
   if (opt === "hold") {
-    engine.store?.addRuntime?.({ kind: "hold", ...(onIssue(stall) ? { issue: stall.issue } : { pr: stall.pr }), by, reason: `stall hold (decision ${d.id})` });
-    return done("hold");
+    const on = d.answer.on ? subscriptionOf(d.answer.on) : null;
+    // The release retries the stall as the engine; when that retry is the maintainer's, so is a hold that ends in it.
+    if (on && !authorized && d.options.some((o) => o.id === "retry" && o.maintainerOnly)) return done("rejected-unauthorized");
+    engine.store?.addRuntime?.({
+      kind: "hold", ...(onIssue(stall) ? { issue: stall.issue } : { pr: stall.pr }), by,
+      reason: on ? `stall hold (decision ${d.id}) held until ${subscriptionText(on)}` : `stall hold (decision ${d.id})`,
+      ...(on ? { release: { signal: on.signal, target: on.target, since: new Date(now).toISOString() }, decision: d.id, stall: { key: stall.key, at: stall.at } } : {}),
+    });
+    return done(on ? `hold:${subscriptionText(on)}` : "hold");
   }
   if (opt !== "retry") return done("ignored");
+  return done("retry", retryStall(engine, stall, { by, key: `decision:${d.id}`, cause: d.id, now }));
+}
+
+// Carries a stall's retry out: lifts it and sends the work on. Returns the jobs it queues. `by` is who decided it (or
+// "engine", with `why` naming the signal that released a hold); `key` makes the event it posts unique.
+export function retryStall(engine, stall, { by, key, cause, why = null, now = engine.now() }) {
+  const dir = engine.dir;
+  const kind = stall.pr ? "revise" : "implement";
   switch (stall.kind) {
     case "implementer":
       if (stall.sessionGone) approveReplacement(dir, stall.issue, by, now);
       unstallBinding(dir, stall.issue, by, now);
       postEvent(dir, stall.issue, {
-        key: `decision:${d.id}`, kind: stall.pr ? "revise" : "implement", source: "engine", pr: stall.pr ?? null,
-        text: `Retry after the stall (${stall.reason}), decided by ${by}: continue the work on #${stall.issue} from its current GitHub state.`,
+        key, kind, source: "engine", pr: stall.pr ?? null,
+        text: `Retry after the stall (${stall.reason}), ${why ?? `decided by ${by}`}: continue the work on #${stall.issue} from its current GitHub state.`,
       }, now);
-      return done("retry");
+      return [];
     case "reviewer":
       retryReviewers(dir, stall.pr, by, now);
-      return done("retry");
+      return [];
     case "merge":
       retryMerge(dir, stall.pr, by, now);
-      return done("retry");
+      return [];
     case "orphan":
       clearStall(dir, stall.key, now, `retry by ${by}`);
       postEvent(dir, stall.issue, {
-        key: `decision:${d.id}`, kind: stall.pr ? "revise" : "implement", source: "engine", pr: stall.pr ?? null,
-        text: `Issue #${stall.issue} was Working on GitHub with no agent on it; ${by} asked to go on: continue it from its current GitHub state.`,
+        key, kind, source: "engine", pr: stall.pr ?? null,
+        text: `Issue #${stall.issue} was Working on GitHub with no agent on it; ${why ?? `${by} asked to go on`}: continue it from its current GitHub state.`,
       }, now);
-      return done("retry");
-    default: {
+      return [];
+    default:
       clearStall(dir, stall.key, now, `retry by ${by}`);
-      return done("retry", stall.retry?.job ? [{ ...stall.retry.job, cause: d.id }] : []);
-    }
+      return stall.retry?.job ? [{ ...stall.retry.job, cause }] : [];
   }
 }

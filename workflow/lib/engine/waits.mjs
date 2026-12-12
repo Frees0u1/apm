@@ -13,6 +13,9 @@
 import { readIssue } from "./cleanup.mjs";
 import { listBindings, resumeWait } from "./implementers.mjs";
 import { ciState } from "./snapshot.mjs";
+import { retryStall } from "./stalled.mjs";
+import { readStalls } from "./stalls.mjs";
+import { appendEvent } from "./store.mjs";
 import { subscriptionOf, subscriptionText } from "./subscription.mjs";
 
 const short = (sha) => (sha ? String(sha).slice(0, 7) : "?");
@@ -107,6 +110,44 @@ export async function waitStep(engine, snap) {
       key: `wait:${b.issue}:${sub.since}`, kind: b.pr ? "revise" : "implement", pr: b.pr ?? null,
       text: `${text} Your wait on ${subscriptionText(sub)}${sub.why ? ` (${sub.why})` : ""} is over: continue the work from its current GitHub state.${sub.signal === "main-green" && sub.by === "engine" ? ` Merge ${snap.defaultBranch || "the default branch"} into the branch (never rebase or force-push), run the tests, push, and hand back awaiting-approval.` : ""}`,
     }, engine.now());
+  }
+  return out;
+}
+
+// A stall hold set with `decide <id> hold --on <signal>` (stalled.mjs) carries `release: { signal, target, since }`, the
+// decision and the stall it came from. When its signal holds, the hold is removed and the stall retried once; a stall that
+// is gone by then (lifted, or its work closed) only loses the hold. Returns { released: [{ id, signal, target, text }], jobs }.
+// A dry run writes nothing; a failed read leaves the hold for the next tick.
+// `enqueue(jobs)` queues each hold's retry jobs right after its retry, so a later hold's failure cannot drop them. A hold
+// whose release fails after it was removed is put back and tried again next tick; one hold's failure never stops the others.
+export async function holdReleaseStep(engine, snap, enqueue = null) {
+  const out = { released: [], jobs: [] };
+  if (!snap || typeof engine.store?.runtime !== "function") return out;
+  for (const hold of engine.store.runtime({ kind: "hold" })) {
+    const sub = hold.release ? subscriptionOf(hold.release) : null;
+    if (!sub) continue;
+    if (snap.at && sub.since && Date.parse(sub.since) > Date.parse(snap.at)) continue;
+    const text = await holds(engine, snap, sub);
+    if (!text) continue;
+    out.released.push({ id: hold.id, signal: sub.signal, target: sub.target, text });
+    if (engine.dryRun) continue;
+    // Only the one that removes the entry retries: a maintainer may have released it during the REST read.
+    let removed = [];
+    try {
+      removed = engine.store.removeRuntime((e) => e.id === hold.id, { by: "engine", reason: `${subscriptionText(sub)} holds` });
+      if (!removed.length) continue;
+      const stall = readStalls(engine.dir).find((s) => s.key === hold.stall?.key && s.at === hold.stall?.at);
+      if (!stall) continue;
+      const jobs = retryStall(engine, stall, {
+        by: "engine", key: `hold-release:${hold.id}`, cause: hold.decision, now: engine.now(),
+        why: `released because ${subscriptionText(sub)} holds (${text})`,
+      });
+      out.jobs.push(...jobs);
+      if (enqueue && jobs.length) enqueue(jobs);
+    } catch (e) {
+      if (removed.length) engine.store.addRuntime(hold);
+      appendEvent(engine.dir, { kind: "hold.release.failed", id: hold.id, error: String(e?.message ?? e).slice(0, 300) }, engine.now());
+    }
   }
   return out;
 }
