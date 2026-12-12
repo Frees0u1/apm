@@ -26,7 +26,7 @@ import { readBinding } from "./implementers.mjs";
 import { ACTIVE_STATES, hasHandle, OPEN_STATES, transition, updateRun } from "./runs.mjs";
 import { ciState } from "./snapshot.mjs";
 import { prLink } from "./link.mjs";
-import { latestApproval } from "./merge.mjs";
+import { latestApproval, readMerges, syncOf } from "./merge.mjs";
 import { appendEvent } from "./store.mjs";
 import { withEvidence } from "./evidence.mjs";
 
@@ -347,6 +347,10 @@ export function pendingReviewJobs(engine, snap, runs, pending = []) {
     if (mine.some((r) => [...ACTIVE_STATES, ...OPEN_STATES].includes(r.state))) continue;
     if (mine.some((r) => r.result?.head === pr.headRefOid && COMPLETED.includes(r.result.status))) continue;
     if (pending.some((j) => j.role === "verifier" && j.pr === pr.number)) continue;
+    // The engine's own sync of the approved head (GitHub's clean merge with the default branch) inherits its verdict.
+    // Also while GitHub's new head is not yet confirmed (the merge step reads it next): a non-sync head then gets its verifier.
+    const sync = (engine.merges ?? (engine.dir ? readMerges(engine.dir) : {}))[String(pr.number)];
+    if (syncOf(sync, pr) || (sync?.awaiting && sync.from !== pr.headRefOid)) continue;
     const latest = [...mine].sort((a, b) => String(a.times?.admitted).localeCompare(String(b.times?.admitted))).at(-1);
     if (latest?.routed?.next === "decision" && (!pr.headAt || String(latest.times?.admitted) > pr.headAt)) continue;
     const items = pr.complete === false && engine.gh?.issueItems ? engine.gh.issueItems(pr.number) : pr.comments || [];
