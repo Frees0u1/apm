@@ -186,7 +186,7 @@ Component `Pills` in `client/Screen.tsx`.
 
 ## Needs you
 
-Component `NeedsYou` in `client/NeedsYou.tsx`. Held PR cards use **Open PR**. Passed PRs awaiting approval appear in **To review**.
+Component `NeedsYou` in `client/NeedsYou.tsx`.
 
 | Name | Kind |
 |---|---|
