@@ -16,7 +16,7 @@ import { issueFromBranch, marker, STATES } from "../protocol.mjs";
 import { cancelRun, stoppedSnapshot } from "./control.mjs";
 import { approveReplacement, editBinding, postEvent, readBinding, requeueTurn } from "./implementers.mjs";
 import { mergerOf } from "./merge.mjs";
-import { rewindReviewer } from "./reviews.mjs";
+import { rewindQueuedReviewer, rewindReviewer } from "./reviews.mjs";
 import { listRuns, ownsTarget } from "./runs.mjs";
 import { appendEvent, locked, readJson, writeJson } from "./store.mjs";
 import { editQueue } from "./tick.mjs";
@@ -45,7 +45,7 @@ export function requestWork(dir, req, now = Date.now()) {
 export function workCommand(store, dir, { sub, issue, by, reason = null }) {
   const n = Number(String(issue ?? "").replace(/^#/, ""));
   if (!["pause", "resume"].includes(sub) || !Number.isInteger(n) || n < 1) throw Object.assign(new Error("work pause <issue> [--reason <text>] | work resume <issue>"), { usage: true });
-  const paused = Boolean(pausedEntry(store, n));
+  const paused = Boolean(pausedEntry(store, n) ?? readBinding(dir, n)?.paused);
   if (sub === "pause") {
     if (paused) return { out: `#${n} is already paused` };
     requestWork(dir, { action: "pause", issue: n, by, reason: reason || `paused by ${by}` });
@@ -70,16 +70,20 @@ async function pause(engine, snap, req, { rateLimited }) {
     const pr = prOf(engine, snap, req.issue) ?? binding?.pr ?? null;
     // The state to return to: only PendingReview is restored (a PR waiting for the maintainer's approval).
     const state = names(issueObj).includes("PendingReview") ? "PendingReview" : undefined;
-    entry = store.addRuntime(
-      { kind: "hold", issue: req.issue, ...(pr ? { pr } : {}), paused: true, reason: req.reason, by: req.by, ...(state ? { state } : {}), stopped: [] },
-      { replace: (x) => x.kind === "hold" && (x.issue === req.issue || (pr && x.pr === pr)) },
-    );
+    // Added beside any plain hold the maintainer set: resume removes only the pause.
+    entry = store.addRuntime({ kind: "hold", issue: req.issue, ...(pr ? { pr } : {}), paused: true, reason: req.reason, by: req.by, ...(state ? { state } : {}), stopped: [] });
   }
   const pr = entry.pr ?? null;
   const mine = (x) => (x.issue === req.issue) || (pr && x.pr === pr);
-  editQueue(dir, (q) => q.filter((x) => !mine(x.job)));
-  if (binding) editBinding(dir, req.issue, (b, cur) => (cur ? Object.assign(b, { paused: { by: req.by, at: entry.at, reason: req.reason } }) : null), now);
-  for (const r of listRuns(dir).filter((x) => ownsTarget(x) && mine({ issue: x.ref?.issue, pr: x.ref?.pr }))) {
+  // A reviewer job dropped before it started goes back to pending in its review record, or nothing would make it again.
+  const dropped = [];
+  editQueue(dir, (q) => q.filter((x) => (mine(x.job) ? !dropped.push(x.job) : true)));
+  for (const j of dropped.filter((x) => x.role === "reviewer" && x.pr)) rewindQueuedReviewer(dir, j.pr, j.cause);
+  const runs = listRuns(dir).filter((x) => ownsTarget(x) && mine({ issue: x.ref?.issue, pr: x.ref?.pr }));
+  // Marked before the stopped turn is requeued (an issue whose implementer has no binding yet gets one here), so that
+  // requeue counts no recovery and the binding takes no slot.
+  if (binding || runs.some((x) => x.role === "implementer")) editBinding(dir, req.issue, (b) => Object.assign(b, { paused: { by: req.by, at: entry.at, reason: req.reason } }), now);
+  for (const r of runs) {
     await cancelRun(engine, r.run, { by: req.by, backend: engine.backends?.[r.backend?.kind] ?? null, note: `paused by ${req.by}` });
     const snapshot = stoppedSnapshot(r);
     store.updateRuntime(entry.id, (cur) => ({ ...cur, stopped: [...(cur.stopped ?? []).filter((s) => s.run !== snapshot.run), snapshot] }));
@@ -99,10 +103,11 @@ async function pause(engine, snap, req, { rateLimited }) {
 async function resume(engine, snap, req, { rateLimited }) {
   const { dir, store } = engine;
   const now = engine.now();
-  const entry = pausedEntry(store, req.issue);
+  const binding = readBinding(dir, req.issue);
+  // The hold entry may be gone (removed with `runtime rm`) while the binding is still paused: resume clears that too.
+  const entry = pausedEntry(store, req.issue) ?? (binding?.paused ? { stopped: [] } : null);
   if (!entry) return true; // not paused (any more): nothing to do
   if (rateLimited) return false;
-  const binding = readBinding(dir, req.issue);
   const stoppedTurn = (entry.stopped ?? []).some((s) => s.role === "implementer" && s.issue === req.issue);
   if (binding?.paused) editBinding(dir, req.issue, (b, cur) => { if (!cur) return null; delete b.paused; return b; }, now);
   const issueObj = snap?.issues.find((i) => i.number === req.issue) ?? null;
@@ -123,7 +128,7 @@ async function resume(engine, snap, req, { rateLimited }) {
     gh.setState(req.issue, STATES, entry.state === "PendingReview" ? "PendingReview" : "PendingPick");
     gh.comment(req.issue, `${marker("resumed")}\nresumed by ${req.by}; the work continues in the same workspace and branch.`);
   }
-  store.removeRuntime((e) => e.id === entry.id, { by: req.by, reason: "resumed" });
+  if (entry.id) store.removeRuntime((e) => e.id === entry.id, { by: req.by, reason: "resumed" });
   return true;
 }
 

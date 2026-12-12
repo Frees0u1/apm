@@ -298,8 +298,8 @@ export function hold(store, number, opts = {}) {
   const n = Number(String(number ?? "").replace(/^#/, ""));
   if (!Number.isInteger(n) || n < 1) throw usage("hold <issue|pr> --reason <text> [--for <dur>|--until <time>]");
   if (!opts.reason) throw usage("hold: --reason is required, so status can say why");
-  if (store.runtime({ kind: "hold" }).some((e) => e.paused && (e.issue === n || e.pr === n))) throw usage(`#${n} is paused: use work resume ${n}`);
-  const e = store.addRuntime({ kind: "hold", issue: n, until: until(opts, store.now()), reason: opts.reason, by: opts.by }, { replace: (x) => x.kind === "hold" && (x.issue === n || x.pr === n) });
+  // A pause is its own hold entry (work.mjs) and stays; a plain hold on the same number sits beside it.
+  const e = store.addRuntime({ kind: "hold", issue: n, until: until(opts, store.now()), reason: opts.reason, by: opts.by }, { replace: (x) => x.kind === "hold" && !x.paused && (x.issue === n || x.pr === n) });
   return { out: describeEntry(e) };
 }
 
@@ -307,8 +307,8 @@ export function unhold(store, number, { by } = {}) {
   const n = Number(String(number ?? "").replace(/^#/, ""));
   if (!Number.isInteger(n) || n < 1) throw usage("hold release <issue|pr>");
   // A pause is lifted by `work resume`, which also restarts the work; releasing it here would leave the binding paused.
-  if (store.runtime({ kind: "hold" }).some((e) => e.paused && (e.issue === n || e.pr === n))) throw usage(`#${n} is paused: use work resume ${n}`);
-  const removed = store.removeRuntime((e) => e.kind === "hold" && (e.issue === n || e.pr === n), { by, reason: "released" });
+  const removed = store.removeRuntime((e) => e.kind === "hold" && !e.paused && (e.issue === n || e.pr === n), { by, reason: "released" });
+  if (!removed.length && store.runtime({ kind: "hold" }).some((e) => e.paused && (e.issue === n || e.pr === n))) throw usage(`#${n} is paused: use work resume ${n}`);
   return { out: removed.length ? `#${n} no longer held` : `#${n} was not held` };
 }
 

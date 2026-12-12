@@ -24,7 +24,7 @@ export function cliEngine(config, gh, dir, { store = null, refresh = true, snaps
     dir, config, store, repo, now, gh,
     backends,
     launcher: backend ? createLauncher(config, dir, { backend: backend.kind, ...launcherDeps }) : null,
-    publisher: makePublisher({ config, gh: publishGh ?? (() => botGh(config)), backends }),
+    publisher: makePublisher({ config, gh: publishGh ?? (() => botGh(config)), backends, store }),
     // The gh layer the engine uses for the quota Blocked restore; resolved lazily, only after a run resumes.
     quotaGh: publishGh ?? (() => botGh(config)),
     promoteGh: backend ? (publishGh ?? (() => botGh(config))) : null,

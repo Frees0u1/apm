@@ -13,11 +13,12 @@ import { admit, gatherAdmitContext } from "../workflow/lib/engine/admit.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import * as impl from "../workflow/lib/engine/implementers.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
-import { createRun, newRun, readRun, transition } from "../workflow/lib/engine/runs.mjs";
+import { createRun, listRuns, newRun, readRun, transition } from "../workflow/lib/engine/runs.mjs";
 import { readReview } from "../workflow/lib/engine/reviews.mjs";
 import { readEvents, writeJson } from "../workflow/lib/engine/store.mjs";
 import { enqueueJobs, readQueue } from "../workflow/lib/engine/tick.mjs";
-import { pausedEntry, readWorks, requestWork, workStep } from "../workflow/lib/engine/work.mjs";
+import { collect } from "../workflow/lib/engine/delivery.mjs";
+import { pausedEntry, readWorks, requestWork, workCommand, workStep } from "../workflow/lib/engine/work.mjs";
 import { formatSummary, summarize } from "../workflow/lib/status.mjs";
 import { planItem } from "./plan-helper.mjs";
 
@@ -194,13 +195,69 @@ test("resume: an issue with no stopped turn and nothing waiting is told to conti
   assert.match(e.text, /resumed #12 after a pause/);
 });
 
-test("hold: a paused issue is neither held again nor released by hand", async (t) => {
+test("hold: a pause is not released by hand, and a plain hold beside it survives pause and resume", async (t) => {
+  const s = setup(t);
+  v2.hold(s.store, "12", { reason: "wait", by: "alice" });
+  requestWork(s.dir, { action: "pause", issue: 12, by: "alice", reason: "stop" }, T0);
+  await workStep(s.engine, s.snap);
+  assert.equal(s.store.runtime({ kind: "hold" }).length, 2, "the plain hold is kept beside the pause");
+  v2.hold(s.store, "12", { reason: "wait more", by: "alice" });
+  assert.equal(s.store.runtime({ kind: "hold" }).filter((e) => !e.paused).length, 1, "a new plain hold replaces the old plain one only");
+  requestWork(s.dir, { action: "resume", issue: 12, by: "alice" }, T0);
+  await workStep(s.engine, s.snap);
+  assert.deepEqual(s.store.runtime({ kind: "hold" }).map((e) => [e.paused ?? false, e.reason]), [[false, "wait more"]], "resume lifts the pause only");
+  requestWork(s.dir, { action: "pause", issue: 12, by: "alice", reason: "again" }, T0);
+  await workStep(s.engine, s.snap);
+  v2.unhold(s.store, "12", { by: "alice" });
+  assert.ok(pausedEntry(s.store, 12), "hold release leaves the pause");
+  assert.throws(() => v2.unhold(s.store, "30", { by: "alice" }), /work resume 30/);
+});
+
+test("pause: a reviewer job queued but not started is rewound to pending, so resume makes it again", async (t) => {
+  const s = setup(t);
+  fs.mkdirSync(path.join(s.dir, "reviews"));
+  writeJson(path.join(s.dir, "reviews", "pr-30.json"), { v: 1, pr: 30, issue: 12, h0: H1, planned: 1, slots: [{ i: 0, focus: "x", paths: [], status: "running", attempts: 0, providers: ["claude"], run: null, findings: [], summary: null, by: null }] });
+  enqueueJobs(s.dir, [{ role: "reviewer", issue: 12, pr: 30, cause: "review:pr-30:0:0", review: { slot: 0 } }], T0);
+  requestWork(s.dir, { action: "pause", issue: 12, by: "alice", reason: "stop" }, T0);
+  await workStep(s.engine, s.snap);
+  assert.deepEqual(readQueue(s.dir), []);
+  assert.deepEqual(readReview(s.dir, 30).slots.map((x) => [x.status, x.attempts]), [["pending", 0]]);
+});
+
+test("pause: an implementer run with no binding yet gets a paused binding, so its stopped turn counts no recovery and takes no slot", async (t) => {
+  const s = setup(t);
+  const handle = s.mem.create({ labels: { "apm.run": "i13" }, idempotencyKey: "i13" });
+  const r = newRun({ repo: "acme/widgets", issue: 13, role: "implementer", provider: "claude", backend: { kind: "memory" } }, T0);
+  createRun(s.dir, r, T0);
+  transition(s.dir, r.run, "starting", {}, T0);
+  transition(s.dir, r.run, "running", { backend: handle }, T0);
+  requestWork(s.dir, { action: "pause", issue: 13, by: "alice", reason: "stop" }, T0);
+  await workStep(s.engine, s.snap);
+  const b = impl.readBinding(s.dir, 13);
+  assert.equal(b.paused.by, "alice");
+  assert.equal(b.counts.recoveries, 0);
+  assert.equal(impl.bindingWaits(b), true);
+});
+
+test("resume: works when the hold entry was removed by hand but the binding is still paused", async (t) => {
   const s = setup(t);
   requestWork(s.dir, { action: "pause", issue: 12, by: "alice", reason: "stop" }, T0);
   await workStep(s.engine, s.snap);
-  assert.throws(() => v2.hold(s.store, "12", { reason: "x", by: "alice" }), /work resume 12/);
-  assert.throws(() => v2.unhold(s.store, "30", { by: "alice" }), /work resume 30/);
-  assert.ok(pausedEntry(s.store, 12));
+  s.store.removeRuntime((e) => e.paused, { by: "alice" });
+  assert.match(workCommand(s.store, s.dir, { sub: "resume", issue: "12", by: "alice" }).out, /resume recorded/);
+  await workStep(s.engine, s.snap);
+  assert.equal(impl.readBinding(s.dir, 12).paused, undefined);
+});
+
+test("collect: an ended run on paused work is not re-asked", async (t) => {
+  const s = setup(t);
+  transition(s.dir, s.verRun.run, "ended", {}, T0);
+  requestWork(s.dir, { action: "pause", issue: 12, by: "alice", reason: "stop" }, T0);
+  await workStep(s.engine, s.snap);
+  assert.equal(readRun(s.dir, s.verRun.run).state, "ended", "pause leaves an ended run alone");
+  assert.deepEqual(await collect(s.engine, listRuns(s.dir)), []);
+  assert.equal(readRun(s.dir, s.verRun.run).state, "ended");
+  assert.equal(s.mem.status(s.verRun.handle).archived, false, "nothing woke or archived it");
 });
 
 test("panel: paused work is its own list, apart from the runtime entries", async (t) => {

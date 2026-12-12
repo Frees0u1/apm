@@ -21,6 +21,7 @@
 // The engine then records `published`. Every GitHub write goes through the injected gh layer (github.mjs shape:
 // issueItems, comment, json, gh, list); tests pass a fake.
 import { ignore } from "../../../shared/ignore.mjs";
+import { pausedWork } from "../config/runtime.mjs";
 import { makeGh } from "../github.mjs";
 import { token as appToken } from "../identity.mjs";
 import { extractReport, replaceBlock, reportComment, stripReportLinks, trustedReport, validateReport } from "../report.mjs";
@@ -141,7 +142,7 @@ export async function botGh(config, root = config.root, { token = appToken, make
 
 // publisher({ config, gh, backends }) -> async (run) -> { published: true, target, comment, verdict, archived }.
 // gh: the gh layer, or an async function returning it (resolved once, on the first report).
-export function makePublisher({ config, gh, backends = {} }) {
+export function makePublisher({ config, gh, backends = {}, store = null }) {
   let ghP = null;
   const ghOf = () => (ghP ??= Promise.resolve(typeof gh === "function" ? gh() : gh));
   return async function publish(run) {
@@ -169,7 +170,8 @@ export function makePublisher({ config, gh, backends = {} }) {
             g.setState(issue, sizesOf(config), label);
             out.size = label;
           }
-          if (i?.state === "open" && (i.labels || []).some((l) => (l.name ?? l) === "Blocked")) {
+          // A paused issue stays Blocked until `work resume` (work.mjs).
+          if (i?.state === "open" && (i.labels || []).some((l) => (l.name ?? l) === "Blocked") && !pausedWork(store).some((p) => p.issue === issue)) {
             g.setState(issue, STATES, "PendingPick");
             out.state = "PendingPick";
           }

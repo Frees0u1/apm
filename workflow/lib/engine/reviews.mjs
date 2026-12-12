@@ -55,6 +55,17 @@ export function retryReviewers(dir, pr, by, now = Date.now()) {
 }
 const causeOf = (pr, slot) => `review:pr-${pr}:${slot.i}:${slot.attempts}`;
 
+// A reviewer job dropped from the queue before it started (a pause): its slot was already `running` and reviewStep waits
+// for the job's run, so the slot goes back to pending and the job is made again once the work resumes.
+export function rewindQueuedReviewer(dir, pr, cause) {
+  const rec = readReview(dir, pr);
+  const slot = rec?.slots.find((s) => s.status === "running" && causeOf(pr, s) === cause);
+  if (!slot) return false;
+  Object.assign(slot, { status: "pending", run: null });
+  writeReview(dir, rec);
+  return true;
+}
+
 // A reviewer run the maintainer stopped (a pause, work.mjs) did not fail: its slot goes back to pending on a new attempt
 // (a new cause, and the budget grows with it), so the stop is neither a missing reviewer nor a stall.
 export function rewindReviewer(dir, pr, run) {
