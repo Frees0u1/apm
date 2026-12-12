@@ -84,6 +84,8 @@ export default {
   capabilities: { rules: "supported", paths: "broker-only", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "supported", projectRules: "broker-only" },
   // The whole rules folder: Codex loads every `*.rules` file in it, so a run's own file there would be a rule too.
   protectedPaths: () => [RULES_DIR],
+  // Paseo create takes an outputSchema and Codex enforces it (Antigravity fails on one, the others ignore it).
+  outputSchema: true,
   compile,
   validateRules: validateRulesText,
   launchOptions: (compiled) => compiled.launch ?? null,

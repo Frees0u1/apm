@@ -22,8 +22,7 @@ import { token, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
 import { CLI_COMMANDS, lintAll } from "../workflow/lib/lint.mjs";
 import { applyLocalPermissions, initPermissions, PERMISSION_PROVIDERS, permissionLocation, permissionRunCwd, readPermissions, supportsLocalPermissions } from "../workflow/lib/permissions.mjs";
 import { audit, issueState, labelsCheck, labelsSync, pool, prLabel, promote } from "../workflow/lib/ops.mjs";
-import { discoverableProviders, parseTarget, providerNames, resolveProvider, roleProviders } from "../workflow/lib/providers.mjs";
-import { describeSize, DISPATCH_ROLES, EFFORT_LEVELS, effortForRole, isMaintainer, MODEL_ROLES, modelChoice, modelListForRole, resolveTier } from "../workflow/lib/protocol.mjs";
+import { discoverableProviders, parseTarget, providerNames, resolveProvider, roleProviders } from "../workflow/lib/providers.mjs";import { describeSize, DISPATCH_ROLES, EFFORT_LEVELS, effortForRole, isMaintainer, MODEL_ROLES, modelChoice, modelListForRole, resolveTier } from "../workflow/lib/protocol.mjs";
 import { addEntry, checkMemory, collectProposals, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import * as envelope from "../workflow/lib/report.mjs";
 import * as corrections from "../workflow/lib/corrections.mjs";
@@ -530,7 +529,8 @@ async function identityCommand(sub) {
     const useShell = flag("--shell");
     const profile = option("--profile", null);
     if (!provider && !useShell && !profile) fail("identity session --shell [--profile <file>] | --provider <claude|agy|codex|…>");
-    if (useShell || profile || (provider && provider !== "claude")) {
+    const envFile = ident.pathEnvFile(provider);
+    if (useShell || profile || (provider && !envFile)) {
       const targets = profile ? [profile] : ident.defaultShellProfiles();
       for (const f of targets) {
         const { changed } = ident.upsertShellWrapper(f, WRAPPER_DIR);
@@ -541,27 +541,13 @@ async function identityCommand(sub) {
         if (paseoCfg.updated.length) console.log(`updated ${paseoCfg.file} (agents.providers.${paseoCfg.updated.join(", ")}.env.PATH)`);
       }
       console.log("The wrapper activates only inside agent sessions (claude, agy, codex, Paseo, APM_ROLE) on `identity: app` repos; your own human shell is unaffected. Restart agent sessions (and Paseo daemon if used) to pick it up.");
-      if (!provider || provider !== "claude") return;
+      if (!envFile) return;
     }
-    if (provider === "claude") {
-      const file = path.join(root, ".claude", "settings.local.json");
-      if (isTracked(root, ".claude/settings.local.json")) fail(".claude/settings.local.json is committed in this repository; a local PATH does not belong there. Run apm-flow identity session --shell instead.");
-      let settings = {};
-      if (fs.existsSync(file)) {
-        try {
-          settings = JSON.parse(fs.readFileSync(file, "utf8"));
-        } catch (e) {
-          fail(`${file} is not valid JSON (${e.message}); fix it, then run this again`);
-        }
-      }
-      // Claude Code does not expand variables in env, so without an env.PATH already there this is a copy of the
-      // current PATH: rerun after changing it. Strip any stale */workflow/identity/bin entries before prepending.
-      const snapshot = !settings.env?.PATH;
-      const rest = (settings.env?.PATH || process.env.PATH || "").split(path.delimiter).filter((d) => d && d !== WRAPPER_DIR && !ident.isWrapperDir(d));
-      settings.env = { ...(settings.env || {}), PATH: [WRAPPER_DIR, ...rest].join(path.delimiter) };
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`);
-      ensureIgnored(root, ".claude/settings.local.json");
+    if (envFile) {
+      const file = path.join(root, envFile);
+      if (isTracked(root, envFile)) fail(`${envFile} is committed in this repository; a local PATH does not belong there. Run apm-flow identity session --shell instead.`);
+      const snapshot = ident.writePathEnv(file, WRAPPER_DIR, fail);
+      ensureIgnored(root, envFile);
       console.log(`Claude Code sessions in this repository now find the gh wrapper first (${file}, env.PATH). Start new sessions to use it.`);
       if (snapshot) console.log("env.PATH is a copy of your current PATH (Claude Code does not expand $PATH there): run this again after you change PATH.");
       return;
