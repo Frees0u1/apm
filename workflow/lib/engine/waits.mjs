@@ -1,63 +1,111 @@
-// Waits (docs/workflow.md): an implementer binding that records `wait: { on, issue?, pr?, since, by, why }` gets no turn
-// until the wait holds. Each tick checks every wait against the snapshot; a wait that holds is cleared and the bound
-// session gets one resume event naming the cause. A maintainer's event clears a wait too (implementers.mjs postEvent).
+// Waits (docs/workflow.md): an implementer binding that records a subscription `wait: { signal, target, since, by, why }`
+// gets no turn until it holds. Each tick checks every subscription against the snapshot; one that holds is cleared and the
+// bound session gets one resume event naming the signal and its target. A maintainer's event clears a subscription too
+// (implementers.mjs postEvent). A wait stored in the old { on, issue?, pr? } shape is read by subscriptionOf.
 //
-//   main-green    the default branch's newest commit has green checks (snap.main)
-//   issue-closed  issue `issue` is closed
-//   pr-merged     PR `pr` is merged (a PR closed without merging keeps waiting)
+//   main-green      the default branch's newest commit has green checks (snap.main)
+//   issue-closed    issue `target` is closed
+//   pr-merged       PR `target` is merged (a PR closed without merging keeps waiting)
+//   pr-closed       PR `target` is closed, merged or not
+//   pr-ci-finished  the CI of PR `target`'s head is green or red; pending and "no checks yet" do not hold
 //
 // An issue or PR missing from the snapshot is confirmed with one REST read; a failed read leaves the wait for the next tick.
 import { readIssue } from "./cleanup.mjs";
 import { listBindings, resumeWait } from "./implementers.mjs";
+import { ciState } from "./snapshot.mjs";
+import { subscriptionOf, subscriptionText } from "./subscription.mjs";
 
 const short = (sha) => (sha ? String(sha).slice(0, 7) : "?");
 
-// PR `n`'s state from GitHub: { merged } or null (no client, a failed read, or another PR).
+// PR `n`'s state from GitHub: { open, merged, head } or null (no client, a failed read, or another PR).
 async function readPr(engine, n) {
   if (!n || typeof engine.gh?.json !== "function") return null;
   try {
     const got = await engine.gh.json("api", `repos/{owner}/{repo}/pulls/${n}`);
     if (got?.number !== n) return null;
-    return { open: got.state === "open", merged: Boolean(got.merged_at) };
+    return { open: got.state === "open", merged: Boolean(got.merged_at), head: got.head?.sha ?? null };
   } catch {
     return null;
   }
 }
 
-// The cause text when binding `b`'s wait holds, else null.
-async function holds(engine, snap, b) {
-  const w = b.wait;
-  const main = snap.main?.ci === "green" ? `main is green at ${short(snap.main.oid)}.` : "";
-  if (w.on === "main-green") return main || null;
-  if (w.on === "issue-closed") {
-    if (snap.issues.some((i) => i.number === w.issue)) return null;
-    // The issues endpoint answers for PR numbers too: a PR closed unmerged is not a closed issue.
-    const got = await readIssue(engine, w.issue);
-    return got?.state === "closed" && !got.isPr ? `#${w.issue} is closed. ${main}`.trim() : null;
+// The CI of commit `sha` from the REST check runs and combined status, mapped through ciState; null when a read fails.
+async function readHeadCi(engine, sha) {
+  if (!sha) return null;
+  try {
+    const runs = await engine.gh.json("api", `repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100`);
+    const status = await engine.gh.json("api", `repos/{owner}/{repo}/commits/${sha}/status?per_page=100`);
+    const checks = [
+      ...(runs?.check_runs || []).map((r) => ({ __typename: "CheckRun", name: r.name, status: String(r.status ?? "").toUpperCase(), conclusion: r.conclusion ? String(r.conclusion).toUpperCase() : null })),
+      ...(status?.statuses || []).map((s) => ({ __typename: "StatusContext", context: s.context, state: String(s.state ?? "").toUpperCase() })),
+    ];
+    return ciState({ statusCheckRollup: checks, checkState: null });
+  } catch {
+    return null;
   }
-  if (w.on === "pr-merged") {
-    if (snap.prs.some((p) => p.number === w.pr)) return null;
-    return (await readPr(engine, w.pr))?.merged ? `#${w.pr} merged. ${main}`.trim() : null;
-  }
-  return null;
 }
 
-// Resumes every binding whose wait holds. Returns [{ issue, on, text }]. A dry run writes nothing.
+// The cause text when binding `b`'s subscription holds, else null.
+async function holds(engine, snap, sub) {
+  const main = snap.main?.ci === "green" ? `main is green at ${short(snap.main.oid)}.` : "";
+  const n = sub.target;
+  switch (sub.signal) {
+    case "main-green":
+      return main || null;
+    case "issue-closed": {
+      if (snap.issues.some((i) => i.number === n)) return null;
+      // The issues endpoint answers for PR numbers too: a PR closed unmerged is not a closed issue.
+      const got = await readIssue(engine, n);
+      return got?.state === "closed" && !got.isPr ? `#${n} is closed. ${main}`.trim() : null;
+    }
+    case "pr-merged": {
+      if (snap.prs.some((p) => p.number === n)) return null;
+      return (await readPr(engine, n))?.merged ? `#${n} merged. ${main}`.trim() : null;
+    }
+    case "pr-closed": {
+      if (snap.prs.some((p) => p.number === n)) return null;
+      const pr = await readPr(engine, n);
+      return pr && !pr.open ? `#${n} is closed${pr.merged ? " (merged)" : " (not merged)"}. ${main}`.trim() : null;
+    }
+    case "pr-ci-finished": {
+      const open = snap.prs.find((p) => p.number === n);
+      let ci = null;
+      let head = null;
+      if (open) {
+        ci = ciState(open);
+        head = open.headRefOid;
+      } else {
+        const pr = await readPr(engine, n);
+        if (!pr) return null;
+        head = pr.head;
+        ci = await readHeadCi(engine, head);
+      }
+      return ci === "green" || ci === "red" ? `The checks on #${n} (${short(head)}) finished: ${ci}.` : null;
+    }
+    default:
+      return null;
+  }
+}
+
+// Resumes every binding whose subscription holds. Returns [{ issue, signal, target, text }]. A dry run writes nothing.
 export async function waitStep(engine, snap) {
   if (!snap) return [];
   const out = [];
   for (const b of listBindings(engine.dir)) {
-    if (!b.wait) continue;
-    const text = await holds(engine, snap, b);
+    const sub = subscriptionOf(b.wait);
+    if (!sub) continue;
+    // A snapshot taken before the subscription was set may show a state from before it (a head's earlier CI, a main
+    // commit that was already green): wait for one taken after.
+    if (snap.at && sub.since && Date.parse(sub.since) > Date.parse(snap.at)) continue;
+    const text = await holds(engine, snap, sub);
     if (!text) continue;
-    out.push({ issue: b.issue, on: b.wait.on, text });
+    out.push({ issue: b.issue, signal: sub.signal, target: sub.target, text });
     if (engine.dryRun) continue;
-    const wait = b.wait;
     // One edit ends the wait and queues the resume, and only for the wait this check read (a maintainer may have
     // cleared it, or it was set again, during the REST read).
-    resumeWait(engine.dir, b.issue, wait.since, {
-      key: `wait:${b.issue}:${wait.since}`, kind: b.pr ? "revise" : "implement", pr: b.pr ?? null,
-      text: `${text} Your wait (${wait.why || wait.on}) is over: continue the work from its current GitHub state.${wait.on === "main-green" && wait.by === "engine" ? ` Merge ${snap.defaultBranch || "the default branch"} into the branch (never rebase or force-push), run the tests, push, and hand back awaiting-approval.` : ""}`,
+    resumeWait(engine.dir, b.issue, sub.since, {
+      key: `wait:${b.issue}:${sub.since}`, kind: b.pr ? "revise" : "implement", pr: b.pr ?? null,
+      text: `${text} Your wait on ${subscriptionText(sub)}${sub.why ? ` (${sub.why})` : ""} is over: continue the work from its current GitHub state.${sub.signal === "main-green" && sub.by === "engine" ? ` Merge ${snap.defaultBranch || "the default branch"} into the branch (never rebase or force-push), run the tests, push, and hand back awaiting-approval.` : ""}`,
     }, engine.now());
   }
   return out;

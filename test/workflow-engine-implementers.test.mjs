@@ -158,7 +158,7 @@ test("ci red: red only on checks main also fails parks the binding on main-green
   const snap = { at: new Date(T0 + 1000).toISOString(), defaultBranch: "main", issues: [issue(12, ["PendingReview"])], prs, main: { oid: "a".repeat(40), ci: "red", failed: ["test", "lint"] } };
   assert.deepEqual(ciRedEvents(engine, snap), [{ issue: 12, pr: 30, head: H1, failed: ["test"], parked: true }]);
   let b = impl.readBinding(dir, 12);
-  assert.equal(b.wait.on, "main-green");
+  assert.equal(b.wait.signal, "main-green");
   assert.equal(b.wait.by, "engine");
   assert.equal(b.stall, null);
   assert.deepEqual(b.inbox, []);
