@@ -163,6 +163,10 @@ export const panelSchema = z.object({
   toApprove: z.array(z.object({ pr: z.number(), title: z.string().nullable(), head: z.string().nullable() })),
   mergeQueue: mergeQueueSchema.nullable().default(null),
   runs: z.array(runRowSchema),
+  // The 24 h window's size, how many of its runs `runs` leaves out and the cursor to read them from (`apm.runs.page`).
+  runsTotal: z.number().default(0),
+  runsMore: z.number().default(0),
+  runsCursor: z.string().nullable().default(null),
   attention: z.number(),
   capacity: z.array(z.object({ role: z.string(), active: z.number(), max: z.number() })),
   providers: z.array(providerSchema),
@@ -195,7 +199,10 @@ export const engineStatusSchema = z.object({
 export type EngineStatus = z.infer<typeof engineStatusSchema>;
 export const inboxSchema = z.object({ repo: z.string(), decisions: z.array(decisionSchema), permissions: z.array(askSchema), noVerdict: panelSchema.shape.noVerdict, toApprove: panelSchema.shape.toApprove, mergeQueue: mergeQueueSchema.nullable().default(null), error: z.string().nullable() });
 export type Inbox = z.infer<typeof inboxSchema>;
-export const runsFeedSchema = z.object({ repo: z.string(), runs: z.array(runRowSchema), queued: z.array(queuedJobSchema).default([]), error: z.string().nullable() });
+export const runsFeedSchema = z.object({ repo: z.string(), runs: z.array(runRowSchema), runsMore: z.number().default(0), runsCursor: z.string().nullable().default(null), queued: z.array(queuedJobSchema).default([]), error: z.string().nullable() });
+// One page of older runs (`engine runs --rows`): `more` runs remain after it, `cursor` is where the next page starts.
+export const runsPageSchema = z.object({ runs: z.array(runRowSchema), more: z.number(), cursor: z.string().nullable() });
+export type RunsPage = z.infer<typeof runsPageSchema>;
 export const runtimeFeedSchema = z.object({ repo: z.string(), entries: z.array(runtimeEntrySchema), error: z.string().nullable() });
 
 // One link of a value's chain (`config --sources`, `config explain`): the layer and what qualifies it.
@@ -510,7 +517,19 @@ export function runtimeWhat(e: RuntimeEntry): string {
   }
 }
 // One run's read (`engine run --json`) and the words of one event on its timeline.
-export type RunDetail = { run: Record<string, unknown>; events: { at?: string; kind?: string; from?: string | null; to?: string; note?: string; by?: string; decision?: string; subject?: string; answer?: string }[] };
+// A run's registry record (apm.run.get) as a Runs list row, for a run the feed does not carry; null when it does not fit.
+export function rowOfRecord(r: Record<string, unknown>): RunRow | null {
+  const backend = r.backend as { agentId?: string | null } | null | undefined;
+  const result = r.result as Record<string, unknown> | null | undefined;
+  const d = r.delivery as Record<string, unknown> | null | undefined;
+  const parsed = runRowSchema.safeParse({
+    ...r, attempt: r.attempt ?? 1, startedBy: r.startedBy ?? null, note: r.note ?? null, routed: r.routed ?? null, agentId: backend?.agentId ?? null, provider: r.provider ?? null, model: r.model ?? null,
+    result: result ? { status: result.status ?? null, summary: result.summary ?? null } : null,
+    delivery: d ? { source: d.source ?? null, checked: d.checked ?? null, lastError: d.lastError ?? null, publishError: d.publishError ?? null, evidence: d.evidence ?? null } : null,
+  });
+  return parsed.success ? parsed.data : null;
+}
+export type RunDetail ={ run: Record<string, unknown>; events: { at?: string; kind?: string; from?: string | null; to?: string; note?: string; by?: string; decision?: string; subject?: string; answer?: string }[] };
 export const eventText = (e: RunDetail["events"][number]) =>
   e.kind === "run" ? `${e.from ? `${e.from} → ` : ""}${e.to}${e.note ? ` · ${e.note}` : ""}`
   : e.kind === "permission" ? `permission ${e.decision}: ${e.subject}`

@@ -125,6 +125,7 @@ export const GROUPS = [
     view: "Run sheet", file: "Apm.tsx", component: "RunSheet", sheets: [["Run sheet", "{r ? runTitle(r) : \"Run\"}"]],
     controls: [["Hand off", "Hand off "], ["Retry", "Retry "], ["Open agent", "Open the agent's conversation"], ["Confirm cancel", "Confirm cancel"], ["Cancel", "Cancel "]],
   },
+  { view: "Runs", file: "RunsMore.tsx", component: "RunsMore", controls: [["Show more", "Show "]] },
   { view: "Providers", file: "Apm.tsx", component: "Providers", controls: [["Pause or resume provider", "{`${x.pause ? \"Resume\" : \"Pause\"} ${x.name}`}"]] },
   { view: "Capacity", file: "Apm.tsx", component: "Capacity", controls: [["Change capacity", "Change capacity in Settings"]] },
   { view: "Runtime", file: "Apm.tsx", component: "Runtime", controls: [["Extend", "Extend "], ["Override action", "{`${runtimeAction(e)}: ${runtimeWhat(e)}`}"]] },

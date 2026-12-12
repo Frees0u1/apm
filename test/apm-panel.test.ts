@@ -5,7 +5,7 @@ import test from "node:test";
 import { createApm, inboxCount, partOf, type ApmDeps } from "../server/apm.ts";
 import { configExplain, profileDiff, queuedJobsFor, queuedLine, startWork, workClose, workPause, workResume } from "../shared/contracts.ts";
 import {
-  canCancel, capacityOverride, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, runsFeedSchema, runtimeFeedSchema, runtimeWhat, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
+  canCancel, capacityOverride, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeWhat, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
   decisionSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, mergeMeta, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
@@ -21,7 +21,7 @@ const panel = (over: Partial<Panel> = {}): Panel => ({
   at: iso(0), health: { host: "mira", lastTick: iso(12_000), durationMs: 900, error: null, intervalSeconds: 30 }, stale: false,
   overseer: { id: "o1", host: "mira", since: iso(3600_000), seen: iso(60_000), agentId: "agent-o", online: true },
   preflight: { at: iso(0), failed: [] }, profile: { name: "codebuddy-only", overrides: 2 }, runtime: [], runtimeError: null,
-  decisions: [], permissions: [], noVerdict: [], toApprove: [], mergeQueue: null, runs: [run()], attention: 0,
+  decisions: [], permissions: [], noVerdict: [], toApprove: [], mergeQueue: null, runs: [run()], runsTotal: 1, runsMore: 0, runsCursor: null, attention: 0,
   capacity: [{ role: "implementer", active: 1, max: 3 }], providers: [{ name: "codebuddy", allowed: true, running: [], pause: null, quota: null }], queue: 0, queued: [], signals: 0, promotions: [], relays: [], narrative: null, watch: { at: null, digest: null, facts: [] }, models: [], ...over,
 });
 
@@ -133,6 +133,34 @@ test("apm server: a subscription pushes its part now, after a write, and stops w
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(inboxPushed.length, 2, "nothing after abort");
   await assert.rejects(apm.watch("evil/repo", "status", () => {}, new AbortController().signal), /not one of/);
+});
+
+test("apm server: a panel whose output only differs in its read time is not parsed again; a changed one is (#656)", async () => {
+  const f = fakes();
+  const apm = createApm(f.deps);
+  const first = await apm.read("acme/widgets", true);
+  f.outputs["engine panel --json"] = panel({ at: iso(-5000) });
+  const same = await apm.read("acme/widgets", true);
+  assert.equal(same.panel, first.panel, "the parsed panel is reused");
+  f.outputs["engine panel --json"] = panel({ at: iso(-9000), queue: 3 });
+  const changed = await apm.read("acme/widgets", true);
+  assert.notEqual(changed.panel, first.panel);
+  assert.equal(changed.panel?.queue, 3);
+});
+
+test("a run's registry record opens the run sheet as a row, for a run the feed does not carry (#656)", () => {
+  const record = { v: 2, run: "old1", role: "verifier", phase: "verify", ref: { issue: 4, pr: 9 }, state: "recorded", attempt: 2, provider: "codex", model: null, startedBy: { kind: "engine" }, backend: { kind: "paseo", agentId: "agent-9" }, times: { admitted: iso(5000), updated: iso(1000) }, result: { status: "pass" }, delivery: { source: "comment" } };
+  const row = rowOfRecord(record);
+  assert.deepEqual([row?.run, row?.agentId, row?.result, row?.delivery?.source], ["old1", "agent-9", { status: "pass", summary: null }, "comment"]);
+  assert.equal(rowOfRecord({ run: 5 }), null);
+});
+
+test("apm server: runsPage reads the next page of the window through engine runs --rows (#656)", async () => {
+  const f = fakes();
+  f.outputs["engine runs --all --since 24h --before f49 --limit 50 --json --rows"] = { runs: [run({ run: "f50" })], more: 3, cursor: "f50" };
+  const page = await createApm(f.deps).runsPage("acme/widgets", "f49");
+  assert.deepEqual([page.runs.map((r) => r.run), page.more, page.cursor], [["f50"], 3, "f50"]);
+  await assert.rejects(createApm(f.deps).runsPage("evil/repo", "f49"), /not one of/);
 });
 
 test("apm server: an unreadable panel is an error the header shows; no checkout means not set up", async () => {
@@ -295,7 +323,7 @@ test("queued jobs: the schema keeps them and defaults to none for an older CLI; 
   const { queued: _drop, ...older } = panel();
   assert.deepEqual(panelSchema.parse(older).queued, []);
   assert.deepEqual(runsFeedSchema.parse({ repo: "acme/widgets", runs: [], error: null }).queued, []);
-  assert.deepEqual(partOf("acme/widgets", "runs", { panel: panel({ queued }), error: null } as never, null, NOW), { repo: "acme/widgets", runs: [run()], queued, error: null });
+  assert.deepEqual(partOf("acme/widgets", "runs", { panel: panel({ queued }), error: null } as never, null, NOW), { repo: "acme/widgets", runs: [run()], runsMore: 0, runsCursor: null, queued, error: null });
 
   assert.deepEqual(queuedJobsFor(queued, { issue: 246 }).map((j) => j.pr), [246]);
   assert.deepEqual(queuedJobsFor(queued, { pr: 144 }).map((j) => j.role), ["verifier"]);

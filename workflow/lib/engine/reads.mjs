@@ -6,7 +6,7 @@ import { readOverseer } from "../overseer.mjs";
 import { readJson } from "../state.mjs";
 import { attentionRuns, formatAsks, formatDecision, formatEngineStatus, formatRun } from "./cli.mjs";
 import * as decisions from "./decisions.mjs";
-import { pendingPermissions } from "./panel.mjs";
+import { isPinned, newestFirst, pendingPermissions, slimRun } from "./panel.mjs";
 import { listRuns, readRun, RUN_STATES } from "./runs.mjs";
 import * as signals from "./signals.mjs";
 import { readEvents } from "./store.mjs";
@@ -24,6 +24,25 @@ export function showDecision(dir, id, asJson) {
   return { out: asJson ? json(d) : formatDecision(d) };
 }
 
+const DEFAULT_PAGE = 50;
+// `engine runs --rows`: one page of the Runs list's rows the panel leaves out (so never the live or attention runs the panel
+// always carries), newest admitted first, as the panel's slim rows. since: an ISO time or `24h`, the window's lower bound;
+// before: a run id, the page starts after it (the panel's runsCursor, then the last row of the previous page); limit: rows.
+export function runRows(runs, { since, before, limit, now }) {
+  const lower = since === null ? null : /^\d+h$/.test(since) ? now - Number.parseInt(since, 10) * 3600_000 : Date.parse(since);
+  if (lower !== null && Number.isNaN(lower)) throw fail(`--since: not an ISO time or <n>h: ${since}`);
+  const size = limit === null ? DEFAULT_PAGE : Number(limit);
+  if (!Number.isInteger(size) || size < 1) throw fail(`--limit: not a positive integer: ${limit}`);
+  let list = runs.filter((r) => !isPinned(r) && (lower === null || Date.parse(r.times?.updated || r.times?.admitted) >= lower)).sort(newestFirst);
+  if (before !== null) {
+    const at = list.findIndex((r) => r.run === before);
+    if (at < 0) throw fail(`--before: no run ${before} in this list`);
+    list = list.slice(at + 1);
+  }
+  const page = list.slice(0, size);
+  return { runs: page.map((r) => slimRun(r, null)), more: list.length - page.length, cursor: page.at(-1)?.run ?? null };
+}
+
 // `engine status|runs|asks|run|signals` (no subcommand is status). args: { flag, option, positional }.
 export function engineRead(sub, dir, { flag, option, positional }, usageLine) {
   if (sub === "runs") {
@@ -31,6 +50,7 @@ export function engineRead(sub, dir, { flag, option, positional }, usageLine) {
     const bad = states?.filter((s) => !RUN_STATES.includes(s)) ?? [];
     if (bad.length || (states && !states.length)) throw fail(`unknown run state ${bad.join(", ") || "(none given)"}; valid: ${RUN_STATES.join(", ")}`);
     const runs = listRuns(dir).filter((r) => states ? states.includes(r.state) : flag("--all") || !ENDED.includes(r.state) || attentionRuns([r]).length);
+    if (flag("--rows")) return { out: json(runRows(runs, { since: option("--since", null), before: option("--before", null), limit: option("--limit", null), now: Date.now() })) };
     return { out: flag("--json") ? json(runs) : runs.length ? runs.map((r) => formatRun(r)).join("\n") : "no runs" };
   }
   if (sub === "asks") {

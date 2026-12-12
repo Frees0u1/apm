@@ -32,6 +32,9 @@ import { quotaCheck, quotaSettingsFor, readUsage, usageFor } from "./quota.mjs";
 
 // Runs that ended longer ago than this are left out unless they still need someone ("All · 24 h" on the board).
 export const RECENT_MS = 24 * 3600_000;
+// The panel carries the live and attention runs plus this many other runs of the window, newest first; the board's
+// "Show more" reads the rest with `engine runs --rows`.
+export const PANEL_RUNS = 50;
 // Expired runtime entries stay this long, struck through, then drop.
 export const EXPIRED_SHOWN_MS = 10 * 60_000;
 // The roles the Capacity line always shows; others only while one runs.
@@ -39,7 +42,7 @@ const CAPACITY_ROLES = ["implementer", "verifier", "reviewer"];
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
 // A run waiting for quota lists where the maintainer could hand it off (the run sheet's Hand off).
-const slimRun = (r, engine) => ({
+export const slimRun = (r, engine) => ({
   run: r.run, role: r.role, phase: r.phase, ref: r.ref, state: r.state, attempt: r.attempt ?? 1, provider: r.provider, model: r.model,
   startedBy: r.startedBy ?? null, times: r.times, note: r.note ?? null, agentId: r.backend?.agentId ?? null,
   result: r.result ? { status: r.result.status ?? null, summary: r.result.summary ?? null } : null,
@@ -49,6 +52,12 @@ const slimRun = (r, engine) => ({
   queueReason: r.queueReason ?? null,
   handoff: r.state === "suspended" && engine ? handoffTargets(engine, r, engine.now()) : null,
 });
+
+// The runs of the "All · 24 h" window, newest admitted first: live ones, ones that need attention, and those updated
+// within RECENT_MS. The first two kinds are pinned: the panel never leaves them out.
+export const newestFirst = (a, b) => String(b.times?.admitted).localeCompare(String(a.times?.admitted)) || b.run.localeCompare(a.run);
+export const isPinned = (r) => ownsTarget(r) || attentionRuns([r]).length > 0;
+export const inWindow = (r, now) => isPinned(r) || now - Date.parse(r.times?.updated || r.times?.admitted) < RECENT_MS;
 
 function runtimeEntries(store, now) {
   if (!store) return { entries: [], error: null };
@@ -160,7 +169,10 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
 
   const active = activeByRole(runs);
   const capacity = [...new Set([...CAPACITY_ROLES, ...Object.keys(active)])].map((role) => ({ role, active: active[role] || 0, max: capacityFor(config, role) }));
-  const recent = runs.filter((r) => ownsTarget(r) || attentionRuns([r]).length || now - Date.parse(r.times?.updated || r.times?.admitted) < RECENT_MS);
+  const windowRuns = runs.filter((r) => inWindow(r, now)).sort(newestFirst);
+  const others = windowRuns.filter((r) => !isPinned(r));
+  const kept = new Set(others.slice(0, PANEL_RUNS));
+  const shownRuns = windowRuns.filter((r) => isPinned(r) || kept.has(r));
 
   return {
     v: 1,
@@ -190,7 +202,12 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
     noVerdict,
     toApprove,
     mergeQueue: queue ? { ...queue, merged: recentMerges(dir, now) } : null,
-    runs: recent.reverse().map((r) => slimRun(r, { config, dir, now: () => now })),
+    runs: shownRuns.map((r) => slimRun(r, { config, dir, now: () => now })),
+    // The window's size, how many of its runs `runs` leaves out and the cursor to read them from: the last run of the
+    // newest 50 (`engine runs --rows --before <runsCursor>`).
+    runsTotal: windowRuns.length,
+    runsMore: windowRuns.length - shownRuns.length,
+    runsCursor: others.length > PANEL_RUNS ? others[PANEL_RUNS - 1].run : null,
     attention: attentionRuns(runs).length,
     capacity,
     providers: providers(config, dir, runs, live.filter((e) => e.kind === "pause"), now),
