@@ -1141,7 +1141,9 @@ test("broker: a gh-read substitution settles echo and assignments; a narrow awk 
   // AC-2: awk forms that run, write, read a command's output or the environment are not reads; the narrow one is.
   for (const cmd of [`awk '{system("rm x")}' f`, `awk '{print > "/tmp/x"}' f`, `awk -f prog.awk f`, `awk '{print ENVIRON["GH_TOKEN"]}'`, `awk '{print | "sh"}' f`,
     `awk 'BEGIN{"date" | getline d}'`, `awk -v x=1 '{print x}' f`, `awk "{print 1}" f`, `awk '{print $1}' /etc/passwd`, `awk '{close("x")}' f`,
-    `awk 'BEGIN{ARGV[1]="/etc/hosts";ARGC=2} {print}'`, `awk 'BEGIN{ARGV[ARGC++]="/etc/hosts"} {print}'`, `gawk '{print SYMTAB["ENVI" "RON"]["GH_TOKEN"]}'`, `gawk '{print PROCINFO["pid"]}'`, `gawk '{@f()}'`]) assert.notEqual(cap(cmd), "read", cmd);
+    `awk 'BEGIN{ARGV[1]="/etc/hosts";ARGC=2} {print}'`, `awk 'BEGIN{ARGV[ARGC++]="/etc/hosts"} {print}'`, `gawk '{print SYMTAB["ENVI" "RON"]["GH_TOKEN"]}'`, `gawk '{print PROCINFO["pid"]}'`, `gawk '{@f()}'`,
+    `awk '-f' evil.awk`, `gawk '-fevil.awk'`, `gawk '--exec=evil.awk'`, `gawk '--load=/tmp/x.so'`, `gawk '-e' '{print}'`, `gawk '@include "x.awk"' f`, `gawk '@load "/tmp/x.so"' f`,
+    `awk 'BEGIN{ARGV[1]="/Users/u/.s" "sh/id_rsa"; ARGC=2} 1' README.md`]) assert.notEqual(cap(cmd), "read", cmd);
   for (const cmd of ["awk -F: '{print $1}' file", "awk -F : '{print $2}' file", "gawk '{print $1}' file"]) assert.equal(cap(cmd), "read", cmd);
   // AC-3: a gh write inside a substitution leaves the line unsettled.
   for (const cmd of [`echo "$(gh pr comment 1 -b x)"`, `echo "$(gh api -X POST repos/o/r/issues/1/comments -f body=x)"`, `B=$(gh pr comment 1 -b x); echo "$B"`]) assert.notEqual(d(cmd).decision, "approve", cmd);

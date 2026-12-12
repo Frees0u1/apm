@@ -580,7 +580,8 @@ function awkRead(words, single, ctx) {
   if (words[i] === "-F") i += 2;
   else if (/^-F./.test(words[i] ?? "")) i += 1;
   const program = words[i];
-  if (program == null || !single[i] || AWK_UNSAFE.test(program)) return false;
+  // A quoted word that starts with `-` is still an option (`awk '-f' x.awk`, `gawk '--exec=x'`, `'--load=x.so'`): refused.
+  if (program == null || !single[i] || program.startsWith("-") || AWK_UNSAFE.test(program)) return false;
   const files = words.slice(i + 1);
   return files.every((f) => !f.startsWith("-") && readable(f, ctx));
 }
