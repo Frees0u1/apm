@@ -134,5 +134,7 @@ export default {
     credentialAuth: { authProviderType: "google_credentials" },
     probe: null,
     unknownDetail: "agy has no interactive OAuth token store for non-Google servers",
+    login: null,
+    loginHint: (name) => `agy has no OAuth login for "${name}"; authorize it with claude or codex and use a static header`,
   },
 };

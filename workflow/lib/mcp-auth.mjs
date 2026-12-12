@@ -1,27 +1,25 @@
 // Batch-authorize MCP servers across APM repositories (`apm-flow mcp auth`), built on the inventory of mcp.mjs.
 // Never reads, stores or prints tokens: login commands run with the terminal attached, the output is the provider's own.
 import { spawnSync } from "node:child_process";
+import { inventoryMcpServers } from "./mcp.mjs";
+import { providerFor } from "./providers/index.mjs";
 
 const LOGIN_STATES = new Set(["missing", "expired", "unknown"]);
 const EXPIRED_ONLY_STATES = new Set(["missing", "expired"]);
 
-// Provider login paths (docs/reports/mcp-authorization-model.md). null = no headless login.
-const LOGIN = {
-  claude: (name) => ({ cmd: "claude", args: ["mcp", "login", name] }),
-  codex: (name) => ({ cmd: "codex", args: ["mcp", "login", name] }),
-};
-const ADC_LOGIN = { cmd: "gcloud", args: ["auth", "application-default", "login"] };
+// A Google Application Default Credentials server (agy google_credentials) logs in through gcloud, not the provider.
+const ADC_LOGIN = { command: "gcloud", args: ["auth", "application-default", "login"] };
 
-function unsupportedHint(provider, serverName, authType) {
-  if (provider === "codebuddy") return `open CodeBuddy and click Connect on "${serverName}" (no headless login)`;
-  if (provider === "agy" && authType !== "adc") {
-    return `agy has no OAuth login for "${serverName}"; authorize it with claude or codex and use a static header`;
-  }
-  return `no login command for ${provider}`;
+// The provider's login (its adapter's mcp.login, docs/reports/mcp-authorization-model.md) or why it has none.
+function loginFor(provider, name, isAdc) {
+  if (isAdc) return { login: ADC_LOGIN, hint: null };
+  const mcp = providerFor(provider)?.mcp;
+  if (mcp?.login) return { login: { command: mcp.login.command, args: mcp.login.args(name) }, hint: null };
+  return { login: null, hint: mcp?.loginHint?.(name) ?? `no login command for ${provider}` };
 }
 
 // Turn an inventory into one unit per login to run. A per-user token authorizes a shared server once per provider
-// (key provider:server id); one gcloud login covers every agy google_credentials server (key agy:adc).
+// (key provider:server id); one gcloud login covers every Google-credentials server of a provider (key provider:adc).
 export function planAuth(inventory, { expiredOnly = false } = {}) {
   const wanted = expiredOnly ? EXPIRED_ONLY_STATES : LOGIN_STATES;
   const repoPaths = new Map((inventory.repositories || []).map((r) => [r.slug, r.path]));
@@ -44,20 +42,20 @@ export function planAuth(inventory, { expiredOnly = false } = {}) {
         continue;
       }
       const isAdc = ps.authType === "adc";
-      const key = isAdc ? "agy:adc" : `${provider}:${server.id}`;
+      const key = isAdc ? `${provider}:adc` : `${provider}:${server.id}`;
       let unit = units.get(key);
       if (!unit) {
         const loc = server.locations.find((l) => l.provider === provider);
-        const login = isAdc ? ADC_LOGIN : LOGIN[provider]?.(loc?.name || server.name);
+        const { login, hint } = loginFor(provider, loc?.name || server.name, isAdc);
         unit = {
           key,
           provider,
           servers: [],
           repositories: new Set(),
-          command: login ? login.cmd : null,
+          command: login ? login.command : null,
           args: login ? login.args : [],
           cwd: (loc?.repo && repoPaths.get(loc.repo)) || null,
-          hint: login ? null : unsupportedHint(provider, server.name, ps.authType),
+          hint,
         };
         units.set(key, unit);
       }
@@ -142,4 +140,13 @@ export function formatAuthResult(result) {
 export function authExitCode(result) {
   if (result.dryRun) return 0;
   return result.failed.length || result.unsupported.length ? 1 : 0;
+}
+
+// `apm-flow mcp auth`: print the plan before any login (they are interactive), run it, print the outcome and set the exit code.
+export function authCommand(inventoryOptions, { expiredOnly = false, dryRun = false } = {}, print = () => {}) {
+  const plan = planAuth(inventoryMcpServers(inventoryOptions), { expiredOnly });
+  print(formatAuthPlan(plan, { dryRun }));
+  const outcome = runAuth(plan, { dryRun });
+  print(formatAuthResult(outcome));
+  process.exitCode = authExitCode(outcome);
 }

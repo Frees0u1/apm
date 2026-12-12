@@ -149,7 +149,6 @@ const FLAGS = {
   "repos list": { "--json": false, "--scan": true },
   mcp: { "--json": false, "--provider": true, "--repo": true, "--scan": true, "--no-probe": false, "--expired-only": false, "--dry-run": false },
   "mcp list": { "--json": false, "--provider": true, "--repo": true, "--scan": true, "--no-probe": false },
-  "mcp auth": { "--provider": true, "--repo": true, "--scan": true, "--no-probe": false, "--expired-only": false, "--dry-run": false },
   model: { "--provider": true, "--effort": true, "--json": false },
   skills: { "--provider": true, "--scope": true, "--force": false },
   "labels sync": { "--prune": false, "--dry-run": false },
@@ -788,29 +787,12 @@ async function main() {
       const expiredOnly = flag("--expired-only");
       const argsLeft = positional(1);
       const action = argsLeft[0] || "list";
-      if (action === "auth" && argsLeft.length === 1) {
-        const inventory = mcp.inventoryMcpServers({
-          providers: providers.length ? providers : undefined,
-          repo,
-          scanDirs,
-          probe: !noProbe,
-        });
-        const plan = mcpAuth.planAuth(inventory, { expiredOnly });
-        console.log(mcpAuth.formatAuthPlan(plan, { dryRun }));
-        const outcome = mcpAuth.runAuth(plan, { dryRun });
-        console.log(mcpAuth.formatAuthResult(outcome));
-        process.exitCode = mcpAuth.authExitCode(outcome);
-        return;
-      }
+      const inventory = { providers: providers.length ? providers : undefined, repo, scanDirs, probe: !noProbe };
+      if (action === "auth" && argsLeft.length === 1) return mcpAuth.authCommand(inventory, { expiredOnly, dryRun }, console.log);
       if (action !== "list" || argsLeft.length > 1) {
         fail("mcp list [--json] [--provider <name>] [--repo <slug|path>] [--scan <dir>]... [--no-probe]\n       mcp auth [--expired-only] [--provider <name>] [--repo <slug|path>] [--scan <dir>]... [--dry-run]");
       }
-      const result = mcp.inventoryMcpServers({
-        providers: providers.length ? providers : undefined,
-        repo,
-        scanDirs,
-        probe: !noProbe,
-      });
+      const result = mcp.inventoryMcpServers(inventory);
       return console.log(json ? JSON.stringify(result, null, 2) : mcp.formatMcpInventory(result));
     }
 
