@@ -202,7 +202,7 @@ async function close(engine, snap, req, { rateLimited }) {
       if (!/Reference does not exist|Not Found|HTTP 404|HTTP 422/i.test(firstLine(e))) throw e;
     }
   }
-  const spaces = listRuns(dir).filter((x) => x.ref?.issue === req.issue).map((x) => x.backend?.cwd);
+  const spaces = listRuns(dir).filter((x) => x.role === "implementer" && x.ref?.issue === req.issue).map((x) => x.backend?.cwd);
   await retireBinding(engine, req.issue, pr?.number ?? entry.pr ?? null, why);
   removeWorktree(config.root, [binding?.worktree, ...spaces]);
   try {
