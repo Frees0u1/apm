@@ -822,6 +822,15 @@
             "xhigh",
             "max"
           ]
+        },
+        "mode": {
+          "enum": [
+            "on",
+            "recommend",
+            "off"
+          ],
+          "description": "on: the overseer answers; recommend: it may only recommend; off: no overseer agent is started or briefed and every decision is the maintainer's",
+          "default": "on"
         }
       },
       "x-apm-scope": "policy"

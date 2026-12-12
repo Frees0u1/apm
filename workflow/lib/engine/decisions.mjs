@@ -10,6 +10,7 @@
 // the answer (tick.mjs route); it never guesses.
 import fs from "node:fs";
 import path from "node:path";
+import { ignore } from "../../../shared/ignore.mjs";
 import { appendEvent, DECISIONS, fileKey, locked, readJson, readRecords, writeJson } from "./store.mjs";
 
 export const DECISION_KINDS = ["implementer-handoff", "stalled", "ask"];
@@ -55,7 +56,7 @@ export function requestDecision(dir, req, now = Date.now()) {
     const decision = {
       id, seq, kind: req.kind, key: req.key, target, question: req.question.trim(),
       facts: { original: req.facts?.original ?? null, proposed: req.facts?.proposed ?? null, quota: req.facts?.quota ?? null, ...(req.facts?.failure ? { failure: req.facts.failure } : {}) },
-      options: options.map((o) => ({ id: o.id, label: o.label, effect: o.effect, ...(o.maintainerOnly ? { maintainerOnly: true } : {}), ...(o.needsNote ? { needsNote: true } : {}) })),
+      options: options.map((o) => ({ id: o.id, label: o.label, effect: o.effect, ...(o.maintainerOnly ? { maintainerOnly: true } : {}), ...(o.needsNote ? { needsNote: true } : {}), ...(o.subscribe ? { subscribe: o.subscribe } : {}) })),
       ref: req.ref ?? null, run: req.run ?? null,
       ...(req.maintainerOnly ? { maintainerOnly: true } : {}),
       ...(req.context ? { context: req.context } : {}),
@@ -108,8 +109,9 @@ const openOne = (dir, id) => {
 
 // Answers an open decision. Option ids match case-insensitively. Throws on an unknown id, a closed decision, an option
 // it does not offer, or an agent answering a maintainer-only decision.
-export function decide(dir, id, option, { note = null, by = null, fromAgent = false, now = Date.now() } = {}) {
+export function decide(dir, id, option, { note = null, by = null, fromAgent = false, overseerMode = "on", now = Date.now() } = {}) {
   return locked(dir, MUTEX, () => {
+    if (fromAgent && overseerMode !== "on") throw err(`the overseer is ${overseerMode === "off" ? "off" : "recommend-only"} (overseer.mode): only the maintainer answers decisions`, "OVERSEER_OFF");
     const d = openOne(dir, id);
     if (d.maintainerOnly && fromAgent) throw err(`decision ${id} is maintainer-only and cannot be answered by an agent; recommend an option instead`, "MAINTAINER_ONLY");
     const o = optionOf(d, option);
@@ -124,7 +126,8 @@ export function decide(dir, id, option, { note = null, by = null, fromAgent = fa
 
 // Stores the overseer's recommendation on an open decision (any kind; a later one replaces it). It answers nothing:
 // a maintainer-only decision still waits for the maintainer, who can confirm it with one click.
-export function recommend(dir, id, option, { why, by = null, now = Date.now() } = {}) {
+export function recommend(dir, id, option, { why, by = null, overseerMode = "on", now = Date.now() } = {}) {
+  if (overseerMode === "off") throw err("the overseer is off (overseer.mode): it recommends nothing", "OVERSEER_OFF");
   if (!String(why || "").trim()) throw err("a recommendation needs --why", "NO_WHY");
   return locked(dir, MUTEX, () => {
     const d = openOne(dir, id);
@@ -132,6 +135,36 @@ export function recommend(dir, id, option, { why, by = null, now = Date.now() } 
     const next = { ...d, recommendation: { option: o.id, why: String(why).trim(), by, at: new Date(now).toISOString() } };
     writeJson(fileOf(dir, id), next);
     appendEvent(dir, { kind: "decision.recommend", id, option: o.id, by }, now);
+    return next;
+  });
+}
+
+// The overseer's switch (config overseer.mode): "on" (default), "recommend" or "off".
+export const overseerModeOf = (config) => config?.overseer?.mode ?? "on";
+
+// The mode from a config reader that may throw (no config in the checkout): the switch then reads as on.
+export function configuredOverseerMode(read) {
+  try {
+    return overseerModeOf(read());
+  } catch (e) {
+    ignore("no config: the overseer switch reads as on", e);
+    return "on";
+  }
+}
+
+// What status and the panel show: with the overseer off every open decision is the maintainer's (display only, never stored).
+export const showDecisions = (decisions, mode) => (mode === "off" ? decisions.map((d) => ({ ...d, maintainerOnly: true })) : decisions);
+
+// Puts an answered decision back to open and keeps the voided answer (an agent's answer the overseer switch refuses).
+export function reopenDecision(dir, id, reason, now = Date.now()) {
+  return locked(dir, MUTEX, () => {
+    const d = readDecision(dir, id);
+    if (!d || d.status !== "answered") return null;
+    // briefed is dropped too, so the next brief carries the decision to the overseer again.
+    const { answer, briefed: _briefed, ...rest } = d;
+    const next = { ...rest, status: "open", answer: null, voided: { answer, reason, at: new Date(now).toISOString() } };
+    writeJson(fileOf(dir, id), next);
+    appendEvent(dir, { kind: "decision.reopened", id, option: answer?.option ?? null, reason }, now);
     return next;
   });
 }

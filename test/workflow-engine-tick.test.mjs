@@ -2130,6 +2130,37 @@ test("stallReplies: a maintainer comment after a needs-user turn end wakes the b
   }
 });
 
+test("stallReplies: a wait set by a decision answer ends only on a comment made after it (#639)", async (t) => {
+  const { stallReplies } = await import("../workflow/lib/engine/stall-lift.mjs");
+  const { dir, engine, snap } = askedFixture(t);
+  implementers.setWait(dir, 12, { signal: "main-green", by: "maintainer", decision: "d-1", why: "decision d-1" }, Date.parse(LATER) + 60_000);
+  assert.deepEqual(stallReplies(engine, snap([human(LATER)])), [], "a comment from before the answer wakes nothing");
+  assert.ok(implementers.readBinding(dir, 12).wait);
+  const after = "2026-12-06T12:00:00Z";
+  assert.deepEqual(stallReplies(engine, snap([human(after)])), [{ issue: 12, pr: 55, at: after }], "a later comment ends the wait");
+  assert.equal(implementers.readBinding(dir, 12).wait, null);
+});
+
+test("a subscribe answer retried after a crash between setWait and its mark registers nothing again (#639)", async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const gh = askGh();
+  engine.mergeGh = gh;
+  const first = (await tick(engine)).started[0].run;
+  const options = [{ id: "A", label: "Wait for main", does: "wait until main is green", subscribe: { signal: "main-green", target: null } }, OPTS[1]];
+  mem.finish(first, askReport(first, { options }), new Date(engine.now()).toISOString());
+  await tick(engine);
+  const [d] = decisions.openDecisions(dir);
+  decisions.decide(dir, d.id, "A", { by: "alice" });
+  // The crash: the wait is on the binding (and may already have resumed), the step is not marked.
+  implementers.setWait(dir, 12, { signal: "main-green", by: "maintainer", decision: d.id, why: "x" }, engine.now());
+  const since = implementers.readBinding(dir, 12).wait.since;
+  await tick(engine);
+  const b = implementers.readBinding(dir, 12);
+  assert.equal(b.wait.since, since, "not set again");
+  assert.equal(b.history.filter((h) => h.what === "wait" && h.decision === d.id).length, 1);
+  assert.equal(decisions.readDecision(dir, d.id).answer.applied.what, "A");
+});
+
 test("stallReplies: a reply made while the turn ran, before its end was routed, still wakes the binding", async (t) => {
   const { stallReplies } = await import("../workflow/lib/engine/stall-lift.mjs");
   const during = "2026-12-06T09:30:00Z";
@@ -2408,6 +2439,38 @@ test("an answer posts once, wakes the worker once and restores the engine's Bloc
   await tick(engine);
   assert.equal(gh.wrote.comments.length, 1, "later ticks post nothing again");
   assert.equal(askEvents(dir, d.id), 1, "and wake the worker once");
+});
+
+test("an implementer option with subscribe keeps it on the card; answering it registers the wait and wakes nothing (#639)", async (t) => {
+  const { waitStep } = await import("../workflow/lib/engine/waits.mjs");
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const gh = askGh();
+  engine.mergeGh = gh;
+  const first = (await tick(engine)).started[0].run;
+  const options = [{ id: "A", label: "Wait for main", does: "wait until main is green", subscribe: { signal: "main-green", target: null } }, OPTS[1]];
+  mem.finish(first, askReport(first, { options }), new Date(engine.now()).toISOString());
+  runs.updateRun(dir, first, { delivery: { published: { priorState: "Working", engineBlocked: true } } }, engine.now());
+  await tick(engine);
+  const [d] = decisions.openDecisions(dir);
+  assert.deepEqual(d.options[0].subscribe, { signal: "main-green", target: null });
+  assert.equal(d.options[1].subscribe, undefined);
+  decisions.decide(dir, d.id, "A", { by: "alice" });
+  await tick(engine);
+  assert.match(gh.wrote.comments[0][1], /The work waits on main-green\./);
+  assert.deepEqual(gh.wrote.states, [[12, "Working"]], "Blocked is lifted as before");
+  assert.equal(askEvents(dir, d.id), 0, "no wake event, it would clear the wait");
+  const b = implementers.readBinding(dir, 12);
+  assert.deepEqual([b.wait.signal, b.wait.target, b.wait.by], ["main-green", null, "maintainer"]);
+  assert.match(b.wait.why, new RegExp(`decision ${d.id}`));
+  const since = b.wait.since;
+  await tick(engine);
+  await tick(engine);
+  assert.equal(implementers.readBinding(dir, 12).wait.since, since, "a later tick registers nothing again");
+  assert.equal(askEvents(dir, d.id), 0);
+  const green = { issues: [], prs: [], main: { oid: "a".repeat(40), ci: "green", failed: [] }, at: new Date(engine.now() + 1000).toISOString() };
+  assert.equal((await waitStep(engine, green)).length, 1);
+  assert.equal((await waitStep(engine, green)).length, 0, "resumes once");
+  assert.equal(implementers.readBinding(dir, 12).inbox.filter((e) => e.key.startsWith("wait:")).length, 1);
 });
 
 test("a planner's answered ask queues exactly one planner job (AC-2)", async (t) => {

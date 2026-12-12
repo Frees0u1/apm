@@ -13,7 +13,7 @@
 // option does. A run that stalled gets a note pointing at the decision, nothing more.
 import { roleProviders } from "../providers.mjs";
 import { blockedStep } from "./blocked.mjs";
-import { allDecisions, dismissDecisions, markApplied, requestDecision } from "./decisions.mjs";
+import { allDecisions, dismissDecisions, markApplied, overseerModeOf, reopenDecision, requestDecision } from "./decisions.mjs";
 import { requestDrop } from "./drop.mjs";
 import { approveReplacement, freshSession, moveImplementer, postEvent, readBinding, unstallBinding } from "./implementers.mjs";
 import { retryMerge } from "./merge.mjs";
@@ -154,6 +154,11 @@ export function handoffDecision(engine, s, now = engine.now()) {
 // Applies an answered decision (route()). Returns the jobs it queues. `authorized` says whether a maintainer answered.
 export function applyDecision(engine, d, { authorized, now = engine.now() }) {
   const dir = engine.dir;
+  // An agent's answer recorded before the overseer was switched to recommend or off is void: the maintainer decides.
+  if (d.answer.fromAgent === true && overseerModeOf(engine.config) !== "on") {
+    reopenDecision(dir, d.id, `overseer.mode is ${overseerModeOf(engine.config)}`, now);
+    return [];
+  }
   const opt = d.answer.option.toLowerCase();
   const by = d.answer.by || "maintainer";
   const stall = readStalls(dir).find((s) => s.key === d.context?.stall && s.at === d.context?.at) ?? null;

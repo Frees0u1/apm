@@ -25,7 +25,8 @@ function waitingSince(b) {
   // The turn's start, not its end: the end is stamped when the engine routes the run, after the session stopped, so a
   // reply in between (or during the turn) would be dated before it. A reply that started the turn is older than it.
   const started = [...b.history].reverse().find((h) => h.what === "turn" && h.run === last.run);
-  return { at: started?.at ?? last.at, why: "the implementer asked for it" };
+  // A wait set by the answer (asks.mjs) is the answer: only a comment after it ends the wait.
+  return { at: b.wait?.since ?? started?.at ?? last.at, why: "the implementer asked for it" };
 }
 
 export function stallReplies(engine, snap) {
