@@ -429,17 +429,106 @@ test("closeFinishedTracker: the last child merged closes its tracker, boxes tick
     };
   };
   const done = fake({ 331: "closed", 332: "closed" });
-  assert.equal(closeFinishedTracker(done, 332), 325);
+  assert.deepEqual(closeFinishedTracker(done, 332), [325]);
   assert.match(done.calls[0], /^patch repos\/\{owner\}\/\{repo\}\/issues\/325 body=.*- \[x\] #331 A .*- \[x\] #332 B /s);
   assert.deepEqual(done.calls.slice(1), ["comment 325 Every child issue is closed (#331, #332): the APM engine closes this tracker.", "issue close 325", "state 325 null"]);
+  // AC-3: the closed sibling's box is ticked, the tracker stays open.
   const open = fake({ 331: "open", 332: "closed" });
-  assert.equal(closeFinishedTracker(open, 332), null);
-  assert.deepEqual(open.calls, []);
+  assert.deepEqual(closeFinishedTracker(open, 332), []);
+  assert.equal(open.calls.length, 1);
+  assert.match(open.calls[0], /^patch .*- \[ \] #331 A .*- \[x\] #332 B /s);
   const none = fake({ 331: "closed", 332: "closed" });
-  assert.equal(closeFinishedTracker(none, 400), null, "no Part of line");
+  assert.deepEqual(closeFinishedTracker(none, 400), [], "no Part of line");
   const notListed = fake({ 331: "closed", 332: "closed" }, "A tracker someone wrote.\n- [ ] #331 A\n");
-  assert.equal(closeFinishedTracker(notListed, 331), null, "a parent without the engine's child list is not closed");
+  assert.deepEqual(closeFinishedTracker(notListed, 331), [], "a parent without the engine's child list is not closed");
   assert.deepEqual(notListed.calls, []);
+});
+
+// A fake gh over a mutable issue table; every write is recorded.
+function trackerGh(issues) {
+  const calls = [];
+  return {
+    calls,
+    json: (...a) => {
+      if (a[1] === "-X") {
+        const n = Number(a[3].split("/").pop());
+        issues[n].body = a[5].replace(/^body=/, "");
+        calls.push(`patch ${n}`);
+        return {};
+      }
+      return issues[Number(a[1].split("/").pop())];
+    },
+    gh: (...a) => {
+      calls.push(a.join(" "));
+      if (a[0] === "issue" && a[1] === "close") issues[Number(a[2])].state = "closed";
+    },
+    comment: (n) => calls.push(`comment ${n}`),
+    setState: (n) => calls.push(`state ${n}`),
+  };
+}
+const box = (n, key, done = false) => `- [${done ? "x" : " "}] #${n} T${n} <!-- apm:child ${key} -->\n`;
+
+test("closeFinishedTracker: the last grandchild closes the child tracker and then its parent (#601)", async () => {
+  const { closeFinishedTracker } = await import("../workflow/lib/engine/merge.mjs");
+  const issues = {
+    10: { state: "open", body: `Top.\n\n## Children\n\n${box(20, "a")}` },
+    20: { state: "open", body: `Mid.\n\nPart of #10.\n\n## Children\n\n${box(30, "b", true)}${box(31, "c")}` },
+    30: { state: "closed", body: "Part of #20." },
+    31: { state: "closed", body: "Part of #20." },
+  };
+  const gh = trackerGh(issues);
+  assert.deepEqual(closeFinishedTracker(gh, 31), [20, 10]);
+  assert.equal(issues[20].state, "closed");
+  assert.equal(issues[10].state, "closed");
+  assert.match(issues[10].body, /\[x\] #20/);
+  assert.deepEqual(gh.calls.filter((c) => c.startsWith("comment")), ["comment 20", "comment 10"]);
+});
+
+test("closeFinishedTracker stops at the depth limit and on a Part of cycle (#601)", async () => {
+  const { closeFinishedTracker, TRACKER_DEPTH } = await import("../workflow/lib/engine/merge.mjs");
+  const chain = {};
+  for (let n = 1; n <= TRACKER_DEPTH + 3; n++) chain[n] = { state: "open", body: `${n > 1 ? `Part of #${n - 1}.\n\n` : ""}## Children\n\n${box(n + 1, `k${n}`)}` };
+  // The chain climbs from the deepest issue: #n is Part of #n-1.
+  chain[TRACKER_DEPTH + 4] = { state: "closed", body: `Part of #${TRACKER_DEPTH + 3}.` };
+  assert.equal(closeFinishedTracker(trackerGh(chain), TRACKER_DEPTH + 4).length, TRACKER_DEPTH);
+  const loop = { 1: { state: "open", body: `Part of #2.\n\n${box(2, "x")}` }, 2: { state: "open", body: `Part of #1.\n\n${box(1, "y")}` }, 3: { state: "closed", body: "Part of #1." } };
+  loop[1].body += box(3, "z");
+  const g = trackerGh(loop);
+  assert.ok(closeFinishedTracker(g, 3).length <= 2, "a cycle ends");
+});
+
+test("trackerSweep closes a tracker whose children closed outside a merge, cascades, and leaves the rest (#601)", async () => {
+  const { trackerSweep } = await import("../workflow/lib/engine/merge.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-sweep-"));
+  const issues = {
+    10: { number: 10, state: "open", labels: [], body: `Top.\n\n## Children\n\n${box(20, "a")}` },
+    20: { number: 20, state: "open", labels: [], body: `Mid.\n\nPart of #10.\n\n## Children\n\n${box(30, "b")}${box(31, "c")}` },
+    30: { state: "closed", body: "Part of #20." },
+    31: { state: "closed", body: "Part of #20." },
+    40: { number: 40, state: "open", labels: [], body: `Half.\n\n## Children\n\n${box(41, "d")}${box(42, "e")}` },
+    41: { state: "closed", body: "" },
+    42: { number: 42, state: "open", labels: [], body: "" },
+    50: { number: 50, state: "open", labels: [{ name: "Manual" }], body: `Mine.\n\n## Children\n\n${box(51, "f")}` },
+    51: { state: "closed", body: "" },
+    60: { number: 60, state: "open", labels: [], body: "Hand written.\n- [ ] #61 A\n" },
+    61: { state: "closed", body: "" },
+  };
+  const snapOf = () => ({ issues: Object.values(issues).filter((i) => i.state === "open" && i.number) });
+  const gh = trackerGh(issues);
+  const engine = { gh, dir, now: () => Date.now(), dryRun: true };
+  assert.deepEqual(trackerSweep(engine, snapOf()), [], "a dry run does nothing");
+  assert.deepEqual(gh.calls, []);
+  engine.dryRun = false;
+  assert.deepEqual(trackerSweep(engine, snapOf()), [20, 10]);
+  assert.equal(issues[10].state, "closed");
+  assert.equal(issues[40].state, "open");
+  assert.match(issues[40].body, /\[x\] #41 .*\[ \] #42 /s, "a closed child's box is ticked, the tracker stays open");
+  assert.equal(issues[50].state, "open", "a Manual tracker is left alone");
+  assert.equal(issues[60].state, "open", "a checklist without apm:child markers is left alone");
+  const before = gh.calls.length;
+  assert.deepEqual(trackerSweep(engine, snapOf()), []);
+  assert.equal(gh.calls.length, before, "nothing left to do: no more writes");
+  assert.deepEqual(readEvents(dir, { kind: "tracker.closed" }).map((e) => e.issue), [20, 10]);
 });
 
 // The record's two lists as one: every PR with its judgement, queued or not.

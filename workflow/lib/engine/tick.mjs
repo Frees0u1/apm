@@ -39,7 +39,7 @@ import { confineWorktree, launchChanged } from "./confine.mjs";
 import { evidenceText } from "./evidence.mjs";
 import { collect, excludeOutbox, heldRun, pendingReviewJobs, startHold, stopRedVerifiers, verifierTimeouts } from "./delivery.mjs";
 import { answeredDecisions } from "./decisions.mjs";
-import { mergeStep, recordMergeQueue, retireBinding } from "./merge.mjs";
+import { mergeStep, recordMergeQueue, retireBinding, trackerSweep } from "./merge.mjs";
 import { cleanClosedIssues, readIssue } from "./cleanup.mjs";
 import { planJobs, sizeFromPlans } from "./planning.mjs";
 import { reviewStep } from "./reviews.mjs";
@@ -1139,10 +1139,10 @@ async function tickOnce(engine) {
   // A stall whose cause is gone (a worktree back on its branch) lifts itself; the waiting turn goes to the same session.
   result.stallsResolved = await step("stall-recheck", () => stallRecheck(engine), []);
   result.routed = routed.routed;
-  // The engine merge: an approved, verified, green head is merged and cleaned up (merge.mjs); a refusal goes to the
-  // issue's implementer. Not while GitHub is rate limited.
+  // The engine merge (merge.mjs): an approved, verified, green head merges; a refusal goes to its implementer. Not while rate limited.
   const mergeItems = new Map();
   result.merged = rateLimited ? [] : await step("merge", () => mergeStep(engine, snap, { items: mergeItems }), []);
+  result.trackersClosed = rateLimited ? [] : await step("trackers", () => trackerSweep(engine, snap), []); // merge.mjs
   // The merge queue record, on every path (paused, a finished cleanup and rate limited included); a dry run writes nothing.
   if (!engine.dryRun) {
     const queue = await step("merge-queue", () => recordMergeQueue(engine, snap, { outcomes: result.merged, items: mergeItems, paused: rateLimited ? `GitHub rate limited until ${rateLimitBackoff?.until}` : null, now: engine.now() }), null);
