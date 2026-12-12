@@ -86,15 +86,14 @@ export default function contribute(server: PluginServerContext) {
     workflow: async (repo) => (await repoWorkflow(repo)).workflow,
     formats: formatsOf,
     notify: (n) => server.notifications.send(n),
-    scratch: async (id) => {
-      const dir = join(cache, "requests", id);
+    scratch: async () => {
+      // One directory for every request agent: Paseo registers a project per directory an agent starts in, so a
+      // directory per request would add a project per request.
+      const dir = join(cache, "requests");
       await mkdir(dir, { recursive: true });
       return dir;
     },
-    discard: async (id) => {
-      await rm(join(cache, "requests", id), { recursive: true, force: true });
-      await rm(join(cache, "request-images", id), { recursive: true, force: true });
-    },
+    discard: (id) => rm(join(cache, "request-images", id), { recursive: true, force: true }),
     saveImages: (id, images) => saveImages(join(cache, "request-images", id), images),
     loadImages: (id) => loadImages(join(cache, "request-images", id)),
     dropImages: (id) => rm(join(cache, "request-images", id), { recursive: true, force: true }),
