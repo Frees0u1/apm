@@ -91,7 +91,7 @@ test("a wait changed during the REST read is left alone: no stale resume", async
   };
   await s.run();
   assert.equal(resumes(s.dir).length, 0);
-  assert.equal(impl.readBinding(s.dir, 7).wait.on, "main-green");
+  assert.equal(impl.readBinding(s.dir, 7).wait.signal, "main-green");
 });
 
 test("setWait refuses an issue-closed wait without an issue and a pr-merged wait without a pr", (t) => {
@@ -135,10 +135,80 @@ test("snapshot: main { oid, ci, failed } comes from the default branch's newest 
 
 test("status: a Waiting on line, and a waiting issue is not Blocked", () => {
   const s = { prs: [], blocked: [{ number: 607, title: "t" }, { number: 8, title: "u" }], unanswered: [], ready: [], waiting: [] };
-  const waits = [{ issue: 607, wait: { on: "main-green" } }, { issue: 255, wait: { on: "pr-merged", pr: 623 } }];
+  // One new-shape and one old-shape record.
+  const waits = [{ issue: 607, wait: { signal: "main-green", target: null } }, { issue: 255, wait: { on: "pr-merged", pr: 623 } }];
   const sum = summarize(s, { waits });
   assert.deepEqual(sum.blocked.map((b) => b.number), [8]);
   const text = formatSummary(sum);
-  assert.match(text, /Waiting on {3}issue #607 \(main CI\), issue #255 \(#623\)/);
+  assert.match(text, /Waiting on {3}issue #607 \(waiting on main-green\), issue #255 \(waiting on pr-merged #623\)/);
   assert.doesNotMatch(text, /Decisions/);
+});
+
+test("subscriptionOf reads the new and the old shape; setWait stores the new one", (t) => {
+  assert.deepEqual(impl.subscriptionOf({ on: "pr-merged", pr: 9, since: "s", by: "b", why: "w" }), { signal: "pr-merged", target: 9, since: "s", by: "b", why: "w" });
+  assert.deepEqual(impl.subscriptionOf({ on: "issue-closed", issue: 5 }), { signal: "issue-closed", target: 5, since: undefined, by: undefined, why: undefined });
+  assert.equal(impl.subscriptionOf({ signal: "pr-closed", target: 3 }).target, 3);
+  assert.equal(impl.subscriptionOf({ on: "main-green" }).target, null);
+  assert.equal(impl.subscriptionOf({ signal: "nope" }), null);
+  assert.equal(impl.subscriptionOf(null), null);
+  assert.deepEqual(impl.WAIT_KINDS, ["main-green", "issue-closed", "pr-merged", "pr-closed", "pr-ci-finished"]);
+  const s = setup(t, { wait: { signal: "pr-ci-finished", target: 9 } });
+  const w = impl.readBinding(s.dir, 7).wait;
+  assert.deepEqual([w.signal, w.target, "on" in w], ["pr-ci-finished", 9, false]);
+  assert.throws(() => impl.setWait(s.dir, 7, { signal: "pr-closed" }), /pr as a positive integer/);
+  assert.throws(() => impl.setWait(s.dir, 7, { signal: "bogus", target: 1 }), /a wait is on one of/);
+});
+
+test("an old-shape wait already stored on a binding still resumes", async (t) => {
+  const s = setup(t, { wait: { on: "main-green" } });
+  impl.editBinding(s.dir, 7, (b) => { b.wait = { on: "pr-merged", pr: 9, since: "2026-12-12T09:00:00.000Z", by: "engine", why: "old" }; return b; }, T0);
+  assert.deepEqual(await s.run(), []);
+  s.engine.gh.json = async () => ({ number: 9, state: "closed", merged_at: "2026-12-12T09:00:00Z" });
+  const [r] = await s.run();
+  assert.deepEqual([r.signal, r.target], ["pr-merged", 9]);
+  assert.match(resumes(s.dir)[0].text, /wait on pr-merged #9 \(old\) is over/);
+});
+
+test("pr-closed: holds for a PR closed with or without a merge, not while open", async (t) => {
+  const url = "repos/{owner}/{repo}/pulls/9";
+  const s = setup(t, { wait: { signal: "pr-closed", target: 9 }, prs: [{ number: 9 }], rest: { [url]: { number: 9, state: "closed", merged_at: null } } });
+  assert.deepEqual(await s.run(), []);
+  s.state.prs = [];
+  s.engine.gh.json = async () => ({ number: 9, state: "open", merged_at: null });
+  assert.deepEqual(await s.run(), []);
+  s.engine.gh.json = async () => ({ number: 9, state: "closed", merged_at: null });
+  assert.equal((await s.run()).length, 1);
+  assert.match(resumes(s.dir)[0].text, /#9 is closed \(not merged\).*pr-closed #9/);
+  const m = setup(t, { wait: { signal: "pr-closed", target: 9 }, rest: { [url]: { number: 9, state: "closed", merged_at: "2026-12-12T09:00:00Z" } } });
+  assert.equal((await m.run()).length, 1);
+  assert.match(resumes(m.dir)[0].text, /\(merged\)/);
+});
+
+test("pr-ci-finished: holds once the PR head's CI is green or red, not while pending or with no checks", async (t) => {
+  const run = (status, conclusion) => ({ __typename: "CheckRun", name: "ci", status, conclusion });
+  const s = setup(t, { wait: { signal: "pr-ci-finished", target: 9 }, prs: [{ number: 9, headRefOid: SHA, statusCheckRollup: [], checkState: null }] });
+  assert.deepEqual(await s.run(), []);
+  s.state.prs[0].statusCheckRollup = [run("IN_PROGRESS", null)];
+  assert.deepEqual(await s.run(), []);
+  assert.equal(resumes(s.dir).length, 0);
+  s.state.prs[0].statusCheckRollup = [run("COMPLETED", "SUCCESS")];
+  assert.equal((await s.run()).length, 1);
+  assert.match(resumes(s.dir)[0].text, /checks on #9 \(abc1234\) finished: green/);
+  const r = setup(t, { wait: { signal: "pr-ci-finished", target: 9 }, prs: [{ number: 9, headRefOid: SHA, statusCheckRollup: [run("COMPLETED", "FAILURE")], checkState: null }] });
+  assert.equal((await r.run()).length, 1);
+  assert.match(resumes(r.dir)[0].text, /finished: red/);
+});
+
+test("pr-ci-finished: a PR missing from the snapshot reads its head's check runs and status over REST", async (t) => {
+  const s = setup(t, { wait: { signal: "pr-ci-finished", target: 9 } });
+  const rest = {
+    "repos/{owner}/{repo}/pulls/9": { number: 9, state: "closed", merged_at: null, head: { sha: SHA } },
+    [`repos/{owner}/{repo}/commits/${SHA}/check-runs?per_page=100`]: { check_runs: [{ name: "ci", status: "in_progress", conclusion: null }] },
+    [`repos/{owner}/{repo}/commits/${SHA}/status?per_page=100`]: { statuses: [] },
+  };
+  s.engine.gh.json = async (_a, url) => { if (!(url in rest)) throw new Error("no such read"); return rest[url]; };
+  assert.deepEqual(await s.run(), []);
+  rest[`repos/{owner}/{repo}/commits/${SHA}/check-runs?per_page=100`] = { check_runs: [{ name: "ci", status: "completed", conclusion: "success" }] };
+  assert.equal((await s.run()).length, 1);
+  assert.equal(impl.readBinding(s.dir, 7).wait, null);
 });
