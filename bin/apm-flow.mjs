@@ -53,8 +53,7 @@ import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";import {
 import * as engineSignals from "../workflow/lib/engine/signals.mjs";
 import { freshSnapshot, readSnapshot, snapshotAge, snapshotGh } from "../workflow/lib/engine/snapshot.mjs";
 import { answerOverseerPermission, overseerChoice } from "../workflow/lib/engine/overseer.mjs";
-import { askStats, formatAskStats } from "../workflow/lib/engine/asktimeout.mjs";
-import * as permExplain from "../workflow/lib/explain.mjs";
+import { askStats, formatAskStats } from "../workflow/lib/engine/asktimeout.mjs";import * as permExplain from "../workflow/lib/explain.mjs";
 import { pushPrAssets } from "../workflow/lib/prassets.mjs";
 import * as webhook from "../workflow/lib/webhook.mjs";
 import { brokerPass, tick as engineTick } from "../workflow/lib/engine/tick.mjs";
@@ -1784,7 +1783,8 @@ async function main() {
         fail(`apm-flow stats: ${e.message}`);
       }
       const runs = stats.collect(config, { root: primaryRoot(config.root), since });
-      const rows = stats.group(runs, by);
+      const rows = stats.group(runs, by),
+        permissions = stats.readPermissionStats(stateDir(primaryRoot(config.root)), since || null);
       const asks = askStats(stateDir(primaryRoot(config.root)), { since: since || null });
       // GitHub is read only with --quality: the board's Stats view runs plain `stats --json` and stays offline.
       let quality = null;
@@ -1797,8 +1797,8 @@ async function main() {
           fail(`apm-flow stats --quality: ${e.message}`);
         }
       }
-      if (flag("--json")) return console.log(JSON.stringify({ since: since ? new Date(since).toISOString() : null, by, groups: rows, runs, asks, ...(quality ? { quality } : {}) }, null, 2));
-      return console.log(stats.format(rows, by, { runs, since }) + formatAskStats(asks) + (quality ? formatQuality(quality) : ""));
+      if (flag("--json")) return console.log(JSON.stringify({ since: since ? new Date(since).toISOString() : null, by, groups: rows, runs, asks, permissions, ...(quality ? { quality } : {}) }, null, 2));
+      return console.log(stats.format(rows, by, { runs, since }) + formatAskStats(asks) + stats.formatPermissionStats(permissions) + (quality ? formatQuality(quality) : ""));
     }
 
     case "schedule": {
