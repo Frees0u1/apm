@@ -12,6 +12,8 @@ import * as implementers from "../workflow/lib/engine/implementers.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { openStallDecisions } from "../workflow/lib/engine/stalled.mjs";
 import { clearStall, recordStall } from "../workflow/lib/engine/stalls.mjs";
+import { requestDrop } from "../workflow/lib/engine/drop.mjs";
+import { enqueueJobs } from "../workflow/lib/engine/tick.mjs";
 import { planItem } from "./plan-helper.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -68,7 +70,8 @@ test("a stall whose run is gone has no failure facts, and an older decision file
 test("an unexplained Blocked issue gets exactly one ask card; Unblock moves it to board.unblockTo (AC-2)", async (t) => {
   const { dir, wrote, engine } = setup(t);
   const note = { at: "2026-12-06T09:00:00Z", login: "alice", bot: false, body: "<!-- apm:blocked -->\nWaiting for the vendor's answer.\n" };
-  const s = snap(["Blocked"], [note]);
+  const s = { ...snap(["Blocked"], [note]), at: new Date(NOW - 1000).toISOString() };
+  assert.deepEqual(blockedStep(engine, s), [], "seen once: the snapshot may be stale");
   assert.equal(blockedStep(engine, s).length, 1);
   assert.deepEqual(blockedStep(engine, s), []);
   assert.deepEqual(blockedStep(engine, s), []);
@@ -80,18 +83,49 @@ test("an unexplained Blocked issue gets exactly one ask card; Unblock moves it t
   await askStep(engine, s);
   assert.deepEqual(wrote.states, [[12, config.board.unblockTo]], "lifted although the engine did not set Blocked");
   assert.equal(decisions.readDecision(dir, d.id).status, "applied");
+  // The same tick's step still sees the snapshot from before the unblock: no second card.
+  assert.deepEqual(blockedStep(engine, s), []);
+  assert.equal(cards(dir).length, 0);
   assert.deepEqual(blockedStep(engine, snap(["PendingPick"])), []);
+  assert.equal(decisions.allDecisions(dir).filter((x) => x.key === "blocked:12").length, 1);
 });
 
-test("the tick's stall-decisions step opens the unexplained-Blocked card", (t) => {
+test("the tick's stall-decisions step opens the unexplained-Blocked card on the second tick, naming the issue's PR", (t) => {
   const { dir, engine } = setup(t);
-  assert.equal(openStallDecisions(engine, snap(), NOW).length, 1);
-  assert.equal(cards(dir).length, 1);
-  assert.deepEqual(openStallDecisions(engine, snap(), NOW), []);
+  const s = { ...snap(), prs: [{ number: 55, headRefName: "agent/issue-12" }] };
+  assert.deepEqual(openStallDecisions(engine, s, NOW), []);
+  assert.equal(openStallDecisions(engine, s, NOW).length, 1);
+  const [d] = cards(dir);
+  assert.deepEqual([d.ref, d.context.pr], [{ issue: 12, pr: 55 }, 55]);
+  assert.deepEqual(openStallDecisions(engine, s, NOW), []);
+});
+
+test("an issue the engine is about to work on is not unexplained: a waiting event or turn, or a queued job (AC-3)", (t) => {
+  const { dir } = setup(t);
+  implementers.bindAgent(dir, 12, { agent: { kind: "paseo", agentId: "a1" }, provider: "claude", model: "sonnet", worktree: null, pr: null }, "start", NOW);
+  assert.equal(unexplainedBlocked({ config, issues: snap().issues, prs: [], dir, now: NOW }).length, 1);
+  implementers.postEvent(dir, 12, { key: "reply:12", kind: "implement", source: "maintainer", text: "go" }, NOW);
+  assert.equal(unexplainedBlocked({ config, issues: snap().issues, prs: [], dir, now: NOW }).length, 0, "an inbox event");
+  implementers.editBinding(dir, 12, (b) => ({ ...b, inbox: [] }));
+  assert.equal(unexplainedBlocked({ config, issues: snap().issues, prs: [], dir, now: NOW }).length, 1);
+  enqueueJobs(dir, [{ role: "planner", issue: 12, phase: "plan" }], NOW);
+  assert.equal(unexplainedBlocked({ config, issues: snap().issues, prs: [], dir, now: NOW }).length, 0, "a queued job");
+});
+
+test("a card closed or a drop recorded after the snapshot was read still explains the issue (AC-3)", (t) => {
+  const { dir } = setup(t);
+  const read = (at) => unexplainedBlocked({ config, issues: snap().issues, prs: [], dir, now: NOW, since: Date.parse(at) });
+  const ask = decisions.requestDecision(dir, { kind: "ask", key: "ask:x", ref: { issue: 12 }, question: "Q?", options: [{ id: "a", label: "A", effect: "e" }, { id: "b", label: "B", effect: "e" }] }, NOW).decision;
+  decisions.dismissDecisions(dir, (d) => d.id === ask.id, "the maintainer replied on GitHub", NOW);
+  assert.equal(read(new Date(NOW - 1000).toISOString()).length, 0, "dismissed after the read");
+  assert.equal(read(new Date(NOW + 1000).toISOString()).length, 1, "dismissed before the read: the read is fresh");
+  requestDrop(dir, { issue: 12, pr: null, by: "alice" }, NOW);
+  assert.equal(read(new Date(NOW + 1000).toISOString()).length, 0, "a drop waiting to be carried out");
 });
 
 test("an answer by a login outside the maintainers lifts nothing (AC-2)", async (t) => {
   const { dir, wrote, engine } = setup(t);
+  blockedStep(engine, snap());
   blockedStep(engine, snap());
   const [d] = cards(dir);
   decisions.decide(dir, d.id, "reply", { by: "mallory", note: "go" });
@@ -102,8 +136,9 @@ test("an answer by a login outside the maintainers lifts nothing (AC-2)", async 
 
 test("no card for a Blocked issue that is Manual, paused, stalled, running, quota blocked or already explained; an open card is dismissed once it leaves Blocked (AC-3)", (t) => {
   const { dir, engine } = setup(t);
-  const ask = () => blockedStep(engine, snap());
-  assert.deepEqual(blockedStep(engine, snap(["Blocked", "Manual"])), [], "Manual");
+  // Two ticks running: the first only records the sighting.
+  const ask = () => (blockedStep(engine, snap()), blockedStep(engine, snap()));
+  assert.deepEqual([blockedStep(engine, snap(["Blocked", "Manual"])), blockedStep(engine, snap(["Blocked", "Manual"]))], [[], []], "Manual");
   engine.store = { runtime: () => [{ kind: "hold", paused: true, issue: 12 }] };
   assert.deepEqual(ask(), [], "paused");
   engine.store = null;
