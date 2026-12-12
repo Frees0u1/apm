@@ -214,7 +214,7 @@ export function createLauncher(config, dir, { backend = "paseo", branchExists = 
       // they are about to judge (the reviewer's slot head, else the PR's current head) or the default branch.
       if (job.role !== "implementer") {
         const head = job.role === "reviewer" ? job.review?.head ?? item?.headRefOid ?? null : item?.headRefOid ?? null;
-        const cwd = checkout(config.root, dir, run.run, job.pr ? { pr: job.pr, head } : { branch: snap?.defaultBranch || "main" });
+        const cwd = checkout(config.root, dir, run.run, job.pr ? { pr: job.pr, head, base: snap?.defaultBranch || "main" } : { branch: snap?.defaultBranch || "main" });
         return { ...common, cwd, worktree: null, worktreeKey: null };
       }
       const wt = worktreeFor(job, config, { branchExists });

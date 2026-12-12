@@ -170,6 +170,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
   const slug = repoSlug(root);
   const read = p.read || ((f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : null));
   add(memoryCheck(config.verifierMemory, read(memoryFile(root, config.verifierMemory))));
+  add(checkoutBehindCheck(p, root));
 
   for (const r of identityChecks(config, p, { offline, root, slug })) add(r);
 
@@ -488,6 +489,23 @@ export function readableCheck(config, home = process.env.HOME || os.homedir()) {
     if (why) problems.push(`${entry} (${why})`);
   }
   return check("permissions.readable", !problems.length, problems.length ? `permissions.readable entries the broker ignores: ${problems.join(", ")}` : `${entries.length} entr${entries.length === 1 ? "y" : "ies"}, none risky`, "narrow or remove the entry under permissions.readable in .github/apm.example.yml or your profile", "warn");
+}
+
+// repo.checkout: the primary checkout sits on the default branch but behind it (no fetch: reads the local ref, so it
+// works offline). The repository config is read from the ref (workflow/spec/config.md), but files the engine reads from
+// the tree (verifier memory, profile templates) and a hot update still need the checkout current. Passes on any other
+// branch, without an origin remote, or when the branch cannot be read.
+export function checkoutBehindCheck(p, root) {
+  const ok = check("repo.checkout", true, "not behind the default branch");
+  const run = (...args) => p.run("git", ["-C", root, ...args]);
+  const base = run("symbolic-ref", "--short", "refs/remotes/origin/HEAD");
+  const ref = base.ok && base.out.trim() ? base.out.trim() : "origin/main";
+  const head = run("symbolic-ref", "--short", "HEAD");
+  if (!head.ok || `origin/${head.out.trim()}` !== ref) return ok;
+  const behind = run("rev-list", "--count", `HEAD..${ref}`);
+  const n = behind.ok ? Number(behind.out.trim()) : 0;
+  if (!(n > 0)) return ok;
+  return check("repo.checkout", false, `${n} commit${n === 1 ? "" : "s"} behind ${ref}`, `git merge --ff-only ${ref} in ${root} (after git fetch origin)`, "warn");
 }
 
 // provider.confine: a provider whose compiled policy has a problem, a run switched to native full-access in Paseo (the

@@ -98,10 +98,10 @@ test("launcher: build gives the backend the prompt, worktree, title and, for Cod
   assert.equal(b.title, "Add export");
   assert.equal(b.worktree, null);
   assert.equal(b.worktreeKey, null);
-  assert.deepEqual(made[0].ref, { pr: 30, head: "a".repeat(40) });
+  assert.deepEqual(made[0].ref, { pr: 30, head: "a".repeat(40), base: "main" });
   const rv = l.build({ role: "reviewer", issue: 12, pr: 30, review: { head: "b".repeat(40) } }, { job: {} }, { run: "run-r" });
   assert.deepEqual([rv.worktree, rv.worktreeKey], [null, null]);
-  assert.deepEqual(made[1].ref, { pr: 30, head: "b".repeat(40) });
+  assert.deepEqual(made[1].ref, { pr: 30, head: "b".repeat(40), base: "main" });
   const pl = l.build({ role: "planner", issue: 12 }, { job: {} }, { run: "run-p" });
   assert.deepEqual([pl.cwd, pl.worktree, pl.worktreeKey], ["/state/checkouts/run-p", null, null]);
   assert.deepEqual(made[2].ref, { branch: "main" });
