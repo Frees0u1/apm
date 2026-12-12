@@ -427,7 +427,7 @@ function xargsScript(top, ctx, depth) {
 // The parts of a command line (a loop written out, substitutions resolved) and, in `extras`, the inner commands of its
 // substitutions; null when the line cannot be read.
 function prepare(command, ctx, scope = new Map(), depth = 0) {
-  const tree = parseCommand(expandLoop(command, ctx) ?? command);
+  const tree = parseCommand(expandLoop(command, ctx, { readable: (p) => readable(p, ctx) }) ?? command);
   if (!tree) return null;
   const own = new Map(scope);
   const extras = [];

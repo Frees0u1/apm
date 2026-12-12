@@ -170,13 +170,62 @@ export function mergeFailure(error) {
 // The archives of a merged or closed issue: the agents of its (or its PR's) runs that are no longer live (a live run is
 // left alone: the engine reconciles it as usual), then the issue's workspace once none of its runs is live. Returns the
 // archived run ids; one failing archive does not stop the others.
-export async function archiveAgents(engine, { issue = null, pr = null }) {
+// For an issue, the agents are found twice: by the Paseo labels apm.repo and apm.issue (any role, any status, whatever the
+// run records say), and by the run records. A running or initializing agent found by label is cancelled before it is
+// archived. The label search runs only when `found` is given (the cleanup of a finished issue), never for a caller that
+// retires a binding while the issue may stay open, and it skips a run that owns work even before it recorded its agent.
+// `found` is filled for the caller: { cwds, runs: apm.run labels, failed: agent ids that could not
+// be archived, listFailed }.
+export async function archiveAgents(engine, { issue = null, pr = null, found = null }) {
   const out = [];
   const spaces = new Map();
   const live = new Set();
   const runs = listRuns(engine.dir);
   const ownedAgents = new Set(runs.filter(ownsTarget).map((run) => run.backend?.agentId).filter(Boolean));
   const archivedAgents = new Set();
+  if (found) Object.assign(found, { cwds: new Set(), runs: new Set(), failed: [], listFailed: false });
+  // The label search belongs to the cleanup of a finished issue (it passes `found`): the other callers retire a binding
+  // while the issue may stay open.
+  const ownedRuns = new Set(runs.filter(ownsTarget).map((run) => run.run));
+  if (issue && engine.repo && found) {
+    for (const backend of Object.values(engine.backends ?? {})) {
+      if (typeof backend?.list !== "function") continue;
+      let views;
+      try {
+        views = await backend.list({ labels: { "apm.repo": engine.repo, "apm.issue": String(issue) } });
+      } catch (e) {
+        ignore("a label search that failed is tried again by the next cleanup", e);
+        found.listFailed = true;
+        continue;
+      }
+      for (const v of views) {
+        const id = v.handle?.agentId;
+        if (!id) continue;
+        // A run that owns work may not have recorded its agent's handle yet: its label names it. Its paths are not the
+        // issue's to clean.
+        if (ownedAgents.has(id) || ownedRuns.has(v.labels?.["apm.run"])) {
+          if (v.handle.workspaceId) live.add(v.handle.workspaceId);
+          continue;
+        }
+        if (v.handle.cwd) found.cwds.add(v.handle.cwd);
+        if (v.labels?.["apm.run"]) found.runs.add(v.labels["apm.run"]);
+        if (v.archived) {
+          if (v.handle.workspaceId) spaces.set(v.handle.workspaceId, backend);
+          continue;
+        }
+        try {
+          if ((v.status === "running" || v.status === "initializing") && typeof backend.cancel === "function") await backend.cancel(v.handle);
+          await backend.archive(v.handle);
+          archivedAgents.add(id);
+          if (v.handle.workspaceId) spaces.set(v.handle.workspaceId, backend);
+          if (!runs.some((r) => r.run === v.labels?.["apm.run"])) out.push(v.labels?.["apm.run"] ?? id);
+        } catch (e) {
+          ignore("an agent that cannot be archived is left for the maintainer; never stops the cleanup", e);
+          found.failed.push(id);
+        }
+      }
+    }
+  }
   for (const r of runs) {
     const mine = (issue && r.ref?.issue === issue) || (pr && r.ref?.pr === pr);
     if (!mine) continue;

@@ -418,6 +418,7 @@ export const RUNTIME_ENTRY = obj({
   hard: bool(),
   stopped: list(STOPPED_RUN),
   paused: bool(),
+  closing: bool(),
   state: str(),
   issue: int({ min: 1 }),
   pr: int({ min: 1 }),

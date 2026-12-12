@@ -338,6 +338,27 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
     async archiveWorkspace(workspaceId) {
       await api.workspaces.archive(workspaceId);
     },
+    // Every Paseo workspace as { id, directory, projectId }. Fails rather than return a cut-off list.
+    async listWorkspaces() {
+      const out = [];
+      let cursor;
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const res = await api.workspaces.list({ filter: { includeBackground: true, includeInternal: true }, page: { limit: PAGE, ...(cursor ? { cursor } : {}) } });
+        out.push(...res.entries.map((w) => ({ id: w.id, directory: w.workspaceDirectory ?? null, projectId: w.projectId ?? null })));
+        if (!res.pageInfo?.hasMore || !res.pageInfo.nextCursor) return out;
+        cursor = res.pageInfo.nextCursor;
+      }
+      throw new Error(`Paseo lists more than ${MAX_PAGES * PAGE} workspaces`);
+    },
+    // Every Paseo project as { id, path } (the project list is not paged).
+    async listProjects() {
+      const res = await api.projects.list();
+      return (res.projects ?? []).map((p) => ({ id: p.projectId, path: p.projectRootPath }));
+    },
+    // Cancels a running agent (the SDK's agent handle has no cancel; the daemon client does). Only with a client.
+    ...(client && typeof client.cancelAgent === "function" ? { async cancel(handle) { await client.cancelAgent(handle.agentId); } } : {}),
+    // Deletes a Paseo project and its workspaces (the SDK's `api.projects` can only list). Only with a client.
+    ...(client && typeof client.removeProject === "function" ? { async deleteProject(projectId) { await client.removeProject(projectId); } } : {}),
     // With runs (the engine's reconcile), only those runs' agents, by their apm.run label: a few small lists however
     // many agents the repository has had.
     async list({ labels = {}, runs = null } = {}) {
