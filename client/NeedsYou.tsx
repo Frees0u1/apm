@@ -47,8 +47,6 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
     const key = `${repo}:${it.key}`;
     // A card names its repository when the board lists several; every action passes its own repository explicitly.
     const tagged = (meta: string) => (multi ? [repo, meta].filter(Boolean).join(" · ") : meta);
-    const pr = it.kind === "mergeHold" ? it.entry.pr : "pr" in it ? it.pr : 0;
-    const open = <Btn kind="quiet" label="Open in Reviews" a11y={`Open PR #${pr} in Reviews`} disabled={!p.canOpenReview(repo, pr)} onPress={() => p.onOpenReview(repo, pr)} />;
     const verifier = src.status?.panel?.capacity.find((x) => x.role === "verifier");
     const full = !!verifier && verifier.active >= verifier.max;
     if (it.kind === "permission") {
@@ -139,20 +137,16 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
     }
     if (it.kind === "mergeHold") {
       const e = it.entry;
+      const open = <Btn kind="quiet" label="Open in Reviews" a11y={`Open PR #${e.pr} in Reviews`} disabled={!p.canOpenReview(repo, e.pr)} onPress={() => p.onOpenReview(repo, e.pr)} />;
       return (
         <Row key={key} first={i === 0} icon="GitMerge" iconColor={c.statusWarning} title={strong(holdTitle(e))} meta={tagged(holdMeta(e))} right={open} />
       );
     }
-    if (it.kind === "noVerdict") {
-      return (
-        <Row key={key} first={i === 0} icon="CircleDashed" title={strong(`PR #${it.pr} has no verdict and no verifier`)}
-          meta={tagged([it.waiting ? `Verifier queued: ${it.waiting}` : "The engine starts one at the next free slot", verifier ? `verifier ${verifier.active}/${verifier.max} busy` : null, it.since ? ago(it.since, now) : null].filter(Boolean).join(" · "))}
-          right={<Btn kind="secondary" label="Start now" a11y={full ? "Every verifier slot is busy; the engine starts it at the next free slot" : `Start a verifier for PR #${it.pr} now`} disabled={!!busy || full}
-            onPress={() => void a.act(key, () => tick({ repo }), `The engine starts a verifier for PR #${it.pr} at its next tick`)} />} />
-      );
-    }
     return (
-      <Row key={key} first={i === 0} icon="Eye" title={strong(`PR #${it.pr} Verdict:Pass${it.head ? ` at ${it.head}` : ""}`)} meta={tagged(`${it.title ? `${it.title} · ` : ""}waits for your approval`)} right={open} />
+      <Row key={key} first={i === 0} icon="CircleDashed" title={strong(`PR #${it.pr} has no verdict and no verifier`)}
+        meta={tagged([it.waiting ? `Verifier queued: ${it.waiting}` : "The engine starts one at the next free slot", verifier ? `verifier ${verifier.active}/${verifier.max} busy` : null, it.since ? ago(it.since, now) : null].filter(Boolean).join(" · "))}
+        right={<Btn kind="secondary" label="Start now" a11y={full ? "Every verifier slot is busy; the engine starts it at the next free slot" : `Start a verifier for PR #${it.pr} now`} disabled={!!busy || full}
+          onPress={() => void a.act(key, () => tick({ repo }), `The engine starts a verifier for PR #${it.pr} at its next tick`)} />} />
     );
   };
   return (
@@ -164,7 +158,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
           {shown.map(row)}
           {shown.length < items.length ? (
             <Row onPress={() => setMore(true)} label="Show every item">
-              <Meta text={`${items.length - shown.length} more · ${items.slice(shown.length).map(({ it: x }) => (x.kind === "noVerdict" ? `PR #${x.pr} no verdict` : x.kind === "mergeHold" ? `PR #${x.entry.pr} held` : x.kind === "review" ? `PR #${x.pr} to approve` : x.kind === "decision" ? x.decision.id : "permission")).join(", ")}`} />
+              <Meta text={`${items.length - shown.length} more · ${items.slice(shown.length).map(({ it: x }) => (x.kind === "noVerdict" ? `PR #${x.pr} no verdict` : x.kind === "mergeHold" ? `PR #${x.entry.pr} held` : x.kind === "decision" ? x.decision.id : "permission")).join(", ")}`} />
             </Row>
           ) : null}
         </Group>

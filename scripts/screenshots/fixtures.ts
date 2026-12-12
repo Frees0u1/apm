@@ -62,6 +62,7 @@ const out = {
       pr(51, "Board: keep the card moved after Approve", "review", { agents: [{ id: "a1", role: "implementer", status: "idle", since: at, provider: "claude" }, { id: "a2", role: "reviewer", status: "running", since: at, provider: "claude" }, { id: "a3", role: "verifier", status: "idle", since: at, provider: "claude" }] }), pr(52, "Design: Reviews board layout", "review", { draft: true, verdict: "none", state: "PendingDesign" }),
       pr(53, "Engine: coalesce webhook refreshes", "revise", { verdict: "fail", checks: "fail" }), pr(54, "Client: settings sheet", "working", { state: "Working", verdict: "none", checks: "pending" }),
       pr(55, "Broker: allow arithmetic expansion", "merge"),
+      pr(67, "Docs: clarify reviewer access", "review", { author: "maintainer", mine: true }),
     ],
     errors: [], overseers: [],
   },
@@ -124,7 +125,8 @@ const apmEvents = {
       options: [{ id: "retry", label: "Retry", effect: "starts the work again" }, { id: "hold", label: "Hold", effect: "leaves it until you resume it" }], recommendation: null,
     }],
     noVerdict: [{ pr: 66, issue: 660, title: "Change 66", since: ago(10 * minute) }],
-    toApprove: [{ pr: 65, title: "Change 65", head: "65a1b2c3d4e5f" }, { pr: 67, title: "Change 67", head: "67a1b2c3d4e5f" }],
+    // The base client still reads this field when the screenshot runner uses --ref.
+    toApprove: [{ pr: 67, title: "Docs: clarify reviewer access", head: "abc6700" }],
     mergeQueue,
   }),
   "apm.runs": runsFeedSchema.parse({

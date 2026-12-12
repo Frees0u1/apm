@@ -146,8 +146,8 @@ test("approvalConfirmation: passing verdict, verdicts disabled, and draft design
   });
 });
 
-test("Reviews badge: PRs to review plus the cards, a PR to approve counted once", () => {
-  const prs = [{ repo: "o/r", number: 1 }, { repo: "o/r", number: 2 }];
+test("Reviews badge counts actionable PRs to review and deduplicates cards", () => {
+  const prs = [1, 2].map((number) => ({ repo: "o/r", number, column: "review" as const, draft: false, mine: false, selfApprove: null }));
   assert.equal(reviewBadge([], []), 0);
   assert.equal(reviewBadge(prs, []), 2);
   // A card for a listed PR adds nothing (repository compared without case).
@@ -156,6 +156,15 @@ test("Reviews badge: PRs to review plus the cards, a PR to approve counted once"
   assert.equal(reviewBadge(prs, [{ repo: "o/r", pr: 9 }, { repo: "o/r" }, { repo: "o/r", pr: 1 }]), 4);
   // The same PR number in another repository is a different PR.
   assert.equal(reviewBadge(prs, [{ repo: "o/other", pr: 1 }]), 3);
+});
+
+test("passed PRs stay in To review, and only actionable reviews count in the badge", () => {
+  const passed = { repo: "o/r", number: 1, column: "review" as const, draft: false, mine: false, selfApprove: null, verdict: "pass" as const };
+  const own = { ...passed, number: 2, mine: true };
+  assert.deepEqual(reviewSections([passed, own])[0].items, [passed, own]);
+  assert.equal(reviewBadge([passed, own], []), 1);
+  assert.equal(reviewBadge([own], []), 0);
+  assert.equal(reviewBadge([{ ...own, selfApprove: "/approve" }], []), 1);
 });
 
 test("Reviews sections: To review first, revise before working, empty sections left out", () => {

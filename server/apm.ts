@@ -66,14 +66,14 @@ async function cliJson(deps: ApmDeps, checkout: string, args: string[]): Promise
 }
 
 // The chip's badge counts what Waits on you lists: one card per PR, held approved PRs included.
-export function inboxCount(p: Pick<Panel, "decisions" | "permissions" | "noVerdict" | "toApprove" | "mergeQueue">) {
+export function inboxCount(p: Pick<Panel, "decisions" | "permissions" | "noVerdict" | "mergeQueue">) {
   return inboxItems(p).length;
 }
 
 // The part of a read each subscription pushes.
 export function partOf(repo: string, part: Part, r: Read, host: HostState | null, now: number) {
   const p = r.panel;
-  if (part === "inbox") return { repo, decisions: p?.decisions ?? [], permissions: p?.permissions ?? [], noVerdict: p?.noVerdict ?? [], toApprove: p?.toApprove ?? [], mergeQueue: p?.mergeQueue ?? null, error: r.error } satisfies Inbox;
+  if (part === "inbox") return { repo, decisions: p?.decisions ?? [], permissions: p?.permissions ?? [], noVerdict: p?.noVerdict ?? [], mergeQueue: p?.mergeQueue ?? null, error: r.error } satisfies Inbox;
   if (part === "runs") return { repo, runs: p?.runs ?? [], queued: p?.queued ?? [], error: r.error };
   if (part === "runtime") return { repo, entries: p?.runtime ?? [], error: r.error ?? p?.runtimeError ?? null };
   const status: EngineStatus = {

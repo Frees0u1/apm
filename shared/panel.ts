@@ -193,7 +193,7 @@ export const engineStatusSchema = z.object({
   counts: z.object({ runs: z.number(), waits: z.number() }),
 });
 export type EngineStatus = z.infer<typeof engineStatusSchema>;
-export const inboxSchema = z.object({ repo: z.string(), decisions: z.array(decisionSchema), permissions: z.array(askSchema), noVerdict: panelSchema.shape.noVerdict, toApprove: panelSchema.shape.toApprove, mergeQueue: mergeQueueSchema.nullable().default(null), error: z.string().nullable() });
+export const inboxSchema = z.object({ repo: z.string(), decisions: z.array(decisionSchema), permissions: z.array(askSchema), noVerdict: panelSchema.shape.noVerdict, mergeQueue: mergeQueueSchema.nullable().default(null), error: z.string().nullable() });
 export type Inbox = z.infer<typeof inboxSchema>;
 export const runsFeedSchema = z.object({ repo: z.string(), runs: z.array(runRowSchema), queued: z.array(queuedJobSchema).default([]), error: z.string().nullable() });
 export const runtimeFeedSchema = z.object({ repo: z.string(), entries: z.array(runtimeEntrySchema), error: z.string().nullable() });
@@ -329,12 +329,11 @@ export type InboxItem =
   | { kind: "permission"; key: string; ask: Ask }
   | { kind: "decision"; key: string; decision: Decision }
   | { kind: "noVerdict"; key: string; pr: number; title: string | null; since: string | null; waiting: string | null; selfClearing?: boolean }
-  | { kind: "review"; key: string; pr: number; title: string | null; head: string | null }
   | { kind: "mergeHold"; key: string; entry: MergeEntry };
 
-// Newest-urgent first: permissions block a running agent, then decisions, held approved PRs, PRs without a verdict,
-// PRs to approve. A held PR (a merge queue entry that needs you) is one card: it replaces that PR's other items.
-export function inboxItems(i: Pick<Inbox, "decisions" | "permissions" | "noVerdict" | "toApprove"> & { mergeQueue?: MergeQueue | null }): InboxItem[] {
+// Newest-urgent first: permissions block a running agent, then decisions, held approved PRs, PRs without a verdict.
+// A merge queue entry that needs you replaces that PR's no-verdict card.
+export function inboxItems(i: Pick<Inbox, "decisions" | "permissions" | "noVerdict"> & { mergeQueue?: MergeQueue | null }): InboxItem[] {
   const newest = <T extends { at?: string | null }>(xs: T[]) => [...xs].sort((a, b) => String(b.at ?? "").localeCompare(String(a.at ?? "")));
   const holds = [...(i.mergeQueue?.prs ?? []), ...(i.mergeQueue?.holds ?? [])].filter((e) => e.needsYou);
   const held = new Set(holds.map((e) => e.pr));
@@ -343,7 +342,6 @@ export function inboxItems(i: Pick<Inbox, "decisions" | "permissions" | "noVerdi
     ...newest(i.decisions).map((decision) => ({ kind: "decision" as const, key: `d:${decision.id}`, decision })),
     ...holds.map((entry) => ({ kind: "mergeHold" as const, key: `m:${entry.pr}`, entry })),
     ...i.noVerdict.filter((x) => !held.has(x.pr) && !x.selfClearing).map((x) => ({ kind: "noVerdict" as const, key: `n:${x.pr}`, ...x })),
-    ...i.toApprove.filter((x) => !held.has(x.pr)).map((x) => ({ kind: "review" as const, key: `r:${x.pr}`, ...x })),
   ];
 }
 

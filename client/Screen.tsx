@@ -267,7 +267,7 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; prs: Pr[]; settin
   // The Reviews badge: PRs to review you can act on (any design review, and code reviews except your own PRs in a
   // repository that does not approve them with a comment) plus the Needs you cards, a PR counted once.
   const badge = reviewBadge(
-    p.prs.filter((x) => x.column === "review" && (x.draft || !x.mine || !!x.selfApprove)),
+    p.prs,
     p.repos.flatMap((repo) => (engines.get(repo.toLowerCase())?.inbox ? inboxItems(engines.get(repo.toLowerCase())!.inbox!) : []).map((it) => ({ repo, pr: it.kind === "mergeHold" ? it.entry.pr : "pr" in it ? it.pr : undefined }))),
   );
   const qc = useQueryClient();

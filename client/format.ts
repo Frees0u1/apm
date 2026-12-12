@@ -73,10 +73,10 @@ export function reviewSections<T extends Pick<Pr, "column">>(prs: readonly T[]):
     .filter((s) => s.items.length > 0);
 }
 
-// The Reviews tab badge: the PRs to review plus the Needs you cards. A "PR to approve" card for a PR already in the
-// To review count adds nothing, whatever its kind; the repository name compares without case.
-export function reviewBadge(toReview: readonly { repo: string; number: number }[], cards: readonly { repo: string; pr?: number }[]): number {
+// The Reviews tab badge counts actionable reviews and Needs you cards, deduplicating by repository and PR.
+export function reviewBadge(prs: readonly Pick<Pr, "repo" | "number" | "column" | "draft" | "mine" | "selfApprove">[], cards: readonly { repo: string; pr?: number }[]): number {
   const key = (repo: string, n: number) => `${repo.toLowerCase()}#${n}`;
+  const toReview = prs.filter((p) => p.column === "review" && (p.draft || !p.mine || !!p.selfApprove));
   const listed = new Set(toReview.map((p) => key(p.repo, p.number)));
   return listed.size + cards.filter((x) => !(x.pr !== undefined && listed.has(key(x.repo, x.pr)))).length;
 }
