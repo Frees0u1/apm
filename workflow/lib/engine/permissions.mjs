@@ -63,7 +63,7 @@ export function runFor(dir, { run = null, agentId = null } = {}) {
 }
 
 // Whether an active unattended-allow runtime entry covers the run (by run id or by role).
-const unattendedFor = (engine, r) => (engine.store?.runtime?.({ kind: "unattended-allow" }) ?? []).some((e) => (e.run ? e.run === r.run : e.role === r.role));
+export const unattendedFor = (engine, r) => (engine.store?.runtime?.({ kind: "unattended-allow" }) ?? []).some((e) => (e.run ? e.run === r.run : e.role === r.role));
 
 const label = (r) => `${r.ref?.pr && r.role !== "implementer" ? `PR #${r.ref.pr}` : r.ref?.issue ? `#${r.ref.issue}` : r.role} ${r.role}`;
 

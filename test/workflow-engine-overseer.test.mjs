@@ -8,6 +8,7 @@ import test from "node:test";
 import { placeholderValues } from "../workflow/lib/agysettings.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { compile } from "../workflow/lib/policy.mjs";
+import { unattendedAllow } from "../workflow/lib/config/commands.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
@@ -352,6 +353,31 @@ test("overseer: a busy overseer lock defers creating the overseer instead of cre
   const created = await briefOverseer(engine);
   assert.equal(created.created, true);
   assert.equal(overseers(mem).length, 1);
+});
+
+test("overseer: an unattended-allow entry for the role settles its pending requests, within the usual limits (#575)", async (t) => {
+  const { dir, engine, store } = setup(t);
+  claimOverseer(dir, { now: T0, paseoAgentId: "ag1" });
+  let n = 0;
+  const run = async (name, input) => {
+    const answers = [];
+    const backend = { respondToPermission: async (h, id, response) => answers.push(response.behavior) };
+    const left = await brokerOverseer(engine, { handle: { agentId: "ag1" }, view: { labels: { "apm.role": "overseer" }, requests: [{ id: `q${n++}`, name, kind: "tool", input }] } }, backend);
+    return { left, answers };
+  };
+  const unknown = ["Bash", { command: "cat $F" }]; // a plain read that waits: its path is a variable
+  // An entry for another role does not cover the overseer.
+  unattendedAllow(store, { role: "planner", for: "1h", reason: "test", by: "alice" });
+  assert.equal((await run(...unknown)).left, 1);
+  // AC-3: the entry for role overseer is accepted and listed.
+  const e = unattendedAllow(store, { role: "overseer", for: "1h", reason: "test", by: "alice" });
+  assert.match(e.out, /overseer/);
+  // AC-1: it settles what would wait.
+  assert.deepEqual((await run(...unknown)).answers, ["allow"]);
+  // AC-2: an edit outside the state directory is not settled by it.
+  assert.notDeepEqual((await run("Edit", { file_path: "/etc/hosts" })).answers, ["allow"]);
+  // Neither is a command that is not a plain read, a write, or a read outside every readable directory.
+  for (const command of ["make build", "touch x", "cat $F > out.txt", "cat /etc/hosts"]) assert.notDeepEqual((await run("Bash", { command })).answers, ["allow"], command);
 });
 
 test("overseer: its requests are read by the provider it runs on after a fallback, not the configured one", async (t) => {

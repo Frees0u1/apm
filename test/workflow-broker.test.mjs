@@ -1140,11 +1140,23 @@ test("broker: a gh-read substitution settles echo and assignments; a narrow awk 
   assert.equal(d(`B=$(gh pr view 1 --json title); echo "$B"`).decision, "approve");
   // AC-2: awk forms that run, write, read a command's output or the environment are not reads; the narrow one is.
   for (const cmd of [`awk '{system("rm x")}' f`, `awk '{print > "/tmp/x"}' f`, `awk -f prog.awk f`, `awk '{print ENVIRON["GH_TOKEN"]}'`, `awk '{print | "sh"}' f`,
-    `awk 'BEGIN{"date" | getline d}'`, `awk -v x=1 '{print x}' f`, `awk "{print 1}" f`, `awk '{print $1}' /etc/passwd`, `awk '{close("x")}' f`,
+    `awk 'BEGIN{"date" | getline d}'`, `awk -v x=1 '{print x}' f`, `awk '{print $1}' /etc/passwd`, `awk '{close("x")}' f`,
     `awk 'BEGIN{ARGV[1]="/etc/hosts";ARGC=2} {print}'`, `awk 'BEGIN{ARGV[ARGC++]="/etc/hosts"} {print}'`, `gawk '{print SYMTAB["ENVI" "RON"]["GH_TOKEN"]}'`, `gawk '{print PROCINFO["pid"]}'`, `gawk '{@f()}'`,
     `awk '-f' evil.awk`, `gawk '-fevil.awk'`, `gawk '--exec=evil.awk'`, `gawk '--load=/tmp/x.so'`, `gawk '-e' '{print}'`, `gawk '@include "x.awk"' f`, `gawk '@load "/tmp/x.so"' f`,
     `awk 'BEGIN{ARGV[1]="/Users/u/.s" "sh/id_rsa"; ARGC=2} 1' README.md`]) assert.notEqual(cap(cmd), "read", cmd);
   for (const cmd of ["awk -F: '{print $1}' file", "awk -F : '{print $2}' file", "gawk '{print $1}' file"]) assert.equal(cap(cmd), "read", cmd);
+  // A double-quoted program is a read when the shell passes it unchanged (escaped `\$` only), and only then.
+  for (const cmd of ['awk "{print 1}" f', 'awk "{print \\$2}" f', 'awk -F: "{print \\$1}" f', 'awk "{print \\"a\\"}" f']) assert.equal(cap(cmd), "read", cmd);
+  for (const cmd of ['awk "{print $2}" f', 'awk "{print $(id)}" f', 'awk "{print `id`}" f', 'awk "{print $?}" f', 'awk "{print $$}" f', 'awk "{print ${x}}" f', 'awk "{print $((1+1))}" f',
+    'awk "{system(\\"rm x\\")}" f', 'awk "{print "$x"}" f', 'awk "{print "\'1\'"}" f', 'awk "{print"" 1}" f', 'awk "-f" evil.awk', 'awk "{print \\$1}" /etc/passwd', 'awk "{print \\$1 > \\"x\\"}" f']) assert.notEqual(cap(cmd), "read", cmd);
+  // The issue's own line, for the overseer and the planner.
+  const pr557 = 'gh pr checks 557 -R Frees0u1/apm 2>&1 | grep -E "^(check|git-install)" | awk "{print \\$2}"';
+  for (const role of ["overseer", "planner"]) assert.equal(d(pr557, role).decision, "approve", role);
+  // AC-4: every read the planner approves, the overseer approves too.
+  for (const cmd of ["cat README.md", "ls -la docs | sort -k5 -n", "sed -n 1,5p README.md", "awk -F: '{print $1}' README.md", 'awk "{print \\$1}" README.md', "gh pr view 1 --json title", `echo "$(gh pr view 1 --json title)"`, loop, pr557]) {
+    assert.equal(d(cmd, "planner").decision, "approve", `planner: ${cmd}`);
+    assert.equal(d(cmd, "overseer").decision, "approve", `overseer: ${cmd}`);
+  }
   // AC-3: a gh write inside a substitution leaves the line unsettled.
   for (const cmd of [`echo "$(gh pr comment 1 -b x)"`, `echo "$(gh api -X POST repos/o/r/issues/1/comments -f body=x)"`, `B=$(gh pr comment 1 -b x); echo "$B"`]) assert.notEqual(d(cmd).decision, "approve", cmd);
   // AC-4: a gh value never stands for a path or a program word; a policy without gh-read does not settle the loop.
