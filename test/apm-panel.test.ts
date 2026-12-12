@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createApm, inboxCount, partOf, type ApmDeps } from "../server/apm.ts";
-import { configExplain, profileDiff, startWork } from "../shared/contracts.ts";
+import { configExplain, profileDiff, startWork, workClose, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, capacityOverride, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, runtimeFeedSchema, runtimeWhat, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
   holdMeta, holdTitle, inboxSchema, MERGE_STAGE, MERGE_STAGES, mergeMeta, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
@@ -71,6 +71,29 @@ test("apm server: every write checks the repository, runs the CLI in the checkou
   ]);
   assert.equal(f.nudges(), 5);
   await assert.rejects(apm.cancel("acme/empty", "r1"), /No checkout of acme\/empty/);
+});
+
+test("apm server: pause, resume and close run `apm-flow work` with --by; close needs a reason", async () => {
+  const f = fakes();
+  const apm = createApm(f.deps);
+  await assert.rejects(apm.closeWork("acme/widgets", 7, "  "), /needs a reason/);
+  assert.equal(f.calls.length, 0);
+  await apm.pauseWork("acme/widgets", 7);
+  await apm.pauseWork("acme/widgets", 7, " release freeze ");
+  await apm.resumeWork("acme/widgets", 7);
+  await apm.closeWork("acme/widgets", 7, " superseded by #9 ");
+  assert.deepEqual(f.calls.map((c) => c.args.join(" ")), [
+    "work pause 7 --by alice",
+    "work pause 7 --reason release freeze --by alice",
+    "work resume 7 --by alice",
+    "work close 7 --reason superseded by #9 --by alice",
+  ]);
+  assert.equal(f.nudges(), 4);
+  assert.equal(workClose.input.safeParse({ repo: "acme/widgets", issue: 7, reason: "  " }).success, false);
+  assert.equal(workClose.input.safeParse({ repo: "acme/widgets", issue: 7, reason: "done" }).success, true);
+  assert.equal(workClose.name, "apm.work.close");
+  assert.equal(workPause.name, "apm.work.pause");
+  assert.equal(workResume.name, "apm.work.resume");
 });
 
 test("apm server: config writes are validated with the shared schema before the CLI runs", async () => {

@@ -15,6 +15,7 @@ export type PrimaryAction =
   | { kind: "ready"; label: "Ready"; to: "PendingPick" }
   | { kind: "start"; label: "Start now"; disabledReason: string | null }
   | { kind: "open-agent"; label: "Open agent" }
+  | { kind: "resume"; label: "Resume" }
   | { kind: "review-design"; label: "Review design" }
   | { kind: "review"; label: "Review" }
   | { kind: "answer"; label: "Answer"; target: "blocked" | "apm" };
@@ -84,6 +85,31 @@ export function activeImplementerRun(runs: readonly RunRow[] | null | undefined,
   return (runs ?? []).find((r) => r.role === "implementer" && r.ref?.issue === issueNumber && ((LIVE_RUN_STATES as readonly string[]).includes(r.state) || r.state === "suspended")) ?? null;
 }
 
+// The paused hold entry of an issue (who paused it, when and why), or null. A pause is a hold the engine marked `paused`.
+export function pausedWorkFor(runtime: readonly RuntimeEntry[] | null | undefined, issueNumber: number): RuntimeEntry | null {
+  return (runtime ?? []).find((e) => e.kind === "hold" && e.paused && !e.expired && e.issue === issueNumber) ?? null;
+}
+
+export type WorkControls = { pause: boolean; resume: boolean; close: boolean };
+
+// Which of Pause, Resume and Close a card or run sheet shows for an open issue of the kit's workflow. Resume when the work is
+// paused; Pause when it is in flight (a live run, a PR, or Working, PendingReview, PendingDesign); Close for any open issue.
+export function workControls(
+  issue: Pick<Issue, "number" | "state">,
+  states: readonly string[],
+  engine?: Pick<RepoEngineSnapshot, "runs" | "runtime"> | null,
+  hasPr = false,
+): WorkControls {
+  if (!isKitWorkflow(states)) return { pause: false, resume: false, close: false };
+  if (pausedWorkFor(engine?.runtime, issue.number)) return { pause: false, resume: true, close: true };
+  const inFlight = (engine?.runs ?? []).some((r) => r.ref?.issue === issue.number && (LIVE_RUN_STATES as readonly string[]).includes(r.state));
+  const pause = inFlight || hasPr || issue.state === "Working" || issue.state === "PendingReview" || issue.state === "PendingDesign";
+  return { pause, resume: false, close: true };
+}
+
+// "Paused by <who> <age> ago: <reason>" for a paused card.
+export const pausedLine = (e: Pick<RuntimeEntry, "by" | "reason">, age: string) => `Paused by ${e.by} ${age} ago${e.reason ? `: ${e.reason}` : ""}`;
+
 // The primary button for an issue card, or null when the repository or the card's state is outside the kit's workflow.
 export function issuePrimaryAction(
   issue: Pick<Issue, "repo" | "number" | "state" | "blocker">,
@@ -92,6 +118,7 @@ export function issuePrimaryAction(
 ): PrimaryAction | null {
   if (!isKitWorkflow(states)) return null;
   if (issue.state !== null && !(KIT_STATES as readonly string[]).includes(issue.state)) return null;
+  if (pausedWorkFor(engine?.runtime, issue.number)) return { kind: "resume", label: "Resume" };
   switch (issue.state) {
     case null:
     case "Triage":
