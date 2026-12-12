@@ -327,6 +327,32 @@ const inlineFlag = (words) => {
   }
   return false;
 };
+// The one inline script a writer may run: `node [--input-type=module] -e|--eval|-p|--print '<code>'` whose words stay in its
+// worktree (u.local) and whose code names no URL, network or process module, dynamic code, home or absolute or `..` path.
+// isLocal never reads the code word, so this scan is the only check on it; a program node can build from pieces still
+// runs under the same worktree-only sandbox as `node .apm/tmp/x.mjs`.
+const NODE_EVAL = /^(?:-e|-p|-pe|--eval|--print)$/;
+const NODE_CODE_BAD = [
+  /:\/\//,
+  /\b(?:fetch|WebSocket|XMLHttpRequest|eval|Function)\s*\(/,
+  /\bimport\s*\(/,
+  /\brequire\s*\(\s*(?![`'"][^`'"]*[`'"]\s*\))/,
+  /\b(?:node:)?(?:https?|http2|net|tls|dgram|dns|child_process|worker_threads|cluster|vm|os)\b['"`]/,
+  /\bprocess\s*\.\s*(?:env|binding|chdir|kill|dlopen)\b|\bhomedir\b|\btmpdir\b/,
+  /~/,
+  /(?:^|[\s'"`(=,:[{])\/[\w.~-]/,
+  /(?<!\.)\.\.(?!\.)/,
+];
+const nodeInlineLocal = (u) => {
+  if (!u.local || u.words[0] !== "node") return false;
+  let i = 1;
+  while (i < u.words.length && u.words[i].startsWith("-") && !NODE_EVAL.test(u.words[i])) {
+    if (u.words[i] === "-" || !/^--(?:input-type|no-warnings|experimental-[\w-]+|enable-source-maps)(?:=[\w-]+)?$/.test(u.words[i])) return false;
+    i += 1;
+  }
+  if (!NODE_EVAL.test(u.words[i] ?? "") || i + 1 >= u.words.length) return false;
+  return !NODE_CODE_BAD.some((re) => re.test(u.words[i + 1]));
+};
 const NAMED = {
   "read-search": (u) => (u.kind === "command" ? u.cap === "read" && u.words[0] !== "git" : (u.kind === "read" || u.kind === "search") && !!u.readable),
   "read-outside": (u) => (u.kind === "command" || u.kind === "read") && !!u.outside,
@@ -339,8 +365,10 @@ const NAMED = {
   test: (u) => u.kind === "command" && u.cap === "test",
   "echo-exit-code": (u) => u.kind === "command" && u.words[0] === "echo" && u.words.some((w) => w.includes("$?")),
   "inline-script": (u) => u.kind === "command" && /^(?:python3?|node|perl|ruby)$/.test(u.words[0]) && inlineFlag(u.words),
+  "inline-script outside": (u) => NAMED["inline-script"](u) && !nodeInlineLocal(u),
   "shell-c": (u) => u.kind === "command" && /^(?:bash|sh|zsh)$/.test(u.words[0]) && u.words.slice(1).some((w) => /^-[a-z]*c$/.test(w)),
   "heredoc-write": (u) => u.kind === "command" && !!u.heredoc && /^(?:cat|tee)$/.test(u.words[0]),
+  "heredoc-write outside": (u) => NAMED["heredoc-write"](u) && !u.local && u.cap !== "write" && u.cap !== "read", // `cat > f <<EOF` is the broker's tree-only write; one with an outside target has no cap
   "scratch-media": (u) => u.kind === "command" && !!u.scratch,
   "tree-files": (u) => u.kind === "command" && !!u.treeFiles,
   "local-command": (u) => u.kind === "command" && !!u.local,
@@ -394,13 +422,15 @@ export const DENY_HINTS = {
   "inline-script": "Do not run inline scripts (`python3 -`, `python3 -c`, `node -e`, `perl -e`): edit files with the Edit or Write tool, and run a script you wrote to a file under .apm/tmp.",
   "shell-c": "Do not wrap commands in `bash -c`: run each command on its own line. To compose a PR body, write it with the Write tool to .apm/tmp/pr.md and use `gh pr edit --body-file .apm/tmp/pr.md`.",
   "heredoc-write": "Do not write files with `cat <<EOF`: use the Write tool.",
+  "inline-script outside": "Only `node -e '<code>'` (or `--input-type=module -e`) inside your worktree is allowed, with no URL, network or child_process, `~`, absolute or `..` path in the code. Other inline scripts (`python3 -`, `perl -e`, `node -`) are not: edit files with the Edit or Write tool, and run a script you wrote to a file under .apm/tmp.",
+  "heredoc-write outside": "A `cat`/`tee` heredoc is allowed only when every target is inside your worktree (not `.git`, not `~`, `..` or an absolute path outside it). Use the Write tool for anything else.",
   "read-outside": "That path is outside every directory you may read. Say so in your report if you need a file outside.",
 };
 const allow = (...m) => m.map((match) => ({ match, decision: "allow" }));
 const deny = (...m) => m.map((match) => ({ match, decision: "deny" }));
 const READ = ["read-search", "git-read", "gh-read"];
 export const KIT_RULES = {
-  implementer: [...deny(...BAD_FORMS), ...allow(...READ, "write worktree", "scratch-media", "figma-upload", "local-command", "tree-files", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree", "read-outside")],
+  implementer: [...deny("echo-exit-code", "inline-script outside", "shell-c", "heredoc-write outside"),...allow(...READ, "write worktree", "scratch-media", "figma-upload", "local-command", "tree-files", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree", "read-outside")],
   setup: [...deny(...BAD_FORMS), ...allow(...READ, "write worktree", "scratch-media", "local-command", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
   verifier: [...deny(...BAD_FORMS), ...allow(...READ, "git-pin-head", "scratch-media"), ...deny("write worktree", "write outside-worktree", "git-worktree", "gh-write", "spawn-agent", "read-outside")],
   reviewer: [...deny(...BAD_FORMS), ...allow(...READ), ...deny("write worktree", "write outside-worktree", "git-worktree", "spawn-agent", "read-outside")],
