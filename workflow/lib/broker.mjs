@@ -764,7 +764,8 @@ function escapes(part, ctx) {
 const FIGMA_FLAGS = /^(?:--fail-with-body|--retry-connrefused|-s|-S|-sS|-Ss|--silent|--show-error)$/;
 const FIGMA_CHECKSUM = /^openssl dgst -sha256 -binary (?:"([^"$`\\]+)"|'([^']+)'|([^\s"'$`\\|;&<>*?[\]{}~()!]+)) \| openssl base64 -A$/;
 const FIGMA_FILE = /^file=@(?:"([^"]+)"|([^";,]+))(?:;type=[\w.+/-]+)?$/;
-const FIGMA_URL = /^https:\/\/blobs\.figma\.com\/[\w./%+=~-]*$/;
+const FIGMA_FIELD = /^[\w.-]+=[^@<;"'\s][^;"\s]*$/;
+const FIGMA_URL =/^https:\/\/blobs\.figma\.com\/[\w./%+=~-]*$/;
 function figmaUpload(tree, extras, ctx) {
   if (!ctx.worktree || tree.kind !== "simple" || tree.words[0] !== "curl" || tree.env.length || tree.redirects.length || tree.hasBrace || tree.subs.length !== 1) return false;
   if (extras.length !== 2 || extras.some((x) => x.env.length || x.redirects.length || x.hasSubstitution || x.hasBrace || x.subs.length)) return false;
@@ -790,8 +791,11 @@ function figmaUpload(tree, extras, ctx) {
       if (v == null) return false;
       // The parser stands the one substitution for a marker word; the field is that marker and nothing else.
       if (/^x-amz-checksum-sha256=\$\([^()]*\)$/.test(v)) { if (!tree.subs[0].quoted || tree.single?.[i]) return false; checksum++; continue; }
+      // A plain form field (`-F 'Content-Type=application/octet-stream'`): curl reads a file only for a value that starts with
+      // `@` or `<`, and takes `;headers=@file` and quoting from `;` and `"`, so none of those may appear.
+      if (FIGMA_FIELD.test(v) && literal(i)) continue;
       const m = FIGMA_FILE.exec(v);
-      if (!m || !literal(i) || file !== null || !tmpFile(m[1] ?? m[2])) return false;
+      if (!m ||!literal(i) || file !== null || !tmpFile(m[1] ?? m[2])) return false;
       file = path.resolve(ctx.worktree, m[1] ?? m[2]);
       continue;
     }
