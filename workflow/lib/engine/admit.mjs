@@ -110,8 +110,14 @@ export function admit(job, ctx) {
   // keeps the model it started with, so a profile change affects new issues only) and is never swapped; without one,
   // the first available in the role's list wins. --force ignores quota, never a pause.
   const allowed = roleProviders(config, role);
-  const pauseOf = (t) => ctx.paused?.providers?.[t] ?? ctx.paused?.providers?.[parseTarget(t).provider] ?? null;
-  const pauseClears = (t) => Boolean(ctx.paused?.clears?.providers?.[ctx.paused?.providers?.[t] !== undefined ? t : parseTarget(t).provider]);
+  // Every pause that applies to a target: its own and its base provider's. All of them show in the reason, and the
+  // target clears by itself only when every one of them does (a maintainer's untimed pause beside a quota pause holds it).
+  const pausesOf = (t) => [...new Set([t, parseTarget(t).provider])].filter((k) => ctx.paused?.providers?.[k] !== undefined);
+  const pauseOf = (t) => {
+    const keys = pausesOf(t);
+    return keys.length ? keys.map((k) => (keys.length > 1 ? `${k}: ` : "") + ctx.paused.providers[k]).join("; ") : null;
+  };
+  const pauseClears = (t) => pausesOf(t).every((k) => ctx.paused?.clears?.providers?.[k]);
   const statusOf = (t) => {
     const status = ctx.providerStatus?.(t, { role, startWork: role === "implementer" && isNewWork(job) });
     return force && !status?.hard ? { available: true } : status ?? { available: true };
@@ -186,7 +192,10 @@ export function runtimeGates(store, { issue = null } = {}) {
       } else if (out.paused.all === null) [out.paused.all, out.paused.clears.all] = [why(e), clears(e)];
     }
     else if (e.kind === "pause") {
-      if (out.paused.providers[e.provider] === undefined) [out.paused.providers[e.provider], out.paused.clears.providers[e.provider]] = [why(e), clears(e)];
+      // Pauses of one provider stack (the engine's quota pause beside a maintainer's): all are named, and it clears only if all do.
+      const p = out.paused.providers;
+      out.paused.clears.providers[e.provider] = (p[e.provider] === undefined || out.paused.clears.providers[e.provider]) && clears(e);
+      p[e.provider] = p[e.provider] === undefined ? why(e) : `${p[e.provider]}; ${why(e)}`;
     }
     else if (e.kind === "hold") out.held.push({ issue: e.issue ?? null, pr: e.pr ?? null, reason: why(e) });
     else if (e.kind === "defer") {

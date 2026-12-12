@@ -204,6 +204,23 @@ test("admit: selfClearing is true only when every refusal clears by itself (quot
   assert.equal(admit(job, ctxOf()).selfClearing, false);
 });
 
+test("admit: a quota pause on a target beside a maintainer's untimed pause on its provider does not clear by itself (#543)", () => {
+  const job = { role: "reviewer", issue: 9, pr: 41 };
+  const entries = [
+    { kind: "pause", provider: "claude:opus", reason: "quota: 95%", by: "engine", until: "2026-12-12T09:30:00Z" },
+    { kind: "pause", provider: "claude", reason: "broken", by: "bob" },
+  ];
+  const gates = runtimeGates({ runtime: () => entries });
+  assert.equal(gates.paused.clears.providers.claude, false);
+  const d = admit({ ...job, provider: "claude:opus", pinned: true }, ctxOf({ paused: gates.paused }));
+  assert.equal(d.selfClearing, false);
+  assert.match(d.reasons.join(), /claude:opus: quota: 95%.*until 2026-12-12T09:30:00Z, by engine; claude: broken, by bob/);
+  // Two stacked pauses on one provider that both clear.
+  const both = runtimeGates({ runtime: () => [{ kind: "pause", provider: "claude", reason: "quota: 95%", by: "engine" }, { kind: "pause", provider: "claude", reason: "x", by: "bob", until: "2026-12-12T09:30:00Z" }] });
+  assert.equal(both.paused.clears.providers.claude, true);
+  assert.equal(admit(job, ctxOf({ paused: { ...both.paused, providers: { ...both.paused.providers, codex: "x until y, by a" }, clears: { ...both.paused.clears, providers: { ...both.paused.clears.providers, codex: true } } } })).selfClearing, true);
+});
+
 test("admit: runtimeGates records for each pause whether it clears by itself", () => {
   const entries = [
     { kind: "pause", provider: "claude", reason: "quota: 95%", by: "engine" },
