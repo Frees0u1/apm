@@ -23,7 +23,7 @@ export function useReduceMotion() {
 // running one first), so an interrupted press or a toggled panel never jumps back to its start.
 export const springTo = (v: Animated.Value, toValue: number, feel: Feel, done?: () => void) =>
   Animated.spring(v, { toValue, ...spring(feel), useNativeDriver }).start(done && (() => done()));
-const exitTo = (v: Animated.Value, toValue: number, feel: Feel, done?: () => void) =>
+export const exitTo = (v: Animated.Value, toValue: number, feel: Feel, done?: () => void) =>
   Animated.timing(v, { toValue, duration: exitMs(feel), easing: Easing.bezier(...EXIT_BEZIER), useNativeDriver }).start(({ finished }) => finished && done?.());
 
 // One Animated.Value, created once and kept for the component's life (a lazy useState initializer, so no ref is read in render).
