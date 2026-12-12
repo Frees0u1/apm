@@ -2,24 +2,24 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { TextInput, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Text, View } from "react-native";
-import { pausedWorkFor, workClose, workPause, workResume, type RuntimeEntry } from "../shared/contracts";
+import { runWorkControls, workClose, workPause, workResume, type RuntimeEntry } from "../shared/contracts";
 import type { Act } from "./Apm";
 import { Btn, InlineError, msg, Sheet, useUi } from "./kit";
 
 // The run sheet's controls for the run's issue: Resume when its work is paused, Pause while the run is live, and Close with a reason.
-export function RunWorkButtons({ repo, issue, live, runtime, a, toast, onClose }: {
-  repo: string; issue: number | null; live: boolean; runtime: RuntimeEntry[] | null; a: Act; toast: ToastApi; onClose(): void;
+export function RunWorkButtons({ repo, issue, state, runtime, a, toast, onClose }: {
+  repo: string; issue: number | null; state: string; runtime: RuntimeEntry[] | null; a: Act; toast: ToastApi; onClose(): void;
 }) {
   const pause = useRpc(workPause);
   const resume = useRpc(workResume);
   const [closing, setClosing] = useState<{ repo: string; issue: number } | null>(null);
-  const paused = issue !== null && pausedWorkFor(runtime, issue) !== null;
+  const controls = runWorkControls(runtime, issue ?? 0, state);
   const go = (what: typeof pause | typeof resume, n: number) => void a.act(`w:${n}`, () => what({ repo, issue: n })).then((ok) => ok && onClose());
   return (
     <>
-      {issue !== null && paused ? <Btn kind="secondary" label="Resume" a11y={`Resume #${issue}`} disabled={!!a.busy} onPress={() => go(resume, issue)} /> : null}
-      {issue !== null && !paused && live ? <Btn kind="quiet" label="Pause" a11y={`Pause #${issue}`} disabled={!!a.busy} onPress={() => go(pause, issue)} /> : null}
-      {issue !== null ? <Btn kind="quiet" label="Close" a11y={`Close #${issue}`} disabled={!!a.busy} onPress={() => setClosing({ repo, issue })} /> : null}
+      {issue !== null && controls.resume ? <Btn kind="secondary" label="Resume" a11y={`Resume #${issue}`} disabled={!!a.busy} onPress={() => go(resume, issue)} /> : null}
+      {issue !== null && controls.pause ? <Btn kind="quiet" label="Pause" a11y={`Pause #${issue}`} disabled={!!a.busy} onPress={() => go(pause, issue)} /> : null}
+      {issue !== null && controls.close ? <Btn kind="quiet" label="Close" a11y={`Close #${issue}`} disabled={!!a.busy} onPress={() => setClosing({ repo, issue })} /> : null}
       <CloseWorkDialog target={closing} onClose={() => setClosing(null)} onDone={(m) => { toast.show(m, { variant: "success" }); onClose(); }} />
     </>
   );

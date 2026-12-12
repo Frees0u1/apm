@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { acceptRefusal, newestPhase, blockerOf, bodyExcerpt, changesRequested, checksOf, cardVerdict, trustedLogins, verdictComment, verdictOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
-import { BLOCKED_TEMPLATE, activeImplementerRun, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, ISSUE_CARD_ACTIONS_ORDER, issuePrimaryAction, issueStage, linkedPrForIssue, moveRefusal, importLegacy, pausedLine, pausedWorkFor, workControls, markerRegex, settingsSchema, STALE_DESIGN, startWorkRefusal, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema, workingRunForIssue, type EngineStatus, type Inbox, type Pr, type RepoEngineSnapshot, type RunRow, type RuntimeEntry } from "../shared/contracts.ts";
+import { BLOCKED_TEMPLATE, activeImplementerRun, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, ISSUE_CARD_ACTIONS_ORDER, issuePrimaryAction, issueStage, linkedPrForIssue, moveRefusal, importLegacy, closingWorkFor, pausedLine, pausedWorkFor, runWorkControls, workControls, markerRegex, settingsSchema, STALE_DESIGN, startWorkRefusal, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema, workingRunForIssue, type EngineStatus, type Inbox, type Pr, type RepoEngineSnapshot, type RunRow, type RuntimeEntry } from "../shared/contracts.ts";
 import { alreadyRunningDescription, waitForRunAgent } from "../client/startWorkFlow.ts";
 import { parseLegacy } from "../server/config.ts";
 import { resolveWorkflow } from "../server/workflow.ts";
@@ -602,6 +602,20 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
   assert.equal(pausedWorkFor([{ ...pausedHold, expired: true }], 191), null);
   assert.deepEqual(issuePrimaryAction(issue("Blocked", { blocker }), K, engine({ runtime: [pausedHold] })), { kind: "resume", label: "Resume" });
   assert.deepEqual(issuePrimaryAction(issue("Blocked"), K, engine({ runtime: [pausedHold] })), { kind: "resume", label: "Resume" });
+  // A close that has not finished leaves its hold up, marked `closing`: no pause, no Resume, no controls.
+  const closingHold: RuntimeEntry = { ...pausedHold, reason: "superseded", closing: true };
+  assert.equal(pausedWorkFor([closingHold], 191), null);
+  assert.equal(closingWorkFor([closingHold], 191)?.reason, "superseded");
+  assert.equal(issuePrimaryAction(issue("Blocked", { blocker }), K, engine({ runtime: [closingHold] })), null);
+  assert.deepEqual(workControls(issue("Working"), K, engine({ runtime: [closingHold] })), { pause: false, resume: false, close: false });
+  assert.deepEqual(runWorkControls([closingHold], 191, "running"), { pause: false, resume: false, close: false });
+  assert.equal(pausedLine(closingHold, "2h"), "Closing, asked by alice 2h ago: superseded");
+  // The run sheet offers controls only for a run in flight (suspended counts) or for paused work, never for a finished run.
+  assert.deepEqual(runWorkControls([], 191, "running"), { pause: true, resume: false, close: true });
+  assert.deepEqual(runWorkControls([], 191, "suspended"), { pause: true, resume: false, close: true });
+  assert.deepEqual(runWorkControls([], 191, "recorded"), { pause: false, resume: false, close: false });
+  assert.deepEqual(runWorkControls([pausedHold], 191, "recorded"), { pause: false, resume: true, close: true });
+  assert.deepEqual(workControls(issue("Backlog"), K, engine({ runs: [{ ...liveRun, state: "suspended" }] })), { pause: true, resume: false, close: true });
   assert.equal(pausedLine(pausedHold, "2h"), "Paused by alice 2h ago: release freeze");
   assert.equal(pausedLine({ by: "alice" }, "2h"), "Paused by alice 2h ago");
   // Pause for work in flight, Resume for paused work, Close for any open kit issue, nothing outside the kit's workflow.

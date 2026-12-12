@@ -9,7 +9,7 @@ import { Animated, Pressable, Text, View } from "react-native";
 import {
   ago, apmView, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, needsAttention,
   MERGE_STAGE, mergeMeta, shortSha, overseerStart, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
-  eventText, LIVE_RUN_STATES, type RunDetail,
+  eventText, type RunDetail,
   runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type Narrative, type ProviderBlock, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry, type WatchFact,
 } from "../shared/contracts";
 import { RunningRing } from "./Agents";
@@ -811,7 +811,7 @@ function RunSheet(p: { repo: string; run: RunRow | null; runtime: RuntimeEntry[]
             {canCancel(r) ? (sure
               ? <Btn kind="danger" label="Cancel the run and archive its agent" a11y="Confirm cancel" disabled={!!p.a.busy} onPress={() => void p.a.act(r.run, () => cancel({ repo: p.repo, run: r.run })).then((ok) => ok && p.onClose())} />
               : <Btn kind="quiet" label="Cancel run" a11y={`Cancel ${runTitle(r)}`} onPress={() => setSure(true)} />) : null}
-            <RunWorkButtons repo={p.repo} issue={r.ref?.issue ?? null} live={(LIVE_RUN_STATES as readonly string[]).includes(r.state) || r.state === "suspended"} runtime={p.runtime} a={p.a} toast={p.toast} onClose={p.onClose} />
+            <RunWorkButtons repo={p.repo} issue={r.ref?.issue ?? null} state={r.state} runtime={p.runtime} a={p.a} toast={p.toast} onClose={p.onClose} />
           </View>
         </>
       ) : null}

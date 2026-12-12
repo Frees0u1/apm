@@ -181,7 +181,9 @@ function readPrFacts(gh, pr, branch) {
 
 async function close(engine, snap, req, { rateLimited }) {
   const { dir, config } = engine;
-  const entry = await holdAndStop(engine, snap, req);
+  const held = await holdAndStop(engine, snap, req);
+  // Marked so the board shows "Closing" with no Resume: a resume would replace the pending close request.
+  const entry = engine.store.updateRuntime(held.id, (cur) => ({ ...cur, closing: true })) ?? held;
   if (rateLimited) return false; // the hold is up and stops all work on the issue and PR
   const binding = readBinding(dir, req.issue);
   const why = `closed by ${req.by}: ${req.reason}`;
