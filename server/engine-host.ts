@@ -56,6 +56,8 @@ export const FORCED_REFRESH_MIN_MS = 60_000;
 // A signal delivery (an issue or PR closed, a CI run completed on main or a PR head) can clear a recorded wait, so its
 // refresh has this shorter limit. Only those deliveries are signals, which keeps the GraphQL spend bounded.
 export const SIGNAL_REFRESH_MIN_MS = 10_000;
+export const URGENT_MAX = 6;
+export const URGENT_WINDOW_MS = 5 * 60_000;
 
 export function createEngineHost(deps: EngineHostDeps) {
   const nudgeMs = deps.nudgeMs ?? 2_000;
@@ -63,10 +65,17 @@ export function createEngineHost(deps: EngineHostDeps) {
   const brokerMs = deps.brokerMs ?? 50;
   const brokering = new Map<string, { timer: unknown; again: boolean; running: boolean }>();
   const refreshMinMs = deps.refreshMinMs ?? FORCED_REFRESH_MIN_MS;
-  const repos = new Map<string, RepoState & { timer: unknown; again: boolean; refresh: boolean; urgent: boolean; recheckAt: number | null; lastForced: number | null; lastLoggedError: string | null; repeatCount: number }>();
+  const repos = new Map<string, RepoState & { timer: unknown; again: boolean; refresh: boolean; urgent: boolean; urgentAt: number[]; recheckAt: number | null; lastForced: number | null; lastLoggedError: string | null; repeatCount: number }>();
   const signalRefreshMinMs = deps.signalRefreshMinMs ?? SIGNAL_REFRESH_MIN_MS;
   // The least time since the last forced refresh before the next one: a signal delivery (urgent) has the shorter limit.
-  const limitOf = (r: { urgent: boolean }) => (r.urgent ? Math.min(signalRefreshMinMs, refreshMinMs) : refreshMinMs);
+  // A busy repository's CI would keep the short limit going all day, so only URGENT_MAX signal refreshes fit in any
+  // URGENT_WINDOW_MS; past that a signal waits the normal limit, which bounds the GraphQL spend to today's.
+  const urgentOk = (r: { urgentAt: number[] }) => {
+    const from = deps.now() - URGENT_WINDOW_MS;
+    r.urgentAt = r.urgentAt.filter((t) => t > from);
+    return r.urgentAt.length < URGENT_MAX;
+  };
+  const limitOf = (r: { urgent: boolean; urgentAt: number[] }) => (r.urgent && urgentOk(r) ? Math.min(signalRefreshMinMs, refreshMinMs) : refreshMinMs);
   let syncTimer: unknown = null;
   let stopped = true;
 
@@ -91,12 +100,16 @@ export function createEngineHost(deps: EngineHostDeps) {
     // rate-limit window stays pending: this tick uses the cache, and the tick at the window's end refreshes.
     const recheckDue = r.recheckAt !== null && deps.now() >= r.recheckAt;
     const forceRefresh = (r.refresh || recheckDue) && (r.lastForced === null || deps.now() - r.lastForced >= limitOf(r));
+    const wasUrgent = r.urgent;
     if (forceRefresh) {
+      if (wasUrgent) r.urgentAt.push(deps.now());
       r.refresh = false;
-      r.urgent = false;
       if (recheckDue) r.recheckAt = null;
+      // The re-read promised after a signal keeps the signal limit; urgent ends with the last read it covers.
+      r.urgent = wasUrgent && r.recheckAt !== null;
       r.lastForced = deps.now();
     }
+    let snapshotFailed = false;
     let interval = DEFAULT_INTERVAL_MS;
     try {
       r.checkout = await deps.checkoutOf(repo);
@@ -104,12 +117,19 @@ export function createEngineHost(deps: EngineHostDeps) {
       const maxAge = forceRefresh ? 0 : Math.max(0, deps.snapshotMaxAgeSec?.(repo) ?? 0);
       const res = await deps.tick(r.checkout, maxAge > 0 ? { snapshotMaxAgeSec: maxAge } : {});
       interval = Math.max(5, res.health?.intervalSeconds || 30) * 1000;
+      snapshotFailed = res.errors.some((e) => e.step === "snapshot" && !/^rate limited/.test(e.error));
       r.error = res.skipped ? null : res.errors.length ? res.errors.map((e) => `${e.step}: ${e.error}`).join("; ") : null;
       r.lastTick = deps.now();
     } catch (e) {
       r.error = (e as Error).message ?? String(e);
+      snapshotFailed = true;
     } finally {
       r.running = false;
+    }
+    // A forced read that failed (not a rate limit, which the engine backs off by itself) is asked for again.
+    if (forceRefresh && snapshotFailed) {
+      r.refresh = true;
+      r.urgent = r.urgent || wasUrgent;
     }
     if (r.error) {
       if (r.error === r.lastLoggedError) {
@@ -155,7 +175,7 @@ export function createEngineHost(deps: EngineHostDeps) {
     }
     for (const repo of list) {
       if (repos.has(repo)) continue;
-      const r = { repo, checkout: null, running: false, lastTick: null, error: null, nextAt: null, timer: null, again: false, refresh: true, urgent: false, recheckAt: null, lastForced: null as number | null, lastLoggedError: null as string | null, repeatCount: 0 };
+      const r = { repo, checkout: null, running: false, lastTick: null, error: null, nextAt: null, timer: null, again: false, refresh: true, urgent: false, urgentAt: [], recheckAt: null, lastForced: null as number | null, lastLoggedError: null as string | null, repeatCount: 0 };
       repos.set(repo, r);
       schedule(r, 0);
     }

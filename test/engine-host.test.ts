@@ -217,6 +217,70 @@ test("engine host: a signal nudge refreshes after the shorter limit; a plain one
   host.stop();
 });
 
+function signalHost(opts: { fail?: () => HostTick | null } = {}) {
+  const clock = fakeClock();
+  const calls: string[] = [];
+  const host = createEngineHost({
+    repos: async () => ["acme/a"],
+    checkoutOf: async (repo) => `/src/${repo}`,
+    tick: async (_checkout, o) => {
+      calls.push(`${clock.now()}:${o?.snapshotMaxAgeSec ?? 0}`);
+      return opts.fail?.() ?? ok(30);
+    },
+    snapshotMaxAgeSec: () => 600,
+    setTimer: clock.setTimer, clearTimer: clock.clearTimer, now: clock.now, log: () => {},
+    nudgeMs: 2_000, syncMs: 6_000_000, refreshMinMs: 60_000, signalRefreshMinMs: 10_000,
+  });
+  return { host, clock, calls };
+}
+
+test("engine host: the re-read after a signal keeps the signal limit (#634)", async () => {
+  const { host, clock, calls } = signalHost();
+  await host.start();
+  await clock.advance(0);
+  await clock.advance(20_000);
+  calls.splice(0);
+  host.nudge("acme/a", { refreshGithub: true, signal: true });
+  await clock.advance(30_000);
+  // The nudged tick refreshes at 22 s; its re-read is due 10 s after the delivery and comes at 32 s, not a minute after 22 s.
+  assert.deepEqual(calls.filter((c) => c.endsWith(":0")).map((c) => c.split(":")[0]), ["22000", "32000"]);
+  host.stop();
+});
+
+test("engine host: a forced read whose snapshot failed is asked for again, and a rate limit is not (#634)", async () => {
+  let mode: "snapshot" | "rate" | "ok" = "snapshot";
+  const { host, clock, calls } = signalHost({
+    fail: () => (mode === "ok" ? null : { errors: [{ step: "snapshot", error: mode === "rate" ? "rate limited until 2099" : "GraphQL 502" }], health: { intervalSeconds: 30 } }),
+  });
+  await host.start();
+  await clock.advance(0); // first tick refreshes and fails
+  mode = "ok";
+  await clock.advance(60_000);
+  assert.ok(calls.filter((c) => c.endsWith(":0")).length >= 2, "the failed first read is repeated");
+  host.stop();
+  const rate = signalHost({ fail: () => ({ errors: [{ step: "snapshot", error: "rate limited until 2099" }], health: { intervalSeconds: 30 } }) });
+  await rate.host.start();
+  await rate.clock.advance(0);
+  await rate.clock.advance(50_000);
+  assert.equal(rate.calls.filter((c) => c.endsWith(":0")).length, 1, "a rate limit is the engine's own back-off");
+  rate.host.stop();
+});
+
+test("engine host: only a few signal refreshes get the short limit in a window (#634)", async () => {
+  const { host, clock, calls } = signalHost();
+  await host.start();
+  await clock.advance(0);
+  calls.splice(0);
+  // A CI storm: a signal every 11 s for 5 minutes. The short limit serves at most URGENT_MAX of them; the rest wait the minute.
+  for (let i = 0; i < 27; i++) {
+    host.nudge("acme/a", { refreshGithub: true, signal: true });
+    await clock.advance(11_000);
+  }
+  const fresh = calls.filter((c) => c.endsWith(":0")).length;
+  assert.ok(fresh < 27 / 2, `${fresh} refreshes in 5 min is bounded`);
+  host.stop();
+});
+
 test("engine host: a stop while the settings are read adds no repository", async () => {
   const clock = fakeClock();
   let answer: (r: string[]) => void = () => {};
