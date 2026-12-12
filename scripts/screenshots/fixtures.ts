@@ -2,6 +2,7 @@
 // cannot drift from what the server sends.
 import { acceptDesign, approvePr, boardIssues, boardPrs, prSummary, selfApprovePr, configGet, DEFAULT_STATES, DEFAULT_WORKFLOW, engineStatusSchema, inboxSchema, legacyConfig, listRepos, repoFormats, repoWorkflows, requestProviders, runsFeedSchema, runtimeFeedSchema, settingsSchema, webhookStatus, whoami } from "../../shared/contracts.ts";
 import { statsCheckouts } from "../../shared/stats.ts";
+import { inboxItems } from "../../shared/panel.ts";
 
 export const REPO = "acme/widgets";
 const at = "2026-12-11T01:00:00Z";
@@ -97,6 +98,29 @@ const mergeQueue = {
   merged: [{ pr: 58, issue: 580, sha: "5b7c129aa", at: ago(3 * minute) }],
 };
 const providers = [{ name: "claude", allowed: true, running: [], pause: null, quota: { error: null, windows: [{ name: "5h", usedPercent: 41, resetsAt: null }] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } }];
+const inbox = inboxSchema.parse(scenario === "quiet" ? {
+  repo: REPO, permissions: [], error: null, decisions: [], noVerdict: [], toApprove: [], mergeQueue: null,
+} : {
+  repo: REPO, permissions: [], error: null,
+  decisions: [{
+    id: "d-7", kind: "ask", question: "The plan says to rename the export, but two callers outside the repo import it. Rename anyway or keep an alias?",
+    facts: null, ref: { issue: 72, pr: null }, run: "r1", agentId: "a1", at: ago(6 * minute), maintainerOnly: true, context: { role: "implementer" },
+    options: [
+      { id: "alias", label: "Keep an alias", effect: "the old name stays as an alias and the worker goes on" },
+      { id: "reply", label: "Reply", needsNote: true, effect: "your answer (the note) is posted on the issue and the worker goes on with it" },
+      { id: "drop", label: "Give up", effect: "the work is given up: its runs stop, its PR closes and the issue goes back to Triage" },
+    ],
+    recommendation: { option: "alias", why: "the two outside callers keep working", by: "implementer", at: ago(6 * minute) },
+  }, {
+    id: "d-8", kind: "stalled", question: "The implementer on #71 stopped without a report.",
+    facts: { original: "claude/sonnet", proposed: "claude/sonnet", quota: "claude available", failure: { summary: "tests would not start", error: "Process exited with code 1", run: "r3", report: "https://github.com/acme/widgets/issues/71#issuecomment-1" } }, ref: { issue: 71, pr: null }, run: "r3", agentId: null, at: ago(20 * minute), maintainerOnly: false,
+    options: [{ id: "retry", label: "Retry", effect: "starts the work again" }, { id: "hold", label: "Hold", effect: "leaves it until you resume it" }], recommendation: null,
+  }],
+  noVerdict: [{ pr: 66, issue: 660, title: "Change 66", since: ago(10 * minute) }],
+  // The base client still reads this field when the screenshot runner uses --ref.
+  toApprove: [{ pr: 67, title: "Docs: clarify reviewer access", head: "abc6700" }],
+  mergeQueue,
+});
 const apmEvents = {
   "apm.engine.status": engineStatusSchema.parse({
     repo: REPO, at: ago(0), host: { checkout: "/src/widgets", running: true, lastTick: Date.now() - 12_000, error: null }, error: null,
@@ -106,29 +130,9 @@ const apmEvents = {
       preflight: { at: ago(minute), failed: [] }, profile: { name: "claude-only", overrides: 0 }, providers,
       capacity: [{ role: "implementer", active: 1, max: 2 }, { role: "verifier", active: 0, max: 1 }], attention: 1, queue: 0, promotions: [], relays: [{ at: ago(8 * minute), issue: 98, relayedBy: "maintainer:ann", origin: "maintainer", text: "Use the shared helper instead of a new parser" }], narrative: null, watch: { at: null, digest: null, facts: [] }, models: [],
     },
-    pauses: [], overrides: [], openDecisions: 0, counts: { runs: 1, waits: 3 },
+    pauses: [], overrides: [], openDecisions: 0, counts: { runs: 1, waits: inboxItems(inbox).length },
   }),
-  "apm.inbox": inboxSchema.parse({
-    repo: REPO, permissions: [], error: null,
-    decisions: [{
-      id: "d-7", kind: "ask", question: "The plan says to rename the export, but two callers outside the repo import it. Rename anyway or keep an alias?",
-      facts: null, ref: { issue: 72, pr: null }, run: "r1", agentId: "a1", at: ago(6 * minute), maintainerOnly: true, context: { role: "implementer" },
-      options: [
-        { id: "alias", label: "Keep an alias", effect: "the old name stays as an alias and the worker goes on" },
-        { id: "reply", label: "Reply", needsNote: true, effect: "your answer (the note) is posted on the issue and the worker goes on with it" },
-        { id: "drop", label: "Give up", effect: "the work is given up: its runs stop, its PR closes and the issue goes back to Triage" },
-      ],
-      recommendation: { option: "alias", why: "the two outside callers keep working", by: "implementer", at: ago(6 * minute) },
-    }, {
-      id: "d-8", kind: "stalled", question: "The implementer on #71 stopped without a report.",
-      facts: { original: "claude/sonnet", proposed: "claude/sonnet", quota: "claude available", failure: { summary: "tests would not start", error: "Process exited with code 1", run: "r3", report: "https://github.com/acme/widgets/issues/71#issuecomment-1" } }, ref: { issue: 71, pr: null }, run: "r3", agentId: null, at: ago(20 * minute), maintainerOnly: false,
-      options: [{ id: "retry", label: "Retry", effect: "starts the work again" }, { id: "hold", label: "Hold", effect: "leaves it until you resume it" }], recommendation: null,
-    }],
-    noVerdict: [{ pr: 66, issue: 660, title: "Change 66", since: ago(10 * minute) }],
-    // The base client still reads this field when the screenshot runner uses --ref.
-    toApprove: [{ pr: 67, title: "Docs: clarify reviewer access", head: "abc6700" }],
-    mergeQueue,
-  }),
+  "apm.inbox": inbox,
   "apm.runs": runsFeedSchema.parse({
     repo: REPO, error: null,
     queued: [
@@ -174,4 +178,4 @@ export const fixtureFor = (method: string): unknown => {
   return out[method];
 };
 // What a subscription pushes once on subscribing; undefined for the ones the screenshots leave quiet.
-export const eventFor = (name: string): unknown => (scenario === "quiet" && name === "apm.inbox" ? { ...(apmEvents[name] as object), noVerdict: [], toApprove: [], mergeQueue: null } : apmEvents[name]);
+export const eventFor = (name: string): unknown => apmEvents[name];
