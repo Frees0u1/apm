@@ -256,7 +256,7 @@ export function prLabel(gh, pr, want, config) {
 // Moves an issue to one state label and drops its other state labels (setState adds first, so it is never left without).
 export function issueState(gh, issue, to) {
   if (!STATES.includes(to)) throw new Error(`Use one of ${STATES.join(", ")}`);
-  gh.setState(issue, STATES, to); // lifecycle: cli-issue-state, cli-issue-state-handover, cli-issue-state-block
+  gh.setState(issue, STATES, to); // lifecycle: cli-issue-state, cli-issue-state-handover, cli-issue-state-ready, cli-issue-state-reject, cli-issue-state-block
   return names(gh.json("api", `repos/{owner}/{repo}/issues/${issue}`)).join(", ");
 }
 

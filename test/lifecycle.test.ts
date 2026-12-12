@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BOARD_TRANSITIONS, canMove, DEFAULT_STATES } from "../shared/contracts.ts";
@@ -55,6 +56,13 @@ test("every setState on STATES carries a tag naming a declared move, and every m
   assert.deepEqual(Object.keys(ENGINE_MOVES).filter((id) => !tagged.has(id)), []);
 });
 
+test("the call-site scan sees a call with STATES after a nested paren or on the next line", () => {
+  const dir = mkdtempSync(join(tmpdir(), "lifecycle-"));
+  mkdirSync(join(dir, "workflow", "lib"), { recursive: true });
+  writeFileSync(join(dir, "workflow", "lib", "x.mjs"), "gh.setState(Number(sub), STATES, to);\ngh.setState(n,\n  STATES, to);\ngh.setState(n, sizes, label);\n");
+  assert.deepEqual(scanCallSites(dir).untagged.map((u: { line: number }) => u.line), [1, 2]);
+});
+
 test("the board's canMove agrees with its exported table", () => {
   for (const [from, tos] of Object.entries(BOARD_TRANSITIONS)) for (const to of tos) assert.ok(canMove(from || null, to, DEFAULT_STATES), `${from} -> ${to}`);
 });
@@ -63,6 +71,6 @@ test("the chart marks each edge", () => {
   const out = chart(spec, code, exceptions);
   assert.match(out, /^stateDiagram-v2\n/);
   assert.match(out, /Backlog --> PendingPick: both/);
-  assert.match(out, /PendingReview --> Triage: code \(board step\)/);
+  assert.match(out, /PendingDesign --> Blocked: code \(board step\)/);
   assert.match(chart([...spec, ["Backlog", "Working"]], code, exceptions), /Backlog --> Working: spec only/);
 });

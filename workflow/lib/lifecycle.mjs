@@ -19,9 +19,10 @@ export const ENGINE_MOVES = {
     note: "apm-flow issue-state accepts any move; these are the ones the skills make (the rest are listed under their own entries)",
   },
   "cli-issue-state-handover": { from: ["Working"], to: ["PendingReview", "PendingDesign"], note: "apm-flow issue-state at a handover" },
+  "cli-issue-state-ready": { from: ["Backlog", "Triage"], to: ["PendingPick"], note: "apm-flow issue-state, a maintainer or the overseer hands work to an agent" },
+  "cli-issue-state-reject": { from: ["PendingReview", "Working"], to: ["Triage"], note: "apm-flow issue-state after /reject" },
   "cli-issue-state-block": { from: [ANY], to: ["Blocked"], note: "apm-flow issue-state, the maintainer's manual block" },
   "cli-pr-label": { pr: true, note: "apm-flow pr-label" },
-  handback: { from: ["Working"], to: ["PendingReview", "PendingDesign", "Blocked", START], note: "the state after an implementer's report (stateAfter)" },
   "planner-unblock": { from: ["Blocked"], to: ["PendingPick"], note: "a plan arrives on a Blocked issue" },
   "report-block": { from: [ANY], to: ["Blocked"], note: "a needs-user or failed report" },
   "ask-restore": {
@@ -29,7 +30,10 @@ export const ENGINE_MOVES = {
     note: "an answered ask card: the prior state, PendingReview for a PR, else board.unblockTo",
   },
   "quota-restore": { from: ["Blocked"], to: ["Working", "PendingDesign", "PendingReview"], note: "a quota block lifted" },
-  drop: { from: ["Working", "Blocked"], to: ["Triage"], note: "a drop answer" },
+  drop: {
+    from: ["Backlog", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked"], to: ["Triage"],
+    note: "a drop answer on a stalled run: any state an issue with a run can be in",
+  },
   "work-pause": { from: [ANY], to: ["Blocked"], note: "apm-flow work pause" },
   "work-resume": { from: ["Blocked"], to: ["PendingReview", "PendingPick"], note: "apm-flow work resume" },
   "work-close": { from: [ANY], to: [START], note: "apm-flow work close" },
@@ -125,7 +129,9 @@ export function scanCallSites(root) {
         lines.forEach((line, i) => {
           const tag = /\/\/ lifecycle: ([\w-]+(?:, [\w-]+)*)/.exec(line);
           if (tag) for (const id of tag[1].split(", ")) tags.push({ id, file: p, line: i + 1 });
-          if (/\bsetState\([^)]*\bSTATES\b/.test(line) && !/\/\/ lifecycle: /.test(line) && !/\/\/ lifecycle: /.test(lines[i - 1] ?? "")) untagged.push({ file: p, line: i + 1 });
+          // A call may break across lines: STATES counts on the call's line or the next one.
+          const call = /\bsetState\(/.test(line) && /\bSTATES\b/.test(`${line} ${lines[i + 1] ?? ""}`);
+          if (call && !/\/\/ lifecycle: /.test(line) && !/\/\/ lifecycle: /.test(lines[i - 1] ?? "")) untagged.push({ file: p, line: i + 1 });
         });
       }
     }

@@ -44,12 +44,16 @@ stateDiagram-v2
   Blocked --> PendingDesign: answered ask or quota block lifted, draft PR open
   Blocked --> PendingReview: answered ask, quota block lifted, or work resumed
   Working --> Triage: dropped (a drop answer, /reject)
+  Backlog --> Triage: dropped
+  PendingPick --> Triage: dropped
+  PendingDesign --> Triage: dropped
+  PendingReview --> Triage: dropped, or /reject
   Blocked --> Triage: dropped
   PendingReview --> [*]: approved, merged, verified, closed
   Triage --> [*]: recovered, closed
   Backlog --> [*]: closed (work close)
   PendingPick --> [*]: closed (work close)
-  Working --> [*]: closed (work close, hand-back done)
+  Working --> [*]: closed (work close)
   PendingDesign --> [*]: closed (work close)
   Blocked --> [*]: closed (work close, tracker closed)
 ```

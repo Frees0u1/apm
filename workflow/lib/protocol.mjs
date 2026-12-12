@@ -337,7 +337,7 @@ export function agyEffortProblem(provider) {
   };
 }
 
-// The state an issue ends in after a work-issue run (null: closed, no state). // lifecycle: handback
+// The state an issue ends in after a work-issue run (null: closed, no state).
 export const stateAfter = (result) =>
   result === "done" ? null : { "awaiting-approval": "PendingReview", split: "PendingReview", "design-review": "PendingDesign" }[result] || "Blocked";
 
