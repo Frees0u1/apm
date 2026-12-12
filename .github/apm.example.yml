@@ -73,6 +73,17 @@ verification:
       (`npm run screenshots -- --out .apm/tmp/after`; it renders the real client in Chrome on fixture data, wide and
       phone, light and dark; `--views tasks,reviews,apm,stats`, `--sizes`, `--themes` narrow it)
     command: npm run screenshots
+  - paths:
+      - workflow/lib/permissions.mjs
+      - workflow/lib/policy.mjs
+      - workflow/lib/rules.mjs
+      - workflow/lib/providers/**
+    artifact: the diff of the compiled permission policy (every role, every
+      provider), base against tree, pasted or attached in the PR body. Before
+      comes from the base (`npm run policy-diff -- --ref origin/main --out
+      .apm/tmp/policy`), After from the tree; `policy.diff` in the output
+      directory is the artifact
+    command: npm run policy-diff
   - paths: ["workflow/spec/states.md", "shared/contracts.ts", "workflow/lib/lifecycle.mjs"]
     artifact: >-
       the regenerated lifecycle chart (`npm run state-chart`), pasted in a mermaid block in the PR body: every edge
