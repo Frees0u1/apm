@@ -37,11 +37,6 @@ for (const [kind, make] of Object.entries(backends)) {
     // The record handed to fn and the one returned are copies.
     s.runs.update("r1", (r) => { r.note = "mutated"; return null; });
     assert.equal(s.runs.get("r1").note, "one");
-    // While another holder has the run's lock, update refuses rather than writing without it.
-    s.runs.update("r1", () => {
-      assert.throws(() => s.runs.update("r1", (x) => x), (e) => e.code === "BUSY");
-      return null;
-    });
   });
 
   test(`state/${kind}: runs list, live and since`, (t) => {
@@ -126,13 +121,45 @@ for (const [kind, make] of Object.entries(backends)) {
     assert.equal(s.reviews.get(5).pr, 5);
   });
 
-  test(`state/${kind}: a named lock runs the function, releases on a throw and refuses a second holder`, (t) => {
+  test(`state/${kind}: a named lock runs the function, releases on a throw and is re-entrant in one call stack`, (t) => {
     const s = make(t);
     assert.equal(s.lock("x", () => 42), 42);
     assert.throws(() => s.lock("x", () => { throw new Error("boom"); }), /boom/);
-    assert.equal(s.lock("x", () => "again"), "again");
-    s.lock("x", () => assert.throws(() => s.lock("x", () => null), (e) => e.code === "BUSY"));
+    assert.equal(s.lock("x", () => s.lock("x", () => "nested")), "nested");
     assert.equal(s.lock("y", () => s.lock("x", () => "other names nest")), "other names nest");
+  });
+
+  test(`state/${kind}: a caller can hold a record's lock by name and use its accessor inside`, (t) => {
+    const s = make(t);
+    s.lock("queue", () => s.queue.update(() => ({ v: 1, jobs: [1] })));
+    s.lock("health", () => s.health.set({ ok: true }));
+    s.lock("seen", () => s.doc("seen").update(() => ({ a: 1 })));
+    s.lock("signals", () => s.signals.put({ key: "ready:planner", kind: "ready" }, T0));
+    s.lock("decisions", () => s.decisions.put({ id: "d-1", seq: 1, status: "open" }));
+    s.runs.create(newRun({ issue: 1, role: "planner", run: "R.1" }, T0));
+    s.lock("runs.R%2E1", () => s.runs.update("R.1", (r) => ({ ...r, note: "n" })));
+    s.lock("implementers.7", () => s.bindings.set(7, { v: 1, issue: 7 }));
+    assert.equal(s.queue.get().jobs[0], 1);
+    assert.equal(s.runs.get("R.1").note, "n");
+    assert.equal(s.bindings.get(7).issue, 7);
+  });
+
+  test(`state/${kind}: decisions.update reads, checks and writes in one step`, (t) => {
+    const s = make(t);
+    s.decisions.put({ id: "d-1", seq: 1, status: "open" });
+    const answer = (by) => s.decisions.update("d-1", (d) => (d.status === "open" ? { ...d, status: "answered", by } : undefined));
+    assert.equal(answer("overseer").by, "overseer");
+    assert.equal(answer("maintainer").by, "overseer");
+    assert.equal(s.decisions.update("nope", (d) => (d ? d : undefined)), null);
+  });
+
+  test(`state/${kind}: signals.remove keeps a signal the predicate refuses on its current record`, (t) => {
+    const s = make(t);
+    s.signals.put({ key: "a", kind: "ready" }, T0);
+    s.signals.put({ key: "b", kind: "ready" }, T0);
+    s.signals.ack(["a"], "x", T0);
+    assert.deepEqual(s.signals.remove(["a", "b"], (sig) => Boolean(sig.ack)), ["a"]);
+    assert.deepEqual(s.signals.all().map((x) => x.key), ["b"]);
   });
 
   test(`state/${kind}: runtime is the engine store`, (t) => {
@@ -144,7 +171,7 @@ for (const [kind, make] of Object.entries(backends)) {
 // What only the files backend can show: it reads and writes the files today's modules use.
 test("state/files: it shares its files and locks with the existing modules", (t) => {
   const dir = tmp(t);
-  const s = filesState(dir);
+  const s = filesState(dir, { lockTries: 1 });
   s.runs.create(newRun({ issue: 1, role: "planner", run: "R.1" }, T0));
   assert.equal(readRun(dir, "R.1").run, "R.1");
   assert.equal(listRuns(dir).length, 1);

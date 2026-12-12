@@ -5,18 +5,17 @@
 // Primitives a backend gives:
 //   get(space, key) -> value | null        put(space, key, value)        del(space, key)
 //   all(space) -> [value]                  (every record of a keyed space, unordered)
-//   guard(space, key, fn)                  runs fn under the lock of that record (throws BUSY when it stays held)
-//   named(name, fn)                        runs fn under a named lock
+//   named(name, fn)                        runs fn under a named lock (throws BUSY when another process holds it)
 //   append(event, now) -> event            read({ since, run, kind }) -> [event]   (events, oldest first)
 // Spaces: "runs", "signals", "decisions", the keyed documents (KEYED) and the single documents (SINGLE, key null).
 import { ACTIVE_STATES, OWNING_STATES } from "../runs.mjs";
 import { SIGNAL_KINDS, validKey } from "../signals.mjs";
+import { fileKey } from "../store.mjs";
 
 export const SINGLE = ["stalls", "merges", "queue", "snapshot", "health", "drops", "works", "watch", "narrative", "usage", "quota-rejections", "preflight", "seen", "cleanup", "merge-lock"];
 export const KEYED = ["implementers", "reviews"];
 
 export const clone = (v) => (v === undefined ? v : structuredClone(v));
-export const busy = (name) => Object.assign(new Error(`${name} is held by another apm-flow; try again`), { code: "BUSY" });
 const toMs = (t) => (typeof t === "number" ? t : Date.parse(t));
 const err = (message, code) => Object.assign(new Error(message), { code });
 
@@ -40,35 +39,52 @@ function planSignal(old, sig, now) {
 
 // A document: one record, read, replaced or removed under its lock. update(fn): fn(current | null) returns the next value;
 // undefined writes nothing; a throw leaves the record as it was.
-function docOf(p, space, key = null) {
+function docOf(p, guard, space, key = null) {
   const get = (fallback = null) => clone(p.get(space, key)) ?? fallback;
   return {
     get,
-    set: (value) => p.guard(space, key, () => {
+    set: (value) => guard(space, key, () => {
       p.put(space, key, clone(value));
       return value;
     }),
-    update: (fn) => p.guard(space, key, () => {
+    update: (fn) => guard(space, key, () => {
       const cur = get(null);
       const next = fn(cur);
       if (next === undefined) return cur;
       p.put(space, key, clone(next));
       return next;
     }),
-    delete: () => p.guard(space, key, () => p.del(space, key)),
+    delete: () => guard(space, key, () => p.del(space, key)),
   };
 }
 
+// The lock of a record: the space's own name for a single document, signals and decisions (`queue`, `signals`), else the
+// space and the encoded key (`runs.<run>`, `implementers.<issue>`). state.lock(name) and the accessors share these names.
+const lockName = (space, key) => (key == null ? space : `${space}.${fileKey(key)}`);
+
 export function buildState(p, { store = null, now = () => Date.now() } = {}) {
+  // Locks are re-entrant within one call stack (state code is synchronous), so a caller can hold state.lock(name) and
+  // call the accessor of the same record inside it; another process still sees the lock held.
+  const held = new Set();
+  const lock = (name, fn) => {
+    if (held.has(name)) return fn();
+    held.add(name);
+    try {
+      return p.named(name, fn);
+    } finally {
+      held.delete(name);
+    }
+  };
+  const guard = (space, key, fn) => lock(lockName(space, key), fn);
   const runs = {
     get: (id) => clone(p.get("runs", id)),
-    create: (record) => p.guard("runs", record.run, () => {
+    create: (record) => guard("runs", record.run, () => {
       if (p.get("runs", record.run)) throw err(`run ${record.run} already exists`, "EXISTS");
       p.put("runs", record.run, clone(record));
       return record;
     }),
     // fn(record) returns the next record, or null/undefined to write nothing.
-    update: (id, fn) => p.guard("runs", id, () => {
+    update: (id, fn) => guard("runs", id, () => {
       const cur = clone(p.get("runs", id));
       if (!cur) throw err(`no run ${id}`, "NO_RUN");
       const next = fn(cur);
@@ -88,7 +104,7 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
   };
 
   const signals = {
-    put: (sig, at = now()) => p.named("signals", () => {
+    put: (sig, at = now()) => lock("signals", () => {
       const r = planSignal(p.get("signals", sig.key), sig, at);
       if (r.write) p.put("signals", sig.key, r.signal);
       return { added: r.added, reopened: r.reopened, signal: clone(r.signal) };
@@ -96,7 +112,7 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
     all: () => p.all("signals").map(clone).sort((a, b) => String(a.at).localeCompare(String(b.at)) || a.key.localeCompare(b.key)),
     pending: () => signals.all().filter((s) => !s.ack),
     // Acking twice keeps the first ack.
-    ack: (keys, by = null, at = now()) => p.named("signals", () => {
+    ack: (keys, by = null, at = now()) => lock("signals", () => {
       const acked = [];
       const missing = [];
       for (const key of keys) {
@@ -109,25 +125,40 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
       }
       return { acked, missing };
     }),
-    remove: (keys) => p.named("signals", () => keys.filter((key) => (p.get("signals", key) ? (p.del("signals", key), true) : false))),
+    // Removes the keys that exist and, when `only` is given, whose current record it accepts: it is evaluated inside the
+    // lock, so a signal re-opened since the caller read it is kept. Returns the removed keys.
+    remove: (keys, only = null) => lock("signals", () => keys.filter((key) => {
+      const s = p.get("signals", key);
+      if (!s || (only && !only(clone(s)))) return false;
+      p.del("signals", key);
+      return true;
+    })),
   };
 
   const decisions = {
     get: (id) => clone(p.get("decisions", id)),
-    put: (d) => p.named("decisions", () => {
+    put: (d) => lock("decisions", () => {
       p.put("decisions", d.id, clone(d));
       return d;
+    }),
+    // fn(decision | null) returns the next record, or undefined to write nothing; read, check and write run under the lock.
+    update: (id, fn) => lock("decisions", () => {
+      const cur = clone(p.get("decisions", id));
+      const next = fn(cur);
+      if (next === undefined) return cur;
+      p.put("decisions", id, clone(next));
+      return next;
     }),
     all: () => p.all("decisions").map(clone).sort((a, b) => a.seq - b.seq),
     open: () => decisions.all().filter((d) => d.status === "open"),
   };
 
-  const single = (name) => docOf(p, name);
+  const single = (name) => docOf(p, guard, name);
   const keyed = (name) => ({
-    get: (key, fallback = null) => docOf(p, name, key).get(fallback),
-    update: (key, fn) => docOf(p, name, key).update(fn),
-    set: (key, value) => docOf(p, name, key).set(value),
-    remove: (key) => docOf(p, name, key).delete(),
+    get: (key, fallback = null) => docOf(p, guard, name, key).get(fallback),
+    update: (key, fn) => docOf(p, guard, name, key).update(fn),
+    set: (key, value) => docOf(p, guard, name, key).set(value),
+    remove: (key) => docOf(p, guard, name, key).delete(),
     list: () => p.all(name).map(clone),
   });
 
@@ -146,6 +177,6 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
       if (!SINGLE.includes(name)) throw new Error(`no state document "${name}"; one of ${SINGLE.join(", ")}`);
       return single(name);
     },
-    lock: (name, fn) => p.named(name, fn),
+    lock: (name, fn) => lock(name, fn),
   };
 }
