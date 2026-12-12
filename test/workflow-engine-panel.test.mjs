@@ -13,6 +13,7 @@ import { recommend, requestDecision } from "../workflow/lib/engine/decisions.mjs
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { USAGE, usageProviderStatus } from "../workflow/lib/engine/quota.mjs";
 import { answerPermission, brokerRequests } from "../workflow/lib/engine/permissions.mjs";
+import { allSignals, permissionKey } from "../workflow/lib/engine/signals.mjs";
 import { createRun, newRun, readRun, transition, updateRun } from "../workflow/lib/engine/runs.mjs";
 import { formatPromotion, recentPromotions } from "../workflow/lib/engine/cli.mjs";
 import { appendEvent, readEvents, writeJson } from "../workflow/lib/engine/store.mjs";
@@ -65,6 +66,19 @@ test("panel: a pending request is a Waits-on-you item; Always allow writes a gra
   await answerPermission(engine, r.run, "req-2", "deny", { by: "alice", backend });
   assert.equal(backend.sent.at(-1).response.behavior, "deny");
   assert.match(backend.sent.at(-1).response.message, /alice/);
+});
+
+test("panel: a pending request whose permission signal expired is queued again on the next broker pass (#637)", async (t) => {
+  const { dir, backend, engine, start } = setup(t);
+  const r = start({ issue: 98, role: "implementer" });
+  backend.ask(r.run, bash("npm view puppeteer version", "req-1"));
+  const pass = () => brokerRequests(engine, readRun(dir, r.run), backend.status(readRun(dir, r.run).backend), backend);
+  await pass();
+  const key = permissionKey(r.run, "req-1");
+  assert.ok(allSignals(dir).some((s) => s.key === key));
+  fs.rmSync(path.join(dir, "signals"), { recursive: true, force: true });
+  await pass();
+  assert.ok(allSignals(dir).some((s) => s.key === key));
 });
 
 test("panel: Always allow on a script-like command answers once and writes no grant (#356)", async (t) => {

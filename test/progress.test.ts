@@ -37,9 +37,12 @@ test("progress: a waiting reviewer holds the verifier and says how to skip; none
 });
 
 test("progress: a recorded wait says what it waits on, before standby", () => {
-  const main = progressOf({ binding: { handovers: 1, wait: { on: "main-green" } } })!;
-  assert.equal(main.implementer, "waiting on main CI");
-  assert.match(progressDetail(main), /Implementer: waiting on main CI/);
-  assert.equal(progressOf({ binding: { wait: { on: "pr-merged", pr: 623 } } })!.implementer, "waiting on #623");
-  assert.equal(progressOf({ binding: { wait: { on: "issue-closed", issue: 5 } } })!.implementer, "waiting on #5");
+  const main = progressOf({ binding: { handovers: 1, wait: { signal: "main-green", target: null } } })!;
+  assert.equal(main.implementer, "waiting on main-green");
+  assert.match(progressDetail(main), /Implementer: waiting on main-green/);
+  assert.equal(progressOf({ binding: { wait: { signal: "pr-merged", target: 623 } } })!.implementer, "waiting on pr-merged #623");
+  assert.equal(progressOf({ binding: { wait: { signal: "pr-ci-finished", target: 9 } } })!.implementer, "waiting on pr-ci-finished #9");
+  // An old-shape record reads the same.
+  assert.equal(progressOf({ binding: { wait: { on: "issue-closed", issue: 5 } } })!.implementer, "waiting on issue-closed #5");
+  assert.equal(progressOf({ binding: { wait: { on: "main-green" } } })!.implementer, "waiting on main-green");
 });

@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { ignore } from "../../shared/ignore.mjs";
 import path from "node:path";
 import { openDecisions } from "./engine/decisions.mjs";
-import { readMergeQueue } from "./engine/merge.mjs";
+import { readMergeQueue } from "./engine/merge-queue.mjs";
 import { engineStale, readHealth } from "./engine/tick.mjs";
 import { expandCommand } from "./providers.mjs";
 import { readJson, stateDir, writeJson } from "./state.mjs";

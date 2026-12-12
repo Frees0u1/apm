@@ -15,7 +15,7 @@ import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { briefOverseer, brokerOverseer, overseerBrief, overseerChoice } from "../workflow/lib/engine/overseer.mjs";
 import { formatQuota, normalizeUsage, readUsage, syncManualQuotaPauses, syncQuotaPauses, usageFor, usageProviderStatus } from "../workflow/lib/engine/quota.mjs";
-import { pendingSignals } from "../workflow/lib/engine/signals.mjs";
+import { allSignals, pendingSignals, permissionKey } from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
 import { claimOverseer, editOverseer, readOverseer } from "../workflow/lib/overseer.mjs";
@@ -378,6 +378,24 @@ test("overseer: an unattended-allow entry for the role settles its pending reque
   assert.notDeepEqual((await run("Edit", { file_path: "/etc/hosts" })).answers, ["allow"]);
   // Neither is a command that is not a plain read, a write, or a read outside every readable directory.
   for (const command of ["make build", "touch x", "cat $F > out.txt", "cat /etc/hosts", "cat ~/.npmrc", "grep -r token ~", "D=/etc/master.passwd; cat $D", "D=/etc/master.passwd cat $D"])assert.notDeepEqual((await run("Bash", { command })).answers, ["allow"], command);
+});
+
+test("overseer: a pending request the agent no longer lists is dropped, and a pending one's expired signal is queued again (#637)", async (t) => {
+  const { dir, engine } = setup(t);
+  claimOverseer(dir, { now: T0, paseoAgentId: "ag1" });
+  const backend = { respondToPermission: async () => {} };
+  const view = (requests) => ({ handle: { agentId: "ag1" }, view: { labels: { "apm.role": "overseer" }, requests } });
+  const q = { id: "q1", name: "Bash", kind: "tool", input: { command: "cat $F" } };
+  assert.equal(await brokerOverseer(engine, view([q]), backend), 1);
+  const key = permissionKey("overseer", "q1");
+  assert.ok(allSignals(dir).some((s) => s.key === key));
+  fs.rmSync(path.join(dir, "signals"), { recursive: true, force: true });
+  assert.equal(await brokerOverseer(engine, view([q]), backend), 1);
+  assert.ok(allSignals(dir).some((s) => s.key === key));
+  // Answered in Paseo itself: the agent lists nothing, so the pending entry goes.
+  assert.equal(await brokerOverseer(engine, view([]), backend), 0);
+  assert.deepEqual(readOverseer(dir).permissions.seen, {});
+  assert.deepEqual(readOverseer(dir).permissions.asks, {});
 });
 
 test("overseer: its requests are read by the provider it runs on after a fallback, not the configured one", async (t) => {

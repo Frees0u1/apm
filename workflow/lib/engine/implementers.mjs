@@ -12,7 +12,7 @@
 //     inbox: [event], turn: { run, kind, head, events, previousHandoverHead, at } | null,
 //     counts: { turns, revisions, syncMain, ciFix: { <head>: n }, recoveries },
 //     paused: { by, at, reason } | null (work.mjs: no turn is sent, no slot taken, no recovery counted),
-//     wait: { on: main-green | issue-closed | pr-merged, issue?, pr?, since, by, why } | null (waits.mjs: no turn is
+//     wait: { signal: SIGNALS, target, since, by, why } | null (subscription.mjs; waits.mjs: no turn is
 //                                                                  sent and no slot taken until it holds or a maintainer writes),
 //     stall: { reason, at } | null, split: { at } | null, seen: [event key], history: [{ at, what, ... }] }
 //
@@ -27,6 +27,7 @@ import path from "node:path";
 import { appendEvent, locked, readJson, readRecords, writeJson } from "./store.mjs";
 import { clearStall, recordStall } from "./stalls.mjs";
 import { readRun, transition } from "./runs.mjs";
+import { SIGNALS, checkedSubscription, subscriptionOf } from "./subscription.mjs";
 
 export const IMPLEMENTERS = "implementers";
 export const TURN_KINDS = ["implement", "review-fix", "revise", "ci-fix", "sync-main"];
@@ -114,7 +115,7 @@ export function postEvent(dir, issue, event, now = Date.now()) {
       clearStall(dir, stallKey(issue), now, "maintainer event");
     }
     if (event.source === "maintainer" && b.wait) {
-      remember(b, "wait.cleared", now, { by: "maintainer", on: b.wait.on });
+      remember(b, "wait.cleared", now, { by: "maintainer", signal: subscriptionOf(b.wait)?.signal ?? null });
       b.wait = null;
     }
     return b;
@@ -125,21 +126,21 @@ export function postEvent(dir, issue, event, now = Date.now()) {
   return { added, binding };
 }
 
-export const WAIT_KINDS = ["main-green", "issue-closed", "pr-merged"];
+export { SIGNALS, subscriptionOf };
+export const WAIT_KINDS = SIGNALS;
 
-// Records that the binding waits on `wait` ({ on, issue?, pr?, by, why }): no turn is sent until it holds (waits.mjs) or a
-// maintainer's event clears it. Returns the binding, or null when the issue has none.
+// Records that the binding waits on a subscription `wait` ({ signal, target, by, why }, or the old { on, issue?, pr?, by,
+// why }): no turn is sent until it holds (waits.mjs) or a maintainer's event clears it. Returns the binding, or null when
+// the issue has none.
 export function setWait(dir, issue, wait, now = Date.now()) {
-  if (!WAIT_KINDS.includes(wait?.on)) throw new Error(`a wait is on one of ${WAIT_KINDS.join(", ")}`);
-  const target = { "issue-closed": wait.issue, "pr-merged": wait.pr }[wait.on];
-  if (wait.on !== "main-green" && !(Number.isInteger(target) && target > 0)) throw new Error(`a ${wait.on} wait names ${wait.on === "pr-merged" ? "pr" : "issue"} as a positive integer`);
+  const sub = checkedSubscription(wait);
   const b = editBinding(dir, issue, (b, cur) => {
     if (!cur) return null;
-    b.wait = { on: wait.on, ...(wait.issue ? { issue: wait.issue } : {}), ...(wait.pr ? { pr: wait.pr } : {}), since: new Date(now).toISOString(), by: wait.by ?? "engine", why: wait.why ?? "" };
-    remember(b, "wait", now, { on: wait.on, by: b.wait.by });
+    b.wait = { signal: sub.signal, target: sub.target, since: new Date(now).toISOString(), by: wait.by ?? "engine", why: wait.why ?? "" };
+    remember(b, "wait", now, { signal: sub.signal, target: sub.target, by: b.wait.by });
     return b;
   }, now);
-  if (b?.wait) appendEvent(dir, { kind: "implementer.wait", issue, on: wait.on, by: b.wait.by }, now);
+  if (b?.wait) appendEvent(dir, { kind: "implementer.wait", issue, signal: sub.signal, target: sub.target, by: b.wait.by }, now);
   return b;
 }
 
@@ -147,16 +148,18 @@ export function setWait(dir, issue, wait, now = Date.now()) {
 // wait that changed meanwhile (cleared by a maintainer, set again) is left alone. Returns true when it resumed.
 export function resumeWait(dir, issue, since, event, now = Date.now()) {
   let resumed = false;
+  let sub = null;
   editBinding(dir, issue, (b, cur) => {
     if (!cur?.wait || cur.wait.since !== since) return null;
     resumed = true;
-    remember(b, "wait.cleared", now, { by: "engine", on: b.wait.on });
+    sub = subscriptionOf(b.wait);
+    remember(b, "wait.cleared", now, { by: "engine", signal: sub?.signal ?? null });
     b.wait = null;
     if (!b.inbox.some((e) => e.key === event.key) && !(b.seen || []).includes(event.key)) b.inbox.push({ head: null, source: "engine", ...event, at: new Date(now).toISOString() });
     if (event.pr && !b.pr) b.pr = event.pr;
     return b;
   }, now);
-  if (resumed) appendEvent(dir, { kind: "implementer.wait.cleared", issue, by: "engine", key: event.key }, now);
+  if (resumed) appendEvent(dir, { kind: "implementer.wait.cleared", issue, signal: sub?.signal ?? null, target: sub?.target ?? null, by: "engine", key: event.key }, now);
   return resumed;
 }
 
@@ -167,10 +170,10 @@ export function clearWait(dir, issue, by, now = Date.now()) {
     if (!cur?.wait) return null;
     cleared = cur.wait;
     b.wait = null;
-    remember(b, "wait.cleared", now, { by, on: cleared.on });
+    remember(b, "wait.cleared", now, { by, signal: subscriptionOf(cleared)?.signal ?? null });
     return b;
   }, now);
-  if (cleared) appendEvent(dir, { kind: "implementer.wait.cleared", issue, on: cleared.on, by }, now);
+  if (cleared) appendEvent(dir, { kind: "implementer.wait.cleared", issue, signal: subscriptionOf(cleared)?.signal ?? null, by }, now);
   return cleared;
 }
 
