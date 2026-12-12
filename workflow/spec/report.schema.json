@@ -152,6 +152,35 @@
           "does": {
             "type": "string",
             "minLength": 1
+          },
+          "subscribe": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "signal"
+            ],
+            "properties": {
+              "signal": {
+                "enum": [
+                  "main-green",
+                  "issue-closed",
+                  "pr-merged",
+                  "pr-closed",
+                  "pr-ci-finished"
+                ]
+              },
+              "target": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
           }
         }
       }
@@ -324,6 +353,17 @@
         }
       },
       "then": {
+        "properties": {
+          "options": {
+            "items": {
+              "not": {
+                "required": [
+                  "subscribe"
+                ]
+              }
+            }
+          }
+        },
         "not": {
           "anyOf": [
             {
@@ -452,6 +492,17 @@
         }
       },
       "then": {
+        "properties": {
+          "options": {
+            "items": {
+              "not": {
+                "required": [
+                  "subscribe"
+                ]
+              }
+            }
+          }
+        },
         "not": {
           "anyOf": [
             {
@@ -552,6 +603,17 @@
         }
       },
       "then": {
+        "properties": {
+          "options": {
+            "items": {
+              "not": {
+                "required": [
+                  "subscribe"
+                ]
+              }
+            }
+          }
+        },
         "oneOf": [
           {
             "properties": {
@@ -623,6 +685,17 @@
         }
       },
       "then": {
+        "properties": {
+          "options": {
+            "items": {
+              "not": {
+                "required": [
+                  "subscribe"
+                ]
+              }
+            }
+          }
+        },
         "not": {
           "anyOf": [
             {

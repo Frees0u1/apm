@@ -57,7 +57,7 @@ export function requestDecision(dir, req, now = Date.now()) {
     const decision = {
       id, seq, kind: req.kind, key: req.key, target, question: req.question.trim(),
       facts: { original: req.facts?.original ?? null, proposed: req.facts?.proposed ?? null, quota: req.facts?.quota ?? null, ...(req.facts?.failure ? { failure: req.facts.failure } : {}) },
-      options: options.map((o) => ({ id: o.id, label: o.label, effect: o.effect, ...(o.maintainerOnly ? { maintainerOnly: true } : {}), ...(o.subscribable ? { subscribable: true } : {}), ...(o.needsNote ? { needsNote: true } : {}) })),
+      options: options.map((o) => ({ id: o.id, label: o.label, effect: o.effect, ...(o.maintainerOnly ? { maintainerOnly: true } : {}), ...(o.subscribable ? { subscribable: true } : {}), ...(o.needsNote ? { needsNote: true } : {}), ...(o.subscribe ? { subscribe: o.subscribe } : {}) })),
       ref: req.ref ?? null, run: req.run ?? null,
       ...(req.maintainerOnly ? { maintainerOnly: true } : {}),
       ...(req.context ? { context: req.context } : {}),
