@@ -283,6 +283,12 @@ const isReadPart = (p, ctx) => {
   const c = classifyPart(p, ctx);
   return !!c && c.cap === "read" && !c.redirect && !/^(?:cd|pushd|popd)$/.test(p.words[0] ?? "");
 };
+// A read or a gh read (no redirect, not cd): what a substitution may run to settle an `echo` word or an assignment value.
+// Each inner command is still judged on its own as a unit, so a role without `gh-read` is not settled by this.
+const isReadOrGhPart = (p, ctx) => {
+  const c = classifyPart(p, ctx);
+  return !!c && (c.cap === "read" || c.cap === "gh-read") && !c.redirect && !/^(?:cd|pushd|popd)$/.test(p.words[0] ?? "");
+};
 const optionless = (words, re) => words.every((w) => re.test(w));
 // A glob component that starts with `.` can match `..` (bash before 5.2: `.?`, `.*`).
 const treePath = (w, ctx) => inTree(w, ctx) && !w.split("/").includes("..") && !dotGlob(w);
@@ -323,7 +329,10 @@ function resolve(part, ctx, scope, extras, depth, vars, free) {
       const inner = depth < 3 ? prepare(text, ctx, scope, depth + 1) : null;
       if (!inner) { extras.push({ kind: "simple", words: text.split(/\s+/), env: [], redirects: [], hasSubstitution: true, hasBrace: false, subs: [], subsReadable: false, qrefs: {} }); return null; }
       extras.push(...inner.parts, ...inner.extras);
-      return [...inner.parts, ...inner.extras].every((x) => isReadPart(x, ctx)) ? subValue(inner, ctx) : null;
+      const all = [...inner.parts, ...inner.extras];
+      if (all.every((x) => isReadPart(x, ctx))) return subValue(inner, ctx);
+      // With gh reads inside: an opaque value, never a path (subValue is not asked), so it settles only an echo word or an assignment value.
+      return all.every((x) => isReadOrGhPart(x, ctx)) ? {} : null;
     });
     const at = (n) => part.subs.findIndex((x) => x.n === Number(n));
     // A part that stays unsafe shows the substitution's text again, as the shell line wrote it.
@@ -509,7 +518,7 @@ function classifyPart(part, ctx) {
   if (unsafePart(part, ctx, { treeWrites: true })) return null;
   const git = stripGitGlobals(withoutWrappers(part.words));
   if (!git || (git.dir && !readable(git.dir, ctx))) return null;
-  const c = classifyWords(git.words.join(" "), ctx, git.words);
+  const c = classifyWords(git.words.join(" "), ctx, git.words, git.words.length === part.words.length ? part.single : null);
   // git run on a repository outside the worktree (`-C <dir>`, or after a `cd` out of it) may only read there: a reset,
   // commit or push would change a directory the worktree's rules never covered (a `permissions.readable` entry).
   if (c && ["git", "push"].includes(c.cap) && (ctx.leaves || (git.dir && !(ctx.worktree && inTree(git.dir, ctx))))) return null;
@@ -558,9 +567,28 @@ function testRead(words, ctx) {
   return { cap: "read" };
 }
 
-function classifyWords(cmd, ctx, words = null) {
+// `awk [-F<sep>] '<program>' [files]`: one single-quoted program that only prints. The only option is -F; a program
+// that can run a command, write, read a command's output or reach the environment (`system`, `getline`, `>`, `|`,
+// `close`, `fflush`, `ENVIRON`) is not a read, and neither is -f, -v or any other option. Every file word must be readable.
+// `ARGV`/`ARGC` (`BEGIN{ARGV[1]="/etc/hosts"}` makes awk read a file no word names), gawk's `SYMTAB`/`PROCINFO` (reach
+// ENVIRON and ARGV through a built string) and `@` (indirect calls, `@include`) are out for the same reason.
+const AWK_UNSAFE = /\bsystem\b|\bgetline\b|>|\||\bclose\b|\bfflush\b|\bENVIRON\b|\bARGV\b|\bARGC\b|\bSYMTAB\b|\bPROCINFO\b|@/;
+function awkRead(words, single, ctx) {
+  if (!/^(?:awk|gawk|mawk)$/.test(words[0] ?? "") || !single) return false;
+  let i = 1;
+  if (words[i] === "-F") i += 2;
+  else if (/^-F./.test(words[i] ?? "")) i += 1;
+  const program = words[i];
+  // A quoted word that starts with `-` is still an option (`awk '-f' x.awk`, `gawk '--exec=x'`, `'--load=x.so'`): refused.
+  if (program == null || !single[i] || program.startsWith("-") || AWK_UNSAFE.test(program)) return false;
+  const files = words.slice(i + 1);
+  return files.every((f) => !f.startsWith("-") && readable(f, ctx));
+}
+
+function classifyWords(cmd, ctx, words = null, single = null) {
   const apm = apmFlowCommand(cmd);
   if (apm) return { apm: lookup(apm[0], apm[1]), name: apm.filter(Boolean).join(" ") };
+  if (words && /^(?:awk|gawk|mawk)$/.test(words[0])) return awkRead(words, single, ctx) ? { cap: "read" } : null;
   if (words && (words[0] === "[" || words[0] === "test")) return testRead(words, ctx);
   // commands.test, commands.setup and every configured check (config `checks`): the command itself or with arguments.
   const configured = [ctx.commands?.test, ctx.commands?.setup, ...(ctx.checks && typeof ctx.checks === "object" && !Array.isArray(ctx.checks) ? Object.values(ctx.checks) : [])];
