@@ -955,7 +955,7 @@ export async function promoteBacklog(engine, snap, filled = null) {
   const prefix = engine.config.agentPrefix ? "[apm] " : "";
   const out = [];
   for (const c of candidates) {
-    writer.setState(c.issue.number, STATES, "PendingPick");
+    writer.setState(c.issue.number, STATES, "PendingPick"); // lifecycle: tick-promote
     writer.comment(c.issue.number, `${marker("promoted")}\n${prefix}Picked from Backlog with capacity free; rank inputs: ${c.why}.`);
     appendEvent(engine.dir, { kind: "backlog.promote", issue: c.issue.number, title: c.issue.title ?? null, why: c.why, quota: budget.note, by: "engine" }, now);
     out.push({ issue: c.issue.number, title: c.issue.title ?? null, why: c.why, quota: budget.note });

@@ -44,7 +44,7 @@ export const issueStage = (state: string | null, states: string[]) =>
 // PendingReview to Triage (/reject). null is an open issue with no state, which enters the workflow like a new one.
 // Only a repository with all of the kit's states is held to it: a workflow of its own (fewer or renamed states)
 // would have cards it cannot move, so it moves freely, as do states outside the kit.
-const TRANSITIONS: Record<string, string[]> = {
+export const BOARD_TRANSITIONS: Record<string, string[]> = {
   "": ["Backlog", "Triage", "PendingPick"],
   Backlog: ["PendingPick"],
   Triage: ["PendingPick", "Backlog"],
@@ -60,7 +60,7 @@ export function canMove(from: string | null, to: string, states: string[]): bool
   if (from === to) return false;
   if (!DEFAULT_STATES.every((s) => states.includes(s))) return true;
   if (!isKit(to) || (from !== null && !isKit(from))) return true;
-  return to === "Blocked" || TRANSITIONS[from ?? ""].includes(to);
+  return to === "Blocked" || BOARD_TRANSITIONS[from ?? ""].includes(to);
 }
 // A Move onto a column: one the repository shows as a column of its own (not folded, e.g. another repository's
 // PendingDesign column), allowed from the card's state. A PendingDesign card may move to Working, its own column

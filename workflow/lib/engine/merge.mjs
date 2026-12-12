@@ -331,7 +331,7 @@ export function finishTracker(gh, parent, { known = null, isClosed = (n) => issu
   if (closed.size < kids.length) return { closed: false, ticked };
   gh.comment(parent, `${marker("done")}\nEvery child issue is closed (${kids.map((n) => `#${n}`).join(", ")}): the APM engine closes this tracker.`);
   gh.gh("issue", "close", String(parent));
-  gh.setState(parent, STATES, null);
+  gh.setState(parent, STATES, null); // lifecycle: tracker-close
   return { closed: true, ticked };
 }
 
@@ -429,11 +429,11 @@ async function cleanUp(engine, gh, rec, facts) {
         gh.comment(rec.issue, `${marker("done")}\nMerged in PR #${rec.pr} at ${facts.sha ?? "(unknown)"} by the APM engine.`);
         gh.gh("issue", "close", String(rec.issue));
       }
-      gh.setState(rec.issue, STATES, null);
+      gh.setState(rec.issue, STATES, null); // lifecycle: merge-close
     });
     await step(`close the tracker of #${rec.issue}`, () => closeFinishedTracker(gh, rec.issue));
   }
-  await step(`clear the state of PR #${rec.pr}`, () => gh.setState(rec.pr, STATES, null));
+  await step(`clear the state of PR #${rec.pr}`, () => gh.setState(rec.pr, STATES, null)); // lifecycle: merge-close-pr
   let memory = null;
   await step("collect verifier memory", () => {
     memory = collectMemory(engine, gh.issueItems(rec.pr));
@@ -514,7 +514,7 @@ async function failed(engine, gh, rec, error) {
     return { pr: rec.pr, issue: rec.issue, state: "refused", routed: "sync-main", error: firstLine(raw) };
   }
   try {
-    gh.setState(rec.pr, STATES, "Blocked");
+    gh.setState(rec.pr, STATES, "Blocked"); // lifecycle: merge-refused-pr
     gh.comment(rec.pr, `${marker("blocked")}\n<!-- apm:engine-blocked -->\n**Reason**\n\nThe APM engine could not merge this PR at ${short(rec.head)}. GitHub said:\n\n${raw}\n\nThis PR is outside APM (its branch maps to no issue): it has no implementer, so nobody updates it for you.\n\n**Needed**\n\nUpdate the branch yourself (merge the default branch in) or close the PR, then approve the new head (or run \`apm-flow merge ${rec.pr}\`).\n`);
   } catch (e) {
     ignore("the Blocked label or comment failed: the signal below still tells the maintainer", e);
