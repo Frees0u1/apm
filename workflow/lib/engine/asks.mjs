@@ -190,10 +190,13 @@ export async function askStep(engine, snap) {
       }
       if (o.subscribe && ctx.role === "implementer" && readBinding(engine.dir, issue)) {
         // The option names a wait: register it instead of waking the implementer (a maintainer event would clear it at
-        // once). waitStep resumes the implementer when the signal holds. A retry rewrites the same wait with a later
-        // `since`; the wake step is marked with it, so the implementer is never woken on top of the wait.
+        // once). waitStep resumes the implementer when the signal holds. The wait's history entry names the decision, so
+        // a retry after a crash between setWait and the mark does not register it again (the first may even have
+        // resumed already); the wake step is marked with it, so the implementer is never woken on top of the wait.
         if (!done.has("subscribe")) {
-          setWait(engine.dir, issue, { signal: o.subscribe.signal, target: o.subscribe.target, by: "maintainer", why: `decision ${d.id}: ${o.label}${d.answer.note ? `; note: ${d.answer.note}` : ""}` }, now);
+          if (!readBinding(engine.dir, issue)?.history?.some((h) => h.what === "wait" && h.decision === d.id)) {
+            setWait(engine.dir, issue, { signal: o.subscribe.signal, target: o.subscribe.target, by: "maintainer", decision: d.id, why: `decision ${d.id}: ${o.label}${d.answer.note ? `; note: ${d.answer.note}` : ""}` }, now);
+          }
           markStep(engine.dir, d.id, "subscribe", now);
           markStep(engine.dir, d.id, "wake", now);
         }

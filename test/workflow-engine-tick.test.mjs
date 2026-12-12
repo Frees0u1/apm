@@ -2115,6 +2115,37 @@ test("stallReplies: a maintainer comment after a needs-user turn end wakes the b
   }
 });
 
+test("stallReplies: a wait set by a decision answer ends only on a comment made after it (#639)", async (t) => {
+  const { stallReplies } = await import("../workflow/lib/engine/stall-lift.mjs");
+  const { dir, engine, snap } = askedFixture(t);
+  implementers.setWait(dir, 12, { signal: "main-green", by: "maintainer", decision: "d-1", why: "decision d-1" }, Date.parse(LATER) + 60_000);
+  assert.deepEqual(stallReplies(engine, snap([human(LATER)])), [], "a comment from before the answer wakes nothing");
+  assert.ok(implementers.readBinding(dir, 12).wait);
+  const after = "2026-12-06T12:00:00Z";
+  assert.deepEqual(stallReplies(engine, snap([human(after)])), [{ issue: 12, pr: 55, at: after }], "a later comment ends the wait");
+  assert.equal(implementers.readBinding(dir, 12).wait, null);
+});
+
+test("a subscribe answer retried after a crash between setWait and its mark registers nothing again (#639)", async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const gh = askGh();
+  engine.mergeGh = gh;
+  const first = (await tick(engine)).started[0].run;
+  const options = [{ id: "A", label: "Wait for main", does: "wait until main is green", subscribe: { signal: "main-green", target: null } }, OPTS[1]];
+  mem.finish(first, askReport(first, { options }), new Date(engine.now()).toISOString());
+  await tick(engine);
+  const [d] = decisions.openDecisions(dir);
+  decisions.decide(dir, d.id, "A", { by: "alice" });
+  // The crash: the wait is on the binding (and may already have resumed), the step is not marked.
+  implementers.setWait(dir, 12, { signal: "main-green", by: "maintainer", decision: d.id, why: "x" }, engine.now());
+  const since = implementers.readBinding(dir, 12).wait.since;
+  await tick(engine);
+  const b = implementers.readBinding(dir, 12);
+  assert.equal(b.wait.since, since, "not set again");
+  assert.equal(b.history.filter((h) => h.what === "wait" && h.decision === d.id).length, 1);
+  assert.equal(decisions.readDecision(dir, d.id).answer.applied.what, "A");
+});
+
 test("stallReplies: a reply made while the turn ran, before its end was routed, still wakes the binding", async (t) => {
   const { stallReplies } = await import("../workflow/lib/engine/stall-lift.mjs");
   const during = "2026-12-06T09:30:00Z";
