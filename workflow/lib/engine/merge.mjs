@@ -36,17 +36,16 @@ import { signalOpts } from "../status.mjs";
 import { verifiedFor } from "../verdict.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { postEvent, readBinding, unbind } from "./implementers.mjs";
-import { closesOpenIssue, duplicateOf, prLink } from "./link.mjs";
+import { closesOpenIssue } from "./link.mjs";
 import { closeFinishedTracker } from "./trackers.mjs";
 export { closeFinishedTracker, finishTracker, trackerSweep, TRACKER_DEPTH } from "./trackers.mjs";
 import { ACTIVE_STATES, listRuns, ownsTarget, updateRun } from "./runs.mjs";
 import { enqueue } from "./signals.mjs";
 import { cleanMerged } from "./cleanup.mjs";
 import { CHECKS_GRACE_MS, ciState, isRateLimitError, readSnapshot } from "./snapshot.mjs";
-import { reviewGate } from "./reviews.mjs";
 import { clearStall, recordStall } from "./stalls.mjs";
-import { openDecisions, requestDecision } from "./decisions.mjs";
-import { appendEvent, locked, readEvents, readJson, verifierRefusalText, writeJson } from "./store.mjs";
+import { requestDecision } from "./decisions.mjs";
+import { appendEvent, locked, readEvents, readJson, writeJson } from "./store.mjs";
 
 export const MERGES = "merges.json";
 // Transient failures in a row before the merge is recorded as a stall (it keeps backing off).
@@ -103,7 +102,7 @@ export function approvalOf(pr, config) {
 }
 
 // The PR's issue (from its branch) in the snapshot, or null; and its number even when the issue is not open.
-const issueNumberOf = (pr, config) => (config?.branchPrefix ? issueFromBranch(config.branchPrefix, pr.headRefName) : null);
+export const issueNumberOf = (pr, config) => (config?.branchPrefix ? issueFromBranch(config.branchPrefix, pr.headRefName) : null);
 
 // The maintainer's words after their approval (a comment, a change request, `/reject`; on the PR or its issue), the
 // newest first: they go to the implementer before anything merges.
@@ -616,7 +615,7 @@ export async function mergePr(engine, pr, { gh = null } = {}) {
 }
 
 // Why the issue's bound implementer holds the merge, or null.
-function implementerHoldOf(engine, pr) {
+export function implementerHoldOf(engine, pr) {
   const b = readBinding(engine.dir, issueNumberOf(pr, engine.config));
   if (b?.turn) return { code: "implementer-turn", why: `the implementer is in a ${b.turn.kind} turn` };
   if (b?.inbox?.length) return { code: "implementer-inbox", why: `the implementer has ${b.inbox.length} event(s) waiting (${[...new Set(b.inbox.map((e) => e.kind))].join(", ")})` };
@@ -625,57 +624,7 @@ function implementerHoldOf(engine, pr) {
 const implementerHold = (engine, pr) => implementerHoldOf(engine, pr)?.why ?? null;
 
 // The verifier run still checking this head, or undefined.
-const runningVerifier = (engine, pr) => listRuns(engine.dir).find((r) => r.role === "verifier" && ACTIVE_STATES.includes(r.state) && (r.ref?.pr === pr.number) && (!r.targetHead || r.targetHead === pr.headRefOid));
-
-// Why a PR is not merged, by a stable code: what clears the hold, and whether only the maintainer can clear it. The
-// codes come from mergeGate (its `code`) and from the merge step (the rest). Documented in workflow/spec/merge.md.
-const CONFLICT_KEEPS = ["no-head", "draft", "fork", "base", "blocked", "working", "verifier-needs-user"];
-export const HOLDS = {
-  "no-head": { clears: "a head commit on the PR", needsYou: false },
-  draft: { clears: "the maintainer marks the PR ready for review", needsYou: false },
-  fork: { clears: "nothing: a fork's PR is merged by hand", needsYou: false },
-  base: { clears: "the PR targets the default branch", needsYou: false },
-  blocked: { clears: "the maintainer answers the blocker", needsYou: true },
-  working: { clears: "the implementer hands over", needsYou: false },
-  conflicting: { clears: "the implementer merges the default branch in and pushes", needsYou: false },
-  "no-approval": { clears: "a maintainer approves this head", needsYou: false },
-  reviewers: { clears: "the reviewers report and the implementer addresses their findings", needsYou: false },
-  "no-verdict": { clears: "the verifier is started and reports on this head", needsYou: false },
-  "later-words": { clears: "the implementer answers the maintainer's words", needsYou: false },
-  "verifier-fail": { clears: "the implementer pushes a fix", needsYou: false },
-  "verifier-needs-user": { clears: "the maintainer answers the verifier", needsYou: true },
-  "checks-red": { clears: "the implementer fixes the checks", needsYou: false },
-  "checks-pending": { clears: "the checks finish", needsYou: false },
-  "no-checks": { clears: "the checks register (or the grace period ends)", needsYou: false },
-  "runtime-hold": { clears: "the maintainer lifts the hold", needsYou: false },
-  paused: { clears: "dispatch resumes", needsYou: false },
-  "implementer-turn": { clears: "the implementer's turn ends", needsYou: false },
-  "implementer-inbox": { clears: "the implementer handles its waiting events", needsYou: false },
-  "verifier-running": { clears: "the verifier reports", needsYou: false },
-  backoff: { clears: "the back-off ends and the merge is tried again", needsYou: false },
-  refused: { clears: "the branch is updated and the new head approved", needsYou: false },
-  syncing: { clears: "GitHub merges the default branch into the branch and the checks pass on the new head", needsYou: false },
-};
-export const MERGE_QUEUE = "merge-queue.json";
-// The PRs merged in the last 15 minutes (the `merged` events), for the queue's tail.
-export const RECENT_MERGES_MS = 15 * 60_000;
-
-// The newest maintainer approval on the head, else on an older commit that no later maintainer change request on that
-// commit takes back: { by, sha, at } or null. The record shows the stale one beside the head.
-export function latestApproval(pr, config) {
-  const current = approvalOf(pr, config);
-  if (current) return current;
-  const maintainers = config?.maintainers ?? [];
-  const mine = (pr?.reviewItems || []).filter((r) => (r.approved || r.changes) && isMaintainer(r.login, maintainers));
-  const byAt = (a, b) => String(a.at).localeCompare(String(b.at));
-  const open = [];
-  for (const commit of new Set(mine.map((r) => r.commit))) {
-    const last = mine.filter((r) => r.commit === commit).sort(byAt).at(-1);
-    if (last.approved) open.push(last);
-  }
-  const a = open.sort(byAt).at(-1);
-  return a ? { by: a.login, sha: a.commit, at: a.at } : null;
-}
+export const runningVerifier = (engine, pr) => listRuns(engine.dir).find((r) => r.role === "verifier" && ACTIVE_STATES.includes(r.state) && (r.ref?.pr === pr.number) && (!r.targetHead || r.targetHead === pr.headRefOid));
 
 // The tick's merge step. First the merges a tick left unfinished (an intent whose outcome is unknown, a cleanup cut
 // short), then at most one PR whose gate passes: GitHub settles one merge before the next PR is judged against the new
@@ -741,221 +690,6 @@ export async function mergeStep(engine, snap, { items: seen = null } = {}) {
     break;
   }
   return out;
-}
-
-// The conflict hold of a PR whose gate code is `gateCode`, or null. GitHub runs no CI on a conflicting PR, so the gate's
-// no-checks would mislead: the engine sends the implementer a sync-main (snapshot-events.mjs conflictEvents). A hold the
-// maintainer must clear, and a stalled implementer, keep their own entry.
-function conflictHold(engine, pr, gateCode) {
-  const n = issueNumberOf(pr, engine.config);
-  if (pr.mergeable !== "CONFLICTING" || CONFLICT_KEEPS.includes(gateCode)) return null;
-  const b = n ? readBinding(engine.dir, n) : null;
-  if (b?.stall) return null;
-  const sent = [...(b?.inbox || []), ...(b?.turn?.events || [])].some((e) => e.kind === "sync-main" && e.head === pr.headRefOid)
-    || (b?.seen || []).some((k) => k.startsWith(`sync-main:conflict:${pr.headRefOid}:`) || k === `sync-main:${pr.headRefOid}`);
-  return { code: "conflicting", why: sent ? "conflicting: sync-main sent" : "conflicting" };
-}
-
-// Why a PR has no verdict on its head: a verifier job that waits in the queue says why admit refused it.
-const noVerdictWhy = (engine, pr) => verifierRefusalText(engine.dir, pr.number) ?? `no verifier verdict on head ${short(pr.headRefOid)} yet`;
-
-// For a PR with no maintainer approval of its head: the first other hold, { code, why }, in the order a merge would meet
-// them, or null when the approval is the only thing missing. Reads only the engine's own files and the snapshot.
-function unapprovedHold(engine, pr, { gate, items, now }) {
-  const n = issueNumberOf(pr, engine.config);
-  // The verifier's question to the maintainer comes first: nothing else clears it, and it must stay in "Your review".
-  const verdict = verifiedFor(items, pr.headRefOid, engine.config);
-  if (verdict === "needs-user") return { code: "verifier-needs-user", why: "the verifier asked the maintainer" };
-  const implementer = implementerHoldOf(engine, pr);
-  if (implementer) return implementer;
-  const reviewers = reviewGate(engine.dir, pr.number, n);
-  if (reviewers) return { code: "reviewers", why: reviewers };
-  if (verdict === "fail") return { code: "verifier-fail", why: `the verifier failed head ${short(pr.headRefOid)}` };
-  const verifier = verdict ? null : runningVerifier(engine, pr);
-  if (verifier) return { code: "verifier-running", why: `the verifier is still checking head ${short(pr.headRefOid)}` };
-  const conflict = conflictHold(engine, pr, gate.code);
-  if (conflict) return conflict;
-  const ci = ciState(pr);
-  if (ci === "red") return { code: "checks-red", why: `checks failed on head ${short(pr.headRefOid)}` };
-  if (ci === "pending") return { code: "checks-pending", why: "checks pending" };
-  if (ci === "none" && !(now - Date.parse(pr.headSeenAt ?? "") >= CHECKS_GRACE_MS)) return { code: "no-checks", why: `no checks yet on head ${short(pr.headRefOid)}` };
-  if (!verdict) return { code: "no-verdict", why: noVerdictWhy(engine, pr) };
-  return null;
-}
-
-// The merge queue record (merge-queue.json, spec: workflow/spec/merge.md): for every open, non-draft, non-Manual PR that
-// is in PendingReview or has a maintainer approval, where it stands and why it has not merged. Built from the snapshot
-// and the engine's own files; it calls nothing on GitHub (items: the comment lists mergeStep already read for partial PRs).
-// outcomes: this tick's merge outcomes; paused: why nothing merges now (a reason string) or null.
-export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), paused = null, now = engine.now() } = {}) {
-  const config = engine.config;
-  const gates = runtimeGates(engine.store ?? null);
-  const pause = paused ?? gates.paused.all ?? null;
-  const held = new Set(gates.held.flatMap((h) => [h.issue, h.pr]).filter(Boolean));
-  const records = readMerges(engine.dir);
-  const dups = duplicateOf(snap, config);
-  const entries = [];
-  const holds = [];
-  for (const pr of snap?.prs || []) {
-    if (pr.isDraft) continue;
-    const n = issueNumberOf(pr, config);
-    const issue = n ? (snap.issues || []).find((i) => i.number === n) ?? null : null;
-    const outside = !n;
-    const link = outside ? prLink(pr, snap, config) : null;
-    const linkedBy = link?.via === "closes" ? "closes" : null;
-    const rec = records[String(pr.number)];
-    const sync = syncOf(rec, pr);
-    const approval = sync && !approvalOf(pr, config) ? { ...sync.approval, sha: pr.headRefOid } : latestApproval(pr, config);
-    if (!approval && !names(pr).includes("PendingReview") && !names(issue).includes("PendingReview")) continue;
-    const gate = mergeGate(pr, { config, snap, items: items.get(pr.number) ?? pr.comments ?? [], now, sync });
-    const partial = pr.complete === false && !items.has(pr.number);
-    const onHead = rec?.head === pr.headRefOid ? rec : null;
-    const approvedHead = approval ? approval.sha : null;
-    const done = outcomes.find((o) => o.pr === pr.number && ["merged", "checking"].includes(o.state));
-    let code = null;
-    let why = null;
-    let stage;
-    let conflict;
-    let attempts = null;
-    let until = null;
-    if (done || ["merging", "merged"].includes(onHead?.state)) {
-      stage = "merging";
-      why = "the merge is under way";
-    } else if (onHead?.state === "refused") {
-      stage = "refused";
-      code = "refused";
-      why = firstLine(onHead.error ?? "GitHub refused the merge");
-      if (outside) {
-        // Nobody is bound to this branch: say what happened and who acts instead of a bare "needs you".
-        const conflicts = pr.mergeable === "CONFLICTING" || /conflict/i.test(String(onHead.error ?? ""));
-        why = conflicts
-          ? "conflicts with main: outside APM, so nobody syncs it; update the branch yourself or close it"
-          : `GitHub refused the merge: ${why}; outside APM, so nobody updates it`;
-      }
-    } else if (onHead?.awaiting) {
-      [stage, code, why] = ["waiting", "syncing", `the engine asked GitHub to merge ${pr.baseRefName ?? "the default branch"} into the branch (${onHead.behind ?? "?"} commit(s) behind)`];
-    } else if (onHead?.state === "waiting" && Date.parse(onHead.until) > now) {
-      stage = "backing-off";
-      code = "backoff";
-      why = `the merge failed: ${onHead.error ?? "transient error"}`;
-      attempts = onHead.attempts ?? null;
-      until = onHead.until;
-    } else if (partial && (gate.ok || ["later-words", "no-approval", "verifier-fail", "verifier-needs-user"].includes(gate.code))) {
-      // The snapshot cut this PR's comments and the merge step did not read the rest this tick: the verdict (and the
-      // maintainer's later words) cannot be judged, so the record does not claim a stage that depends on them.
-      stage = "unknown";
-      why = "the snapshot's comments on this PR are partial; the verifier's verdict could not be read this tick";
-    } else if (gate.code === "no-approval") {
-      // Unapproved: the approval is the only thing missing only when nothing else holds the PR. Otherwise the first
-      // hold someone else clears, in the order a merge would meet them, is the entry's reason.
-      const other = unapprovedHold(engine, pr, { gate, items: items.get(pr.number) ?? pr.comments ?? [], now });
-      if (other) [stage, code, why] = ["waiting", other.code, other.why];
-      else {
-        [code, why] = [gate.code, gate.why];
-        stage = approvedHead && approvedHead !== pr.headRefOid ? "stale-approval" : "awaiting-approval";
-      }
-    } else if ((conflict = conflictHold(engine, pr, gate.code))) {
-      [stage, code, why] = ["waiting", conflict.code, conflict.why];
-    } else if (!gate.ok) {
-      code = gate.code;
-      why = gate.why;
-      stage = gate.wait ? "waiting" : "held";
-    } else {
-      const hold = implementerHoldOf(engine, pr);
-      const verifier = !gate.verdict || gate.verdict === "approved without a verdict" ? runningVerifier(engine, pr) : null;
-      // What the implementer or a running verifier still owes comes first: such a PR cannot merge when a pause or hold lifts.
-      if (hold) [stage, code, why] = ["waiting", hold.code, hold.why];
-      else if (verifier) [stage, code, why] = ["waiting", "verifier-running", `the verifier is still checking head ${short(pr.headRefOid)}`];
-      else if (held.has(pr.number) || held.has(n)) [stage, code, why] = ["held", "runtime-hold", "a runtime hold on the PR or its issue"];
-      else if (pause) [stage, code, why] = ["held", "paused", pause];
-      else [stage, why] = ["next", "ready: merges when its turn comes"];
-    }
-    const info = code ? HOLDS[code] : null;
-    const entry = {
-      pr: pr.number, issue: n, title: pr.title ?? null, head: pr.headRefOid ?? null, approvedHead, approvedBy: approval?.by ?? null,
-      outside, linkedBy, linkedIssue: linkedBy ? link.issue : null, duplicateOf: dups.get(pr.number) ?? [],
-      decision: (["verifier-needs-user", "refused"].includes(code) ? openDecisions(engine.dir).find((d) => d.kind === "ask" && d.target === `pr-${pr.number}`)?.id : null) ?? null,
-      stage, why, clears: info?.clears ?? null, needsYou: Boolean(info?.needsYou || (code === "refused" && !n)), attempts, until, ...(stage === "unknown" ? { partial: true } : {}),
-    };
-    // A held entry is queued only when its hold is one the maintainer answers and nothing else stands in the way.
-    const queued = stage === "merging"
-      || (pr.mergeable !== "CONFLICTING" && (["next", "backing-off"].includes(stage) || (stage === "held" && approvedHead === pr.headRefOid && (gate.ok || (code === "blocked" && blockedOnlyByLabel(pr, gate, { config, snap, items: items.get(pr.number) ?? pr.comments ?? [], now }))))));
-    if (queued) entries.push(entry);
-    else holds.push({ ...entry, code });
-  }
-  return { v: 2, at: new Date(now).toISOString(), snapshotAt: snap?.at ?? null, paused: pause, prs: entries, holds };
-}
-
-// Whether a Blocked PR would be queued if the label did not stand in the way: approved head, green checks, no verdict against it.
-function blockedOnlyByLabel(pr, gate, { config, snap, items, now }) {
-  if (gate.code !== "blocked") return false;
-  const strip = (x) => (x?.labels ? { ...x, labels: x.labels.filter((l) => (l.name ?? l) !== "Blocked") } : x);
-  const n = issueNumberOf(pr, config);
-  const open = { ...snap, issues: (snap?.issues || []).map((i) => (i.number === n ? strip(i) : i)) };
-  return mergeGate(strip(pr), { config, snap: open, items, now }).ok;
-}
-
-export const readMergeQueue = (dir) => readJson(path.join(dir, MERGE_QUEUE), null);
-// Why a PR that was queued is not any more: conflict, new-head, checks-red, verifier-fail, approval-withdrawn, refused,
-// closed or other. `hold` is its entry in holds (undefined: none), `pr` the open PR in the snapshot (undefined: closed).
-function removalReason(was, hold, pr) {
-  if (!pr) return "closed";
-  if (pr.mergeable === "CONFLICTING" || hold?.code === "conflicting") return "conflict";
-  if (was.head && pr.headRefOid && was.head !== pr.headRefOid) return "new-head";
-  if (hold?.code === "checks-red") return "checks-red";
-  if (hold?.code === "verifier-fail") return "verifier-fail";
-  if (hold?.code === "refused") return "refused";
-  if (hold?.code === "syncing") return "new-head";
-  if (["no-approval", "later-words"].includes(hold?.code)) return "approval-withdrawn";
-  return "other";
-}
-const QUEUE_STAGES = ["merging", "next", "backing-off", "held"];
-
-// Writes the record. A PR that was queued in the previous record and is not any more gets one `merge.queue.removed` event
-// with its reason, unless it merged. A PR whose comments were cut this tick keeps the place it had: partial data adds
-// and removes nobody, so the events do not flap. A dry run writes nothing.
-export function recordMergeQueue(engine, snap, opts = {}) {
-  const queue = mergeQueue(engine, snap, opts);
-  if (engine.dryRun) return queue;
-  // A v1 record listed every PR in prs, and gave `held` to every hard gate failure: from a v1 record only the stages that
-  // were always queued count as having been in the queue.
-  const prev = readMergeQueue(engine.dir);
-  const counted = prev?.v >= 2 ? QUEUE_STAGES : QUEUE_STAGES.filter((s) => s !== "held");
-  const before = (prev?.prs || []).filter((e) => counted.includes(e.stage));
-  const now = opts.now ?? engine.now();
-  for (const was of before) {
-    if (queue.prs.some((e) => e.pr === was.pr)) continue;
-    const hold = queue.holds.find((e) => e.pr === was.pr);
-    if (hold?.stage === "unknown") {
-      queue.prs.push(was);
-      queue.holds = queue.holds.filter((e) => e !== hold);
-      continue;
-    }
-    const merged = (opts.outcomes || []).some((o) => o.pr === was.pr && o.state === "merged") || readEvents(engine.dir, { kind: "merged", since: now - RECENT_MERGES_MS }).some((e) => e.pr === was.pr);
-    if (merged) continue;
-    const pr = (snap?.prs || []).find((p) => p.number === was.pr);
-    appendEvent(engine.dir, { kind: "merge.queue.removed", pr: was.pr, issue: was.issue ?? null, head: was.head ?? null, reason: removalReason(was, hold, pr) }, now);
-  }
-  writeJson(path.join(engine.dir, MERGE_QUEUE), queue);
-  return queue;
-}
-export const recentMerges = (dir, now = Date.now()) =>
-  readEvents(dir, { kind: "merged", since: now - RECENT_MERGES_MS }).map((e) => ({ pr: e.pr, issue: e.issue ?? null, sha: e.sha ?? null, at: e.at }));
-
-// The status text of the record (+ its `merged` tail): the section `apm-flow status` prints.
-export function formatMergeQueue(q, now = Date.now()) {
-  const age = q.snapshotAt ? `${Math.max(0, Math.round((now - Date.parse(q.snapshotAt)) / 1000))}s old at the last merge pass` : "no snapshot";
-  const lines = [`Merge queue (snapshot ${age}${q.paused ? `; ${q.paused}` : ""}):`];
-  for (const e of q.prs || []) {
-    const approved = e.approvedHead ? ` approved ${short(e.approvedHead)}${e.approvedBy ? ` by ${e.approvedBy}` : ""}` : "";
-    const retry = e.attempts ? ` attempt ${e.attempts}/${MERGE_ATTEMPTS}${e.until ? ` until ${e.until}` : ""}` : "";
-    const outside = e.outside ? ` [outside APM: ${e.linkedBy === "closes" ? `verifier via #${e.linkedIssue}` : "no implementer, no verifier"}]` : "";
-    const dup = e.duplicateOf?.length ? ` [duplicate of ${e.duplicateOf.map((p) => `PR #${p}`).join(", ")}]` : "";
-    lines.push(`  PR #${e.pr}  ${e.stage}${e.needsYou ? " (needs you)" : ""}: ${e.why}${e.clears ? `; clears when ${e.clears}` : ""} [head ${short(e.head)}${approved}]${retry}${outside}${dup}`);
-  }
-  if (!q.prs?.length) lines.push("  (none)");
-  if (q.merged?.length) lines.push("Merged (15 min):", ...q.merged.map((m) => `  PR #${m.pr}${m.issue ? ` (#${m.issue})` : ""} at ${short(m.sha)}, ${m.at}`));
-  return lines.join("\n");
 }
 
 // `apm-flow merge <pr>`: the same gate and merge for one PR, read live from GitHub (gh), by a maintainer or the

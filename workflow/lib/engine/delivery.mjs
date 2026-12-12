@@ -26,7 +26,8 @@ import { readBinding } from "./implementers.mjs";
 import { ACTIVE_STATES, hasHandle, OPEN_STATES, transition, updateRun } from "./runs.mjs";
 import { ciState } from "./snapshot.mjs";
 import { prLink } from "./link.mjs";
-import { latestApproval, readMerges, syncOf } from "./merge.mjs";
+import { readMerges, syncOf } from "./merge.mjs";
+import { latestApproval } from "./merge-queue.mjs";
 import { appendEvent } from "./store.mjs";
 import { withEvidence } from "./evidence.mjs";
 
