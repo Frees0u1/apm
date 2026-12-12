@@ -148,16 +148,18 @@ export function setWait(dir, issue, wait, now = Date.now()) {
 // wait that changed meanwhile (cleared by a maintainer, set again) is left alone. Returns true when it resumed.
 export function resumeWait(dir, issue, since, event, now = Date.now()) {
   let resumed = false;
+  let sub = null;
   editBinding(dir, issue, (b, cur) => {
     if (!cur?.wait || cur.wait.since !== since) return null;
     resumed = true;
-    remember(b, "wait.cleared", now, { by: "engine", signal: subscriptionOf(b.wait)?.signal ?? null });
+    sub = subscriptionOf(b.wait);
+    remember(b, "wait.cleared", now, { by: "engine", signal: sub?.signal ?? null });
     b.wait = null;
     if (!b.inbox.some((e) => e.key === event.key) && !(b.seen || []).includes(event.key)) b.inbox.push({ head: null, source: "engine", ...event, at: new Date(now).toISOString() });
     if (event.pr && !b.pr) b.pr = event.pr;
     return b;
   }, now);
-  if (resumed) appendEvent(dir, { kind: "implementer.wait.cleared", issue, by: "engine", key: event.key }, now);
+  if (resumed) appendEvent(dir, { kind: "implementer.wait.cleared", issue, signal: sub?.signal ?? null, target: sub?.target ?? null, by: "engine", key: event.key }, now);
   return resumed;
 }
 

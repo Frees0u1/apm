@@ -94,6 +94,9 @@ export async function waitStep(engine, snap) {
   for (const b of listBindings(engine.dir)) {
     const sub = subscriptionOf(b.wait);
     if (!sub) continue;
+    // A snapshot taken before the subscription was set may show a state from before it (a head's earlier CI, a main
+    // commit that was already green): wait for one taken after.
+    if (snap.at && sub.since && Date.parse(sub.since) > Date.parse(snap.at)) continue;
     const text = await holds(engine, snap, sub);
     if (!text) continue;
     out.push({ issue: b.issue, signal: sub.signal, target: sub.target, text });

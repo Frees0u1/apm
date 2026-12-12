@@ -7,6 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import * as impl from "../workflow/lib/engine/implementers.mjs";
 import * as snap from "../workflow/lib/engine/snapshot.mjs";
+import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { waitStep } from "../workflow/lib/engine/waits.mjs";
 import { formatSummary, summarize } from "../workflow/lib/status.mjs";
 
@@ -167,6 +168,24 @@ test("an old-shape wait already stored on a binding still resumes", async (t) =>
   const [r] = await s.run();
   assert.deepEqual([r.signal, r.target], ["pr-merged", 9]);
   assert.match(resumes(s.dir)[0].text, /wait on pr-merged #9 \(old\) is over/);
+});
+
+test("a snapshot taken before the subscription was set cannot fire it; one taken after can", async (t) => {
+  const s = setup(t, { wait: { signal: "main-green" } });
+  s.state.at = new Date(T0 - 1000).toISOString();
+  assert.deepEqual(await s.run(), []);
+  assert.equal(resumes(s.dir).length, 0);
+  assert.ok(impl.readBinding(s.dir, 7).wait);
+  s.state.at = new Date(T0 + 1000).toISOString();
+  assert.equal((await s.run()).length, 1);
+});
+
+test("the resume's cleared event names the signal and target", async (t) => {
+  const done = { __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: "SUCCESS" };
+  const s = setup(t, { wait: { signal: "pr-ci-finished", target: 9 }, prs: [{ number: 9, headRefOid: SHA, statusCheckRollup: [done], checkState: null }] });
+  await s.run();
+  const [e] = readEvents(s.dir, { kind: "implementer.wait.cleared" });
+  assert.deepEqual([e.signal, e.target, e.by], ["pr-ci-finished", 9, "engine"]);
 });
 
 test("pr-closed: holds for a PR closed with or without a merge, not while open", async (t) => {
