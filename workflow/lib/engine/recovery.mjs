@@ -9,6 +9,7 @@ import { admit, gatherAdmitContext } from "./admit.mjs";
 import { heldRun } from "./delivery.mjs";
 import { requeueStoppedRuns, stoppedSnapshot } from "./control.mjs";
 import { readUsage, usageProviderStatus } from "./quota.mjs";
+import { engineState } from "./state/index.mjs";
 import { hasHandle, isActive, listRuns, ownsTarget, transition, updateRun } from "./runs.mjs";
 import { requeueTurn } from "./implementers.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
@@ -135,7 +136,7 @@ export function expireQuotaProbes(engine, now = engine.now()) {
 }
 
 export function recoveryProviderStatus(engine, now = engine.now?.() ?? Date.now()) {
-  const usageData = readUsage(engine.dir);
+  const usageData = readUsage(engineState(engine));
   const usage = engine.providerStatus ?? usageProviderStatus(engine.config, usageData, now);
   const rejections = readJson(path.join(engine.dir, FILE), {});
   const probes = listRuns(engine.dir).filter((run) =>

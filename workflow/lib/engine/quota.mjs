@@ -19,7 +19,7 @@ import { requeueStoppedRuns } from "./control.mjs";
 import { paseoProviderId } from "./models.mjs";
 import { listRuns } from "./runs.mjs";
 import { allDecisions, requestDecision } from "./decisions.mjs";
-import { stateOf } from "./state/index.mjs";
+import { engineState, stateOf } from "./state/index.mjs";
 import { appendEvent } from "./store.mjs";
 
 export const USAGE_MAX_AGE_MS = 60 * 60_000;
@@ -151,7 +151,7 @@ export function syncManualQuotaPauses(engine, usage, now = engine.now?.() ?? Dat
   const entries = engine.store.runtime({ kind: "pause" });
   const manual = entries.filter((e) => e.by !== "engine" && e.autoResumeOnQuota === true);
   if (!manual.length) return [];
-  const rejections = stateOf(engine.dir).doc("quota-rejections").get({});
+  const rejections = engineState(engine).doc("quota-rejections").get({});
   const suspendedPools = new Set(listRuns(engine.dir, { state: "suspended" }).map((r) => r.suspension?.pool).filter(Boolean));
   const engineQuotaPools = new Set(entries.filter((e) => e.by === "engine" && String(e.reason || "").startsWith(QUOTA_REASON)).map((e) => e.provider).filter(Boolean));
   const activeRejected = new Set(Object.entries(rejections).filter(([, v]) => v?.retryAt > now).map(([k]) => k));
@@ -195,8 +195,8 @@ export async function refreshQuota(engine) {
   const now = engine.now();
   const backend = Object.values(engine.backends || {}).find((b) => typeof b.usage === "function");
   const report = backend ? await backend.usage() : null;
-  const usage = report ? normalizeUsage(report, now) : readUsage(engine.dir);
-  if (report) writeUsage(engine.dir, usage);
+  const usage = report ? normalizeUsage(report, now) : readUsage(engineState(engine));
+  if (report) writeUsage(engineState(engine), usage);
   const pauses = usage ? syncQuotaPauses(engine.config, engine.store, usage, now) : [];
   const autoResumed = syncManualQuotaPauses(engine, usage, now);
   const asks = usage && !engine.dryRun ? weeklyQuotaAsks(engine, usage, now) : [];

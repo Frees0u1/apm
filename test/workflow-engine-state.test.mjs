@@ -9,7 +9,7 @@ import { decide, readDecision, requestDecision } from "../workflow/lib/engine/de
 import { pendingSignals } from "../workflow/lib/engine/signals.mjs";
 import { locked, readEvents } from "../workflow/lib/engine/store.mjs";
 import { readRepoBase, writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
-import { filesState, memoryState, stateOf } from "../workflow/lib/engine/state/index.mjs";
+import { filesState, engineState, memoryState, stateOf } from "../workflow/lib/engine/state/index.mjs";
 
 const T0 = Date.parse("2026-12-06T10:00:00Z");
 const tmp = (t) => {
@@ -266,6 +266,15 @@ test("state: stateOf takes a directory (cached) or a state", (t) => {
   assert.equal(stateOf(dir), stateOf(dir));
   const s = memoryState();
   assert.equal(stateOf(s), s);
+});
+
+test("state: engine.state is the cached state of its directory, so a module's stateOf(dir) shares its locks", (t) => {
+  const dir = tmp(t);
+  const engine = cliEngine({ root: dir, config: {} }, null, dir, { refresh: false });
+  assert.equal(stateOf(dir), engine.state);
+  assert.equal(engineState(engine), engine.state);
+  assert.equal(engineState({ dir }), stateOf(dir));
+  engine.state.lock("works", () => stateOf(dir).doc("works").set({ v: 1, works: [] }));
 });
 
 test("state: engine.state is on the object cliEngine returns", (t) => {

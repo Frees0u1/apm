@@ -12,7 +12,7 @@ import { readDrops } from "./drop.mjs";
 import { readBinding } from "./implementers.mjs";
 import { listRuns, OPEN_STATES, OWNING_STATES } from "./runs.mjs";
 import { readStalls } from "./stalls.mjs";
-import { stateOf } from "./state/index.mjs";
+import { engineState } from "./state/index.mjs";
 import { readQueue } from "./store.mjs";
 
 // The issues the last tick found unexplained: the snapshot is taken at the start of a tick, so what the engine itself
@@ -75,7 +75,7 @@ export function blockedStep(engine, snap, now = engine.now()) {
   const live = new Set(unexplained.map((i) => KEY(i.number)));
   dismissDecisions(engine.dir, (d) => OWN(d) && !live.has(d.key), "the Blocked issue is no longer unexplained", now);
   const had = new Set(allDecisions(engine.dir).filter((d) => OWN(d) && ["open", "answered"].includes(d.status)).map((d) => d.key));
-  const seenDoc = stateOf(engine.dir).doc("seen");
+  const seenDoc = engineState(engine).doc("seen");
   const seen = new Set(seenDoc.get({ v: 1, issues: [] }).issues);
   seenDoc.set({ v: 1, issues: unexplained.map((i) => i.number) });
   const opened = [];

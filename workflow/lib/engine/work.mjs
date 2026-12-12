@@ -22,7 +22,7 @@ import { mergerOf, retireBinding } from "./merge.mjs";
 import { rewindQueuedReviewer, rewindReviewer } from "./reviews.mjs";
 import { listRuns, ownsTarget } from "./runs.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
-import { stateOf } from "./state/index.mjs";
+import { engineState, stateOf } from "./state/index.mjs";
 import { appendEvent } from "./store.mjs";
 import { editQueue } from "./tick.mjs";
 
@@ -40,7 +40,8 @@ const edit = (dir, fn) => {
 // The paused hold entry of an issue, or null.
 export const pausedEntry = (store, issue) => store?.runtime({ kind: "hold" }).find((e) => e.paused && e.issue === issue) ?? null;
 
-// Records a request { action: "pause" | "resume", issue, by, reason } to carry out. One per issue: the latest wins.
+// Records a request { action: "pause" | "resume", issue, by, reason } to carry out. One per issue: the latest wins. `dir` is
+// the state directory (the event log still takes one).
 export function requestWork(dir, req, now = Date.now()) {
   edit(dir, (all) => [...all.filter((x) => x.issue !== req.issue), { ...req, at: new Date(now).toISOString(), error: null }]);
   appendEvent(dir, { kind: `work.${req.action}.request`, issue: req.issue, by: req.by, ...(req.reason ? { reason: req.reason } : {}) }, now);
@@ -230,18 +231,18 @@ async function close(engine, snap, req, { rateLimited }) {
 export async function workStep(engine, snap, { rateLimited = false } = {}) {
   if (engine.dryRun) return [];
   const out = [];
-  for (const req of readWorks(engine.dir)) {
+  for (const req of readWorks(engineState(engine))) {
     try {
       const act = { pause, resume, close }[req.action];
       const done = await act(engine, snap, req, { rateLimited });
       if (done) {
-        edit(engine.dir, (all) => all.filter((x) => x.issue !== req.issue || x.at !== req.at));
+        edit(engineState(engine), (all) => all.filter((x) => x.issue !== req.issue || x.at !== req.at));
         appendEvent(engine.dir, { kind: `work.${req.action}`, issue: req.issue, by: req.by }, engine.now());
       }
       out.push({ issue: req.issue, action: req.action, done });
     } catch (e) {
       const error = String(e?.message || e).split("\n")[0];
-      edit(engine.dir, (all) => all.map((x) => (x.issue === req.issue && x.at === req.at ? { ...x, error } : x)));
+      edit(engineState(engine), (all) => all.map((x) => (x.issue === req.issue && x.at === req.at ? { ...x, error } : x)));
       out.push({ issue: req.issue, action: req.action, done: false, error });
     }
   }

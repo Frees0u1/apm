@@ -22,7 +22,7 @@ import { openDecisions } from "./decisions.mjs";
 import { listBindings } from "./implementers.mjs";
 import { ACTIVE_STATES, listRuns } from "./runs.mjs";
 import { ciState } from "./snapshot.mjs";
-import { stateOf } from "./state/index.mjs";
+import { engineState, stateOf } from "./state/index.mjs";
 import { readStalls } from "./stalls.mjs";
 import { readEvents } from "./store.mjs";
 
@@ -127,7 +127,7 @@ export function updateWatch(engine, snap, now = engine.now()) {
   const facts = computeWatch(engine, snap, now);
   const digest = crypto.createHash("sha1").update(facts.map((f) => f.key).sort().join("\n")).digest("hex").slice(0, 12);
   const watch = { v: 1, at: new Date(now).toISOString(), digest, facts };
-  stateOf(engine.state ?? engine.dir).doc("watch").set(watch);
+  engineState(engine).doc("watch").set(watch);
   return watch;
 }
 

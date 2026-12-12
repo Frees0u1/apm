@@ -12,7 +12,8 @@ export const STATE_VERSION = 3;
 const iso = (now) => new Date(now).toISOString();
 
 // Upgrades the engine's state directory to v3. Returns null when it already is; else the list of changes, which the
-// "upgrade" event carries to the overseer's watch (an `upgraded` fact for a day).
+// "upgrade" event carries to the overseer's watch (an `upgraded` fact for a day). `dir` is the state directory: the runs,
+// bindings, decisions and events it edits still take one until they move to the interface.
 export function upgradeState(dir, { now = Date.now() } = {}) {
   const state = stateOf(dir);
   if ((state.doc("version").get()?.v ?? 0) >= STATE_VERSION) return null;
