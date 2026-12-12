@@ -61,7 +61,7 @@ import { activeBindings, beginTurn, bindAgent, dropStale, editBinding, endTurn, 
 import { enqueue, pruneSignals } from "./signals.mjs";
 import { failedChecks, isRateLimitError, readSnapshot, snapshotGh } from "./snapshot.mjs";
 import { ciRedEvents, conflictEvents } from "./snapshot-events.mjs";
-import { appendEvent, ENGINE, locked, QUEUE, readEvents, readJson, writeJson } from "./store.mjs";
+import { appendEvent, ENGINE, locked, QUEUE, readEvents, readJson, readQueue, writeJson } from "./store.mjs";
 
 export const DEFAULT_INTERVAL_SECONDS = 30;
 // The key of a `ready` signal: a PR's job by its PR, an issue's by its issue, so neither collides with the other.
@@ -705,7 +705,7 @@ const PR_ROLES = ["verifier", "reviewer"];
 // it is a migrated v1 run of closed work. Until then it waits, so a snapshot that lags behind GitHub drops nothing.
 export const GONE_GRACE_MS = 2 * 60_000;
 const jobKey = (j) => `${j.role}:${j.issue ?? "-"}:${j.pr ?? "-"}:${j.phase ?? "-"}:${j.attempt ?? 1}${j.review ? `:slot-${j.review.slot}` : ""}`;
-export const readQueue = (dir) => readJson(path.join(dir, QUEUE), { v: 1, jobs: [] }).jobs || [];
+export { readQueue };
 export function editQueue(dir, edit) {
   return locked(dir, "queue.lock", () => {
     const jobs = edit(readQueue(dir));
@@ -794,7 +794,7 @@ export async function fill(engine, jobs, snap) {
         if (Date.parse(snap.at) - Date.parse(entry.at ?? snap.at) >= GONE_GRACE_MS) {
           done.add(key);
           out.dropped.push({ job, reason: t.gone });
-        } else why.set(key, [`${t.gone} (dropped unless the snapshot shows it by ${new Date(Date.parse(entry.at ?? snap.at) + GONE_GRACE_MS).toISOString()})`]);
+        } else why.set(key, { reasons: [`${t.gone} (dropped unless the snapshot shows it by ${new Date(Date.parse(entry.at ?? snap.at) + GONE_GRACE_MS).toISOString()})`] });
         continue;
       }
       job = t.job;
@@ -806,7 +806,7 @@ export async function fill(engine, jobs, snap) {
       if (key && hold.red) {
         done.add(key);
         out.dropped.push({ job, reason: hold.why });
-      } else if (key) why.set(key, [hold.why]);
+      } else if (key) why.set(key, { reasons: [hold.why] });
       continue;
     }
     const pr = snap
@@ -821,10 +821,10 @@ export async function fill(engine, jobs, snap) {
     const ctx = gatherAdmitContext(engine.config, engine.dir, { store: engine.store ?? null, job, now: engine.now(), issue, pr, openIssues: open, providerStatus });
     for (const [role, n] of Object.entries(extra)) ctx.active[role] = (ctx.active[role] || 0) + n;
     const d = admit(job, ctx);
+    if (key) why.set(key, { reasons: d.reasons, selfClearing: d.selfClearing }); // an admitted job that stays queued (no launcher) keeps no stale refusal
     if (!d.ok) {
       out.refused.push({ job, reasons: d.reasons });
       if (key && d.reasons.some((r) => r.startsWith("already running") || r.startsWith("manual:"))) done.add(key);
-      else if (key) why.set(key, d.reasons);
       continue;
     }
     if (engine.launcher && !engine.dryRun) {
@@ -836,7 +836,7 @@ export async function fill(engine, jobs, snap) {
       out.admitted.push({ job, decision: d });
     }
   }
-  if (!engine.dryRun) editQueue(engine.dir, (q) => q.filter((x) => !done.has(x.key)).map((x) => (why.has(x.key) ? { ...x, reasons: why.get(x.key) } : x)));
+  if (!engine.dryRun) editQueue(engine.dir, (q) => q.filter((x) => !done.has(x.key)).map((x) => (why.has(x.key) ? { ...x, reasons: why.get(x.key).reasons, selfClearing: Boolean(why.get(x.key).selfClearing) } : x)));
   return out;
 }
 

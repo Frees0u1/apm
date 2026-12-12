@@ -70,8 +70,8 @@ A PR without an approval of its head is `awaiting-approval` (or `stale-approval`
 | `working` | the implementer hands over | no |
 | `conflicting` | the implementer merges the default branch in and pushes (stage `waiting`; `why` is `conflicting: sync-main sent` once the event went out) | no |
 | `no-approval` | a maintainer approves this head (shown as `awaiting-approval` / `stale-approval`, only when no other hold applies) | no |
-| `reviewers` | the reviewers report and the implementer addresses their findings | no |
-| `no-verdict` | the verifier is started and reports on this head | no |
+| `reviewers` | the reviewers report and the implementer addresses their findings; `why` is the reviewer gate's text, which names admit's refusal of a queued reviewer (`reviewer not started: …`, `; resumes by itself` for a quota or timed pause, no approval hint then) | no |
+| `no-verdict` | the verifier is started and reports on this head; `why` is `verifier not started: <admit's reasons>` (with `; resumes by itself` likewise) while its job waits refused in the queue | no |
 | `later-words` | the implementer answers the maintainer's words after the approval | no |
 | `verifier-fail`, `checks-red` | the implementer pushes a fix | no |
 | `verifier-needs-user` | the maintainer answers the verifier | yes |
