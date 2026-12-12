@@ -25,8 +25,16 @@ The agent's final message ends with exactly one fenced block. Readers take the *
 | `summary` | one line, at most 120 characters |
 | `run` | the id of the run that wrote the report (1-64 characters of letters, digits, `.`, `:`, `_`, `-`), from the worker's prompt. The publisher puts it into the posted block. A block that names another run does not count for this one. Reports without it, posted before run ids existed, stay valid to read |
 | `head` | the full SHA (40 lowercase hex characters) of a PR head commit. The verifier: the head it checked, required on its `pass` and `fail`, optional on its other statuses. The implementer: the head it handed over, optional (set it on `awaiting-approval`; the engine records it as the issue's handover head). Not allowed for other roles |
+| `options` | only on a `needs-user` report of the implementer, planner or verifier: 2-6 choices for the maintainer, each `{ "id", "label", "does" }` (all non-empty strings, ids `A`-`F`, unique): `label` is the choice in a few words, `does` what happens if the maintainer picks it. Give them whenever the question is a choice; `needs` stays the one-line question |
+| `recommend` | the `id` of the one option the worker recommends; needs `options` and must name one of them |
 
-No other keys. A verifier or implementer gets the head from `gh pr view <pr> --json headRefOid`; a verifier's verdict label is set for that commit only (below), and only a verifier's report sets one. `apm-flow report template --role <role> --status <status> --issue <n>` (or `--pr <n>`, and `--head <sha>` for a verifier or implementer) prints a valid block to fill in; without `--head`, a verifier's `pass` or `fail` gets a placeholder to replace. The JSON Schema is [report.schema.json](report.schema.json), generated from the table in `workflow/lib/report.mjs`. Text above the block is for the GitHub trail, not for routing.
+No other keys. A `null` `options` or `recommend` counts as absent (Codex's strict output schema sends every key). Example:
+
+```json
+{"v":1,"role":"implementer","issue":12,"pr":null,"status":"needs-user","next":"maintainer","needs":"Which export format should the button produce?","summary":"Export format is a product decision","options":[{"id":"A","label":"CSV","does":"Exports a flat CSV; no nesting."},{"id":"B","label":"JSON","does":"Exports the full report as JSON."}],"recommend":"B"}
+```
+
+A verifier or implementer gets the head from `gh pr view <pr> --json headRefOid`; a verifier's verdict label is set for that commit only (below), and only a verifier's report sets one. `apm-flow report template --role <role> --status <status> --issue <n>` (or `--pr <n>`, and `--head <sha>` for a verifier or implementer) prints a valid block to fill in; without `--head`, a verifier's `pass` or `fail` gets a placeholder to replace. The JSON Schema is [report.schema.json](report.schema.json), generated from the table in `workflow/lib/report.mjs`. Text above the block is for the GitHub trail, not for routing.
 
 ## Delivery and the GitHub trail
 

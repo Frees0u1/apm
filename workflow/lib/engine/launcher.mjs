@@ -182,6 +182,10 @@ export function codexOutputSchema(job, run) {
     summary: { type: "string" },
     run: job.role === "implementer" ? { type: "string" } : { type: "string", enum: [run] },
     ...(["verifier", "implementer", "reviewer"].includes(job.role) ? { head: nullable("string") } : {}),
+    ...(["verifier", "implementer", "planner"].includes(job.role) ? {
+      options: { type: ["array", "null"], items: { type: "object", additionalProperties: false, required: ["id", "label", "does"], properties: { id: { type: "string" }, label: { type: "string" }, does: { type: "string" } } } },
+      recommend: nullable("string"),
+    } : {}),
     ...(job.role === "reviewer" ? {
       focus: nullable("string"),
       findings: { type: ["array", "null"], items: { type: "object", additionalProperties: false, required: ["file", "line", "scenario", "suggestion"], properties: { file: { type: "string" }, line: nullable("integer"), scenario: { type: "string" }, suggestion: { type: "string" } } } },

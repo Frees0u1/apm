@@ -81,7 +81,13 @@ test("launcher: Codex's schema is the role's flat envelope; a bare JSON answer i
   assert.ok(s.properties.head);
   assert.ok(codexOutputSchema({ role: "implementer", issue: 1 }, "r").properties.head, "the implementer's handover head");
   assert.equal(codexOutputSchema({ role: "planner", issue: 1 }, "r").properties.head, undefined);
-  const bare = JSON.stringify({ v: 1, role: "verifier", issue: 12, pr: 30, status: "needs-user", next: "maintainer", needs: "Which?", summary: "s", run: "run-2", head: null });
+  for (const role of ["implementer", "planner", "verifier"]) {
+    const p = codexOutputSchema({ role, issue: 1 }, "r").properties;
+    assert.deepEqual(p.options.type, ["array", "null"], role);
+    assert.deepEqual(p.recommend.type, ["string", "null"], role);
+  }
+  for (const role of ["reviewer"]) assert.equal(codexOutputSchema({ role, issue: 1 }, "r").properties.options, undefined);
+  const bare = JSON.stringify({ v: 1, role: "verifier", issue: 12, pr: 30, status: "needs-user", next: "maintainer", needs: "Which?", summary: "s", run: "run-2", head: null, options: null, recommend: null });
   assert.equal(extractReport(bare, { lenient: true }).report.status, "needs-user");
   assert.equal(extractReport(bare).report, null); // strict readers still want the block
 });

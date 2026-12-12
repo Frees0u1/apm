@@ -43,6 +43,53 @@ test("report: missing, malformed and off-enum blocks are rejected with the reaso
   }
 });
 
+const opts = [{ id: "A", label: "CSV", does: "Exports CSV." }, { id: "B", label: "JSON", does: "Exports JSON." }];
+const ask = (role, extra) => ({ ...base, role, status: "needs-user", next: "maintainer", needs: "Which?", ...extra });
+
+test("report: options and recommend are valid on needs-user of implementer, planner and verifier", () => {
+  for (const role of ["implementer", "planner", "verifier"]) {
+    const { report, errors } = extractReport(msg(ask(role, { options: opts, recommend: "B" })));
+    assert.deepEqual(errors, [], role);
+    assert.equal(report.recommend, "B");
+  }
+  assert.deepEqual(extractReport(msg(ask("implementer", { options: opts }))).errors, []);
+  assert.deepEqual(extractReport(msg(ask("implementer", {}))).errors, []);
+});
+
+test("report: options and recommend are rejected elsewhere and when malformed", () => {
+  const six = "ABCDEF".split("").map((id) => ({ id, label: id, does: id }));
+  const cases = [
+    [{ ...base, options: opts }, /only on a needs-user report/],
+    [{ ...base, recommend: "A" }, /only on a needs-user report/],
+    [ask("reviewer", { options: opts }), /status for reviewer|only on a needs-user/],
+    [ask("setup", { options: opts }), /only on a needs-user report/],
+    [ask("implementer", { options: opts.slice(0, 1) }), /2-6/],
+    [ask("implementer", { options: [...six, { id: "A", label: "x", does: "y" }] }), /2-6/],
+    [ask("implementer", { options: "A" }), /2-6/],
+    [ask("implementer", { options: [opts[0], { id: "B", label: "JSON" }] }), /options\[1\]/],
+    [ask("implementer", { options: [opts[0], { ...opts[1], extra: 1 }] }), /options\[1\]/],
+    [ask("implementer", { options: [opts[0], { ...opts[1], label: " " }] }), /options\[1\]/],
+    [ask("implementer", { options: [opts[0], { ...opts[1], id: "G" }] }), /options\[1\]/],
+    [ask("implementer", { options: [opts[0], { ...opts[1], id: "A" }] }), /repeats id A/],
+    [ask("implementer", { recommend: "A" }), /recommend needs options/],
+    [ask("implementer", { options: opts, recommend: "C" }), /recommend is the id/],
+    [ask("implementer", { options: opts, recommend: null }), /recommend is the id/],
+  ];
+  for (const [r, re] of cases) {
+    const { report, errors } = extractReport(msg(r));
+    assert.equal(report, null, JSON.stringify(r));
+    assert.match(errors.join("; "), re);
+  }
+});
+
+test("report: a lenient read drops null options and recommend", () => {
+  const nulls = JSON.stringify({ ...ask("planner", {}), options: null, recommend: null, head: null });
+  const { report, errors } = extractReport(nulls, { lenient: true });
+  assert.deepEqual(errors, []);
+  assert.equal("options" in report, false);
+  assert.equal("recommend" in report, false);
+});
+
 test("report: the committed JSON Schema is generated from the routing table", () => {
   const file = JSON.parse(fs.readFileSync(path.join(KIT_ROOT, "spec", "report.schema.json"), "utf8"));
   assert.deepEqual(file, reportSchema());
