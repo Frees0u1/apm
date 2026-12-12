@@ -25,7 +25,7 @@ import { ignore } from "../../../shared/ignore.mjs";
 import os from "node:os";
 import path from "node:path";
 import { conditionMet } from "../config/runtime.mjs";
-import { backlogCandidates, hasManualLabel, isMaintainer, issueFromBranch, marker, pickIssue, STATES, typeOf } from "../protocol.mjs";
+import { backlogCandidates, hasManualLabel, issueFromBranch, marker, pickIssue, STATES, typeOf } from "../protocol.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
 import { BYPASS_MODES } from "../providers/index.mjs";
 import { formatLine, pidAlive, routeOf } from "../report.mjs";
@@ -51,6 +51,7 @@ import { briefOverseer, brokerOverseer, findOverseer } from "./overseer.mjs";
 import { updateWatch } from "./watch.mjs";
 import { upgradeState } from "./upgrade.mjs";
 import { dropStep } from "./drop.mjs";
+import { askStep, authorizedMaintainer, openAsk } from "./asks.mjs";
 import { workStep } from "./work.mjs";
 import { reconcileQuotaBlockedIssues } from "../ops.mjs";
 import { brokerRequests } from "./permissions.mjs";
@@ -363,12 +364,6 @@ export async function stopManualWork(engine, snap, runsList) {
   return out;
 }
 
-const authorizedMaintainer = (engine, answer) => {
-  if (!answer || answer.fromAgent === true) return false;
-  const maintainers = engine.config?.maintainers ?? [];
-  return maintainers.length ? isMaintainer(answer.by, maintainers) : Boolean(answer.by && !/^overseer(?::|$)/i.test(answer.by));
-};
-
 // A verifier or planner run that was lost, ended without a report or failed: a stall at once (a `stalled` decision).
 // The engine starts no new agent by itself: a fresh run of the role is the maintainer's `retry`. The stall's reason
 // carries what the run left behind (evidenceText), so a provider failure can be told from a task failure.
@@ -418,6 +413,7 @@ export function route(engine, runs) {
         const issue = r.ref?.issue ?? res.issue ?? (pr ? listBindings(engine.dir).find((b) => b.pr === pr)?.issue : null);
         if (issue) settleHandover(engine.dir, issue, res.head, now);
       }
+      if (res.status === "needs-user") openAsk(engine, r, res, now);
       if (rt.next === "verify" && r.ref?.pr) jobs.push({ role: "verifier", issue: r.ref.issue, pr: r.ref.pr, cause: r.run });
       else if (rt.next === "verify" && res.pr) jobs.push({ role: "verifier", issue: r.ref?.issue ?? res.issue, pr: res.pr, cause: r.run });
       else if (rt.next === "implementer" && (r.ref?.pr || res.pr) && (r.ref?.issue ?? res.issue)) { // no issue: outside APM, nobody is bound to the PR
@@ -1154,6 +1150,8 @@ async function tickOnce(engine) {
   }
   // Work the maintainer gave up (a `drop` answer, drop.mjs): runs cancelled, agents archived, PR closed, issue to Triage.
   result.givenUp = rateLimited ? [] : await step("drop", () => dropStep(engine, snap), []);
+  // A maintainer's answer to a worker's question (asks.mjs): the decision comment, the Blocked lifted, the worker woken.
+  const answered = rateLimited ? [] : await step("asks", () => askStep(engine, snap), []);
   // Maintainer signals: revise on feedback, resume a Blocked issue.
   const signalled = await step("maintainer-signals", () => maintainerJobs(engine, snap, listRuns(engine.dir)), []);
   result.signalJobs = signalled.map((j) => ({ role: j.role, phase: j.phase ?? null, issue: j.issue ?? null, pr: j.pr ?? null }));
@@ -1171,7 +1169,7 @@ async function tickOnce(engine) {
   result.sized = rateLimited ? [] : await step("plan-sizes", () => sizeFromPlans(engine, snap), []);
   // 4. Fill (when GitHub is rate-limited, still persist routed/signalled jobs to queue.json so none are lost,
   //    but start nothing until the backoff expires).
-  const incomingJobs = [...routed.jobs, ...signalled, ...reviewers.jobs, ...review, ...planned];
+  const incomingJobs = [...routed.jobs, ...answered, ...signalled, ...reviewers.jobs, ...review, ...planned];
   const filled = rateLimited
     ? (await step("fill", () => { if (incomingJobs.length) enqueueJobs(engine.dir, incomingJobs, engine.now()); }, null), { started: [], admitted: [], refused: [] })
     : await step("fill", () => fill(engine, incomingJobs, snap), { started: [], admitted: [], refused: [] });

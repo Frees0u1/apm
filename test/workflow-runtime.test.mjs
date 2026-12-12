@@ -168,6 +168,14 @@ test("native Status from labels and agent PRs", () => {
   assert.equal(nativeStatusFor([], []), null);
 });
 
+test("lint: apm-work-issue never sets Blocked itself (the engine owns the label)", () => {
+  const skill = (body) => lintText(`---\nname: apm-work-issue\ndescription: Does a thing. Use when asked.\n---\n${body}\n`, { kind: "skill", dirName: "apm-work-issue", commands: CLI_COMMANDS });
+  assert.match(skill("Then run `apm-flow issue-state <n> Blocked`.").join("\n"), /sets Blocked itself/);
+  assert.deepEqual(skill("Run `apm-flow issue-state <n> Working`. Hand back `needs-user`."), []);
+  const other = lintText("---\nname: x\ndescription: Does a thing. Use when asked.\n---\nRun `apm-flow issue-state <n> Blocked`.\n", { kind: "skill", dirName: "x", commands: CLI_COMMANDS });
+  assert.deepEqual(other, [], "only apm-work-issue is held to it");
+});
+
 test("lint: format rules, links and command references", () => {
   const ok = "---\nname: my-skill\ndescription: Does a thing. Use when asked.\n---\nRun `apm-flow doctor`. See [ref](references/a.md).\n";
   assert.deepEqual(lintText(ok, { kind: "skill", dirName: "my-skill", commands: CLI_COMMANDS }), []);
