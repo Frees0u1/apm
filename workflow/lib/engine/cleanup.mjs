@@ -1,8 +1,8 @@
 // The cleanup of a finished issue, a required step of finishing it. It runs in the merge pass, right after the engine
 // merged the issue's last PR (`cleanIssue` from merge.mjs), and as a sweep for an issue closed without a merge
 // (`cleanClosedIssues`, after the grace). It finds the issue's agents, workspaces and projects by Paseo label and path as
-// well as by the run records, archives the agents and workspaces, removes its worktree folder, deletes its local
-// branches and then its Paseo projects, but only when nothing would be lost. Archiving a workspace in Paseo does not
+// well as by the run records, archives the agents and workspaces, removes its worktree folder and its runs' detached
+// checkouts, deletes its local branches and then its Paseo projects, but only when nothing would be lost. Archiving a workspace in Paseo does not
 // delete the git worktree, and planner, verifier and reviewer runs are archived when they report, so nothing else
 // collects them. What it cannot remove (local changes, unpushed commits, a failed archive) is a leftover: it is recorded
 // in `cleanup.json` and queued once as a board signal, and the issue is not done until it is resolved.
@@ -13,9 +13,9 @@ import path from "node:path";
 import { ignore } from "../../../shared/ignore.mjs";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { runtimeGates } from "./admit.mjs";
-import { checkoutDir, checkoutsDir } from "./checkouts.mjs";
+import { checkoutDir, checkoutsDir, checkoutState } from "./checkouts.mjs";
 import { archiveAgents } from "./merge.mjs";
-import { listRuns, ownsTarget } from "./runs.mjs";
+import { listRuns, ownsTarget, TERMINAL_STATES } from "./runs.mjs";
 import { listBindings } from "./implementers.mjs";
 import { enqueue } from "./signals.mjs";
 import { appendEvent, readJson, writeJson } from "./store.mjs";
@@ -259,6 +259,54 @@ export async function cleanIssue(engine, n, { state, trees = null, closed = fals
     }
   }
 
+  // 2b. The detached checkouts of the issue's planner, reviewer and verifier runs. A run that still works, or whose
+  // report is not recorded yet, keeps its checkout (its outbox is read there): the cleanup waits for it. A finished one
+  // goes when it holds nothing of its own: no changes, and HEAD on the commit it was made at (a PR head of a PR closed
+  // without a merge is on no remote branch) or on a remote branch or in a merged head. Never forced.
+  const removedCheckouts = [];
+  for (const r of listRuns(dir).filter((x) => x.ref?.issue === n)) {
+    const target = checkoutDir(dir, r.run);
+    if (!fs.existsSync(target)) continue;
+    if (!TERMINAL_STATES.includes(r.state)) {
+      waiting = true;
+      continue;
+    }
+    const listedByGit = () => {
+      try {
+        // Git lists real paths (a symlinked temp dir differs from the engine dir's spelling), so compare real paths.
+        const real = fs.realpathSync(target);
+        return git(config.root, "worktree", "list", "--porcelain").split("\n").some((l) => l.startsWith("worktree ") && fs.existsSync(l.slice(9)) && fs.realpathSync(l.slice(9)) === real);
+      } catch (e) {
+        ignore("a worktree list that cannot be read counts as listed: the folder stays", e);
+        return true;
+      }
+    };
+    const what = `checkout ${target} (run ${r.run})`;
+    let verdict;
+    try {
+      const s = checkoutState(target);
+      verdict = s.dirty ? { ok: false, reason: "it has uncommitted changes" } : !s.moved ? { ok: true } : safeToRemove(git, target, mergedHeads(`${prefix}${n}`));
+    } catch (e) {
+      verdict = listedByGit() ? { ok: false, reason: `its state could not be read (${firstLine(e)})` } : { ok: true };
+    }
+    if (!verdict.ok) {
+      keep(what, verdict.reason);
+      continue;
+    }
+    if (!(await closedOk())) {
+      waiting = true;
+      continue;
+    }
+    try {
+      if (listedByGit()) git(config.root, "worktree", "remove", target);
+      else fs.rmSync(target, { recursive: true, force: true });
+      git(config.root, "worktree", "prune");
+      removedCheckouts.push(r.run);
+    } catch (e) {
+      keep(what, `git could not remove it (${firstLine(e)})`);
+    }
+  }
+
   // 3. The local branches, once no worktree holds them: `<branchPrefix><n>` and the dashed v2 name.
   const removedBranches = [];
   if (!waiting && !left.some((l) => l.what.startsWith("worktree"))) {
@@ -342,7 +390,7 @@ export async function cleanIssue(engine, n, { state, trees = null, closed = fals
   } else if (!waiting) delete state.kept[key];
   if (left.length || waiting || !state.archived[key]) return { done: null, left };
 
-  const done = { issue: n, agents: state.archived[key].agents, workspaces: state.archived[key].workspaces, projects: state.archived[key].projects ?? [], worktrees: removedTrees, branches: removedBranches, binding };
+  const done = { issue: n, agents: state.archived[key].agents, workspaces: state.archived[key].workspaces, projects: state.archived[key].projects ?? [], worktrees: removedTrees, checkouts: removedCheckouts, branches: removedBranches, binding };
   delete state.goneAt[key];
   state.cleaned[key] = new Date(now).toISOString();
   appendEvent(dir, { kind: "issue.cleaned", ...done }, now);
