@@ -3,6 +3,10 @@ import { ignore } from "../../../shared/ignore.mjs";
 import { repoSlug } from "../state.mjs";
 import { allDecisions, describeDecision, openDecisions } from "./decisions.mjs";
 import { ACTIVE_STATES } from "./runs.mjs";
+import { listBindings } from "./implementers.mjs";
+
+// The implementer bindings that carry a recorded wait (waits.mjs), for `apm-flow status`.
+export const waitingBindings = (dir) => listBindings(dir).filter((b) => b.wait);
 import { botGh, makePublisher } from "./publisher.mjs";
 import { pendingSignals } from "./signals.mjs";
 import { ghMergedFacts } from "./merge.mjs";

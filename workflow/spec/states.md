@@ -166,6 +166,8 @@ The engine reads the signals above from its snapshot every tick (`maintainerJobs
 
 **Paused work.** `apm-flow work pause <issue>` also sets the issue to `Blocked`, with an `<!-- apm:paused -->` comment `paused by <who>: <reason>`, but the issue waits for `work resume`, not for an answer: a maintainer's comment does not start it (the engine's hold refuses it until the resume, which sends it with the work) and `status` lists it under Paused work, not Blocked. Resume sets it to `PendingReview` (where it was) or `PendingPick`, with an `<!-- apm:resumed -->` comment ([engine.md](engine.md), Pausing work).
 
+**Waiting work.** An implementer binding may record a wait (main CI green, an issue closed, a PR merged; [engine.md](engine.md), Waits). The issue keeps its state label (it is not `Blocked`, and no decision card is opened): the engine sends no turn until the wait holds, then resumes the implementer with one event; a maintainer's comment ends the wait too.
+
 ### 3.3 Read by the board
 
 The Paseo board reads each repository's engine on its host, read only. The APM panel reads through `apm-flow engine panel --json` in the checkout ([engine.md](engine.md), [design](../../docs/design.md) section 9). The agent avatars on cards read the state directory directly (`server/agents.ts`, [design](../../docs/design.md) 2.6): `runs/*.json` (`ref.issue`, `ref.pr`, `role`, `state`, `backend.agentId`, `provider`, `times`) and `overseer.json` (`agent.agentId`, the engine's overseer agent). These files are specified in [engine.md](engine.md); a change to any of them updates the board's reader and its tests in the same pull request.

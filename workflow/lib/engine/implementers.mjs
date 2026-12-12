@@ -12,6 +12,8 @@
 //     inbox: [event], turn: { run, kind, head, events, previousHandoverHead, at } | null,
 //     counts: { turns, revisions, syncMain, ciFix: { <head>: n }, recoveries },
 //     paused: { by, at, reason } | null (work.mjs: no turn is sent, no slot taken, no recovery counted),
+//     wait: { on: main-green | issue-closed | pr-merged, issue?, pr?, since, by, why } | null (waits.mjs: no turn is
+//                                                                  sent and no slot taken until it holds or a maintainer writes),
 //     stall: { reason, at } | null, split: { at } | null, seen: [event key], history: [{ at, what, ... }] }
 //
 // event = { key, kind (TURN_KINDS), head (the PR head it is about, or null: never stale), source, text, at }
@@ -50,7 +52,7 @@ export const listBindings = (dir) => readRecords(dir, IMPLEMENTERS).filter((b) =
 // (awaiting approval, verification or CI) stays active.
 const WAIT_OUTCOMES = ["needs-user", "failed", "lost", "no_report", "cancelled", "missing"];
 export function bindingWaits(b, runState = () => null) {
-  if (b.stall || b.paused) return true;
+  if (b.stall || b.paused || b.wait) return true;
   if (b.turn) return runState(b.turn.run) === "suspended";
   if (b.inbox?.length) return false;
   const last = [...(b.history || [])].reverse().find((h) => h.what === "turn.end");
@@ -111,12 +113,65 @@ export function postEvent(dir, issue, event, now = Date.now()) {
       b.counts = emptyCounts();
       clearStall(dir, stallKey(issue), now, "maintainer event");
     }
+    if (event.source === "maintainer" && b.wait) {
+      remember(b, "wait.cleared", now, { by: "maintainer", on: b.wait.on });
+      b.wait = null;
+    }
     return b;
   }, now);
   // A relayed instruction also leaves a short preview in the log: the inbox entry is gone once its turn starts.
   const relayed = event.relayed ? { relayed: true, relayedBy: event.relayedBy ?? null, origin: event.origin ?? null, preview: previewOf(event.text) } : {};
   if (added) appendEvent(dir, { kind: "implementer.event", issue, event: event.kind, key: binding.inbox.at(-1)?.key ?? null, source: event.source ?? "engine", head: event.head ?? null, ...relayed }, now);
   return { added, binding };
+}
+
+export const WAIT_KINDS = ["main-green", "issue-closed", "pr-merged"];
+
+// Records that the binding waits on `wait` ({ on, issue?, pr?, by, why }): no turn is sent until it holds (waits.mjs) or a
+// maintainer's event clears it. Returns the binding, or null when the issue has none.
+export function setWait(dir, issue, wait, now = Date.now()) {
+  if (!WAIT_KINDS.includes(wait?.on)) throw new Error(`a wait is on one of ${WAIT_KINDS.join(", ")}`);
+  const target = { "issue-closed": wait.issue, "pr-merged": wait.pr }[wait.on];
+  if (wait.on !== "main-green" && !(Number.isInteger(target) && target > 0)) throw new Error(`a ${wait.on} wait names ${wait.on === "pr-merged" ? "pr" : "issue"} as a positive integer`);
+  const b = editBinding(dir, issue, (b, cur) => {
+    if (!cur) return null;
+    b.wait = { on: wait.on, ...(wait.issue ? { issue: wait.issue } : {}), ...(wait.pr ? { pr: wait.pr } : {}), since: new Date(now).toISOString(), by: wait.by ?? "engine", why: wait.why ?? "" };
+    remember(b, "wait", now, { on: wait.on, by: b.wait.by });
+    return b;
+  }, now);
+  if (b?.wait) appendEvent(dir, { kind: "implementer.wait", issue, on: wait.on, by: b.wait.by }, now);
+  return b;
+}
+
+// Ends the wait recorded at `since` and queues its resume `event` in one edit, so a crash cannot lose the resume and a
+// wait that changed meanwhile (cleared by a maintainer, set again) is left alone. Returns true when it resumed.
+export function resumeWait(dir, issue, since, event, now = Date.now()) {
+  let resumed = false;
+  editBinding(dir, issue, (b, cur) => {
+    if (!cur?.wait || cur.wait.since !== since) return null;
+    resumed = true;
+    remember(b, "wait.cleared", now, { by: "engine", on: b.wait.on });
+    b.wait = null;
+    if (!b.inbox.some((e) => e.key === event.key) && !(b.seen || []).includes(event.key)) b.inbox.push({ head: null, source: "engine", ...event, at: new Date(now).toISOString() });
+    if (event.pr && !b.pr) b.pr = event.pr;
+    return b;
+  }, now);
+  if (resumed) appendEvent(dir, { kind: "implementer.wait.cleared", issue, by: "engine", key: event.key }, now);
+  return resumed;
+}
+
+// Clears the binding's wait. Returns the wait that was cleared, or null when there was none.
+export function clearWait(dir, issue, by, now = Date.now()) {
+  let cleared = null;
+  editBinding(dir, issue, (b, cur) => {
+    if (!cur?.wait) return null;
+    cleared = cur.wait;
+    b.wait = null;
+    remember(b, "wait.cleared", now, { by, on: cleared.on });
+    return b;
+  }, now);
+  if (cleared) appendEvent(dir, { kind: "implementer.wait.cleared", issue, on: cleared.on, by }, now);
+  return cleared;
 }
 
 // The source an implementer job's cause names: a maintainer signal or local start, an agent's start, or the engine.

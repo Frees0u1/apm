@@ -286,6 +286,22 @@ test("ci red: a new failure on the same head is a new event; failures left red a
   assert.deepEqual(readStalls(dir).map((s) => s.key), ["implementer:12"]);
 });
 
+test("ci red: a binding that waits on main CI is not stalled for the red its ci-fix turn already saw", (t) => {
+  const dir = tmp(t);
+  const engine = { dir, config, now: () => T0 };
+  impl.postEvent(dir, 12, { key: "s", kind: "implement", source: "engine" }, T0);
+  impl.beginTurn(dir, 12, { run: "r1", kind: "implement", events: impl.readBinding(dir, 12).inbox, pr: 30 }, T0);
+  const snap = { at: new Date(T0).toISOString(), issues: [issue(12, ["Working"])], prs: [pr(30, 12, H1, { statusCheckRollup: [{ name: "test", conclusion: "FAILURE", databaseId: 1, completedAt: new Date(T0).toISOString() }] })] };
+  assert.equal(ciRedEvents(engine, snap).length, 1);
+  impl.endTurn(dir, 12, "r1", "awaiting-approval", T0);
+  const plan = impl.planTurn(impl.readBinding(dir, 12), H1);
+  impl.beginTurn(dir, 12, { run: "r2", kind: plan.kind, head: H1, events: plan.events }, T0);
+  impl.endTurn(dir, 12, "r2", "awaiting-approval", T0 + 60_000);
+  impl.setWait(dir, 12, { on: "main-green", by: "implementer", why: "main is red" }, T0 + 60_000);
+  assert.deepEqual(ciRedEvents({ ...engine, now: () => T0 + 120_000 }, snap), []);
+  assert.equal(impl.readBinding(dir, 12).stall, null);
+});
+
 test("tick: a session whose permission mode cannot be switched stalls; the maintainer's retry replaces it on the same model with its conversation", async (t) => {
   const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
   const first = (await tick(engine)).started[0].run;
