@@ -225,6 +225,37 @@ test("merge step: a stand-alone PR GitHub refused goes to Blocked with GitHub's 
   assert.deepEqual(impl.listBindings(dir), []);
 });
 
+test("merge step: a refused stand-alone PR opens an ask with retry / reply / close, tagged engine-blocked; retry clears the record, reply and close do not (#571)", async (t) => {
+  const { askStep } = await import("../workflow/lib/engine/asks.mjs");
+  const { openDecisions } = await import("../workflow/lib/engine/decisions.mjs");
+  const { readDrops } = await import("../workflow/lib/engine/drop.mjs");
+  for (const choice of ["retry", "reply", "drop"]) {
+    const gh = fakeGh({ fail: "Pull request is not mergeable: merge conflict" });
+    gh.issue.labels = [{ name: "Blocked" }];
+    const posted = [];
+    gh.issueItems = () => [...gh.comments, ...posted].map(([, body]) => ({ body }));
+    const { dir, engine } = engineFor(t, gh);
+    const snap = snapOf([prOf({ number: 44, headRefName: "fix-typo" })], []);
+    await mergeStep(engine, snap);
+    assert.match(gh.comments[0][1], /<!-- apm:engine-blocked -->/);
+    const [card] = openDecisions(dir);
+    assert.deepEqual([card.kind, card.target, card.options.map((o) => o.id)], ["ask", "pr-44", ["retry", "reply", "drop"]]);
+    assert.match(card.question, /merge conflict/);
+    const queued = judge(engine, snap).holds.find((h) => h.pr === 44) ?? judge(engine, snap).prs.find((h) => h.pr === 44);
+    assert.equal(queued.decision, card.id, "the queue entry carries the card");
+    decide(dir, card.id, choice, { by: "alice", note: "n" });
+    gh.comments.length = 0;
+    assert.deepEqual(await askStep(engine, snap), []);
+    assert.equal(gh.comments[0][0], 44, "the decision is posted on the PR");
+    if (choice === "drop") {
+      assert.equal(gh.states.filter(([, s]) => s !== "Blocked").length, 0, "Blocked stays until the PR closes");
+      assert.equal(readDrops(dir).length, 1);
+    } else assert.deepEqual(gh.states.at(-1), [44, "PendingReview"]);
+    if (choice === "retry") assert.equal(readMerge(dir, 44), null, "the refused record is cleared");
+    else assert.equal(readMerge(dir, 44).state, "refused");
+  }
+});
+
 test("merge step: a rate limit backs off, a moved head drops the intent, a merge gh lost the reply to still finishes", async (t) => {
   const gh = fakeGh({ fail: "HTTP 403: API rate limit exceeded" });
   const { dir, engine, advance } = engineFor(t, gh);
@@ -453,7 +484,7 @@ test("merge queue: one entry per reviewable PR with the gate's hold code, what c
   const queue = (prs, snap = snapOf(prs), opts = {}) => judge(engine, snap, opts);
   const only = (pr, opts) => queue([pr], undefined, opts).prs[0];
   // Passes the gate and nothing holds it: next. Drafts and Manual PRs have no entry; an unapproved PendingReview PR does.
-  assert.deepEqual(only(prOf()), { pr: 30, issue: 12, title: "Add export", head: H, approvedHead: H, approvedBy: "alice", stage: "next", why: "ready: merges when its turn comes", clears: null, needsYou: false, attempts: null, until: null, outside: false, linkedBy: null, linkedIssue: null, duplicateOf: [] });
+  assert.deepEqual(only(prOf()), { pr: 30, issue: 12, title: "Add export", head: H, approvedHead: H, approvedBy: "alice", decision: null, stage: "next", why: "ready: merges when its turn comes", clears: null, needsYou: false, attempts: null, until: null, outside: false, linkedBy: null, linkedIssue: null, duplicateOf: [] });
   assert.deepEqual(queue([prOf({ isDraft: true })]).prs, []);
   assert.equal(only(prOf({ number: 31, labels: [{ name: "Manual" }], reviewItems: [] })).stage, "awaiting-approval");
   assert.equal(only(prOf({ number: 31, labels: [{ name: "Manual" }] })).stage, "next", "an approved Manual PR is queued like any other");
