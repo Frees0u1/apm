@@ -10,7 +10,7 @@ import {
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  acceptDesign, apmSettings, approvePr, boardChanges, boardSettingsDirty, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_STATES, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, importLegacy, inboxItems, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, closingWorkFor, pausedLine, pausedWorkFor, workControls, moveIssue, prSummary, repoName,
+  acceptDesign, apmSettings, approvePr, boardChanges, boardSettingsDirty, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_STATES, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, closingWorkFor, pausedLine, pausedWorkFor, workControls, moveIssue, prSummary, repoName,
   repoFormats, repoWorkflows, requestProviders, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, workPause, workResume, webhookDirty, webhookNewSecret, webhookScopes, webhookSetupCommand, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type Settings, type StatsWindow,
 } from "../shared/contracts";
 import { applied, prActKey, type PrAct, type PrList } from "./prAction";
@@ -30,7 +30,7 @@ import { CloseWorkDialog } from "./WorkClose";
 import { LIST_STALE_MS, LIVE_REFRESH_MS, REFRESH_MS, SUMMARY_STALE_MS, useUserRefresh } from "./refresh";
 import { cleanCheckouts, PrAgents, refreshStats, StatsSettings, StatsView, usePrAgents } from "./Stats";
 import { NewRequestButton, RequestFab, RequestsIndicator, RequestsProvider, useRequests } from "./Requests";
-import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededPreview, reviewBadge, reviewSections, stageOf } from "./format";
+import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededPreview, reviewBadge, reviewSections, reviewsWhileVerifying, stageOf } from "./format";
 import { progressDetail, progressParts } from "../shared/progress";
 import { ApmBrandMark, ApmLockup } from "./brand";
 import { boardFamilies, cachedTone, hoverStep, isDarkSurface, MANUAL_FAMILY, mutedOn, parse, stateFamily, type Family, type Tone } from "./tint";
@@ -216,7 +216,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
         onFiled={(row) => { if (row.number) showIssue(row.repo, row.number); }}>
         <RepoEnginesProvider repos={repos}>
         <OpenRequests signal={compose} />
-        <Toolbar view={settingsOpen ? null : view} repos={repos} prs={prs.data?.prs ?? NO_PRS} settings={settingsOpen} live={live} onOpenApm={openApm}
+        <Toolbar view={settingsOpen ? null : view} repos={repos} settings={settingsOpen} live={live} onOpenApm={openApm}
           onView={(v) => { setView(v); closeSettings(); }} onSettings={() => (settingsOpen ? closeSettings() : openSettings("board", apmRepo))} />
         <HighlightContext.Provider value={highlight}>
           <LiveContext.Provider value={live}>
@@ -260,16 +260,11 @@ function OpenRequests({ signal }: { signal: { open: number; list: number; previe
 
 /* ---------- Toolbar: brand and repository, then the engine, requests and settings; the view tabs on a row under it ---------- */
 
-function Toolbar(p: { view: BoardView | null; repos: string[]; prs: Pr[]; settings: boolean; live: boolean; onView(v: BoardView): void; onSettings(): void; onOpenApm(repo: string): void }) {
+function Toolbar(p: { view: BoardView | null; repos: string[]; settings: boolean; live: boolean; onView(v: BoardView): void; onSettings(): void; onOpenApm(repo: string): void }) {
   const { c, compact } = useUi();
   const needs = useContext(OpenNeedsContext);
   const engines = useContext(RepoEnginesContext);
-  // The Reviews badge: PRs to review you can act on (any design review, and code reviews except your own PRs in a
-  // repository that does not approve them with a comment) plus the Needs you cards, a PR counted once.
-  const badge = reviewBadge(
-    p.prs,
-    p.repos.flatMap((repo) => (engines.get(repo.toLowerCase())?.inbox ? inboxItems(engines.get(repo.toLowerCase())!.inbox!) : []).map((it) => ({ repo, pr: it.kind === "mergeHold" ? it.entry.pr : "pr" in it ? it.pr : undefined }))),
-  );
+  const badge = reviewBadge(p.repos.map((repo) => engines.get(repo.toLowerCase())?.inbox));
   const qc = useQueryClient();
   const key = ["apm", p.settings ? "workflows" : p.view === "tasks" ? "issues" : p.view === "stats" ? "stats" : p.view === "apm" ? "config" : "prs"];
   // The button spins for its own press only, not for background refetches of the same lists.
@@ -854,7 +849,9 @@ const COL = { agent: 168, checks: 112, verdict: 96, updated: 52, action: 96 } as
 function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent?: (agentId: string) => void }) {
   const pull = useUserRefresh(() => q.refetch());
   const { c, compact, reduceMotion } = useUi();
-  const prs = q.data?.prs ?? NO_PRS;
+  const engines = useContext(RepoEnginesContext);
+  const listedPrs = q.data?.prs ?? NO_PRS;
+  const prs = useMemo(() => reviewsWhileVerifying(listedPrs, engines), [listedPrs, engines]);
   const { focus: focusPr, consume } = useContext(FocusPrContext);
   const [sel, setSel] = useState<{ key: string; snapshot: Pr } | null>(null);
   // The row the sheet is on, as the list has it now; the last copy seen stands in when the PR leaves the list
@@ -874,8 +871,7 @@ function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent
   const open = (pr: Pr) => setSel({ key: keyOf(pr), snapshot: pr });
   // Needs you: one source per repository, from the same cached feeds as Tasks. The engine chip scrolls to it.
   const repos = useContext(ReposContext);
-  const engines = useContext(RepoEnginesContext);
-  const sources = repos.map((repo) => { const e = engines.get(repo.toLowerCase()); return { repo, inbox: e?.inbox ?? null, status: e?.status ?? null, error: e?.inboxError ?? null }; });
+  const sources = repos.map((repo) => { const e = engines.get(repo.toLowerCase()); return { repo, inbox: e?.inbox ?? null, error: e?.inboxError ?? null }; });
   const prOf = (repo: string, n: number) => prs.find((x) => x.number === n && x.repo.toLowerCase() === repo.toLowerCase());
   const needs = useContext(OpenNeedsContext);
   const scroller = useRef<NativeScrollView | null>(null);
@@ -933,7 +929,9 @@ function ReviewHeader() {
 }
 
 // A section folds on `glide` (opacity and a small slide, no height animation); its header names it with a count.
-function ReviewSection({ title, items, onOpen, openAgent }: { title: string; items: Pr[]; onOpen(pr: Pr): void; openAgent?: (agentId: string) => void }) {
+type ReviewPr = Pr & { verifying?: boolean };
+
+function ReviewSection({ title, items, onOpen, openAgent }: { title: string; items: ReviewPr[]; onOpen(pr: ReviewPr): void; openAgent?: (agentId: string) => void }) {
   const { c, reduceMotion } = useUi();
   const [open, setOpen] = useState(true);
   const enter = useEnter(open, { reduceMotion });
@@ -980,12 +978,12 @@ function VerdictChip({ pr }: { pr: Pr }) {
 
 // One PR: state icon, #n and title, agent, checks, verifier, age and one action. Pressing the title opens the review sheet.
 // A blocked PR takes the Blocked state's colors, whatever section it sits in.
-function ReviewRow({ pr, onOpen, openAgent }: { pr: Pr; onOpen(): void; openAgent?: (agentId: string) => void }) {
+function ReviewRow({ pr, onOpen, openAgent }: { pr: ReviewPr; onOpen(): void; openAgent?: (agentId: string) => void }) {
   const toneFor = useTone();
   return <ToneScope t={pr.blocked ? toneFor(stateFamily(pr.state, pr.state)) : null}><ReviewRowBody pr={pr} onOpen={onOpen} openAgent={openAgent} /></ToneScope>;
 }
 
-function ReviewRowBody({ pr, onOpen, openAgent }: { pr: Pr; onOpen(): void; openAgent?: (agentId: string) => void }) {
+function ReviewRowBody({ pr, onOpen, openAgent }: { pr: ReviewPr; onOpen(): void; openAgent?: (agentId: string) => void }) {
   const { c, compact, multi, reduceMotion } = useUi();
   const enter = useEnter(true, { appear: true, reduceMotion });
   const highlight = useContext(HighlightContext);

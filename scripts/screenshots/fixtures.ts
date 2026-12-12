@@ -63,7 +63,9 @@ const out = {
       pr(51, "Board: keep the card moved after Approve", "review", { agents: [{ id: "a1", role: "implementer", status: "idle", since: at, provider: "claude" }, { id: "a2", role: "reviewer", status: "running", since: at, provider: "claude" }, { id: "a3", role: "verifier", status: "idle", since: at, provider: "claude" }] }), pr(52, "Design: Reviews board layout", "review", { draft: true, verdict: "none", state: "PendingDesign" }),
       pr(53, "Engine: coalesce webhook refreshes", "revise", { verdict: "fail", checks: "fail" }), pr(54, "Client: settings sheet", "working", { state: "Working", verdict: "none", checks: "pending" }),
       pr(55, "Broker: allow arithmetic expansion", "merge"),
+      pr(66, "Tests: cover queued verification", "review", { verdict: "none" }),
       pr(67, "Docs: clarify reviewer access", "review", { author: "maintainer", mine: true }),
+      pr(70, "Engine: retry a failed dispatch", "working", { state: "Blocked", blocked: true, verdict: "fail", blocker: "**Needed**\n\nChoose how to handle retries before rework resumes." }),
     ],
     errors: [], overseers: [],
   },
@@ -81,7 +83,6 @@ const entry = (pr: number, stage: string, why: string, over: object = {}) =>
 const mergeQueue = {
   v: 2, at: ago(5_000), snapshotAt: ago(40_000), paused: null,
   prs: [
-    entry(70, "refused", "conflicts with main: outside APM, so nobody syncs it; update the branch yourself or close it", { issue: null, outside: true, needsYou: true, duplicateOf: [71], clears: "the branch is updated and the new head approved" }),
     entry(71, "waiting", "no verifier verdict yet (outside APM)", { issue: null, outside: true, linkedBy: "closes", linkedIssue: 710, duplicateOf: [70], clears: "the verifier is started and reports on this head" }),
     entry(61, "merging", "merging now"),
     entry(62, "next", "every gate passes; merges when its turn comes", { clears: "its turn comes (one merge per tick)" }),
@@ -89,6 +90,7 @@ const mergeQueue = {
     entry(67, "held", "a runtime hold on the PR or its issue", { clears: "the maintainer lifts the hold" }),
   ],
   holds: [
+    entry(70, "waiting", "rework is blocked on a maintainer decision", { approvedHead: null, approvedBy: null, needsYou: true, clears: "the maintainer answers the blocker" }),
     entry(64, "stale-approval", "approved an older commit", { approvedHead: "0f9e8d7c6b5a4", clears: "a maintainer approves this head" }),
     entry(65, "awaiting-approval", "no maintainer approval yet", { approvedHead: null, approvedBy: null, clears: "a maintainer approves this head" }),
     entry(66, "waiting", "checks are pending", { clears: "the checks finish or register" }),
@@ -104,7 +106,7 @@ const inbox = inboxSchema.parse(scenario === "quiet" ? {
   repo: REPO, permissions: [], error: null,
   decisions: [{
     id: "d-7", kind: "ask", question: "The plan says to rename the export, but two callers outside the repo import it. Rename anyway or keep an alias?",
-    facts: null, ref: { issue: 72, pr: null }, run: "r1", agentId: "a1", at: ago(6 * minute), maintainerOnly: true, context: { role: "implementer" },
+    facts: null, ref: { issue: 72, pr: 51 }, run: "r1", agentId: "a1", at: ago(6 * minute), maintainerOnly: true, context: { role: "implementer" },
     options: [
       { id: "alias", label: "Keep an alias", effect: "the old name stays as an alias and the worker goes on" },
       { id: "reply", label: "Reply", needsNote: true, effect: "your answer (the note) is posted on the issue and the worker goes on with it" },
@@ -118,7 +120,7 @@ const inbox = inboxSchema.parse(scenario === "quiet" ? {
   }],
   noVerdict: [{ pr: 66, issue: 660, title: "Change 66", since: ago(10 * minute) }],
   // The base client still reads this field when the screenshot runner uses --ref.
-  toApprove: [{ pr: 67, title: "Docs: clarify reviewer access", head: "abc6700" }],
+  toApprove: [{ pr: 51, title: "Board: keep the card moved after Approve", head: "abc5100" }, { pr: 67, title: "Docs: clarify reviewer access", head: "abc6700" }],
   mergeQueue,
 });
 const apmEvents = {
@@ -137,7 +139,7 @@ const apmEvents = {
     repo: REPO, error: null,
     queued: [
       { role: "implementer", phase: "revise", issue: 43, pr: null, attempt: 1, at: ago(4 * minute), reasons: ["capacity: 2 of 2 implementer slots busy"], selfClearing: false },
-      { role: "verifier", phase: null, issue: null, pr: 51, attempt: 1, at: ago(2 * minute), reasons: ["verifier not started: claude paused (quota)"], selfClearing: true },
+      { role: "verifier", phase: null, issue: null, pr: 66, attempt: 1, at: ago(2 * minute), reasons: ["verifier not started: claude paused (quota)"], selfClearing: true },
       { role: "implementer", phase: "revise", issue: 530, pr: 53, attempt: 1, at: ago(3 * minute), reasons: ["capacity: 2 of 2 implementer slots busy"], selfClearing: false },
     ],
     runs: [{

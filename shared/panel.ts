@@ -328,20 +328,16 @@ export function capacityOverride(role: string, overrides: RuntimeEntry[], now: n
 export type InboxItem =
   | { kind: "permission"; key: string; ask: Ask }
   | { kind: "decision"; key: string; decision: Decision }
-  | { kind: "noVerdict"; key: string; pr: number; title: string | null; since: string | null; waiting: string | null; selfClearing?: boolean }
   | { kind: "mergeHold"; key: string; entry: MergeEntry };
 
-// Newest-urgent first: permissions block a running agent, then decisions, held approved PRs, PRs without a verdict.
-// A merge queue entry that needs you replaces that PR's no-verdict card.
-export function inboxItems(i: Pick<Inbox, "decisions" | "permissions" | "noVerdict"> & { mergeQueue?: MergeQueue | null }): InboxItem[] {
+// Permissions and decisions are independent of a PR's verification or merge state.
+export function inboxItems(i: Pick<Inbox, "decisions" | "permissions"> & { mergeQueue?: MergeQueue | null }): InboxItem[] {
   const newest = <T extends { at?: string | null }>(xs: T[]) => [...xs].sort((a, b) => String(b.at ?? "").localeCompare(String(a.at ?? "")));
   const holds = [...(i.mergeQueue?.prs ?? []), ...(i.mergeQueue?.holds ?? [])].filter((e) => e.needsYou);
-  const held = new Set(holds.map((e) => e.pr));
   return [
     ...newest(i.permissions).map((ask) => ({ kind: "permission" as const, key: `p:${ask.run}:${ask.request}`, ask })),
     ...newest(i.decisions).map((decision) => ({ kind: "decision" as const, key: `d:${decision.id}`, decision })),
     ...holds.map((entry) => ({ kind: "mergeHold" as const, key: `m:${entry.pr}`, entry })),
-    ...i.noVerdict.filter((x) => !held.has(x.pr) && !x.selfClearing).map((x) => ({ kind: "noVerdict" as const, key: `n:${x.pr}`, ...x })),
   ];
 }
 

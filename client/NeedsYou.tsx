@@ -4,7 +4,7 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
-import { ago, decideRpc, engineTickNow, holdMeta, holdTitle, inboxItems, permissionRespond, refText, type EngineStatus, type Inbox, type InboxItem } from "../shared/contracts";
+import { ago, decideRpc, holdMeta, holdTitle, inboxItems, permissionRespond, refText, type Inbox, type InboxItem } from "../shared/contracts";
 import { Group, Meta, Row, Title, useAct } from "./Apm";
 import { Btn, InlineError, MONO, Skeleton, useUi } from "./kit";
 import { radius, space, type } from "./tokens";
@@ -13,8 +13,7 @@ import { useNow } from "./useNow";
 // Card titles per decision kind (an ask is titled by its worker in the card); the question stays as the body sentence.
 const KIND_TITLES: Record<string, string> = { "implementer-handoff": "Move to another model", stalled: "Stalled" };
 
-// One repository's inbox and engine status, as the Reviews tab hands them to Needs you.
-export type NeedsSource = { repo: string; inbox: Inbox | null; status: EngineStatus | null; error?: string | null };
+export type NeedsSource = { repo: string; inbox: Inbox | null; error?: string | null };
 type NeedsCard = { src: NeedsSource; it: InboxItem };
 
 // Every row has an icon, one sentence and its action. Nothing to show (no cards, no error, nothing loading) renders nothing.
@@ -24,7 +23,6 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
   const a = useAct(toast);
   const decide = useRpc(decideRpc);
   const respond = useRpc(permissionRespond);
-  const tick = useRpc(engineTickNow);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [more, setMore] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
@@ -47,8 +45,6 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
     const key = `${repo}:${it.key}`;
     // A card names its repository when the board lists several; every action passes its own repository explicitly.
     const tagged = (meta: string) => (multi ? [repo, meta].filter(Boolean).join(" · ") : meta);
-    const verifier = src.status?.panel?.capacity.find((x) => x.role === "verifier");
-    const full = !!verifier && verifier.active >= verifier.max;
     if (it.kind === "permission") {
       const q = it.ask;
       const who = `${refText(q.ref, q.role)} ${q.role}`;
@@ -135,18 +131,10 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
         </Row>
       );
     }
-    if (it.kind === "mergeHold") {
-      const e = it.entry;
-      const open = <Btn kind="quiet" label="Open in Reviews" a11y={`Open PR #${e.pr} in Reviews`} disabled={!p.canOpenReview(repo, e.pr)} onPress={() => p.onOpenReview(repo, e.pr)} />;
-      return (
-        <Row key={key} first={i === 0} icon="GitMerge" iconColor={c.statusWarning} title={strong(holdTitle(e))} meta={tagged(holdMeta(e))} right={open} />
-      );
-    }
+    const e = it.entry;
+    const open = <Btn kind="quiet" label="Open in Reviews" a11y={`Open PR #${e.pr} in Reviews`} disabled={!p.canOpenReview(repo, e.pr)} onPress={() => p.onOpenReview(repo, e.pr)} />;
     return (
-      <Row key={key} first={i === 0} icon="CircleDashed" title={strong(`PR #${it.pr} has no verdict and no verifier`)}
-        meta={tagged([it.waiting ? `Verifier queued: ${it.waiting}` : "The engine starts one at the next free slot", verifier ? `verifier ${verifier.active}/${verifier.max} busy` : null, it.since ? ago(it.since, now) : null].filter(Boolean).join(" · "))}
-        right={<Btn kind="secondary" label="Start now" a11y={full ? "Every verifier slot is busy; the engine starts it at the next free slot" : `Start a verifier for PR #${it.pr} now`} disabled={!!busy || full}
-          onPress={() => void a.act(key, () => tick({ repo }), `The engine starts a verifier for PR #${it.pr} at its next tick`)} />} />
+      <Row key={key} first={i === 0} icon="GitMerge" iconColor={c.statusWarning} title={strong(holdTitle(e))} meta={tagged(holdMeta(e))} right={open} />
     );
   };
   return (
@@ -158,7 +146,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
           {shown.map(row)}
           {shown.length < items.length ? (
             <Row onPress={() => setMore(true)} label="Show every item">
-              <Meta text={`${items.length - shown.length} more · ${items.slice(shown.length).map(({ it: x }) => (x.kind === "noVerdict" ? `PR #${x.pr} no verdict` : x.kind === "mergeHold" ? `PR #${x.entry.pr} held` : x.kind === "decision" ? x.decision.id : "permission")).join(", ")}`} />
+              <Meta text={`${items.length - shown.length} more · ${items.slice(shown.length).map(({ it: x }) => (x.kind === "mergeHold" ? `PR #${x.entry.pr} held` : x.kind === "decision" ? x.decision.id : "permission")).join(", ")}`} />
             </Row>
           ) : null}
         </Group>

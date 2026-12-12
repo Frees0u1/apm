@@ -228,10 +228,10 @@ test("panel view: started by you, the capacity override marker, and only a worki
   assert.deepEqual(["queued", "running", "waiting", "ended", "reported", "published", "lost"].map((state) => canCancel(run({ state }))), [true, true, true, false, false, false, false]);
 });
 
-test("panel view: legacy Pass entries leave Needs you and the chip count", () => {
+test("panel view: Pass and routine verification leave Needs you and the chip count, with independent decisions preserved", () => {
   const ask = { run: "r1", request: "q1", role: "implementer", provider: "codebuddy", model: null, ref: { issue: 98 }, agentId: "a1", subject: "npm view x", rule: "unclassified", pattern: "npm view *", at: iso(0) };
   const p = panel({
-    decisions: [{ id: "d-1", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }],
+    decisions: [{ id: "d-1", kind: "stalled", question: "q", facts: null, options: [], ref: { pr: 166 }, run: null, at: iso(0), maintainerOnly: false, recommendation: null }],
     permissions: [ask],
     noVerdict: [{ pr: 144, issue: null, title: null, since: null, waiting: null, selfClearing: false }],
     toApprove: [{ pr: 166, title: "x", head: "a3f9c1e" }],
@@ -242,8 +242,8 @@ test("panel view: legacy Pass entries leave Needs you and the chip count", () =>
     noVerdict: p.noVerdict, mergeQueue: p.mergeQueue, toApprove: p.toApprove,
   });
   assert.equal("toApprove" in inbox, false);
-  assert.deepEqual(inboxItems(inbox).map((i) => i.key), ["p:r1:q1", "d:d-1", "m:155", "n:144"]);
-  assert.equal(inboxCount(p), 4);
+  assert.deepEqual(inboxItems(inbox).map((i) => i.key), ["p:r1:q1", "d:d-1", "m:155"]);
+  assert.equal(inboxCount(p), 3);
 });
 
 test("panel view: run filters and pills", () => {
@@ -258,18 +258,19 @@ test("panel view: every open decision kind is a Needs-you card; an ask keeps its
   const d = (id: string, kind: string, extra = {}) => ({ id, kind, question: "q", facts: null, options: [{ id: "reply", label: "Reply", effect: "e", needsNote: true }], ref: { issue: 12, pr: null }, run: null, at: iso(0), maintainerOnly: kind !== "stalled", recommendation: null, ...extra });
   const decisions = ["ask", "stalled", "implementer-handoff"].map((k, i) => d(`d-${i}`, k, k === "ask" ? { context: { role: "implementer" } } : {}));
   const parsed = decisions.map((x) => decisionSchema.parse(x));
-  assert.deepEqual(inboxItems({ decisions: parsed, permissions: [], noVerdict: [] }).map((i) => i.kind), ["decision", "decision", "decision"]);
+  assert.deepEqual(inboxItems({ decisions: parsed, permissions: [] }).map((i) => i.kind), ["decision", "decision", "decision"]);
   assert.equal(parsed[0].context?.role, "implementer");
   assert.equal(parsed[0].options[0].needsNote, true);
   // An older engine's JSON (no context, no needsNote) still parses.
   assert.doesNotThrow(() => decisionSchema.parse({ ...d("d-9", "ask"), options: [{ id: "a", label: "A", effect: "e" }] }));
 });
 
-test("panel view: a PR held only by something that clears by itself is no Needs-you card; one that does not clear stays (#543)", () => {
+test("panel view: routine verification waits belong to the work list regardless of selfClearing", () => {
   const waiting = "reviewer not started: no reviewer provider available (claude paused (quota: …)); resumes by itself";
   const nv = (pr: number, selfClearing: boolean) => ({ pr, issue: null, title: null, since: null, waiting, selfClearing });
-  const items = inboxItems({ decisions: [], permissions: [], noVerdict: [nv(1, true), nv(2, false)] });
-  assert.deepEqual(items.map((i) => i.key), ["n:2"]);
+  const p = panel({ noVerdict: [nv(1, true), nv(2, false)] });
+  assert.deepEqual(inboxItems(p), []);
+  assert.equal(inboxCount(p), 0);
   // Old panel data without the field reads as not clearing by itself.
   assert.equal(panelSchema.shape.noVerdict.parse([{ pr: 3, issue: null, title: null, since: null }])[0].selfClearing, false);
 });
@@ -279,19 +280,21 @@ const entry = (over: Partial<MergeEntry> = {}): MergeEntry => ({
 });
 const queue = (prs: MergeEntry[], over: Partial<MergeQueue> = {}): MergeQueue => ({ v: 1, at: iso(0), snapshotAt: iso(40_000), paused: null, prs, holds: [], merged: [], ...over });
 
-test("merge queue: a needsYou entry replaces its no-verdict card and counts once", () => {
+test("merge queue: a blocked rework needs a card, while normal rework does not", () => {
   const held = entry({ pr: 9, stage: "held", why: "the verifier needs you", clears: "the maintainer answers the verifier", needsYou: true });
-  const mergeQueue = queue([held, entry({ pr: 10, stage: "waiting", why: "checks pending" })]);
+  const mergeQueue = queue([held, entry({ pr: 10, stage: "waiting", why: "checks pending" })], {
+    holds: [entry({ pr: 11, stage: "waiting", why: "the verifier failed" })],
+  });
   const base = { decisions: [], permissions: [], noVerdict: [{ pr: 9, issue: 90, title: null, since: null, waiting: null, selfClearing: false }, { pr: 11, issue: null, title: null, since: null, waiting: null, selfClearing: false }], mergeQueue };
   const items = inboxItems(base);
-  assert.deepEqual(items.map((i) => i.key), ["m:9", "n:11"]);
-  assert.equal(inboxCount(base), 2);
+  assert.deepEqual(items.map((i) => i.key), ["m:9"]);
+  assert.equal(inboxCount(base), 1);
   const p = panel({ ...base, toApprove: [{ pr: 12, title: "x", head: "a" }] });
   const inboxPart = partOf("acme/widgets", "inbox", { checkout: "/src/widgets", panel: p, error: null }, null, NOW) as Inbox;
   assert.equal(inboxPart.mergeQueue?.prs.length, 2);
   assert.equal("toApprove" in inboxPart, false);
-  assert.equal(status(p).counts.waits, 2);
-  assert.deepEqual(inboxItems({ ...base, mergeQueue: null }).map((i) => i.key), ["n:9", "n:11"]);
+  assert.equal(status(p).counts.waits, 1);
+  assert.deepEqual(inboxItems({ ...base, mergeQueue: null }), []);
 });
 
 test("relays: the panel schema keeps them and defaults to none for an older CLI (#499)", () => {
@@ -334,7 +337,7 @@ test("merge queue: the schemas accept every stage, partial and merged, and a pan
   const withHolds = { ...raw, mergeQueue: { ...raw.mergeQueue, v: 2, prs: [], holds: prs } };
   assert.equal(panelSchema.parse(withHolds).mergeQueue?.holds.length, HOLD_STAGES.length);
   const needs = entry({ pr: 12, stage: "waiting", why: "the verifier asked", needsYou: true });
-  assert.deepEqual(inboxItems({ decisions: [], permissions: [], noVerdict: [], mergeQueue: queue([], { holds: [needs] }) }).map((i) => i.key), ["m:12"], "a hold that needs you is still a card");
+  assert.deepEqual(inboxItems({ decisions: [], permissions: [], mergeQueue: queue([], { holds: [needs] }) }).map((i) => i.key), ["m:12"], "a hold that needs you is still a card");
   assert.equal(inboxSchema.parse({ repo: "acme/widgets", decisions: [], permissions: [], noVerdict: [], mergeQueue: raw.mergeQueue, error: null }).mergeQueue?.merged.length, 1);
   const { mergeQueue: _drop, ...older } = panel();
   assert.equal(panelSchema.parse(older).mergeQueue, null);

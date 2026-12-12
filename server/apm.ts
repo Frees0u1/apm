@@ -66,7 +66,7 @@ async function cliJson(deps: ApmDeps, checkout: string, args: string[]): Promise
 }
 
 // The chip's badge counts what Waits on you lists: one card per PR, held approved PRs included.
-export function inboxCount(p: Pick<Panel, "decisions" | "permissions" | "noVerdict" | "mergeQueue">) {
+export function inboxCount(p: Pick<Panel, "decisions" | "permissions" | "mergeQueue">) {
   return inboxItems(p).length;
 }
 
