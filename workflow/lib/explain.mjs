@@ -3,17 +3,14 @@
 import { decide, normalize, pathWords, patternFor, readableEntry, unitsOf } from "./broker.mjs";
 import { parseCommand, simples } from "./parse-cmd.mjs";
 import { rolePolicy } from "./policy.mjs";
-import { kitReadPaths, readableDirs } from "./skills.mjs";
 import { readEvents } from "./engine/store.mjs";
 import { listRuns } from "./engine/runs.mjs";
-import { hostContext } from "./engine/permissions.mjs";
+import { brokerContext } from "./engine/permissions.mjs";
 
 const TIERS = ["tier-0 (hard invariant)", "tier-1 (grant or configured rule)", "tier-2 (kit default)", "tier-3 (manifest and capabilities)"];
 
-// The context a run of `role` is judged in: the engine's own (engine/permissions.mjs), for a worktree at `cwd`.
-export function brokerContext(config, { role, provider, cwd, state }) {
-  return { ...hostContext(config.root), commands: config.commands, checks: config.checks, verification: config.verification, rules: config.permissions?.rules?.[role], state, kit: provider ? kitReadPaths(config, provider) : [], readable: readableDirs(config), repo: config.root, worktree: cwd };
-}
+// The context a run of `role` is judged in is the engine's own, built in engine/permissions.mjs.
+export { brokerContext };
 
 // A Paseo-shaped request for a command line, or for a named tool and its input.
 export const requestFor = ({ command, tool, input }) => (command != null ? { id: "explain", name: "Bash", kind: "tool", input: { command } } : { id: "explain", name: tool, kind: "tool", input: input || {} });
