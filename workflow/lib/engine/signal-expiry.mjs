@@ -1,0 +1,22 @@
+// The tick's signal clean-up: prune acked github/ready signals whose situation is gone, and expire the signals nobody
+// acks (spec/engine.md, Signal queue, Expire).
+import { readOverseer } from "../overseer.mjs";
+import { pendingPermissions } from "./panel.mjs";
+import { isTerminal, listRuns } from "./runs.mjs";
+import { expireSignals, permissionKey, pruneSignals } from "./signals.mjs";
+
+// `current`: the signals this tick queued (their keys stay). Pruning needs a snapshot; expiry runs without one.
+// Returns the dropped keys.
+export function settleSignals(engine, snap, current, started) {
+  const live = new Set(current.map((s) => s.key));
+  const pruned = snap ? pruneSignals(engine.dir, { live, before: started, kinds: engine.gh ? ["github", "ready"] : ["ready"] }) : [];
+  const runs = listRuns(engine.dir);
+  const waiting = new Set(pendingPermissions(runs, readOverseer(engine.dir)).map((p) => permissionKey(p.run, p.request)));
+  const settled = (s) => {
+    if (s.kind === "permission") return !waiting.has(s.key);
+    if (s.kind !== "run") return false;
+    const r = runs.find((x) => x.run === s.key.split(":")[1]);
+    return !r || isTerminal(r);
+  };
+  return [...pruned, ...expireSignals(engine.dir, { live, before: started, now: engine.now(), settled })];
+}

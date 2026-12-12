@@ -654,6 +654,41 @@ test("tick: drain (graceful off) lets live implementer and verifier finish and r
   assert.ok(signals.pendingSignals(dir).some((s) => s.key === `engine:pause:${p.entry.id}` && /never resume without the maintainer/.test(s.text)));
 });
 
+test("tick: run, permission and merged signals nobody acks expire; a waiting permission stays", async (t) => {
+  const { dir, engine, advance } = setup(t, { issues: [], prs: [] });
+  const DAY = 24 * 60 * 60 * 1000;
+  const t0 = engine.now();
+  const active = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 14, role: "implementer", run: "act1" }, t0), t0);
+  runs.updateRun(dir, active.run, { permissions: { reqA: "pending", reqB: "allowed" } }, t0);
+  const done = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 15, role: "implementer", run: "done1" }, t0), t0);
+  runs.transition(dir, done.run, "cancelled", {}, t0);
+  const q = (key, kind, at = t0) => signals.enqueue(dir, { key, kind, text: key }, at);
+  q("run:done1:recorded", "run");
+  q("run:act1:waiting", "run");
+  q("run:gone1:lost", "run");
+  q("permission:act1:reqA", "permission");
+  q("permission:act1:reqB", "permission");
+  q("merged:77", "merged", t0 - 2 * DAY);
+  q("merged:78", "merged");
+  advance(1000);
+  const t1 = await tick(engine);
+  assert.deepEqual(t1.errors, []);
+  assert.deepEqual(signals.allSignals(dir).map((s) => s.key).sort(), ["merged:78", "permission:act1:reqA", "run:act1:waiting"]);
+});
+
+test("tick: the pause signal outlives the age limit while the pause lasts", async (t) => {
+  const { dir, engine, advance } = setup(t, { issues: [], prs: [] });
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-pause-home-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  engine.store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
+  const p = pauseCmd(engine.store, { by: "alice", reason: "x" });
+  await tick(engine);
+  advance(3 * 24 * 60 * 60 * 1000);
+  const t2 = await tick(engine);
+  assert.deepEqual(t2.errors, []);
+  assert.ok(signals.allSignals(dir).some((s) => s.key === `engine:pause:${p.entry.id}`));
+});
+
 test("tick: a verifier fail on a PR outside the branch scheme is never turned into an implementer job or a binding", async (t) => {
   const approved = { login: "alice", approved: true, changes: false, commit: "a".repeat(40), at: "2026-12-06T09:50:00Z", body: "", bot: false };
   const outside = { number: 523, title: "PR 523", isDraft: false, author: { login: "alice" }, headRefName: "fix/relay-say", baseRefName: "main", isCrossRepository: false, headRefOid: "a".repeat(40), labels: [], closes: [518], comments: [], reviewItems: [approved], complete: true };

@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 // The elements that make a view or a control. One list: add a tag here and the test asks for a map entry per site.
-export const CONTROL_TAGS = ["Btn", "IconButton", "Press", "Pressable", "Switch", "TextInput", "SettingInput", "PickRow", "Tabs", "Segmented", "AnchoredMenu"];
+export const CONTROL_TAGS = ["Btn", "IconButton", "Press", "Pressable", "Switch", "TextInput", "SettingInput", "PickRow", "MoreLink", "Tabs", "Segmented", "AnchoredMenu"];
 export const VIEW_TAGS = ["Sheet"];
 // A site's accessible-name source, first present wins.
 const NAME_PROPS = ["a11y", "accessibilityLabel", "label", "title", "placeholder"];
