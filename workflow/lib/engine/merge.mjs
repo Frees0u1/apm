@@ -24,7 +24,7 @@ import { ignore } from "../../../shared/ignore.mjs";
 import path from "node:path";
 import { isTracked, memoryFile } from "../config.mjs";
 import { collectProposals } from "../memory.mjs";
-import { isMaintainer, isSignalItem, issueFromBranch, marker, STATES } from "../protocol.mjs";
+import { hasManualLabel, isMaintainer, isSignalItem, issueFromBranch, marker, STATES } from "../protocol.mjs";
 import { latestReport } from "../report.mjs";
 import { signalOpts } from "../status.mjs";
 import { verifiedFor } from "../verdict.mjs";
@@ -38,6 +38,7 @@ import { cleanMerged } from "./cleanup.mjs";
 import { CHECKS_GRACE_MS, ciState, isRateLimitError, readSnapshot } from "./snapshot.mjs";
 import { reviewGate } from "./reviews.mjs";
 import { clearStall, recordStall } from "./stalls.mjs";
+import { openDecisions, requestDecision } from "./decisions.mjs";
 import { appendEvent, locked, readEvents, readJson, verifierRefusalText, writeJson } from "./store.mjs";
 
 export const MERGES = "merges.json";
@@ -308,20 +309,99 @@ export function collectMemory(engine, items) {
 // The tracker a merged child belongs to (its `Part of #<parent>` line), closed once every child the engine filed in
 // its `## Children` list is closed: the boxes ticked, a comment, the state cleared. GitHub does not close a parent
 // when its sub-issues close, and admission never starts a tracker, so nothing else would finish it.
-export function closeFinishedTracker(gh, issue) {
-  const child = gh.json("api", `repos/{owner}/{repo}/issues/${issue}`);
-  const parent = Number(/^Part of #(\d+)\.?\s*$/m.exec(child?.body || "")?.[1]) || null;
-  if (!parent) return null;
-  const p = gh.json("api", `repos/{owner}/{repo}/issues/${parent}`);
+//
+// The close cascades: a tracker that closes may itself be a child of a tracker (`Part of` its own body), which is
+// checked the same way, up to TRACKER_DEPTH levels. The checklist ticks every closed child, not only the merged one.
+export const TRACKER_DEPTH = 5;
+const issueRead = (gh, n) => gh.json("api", `repos/{owner}/{repo}/issues/${n}`);
+const partOf = (body) => Number(/^Part of #(\d+)\.?\s*$/m.exec(body || "")?.[1]) || null;
+
+// One tracker: ticks the box of every child that is closed (`isClosed(n)`; `known` is a child known closed) and, when
+// every filed child is closed, comments, closes it and clears its state. Returns { closed, ticked }. A tracker that is
+// not open, lists no engine-filed child, or does not list `known` is left alone.
+export function finishTracker(gh, parent, { known = null, isClosed = (n) => issueRead(gh, n)?.state === "closed", p = null } = {}) {
+  // (the default read throws for a deleted child: the merge path's step catches it, the sweep passes its own isClosed)
+  p ??= issueRead(gh, parent);
   const kids = Object.values(filedChildren(p?.body));
-  if (p?.state !== "open" || !kids.includes(issue)) return null;
-  if (kids.some((n) => n !== issue && gh.json("api", `repos/{owner}/{repo}/issues/${n}`)?.state !== "closed")) return null;
-  const body = p.body.replace(/^(\s*[-*] )\[ \]( #\d+\b.*<!-- apm:child \S+ -->)/gm, "$1[x]$2");
-  if (body !== p.body) gh.json("api", "-X", "PATCH", `repos/{owner}/{repo}/issues/${parent}`, "-f", `body=${body}`);
+  if (p?.state !== "open" || !kids.length || (known != null && !kids.includes(known))) return { closed: false, ticked: false };
+  const closed = new Set(kids.filter((n) => n === known || isClosed(n)));
+  const body = p.body.replace(/^(\s*[-*] )\[ \]( #(\d+)\b.*<!-- apm:child \S+ -->)/gm, (m, a, b, n) => (closed.has(Number(n)) ? `${a}[x]${b}` : m));
+  const ticked = body !== p.body;
+  if (ticked) gh.json("api", "-X", "PATCH", `repos/{owner}/{repo}/issues/${parent}`, "-f", `body=${body}`);
+  if (closed.size < kids.length) return { closed: false, ticked };
   gh.comment(parent, `${marker("done")}\nEvery child issue is closed (${kids.map((n) => `#${n}`).join(", ")}): the APM engine closes this tracker.`);
   gh.gh("issue", "close", String(parent));
   gh.setState(parent, STATES, null);
-  return parent;
+  return { closed: true, ticked };
+}
+
+// Walks up from a closed issue: its tracker, that tracker's tracker, and so on, while each one closes. Stops at the
+// first tracker that stays open, at TRACKER_DEPTH, or on a `Part of` cycle. Returns the trackers it closed, in order.
+export function closeFinishedTracker(gh, issue, opts = {}) {
+  const out = [];
+  const seen = new Set([issue]);
+  let current = issue;
+  let body = opts.body ?? null;
+  for (let depth = 0; depth < TRACKER_DEPTH; depth++) {
+    const parent = partOf(body ?? issueRead(gh, current)?.body);
+    if (!parent || seen.has(parent)) break;
+    seen.add(parent);
+    const p = issueRead(gh, parent);
+    if (hasManualLabel(p) || !finishTracker(gh, parent, { known: current, isClosed: opts.isClosed, p }).closed) break;
+    out.push(parent);
+    current = parent;
+    body = p.body;
+  }
+  return out;
+}
+
+// The tick's tracker sweep: an open tracker (engine-filed `apm:child` lines, not Manual) with a child that is no longer
+// open gets its boxes ticked, and is closed when every child is closed, whatever closed them (by hand, not planned, a
+// child tracker the engine closed); the close then cascades up. The snapshot lists every open issue, so a child
+// missing from it is only a candidate: a live read confirms it, and only for a tracker with an unticked candidate
+// (a tracker already ticked reads nothing). Returns the trackers closed. A dry run does nothing.
+export function trackerSweep(engine, snap) {
+  const gh = engine.gh;
+  if (!snap || !gh || engine.dryRun) return [];
+  const open = new Set((snap.issues || []).map((i) => i.number));
+  const live = new Map();
+  // A trackers this sweep closed counts closed at once (the snapshot still lists it); a child that cannot be read
+  // (deleted, no access) is not closed, so it never stops the other children's boxes from being ticked.
+  const isClosed = (n) => {
+    if (live.has(n)) return live.get(n);
+    if (open.has(n)) return false;
+    let closed = false;
+    try {
+      closed = issueRead(gh, n)?.state === "closed";
+    } catch (e) {
+      ignore("a child that cannot be read is not closed", e);
+    }
+    live.set(n, closed);
+    return closed;
+  };
+  const out = [];
+  for (const t of snap.issues || []) {
+    if (hasManualLabel(t) || !open.has(t.number) || live.get(t.number)) continue;
+    const kids = Object.values(filedChildren(t.body));
+    const gone = kids.filter((n) => !open.has(n));
+    if (!gone.length) continue;
+    // Something to do: a box to tick, or every child is gone so the tracker can close (a close that failed halfway, or
+    // boxes ticked by hand, is retried here).
+    const unticked = new Set([...String(t.body).matchAll(/^\s*[-*] \[ \] #(\d+)\b.*<!-- apm:child \S+ -->/gm)].map((m) => Number(m[1])));
+    if (gone.length < kids.length && !gone.some((n) => unticked.has(n))) continue;
+    try {
+      // The children are confirmed before the tracker is read: one that never reads closed costs no tracker read.
+      if (!gone.some(isClosed) || !finishTracker(gh, t.number, { isClosed }).closed) continue;
+      for (const n of [t.number, ...closeFinishedTracker(gh, t.number, { body: t.body, isClosed })]) {
+        live.set(n, true);
+        out.push(n);
+        appendEvent(engine.dir, { kind: "tracker.closed", issue: n }, engine.now());
+      }
+    } catch (e) {
+      ignore("a tracker that cannot be finished is tried again by the next tick", e);
+    }
+  }
+  return out;
 }
 
 async function cleanUp(engine, gh, rec, facts) {
@@ -435,9 +515,23 @@ async function failed(engine, gh, rec, error) {
   }
   try {
     gh.setState(rec.pr, STATES, "Blocked");
-    gh.comment(rec.pr, `${marker("blocked")}\n**Reason**\n\nThe APM engine could not merge this PR at ${short(rec.head)}. GitHub said:\n\n${raw}\n\nThis PR is outside APM (its branch maps to no issue): it has no implementer, so nobody updates it for you.\n\n**Needed**\n\nUpdate the branch yourself (merge the default branch in) or close the PR, then approve the new head (or run \`apm-flow merge ${rec.pr}\`).\n`);
+    gh.comment(rec.pr, `${marker("blocked")}\n<!-- apm:engine-blocked -->\n**Reason**\n\nThe APM engine could not merge this PR at ${short(rec.head)}. GitHub said:\n\n${raw}\n\nThis PR is outside APM (its branch maps to no issue): it has no implementer, so nobody updates it for you.\n\n**Needed**\n\nUpdate the branch yourself (merge the default branch in) or close the PR, then approve the new head (or run \`apm-flow merge ${rec.pr}\`).\n`);
   } catch (e) {
     ignore("the Blocked label or comment failed: the signal below still tells the maintainer", e);
+  }
+  try {
+    requestDecision(engine.dir, {
+      kind: "ask", key: `ask:merge:pr-${rec.pr}@${short(rec.head)}`, target: `pr-${rec.pr}`, ref: { issue: null, pr: rec.pr }, maintainerOnly: true,
+      question: `GitHub refused the merge of PR #${rec.pr} (outside APM, so nobody updates it): ${firstLine(raw)}`,
+      options: [
+        { id: "retry", label: "Retry", effect: "the refusal is forgotten and the engine tries the merge again (after you updated the branch)" },
+        { id: "reply", label: "Reply", needsNote: true, effect: "your note is posted on the PR, the Blocked label is lifted and the engine tries the merge again" },
+        { id: "drop", label: "Close the PR", effect: "the PR is closed and its branch kept" },
+      ],
+      context: { role: "merge", pr: rec.pr, issue: null, head: rec.head, engineBlocked: true },
+    }, now);
+  } catch (e) {
+    ignore("the decision card failed: the signal below still tells the maintainer", e);
   }
   enqueue(engine.dir, { key: `merge:pr-${rec.pr}:refused@${short(rec.head)}`, kind: "engine", text: `PR #${rec.pr} could not be merged and is Blocked: ${firstLine(raw)}`, ref: { issue: null, pr: rec.pr } }, now);
   return { pr: rec.pr, state: "refused", routed: "blocked", error: firstLine(raw) };
@@ -720,6 +814,7 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     const entry = {
       pr: pr.number, issue: n, title: pr.title ?? null, head: pr.headRefOid ?? null, approvedHead, approvedBy: approval?.by ?? null,
       outside, linkedBy, linkedIssue: linkedBy ? link.issue : null, duplicateOf: dups.get(pr.number) ?? [],
+      decision: (["verifier-needs-user", "refused"].includes(code) ? openDecisions(engine.dir).find((d) => d.kind === "ask" && d.target === `pr-${pr.number}`)?.id : null) ?? null,
       stage, why, clears: info?.clears ?? null, needsYou: Boolean(info?.needsYou || (code === "refused" && !n)), attempts, until, ...(stage === "unknown" ? { partial: true } : {}),
     };
     // A held entry is queued only when its hold is one the maintainer answers and nothing else stands in the way.

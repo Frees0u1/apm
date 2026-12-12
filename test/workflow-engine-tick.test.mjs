@@ -2230,12 +2230,94 @@ test("an implementer's needs-user opens one maintainer-only ask with its options
   assert.equal(decisions.openDecisions(dir).length, 1, "a second route of the run opens no second card");
 });
 
-test("a planner's needs-user opens an ask; a verifier's opens none (AC-1)", async (t) => {
+test("a planner's needs-user opens an ask on the issue; a verifier's opens one on its PR with the report's options (#571 AC-1)", async (t) => {
   const { dir, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
   const planner = await ask(engine, "planner", "p1");
-  assert.deepEqual([planner.kind, planner.context.role, planner.options.length], ["ask", "planner", 2]);
-  assert.equal(await ask(engine, "verifier", "v1", { pr: 55 }), null);
-  assert.equal(decisions.openDecisions(dir).length, 1);
+  assert.deepEqual([planner.kind, planner.target, planner.context.role, planner.options.length], ["ask", "issue-12", "planner", 2]);
+  const { openAsk } = await import("../workflow/lib/engine/asks.mjs");
+  const v = openAsk(engine, { run: "v1", ref: { issue: 12, pr: 55 }, delivery: {} }, { role: "verifier", status: "needs-user", needs: "Is it intended?", options: OPTS, recommend: "A", pr: 55, head: "a".repeat(40) }, engine.now());
+  assert.deepEqual([v.kind, v.target, v.maintainerOnly, v.options.map((o) => o.id), decisions.readDecision(dir, v.id).recommendation.option, v.context.head], ["ask", "pr-55", true, ["A", "B"], "A", "a".repeat(40)]);
+  // Outside APM (no issue) the card is on the PR as well.
+  const outside = openAsk(engine, { run: "v2", ref: { pr: 77 }, delivery: {} }, { role: "verifier", status: "needs-user", needs: "Which?", pr: 77, head: "b".repeat(40) }, engine.now());
+  assert.deepEqual([outside.target, outside.options.map((o) => o.id)], ["pr-77", ["reply", "drop"]]);
+  assert.equal(decisions.openDecisions(dir).length, 3);
+});
+
+test("an answered verifier card posts the decision on the PR and queues exactly one verifier job; the card survives the issue-closed rule (#571 AC-2, AC-4)", async (t) => {
+  const { askStep, dismissAsks, openAsk } = await import("../workflow/lib/engine/asks.mjs");
+  const { dir, engine } = setup(t, { issues: [issue(12, ["PendingReview"])] });
+  const gh = askGh({ blockedNotes: [], labels: [] });
+  engine.mergeGh = gh;
+  const head = "a".repeat(40);
+  const d = openAsk(engine, { run: "v1", ref: { issue: 12, pr: 55 }, delivery: {} }, { role: "verifier", status: "needs-user", needs: "Is it intended?", options: OPTS, pr: 55, head }, engine.now());
+  const snap = { issues: [], prs: [{ ...bare(55, 12), headRefOid: head }] };
+  assert.deepEqual(dismissAsks(engine, snap), [], "no issue in the snapshot, the PR card stays");
+  decisions.decide(dir, d.id, "A", { by: "alice", note: "yes" });
+  assert.deepEqual(await askStep(engine, snap), [], "the job is queued by the step itself");
+  assert.deepEqual(readQueue(dir).map((q) => [q.job.role, q.job.pr, q.job.cause]), [["verifier", 55, `decision:${d.id}`]], "on disk before the step is recorded");
+  assert.equal(gh.wrote.comments.length, 1);
+  assert.equal(gh.wrote.comments[0][0], 55, "the comment is on the PR");
+  assert.deepEqual(await askStep(engine, snap), [], "once");
+});
+
+test("Give up on a verifier card closes only the PR, not the issue's work (#571)", async (t) => {
+  const { askStep, openAsk } = await import("../workflow/lib/engine/asks.mjs");
+  const { readDrops } = await import("../workflow/lib/engine/drop.mjs");
+  const { dir, engine } = setup(t, { issues: [issue(12, ["PendingReview"])] });
+  engine.mergeGh = askGh({ blockedNotes: [], labels: [] });
+  const head = "a".repeat(40);
+  const d = openAsk(engine, { run: "v1", ref: { issue: 12, pr: 55 }, delivery: {} }, { role: "verifier", status: "needs-user", needs: "?", pr: 55, head }, engine.now());
+  decisions.decide(dir, d.id, "drop", { by: "alice" });
+  await askStep(engine, { issues: [], prs: [{ ...bare(55, 12), headRefOid: head }] });
+  assert.deepEqual(readDrops(dir).map((x) => [x.issue, x.pr]), [[null, 55]]);
+});
+
+test("a PR card is dismissed when the PR closes, its head moves or a newer verifier report arrives, not by a plain comment (#571 AC-4)", async (t) => {
+  const { dismissAsks, openAsk, settleAsks } = await import("../workflow/lib/engine/asks.mjs");
+  const { dir, engine } = setup(t, { issues: [issue(12, ["PendingReview"])] });
+  const head = "a".repeat(40);
+  const open = (run) => openAsk(engine, { run, ref: { issue: 12, pr: 55 }, delivery: {} }, { role: "verifier", status: "needs-user", needs: "?", options: OPTS, pr: 55, head }, engine.now());
+  const pr = (extra = {}) => ({ ...bare(55, 12), headRefOid: head, comments: [], ...extra });
+  const statusOf = (d) => decisions.readDecision(dir, d.id).status;
+  let d = open("v1");
+  dismissAsks(engine, { issues: [issue(12, ["PendingReview"])], prs: [pr({ comments: [human(LATER)] })] });
+  assert.equal(statusOf(d), "open", "a plain comment does not dismiss it");
+  dismissAsks(engine, { issues: [], prs: [pr({ headRefOid: "c".repeat(40) })] });
+  assert.equal(statusOf(d), "dismissed", "head moved");
+  d = open("v2");
+  dismissAsks(engine, { issues: [], prs: [] });
+  assert.equal(statusOf(d), "dismissed", "PR closed");
+  d = open("v3");
+  settleAsks(engine, { run: "v6", ref: { issue: 12, pr: 55 } }, { role: "verifier", status: "failed", pr: 55 }, engine.now());
+  assert.equal(statusOf(d), "open", "a failed report is no verdict");
+  settleAsks(engine, { run: "v4", ref: { issue: 12, pr: 55 } }, { role: "verifier", status: "pass", pr: 55 }, engine.now());
+  assert.equal(statusOf(d), "dismissed", "newer verifier report");
+  // A refused-merge card is not a verifier's: a verdict on the PR leaves it open.
+  const { requestDecision } = await import("../workflow/lib/engine/decisions.mjs");
+  const { decision: mergeCard } = requestDecision(dir, {
+    kind: "ask", key: "ask:merge:pr-55@x", target: "pr-55", ref: { issue: null, pr: 55 }, question: "refused",
+    options: [{ id: "retry", label: "Retry", effect: "e" }, { id: "drop", label: "Close", effect: "e" }], context: { role: "merge", pr: 55, head },
+  }, engine.now());
+  settleAsks(engine, { run: "v7", ref: { issue: 12, pr: 55 } }, { role: "verifier", status: "pass", pr: 55 }, engine.now());
+  assert.equal(statusOf(mergeCard), "open");
+});
+
+
+test("a Blocked a person set on a PR stays when its merge card is answered (#571 AC-3)", async (t) => {
+  const { askStep } = await import("../workflow/lib/engine/asks.mjs");
+  const { requestDecision } = await import("../workflow/lib/engine/decisions.mjs");
+  const head = "d".repeat(40);
+  const { dir, engine } = setup(t, { issues: [], prs: [] });
+  const gh = askGh({ blockedNotes: [{ body: "<!-- apm:blocked -->\nhold on", at: "2999-01-01T00:00:00Z" }], labels: ["Blocked"] });
+  engine.mergeGh = gh;
+  const { decision } = requestDecision(dir, {
+    kind: "ask", key: "ask:merge:pr-90@x", target: "pr-90", ref: { issue: null, pr: 90 }, maintainerOnly: true, question: "refused",
+    options: [{ id: "reply", label: "Reply", needsNote: true, effect: "e" }, { id: "drop", label: "Close", effect: "e" }],
+    context: { role: "merge", pr: 90, issue: null, head, engineBlocked: true },
+  }, engine.now());
+  decisions.decide(dir, decision.id, "reply", { by: "alice", note: "n" });
+  await askStep(engine, { issues: [], prs: [{ number: 90, headRefOid: head, comments: [] }] });
+  assert.deepEqual(gh.wrote.states, []);
 });
 
 test("a needs-user report without options offers Reply (needs a note) and Give up (AC-1)", async (t) => {
