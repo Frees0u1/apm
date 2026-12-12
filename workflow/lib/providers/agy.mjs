@@ -1,6 +1,7 @@
 // Antigravity CLI: action(target) rules; it cannot ask, so only its rules apply. A command rule matches word by word
 // from the start, a regex rule the whole raw command line. The read rules refuse write flags and anything the shell could
 // expand (see the git and gh regexes): agy matches before the shell runs.
+import { EFFORT_LEVELS } from "../protocol.mjs";
 import { checkCommands, isObject, regexEscape, ruleLists, WORD } from "./common.mjs";
 
 // The roles a local profile may extend.
@@ -16,6 +17,28 @@ const localProfile = {
   example: () => ({ roles: { implementer: { allow: [] } } }),
   runHint: "Use apm-flow agy-settings --role <role> for AGY.",
 };
+
+// The quota banner of agy's own pools (the match carries the reset time in groups 1-3) and the pool a match belongs to.
+const QUOTA_BANNER = /(?:Individual|Third-party) quota reached\. Please (?:switch to Gemini models or )?upgrade your subscription to increase your limits\.(?: Resets in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?\.)?/i;
+const quotaPool = (match) => (match.startsWith("Individual") ? "agy:gemini" : match.startsWith("Third-party") ? "agy:claude-gpt" : null);
+// Antigravity encodes effort in the model name; Paseo splits it into model plus thinking. Its Claude models stop at high.
+const EFFORT_SUFFIX = new RegExp(`^(.*)-(${EFFORT_LEVELS.join("|")})$`, "i");
+const CLAUDE_MAX = "high";
+function paseoModel(model, thinking) {
+  const notes = [];
+  let m = model;
+  let t = thinking;
+  const s = EFFORT_SUFFIX.exec(m);
+  if (s) {
+    m = s[1];
+    t = s[2].toLowerCase();
+  }
+  if (/^claude-/.test(m) && t && EFFORT_LEVELS.indexOf(t) > EFFORT_LEVELS.indexOf(CLAUDE_MAX)) {
+    notes.push(`${m} on antigravity stops at thinking ${CLAUDE_MAX} (asked ${t})`);
+    t = CLAUDE_MAX;
+  }
+  return { model: m, thinking: t, notes };
+}
 
 export const AGY_RULES = {
   read: [
@@ -84,6 +107,11 @@ export default {
   capabilities: { rules: "supported", paths: "supported", sandbox: "supported", askChannel: "none", modes: "supported", engineRules: "broker-only" },
   // The rules of every capability, whatever a role's policy lists (the groups of the kit's rule file).
   allRules: AGY_RULES,
+  // Quota: pooled (a bare "agy" target covers every pool), banner (the text of a rejection) and pool(match).
+  quota: { pooled: true, banner: QUOTA_BANNER, pool: quotaPool },
+  paseoModel,
+  // The command name that takes the kit's `--settings` rule file.
+  settingsBinary: "agy",
   checkRules,
   protectedPaths: () => [],
   compile,

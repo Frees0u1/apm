@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { KIT_ROOT } from "./config.mjs";
+import { providerFor } from "./providers/index.mjs";
 
 export const WRAPPER_DIR = path.join(KIT_ROOT, "identity", "bin");
 export const SHELL_MARKER = "# apm-flow identity wrapper";
@@ -306,6 +307,29 @@ export function gitUsesGh(cwd) {
   return GH_HELPER_RE.test(r.stdout || "");
 }
 
+// The local settings file (relative to the repository) that takes env.PATH for a provider, or null: the shell wrapper is the way.
+export const pathEnvFile = (provider) => (providerFor(provider)?.localEnvPath ? providerFor(provider).localProfile.worktreeFile : null);
+
+// Puts the wrapper directory first in env.PATH of a settings file. The provider does not expand variables in env, so
+// without an env.PATH already there this is a copy of the current PATH: rerun after changing it. Strips any stale
+// */workflow/identity/bin entries first. Returns whether the PATH is such a copy; fail(message) reports invalid JSON.
+export function writePathEnv(file, wrapperDir, fail) {
+  let settings = {};
+  if (fs.existsSync(file)) {
+    try {
+      settings = JSON.parse(fs.readFileSync(file, "utf8"));
+    } catch (e) {
+      fail(`${file} is not valid JSON (${e.message}); fix it, then run this again`);
+    }
+  }
+  const snapshot = !settings.env?.PATH;
+  const rest = (settings.env?.PATH || process.env.PATH || "").split(path.delimiter).filter((d) => d && d !== wrapperDir && !isWrapperDir(d));
+  settings.env = { ...(settings.env || {}), PATH: [wrapperDir, ...rest].join(path.delimiter) };
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`);
+  return snapshot;
+}
+
 // The one thing to do now in the bot-identity setup, as a command or a link, so nobody has to work out the order.
 export function nextIdentityStep({ slug, keys, facts, perms, config, ghFirst, gitViaGh, provider = "claude" }) {
   const appSlug = facts?.app?.slug || config.appSlug || "<the App's slug>";
@@ -315,7 +339,7 @@ export function nextIdentityStep({ slug, keys, facts, perms, config, ghFirst, gi
   if (!facts.installed) return `install the App on ${slug} (choose "Only select repositories"): ${facts.installUrl}`;
   if (perms?.length) return `give the App the missing permissions (step 4): ${facts.app.url} → Permissions & events, then accept them on ${facts.installation.settings}`;
   if (config.identity !== "app" || config.appSlug !== facts.app.slug) return `apm-flow identity keys --slug ${facts.app.slug}`;
-  if (!ghFirst) return provider === "claude" ? `apm-flow identity session --shell (all providers) or apm-flow identity session --provider claude` : `apm-flow identity session --shell`;
+  if (!ghFirst) return providerFor(provider)?.localEnvPath ? `apm-flow identity session --shell (all providers) or apm-flow identity session --provider ${provider}` : `apm-flow identity session --shell`;
   if (!gitViaGh) return "gh auth setup-git";
   return "nothing: run apm-flow doctor, then start new agent sessions";
 }
