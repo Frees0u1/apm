@@ -57,7 +57,7 @@ export async function waitStep(engine, snap) {
     // cleared it, or it was set again, during the REST read).
     resumeWait(engine.dir, b.issue, wait.since, {
       key: `wait:${b.issue}:${wait.since}`, kind: b.pr ? "revise" : "implement", pr: b.pr ?? null,
-      text: `${text} Your wait (${wait.why || wait.on}) is over: continue the work from its current GitHub state.`,
+      text: `${text} Your wait (${wait.why || wait.on}) is over: continue the work from its current GitHub state.${wait.on === "main-green" ? ` Merge ${snap.defaultBranch || "the default branch"} into the branch (never rebase or force-push), run the tests, push, and hand back awaiting-approval.` : ""}`,
     }, engine.now());
   }
   return out;

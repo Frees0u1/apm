@@ -144,6 +144,58 @@ test("ci red: one ci-fix event per failing head of a bound PR", (t) => {
   assert.deepEqual(impl.readBinding(dir, 12).inbox.map((e) => [e.kind, e.head, e.source]), [["ci-fix", H1, "ci"]]);
 });
 
+function idleBinding(dir) {
+  impl.postEvent(dir, 12, { key: "s", kind: "implement", source: "engine" }, T0);
+  impl.beginTurn(dir, 12, { run: "r1", kind: "implement", events: impl.readBinding(dir, 12).inbox, pr: 30 }, T0);
+  impl.endTurn(dir, 12, "r1", "awaiting-approval", T0);
+}
+
+test("ci red: red only on checks main also fails parks the binding on main-green, no ci-fix, no stall; main green resumes once", async (t) => {
+  const dir = tmp(t);
+  idleBinding(dir);
+  const engine = { dir, config, now: () => T0 + 1000 };
+  const prs = [pr(30, 12, H1, { statusCheckRollup: [{ name: "test", conclusion: "FAILURE" }] })];
+  const snap = { at: new Date(T0 + 1000).toISOString(), defaultBranch: "main", issues: [issue(12, ["PendingReview"])], prs, main: { oid: "a".repeat(40), ci: "red", failed: ["test", "lint"] } };
+  assert.deepEqual(ciRedEvents(engine, snap), [{ issue: 12, pr: 30, head: H1, failed: ["test"], parked: true }]);
+  let b = impl.readBinding(dir, 12);
+  assert.equal(b.wait.on, "main-green");
+  assert.equal(b.wait.by, "engine");
+  assert.equal(b.stall, null);
+  assert.deepEqual(b.inbox, []);
+  assert.deepEqual(ciRedEvents(engine, snap), [], "parked once; no ci-fix while main stays red");
+  assert.equal(decisions.allDecisions(dir).length, 0);
+  // main turns green: the same tick's ci-red step posts nothing, the waits step sends one resume.
+  const green = { ...snap, main: { oid: "a".repeat(40), ci: "green", failed: [] } };
+  assert.deepEqual(ciRedEvents(engine, green), []);
+  const { waitStep } = await import("../workflow/lib/engine/waits.mjs");
+  const resumed = await waitStep(engine, green);
+  assert.equal(resumed.length, 1);
+  assert.match(resumed[0].text, /main is green at aaaaaaa/);
+  b = impl.readBinding(dir, 12);
+  assert.equal(b.wait, null);
+  assert.equal(b.inbox.length, 1);
+  assert.match(b.inbox[0].text, /Merge main into the branch/);
+  assert.deepEqual(await waitStep(engine, green), []);
+});
+
+test("ci red: a check main passes, a mixed set or a rollup naming no check still gets its ci-fix", (t) => {
+  const main = { oid: "a".repeat(40), ci: "red", failed: ["test"] };
+  const cases = [
+    [{ statusCheckRollup: [{ name: "lint", conclusion: "FAILURE" }] }, ["lint"]],
+    [{ statusCheckRollup: [{ name: "test", conclusion: "FAILURE" }, { name: "lint", conclusion: "FAILURE" }] }, ["test", "lint"]],
+    [{ statusCheckRollup: [], checkState: "FAILURE" }, ["a check GitHub reports failed (see gh pr checks)"]],
+  ];
+  for (const [extra, failed] of cases) {
+    const dir = tmp(t);
+    idleBinding(dir);
+    const engine = { dir, config, now: () => T0 + 1000 };
+    const snap = { at: new Date(T0 + 1000).toISOString(), issues: [], prs: [pr(30, 12, H1, extra)], main };
+    assert.deepEqual(ciRedEvents(engine, snap), [{ issue: 12, pr: 30, head: H1, failed }]);
+    assert.equal(impl.readBinding(dir, 12).wait ?? null, null);
+    assert.equal(impl.readBinding(dir, 12).inbox[0].kind, "ci-fix");
+  }
+});
+
 test("tick: a verifier fail goes to the same session as a revise turn, on the pinned model, with the mode switched back", async (t) => {
   const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
   const first = (await tick(engine)).started[0].run;

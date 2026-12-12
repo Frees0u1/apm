@@ -1,7 +1,7 @@
 // Implementer events the engine derives from the snapshot of a bound issue's PR: a red CI (ci-fix) and a conflict with
 // the default branch (sync-main). Both go through postEvent, whose keys keep each from being sent twice.
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
-import { postEvent, listBindings, stallBinding } from "./implementers.mjs";
+import { postEvent, listBindings, stallBinding, setWait } from "./implementers.mjs";
 import { ciState, failedChecks, redChecks } from "./snapshot.mjs";
 
 // One failure of a check: a CheckRun by its id (a re-run is a new one), a commit status by its name and time.
@@ -31,6 +31,15 @@ export function ciRedEvents(engine, snap) {
     // ci-fix still goes out, naming no check.
     const listed = failedChecks(pr);
     const failed = listed.length ? listed : ["a check GitHub reports failed (see gh pr checks)"];
+    // Red only on checks main also fails (matched by name): a ci-fix could not fix it. Park the binding on main-green
+    // (no card, no stall); the waits step resumes it once main is green. A binding already parked stays so, even in
+    // the tick main turns green (the waits step then sends its one resume).
+    if (b.wait?.on === "main-green") continue;
+    if (snap.main?.ci === "red" && listed.length && listed.every((n) => (snap.main.failed || []).includes(n)) && !b.turn && !b.stall && !b.paused && !b.wait && !b.inbox.length) {
+      setWait(engine.dir, b.issue, { on: "main-green", by: "engine", why: `CI is red only on checks main also fails (${listed.join(", ")})` }, engine.now());
+      out.push({ issue: b.issue, pr: pr.number, head: pr.headRefOid, failed, parked: true });
+      continue;
+    }
     const key = `ci-fix:${pr.headRefOid}:${listed.length ? redChecks(pr).map(failureId).sort().join(",") : `rollup-${String(pr.checkState ?? "red").toLowerCase()}`}`;
     const { added } = postEvent(engine.dir, b.issue, {
       key, kind: "ci-fix", head: pr.headRefOid, source: "ci", pr: pr.number,
