@@ -86,6 +86,13 @@ const remember = (b, what, now, extra = {}) => {
   b.history = [...(b.history || []), { at: new Date(now).toISOString(), what, ...extra }].slice(-HISTORY_MAX);
 };
 
+const PREVIEW_MAX = 120;
+// The first line-collapsed PREVIEW_MAX characters of a relayed text.
+const previewOf = (text) => {
+  const s = String(text ?? "").replace(/\s+/g, " ").trim();
+  return s.length > PREVIEW_MAX ? `${s.slice(0, PREVIEW_MAX - 1)}…` : s;
+};
+
 // Adds an event to the issue's inbox (creating the binding when the issue has none yet). An event already waiting or
 // already handled (same key) is not added twice. A maintainer's event lifts a stall and starts the budgets over: the
 // maintainer has handled it. Returns { added, binding }.
@@ -106,7 +113,9 @@ export function postEvent(dir, issue, event, now = Date.now()) {
     }
     return b;
   }, now);
-  if (added) appendEvent(dir, { kind: "implementer.event", issue, event: event.kind, key: binding.inbox.at(-1)?.key ?? null, source: event.source ?? "engine", head: event.head ?? null }, now);
+  // A relayed instruction also leaves a short preview in the log: the inbox entry is gone once its turn starts.
+  const relayed = event.relayed ? { relayed: true, relayedBy: event.relayedBy ?? null, origin: event.origin ?? null, preview: previewOf(event.text) } : {};
+  if (added) appendEvent(dir, { kind: "implementer.event", issue, event: event.kind, key: binding.inbox.at(-1)?.key ?? null, source: event.source ?? "engine", head: event.head ?? null, ...relayed }, now);
   return { added, binding };
 }
 

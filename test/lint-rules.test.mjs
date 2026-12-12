@@ -308,5 +308,6 @@ test("apm/no-provider-branch is silent on a non-provider literal and a single pr
 test("eslint-suppressions.json suppresses only apm/no-provider-branch", () => {
   const recorded = JSON.parse(fs.readFileSync(path.join(repo, "eslint-suppressions.json"), "utf8"));
   const rules = new Set(Object.values(recorded).flatMap((r) => Object.keys(r)));
-  assert.deepEqual([...rules], ["apm/no-provider-branch"]);
+  // Empty once every site is fixed; the file stays so the ratchet is still configured.
+  assert.deepEqual([...rules].filter((rule) => rule !== "apm/no-provider-branch"), []);
 });
