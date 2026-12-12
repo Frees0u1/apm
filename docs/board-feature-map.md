@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-71 views, 234 sites.
+77 views, 246 sites.
 
 ## Board
 
@@ -144,11 +144,11 @@ Component `ReviewSheet` in `client/Screen.tsx`.
 
 ## More link
 
-Component `MoreLink` in `client/Screen.tsx`.
+Component `Summary` in `client/Screen.tsx`.
 
 | Name | Kind |
 |---|---|
-| More link › More | control |
+| More link › More (×2) | control |
 
 ## Check row
 
@@ -463,6 +463,59 @@ Component `AgentListRow` in `client/Agents.tsx`.
 | Name | Kind |
 |---|---|
 | Agents list › Agent | control |
+
+## Mode tag
+
+Component `ModeTag` in `client/AgentsLine.tsx`.
+
+| Name | Kind |
+|---|---|
+| Mode tag › Back to now | control |
+
+## Booth
+
+Component `Booth` in `client/AgentsLine.tsx`.
+
+| Name | Kind |
+|---|---|
+| Booth › Open agent | control |
+
+## Crate rider
+
+Component `CrateRider` in `client/AgentsLine.tsx`.
+
+| Name | Kind |
+|---|---|
+| Crate rider › Open | control |
+
+## Queue lane
+
+Component `QueueLane` in `client/AgentsLine.tsx`.
+
+| Name | Kind |
+|---|---|
+| Queue lane › Show | control |
+
+## Fold lane
+
+Component `FoldLane` in `client/AgentsLine.tsx`.
+
+| Name | Kind |
+|---|---|
+| Fold lane › Fold | control |
+
+## Replay bar
+
+Component `ReplayBar` in `client/AgentsLine.tsx`.
+
+| Name | Kind |
+|---|---|
+| Replay bar › Range | control |
+| Replay bar › Play or pause | control |
+| Replay bar › Event | control |
+| Replay bar › Next event | control |
+| Replay bar › Speed | control |
+| Replay bar › Back to now | control |
 
 ## Already-running dialog
 

@@ -48,7 +48,7 @@ export const GROUPS = [
       ["Approve", "{confirming ? confirm.confirmA11y : design ? `Accept design PR #${pr.number}` : `Approve PR #${pr.number}`}"],
     ],
   },
-  { view: "More link", file: "Screen.tsx", component: "MoreLink", controls: [["More", "(no label)"]] },
+  { view: "More link", file: "Screen.tsx", component: "Summary", controls: [["More", "(no label)", 2]] },
   { view: "Check row", file: "Screen.tsx", component: "CheckRow", controls: [["Check", "{label}"]] },
   { view: "Title link", file: "Screen.tsx", component: "TitleLink", controls: [["Open", "{label}"]] },
 
@@ -132,6 +132,15 @@ export const GROUPS = [
   { view: "Agent profile", file: "Agents.tsx", component: "AgentProfile", sheets: [["Agent profile sheet", "Agent profile"]], controls: [["Open agent", "{agentLabel(a, p.refText, true)}"]] },
   { view: "Agents sheet", file: "Agents.tsx", component: "AgentsSheet", sheets: [["Agents sheet", "{p.title}"]] },
   { view: "Agents list", file: "Agents.tsx", component: "AgentListRow", controls: [["Agent", "{profileLabel(a, refText)}"]] },
+  { view: "Mode tag", file: "AgentsLine.tsx", component: "ModeTag", controls: [["Back to now", "{`${label}. Back to now`}"]] },
+  { view: "Booth", file: "AgentsLine.tsx", component: "Booth", controls: [["Open agent", "{`${agentWho(a, \"the repository\")}, ${stateWord(a)}. Open`}"]] },
+  { view: "Crate rider", file: "AgentsLine.tsx", component: "CrateRider", controls: [["Open", "{`${label}. Open`}"]] },
+  { view: "Queue lane", file: "AgentsLine.tsx", component: "QueueLane", controls: [["Show", "Show "]] },
+  { view: "Fold lane", file: "AgentsLine.tsx", component: "FoldLane", controls: [["Fold", "Fold the queued items"]] },
+  {
+    view: "Replay bar", file: "AgentsLine.tsx", component: "ReplayBar",
+    controls: [["Range", "Range: "], ["Play or pause", "{p.playing ? \"Pause\" : \"Play\"}"], ["Event", "{`${e.clock} · ${e.what}`}"], ["Next event", "Next event"], ["Speed", "Speed "], ["Back to now", "Back to now"]],
+  },
   {
     view: "Already-running dialog", file: "AlreadyRunningDialog.tsx", component: "AlreadyRunningDialog", sheets: [["Already-running dialog", "Implementer already running"]],
     controls: [["Cancel", "Cancel"], ["Open run", "Open run "], ["Open agent", "Open agent for #"]],
