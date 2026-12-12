@@ -1,7 +1,7 @@
 // The board's APM status panel reads one repository through `apm-flow engine panel --json` (see docs/design.md section 9):
 // engine health, the overseer claim, cached preflight failures, the active profile, runtime entries,
 // what waits on the maintainer (decisions, pending permission requests, PRs without a verdict, PRs to approve), runs,
-// capacity and providers (with the usage Paseo reported, usage.json, and the quota gate admission applies). Files only:
+// recent relayed instructions (relays), capacity and providers (with the usage Paseo reported, usage.json, and the quota gate admission applies). Files only:
 // no GitHub call, no Paseo connection, so the board can ask often.
 import path from "node:path";
 import { activeOverseer, readOverseer } from "../overseer.mjs";
@@ -24,6 +24,7 @@ import { queuedRefusal, readJson, verifierRefusalText } from "./store.mjs";
 import { reviewHold } from "./reviews.mjs";
 import { engineStale, readHealth, readQueue } from "./tick.mjs";
 import { attentionRuns, recentPromotions } from "./cli.mjs";
+import { recentRelays } from "./relay.mjs";
 import { quotaCheck, quotaSettingsFor, readUsage, usageFor } from "./quota.mjs";
 
 // Runs that ended longer ago than this are left out unless they still need someone ("All · 24 h" on the board).
@@ -190,5 +191,6 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
     queue: queued.length,
     signals: pendingSignals(dir).length,
     promotions: recentPromotions(dir, now, RECENT_MS),
+    relays: recentRelays(dir, now, RECENT_MS),
   };
 }
