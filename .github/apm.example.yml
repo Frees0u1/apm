@@ -66,7 +66,9 @@ checks:
 verification:
   - paths: ["client/**"]
     artifact: >-
-      labeled Before and After screenshots of the views the change affects, hosted on pr-assets. Before comes from the
+      labeled Before and After screenshots of the views the change affects, hosted on pr-assets, each captioned with the
+      names of the views and controls it shows from the board feature map (`docs/board-feature-map.md`, as
+      `View › Name`). Before comes from the
       base (`npm run screenshots -- --ref origin/main --out .apm/tmp/before`), After from the tree
       (`npm run screenshots -- --out .apm/tmp/after`; it renders the real client in Chrome on fixture data, wide and
       phone, light and dark; `--views tasks,reviews,apm,stats`, `--sizes`, `--themes` narrow it)
