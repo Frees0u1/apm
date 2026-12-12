@@ -549,6 +549,35 @@ test("collect: quota-induced failed report is intercepted as suspended rather th
   assert.equal(gh.issueItems(30).length, 0);
 });
 
+test("collect: a failed report whose summary only mentions quota is published, not suspended (#255, #17)", async (t) => {
+  const gh = fakeGh({ prs: { 30: ghPr(["PendingReview"]) } });
+  const s = setup(t, { publisher: true, gh, prs: [openPr()] });
+  const run = (await tick(s.engine)).started[0].run;
+  s.mem.finish(run, report({ role: "verifier", pr: 30, issue: null, status: "failed", next: "retry", head: HEAD, summary: "Tests failed: quota exceeded handling in parser is wrong" }), new Date(s.engine.now()).toISOString());
+  const t1 = await tick(s.engine);
+  assert.deepEqual(t1.collected.filter((c) => c.to === "suspended"), []);
+  assert.notEqual(runs.readRun(s.dir, run).state, "suspended");
+});
+
+test("collect: a provider banner only counts as the end of a turn (#255, #18)", async () => {
+  const { assistantQuotaRejection } = await import("../workflow/lib/engine/recovery.mjs");
+  const now = Date.parse("2026-12-08T10:00:00Z");
+  const at = "2026-12-08T09:55:00Z";
+  const banner = "Individual quota reached. Please upgrade your subscription to increase your limits.";
+  // A pasted log line in the middle of a short turn is not a banner.
+  assert.equal(assistantQuotaRejection("agy:gemini", { id: "m1", at, text: `The log said:\nQuota exceeded for project x\nso I retried and it passed.` }, {}, now), null);
+  // A banner on the last line of a long turn is found, even when the last paragraph is over 600 characters.
+  const long = `${"Working on the change. ".repeat(40)}\n${banner}`;
+  assert.ok(long.length > 600);
+  assert.ok(assistantQuotaRejection("agy:gemini", { id: "m2", at, text: long }, {}, now));
+  // A long turn whose last line is generic prose that starts like a banner is not one.
+  const prose = `${"Working on the change.\n".repeat(40)}Quota exceeded errors are now retried with backoff.`;
+  assert.equal(assistantQuotaRejection("agy:gemini", { id: "m4", at, text: prose }, {}, now), null);
+  assert.equal(assistantQuotaRejection("agy:gemini", { id: "m5", at, text: `${"More work.\n".repeat(60)}You have reached your decision point: pick A or B.` }, {}, now), null);
+  const longPara =`${"Details of the work.\n".repeat(40)}${banner}`;
+  assert.ok(assistantQuotaRejection("agy:gemini", { id: "m3", at, text: longPara }, {}, now));
+});
+
 test("collect: quota detection still suspends with the quota guard off and no usage report (#189, #196)", async (t) => {
   // Assistant quota banner, guard off, no usage report at all (the backend reports no usage).
   {
