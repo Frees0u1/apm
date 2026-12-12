@@ -751,6 +751,9 @@ test("duplicates (#589): the same issue, or a parent and its child, name each ot
   const parent = prOf({ number: 700, headRefName: "agent/issue-500", closes: [] });
   const both = duplicateOf({ issues, prs: [parent, d, b] }, config);
   assert.deepEqual([...both.entries()], [[700, [522, 601]], [601, [700]], [522, [700]]]);
+  // A PR with several linked issues matches through any of them: 701's branch issue is 12, but it also closes the parent 500.
+  const multi = prOf({ number: 701, headRefName: "agent/issue-12", closes: [500] });
+  assert.deepEqual([...duplicateOf({ issues, prs: [multi, d] }, config).entries()], [[701, [601]], [601, [701]]]);
 });
 
 test("merge gate: a PR linked only by its closing reference needs a verdict; a branch-linked agent PR still merges on approval", () => {
