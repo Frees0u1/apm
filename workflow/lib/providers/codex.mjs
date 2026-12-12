@@ -135,6 +135,7 @@ export default {
     credentialAuth: null,
     probe: { command: "codex", args: ["mcp", "list", "--json"], format: "json-list", stdoutOnError: false },
     unknownDetail: "OAuth token lives in credential store; live status not exposed without connecting",
+    login: { command: "codex", args: (name) => ["mcp", "login", name] },
   },
   headlessGaps(read, root, local = {}, env = {}) {
     const config = read(path.join(env.codexHome, "config.toml")) || "";

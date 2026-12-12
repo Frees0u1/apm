@@ -14,7 +14,8 @@
 //   mcp               the MCP facts `apm-flow mcp list` reads (a provider without it has no MCP inventory): format (json, jsonc,
 //                     toml), serversKey, localProjects (user file's projects[path] servers), userFiles(env, home) and
 //                     projectFiles(repoPath) candidate paths (the first existing wins), envAuth, credentialAuth, probe
-//                     ({ command, args, format, stdoutOnError } or null) and unknownDetail
+//                     ({ command, args, format, stdoutOnError } or null), unknownDetail, and for `apm-flow mcp auth` login
+//                     ({ command, args(serverName) } or null: no headless login) and loginHint(serverName) for the null case
 //   modes.cli     APM mode word -> the headless command's mode value (undefined: dispatch.permissionMode does not rewrite it)
 //   modes.flag    the command flag that value goes after (--permission-mode, --mode), or null
 //   modes.paseo   APM mode word -> Paseo mode id where it differs from the word or its camelCase form

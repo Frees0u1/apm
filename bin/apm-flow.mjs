@@ -28,6 +28,7 @@ import { addEntry, checkMemory, collectProposals, TEMPLATE as MEMORY_TEMPLATE } 
 import * as envelope from "../workflow/lib/report.mjs";
 import * as corrections from "../workflow/lib/corrections.mjs";
 import * as mcp from "../workflow/lib/mcp.mjs";
+import * as mcpAuth from "../workflow/lib/mcp-auth.mjs";
 import * as repos from "../workflow/lib/repos.mjs";
 import * as review from "../workflow/lib/review.mjs";
 import * as schedule from "../workflow/lib/schedule.mjs";
@@ -146,7 +147,7 @@ const FLAGS = {
   migrate: { "--apply": false, "--force": false, "--name": true, "--json": false, "--by": true },
   repos: { "--json": false, "--scan": true },
   "repos list": { "--json": false, "--scan": true },
-  mcp: { "--json": false, "--provider": true, "--repo": true, "--scan": true, "--no-probe": false },
+  mcp: { "--json": false, "--provider": true, "--repo": true, "--scan": true, "--no-probe": false, "--expired-only": false, "--dry-run": false },
   "mcp list": { "--json": false, "--provider": true, "--repo": true, "--scan": true, "--no-probe": false },
   model: { "--provider": true, "--effort": true, "--json": false },
   skills: { "--provider": true, "--scope": true, "--force": false },
@@ -782,17 +783,16 @@ async function main() {
       const repo = option("--repo", null);
       const scanDirs = options("--scan");
       const noProbe = flag("--no-probe");
+      const dryRun = flag("--dry-run");
+      const expiredOnly = flag("--expired-only");
       const argsLeft = positional(1);
       const action = argsLeft[0] || "list";
+      const inventory = { providers: providers.length ? providers : undefined, repo, scanDirs, probe: !noProbe };
+      if (action === "auth" && argsLeft.length === 1) return mcpAuth.authCommand(inventory, { expiredOnly, dryRun }, console.log);
       if (action !== "list" || argsLeft.length > 1) {
-        fail("mcp list [--json] [--provider <name>] [--repo <slug|path>] [--scan <dir>]... [--no-probe]");
+        fail("mcp list [--json] [--provider <name>] [--repo <slug|path>] [--scan <dir>]... [--no-probe]\n       mcp auth [--expired-only] [--provider <name>] [--repo <slug|path>] [--scan <dir>]... [--dry-run]");
       }
-      const result = mcp.inventoryMcpServers({
-        providers: providers.length ? providers : undefined,
-        repo,
-        scanDirs,
-        probe: !noProbe,
-      });
+      const result = mcp.inventoryMcpServers(inventory);
       return console.log(json ? JSON.stringify(result, null, 2) : mcp.formatMcpInventory(result));
     }
 

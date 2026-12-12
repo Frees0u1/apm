@@ -95,6 +95,8 @@ const SHAPES: Record<AgentProvider, Shape> = {
   muse: { radius: (s) => corners(s * 0.36, s / 2) },
   other: { radius: (s) => corners(s / 2, s / 2) },
 };
+// The provider's shape at a size, for other drawings of the same agent (the Agents tab's robots).
+export const providerRadius = (provider: AgentProvider, size: number) => SHAPES[provider].radius(size);
 const grow = (r: ReturnType<Shape["radius"]>, by: number) =>
   Object.fromEntries(Object.entries(r).map(([k, v]) => [k, (v as number) + by])) as ReturnType<Shape["radius"]>;
 
@@ -102,7 +104,7 @@ const grow = (r: ReturnType<Shape["radius"]>, by: number) =>
 const dot = (s: number, x: number, y: number, w: number, h: number, radius: number, color = "#fff"): ViewStyle =>
   ({ position: "absolute", left: x * s, top: y * s, width: w * s, height: h * s, borderRadius: radius * s, backgroundColor: color });
 
-function Face({ provider, size: s, fill }: { provider: AgentProvider; size: number; fill: string }) {
+export function Face({ provider, size: s, fill }: { provider: AgentProvider; size: number; fill: string }) {
   switch (provider) {
     case "claude": // dot eyes and a smile: the bottom half of a ring
       return (
@@ -302,7 +304,7 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
 const profileLabel = (a: CardAgent, ref: string) => `Profile of ${agentWho(a, ref)}${a.status === "idle" ? "" : `, ${stateWord(a)}`}`;
 
 // Opened by pressing an avatar. The one button opens the agent's Paseo conversation; with none, a line says why.
-function AgentProfile(p: { agent: CardAgent; refText: string; onOpen: (() => void) | null; onClose(): void }) {
+export function AgentProfile(p: { agent: CardAgent; refText: string; onOpen: (() => void) | null; onClose(): void }) {
   const { c } = useUi();
   const a = p.agent;
   const action = profileAction(a, !!p.onOpen);
@@ -344,7 +346,7 @@ function AgentProfile(p: { agent: CardAgent; refText: string; onOpen: (() => voi
 
 /* ---------- The agents list ---------- */
 
-function AgentsSheet(p: { title: string; list: CardAgent[]; refText: string; onProfile(a: CardAgent): void; open: boolean; onClose(): void }) {
+export function AgentsSheet(p: { title: string; list: CardAgent[]; refText: string; onProfile(a: CardAgent): void; open: boolean; onClose(): void }) {
   // Lifecycle order in the list (active before past within a role); the card's order (rings first) is for truncation.
   const rows = [...p.list].sort((x, y) => lifecycle(x) - lifecycle(y) || statusRank(x) - statusRank(y) || time(y.since) - time(x.since));
   return (
