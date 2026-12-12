@@ -24,6 +24,12 @@
 //                 supports(options): whether a command takes the profile (after the binary, sandbox and plan checks
 //                 permissions.mjs shares); apply(command, profile): the command with the profile loaded;
 //                 runHint?: why `permissions run` refuses the provider
+//   quota         { pooled, banner, pool(match) }: the provider's own quota pools (agy); recovery reads rejections by them
+//   paseoModel(model, thinking) -> { model, thinking, notes }: the Paseo model and thinking ids of APM's words
+//   outputSchema  true: the Paseo create call takes an outputSchema for this provider
+//   localEnvPath  true: `identity session --provider` writes env.PATH into localProfile.worktreeFile
+//   keepsModelFrontmatter true: an installed agent .md keeps its `model:` key
+//   settingsBinary the command name that takes the kit's `--settings` rule file (agy)
 //   capabilities  what APM can do at the provider: "supported", "broker-only" (only the broker enforces it) or "none"
 import agy from "./agy.mjs";
 import claude from "./claude.mjs";
@@ -44,6 +50,9 @@ export const providerFor = (id) => BY_ID.get(id) ?? null;
 
 // The Paseo mode id an APM mode word maps to when it differs from the word, for a Paseo provider id; null otherwise.
 export const paseoModeAlias = (paseoId, mode) => ADAPTERS.find((a) => a.paseoId === paseoId)?.modes.paseo[mode] ?? null;
+
+// Whether Paseo's create call takes an outputSchema for a Paseo provider id.
+export const acceptsOutputSchema = (paseoId) => ADAPTERS.some((a) => a.paseoId === paseoId && a.outputSchema === true);
 
 // The providers `apm-flow permissions init` applies to, and the compiled settings files in a run's worktree.
 export const PROFILE_PROVIDERS = ADAPTERS.filter((a) => a.localProfile.init).map((a) => a.id);

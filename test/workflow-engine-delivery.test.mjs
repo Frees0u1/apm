@@ -642,6 +642,19 @@ test("publisher: a planner's split is filed by the engine in the parent's approv
   assert.deepEqual((await pub(run("p3"))).children.map((c) => c.state), ["Backlog", "Backlog", "Backlog"]);
 });
 
+test("publisher: a plan published for a Blocked issue moves it to PendingPick, except while its work is paused", async () => {
+  const run = (id) => ({ run: id, role: "planner", ref: { issue: 325, pr: null }, result: { v: 1, role: "planner", issue: 325, pr: null, status: "planned", next: "dispatch", summary: "s", needs: null }, delivery: { text: planText() } });
+  for (const [paused, expected] of [[false, [[325, "PendingPick"]]], [true, []]]) {
+    const gh = fakeGh();
+    const moved = [];
+    gh.json = (...a) => (a[0] === "api" && /issues\/325$/.test(a[1]) ? { state: "open", labels: names(["Blocked", "Size:M"]) } : null);
+    gh.setState = (n, _group, state) => moved.push([n, state]);
+    const store = { runtime: () => (paused ? [{ kind: "hold", paused: true, issue: 325 }] : []) };
+    await makePublisher({ config, gh, store })(run(`p-${paused}`));
+    assert.deepEqual(moved, expected, `paused: ${paused}`);
+  }
+});
+
 test("dependencies: GitHub's native blocked-by comes first, the body's Depends on lines only without it (#298)", async () => {
   const { issueDependencies, pickIssue } = await import("../workflow/lib/protocol.mjs");
   const { normalizeIssue } = await import("../workflow/lib/engine/snapshot.mjs");

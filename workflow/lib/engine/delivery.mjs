@@ -11,6 +11,7 @@
 // one), and "every PendingReview PR has a verdict for its head or a live verifier run; otherwise the engine queues one"
 // (subject to admit(), like every job).
 import { ignore } from "../../../shared/ignore.mjs";
+import { pausedWork } from "../config/runtime.mjs";
 import { reviewGate } from "./reviews.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -133,7 +134,9 @@ const turnKey = (turn) => String(turn.id ?? turn.at ?? "");
 export async function collect(engine, runs) {
   const now = engine.now();
   const out = [];
-  for (const r of runs.filter((x) => x.state === "ended")) {
+  // A run on paused work (work.mjs) is left as it is: no re-ask wakes its agent until `work resume`.
+  const paused = pausedWork(engine.store);
+  for (const r of runs.filter((x) => x.state === "ended" && !paused.some((p) => p.issue === x.ref?.issue || (p.pr && p.pr === x.ref?.pr)))) {
     const backend = engine.backends?.[r.backend?.kind];
     if (!backend) continue;
     const checked = [];

@@ -41,6 +41,8 @@ export default {
   localProfile,
   capabilities: { rules: "supported", paths: "broker-only", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "broker-only" },
   protectedPaths: () => [],
+  // Muse models offer no thinking option through Paseo; effort only applies to headless `muse exec`.
+  paseoModel: (model, thinking) => ({ model, thinking: null, notes: thinking ? [`muse effort ${thinking} runs as the model's default thinking`] : [] }),
   compile,
   headlessGaps(read, root, local = {}) {
     // Muse's sandbox fails at the OS level, before any approval or broker decision. In-worktree git and gh work through

@@ -8,6 +8,7 @@ import path from "node:path";
 import YAML from "yaml";
 import { KIT_ROOT } from "./config.mjs";
 import { resolveProvider } from "./providers.mjs";
+import { providerFor } from "./providers/index.mjs";
 
 export const PACKAGE_ROOT = path.dirname(KIT_ROOT);
 export const VERSION = JSON.parse(fs.readFileSync(path.join(PACKAGE_ROOT, "package.json"), "utf8")).version;
@@ -167,7 +168,7 @@ export function plan(config, providerName, scope, root) {
       const to = path.join(d.agents, file);
       // The agent source is written with Claude model aliases (e.g. `model: sonnet`); drop that key for providers
       // whose model namespace differs, so the installed agent does not name a model the CLI does not support.
-      units.push({ entry: to, remove: to, files: [{ path: to, text: renderMarkdown(text, providerName, null, providerName === "claude" ? [] : ["model"]) }] });
+      units.push({ entry: to, remove: to, files: [{ path: to, text: renderMarkdown(text, providerName, null, providerFor(providerName)?.keepsModelFrontmatter ? [] : ["model"]) }] });
     } else if (d.agentFormat === "toml") {
       const to = path.join(d.agents, `${base}.toml`);
       units.push({ entry: to, remove: to, files: [{ path: to, text: renderToml(text, providerName) }] });
