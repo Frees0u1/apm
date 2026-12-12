@@ -1,7 +1,7 @@
 // CodeBuddy Code: the same tool-rule settings format as Claude Code, in .codebuddy/.
-import { compileToolRules, TOOL_NAMES, toolRuleFiles, toolRuleGaps, validateToolRules } from "./tool-rules.mjs";
+import { compileToolRules, TOOL_NAMES, toolRuleFiles, toolRuleGaps, toolRuleProfile, validateToolRules } from "./tool-rules.mjs";
 
-const localProfile = { init: true, binary: "codebuddy", worktreeFile: ".codebuddy/settings.local.json", settingsDir: ".codebuddy" };
+const localProfile = { init: true, binary: "codebuddy", worktreeFile: ".codebuddy/settings.local.json", settingsDir: ".codebuddy", ...toolRuleProfile };
 
 export default {
   id: "codebuddy",
