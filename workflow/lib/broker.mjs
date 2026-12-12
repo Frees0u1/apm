@@ -571,7 +571,9 @@ function testRead(words, ctx) {
 // `awk [-F<sep>] '<program>' [files]`: one single-quoted program that only prints. The only option is -F; a program
 // that can run a command, write, read a command's output or reach the environment (`system`, `getline`, `>`, `|`,
 // `close`, `fflush`, `ENVIRON`) is not a read, and neither is -f, -v or any other option. Every file word must be readable.
-const AWK_UNSAFE = /\bsystem\b|\bgetline\b|>|\||\bclose\b|\bfflush\b|\bENVIRON\b/;
+// `ARGV`/`ARGC` (`BEGIN{ARGV[1]="/etc/hosts"}` makes awk read a file no word names), gawk's `SYMTAB`/`PROCINFO` (reach
+// ENVIRON and ARGV through a built string) and `@` (indirect calls, `@include`) are out for the same reason.
+const AWK_UNSAFE = /\bsystem\b|\bgetline\b|>|\||\bclose\b|\bfflush\b|\bENVIRON\b|\bARGV\b|\bARGC\b|\bSYMTAB\b|\bPROCINFO\b|@/;
 function awkRead(words, single, ctx) {
   if (!/^(?:awk|gawk|mawk)$/.test(words[0] ?? "") || !single) return false;
   let i = 1;
