@@ -104,6 +104,12 @@ export const cardVerdict = (repoLabels: { group: string }[], labels: string[]) =
 // Working.
 // A PR placed to review while its implementer runs a turn on it (a ci-fix, a review fix, a sync) is not ready for the
 // maintainer: it is being revised. Only the review column changes; a PR to merge stays where it is.
+// The engine is still preparing a PR for the maintainer while its reviewers are not all in, their findings are not
+// sent, or a review fix is queued or running (mirrors the reviewer gate, engine/reviews.mjs reviewHold).
+export function enginePreparing(b: { turn?: { kind?: string } | null; inbox?: { kind?: string }[] } | null | undefined, r: { planned?: number; sent?: boolean | null; slots?: { status: string }[] } | null | undefined): boolean {
+  if (b?.turn?.kind === "review-fix" || b?.inbox?.some((e) => e.kind === "review-fix")) return true;
+  return !!r?.planned && ((r.slots ?? []).some((s) => !["returned", "skipped"].includes(s.status)) || !r.sent);
+}
 export const columnWhileTurn = (column: Pr["column"], turnActive: boolean): Pr["column"] => (column === "review" && turnActive ? "revise" : column);
 
 export function prColumn(

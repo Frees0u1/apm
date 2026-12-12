@@ -11,13 +11,17 @@
 // PendingReview (when that was its state) or PendingPick, and the hold goes last. A verifier, reviewer or planner that
 // was stopped starts again from its own step once the hold is gone. Every step is safe to repeat: a request that fails
 // stays pending with its error and is tried again next tick.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
+import { ignore } from "../../../shared/ignore.mjs";
 import { issueFromBranch, marker, STATES } from "../protocol.mjs";
 import { cancelRun, stoppedSnapshot } from "./control.mjs";
 import { approveReplacement, editBinding, postEvent, readBinding, requeueTurn } from "./implementers.mjs";
-import { mergerOf } from "./merge.mjs";
+import { mergerOf, retireBinding } from "./merge.mjs";
 import { rewindQueuedReviewer, rewindReviewer } from "./reviews.mjs";
 import { listRuns, ownsTarget } from "./runs.mjs";
+import { clearStall, readStalls } from "./stalls.mjs";
 import { appendEvent, locked, readJson, writeJson } from "./store.mjs";
 import { editQueue } from "./tick.mjs";
 
@@ -44,7 +48,11 @@ export function requestWork(dir, req, now = Date.now()) {
 // `apm-flow work pause|resume <issue>`: records the request (the engine carries it out) and returns { out }.
 export function workCommand(store, dir, { sub, issue, by, reason = null }) {
   const n = Number(String(issue ?? "").replace(/^#/, ""));
-  if (!["pause", "resume"].includes(sub) || !Number.isInteger(n) || n < 1) throw Object.assign(new Error("work pause <issue> [--reason <text>] | work resume <issue>"), { usage: true });
+  if (!["pause", "resume", "close"].includes(sub) || !Number.isInteger(n) || n < 1 || (sub === "close" && !reason)) throw Object.assign(new Error("work pause <issue> [--reason <text>] | work resume <issue> | work close <issue> --reason <text>"), { usage: true });
+  if (sub === "close") {
+    requestWork(dir, { action: "close", issue: n, by, reason });
+    return { out: `#${n}: close recorded; the engine closes its PR, branch, worktree and issue at its next tick` };
+  }
   const paused = Boolean(pausedEntry(store, n) ?? readBinding(dir, n)?.paused);
   if (sub === "pause") {
     if (paused) return { out: `#${n} is already paused` };
@@ -59,7 +67,8 @@ export function workCommand(store, dir, { sub, issue, by, reason = null }) {
 const names = (i) => (i?.labels || []).map((l) => (typeof l === "string" ? l : l?.name));
 const prOf = (engine, snap, issue) => snap?.prs.find((p) => engine.config?.branchPrefix && issueFromBranch(engine.config.branchPrefix, p.headRefName ?? "") === issue)?.number ?? null;
 
-async function pause(engine, snap, req, { rateLimited }) {
+// Puts the hold up and stops everything on the issue and its PR (the first half of pause and close). Returns the entry.
+async function holdAndStop(engine, snap, req) {
   const { dir, store } = engine;
   if (!store) throw new Error("no runtime store to hold the work with");
   const now = engine.now();
@@ -91,7 +100,13 @@ async function pause(engine, snap, req, { rateLimited }) {
     if (r.role === "implementer" && r.ref?.issue === req.issue) requeueTurn(dir, r, `paused by ${req.by}`, now);
     else if (r.role === "reviewer" && r.ref?.pr) rewindReviewer(dir, r.ref.pr, r);
   }
+  return entry;
+}
+
+async function pause(engine, snap, req, { rateLimited }) {
+  await holdAndStop(engine, snap, req);
   if (rateLimited) return false; // the hold is up; Blocked and the comment follow once GitHub answers
+  const issueObj = snap?.issues.find((i) => i.number === req.issue) ?? null;
   if (issueObj || !snap) {
     const gh = await mergerOf(engine);
     gh.setState(req.issue, STATES, "Blocked");
@@ -132,13 +147,90 @@ async function resume(engine, snap, req, { rateLimited }) {
   return true;
 }
 
+const firstLine = (e) => String(e?.stderr || e?.message || e).trim().split("\n")[0];
+const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+
+// Removes the first of `candidates` that git lists as a linked worktree of the repository at `root` (never the primary
+// checkout, never a path git does not name), discarding its uncommitted changes. Returns the removed path or null.
+function removeWorktree(root, candidates) {
+  let listed;
+  try {
+    listed = git(root, "worktree", "list", "--porcelain").split("\n").filter((l) => l.startsWith("worktree ")).map((l) => real(l.slice(9)));
+  } catch (e) {
+    ignore("no worktree list: nothing is removed", e);
+    return null;
+  }
+  const primary = listed[0];
+  const target = candidates.filter(Boolean).map(real).find((c) => c !== primary && listed.includes(c));
+  if (!target) return null;
+  git(root, "worktree", "remove", "--force", target);
+  git(root, "worktree", "prune");
+  return target;
+}
+
+// The PR's state read fresh from GitHub: { number, state, branch, fork } or null when the issue has no PR at all.
+function readPrFacts(gh, pr, branch) {
+  if (pr) {
+    const p = gh.json("pr", "view", String(pr), "--json", "state,headRefName,isCrossRepository");
+    return { number: pr, state: p.state, branch: p.headRefName ?? branch, fork: Boolean(p.isCrossRepository) };
+  }
+  const [p] = gh.json("pr", "list", "--head", branch, "--state", "all", "--json", "number,state,headRefName,isCrossRepository", "--limit", "1") ?? [];
+  return p ? { number: p.number, state: p.state, branch: p.headRefName ?? branch, fork: Boolean(p.isCrossRepository) } : null;
+}
+
+async function close(engine, snap, req, { rateLimited }) {
+  const { dir, config } = engine;
+  const entry = await holdAndStop(engine, snap, req);
+  if (rateLimited) return false; // the hold is up and stops all work on the issue and PR
+  const binding = readBinding(dir, req.issue);
+  const why = `closed by ${req.by}: ${req.reason}`;
+  const gh = await mergerOf(engine);
+  const guess = `${config.branchPrefix}${req.issue}`;
+  const pr = readPrFacts(gh, entry.pr ?? binding?.pr ?? null, guess);
+  const note = `${marker("closed")}\n${why}`;
+  // The comment is posted with the close; one that landed before a failed close is not posted again.
+  const closeWith = (kind, n, ...extra) => gh.gh(kind, "close", String(n), ...extra, ...(gh.issueItems(n).some((i) => i.body === note) ? [] : ["--comment", note]));
+  if (pr?.state === "OPEN") closeWith("pr", pr.number);
+  // The branch goes only once GitHub shows the PR closed: deleting it earlier closes the PR without the comment.
+  const branch = pr?.branch ?? guess;
+  if (pr?.state === "OPEN") {
+    const again = readPrFacts(gh, pr.number, branch);
+    if (again?.state === "OPEN") throw new Error(`PR #${pr.number} still reads open: its branch is kept`);
+  }
+  if (!pr?.fork) {
+    try {
+      gh.gh("api", "-X", "DELETE", `repos/{owner}/{repo}/git/refs/heads/${branch}`);
+    } catch (e) {
+      if (!/Reference does not exist|Not Found|HTTP 404|HTTP 422/i.test(firstLine(e))) throw e;
+    }
+  }
+  const spaces = listRuns(dir).filter((x) => x.role === "implementer" && x.ref?.issue === req.issue).map((x) => x.backend?.cwd ?? x.cwd);
+  // The worktree goes before the binding that names it: a removal that fails leaves the path for the retry.
+  removeWorktree(config.root, [binding?.worktree, ...spaces]);
+  try {
+    git(config.root, "branch", "-D", branch);
+  } catch (e) {
+    ignore("the local branch is already gone or checked out elsewhere", e);
+  }
+  await retireBinding(engine, req.issue, pr?.number ?? entry.pr ?? null, why);
+  const issue = gh.json("api", `repos/{owner}/{repo}/issues/${req.issue}`);
+  if (issue?.state === "open") closeWith("issue", req.issue, "--reason", "not planned");
+  gh.setState(req.issue, STATES, null);
+  if (pr) gh.setState(pr.number, STATES, null);
+  for (const s of readStalls(dir).filter((x) => x.issue === req.issue || (pr && x.pr === pr.number))) clearStall(dir, s.key, engine.now(), why);
+  engine.store.removeRuntime((e) => e.id === entry.id, { by: req.by, reason: "closed" });
+  return true;
+}
+
 // Carries out the pending requests. Returns [{ issue, action, done, error? }].
 export async function workStep(engine, snap, { rateLimited = false } = {}) {
   if (engine.dryRun) return [];
   const out = [];
   for (const req of readWorks(engine.dir)) {
     try {
-      const done = req.action === "pause" ? await pause(engine, snap, req, { rateLimited }) : await resume(engine, snap, req, { rateLimited });
+      const act = { pause, resume, close }[req.action];
+      const done = await act(engine, snap, req, { rateLimited });
       if (done) {
         edit(engine.dir, (all) => all.filter((x) => x.issue !== req.issue || x.at !== req.at));
         appendEvent(engine.dir, { kind: `work.${req.action}`, issue: req.issue, by: req.by }, engine.now());

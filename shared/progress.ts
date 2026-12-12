@@ -23,9 +23,9 @@ export const progressSchema = z.object({
 export type Progress = z.infer<typeof progressSchema>;
 
 export type Raw = {
-  binding?: { lastHandoverHead?: string | null; handovers?: number; turn?: { kind?: string } | null; history?: { what: string; head?: string | null }[] } | null;
+  binding?: { lastHandoverHead?: string | null; handovers?: number; turn?: { kind?: string } | null; inbox?: { kind?: string }[]; history?: { what: string; head?: string | null }[] } | null;
   stall?: { reason: string } | null;
-  review?: { planned?: number; slots?: { focus?: string | null; provider?: string | null; providers?: string[]; status: string }[] } | null;
+  review?: { planned?: number; sent?: boolean | null; slots?: { focus?: string | null; provider?: string | null; providers?: string[]; status: string }[] } | null;
   planned?: boolean | null;
 };
 
