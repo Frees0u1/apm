@@ -13,12 +13,16 @@ import { appendEvent } from "./store.mjs";
 // next turn:
 // - a stalled one (the comment is after the stall): the event lifts the stall and starts the budgets over.
 // - one whose last turn ended needs-user (no stall, not paused, no turn, empty inbox): the comment must be after that
-//   turn's end. A paused binding stays paused; bot and agent comments, and earlier ones, wake nothing.
+//   turn's start. A paused binding stays paused; bot and agent comments, and earlier ones, wake nothing.
 function waitingSince(b) {
   if (b.stall) return { at: b.stall.at, why: `the issue stalled (${b.stall.reason})` };
   if (b.paused || b.turn || b.inbox?.length) return null;
   const last = [...(b.history || [])].reverse().find((h) => h.what === "turn.end");
-  return last?.outcome === "needs-user" ? { at: last.at, why: "the implementer asked for it" } : null;
+  if (last?.outcome !== "needs-user") return null;
+  // The turn's start, not its end: the end is stamped when the engine routes the run, after the session stopped, so a
+  // reply in between (or during the turn) would be dated before it. A reply that started the turn is older than it.
+  const started = [...b.history].reverse().find((h) => h.what === "turn" && h.run === last.run);
+  return { at: started?.at ?? last.at, why: "the implementer asked for it" };
 }
 
 export function stallReplies(engine, snap) {

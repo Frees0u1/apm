@@ -2049,13 +2049,14 @@ test("run.confine names the role whose profile the implementer's turn replaced (
 });
 
 // A binding whose last turn ended needs-user waits for the maintainer: a later maintainer comment wakes it.
+const TURN_START = "2026-12-06T09:00:00Z";
 const TURN_END = "2026-12-06T10:00:00Z";
 const LATER = "2026-12-06T11:00:00Z";
 const human = (at, extra = {}) => ({ at, body: "Use option A.", login: "alice", bot: false, ...extra });
 function askedFixture(t, { outcome = "needs-user", ...patch } = {}) {
   const { dir, engine } = setup(t, { issues: [issue(12, ["Blocked"])], prs: [bare(55, 12)] });
   implementers.bindAgent(dir, 12, { agent: { kind: "paseo", agentId: "a1" }, provider: "claude", model: "sonnet", worktree: null, pr: 55 }, "start", engine.now());
-  implementers.editBinding(dir, 12, (b) => ({ ...b, ...patch, history: [...b.history, { at: TURN_END, what: "turn.end", run: "r1", outcome }] }));
+  implementers.editBinding(dir, 12, (b) => ({ ...b, ...patch, history: [...b.history, { at: TURN_START, what: "turn", run: "r1", kind: "implement", head: null }, { at: TURN_END, what: "turn.end", run: "r1", outcome }] }));
   const snap = (items, pr = {}) => ({ issues: [{ ...issue(12, ["Blocked"]), items }], prs: [{ ...bare(55, 12), ...pr }] });
   return { dir, engine, snap };
 }
@@ -2079,6 +2080,13 @@ test("stallReplies: a maintainer comment after a needs-user turn end wakes the b
   }
 });
 
+test("stallReplies: a reply made while the turn ran, before its end was routed, still wakes the binding", async (t) => {
+  const { stallReplies } = await import("../workflow/lib/engine/stall-lift.mjs");
+  const during = "2026-12-06T09:30:00Z";
+  const { engine, snap } = askedFixture(t);
+  assert.deepEqual(stallReplies(engine, snap([human(during)])), [{ issue: 12, pr: 55, at: during }]);
+});
+
 test("stallReplies: no event for an earlier comment, a bot or agent comment, a paused binding or another outcome (#569)", async (t) => {
   const { stallReplies } = await import("../workflow/lib/engine/stall-lift.mjs");
   const none = (label, items, opts) => {
@@ -2086,7 +2094,7 @@ test("stallReplies: no event for an earlier comment, a bot or agent comment, a p
     assert.deepEqual(stallReplies(engine, snap(items)), [], label);
     assert.equal(implementers.readBinding(dir, 12).inbox.length, 0, label);
   };
-  none("before the turn end", [human("2026-12-06T09:00:00Z")]);
+  none("before the turn start", [human("2026-12-06T08:00:00Z")]);
   none("a bot", [human(LATER, { bot: true })]);
   none("an agent-prefixed comment", [human(LATER, { body: "[claude] done" })]);
   none("a stranger", [human(LATER, { login: "mallory" })]);
