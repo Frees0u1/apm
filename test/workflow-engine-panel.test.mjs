@@ -205,12 +205,15 @@ test("panel: with a merge queue record, toApprove lists only the PRs the maintai
   const approved = { ...pr(3, ["PendingReview"]), reviewDecision: "APPROVED" };
   writeJson(path.join(dir, "snapshot.json"), { v: 1, at: new Date(T0).toISOString(), issues: [], prs: [pr(1, ["Verdict:Pass"]), pr(2, ["Verdict:Pass"]), approved, pr(4, ["Verdict:Pass"]), pr(5, ["Verdict:Pass"])] });
   const h = "c".repeat(40);
-  writeJson(path.join(dir, "merge-queue.json"), { v: 1, at: new Date(T0).toISOString(), prs: [
+  // The v2 record lists the PRs outside the queue in `holds`; a v1 record listed them in `prs`: both are read.
+  writeJson(path.join(dir, "merge-queue.json"), { v: 2, at: new Date(T0).toISOString(), prs: [], holds: [
     { pr: 1, head: h, stage: "awaiting-approval" }, { pr: 2, head: h, stage: "waiting" }, { pr: 3, head: h, stage: "stale-approval" },
     { pr: 4, head: "d".repeat(40), stage: "waiting" }, { pr: 5, head: h, stage: "unknown" },
   ] });
   // 3: GitHub's APPROVED (a stale approval) does not hide it; 4: an entry for another head and 5: an unknown one fall back to the verdict label.
   assert.deepEqual(panelState({ config, dir, store, now: T0 }).toApprove.map((x) => x.pr), [1, 3, 4, 5]);
+  writeJson(path.join(dir, "merge-queue.json"), { v: 1, at: new Date(T0).toISOString(), prs: [{ pr: 1, head: h, stage: "awaiting-approval" }, { pr: 2, head: h, stage: "waiting" }] });
+  assert.deepEqual(panelState({ config, dir, store, now: T0 }).toApprove.map((x) => x.pr), [1, 4, 5], "a v1 record still reads");
 });
 
 test("panel: a PR whose verifier job is queued stays listed with the queue reason", (t) => {

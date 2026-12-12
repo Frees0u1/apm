@@ -6,7 +6,7 @@ import { createApm, inboxCount, partOf, type ApmDeps } from "../server/apm.ts";
 import { configExplain, profileDiff, startWork } from "../shared/contracts.ts";
 import {
   canCancel, capacityOverride, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, runtimeFeedSchema, runtimeWhat, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
-  holdMeta, holdTitle, inboxSchema, MERGE_STAGE, MERGE_STAGES, mergeMeta, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
+  holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, mergeMeta, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
 const NOW = Date.parse("2026-12-06T10:00:00Z");
@@ -219,7 +219,7 @@ test("panel view: inbox order, run filters and pills", () => {
 const entry = (over: Partial<MergeEntry> = {}): MergeEntry => ({
   pr: 7, issue: 70, title: "Fix it", head: "aaaaaaa1111", approvedHead: "aaaaaaa1111", approvedBy: "maint", stage: "next", why: "ready", clears: null, needsYou: false, attempts: null, until: null, ...over,
 });
-const queue = (prs: MergeEntry[], over: Partial<MergeQueue> = {}): MergeQueue => ({ v: 1, at: iso(0), snapshotAt: iso(40_000), paused: null, prs, merged: [], ...over });
+const queue = (prs: MergeEntry[], over: Partial<MergeQueue> = {}): MergeQueue => ({ v: 1, at: iso(0), snapshotAt: iso(40_000), paused: null, prs, holds: [], merged: [], ...over });
 
 test("merge queue: a needsYou entry is one mergeHold card that replaces the PR's other items and counts once in the badge", () => {
   const held = entry({ pr: 9, stage: "held", why: "the verifier needs you", clears: "the maintainer answers the verifier", needsYou: true });
@@ -236,9 +236,14 @@ test("merge queue: a needsYou entry is one mergeHold card that replaces the PR's
 });
 
 test("merge queue: the schemas accept every stage, partial and merged, and a panel without the key", () => {
-  const prs = MERGE_STAGES.map((stage, i) => entry({ pr: 100 + i, stage, partial: stage === "unknown" ? true : undefined, attempts: stage === "backing-off" ? 2 : null, until: stage === "backing-off" ? iso(-60_000) : null }));
+  const prs = HOLD_STAGES.map((stage, i) => entry({ pr: 100 + i, stage, partial: stage === "unknown" ? true : undefined, attempts: stage === "backing-off" ? 2 : null, until: stage === "backing-off" ? iso(-60_000) : null }));
   const raw = { ...panel(), mergeQueue: { v: 1, at: iso(0), snapshotAt: null, paused: "GitHub rate limited until 10:05", prs, merged: [{ pr: 5, issue: null, sha: "abc1234", at: iso(120_000) }] } };
-  assert.equal(panelSchema.parse(raw).mergeQueue?.prs.length, MERGE_STAGES.length);
+  assert.equal(panelSchema.parse(raw).mergeQueue?.prs.length, HOLD_STAGES.length);
+  assert.deepEqual(panelSchema.parse(raw).mergeQueue?.holds, [], "an older record without holds parses");
+  const withHolds = { ...raw, mergeQueue: { ...raw.mergeQueue, v: 2, prs: [], holds: prs } };
+  assert.equal(panelSchema.parse(withHolds).mergeQueue?.holds.length, HOLD_STAGES.length);
+  const needs = entry({ pr: 12, stage: "waiting", why: "the verifier asked", needsYou: true });
+  assert.deepEqual(inboxItems({ decisions: [], permissions: [], noVerdict: [], toApprove: [], mergeQueue: queue([], { holds: [needs] }) }).map((i) => i.key), ["m:12"], "a hold that needs you is still a card");
   assert.equal(inboxSchema.parse({ repo: "acme/widgets", decisions: [], permissions: [], noVerdict: [], toApprove: [], mergeQueue: raw.mergeQueue, error: null }).mergeQueue?.merged.length, 1);
   const { mergeQueue: _drop, ...older } = panel();
   assert.equal(panelSchema.parse(older).mergeQueue, null);

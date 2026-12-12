@@ -20,7 +20,7 @@ All in the repository's state directory (`apm-flow state`). They belong to the r
 | `decisions/<id>.json` | decision requests and their answers |
 | `queue.json` | jobs routing made that could not start yet (capacity, quota, a hold), or that were admitted without a launcher and wait for a run; retried every tick. An implementer follow-up never waits here: it is an event in the issue's inbox |
 | `implementers/<issue>.json` | the issue's implementer binding: its session, pinned model, inbox, current turn and budgets ([Implementer binding](#implementer-binding)) |
-| `merge-queue.json` | the merge queue record, written every tick after the merge step (a dry run writes none): per open PR in review or approved, its stage, why it has not merged and what clears it ([merge.md](merge.md) section 3a) |
+| `merge-queue.json` | the merge queue record, written every tick after the merge step (a dry run writes none): `prs`: the PRs that can merge now (stages `merging`, `next`, `backing-off`, `held`); `holds`: every other PR in review or approved, with why it has not merged and what clears it; a PR leaving `prs` without merging appends a `merge.queue.removed` event ([merge.md](merge.md) section 3a) |
 | `drops.json` | work the maintainer gave up (a `drop` answer) that the drop step has still to carry out: `{ v, drops: [{ issue, pr, by, decision, reason, at, error }] }` |
 | `stalls.json` | stall facts the engine recorded (`{ v, stalls: [{ key, kind, issue, pr, reason, at }] }`): work that cannot go on by rule until the maintainer's next instruction |
 | `engine.lease` | the single-engine lease: `host`, `pid`, `at` of the tick in progress |
@@ -359,7 +359,7 @@ One GraphQL query per page reads every open issue and PR: labels, issue type, th
 | `apm-flow engine permission <run> <request> deny\|once\|always [--by <who>]` | the maintainer's answer to a pending permission request (below) |
 | `apm-flow pause [--no-new \| --now] [--provider <p>] [--for <dur>\|--until <time>] [--reason <text>]` | graceful off (`drain: true`: live runs finish and report, fill starts nothing), no-new-work drain (`--no-new`, `noNew: true`: blocks new `implementer`/`planner` starts from `PendingPick` and `Backlog` promotion while allowing in-flight `revise`, `verifier`, `reviewer` and continuations to finish), hard off (`--now`: cancels and archives live runs, records them in `stopped`), or per-provider pause (`--provider`); the overseer is told via signal/brief and never resumes by itself |
 | `apm-flow resume [--provider <p>] [--all] [--restart-stopped \| --drop-stopped] [--drop <run,...>]` | lifts the off state or provider pause; after a hard off, requeues stopped runs as continuations (`continuation: true`) unless `--drop-stopped` (or `--drop`) is passed |
-| `apm-flow status [--json]` | the summary, plus the registry's live runs, runs needing attention, off/draining state (and runs stopped by a hard off), pauses and holds from the runtime layer, open decisions, the merge queue (the record's Merge queue section, and `mergeQueue` in `--json`) and recent Backlog promotions (24 h) |
+| `apm-flow status [--json]` | the summary, plus the registry's live runs, runs needing attention, off/draining state (and runs stopped by a hard off), pauses and holds from the runtime layer, open decisions, the merge queue (the record's Merge queue section, and `mergeQueue` in `--json`; only PRs that can merge now) and recent Backlog promotions (24 h) |
 
 ## Upgrade on restart
 

@@ -86,7 +86,7 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
 // "Your review" only when its entry waits on the maintainer (approval, or an answer), not on the verifier, CI or the
 // implementer. A PR without an entry (a draft design, no record yet) keeps the rule without a record.
 export function summarize(s, { queue = null } = {}) {
-  const entries = new Map((queue?.prs || []).map((e) => [e.pr, e]));
+  const entries = new Map([...(queue?.prs || []), ...(queue?.holds || [])].map((e) => [e.pr, e]));
   const yours = (p) => {
     // An entry judges only the head it was written for, and an `unknown` one (cut comments) judged nothing.
     const e = entries.get(p.number);

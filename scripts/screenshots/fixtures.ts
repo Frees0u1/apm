@@ -76,15 +76,17 @@ const minute = 60_000;
 const entry = (pr: number, stage: string, why: string, over: object = {}) =>
   ({ pr, issue: pr * 10, title: `Change ${pr}`, head: `${pr}a1b2c3d4e5f`, approvedHead: `${pr}a1b2c3d4e5f`, approvedBy: "maintainer", stage, why, clears: null, needsYou: false, attempts: null, until: null, ...over });
 const mergeQueue = {
-  v: 1, at: ago(5_000), snapshotAt: ago(40_000), paused: null,
+  v: 2, at: ago(5_000), snapshotAt: ago(40_000), paused: null,
   prs: [
     entry(61, "merging", "merging now"),
     entry(62, "next", "every gate passes; merges when its turn comes", { clears: "its turn comes (one merge per tick)" }),
     entry(63, "backing-off", "the last merge attempt failed: base branch moved", { clears: "the back-off ends", attempts: 2, until: new Date(Date.now() + 3 * minute).toISOString() }),
+    entry(67, "held", "a runtime hold on the PR or its issue", { clears: "the maintainer lifts the hold" }),
+  ],
+  holds: [
     entry(64, "stale-approval", "approved an older commit", { approvedHead: "0f9e8d7c6b5a4", clears: "a maintainer approves this head" }),
     entry(65, "awaiting-approval", "no maintainer approval yet", { approvedHead: null, approvedBy: null, clears: "a maintainer approves this head" }),
     entry(66, "waiting", "checks are pending", { clears: "the checks finish or register" }),
-    entry(67, "held", "the verifier needs you", { clears: "the maintainer answers the verifier", needsYou: true }),
     entry(68, "refused", "GitHub refused this head: branch protection", { clears: "the branch is updated and the new head approved" }),
     entry(69, "unknown", "the snapshot cut this PR's comments", { partial: true }),
   ],

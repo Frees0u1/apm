@@ -963,7 +963,7 @@ function MergeQueuePanel({ repo, inbox: box }: { repo: string; inbox: Inbox | nu
       {!queue.prs.length && !queue.merged.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No PR waits to merge</Text> : (
         <Group>
           {queue.prs.map((e, i) => {
-            const s = MERGE_STAGE[e.stage];
+            const s = MERGE_STAGE[e.stage as keyof typeof MERGE_STAGE] ?? MERGE_STAGE.held;
             const stale = !!e.approvedHead && e.approvedHead !== e.head;
             return (
               <Row key={e.pr} first={i === 0} icon={s.icon} iconColor={c[s.color]} onPress={() => open(gh(repo, e.pr, true))} label={`Open PR #${e.pr} on GitHub`}
