@@ -6,7 +6,7 @@ import { createApm, inboxCount, partOf, type ApmDeps } from "../server/apm.ts";
 import { configExplain, profileDiff, startWork, workClose, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, capacityOverride, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, runtimeFeedSchema, runtimeWhat, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
-  holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, mergeMeta, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
+  decisionSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, mergeMeta, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
 const NOW = Date.parse("2026-12-06T10:00:00Z");
@@ -237,6 +237,17 @@ test("panel view: inbox order, run filters and pills", () => {
   assert.deepEqual(filterRuns(runs, "attention").map((r) => r.run), ["r2"]);
   assert.equal(filterRuns(runs, "all").length, 4);
   assert.deepEqual([runPill("waiting").family, runPill("running").family, runPill("lost").outline, runPill("no_report").word], ["blocked", "working", "statusDanger", "no report"]);
+});
+
+test("panel view: every open decision kind is a Needs-you card; an ask keeps its worker and each option's needsNote (#573)", () => {
+  const d = (id: string, kind: string, extra = {}) => ({ id, kind, question: "q", facts: null, options: [{ id: "reply", label: "Reply", effect: "e", needsNote: true }], ref: { issue: 12, pr: null }, run: null, at: iso(0), maintainerOnly: kind !== "stalled", recommendation: null, ...extra });
+  const decisions = ["ask", "stalled", "implementer-handoff"].map((k, i) => d(`d-${i}`, k, k === "ask" ? { context: { role: "implementer" } } : {}));
+  const parsed = decisions.map((x) => decisionSchema.parse(x));
+  assert.deepEqual(inboxItems({ decisions: parsed, permissions: [], noVerdict: [], toApprove: [] }).map((i) => i.kind), ["decision", "decision", "decision"]);
+  assert.equal(parsed[0].context?.role, "implementer");
+  assert.equal(parsed[0].options[0].needsNote, true);
+  // An older engine's JSON (no context, no needsNote) still parses.
+  assert.doesNotThrow(() => decisionSchema.parse({ ...d("d-9", "ask"), options: [{ id: "a", label: "A", effect: "e" }] }));
 });
 
 test("panel view: a PR held only by something that clears by itself is no Needs-you card; one that does not clear stays (#543)", () => {

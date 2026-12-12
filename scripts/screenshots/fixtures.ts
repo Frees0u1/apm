@@ -108,7 +108,20 @@ const apmEvents = {
     pauses: [], overrides: [], openDecisions: 0, counts: { runs: 1, waits: 3 },
   }),
   "apm.inbox": inboxSchema.parse({
-    repo: REPO, decisions: [], permissions: [], error: null,
+    repo: REPO, permissions: [], error: null,
+    decisions: [{
+      id: "d-7", kind: "ask", question: "The plan says to rename the export, but two callers outside the repo import it. Rename anyway or keep an alias?",
+      facts: null, ref: { issue: 72, pr: null }, run: "r1", agentId: "a1", at: ago(6 * minute), maintainerOnly: true, context: { role: "implementer" },
+      options: [
+        { id: "alias", label: "Keep an alias", effect: "the old name stays as an alias and the worker goes on" },
+        { id: "reply", label: "Reply", needsNote: true, effect: "your answer (the note) is posted on the issue and the worker goes on with it" },
+        { id: "drop", label: "Give up", effect: "the work is given up: its runs stop, its PR closes and the issue goes back to Triage" },
+      ],
+      recommendation: { option: "alias", why: "the two outside callers keep working", by: "implementer", at: ago(6 * minute) },
+    }, {
+      id: "d-8", kind: "stalled", question: "The implementer on #71 stopped without a report.", facts: null, ref: { issue: 71, pr: null }, run: "r3", agentId: null, at: ago(20 * minute), maintainerOnly: false,
+      options: [{ id: "retry", label: "Retry", effect: "starts the work again" }, { id: "hold", label: "Hold", effect: "leaves it until you resume it" }], recommendation: null,
+    }],
     noVerdict: [{ pr: 66, issue: 660, title: "Change 66", since: ago(10 * minute) }],
     toApprove: [{ pr: 65, title: "Change 65", head: "65a1b2c3d4e5f" }, { pr: 67, title: "Change 67", head: "67a1b2c3d4e5f" }],
     mergeQueue,

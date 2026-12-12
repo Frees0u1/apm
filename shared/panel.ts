@@ -58,13 +58,15 @@ export const runRowSchema = z.object({
 });
 export type RunRow = z.infer<typeof runRowSchema>;
 
-// A decision (docs/architecture-v3 section 10): implementer-handoff (a model change, maintainer-only) or stalled
-// (retry or hold). Its facts and each option's effect are shown on the card; the overseer's recommendation, when it
-// made one, is the primary button.
+// A decision (docs/architecture-v3 section 10): implementer-handoff (a model change, maintainer-only), stalled
+// (retry or hold) or ask (a worker's question, maintainer-only; context.role is the worker). Its facts and each
+// option's effect are shown on the card; the recommendation, when someone made one, is the primary button. An option
+// with needsNote is answered only with a note.
 export const decisionSchema = z.object({
   id: z.string(), kind: z.string(), question: z.string(),
   facts: z.object({ original: z.string().nullable(), proposed: z.string().nullable(), quota: z.string().nullable() }).nullable(),
-  options: z.array(z.object({ id: z.string(), label: z.string(), effect: z.string(), maintainerOnly: z.boolean().optional() })), ref, run: z.string().nullable(), agentId: z.string().nullable().optional(), at: z.string(),
+  options: z.array(z.object({ id: z.string(), label: z.string(), effect: z.string(), maintainerOnly: z.boolean().optional(), needsNote: z.boolean().optional() })), ref, run: z.string().nullable(), agentId: z.string().nullable().optional(), at: z.string(),
+  context: z.object({ role: z.string().nullable().optional() }).nullable().optional(),
   maintainerOnly: z.boolean(), recommendation: z.object({ option: z.string(), why: z.string(), by: z.string().nullable(), at: z.string() }).nullable(),
 });
 export const askSchema = z.object({

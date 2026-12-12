@@ -143,6 +143,24 @@ test("cli: decide from an agent session (PASEO_AGENT_ID) cannot answer a maintai
   assert.match(run("decide", "list").stdout, /Decision d-1 \(implementer-handoff, #7\): .*The overseer recommends model-1: codex is gone for good\. Maintainer only/);
 });
 
+test("cli: an agent session recommends an ask but cannot answer it (#573)", (t) => {
+  const { repo, dir, env } = scratch(t);
+  const { decision } = decisions.requestDecision(dir, {
+    kind: "ask", key: "ask:r1", target: "issue-7", ref: { issue: 7, pr: null }, run: "r1", maintainerOnly: true, question: "Rename or keep an alias?",
+    options: [{ id: "alias", label: "Keep an alias", effect: "the worker goes on" }, { id: "reply", label: "Reply", needsNote: true, effect: "your note is posted" }],
+    context: { role: "implementer", issue: 7 },
+  });
+  const agentEnv = { ...env, PASEO_AGENT_ID: "paseo-agent-12345678" };
+  const cli = (...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: repo, encoding: "utf8", env: agentEnv });
+  const answer = cli("decide", decision.id, "alias");
+  assert.equal(answer.status, 2, answer.stderr);
+  assert.match(answer.stderr, /maintainer-only and cannot be answered from an agent session/);
+  assert.equal(decisions.readDecision(dir, decision.id).status, "open");
+  const rec = cli("decide", "recommend", decision.id, "alias", "--why", "the old callers keep working");
+  assert.equal(rec.status, 0, rec.stderr);
+  assert.equal(decisions.readDecision(dir, decision.id).recommendation.option, "alias");
+});
+
 test("cli: engine status, runs, signals and ack read the registry; engine tick without refresh writes engine.json", (t) => {
   const { dir, run } = scratch(t);
   assert.match(run("engine", "status").stdout, /Engine {7}no tick yet/);
@@ -187,7 +205,9 @@ test("cli: status reads a fresh snapshot instead of listing GitHub, and lists ru
   runs.transition(dir, "i8", "no_report", { note: "no apm-report block" });
   decisions.requestDecision(dir, { kind: "stalled", key: "k", ref: { issue: 3 }, question: "planner for #3 failed again.", options: [{ id: "retry", label: "Run the planner again", effect: "a fresh run" }, { id: "hold", label: "Hold #3", effect: "a runtime hold" }] });
   const st = run("status", "--fast");
-  assert.equal(st.status, 0, st.stderr);
+  // An open decision needs the maintainer: the exit code says so, and the summary lists it on its own line.
+  assert.equal(st.status, 1, st.stderr);
+  assert.match(st.stdout, /Decisions {4}issue #3 d-1 \(stalled\): planner for #3 failed again\./);
   assert.match(st.stdout, /Ready {8}1 \(next: issue #4 Ready one\)/);
   assert.match(st.stdout, /Snapshot {5}\d+s old/);
   assert.match(st.stdout, /Runs:\n {2}i7 {2}#7 implementer running · claude · agent a7/);
