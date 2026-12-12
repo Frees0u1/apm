@@ -21,7 +21,7 @@ import { WORKTREE_SETTINGS } from "../providers/index.mjs";
 import { extractReport, FENCE, reportText } from "../report.mjs";
 import { extractPlan, PLAN_FENCE, planOptions } from "../plan.mjs";
 import { verifiedFor, COMPLETED } from "../verdict.mjs";
-import { assistantQuotaRejection, clearQuotaRejection, deliverMessage, messageId, quotaRejection, suspendRun } from "./recovery.mjs";
+import { assistantQuotaRejection, clearQuotaRejection, deliverMessage, messageId, quotaRejection, strictQuotaRejection, suspendRun } from "./recovery.mjs";
 import { readBinding } from "./implementers.mjs";
 import { ACTIVE_STATES, hasHandle, OPEN_STATES, transition, updateRun } from "./runs.mjs";
 import { ciState } from "./snapshot.mjs";
@@ -171,7 +171,7 @@ export async function collect(engine, runs) {
     }
     if (found.report) {
       const reportQuota = found.report.status === "failed"
-        ? quotaRejection(r.provider, found.report.failure || found.report.summary, at ?? now, now, r.quotaRecoveries)
+        ? strictQuotaRejection(r.provider, found.report.failure || found.report.summary, at ?? now, now, r.quotaRecoveries)
         : null;
       if (reportQuota) {
         suspendRun(engine, r, reportQuota, turn);

@@ -1816,6 +1816,21 @@ test("reconcile: a failed snapshot reconciles nothing, so dead runs on closed is
   assert.equal(runs.readRun(dir, r.run).state, "suspended");
 });
 
+test("reconcile: agent prose that only mentions quota is not revived as a quota wall (#255, #17)", async (t) => {
+  const { reconcileHistoricalQuotaRuns } = await import("../workflow/lib/engine/recovery.mjs");
+  const { dir, mem, engine, snapshot } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
+  const r = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, role: "implementer", provider: "agy:gemini", run: "prose" }, engine.now()), engine.now());
+  const h = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.run": r.run }, prompt: "work" });
+  runs.transition(dir, r.run, "starting", {}, engine.now());
+  runs.transition(dir, r.run, "running", { backend: h }, engine.now());
+  mem.finish(r.run, "The parser test says quota exceeded handling is wrong.", new Date(engine.now()).toISOString());
+  runs.transition(dir, r.run, "ended", { result: { status: "failed", failure: "Tests failed: quota exceeded handling in the parser is wrong." } }, engine.now());
+  runs.transition(dir, r.run, "no_report", { note: "no report" }, engine.now());
+  assert.deepEqual(await reconcileHistoricalQuotaRuns(engine, snapshot, engine.now()), []);
+  assert.equal(runs.readRun(dir, r.run).state, "no_report");
+});
+
 test("reconcile: an already-published quota-failed report is cancelled and requeued as a continuation", async (t) => {
   // Quota-detection accuracy case: a published quota-failed report resumes the work instead of
   // only getting its label fixed, while a published non-quota failure is left alone.
