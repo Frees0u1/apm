@@ -2,7 +2,7 @@
 
 `apm-flow mcp list` inspects every MCP server configured across the APM repositories on your machine (`apm-flow repos`) and prints a single de-duplicated summary: each server, the provider(s) exposing it, the repositories using it, and its authorization state.
 
-`apm-flow mcp list` never authorizes servers, never modifies provider configs, and never prints secrets or tokens. By default it runs live provider probes (`claude mcp list`, `codex mcp list --json`, `gcloud`); note that `claude mcp list` connects to configured servers and may start project-scope stdio servers from `.mcp.json` — pass `--no-probe` to inspect config files only. Batch authorization (`apm-flow mcp auth`) is tracked separately in #154.
+`apm-flow mcp list` never authorizes servers, never modifies provider configs, and never prints secrets or tokens. By default it runs live provider probes (`claude mcp list`, `codex mcp list --json`, `gcloud`); note that `claude mcp list` connects to configured servers and may start project-scope stdio servers from `.mcp.json` — pass `--no-probe` to inspect config files only. Batch authorization is `apm-flow mcp auth` (see [Batch authorization](#batch-authorization)).
 
 ## Usage
 
@@ -47,6 +47,29 @@ Shared servers (for example, the same remote URL configured in multiple reposito
 | `unknown` | Live auth state cannot be read without an agent or live connection (CodeBuddy in-session OAuth, Codex OAuth token in Keychain/credential store, `agy` non-Google remote servers, static headers whose env vars are set, or when `--no-probe` is used). |
 
 When multiple providers expose the same server with different states, the per-provider breakdown is shown beneath the server row, and the summary column rolls up to the most actionable state (`expired` > `missing` > `unknown` > `valid` > `none`).
+
+## Batch authorization
+
+`apm-flow mcp auth [--expired-only] [--provider <name>] [--repo <slug|path>] [--scan <dir>]... [--no-probe] [--dry-run]` takes the same inventory and runs each provider's own login for every OAuth/ADC server that needs one.
+
+```sh
+apm-flow mcp auth --dry-run          # show what would be authorized, change nothing
+apm-flow mcp auth                    # authorize everything that is not valid
+apm-flow mcp auth --expired-only     # only servers reported missing or expired
+apm-flow mcp auth --provider claude
+```
+
+| Provider | Login run |
+|---|---|
+| claude | `claude mcp login <server>` |
+| codex | `codex mcp login <server>` |
+| agy (`google_credentials`) | `gcloud auth application-default login` |
+| codebuddy, agy non-Google OAuth | none: listed as "left to do by hand" (click Connect in CodeBuddy; authorize through claude or codex and use a static header for agy) |
+
+- A per-user token authorizes a shared server once per provider, however many repositories use it; one gcloud login covers every agy Google-credential server. The summary shows which repositories each login covers.
+- By default every OAuth/ADC server that is not `valid` is a target, including `unknown` ones; `--expired-only` limits the run to `missing` and `expired`. Env/API-key servers and stdio servers are skipped.
+- The command prints what it will authorize, then what succeeded, failed, is left to do by hand and was skipped (with the reason). The provider's login runs attached to your terminal; apm-flow never reads, stores or prints tokens.
+- A failed or unsupported login does not stop the batch. The exit code is 1 when anything failed or needs a manual login, otherwise 0. `--dry-run` runs nothing and exits 0.
 
 ## Related documents
 

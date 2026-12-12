@@ -988,7 +988,7 @@ export function inventoryMcpServers({
     const prevProv = group.providerStates.get(entry.provider);
     if (!prevProv) {
       group.providerStates.set(entry.provider, {
-        authState: classified.authState,
+        authType: classified.authType, authState: classified.authState,
         scopes: new Set([entry.scope]),
         detail: classified.detail,
         missingEnv: new Set(classified.missingEnv),
@@ -1031,7 +1031,7 @@ export function inventoryMcpServers({
         const ps = g.providerStates.get(p);
         stateList.push(ps.authState);
         providerStates[p] = {
-          authState: ps.authState,
+          authType: ps.authType, authState: ps.authState,
           scopes: [...ps.scopes].sort((a, b) => a.localeCompare(b)),
           detail: ps.detail,
           ...(ps.missingEnv.size ? { missingEnv: [...ps.missingEnv].sort() } : {}),

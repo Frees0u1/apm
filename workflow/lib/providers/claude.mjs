@@ -36,5 +36,6 @@ export default {
     credentialAuth: null,
     probe: { command: "claude", args: ["mcp", "list"], format: "text-list", stdoutOnError: true },
     unknownDetail: "live OAuth status unavailable from claude mcp list",
+    login: { command: "claude", args: (name) => ["mcp", "login", name] },
   },
 };
