@@ -160,7 +160,8 @@ export const ownProjectDir = (ctx) => (ctx.worktree && ctx.home ? path.join(ctx.
 // ctx.readOnly: directories a read may name but a script may not run from, a path may not be loaded from (NODE_PATH) and
 // that may hold symlinks to anywhere (the global npm root): a path there must have no `..` and, by ctx.realpath (the
 // caller's disk check; without it nothing there is readable), must resolve to a file inside the same directory.
-const readableIn = (file, p, ctx) => (ctx.readOnly || []).some((d) => {
+// ctx.worktrees (the overseer's recorded run worktrees) are checked the same way: another agent's worktree may hold a symlink to a credential.
+const readableIn = (file, p, ctx) => [...(ctx.readOnly || []), ...(ctx.worktrees || [])].some((d) => {
   if (!inside(file, d) || !ctx.realpath || p.split("/").includes("..")) return false;
   const real = ctx.realpath(file);
   const root = ctx.realpath(d);
@@ -168,8 +169,10 @@ const readableIn = (file, p, ctx) => (ctx.readOnly || []).some((d) => {
 });
 const readable = (p, ctx, { readOnly = true } = {}) => {
   const own = ownProjectDir(ctx);
-  const dirs = [ctx.worktree, ctx.repo, ctx.state, own, ...(ctx.kit || [])].filter(Boolean);
-  if (!dirs.length && !(readOnly && ctx.readOnly?.length)) return false;
+  // The maintainer's `permissions.readable` directories are read-only like ctx.readOnly: a NODE_PATH may not load from them.
+  // The state directory is also readable by its real path (engine.dir may be a symlink).
+  const dirs = [ctx.worktree, ctx.repo, ctx.state, ctx.state && ctx.realpath?.(ctx.state), own, ...(ctx.kit || []), ...(readOnly ? (ctx.readable || []).flatMap((r) => r.dirs) : [])].filter(Boolean);
+  if (!dirs.length && !(readOnly && (ctx.readOnly?.length || ctx.worktrees?.length))) return false;
   if (expands(p)) return false;
   // `~` and `~/x` are the home directory (ctx.home), as the shell expands them; `~user` is not.
   const raw = p;
@@ -180,6 +183,17 @@ const readable = (p, ctx, { readOnly = true } = {}) => {
   const file = path.resolve(ctx.worktree || ctx.repo || ctx.state, p);
   return dirs.some((d) => inside(file, d)) || (readOnly && readableIn(file, raw, ctx));
 };
+// The `permissions.readable` entry that makes `p` readable, or null (for `permissions explain`).
+export const readableEntry = (p, ctx) => {
+  if (!ctx.readable?.length || expands(p)) return null;
+  if (p.startsWith("~")) {
+    if (!ctx.home || !(p === "~" || p.startsWith("~/"))) return null;
+    p = path.join(ctx.home, p.slice(1));
+  }
+  const file = path.resolve(ctx.worktree || ctx.repo || ctx.state || "/", p);
+  return ctx.readable.find((r) => r.dirs.some((d) => inside(file, d)))?.entry ?? null;
+};
+export { pathWords };
 // The arguments of a read command that may be paths: every word but the command itself, quotes removed; an option
 // that carries a value (`--file=x`, `-f/etc/x`) contributes that value.
 const TEXT_ONLY = /^(echo|printf|true|which|basename|dirname)\b/;
@@ -347,6 +361,63 @@ function resolve(part, ctx, scope, extras, depth, vars, free) {
   return p;
 }
 
+// `<producer> | xargs [-I{}] sh -c '<script>' [name]`. The producer lists worktree paths only (`git ls-files`, `ls`,
+// `grep -l`, `rg -l`, `rg --files`, every path word in the worktree); the script is a single-quoted word whose placeholder
+// (the -I string, else `$1`/`$@` inside double quotes) stands for one such path. Returns the commands the script runs, written
+// out with a worktree path for the placeholder, or null for any other form (the line then keeps today's decision). The
+// caller needs every returned part to be a read; the xargs stage itself is a local command for a writer only, because the
+// file names it substitutes become script text.
+const XARGS_ITEM = "xargs-item";
+const LISTS_PATHS = /^(?:grep|rg)$/;
+function listsTreePaths(p, ctx) {
+  if (!isReadPart(p, ctx) || p.hasSubstitution || p.env.length || p.redirects.length) return false;
+  const git = stripGitGlobals(p.words);
+  if (!git || git.dir) return false;
+  const w = git.words;
+  const opts = w.slice(1).filter((x) => x.startsWith("-"));
+  const lists = (w[0] === "git" && w[1] === "ls-files") ||
+    (w[0] === "ls" && optionless(opts, /^-[1AdrtSU]+$/)) ||
+    (LISTS_PATHS.test(w[0]) && opts.some((x) => /^-[A-Za-z]*l[A-Za-z]*$/.test(x) || x === "--files-with-matches" || (w[0] === "rg" && x === "--files")));
+  return lists && pathWords(w.join(" "), w).every((x) => treePath(x, ctx));
+}
+function xargsScript(top, ctx, depth) {
+  if (depth >= 3 || top.length !== 2) return null;
+  const [producer, x] = top;
+  if (x.words[0] !== "xargs" || x.env.length || x.redirects.length || x.hasSubstitution || x.hasBrace || x.subs.length) return null;
+  if (!listsTreePaths(producer, ctx)) return null;
+  let repl = null;
+  let i = 1;
+  for (; i < x.words.length; i++) {
+    const w = x.words[i];
+    if (w === "-I" && x.words[i + 1] != null) repl = x.words[++i];
+    else if (/^-I./.test(w)) repl = w.slice(2);
+    else if (w === "--replace") repl = "{}";
+    else if (w.startsWith("--replace=")) repl = w.slice(10);
+    else if (w === "-r" || w === "--no-run-if-empty") continue;
+    else break;
+  }
+  const [shell, dashC, script, ...rest] = x.words.slice(i);
+  if (!/^(?:sh|bash)$/.test(shell ?? "") || dashC !== "-c" || script == null) return null;
+  // The script must be one single-quoted word, nothing unquoted next to it: a double-quoted one is expanded by the shell
+  // before xargs runs it, and an unquoted part (`'cat '*`) is globbed into file names.
+  if (!x.single?.[i + 2]) return null;
+  let text;
+  if (repl != null) {
+    if (!/^[^\s'"$`\\]+$/.test(repl) || rest.length) return null;
+    text = script.split(repl).join(XARGS_ITEM);
+  } else {
+    // `sh -c '<script>' name`: the paths arrive as $1…, so every reference must sit in double quotes.
+    if (rest.length !== 1 || !/^[\w.-]+$/.test(rest[0])) return null;
+    const ref = /\$(?:\{[1-9@*]\}|[1-9@*])/g;
+    if ([...script.matchAll(ref)].some((m) => !inDoubleQuotes(script, m.index))) return null;
+    text = script.replace(ref, XARGS_ITEM);
+  }
+  const inner = prepare(text, ctx, new Map(), depth + 1);
+  if (!inner) return null;
+  const all = [...inner.parts, ...inner.extras];
+  return all.length && all.every((p) => isReadPart(p, ctx)) ? all : null;
+}
+
 // The parts of a command line (a loop written out, substitutions resolved) and, in `extras`, the inner commands of its
 // substitutions; null when the line cannot be read.
 function prepare(command, ctx, scope = new Map(), depth = 0) {
@@ -366,7 +437,14 @@ function prepare(command, ctx, scope = new Map(), depth = 0) {
   if (!vars) own.clear();
   // No part may name the variable other than as `$B` or `${B}`: `read B`, `mapfile B`, `B+=x`, `$((B=5))` assign it too.
   const free = (name) => !top.some((p) => [...p.words, ...p.env.map((e) => e.value)].some((w) => new RegExp(`\\b${name}\\b`).test(w.replace(REF, (m, a, b) => ((a ?? b) === name ? "" : m)))));
-  return { tree, parts: top.map((p) => resolve(p, ctx, own, extras, depth, vars, free)), extras };
+  const parts = top.map((p) => resolve(p, ctx, own, extras, depth, vars, free));
+  // A pipeline into `xargs sh -c` whose script is all reads: its commands are judged as units, and the xargs stage is marked.
+  const script = tree.kind === "pipeline" && tree.ops.length === 1 && tree.ops[0] === "|" ? xargsScript(top, ctx, depth) : null;
+  if (script) {
+    extras.push(...script);
+    parts[1] = { ...parts[1], xargsOk: true };
+  }
+  return { tree, parts, extras };
 }
 
 // Variables that change how code is loaded or which program runs: a `NAME=value` in front of a command never keeps the
@@ -435,6 +513,9 @@ function classifyPart(part, ctx) {
   const git = stripGitGlobals(withoutWrappers(part.words));
   if (!git || (git.dir && !readable(git.dir, ctx))) return null;
   const c = classifyWords(git.words.join(" "), ctx, git.words);
+  // git run on a repository outside the worktree (`-C <dir>`, or after a `cd` out of it) may only read there: a reset,
+  // commit or push would change a directory the worktree's rules never covered (a `permissions.readable` entry).
+  if (c && ["git", "push"].includes(c.cap) && (ctx.leaves || (git.dir && !(ctx.worktree && inTree(git.dir, ctx))))) return null;
   if (!writes) return c;
   return c && ["read", "gh-read"].includes(c.cap) ? { cap: "write", redirect: true } : null;
 }
@@ -461,9 +542,29 @@ function sedPrint(words) {
   return quiet && script !== null && !expands(script.replace(ARITH, "0")) && SED_PRINT.test(script.replace(ARITH, "0"));
 }
 
+// `[ … ]` and `test …` only compare text or look at a file: a read. A string operand may expand (`"$n" != 0`); the operand
+// of a file test (`-f`, `-d`, …) is a path and must be readable. The file-comparing forms (-nt, -ot, -ef) are not here.
+const FILE_TESTS = /^-[bcdefghLkpOGrsSuwxN]$/;
+const TEST_TEXT_OPS = /^(?:!|-a|-o|-z|-n|=|==|!=|<|>|-eq|-ne|-lt|-le|-gt|-ge)$/;
+function testRead(words, ctx) {
+  const args = words[0] === "[" ? (words.at(-1) === "]" ? words.slice(1, -1) : null) : words.slice(1);
+  if (!args) return null;
+  for (let i = 0; i < args.length; i++) {
+    const w = args[i];
+    // `-a` and `-o` join two tests in the middle; first, or after `!`, `-a FILE` is a file test and `-o OPT` a shell-option test.
+    const unary = i === 0 || args[i - 1] === "!";
+    if (unary && w === "-o") return null;
+    if (FILE_TESTS.test(w) || (unary && w === "-a")) {
+      if (i + 1 >= args.length || !readable(args[++i], ctx)) return null;
+    } else if (/^-(?:nt|ot|ef|[A-Za-z])$/.test(w) && !TEST_TEXT_OPS.test(w)) return null;
+  }
+  return { cap: "read" };
+}
+
 function classifyWords(cmd, ctx, words = null) {
   const apm = apmFlowCommand(cmd);
   if (apm) return { apm: lookup(apm[0], apm[1]), name: apm.filter(Boolean).join(" ") };
+  if (words && (words[0] === "[" || words[0] === "test")) return testRead(words, ctx);
   // commands.test, commands.setup and every configured check (config `checks`): the command itself or with arguments.
   const configured = [ctx.commands?.test, ctx.commands?.setup, ...(ctx.checks && typeof ctx.checks === "object" && !Array.isArray(ctx.checks) ? Object.values(ctx.checks) : [])];
   for (const c of configured) if (typeof c === "string" && c && (cmd === c || cmd.startsWith(`${c} `))) return { cap: "test" };
@@ -644,6 +745,8 @@ function escapes(part, ctx) {
   if (fileWrites(part).some((r) => !inTree(r.target, ctx)) || fileReads(part).some((r) => !readable(r.target, ctx))) return true;
   const words = withoutWrappers(part.words);
   if (!words.length) return false;
+  // A shell's `-c` string, also behind a wrapper (`xargs sh -c '…'`), is code this check does not read.
+  if (/^(?:sh|bash|zsh)$/.test(words[0]) && words.slice(1).some((w) => /^-[a-z]*c$/.test(w))) return true;
   const cmd = words.join(" ");
   // `sed -i`, `sort -o` and the like write: they are not plain reads here.
   if (PLAIN_READS.test(words[0]) && !READ_UNSAFE.test(cmd) && !SORT_WRITE.test(cmd) && (words[0] !== "sed" || sedPrint(words))) return outsideRead(words, ctx);
@@ -656,12 +759,64 @@ function escapes(part, ctx) {
   return values.some((w) => (w.includes("/") || w.startsWith(".") || w.startsWith("~") || expands(w)) && !inTree(w, ctx));
 }
 
+// The Figma MCP's code import returns a one-time presigned form, and the bundle goes to it with `curl`. The one command
+// the rule `figma-upload` approves: a single `curl -X POST https://blobs.figma.com/…` whose every word is accounted for
+// (allowed flags, `--form-string` literals, one `-F` checksum field holding `$(openssl dgst -sha256 -binary <F> | openssl
+// base64 -A)`, and one `-F file=@<F>`), where <F> is the same file in both places and lies in <worktree>/.apm/tmp.
+const FIGMA_FLAGS = /^(?:--fail-with-body|--retry-connrefused|-s|-S|-sS|-Ss|--silent|--show-error)$/;
+const FIGMA_CHECKSUM = /^openssl dgst -sha256 -binary (?:"([^"$`\\]+)"|'([^']+)'|([^\s"'$`\\|;&<>*?[\]{}~()!]+)) \| openssl base64 -A$/;
+const FIGMA_FILE = /^file=@(?:"([^"]+)"|([^";,]+))(?:;type=[\w.+/-]+)?$/;
+const FIGMA_FIELD = /^[\w.-]+=[^@<;"'\s][^;"\s]*$/;
+const FIGMA_URL =/^https:\/\/blobs\.figma\.com\/[\w./%+=~-]*$/;
+function figmaUpload(tree, extras, ctx) {
+  if (!ctx.worktree || tree.kind !== "simple" || tree.words[0] !== "curl" || tree.env.length || tree.redirects.length || tree.hasBrace || tree.subs.length !== 1) return false;
+  if (extras.length !== 2 || extras.some((x) => x.env.length || x.redirects.length || x.hasSubstitution || x.hasBrace || x.subs.length)) return false;
+  const tmp = path.join(ctx.worktree, ".apm", "tmp");
+  const tmpFile = (f) => !!f && !/[$`\\*?[\]{}~]/.test(f) && !f.split("/").includes("..") && inside(path.resolve(ctx.worktree, f), tmp) && path.resolve(ctx.worktree, f) !== tmp;
+  // A word the shell leaves as it is: single-quoted, or free of anything that expands.
+  const literal = (i) => !!tree.single?.[i] || !/[$`\\*?[\]{}~]/.test(tree.words[i]);
+  const w = tree.words;
+  let url = 0, checksum = 0, file = null;
+  for (let i = 1; i < w.length; i++) {
+    const word = w[i];
+    if (FIGMA_FLAGS.test(word)) continue;
+    if (word === "--retry") { if (!/^\d{1,2}$/.test(w[++i] ?? "")) return false; continue; }
+    if (word === "-X") { if (w[++i] !== "POST") return false; continue; }
+    if (word === "--form-string") {
+      i++;
+      if (w[i] == null || !literal(i) || !/^[\w.-]+=/.test(w[i])) return false;
+      continue;
+    }
+    if (word === "-F") {
+      i++;
+      const v = w[i];
+      if (v == null) return false;
+      // The parser stands the one substitution for a marker word; the field is that marker and nothing else.
+      if (/^x-amz-checksum-sha256=\$\([^()]*\)$/.test(v)) { if (!tree.subs[0].quoted || tree.single?.[i]) return false; checksum++; continue; }
+      // A plain form field (`-F 'Content-Type=application/octet-stream'`): curl reads a file only for a value that starts with
+      // `@` or `<`, and takes `;headers=@file` and quoting from `;` and `"`, so none of those may appear.
+      if (FIGMA_FIELD.test(v) && literal(i)) continue;
+      const m = FIGMA_FILE.exec(v);
+      if (!m ||!literal(i) || file !== null || !tmpFile(m[1] ?? m[2])) return false;
+      file = path.resolve(ctx.worktree, m[1] ?? m[2]);
+      continue;
+    }
+    if (word.startsWith("-") || url++ || !literal(i) || !FIGMA_URL.test(word)) return false;
+  }
+  if (url !== 1 || checksum !== 1 || file === null) return false;
+  const m = FIGMA_CHECKSUM.exec(tree.subs[0].text);
+  const [dgst, b64] = extras.map((x) => x.words.join(" "));
+  const read = m && (m[1] ?? m[2] ?? m[3]);
+  return !!m && tmpFile(read) && path.resolve(ctx.worktree, read) === file && dgst === `openssl dgst -sha256 -binary ${read}` && b64 === "openssl base64 -A";
+}
+
 export function unitsOf(req, ctx) {
   const dirs = { worktree: ctx.worktree, scratch: ctx.worktree ? path.join(ctx.worktree, ".apm") : null };
   if (req.kind === "command") {
     const prep = prepare(req.command, ctx);
     if (!prep) return [{ kind: "command", words: req.command.split(/\s+/), cmd: req.command, c: null, unsafe: true, unparsed: true, escapes: true }];
     const parts = [...prep.parts, ...prep.extras];
+    const figma = figmaUpload(prep.tree, prep.extras, ctx);
     // A `cd` out of the worktree (to home, `-`, a path outside, one that expands) makes every relative word of the line
     // name something else: no part of it is local or stays inside.
     const leaves = parts.some((p) => {
@@ -677,12 +832,15 @@ export function unitsOf(req, ctx) {
       // mkdir and rm work inside the scratch directory; cp and mv write there (the last word) from a readable path.
       const args = words.slice(1).filter((w) => !w.startsWith("-"));
       const inScratch = (w) => !w.includes("~") && !expands(w) && inside(path.resolve(ctx.worktree, w), dirs.scratch);
-      const media = !bad && !!dirs.scratch && args.length > 0 && (["mkdir", "rm"].includes(words[0]) ? args.every(inScratch) : ["cp", "mv"].includes(words[0]) && inScratch(args.at(-1)) && args.slice(0, -1).every((w) => readable(w, ctx)));
+      const media = !bad && !!dirs.scratch && args.length > 0 && (["mkdir", "rm"].includes(words[0]) ? args.every(inScratch) : ["cp", "mv"].includes(words[0]) && inScratch(args.at(-1)) && args.slice(0, -1).every((w) => (words[0] === "mv" ? inTree(w, ctx) : readable(w, ctx))));
       const opts = optionCommands(withoutWrappers(part.words), part.env);
       // The whole-line text scans below read the raw line, which does not show the words a brace word expands to.
-      const local = !c && !media && !part.braced && !opts.length && isLocal(part, withoutWrappers(part.words), ctx);
+      const local = !c && !media && !part.braced && !opts.length && ((!!part.xargsOk && !!ctx.worktree && !ctx.leaves) || isLocal(part, withoutWrappers(part.words), ctx));
       const outside = !bad && !!git && !c && !local && !media && !opts.length && outsideRead(withoutWrappers(words), ctx);
-      return { kind: "command", escapes: !ctx.worktree || escapes(part, ctx), words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), envCmds: optionCommands([], part.env), rawScan: opts.includes(UNREADABLE_COMMAND), unsafe: (bad || !git || opts.length > 0) && !local };
+      // The recognized upload: the curl part and its two openssl parts are one unit each, marked for the rule `figma-upload`
+      // only. cap, unsafe and escapes stay as computed, so no other rule (a configured `command curl *`) and no other role
+      // gets more than today's decision; decide() lets `figma-upload` alone past `unsafe`.
+      return { kind: "command", escapes: !ctx.worktree || escapes(part, ctx), words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), envCmds: optionCommands([], part.env), rawScan: opts.includes(UNREADABLE_COMMAND), unsafe: (bad || !git || opts.length > 0) && !local, figma };
     });
   }
   if (req.kind === "read") {
@@ -736,9 +894,11 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
   const ds = units.map((u) => {
     // A unit the broker could not read safely takes no allowance from a rule, but a deny still holds.
     let r = firstRule(rules, u);
-    if (u.unsafe && r?.decision !== "deny") r = null;
+    // The recognized Figma upload is the one exception, and only for its own rule (it needs the policy's `write` below).
+    const figma = !!u.figma && r?.match === "figma-upload";
+    if (u.unsafe && r?.decision !== "deny" && !figma) r = null;
     // A kit default never allows more than the role's policy (pinning the PR head is the one step a read-only role takes beyond it): a profile that narrows `permissions.policies` still narrows.
-    if (r?.tier === 2 && r.decision === "allow" && u.cap && !u.pin && !r.beyondPolicy && !policy.caps.includes(u.cap)) r = null;
+    if (r?.tier === 2 && r.decision === "allow" && (u.cap || figma) && !u.pin && !r.beyondPolicy && !policy.caps.includes(figma ? "write" : u.cap)) r = null;
     if (r) return { decision: r.decision === "ask" ? "pending" : r.decision === "allow" ? "approve" : "deny", rule: `rule:${r.match}`, cap: u.cap || null, tier: r.tier };
     return { ...judge(u.c, run, policy), tier: 3 };
   });

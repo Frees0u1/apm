@@ -14,7 +14,7 @@
 // - lastTurn: the final turn's assistant text from the timeline.
 import { createHash } from "node:crypto";
 import { connectPaseo } from "../../../../server/paseo-connect.mjs";
-import { BYPASS_MODES, paseoModeAlias } from "../../providers/index.mjs";
+import { acceptsOutputSchema, BYPASS_MODES, paseoModeAlias } from "../../providers/index.mjs";
 import { toPaseo } from "../models.mjs";
 
 export const PASEO_KIND = "paseo";
@@ -287,8 +287,8 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
         title: spec.title,
         labels,
         metadata: spec.metadata,
-        // Only Codex enforces a schema; Antigravity fails on one, the others ignore it.
-        ...(spec.outputSchema && spec.provider === "codex" ? { outputSchema: spec.outputSchema } : {}),
+        // Only a provider that enforces a schema gets one (Antigravity fails on one, the others ignore it).
+        ...(spec.outputSchema && acceptsOutputSchema(spec.provider) ? { outputSchema: spec.outputSchema } : {}),
       };
       const reused = await reusableWorkspace(spec.labels?.["apm.repo"], spec.worktreeKey);
       let workspaceId = reused?.workspaceId ?? null;

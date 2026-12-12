@@ -1,7 +1,6 @@
 // One engine tick: snapshot -> reconcile -> collect -> route -> fill -> signals -> health.
 // Deterministic code with no LLM context. Every step catches its own error, so one failing step never stops the
 // others, and the health record says what failed.
-//
 // engine = {
 //   dir, config, repo,
 //   backends: { [kind]: backend }   launcher backends (backend.mjs); runs are reconciled by the backend of their kind
@@ -33,12 +32,12 @@ import { formatLine, pidAlive, routeOf } from "../report.mjs";
 import { scan, signalKeys, summarize } from "../status.mjs";
 import { admit, capacityFor, gatherAdmitContext, maxOpenIssuesFor, runtimeGates } from "./admit.mjs";
 import { runLabels, runTitle, stateFromAgent } from "./backend.mjs";
-import { requeueStoppedRuns, stopRunsForHardOff } from "./control.mjs";
+import { enforceHardOff } from "./control.mjs";
 import { preapprovedTools } from "../rules.mjs";
 import { askTimeouts } from "./asktimeout.mjs";
 import { confineWorktree, launchChanged } from "./confine.mjs";
 import { evidenceText } from "./evidence.mjs";
-import { collect, excludeOutbox, pendingReviewJobs, stopRedVerifiers, verifierHold, verifierTimeouts } from "./delivery.mjs";
+import { collect, excludeOutbox, heldRun, pendingReviewJobs, startHold, stopRedVerifiers, verifierTimeouts } from "./delivery.mjs";
 import { answeredDecisions } from "./decisions.mjs";
 import { mergeStep, recordMergeQueue, retireBinding } from "./merge.mjs";
 import { cleanClosedIssues, readIssue } from "./cleanup.mjs";
@@ -52,16 +51,18 @@ import { briefOverseer, brokerOverseer, findOverseer } from "./overseer.mjs";
 import { updateWatch } from "./watch.mjs";
 import { upgradeState } from "./upgrade.mjs";
 import { dropStep } from "./drop.mjs";
+import { workStep } from "./work.mjs";
 import { reconcileQuotaBlockedIssues } from "../ops.mjs";
 import { brokerRequests } from "./permissions.mjs";
 import { backlogBudget, readUsage, refreshQuota } from "./quota.mjs";
 import { alignMode, dispatchContinuation, expireQuotaProbes, liveSession, messageId, quotaRejection, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, sessionModeMatches, sessionPolicy, suspendRun } from "./recovery.mjs";
+import { pruneCheckouts } from "./checkouts.mjs";
 import { ACTIVE_STATES, activeByRole, createRun, hasHandle, listRuns, newRun, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
 import { activeBindings, beginTurn, bindAgent, dropStale, editBinding, endTurn, eventFromJob, listBindings, markSplit, overBudget, planTurn, postEvent, readBinding, recordHandover, requeueTurn, settleHandover, sourceOf, stallBinding, TURN_KINDS } from "./implementers.mjs";
 import { enqueue, pruneSignals } from "./signals.mjs";
 import { failedChecks, isRateLimitError, readSnapshot, snapshotGh } from "./snapshot.mjs";
 import { ciRedEvents, conflictEvents } from "./snapshot-events.mjs";
-import { appendEvent, ENGINE, locked, QUEUE, readEvents, readJson, writeJson } from "./store.mjs";
+import { appendEvent, ENGINE, locked, QUEUE, readEvents, readJson, readQueue, writeJson } from "./store.mjs";
 
 export const DEFAULT_INTERVAL_SECONDS = 30;
 // The key of a `ready` signal: a PR's job by its PR, an issue's by its issue, so neither collides with the other.
@@ -74,7 +75,7 @@ const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.
 const jobOf = (r, extra = {}) => ({ role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase, ...extra });
 
 // 2. Reconcile: list every backend's agents by label and compare with the registry. Events are hints only.
-export async function reconcile(engine, runs) {
+export async function reconcile(engine, runs, snap = null) {
   const now = engine.now();
   const out = [];
   for (const [kind, backend] of Object.entries(engine.backends || {})) {
@@ -93,6 +94,7 @@ export async function reconcile(engine, runs) {
       if (!agent && r.backend?.agentId) agent = await backend.status(r.backend);
       if (!agent && r.state === "starting" && r.startIntent && engine.launcher?.backend === kind) {
         const { job } = r.startIntent;
+        if (heldRun(engine, snap, r, now)) continue;
         const status = recoveryProviderStatus(engine, now);
         const gates = gatherAdmitContext(engine.config, engine.dir, { store: engine.store, job, now, providerStatus: (target, opts) => status(target, { ...opts, resumeRun: r.run }) });
         gates.active[r.role]--;
@@ -126,7 +128,7 @@ export async function reconcile(engine, runs) {
         if (adopt) {
           excludeOutbox(r.cwd);
           const confined = confineWorktree(engine.config, r, r.cwd);
-          if (confined) appendEvent(engine.dir, { kind: "run.confine", run: r.run, file: confined.file, problems: confined.problems }, now);
+          if (confined) appendEvent(engine.dir, { kind: "run.confine", run: r.run, file: confined.file, problems: confined.problems, ...(confined.replaced ? { replaced: confined.replaced } : {}) }, now);
         }
       }
       // Pending permission requests go through the broker first: what it approves or denies no longer holds the run.
@@ -242,34 +244,13 @@ export function adoptOrphans(engine, snap, runsList) {
 }
 
 // Active dispatch-wide pause entry (no provider), or null.
-function activeDispatchPause(store) {
+export function activeDispatchPause(store) {
   if (!store) return null;
   try {
     return store.runtime({ kind: "pause" }).find((e) => !e.provider) ?? null;
   } catch {
     return null;
   }
-}
-
-// Hard off (`pause --now`): while a dispatch-wide hard-off pause is active, every still-live run is archived and
-// cancelled ("stopped by <who>: hard off") and recorded on the pause entry so `resume` can queue it again.
-// If an expired dispatch-wide pause had stopped runs (e.g. from `runtime extend`), requeue them before dropping it so
-// stopped work is never silently lost.
-export async function enforceHardOff(engine) {
-  if (typeof engine.store?.pruneRuntime === "function") {
-    const expired = engine.store.pruneRuntime();
-    const expiredStopped = expired
-      .filter((e) => e.kind === "pause" && !e.provider && Array.isArray(e.stopped) && e.stopped.length)
-      .flatMap((e) => e.stopped);
-    if (expiredStopped.length) requeueStoppedRuns(engine.dir, expiredStopped, { by: "engine", now: engine.now() });
-  }
-  const pause = activeDispatchPause(engine.store);
-  if (!pause?.hard) return [];
-  const { stopped } = await stopRunsForHardOff(engine, pause, {
-    backendFor: (r) => engine.backends?.[r.backend?.kind] ?? null,
-    store: engine.store,
-  });
-  return stopped;
 }
 
 // Whether GitHub itself says issue or PR `n` is closed, read once for a target the snapshot shows gone: true (closed,
@@ -439,7 +420,7 @@ export function route(engine, runs) {
       }
       if (rt.next === "verify" && r.ref?.pr) jobs.push({ role: "verifier", issue: r.ref.issue, pr: r.ref.pr, cause: r.run });
       else if (rt.next === "verify" && res.pr) jobs.push({ role: "verifier", issue: r.ref?.issue ?? res.issue, pr: res.pr, cause: r.run });
-      else if (rt.next === "implementer" && (r.ref?.pr || res.pr)) {
+      else if (rt.next === "implementer" && (r.ref?.pr || res.pr) && (r.ref?.issue ?? res.issue)) { // no issue: outside APM, nobody is bound to the PR
         // A verifier fail: a revise event for the issue's bound implementer, about the head the verifier checked.
         jobs.push({
           role: "implementer", phase: "revise", issue: r.ref?.issue ?? res.issue, pr: r.ref?.pr ?? res.pr, cause: r.run,
@@ -619,7 +600,7 @@ async function sendToBound(engine, record, job, b, prior, backend) {
   const confined = confineWorktree(engine.config, record, b.worktree);
   if (launchChanged(b.agent, confined)) return { unusable: "its create options differ from the role's policy now" };
   if (confined?.problems?.length) return transition(engine.dir, record.run, "failed", { note: `confinement failed: ${confined.problems.join("; ")}` }, engine.now());
-  if (confined) appendEvent(engine.dir, { kind: "run.confine", run: record.run, file: confined.file, problems: confined.problems }, engine.now());
+  if (confined) appendEvent(engine.dir, { kind: "run.confine", run: record.run, file: confined.file, problems: confined.problems, ...(confined.replaced ? { replaced: confined.replaced } : {}) }, engine.now());
   const lastRun = lastTurnRun(b, record.run);
   const bound = updateRun(engine.dir, record.run, {
     worktreeKey: b.worktreeKey ?? record.worktreeKey ?? null, backend: prior, cwd: b.worktree, providerSessionKey: prior.sessionKey ?? null, startIntent: null, note: null,
@@ -648,7 +629,7 @@ async function createAgent(engine, run, backend, built) {
     excludeOutbox(targetDir);
     const confined = confineWorktree(engine.config, run, targetDir);
     if (confined?.problems?.length) throw new Error(`worktree confinement failed: ${confined.problems.join("; ")}`);
-    if (confined) appendEvent(engine.dir, { kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems }, engine.now());
+    if (confined) appendEvent(engine.dir, { kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems, ...(confined.replaced ? { replaced: confined.replaced } : {}) }, engine.now());
     return (launch = confined?.launch ?? null); // the provider's create options, which the backend applies at create
   };
   let handle;
@@ -691,7 +672,7 @@ async function createAgent(engine, run, backend, built) {
     }
     return transition(engine.dir, run.run, "failed", { backend: { ...handle, kind: backend.kind }, cwd, note: `confinement failed: ${confined.problems.join("; ")}${archiveFailure}` }, engine.now());
   }
-  if (confined) appendEvent(engine.dir, { kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems }, engine.now());
+  if (confined) appendEvent(engine.dir, { kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems, ...(confined.replaced ? { replaced: confined.replaced } : {}) }, engine.now());
   appendEvent(engine.dir, { kind: "run.created", run: run.run, role: run.role, provider: decision.provider, model: decision.model }, engine.now());
   if (run.role === "implementer" && run.ref?.issue) {
     bindAgent(engine.dir, run.ref.issue, {
@@ -718,7 +699,7 @@ const PR_ROLES = ["verifier", "reviewer"];
 // it is a migrated v1 run of closed work. Until then it waits, so a snapshot that lags behind GitHub drops nothing.
 export const GONE_GRACE_MS = 2 * 60_000;
 const jobKey = (j) => `${j.role}:${j.issue ?? "-"}:${j.pr ?? "-"}:${j.phase ?? "-"}:${j.attempt ?? 1}${j.review ? `:slot-${j.review.slot}` : ""}`;
-export const readQueue = (dir) => readJson(path.join(dir, QUEUE), { v: 1, jobs: [] }).jobs || [];
+export { readQueue };
 export function editQueue(dir, edit) {
   return locked(dir, "queue.lock", () => {
     const jobs = edit(readQueue(dir));
@@ -807,20 +788,19 @@ export async function fill(engine, jobs, snap) {
         if (Date.parse(snap.at) - Date.parse(entry.at ?? snap.at) >= GONE_GRACE_MS) {
           done.add(key);
           out.dropped.push({ job, reason: t.gone });
-        } else why.set(key, [`${t.gone} (dropped unless the snapshot shows it by ${new Date(Date.parse(entry.at ?? snap.at) + GONE_GRACE_MS).toISOString()})`]);
+        } else why.set(key, { reasons: [`${t.gone} (dropped unless the snapshot shows it by ${new Date(Date.parse(entry.at ?? snap.at) + GONE_GRACE_MS).toISOString()})`] });
         continue;
       }
       job = t.job;
     }
-    // A verifier starts only on a green head whose implementer handed over (section 3): a red head drops the job (the
-    // ci-fix and the next handover make a new one); pending checks or a running turn keep it waiting.
-    const hold = job.role === "verifier" && snap ? verifierHold(engine, snap, job.pr) : null;
+    // The start hold (delivery.mjs): a red head drops a verifier job; anything else keeps the job waiting.
+    const hold = (job.role === "verifier" || job.role === "reviewer") && snap ? startHold(engine, snap, job) : null;
     if (hold) {
       out.refused.push({ job, reasons: [hold.why] });
       if (key && hold.red) {
         done.add(key);
         out.dropped.push({ job, reason: hold.why });
-      } else if (key) why.set(key, [hold.why]);
+      } else if (key) why.set(key, { reasons: [hold.why] });
       continue;
     }
     const pr = snap
@@ -835,10 +815,10 @@ export async function fill(engine, jobs, snap) {
     const ctx = gatherAdmitContext(engine.config, engine.dir, { store: engine.store ?? null, job, now: engine.now(), issue, pr, openIssues: open, providerStatus });
     for (const [role, n] of Object.entries(extra)) ctx.active[role] = (ctx.active[role] || 0) + n;
     const d = admit(job, ctx);
+    if (key) why.set(key, { reasons: d.reasons, selfClearing: d.selfClearing }); // an admitted job that stays queued (no launcher) keeps no stale refusal
     if (!d.ok) {
       out.refused.push({ job, reasons: d.reasons });
       if (key && d.reasons.some((r) => r.startsWith("already running") || r.startsWith("manual:"))) done.add(key);
-      else if (key) why.set(key, d.reasons);
       continue;
     }
     if (engine.launcher && !engine.dryRun) {
@@ -850,7 +830,7 @@ export async function fill(engine, jobs, snap) {
       out.admitted.push({ job, decision: d });
     }
   }
-  if (!engine.dryRun) editQueue(engine.dir, (q) => q.filter((x) => !done.has(x.key)).map((x) => (why.has(x.key) ? { ...x, reasons: why.get(x.key) } : x)));
+  if (!engine.dryRun) editQueue(engine.dir, (q) => q.filter((x) => !done.has(x.key)).map((x) => (why.has(x.key) ? { ...x, reasons: why.get(x.key).reasons, selfClearing: Boolean(why.get(x.key).selfClearing) } : x)));
   return out;
 }
 
@@ -869,7 +849,7 @@ async function dispatchTurns(engine, snap, out, extra, open) {
       if (!turnOver(r)) continue;
       b = endTurn(engine.dir, b.issue, b.turn.run, r?.result?.status ?? r?.state ?? "missing", now) ?? b;
     }
-    if (b.stall || !b.inbox.length) continue;
+    if (b.stall || b.paused || !b.inbox.length) continue;
     if (snap && !snap.issues.some((i) => i.number === b.issue)) continue; // closed: stopClosedWork unbinds it
     const prObj = snap ? snap.prs.find((p) => (b.pr && p.number === b.pr) || (prefix && issueFromBranch(prefix, p.headRefName) === b.issue)) ?? null : undefined;
     const head = prObj?.headRefOid ?? null;
@@ -1087,8 +1067,8 @@ async function tickOnce(engine) {
   const result = { at: new Date(started).toISOString(), hints: (engine.hints || []).length };
   // Upgrade on restart (docs/architecture-v3 section 18): the first v3 tick upgrades the state directory once.
   if (!engine.dryRun) result.upgraded = await step("upgrade", () => upgradeState(engine.dir, { now: started }), null);
-  // Grants past their `until` are dropped like expired runtime entries.
-  await step("grants-prune", () => engine.store?.pruneGrants?.() ?? [], []);
+  // Grants past their `until` go like expired runtime entries; so do the detached checkouts of runs that are over (and any no run names, left by a crash).
+  await step("prune", async () => [...(engine.store?.pruneGrants?.() ?? []), ...(engine.dryRun || !engine.config?.root ? [] : await pruneCheckouts(engine))], []);
   // 0. Permission requests first: a slow or failing GitHub call never holds a tool call.
   result.brokered = await step("broker", () => brokerPass(engine), null);
   result.asked = await step("ask-timeout", () => askTimeouts(engine), null);
@@ -1122,8 +1102,10 @@ async function tickOnce(engine) {
   }
   result.snapshot = snap ? { at: snap.at, issues: snap.issues.length, prs: snap.prs.length } : null;
   if (rateLimited) result.rateLimited = rateLimitBackoff;
+  // A pause or resume of one piece of work (work.mjs): first, so the hold is up before anything below starts work.
+  result.worked = await step("work", () => workStep(engine, snap, { rateLimited }), []);
   // 2. Reconcile and collect.
-  result.reconciled = await step("reconcile", () => reconcile(engine, listRuns(engine.dir)), []);
+  result.reconciled = await step("reconcile", () => reconcile(engine, listRuns(engine.dir), snap), []);
   result.hardStopped = await step("hard-off", () => enforceHardOff(engine), []);
   result.timedOut = await step("verifier-timeout", () => verifierTimeouts(engine, listRuns(engine.dir)), []);
   result.redStopped = await step("verifier-red", () => stopRedVerifiers(engine, snap, listRuns(engine.dir)), []);

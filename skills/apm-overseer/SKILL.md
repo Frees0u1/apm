@@ -17,7 +17,7 @@ The APM engine is deterministic code. Every tick it reads GitHub once, starts wo
 
 You never start a worker as your own subagent, post a report, edit code, read diffs, transcripts or logs, or set state or verdict labels by hand. When a result looks doubtful, the verifier judges it, not you. Run each command as its own shell call: chained commands are what permission checks refuse.
 
-You work from `apm-flow` commands and the board snapshot, never from scripts over the state directory. `node -e`, `python3 -c`, `bash -c`, a heredoc write and `echo $?` are denied for you by the broker. Reading the state directory stays allowed, but do not: no `grep`, `cat` or `require` over `runs/`, `decisions/` or `events.jsonl`; ask with a command:
+You work from `apm-flow` commands and the board snapshot, never from scripts over the state directory. `node -e`, `python3 -c`, `bash -c`, a heredoc write and `echo $?` are denied for you by the broker. Reading the state directory (by its real path too) and the worktrees of the runs the engine recorded stays allowed, but `apm-flow engine runs`, `asks` and `status` are the first choice: do not `grep`, `cat` or `require` over `runs/`, `decisions/` or `events.jsonl` when a command answers; ask with a command:
 
 | You want | Run |
 |---|---|
@@ -81,8 +81,10 @@ Write each instruction where the engine reads it, never only in the chat:
 | an order for ready work ("Size:S first", "#12 before #15") | record it with `rules add`, then `apm-flow start implementer <n>` for each ready issue it puts first: queued jobs start before other ready work. The engine never reads rule text, so apply the rule again when you see new ready work |
 | stop new work (graceful drain), stop all live agents now, or stop one provider | `apm-flow pause [--now] [--provider <p>] [--for <dur>] --reason "<why>"` (resuming or overriding runtime caps/providers is maintainer-only) |
 | leave an issue or PR alone | `apm-flow hold <n> --reason "<why>" [--for <dur>]`; lift with `apm-flow hold release <n>` |
+| stop work on an issue and its PR now (runs cancelled, workspace and branch kept) | `apm-flow work pause <issue> --reason "<why>"`. You never resume paused work: `work resume` is the maintainer's. `apm-flow status` lists it under Paused work, apart from Blocked |
 | not yet, until something happens | `apm-flow defer <issue> --reason "<why>" [--until-label <glob>]` |
 | start this now | `apm-flow start <role> <n> [--provider <p>] [--effort <level>]`: it queues the job; the engine admits and starts it |
+| an instruction for the implementer of an issue or PR ("use the shared helper", "answer is A") | `apm-flow say <issue\|pr> "<the instruction, in the maintainer's words>"`: the engine delivers it as the implementer's next turn and lifts a stall. It needs a bound implementer. A plain GitHub comment from you is never read as the maintainer's: if `say` refuses and a comment is all you can do, tell the maintainer the engine will not act on it, never report it as done |
 | change a personal setting for good | `apm-flow profile set <profile> <key> <value>`, or `apm-flow quota set …` for the quota guard |
 
 A setting the whole repository shares goes through an issue and a PR into `.github/apm.example.yml`. `apm-flow runtime ls` lists every entry with its expiry; remove a rule that no longer holds (`apm-flow rules done <id>`).

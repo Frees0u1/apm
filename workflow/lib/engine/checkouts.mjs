@@ -1,0 +1,114 @@
+// A planner, reviewer or verifier run reads the repository in its own detached checkout, never in the issue worktree:
+// only the implementer uses (and is confined in) that worktree, so a read-only run can neither rewrite its provider
+// settings nor move its HEAD. The checkout is a linked git worktree under <engine dir>/checkouts/<run>, made before the
+// agent starts and removed once its run is over (spec: workflow/spec/engine.md, "Checkouts").
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { ignore } from "../../../shared/ignore.mjs";
+import { writeRepoBase } from "../config/repo-base.mjs";
+import { hasHandle, listRuns, ownsTarget, TERMINAL_STATES } from "./runs.mjs";
+import { fileKey, unfileKey } from "./store.mjs";
+
+const CHECKOUTS = "checkouts";
+const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+export const checkoutsDir = (dir) => path.join(dir, CHECKOUTS);
+export const checkoutDir = (dir, run) => path.join(checkoutsDir(dir), fileKey(run));
+
+// The detached checkout of `ref` for `run`, made from the repository at `root`: { pr } fetches the PR's head
+// (`head` names the commit wanted; the PR's current head when it is gone), else the origin `branch`. An existing
+// checkout of the run is reused (the engine rebuilds a start after a restart). A fetch or checkout failure throws: the
+// run fails to start, it never falls back to the issue worktree. Returns the checkout's path.
+export function ensureCheckout(root, dir, run, { pr = null, head = null, branch = "main", base = branch } = {}) {
+  const target = checkoutDir(dir, run);
+  if (fs.existsSync(path.join(target, ".git"))) return target;
+  let sha;
+  try {
+    // The default branch's commit is recorded in the state directory: the primary checkout reads the repository config
+    // from it (config/repo-base.mjs). A PR run fetches the base too; a base that cannot be fetched keeps the last record.
+    const recordBase = () => writeRepoBase(dir, { branch: base, sha: git(root, "rev-parse", "FETCH_HEAD^{commit}") });
+    if (pr) {
+      try {
+        git(root, "fetch", "--quiet", "origin", base);
+        recordBase();
+      } catch (e) {
+        ignore("the base branch could not be fetched: the previous record stays", e);
+      }
+    }
+    git(root, "fetch", "--quiet", "origin", pr ? `pull/${pr}/head` : branch);
+    if (!pr && branch === base) recordBase();
+    const fetched = git(root, "rev-parse", "FETCH_HEAD^{commit}");
+    sha = fetched;
+    if (head) {
+      try {
+        sha = git(root, "rev-parse", "--verify", "--quiet", `${head}^{commit}`);
+      } catch {
+        sha = fetched;
+      }
+    }
+    fs.mkdirSync(checkoutsDir(dir), { recursive: true });
+    fs.rmSync(target, { recursive: true, force: true });
+    git(root, "worktree", "prune");
+    git(root, "worktree", "add", "--detach", target, sha);
+  } catch (e) {
+    const detail = String(e?.stderr || e?.message || e).trim().split("\n")[0];
+    throw new Error(`cannot make the detached checkout for ${run}: ${detail}`);
+  }
+  return target;
+}
+
+export function removeCheckout(root, target) {
+  try {
+    git(root, "worktree", "remove", "--force", target);
+  } catch {
+    fs.rmSync(target, { recursive: true, force: true });
+  }
+  try {
+    git(root, "worktree", "prune");
+  } catch (e) {
+    ignore("a failed prune only leaves a stale worktree entry for the next one", e);
+  }
+}
+
+// A failed or no_report run whose agent is still there can be revived as suspended by the quota recovery
+// (recovery.mjs reconcileHistoricalQuotaRuns: a handle, fewer than 2 checks, ended within 24 hours), and it resumes in
+// this checkout: that run keeps it.
+const REVIVABLE_MS = 24 * 60 * 60_000;
+const revivable = (r, now) => ["failed", "no_report"].includes(r.state) && hasHandle(r.backend) && !r.quotaReconciledAt && (r.quotaChecks ?? 0) < 2
+  && !(now - Date.parse(r.times?.ended ?? r.times?.updated ?? "") > REVIVABLE_MS);
+
+// Removes the checkout of every run that is over (terminal, and not still revivable) and every one no run record names
+// (left by a crashed engine). A run that is running, suspended, ended, reported or published keeps its checkout: its
+// outbox is read there until the report is recorded. The Paseo workspace a removed run's agent got for its checkout is
+// archived unless a run that still owns work shares it. Returns the removed run ids.
+export async function pruneCheckouts(engine) {
+  const { dir, config: { root } } = engine;
+  const base = checkoutsDir(dir);
+  let names;
+  try {
+    names = fs.readdirSync(base);
+  } catch {
+    return [];
+  }
+  const all = listRuns(dir);
+  const byKey = new Map(all.map((r) => [fileKey(r.run), r]));
+  const now = engine.now();
+  const removed = [];
+  for (const name of names) {
+    const r = byKey.get(name);
+    if (r && (!TERMINAL_STATES.includes(r.state) || revivable(r, now))) continue;
+    removeCheckout(root, path.join(base, name));
+    removed.push(unfileKey(name));
+    const backend = engine.backends?.[r?.backend?.kind];
+    const ws = r?.backend?.workspaceId;
+    if (ws && typeof backend?.archiveWorkspace === "function" && !all.some((x) => x.run !== r.run && ownsTarget(x) && x.backend?.workspaceId === ws)) {
+      try {
+        await backend.archiveWorkspace(ws);
+      } catch (e) {
+        ignore("a workspace that cannot be archived only stays listed", e);
+      }
+    }
+  }
+  return removed;
+}

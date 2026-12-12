@@ -108,6 +108,10 @@ export const mergeEntrySchema = z.object({
   head: z.string().nullable(), approvedHead: z.string().nullable(), approvedBy: z.string().nullable().optional(),
   stage: z.enum(MERGE_STAGES), why: z.string(), clears: z.string().nullable().optional(), needsYou: z.boolean(),
   attempts: z.number().nullable().optional(), until: z.string().nullable().optional(), partial: z.boolean().optional(),
+  // A PR whose branch maps to no issue (no implementer), the issue its closing reference links it to (a verifier runs
+  // for it), and the open PRs on the same issue family.
+  outside: z.boolean().optional(), linkedBy: z.string().nullable().optional(), linkedIssue: z.number().nullable().optional(),
+  duplicateOf: z.array(z.number()).optional(),
 });
 export type MergeEntry = z.infer<typeof mergeEntrySchema>;
 export const mergeQueueSchema = z.object({
@@ -133,7 +137,7 @@ export const panelSchema = z.object({
   runtimeError: z.string().nullable(),
   decisions: z.array(decisionSchema),
   permissions: z.array(askSchema),
-  noVerdict: z.array(z.object({ pr: z.number(), issue: z.number().nullable(), title: z.string().nullable(), since: z.string().nullable(), waiting: z.string().nullable().default(null) })),
+  noVerdict: z.array(z.object({ pr: z.number(), issue: z.number().nullable(), title: z.string().nullable(), since: z.string().nullable(), waiting: z.string().nullable().default(null), selfClearing: z.boolean().default(false) })),
   toApprove: z.array(z.object({ pr: z.number(), title: z.string().nullable(), head: z.string().nullable() })),
   mergeQueue: mergeQueueSchema.nullable().default(null),
   runs: z.array(runRowSchema),
@@ -300,7 +304,7 @@ export function capacityOverride(role: string, overrides: RuntimeEntry[], now: n
 export type InboxItem =
   | { kind: "permission"; key: string; ask: Ask }
   | { kind: "decision"; key: string; decision: Decision }
-  | { kind: "noVerdict"; key: string; pr: number; title: string | null; since: string | null; waiting: string | null }
+  | { kind: "noVerdict"; key: string; pr: number; title: string | null; since: string | null; waiting: string | null; selfClearing?: boolean }
   | { kind: "review"; key: string; pr: number; title: string | null; head: string | null }
   | { kind: "mergeHold"; key: string; entry: MergeEntry };
 
@@ -314,7 +318,7 @@ export function inboxItems(i: Pick<Inbox, "decisions" | "permissions" | "noVerdi
     ...newest(i.permissions).map((ask) => ({ kind: "permission" as const, key: `p:${ask.run}:${ask.request}`, ask })),
     ...newest(i.decisions).map((decision) => ({ kind: "decision" as const, key: `d:${decision.id}`, decision })),
     ...holds.map((entry) => ({ kind: "mergeHold" as const, key: `m:${entry.pr}`, entry })),
-    ...i.noVerdict.filter((x) => !held.has(x.pr)).map((x) => ({ kind: "noVerdict" as const, key: `n:${x.pr}`, ...x })),
+    ...i.noVerdict.filter((x) => !held.has(x.pr) && !x.selfClearing).map((x) => ({ kind: "noVerdict" as const, key: `n:${x.pr}`, ...x })),
     ...i.toApprove.filter((x) => !held.has(x.pr)).map((x) => ({ kind: "review" as const, key: `r:${x.pr}`, ...x })),
   ];
 }

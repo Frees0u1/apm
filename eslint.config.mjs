@@ -9,6 +9,7 @@ import reactHooks from "eslint-plugin-react-hooks";
 import disableNeedsReason from "./eslint/rules/disable-needs-reason.mjs";
 import noIssueRefs from "./eslint/rules/no-issue-refs.mjs";
 import noSilentCatch from "./eslint/rules/no-silent-catch.mjs";
+import noProviderBranch from "./eslint/rules/no-provider-branch.mjs";
 import maxLines from "./eslint/rules/max-lines.mjs";
 
 // The repository's own rules (eslint/rules/), registered as plugin `apm`.
@@ -17,6 +18,7 @@ const apm = {
     "no-issue-refs": noIssueRefs,
     "disable-needs-reason": disableNeedsReason,
     "no-silent-catch": noSilentCatch,
+    "no-provider-branch": noProviderBranch,
     "max-lines": maxLines,
   },
 };
@@ -27,9 +29,9 @@ const apm = {
 export const MAX_LINES = 1000;
 export const MAX_LINES_PINS = {
   "client/Screen.tsx": 2327,
-  "bin/apm-flow.mjs": 2284,
+  "bin/apm-flow.mjs": 2006,
   "workflow/lib/mcp.mjs": 1317,
-  "workflow/lib/engine/tick.mjs": 1255,
+  "workflow/lib/engine/tick.mjs": 1237,
   "client/Apm.tsx": 1054,
 };
 
@@ -329,6 +331,14 @@ for (const block of [
     files: ["**/*.{js,mjs,cjs,ts,tsx,mts}"],
     plugins: { apm },
     rules: { "apm/no-issue-refs": "error", "apm/disable-needs-reason": "error", "apm/no-silent-catch": "error" },
+  },
+  {
+    // Its own block: the adapters and the registry table are exempt, and an ignore here must not touch the other rules.
+    name: "apm: no provider branch",
+    files: ["workflow/**/*.mjs", "bin/**/*.mjs"],
+    ignores: ["workflow/lib/providers/**", "workflow/lib/providers.mjs"],
+    plugins: { apm },
+    rules: { "apm/no-provider-branch": "error" },
   },
   {
     // Every linted source file except tests; the pins below come after and override the limit per file.

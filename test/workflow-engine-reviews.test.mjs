@@ -6,9 +6,10 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
-import { verifierHold } from "../workflow/lib/engine/delivery.mjs";
+import { startHold } from "../workflow/lib/engine/delivery.mjs";
 import { bindAgent, readBinding } from "../workflow/lib/engine/implementers.mjs";
-import { pickProvider, readReview, reviewGate, reviewStep, reviewSummary } from "../workflow/lib/engine/reviews.mjs";
+import { pickProvider, readReview, reviewGate, reviewHold, reviewStep, reviewSummary } from "../workflow/lib/engine/reviews.mjs";
+import { writeJson } from "../workflow/lib/engine/store.mjs";
 import { decide, readDecision } from "../workflow/lib/engine/decisions.mjs";
 import { applyDecision, openStallDecisions } from "../workflow/lib/engine/stalled.mjs";
 import { readStalls } from "../workflow/lib/engine/stalls.mjs";
@@ -49,7 +50,7 @@ test("reviewer gate: the verifier waits for every reviewer, then for the impleme
   const { dir, engine, snap } = setup(t);
   const { jobs } = await reviewStep(engine, snap(), []);
   assert.match(reviewGate(dir, 30, 12), /waiting for 2 of 2 reviewers/);
-  assert.match(verifierHold(engine, snap(), 30).why, /reviewer gate/);
+  assert.match(startHold(engine, snap(), { role: "verifier", pr: 30 }).why, /reviewer gate/);
   const runs = [run(jobs[0], "recorded", reviewed([{ file: "src/a.mjs", line: 3, scenario: "two ticks take the lease", suggestion: "check the pid" }])), run(jobs[1], "running")];
   await reviewStep(engine, snap(), runs);
   assert.match(reviewGate(dir, 30, 12), /waiting for 1 of 2 reviewers \(running\)/);
@@ -65,6 +66,55 @@ test("reviewer gate: the verifier waits for every reviewer, then for the impleme
   assert.match(reviewGate(dir, 30, 12), /not addressed the reviewers' findings yet/);
   // Sent once only.
   assert.deepEqual((await reviewStep(engine, snap(), runs)).sent, []);
+});
+
+const queueRefusal = (dir, jobs, reasons, selfClearing) => writeJson(path.join(dir, "queue.json"), { v: 1, jobs: jobs.map((j) => ({ key: `reviewer:12:30:-:1:slot-${j.review.slot}`, job: j, at: "2026-12-09T10:00:00Z", reasons, selfClearing })) });
+
+test("reviewers: a slot whose job is queued reads queued, becomes running once its run exists, and a legacy running slot with no run reads queued (#543)", async (t) => {
+  const { dir, engine, snap } = setup(t);
+  const { jobs } = await reviewStep(engine, snap(), []);
+  assert.deepEqual(readReview(dir, 30).slots.map((s) => s.status), ["queued", "queued"]);
+  assert.match(reviewGate(dir, 30, 12), /waiting for 2 of 2 reviewers \(queued, queued\)/);
+  assert.equal(reviewSummary(readReview(dir, 30)).waiting, 2, "a queued slot is open");
+  await reviewStep(engine, snap(), [run(jobs[0], "starting")]);
+  assert.deepEqual(readReview(dir, 30).slots.map((s) => [s.status, s.run]), [["running", "r-0-1"], ["queued", null]]);
+  // A record written before `queued` existed.
+  const rec = readReview(dir, 30);
+  rec.slots[1].status = "running";
+  writeJson(path.join(dir, "reviews", "pr-30.json"), rec);
+  await reviewStep(engine, snap(), [run(jobs[0], "starting")]);
+  assert.deepEqual(readReview(dir, 30).slots.map((s) => s.status), ["running", "queued"]);
+  // A queued reviewer still holds the verifier, and a maintainer approval still skips it.
+  assert.match(startHold(engine, snap(), { role: "verifier", pr: 30 }).why, /reviewer gate/);
+  const approved = pr(H0, { reviewItems: [{ login: "alice", approved: true, commit: H0, at: "2026-12-09T11:00:00Z" }] });
+  await reviewStep(engine, snap(approved), [run(jobs[0], "starting")]);
+  assert.deepEqual(readReview(dir, 30).slots.map((s) => s.status), ["skipped", "skipped"]);
+});
+
+test("reviewer gate: reviewers held only by a quota pause say why, resume by themselves and carry no approval hint (#543)", async (t) => {
+  const { dir, engine, snap } = setup(t);
+  const { jobs } = await reviewStep(engine, snap(), []);
+  const why = "no reviewer provider available (claude paused (quota: Session 95% >= 90% until 2026-12-12T01:29:59Z, by engine))";
+  queueRefusal(dir, jobs, [why], true);
+  assert.deepEqual(reviewHold(dir, 30, 12), { why: `reviewer not started: ${why}; resumes by itself`, selfClearing: true });
+  assert.doesNotMatch(reviewGate(dir, 30, 12), /approval/);
+  assert.match(reviewGate(dir, 30, 12), /01:29:59Z/);
+  assert.match(startHold(engine, snap(), { role: "verifier", pr: 30 }).why, /reviewer gate: reviewer not started: .*resumes by itself/);
+});
+
+test("reviewer gate: a refusal that does not clear by itself, or a reviewer with no refusal yet, keeps the approval hint (#543)", async (t) => {
+  const { dir, engine, snap } = setup(t);
+  const { jobs } = await reviewStep(engine, snap(), []);
+  queueRefusal(dir, jobs, ["capacity: 4 of 4 reviewer slots busy"], false);
+  assert.deepEqual(reviewHold(dir, 30, 12), { why: "reviewer not started: capacity: 4 of 4 reviewer slots busy; a maintainer approval of the current head skips them", selfClearing: false });
+  // One slot refused for a pause and the other not refused at all: the second is not held by anything that clears itself.
+  queueRefusal(dir, [jobs[0]], ["no reviewer provider available (claude paused (quota: x))"], true);
+  const mixed = reviewHold(dir, 30, 12);
+  assert.equal(mixed.selfClearing, false);
+  assert.match(mixed.why, /resumes by itself; a maintainer approval of the current head skips them/);
+  // No refusal recorded: as before, with the slot statuses.
+  writeJson(path.join(dir, "queue.json"), { v: 1, jobs: [] });
+  assert.match(reviewGate(dir, 30, 12), /^waiting for 2 of 2 reviewers \(queued, queued\); a maintainer approval of the current head skips them$/);
 });
 
 test("reviewers: a failed reviewer is missing at once: a stall; only the maintainer's retry starts it again, once", async (t) => {

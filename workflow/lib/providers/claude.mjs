@@ -1,13 +1,21 @@
 // Claude Code: tool rules in .claude/settings.local.json; Paseo asks and the broker answers.
-import { compileToolRules, TOOL_NAMES, toolRuleFiles, toolRuleGaps, validateToolRules } from "./tool-rules.mjs";
+import { compileToolRules, TOOL_NAMES, toolRuleFiles, toolRuleGaps, toolRuleProfile, validateToolRules } from "./tool-rules.mjs";
 
-const localProfile = { init: true, binary: "claude", worktreeFile: ".claude/settings.local.json", settingsDir: ".claude" };
+const localProfile = { init: true, binary: "claude", worktreeFile: ".claude/settings.local.json", settingsDir: ".claude", ...toolRuleProfile };
+
+// Claude aliases Paseo does not list (it lists `opus`, but not `haiku` or `sonnet`): resolved to full ids.
+const ALIASES = { haiku: "claude-haiku-5-5", sonnet: "claude-sonnet-5-5", opus: "claude-opus-5-5" };
 
 export default {
   id: "claude",
   paseoId: "claude",
   modes: { cli: { "accept-edits": "acceptEdits", auto: "auto", plan: "plan" }, flag: "--permission-mode", paseo: {}, bypass: ["bypassPermissions"] },
   localProfile,
+  paseoModel: (model, thinking) => ({ model: ALIASES[model] ?? model, thinking, notes: [] }),
+  // `identity session --provider claude` can write env.PATH into localProfile.worktreeFile.
+  localEnvPath: true,
+  // An installed agent .md keeps its `model:` frontmatter (the kit writes Claude aliases there).
+  keepsModelFrontmatter: true,
   capabilities: { rules: "supported", paths: "supported", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "supported" },
   protectedPaths: () => [localProfile.worktreeFile],
   compile: compileToolRules,

@@ -31,7 +31,7 @@ function sharedDeny(config, provider, deny, cwd) {
 
 // Writes the compiled settings over the file `rel` already there (its other keys stay; its allow and deny lists are
 // replaced, so a worktree reused by another role never keeps the previous role's rules). Returns the file.
-function writeSettings(cwd, rel, settings, deny) {
+function writeSettings(cwd, rel, settings, deny, replacedBy) {
   const file = path.join(cwd, rel);
   let cur = {};
   try {
@@ -44,9 +44,33 @@ function writeSettings(cwd, rel, settings, deny) {
     if (e?.code !== "ENOENT") throw new Error(`cannot read ${rel}: ${e?.message || e}`);
     ignore("no settings file yet: start from empty settings", e);
   }
+  const replaced = replacedBy?.(cur.permissions?.allow, cur.permissions?.deny) ?? null;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, `${JSON.stringify({ ...cur, permissions: { ...cur.permissions, allow: settings.permissions.allow, deny } }, null, 2)}\n`);
-  return file;
+  return { file, replaced };
+}
+
+const SHARES_WORKTREE = ["reviewer", "verifier"];
+
+// The role whose compiled profile (allow and deny lists) the settings file held, other than `own`, or null.
+function profileOwner(config, provider, cwd, own, linked) {
+  const vars = placeholderValues(config, cwd);
+  const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  return (allow, deny) => {
+    if (!allow && !deny) return null;
+    // Roles that run in an implementer's worktree come first: when two roles compile to the same lists, the one that
+    // could have written the file is named.
+    const order = [...POLICY_ROLES].sort((a, b) => Number(SHARES_WORKTREE.includes(b)) - Number(SHARES_WORKTREE.includes(a)));
+    const holds = (role) => {
+      const s = compile(config, role, provider, vars).settings;
+      if (!s) return false;
+      const d = linked ? s.permissions.deny : sharedDeny(config, provider, s.permissions.deny, cwd);
+      return same(allow, s.permissions.allow) && same(deny, d);
+    };
+    // A file that is the run's own profile replaced nothing, even when another role compiles to the same lists.
+    if (holds(own)) return null;
+    return order.find((role) => role !== own && holds(role)) ?? null;
+  };
 }
 
 // Whether a bound session was created with other options than the role's policy gives now (the options apply at create,
@@ -65,10 +89,12 @@ export function confineWorktree(config, r, cwd) {
     const out = compile(config, r.role, r.provider, placeholderValues(config, cwd));
     if (out.problems?.length) return { file: null, launch: null, problems: out.problems };
     let file = null;
+    let replaced = null;
     if (rel) {
       if (!out.settings) return { file: null, launch: null, problems: [`${r.provider} produced no local settings`] };
-      const deny = isLinkedWorktree(cwd) ? out.settings.permissions.deny : sharedDeny(config, r.provider, out.settings.permissions.deny, cwd);
-      file = writeSettings(cwd, rel, out.settings, deny);
+      const linked = isLinkedWorktree(cwd);
+      const deny = linked ? out.settings.permissions.deny : sharedDeny(config, r.provider, out.settings.permissions.deny, cwd);
+      ({ file, replaced } = writeSettings(cwd, rel, out.settings, deny, profileOwner(config, r.provider, cwd, r.role, linked)));
     }
     // A provider's own text files (Codex execpolicy rules) are written whole: they hold only this role's rules. The primary
     // checkout (the overseer's directory) gets none: its project files may reach the repository's other checkouts, and a
@@ -83,7 +109,7 @@ export function confineWorktree(config, r, cwd) {
         fs.writeFileSync(target, f.text);
         file ??= target;
       }
-    return { file, launch: adapter.launchOptions?.(out) ?? null, problems: out.problems };
+    return { file, launch: adapter.launchOptions?.(out) ?? null, problems: out.problems, ...(replaced ? { replaced } : {}) };
   } catch (e) {
     return { file: null, launch: null, problems: [String(e?.message || e)] };
   }

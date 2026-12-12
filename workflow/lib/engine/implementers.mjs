@@ -11,6 +11,7 @@
 //     worktree, worktreeKey, since, lastHandoverHead, handoverPending, handovers,
 //     inbox: [event], turn: { run, kind, head, events, previousHandoverHead, at } | null,
 //     counts: { turns, revisions, syncMain, ciFix: { <head>: n }, recoveries },
+//     paused: { by, at, reason } | null (work.mjs: no turn is sent, no slot taken, no recovery counted),
 //     stall: { reason, at } | null, split: { at } | null, seen: [event key], history: [{ at, what, ... }] }
 //
 // event = { key, kind (TURN_KINDS), head (the PR head it is about, or null: never stale), source, text, at }
@@ -49,7 +50,7 @@ export const listBindings = (dir) => readRecords(dir, IMPLEMENTERS).filter((b) =
 // (awaiting approval, verification or CI) stays active.
 const WAIT_OUTCOMES = ["needs-user", "failed", "lost", "no_report", "cancelled", "missing"];
 export function bindingWaits(b, runState = () => null) {
-  if (b.stall) return true;
+  if (b.stall || b.paused) return true;
   if (b.turn) return runState(b.turn.run) === "suspended";
   if (b.inbox?.length) return false;
   const last = [...(b.history || [])].reverse().find((h) => h.what === "turn.end");
@@ -95,7 +96,7 @@ export function postEvent(dir, issue, event, now = Date.now()) {
     if (b.inbox.some((e) => e.key === key) || (b.seen || []).includes(key) || b.turn?.events?.some((e) => e.key === key)) return null;
     if (!TURN_KINDS.includes(event.kind)) throw new Error(`implementer event kind is one of ${TURN_KINDS.join(", ")}`);
     added = true;
-    b.inbox.push({ key, kind: event.kind, head: event.head ?? null, source: event.source ?? "engine", text: event.text ?? "", at: new Date(now).toISOString() });
+    b.inbox.push({ key, kind: event.kind, head: event.head ?? null, source: event.source ?? "engine", text: event.text ?? "", at: new Date(now).toISOString(), ...(event.relayed ? { relayed: true, relayedBy: event.relayedBy ?? null, origin: event.origin ?? null } : {}) });
     if (event.pr && !b.pr) b.pr = event.pr;
     if (event.source === "maintainer" && b.stall) {
       remember(b, "unstall", now, { by: "maintainer", reason: b.stall.reason });
@@ -213,9 +214,10 @@ export function requeueTurn(dir, run, reason, now = Date.now()) {
     b.seen = (b.seen || []).filter((k) => !keys.includes(k));
     if (own) b.turn = null;
     if (run.ref?.pr && !b.pr) b.pr = run.ref.pr;
-    b.counts = { ...emptyCounts(), ...b.counts, recoveries: (b.counts?.recoveries ?? 0) + 1 };
+    // A paused binding (work.mjs) counts no recovery: stopping its turn is the maintainer's pause, not a lost session.
+    b.counts = { ...emptyCounts(), ...b.counts, recoveries: (b.counts?.recoveries ?? 0) + (b.paused ? 0 : 1) };
     remember(b, "turn.requeue", now, { run: run.run, reason });
-    if (b.counts.recoveries > LIMITS.recoveries && !b.stall) {
+    if (b.counts.recoveries > LIMITS.recoveries && !b.stall && !b.paused) {
       stalled = `the session could not be recovered ${b.counts.recoveries} times in a row (${reason})`;
       b.stall = { reason: stalled, at: new Date(now).toISOString() };
     }
@@ -401,7 +403,9 @@ export function turnText(turn) {
     "Start by reading the current GitHub state, even if you remember it: the plan, every open maintainer comment, the latest reviewer and verifier reports, CI, and the PR head. Another session may have worked on this issue before you.",
     "",
     "Handle:",
-    ...(turn.events || []).map((e) => `- [${e.source}${e.head ? `, head ${short(e.head)}` : ""}] ${e.text || e.kind}`),
+    ...(turn.events || []).map((e) => (e.relayed
+      ? `- [${e.source}, relayed by ${e.relayedBy ?? "the overseer"}] The maintainer's instruction: ${e.text}`
+      : `- [${e.source}${e.head ? `, head ${short(e.head)}` : ""}] ${e.text || e.kind}`)),
     "",
     "When you hand back `awaiting-approval`, set `head` in your report to the full SHA of the PR head you handed over: the engine records it as this issue's handover head.",
   ];

@@ -40,7 +40,7 @@ export function ciRedEvents(engine, snap) {
     // The same failures were already sent in a ci-fix turn that ended without a push or a re-run (seen in a snapshot
     // taken after the turn ended): the head stays red with nobody on it, a stall (unless the session asked the
     // maintainer something, or a turn is already waiting, such as the maintainer's reply that lifted this stall).
-    else if (!b.turn && !b.stall && !b.inbox.length && (b.seen || []).includes(key) && stillRedAfterTurn(b, snap)) {
+    else if (!b.turn && !b.stall && !b.paused && !b.inbox.length && (b.seen || []).includes(key) && stillRedAfterTurn(b, snap)) {
       stallBinding(engine.dir, b.issue, `CI is still red on head ${pr.headRefOid.slice(0, 12)} (${failed.join(", ")}) after a ci-fix turn`, engine.now());
       out.push({ issue: b.issue, pr: pr.number, head: pr.headRefOid, failed, stalled: true });
     }

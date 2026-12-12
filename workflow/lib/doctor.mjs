@@ -15,7 +15,7 @@ import { agyEffortProblem, commandPassesEffort, defaultDepthProblem, isMaintaine
 import { allParticipatingProviders, allParticipatingTargets, applyPermissionMode, HEADLESS_ACCESS, isUnsandboxed, parseTarget, PROVIDERS, resolveProvider, roleProviders } from "./providers.mjs";
 import { reviewProviders } from "./review.mjs";
 import { isInstalled, platformKind, unitName } from "./schedule.mjs";
-import { installed, VERSION } from "./skills.mjs";
+import { installed, readableProblem, VERSION } from "./skills.mjs";
 import { quotaSettingsFor, readUsage, usageFor } from "./engine/quota.mjs";
 import { ConfigStore } from "./config/store.mjs";
 import { ACTIVE_STATES, listRuns } from "./engine/runs.mjs";
@@ -172,6 +172,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
   const slug = repoSlug(root);
   const read = p.read || ((f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : null));
   add(memoryCheck(config.verifierMemory, read(memoryFile(root, config.verifierMemory))));
+  add(checkoutBehindCheck(p, root));
 
   for (const r of identityChecks(config, p, { offline, root, slug })) add(r);
 
@@ -332,6 +333,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
     const store = new ConfigStore({ root, slug });
     add(rulesGapsCheck(config, { grants: store.grants(), cwd: root, state: dir || stateDir(root) }));
     add(grantsCheck(store.grants()));
+    add(readableCheck(config));
     add(providerConfineCheck(config, { runs: listRuns(dir || stateDir(root)).filter((r) => ACTIVE_STATES.includes(r.state)), entries: store.runtime() }));
   } catch (e) {
     add(check("rules.gaps", false, `could not evaluate the rules: ${String(e.message).split("\n")[0]}`, "apm-flow config check", "warn"));
@@ -501,6 +503,36 @@ export function grantsCheck(grants = []) {
     if (why) stale.push(`${g.id} (${why})`);
   }
   return check("permissions.grants", !stale.length, stale.length ? `${stale.length} grant(s) that never match or no longer apply: ${stale.slice(0, 4).join(", ")}${stale.length > 4 ? ", ..." : ""}` : `${grants.length} grant(s), none stale`, "apm-flow permissions ls; the maintainer removes each with apm-flow permissions revoke <id>", "warn");
+}
+
+// permissions.readable: entries the broker ignores, each with the reason: relative, missing, `/`, the home directory or
+// an ancestor, or one that holds or lies inside a credential path (readableProblem, by real path too).
+export function readableCheck(config, home = process.env.HOME || os.homedir()) {
+  const entries = config?.permissions?.readable || [];
+  const problems = [];
+  for (const entry of entries) {
+    const abs = entry === "~" ? home : entry.startsWith("~/") ? path.join(home, entry.slice(2)) : entry;
+    const why = !path.isAbsolute(abs) ? "relative" : !fs.existsSync(abs) ? "missing" : readableProblem(abs, home);
+    if (why) problems.push(`${entry} (${why})`);
+  }
+  return check("permissions.readable", !problems.length, problems.length ? `permissions.readable entries the broker ignores: ${problems.join(", ")}` : `${entries.length} entr${entries.length === 1 ? "y" : "ies"}, none risky`, "narrow or remove the entry under permissions.readable in .github/apm.example.yml or your profile", "warn");
+}
+
+// repo.checkout: the primary checkout sits on the default branch but behind it (no fetch: reads the local ref, so it
+// works offline). The repository config is read from the ref (workflow/spec/config.md), but files the engine reads from
+// the tree (verifier memory, profile templates) and a hot update still need the checkout current. Passes on any other
+// branch, without an origin remote, or when the branch cannot be read.
+export function checkoutBehindCheck(p, root) {
+  const ok = check("repo.checkout", true, "not behind the default branch");
+  const run = (...args) => p.run("git", ["-C", root, ...args]);
+  const base = run("symbolic-ref", "--short", "refs/remotes/origin/HEAD");
+  const ref = base.ok && base.out.trim() ? base.out.trim() : "origin/main";
+  const head = run("symbolic-ref", "--short", "HEAD");
+  if (!head.ok || `origin/${head.out.trim()}` !== ref) return ok;
+  const behind = run("rev-list", "--count", `HEAD..${ref}`);
+  const n = behind.ok ? Number(behind.out.trim()) : 0;
+  if (!(n > 0)) return ok;
+  return check("repo.checkout", false, `${n} commit${n === 1 ? "" : "s"} behind ${ref}`, `git merge --ff-only ${ref} in ${root} (after git fetch origin)`, "warn");
 }
 
 // provider.confine: a provider whose compiled policy has a problem, a run switched to native full-access in Paseo (the

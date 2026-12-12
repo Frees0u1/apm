@@ -53,6 +53,11 @@ test("manifest: lookup takes the sub-command's entry, else the command's; apmRul
   // v2 workers never post their own report: the engine publishes it.
   for (const r of RUN_ROLES) assert.ok(!apmRules(r).allow.includes("report post") && !apmRules(r).allow.includes("report"), r);
   assert.ok(apmRules("overseer").allow.includes("decide"));
+  // The overseer may pause one piece of work, never resume it: only a maintainer does.
+  assert.ok(apmRules("overseer").allow.includes("work"));
+  assert.ok(apmRules("overseer").deny.includes("work resume"));
+  assert.deepEqual(lookup("work", "resume").roles, []);
+  for (const r of RUN_ROLES) assert.ok(!apmRules(r).allow.includes("work"), r);
 });
 
 test("policies: the kit's five policies, a policy for every run role, and the capability lists agree with the schema", () => {

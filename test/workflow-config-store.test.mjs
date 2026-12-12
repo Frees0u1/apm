@@ -107,6 +107,15 @@ test("store: the lock serializes writers and a stale lock is taken over", () => 
   assert.equal(fs.existsSync(path.join(dir, ".lock")), false);
 });
 
+test("resolve: permissions.readable is additive across the repository config and a local profile",() => {
+  const { store } = setup({ example: "maintainers: [alice]\npermissions:\n  readable: [/opt/a, /opt/b]\nlabels: []\n" });
+  store.writeProfileText("mine", "permissions:\n  readable: [/opt/b, ~/c]\n", { by: "alice" });
+  store.use("mine", "alice");
+  const r = resolveConfig(store, { runtime: false });
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.config.permissions.readable, ["/opt/a", "/opt/b", "~/c"]);
+});
+
 test("resolve: kit -> repo -> local profile -> runtime, with a source per value; a template is never a layer", () => {
   const { root, store } = setup();
   recommend(root, "claude-only", "dispatch:\n  provider: claude\n  providers: [claude]\nreview:\n  providers: [claude]\n");
