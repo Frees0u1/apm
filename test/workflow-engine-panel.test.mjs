@@ -224,7 +224,28 @@ test("panel: a PR whose verifier job is queued stays listed with the queue reaso
   });
   writeJson(path.join(dir, "queue.json"), { v: 1, jobs: [{ key: "verifier:-:144:-:1", job: { role: "verifier", issue: null, pr: 144 }, at: new Date(T0).toISOString(), reasons: ["claude paused (quota)"] }] });
   const p = panelState({ config, dir, store, now: T0 });
-  assert.deepEqual(p.noVerdict.map((x) => [x.pr, x.waiting]), [[144, "claude paused (quota)"]]);
+  assert.deepEqual(p.noVerdict.map((x) => [x.pr, x.waiting, x.selfClearing]), [[144, "verifier not started: claude paused (quota)", false]]);
+  writeJson(path.join(dir, "queue.json"), { v: 1, jobs: [{ key: "verifier:-:144:-:1", job: { role: "verifier", issue: null, pr: 144 }, at: new Date(T0).toISOString(), reasons: ["no verifier provider available (claude paused (quota: 95% until 09:30))"], selfClearing: true }] });
+  assert.deepEqual(panelState({ config, dir, store, now: T0 }).noVerdict.map((x) => [x.waiting, x.selfClearing]), [["verifier not started: no verifier provider available (claude paused (quota: 95% until 09:30)); resumes by itself", true]]);
+});
+
+test("panel: a PR whose reviewer waits on a quota pause carries admit's reason, no approval hint and selfClearing; another refusal keeps the hint (#543)", (t) => {
+  const { dir, store, config } = setup(t);
+  writeJson(path.join(dir, "snapshot.json"), {
+    v: 1, at: new Date(T0).toISOString(), issues: [],
+    prs: [{ number: 144, title: "Lanes", isDraft: false, headRefName: "x", headRefOid: "b".repeat(40), labels: [{ name: "PendingReview" }], reviewDecision: "", comments: [] }],
+  });
+  fs.mkdirSync(path.join(dir, "reviews"));
+  writeJson(path.join(dir, "reviews", "pr-144.json"), { v: 1, pr: 144, issue: 12, h0: "b".repeat(40), planned: 1, sent: false, released: null, slots: [{ i: 0, status: "queued", run: null }] });
+  const refusal = (reasons, selfClearing) => writeJson(path.join(dir, "queue.json"), { v: 1, jobs: [{ key: "reviewer:12:144:-:1:slot-0", job: { role: "reviewer", issue: 12, pr: 144, review: { slot: 0 } }, at: new Date(T0).toISOString(), reasons, selfClearing }] });
+  const quota = "no reviewer provider available (claude paused (quota: Session 95% >= 90% until 2026-12-12T01:29:59Z, by engine))";
+  refusal([quota], true);
+  const [held] = panelState({ config, dir, store, now: T0 }).noVerdict;
+  assert.deepEqual([held.waiting, held.selfClearing], [`reviewer not started: ${quota}; resumes by itself`, true]);
+  assert.doesNotMatch(held.waiting, /approval/);
+  refusal(["capacity: 4 of 4 reviewer slots busy"], false);
+  const [busy] = panelState({ config, dir, store, now: T0 }).noVerdict;
+  assert.deepEqual([busy.waiting, busy.selfClearing], ["reviewer not started: capacity: 4 of 4 reviewer slots busy; a maintainer approval of the current head skips them", false]);
 });
 
 test("control: cancel archives the agent and ends the run; retry queues the next attempt once", async (t) => {

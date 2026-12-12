@@ -11,6 +11,15 @@ export const WORD = "[A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*";
 // (coherence() refuses a value that joins or hides commands).
 export const checkCommands = (config) => [...new Set(Object.values(config?.checks && typeof config.checks === "object" && !Array.isArray(config.checks) ? config.checks : {}).filter((c) => typeof c === "string" && c.trim()).map((c) => c.trim()))];
 
+// Readers of a local profile and of the command it is loaded into (the adapters' localProfile members).
+export const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+export const hasOption = (args, options) => args.some((arg) => options.some((flag) => arg === flag || arg.startsWith(`${flag}=`)));
+export const hasValue = (args, flags, value) => args.some((arg, i) => flags.some((flag) =>
+  arg === `${flag}=${value}` || (arg === flag && args[i + 1] === value)));
+// An object whose keys are all in `keys` and whose values are lists of non-empty strings.
+export const ruleLists = (value, keys) => isObject(value) && Object.entries(value).every(([key, rules]) =>
+  keys.includes(key) && Array.isArray(rules) && rules.every((r) => typeof r === "string" && r.trim()));
+
 export const writes = (caps) => caps.includes("write");
 // Whether the role's policy reaches the network: push, gh-read or gh-write.
 export const needsNetwork = (caps) => caps.some((c) => ["push", "gh-read", "gh-write"].includes(c));

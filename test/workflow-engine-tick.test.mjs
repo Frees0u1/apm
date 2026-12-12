@@ -298,6 +298,41 @@ test("tick: health goes to engine.json; a failing step is recorded and the other
   assert.equal(engineStale(null), true);
 });
 
+test("tick: a queued job refused only for a pause with an end time is stored selfClearing; a pause without one is not (#543)", async (t) => {
+  const { dir, engine, advance } = setup(t, { issues: [issue(12, ["PendingReview"])], prs: [bare(30, 12)] });
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-tick-home-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
+  engine.store = store;
+  enqueueJobs(dir, [{ role: "verifier", issue: 12, pr: 30 }], engine.now());
+  const until = new Date(engine.now() + 3_600_000).toISOString();
+  const timed = store.addRuntime({ kind: "pause", reason: "release day", by: "alice", until });
+  await tick(engine);
+  assert.deepEqual(readQueue(dir).map((q) => q.selfClearing), [true]);
+  store.removeRuntime(timed.id, { by: "alice" });
+  store.addRuntime({ kind: "pause", reason: "release day", by: "alice" });
+  advance(30_000);
+  await tick(engine);
+  assert.deepEqual(readQueue(dir).map((q) => q.selfClearing), [false]);
+});
+
+test("tick: without a launcher, a queued job admitted after a refusal keeps no stale refusal (#543)", async (t) => {
+  const { dir, engine, advance } = setup(t, { launcher: false, issues: [issue(12, ["PendingReview"])], prs: [bare(30, 12)] });
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-tick-home-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
+  engine.store = store;
+  enqueueJobs(dir, [{ role: "verifier", issue: 12, pr: 30 }], engine.now());
+  const timed = store.addRuntime({ kind: "pause", reason: "release day", by: "alice", until: new Date(engine.now() + 3_600_000).toISOString() });
+  await tick(engine);
+  assert.deepEqual(readQueue(dir).map((q) => [q.reasons.length > 0, q.selfClearing]), [[true, true]]);
+  store.removeRuntime(timed.id, { by: "alice" });
+  advance(30_000);
+  await tick(engine);
+  const left = readQueue(dir);
+  assert.ok(left.length === 0 || left.every((q) => q.reasons.length === 0 && q.selfClearing === false), "admitted: the old refusal is gone");
+});
+
 test("tick: a runtime pause, hold or deferral keeps ready work from starting; lifting it starts the work", async (t) => {
   const { dir, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-tick-home-"));
@@ -617,6 +652,22 @@ test("tick: drain (graceful off) lets live implementer and verifier finish and r
   assert.deepEqual(implementers.readBinding(dir, 11).inbox.map((e) => [e.kind, e.source, e.head]), [["revise", "verifier", "a".repeat(40)]]);
   // Engine signal notifies the overseer.
   assert.ok(signals.pendingSignals(dir).some((s) => s.key === `engine:pause:${p.entry.id}` && /never resume without the maintainer/.test(s.text)));
+});
+
+test("tick: a verifier fail on a PR outside the branch scheme is never turned into an implementer job or a binding", async (t) => {
+  const approved = { login: "alice", approved: true, changes: false, commit: "a".repeat(40), at: "2026-12-06T09:50:00Z", body: "", bot: false };
+  const outside = { number: 523, title: "PR 523", isDraft: false, author: { login: "alice" }, headRefName: "fix/relay-say", baseRefName: "main", isCrossRepository: false, headRefOid: "a".repeat(40), labels: [], closes: [518], comments: [], reviewItems: [approved], complete: true };
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(518, ["Backlog"])], prs: [outside] });
+  const t1 = await tick(engine);
+  const started = t1.started.find((s) => s.job.role === "verifier");
+  assert.equal(started?.job.pr, 523, "the closing reference gives the approved outside PR a verifier");
+  assert.equal(started.job.issue, null, "the verifier job carries no issue: nothing is bound");
+  mem.finish(started.run, report({ role: "verifier", issue: null, pr: 523, status: "fail", next: "implementer", head: "a".repeat(40), run: started.run }));
+  advance(30_000);
+  const t2 = await tick(engine);
+  assert.deepEqual(t2.errors, []);
+  assert.deepEqual(readQueue(dir).filter((q) => q.job.role === "implementer"), []);
+  assert.deepEqual(implementers.listBindings(dir), []);
 });
 
 test("tick: hard off stops and archives live implementer and verifier within one tick, and resume continues both (#199)", async (t) => {

@@ -9,6 +9,7 @@ import * as agy from "../workflow/lib/agysettings.mjs";
 import * as ci from "../workflow/lib/ci.mjs";
 import { activeProfile, CONFIG_PATH, configStore, NO_PROFILE, ensureIgnored, EXAMPLE_PATH, identitySettings, isTracked, KIT_ROOT, loadConfig, memoryFile, primaryRoot, repoCheckNames, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
 import * as v2 from "../workflow/lib/config/commands.mjs";
+import { pausedWork } from "../workflow/lib/config/runtime.mjs";
 import { actor } from "../workflow/lib/config/store.mjs";
 import YAML from "yaml";
 import { defaultProbe, failures, formatDoctor, identityChecks, runDoctor } from "../workflow/lib/doctor.mjs";
@@ -20,10 +21,9 @@ import { hooks } from "../workflow/lib/hooks.mjs";
 import * as ident from "../workflow/lib/identity.mjs";
 import { token, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
 import { CLI_COMMANDS, lintAll } from "../workflow/lib/lint.mjs";
-import { applyLocalPermissions, initPermissions, PERMISSION_PROVIDERS, permissionLocation, permissionRunCwd, readPermissions, supportsLocalPermissions } from "../workflow/lib/permissions.mjs";
+import { applyLocalPermissions, initPermissions, PERMISSION_PROVIDERS, permissionLocation, permissionRunCwd, permissionRunHint, readPermissions, supportsLocalPermissions } from "../workflow/lib/permissions.mjs";
 import { audit, issueState, labelsCheck, labelsSync, pool, prLabel, promote } from "../workflow/lib/ops.mjs";
-import { discoverableProviders, parseTarget, providerNames, resolveProvider, roleProviders } from "../workflow/lib/providers.mjs";
-import { describeSize, DISPATCH_ROLES, EFFORT_LEVELS, effortForRole, isMaintainer, MODEL_ROLES, modelChoice, modelListForRole, resolveTier } from "../workflow/lib/protocol.mjs";
+import { discoverableProviders, parseTarget, providerNames, resolveProvider, roleProviders } from "../workflow/lib/providers.mjs";import { describeSize, DISPATCH_ROLES, EFFORT_LEVELS, effortForRole, isMaintainer, MODEL_ROLES, modelChoice, modelListForRole, resolveTier } from "../workflow/lib/protocol.mjs";
 import { addEntry, checkMemory, collectProposals, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import * as envelope from "../workflow/lib/report.mjs";
 import * as corrections from "../workflow/lib/corrections.mjs";
@@ -40,7 +40,7 @@ import { readJson, repoSlug, stateDir } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
 import { report } from "../workflow/lib/notify.mjs";
 import { admit, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflow/lib/engine/admit.mjs";
-import { attentionRuns, cliEngine, formatDecisions, formatPromotion, formatRun, recentPromotions } from "../workflow/lib/engine/cli.mjs";
+import { attentionRuns, cliEngine, dispatchStatus, formatDecisions, formatPromotion, formatRun, recentPromotions } from "../workflow/lib/engine/cli.mjs";
 import { ENGINE_READS, engineRead, showDecision } from "../workflow/lib/engine/reads.mjs";
 import { botGh } from "../workflow/lib/engine/publisher.mjs";
 import { sayCommand } from "../workflow/lib/engine/relay.mjs";
@@ -49,7 +49,7 @@ import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";
 import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES } from "../workflow/lib/engine/runs.mjs";
 import * as engineSignals from "../workflow/lib/engine/signals.mjs";
 import { freshSnapshot, readSnapshot, snapshotAge, snapshotGh } from "../workflow/lib/engine/snapshot.mjs";
-import { answerOverseerPermission } from "../workflow/lib/engine/overseer.mjs";
+import { answerOverseerPermission, overseerChoice } from "../workflow/lib/engine/overseer.mjs";
 import { askStats, formatAskStats } from "../workflow/lib/engine/asktimeout.mjs";
 import * as permExplain from "../workflow/lib/explain.mjs";
 import { pushPrAssets } from "../workflow/lib/prassets.mjs";
@@ -59,6 +59,7 @@ import { cancelRun, handOffRun, requeueStoppedRuns, retryRun, stopRunsForHardOff
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { answerPermission } from "../workflow/lib/engine/permissions.mjs";
 import { readRun } from "../workflow/lib/engine/runs.mjs";
+import { workCommand } from "../workflow/lib/engine/work.mjs";
 import { connectEngine, paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
 import { describeJob, queueStart, START_ROLES, startJob } from "../workflow/lib/engine/launcher.mjs";
 import { backlogBudget, formatQuota, profileProviders, quotaCheck, quotaSettingsFor, readUsage } from "../workflow/lib/engine/quota.mjs";
@@ -152,6 +153,8 @@ const FLAGS = {
   promote: { "--provider": true },
   hold: { "--reason": true, "--for": true, "--until": true, "--by": true },
   "hold release": { "--by": true },
+  "work pause": { "--reason": true, "--by": true },
+  "work resume": { "--by": true },
   "hold ls": { "--json": false },
   "hold list": { "--json": false },
   overseer: { "--force": false, "--id": true },
@@ -530,7 +533,8 @@ async function identityCommand(sub) {
     const useShell = flag("--shell");
     const profile = option("--profile", null);
     if (!provider && !useShell && !profile) fail("identity session --shell [--profile <file>] | --provider <claude|agy|codex|…>");
-    if (useShell || profile || (provider && provider !== "claude")) {
+    const envFile = ident.pathEnvFile(provider);
+    if (useShell || profile || (provider && !envFile)) {
       const targets = profile ? [profile] : ident.defaultShellProfiles();
       for (const f of targets) {
         const { changed } = ident.upsertShellWrapper(f, WRAPPER_DIR);
@@ -541,27 +545,13 @@ async function identityCommand(sub) {
         if (paseoCfg.updated.length) console.log(`updated ${paseoCfg.file} (agents.providers.${paseoCfg.updated.join(", ")}.env.PATH)`);
       }
       console.log("The wrapper activates only inside agent sessions (claude, agy, codex, Paseo, APM_ROLE) on `identity: app` repos; your own human shell is unaffected. Restart agent sessions (and Paseo daemon if used) to pick it up.");
-      if (!provider || provider !== "claude") return;
+      if (!envFile) return;
     }
-    if (provider === "claude") {
-      const file = path.join(root, ".claude", "settings.local.json");
-      if (isTracked(root, ".claude/settings.local.json")) fail(".claude/settings.local.json is committed in this repository; a local PATH does not belong there. Run apm-flow identity session --shell instead.");
-      let settings = {};
-      if (fs.existsSync(file)) {
-        try {
-          settings = JSON.parse(fs.readFileSync(file, "utf8"));
-        } catch (e) {
-          fail(`${file} is not valid JSON (${e.message}); fix it, then run this again`);
-        }
-      }
-      // Claude Code does not expand variables in env, so without an env.PATH already there this is a copy of the
-      // current PATH: rerun after changing it. Strip any stale */workflow/identity/bin entries before prepending.
-      const snapshot = !settings.env?.PATH;
-      const rest = (settings.env?.PATH || process.env.PATH || "").split(path.delimiter).filter((d) => d && d !== WRAPPER_DIR && !ident.isWrapperDir(d));
-      settings.env = { ...(settings.env || {}), PATH: [WRAPPER_DIR, ...rest].join(path.delimiter) };
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`);
-      ensureIgnored(root, ".claude/settings.local.json");
+    if (envFile) {
+      const file = path.join(root, envFile);
+      if (isTracked(root, envFile)) fail(`${envFile} is committed in this repository; a local PATH does not belong there. Run apm-flow identity session --shell instead.`);
+      const snapshot = ident.writePathEnv(file, WRAPPER_DIR, fail);
+      ensureIgnored(root, envFile);
       console.log(`Claude Code sessions in this repository now find the gh wrapper first (${file}, env.PATH). Start new sessions to use it.`);
       if (snapshot) console.log("env.PATH is a copy of your current PATH (Claude Code does not expand $PATH there): run this again after you change PATH.");
       return;
@@ -843,7 +833,7 @@ async function main() {
         } catch {
           fail("--input must be JSON");
         }
-        const e = permExplain.explain({ config, grants: store.grants(), role, provider: parseTarget(option("--provider", config.dispatch.provider)).provider, command, tool, input, cwd: path.resolve(option("--cwd", root)), state: dir });
+        const e = permExplain.explain({ config, grants: store.grants(), role, provider: parseTarget(option("--provider", role === "overseer" ? config.overseer?.provider || overseerChoice(config).provider : config.dispatch.provider)).provider, command, tool, input, cwd: path.resolve(option("--cwd", root)), state: dir });
         return console.log(flag("--json") ? JSON.stringify(e, null, 2) : permExplain.formatExplain(e));
       }
       if (["ls", "list", "grant", "revoke"].includes(sub)) {
@@ -856,7 +846,7 @@ async function main() {
       const example = sub === "init" && flag("--example");
       const args = sub === "init" ? argv.slice(2) : rest;
       const [provider, separator, ...nativeArgs] = args;
-      if (sub === "run" && provider === "agy") fail("Use apm-flow agy-settings --role <role> for AGY.");
+      if (sub === "run" && permissionRunHint(provider)) fail(permissionRunHint(provider));
       if (!PERMISSION_PROVIDERS.includes(provider) || !["init", "path", "run"].includes(sub) ||
           (sub === "run" ? separator !== "--" || !nativeArgs.length : args.length !== 1)) fail(usage(cmd));
       const root = repoRoot(sub === "run" ? permissionRunCwd(provider, nativeArgs) : undefined);
@@ -1322,7 +1312,7 @@ async function main() {
       // The engine's snapshot while it is fresh (engine/snapshot.mjs): one GraphQL read instead of a scan per item.
       const snap = freshSnapshot(dir, { repo: repoSlug(config.root) });
       const gh = snap ? snapshotGh(liveGh, snap) : liveGh;
-      const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(dir) });
+      const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(dir), paused: pausedWork(configStore(config.root)) });
       // Runs come from the run registry only (engine/runs.mjs): live runs, and runs lost, failed or ended without a
       // report. Pauses and holds come from the runtime layer; decisions from the engine.
       const runs = listEngineRuns(dir);
@@ -1330,34 +1320,7 @@ async function main() {
       const attention = attentionRuns(runs);
       const store = configStore(config.root);
       const gates = runtimeGates(store);
-      let dispatchPause = null;
-      try {
-        dispatchPause = store.runtime({ kind: "pause" }).find((e) => !e.provider) ?? null;
-      } catch (e) {
-        ignore("runtime records unreadable: dispatch is shown as not paused", e);
-      }
-      const off = dispatchPause
-        ? {
-            state: dispatchPause.noNew ? "no-new" : !dispatchPause.hard && live.length > 0 ? "draining" : "off",
-            since: dispatchPause.at,
-            by: dispatchPause.by,
-            reason: dispatchPause.reason ?? null,
-            hard: Boolean(dispatchPause.hard),
-            noNew: Boolean(dispatchPause.noNew),
-            until: dispatchPause.until ?? null,
-            drainingRuns: !dispatchPause.hard ? live.length : 0,
-            stopped: Array.isArray(dispatchPause.stopped) ? dispatchPause.stopped : [],
-          }
-        : { state: "on", stopped: [] };
-      const dispatchLine = dispatchPause
-        ? off.state === "no-new"
-          ? `dispatch: no new work (finishing in-flight${live.length ? `, ${live.length} ${live.length === 1 ? "run" : "runs"} active` : ""}, since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""})`
-          : off.state === "draining"
-            ? `dispatch: draining (${live.length} ${live.length === 1 ? "run" : "runs"} left, since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""})`
-            : `dispatch: off since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.hard ? " (hard off)" : ""}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""}`
-        : gates.paused.all
-          ? `dispatch: ${gates.paused.all}`
-          : null;
+      const { off, dispatchLine } = dispatchStatus(store, gates, live);
       const pauses = [...(dispatchLine ? [dispatchLine] : []), ...Object.entries(gates.paused.providers).map(([p, why]) => `${p}: ${why}`)];
       const openDecisions = engineDecisions.openDecisions(dir);
       const promotions = recentPromotions(dir);
@@ -1368,7 +1331,7 @@ async function main() {
       const stoppedText = stoppedRuns.length
         ? `\n\nStopped by hard off (requeued on resume):\n${stoppedRuns.map((s) => `  ${s.run}  ${s.role}${s.phase ? ` (${s.phase})` : ""}  ${s.pr ? `PR #${s.pr}` : `#${s.issue}`}`).join("\n")}`
         : "";
-      const heldText = gates.held.length ? `\n\nHeld:\n${gates.held.map((h) => `  ${h.pr ? `PR #${h.pr}` : `#${h.issue}`}: ${h.reason}`).join("\n")}` : "";
+      const heldText = gates.held.some((h) => !h.paused) ? `\n\nHeld:\n${gates.held.filter((h) => !h.paused).map((h) => `  ${h.pr ? `PR #${h.pr}` : `#${h.issue}`}: ${h.reason}`).join("\n")}` : "";
       const decisionsText = openDecisions.length ? `\n\nOpen decisions:\n${openDecisions.map((d) => `  ${engineDecisions.describeDecision(d)}`).join("\n")}` : "";
       const promotedText = promotions.length ? `\n\nPromoted from Backlog (24 h):\n${promotions.map((p) => `  ${formatPromotion(p)}`).join("\n")}` : "";
       const queue = readMergeQueue(dir);
@@ -1398,6 +1361,11 @@ async function main() {
       const by = byLogin(root);
       if (sub === "release") return emit(cmd, () => v2.unhold(store, argv[2], { by }));
       return emit(cmd, () => v2.hold(store, sub, { ...timing(), reason: option("--reason"), by }));
+    }
+    case "work": {
+      // Pause or resume one issue and its PR: recorded here, carried out by the engine's next tick (engine/work.mjs).
+      const { store, root } = v2ctx();
+      return emit(cmd, () => workCommand(store, stateDir(primaryRoot(root)), { sub, issue: argv[2], by: byLogin(root), reason: option("--reason") }));
     }
     case "verdict": {
       const { gh, config } = ctx();

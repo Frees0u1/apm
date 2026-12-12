@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { readRepoBase } from "../workflow/lib/config/repo-base.mjs";
 import { checkoutDir, ensureCheckout, pruneCheckouts } from "../workflow/lib/engine/checkouts.mjs";
 import { createLauncher } from "../workflow/lib/engine/launcher.mjs";
 import { createRun, newRun } from "../workflow/lib/engine/runs.mjs";
@@ -113,5 +114,18 @@ test("checkout: removing a run's checkout archives its Paseo workspace unless a 
   });
   await pruneCheckouts({ dir, config: { root }, backends: { paseo: backend }, now: () => now });
   assert.deepEqual(backend.archived, ["ws-1"]);
+});
+
+test("checkout: every start records the fetched default-branch commit in the state directory, for the config's repo layer", (t) => {
+  const { root, dir, main, prHead } = repo(t);
+  ensureCheckout(root, dir, "v1", { pr: 30, head: prHead });
+  assert.deepEqual(readRepoBase(dir), { branch: "main", sha: main }, "a PR run records the base, not the PR head");
+  fs.writeFileSync(path.join(root, "b.txt"), "x\n");
+  git(root, "add", "b.txt");
+  git(root, "commit", "--quiet", "-m", "next");
+  git(root, "push", "--quiet", "origin", "main");
+  const next = git(root, "rev-parse", "HEAD");
+  ensureCheckout(root, dir, "p1", { branch: "main" });
+  assert.equal(readRepoBase(dir).sha, next, "a planner run records it too");
 });
 

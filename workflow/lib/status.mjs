@@ -85,7 +85,8 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
 // The overseer's summary: what needs whom. queue: the merge queue record (engine/merge.mjs); with it, a PR is under
 // "Your review" only when its entry waits on the maintainer (approval, or an answer), not on the verifier, CI or the
 // implementer. A PR without an entry (a draft design, no record yet) keeps the rule without a record.
-export function summarize(s, { queue = null } = {}) {
+export function summarize(s, { queue = null, paused = [] } = {}) {
+  const pausedIssues = new Set(paused.map((p) => p.issue));
   const entries = new Map([...(queue?.prs || []), ...(queue?.holds || [])].map((e) => [e.pr, e]));
   const yours = (p) => {
     // An entry judges only the head it was written for, and an `unknown` one (cut comments) judged nothing.
@@ -100,7 +101,9 @@ export function summarize(s, { queue = null } = {}) {
   return {
     toAct,
     awaitingReview: s.prs.filter((p) => !p.signal && !p.working && yours(p)).map((p) => ({ number: p.number, issue: p.issue, title: p.title, draft: p.isDraft })),
-    blocked: s.blocked.filter((b) => !b.signal && !b.reply).map((b) => ({ number: b.number, title: b.title, buried: b.buried })),
+    // Paused work is Blocked on GitHub, but it waits for a resume, not an answer: listed apart.
+    blocked: s.blocked.filter((b) => !b.signal && !b.reply && !pausedIssues.has(b.number)).map((b) => ({ number: b.number, title: b.title, buried: b.buried })),
+    pausedWork: paused,
     unanswered: s.unanswered,
     readyQueue: s.ready.length,
     nextUp: s.ready.slice(0, 5).map((i) => ({ number: i.number, title: i.title, labels: names(i) })),
@@ -117,6 +120,7 @@ export function formatSummary(sum) {
     `Your review  ${list(sum.awaitingReview, (p) => `PR #${p.number}${p.draft ? " (draft)" : ""}`)}`,
     `Blocked      ${list(sum.blocked, (b) => `issue #${b.number}${b.buried ? " (reply may be buried, reread the comments)" : ""}`)}`,
   ];
+  if (sum.pausedWork?.length) lines.push(`Paused work  ${list(sum.pausedWork, (p) => `issue #${p.issue}${p.pr ? ` (PR #${p.pr})` : ""} by ${p.by} at ${String(p.at).slice(0, 16)}: ${p.reason}`)}`);
   if (sum.unanswered.length) lines.push(`Unanswered   ${list(sum.unanswered, (u) => `issue #${u.number} (${u.at.slice(0, 16)})`)}`);
   lines.push(`Ready        ${sum.readyQueue}${sum.nextUp[0] ? ` (next: issue #${sum.nextUp[0].number} ${sum.nextUp[0].title})` : ""}`);
   if (sum.dependencyWait.length) lines.push(`Waiting on dependencies  ${sum.dependencyWait.map((n) => `#${n}`).join(", ")}`);

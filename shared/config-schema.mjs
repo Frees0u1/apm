@@ -417,6 +417,8 @@ export const RUNTIME_ENTRY = obj({
   quotaTargets: list(str()),
   hard: bool(),
   stopped: list(STOPPED_RUN),
+  paused: bool(),
+  state: str(),
   issue: int({ min: 1 }),
   pr: int({ min: 1 }),
   text: str(),

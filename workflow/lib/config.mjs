@@ -369,7 +369,9 @@ export function loadConfig(root = repoRoot()) {
   // Upgrade on restart: keys v3 removed (the lander role, the agent-creation gate) leave the local profiles first.
   upgradeProfiles(store);
   const r = resolveConfig(store, { includeKit: false });
-  const names = [files.example && EXAMPLE_PATH, `profile ${profile}`].filter(Boolean).join(" + ");
+  const repoSrc = r.layers.find((l) => l.layer === "repo")?.file;
+  if (repoSrc && !path.isAbsolute(repoSrc)) files.example = repoSrc;
+  const names = [repoSrc && (path.isAbsolute(repoSrc) ? EXAMPLE_PATH : repoSrc), `profile ${profile}`].filter(Boolean).join(" + ");
   if (r.errors.length) throw new Error(`${names} is invalid:\n- ${r.errors.join("\n- ")}`);
   files.profile = store.profileFile(profile);
   const { config, errors } = validateConfig(r.config);
