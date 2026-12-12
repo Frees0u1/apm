@@ -13,7 +13,8 @@ import { dotGlob, expandLoop, inDoubleQuotes, inside } from "./shell-loop.mjs";
 
 export { expandLoop };
 import { FORBIDDEN_UNLESS_GRANTED } from "./policy.mjs";
-import { toolsFor } from "./providers/index.mjs";
+import { OPTION_ROLES } from "./report.mjs";
+import { providerFor, toolsFor } from "./providers/index.mjs";
 import { DENY_HINTS, HARMLESS_EDITOR, KIT_RULES, PROGRAM_ENV, UNREADABLE_COMMAND, firstRule, invariant, optionCommands, runs, withoutWrappers } from "./rules.mjs";
 
 // Whether a grant or "Always allow" may use a glob for this line: only a plain one-command line, never one that
@@ -890,12 +891,21 @@ export function unitsOf(req, ctx) {
 // engine/permissions.mjs).
 const outsideHint = (ctx) => `${DENY_HINTS["read-outside"]}${ctx.worktree ? ` Read inside the worktree (${ctx.worktree}).` : ""}${ownProjectDir(ctx) ? ` Your own Claude tool-results live under ${ownProjectDir(ctx)}.` : ""}`;
 
+export function reportQuestion(run, request) {
+  return OPTION_ROLES.includes(run.role) &&
+    providerFor(run.provider?.split(":")[0])?.asyncQuestion?.(request) === true;
+}
+
 export function decide({ run, policy, grants = [], request, ctx = {} }) {
   const req = normalize(request, run.provider);
   const out = (decision, rule, extra = {}) => ({
     decision, rule, subject: req.subject, cap: null, grant: null, tier: 3, ...extra,
     response: decision === "approve" ? { behavior: "allow", ...actionFor(request, "allow") } : decision === "deny" ? { behavior: "deny", ...actionFor(request, "deny"), message: `APM denied this for the ${run.role} (rule ${rule}). ${rule === "rule:read-outside" ? outsideHint(ctx) : DENY_HINTS[rule.replace(/^rule:/, "")] ?? "Say so in your report instead of working around it."}` } : null,
   });
+  if (reportQuestion(run, request)) {
+    return { ...out("deny", "report-question"), response: { behavior: "deny", message: "Ask the maintainer through your needs-user report." } };
+  }
+  if (request.kind === "question") return out("pending", "question");
   const units = unitsOf(req, ctx);
   // Tier 0: nothing overrides these, not a grant, a profile or an unattended run.
   for (const u of units) {

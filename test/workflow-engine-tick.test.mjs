@@ -2535,3 +2535,35 @@ test("askStep carries out no answer a maintainer did not give, even when route d
   assert.equal(decisions.readDecision(dir, d.id).answer.applied.what, "rejected-unauthorized");
   assert.deepEqual([gh.wrote.comments, gh.wrote.states, askEvents(dir, d.id)], [[], [], 0]);
 });
+
+test("a Codex decision resumes the same session despite an old bare approval of its native question", async (t) => {
+  const { dir, mem, engine, built } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  engine.config = { ...config, dispatch: { ...config.dispatch, provider: "codex" } };
+  engine.mergeGh = askGh();
+  const first = (await tick(engine)).started[0].run;
+  const agent = mem.byRun(first);
+  mem.finish(first, askReport(first, { options: OPTS }), new Date(engine.now()).toISOString());
+  await tick(engine);
+  const [d] = decisions.openDecisions(dir);
+  // The previous turn ended with a report, but Paseo still lists the async question on the idle agent.
+  const q = { id: "q", provider: "codex", name: "request_user_input_async", kind: "question", title: "Question" };
+  mem.ask(first, q);
+  decisions.decide(dir, d.id, "B", { by: "alice", note: "Use the combined behavior" });
+  await tick(engine);
+  const revision = runs.listRuns(dir).find((r) => r.session?.previousRun === first);
+  assert.equal(revision.state, "starting");
+  runs.updateRun(dir, revision.run, { permissions: { q: "approve" } }, engine.now());
+  const respond = mem.respondToPermission;
+  mem.respondToPermission = () => { throw new Error("disconnected"); };
+  await tick(engine);
+  assert.equal(runs.readRun(dir, revision.run).state, "starting", "a failed dismissal still blocks delivery");
+  mem.respondToPermission = respond;
+  await tick(engine);
+  await tick(engine);
+  assert.deepEqual(mem.list({ labels: { "apm.role": "implementer" } }).map((a) => a.handle.agentId), [agent.handle.agentId]);
+  assert.equal(agent.status, "running");
+  assert.equal(runs.readRun(dir, revision.run).permissions.q, "deny");
+  assert.deepEqual(mem.sent.filter((s) => s.permission).map((s) => [s.permission, s.response.behavior]), [["q", "deny"]]);
+  assert.deepEqual(mem.sent.filter((s) => s.text).map((s) => s.agentId), [agent.handle.agentId]);
+  assert.match(built.at(-1).job.turn.events[0].text, /Use the combined behavior/);
+});

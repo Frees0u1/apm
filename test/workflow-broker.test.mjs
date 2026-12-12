@@ -1356,3 +1356,16 @@ test("broker: a loop over $(ls) of a readable directory and case ... esac are ju
     "cd /etc; cd ..; for f in $(ls); do cat $f; done", "for f in $(ls); do cd x; cat $f; done", "cd -; for f in $(ls); do cat $f; done", "for f in $(ls); do tee $f; done",
     "for f in $(ls); do cat $(tee $f); done", "for f in $(ls); do cat `tee $f`; done"]) assert.equal(x(cmd), null, cmd);
 });
+
+test("native questions never receive a bare allow, even unattended", () => {
+  const q = { id: "q", kind: "question", name: "request_user_input_async", title: "Question" };
+  const check = (provider, role, request = q) => decide({ run: { provider, role }, policy: rolePolicy({}, role), request, ctx: { ...ctx, unattended: true } });
+  for (const role of ["implementer", "planner", "verifier"]) {
+    const result = check("codex:pool", role);
+    assert.equal(result.response.behavior, "deny");
+    assert.match(result.response.message, /needs-user/);
+  }
+  assert.equal(check("claude", "implementer").decision, "pending");
+  assert.equal(check("codex", "overseer").decision, "pending");
+  assert.equal(check("codex", "implementer", { ...q, name: "another_question" }).decision, "pending");
+});

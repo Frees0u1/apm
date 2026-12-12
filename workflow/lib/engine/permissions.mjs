@@ -6,7 +6,7 @@
 // maintainer answers in Paseo the agent lists no request and reconcile moves the run back to `running`. The maintainer's "Always allow" calls
 // alwaysAllow(), which writes a grant into permissions.yml (applied under every profile).
 import { ignore } from "../../../shared/ignore.mjs";
-import { decide, normalize, patternFor } from "../broker.mjs";
+import { decide, normalize, patternFor, reportQuestion } from "../broker.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -120,10 +120,13 @@ export async function brokerRequests(engine, r, agent, backend) {
   const ids = new Set(requests.map((q) => q.id));
   const decided = {};
   const asked = {};
+  const staleApprovals = new Set();
   let left = 0;
   for (const q of requests) {
     const prior = (readRun(engine.dir, r.run) ?? r).permissions?.[q.id];
-    if (prior === "pending") {
+    // Older brokers sent a bare allow for a question. Paseo can still list it on the next turn.
+    if (prior === "approve" && reportQuestion(r, q)) staleApprovals.add(q.id);
+    if (prior === "pending" || staleApprovals.has(q.id)) {
       // Decided again every tick: a grant added since, or a newer broker, may settle it without the maintainer.
       const again = decideFor(engine, r, q, { worktree: r.cwd ?? null, repo: engine.config?.root ?? null });
       if (again.response) {
@@ -137,6 +140,7 @@ export async function brokerRequests(engine, r, agent, backend) {
         }
       }
       left++;
+      if (staleApprovals.has(q.id)) continue; // retry transport next tick, never offer an allow button for this question
       // Dedupe keeps an existing signal; one the expiry dropped meanwhile comes back.
       enqueue(engine.dir, { key: permissionKey(r.run, q.id), kind: "permission", text: `${label(r)} asks to run \`${again.subject}\` (${again.rule}); approve once or always`, ref: r.ref }, engine.now());
       continue;
@@ -166,7 +170,8 @@ export async function brokerRequests(engine, r, agent, backend) {
       const permissions = { ...(cur.permissions || {}) };
       const asks = { ...(cur.asks || {}) };
       for (const [id, v] of Object.entries(decided)) {
-        if (permissions[id] && permissions[id] !== "pending") continue; // answered meanwhile (answerPermission)
+        const repaired = staleApprovals.has(id) && permissions[id] === "approve" && v === "deny";
+        if (permissions[id] && permissions[id] !== "pending" && !repaired) continue; // answered meanwhile (answerPermission)
         permissions[id] = v;
         if (asked[id]) asks[id] = asked[id];
         else if (v !== "pending") delete asks[id]; // a pending request settled on a later tick
