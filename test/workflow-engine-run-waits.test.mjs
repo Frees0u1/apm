@@ -224,6 +224,68 @@ test("a resumed run's prompt carries the note, and every one of the three roles 
   assert.doesNotMatch(rolePrompt({ role: "implementer", issue: 12 }, "run-9", config), /top-level `subscribe`/);
 });
 
+test("a resume repeated after a failure before the wait was cleared queues no second job", async (t) => {
+  const { dir, engine, advance } = setup(t);
+  failedRun(dir, "planner", { signal: "main-green" });
+  route(engine, listRuns(dir));
+  const wait = readRun(dir, "planner-1").wait;
+  advance(120_000);
+  const green = snapOf(T0 + 180_000, { main: { oid: SHA, ci: "green", failed: [] } });
+  await waitStep(engine, green);
+  updateRun(dir, "planner-1", { wait }, T0); // as if the clear had not happened
+  await waitStep(engine, green);
+  assert.equal(queued(dir).length, 1, "the queue keys the job");
+});
+
+test("a planner's wait does not stop a re-plan after a later maintainer comment", async (t) => {
+  const { dir, engine } = setup(t);
+  failedRun(dir, "planner", { signal: "pr-merged", target: 627 });
+  route(engine, listRuns(dir));
+  const of = (items) => ({ ...snapOf(T0), issues: [{ ...issue(12), labels: [{ name: "PendingPick" }], created_at: "2026-12-12T09:00:00Z", updated_at: "2026-12-12T12:00:00Z", items }], prs: [] });
+  assert.deepEqual(planJobs(engine, of([]), listRuns(dir), []), [], "parked: no plan, nothing changed since the planner run");
+  const plan = planItem({ at: "2026-12-12T09:30:00Z" });
+  const comment = { body: "plan without #627", at: "2026-12-12T12:00:00Z", login: "alice", bot: false };
+  assert.equal(planJobs(engine, of([plan, comment]), listRuns(dir), []).length, 1, "a maintainer comment after the plan plans again; the newer run then drops the wait");
+});
+
+test("a verifier's wait holds back other verifiers only while the PR is at the head it waited on", async (t) => {
+  const { dir, engine } = setup(t);
+  failedRun(dir, "verifier", { signal: "pr-merged", target: 99 });
+  updateRun(dir, "verifier-1", { targetHead: H0 }, T0);
+  route(engine, listRuns(dir));
+  updateRun(dir, "verifier-1", { state: "recorded" }, T0);
+  assert.equal(readRun(dir, "verifier-1").wait.head, H0);
+  assert.deepEqual(pendingReviewJobs(engine, { ...snapOf(T0), prs: [pr(30, H0)] }, listRuns(dir), []), []);
+  assert.equal(pendingReviewJobs(engine, { ...snapOf(T0), prs: [pr(30, H1)] }, listRuns(dir), []).length, 1);
+});
+
+test("a resumed reviewer slot keeps its head and note when its job is dropped before it starts", async (t) => {
+  const { rewindReviewer } = await import("../workflow/lib/engine/reviews.mjs");
+  const { dir, engine, advance } = setup(t);
+  bindAgent(dir, 12, { agent: { kind: "memory", agentId: "impl" }, provider: "claude", model: "opus", pr: 30 }, "new", T0);
+  const snap = (at, p = pr(), extra = {}) => ({ ...snapOf(at, extra), issues: [issue(12, ONE)], prs: [p] });
+  const { jobs } = await reviewStep(engine, snap(T0), []);
+  failedRun(dir, "reviewer", { signal: "main-green" }, { id: "rv-1", cause: jobs[0].cause });
+  route(engine, listRuns(dir));
+  await reviewStep(engine, snap(T0), listRuns(dir));
+  advance(120_000);
+  const later = snap(T0 + 180_000, pr(30, H1), { main: { oid: SHA, ci: "green", failed: [] } });
+  assert.equal((await waitStep(engine, later)).length, 1);
+  const first = (await reviewStep(engine, later, listRuns(dir))).jobs[0];
+  assert.deepEqual([first.review.head, /main is green/.test(first.note)], [H1, true]);
+  // Its run starts, then the maintainer stops it: the slot goes back to pending.
+  const started = { run: "rv-2", role: "reviewer", ref: { issue: 12, pr: 30 }, state: "starting", startedBy: { kind: "engine", cause: first.cause } };
+  await reviewStep(engine, later, [...listRuns(dir), started]);
+  assert.equal(rewindReviewer(dir, 30, started), true);
+  const again = (await reviewStep(engine, later, listRuns(dir))).jobs[0];
+  assert.deepEqual([again.review.head, again.note], [H1, first.note]);
+});
+
+test("apm-flow status reads waiting planners, reviewers and verifiers, not only bindings", async () => {
+  const cli = await import("../workflow/lib/engine/cli.mjs");
+  assert.equal(cli.listWaits, listWaits);
+});
+
 test("a dry run writes nothing", async (t) => {
   const { dir, engine, advance } = setup(t);
   failedRun(dir, "planner", { signal: "main-green" });

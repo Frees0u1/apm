@@ -17,7 +17,7 @@ import { listBindings, resumeWait } from "./implementers.mjs";
 import { ciState } from "./snapshot.mjs";
 import { SUBSCRIBE_ROLES } from "../report.mjs";
 import { resumeSlot, waitingSlot } from "./reviews.mjs";
-import { listRuns, updateRun } from "./runs.mjs";
+import { listRuns, readRun, updateRun } from "./runs.mjs";
 import { retryStall } from "./stalled.mjs";
 import { readStalls } from "./stalls.mjs";
 import { appendEvent } from "./store.mjs";
@@ -97,10 +97,11 @@ async function holds(engine, snap, sub) {
 }
 
 // The run patch for the wait a failed planner, reviewer or verifier report subscribes to: { wait: { signal, target, since,
-// by, why } }, or {} when it subscribes to nothing. route() stores it on the run instead of a stall.
+// by, why, head } }, or {} when it subscribes to nothing. route() stores it on the run instead of a stall. `head` is the PR
+// head the run was working on: a verifier's wait holds back other verifiers only while the PR is still at it.
 export function waitPatch(run, res, now) {
   if (res.status !== "failed" || !SUBSCRIBE_ROLES.includes(run.role) || !res.subscribe) return {};
-  return { wait: { signal: res.subscribe.signal, target: res.subscribe.target ?? null, since: new Date(now).toISOString(), by: run.role, why: res.summary ?? "" } };
+  return { wait: { signal: res.subscribe.signal, target: res.subscribe.target ?? null, since: new Date(now).toISOString(), by: run.role, why: res.summary ?? "", head: run.targetHead ?? null } };
 }
 
 // Everything that waits on a subscription now, for `apm-flow status`: [{ role, issue, pr, wait }] of the implementer
@@ -149,14 +150,16 @@ async function runWaitStep(engine, snap, out) {
     if (!text) continue;
     out.push({ role: r.role, issue, pr, signal: sub.signal, target: sub.target, text });
     if (engine.dryRun) continue;
-    // One edit ends the wait, and only for the wait this check read; the job it queues is keyed by the run's next attempt.
-    let mine = false;
-    updateRun(engine.dir, r.run, (cur) => (cur.wait?.since === r.wait.since ? ((mine = true), { wait: null }) : null), engine.now());
-    if (!mine) continue;
+    // Only for the wait this check read (a maintainer may have changed it during the REST read). The resume comes first and is
+    // safe to repeat (the queue keys the job by the run's next attempt; a slot resumes only from `waiting`); the wait is
+    // cleared after it, so a failure in between leaves the wait for the next tick, never a lost resume.
+    if (readRun(engine.dir, r.run)?.wait?.since !== r.wait.since) continue;
     const note = `${text} Your wait on ${subscriptionText(sub)}${sub.why ? ` (${sub.why})` : ""} is over: continue from the current GitHub state.`;
-    appendEvent(engine.dir, { kind: "run.wait.fired", run: r.run, role: r.role, signal: sub.signal, target: sub.target }, engine.now());
     if (r.role === "reviewer") resumeSlot(engine.dir, pr, r.run, { head: snap.prs.find((p) => p.number === pr)?.headRefOid ?? null, note });
     else enqueueJobs(engine.dir, [{ role: r.role, issue, pr, phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: `wait:${r.run}:${sub.since}`, note }], engine.now());
+    let mine = false;
+    updateRun(engine.dir, r.run, (cur) => (cur.wait?.since === r.wait.since ? ((mine = true), { wait: null }) : null), engine.now());
+    if (mine) appendEvent(engine.dir, { kind: "run.wait.fired", run: r.run, role: r.role, signal: sub.signal, target: sub.target }, engine.now());
   }
 }
 

@@ -194,7 +194,7 @@ export async function askStep(engine, snap) {
         // nothing twice, even after the wait fired.
         if (!done.has("subscribe")) {
           updateRun(engine.dir, d.run, (cur) => (cur.waitDecisions?.includes(d.id) ? null : {
-            wait: { signal: o.subscribe.signal, target: o.subscribe.target ?? null, since: new Date(now).toISOString(), by: "maintainer", decision: d.id, why: `decision ${d.id}: ${o.label}${d.answer.note ? `; note: ${d.answer.note}` : ""}` },
+            wait: { signal: o.subscribe.signal, target: o.subscribe.target ?? null, since: new Date(now).toISOString(), by: "maintainer", decision: d.id, head: cur.targetHead ?? null, why: `decision ${d.id}: ${o.label}${d.answer.note ? `; note: ${d.answer.note}` : ""}` },
             waitDecisions: [...(cur.waitDecisions ?? []), d.id],
           }), now);
           markStep(engine.dir, d.id, "subscribe", now);
