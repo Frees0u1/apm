@@ -100,7 +100,7 @@ export function computeWatch(engine, snap, now = engine.now()) {
     for (const p of snap.prs) {
       if (ciState(p) !== "red") continue;
       const b = bindings.find((x) => x.pr === p.number);
-      const busy = live.some((r) => r.role === "implementer" && (r.ref?.pr === p.number || (b && r.ref?.issue === b.issue))) || (b && (b.turn || b.inbox?.length));
+      const busy = live.some((r) => r.role === "implementer" && (r.ref?.pr === p.number || (b && r.ref?.issue === b.issue))) || (b && (b.turn || b.wait || b.inbox?.length));
       if (busy) continue;
       add({ key: `ci-red:${p.number}:${p.headRefOid ?? ""}`, kind: "ci-red", issue: b?.issue ?? null, pr: p.number, text: `checks failed on PR #${p.number}'s head ${String(p.headRefOid ?? "").slice(0, 7)} and no implementer turn is running or queued for it`, since: p.headSeenAt ?? null });
     }
