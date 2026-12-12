@@ -115,6 +115,9 @@ export async function pruneCheckouts(engine) {
   const byKey = new Map(all.map((r) => [fileKey(r.run), r]));
   const now = engine.now();
   const removed = [];
+  // A start that failed after its workspace was made has no workspace id on its run: the workspace is found by its
+  // directory instead (listed once, only when a checkout is removed).
+  let listed = null;
   for (const name of names) {
     const r = byKey.get(name);
     if (r && (!TERMINAL_STATES.includes(r.state) || revivable(r, now))) continue;
@@ -129,13 +132,23 @@ export async function pruneCheckouts(engine) {
         continue;
       }
     }
-    removeCheckout(root, path.join(base, name));
+    const target = path.join(base, name);
+    removeCheckout(root, target);
     removed.push(unfileKey(name));
-    const backend = engine.backends?.[r?.backend?.kind];
+    const backend = engine.backends?.[r?.backend?.kind ?? "paseo"];
+    if (typeof backend?.archiveWorkspace !== "function") continue;
+    const ids = new Set();
     const ws = r?.backend?.workspaceId;
-    if (ws && typeof backend?.archiveWorkspace === "function" && !all.some((x) => x.run !== r.run && ownsTarget(x) && x.backend?.workspaceId === ws)) {
+    if (ws && !all.some((x) => x.run !== r.run && ownsTarget(x) && x.backend?.workspaceId === ws)) ids.add(ws);
+    try {
+      listed ??= typeof backend.listWorkspaces === "function" ? await backend.listWorkspaces() : [];
+      for (const w of listed) if (w.directory === target) ids.add(w.id);
+    } catch (e) {
+      ignore("a failed list leaves the workspace to the issue's cleanup", e);
+    }
+    for (const id of ids) {
       try {
-        await backend.archiveWorkspace(ws);
+        await backend.archiveWorkspace(id);
       } catch (e) {
         ignore("a workspace that cannot be archived only stays listed", e);
       }

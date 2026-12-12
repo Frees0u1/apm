@@ -146,6 +146,21 @@ test("checkout: removing a run's checkout archives its Paseo workspace unless a 
   assert.deepEqual(backend.archived, ["ws-1"]);
 });
 
+test("checkout: a run that failed before it recorded a workspace still gets the workspace of its directory archived", async (t) => {
+  const { root, dir } = repo(t);
+  const now = Date.now();
+  const archived = [];
+  runsWithCheckouts(root, dir, now, { done: { state: "recorded" } });
+  const target = checkoutDir(dir, "done");
+  const backend = {
+    kind: "paseo",
+    listWorkspaces: async () => [{ id: "ws-9", directory: target }, { id: "ws-other", directory: "/elsewhere" }],
+    archiveWorkspace: async (id) => archived.push(id),
+  };
+  await pruneCheckouts({ dir, config: { root }, backends: { paseo: backend }, now: () => now });
+  assert.deepEqual(archived, ["ws-9"]);
+});
+
 test("checkout: every start records the fetched default-branch commit in the state directory, for the config's repo layer", (t) => {
   const { root, dir, main, prHead } = repo(t);
   ensureCheckout(root, dir, "v1", { pr: 30, head: prHead });

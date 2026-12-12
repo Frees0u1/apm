@@ -7,7 +7,9 @@
 //   create(spec)             -> { kind, agentId, workspaceId?, cwd? } the handle (cwd: the agent's worktree, where the
 //                               engine reads the outbox, delivery.mjs). spec: { run, title, cwd, worktree?,
 //                               worktreeKey?, provider, model, thinking, mode, prompt, attachments?, outputSchema?,
-//                               labels, metadata, idempotencyKey } (idempotencyKey = run id: a retried create returns the same agent)
+//                               labels, metadata, idempotencyKey, project? } (idempotencyKey = run id: a retried create returns the same agent;
+//                               project: { name, root }, set for a role's own checkout (planner, reviewer, verifier): the backend
+//                               attaches `cwd` to that project as a workspace and never registers it as a project of its own)
 //                               preConfine?: a callback the backend MUST invoke with the agent's worktree directory
 //                               BEFORE the agent starts (the engine passes it on every create; a backend that makes
 //                               the worktree calls it with the directory it just created, a backend that does not
@@ -32,6 +34,8 @@
 //                               of issue N find what lies inside N's paths (its worktrees, its run checkouts, its
 //                               agents' working directories) and remove it.
 //   listProjects?()          -> optional: every project as [{ id, path }].
+//   ensureProject?({ name, root }) -> optional: the id of the project backed by directory `root`, made (and named) when it
+//                               does not exist. Needed for a spec with `project`; create refuses one without it.
 //   deleteProject?(projectId) -> optional: deletes a project and its workspaces (Paseo: DaemonClient.removeProject). Only
 //                               called after the git worktree at the project's path is removed or gone. A backend that
 //                               lacks any of these methods skips that step.
