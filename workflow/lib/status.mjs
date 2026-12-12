@@ -91,7 +91,7 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
 export function summarize(s, { queue = null, paused = [], decisions = [] } = {}) {
   const pausedIssues = new Set(paused.map((p) => p.issue));
   const waiting = new Set(decisions.map((d) => d.ref?.issue).filter(Boolean));
-  const cards = decisions.map((d) => ({ id: d.id, kind: d.kind, issue: d.ref?.issue ?? null, pr: d.ref?.pr ?? null, question: d.question, role: d.context?.role ?? null }));
+  const cards = decisions.map((d) => ({ id: d.id, kind: d.kind, issue: d.ref?.issue ?? null, pr: d.ref?.pr ?? null, question: d.question, role: d.context?.role ?? null, maintainerOnly: Boolean(d.maintainerOnly) }));
   const entries = new Map([...(queue?.prs || []), ...(queue?.holds || [])].map((e) => [e.pr, e]));
   const yours = (p) => {
     // An entry judges only the head it was written for, and an `unknown` one (cut comments) judged nothing.
@@ -117,7 +117,7 @@ export function summarize(s, { queue = null, paused = [], decisions = [] } = {})
   };
 }
 
-export const needsUser = (sum) => sum.awaitingReview.length > 0 || sum.blocked.length > 0 || sum.unanswered.length > 0 || (sum.decisions?.length ?? 0) > 0;
+export const needsUser = (sum) => sum.awaitingReview.length > 0 || sum.blocked.length > 0 || sum.unanswered.length > 0 || Boolean(sum.decisions?.some((d) => d.maintainerOnly));
 
 export function formatSummary(sum) {
   const list = (xs, f) => (xs.length ? xs.map(f).join(", ") : "none");
@@ -126,7 +126,9 @@ export function formatSummary(sum) {
     `Your review  ${list(sum.awaitingReview, (p) => `PR #${p.number}${p.draft ? " (draft)" : ""}`)}`,
     `Blocked      ${list(sum.blocked, (b) => `issue #${b.number}${b.buried ? " (reply may be buried, reread the comments)" : ""}`)}`,
   ];
-  if (sum.decisions?.length) lines.push(`Decisions    ${list(sum.decisions, (d) => `${d.issue ? `issue #${d.issue}` : d.pr ? `PR #${d.pr}` : "-"} ${d.id} (${[d.kind, d.role].filter(Boolean).join(", ")}): ${d.question}`)}`);
+  // Right after To act, so the first lines (the notification preview) name what waits on a decision. One line each:
+  // a report's question may span lines.
+  if (sum.decisions?.length) lines.splice(1, 0, `Decisions    ${list(sum.decisions, (d) => `${d.issue ? `issue #${d.issue}` : d.pr ? `PR #${d.pr}` : "-"} ${d.id} (${[d.kind, d.role].filter(Boolean).join(", ")}): ${String(d.question).replace(/\s+/g, " ").trim()}`)}`);
   if (sum.pausedWork?.length) lines.push(`Paused work  ${list(sum.pausedWork, (p) => `issue #${p.issue}${p.pr ? ` (PR #${p.pr})` : ""} by ${p.by} at ${String(p.at).slice(0, 16)}: ${p.reason}`)}`);
   if (sum.unanswered.length) lines.push(`Unanswered   ${list(sum.unanswered, (u) => `issue #${u.number} (${u.at.slice(0, 16)})`)}`);
   lines.push(`Ready        ${sum.readyQueue}${sum.nextUp[0] ? ` (next: issue #${sum.nextUp[0].number} ${sum.nextUp[0].title})` : ""}`);

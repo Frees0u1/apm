@@ -150,16 +150,19 @@ test("status: an issue that waits on an open decision is listed under it, not as
   assert.deepEqual(before.toAct.map((a) => a.number), [12]);
   assert.deepEqual(before.blocked.map((b) => b.number), [13]);
   assert.ok(needsUser(before));
-  const ask = { id: "d-7", kind: "ask", question: "Rename or keep an alias?", ref: { issue: 12, pr: null }, context: { role: "implementer" } };
+  const ask = { id: "d-7", kind: "ask", question: "Rename or\nkeep an alias?", maintainerOnly: true, ref: { issue: 12, pr: null }, context: { role: "implementer" } };
   const sum = summarize(s, { decisions: [ask] });
   assert.deepEqual(sum.toAct, []);
   assert.deepEqual(sum.blocked.map((b) => b.number), [13]);
   assert.deepEqual(sum.unanswered.map((u) => u.number), [14]);
-  assert.deepEqual(sum.decisions, [{ id: "d-7", kind: "ask", issue: 12, pr: null, question: "Rename or keep an alias?", role: "implementer" }]);
+  assert.deepEqual(sum.decisions, [{ id: "d-7", kind: "ask", issue: 12, pr: null, question: "Rename or\nkeep an alias?", role: "implementer", maintainerOnly: true }]);
+  // One line, right after To act (the notification preview takes the first lines).
+  assert.deepEqual(formatSummary(sum).split("\n").slice(0, 2).map((l) => l.split(" ")[0]), ["To", "Decisions"]);
   assert.match(formatSummary(sum), /Decisions {4}issue #12 d-7 \(ask, implementer\): Rename or keep an alias\?/);
-  // Only the decision waits: needsUser is true for it alone, and without decisions the summary is what it was.
+  // Only a maintainer-only decision waits: needsUser is true for it alone; a stalled card (the overseer's) is not.
   const only = summarize(scanOf({ blocked: [blocked[0]] }), { decisions: [ask] });
   assert.ok(needsUser(only));
+  assert.ok(!needsUser(summarize(scanOf(), { decisions: [{ ...ask, kind: "stalled", maintainerOnly: false }] })));
   assert.deepEqual(summarize(s).decisions, []);
   assert.doesNotMatch(formatSummary(summarize(s)), /Decisions/);
 });

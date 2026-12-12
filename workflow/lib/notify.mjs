@@ -35,7 +35,7 @@ export function report(config, gh, { force = false, dryRun = false, now = Date.n
   if (!lines.length) return null;
   const message = lines.join("\n");
   if (!dryRun) {
-    sendNotify(config, needsUser(sum) ? "APM needs you" : "APM status", message.split("\n").slice(0, 3).join(" / "));
+    sendNotify(config, needsUser(sum) ? "APM needs you" : "APM status", message.split("\n").slice(0, sum.decisions.length ? 4 : 3).join(" / "));
     writeJson(file, { key, at: now, stallAt: stalled ? now : last.stallAt || 0 });
   }
   return message;
