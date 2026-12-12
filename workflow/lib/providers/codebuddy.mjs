@@ -1,4 +1,5 @@
 // CodeBuddy Code: the same tool-rule settings format as Claude Code, in .codebuddy/.
+import path from "node:path";
 import { compileToolRules, TOOL_NAMES, toolRuleFiles, toolRuleGaps, toolRuleProfile, validateToolRules } from "./tool-rules.mjs";
 
 const localProfile = { init: true, binary: "codebuddy", worktreeFile: ".codebuddy/settings.local.json", settingsDir: ".codebuddy", ...toolRuleProfile };
@@ -23,4 +24,15 @@ export default {
   tools: TOOL_NAMES,
   settingsFiles: (root, home) => toolRuleFiles(localProfile, root, home),
   headlessGaps: (read, root, local, env) => toolRuleGaps(localProfile, read, root, local, env),
+  mcp: {
+    format: "jsonc",
+    serversKey: "mcpServers",
+    localProjects: true,
+    userFiles: (env, home) => [path.join(home, ".codebuddy", ".mcp.json"), path.join(home, ".codebuddy", "mcp.json"), path.join(home, ".codebuddy.json")],
+    projectFiles: (repoPath) => [path.join(repoPath, ".mcp.json"), path.join(repoPath, "mcp.json")],
+    envAuth: null,
+    credentialAuth: null,
+    probe: null,
+    unknownDetail: "CodeBuddy keeps live OAuth state in-session; not readable without an agent",
+  },
 };
