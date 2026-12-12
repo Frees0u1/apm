@@ -735,7 +735,6 @@ function RequestRowCard(p: {
         </View>
       ) : null}
       {line}
-      {r.leftover ? <Text selectable style={{ fontSize: 12, color: c.foregroundMuted }}>Left: {r.leftover}</Text> : null}
       {actions.some(Boolean) ? <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" }}>{actions}</View> : null}
     </View>
   );

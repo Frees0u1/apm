@@ -100,8 +100,7 @@ try {
         }
         await page.getByLabel("Settings pane").getByRole("tab", { name: SETTINGS[view], exact: true }).click({ timeout: 3000 }).catch(() => {});
       } else await page.getByText(LABEL[view], { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
-      // --open takes one label, or several joined by ";" clicked in order (a button, then one inside what it opened).
-      if (openText) for (const label of openText.split(";")) { await page.getByLabel(label).first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
+      if (openText) { await page.getByLabel(openText).first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
       await page.waitForTimeout(600);
       const file = path.join(out, `${[scenario, view].filter(Boolean).join("-")}-${size}-${theme}${openText ? "-open" : ""}.png`);
       await page.screenshot({ path: file });

@@ -6,4 +6,4 @@ export declare const paseoHome: (env?: NodeJS.ProcessEnv) => string;
 export declare const paseoUrl: (env?: NodeJS.ProcessEnv) => string;
 export declare function readCredential(home?: string): string | undefined;
 export type PaseoSdk = { DaemonClient: new (config: ConstructorParameters<typeof DaemonClient>[0]) => { connect(): Promise<void>; close(): Promise<void> }; createPaseoApi(client: Parameters<typeof createPaseoApi>[0]): PaseoApi };
-export declare function connectPaseo(sdk: PaseoSdk, opts?: { env?: NodeJS.ProcessEnv; clientId?: string; reconnect?: boolean }): Promise<{ api: PaseoApi; client: Pick<DaemonClient, "listProjects" | "removeProject">; close(): Promise<void> }>;
+export declare function connectPaseo(sdk: PaseoSdk, opts?: { env?: NodeJS.ProcessEnv; clientId?: string; reconnect?: boolean }): Promise<{ api: PaseoApi; close(): Promise<void> }>;

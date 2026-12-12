@@ -9,7 +9,6 @@ import {
   type Answer, type IssueCard, type RequestImage, type RequestRow, type Settings, type Workflow,
 } from "../shared/contracts.ts";
 import type { RepoFormats } from "./formats.ts";
-import { createReleases } from "./intake-release.ts";
 
 type Api = Pick<PaseoApi, "agents" | "providers">;
 type Entry = Awaited<ReturnType<PaseoAgentHandle["timeline"]["refetch"]>>["entries"][number];
@@ -23,15 +22,12 @@ export type IntakeDeps = {
   workflow(repo: string): Promise<Workflow>;
   formats(repo: string): Promise<RepoFormats>;
   notify(n: Notice): Promise<unknown>;
-  // Makes the empty scratch directory for a request and returns its path (~/.cache/apm/requests/<id>).
-  scratch(id: string): Promise<string>;
-  // Ends a request's session for good: archives its Paseo workspaces, deletes its Paseo projects, removes its scratch
-  // directory and images. Returns what could not be removed, with the reason; [] when nothing is left.
-  release?(id: string): Promise<string[]>;
-  // Releases what no live request claims under the requests directory (leftovers of earlier sessions). live: request ids
-  // to keep; busy: directories of agents still running. Returns what is left per id; throws when Paseo cannot be read.
-  sweep?(live: (id: string) => boolean, busy: string[]): Promise<Map<string, string[]>>;
-  // A request's images, kept outside its scratch directory so Retry passes them to the next agent; [] when it has none.
+  // The empty directory every request agent starts in (~/.cache/apm/requests), made if missing. It is one directory
+  // for all requests, so Paseo registers one project for them, not one per request.
+  scratch(): Promise<string>;
+  // Removes the request's images once the request has left the list.
+  discard?(id: string): Promise<void>;
+  // A request's images, kept outside the scratch directory so Retry passes them to the next agent; [] when it has none.
   saveImages(id: string, images: RequestImage[]): Promise<void>;
   loadImages(id: string): Promise<RequestImage[]>;
   // Removes them once the issue is filed: later changes go to the same agent, which already holds them.
@@ -85,11 +81,6 @@ export function createIntake(deps: IntakeDeps) {
   let reconciling: Promise<void> | null = null;
   const log = (m: string) => deps.log?.(`[apm requests] ${m}`);
   const iso = () => new Date(deps.now()).toISOString();
-  const releases = createReleases(deps, log, (id, text) => {
-    const row = rows.get(id);
-    if (row) { rows.set(id, { ...row, leftover: text }); publish(); }
-  });
-  const release = releases.release;
 
   function hold(id: string, work: () => Promise<void>): Promise<void> {
     const prev = inflight.get(id) ?? Promise.resolve();
@@ -131,7 +122,6 @@ export function createIntake(deps: IntakeDeps) {
       similar: meta.similar ?? [],
       error: meta.failed ?? meta.fileError ?? meta.reviseError ?? null,
       retry: meta.failed ? "agent" : meta.fileError ? "github" : null,
-      leftover: releases.leftOf(meta.id),
       updatedAt: extra.updatedAt ?? iso(),
     });
     publish();
@@ -208,7 +198,7 @@ export function createIntake(deps: IntakeDeps) {
     const allowed = workflow.labels.filter((l) => SUGGESTED_GROUPS.includes(l.group));
     const images = await deps.loadImages(meta.id);
     const prompt = draftPrompt({ repo: meta.repo, text: meta.text, formats: formats.formats, labels: workflow.labels, intake: workflow.intake, images: images.length });
-    const cwd = await deps.scratch(meta.id);
+    const cwd = await deps.scratch();
     const handle = await api.agents.create({
       idempotencyKey: `${meta.id}:${meta.attempt}`,
       config: { provider: `${current}/${model}`, modeId: mode },
@@ -307,7 +297,7 @@ export function createIntake(deps: IntakeDeps) {
         delete meta.reviseError;
         await save(h, meta);
         await h.archive().catch((e) => log(`archive: ${(e as Error).message}`));
-        await release(meta.id);
+        await deps.discard?.(meta.id).catch((e) => log(`discard: ${(e as Error).message}`));
         setRow(meta, h.id, { archived: true });
         await note(h, meta, "Draft discarded; nothing was filed.");
         return;
@@ -465,7 +455,6 @@ export function createIntake(deps: IntakeDeps) {
     if (issue.state === "closed" || state !== meta.state) {
       await note(h, meta, `#${meta.filed} is ${issue.state === "closed" ? "closed" : state ? `in ${state}` : "out of its start state"} now; change it on GitHub.`);
       try { await h.archive(); } catch (e) { log(`archive: ${(e as Error).message}`); }
-      await release(meta.id);
       setRow(meta, h.id, { archived: true });
       return;
     }
@@ -536,15 +525,11 @@ export function createIntake(deps: IntakeDeps) {
     const { repos } = await deps.settings();
     const now = deps.now();
     const seen = new Set<string>();
-    // Requests the sweep must leave alone; it runs only when every repository's agents were listed.
-    const keep = new Set<string>();
-    let listed = true;
     for (const repo of repos) {
       let agents: PaseoAgent[];
       try {
         agents = await agentsOf(api, repo);
       } catch (e) {
-        listed = false;
         log(`list ${repo}: ${(e as Error).message}`);
         // Keep what the list showed for this repository until a listing works again.
         for (const r of rows.values()) if (r.repo.toLowerCase() === repo.toLowerCase()) seen.add(r.id);
@@ -566,27 +551,9 @@ export function createIntake(deps: IntakeDeps) {
         if (!active && now - last > REQUEST_TTL_MS) {
           // Filed rows go after a day, and the agent with them.
           if (!agent.archivedAt) await api.agents.ref(agent).archive().catch(() => {});
-          if (!releases.done(meta.id) && !inflight.has(meta.id)) {
-            void hold(meta.id, async () => {
-              // A Retry or Confirm queued since the listing may have made the request live again: release only one nothing touched.
-              const current = rows.get(meta.id)?.agentId;
-              if (current && current !== agent.id) return;
-              const got = await fresh(api, agent.id).catch(() => null);
-              if (!got?.meta || got.meta.filing || got.meta.drafting || !!got.meta.filed !== !!meta.filed) return;
-              await release(meta.id);
-              // The row ages out with the request unless something is left (the reconcile that queued this kept it for now).
-              if (!releases.leftOf(meta.id) && rows.delete(meta.id)) publish();
-            });
-          }
-          if (releases.leftOf(meta.id)) {
-            // Kept on the list, with what is left, until a later reconcile removes it.
-            seen.add(meta.id);
-            if (!inflight.has(meta.id)) setRow(meta, agent.id, { archived: true, updatedAt: agent.updatedAt });
-          }
+          await deps.discard?.(meta.id).catch(() => {});
           continue;
         }
-        // An archived agent keeps its folder only while its request waits for Retry.
-        if (!agent.archivedAt || meta.failed) keep.add(meta.id);
         seen.add(meta.id);
         if (!inflight.has(meta.id)) setRow(meta, agent.id, { archived: !!agent.archivedAt, updatedAt: agent.updatedAt });
         if (inflight.has(meta.id) || meta.failed || meta.closed || agent.archivedAt) continue;
@@ -627,11 +594,6 @@ export function createIntake(deps: IntakeDeps) {
       }
     }
     for (const id of [...rows.keys()]) if (!seen.has(id) && !inflight.has(id)) rows.delete(id);
-    if (listed) await releases.sweep(api, (id) => {
-      // A request that started or failed after the listing has a row but is not in keep: its folder stays.
-      const row = rows.get(id);
-      return keep.has(id) || inflight.has(id) || (!!row && (!row.archived || row.status === "failed"));
-    });
     const liveKeys = new Set([...rows.values()].filter((r) => r.number != null).map((r) => issueKey(r.repo, r.number!)));
     for (const key of [...synced.keys()]) {
       if (!liveKeys.has(key)) {
@@ -760,7 +722,7 @@ export function createIntake(deps: IntakeDeps) {
           h = await start(api, meta);
         } catch (e) {
           // No agent holds this request, so nothing would ever remove its images; a resend brings them again.
-          await release(meta.id);
+          await deps.discard?.(meta.id).catch(() => {});
           return refused(e);
         }
         started();
@@ -847,10 +809,8 @@ export function createIntake(deps: IntakeDeps) {
       const row = rowOf(id);
       if (row.number) throw new Error("This request is already filed; use Close instead");
       await hold(id, async () => {
-        // A Retry queued before this discard may have started a newer attempt: the discard ends that one.
-        const agentId = rows.get(id)?.agentId ?? row.agentId;
-        if (agentId) {
-          const { h, meta } = await fresh(api, agentId);
+        if (row.agentId) {
+          const { h, meta } = await fresh(api, row.agentId);
           if (meta) {
             if (meta.filed) throw new Error("This request is already filed; use Close instead");
             meta.closed = true;
@@ -863,7 +823,7 @@ export function createIntake(deps: IntakeDeps) {
             setRow(meta, h.id, { archived: true });
           }
         }
-        await release(id);
+        await deps.discard?.(id).catch((e) => log(`discard: ${(e as Error).message}`));
       });
     },
 
@@ -888,12 +848,7 @@ export function createIntake(deps: IntakeDeps) {
           }
           return fail(null, next, (e as Error).message);
         }
-        // Read the request again when its turn comes: a discard queued in between must stand.
-        void hold(id, async () => {
-          const got = await fresh(api, h.id);
-          if (!got.meta || got.meta.closed || got.h.archivedAt) return;
-          await guarded(got.h, got.meta, () => follow(got.h, got.meta!, FILING_TIMEOUT_MS))();
-        });
+        void hold(id, guarded(h, next, () => follow(h, next, FILING_TIMEOUT_MS)));
       });
     },
 
@@ -923,7 +878,6 @@ export function createIntake(deps: IntakeDeps) {
         meta.closed = true;
         await save(h, meta);
         await h.archive().catch((e) => log(`archive: ${(e as Error).message}`));
-        await release(meta.id);
         setRow(meta, h.id, { archived: true });
       });
       if (refused) throw new Error(refused);

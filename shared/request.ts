@@ -299,8 +299,6 @@ export const requestRowSchema = z.object({
   error: z.string().nullable(),
   // agent: Retry starts a new agent; github: Retry files the stored draft again.
   retry: z.enum(["agent", "github"]).nullable(),
-  // What the cleanup of the ended session could not remove (a Paseo project, workspace or folder) and why; retried by every reconcile.
-  leftover: z.string().nullable().default(null),
   updatedAt: z.string(),
 });
 export type RequestRow = z.infer<typeof requestRowSchema>;
