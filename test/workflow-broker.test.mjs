@@ -1301,7 +1301,7 @@ test("broker: a loop over $(ls) of a readable directory and case ... esac are ju
   const state = "/home/u/.local/state/apm/o-r";
   const c = { ...ctx, home: "/h", state, kit: ["/h/.claude/skills"] };
   const decision = (cmd, role = "overseer") => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), grants: [], request: bash(cmd), ctx: { ...c, unattended: false } });
-  const readable = (p) => { const f = path.resolve(c.worktree, p); return f === c.worktree || f.startsWith(`${c.worktree}/`) || f.startsWith(`${state}/`); };
+  const readable = (p) => { const f = path.resolve(c.worktree, p); return f === path.dirname(c.worktree) || f === c.worktree || f.startsWith(`${c.worktree}/`) || f === state || f.startsWith(`${state}/`); };
   const x = (cmd, o = { readable }) => expandLoop(cmd, c, o);
   const issue = `cd ${state}/runs && for f in $(ls -t | head -40); do s=$(grep -oE '"state": ?"[a-z_]+"' $f | head -1); case "$s" in *running*|*waiting*) echo "$f $s";; esac; done`;
   // AC-1: the overseer's line is approved by a named rule.
@@ -1324,9 +1324,21 @@ test("broker: a loop over $(ls) of a readable directory and case ... esac are ju
   // The implementer reads its own worktree: a worktree listing and a case are reads, and what the loop cannot show is not.
   for (const cmd of ['for f in $(ls); do cat "$f"; done', "for f in $(ls -t .apm | head -3); do wc -l $f; done", 'case "$x" in a|b) echo a;; *) cat README.md;; esac']) assert.equal(decision(cmd, "implementer").decision, "approve", cmd);
   for (const cmd of ["for f in $(ls); do cp $f /etc/x; done", "for f in $(ls); do rg x $f; done", 'for f in $(ls); do cp "$f" .apm/tmp/x; done', 'for f in $(ls); do echo "$f" | xargs rm; done']) assert.notEqual(decision(cmd, "implementer").decision, "approve", cmd);
+  // `$NAME` is a word of its own: text glued to it would make the written-out path mean something else to the shell.
+  for (const cmd of ["for f in $(ls); do echo x >> ../../../$f/u/.zshrc; done", "for f in $(ls); do cat ../../$f/passwd; done", 'for f in $(ls); do cat "../../$f/passwd"; done',
+    'for f in $(ls); do cat "$f"/x; done', 'for f in $(ls); do cat "a"$f; done', "for f in $(ls); do cat ${f}x; done"]) {
+    assert.equal(x(cmd), null, cmd);
+    assert.notEqual(decision(cmd, "implementer").decision, "approve", cmd);
+  }
+  assert.notEqual(x('for f in $(ls); do cat "$f" "x $f y"; done'), null);
+  // An unquoted `$NAME` may be split into `..`: the parent of the directory must be readable too.
+  const noParent = (p) => readable(p) && path.resolve(c.worktree, p) !== path.dirname(c.worktree);
+  assert.equal(expandLoop("for f in $(ls); do grep -r T $f; done", c, { readable: noParent }), null);
+  assert.equal(expandLoop('for f in $(ls); do grep T "$f"; done', c, { readable: noParent }), `ls\ngrep T "${c.worktree}/ls-item"`);
+  assert.notEqual(x("for f in $(ls); do grep T $f; done"), null);
   // The literal loops and an ls loop nest in either order.
   assert.equal(x("for a in 1 2; do for f in $(ls); do cat $f; done; done"), `ls\ncat ${c.worktree}/ls-item\nls\ncat ${c.worktree}/ls-item`);
-  assert.equal(x("for f in $(ls); do for a in 1 2; do cat $f$a; done; done"), `ls\ncat ${c.worktree}/ls-item1\ncat ${c.worktree}/ls-item2`);
+  assert.equal(x("for f in $(ls); do for a in 1 2; do cat $f $a; done; done"), `ls\ncat ${c.worktree}/ls-item 1\ncat ${c.worktree}/ls-item 2`);
   const words = (n) => Array.from({ length: n }, (_, i) => `w${i}`).join(" ");
   assert.notEqual(x(`for a in ${words(40)}; do for f in $(ls); do cat $f; done; done`), null);
   assert.equal(x(`for a in ${words(21)}; do for b in 1 2; do for f in $(ls); do cat $f; done; done; done`), null);

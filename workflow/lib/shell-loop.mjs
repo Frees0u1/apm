@@ -43,7 +43,17 @@ const readOnlyPrograms = (cmd) => {
   const tree = parseCommand(cmd);
   return !!tree && simples(tree).every((s) => (!s.hasSubstitution || s.subsReadable) && (!s.words.length || LIST_PROGRAMS.has(s.words[0])) && s.subs.every((sub) => readOnlyPrograms(sub.text)));
 };
-const refsName = (cmd, name) => new RegExp(`\\$\\{${name}\\}|\\$${name}(?![A-Za-z0-9_])`).test(cmd);
+// The references to `$NAME` in a command: { at, quoted, whole }. `whole`: a word of its own, not glued to other text
+// (`../$f/x` would make the written-out path `<dir>/ls-item` normalize somewhere the shell does not go).
+const refsOf = (cmd, name) => [...cmd.matchAll(new RegExp(`\\$\\{${name}\\}|\\$${name}(?![A-Za-z0-9_])`, "g"))].map((m) => {
+  const quoted = quoteAt(cmd, m.index) === "double";
+  const prev = cmd[m.index - 1];
+  const next = cmd[m.index + m[0].length];
+  const before = prev === undefined || /\s/.test(prev) || (prev === '"' && quoted && quoteAt(cmd, m.index - 1) !== "double");
+  const end = m.index + m[0].length;
+  const after = next === undefined || /[\s;]/.test(next) || (next === '"' && quoted && (cmd[end + 1] === undefined || /[\s;]/.test(cmd[end + 1])));
+  return { quoted, whole: before && after };
+});
 const cmdsOf = (items) => items.flatMap((it) => ("cmd" in it ? [it.cmd] : it.arms ? it.arms.flatMap(cmdsOf) : cmdsOf(it.body)));
 // Shell keywords: one standing alone as a word of a plain command (`a || for ...`, `while`, `if`) is a construct this
 // unroller does not read.
@@ -201,9 +211,14 @@ export function expandLoop(command, ctx = {}, opts = {}) {
   };
   // Every program of the body must be a read-only one when the body uses `$NAME` at all: quotes keep a name that looks
   // like an option (`--target-directory=/etc`) from splitting, not from being an option.
-  const limitBody = (name, body) => {
+  // Every reference is a word of its own. An unquoted one is split at spaces and globbed, so a listed name such as
+  // `a .. b` makes it `..`: the parent of the loop's directory must be readable too.
+  const limitBody = (name, body, dir) => {
     const cmds = cmdsOf(body);
-    if (cmds.some((c) => refsName(c, name)) && !cmds.every(readOnlyPrograms)) fail();
+    const refs = cmds.flatMap((c) => refsOf(c, name));
+    if (!refs.length) return;
+    if (!refs.every((r) => r.whole) || !cmds.every(readOnlyPrograms)) fail();
+    if (refs.some((r) => !r.quoted) && !opts.readable(path.dirname(dir))) fail();
   };
   // The commands and loops up to the `done` of the loop being read (or the end of the text at the top level).
   const parse = (inLoop) => {
@@ -227,6 +242,7 @@ export function expandLoop(command, ctx = {}, opts = {}) {
         if (!m || segs[pos].sep !== ";") fail();
         let words;
         let lsLine = null;
+        const cwdAtLoop = cwd;
         if (ls) {
           const listed = ls[3] ? dirOf(ls[3]) : cwd;
           if (!cwd || !listed || !opts.readable?.(cwd) || !opts.readable(listed)) fail();
@@ -243,7 +259,7 @@ export function expandLoop(command, ctx = {}, opts = {}) {
         if (rest) segs[pos] = { ...doSeg, text: rest }; else pos++;
         loops++;
         const body = parse(true);
-        if (ls) limitBody(m[1], body);
+        if (ls) limitBody(m[1], body, cwdAtLoop);
         items.push({ name: m[1], words, body, lsLine });
         continue;
       }
