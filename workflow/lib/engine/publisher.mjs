@@ -182,7 +182,7 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
           }
           // A paused issue stays Blocked until `work resume` (work.mjs).
           if (i?.state === "open" && (i.labels || []).some((l) => (l.name ?? l) === "Blocked") && !pausedWork(store).some((p) => p.issue === issue)) {
-            g.setState(issue, STATES, "PendingPick");
+            g.setState(issue, STATES, "PendingPick"); // lifecycle: planner-unblock
             out.state = "PendingPick";
           }
           if (i?.state === "open" && isSplit(planned.plan, config)) {
@@ -200,7 +200,7 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
             // The state it had before: answering the report's ask card restores it (asks.mjs).
             out.priorState = STATES.find((s) => labelsOf(i).includes(s)) ?? null;
             out.engineBlocked = true;
-            g.setState(issue, STATES, "Blocked");
+            g.setState(issue, STATES, "Blocked"); // lifecycle: report-block
             out.state = "Blocked";
             // Mark the Blocked period the engine opened, so the audit's quota restore can tell it from a
             // maintainer's block and does not treat its own marker as a reason to keep the label.

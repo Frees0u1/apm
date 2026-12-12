@@ -24,7 +24,8 @@
     "test": "node --experimental-strip-types --import ./test/setup.mjs --test test/*.test.ts test/*.test.mjs",
     "lint:skills": "node bin/apm-flow.mjs lint",
     "lint": "eslint .",
-    "screenshots": "node scripts/screenshots/run.mjs"
+    "screenshots": "node scripts/screenshots/run.mjs",
+    "state-chart": "node scripts/state-chart.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

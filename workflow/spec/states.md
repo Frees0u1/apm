@@ -38,9 +38,23 @@ stateDiagram-v2
   PendingPick --> Blocked: missing input found before starting
   Blocked --> Working: reply after an agent got stuck (resume the phase)
   Blocked --> Working: reply to a manual block (the engine starts the next phase)
+  [*] --> PendingPick: the board marks an issue with no state ready
+  Blocked --> Backlog: answered ask, back to the prior state
+  Blocked --> PendingPick: answered ask, or planned again
+  Blocked --> PendingDesign: answered ask or quota block lifted, draft PR open
+  Blocked --> PendingReview: answered ask, quota block lifted, or work resumed
+  Working --> Triage: dropped (a drop answer, /reject)
+  Blocked --> Triage: dropped
   PendingReview --> [*]: approved, merged, verified, closed
   Triage --> [*]: recovered, closed
+  Backlog --> [*]: closed (work close)
+  PendingPick --> [*]: closed (work close)
+  Working --> [*]: closed (work close, hand-back done)
+  PendingDesign --> [*]: closed (work close)
+  Blocked --> [*]: closed (work close, tracker closed)
 ```
+
+The test `test/lifecycle.test.ts` keeps this diagram and the code in step: every move the board, engine or CLI makes is an edge here (or one of the board's three extra steps below), and every edge here is a move the code makes. `npm run state-chart` draws both sides with each edge marked.
 
 | Change | Who | How |
 |---|---|---|

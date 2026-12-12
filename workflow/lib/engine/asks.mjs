@@ -181,7 +181,7 @@ export async function askStep(engine, snap) {
         // A card for a Blocked nobody recorded (blocked.mjs) lifts it on any answer: the maintainer chose to.
         if (i?.state === "open" && blocked && !paused && (ctx.unexplained === true || engineBlocked(d, gh.issueItems(where)))) {
           const prior = STATES.includes(ctx.priorState) && ctx.priorState !== "Blocked" ? ctx.priorState : null;
-          gh.setState(where, STATES, prior ?? (onPr ? "PendingReview" : engine.config?.board?.unblockTo ?? "PendingPick"));
+          gh.setState(where, STATES, prior ?? (onPr ? "PendingReview" : engine.config?.board?.unblockTo ?? "PendingPick")); // lifecycle: ask-restore
         }
         markStep(engine.dir, d.id, "unblock", now);
       }
