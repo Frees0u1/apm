@@ -12,7 +12,8 @@ import { allParticipatingTargets, parseTarget } from "../providers.mjs";
 import { capacityFor } from "./admit.mjs";
 import { handoffTargets } from "./control.mjs";
 import { openDecisions } from "./decisions.mjs";
-import { readMergeQueue, recentMerges } from "./merge.mjs";
+import { readMerges } from "./merge.mjs";
+import { readMergeQueue, recentMerges } from "./merge-queue.mjs";
 import { readStalls } from "./stalls.mjs";
 import { readNarrative, readWatch, reportRates } from "./watch.mjs";
 import { pendingReviewJobs } from "./delivery.mjs";
@@ -132,7 +133,7 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
   const permissions = pendingPermissions(runs, lock);
 
   // A PR whose verifier job waits in the queue (a quota pause, no free slot) stays listed, with why it waits.
-  const noVerdict = pendingReviewJobs({ config, gh: null }, snap, runs, []).map((j) => {
+  const noVerdict = pendingReviewJobs({ config, gh: null, merges: readMerges(dir) }, snap, runs, []).map((j) => {
     const pr = snap?.prs?.find((p) => p.number === j.pr);
     // The reviewer gate holds the verifier first; else the verifier's own admission refusal. selfClearing: only a quota
     // pause or a pause with an end time holds it, so it is no card for the maintainer.

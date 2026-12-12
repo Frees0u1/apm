@@ -39,13 +39,14 @@ import { confineWorktree, launchChanged } from "./confine.mjs";
 import { evidenceText } from "./evidence.mjs";
 import { collect, excludeOutbox, heldRun, pendingReviewJobs, startHold, stopRedVerifiers, verifierTimeouts } from "./delivery.mjs";
 import { answeredDecisions } from "./decisions.mjs";
-import { mergeStep, recordMergeQueue, retireBinding, trackerSweep } from "./merge.mjs";
+import { mergeStep, retireBinding, trackerSweep } from "./merge.mjs";
+import { recordMergeQueue } from "./merge-queue.mjs";
 import { cleanClosedIssues, readIssue } from "./cleanup.mjs";
 import { planJobs, sizeFromPlans } from "./planning.mjs";
 import { reviewStep } from "./reviews.mjs";
 import { applyDecision, openStallDecisions } from "./stalled.mjs";
 import { recordStall } from "./stalls.mjs";
-import { stallRecheck, stallReplies } from "./stall-lift.mjs";
+import { stallRecheck, stallReplies, waitStep } from "./stall-lift.mjs";
 import { isSplit, planState } from "../plan.mjs";
 import { briefOverseer, brokerOverseer, findOverseer } from "./overseer.mjs";
 import { updateWatch } from "./watch.mjs";
@@ -845,7 +846,7 @@ async function dispatchTurns(engine, snap, out, extra, open) {
       if (!turnOver(r)) continue;
       b = endTurn(engine.dir, b.issue, b.turn.run, r?.result?.status ?? r?.state ?? "missing", now) ?? b;
     }
-    if (b.stall || b.paused || !b.inbox.length) continue;
+    if (b.stall || b.paused || b.wait || !b.inbox.length) continue;
     if (snap && !snap.issues.some((i) => i.number === b.issue)) continue; // closed: stopClosedWork unbinds it
     const prObj = snap ? snap.prs.find((p) => (b.pr && p.number === b.pr) || (prefix && issueFromBranch(prefix, p.headRefName) === b.issue)) ?? null : undefined;
     const head = prObj?.headRefOid ?? null;
@@ -1130,14 +1131,14 @@ async function tickOnce(engine) {
   result.manualStopped = await step("manual-work", () => stopManualWork(engine, snap, listRuns(engine.dir)), []);
   // 3. Route.
   const routed = await step("route", () => route(engine, listRuns(engine.dir)), { routed: [], jobs: [], signals: [] });
-  // A red CI on a bound PR's head: a ci-fix event for its implementer.
+  // A bound PR's red CI is a ci-fix event for its implementer; one that conflicts with the default branch (it gets no CI) is a sync-main event.
   result.ciRed = await step("ci-red", () => ciRedEvents(engine, snap), []);
-  // A bound PR that conflicts with the default branch gets no CI: a sync-main event for its implementer.
   result.conflicts = await step("conflict", () => conflictEvents(engine, snap), []);
   // A maintainer's reply on a stalled issue or its PR: the maintainer's event that lifts the stall.
   result.stallReplies = await step("stall-replies", () => stallReplies(engine, snap), []);
-  // A stall whose cause is gone (a worktree back on its branch) lifts itself; the waiting turn goes to the same session.
+  // A stall whose cause is gone lifts itself (the waiting turn goes to the same session); a wait that holds resumes its implementer.
   result.stallsResolved = await step("stall-recheck", () => stallRecheck(engine), []);
+  result.waitsResumed = rateLimited ? [] : await step("waits", () => waitStep(engine, snap), []);
   result.routed = routed.routed;
   // The engine merge (merge.mjs): an approved, verified, green head merges; a refusal goes to its implementer. Not while rate limited.
   const mergeItems = new Map();
@@ -1145,8 +1146,7 @@ async function tickOnce(engine) {
   result.trackersClosed = rateLimited ? [] : await step("trackers", () => trackerSweep(engine, snap), []); // merge.mjs
   // The merge queue record, on every path (paused, a finished cleanup and rate limited included); a dry run writes nothing.
   if (!engine.dryRun) {
-    const queue = await step("merge-queue", () => recordMergeQueue(engine, snap, { outcomes: result.merged, items: mergeItems, paused: rateLimited ? `GitHub rate limited until ${rateLimitBackoff?.until}` : null, now: engine.now() }), null);
-    result.mergeQueue = queue ? queue.prs.length : null;
+    result.mergeQueue = (await step("merge-queue", () => recordMergeQueue(engine, snap, { outcomes: result.merged, items: mergeItems, paused: rateLimited ? `GitHub rate limited until ${rateLimitBackoff?.until}` : null, now: engine.now() }), null))?.prs.length ?? null;
   }
   // Work the maintainer gave up (a `drop` answer, drop.mjs): runs cancelled, agents archived, PR closed, issue to Triage.
   result.givenUp = rateLimited ? [] : await step("drop", () => dropStep(engine, snap), []);

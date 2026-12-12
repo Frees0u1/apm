@@ -98,6 +98,10 @@ const REVIVABLE_MS = 24 * 60 * 60_000;
 const revivable = (r, now) => ["failed", "no_report"].includes(r.state) && hasHandle(r.backend) && !r.quotaReconciledAt && (r.quotaChecks ?? 0) < 2
   && !(now - Date.parse(r.times?.ended ?? r.times?.updated ?? "") > REVIVABLE_MS);
 
+// Whether a run still keeps its checkout: it still owns work (its state is not final) or it is revivable. Shared with the
+// orphans scan, so the two never disagree about what is left behind.
+export const holdsCheckout = (r, now) => !TERMINAL_STATES.includes(r.state) || revivable(r, now);
+
 // Removes the checkout of every run that is over (terminal, and not still revivable) and every one no run record names
 // (left by a crashed engine); one of an issue's run with changes or its own commits stays for the issue's cleanup. A run that is running, suspended, ended, reported or published keeps its checkout: its
 // outbox is read there until the report is recorded. The Paseo workspace a removed run's agent got for its checkout is
@@ -120,7 +124,7 @@ export async function pruneCheckouts(engine) {
   let listed = null;
   for (const name of names) {
     const r = byKey.get(name);
-    if (r && (!TERMINAL_STATES.includes(r.state) || revivable(r, now))) continue;
+    if (r && holdsCheckout(r, now)) continue;
     // A finished issue's run keeps a checkout that holds changes or commits of its own: the issue's cleanup decides
     // (cleanup.mjs) and names it on the board when it must stay. A state git cannot read is kept the same way.
     if (r?.ref?.issue) {
