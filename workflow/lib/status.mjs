@@ -60,7 +60,7 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
   let defaultBranch;
   const prs = rawPrs
     // A PR still labeled Working is the agent's (e.g. being revised), not yet the maintainer's to review.
-    .map((pr) => ({ number: pr.number, title: pr.title, isDraft: pr.isDraft, author: pr.author?.login || "", headSha: pr.headRefOid || null, headBranch: pr.headRefName, baseBranch: pr.baseRefName, crossRepository: pr.isCrossRepository, reviewDecision: pr.reviewDecision, issue: issueFromBranch(config.branchPrefix, pr.headRefName), working: (pr.labels || []).some((l) => l.name === "Working"), manual: hasManualLabel(pr), checks: pr.statusCheckRollup || [], conflicting: pr.mergeable === "CONFLICTING" }))
+    .map((pr) => ({ number: pr.number, title: pr.title, isDraft: pr.isDraft, author: pr.author?.login || "", headSha: pr.headRefOid || null, headBranch: pr.headRefName, baseBranch: pr.baseRefName, crossRepository: pr.isCrossRepository, reviewDecision: pr.reviewDecision, issue: issueFromBranch(config.branchPrefix, pr.headRefName), working: (pr.labels || []).some((l) => l.name === "Working"), manual: hasManualLabel(pr), checks: { statusCheckRollup: pr.statusCheckRollup || [], checkState: pr.checkState ?? null }, conflicting: pr.mergeable === "CONFLICTING" }))
     .filter((pr) => !pr.manual && !(pr.issue != null && manualIssues.has(pr.issue)))
     .filter((pr) => pr.issue || (pr.crossRepository === false && !pr.isDraft && !pr.working &&
       pr.reviewDecision !== "CHANGES_REQUESTED" && pr.headSha && pr.headBranch && pr.headBranch !== "main" &&
@@ -71,7 +71,7 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
       const headAt = isMaintainer(pr.author, config.maintainers) ? gh.headAt(pr.number) : null;
       const phased = byTime(items).filter((i) => phaseOf(i.body));
       const { checks, ...rest } = pr;
-      return { ...rest, signal: prSignal(items, { ...pr, headAt }, opts), phase: phased.length ? phaseOf(phased.at(-1).body) : null, verdict: verifiedFor(items, pr.headSha, config), ci: ciState({ statusCheckRollup: checks }) };
+      return { ...rest, signal: prSignal(items, { ...pr, headAt }, opts), phase: phased.length ? phaseOf(phased.at(-1).body) : null, verdict: verifiedFor(items, pr.headSha, config), ci: ciState(checks) };
     })
     .filter((pr) => pr.issue || pr.signal?.action === "approve");
   const prByIssue = new Map(prs.filter((p) => p.issue).map((p) => [p.issue, p]));
