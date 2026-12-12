@@ -11,24 +11,29 @@ export const inside = (file, dir) => {
 // A glob with a path component that starts with `.` and holds a glob character can match `..`.
 export const dotGlob = (w) => w.split("/").some((c) => c.startsWith(".") && /[*?[]/.test(c));
 
-// Whether the character at `at` of a shell text lies inside double quotes (single quotes and escapes respected; the text of
-// a `$(..)` starts unquoted again, even inside double quotes).
-export function inDoubleQuotes(text, at) {
+// How the character at `at` of a shell text is quoted: "single", "double" or "" (single quotes and escapes respected; the
+// text of a `$(..)` starts unquoted again, even inside double quotes).
+function quoteAt(text, at) {
   let dq = false;
   const subs = []; // one entry per open `$(`: the enclosing quote state and the paren depth
   for (let i = 0; i < at; i++) {
     const c = text[i];
     if (c === "\\") i++;
-    else if (!dq && c === "'") { i = text.indexOf("'", i + 1); if (i < 0) return false; }
+    else if (!dq && c === "'") { const end = text.indexOf("'", i + 1); if (end < 0 || end >= at) return end < 0 ? "" : "single"; i = end; }
     else if (c === "$" && text[i + 1] === "(") { subs.push({ dq, depth: 0 }); dq = false; i++; }
     else if (c === '"') dq = !dq;
     else if (subs.length && !dq && c === "(") subs.at(-1).depth++;
     else if (subs.length && !dq && c === ")") { if (subs.at(-1).depth === 0) dq = subs.pop().dq; else subs.at(-1).depth--; }
   }
-  return dq;
+  return dq ? "double" : "";
 }
+export const inDoubleQuotes = (text, at) => quoteAt(text, at) === "double";
 
-const FOR_HEAD = /^for (\w+) in ((?:[\w./:@=+%,*?-]+|"[^"$`\\]*"|'[^']*')(?: +(?:[\w./:@=+%,*?-]+|"[^"$`\\]*"|'[^']*'))*)$/;
+// The words of a loop are bare (optionally wrapped in one pair of quotes): no quote, backslash, space or shell
+// metacharacter inside, so pasting one into the body cannot open a quote or start a command. The variable name is
+// lowercase: `IFS`, `PATH`, `HOME` and the other variables the shell itself reads are never a loop variable.
+const BARE = /^[\w./:@=+%,*?-]+$/;
+const FOR_HEAD = /^for ([a-z_][a-z0-9_]*) in ((?:[\w./:@=+%,*?-]+|"[\w./:@=+%,*?-]+"|'[\w./:@=+%,*?-]+')(?: +(?:[\w./:@=+%,*?-]+|"[\w./:@=+%,*?-]+"|'[\w./:@=+%,*?-]+'))*)$/;
 // Shell keywords: one standing alone as a word of a plain command (`a || for ...`, `while`, `if`) is a construct this
 // unroller does not read.
 const SHELL_KEYWORDS = new Set(["for", "do", "done", "while", "until", "if", "then", "else", "elif", "fi", "case", "esac", "select", "function", "{", "}", "!", "time", "coproc"]);
@@ -76,7 +81,8 @@ function splitSegments(text) {
 // then stands for the glob itself, the representative of every file it matches.
 export function expandLoop(command, ctx = {}) {
   const text = String(command ?? "").trim();
-  if (!/\bfor\b/.test(text) || text.includes("<<")) return null;
+  // A line that mentions IFS may split an unquoted word anywhere.
+  if (!/\bfor\b/.test(text) || text.includes("<<") || /\bIFS\b/.test(text)) return null;
   const segs = splitSegments(text);
   if (!segs) return null;
   const globOk = (w) => !/[*?]/.test(w) || (!!ctx.worktree && !path.isAbsolute(w) && !w.split("/").includes("..") && !dotGlob(w) && inside(path.resolve(ctx.worktree, w), ctx.worktree));
@@ -97,7 +103,7 @@ export function expandLoop(command, ctx = {}) {
         const m = FOR_HEAD.exec(t);
         if (!m || segs[pos].sep !== ";") fail();
         const words = (m[2].match(/"[^"]*"|'[^']*'|\S+/g) || []).map((w) => w.replace(/^["']|["']$/g, ""));
-        if (!words.length || words.length > MAX_LOOP_WORDS || !words.every(globOk)) fail();
+        if (!words.length || words.length > MAX_LOOP_WORDS || !words.every((w) => BARE.test(w) && globOk(w))) fail();
         pos++;
         const doSeg = segs[pos];
         if (!doSeg || !/^do(?:\s|$)/.test(doSeg.text)) fail();
@@ -128,8 +134,11 @@ export function expandLoop(command, ctx = {}) {
     const line = item.cmd.replace(/\$\{(\w+)\}|\$([A-Za-z_]\w*)/g, (m, braced, bare, at) => {
       const word = bound.get(braced ?? bare);
       if (word === undefined) return m;
+      // Inside single quotes the shell leaves the reference alone: the unrolled text would differ from what runs.
+      const quote = quoteAt(item.cmd, at);
+      if (quote === "single") fail();
       // A glob stands for a file name that may hold spaces: every reference to it must sit inside double quotes.
-      if (/[*?]/.test(word) && !inDoubleQuotes(item.cmd, at)) fail();
+      if (/[*?]/.test(word) && quote !== "double") fail();
       return word;
     });
     if ([...bound.keys()].some((name) => new RegExp(`\\$\\{?${name}\\b`).test(line))) fail();
