@@ -211,7 +211,7 @@ test("panel: a PR with a pass verdict waits for approval; a PendingReview PR wit
   writeJson(path.join(dir, "snapshot.json"), {
     v: 1, at: new Date(T0).toISOString(), issues: [],
     prs: [
-      { number: 166, title: "Split deploy", isDraft: false, headRefName: "agent/issue-1", headRefOid: "a3f9c1e00", labels: [{ name: "Verdict:Pass" }], reviewDecision: "", comments: [] },
+      { number: 166, title: "Split deploy", isDraft: false, headRefName: "agent/issue-1", headRefOid: "a3f9c1e00", labels: [{ name: "Verdict:Pass" }], reviewDecision: "", comments: [], complete: false, checkState: "SUCCESS" },
       { number: 144, title: "Lanes", isDraft: false, headRefName: "x", headRefOid: "b".repeat(40), labels: [{ name: "PendingReview" }], reviewDecision: "", comments: [], updated_at: new Date(T0).toISOString() },
     ],
   });
@@ -222,7 +222,7 @@ test("panel: a PR with a pass verdict waits for approval; a PendingReview PR wit
 
 test("panel: with a merge queue record, toApprove lists only the PRs the maintainer's approval holds back", (t) => {
   const { dir, store, config } = setup(t);
-  const pr = (number, labels) => ({ number, title: `P${number}`, isDraft: false, headRefName: "x", headRefOid: "c".repeat(40), labels: labels.map((name) => ({ name })), reviewDecision: "", comments: [] });
+  const pr = (number, labels) => ({ number, title: `P${number}`, isDraft: false, headRefName: "x", headRefOid: "c".repeat(40), labels: labels.map((name) => ({ name })), reviewDecision: "", comments: [], complete: false, checkState: "SUCCESS" });
   const approved = { ...pr(3, ["PendingReview"]), reviewDecision: "APPROVED" };
   writeJson(path.join(dir, "snapshot.json"), { v: 1, at: new Date(T0).toISOString(), issues: [], prs: [pr(1, ["Verdict:Pass"]), pr(2, ["Verdict:Pass"]), approved, pr(4, ["Verdict:Pass"]), pr(5, ["Verdict:Pass"])] });
   const h = "c".repeat(40);
@@ -235,6 +235,17 @@ test("panel: with a merge queue record, toApprove lists only the PRs the maintai
   assert.deepEqual(panelState({ config, dir, store, now: T0 }).toApprove.map((x) => x.pr), [1, 3, 4, 5]);
   writeJson(path.join(dir, "merge-queue.json"), { v: 1, at: new Date(T0).toISOString(), prs: [{ pr: 1, head: h, stage: "awaiting-approval" }, { pr: 2, head: h, stage: "waiting" }] });
   assert.deepEqual(panelState({ config, dir, store, now: T0 }).toApprove.map((x) => x.pr), [1, 4, 5], "a v1 record still reads");
+});
+
+test("panel: with no usable entry, a Verdict:Pass PR with red CI, a conflict or pending CI is not in toApprove", (t) => {
+  const { dir, store, config } = setup(t);
+  const pr = (number, extra) => ({ number, title: `P${number}`, isDraft: false, headRefName: "x", headRefOid: "c".repeat(40), labels: [{ name: "Verdict:Pass" }], reviewDecision: "", comments: [], complete: false, checkState: "SUCCESS", ...extra });
+  writeJson(path.join(dir, "snapshot.json"), { v: 1, at: new Date(T0).toISOString(), issues: [], prs: [pr(1), pr(2, { checkState: "FAILURE" }), pr(3, { mergeable: "CONFLICTING" }), pr(4, { checkState: "PENDING" }), pr(5, { labels: [] })] });
+  assert.deepEqual(panelState({ config, dir, store, now: T0 }).toApprove.map((x) => x.pr), [1]);
+  // An approval counts only for the current head; a PR still labeled Working is the agent's.
+  const approval = (commit) => [{ approved: true, commit, at: "2026-12-05T00:00:00Z", body: "" }];
+  writeJson(path.join(dir, "snapshot.json"), { v: 1, at: new Date(T0).toISOString(), issues: [], prs: [pr(6, { reviewItems: approval("c".repeat(40)) }), pr(7, { reviewDecision: "APPROVED", reviewItems: approval("d".repeat(40)) }), pr(8, { labels: [{ name: "Verdict:Pass" }, { name: "Working" }] })] });
+  assert.deepEqual(panelState({ config, dir, store, now: T0 }).toApprove.map((x) => x.pr), [7]);
 });
 
 test("panel: reviewers running, findings not sent or a review fix pending clear by themselves: no Needs you card", (t) => {
