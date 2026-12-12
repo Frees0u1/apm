@@ -775,25 +775,19 @@ function figmaUpload(tree, extras, ctx) {
   return !!m && tmpFile(read) && path.resolve(ctx.worktree, read) === file && dgst === `openssl dgst -sha256 -binary ${read}` && b64 === "openssl base64 -A";
 }
 
-// The plain file operations the rule `tree-files` covers, with the options each may carry (none takes a value: `cp -t dir`
-// names its target first, so `-t` and every long option stay out).
-const FILE_OPTS = { cp: /^-[rRfpvna]+$/, mv: /^-[fnv]+$/, rm: /^-[rRfv]+$/, mkdir: /^-[pv]+$/, ln: /^-[sfnv]+$/, touch: /^$/ };
-// `mkdir`, `rm` and `touch` name only paths in the worktree; `cp` and `ln -s` write the last word there from readable
-// sources, `mv` from a source in the worktree. Never the worktree itself or its `.git`, and nothing that expands.
+// What `local-command` refuses and the rule `tree-files` adds: a plain `cp` (only short options that take no value: `-t`
+// names its target first) of readable sources to a last word in the worktree, never the worktree itself or its `.git`,
+// and nothing that expands. Not `ln -s`: a link to a readable directory outside the worktree (the repository) would let
+// an edit through it pass as an edit inside the worktree.
 function treeFiles(words, ctx) {
-  const re = FILE_OPTS[words[0]];
-  if (!re || !ctx.worktree) return false;
+  if (words[0] !== "cp" || !ctx.worktree) return false;
   const opts = words.slice(1).filter((w) => w.startsWith("-"));
   const args = words.slice(1).filter((w) => !w.startsWith("-"));
-  if (!args.length || !opts.every((o) => re.test(o)) || (words[0] === "ln" && !opts.some((o) => o.includes("s")))) return false;
-  const gitDir = path.join(ctx.worktree, ".git");
-  const own = (w) => {
-    if (w === "/dev/null" || w.includes("~") || expands(w)) return false;
-    const file = path.resolve(ctx.worktree, w);
-    return inside(file, ctx.worktree) && file !== ctx.worktree && !inside(file, gitDir);
-  };
-  if (["mkdir", "rm", "touch"].includes(words[0])) return args.every(own);
-  return args.length > 1 && own(args.at(-1)) && args.slice(0, -1).every((w) => (words[0] === "mv" ? own(w) : readable(w, ctx)));
+  if (args.length < 2 || !opts.every((o) => /^-[rRfpvna]+$/.test(o))) return false;
+  const target = args.at(-1);
+  if (target.includes("~") || expands(target)) return false;
+  const file = path.resolve(ctx.worktree, target);
+  return inside(file, ctx.worktree) && file !== ctx.worktree && !inside(file, path.join(ctx.worktree, ".git")) && args.slice(0, -1).every((w) => readable(w, ctx));
 }
 
 export function unitsOf(req, ctx) {

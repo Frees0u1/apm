@@ -1095,11 +1095,12 @@ test("broker: nested and sequential for-loops, tree-files, single-quoted text an
     `for a in 1 2 3; do for b in 1 2 3; do for c in ${words(5)}; do cp .apm/tmp/f .apm/tmp/$a$b$c; done; done; done`,
     "for a in x; do for b in y; do cp .apm/tmp/f ../$a$b; done; done", "for a in x; do for b in y; do cp .apm/tmp/f .git/$a$b; done; done"]) assert.notEqual(decision(cmd).decision, "approve", cmd);
   // tree-files: a copy from a readable directory into the worktree, for the implementer only.
-  for (const cmd of ["cp /h/.claude/skills/x/SKILL.md docs/x.md", "cp ~/.claude/skills/x/SKILL.md docs/x.md", "cp -r /r/docs docs-copy", "ln -s /h/.claude/skills/x/SKILL.md docs/x.md",
-    "mv docs/a.md docs/b.md", "touch docs/a.md", "mkdir -p docs/new"]) assert.equal(decision(cmd).decision, "approve", cmd);
+  for (const cmd of ["cp /h/.claude/skills/x/SKILL.md docs/x.md", "cp ~/.claude/skills/x/SKILL.md docs/x.md", "cp -r /r/docs docs-copy",
+    "mv docs/a.md docs/b.md", "touch docs/a.md", "mkdir -p docs/new", "ln -s docs/a.md docs/b.md"]) assert.equal(decision(cmd).decision, "approve", cmd);
   assert.equal(decision("cp ~/.claude/skills/x/SKILL.md docs/x.md").rule, "rule:tree-files");
   for (const cmd of [`cp ${key} docs/x`, "cp /etc/hosts docs/x", "cp ~/.claude/skills/x/SKILL.md /tmp/x", "cp ~/.claude/skills/x/SKILL.md ../x", "cp -t /r docs/x", "cp ~/.claude/skills/x/SKILL.md .git/hooks/x",
-    "cp ~/.claude/skills/x/SKILL.md $HOME/x", "ln -s ~/.claude/skills/x/SKILL.md /tmp/x", "mv /r/README.md docs/x", "rm -rf .git", "touch .git/x", "mkdir -p .git/x", "cp ~/.claude/skills/x/SKILL.md ."]) assert.notEqual(decision(cmd).decision, "approve", cmd);
+    "cp ~/.claude/skills/x/SKILL.md $HOME/x", "ln -s ~/.claude/skills/x/SKILL.md /tmp/x", "ln -s /r docs/primary", "ln -s ~/.claude/skills/x docs/skill", "mv /r/README.md docs/x", "rm -rf .git", "touch .git/x", "mkdir -p .git/x",
+    "cp ~/.claude/skills/x/SKILL.md ."]) assert.notEqual(decision(cmd).decision, "approve", cmd);
   assert.notEqual(decision("cp ~/.claude/skills/x/SKILL.md docs/x.md", "verifier").decision, "approve");
   assert.equal(decision("cp ~/.claude/skills/x/SKILL.md .apm/tmp/x.md", "verifier").decision, "approve");
   // Single-quoted text is text: a backtick or `$(` in it is not a substitution; in double quotes or unquoted it still is.
