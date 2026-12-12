@@ -8,6 +8,8 @@ import fs from "node:fs";
 import YAML from "yaml";
 import path from "node:path";
 import { coherence, joinKey, kitDefaults, misplacedKeys, nodeAt, splitKey, validateValue } from "../../../shared/config-schema.mjs";
+import { stateDirOf } from "./paths.mjs";
+import { readRepoBase } from "./repo-base.mjs";
 import { parseYamlFile, validateProfile } from "./store.mjs";
 
 export const EXAMPLE_PATH = ".github/apm.example.yml";
@@ -76,15 +78,6 @@ export function legacyPersonalFile(root, primary) {
 
 const git = (root, args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
-// The ref the primary checkout reads the repository config from: origin's default branch (as review.defaultBase).
-export function repoBase(root) {
-  try {
-    return git(root, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
-  } catch {
-    return "origin/main";
-  }
-}
-
 // Whether root is a primary checkout (not a linked worktree). null when it is not a git checkout at all.
 export function isPrimaryCheckout(root) {
   try {
@@ -95,33 +88,29 @@ export function isPrimaryCheckout(root) {
   }
 }
 
-const hasOrigin = (root) => {
-  try {
-    git(root, ["remote", "get-url", "origin"]);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
 // The repository config layer: { raw, file, warning }. In the primary checkout (where the engine, the broker and the
-// agy settings run) it is the committed file on origin's default branch, so a checkout that fell behind never feeds
-// runs an old config. A linked worktree (an implementer's branch may change the config in its PR) and a checkout
-// without an origin remote read the working tree; origin present but the branch unreadable falls back with a warning.
-export function repoLayer(root) {
+// agy settings run) it is the file at the default-branch commit the engine last fetched and recorded in the state
+// directory (repo-base.mjs), so a checkout that fell behind never feeds runs an old config. It is a recorded commit,
+// not a ref: agents can move refs/remotes/origin/* (shared by every worktree), never the state directory. The working
+// tree is read instead in a linked worktree (an implementer's branch may change the config in its PR), in a primary
+// checkout where nothing is recorded yet, and, with a warning, when the recorded commit cannot be read.
+export function repoLayer(root, stateDir) {
   const file = path.join(root, EXAMPLE_PATH);
   const fromTree = () => (fs.existsSync(file) ? { raw: parseYamlFile(file, EXAMPLE_PATH), file } : { raw: null });
-  if (isPrimaryCheckout(root) !== true || !hasOrigin(root)) return fromTree();
-  const base = repoBase(root);
-  const label = `${base}:${EXAMPLE_PATH}`;
+  const base = isPrimaryCheckout(root) === true ? readRepoBase(stateDir) : null;
+  if (!base) return fromTree();
+  const label = `origin/${base.branch}@${base.sha.slice(0, 12)}:${EXAMPLE_PATH}`;
   let text;
   try {
-    text = git(root, ["show", label]);
+    git(root, ["cat-file", "-e", `${base.sha}^{commit}`]);
+    try {
+      text = git(root, ["show", `${base.sha}:${EXAMPLE_PATH}`]);
+    } catch (e) {
+      if (/exists on disk, but not in|does not exist in|path '.*' does not exist/.test(String(e.stderr))) return { raw: null };
+      throw e;
+    }
   } catch (e) {
-    const missing = /exists on disk, but not in|does not exist in|path '.*' does not exist/.test(String(e.stderr));
-    if (missing) return { raw: null };
-    const out = fromTree();
-    return { ...out, warning: `${base} cannot be read (${String(e.stderr || e.message).split("\n")[0]}); the repository config comes from the working tree` };
+    return { ...fromTree(), warning: `recorded commit ${base.sha.slice(0, 12)} of ${base.branch} cannot be read (${String(e.stderr || e.message).split("\n")[0]}); the repository config comes from the working tree` };
   }
   let raw;
   try {
@@ -149,7 +138,7 @@ export function resolveConfig(store, { includeKit = true, profile, runtime = tru
   };
   if (includeKit) add(kitDefaults(), { layer: "kit" });
 
-  const repo = repoLayer(store.root);
+  const repo = repoLayer(store.root, stateDirOf(store.slug, store.env));
   if (repo.warning) warnings.push(repo.warning);
   if (repo.raw) add(repo.raw, { layer: "repo", file: repo.file });
 

@@ -8,6 +8,8 @@ import { EXAMPLE_PATH, loadConfig } from "../workflow/lib/config.mjs";
 import { checkAll, explain, resolveConfig } from "../workflow/lib/config/resolve.mjs";
 import { checkoutBehindCheck } from "../workflow/lib/doctor.mjs";
 import { configStore } from "../workflow/lib/config.mjs";
+import { stateDirOf } from "../workflow/lib/config/paths.mjs";
+import { writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
 
 const BASE = fs.readFileSync(new URL("../workflow/templates/apm.example.yml", import.meta.url), "utf8").replace("[octocat]", "[alice]");
@@ -24,7 +26,8 @@ const commit = (root, text, msg = "c") => {
   return git(root, "rev-parse", "HEAD");
 };
 // A primary checkout on main with origin/main one commit ahead: only origin/main has the `notify` entry.
-const behind = ({ origin = true } = {}) => {
+// The engine's record (repo-base.json) names that commit unless record is false.
+const behind = ({ origin = true, record = origin } = {}) => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-repo-layer-")));
   git(root, "init", "-q", "-b", "main");
   commit(root, BASE, "old");
@@ -35,34 +38,46 @@ const behind = ({ origin = true } = {}) => {
     git(root, "update-ref", "refs/remotes/origin/main", tip);
     git(root, "checkout", "-q", "main");
     git(root, "branch", "-q", "-D", "tip");
+    if (record) writeRepoBase(stateDirOf(`acme/${path.basename(root)}`), { branch: "main", sha: tip });
   }
   useLocalProfile(root, { text: "report: {language: en}\n" });
   return root;
 };
 
-test("repo layer: a primary checkout behind origin/main reads the config from origin/main", () => {
+test("repo layer: a primary checkout behind the recorded base reads the config from the recorded commit", () => {
   const root = behind();
   const r = resolveConfig(configStore(root), { includeKit: false, runtime: false });
   assert.deepEqual(r.config.notify, ["from-origin"]);
   const chain = explain(r, "notify").chain;
-  assert.equal(chain.at(-1).file, "origin/main:.github/apm.example.yml");
+  assert.match(chain.at(-1).file, /^origin\/main@[0-9a-f]{12}:\.github\/apm\.example\.yml$/);
   assert.equal(fs.readFileSync(path.join(root, EXAMPLE_PATH), "utf8").includes("from-origin"), false, "the working tree is untouched");
 });
 
-test("repo layer: without an origin remote the working tree is read, with no warning", () => {
-  const root = behind({ origin: false });
+test("repo layer: a ref an agent moves is not trusted; only the recorded commit is", () => {
+  const root = behind();
+  const tree = path.join(root, ".worktrees", "issue-1");
+  git(root, "worktree", "add", "-q", "-b", "agent/issue-1", tree);
+  const forged = commit(tree, withNotify("forged"), "widen");
+  git(tree, "update-ref", "refs/remotes/origin/main", forged);
   const r = resolveConfig(configStore(root), { includeKit: false, runtime: false });
-  assert.deepEqual(r.config.notify, []);
-  assert.deepEqual(r.config.maintainers, ["alice"]);
-  assert.equal(r.warnings.some((w) => /origin/.test(w)), false);
+  assert.deepEqual(r.config.notify, ["from-origin"]);
 });
 
-test("repo layer: origin present but its branch unreadable falls back to the working tree with a warning", () => {
+test("repo layer: without a record (or without an origin remote) the working tree is read, with no warning", () => {
+  for (const root of [behind({ record: false }), behind({ origin: false })]) {
+    const r = resolveConfig(configStore(root), { includeKit: false, runtime: false });
+    assert.deepEqual(r.config.notify, []);
+    assert.deepEqual(r.config.maintainers, ["alice"]);
+    assert.deepEqual(r.warnings.filter((w) => /recorded commit/.test(w)), []);
+  }
+});
+
+test("repo layer: a recorded commit that cannot be read falls back to the working tree with a warning", () => {
   const root = behind();
-  git(root, "update-ref", "-d", "refs/remotes/origin/main");
+  writeRepoBase(stateDirOf(configStore(root).slug), { branch: "main", sha: "0".repeat(40) });
   const r = resolveConfig(configStore(root), { includeKit: false, runtime: false });
   assert.deepEqual(r.config.maintainers, ["alice"]);
-  assert.ok(r.warnings.some((w) => /origin\/main cannot be read/.test(w)), r.warnings.join("\n"));
+  assert.ok(r.warnings.some((w) => /recorded commit 000000000000 of main cannot be read/.test(w)), r.warnings.join("\n"));
 });
 
 test("repo layer: a linked worktree reads its own file, never origin/main's", () => {
@@ -79,7 +94,7 @@ test("repo layer: loadConfig names the source it used", () => {
   const root = behind();
   const c = loadConfig(root);
   assert.deepEqual(c.notify, ["from-origin"]);
-  assert.equal(c.files.example, "origin/main:.github/apm.example.yml");
+  assert.match(c.files.example, /^origin\/main@[0-9a-f]{12}:\.github\/apm\.example\.yml$/);
 });
 
 test("repo layer: config check still validates the working-tree file", () => {
