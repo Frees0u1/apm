@@ -160,7 +160,8 @@ export function reopenDecision(dir, id, reason, now = Date.now()) {
   return locked(dir, MUTEX, () => {
     const d = readDecision(dir, id);
     if (!d || d.status !== "answered") return null;
-    const { answer, ...rest } = d;
+    // briefed is dropped too, so the next brief carries the decision to the overseer again.
+    const { answer, briefed: _briefed, ...rest } = d;
     const next = { ...rest, status: "open", answer: null, voided: { answer, reason, at: new Date(now).toISOString() } };
     writeJson(fileOf(dir, id), next);
     appendEvent(dir, { kind: "decision.reopened", id, option: answer?.option ?? null, reason }, now);

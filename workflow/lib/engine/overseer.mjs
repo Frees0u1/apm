@@ -241,8 +241,15 @@ export async function answerOverseerPermission(engine, requestId, answer, { by, 
 async function switchOff(engine, backend, lock, now) {
   const agent = lock?.agent;
   if (!agent?.agentId) return { off: true };
-  await backend.archive(agent); // a failure keeps the record, so the next tick archives again
-  if (editOverseer(engine.dir, (cur) => ({ ...(cur || {}), agent: null, briefIntent: null }), now)?.ok === false) return { off: true, waiting: agent.agentId };
+  try {
+    await backend.archive(agent);
+  } catch (error) {
+    // An agent already deleted or archived in Paseo is done; any other failure keeps the record and is retried next tick.
+    const listed = await backend.list({ labels: overseerLabels(engine.repo) });
+    if (listed.some((v) => v.handle?.agentId === agent.agentId && !v.archived)) throw error;
+  }
+  // previousAgent is the archived agent: its id keeps a later replacement's idempotency key unique and its conversation can be forked.
+  if (editOverseer(engine.dir, (cur) => ({ ...(cur || {}), agent: null, previousAgent: agent, briefIntent: null }), now)?.ok === false) return { off: true, waiting: agent.agentId };
   appendEvent(engine.dir, { kind: "overseer.off", agentId: agent.agentId }, now);
   return { off: true, archived: agent.agentId };
 }
@@ -287,7 +294,7 @@ export async function briefOverseer(engine) {
     }
   }
   const available = overseerAvailability(engine, now);
-  const choice = pinnedChoice(engine.config, lock?.agent?.provider ?? null);
+  const choice = pinnedChoice(engine.config, (lock?.agent ?? lock?.previousAgent)?.provider ?? null);
   const intent = found && lock?.briefIntent?.agentId === found.handle.agentId ? lock.briefIntent : null;
   const pending = !found ? open : open.filter((d) => intent
     ? intent.ids.includes(d.id)
@@ -333,12 +340,13 @@ export async function briefOverseer(engine) {
     // No overseer agent: the engine starts one (no approval; docs/architecture-v3 section 10), once the lock that
     // records it is free, so a busy lock never leads to a second agent.
     if (!stored((cur) => ({ ...(cur || {}) }))) return { waiting: null };
-    const previous = lock?.agent?.agentId ?? "none";
+    const prior = lock?.agent ?? lock?.previousAgent ?? null;
+    const previous = prior?.agentId ?? "none";
     // A gone overseer's conversation goes to its replacement where the backend can fork it.
     let attachments;
-    if (lock?.agent?.agentId && lock.agent.kind === backend.kind && typeof backend.forkContext === "function") {
+    if (prior?.agentId && prior.kind === backend.kind && typeof backend.forkContext === "function") {
       try {
-        const attachment = await backend.forkContext(lock.agent);
+        const attachment = await backend.forkContext(prior);
         if (attachment) attachments = [attachment];
       } catch (e) {
         ignore("the previous overseer's context cannot be forked: start without an attachment", e);
@@ -365,9 +373,9 @@ export async function briefOverseer(engine) {
     });
     agentId = handle.agentId;
     created = true;
-    if (!stored((cur) => ({ ...cur, briefIntent: null, quota: null, agent: { kind: backend.kind, agentId, provider: choice.provider, at: new Date(now).toISOString() } }))) return { waiting: null };
+    if (!stored((cur) => ({ ...cur, briefIntent: null, quota: null, previousAgent: null, agent: { kind: backend.kind, agentId, provider: choice.provider, at: new Date(now).toISOString() } }))) return { waiting: null };
     if (previous !== "none") {
-      const fromProvider = lock.agent.provider ?? null;
+      const fromProvider = prior.provider ?? null;
       handoff = { from: previous, fromProvider, toProvider: choice.provider, hasContext: Boolean(attachments) };
       appendEvent(engine.dir, { kind: "overseer.handoff", fromAgentId: previous, toAgentId: agentId, fromProvider, toProvider: choice.provider, hasContext: Boolean(attachments), reason: "original gone" }, now);
     }

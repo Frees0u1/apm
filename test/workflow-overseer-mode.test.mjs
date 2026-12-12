@@ -68,6 +68,44 @@ test("off: the engine's agent is archived once; a claim's agent never", async (t
   assert.ok(!mem.calls.some((c) => c[1] === "chat-1"));
 });
 
+test("off then on again starts a new agent after the archived one", async (t) => {
+  const { dir, mem, engine } = setup(t, "on");
+  ask(dir, "run:r1:lost");
+  const first = await briefOverseer(engine);
+  engine.config = { ...engine.config, overseer: { mode: "off" } };
+  await briefOverseer(engine);
+  assert.equal(readOverseer(dir).previousAgent.agentId, first.agentId);
+  engine.config = { ...engine.config, overseer: { mode: "on" } };
+  const again = await briefOverseer(engine);
+  assert.equal(again.created, true);
+  assert.notEqual(again.agentId, first.agentId);
+  assert.equal(mem.agents.get(again.agentId).archived, false);
+  assert.equal(readOverseer(dir).agent.agentId, again.agentId);
+  assert.equal(readOverseer(dir).previousAgent, null);
+});
+
+test("off: an agent already gone in Paseo is cleared, a live one that cannot be archived is retried", async (t) => {
+  const { dir, mem, engine } = setup(t, "on");
+  ask(dir, "run:r1:lost");
+  const made = await briefOverseer(engine);
+  engine.config = { ...engine.config, overseer: { mode: "off" } };
+  mem.archive = () => { throw new Error("no such agent"); };
+  await assert.rejects(briefOverseer(engine), /no such agent/);
+  assert.equal(readOverseer(dir).agent.agentId, made.agentId, "kept for the next tick");
+  mem.agents.get(made.agentId).archived = true;
+  assert.equal((await briefOverseer(engine)).archived, made.agentId);
+  assert.equal(readOverseer(dir).agent, null);
+});
+
+test("a reopened decision is briefed again", (t) => {
+  const { dir, engine } = setup(t, "on");
+  const d = ask(dir, "run:r1:lost");
+  decisions.markBriefed(dir, [d.id], "agent-1", T0);
+  decisions.decide(dir, d.id, "hold", { fromAgent: true, by: "overseer:abcd" });
+  applyDecision({ ...engine, config: { ...engine.config, overseer: { mode: "recommend" } } }, decisions.readDecision(dir, d.id), { authorized: false });
+  assert.equal(decisions.readDecision(dir, d.id).briefed, undefined);
+});
+
 test("agent answers: refused when not on, recommend allowed unless off", (t) => {
   const { dir } = setup(t, "on");
   const d = ask(dir, "run:r1:lost");
