@@ -71,6 +71,16 @@ export function removeCheckout(root, target) {
   }
 }
 
+// What the run did in its checkout: { dirty, moved }. `dirty`: tracked or untracked-not-ignored changes (`.apm/` and the
+// provider settings are excluded through info/exclude). `moved`: HEAD is no longer the commit the checkout was made at
+// (the first entry of its own HEAD reflog). Throws when git cannot say.
+export function checkoutState(target) {
+  const dirty = Boolean(git(target, "status", "--porcelain"));
+  const entries = git(target, "reflog", "show", "--format=%H", "HEAD").split("\n").filter(Boolean);
+  if (!entries.length) throw new Error("no start commit in the HEAD reflog");
+  return { dirty, moved: git(target, "rev-parse", "HEAD") !== entries.at(-1) };
+}
+
 // A failed or no_report run whose agent is still there can be revived as suspended by the quota recovery
 // (recovery.mjs reconcileHistoricalQuotaRuns: a handle, fewer than 2 checks, ended within 24 hours), and it resumes in
 // this checkout: that run keeps it.
@@ -79,7 +89,7 @@ const revivable = (r, now) => ["failed", "no_report"].includes(r.state) && hasHa
   && !(now - Date.parse(r.times?.ended ?? r.times?.updated ?? "") > REVIVABLE_MS);
 
 // Removes the checkout of every run that is over (terminal, and not still revivable) and every one no run record names
-// (left by a crashed engine). A run that is running, suspended, ended, reported or published keeps its checkout: its
+// (left by a crashed engine); one of an issue's run with changes or its own commits stays for the issue's cleanup. A run that is running, suspended, ended, reported or published keeps its checkout: its
 // outbox is read there until the report is recorded. The Paseo workspace a removed run's agent got for its checkout is
 // archived unless a run that still owns work shares it. Returns the removed run ids.
 export async function pruneCheckouts(engine) {
@@ -98,6 +108,17 @@ export async function pruneCheckouts(engine) {
   for (const name of names) {
     const r = byKey.get(name);
     if (r && (!TERMINAL_STATES.includes(r.state) || revivable(r, now))) continue;
+    // A finished issue's run keeps a checkout that holds changes or commits of its own: the issue's cleanup decides
+    // (cleanup.mjs) and names it on the board when it must stay. A state git cannot read is kept the same way.
+    if (r?.ref?.issue) {
+      try {
+        const s = checkoutState(path.join(base, name));
+        if (s.dirty || s.moved) continue;
+      } catch (e) {
+        ignore("an unreadable checkout of an issue's run is left to its cleanup", e);
+        continue;
+      }
+    }
     removeCheckout(root, path.join(base, name));
     removed.push(unfileKey(name));
     const backend = engine.backends?.[r?.backend?.kind];

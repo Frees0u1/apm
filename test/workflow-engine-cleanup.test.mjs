@@ -9,6 +9,7 @@ import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { leftoversCheck } from "../workflow/lib/doctor.mjs";
 import { cleanClosedIssues, leftovers, safeToRemove } from "../workflow/lib/engine/cleanup.mjs";
+import { ensureCheckout } from "../workflow/lib/engine/checkouts.mjs";
 import { archiveAgents, mergePr } from "../workflow/lib/engine/merge.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { allSignals } from "../workflow/lib/engine/signals.mjs";
@@ -347,4 +348,75 @@ test("a local branch with unpushed commits and no worktree is kept and named", a
   assert.deepEqual(out, []);
   assert.match(git(w.root, "branch", "--list", `${PREFIX}23`), /issue-23/);
   assert.match(allSignals(w.dir).find((s) => s.key === "cleanup:issue-23").text, /branch agent\/issue-23/);
+});
+
+// A planner/reviewer/verifier run of issue n with its detached checkout (at main, or at a PR head with `pr`).
+const withCheckout = (w, n, role, state, opts = { branch: "main" }) => {
+  const id = w.run(n, role, { agentId: `${role}-${n}-${state}`, workspaceId: `ws-${role}-${n}`, state, archivedAt: "2026-12-12T09:00:00Z" });
+  const dir = ensureCheckout(w.root, w.dir, id, opts);
+  return { id, dir };
+};
+
+test("the merge pass removes the checkouts of the issue's finished runs and lists them in the one issue.cleaned event", async (t) => {
+  const w = world(t);
+  const wt = w.tree(31);
+  const head = git(wt, "rev-parse", "HEAD").trim();
+  const cs = [withCheckout(w, 31, "planner", "recorded"), withCheckout(w, 31, "reviewer", "recorded"), withCheckout(w, 31, "verifier", "failed")];
+  w.run(31, "implementer", { agentId: "i31", workspaceId: "ws-31" });
+  w.engine.gh = null;
+  w.engine.mergedFacts = () => ({ merged: true, sha: "c".repeat(40), base: "main", files: [] });
+  await mergePr(w.engine, { number: 310, headRefName: `${PREFIX}31`, headRefOid: head, baseRefName: "main", isCrossRepository: false }, { gh: mergeGh() });
+  for (const c of cs) {
+    assert.equal(fs.existsSync(c.dir), false);
+    assert.ok(!listed(w.root).includes(c.dir), "git no longer lists it");
+  }
+  const events = readEvents(w.dir, { kind: "issue.cleaned" });
+  assert.equal(events.length, 1);
+  assert.deepEqual(events[0].checkouts.sort(), cs.map((c) => c.id).sort());
+});
+
+test("a checkout with changes or its own unpushed commit is kept and named; once resolved a later sweep removes it", async (t) => {
+  const w = world(t, { gh: { closed: [32] } });
+  const dirty = withCheckout(w, 32, "verifier", "recorded");
+  fs.writeFileSync(path.join(dirty.dir, "notes.txt"), "work");
+  const moved = withCheckout(w, 32, "reviewer", "recorded");
+  fs.writeFileSync(path.join(moved.dir, "m.txt"), "m");
+  git(moved.dir, "add", ".");
+  git(moved.dir, "commit", "-q", "-m", "own commit");
+  assert.deepEqual(await cleanClosedIssues(w.engine, w.snap()), []);
+  assert.ok(fs.existsSync(dirty.dir) && fs.existsSync(moved.dir));
+  assert.equal(readEvents(w.dir, { kind: "issue.cleaned" }).length, 0);
+  const sig = allSignals(w.dir).find((s) => s.key === "cleanup:issue-32").text;
+  assert.match(sig, /uncommitted changes/);
+  assert.match(sig, /no remote branch/);
+  assert.ok(sig.includes(dirty.id) && sig.includes(moved.id));
+  fs.rmSync(path.join(dirty.dir, "notes.txt"));
+  git(moved.dir, "push", "-q", "origin", "HEAD:refs/heads/keep-32");
+  const out = await cleanClosedIssues(w.engine, w.snap());
+  assert.deepEqual(out.map((x) => x.issue), [32]);
+  assert.equal(fs.existsSync(dirty.dir) || fs.existsSync(moved.dir), false);
+  assert.deepEqual(readEvents(w.dir, { kind: "issue.cleaned" })[0].checkouts.sort(), [dirty.id, moved.id].sort());
+});
+
+test("an untouched checkout at the head of a PR closed without a merge is removed by the sweep", async (t) => {
+  const w = world(t, { gh: { closed: [33] } });
+  const sha = git(w.root, "commit-tree", "main^{tree}", "-p", "main", "-m", "pr head").trim();
+  git(w.root, "push", "-q", "origin", `${sha}:refs/pull/330/head`);
+  const c = withCheckout(w, 33, "verifier", "recorded", { pr: 330, head: sha });
+  assert.equal(git(c.dir, "rev-parse", "HEAD").trim(), sha);
+  const out = await cleanClosedIssues(w.engine, w.snap());
+  assert.deepEqual(out.map((x) => x.issue), [33]);
+  assert.equal(fs.existsSync(c.dir), false);
+});
+
+test("a checkout whose run has not recorded its report is neither removed nor a leftover; it goes once the run is over", async (t) => {
+  const w = world(t, { gh: { closed: [34] } });
+  const c = withCheckout(w, 34, "verifier", "reported");
+  assert.deepEqual(await cleanClosedIssues(w.engine, w.snap()), []);
+  assert.ok(fs.existsSync(c.dir));
+  assert.equal(allSignals(w.dir).filter((s) => s.key === "cleanup:issue-34").length, 0);
+  runs.updateRun(w.dir, c.id, { state: "recorded" }, NOW);
+  const out = await cleanClosedIssues(w.engine, w.snap());
+  assert.deepEqual(out.map((x) => x.issue), [34]);
+  assert.equal(fs.existsSync(c.dir), false);
 });

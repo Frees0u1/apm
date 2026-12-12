@@ -102,6 +102,21 @@ test("checkout: pruned once the run is over or no run names it; kept while it ca
   assert.deepEqual(await pruneCheckouts(engine), []);
 });
 
+test("checkout: a finished issue run's dirty or moved checkout is not forced away by the prune; clean ones and orphans still go", async (t) => {
+  const { root, dir } = repo(t);
+  const now = Date.now();
+  runsWithCheckouts(root, dir, now, { dirty: { state: "recorded" }, moved: { state: "recorded" }, clean: { state: "recorded" } });
+  fs.writeFileSync(path.join(checkoutDir(dir, "dirty"), "x.txt"), "work");
+  fs.writeFileSync(path.join(checkoutDir(dir, "moved"), "y.txt"), "y");
+  git(checkoutDir(dir, "moved"), "add", "y.txt");
+  git(checkoutDir(dir, "moved"), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "own");
+  ensureCheckout(root, dir, "orphan", { branch: "main" });
+  fs.writeFileSync(path.join(checkoutDir(dir, "orphan"), "z.txt"), "z");
+  const removed = (await pruneCheckouts({ dir, config: { root }, backends: {}, now: () => now })).sort();
+  assert.deepEqual(removed, ["clean", "orphan"]);
+  assert.ok(fs.existsSync(checkoutDir(dir, "dirty")) && fs.existsSync(checkoutDir(dir, "moved")));
+});
+
 test("checkout: removing a run's checkout archives its Paseo workspace unless a run that owns work shares it", async (t) => {
   const { root, dir } = repo(t);
   const now = Date.now();
