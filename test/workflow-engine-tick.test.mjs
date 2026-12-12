@@ -2395,6 +2395,38 @@ test("an answer posts once, wakes the worker once and restores the engine's Bloc
   assert.equal(askEvents(dir, d.id), 1, "and wake the worker once");
 });
 
+test("an implementer option with subscribe keeps it on the card; answering it registers the wait and wakes nothing (#639)", async (t) => {
+  const { waitStep } = await import("../workflow/lib/engine/waits.mjs");
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const gh = askGh();
+  engine.mergeGh = gh;
+  const first = (await tick(engine)).started[0].run;
+  const options = [{ id: "A", label: "Wait for main", does: "wait until main is green", subscribe: { signal: "main-green", target: null } }, OPTS[1]];
+  mem.finish(first, askReport(first, { options }), new Date(engine.now()).toISOString());
+  runs.updateRun(dir, first, { delivery: { published: { priorState: "Working", engineBlocked: true } } }, engine.now());
+  await tick(engine);
+  const [d] = decisions.openDecisions(dir);
+  assert.deepEqual(d.options[0].subscribe, { signal: "main-green", target: null });
+  assert.equal(d.options[1].subscribe, undefined);
+  decisions.decide(dir, d.id, "A", { by: "alice" });
+  await tick(engine);
+  assert.match(gh.wrote.comments[0][1], /The work waits on main-green\./);
+  assert.deepEqual(gh.wrote.states, [[12, "Working"]], "Blocked is lifted as before");
+  assert.equal(askEvents(dir, d.id), 0, "no wake event, it would clear the wait");
+  const b = implementers.readBinding(dir, 12);
+  assert.deepEqual([b.wait.signal, b.wait.target, b.wait.by], ["main-green", null, "maintainer"]);
+  assert.match(b.wait.why, new RegExp(`decision ${d.id}`));
+  const since = b.wait.since;
+  await tick(engine);
+  await tick(engine);
+  assert.equal(implementers.readBinding(dir, 12).wait.since, since, "a later tick registers nothing again");
+  assert.equal(askEvents(dir, d.id), 0);
+  const green = { issues: [], prs: [], main: { oid: "a".repeat(40), ci: "green", failed: [] }, at: new Date(engine.now() + 1000).toISOString() };
+  assert.equal((await waitStep(engine, green)).length, 1);
+  assert.equal((await waitStep(engine, green)).length, 0, "resumes once");
+  assert.equal(implementers.readBinding(dir, 12).inbox.filter((e) => e.key.startsWith("wait:")).length, 1);
+});
+
 test("a planner's answered ask queues exactly one planner job (AC-2)", async (t) => {
   const { askStep } = await import("../workflow/lib/engine/asks.mjs");
   const { dir, engine } = setup(t, { issues: [issue(12, ["Blocked"])] });

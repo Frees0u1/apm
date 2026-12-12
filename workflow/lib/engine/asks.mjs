@@ -8,7 +8,8 @@
 //                    Reply answers lift that Blocked although the engine did not set it)
 //   askStep          a tick step, after the drop step. For every answered card: post the `<!-- apm:decision -->`
 //                    comment, give the work up on `drop`, else lift the Blocked label the engine set (back to the prior
-//                    state) and wake the worker once. Each sub-step is recorded on the decision (markStep) when done,
+//                    state) and wake the worker once; an implementer's option with a `subscribe` registers that wait on
+//                    the binding instead (waitStep resumes it). Each sub-step is recorded on the decision (markStep) when done,
 //                    so a retry after a failure repeats none. A plain maintainer reply (after the asking turn started: the
 //                    same reference as the reply wake-up in stall-lift.mjs), a closed issue, or a newer report of a
 //                    worker on the issue (settleAsks) dismisses an open card.
@@ -19,7 +20,8 @@ import { allDecisions, dismissDecisions, markApplied, markStep, openDecisions, r
 import { requestDrop } from "./drop.mjs";
 import { enqueueJobs } from "./tick.mjs";
 import { editMerge, mergerOf } from "./merge.mjs";
-import { postEvent, readBinding } from "./implementers.mjs";
+import { postEvent, readBinding, setWait } from "./implementers.mjs";
+import { subscriptionText } from "./subscription.mjs";
 import { readRun } from "./runs.mjs";
 import { appendEvent } from "./store.mjs";
 
@@ -47,7 +49,7 @@ export function openAsk(engine, run, res, now = engine.now()) {
   const target = res.role === "verifier" ? (pr ? `pr-${pr}` : null) : issue ? `issue-${issue}` : null;
   if (!target) return null;
   const options = res.options?.length
-    ? res.options.map((o) => ({ id: o.id, label: o.label, effect: o.does }))
+    ? res.options.map((o) => ({ id: o.id, label: o.label, effect: o.does, ...(o.subscribe && res.role === "implementer" ? { subscribe: { signal: o.subscribe.signal, target: o.subscribe.target ?? null } } : {}) }))
     : [
       { id: REPLY, label: "Reply", needsNote: true, effect: res.role === "verifier" ? "your answer (the note) is posted on the PR and the verifier runs again" : "your answer (the note) is posted on the issue and the worker goes on with it" },
       { id: DROP, label: "Give up", effect: res.role === "verifier" ? "the PR is given up: its runs stop and it closes" : "the work is given up: its runs stop, its PR closes and the issue goes back to Triage" },
@@ -119,7 +121,8 @@ export function dismissAsks(engine, snap, now = engine.now()) {
 const wording = (d, o) => {
   const by = d.answer.by || "the maintainer";
   const note = d.answer.note ? `\n\n> ${String(d.answer.note).trim().replace(/\n/g, "\n> ")}` : "";
-  return `${marker("decision")}\nMaintainer decision ${d.id} (by ${by}): ${o.label}${o.effect ? ` — ${o.effect}` : ""}.${note}\n`;
+  const waits = o.subscribe && d.context?.role === "implementer" ? ` The work waits on ${subscriptionText(o.subscribe)}.` : "";
+  return `${marker("decision")}\nMaintainer decision ${d.id} (by ${by}): ${o.label}${o.effect ? ` — ${o.effect}` : ""}.${waits}${note}\n`;
 };
 
 const answerText = (d, o) => `The maintainer answered your question (decision ${d.id}): ${o.label}${d.answer.note ? `. Their note: ${d.answer.note}` : ""}. Read the decision comment on GitHub and continue from there.`;
@@ -185,7 +188,16 @@ export async function askStep(engine, snap) {
         }
         markStep(engine.dir, d.id, "unblock", now);
       }
-      if (!done.has("wake")) {
+      if (o.subscribe && ctx.role === "implementer" && readBinding(engine.dir, issue)) {
+        // The option names a wait: register it instead of waking the implementer (a maintainer event would clear it at
+        // once). waitStep resumes the implementer when the signal holds. A retry rewrites the same wait with a later
+        // `since`; the wake step is marked with it, so the implementer is never woken on top of the wait.
+        if (!done.has("subscribe")) {
+          setWait(engine.dir, issue, { signal: o.subscribe.signal, target: o.subscribe.target, by: "maintainer", why: `decision ${d.id}: ${o.label}${d.answer.note ? `; note: ${d.answer.note}` : ""}` }, now);
+          markStep(engine.dir, d.id, "subscribe", now);
+          markStep(engine.dir, d.id, "wake", now);
+        }
+      } else if (!done.has("wake")) {
         // Queued here, not returned: the job is on disk before the step is marked done (the queue keys it, so fill adds none twice).
         if (ctx.role === "verifier") enqueueJobs(engine.dir, [{ role: "verifier", issue, pr, cause: `decision:${d.id}` }], now);
         else if (ctx.role === "merge") { /* the answer is on the PR; nothing is woken */ } else if (readBinding(engine.dir, issue)) {
