@@ -140,6 +140,9 @@ Work
                                             keep the engine from starting work on an issue or PR (a runtime hold entry)
   hold release <issue|pr>                   remove its hold
   hold ls|list [--json]                     active holds
+  work pause <issue> [--reason <text>]      stop every run on an issue and its PR at the engine's next tick (workspace and
+                                            branch kept, nothing restarts it); the issue is Blocked with an apm:paused comment
+  work resume <issue>                       continue it in the same workspace and branch (maintainer only; the overseer never)
   overseer start [--force]                  one command to start an overseer session: claim (only overseer.json changes;
                                             refused while another overseer is online unless --force; the same Paseo
                                             session resumes its claim), then print the

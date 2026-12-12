@@ -175,7 +175,7 @@ export function runtimeGates(store, { issue = null } = {}) {
       else out.paused.all ??= why(e);
     }
     else if (e.kind === "pause") out.paused.providers[e.provider] ??= why(e);
-    else if (e.kind === "hold") out.held.push({ issue: e.issue ?? null, pr: e.pr ?? null, reason: why(e) });
+    else if (e.kind === "hold") out.held.push({ issue: e.issue ?? null, pr: e.pr ?? null, reason: why(e), ...(e.paused ? { paused: true } : {}) });
     else if (e.kind === "defer") {
       const labels = issue?.number === e.issue ? (issue.labels || []).map((l) => (typeof l === "string" ? l : l?.name)) : [];
       if (!conditionMet(e.until, labels)) out.deferred.set(e.issue, why(e));

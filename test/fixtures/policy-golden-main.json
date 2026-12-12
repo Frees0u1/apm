@@ -906,7 +906,8 @@
       "Bash(apm-flow review:*)",
       "Bash(apm-flow state:*)",
       "Bash(apm-flow stats:*)",
-      "Bash(apm-flow lint:*)"
+      "Bash(apm-flow lint:*)",
+      "Bash(apm-flow work:*)"
     ],
     "deny": [
       "Bash(git push origin main:*)",
@@ -983,6 +984,7 @@
       "Bash(apm-flow permissions grant:*)",
       "Bash(apm-flow permissions revoke:*)",
       "Bash(apm-flow permissions run:*)",
+      "Bash(apm-flow work resume:*)",
       "Bash(apm-flow engine cancel:*)",
       "Bash(apm-flow engine retry:*)",
       "Bash(apm-flow engine handoff:*)",
@@ -1899,7 +1901,8 @@
       "Bash(apm-flow review:*)",
       "Bash(apm-flow state:*)",
       "Bash(apm-flow stats:*)",
-      "Bash(apm-flow lint:*)"
+      "Bash(apm-flow lint:*)",
+      "Bash(apm-flow work:*)"
     ],
     "deny": [
       "Bash(git push origin main:*)",
@@ -1976,6 +1979,7 @@
       "Bash(apm-flow permissions grant:*)",
       "Bash(apm-flow permissions revoke:*)",
       "Bash(apm-flow permissions run:*)",
+      "Bash(apm-flow work resume:*)",
       "Bash(apm-flow engine cancel:*)",
       "Bash(apm-flow engine retry:*)",
       "Bash(apm-flow engine handoff:*)",
@@ -2664,7 +2668,8 @@
       "command(apm-flow review)",
       "command(apm-flow state)",
       "command(apm-flow stats)",
-      "command(apm-flow lint)"
+      "command(apm-flow lint)",
+      "command(apm-flow work)"
     ],
     "deny": [
       "command(gh pr merge)",
@@ -2683,6 +2688,7 @@
       "command(apm-flow permissions grant)",
       "command(apm-flow permissions revoke)",
       "command(apm-flow permissions run)",
+      "command(apm-flow work resume)",
       "command(apm-flow engine cancel)",
       "command(apm-flow engine retry)",
       "command(apm-flow engine handoff)",
