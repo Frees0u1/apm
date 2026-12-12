@@ -24,8 +24,8 @@ const SINGLE_FILES = {
   "merge-lock": "merge-lock.json",
 };
 const KEYED_FILES = {
-  implementers: { dir: "implementers", file: (key) => `${key}.json`, lock: (key) => `implementers.${key}.lock` },
-  reviews: { dir: "reviews", file: (key) => `pr-${key}.json`, lock: (key) => `reviews.pr-${key}.lock` },
+  implementers: { dir: "implementers", file: (key) => `${fileKey(key)}.json`, lock: (key) => `implementers.${fileKey(key)}.lock` },
+  reviews: { dir: "reviews", file: (key) => `pr-${fileKey(key)}.json`, lock: (key) => `reviews.pr-${fileKey(key)}.lock` },
 };
 const FILE_KEYED = { [RUNS]: true, [SIGNALS]: true, [DECISIONS]: true };
 
