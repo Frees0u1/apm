@@ -160,7 +160,8 @@ export const ownProjectDir = (ctx) => (ctx.worktree && ctx.home ? path.join(ctx.
 // ctx.readOnly: directories a read may name but a script may not run from, a path may not be loaded from (NODE_PATH) and
 // that may hold symlinks to anywhere (the global npm root): a path there must have no `..` and, by ctx.realpath (the
 // caller's disk check; without it nothing there is readable), must resolve to a file inside the same directory.
-const readableIn = (file, p, ctx) => (ctx.readOnly || []).some((d) => {
+// ctx.worktrees (the overseer's recorded run worktrees) are checked the same way: another agent's worktree may hold a symlink to a credential.
+const readableIn = (file, p, ctx) => [...(ctx.readOnly || []), ...(ctx.worktrees || [])].some((d) => {
   if (!inside(file, d) || !ctx.realpath || p.split("/").includes("..")) return false;
   const real = ctx.realpath(file);
   const root = ctx.realpath(d);
@@ -169,10 +170,9 @@ const readableIn = (file, p, ctx) => (ctx.readOnly || []).some((d) => {
 const readable = (p, ctx, { readOnly = true } = {}) => {
   const own = ownProjectDir(ctx);
   // The maintainer's `permissions.readable` directories are read-only like ctx.readOnly: a NODE_PATH may not load from them.
-  // The state directory is also readable by its real path (engine.dir may be a symlink). ctx.worktrees (the overseer's
-  // recorded run worktrees) are read-only: never a NODE_PATH source, and no write is in-tree through them.
-  const dirs = [ctx.worktree, ctx.repo, ctx.state, ctx.state && ctx.realpath?.(ctx.state), own, ...(ctx.kit || []), ...(readOnly ? [...(ctx.worktrees || []), ...(ctx.readable || []).flatMap((r) => r.dirs)] : [])].filter(Boolean);
-  if (!dirs.length && !(readOnly && ctx.readOnly?.length)) return false;
+  // The state directory is also readable by its real path (engine.dir may be a symlink).
+  const dirs = [ctx.worktree, ctx.repo, ctx.state, ctx.state && ctx.realpath?.(ctx.state), own, ...(ctx.kit || []), ...(readOnly ? (ctx.readable || []).flatMap((r) => r.dirs) : [])].filter(Boolean);
+  if (!dirs.length && !(readOnly && (ctx.readOnly?.length || ctx.worktrees?.length))) return false;
   if (expands(p)) return false;
   // `~` and `~/x` are the home directory (ctx.home), as the shell expands them; `~user` is not.
   const raw = p;
