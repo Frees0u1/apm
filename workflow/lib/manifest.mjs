@@ -46,8 +46,8 @@ export const MANIFEST = {
   pool: e(["read", "gh-read"], ALL),
   promote: e(["gh-write"], OVERSEER),
   hold: e(["state"], OVERSEER, { list: read, ls: read }),
-  // The overseer may pause one piece of work; only a maintainer resumes it (engine/work.mjs).
-  work: e(["state"], OVERSEER, { resume: admin }),
+  // The overseer may pause one piece of work; only a maintainer resumes or closes it (engine/work.mjs).
+  work: e(["state"], OVERSEER, { resume: admin, close: admin }),
   overseer: e(["state"], OVERSEER, { start: e(["state", "gh-read"], OVERSEER), checkpoint: read, status: read, watch: read, say: e(["state"], OVERSEER) }),
   start: e(["state"], OVERSEER),
   // The maintainer's instruction to the bound implementer, through the engine's inbox. The command itself refuses any

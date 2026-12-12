@@ -57,6 +57,9 @@ test("manifest: lookup takes the sub-command's entry, else the command's; apmRul
   assert.ok(apmRules("overseer").allow.includes("work"));
   assert.ok(apmRules("overseer").deny.includes("work resume"));
   assert.deepEqual(lookup("work", "resume").roles, []);
+  // Closing for good is a maintainer's too.
+  assert.ok(apmRules("overseer").deny.includes("work close"));
+  assert.deepEqual(lookup("work", "close").roles, []);
   for (const r of RUN_ROLES) assert.ok(!apmRules(r).allow.includes("work"), r);
 });
 
