@@ -8,7 +8,7 @@ import {
   acceptDesign, agentStats, apmSettings, apmView, approvePr, boardChanges, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
   configExplain, configGet, decideRpc, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, overseerStart, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
-  profileUse, providerPause, runCancel, runGet, runHandoff, runRetry, runsFeed, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workPause, workResume, webhookNewSecret, webhookStatus,
+  profileUse, providerPause, runCancel, runGet, runHandoff, runRetry, runsFeed, runsPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workPause, workResume, webhookNewSecret, webhookStatus,
 } from "./shared/contracts";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
@@ -175,6 +175,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(configGet, ({ repo }) => apm.config(repo));
   server.handle(configExplain, ({ repo, key }) => apm.explain(repo, key));
   server.handle(runGet, ({ repo, run }) => apm.run(repo, run));
+  server.handle(runsPage, ({ repo, before }) => apm.runsPage(repo, before));
   server.handle(profileDiff, ({ repo, a, b }) => apm.diff(repo, a, b));
   server.handle(profileExport, ({ repo, name }) => apm.exportProfile(repo, name));
   server.handle(decideRpc, ({ repo, id, option, note }) => apm.decide(repo, id, option, note));

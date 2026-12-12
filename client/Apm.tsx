@@ -19,6 +19,8 @@ import { exitMs, meterFraction, useAnimatedNumber, useAnimatedValue, useMeter, u
 import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Segmented, Sheet, TABULAR, useUi, type C, Press, Skeleton } from "./kit";
 import { cachedTone, stateFamily } from "./tint";
 import { useNow } from "./useNow";
+import { RunsMore } from "./RunsMore";
+import { useRunsPaging } from "./useRunsPaging";
 import { radius, space, type } from "./tokens";
 
 const gh = (repo: string, n: number, pr: boolean) => `https://github.com/${repo}/${pr ? "pull" : "issues"}/${n}`;
@@ -203,26 +205,21 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   const { compact } = useUi();
   const status = useEngineStatus(p.repo);
   const box = useFeed<Inbox>(inbox as never, p.repo);
-  const runs = useFeed<{ runs: RunRow[]; error: string | null }>(runsFeed as never, p.repo);
+  const feed = useFeed<{ runs: RunRow[]; runsMore: number; runsCursor: string | null; error: string | null }>(runsFeed as never, p.repo);
   const runtime = useFeed<{ entries: RuntimeEntry[]; error: string | null }>(runtimeFeed as never, p.repo);
   const a = useAct(p.toast);
   const [sheet, setSheet] = useState<RunRow | null>(null);
-  // An open-run request (a nonce) opens its run's sheet once the run is in the list, then tells the parent it was consumed.
-  const [openedNonce, setOpenedNonce] = useState(0);
-  const wanted = p.openRun && p.openRun.nonce !== openedNonce ? runs.data?.runs.find((r) => r.run === p.openRun!.run) : undefined;
-  if (wanted && p.openRun) {
-    setOpenedNonce(p.openRun.nonce);
-    setSheet(wanted);
-  }
+  // The open-run request (a nonce) opens its run's sheet, then tells the parent it was consumed.
+  const { runs, openedNonce, more } = useRunsPaging(p.repo, feed.data, p.openRun, setSheet);
   useEffect(() => {
     if (p.openRun && p.openRun.nonce === openedNonce) p.onConsumeOpenRun?.();
   }, [p.openRun, openedNonce, p.onConsumeOpenRun]); // eslint-disable-line react-hooks/exhaustive-deps -- p itself changes every render; its used fields are listed
   const me = useMe();
   const lost = status.state.status === "error" && !status.data;
   const queue = <MergeQueuePanel repo={p.repo} inbox={box.data} />;
-  const runsPanel = <Runs data={runs.data?.runs ?? null} me={me} onOpen={setSheet} />;
+  const runsPanel = <Runs data={runs} me={me} onOpen={setSheet} more={more} />;
   const promoted = <><Promotions repo={p.repo} items={status.data?.panel?.promotions ?? null} /><Relays repo={p.repo} items={status.data?.panel?.relays ?? null} /></>;
-  const engine = <Header repo={p.repo} data={status.data} runs={runs.data?.runs ?? null} a={a} openAgent={p.openAgent} onSettings={p.onSettings} />;
+  const engine = <Header repo={p.repo} data={status.data} runs={runs} a={a} openAgent={p.openAgent} onSettings={p.onSettings} />;
   const side = (
     <>
       <Capacity data={status.data} onSettings={p.onSettings} />
@@ -662,7 +659,7 @@ function RunPresence({ leaving, fresh, onGone, onSettled, children }: { leaving:
 }
 
 // Runs (9.3.2): a table like Stats By role; two-line rows on compact. Only a run the feed adds or drops animates.
-function Runs({ data, me, onOpen }: { data: RunRow[] | null; me: string | null; onOpen(r: RunRow): void }) {
+function Runs({ data, me, onOpen, more }: { data: RunRow[] | null; me: string | null; onOpen(r: RunRow): void; more: { count: number; loading: boolean; error: string | null; onPress(): void } }) {
   const { c, compact } = useUi();
   const [filter, setFilter] = useState<RunFilter>("active");
   const now = useNow(1000);
@@ -723,6 +720,7 @@ function Runs({ data, me, onOpen }: { data: RunRow[] | null; me: string | null; 
           })}
         </Group>
       )}
+      {filter === "all" ? <RunsMore {...more} /> : null}
     </View>
   );
 }

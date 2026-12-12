@@ -9,7 +9,7 @@
 // test/apm-panel.test.ts drives it with fakes.
 import { LIVE_RUN_STATES } from "../shared/cards.ts";
 import { ignore } from "../shared/ignore.mjs";
-import { changeErrors, configViewSchema, inboxItems, panelSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
+import { changeErrors, configViewSchema, inboxItems, panelSchema, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
 
 export type ApmDeps = {
   // The repository's checkout on this host, or null.
@@ -74,7 +74,7 @@ export function inboxCount(p: Pick<Panel, "decisions" | "permissions" | "noVerdi
 export function partOf(repo: string, part: Part, r: Read, host: HostState | null, now: number) {
   const p = r.panel;
   if (part === "inbox") return { repo, decisions: p?.decisions ?? [], permissions: p?.permissions ?? [], noVerdict: p?.noVerdict ?? [], toApprove: p?.toApprove ?? [], mergeQueue: p?.mergeQueue ?? null, error: r.error } satisfies Inbox;
-  if (part === "runs") return { repo, runs: p?.runs ?? [], queued: p?.queued ?? [], error: r.error };
+  if (part === "runs") return { repo, runs: p?.runs ?? [], runsTotal: p?.runsTotal ?? 0, runsMore: p?.runsMore ?? 0, runsCursor: p?.runsCursor ?? null, queued: p?.queued ?? [], error: r.error };
   if (part === "runtime") return { repo, entries: p?.runtime ?? [], error: r.error ?? p?.runtimeError ?? null };
   const status: EngineStatus = {
     repo, at: new Date(now).toISOString(), host: host ?? (r.checkout ? { checkout: r.checkout, running: false, lastTick: null, error: null } : null), error: r.error,
@@ -99,12 +99,21 @@ export function createApm(deps: ApmDeps) {
     void entry.value.finally(() => { entry.done = true; entry.at = deps.now(); });
     return entry.value;
   }
+  // The last panel output per repository: byte-equal output is not parsed again.
+  const lastOut = new Map<string, { out: string; panel: Panel }>();
   async function load(repo: string): Promise<Read> {
     let checkout: string | null = null;
     try {
       checkout = await deps.checkoutOf(repo);
       if (!checkout) return { checkout: null, panel: null, error: null };
-      return { checkout, panel: panelSchema.parse(await cliJson(deps, checkout, ["engine", "panel", "--json"])), error: null };
+      const raw = await deps.cli(checkout, ["engine", "panel", "--json"]);
+      // The panel's own read time (`at`, its first key) differs on every read: it is no change.
+      const out = raw.replace(/"at":"[^"]*"/, "");
+      const prior = lastOut.get(repo);
+      if (prior?.out === out) return { checkout, panel: prior.panel, error: null };
+      const panel = panelSchema.parse(JSON.parse(raw));
+      lastOut.set(repo, { out, panel });
+      return { checkout, panel, error: null };
     } catch (e) {
       return { checkout, panel: null, error: firstLine(e) };
     }
@@ -185,6 +194,7 @@ export function createApm(deps: ApmDeps) {
       });
     },
     explain: async (repo: string, key: string) => (await readOnly(repo, ["config", "explain", key, "--json"])).json as { key: string; value?: unknown },
+    runsPage: async (repo: string, before: string) => runsPageSchema.parse((await readOnly(repo, ["engine", "runs", "--all", "--since", "24h", "--before", before, "--limit", String(RUNS_PAGE), "--json", "--rows"])).json),
     run: async (repo: string, run: string) => (await readOnly(repo, ["engine", "run", run, "--json"])).json as { run: Record<string, unknown>; events: Record<string, unknown>[] },
     diff: async (repo: string, a: string, b?: string) => (await readOnly(repo, ["profile", "diff", a, ...(b ? [b] : []), "--json"])).json as { a: string; b: string; diff: { key: string; a?: unknown; b?: unknown }[] },
     async exportProfile(repo: string, name: string) {
