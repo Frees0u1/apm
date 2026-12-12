@@ -13,7 +13,8 @@ import {
   acceptDesign, apmSettings, approvePr, boardChanges, boardSettingsDirty, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_STATES, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, importLegacy, inboxItems, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, closingWorkFor, pausedLine, pausedWorkFor, workControls, moveIssue, prSummary, repoName,
   repoFormats, repoWorkflows, requestProviders, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, workPause, workResume, webhookDirty, webhookNewSecret, webhookScopes, webhookSetupCommand, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type Settings, type StatsWindow,
 } from "../shared/contracts";
-import { applied, prActKey, type IssueList, type PrAct, type PrList } from "./applied";
+import { APPLIED_TTL_MS, applied, prActKey, type IssueList, type PrAct, type PrList } from "./applied";
+import { isStale, usePrAct } from "./usePrAct";
 import { type AlreadyRunningTarget } from "./startWorkFlow";
 import { AlreadyRunningDialog } from "./AlreadyRunningDialog";
 import { Draggable, DropZone } from "./dnd";
@@ -366,7 +367,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
   const manualMut = useMutation({
     mutationKey: ISSUE_MANUAL,
     mutationFn: (v: { repo: string; number: number; manual: boolean }) => manualToggle({ repo: v.repo, kind: "issue", number: v.number, manual: v.manual }),
-    onMutate: (v) => applied.issue(v, { manual: v.manual }),
+    onMutate: (v) => applied.issueManual(v, v.manual),
     onError: (e, v, id) => {
       applied.drop(id);
       toast.error(`Couldn't ${v.manual ? "take over" : "hand back"} #${v.number}. ${msg(e)}`);
@@ -384,12 +385,13 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
   const mut = useMutation({
     mutationKey: ISSUE_MOVE,
     mutationFn: (v: MoveVars) => move({ repo: v.repo, number: v.number, to: v.to, reason: v.reason, needed: v.needed }),
-    onMutate: (v) => applied.issue(v, { state: v.to }),
-    // Roll back only this card's own record, so a second move in flight is not undone with it.
+    onMutate: (v) => applied.state(v, v.from, v.to),
+    // Roll back only this move's own record, so a later move in flight is not undone with it. When a later move holds the
+    // card, it did not go back anywhere: only the error shows.
     onError: (e, v, id) => {
-      recordTravel(keyOf(v), directionOf(v.repo, v.to, v.from)); // the card travels back the way it came
-      applied.drop(id);
-      if (!v.inDialog) toast.error(`Couldn't move #${v.number}. Moved back to ${v.from ?? "No state"}. ${msg(e)}`);
+      const back = applied.drop(id);
+      if (back) recordTravel(keyOf(v), directionOf(v.repo, v.to, v.from)); // the card travels back the way it came
+      if (!v.inDialog) toast.error(back ? `Couldn't move #${v.number}. Moved back to ${v.from ?? "No state"}. ${msg(e)}` : `Couldn't move #${v.number}. ${msg(e)}`);
     },
     onSettled: () => refetchAfterLastWrite(qc),
   });
@@ -399,9 +401,9 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
   });
   const startMut = useMutation({
     mutationKey: ISSUE_START,
-    mutationFn: (v: { repo: string; issue: number }) => start(v),
-    // Start puts the issue in Working; the card shows it until the server does.
-    onMutate: (v) => applied.issue({ repo: v.repo, number: v.issue }, { state: "Working" }),
+    mutationFn: (v: { repo: string; issue: number; from: string | null }) => start({ repo: v.repo, issue: v.issue }),
+    // Start puts the issue in Working; the card shows it until the server shows that or any other state.
+    onMutate: (v) => applied.state({ repo: v.repo, number: v.issue }, v.from, "Working"),
     onSuccess: (r, v, id) => {
       if (r.alreadyRunning) {
         applied.drop(id);
@@ -486,7 +488,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
           <IssueCard issue={i} icon={{ shape: stateShape(i.state === null ? null : columnOf(i.state, statesOf(i)), blockedLabels), family: i.state === null ? null : families.get(columnOf(i.state, statesOf(i))) ?? null, label: i.state === null ? "No state" : columnTitle(columnOf(i.state, statesOf(i))) }} states={statesOf(i)} stage={issueStage(i.state, statesOf(i))} working={i.state !== null && columnOf(i.state, statesOf(i)) === "Working"} blocked={!!blocked && i.state === blocked}
             hasPr={linkedPrForIssue(prs, i.repo, i.number) !== null} pausing={pausing.includes(keyOf(i))} onPause={() => workWrite(i, "Pause")} onResume={() => workWrite(i, "Resume")} onCloseWork={() => setClosing({ repo: i.repo, issue: i.number })}
             moving={moving.includes(keyOf(i))} starting={starting.includes(keyOf(i))} togglingManual={togglingManual.includes(keyOf(i))} prs={prs} openAgent={openAgent}
-            onMove={() => setPicking(keyOf(i))} onReady={() => moveTo(keyOf(i), "PendingPick")} onStart={() => startMut.mutate({ repo: i.repo, issue: i.number })}
+            onMove={() => setPicking(keyOf(i))} onReady={() => moveTo(keyOf(i), "PendingPick")} onStart={() => startMut.mutate({ repo: i.repo, issue: i.number, from: i.state })}
             onToggleManual={() => manualMut.mutate({ repo: i.repo, number: i.number, manual: !i.manual })} onOpenBlocked={() => setDetail(keyOf(i))} onOpenReview={onOpenReview}
             onDragStart={() => setDrag({ key: keyOf(i), repo: i.repo, from: i.state, states: statesOf(i) })} onDragEnd={() => { setDrag(null); setHover(null); }} />
         )}
@@ -771,7 +773,7 @@ function BlockedSheet({ issue, onClose }: {
   const mut = useMutation({
     mutationKey: ISSUE_REPLY,
     mutationFn: (v: Vars) => comment({ repo: v.repo, number: v.number, body: v.body, unblock: v.unblock }),
-    onMutate: (v) => (v.unblock && unblockTo ? applied.issue(v, { state: unblockTo }) : undefined),
+    onMutate: (v) => (v.unblock && unblockTo ? applied.state(v, v.from, unblockTo) : undefined),
     onError: (_e, _v, id) => applied.drop(id),
     onSuccess: ({ movedTo }) => {
       toast.show(movedTo ? `Replied and moved to ${movedTo}` : "Replied", { variant: "success" });
@@ -1003,8 +1005,10 @@ function ReviewRowBody({ pr, onOpen, openAgent }: { pr: Pr; onOpen(): void; open
   ) : (
     <Btn kind="quiet" label="Open" a11y={`Open PR ${ref}`} onPress={onOpen} />
   );
+  const { failed } = usePrAct(pr);
   const flags = (
     <>
+      {failed ? <Chip icon="CircleX" tone={c.statusDanger} label={failed.variables.kind === "accept" ? "Accept failed" : failed.variables.kind === "own" ? "Comment failed" : "Approve failed"} /> : null}
       {pr.manual ? <ManualBadge /> : null}
       {stage ? <StageChip label={stage} /> : null}
       {pr.mine ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Your PR</Text> : null}
@@ -1025,7 +1029,7 @@ function ReviewRowBody({ pr, onOpen, openAgent }: { pr: Pr; onOpen(): void; open
         <Text accessibilityLabel={`Progress: ${progress.line}`} numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{progress.line}</Text>
       ) : null}
       <QueuedLine repo={pr.repo} pr={pr.number} size="meta" lines={1} />
-      {(pr.manual || stage || pr.mine || pr.changes) && compact ? <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>{flags}</View> : null}
+      {(failed || pr.manual || stage || pr.mine || pr.changes) && compact ? <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>{flags}</View> : null}
     </View>
   );
   return (
@@ -1080,7 +1084,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   const manualToggle = useRpc(toggleManual);
   const manualMut = useMutation({
     mutationFn: (manual: boolean) => manualToggle({ repo: pr.repo, kind: "pr", number: pr.number, manual }),
-    onMutate: (manual) => applied.pr(pr, { manual }),
+    onMutate: (manual) => applied.prManual(pr, manual),
     onSuccess: (_, manual) => toast.show(manual ? `Took over PR #${pr.number} manually` : `Handed PR #${pr.number} back to APM`, { variant: "success" }),
     onError: (e, manual, id) => {
       applied.drop(id);
@@ -1104,9 +1108,10 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   const actKey = prActKey(pr.repo, pr.number);
   const mut = useMutation({
     mutationKey: actKey,
+    gcTime: APPLIED_TTL_MS, // the sheet closes on the click: keep the result (and a refusal's error) for as long as the overlay lives
     mutationFn: ({ kind, headSha }: PrAct) => ({ accept, own: approveOwn, approve })[kind]({ repo: pr.repo, number: pr.number, headSha }),
     // The list shows the result at once and keeps showing it until the server does; a refusal drops it (client/applied.ts).
-    onMutate: ({ kind, headSha }: PrAct) => applied.pr(pr, { act: { kind, headSha } }),
+    onMutate: ({ kind, headSha }: PrAct) => applied.prAct(pr, { kind, headSha }),
     // The sheet closed on the click, so these run on the mutation after this component is gone: the toast is the result.
     onSuccess: (_, { kind }) => {
       const text = kind === "accept" ? `Accepted #${pr.number}, now ready for review` : kind === "own" ? `Commented ${selfApprove} on #${pr.number}` : `Approved #${pr.number}`;
@@ -1123,15 +1128,10 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   // The failed action's error is read from the mutation cache, not from `mut`: the card moves columns while the action
   // is pending and remounts when it is rolled back, and a fresh useMutation there knows nothing of it. Only the newest
   // action counts, so a later success clears it; a refused action for an older head goes once the head moved on.
-  const last = useMutationState({
-    filters: { mutationKey: actKey },
-    select: (m) => ({ status: m.state.status, error: m.state.error, variables: m.state.variables as PrAct | undefined }),
-  }).at(-1);
+  const { last, failed } = usePrAct(pr);
   // Pending comes from the same place: after a refetch brings the card back to To review, the fresh `mut` is idle while
   // the first request still runs, and the buttons must not allow a second one.
   const pending = last?.status === "pending";
-  // A card no longer in To review cannot retry: the refetch already moved it, so the error is not offered there.
-  const failed = pr.column === "review" && last?.status === "error" && last.error && last.variables && (isStale(last.error) || last.variables.headSha === pr.headSha) ? { error: last.error, variables: last.variables } : null;
   // While the action runs the list already shows the PR as merging or ready, so the button stays for the "…ing" label.
   const canAct = (canActOn(pr) || pending) && listed;
   const confirming = canAct && confirmSha !== null;
@@ -1241,7 +1241,6 @@ const clearActErrors = (qc: QueryClient, key: readonly unknown[]) => {
   const cache = qc.getMutationCache();
   for (const m of cache.findAll({ mutationKey: key })) if (m.state.status === "error") cache.remove(m);
 };
-const isStale = (e: unknown) => msg(e).includes(STALE_HEAD) || msg(e).includes(STALE_DESIGN);
 
 const CHECKS: Record<Pr["checks"], { icon: string; color: "statusSuccess" | "statusDanger" | "statusWarning"; text: string } | null> = {
   pass: { icon: "CircleCheck", color: "statusSuccess", text: "Checks passed" },

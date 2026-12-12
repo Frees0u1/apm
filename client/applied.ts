@@ -3,6 +3,10 @@
 // its result (or the item is gone, or the write was refused, or it is older than the data can lag). The query cache keeps
 // only what the server says, so a refetch that is still behind cannot bring a card back. Pure and node-importable
 // (no react-native), so test/applied.test.ts runs it.
+//
+// A record is one write on one field of one item (an issue's state or Manual flag, a PR's action or Manual flag): it
+// says what the server showed before (`from`) and what it must show (`to`). Writes on different fields do not touch
+// each other; several on one field are kept in order, the newest shown, and a refusal removes only its own.
 import type { Issue, Pr } from "../shared/contracts.ts";
 
 export type PrActKind = "accept" | "own" | "approve";
@@ -22,80 +26,101 @@ export function optimisticPr(pr: Pr, kind: PrActKind): Pr {
 // The server data is behind for as long as the engine's cached snapshot can be (server/agents.ts: 15 minutes).
 export const APPLIED_TTL_MS = 15 * 60_000;
 
-// What the server must show: an issue's state label and/or Manual flag, a PR's action (pinned to the head the user
-// acted on) or Manual flag.
-export type IssueWant = { state?: string | null; manual?: boolean };
-export type PrWant = { act?: PrAct; manual?: boolean };
-type Body = { at: number } & ({ on: "issue"; want: IssueWant } | { on: "pr"; want: PrWant });
-type Record_ = Body & { id: number };
+type Val = string | boolean | null;
+type Rec = { id: number; at: number; from: Val; to: Val; head?: string; kind?: PrActKind };
+type Field = "state" | "manual" | "act";
+type Stack = { on: "issue" | "pr"; field: Field; item: string; recs: Rec[] };
 
-const keyOf = (on: "issue" | "pr", x: { repo: string; number: number }) => `${on}:${x.repo}#${x.number}`;
+const itemKey = (x: { repo: string; number: number }) => `${x.repo}#${x.number}`;
+const actVal = (p: Pr) => `${p.column}|${p.draft}`;
+const read = (field: Field, x: Issue | Pr): Val =>
+  field === "state" ? (x as Issue).state : field === "manual" ? x.manual : actVal(x as Pr);
+const apply = <T extends Issue | Pr>(field: Field, x: T, r: Rec): T =>
+  field === "state" ? { ...x, state: r.to as string | null } : field === "manual" ? { ...x, manual: r.to as boolean } : (optimisticPr(x as Pr, r.kind!) as T);
 
-const issueShown = (i: Issue, w: IssueWant) => (w.state === undefined || i.state === w.state) && (w.manual === undefined || i.manual === w.manual);
-const showIssue = (i: Issue, w: IssueWant): Issue => ({ ...i, ...(w.state !== undefined ? { state: w.state } : {}), ...(w.manual !== undefined ? { manual: w.manual } : {}) });
-
-const prShown = (p: Pr, w: PrWant) => {
-  const a = w.act ? optimisticPr(p, w.act.kind) : null;
-  return (!a || (p.column === a.column && p.draft === a.draft)) && (w.manual === undefined || p.manual === w.manual);
-};
-const showPr = (p: Pr, w: PrWant): Pr => {
-  const a = w.act ? optimisticPr(p, w.act.kind) : p;
-  return w.manual !== undefined ? { ...a, manual: w.manual } : a;
-};
-
-// Still to be shown: the server has not shown the result yet, the write is not older than the data can lag, and a PR
-// action is still on the commit the user acted on.
-const pendingIssue = (i: Issue, r: Record_ & { on: "issue" }, now: number) => now - r.at < APPLIED_TTL_MS && !issueShown(i, r.want);
-const pendingPr = (p: Pr, r: Record_ & { on: "pr" }, now: number) =>
-  now - r.at < APPLIED_TTL_MS && (!r.want.act || p.headSha === r.want.act.headSha) && !prShown(p, r.want);
+// The records still to be shown over what the server shows now (`s`): the server showing a record's result settles it and
+// every older one; showing neither the start nor a result means it moved on by itself, so nothing is shown; an expired
+// record or a PR action on another head no longer counts.
+function resolve(recs: Rec[], s: Val, now: number, head?: string): Rec[] {
+  let live = recs.filter((r) => now - r.at < APPLIED_TTL_MS && (r.head === undefined || r.head === head));
+  const k = live.map((r) => r.to).lastIndexOf(s);
+  if (k >= 0) live = live.slice(k + 1);
+  return live.length && live[0].from !== s ? [] : live;
+}
 
 export function createApplied() {
-  const records = new Map<string, Record_>();
+  const stacks = new Map<string, Stack>();
   const listeners = new Set<() => void>();
   let version = 0;
   let nextId = 1;
   const changed = () => { version++; listeners.forEach((f) => f()); };
-  // The newest write on an item replaces an older one; the id lets a refusal drop only its own record.
-  const put = (key: string, r: Body) => {
+  const put = (on: "issue" | "pr", field: Field, x: { repo: string; number: number }, r: Omit<Rec, "id" | "at">, now: number) => {
+    const key = `${on}:${field}:${itemKey(x)}`;
     const id = nextId++;
-    records.set(key, { ...r, id } as Record_);
+    const s = stacks.get(key) ?? { on, field, item: itemKey(x), recs: [] };
+    s.recs.push({ ...r, id, at: now });
+    stacks.set(key, s);
     changed();
     return id;
   };
-  const settleOf = <T extends { repo: string; number: number }>(on: "issue" | "pr", items: T[], pending: (x: T, r: Record_, now: number) => boolean, now: number) => {
-    const byKey = new Map(items.map((x) => [keyOf(on, x), x]));
+  const overlay = <T extends Issue | Pr>(on: "issue" | "pr", items: T[], now: number): T[] => {
+    if (!stacks.size) return items;
+    return items.map((x) => {
+      let out = x;
+      for (const field of FIELDS[on]) {
+        const s = stacks.get(`${on}:${field}:${itemKey(x)}`);
+        const live = s && resolve(s.recs, read(field, x), now, (x as Pr).headSha);
+        if (live?.length) out = apply(field, out, live.at(-1)!);
+      }
+      return out;
+    });
+  };
+  const settle = (on: "issue" | "pr", items: (Issue | Pr)[], now: number) => {
+    const byKey = new Map(items.map((x) => [itemKey(x), x]));
     let any = false;
-    for (const [k, r] of records) {
-      if (r.on !== on) continue;
-      const x = byKey.get(k);
-      if (!x || !pending(x, r, now)) { records.delete(k); any = true; }
+    for (const [k, s] of stacks) {
+      if (s.on !== on) continue;
+      const x = byKey.get(s.item);
+      const live = x ? resolve(s.recs, read(s.field, x), now, (x as Pr).headSha) : [];
+      if (live.length === s.recs.length) continue;
+      any = true;
+      if (live.length) s.recs = live; else stacks.delete(k);
     }
     if (any) changed();
   };
   return {
     subscribe: (f: () => void) => { listeners.add(f); return () => void listeners.delete(f); },
     version: () => version,
-    // A write starts: the card shows its result from now on. The returned id is what `drop` takes.
-    issue(i: { repo: string; number: number }, want: IssueWant, now = Date.now()) { return put(keyOf("issue", i), { on: "issue", want, at: now }); },
-    pr(p: { repo: string; number: number }, want: PrWant, now = Date.now()) { return put(keyOf("pr", p), { on: "pr", want, at: now }); },
-    // The write was refused: the card is whatever the server says. A newer write on the same item stays.
-    drop(id: number | undefined) {
-      for (const [k, r] of records) if (r.id === id) { records.delete(k); changed(); return; }
+    // A write starts: the card shows its result from now on. Each returns the id that `drop` takes.
+    state: (i: { repo: string; number: number }, from: string | null, to: string | null, now = Date.now()) => put("issue", "state", i, { from, to }, now),
+    issueManual: (i: { repo: string; number: number }, manual: boolean, now = Date.now()) => put("issue", "manual", i, { from: !manual, to: manual }, now),
+    prManual: (p: { repo: string; number: number }, manual: boolean, now = Date.now()) => put("pr", "manual", p, { from: !manual, to: manual }, now),
+    prAct: (p: Pr, act: PrAct, now = Date.now()) => put("pr", "act", p, { from: actVal(p), to: actVal(optimisticPr(p, act.kind)), head: act.headSha, kind: act.kind }, now),
+    // The write was refused: its record goes. True when that changes what the card shows (it was the newest on its field);
+    // an older write refused under a newer one leaves the card as it is, and the newer one now starts from where the older did.
+    drop(id: number | undefined): boolean {
+      for (const [k, s] of stacks) {
+        const at = s.recs.findIndex((r) => r.id === id);
+        if (at < 0) continue;
+        const [gone] = s.recs.splice(at, 1);
+        const newest = at === s.recs.length;
+        if (!newest) s.recs[at].from = gone.from;
+        if (!s.recs.length) stacks.delete(k);
+        changed();
+        return newest;
+      }
+      return false;
     },
     // The server data with the recorded writes laid over it.
-    overlayIssues<T extends IssueList>(list: T, now = Date.now()): T {
-      if (!records.size) return list;
-      return { ...list, issues: list.issues.map((i) => { const r = records.get(keyOf("issue", i)); return r?.on === "issue" && pendingIssue(i, r, now) ? showIssue(i, r.want) : i; }) };
-    },
-    overlayPrs<T extends { prs: Pr[] }>(list: T, now = Date.now()): T {
-      if (!records.size) return list;
-      return { ...list, prs: list.prs.map((p) => { const r = records.get(keyOf("pr", p)); return r?.on === "pr" && pendingPr(p, r, now) ? showPr(p, r.want) : p; }) };
-    },
-    // Forgets the writes the server data has caught up with, or that no longer apply (result shown, head moved, item
-    // gone, expired): a later change on the server, such as a dismissed approval, then shows as it is.
-    settleIssues(list: IssueList, now = Date.now()) { settleOf("issue", list.issues, (x, r, n) => r.on === "issue" && pendingIssue(x, r, n), now); },
-    settlePrs(list: { prs: Pr[] }, now = Date.now()) { settleOf("pr", list.prs, (x, r, n) => r.on === "pr" && pendingPr(x, r, n), now); },
+    overlayIssues: <T extends IssueList>(list: T, now = Date.now()): T => (stacks.size ? { ...list, issues: overlay("issue", list.issues, now) } : list),
+    overlayPrs: <T extends { prs: Pr[] }>(list: T, now = Date.now()): T => (stacks.size ? { ...list, prs: overlay("pr", list.prs, now) } : list),
+    // Forgets the writes the server data has caught up with, or that no longer apply (result shown, moved on, head moved,
+    // item gone, expired): a later change on the server, such as a dismissed approval, then shows as it is.
+    settleIssues: (list: IssueList, now = Date.now()) => settle("issue", list.issues, now),
+    settlePrs: (list: { prs: Pr[] }, now = Date.now()) => settle("pr", list.prs, now),
   };
 }
+
+const FIELDS: Record<"issue" | "pr", Field[]> = { issue: ["state", "manual"], pr: ["act", "manual"] };
 
 export const applied = createApplied();
