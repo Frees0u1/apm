@@ -311,3 +311,35 @@ test("eslint-suppressions.json suppresses only apm/no-provider-branch", () => {
   // Empty once every site is fixed; the file stays so the ratchet is still configured.
   assert.deepEqual([...rules].filter((rule) => rule !== "apm/no-provider-branch"), []);
 });
+
+const settingsPath = (ms) => ms.filter((m) => m.ruleId === "apm/no-settings-path");
+const SETTINGS_SHAPES = {
+  "string literal": 'export const f = (p) => p.join(".claude/settings.local.json");\n',
+  "bare name": 'export const f = (p) => p.join(dir, "settings.json");\n',
+  "template part": "export const f = (d) => `${d}/.codebuddy/settings.local.json`;\n",
+};
+
+test("apm/no-settings-path fires on a settings-file path literal and names both owners", async () => {
+  for (const file of ["workflow/lib/x.mjs", "bin/x.mjs", "server/x.mjs", "shared/x.mjs", "scripts/x.mjs"]) {
+    for (const [name, code] of Object.entries(SETTINGS_SHAPES)) {
+      const ms = settingsPath(await messages(code, file));
+      assert.ok(ms.length >= 1, `${file}: ${name}`);
+      assert.match(ms[0].message, /confine\.mjs.*hooks\.mjs/);
+    }
+  }
+});
+
+test("apm/no-settings-path is silent in the owners, the adapters and test, and on agy-settings.json and prose", async () => {
+  for (const file of ["workflow/lib/engine/confine.mjs", "workflow/lib/hooks.mjs", "workflow/lib/providers/x.mjs", "workflow/lib/providers.mjs", "test/x.mjs"]) {
+    for (const [name, code] of Object.entries(SETTINGS_SHAPES)) {
+      assert.deepEqual(settingsPath(await messages(code, file)), [], `${file}: ${name}`);
+    }
+  }
+  const file = "workflow/lib/x.mjs";
+  assert.deepEqual(settingsPath(await messages('export const p = ".github/apm/agy-settings.json";\n', file)), []);
+  assert.deepEqual(settingsPath(await messages('export const t = "the settings are kept";\n', file)), []);
+});
+
+test("eslint-suppressions.json holds no apm/no-settings-path entry", () => {
+  assert.doesNotMatch(fs.readFileSync(path.join(repo, "eslint-suppressions.json"), "utf8"), /no-settings-path/);
+});

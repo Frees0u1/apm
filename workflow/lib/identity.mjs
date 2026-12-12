@@ -8,7 +8,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { KIT_ROOT } from "./config.mjs";
-import { providerFor } from "./providers/index.mjs";
+import { PROVIDER_IDS, providerFor } from "./providers/index.mjs";
+import { updateLocalSettings } from "./engine/confine.mjs";
 
 export const WRAPPER_DIR = path.join(KIT_ROOT, "identity", "bin");
 export const SHELL_MARKER = "# apm-flow identity wrapper";
@@ -118,16 +119,23 @@ export function updatePaseoConfigWrapper(file = path.join(home(), ".paseo", "con
   return { file, updated };
 }
 
-export function configuredWrapperLocations(root, { env = process.env, h = home(), wrapperDir = WRAPPER_DIR } = {}) {
+// The repository-relative local settings files (of the providers that take env.PATH there; the adapters name them)
+// whose env.PATH starts with the wrapper directory.
+export function localWrapperFiles(root, wrapperDir = WRAPPER_DIR) {
   const found = [];
-  if (root) {
+  for (const rel of root ? PROVIDER_IDS.map(pathEnvFile).filter(Boolean) : []) {
     try {
-      const p = JSON.parse(fs.readFileSync(path.join(root, ".claude", "settings.local.json"), "utf8")).env?.PATH || "";
-      if (p.split(path.delimiter)[0] === wrapperDir) found.push(".claude/settings.local.json");
+      const p = JSON.parse(fs.readFileSync(path.join(root, rel), "utf8")).env?.PATH || "";
+      if (p.split(path.delimiter)[0] === wrapperDir) found.push(rel);
     } catch (e) {
-      ignore("no readable .claude/settings.local.json: it does not put the wrapper first", e);
+      ignore(`no readable ${rel}: it does not put the wrapper first`, e);
     }
   }
+  return found;
+}
+
+export function configuredWrapperLocations(root, { env = process.env, h = home(), wrapperDir = WRAPPER_DIR } = {}) {
+  const found = localWrapperFiles(root, wrapperDir);
   for (const f of defaultShellProfiles(env, h)) {
     try {
       if (fs.readFileSync(f, "utf8").includes(wrapperDir)) found.push(f);
@@ -314,19 +322,16 @@ export const pathEnvFile = (provider) => (providerFor(provider)?.localEnvPath ? 
 // without an env.PATH already there this is a copy of the current PATH: rerun after changing it. Strips any stale
 // */workflow/identity/bin entries first. Returns whether the PATH is such a copy; fail(message) reports invalid JSON.
 export function writePathEnv(file, wrapperDir, fail) {
-  let settings = {};
-  if (fs.existsSync(file)) {
-    try {
-      settings = JSON.parse(fs.readFileSync(file, "utf8"));
-    } catch (e) {
-      fail(`${file} is not valid JSON (${e.message}); fix it, then run this again`);
-    }
+  let snapshot = false;
+  try {
+    updateLocalSettings(file, (settings) => {
+      snapshot = !settings.env?.PATH;
+      const rest = (settings.env?.PATH || process.env.PATH || "").split(path.delimiter).filter((d) => d && d !== wrapperDir && !isWrapperDir(d));
+      return { ...settings, env: { ...(settings.env || {}), PATH: [wrapperDir, ...rest].join(path.delimiter) } };
+    });
+  } catch (e) {
+    fail(`${file} is not valid JSON or cannot be read (${e.message}); fix it, then run this again`);
   }
-  const snapshot = !settings.env?.PATH;
-  const rest = (settings.env?.PATH || process.env.PATH || "").split(path.delimiter).filter((d) => d && d !== wrapperDir && !isWrapperDir(d));
-  settings.env = { ...(settings.env || {}), PATH: [wrapperDir, ...rest].join(path.delimiter) };
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`);
   return snapshot;
 }
 

@@ -29,24 +29,39 @@ function sharedDeny(config, provider, deny, cwd) {
   return deny.filter((rule) => others.every((set) => set.has(rule)));
 }
 
-// Writes the compiled settings over the file `rel` already there (its other keys stay; its allow and deny lists are
-// replaced, so a worktree reused by another role never keeps the previous role's rules). Returns the file.
-function writeSettings(cwd, rel, settings, deny, replacedBy) {
-  const file = path.join(cwd, rel);
+// The one writer of a provider's local settings file: reads the JSON object `file` holds (empty when missing or blank),
+// writes what `update(current)` returns and returns the file. Whatever keys `update` keeps stay, so the writers (the
+// compiled policy here, env.PATH from `identity session`) never drop each other's keys. Only a missing file counts as
+// empty: an unreadable or invalid one throws `cannot read <label>` and is left untouched, since overwriting it would
+// silently drop every key the user keeps there.
+export function updateLocalSettings(file, update, label = file) {
   let cur = {};
   try {
     // A blank file holds no keys, so it counts as empty like a missing one.
     const text = fs.readFileSync(file, "utf8");
     if (text.trim()) cur = JSON.parse(text);
   } catch (e) {
-    // Only a missing file counts as empty settings. An unreadable or invalid one is a problem for the caller and is left
-    // untouched: overwriting it would silently drop every key the user keeps there (env.PATH, say).
-    if (e?.code !== "ENOENT") throw new Error(`cannot read ${rel}: ${e?.message || e}`);
+    if (e?.code !== "ENOENT") throw new Error(`cannot read ${label}: ${e?.message || e}`);
     ignore("no settings file yet: start from empty settings", e);
   }
-  const replaced = replacedBy?.(cur.permissions?.allow, cur.permissions?.deny) ?? null;
+  const next = update(cur);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify({ ...cur, permissions: { ...cur.permissions, allow: settings.permissions.allow, deny } }, null, 2)}\n`);
+  fs.writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`);
+  return file;
+}
+
+// Writes the compiled settings over the file `rel` already there (its other keys stay; its allow and deny lists are
+// replaced, so a worktree reused by another role never keeps the previous role's rules). Returns the file.
+function writeSettings(cwd, rel, settings, deny, replacedBy) {
+  let replaced = null;
+  const file = updateLocalSettings(
+    path.join(cwd, rel),
+    (cur) => {
+      replaced = replacedBy?.(cur.permissions?.allow, cur.permissions?.deny) ?? null;
+      return { ...cur, permissions: { ...cur.permissions, allow: settings.permissions.allow, deny } };
+    },
+    rel,
+  );
   return { file, replaced };
 }
 

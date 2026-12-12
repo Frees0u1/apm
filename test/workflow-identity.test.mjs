@@ -6,7 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { appChecks, botRecommendation, runDoctor } from "../workflow/lib/doctor.mjs";
-import { appFacts, browserPrompt, findDownloadedKey, GH_HELPER_RE, gitUsesGh, isAgentSession, isWrapperDir, nextIdentityStep, paseoLaunchPath, permissionLines, defaultAppName, missingPermissions, newAppUrl, requiredPermissions, updatePaseoConfigWrapper, upsertShellWrapper, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
+import { appFacts, browserPrompt, findDownloadedKey, GH_HELPER_RE, gitUsesGh, isAgentSession, isWrapperDir, nextIdentityStep, paseoLaunchPath, permissionLines, defaultAppName, missingPermissions, newAppUrl, requiredPermissions, updatePaseoConfigWrapper, upsertShellWrapper, WRAPPER_DIR, writePathEnv } from "../workflow/lib/identity.mjs";
+import { updateLocalSettings } from "../workflow/lib/engine/confine.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
 
@@ -129,6 +130,28 @@ test("cli: identity session and keys write only local, ignored files", () => {
   const noClient = run("identity", "keys", "--slug", "private-bot", "--pem", notKey);
   assert.notEqual(noClient.status, 0);
   assert.match(noClient.stderr, /private Apps.*--client-id/i);
+});
+
+test("identity: writePathEnv shares confine's writer: keeps other keys, refuses invalid JSON, confine keeps env.PATH", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-pathenv-"));
+  const file = path.join(dir, "local.json");
+  fs.writeFileSync(file, JSON.stringify({ permissions: { allow: ["Read"], deny: [] }, other: 1 }));
+  assert.equal(writePathEnv(file, WRAPPER_DIR, (m) => assert.fail(m)), true);
+  const merged = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.deepEqual(merged.permissions, { allow: ["Read"], deny: [] });
+  assert.equal(merged.other, 1);
+  assert.equal(merged.env.PATH.split(path.delimiter)[0], WRAPPER_DIR);
+  // The other writer keeps env.PATH.
+  updateLocalSettings(file, (cur) => ({ ...cur, permissions: { allow: [], deny: ["Bash"] } }));
+  const after = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal(after.env.PATH, merged.env.PATH);
+  assert.deepEqual(after.permissions.deny, ["Bash"]);
+  // An invalid file is reported and never overwritten.
+  fs.writeFileSync(file, "{ not json");
+  let failed = null;
+  writePathEnv(file, WRAPPER_DIR, (m) => { failed = m; });
+  assert.match(failed, /local\.json/);
+  assert.equal(fs.readFileSync(file, "utf8"), "{ not json");
 });
 
 test("identity: the newest downloaded key of the App is found, others are not", () => {
