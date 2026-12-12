@@ -9,6 +9,10 @@
 //     needs-user verdict on the head holds it;
 //   - every check on the head is green (snapshot ciState); pending checks wait (so does a head without checks for a
 //     grace period after the engine first saw it), red ones are the implementer's ci-fix;
+//   - the head contains the default branch's current commit (freshness): a PR that is behind is not merged on CI that ran
+//     before the default branch moved. The engine brings it up to date itself (GitHub's update-branch, a merge commit, never
+//     a rebase) and waits for CI on the new head. The approval and the verdict carry over to that head only when it is
+//     GitHub's own verified merge of the approved head with the default branch (confirmSyncs); any other head is approved anew;
 //   - the issue's implementer has no turn running and no event waiting in its inbox.
 // Then `gh pr merge <pr> --squash --match-head-commit <head>` with the App identity, and the cleanup: remote branch,
 // issue closed and its state labels cleared, verifier memory collected, the implementer's agents and workspace archived,
@@ -18,20 +22,23 @@
 //
 //   merges.json  { v: 1, prs: { "<pr>": { pr, issue, head, branch, base, state, attempts, until, error, facts, at } } }
 //   state: merging (intent written before `gh pr merge`), merged (cleanup under way), waiting (backing off after a
-//   transient error), refused (GitHub refused this head; not tried again on it)
+//   transient error), refused (GitHub refused this head; not tried again on it), syncing (the engine asked GitHub to merge
+//   the default branch into `from`, the head it was approved at; carries that approval and verdict, and `syncedHead` once the
+//   new head is confirmed as GitHub's clean merge)
 import fs from "node:fs";
 import { ignore } from "../../../shared/ignore.mjs";
 import path from "node:path";
 import { isTracked, memoryFile } from "../config.mjs";
 import { collectProposals } from "../memory.mjs";
-import { hasManualLabel, isMaintainer, isSignalItem, issueFromBranch, marker, STATES } from "../protocol.mjs";
+import { isMaintainer, isSignalItem, issueFromBranch, marker, STATES } from "../protocol.mjs";
 import { latestReport } from "../report.mjs";
 import { signalOpts } from "../status.mjs";
 import { verifiedFor } from "../verdict.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { postEvent, readBinding, unbind } from "./implementers.mjs";
 import { closesOpenIssue, duplicateOf, prLink } from "./link.mjs";
-import { filedChildren } from "./publisher.mjs";
+import { closeFinishedTracker } from "./trackers.mjs";
+export { closeFinishedTracker, finishTracker, trackerSweep, TRACKER_DEPTH } from "./trackers.mjs";
 import { ACTIVE_STATES, listRuns, ownsTarget, updateRun } from "./runs.mjs";
 import { enqueue } from "./signals.mjs";
 import { cleanMerged } from "./cleanup.mjs";
@@ -46,6 +53,10 @@ export const MERGES = "merges.json";
 export const MERGE_ATTEMPTS = 5;
 // Ticks a merge whose outcome GitHub does not show yet is looked at again before it counts as not merged.
 export const MERGE_CHECKS = 3;
+// How long an update-branch request is waited for before it is asked again.
+export const SYNC_WAIT_MS = 10 * 60_000;
+// Update-branch requests in a row that GitHub never acted on before the merge is recorded as a stall.
+export const SYNC_ATTEMPTS = 3;
 const BACKOFF_MAX_MS = 15 * 60_000;
 const MUTEX = "merges.lock";
 const names = (x) => (x?.labels || []).map((l) => (typeof l === "string" ? l : l.name));
@@ -58,7 +69,7 @@ export const readMerge = (dir, pr) => readMerges(dir)[String(pr)] ?? null;
 export const mergeStallKey = (pr) => `merge:${pr}`;
 // A `retry` answer to a merge stall (stalled.mjs): the back-off starts over and the next tick may merge again.
 export function retryMerge(dir, pr, by, now = Date.now()) {
-  editMerge(dir, pr, (r) => (r ? { ...r, attempts: 0, until: null } : null));
+  editMerge(dir, pr, (r) => (r ? { ...r, attempts: 0, until: null, requests: 0 } : null));
   return clearStall(dir, mergeStallKey(pr), now, `retry by ${by}`);
 }
 // Edits one PR's record under the mutex: fn(record | null) returns the next record, or null to remove it.
@@ -107,7 +118,8 @@ function laterWords(approval, items, config) {
 
 // Whether the engine merges this PR now: { ok: true, approval, verdict } | { ok: false, wait?: true, why }.
 // items: the PR's comment items (the verifier reports); snap: for the issue and the default branch.
-export function mergeGate(pr, { config, snap = null, items = pr?.comments || [], now = Date.now() }) {
+// sync: the merges.json record of a confirmed engine sync of this head (syncOf): it carries the approval and the verdict.
+export function mergeGate(pr, { config, snap = null, items = pr?.comments || [], now = Date.now(), sync = null }) {
   // `code` is the stable hold code (HOLDS); it is not enumerable so the result's shape for existing callers is unchanged.
   const no = (code, why, wait = false) => Object.defineProperty({ ok: false, ...(wait ? { wait: true } : {}), why }, "code", { value: code });
   if (!pr?.headRefOid) return no("no-head", "no head");
@@ -118,11 +130,11 @@ export function mergeGate(pr, { config, snap = null, items = pr?.comments || [],
   const issue = n ? (snap?.issues || []).find((i) => i.number === n) ?? null : null;
   if (names(pr).includes("Blocked") || names(issue).includes("Blocked")) return no("blocked", "Blocked");
   if (names(pr).includes("Working") || names(issue).includes("Working")) return no("working", "still Working");
-  const approval = approvalOf(pr, config);
+  const approval = approvalOf(pr, config) ?? sync?.approval ?? null;
   if (!approval) return no("no-approval", `no maintainer approval of head ${short(pr.headRefOid)}`);
   const said = laterWords(approval, [...items, ...(pr.reviewItems || []), ...(issue?.items || [])], config);
   if (said.length) return no("later-words", `${said[0].login} wrote after approving head ${short(pr.headRefOid)}: the implementer answers first`);
-  const verdict = verifiedFor(items, pr.headRefOid, config);
+  const verdict = verifiedFor(items, pr.headRefOid, config) ?? sync?.verdict ?? null;
   if (verdict === "fail") return no("verifier-fail", `the verifier failed head ${short(pr.headRefOid)}`);
   if (verdict === "needs-user") return no("verifier-needs-user", "the verifier asked the maintainer");
   // A PR linked only by a closing reference (link.mjs) never merges on an approval alone: it needs a verdict on its head.
@@ -134,6 +146,30 @@ export function mergeGate(pr, { config, snap = null, items = pr?.comments || [],
   // any for CHECKS_GRACE_MS merges without checks (a repository without CI).
   if (ci === "none" && !(now - Date.parse(pr.headSeenAt ?? "") >= CHECKS_GRACE_MS)) return no("no-checks", `no checks yet on head ${short(pr.headRefOid)}`, true);
   return { ok: true, approval, verdict: verdict ?? "approved without a verdict" };
+}
+
+// The record of the engine's confirmed sync of this PR's current head, or null.
+// The pin outlives the record's state (a back-off or a refusal on the synced head keeps its carried approval).
+export const syncOf = (rec, pr) => (rec?.approval && rec.syncedHead && rec.syncedHead === pr?.headRefOid ? rec : null);
+
+// How many commits the default branch has that the head lacks (GitHub's compare). An answer without a number throws:
+// nothing merges on a head whose freshness is unknown.
+export function behindBy(gh, base, head) {
+  const n = gh.json("api", `repos/{owner}/{repo}/compare/${base}...${head}`)?.behind_by;
+  if (!Number.isFinite(n)) throw new Error("GitHub's compare answered no behind_by");
+  return n;
+}
+
+// Whether `sha` is GitHub's own verified merge of the approved head (`rec.from`) with a commit of the default branch: two
+// parents, the first the approved head, the second on the default branch, committed by GitHub (web-flow) and verified.
+// Anything an agent or a person pushed fails this and needs a new approval.
+export function isSyncCommit(gh, rec, sha) {
+  const c = gh.json("api", `repos/{owner}/{repo}/commits/${sha}`);
+  const parents = (c?.parents || []).map((p) => p.sha);
+  if (parents.length !== 2 || parents[0] !== rec.from) return false;
+  if (c.committer?.login !== "web-flow" || c.commit?.verification?.verified !== true) return false;
+  const rel = gh.json("api", `repos/{owner}/{repo}/compare/${rec.base}...${parents[1]}`);
+  return ["behind", "identical"].includes(rel?.status);
 }
 
 // The gh layer that merges (the App identity), resolved once per call.
@@ -348,104 +384,6 @@ export function collectMemory(engine, items) {
 
 // The cleanup after GitHub merged the PR; every step is tried once, a failure is a leftover named in the event and the
 // signal, never a reason to undo or retry the merge.
-// The tracker a merged child belongs to (its `Part of #<parent>` line), closed once every child the engine filed in
-// its `## Children` list is closed: the boxes ticked, a comment, the state cleared. GitHub does not close a parent
-// when its sub-issues close, and admission never starts a tracker, so nothing else would finish it.
-//
-// The close cascades: a tracker that closes may itself be a child of a tracker (`Part of` its own body), which is
-// checked the same way, up to TRACKER_DEPTH levels. The checklist ticks every closed child, not only the merged one.
-export const TRACKER_DEPTH = 5;
-const issueRead = (gh, n) => gh.json("api", `repos/{owner}/{repo}/issues/${n}`);
-const partOf = (body) => Number(/^Part of #(\d+)\.?\s*$/m.exec(body || "")?.[1]) || null;
-
-// One tracker: ticks the box of every child that is closed (`isClosed(n)`; `known` is a child known closed) and, when
-// every filed child is closed, comments, closes it and clears its state. Returns { closed, ticked }. A tracker that is
-// not open, lists no engine-filed child, or does not list `known` is left alone.
-export function finishTracker(gh, parent, { known = null, isClosed = (n) => issueRead(gh, n)?.state === "closed", p = null } = {}) {
-  // (the default read throws for a deleted child: the merge path's step catches it, the sweep passes its own isClosed)
-  p ??= issueRead(gh, parent);
-  const kids = Object.values(filedChildren(p?.body));
-  if (p?.state !== "open" || !kids.length || (known != null && !kids.includes(known))) return { closed: false, ticked: false };
-  const closed = new Set(kids.filter((n) => n === known || isClosed(n)));
-  const body = p.body.replace(/^(\s*[-*] )\[ \]( #(\d+)\b.*<!-- apm:child \S+ -->)/gm, (m, a, b, n) => (closed.has(Number(n)) ? `${a}[x]${b}` : m));
-  const ticked = body !== p.body;
-  if (ticked) gh.json("api", "-X", "PATCH", `repos/{owner}/{repo}/issues/${parent}`, "-f", `body=${body}`);
-  if (closed.size < kids.length) return { closed: false, ticked };
-  gh.comment(parent, `${marker("done")}\nEvery child issue is closed (${kids.map((n) => `#${n}`).join(", ")}): the APM engine closes this tracker.`);
-  gh.gh("issue", "close", String(parent));
-  gh.setState(parent, STATES, null); // lifecycle: tracker-close
-  return { closed: true, ticked };
-}
-
-// Walks up from a closed issue: its tracker, that tracker's tracker, and so on, while each one closes. Stops at the
-// first tracker that stays open, at TRACKER_DEPTH, or on a `Part of` cycle. Returns the trackers it closed, in order.
-export function closeFinishedTracker(gh, issue, opts = {}) {
-  const out = [];
-  const seen = new Set([issue]);
-  let current = issue;
-  let body = opts.body ?? null;
-  for (let depth = 0; depth < TRACKER_DEPTH; depth++) {
-    const parent = partOf(body ?? issueRead(gh, current)?.body);
-    if (!parent || seen.has(parent)) break;
-    seen.add(parent);
-    const p = issueRead(gh, parent);
-    if (hasManualLabel(p) || !finishTracker(gh, parent, { known: current, isClosed: opts.isClosed, p }).closed) break;
-    out.push(parent);
-    current = parent;
-    body = p.body;
-  }
-  return out;
-}
-
-// The tick's tracker sweep: an open tracker (engine-filed `apm:child` lines, not Manual) with a child that is no longer
-// open gets its boxes ticked, and is closed when every child is closed, whatever closed them (by hand, not planned, a
-// child tracker the engine closed); the close then cascades up. The snapshot lists every open issue, so a child
-// missing from it is only a candidate: a live read confirms it, and only for a tracker with an unticked candidate
-// (a tracker already ticked reads nothing). Returns the trackers closed. A dry run does nothing.
-export function trackerSweep(engine, snap) {
-  const gh = engine.gh;
-  if (!snap || !gh || engine.dryRun) return [];
-  const open = new Set((snap.issues || []).map((i) => i.number));
-  const live = new Map();
-  // A trackers this sweep closed counts closed at once (the snapshot still lists it); a child that cannot be read
-  // (deleted, no access) is not closed, so it never stops the other children's boxes from being ticked.
-  const isClosed = (n) => {
-    if (live.has(n)) return live.get(n);
-    if (open.has(n)) return false;
-    let closed = false;
-    try {
-      closed = issueRead(gh, n)?.state === "closed";
-    } catch (e) {
-      ignore("a child that cannot be read is not closed", e);
-    }
-    live.set(n, closed);
-    return closed;
-  };
-  const out = [];
-  for (const t of snap.issues || []) {
-    if (hasManualLabel(t) || !open.has(t.number) || live.get(t.number)) continue;
-    const kids = Object.values(filedChildren(t.body));
-    const gone = kids.filter((n) => !open.has(n));
-    if (!gone.length) continue;
-    // Something to do: a box to tick, or every child is gone so the tracker can close (a close that failed halfway, or
-    // boxes ticked by hand, is retried here).
-    const unticked = new Set([...String(t.body).matchAll(/^\s*[-*] \[ \] #(\d+)\b.*<!-- apm:child \S+ -->/gm)].map((m) => Number(m[1])));
-    if (gone.length < kids.length && !gone.some((n) => unticked.has(n))) continue;
-    try {
-      // The children are confirmed before the tracker is read: one that never reads closed costs no tracker read.
-      if (!gone.some(isClosed) || !finishTracker(gh, t.number, { isClosed }).closed) continue;
-      for (const n of [t.number, ...closeFinishedTracker(gh, t.number, { body: t.body, isClosed })]) {
-        live.set(n, true);
-        out.push(n);
-        appendEvent(engine.dir, { kind: "tracker.closed", issue: n }, engine.now());
-      }
-    } catch (e) {
-      ignore("a tracker that cannot be finished is tried again by the next tick", e);
-    }
-  }
-  return out;
-}
-
 async function cleanUp(engine, gh, rec, facts) {
   const leftovers = [];
   const step = async (what, fn) => {
@@ -543,11 +481,11 @@ async function failed(engine, gh, rec, error) {
   if (kind === "transient") {
     const attempts = (rec.attempts ?? 0) + 1;
     const until = new Date(now + Math.min(BACKOFF_MAX_MS, 60_000 * 2 ** (attempts - 1))).toISOString();
-    editMerge(engine.dir, rec.pr, (r) => ({ ...(r ?? rec), state: "waiting", attempts, until, error: firstLine(raw) }));
+    editMerge(engine.dir, rec.pr, (r) => ({ ...r, ...rec, state: "waiting", attempts, until, error: firstLine(raw) }));
     if (attempts === MERGE_ATTEMPTS) recordStall(engine.dir, { key: mergeStallKey(rec.pr), kind: "merge", issue: rec.issue ?? null, pr: rec.pr, reason: `the merge of PR #${rec.pr} failed ${attempts} times in a row: ${firstLine(raw)}` }, now);
     return { pr: rec.pr, state: "waiting", attempts, until, error: firstLine(raw) };
   }
-  editMerge(engine.dir, rec.pr, (r) => ({ ...(r ?? rec), state: "refused", error: raw, at: new Date(now).toISOString() }));
+  editMerge(engine.dir, rec.pr, (r) => ({ ...r, ...rec, state: "refused", error: raw, at: new Date(now).toISOString() }));
   if (rec.issue) {
     postEvent(engine.dir, rec.issue, {
       key: `sync-main:${rec.head}`, kind: "sync-main", head: rec.head, source: "engine", pr: rec.pr,
@@ -579,6 +517,75 @@ async function failed(engine, gh, rec, error) {
   return { pr: rec.pr, state: "refused", routed: "blocked", error: firstLine(raw) };
 }
 
+// Asks GitHub to merge the default branch into the PR's branch (update-branch pinned to the approved head) and records
+// the intent with the approval and verdict the new head inherits if it proves to be GitHub's clean merge. A refusal (a
+// conflict) takes the merge's own route (failed): sync-main for the implementer, Blocked for a stand-alone PR.
+// `old` is the PR's record: a head that is itself a confirmed sync keeps its pin while the next sync is awaited, and the
+// requests GitHub never acted on are counted (SYNC_ATTEMPTS of them in a row is a stall).
+async function syncBranch(engine, gh, pr, gate, behind, old) {
+  const now = engine.now();
+  const rec = { pr: pr.number, issue: issueNumberOf(pr, engine.config), head: pr.headRefOid, branch: pr.headRefName ?? null, base: pr.baseRefName ?? null, crossRepository: false, awaiting: false };
+  try {
+    gh.gh("api", "-X", "PUT", `repos/{owner}/{repo}/pulls/${pr.number}/update-branch`, "-f", `expected_head_sha=${pr.headRefOid}`);
+  } catch (error) {
+    return failed(engine, gh, rec, error);
+  }
+  const requests = (old?.from === pr.headRefOid ? old.requests ?? 0 : 0) + 1;
+  const syncedHead = syncOf(old, pr) ? pr.headRefOid : null;
+  editMerge(engine.dir, pr.number, () => ({ ...rec, state: "syncing", awaiting: true, from: pr.headRefOid, syncedHead, approval: gate.approval, verdict: gate.verdict, behind, requests, at: new Date(now).toISOString() }));
+  appendEvent(engine.dir, { kind: "merge.synced", pr: pr.number, issue: rec.issue, from: pr.headRefOid, behind, requests }, now);
+  if (requests === SYNC_ATTEMPTS) recordStall(engine.dir, { key: mergeStallKey(pr.number), kind: "merge", issue: rec.issue, pr: pr.number, reason: `GitHub did not act on ${requests} update-branch requests for PR #${pr.number} in a row` }, now);
+  return { pr: pr.number, issue: rec.issue, state: "syncing", why: `syncing: ${behind} commit(s) behind ${rec.base ?? "the default branch"}; the engine asked GitHub to merge it in` };
+}
+
+// The freshness check, after the gate: null when the head contains the default branch, else the outcome (a sync asked, or
+// still under way, or an unreadable answer: nothing merges on a head whose freshness is unknown).
+async function freshness(engine, gh, read, pr, gate, rec) {
+  if (rec?.awaiting && rec.from === pr.headRefOid && engine.now() - Date.parse(rec.at) < SYNC_WAIT_MS) {
+    return { pr: pr.number, state: "syncing", why: `syncing: waiting for GitHub to merge ${pr.baseRefName ?? "the default branch"} into head ${short(pr.headRefOid)}` };
+  }
+  let behind;
+  try {
+    behind = behindBy(read, pr.baseRefName, pr.headRefOid);
+  } catch (e) {
+    return { pr: pr.number, state: "waiting", why: `cannot tell whether head ${short(pr.headRefOid)} is behind ${pr.baseRefName}: ${firstLine(e)}` };
+  }
+  return behind ? syncBranch(engine, gh, pr, gate, behind, rec) : null;
+}
+
+// Per tick, before the gate, for every record of a sync (it has `from`): the PR is gone, or (no request awaited) its head
+// is not the one the record is about: dropped. A request awaited and the head still the one asked at: after SYNC_WAIT_MS
+// it stops awaiting (a confirmed pin stays, the request count stays) so the freshness check asks again. A head that
+// appeared after the request is read once and pinned (syncedHead, the record's head) when GitHub made it (isSyncCommit),
+// else the record is dropped and the head needs its own approval.
+async function confirmSyncs(engine, snap, merger) {
+  const now = engine.now();
+  for (const rec of Object.values(readMerges(engine.dir))) {
+    if (!rec.from) continue;
+    const pr = snap.prs.find((p) => p.number === rec.pr);
+    const drop = () => editMerge(engine.dir, rec.pr, () => null);
+    if (!pr || (!rec.awaiting && pr.headRefOid !== rec.head)) drop();
+    else if (!rec.awaiting) continue;
+    else if (pr.headRefOid === rec.from) {
+      if (now - Date.parse(rec.at) >= SYNC_WAIT_MS) editMerge(engine.dir, rec.pr, (r) => (r ? { ...r, awaiting: false } : null));
+    } else {
+      let ok;
+      try {
+        ok = isSyncCommit(await merger(), rec, pr.headRefOid);
+      } catch (e) {
+        ignore("the new head cannot be read: it is read again next tick, and holds without an approval meanwhile", e);
+        continue;
+      }
+      appendEvent(engine.dir, { kind: "merge.sync-confirmed", pr: rec.pr, from: rec.from, head: pr.headRefOid, confirmed: ok }, now);
+      if (!ok) drop();
+      else {
+        editMerge(engine.dir, rec.pr, (r) => (r ? { ...r, awaiting: false, head: pr.headRefOid, syncedHead: pr.headRefOid, requests: 0 } : null));
+        clearStall(engine.dir, mergeStallKey(rec.pr), now, "GitHub acted on the update-branch request");
+      }
+    }
+  }
+}
+
 // Merges one PR whose gate passed (or that a maintainer asked for by hand): the intent first, then `gh pr merge`, then
 // finish() or failed(). pr: the snapshot's (or a live read's) PR.
 export async function mergePr(engine, pr, { gh = null } = {}) {
@@ -586,7 +593,7 @@ export async function mergePr(engine, pr, { gh = null } = {}) {
   const now = engine.now();
   const rec = editMerge(engine.dir, pr.number, (r) => ({
     pr: pr.number, issue: issueNumberOf(pr, engine.config), head: pr.headRefOid, branch: pr.headRefName ?? null, base: pr.baseRefName ?? null,
-    crossRepository: Boolean(pr.isCrossRepository), state: "merging", attempts: r?.head === pr.headRefOid ? r.attempts ?? 0 : 0, at: new Date(now).toISOString(),
+    crossRepository: Boolean(pr.isCrossRepository), state: "merging", ...(syncOf(r, pr) ? { from: r.from, syncedHead: r.syncedHead, approval: r.approval, verdict: r.verdict } : {}), attempts: r?.head === pr.headRefOid ? r.attempts ?? 0 : 0, at: new Date(now).toISOString(),
   }));
   appendEvent(engine.dir, { kind: "merge.start", pr: rec.pr, issue: rec.issue, head: rec.head }, now);
   try {
@@ -647,6 +654,7 @@ export const HOLDS = {
   "verifier-running": { clears: "the verifier reports", needsYou: false },
   backoff: { clears: "the back-off ends and the merge is tried again", needsYou: false },
   refused: { clears: "the branch is updated and the new head approved", needsYou: false },
+  syncing: { clears: "GitHub merges the default branch into the branch and the checks pass on the new head", needsYou: false },
 };
 export const MERGE_QUEUE = "merge-queue.json";
 // The PRs merged in the last 15 minutes (the `merged` events), for the queue's tail.
@@ -691,17 +699,18 @@ export async function mergeStep(engine, snap, { items: seen = null } = {}) {
     if (["refused", "waiting"].includes(rec.state) && (!open.has(rec.pr) || pr?.headRefOid !== rec.head)) editMerge(engine.dir, rec.pr, () => null);
   }
   if (out.some((o) => o.state === "merged")) return out;
+  await confirmSyncs(engine, snap, merger);
   const held = new Set(gates.held.flatMap((h) => [h.issue, h.pr]).filter(Boolean));
   for (const pr of snap.prs) {
     if (held.has(pr.number) || held.has(issueNumberOf(pr, engine.config))) continue;
     const items = pr.complete === false && engine.gh?.issueItems ? engine.gh.issueItems(pr.number) : pr.comments || [];
     seen?.set(pr.number, items);
-    const gate = mergeGate(pr, { config: engine.config, snap, items, now });
+    const rec = readMerge(engine.dir, pr.number);
+    const gate = mergeGate(pr, { config: engine.config, snap, items, now, sync: syncOf(rec, pr) });
     if (!gate.ok) {
       if (gate.wait) out.push({ pr: pr.number, state: "waiting", why: gate.why });
       continue;
     }
-    const rec = readMerge(engine.dir, pr.number);
     if (rec?.state === "refused" && rec.head === pr.headRefOid) continue;
     // The issue's implementer is in a turn, or has events waiting (a ci-fix, the maintainer's feedback, a turn not yet
     // started): it may push a new head, so the merge waits for its handover.
@@ -720,6 +729,12 @@ export async function mergeStep(engine, snap, { items: seen = null } = {}) {
     }
     if (rec?.state === "waiting" && rec.head === pr.headRefOid && Date.parse(rec.until) > now) {
       out.push({ pr: pr.number, state: "waiting", why: `backing off until ${rec.until}` });
+      continue;
+    }
+    const fresh = await freshness(engine, await merger(), await merger(), pr, gate, rec);
+    if (fresh) {
+      // A sync does not move the default branch: the PRs after this one are still judged this tick.
+      out.push(fresh);
       continue;
     }
     out.push({ ...(await mergePr(engine, pr, { gh: await merger() })), approvedBy: gate.approval.by, verdict: gate.verdict });
@@ -788,11 +803,12 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     const outside = !n;
     const link = outside ? prLink(pr, snap, config) : null;
     const linkedBy = link?.via === "closes" ? "closes" : null;
-    const approval = latestApproval(pr, config);
-    if (!approval && !names(pr).includes("PendingReview") && !names(issue).includes("PendingReview")) continue;
-    const gate = mergeGate(pr, { config, snap, items: items.get(pr.number) ?? pr.comments ?? [], now });
-    const partial = pr.complete === false && !items.has(pr.number);
     const rec = records[String(pr.number)];
+    const sync = syncOf(rec, pr);
+    const approval = sync && !approvalOf(pr, config) ? { ...sync.approval, sha: pr.headRefOid } : latestApproval(pr, config);
+    if (!approval && !names(pr).includes("PendingReview") && !names(issue).includes("PendingReview")) continue;
+    const gate = mergeGate(pr, { config, snap, items: items.get(pr.number) ?? pr.comments ?? [], now, sync });
+    const partial = pr.complete === false && !items.has(pr.number);
     const onHead = rec?.head === pr.headRefOid ? rec : null;
     const approvedHead = approval ? approval.sha : null;
     const done = outcomes.find((o) => o.pr === pr.number && ["merged", "checking"].includes(o.state));
@@ -816,6 +832,8 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
           ? "conflicts with main: outside APM, so nobody syncs it; update the branch yourself or close it"
           : `GitHub refused the merge: ${why}; outside APM, so nobody updates it`;
       }
+    } else if (onHead?.awaiting) {
+      [stage, code, why] = ["waiting", "syncing", `the engine asked GitHub to merge ${pr.baseRefName ?? "the default branch"} into the branch (${onHead.behind ?? "?"} commit(s) behind)`];
     } else if (onHead?.state === "waiting" && Date.parse(onHead.until) > now) {
       stage = "backing-off";
       code = "backoff";
@@ -887,6 +905,7 @@ function removalReason(was, hold, pr) {
   if (hold?.code === "checks-red") return "checks-red";
   if (hold?.code === "verifier-fail") return "verifier-fail";
   if (hold?.code === "refused") return "refused";
+  if (hold?.code === "syncing") return "new-head";
   if (["no-approval", "later-words"].includes(hold?.code)) return "approval-withdrawn";
   return "other";
 }
@@ -956,10 +975,13 @@ export async function mergeNow(engine, prNumber, { gh, read = gh }) {
       ignore("the linked issue cannot be read: the gate runs without it", e);
     }
   }
-  const gate = mergeGate(pr, { config: engine.config, snap, items: read.issueItems(prNumber), now: engine.now() });
+  const rec = readMerge(engine.dir, prNumber);
+  const gate = mergeGate(pr, { config: engine.config, snap, items: read.issueItems(prNumber), now: engine.now(), sync: syncOf(rec, pr) });
   if (!gate.ok) return { pr: prNumber, state: "not-ready", why: gate.why };
   const hold = implementerHold(engine, pr);
   if (hold) return { pr: prNumber, state: "not-ready", why: hold };
+  const fresh = await freshness(engine, gh, read, pr, gate, rec);
+  if (fresh) return ["syncing", "waiting"].includes(fresh.state) ? { pr: prNumber, state: "not-ready", why: fresh.why } : fresh;
   return { ...(await mergePr(engine, pr, { gh })), approvedBy: gate.approval.by, verdict: gate.verdict };
 }
 
