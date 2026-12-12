@@ -19,6 +19,7 @@ import { DISPATCH_ROLES } from "../protocol.mjs";
 import { requeueStoppedRuns } from "./control.mjs";
 import { paseoProviderId } from "./models.mjs";
 import { listRuns } from "./runs.mjs";
+import { allDecisions, requestDecision } from "./decisions.mjs";
 import { appendEvent, readJson, writeJson } from "./store.mjs";
 
 export const USAGE = "usage.json";
@@ -82,13 +83,18 @@ export function usageFor(config, usage, target, now = Date.now()) {
   return { windows, fetchedAt: u.fetchedAt || usage.at, error: u.error };
 }
 
-// { over, used, pct, resetsAt, detail } for a target against a threshold (percent used).
+// A weekly window (Paseo labels it "Weekly", "7d" or seven_day). It never pauses a provider or holds back new work;
+// only the session windows do. At quota.weeklyAskPercent it opens a maintainer decision instead (weeklyQuotaAsks).
+export const isLongWindow = (w) => /week|\b7d\b|seven.?day/i.test(`${w.id} ${w.label}`);
+
+// { over, used, pct, resetsAt, detail } for a target against a threshold (percent used), over its session windows;
+// detail still names every window.
 export function quotaCheck(config, usage, target, pct, now = Date.now()) {
   const u = usageFor(config, usage, target, now);
   if (!u) return { over: false, used: null, pct, resetsAt: null, detail: "usage unknown" };
-  const over = u.windows.filter((w) => w.usedPct >= pct);
+  const over = u.windows.filter((w) => !isLongWindow(w) && w.usedPct >= pct);
   const shown = u.windows.map((w) => `${w.label} ${Math.round(w.usedPct)}%`).join(", ") || "no windows";
-  if (!over.length) return { over: false, used: Math.max(0, ...u.windows.map((w) => w.usedPct)), pct, resetsAt: null, detail: shown };
+  if (!over.length) return { over: false, used: Math.max(0, ...u.windows.filter((w) => !isLongWindow(w)).map((w) => w.usedPct)), pct, resetsAt: null, detail: shown };
   const resets = over.map((w) => Date.parse(w.resetsAt)).filter(Number.isFinite);
   const resetsAt = resets.length === over.length ? Math.max(...resets) : null;
   return { over: true, used: Math.max(...over.map((w) => w.usedPct)), pct, resetsAt, detail: `${over.map((w) => `${w.label} ${Math.round(w.usedPct)}%`).join(", ")} >= ${pct}%${resetsAt ? `, resets ${iso(resetsAt)}` : ""}` };
@@ -193,8 +199,39 @@ export async function refreshQuota(engine) {
   if (report) writeUsage(engine.dir, usage);
   const pauses = usage ? syncQuotaPauses(engine.config, engine.store, usage, now) : [];
   const autoResumed = syncManualQuotaPauses(engine, usage, now);
+  const asks = usage && !engine.dryRun ? weeklyQuotaAsks(engine, usage, now) : [];
   if (!report && !autoResumed.length) return null;
-  return { providers: usage ? Object.keys(usage.providers) : [], pauses, ...(autoResumed.length ? { autoResumed } : {}) };
+  return { providers: usage ? Object.keys(usage.providers) : [], pauses, ...(autoResumed.length ? { autoResumed } : {}), ...(asks.length ? { asks } : {}) };
+}
+
+// A guarded provider whose weekly window reached quota.weeklyAskPercent (default 98): one maintainer decision per
+// provider and reset, `pause` (until the reset) or `continue`. Asked once: an answered one is not asked again before
+// the reset. Returns [{ provider, decision }] for the decisions it opened.
+export function weeklyQuotaAsks(engine, usage, now = Date.now()) {
+  const pct = engine.config.quota?.weeklyAskPercent ?? 98;
+  const out = [];
+  for (const target of profileProviders(engine.config)) {
+    if (!quotaSettingsFor(engine.config, target).enabled) continue;
+    const over = (usageFor(engine.config, usage, target, now)?.windows || []).filter((w) => isLongWindow(w) && w.usedPct >= pct);
+    if (!over.length) continue;
+    const resets = over.map((w) => Date.parse(w.resetsAt)).filter(Number.isFinite);
+    const until = resets.length === over.length ? iso(Math.max(...resets)) : null;
+    const key = `quota:${target}@${until ?? "no-reset"}`;
+    if (allDecisions(engine.dir).some((d) => d.key === key)) continue;
+    const shown = over.map((w) => `${w.label} ${Math.round(w.usedPct)}%`).join(", ");
+    const { created, decision } = requestDecision(engine.dir, {
+      kind: "quota", key, target: `provider-${target}`, ref: null, maintainerOnly: true, notifyOverseer: false,
+      question: `${target} is at ${shown} of its weekly quota${until ? `, reset ${until}` : ""}. Pause it until the reset?`,
+      facts: { quota: shown },
+      options: [
+        { id: "pause", label: `Pause ${target}`, effect: `${target} starts no new runs until ${until ?? "you resume it"}; running work finishes`, maintainerOnly: true },
+        { id: "continue", label: "Keep using it", effect: `nothing changes; asked again only after the weekly reset`, maintainerOnly: true },
+      ],
+      context: { provider: target, until },
+    }, now);
+    if (created) out.push({ provider: target, decision: decision.id });
+  }
+  return out;
 }
 
 // One line per provider of the profile, for `apm-flow quota` and `overseer start`.

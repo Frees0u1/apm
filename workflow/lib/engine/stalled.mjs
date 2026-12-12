@@ -177,6 +177,14 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
     moveImplementer(dir, issue, target, { by, why: `decision ${d.id}`, pr: d.ref?.pr ?? null }, now);
     return done(`repin:${target}`);
   }
+  // A weekly quota ask: `pause` stops new runs on the provider until the reset (a maintainer's pause), `continue` nothing.
+  if (d.kind === "quota") {
+    if (!authorized) return done("rejected-unauthorized");
+    const provider = d.context?.provider;
+    if (opt !== "pause" || !provider) return done(opt);
+    engine.store?.addRuntime?.({ kind: "pause", provider, ...(d.context.until ? { until: d.context.until } : {}), reason: `weekly quota (decision ${d.id})`, by });
+    return done("pause");
+  }
   // A worker's question: a maintainer's answer is carried out by the ask step (asks.mjs); any other is void.
   if (d.kind === "ask") return authorized ? [] : done("rejected-unauthorized");
   if (d.kind !== "stalled") return done("ignored");
