@@ -25,7 +25,7 @@ export function snapshotQuery({ withType = true } = {}) {
   return `query($owner:String!,$name:String!,$issuesAfter:String,$prsAfter:String,$issues:Boolean!,$prs:Boolean!){
   rateLimit{limit remaining resetAt cost}
   repository(owner:$owner,name:$name){
-    defaultBranchRef{name target{oid}}
+    defaultBranchRef{name target{oid ... on Commit{statusCheckRollup{state contexts(last:50){nodes{__typename ... on CheckRun{name status conclusion databaseId completedAt} ... on StatusContext{context state createdAt}}}}}}}
     issues(states:OPEN,first:${PAGE},after:$issuesAfter,orderBy:{field:CREATED_AT,direction:DESC}) @include(if:$issues){
       pageInfo{hasNextPage endCursor}
       nodes{number title body createdAt updatedAt lastEditedAt editor{login} ${AUTHOR}${withType ? " issueType{name}" : ""} labels(first:50){nodes{name}} blockedBy(first:20){nodes{number}} parent{number} comments(last:${COMMENTS}){${COMMENT}}}
@@ -117,6 +117,12 @@ export function ciState(pr) {
   return "green";
 }
 
+// The CI of the default branch's newest commit: { oid, ci, failed }, built like a PR head's (waits.mjs reads it).
+export function mainChecks(target) {
+  const pr = { statusCheckRollup: target.statusCheckRollup?.contexts?.nodes || [], checkState: target.statusCheckRollup?.state ?? null };
+  return { oid: target.oid, ci: ciState(pr), failed: failedChecks(pr) };
+}
+
 // When the engine first saw each open PR's current head: carried over from the previous snapshot while the head is the
 // same, else this snapshot's time. Both the merge gate's no-checks grace and the approve command (merge.mjs approvalOf) count
 // from it, since a commit's own date says nothing about when it was pushed.
@@ -143,6 +149,7 @@ export function fetchSnapshot({ graphql, repo, now = () => Date.now(), identity 
   const prs = [];
   let defaultBranch = null;
   let defaultBranchOid = null;
+  let main = null;
   let rateLimit = null;
   let withType = true;
   let vars = { owner, name, issuesAfter: null, prsAfter: null, issues: true, prs: true };
@@ -174,6 +181,7 @@ export function fetchSnapshot({ graphql, repo, now = () => Date.now(), identity 
     pages++;
     defaultBranch ??= r.defaultBranchRef?.name ?? null;
     defaultBranchOid ??= r.defaultBranchRef?.target?.oid ?? null;
+    if (!main && r.defaultBranchRef?.target?.oid) main = mainChecks(r.defaultBranchRef.target);
     if (vars.issues) issues.push(...(r.issues?.nodes || []).map(normalizeIssue));
     if (vars.prs) prs.push(...(r.pullRequests?.nodes || []).map(normalizePr));
     vars = {
@@ -183,7 +191,7 @@ export function fetchSnapshot({ graphql, repo, now = () => Date.now(), identity 
     };
   }
   const done = now();
-  return { v: SNAPSHOT_VERSION, repo, at: new Date(done).toISOString(), tookMs: done - started, pages, defaultBranch, defaultBranchOid, ...(rateLimit ? { rateLimit } : {}), issues, prs };
+  return { v: SNAPSHOT_VERSION, repo, at: new Date(done).toISOString(), tookMs: done - started, pages, defaultBranch, defaultBranchOid, ...(main ? { main } : {}), ...(rateLimit ? { rateLimit } : {}), issues, prs };
 }
 
 // Runs a query through the gh CLI (makeGh(root).gh). Variables: strings with -f, booleans with -F; nulls are left out.

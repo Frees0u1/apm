@@ -1,0 +1,103 @@
+// The trackers of a merged or closed child (spec: workflow/spec/merge.md section 3; engine.md, the trackers step).
+import { ignore } from "../../../shared/ignore.mjs";
+import { hasManualLabel, marker, STATES } from "../protocol.mjs";
+import { filedChildren } from "./publisher.mjs";
+import { appendEvent } from "./store.mjs";
+
+// The tracker a merged child belongs to (its `Part of #<parent>` line), closed once every child the engine filed in
+// its `## Children` list is closed: the boxes ticked, a comment, the state cleared. GitHub does not close a parent
+// when its sub-issues close, and admission never starts a tracker, so nothing else would finish it.
+//
+// The close cascades: a tracker that closes may itself be a child of a tracker (`Part of` its own body), which is
+// checked the same way, up to TRACKER_DEPTH levels. The checklist ticks every closed child, not only the merged one.
+export const TRACKER_DEPTH = 5;
+const issueRead = (gh, n) => gh.json("api", `repos/{owner}/{repo}/issues/${n}`);
+const partOf = (body) => Number(/^Part of #(\d+)\.?\s*$/m.exec(body || "")?.[1]) || null;
+
+// One tracker: ticks the box of every child that is closed (`isClosed(n)`; `known` is a child known closed) and, when
+// every filed child is closed, comments, closes it and clears its state. Returns { closed, ticked }. A tracker that is
+// not open, lists no engine-filed child, or does not list `known` is left alone.
+export function finishTracker(gh, parent, { known = null, isClosed = (n) => issueRead(gh, n)?.state === "closed", p = null } = {}) {
+  // (the default read throws for a deleted child: the merge path's step catches it, the sweep passes its own isClosed)
+  p ??= issueRead(gh, parent);
+  const kids = Object.values(filedChildren(p?.body));
+  if (p?.state !== "open" || !kids.length || (known != null && !kids.includes(known))) return { closed: false, ticked: false };
+  const closed = new Set(kids.filter((n) => n === known || isClosed(n)));
+  const body = p.body.replace(/^(\s*[-*] )\[ \]( #(\d+)\b.*<!-- apm:child \S+ -->)/gm, (m, a, b, n) => (closed.has(Number(n)) ? `${a}[x]${b}` : m));
+  const ticked = body !== p.body;
+  if (ticked) gh.json("api", "-X", "PATCH", `repos/{owner}/{repo}/issues/${parent}`, "-f", `body=${body}`);
+  if (closed.size < kids.length) return { closed: false, ticked };
+  gh.comment(parent, `${marker("done")}\nEvery child issue is closed (${kids.map((n) => `#${n}`).join(", ")}): the APM engine closes this tracker.`);
+  gh.gh("issue", "close", String(parent));
+  gh.setState(parent, STATES, null); // lifecycle: tracker-close
+  return { closed: true, ticked };
+}
+
+// Walks up from a closed issue: its tracker, that tracker's tracker, and so on, while each one closes. Stops at the
+// first tracker that stays open, at TRACKER_DEPTH, or on a `Part of` cycle. Returns the trackers it closed, in order.
+export function closeFinishedTracker(gh, issue, opts = {}) {
+  const out = [];
+  const seen = new Set([issue]);
+  let current = issue;
+  let body = opts.body ?? null;
+  for (let depth = 0; depth < TRACKER_DEPTH; depth++) {
+    const parent = partOf(body ?? issueRead(gh, current)?.body);
+    if (!parent || seen.has(parent)) break;
+    seen.add(parent);
+    const p = issueRead(gh, parent);
+    if (hasManualLabel(p) || !finishTracker(gh, parent, { known: current, isClosed: opts.isClosed, p }).closed) break;
+    out.push(parent);
+    current = parent;
+    body = p.body;
+  }
+  return out;
+}
+
+// The tick's tracker sweep: an open tracker (engine-filed `apm:child` lines, not Manual) with a child that is no longer
+// open gets its boxes ticked, and is closed when every child is closed, whatever closed them (by hand, not planned, a
+// child tracker the engine closed); the close then cascades up. The snapshot lists every open issue, so a child
+// missing from it is only a candidate: a live read confirms it, and only for a tracker with an unticked candidate
+// (a tracker already ticked reads nothing). Returns the trackers closed. A dry run does nothing.
+export function trackerSweep(engine, snap) {
+  const gh = engine.gh;
+  if (!snap || !gh || engine.dryRun) return [];
+  const open = new Set((snap.issues || []).map((i) => i.number));
+  const live = new Map();
+  // A trackers this sweep closed counts closed at once (the snapshot still lists it); a child that cannot be read
+  // (deleted, no access) is not closed, so it never stops the other children's boxes from being ticked.
+  const isClosed = (n) => {
+    if (live.has(n)) return live.get(n);
+    if (open.has(n)) return false;
+    let closed = false;
+    try {
+      closed = issueRead(gh, n)?.state === "closed";
+    } catch (e) {
+      ignore("a child that cannot be read is not closed", e);
+    }
+    live.set(n, closed);
+    return closed;
+  };
+  const out = [];
+  for (const t of snap.issues || []) {
+    if (hasManualLabel(t) || !open.has(t.number) || live.get(t.number)) continue;
+    const kids = Object.values(filedChildren(t.body));
+    const gone = kids.filter((n) => !open.has(n));
+    if (!gone.length) continue;
+    // Something to do: a box to tick, or every child is gone so the tracker can close (a close that failed halfway, or
+    // boxes ticked by hand, is retried here).
+    const unticked = new Set([...String(t.body).matchAll(/^\s*[-*] \[ \] #(\d+)\b.*<!-- apm:child \S+ -->/gm)].map((m) => Number(m[1])));
+    if (gone.length < kids.length && !gone.some((n) => unticked.has(n))) continue;
+    try {
+      // The children are confirmed before the tracker is read: one that never reads closed costs no tracker read.
+      if (!gone.some(isClosed) || !finishTracker(gh, t.number, { isClosed }).closed) continue;
+      for (const n of [t.number, ...closeFinishedTracker(gh, t.number, { body: t.body, isClosed })]) {
+        live.set(n, true);
+        out.push(n);
+        appendEvent(engine.dir, { kind: "tracker.closed", issue: n }, engine.now());
+      }
+    } catch (e) {
+      ignore("a tracker that cannot be finished is tried again by the next tick", e);
+    }
+  }
+  return out;
+}

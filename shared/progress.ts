@@ -17,19 +17,29 @@ export const progressSchema = z.object({
   handovers: z.number(),
   // The range the latest self-review covered: from the previous handover head (null on the first) to the latest.
   selfReview: z.object({ from: z.string().nullable(), to: z.string() }).nullable(),
-  // What the issue's implementer is doing: a turn kind while one runs, "standby", "stalled: <reason>", or null.
+  // What the issue's implementer is doing: a turn kind while one runs, "standby", "waiting on <signal> <target>", "stalled: <reason>", or null.
   implementer: z.string().nullable(),
 });
 export type Progress = z.infer<typeof progressSchema>;
 
+// A subscription { signal, target }, or the old { on, issue?, pr? } record (engine/subscription.mjs).
+export type Wait = { signal?: string; target?: number | null; on?: string; issue?: number; pr?: number };
+
 export type Raw = {
-  binding?: { lastHandoverHead?: string | null; handovers?: number; turn?: { kind?: string } | null; inbox?: { kind?: string }[]; history?: { what: string; head?: string | null }[] } | null;
+  binding?: { wait?: Wait | null; lastHandoverHead?: string | null; handovers?: number; turn?: { kind?: string } | null; inbox?: { kind?: string }[]; history?: { what: string; head?: string | null }[] } | null;
   stall?: { reason: string } | null;
   review?: { planned?: number; sent?: boolean | null; slots?: { focus?: string | null; provider?: string | null; providers?: string[]; status: string }[] } | null;
   planned?: boolean | null;
 };
 
 const DONE = ["returned", "skipped"];
+
+// What a recorded wait (engine/waits.mjs) says: `waiting on pr-merged #623` or `waiting on main-green`.
+export const waitText = (w: Wait): string => {
+  const signal = w.signal ?? w.on ?? "?";
+  const target = signal === "main-green" ? null : (w.target ?? w.issue ?? w.pr ?? null);
+  return `waiting on ${signal}${target ? ` #${target}` : ""}`;
+};
 
 // The engine's raw records for one PR into its progress. Null when the engine has none (a PR outside the workflow).
 export function progressOf({ binding = null, stall = null, review = null, planned = null }: Raw): Progress | null {
@@ -48,7 +58,7 @@ export function progressOf({ binding = null, stall = null, review = null, planne
     } : null,
     handovers: binding?.handovers ?? 0,
     selfReview: to ? { from, to } : null,
-    implementer: stall ? `stalled: ${stall.reason}` : binding?.turn ? `running ${binding.turn.kind ?? "turn"}` : binding ? "standby" : null,
+    implementer: stall ? `stalled: ${stall.reason}` : binding?.wait ? waitText(binding.wait) : binding?.turn ? `running ${binding.turn.kind ?? "turn"}` : binding ? "standby" : null,
   };
 }
 
