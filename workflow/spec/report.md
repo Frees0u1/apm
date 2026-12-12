@@ -70,6 +70,8 @@ The `Check` cell names what now catches that kind of mistake: `<kind>: <path or 
 
 `apm-flow corrections <pr>` (or `--body-file <f> [--base <ref>]` for a draft body) reads the tables and lists every problem: an empty cell, an unknown kind, `none:` without a reason, a `test:` or `lint:` file outside the diff, a table without a `Check` column, a row with too few cells. It exits 1 with problems and prints `ok` otherwise; a body with no such tables or no rows passes. The verifier runs it and counts every problem as blocking.
 
+- **Verification: `<name>`**: one heading (or bold line) per `verification` entry the PR must show, holding that entry's artifact. `apm-flow artifacts <pr>` (or `--body-file <f> [--base <ref>]` for a draft body) takes the entries from the base branch's `.github/apm.example.yml` as GitHub serves it (never the PR's own copy, never a local `origin/*` ref an agent could move) and the changed files from the PR's full paged file list, matches their `paths` against the changed files and lists each matching entry whose section is missing or empty (the command's own failure output, quoted, counts as content), and each matching entry without a `name`. It exits 1 with the list and prints `ok` otherwise. The verifier runs it and counts every line as blocking, and still opens each artifact.
+
 ## Quality metrics
 
 `apm-flow stats --quality` measures the inner loop from GitHub alone (`workflow/lib/quality.mjs`); it reads merged PRs in the window (`--since`, at most `--limit`) and the issues that name a regression, and nothing about the repository's language, layout or toolchain. Without `--quality`, `stats` calls no GitHub. Definitions:

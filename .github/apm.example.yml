@@ -60,11 +60,14 @@ checks:
   lint: npm run lint
   lint-skills: npm run lint:skills
 
-# What a change under some paths must show, and the one plain command that makes it. The verifier blocks a PR whose
+# What a change under some paths must show, and the one plain command that makes it. Each entry has a unique `name`:
+# the PR body carries the artifact under a `Verification: <name>` heading, and `apm-flow artifacts <pr>` lists the
+# missing ones. The verifier blocks a PR whose
 # diff touches `paths` and whose body lacks the `artifact` (unless it quotes the command's own failure output); the
 # implementer runs `command`, opens the result and fixes what it sees. The broker treats the command as a test.
 verification:
-  - paths: ["client/**"]
+  - name: screenshots
+    paths: ["client/**"]
     artifact: >-
       labeled Before and After screenshots of the views the change affects, hosted on pr-assets, each captioned with the
       names of the views and controls it shows from the board feature map (`docs/board-feature-map.md`, as
@@ -73,14 +76,16 @@ verification:
       (`npm run screenshots -- --out .apm/tmp/after`; it renders the real client in Chrome on fixture data, wide and
       phone, light and dark; `--views tasks,reviews,apm,stats`, `--sizes`, `--themes` narrow it)
     command: npm run screenshots
-  - paths: ["workflow/lib/engine/**", "workflow/lib/broker.mjs"]
+  - name: engine-trace
+    paths: ["workflow/lib/engine/**", "workflow/lib/broker.mjs"]
     artifact: >-
       the engine run trace of the tree and its diff against the base, in the PR body. Run
       `npm run trace -- --ref origin/main --out .apm/tmp/trace`: `trace.diff` is the diff (quote the lines that change,
       or say it is empty), and `npm run trace -- --update` refreshes the saved copy `test/fixtures/engine-trace.jsonl`
       that a change in behavior must also commit. A base that predates the trace says so and has no diff
     command: npm run trace -- --ref origin/main --out .apm/tmp/trace
-  - paths:
+  - name: policy-diff
+    paths:
       - workflow/lib/permissions.mjs
       - workflow/lib/policy.mjs
       - workflow/lib/rules.mjs
@@ -91,7 +96,8 @@ verification:
       .apm/tmp/policy`), After from the tree; `policy.diff` in the output
       directory is the artifact
     command: npm run policy-diff
-  - paths: ["workflow/spec/states.md", "shared/contracts.ts", "workflow/lib/lifecycle.mjs"]
+  - name: state-chart
+    paths: ["workflow/spec/states.md", "shared/contracts.ts", "workflow/lib/lifecycle.mjs"]
     artifact: >-
       the regenerated lifecycle chart (`npm run state-chart`), pasted in a mermaid block in the PR body: every edge
       marked both, spec only or code only, with no spec-only or code-only edge left

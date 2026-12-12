@@ -74,6 +74,7 @@ export const MANIFEST = {
   report: e(["state", "gh-read"], NONE, { parse: read, template: read }),
   quota: e(["read"], ALL, { set: admin }),
   corrections: e(["read", "gh-read"], ALL),
+  artifacts: e(["read", "gh-read"], ALL),
   review: e(["read", "gh-read"], ALL, { plan: e(["read", "gh-read"], ["implementer"]) }),
   "agy-settings": e(["state"], NONE),
   state: read,
