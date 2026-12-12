@@ -14,7 +14,8 @@ import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import * as impl from "../workflow/lib/engine/implementers.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { createRun, newRun, readRun, transition } from "../workflow/lib/engine/runs.mjs";
-import { readEvents } from "../workflow/lib/engine/store.mjs";
+import { readReview } from "../workflow/lib/engine/reviews.mjs";
+import { readEvents, writeJson } from "../workflow/lib/engine/store.mjs";
 import { enqueueJobs, readQueue } from "../workflow/lib/engine/tick.mjs";
 import { pausedEntry, readWorks, requestWork, workStep } from "../workflow/lib/engine/work.mjs";
 import { formatSummary, summarize } from "../workflow/lib/status.mjs";
@@ -81,6 +82,22 @@ test("pause: runs stopped and archived, queue dropped, hold up, binding paused, 
   assert.equal(b.stall, null);
   assert.deepEqual(s.calls, [["state", 12, "Blocked"], ["comment", 12, "<!-- apm:paused -->\npaused by alice: wrong direction"]]);
   assert.ok(readEvents(s.dir, { kind: "work.pause" }).length);
+});
+
+test("pause: a stopped reviewer goes back to pending on a new attempt, not to missing with a stall", async (t) => {
+  const s = setup(t);
+  const handle = s.mem.create({ labels: { "apm.run": "rev" }, idempotencyKey: "rev" });
+  const r = newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "reviewer", provider: "claude", backend: { kind: "memory" }, startedBy: { kind: "engine", cause: "review:pr-30:0:0" } }, T0);
+  createRun(s.dir, r, T0);
+  transition(s.dir, r.run, "starting", {}, T0);
+  transition(s.dir, r.run, "running", { backend: handle }, T0);
+  fs.mkdirSync(path.join(s.dir, "reviews"));
+  writeJson(path.join(s.dir, "reviews", "pr-30.json"), { v: 1, pr: 30, issue: 12, h0: H1, planned: 1, slots: [{ i: 0, focus: "x", paths: [], status: "running", attempts: 0, providers: ["claude"], run: null, findings: [], summary: null, by: null }] });
+  requestWork(s.dir, { action: "pause", issue: 12, by: "alice", reason: "stop" }, T0);
+  await workStep(s.engine, s.snap);
+  assert.equal(readRun(s.dir, r.run).state, "cancelled");
+  const [slot] = readReview(s.dir, 30).slots;
+  assert.deepEqual([slot.status, slot.attempts, slot.budget], ["pending", 1, 2]);
 });
 
 test("pause: admission refuses every role on the issue and on the PR alone; the paused binding takes no slot", async (t) => {

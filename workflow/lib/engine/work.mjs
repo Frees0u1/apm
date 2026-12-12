@@ -16,6 +16,7 @@ import { issueFromBranch, marker, STATES } from "../protocol.mjs";
 import { cancelRun, stoppedSnapshot } from "./control.mjs";
 import { approveReplacement, editBinding, postEvent, readBinding, requeueTurn } from "./implementers.mjs";
 import { mergerOf } from "./merge.mjs";
+import { rewindReviewer } from "./reviews.mjs";
 import { listRuns, ownsTarget } from "./runs.mjs";
 import { appendEvent, locked, readJson, writeJson } from "./store.mjs";
 import { editQueue } from "./tick.mjs";
@@ -84,6 +85,7 @@ async function pause(engine, snap, req, { rateLimited }) {
     store.updateRuntime(entry.id, (cur) => ({ ...cur, stopped: [...(cur.stopped ?? []).filter((s) => s.run !== snapshot.run), snapshot] }));
     // An implementer's stopped turn: its events go back to the inbox, so resume sends them again.
     if (r.role === "implementer" && r.ref?.issue === req.issue) requeueTurn(dir, r, `paused by ${req.by}`, now);
+    else if (r.role === "reviewer" && r.ref?.pr) rewindReviewer(dir, r.ref.pr, r);
   }
   if (rateLimited) return false; // the hold is up; Blocked and the comment follow once GitHub answers
   if (issueObj || !snap) {
