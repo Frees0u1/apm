@@ -10,6 +10,8 @@ export const CLI_COMMANDS = COMMANDS;
 const PORTABLE_KEYS = ["name", "description", "license", "compatibility", "metadata", "allowed-tools"];
 const NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const MAX_LINES = 500;
+// Ratchet: lines of every SKILL.md plus every agent file. A new line needs a reason no check can do its job; lower the pin in the change that shrinks the text, never raise it.
+export const TOTAL_LINES_LIMIT = 565;
 // Shipped skills and agents run in every repository: they must not name this repository's own paths or commands.
 export const REPO_ONLY = [
   { re: /(?<![\w./-])client\/[\w.-]*/g, label: "path" },
@@ -53,12 +55,15 @@ export function lintText(text, { kind, dirName, exists = () => true, commands = 
 }
 
 // Lints every skill folder and agent file; returns ["path: problem"].
-export function lintAll(skillsDir, agentsDir, commands) {
+export function lintAll(skillsDir, agentsDir, commands, limit = TOTAL_LINES_LIMIT) {
   const out = [];
+  let total = 0;
   const lintFile = (file, kind, dirName) => {
     const base = path.dirname(file);
     const exists = (rel) => fs.existsSync(path.resolve(base, rel));
-    for (const p of lintText(fs.readFileSync(file, "utf8"), { kind, dirName, exists, commands })) out.push(`${path.relative(path.dirname(skillsDir), file)}: ${p}`);
+    const text = fs.readFileSync(file, "utf8");
+    total += text.split("\n").length;
+    for (const p of lintText(text, { kind, dirName, exists, commands })) out.push(`${path.relative(path.dirname(skillsDir), file)}: ${p}`);
   };
   for (const d of fs.readdirSync(skillsDir)) {
     const file = path.join(skillsDir, d, "SKILL.md");
@@ -71,5 +76,6 @@ export function lintAll(skillsDir, agentsDir, commands) {
     if (fs.existsSync(scripts)) for (const s of fs.readdirSync(scripts)) if (!(fs.statSync(path.join(scripts, s)).mode & 0o111)) out.push(`skills/${d}/scripts/${s}: not executable`);
   }
   if (fs.existsSync(agentsDir)) for (const f of fs.readdirSync(agentsDir).filter((f) => f.endsWith(".md"))) lintFile(path.join(agentsDir, f), "agent", f.replace(/\.md$/, ""));
+  if (total > limit) out.push(`skills and agents total ${total} lines; the pinned limit is ${limit} (TOTAL_LINES_LIMIT in workflow/lib/lint.mjs). Cut lines instead of raising it: a rule a check enforces, or one already said elsewhere, does not belong in a skill`);
   return out;
 }
