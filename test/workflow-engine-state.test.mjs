@@ -193,6 +193,22 @@ test("state/files: it shares its files and locks with the existing modules", (t)
   assert.ok(fs.existsSync(path.join(dir, "stalls.json")));
 });
 
+test("state/files: each accessor takes the lock file today's modules take", (t) => {
+  const dir = tmp(t);
+  const s = filesState(dir, { lockTries: 1 });
+  const busy = (e) => e.code === "BUSY";
+  const held = (lockFile, fn) => locked(dir, lockFile, () => assert.throws(fn, busy), { tries: 1 });
+  held("queue.lock", () => s.queue.set({ v: 1, jobs: [] }));
+  held("stalls.lock", () => s.stalls.set({ v: 1, stalls: [] }));
+  held("merges.lock", () => s.merges.set({ v: 1, prs: {} }));
+  held("works.lock", () => s.doc("works").set({ v: 1, works: [] }));
+  held("signals.lock", () => s.signals.put({ key: "ready:planner", kind: "ready" }, T0));
+  held("decisions.lock", () => s.decisions.put({ id: "d-1", seq: 1, status: "open" }));
+  held("implementers.7.lock", () => s.bindings.set(7, { v: 1, issue: 7 }));
+  // A caller holding the same name through state.lock is not refused by its own accessor.
+  s.lock("queue", () => s.queue.set({ v: 1, jobs: [] }));
+});
+
 test("state/files: a decision the existing module opened is the one open() returns, and the old module sees an answer", (t) => {
   const dir = tmp(t);
   const s = filesState(dir);
