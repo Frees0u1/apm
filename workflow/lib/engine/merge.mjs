@@ -168,6 +168,9 @@ export function mergeFailure(error) {
   return "refused";
 }
 
+// A v1 short agent id is trusted only from this length (v1 recorded 8 hex characters); anything shorter matches too much.
+const V1_ID_MIN = 8;
+
 // The archives of a merged or closed issue: the agents of its (or its PR's) runs that are no longer live (a live run is
 // left alone: the engine reconciles it as usual), then the issue's workspace once none of its runs is live. Returns the
 // archived run ids; one failing archive does not stop the others.
@@ -182,6 +185,22 @@ export async function archiveAgents(engine, { issue = null, pr = null, found = n
   const spaces = new Map();
   const live = new Set();
   const runs = listRuns(engine.dir);
+  // The backend's agents (archived ones included) for the gone-agent check, listed once per call and backend: the
+  // repository's own (labelled apm.repo) for a full id, every agent only for a v1 short id, which has no labels. Returns the
+  // agents named by `id` (a prefix for v1), or null when the list is unavailable (unknown, never "gone").
+  const lists = new Map();
+  const listed = async (backend, all, id) => {
+    if (typeof backend.list !== "function") return null;
+    const key = `${all}`;
+    if (!lists.has(key) || lists.get(key).backend !== backend) {
+      lists.set(key, { backend, views: Promise.resolve().then(() => backend.list(all || !engine.repo ? {} : { labels: { "apm.repo": engine.repo } })).catch((e) => {
+        ignore("a list that failed leaves the agent a leftover", e);
+        return null;
+      }) });
+    }
+    const views = await lists.get(key).views;
+    return views && views.filter((v) => (all ? String(v.handle?.agentId ?? "").startsWith(id) : v.handle?.agentId === id));
+  };
   const ownedAgents = new Set(runs.filter(ownsTarget).map((run) => run.backend?.agentId).filter(Boolean));
   const archivedAgents = new Set();
   if (found) Object.assign(found, { cwds: new Set(), runs: new Set(), failed: [], listFailed: false });
@@ -234,19 +253,42 @@ export async function archiveAgents(engine, { issue = null, pr = null, found = n
       if (r.backend?.workspaceId) live.add(r.backend.workspaceId);
       continue;
     }
-    const backend = engine.backends?.[r.backend?.kind];
+    // A run imported from v1 (`apm-flow migrate`) was a Paseo agent, recorded by its short id.
+    const v1 = r.backend?.kind === "v1";
+    const backend = engine.backends?.[v1 ? "paseo" : r.backend?.kind];
     if (!backend) continue;
     // A run archived earlier (planner, verifier and reviewer runs are archived when they report) still names a workspace.
     if (r.archived && r.backend?.workspaceId && !ownedAgents.has(r.backend.agentId)) spaces.set(r.backend.workspaceId, backend);
     if (r.archived || !r.backend?.agentId || ownedAgents.has(r.backend.agentId)) continue;
-    try {
-      if (!archivedAgents.has(r.backend.agentId)) await backend.archive(r.backend);
+    const mark = (note) => {
       archivedAgents.add(r.backend.agentId);
-      updateRun(engine.dir, r.run, { archived: new Date(engine.now()).toISOString() }, engine.now());
+      updateRun(engine.dir, r.run, { archived: new Date(engine.now()).toISOString(), ...(note ? { archiveNote: note } : {}) }, engine.now());
       out.push(r.run);
       if (r.backend.workspaceId) spaces.set(r.backend.workspaceId, backend);
+    };
+    try {
+      if (v1) {
+        // A short id cannot be archived directly. Only a full-list scan decides: no agent has the id as a prefix (gone), or
+        // every match is archived, or exactly one match is long-id, not owned by a run and not running: that one is archived.
+        // Anything else (several matches, a live or owned one, a too-short id) stays a leftover.
+        const hits = await listed(backend, true, r.backend.agentId);
+        if (!hits) continue;
+        const [one] = hits;
+        const safe = hits.length === 1 && r.backend.agentId.length >= V1_ID_MIN && !one.archived &&
+          one.status !== "running" && one.status !== "initializing" && ![...ownedAgents].some((id) => id.startsWith(r.backend.agentId));
+        if (hits.every((v) => v.archived) || safe) {
+          if (safe) await backend.archive(one.handle);
+          mark(safe ? null : "the backend has no such agent");
+        }
+        continue;
+      }
+      if (!archivedAgents.has(r.backend.agentId)) await backend.archive(r.backend);
+      mark();
     } catch (e) {
-      ignore("an agent that cannot be archived is left for the maintainer; never stops the cleanup", e);
+      // Only a definite "no such agent" counts as archived; a failing list or an agent that still exists stays a leftover.
+      const hits = v1 ? null : await listed(backend, false, r.backend.agentId);
+      if (hits?.every((x) => x.archived)) mark("the backend has no such agent");
+      else ignore("an agent that cannot be archived is left for the maintainer; never stops the cleanup", e);
     }
   }
   for (const [id, backend] of spaces) {
