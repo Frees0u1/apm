@@ -158,6 +158,8 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
     moveImplementer(dir, issue, target, { by, why: `decision ${d.id}`, pr: d.ref?.pr ?? null }, now);
     return done(`repin:${target}`);
   }
+  // A worker's question: a maintainer's answer is carried out by the ask step (asks.mjs); any other is void.
+  if (d.kind === "ask") return authorized ? [] : done("rejected-unauthorized");
   if (d.kind !== "stalled") return done("ignored");
   if (!stall) return done("ignored-lifted");
   const chosen = d.options.find((o) => o.id.toLowerCase() === opt);
