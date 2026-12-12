@@ -74,7 +74,7 @@ export function inboxCount(p: Pick<Panel, "decisions" | "permissions" | "noVerdi
 export function partOf(repo: string, part: Part, r: Read, host: HostState | null, now: number) {
   const p = r.panel;
   if (part === "inbox") return { repo, decisions: p?.decisions ?? [], permissions: p?.permissions ?? [], noVerdict: p?.noVerdict ?? [], toApprove: p?.toApprove ?? [], mergeQueue: p?.mergeQueue ?? null, error: r.error } satisfies Inbox;
-  if (part === "runs") return { repo, runs: p?.runs ?? [], error: r.error };
+  if (part === "runs") return { repo, runs: p?.runs ?? [], queued: p?.queued ?? [], error: r.error };
   if (part === "runtime") return { repo, entries: p?.runtime ?? [], error: r.error ?? p?.runtimeError ?? null };
   const status: EngineStatus = {
     repo, at: new Date(now).toISOString(), host: host ?? (r.checkout ? { checkout: r.checkout, running: false, lastTick: null, error: null } : null), error: r.error,

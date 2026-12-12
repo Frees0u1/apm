@@ -1,0 +1,218 @@
+// The board's feature map: one shared name for every view and control of the client. Skills, issues, PRs and the
+// screenshots artifact name a feature as `<view> › <name>`; docs/board-feature-map.md is generated from this file
+// (`node scripts/feature-map/render.mjs`) and test/board-feature-map.test.mjs fails when the client and this map differ.
+//
+// A group is one component of client/<file>: `view` is its name, `sheets` the sheets and dialogs it opens (views of their
+// own), `controls` the buttons, fields, switches, pickers and menus it holds. An entry is `[name, match, count?]`:
+//   match  the site's accessible-name source as scripts/feature-map/scan.mjs reads it: the `a11y`, `accessibilityLabel`,
+//          `label`, `title` or `placeholder` prop, else its first text. A template literal gives its text before the first
+//          `${`; any other expression gives its source text, in braces. A site with no such prop matches "(no label)".
+//   count  how many sites in that component share the match (default 1), e.g. one Cancel per sheet.
+// A new view or control needs an entry here; a client change that moves a name needs its match updated.
+// To add one: give the site an accessible name in the client, add the entry, run the render command and commit both.
+
+export const GROUPS = [
+  // ── Board shell ──────────────────────────────────────────────
+  { view: "Board", file: "Screen.tsx", component: "ApmScreen", controls: [["Reset APM settings", "Reset APM settings"]] },
+  { view: "Toolbar", file: "Screen.tsx", component: "Toolbar", controls: [["Refresh", "Refresh"], ["Settings", "Settings"], ["View tabs", "Views"]] },
+  { view: "Onboarding", file: "Screen.tsx", component: "Onboarding", controls: [["Connect repository", "Connect repository"]] },
+
+  // ── Tasks ────────────────────────────────────────────────────
+  { view: "Tasks", file: "Screen.tsx", component: "TaskBoard", sheets: [["Move sheet", "{picking ? `Move #${picking.number}` : \"Move\"}"]], controls: [["Move target", "{columnTitle(s)}"]] },
+  { view: "Block dialog", file: "Screen.tsx", component: "BlockDialog", sheets: [["Block dialog", "{target ? `Block ${refOf(target, multi)}` : \"Block\"}"]], controls: [["Cancel", "Cancel"], ["Block", "{target ? `Block issue ${refOf(target, multi)}` : \"Block\"}"]] },
+  { view: "Multiline field", file: "Screen.tsx", component: "Multiline", controls: [["Text field", "{label}"]] },
+  {
+    view: "Task card", file: "Screen.tsx", component: "IssueCard",
+    controls: [["Pause", "Pause #"], ["Close", "Close #"], ["Manual lifecycle", "{`${manualTitle} #${issue.number}`}"], ["Move", "Move #"], ["Primary action", "{primaryA11y}"]],
+  },
+  { view: "Blocked preview", file: "Screen.tsx", component: "BlockedPreview", controls: [["Open blocked reason", "Blocked "]] },
+  {
+    view: "Blocked sheet", file: "Screen.tsx", component: "BlockedSheet", sheets: [["Blocked sheet", "{issue ? `${issue.title} ${refOf(issue, multi)}` : \"Blocked\"}"]],
+    controls: [["Show more or less", "{more ? \"Show less\" : \"Show more\"}"], ["Open on GitHub", "Open on GitHub"], ["Reply", "Reply on #", 2]],
+  },
+  { view: "Run work buttons", file: "WorkClose.tsx", component: "RunWorkButtons", controls: [["Resume", "Resume #"], ["Pause", "Pause #"], ["Close", "Close #"]] },
+  {
+    view: "Close dialog", file: "WorkClose.tsx", component: "CloseWorkDialog", sheets: [["Close dialog", "{target ? `Close #${target.issue}` : \"Close\"}"]],
+    controls: [["Reason", "Reason"], ["Cancel", "Cancel"], ["Close for good", "{target ? `Close #${target.issue} for good` : \"Close\"}"]],
+  },
+
+  // ── Reviews ──────────────────────────────────────────────────
+  { view: "Review section", file: "Screen.tsx", component: "ReviewSection", controls: [["Collapse or expand", "{`${open ? \"Collapse\" : \"Expand\"} ${title}, ${items.length}`}"]] },
+  { view: "Review row", file: "Screen.tsx", component: "ReviewRowBody", controls: [["Review", "Review PR "], ["Open agent", "Open the agent on PR "], ["Open PR", "Open PR "], ["Open review", "Open review of PR "]] },
+  {
+    view: "Review sheet", file: "Screen.tsx", component: "ReviewSheet", sheets: [["Review sheet", "{`${pr.title} ${refOf(pr, multi)}`}"]],
+    controls: [
+      ["Take over or hand back", "{pr.manual ? `Hand PR #${pr.number} back to APM` : `Take over PR #${pr.number} manually`}"],
+      ["Cancel approval", "{design ? \"Cancel accepting\" : \"Cancel approval\"}"],
+      ["Open PR", "Open PR #"],
+      ["Approve", "{confirming ? confirm.confirmA11y : design ? `Accept design PR #${pr.number}` : `Approve PR #${pr.number}`}"],
+    ],
+  },
+  { view: "More link", file: "Screen.tsx", component: "MoreLink", controls: [["More", "(no label)"]] },
+  { view: "Check row", file: "Screen.tsx", component: "CheckRow", controls: [["Check", "{label}"]] },
+  { view: "Title link", file: "Screen.tsx", component: "TitleLink", controls: [["Open", "{label}"]] },
+
+  // ── Board columns ────────────────────────────────────────────
+  { view: "Columns", file: "Screen.tsx", component: "Board", controls: [["Collapse or expand repository", "{`${shut ? \"Expand\" : \"Collapse\"} ${repo}`}"], ["Column", "{col.name && col.name !== col.title ? col.name : undefined}"], ["Open repository", "Open "]] },
+  { view: "Column tabs", file: "Screen.tsx", component: "Pills", controls: [["Column tab", "(no label)"]] },
+
+  // ── Needs you ────────────────────────────────────────────────
+  {
+    view: "Needs you", file: "NeedsYou.tsx", component: "NeedsYou",
+    controls: [
+      ["Open PR", "Open PR #"], ["Deny", "Deny: "], ["Allow once", "Allow once: "],
+      ["Always allow", "{always ? `Confirm: always allow ${q.pattern} for the ${q.role} in all profiles` : `Always allow: ${q.pattern}`}"],
+      ["Cancel", "Cancel"], ["Answer", "Answer ", 3], ["Other actions", "Other actions for "], ["Open chat", "Open chat for "], ["Confirm", "Confirm "],
+      ["Note", "Note for "], ["Send note", "Send "], ["Cancel note", "Cancel the note for "],
+      ["Start verifier", "{full ? \"Every verifier slot is busy; the engine starts it at the next free slot\" : `Start a verifier for PR #${it.pr} now`}"],
+    ],
+  },
+
+  // ── Requests ─────────────────────────────────────────────────
+  { view: "New request sheet", file: "Requests.tsx", component: "ComposeSheet", sheets: [["New request sheet", "New request"]] },
+  {
+    view: "New request form", file: "Requests.tsx", component: "ComposeBody",
+    controls: [
+      ["Repository", "{p.repo ? `Repository: ${p.repo}. Change` : \"Repository: none selected. Choose a repository\"}"], ["Repository choice", "{r}"],
+      ["Request text", "Your request"], ["Add images", "Add images (or paste or drop them)"], ["Draft request", "Draft request"],
+    ],
+  },
+  { view: "Request preview sheet", file: "Requests.tsx", component: "PreviewSheet", sheets: [["Request preview sheet", "Preview request"]] },
+  {
+    view: "Request preview", file: "Requests.tsx", component: "PreviewBody",
+    controls: [["Draft feedback", "Feedback for the draft"], ["Regenerate draft", "Regenerate draft from feedback"], ["Discard draft", "Discard draft without filing"], ["File issue", "Confirm and file issue on GitHub"]],
+  },
+  { view: "Request toast", file: "Requests.tsx", component: "RequestToast", controls: [["Toast", "{a11y}"], ["Dismiss", "Dismiss"]] },
+  { view: "Requests indicator", file: "Requests.tsx", component: "RequestsIndicator", controls: [["Indicator", "{label}"], ["Open requests", "Requests: "]] },
+  { view: "New request button", file: "Requests.tsx", component: "NewRequestButton", controls: [["New request", "New request"]] },
+  { view: "New request fab", file: "Requests.tsx", component: "RequestFab", controls: [["New request", "New request"]] },
+  { view: "Requests sheet", file: "Requests.tsx", component: "RequestsList", sheets: [["Requests sheet", "Requests"]] },
+  {
+    view: "Request row", file: "Requests.tsx", component: "RequestRowCard",
+    controls: [
+      ["Open draft preview", "Open draft preview"], ["Discard draft", "Discard draft"], ["Preview draft", "Preview draft before filing"],
+      ["Change", "Change #"], ["Close", "Close #"], ["Open", "Open #", 2], ["Edit", "Edit the request"], ["Retry", "Retry the request"],
+    ],
+  },
+  {
+    view: "Requests list", file: "Requests.tsx", component: "RequestsListBody",
+    controls: [["Submitted requests", "Submitted requests, "], ["Refresh", "Refresh submitted statuses"], ["Previous page", "Previous submitted requests page"], ["Next page", "Next submitted requests page"]],
+  },
+  { view: "Request status card", file: "Requests.tsx", component: "IssueCardItem", controls: [["Open", "(no label)"]] },
+  { view: "Image thumbnails", file: "images.tsx", component: "Thumbnails", controls: [["Remove image", "Remove image "]] },
+
+  // ── APM ──────────────────────────────────────────────────────
+  { view: "Engine chip", file: "Apm.tsx", component: "EngineChip", controls: [["APM status", "APM status of "], ["APM engine", "APM engine of "]] },
+  { view: "APM", file: "Apm.tsx", component: "ApmView", sheets: [["APM repository sheet", "Repository"]], controls: [["Repository", "Repository: "], ["Repository choice", "{r}"]] },
+  { view: "APM row", file: "Apm.tsx", component: "Row", controls: [["Row", "{label}"]] },
+  { view: "Engine banners", file: "Apm.tsx", component: "EngineBanners", controls: [["Copy the fix", "Copy the fix"]] },
+  {
+    view: "Engine control", file: "Apm.tsx", component: "Header",
+    sheets: [
+      ["Engine control sheet", "{menu === \"stop\" ? \"Stop now (hard off)\" : menu === \"drain\" ? \"Drain (graceful off)\" : menu === \"no-new\" ? \"Finish in-flight (no new work)\" : menu === \"resume\" ? \"Resume engine\" : \"Engine control\"}"],
+      ["Set up APM sheet", "Set up APM here"],
+    ],
+    controls: [
+      ["On/off menu", "Engine on/off menu"], ["Tick now", "Tick the engine now"], ["Start overseer", "Start the overseer agent"], ["Set up APM", "How to set up APM here"], ["Open overseer", "Open the overseer's conversation"],
+      ["Finish in-flight", "Finish in-flight (no new work)"], ["Drain", "Drain (graceful off)"], ["Stop now", "Stop now (hard off)"], ["Resume", "Resume"],
+      ["Finish in-flight reason", "Finish in-flight reason"], ["Drain reason", "Drain reason"], ["Stop now reason", "Stop now reason"],
+      ["Resume automatically", "(no label)", 3], ["Back to menu", "Back to menu", 3],
+      ["Confirm finish in-flight", "Stop taking new work and finish in-flight"], ["Confirm drain", "Drain repository engine"], ["Confirm stop now", "Confirm stop now"],
+      ["Close", "Close engine control"], ["Resume engine", "Resume engine", 2], ["Resume without restarting", "Resume without restarting stopped runs"], ["Copy command", "Copy command"],
+    ],
+  },
+  {
+    view: "Run sheet", file: "Apm.tsx", component: "RunSheet", sheets: [["Run sheet", "{r ? runTitle(r) : \"Run\"}"]],
+    controls: [["Hand off", "Hand off "], ["Retry", "Retry "], ["Open agent", "Open the agent's conversation"], ["Confirm cancel", "Confirm cancel"], ["Cancel", "Cancel "]],
+  },
+  { view: "Providers", file: "Apm.tsx", component: "Providers", controls: [["Pause or resume provider", "{`${x.pause ? \"Resume\" : \"Pause\"} ${x.name}`}"]] },
+  { view: "Capacity", file: "Apm.tsx", component: "Capacity", controls: [["Change capacity", "Change capacity in Settings"]] },
+  { view: "Runtime", file: "Apm.tsx", component: "Runtime", controls: [["Extend", "Extend "], ["Override action", "{`${runtimeAction(e)}: ${runtimeWhat(e)}`}"]] },
+  { view: "Agent row", file: "Agents.tsx", component: "AgentRow", controls: [["Agent", "{label}", 2], ["Show all agents", "{`${list.length} agents on ${refText}, show all`}"]] },
+  { view: "Agent profile", file: "Agents.tsx", component: "AgentProfile", sheets: [["Agent profile sheet", "Agent profile"]], controls: [["Open agent", "{agentLabel(a, p.refText, true)}"]] },
+  { view: "Agents sheet", file: "Agents.tsx", component: "AgentsSheet", sheets: [["Agents sheet", "{p.title}"]] },
+  { view: "Agents list", file: "Agents.tsx", component: "AgentListRow", controls: [["Agent", "{profileLabel(a, refText)}"]] },
+  {
+    view: "Already-running dialog", file: "AlreadyRunningDialog.tsx", component: "AlreadyRunningDialog", sheets: [["Already-running dialog", "Implementer already running"]],
+    controls: [["Cancel", "Cancel"], ["Open run", "Open run "], ["Open agent", "Open agent for #"]],
+  },
+
+  // ── APM settings ─────────────────────────────────────────────
+  { view: "APM settings", file: "ApmSettings.tsx", component: "ApmSettingsTab", controls: [["Discard", "Discard the changes"], ["Review and save", "Review and save the changes"]] },
+  {
+    view: "Profiles", file: "ApmSettings.tsx", component: "Profiles",
+    sheets: [["Profile sheet", "Profile"], ["Switch profile sheet", "{switching ? `Switch to ${switching}?` : \"Switch profile\"}"]],
+    controls: [
+      ["Compare", "Compare the active profile with another"], ["New profile", "New profile"], ["Profile", "Profile: "], ["Profile choice", "{p.name}"],
+      ["Create from template", "Create from template "], ["Suggest as template", "Suggest the active profile as a template"], ["Cancel switch", "Cancel"], ["Switch", "Switch to "],
+    ],
+  },
+  { view: "Profile diff", file: "ApmSettings.tsx", component: "DiffSheet", sheets: [["Profile diff sheet", "Diff "]], controls: [["Compare with", "(no label)"]] },
+  {
+    view: "New profile sheet", file: "ApmSettings.tsx", component: "NewProfile", sheets: [["New profile sheet", "New profile"]],
+    controls: [["Name", "Profile name"], ["Empty", "Empty"], ["Template", "{p.kind === \"template\" ? `${p.name.replace(/^repo:/, \"\")} (template)` : p.name}"], ["Cancel", "Cancel"], ["Create", "Create the profile"]],
+  },
+  { view: "Overrides strip", file: "ApmSettings.tsx", component: "OverridesStrip", controls: [["Remove override", "Remove the override of "]] },
+  { view: "Setting menu trigger", file: "ApmSettings.tsx", component: "MenuTrigger", controls: [["Menu", "{label}"]] },
+  { view: "Setting value row", file: "ApmSettings.tsx", component: "ValueRow", controls: [["Value", "{row.key}", 2]] },
+  {
+    view: "Setting menu", file: "ApmSettings.tsx", component: "RowMenu",
+    sheets: [["Setting value sheet", "{r?.key ?? \"Value\"}"]],
+    controls: [
+      ["Menu", "{r ? `Actions for ${r.key}` : \"Actions\"}"], ["Change in profile", "Change in profile"], ["Override for a while", "Override for a while…"],
+      ["Remove override or reset", "{r.source.layer === \"runtime\" ? \"Remove the override\" : \"Reset to base\"}"], ["Explain", "Explain"],
+    ],
+  },
+  { view: "Explain sheet", file: "ApmSettings.tsx", component: "ExplainSheet", sheets: [["Explain sheet", "{k ? `Explain ${k}` : \"Explain\"}"]] },
+  { view: "Grants", file: "ApmSettings.tsx", component: "Grants", controls: [["Revoke", "Revoke "]] },
+  {
+    view: "Save dialog", file: "ApmSettings.tsx", component: "SaveDialog",
+    sheets: [["Save dialog", "{done ? `Saved to ${name}` : `Save ${keys.length} change${keys.length === 1 ? \"\" : \"s\"} to ${name}?`}"]],
+    controls: [["Close", "Close"], ["Cancel", "Cancel"], ["Save", "Save to "]],
+  },
+  {
+    view: "Override dialog", file: "ApmSettings.tsx", component: "OverrideDialog", sheets: [["Override dialog", "Override for a while"]],
+    controls: [["New value", "New value"], ["Duration choice", "(no label)"], ["Custom duration", "Custom duration"], ["Reason", "Reason"], ["Cancel", "Cancel"], ["Apply", "{label}"]],
+  },
+
+  // ── Settings ─────────────────────────────────────────────────
+  {
+    view: "Settings", file: "Screen.tsx", component: "SettingsView", sheets: [["Settings repository sheet", "Repository"]],
+    controls: [["Pane tabs", "Settings pane"], ["Repository", "Repository: "], ["Repository choice", "{r}"]],
+  },
+  { view: "Board settings", file: "Screen.tsx", component: "BoardSettings", controls: [["Account", "Account"], ["gh path", "gh path"], ["Discard", "Discard the changes"], ["Save", "Save settings"]] },
+  {
+    view: "Webhook settings", file: "Screen.tsx", component: "WebhookSettings",
+    controls: [
+      ["Live updates", "Live updates"], ["Listen address", "Listen address"], ["Port", "Port"], ["Path", "Path"], ["Public URL", "Public URL"], ["Secret", "Secret"],
+      ["Generate or replace secret", "{sure ? \"Replace the saved secret with a new one\" : \"Generate a new secret\"}"], ["Keep secret", "Keep the saved secret"], ["Copy secret", "Copy the secret"],
+      ["Webhook notifications", "Webhook notifications"], ["Copy setup command", "Copy the GitHub webhook setup command for "],
+    ],
+  },
+  {
+    view: "Request settings", file: "Screen.tsx", component: "RequestSettings", sheets: [["Drafting choice sheet", "{picking === \"model\" ? \"Model\" : \"Drafting agent\"}"]],
+    controls: [["Drafting agent", "Choose the drafting agent"], ["Drafting model", "Choose the drafting model"], ["Agent choice", "{x.label}"], ["Provider default", "Provider default"], ["Model choice", "{m.label}"]],
+  },
+  { view: "Workflows", file: "Screen.tsx", component: "Workflows", controls: [["Open workflow", "Open "]] },
+  { view: "Repository field", file: "Screen.tsx", component: "RepoField", controls: [["Repositories", "{value.length ? `Repositories: ${value.join(\", \")}. Change` : \"Choose repositories\"}"]] },
+  {
+    view: "Repository picker", file: "Screen.tsx", component: "RepoPicker", sheets: [["Repository picker sheet", "Choose repositories"]],
+    controls: [["Search", "Search repositories"], ["Done", "Done, "], ["Add", "Add "]],
+  },
+
+  // ── Stats ────────────────────────────────────────────────────
+  {
+    view: "Stats", file: "Stats.tsx", component: "StatsView", sheets: [["Stats repository sheet", "Repository"]],
+    controls: [["Open settings", "Open Settings"], ["Window toggle", "{WINDOW_TEXT[next].show}"], ["Repository", "Repository: "], ["Repository choice", "{r}"]],
+  },
+  { view: "Stats window segments", file: "Stats.tsx", component: "WindowSegments", controls: [["Window", "(no label)"]] },
+  { view: "Stats window pills", file: "Stats.tsx", component: "WindowPills", controls: [["Window", "(no label)"]] },
+  { view: "Stats table", file: "Stats.tsx", component: "Table", controls: [["Row", "{label}"], ["Show more", "Show "]] },
+  { view: "Stats settings", file: "Stats.tsx", component: "StatsSettings", controls: [["Checkout path", "Checkout path of "]] },
+];
+
+// The flat entries the test and the renderer use: { name, kind, view, file, component, match, count }.
+export const FEATURES = GROUPS.flatMap((g) => [
+  ...(g.sheets ?? []).map(([name, match, count = 1]) => ({ name, kind: "view", view: g.view, file: g.file, component: g.component, match, count })),
+  ...(g.controls ?? []).map(([name, match, count = 1]) => ({ name: `${g.view} › ${name}`, kind: "control", view: g.view, file: g.file, component: g.component, match, count })),
+]);

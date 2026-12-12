@@ -84,6 +84,7 @@ Install and upgrade from a release tag (a directory install is for developing th
 | Permissions (role policies, broker, preflight: `apm-flow doctor`, `apm-flow identity check`) and bot attribution | [Permissions](docs/headless-permissions.md) · [spec](workflow/spec/permissions.md), [GitHub App](docs/bot-identity.md) |
 | MCP server inventory and auth states (`apm-flow mcp list`) | [MCP auth](docs/mcp-auth.md) · [spec](workflow/spec/mcp.md) |
 | Design review and Figma | [Design review](docs/figma-design-review.md) |
+| Names of the board's views and controls | [Board feature map](docs/board-feature-map.md) |
 | Feedback, development and releases | [Development](docs/development.md) |
 
 See [Contributing](CONTRIBUTING.md), [agent instructions](AGENTS.md) and [Security](SECURITY.md).

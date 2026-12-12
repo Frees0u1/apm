@@ -28,7 +28,7 @@ You work from `apm-flow` commands and the board snapshot, never from scripts ove
 | what the engine sees, per role and model | `apm-flow overseer watch`, `apm-flow engine panel --json`, `apm-flow status --json` |
 | a PR or an issue | `gh pr view <n> --json title,state,reviewDecision`, `gh issue view <n>`: one per call, no pipes |
 
-When no command answers, say so plainly to the maintainer (what you wanted to know and that no command shows it) instead of digging into files.
+When no command answers, say so to the maintainer instead of digging into files.
 
 ## 1. Start
 
@@ -93,29 +93,13 @@ A setting the whole repository shares goes through an issue and a PR into `.gith
 ## 4. Judgment the engine leaves to you
 
 - **Backlog.** `apm-flow pool` lists ranked `Backlog` candidates `(from Backlog)` when capacity and quota allow. Promote one with `apm-flow promote <n>` (the engine never promotes, so without a maintainer-led session `Backlog` waits); never move a Backlog issue by hand or pick one `pool` did not list. File follow-ups to `Backlog`; file work whose scope the maintainer must decide in `Triage` and say what they need to decide.
-- **Quota.** The engine pauses a provider whose Paseo usage is over `quota.pausePercent` and lifts the pause when the window resets (`apm-flow quota` shows usage and pauses). Explain quota in the chat, never on GitHub issues.
+- **Quota.** `apm-flow quota` shows usage and pauses. Explain quota in the chat, never on GitHub issues.
 - **States.** Change an issue's state only with `apm-flow issue-state <issue> <state>` and a PR's with `apm-flow pr-label <pr> <state>`. Blocked means waiting on a maintainer, with a `<!-- apm:blocked -->` comment giving **Reason** and **Needed**. `apm-flow audit` fixes the mechanical drift and reports the rest.
 - **Design mode** (`Design` label, or a redesign request). The implementer opens a draft PR with `<!-- apm:design-review -->` and the work waits in `PendingDesign`. Per the kit's [design review spec](../../workflow/spec/design-review.md), the draft's description shows inline **Before** and **After** screenshots hosted on the `pr-assets` branch and a Figma Capture link, or the reason there is none. Only the maintainer accepts a design, by converting the draft to Ready for review; every remark becomes a checklist item that both verdicts check.
 - **Merges.** The engine merges a PR once a maintainer approved its current head, the verifier passed it (or gave no verdict) and its checks are green; no agent merges (kit spec `workflow/spec/merge.md`). A refused merge goes back to the issue's implementer as a `sync-main` turn with GitHub's words; a stand-alone PR goes to `Blocked`. Explain a PR that waits with `apm-flow merge <pr>`'s gate only from the maintainer's session, never by running it yourself.
-- **Releases.** Asked for a GitHub release without a version, prepare the next patch of the latest series in a release PR. Only the owner chooses a minor, by approving with the review body `/release-minor X.Y.0`; the Release workflow tags ([release policy](../../workflow/spec/merge.md#5-formal-releases)).
 
-Planning is not yours: the engine starts a planner (the apm-plan-issue skill) for every `PendingPick` or `Backlog` issue without a current plan, and the issue's `Size:` label comes from that plan. No implementer starts without a plan; never size or plan an issue yourself.
+Planning is not yours: never size or plan an issue; the engine starts a planner for it.
 
 ## 5. Reporting to the maintainer
 
-Always this template, in `report.language` from `apm-flow config` (translate the section names, keep the rest), built from `apm-flow status`:
-
-```
-[apm] overseer · <owner/repo> · <running>/<cap> running
-
-Needs you
-- #<n> <title> — <state> — <next owner>
-Done
-- #<n> <title> — <state> — <next owner>
-Running
-- #<n> <title> — <state> — <next owner>
-Stuck
-- #<n> <title> — <state> — <next owner>
-```
-
-Sections in this order, each left out when empty, one line per item; mark an item promoted this round with "(from Backlog)". Refer to `PR #N` and `issue #N`, never a bare `#N`. Decisions you answered go in one line each under Done; verdict details stay on the PR. "Done" means merged and cleaned up; an open PR only waits for review.
+Always this template, in `report.language` from `apm-flow config` (translate the section names, keep the rest), built from `apm-flow status`: a header `[apm] overseer · <owner/repo> · <running>/<cap> running`, then the sections `Needs you`, `Done`, `Running`, `Stuck`, each with one line per item, `- #<n> <title> — <state> — <next owner>`. Sections in this order, each left out when empty; mark an item promoted this round with "(from Backlog)". Refer to `PR #N` and `issue #N`, never a bare `#N`. Decisions you answered go in one line each under Done; verdict details stay on the PR. "Done" means merged and cleaned up; an open PR only waits for review.

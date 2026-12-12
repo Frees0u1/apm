@@ -109,7 +109,7 @@ async function pause(engine, snap, req, { rateLimited }) {
   const issueObj = snap?.issues.find((i) => i.number === req.issue) ?? null;
   if (issueObj || !snap) {
     const gh = await mergerOf(engine);
-    gh.setState(req.issue, STATES, "Blocked");
+    gh.setState(req.issue, STATES, "Blocked"); // lifecycle: work-pause
     gh.comment(req.issue, `${marker("paused")}\npaused by ${req.by}: ${req.reason}`);
   }
   return true;
@@ -140,7 +140,7 @@ async function resume(engine, snap, req, { rateLimited }) {
   }
   if (issueObj || !snap) {
     const gh = await mergerOf(engine);
-    gh.setState(req.issue, STATES, entry.state === "PendingReview" ? "PendingReview" : "PendingPick");
+    gh.setState(req.issue, STATES, entry.state === "PendingReview" ? "PendingReview" : "PendingPick"); // lifecycle: work-resume
     gh.comment(req.issue, `${marker("resumed")}\nresumed by ${req.by}; the work continues in the same workspace and branch.`);
   }
   if (entry.id) store.removeRuntime((e) => e.id === entry.id, { by: req.by, reason: "resumed" });
@@ -218,8 +218,8 @@ async function close(engine, snap, req, { rateLimited }) {
   await retireBinding(engine, req.issue, pr?.number ?? entry.pr ?? null, why);
   const issue = gh.json("api", `repos/{owner}/{repo}/issues/${req.issue}`);
   if (issue?.state === "open") closeWith("issue", req.issue, "--reason", "not planned");
-  gh.setState(req.issue, STATES, null);
-  if (pr) gh.setState(pr.number, STATES, null);
+  gh.setState(req.issue, STATES, null); // lifecycle: work-close
+  if (pr) gh.setState(pr.number, STATES, null); // lifecycle: work-close-pr
   for (const s of readStalls(dir).filter((x) => x.issue === req.issue || (pr && x.pr === pr.number))) clearStall(dir, s.key, engine.now(), why);
   engine.store.removeRuntime((e) => e.id === entry.id, { by: req.by, reason: "closed" });
   return true;

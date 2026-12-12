@@ -25,7 +25,8 @@
     "lint:skills": "node bin/apm-flow.mjs lint",
     "lint": "eslint .",
     "screenshots": "node scripts/screenshots/run.mjs",
-    "policy-diff": "node scripts/policy-diff.mjs"
+    "policy-diff": "node scripts/policy-diff.mjs",
+    "state-chart": "node scripts/state-chart.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
