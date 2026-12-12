@@ -132,6 +132,32 @@ test("a hold a maintainer released during the read retries nothing", async (t) =
   assert.equal(readStalls(s.dir).length, 1);
 });
 
+test("review: an unauthorized --on on a maintainer-only retry stores no hold; an authorized one does", (t) => {
+  const s = setup(t);
+  answer(s, { on: parseOn("main-green") });
+  assert.deepEqual(applyDecision(s.engine, decisions.readDecision(s.dir, s.d.id), { authorized: false, now: T0 + 1000 }), []);
+  assert.equal(decisions.readDecision(s.dir, s.d.id).answer.applied.what, "rejected-unauthorized");
+  assert.equal(s.store.runtime({ kind: "hold" }).length, 0);
+});
+
+test("review: a failing release puts its hold back and does not stop the next hold, whose jobs are queued at once", async (t) => {
+  const s = setup(t);
+  answer(s, { on: parseOn("main-green") });
+  apply(s);
+  const [first] = s.store.runtime({ kind: "hold" });
+  const two = recordStall(s.dir, { key: "verifier:6", kind: "verifier", pr: 6, role: "verifier", reason: "no report", retry: { job: { role: "verifier", pr: 6 } } }, T0);
+  s.store.addRuntime({ kind: "hold", pr: 6, by: "x", release: first.release, decision: "d-9", stall: { key: two.key, at: two.at } });
+  const queued = [];
+  const enqueue = (jobs) => {
+    if (!queued.length) { queued.push("failed"); throw new Error("queue locked"); }
+    queued.push(...jobs);
+  };
+  await holdReleaseStep(s.engine, s.state, enqueue);
+  assert.deepEqual(s.store.runtime({ kind: "hold" }).map((h) => h.id), [first.id]);
+  assert.equal(queued.length, 2);
+  assert.equal(queued[1].pr, 6);
+});
+
 test("AC-6: the runtime schema accepts a hold with release, decision and stall, and rejects a bad release", () => {
   const base = { id: "hold-1", kind: "hold", at: "2026-12-12T10:00:00Z", by: "x", pr: 5 };
   const release = { signal: "pr-merged", target: 627, since: "2026-12-12T10:00:00Z" };

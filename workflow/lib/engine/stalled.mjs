@@ -193,6 +193,8 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
   }
   if (opt === "hold") {
     const on = d.answer.on ? subscriptionOf(d.answer.on) : null;
+    // The release retries the stall as the engine; when that retry is the maintainer's, so is a hold that ends in it.
+    if (on && !authorized && d.options.some((o) => o.id === "retry" && o.maintainerOnly)) return done("rejected-unauthorized");
     engine.store?.addRuntime?.({
       kind: "hold", ...(onIssue(stall) ? { issue: stall.issue } : { pr: stall.pr }), by,
       reason: on ? `stall hold (decision ${d.id}) held until ${subscriptionText(on)}` : `stall hold (decision ${d.id})`,
