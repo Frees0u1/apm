@@ -57,7 +57,7 @@ const DEFAULTS = {
   verifierMemory: ".github/apm/verifier-memory.md",
   board: { unblockTo: "PendingPick", verdictPattern: "verdict|review", blockedTemplate: "" },
   dispatch: { provider: "claude", providers: [], roles: {}, permissionMode: "accept-edits", maxImplementers: 5, maxOpenIssues: null, backlog: { enabled: true, quotaPercent: 70, maxPerRun: null, exclude: [] } },
-  quota: { enabled: false, pausePercent: 90, startWorkPercent: null, providers: {} },
+  quota: { enabled: false, pausePercent: 90, startWorkPercent: null, weeklyAskPercent: 98, providers: {} },
   // apm-flow stats: model id -> USD per million tokens, over the built-in Claude list (workflow/lib/stats.mjs).
   stats: { prices: {} },
   providers: {},
@@ -172,6 +172,7 @@ export function validateConfig(raw) {
   if (typeof c.quota.pausePercent !== "number" || c.quota.pausePercent <= 0 || c.quota.pausePercent > 100) errors.push("quota.pausePercent: 1 to 100");
   const startWorkPercent = c.quota.startWorkPercent;
   if (startWorkPercent !== null && (!Number.isFinite(startWorkPercent) || startWorkPercent < 1 || startWorkPercent > 100)) errors.push("quota.startWorkPercent: 1 to 100, or null to use the general threshold");
+  if (typeof c.quota.weeklyAskPercent !== "number" || c.quota.weeklyAskPercent <= 0 || c.quota.weeklyAskPercent > 100) errors.push("quota.weeklyAskPercent: 1 to 100");
   if (raw.quota?.providers !== undefined && !isObj(raw.quota.providers)) errors.push("quota.providers: a mapping of provider name to {enabled, pausePercent}");
   else
     for (const [pname, pq] of Object.entries(c.quota.providers)) {

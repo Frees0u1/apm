@@ -14,7 +14,8 @@ import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { briefOverseer, brokerOverseer, overseerBrief, overseerChoice } from "../workflow/lib/engine/overseer.mjs";
-import { formatQuota, normalizeUsage, readUsage, syncManualQuotaPauses, syncQuotaPauses, usageFor, usageProviderStatus } from "../workflow/lib/engine/quota.mjs";
+import { formatQuota, normalizeUsage, readUsage, syncManualQuotaPauses, syncQuotaPauses, usageFor, usageProviderStatus, weeklyQuotaAsks } from "../workflow/lib/engine/quota.mjs";
+import { applyDecision } from "../workflow/lib/engine/stalled.mjs";
 import { allSignals, pendingSignals, permissionKey } from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
@@ -258,6 +259,40 @@ test("quota: admission's provider status, start-work threshold, pools and unknow
   assert.equal(usageProviderStatus({ ...config, quota: { ...config.quota, enabled: false } }, u, T0)("claude", { startWork: true }).available, true);
   const lines = formatQuota({ ...config, dispatch: { ...config.dispatch, provider: "claude", providers: [], roles: {} } }, u, { claude: "quota: 5h, by engine" }, T0);
   assert.deepEqual(lines, ["PAUSED claude         5h 80%, 7d 20% (limit 90%) · paused: quota: 5h, by engine"]);
+});
+
+test("quota: a weekly window never pauses or holds back work; at weeklyAskPercent it asks the maintainer once", (t) => {
+  const { dir, engine, store } = setup(t, { quota: { enabled: true, pausePercent: 98, startWorkPercent: 90 } });
+  const weekly = (week, session = 60) => normalizeUsage({
+    fetchedAt: new Date(T0).toISOString(),
+    providers: [{ providerId: "claude", status: "available", fetchedAt: new Date(T0).toISOString(), error: null, windows: [
+      { id: "session", label: "Session", usedPct: session, resetsAt: "2026-12-06T15:00:00Z" },
+      { id: "weekly", label: "Weekly", usedPct: week, resetsAt: "2026-12-10T10:00:00Z" },
+    ] }],
+  }, T0);
+  // Weekly 99%, session 60%: no pause, new work may start, the detail still names both windows.
+  assert.deepEqual(syncQuotaPauses(engine.config, store, weekly(99), T0), []);
+  assert.deepEqual(usageProviderStatus(engine.config, weekly(99), T0)("claude", { startWork: true }), { available: true, detail: "Session 60%, Weekly 99%" });
+  // The session window still pauses.
+  assert.deepEqual(syncQuotaPauses(engine.config, store, weekly(50, 99), T0).map((p) => p.action), ["pause"]);
+  store.removeRuntime((e) => e.kind === "pause", { by: "test", reason: "reset" });
+  // Under 98% weekly: no ask. At 98%: one maintainer-only decision, not asked again for the same reset.
+  assert.deepEqual(weeklyQuotaAsks(engine, weekly(97), T0), []);
+  const [ask] = weeklyQuotaAsks(engine, weekly(98), T0);
+  assert.equal(ask.provider, "claude");
+  const d = decisions.readDecision(dir, ask.decision);
+  assert.equal(d.kind, "quota");
+  assert.equal(d.maintainerOnly, true);
+  assert.deepEqual(d.options.map((o) => o.id), ["pause", "continue"]);
+  assert.deepEqual(weeklyQuotaAsks(engine, weekly(99), T0), []);
+  // `pause` writes a maintainer's pause until the weekly reset; an agent's answer is refused.
+  applyDecision(engine, { ...d, answer: { option: "pause", by: "overseer", fromAgent: true } }, { authorized: false, now: T0 });
+  assert.equal(store.runtime({ kind: "pause" }).length, 0);
+  applyDecision(engine, { ...d, answer: { option: "pause", by: "maint" } }, { authorized: true, now: T0 });
+  const [pause] = store.runtime({ kind: "pause" });
+  assert.equal(pause.provider, "claude");
+  assert.equal(pause.until, "2026-12-10T10:00:00Z");
+  assert.equal(pause.by, "maint");
 });
 
 test("overseer: waits out quota and transient status errors, then replaces only a closed agent", async (t) => {

@@ -85,7 +85,7 @@ test("decisions: only two kinds; open once per situation, answer with a listed o
   assert.equal(decisions.answeredDecisions(dir).length, 0);
   assert.equal(decisions.requestDecision(dir, stalledReq("stall:a"), T0 + 4).decision.id, "d-2", "raised again once the first is answered");
   assert.throws(() => decisions.requestDecision(dir, { ...stalledReq("k"), kind: "agent-create" }), /a decision kind is one of implementer-handoff, stalled/);
-  assert.throws(() => decisions.requestDecision(dir, { ...stalledReq("k"), kind: "quota" }), /a decision kind/);
+  assert.throws(() => decisions.requestDecision(dir, { ...stalledReq("k"), kind: "budget" }), /a decision kind/);
   assert.throws(() => decisions.requestDecision(dir, stalledReq("k", { options: [opts[0]] })), /at least two options/);
   assert.throws(() => decisions.requestDecision(dir, stalledReq("k", { options: [opts[0], { ...opts[1], id: "RETRY" }] })), /must differ/);
   assert.throws(() => decisions.requestDecision(dir, stalledReq("k", { options: [opts[0], { id: "hold", label: "Hold" }] })), /option hold needs its effect/);

@@ -478,6 +478,12 @@
           ],
           "default": null
         },
+        "weeklyAskPercent": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 100,
+          "default": 98
+        },
         "providers": {
           "type": "object",
           "additionalProperties": {

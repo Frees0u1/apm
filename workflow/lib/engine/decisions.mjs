@@ -1,8 +1,10 @@
-// Decision requests, decisions/ (docs/architecture-v3 section 10). Three kinds:
+// Decision requests, decisions/ (docs/architecture-v3 section 10). Four kinds:
 //   ask                  an implementer's or planner's needs-user report (maintainer-only): the report's options, else
 //                        Reply / Give up; the answer is posted, lifts the engine's Blocked and wakes the worker (asks.mjs)
 //   implementer-handoff  move an issue's implementer to another model (maintainer-only; the overseer may recommend)
 //   stalled              a recorded stall (stalls.json): retry or hold (the overseer or the maintainer answers)
+//   quota                a provider's weekly window at quota.weeklyAskPercent: pause it until the reset, or continue
+//                        (maintainer-only; quota.mjs weeklyQuotaAsks)
 // At most one decision is open per target (issue or PR) and kind: a newer request supersedes the older one, which is
 // closed with status `superseded` and `supersededBy`. A request states its facts (original model, proposed model,
 // quota now) and what each option does; it is answered with `apm-flow decide <id> <option> [--note ...]`, and the
@@ -14,7 +16,7 @@ import { ignore } from "../../../shared/ignore.mjs";
 import { checkedSubscription, parseOn } from "./subscription.mjs";
 import { appendEvent, DECISIONS, fileKey, locked, readJson, readRecords, writeJson } from "./store.mjs";
 
-export const DECISION_KINDS = ["implementer-handoff", "stalled", "ask"];
+export const DECISION_KINDS = ["implementer-handoff", "stalled", "ask", "quota"];
 const MUTEX = "decisions.lock";
 const OPTION = /^[A-Za-z][\w-]{0,31}$/;
 const fileOf = (dir, id) => path.join(dir, DECISIONS, `${fileKey(id)}.json`);
