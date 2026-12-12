@@ -893,6 +893,15 @@
           "description": "notify a second time about a permission request that waited this long; the run keeps waiting (null = no second notification)",
           "default": "60m"
         },
+        "readable": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "absolute directories (or ~/…) every role may read, as it reads its worktree; never written or run from; credential directories stay denied (workflow/spec/permissions.md)",
+          "default": []
+        },
         "policies": {
           "type": "object",
           "additionalProperties": {

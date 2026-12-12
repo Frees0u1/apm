@@ -15,6 +15,7 @@ export type PrimaryAction =
   | { kind: "ready"; label: "Ready"; to: "PendingPick" }
   | { kind: "start"; label: "Start now"; disabledReason: string | null }
   | { kind: "open-agent"; label: "Open agent" }
+  | { kind: "resume"; label: "Resume" }
   | { kind: "review-design"; label: "Review design" }
   | { kind: "review"; label: "Review" }
   | { kind: "answer"; label: "Answer"; target: "blocked" | "apm" };
@@ -84,6 +85,46 @@ export function activeImplementerRun(runs: readonly RunRow[] | null | undefined,
   return (runs ?? []).find((r) => r.role === "implementer" && r.ref?.issue === issueNumber && ((LIVE_RUN_STATES as readonly string[]).includes(r.state) || r.state === "suspended")) ?? null;
 }
 
+const heldFor = (runtime: readonly RuntimeEntry[] | null | undefined, issueNumber: number, closing: boolean) =>
+  (runtime ?? []).find((e) => e.kind === "hold" && e.paused && !e.expired && e.issue === issueNumber && Boolean(e.closing) === closing) ?? null;
+// The paused hold entry of an issue (who paused it, when and why), or null. A pause is a hold the engine marked `paused`;
+// the hold a close puts up is marked `closing` and is no pause: resuming it would drop the pending close.
+export const pausedWorkFor = (runtime: readonly RuntimeEntry[] | null | undefined, issueNumber: number) => heldFor(runtime, issueNumber, false);
+// The hold of a close the engine has not finished (it retries at every tick), or null.
+export const closingWorkFor = (runtime: readonly RuntimeEntry[] | null | undefined, issueNumber: number) => heldFor(runtime, issueNumber, true);
+const inFlightRun = (state: string) => (LIVE_RUN_STATES as readonly string[]).includes(state) || state === "suspended";
+
+export type WorkControls = { pause: boolean; resume: boolean; close: boolean };
+
+// Which of Pause, Resume and Close a card or run sheet shows for an open issue of the kit's workflow. Resume when the work is
+// paused; Pause when it is in flight (a live run, a PR, or Working, PendingReview, PendingDesign); Close for any open issue.
+export function workControls(
+  issue: Pick<Issue, "number" | "state">,
+  states: readonly string[],
+  engine?: Pick<RepoEngineSnapshot, "runs" | "runtime"> | null,
+  hasPr = false,
+): WorkControls {
+  if (!isKitWorkflow(states)) return { pause: false, resume: false, close: false };
+  if (closingWorkFor(engine?.runtime, issue.number)) return { pause: false, resume: false, close: false };
+  if (pausedWorkFor(engine?.runtime, issue.number)) return { pause: false, resume: true, close: true };
+  const inFlight = (engine?.runs ?? []).some((r) => r.ref?.issue === issue.number && inFlightRun(r.state));
+  const pause = inFlight || hasPr || issue.state === "Working" || issue.state === "PendingReview" || issue.state === "PendingDesign";
+  return { pause, resume: false, close: true };
+}
+
+// The run sheet's controls for the run's issue: the same as the card's, but only while the run is in flight or its work is
+// paused, so a finished run of a closed or merged issue offers none.
+export function runWorkControls(runtime: readonly RuntimeEntry[] | null | undefined, issueNumber: number, runState: string): WorkControls {
+  if (closingWorkFor(runtime, issueNumber)) return { pause: false, resume: false, close: false };
+  if (pausedWorkFor(runtime, issueNumber)) return { pause: false, resume: true, close: true };
+  const live = inFlightRun(runState);
+  return { pause: live, resume: false, close: live };
+}
+
+// "Paused by <who> <age> ago: <reason>" for a paused card; "Closing" for one whose close is still being carried out.
+export const pausedLine = (e: Pick<RuntimeEntry, "by" | "reason" | "closing">, age: string) =>
+  `${e.closing ? "Closing, asked by" : "Paused by"} ${e.by} ${age} ago${e.reason ? `: ${e.reason}` : ""}`;
+
 // The primary button for an issue card, or null when the repository or the card's state is outside the kit's workflow.
 export function issuePrimaryAction(
   issue: Pick<Issue, "repo" | "number" | "state" | "blocker">,
@@ -92,6 +133,8 @@ export function issuePrimaryAction(
 ): PrimaryAction | null {
   if (!isKitWorkflow(states)) return null;
   if (issue.state !== null && !(KIT_STATES as readonly string[]).includes(issue.state)) return null;
+  if (closingWorkFor(engine?.runtime, issue.number)) return null;
+  if (pausedWorkFor(engine?.runtime, issue.number)) return { kind: "resume", label: "Resume" };
   switch (issue.state) {
     case null:
     case "Triage":

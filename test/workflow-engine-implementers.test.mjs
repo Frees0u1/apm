@@ -13,7 +13,8 @@ import * as impl from "../workflow/lib/engine/implementers.mjs";
 import { readStalls } from "../workflow/lib/engine/stalls.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
-import { ciRedEvents, tick } from "../workflow/lib/engine/tick.mjs";
+import { startJob } from "../workflow/lib/engine/launcher.mjs";
+import { ciRedEvents, enqueueJobs, readQueue, tick } from "../workflow/lib/engine/tick.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -98,6 +99,38 @@ test("budgets: past a bounded loop the binding stalls; the maintainer's next eve
   assert.equal(impl.readBinding(dir, 12).stall, null);
   assert.equal(impl.readBinding(dir, 12).counts.ciFix[H1], undefined, "the budgets start over");
   assert.deepEqual(readStalls(dir), []);
+});
+
+test("start causes: an agent's start is source agent and never lifts a stall; a local start does", (t) => {
+  assert.equal(impl.sourceOf({ cause: "start:agent:paseo-ag" }), "agent");
+  assert.equal(impl.sourceOf({ cause: "start:alice" }), "maintainer");
+  assert.equal(impl.sourceOf({ cause: "signal:abc" }), "maintainer");
+  assert.equal(impl.sourceOf({ cause: "route:x" }), "engine");
+  const dir = tmp(t);
+  impl.stallBinding(dir, 12, "CI fix budget spent", T0);
+  impl.postEvent(dir, 12, impl.eventFromJob({ role: "implementer", issue: 12, pr: 30, cause: "start:agent:paseo-ag" }), T0);
+  assert.match(impl.readBinding(dir, 12).stall.reason, /CI fix budget/, "an agent start leaves the stall");
+  impl.postEvent(dir, 12, impl.eventFromJob({ role: "implementer", issue: 12, pr: 30, cause: "start:alice" }), T0);
+  assert.equal(impl.readBinding(dir, 12).stall, null, "a maintainer's local start lifts it");
+});
+
+test("start causes: a repeated start is a new event, and a person's start replaces an agent's queued one", (t) => {
+  const dir = tmp(t);
+  const job = (at) => startJob({ role: "implementer", target: "12", pr: 30, by: "alice", now: at, snapshot: null });
+  const first = impl.eventFromJob(job(T0));
+  impl.postEvent(dir, 12, first, T0);
+  impl.beginTurn(dir, 12, { run: "r1", kind: "revise", head: null, events: impl.readBinding(dir, 12).inbox }, T0);
+  impl.endTurn(dir, 12, "r1", "awaiting-approval", T0);
+  impl.stallBinding(dir, 12, "CI fix budget spent", T0);
+  assert.equal(impl.postEvent(dir, 12, impl.eventFromJob(job(T0 + 60_000)), T0 + 60_000).added, true, "the same start again is not dropped as seen");
+  assert.equal(impl.readBinding(dir, 12).stall, null);
+  const q = tmp(t);
+  const agentJob = startJob({ role: "implementer", target: "12", pr: 30, by: "agent:paseo-ag", now: T0 });
+  enqueueJobs(q, [agentJob], T0);
+  enqueueJobs(q, [job(T0 + 1000)], T0 + 1000);
+  const queued = readQueue(q);
+  assert.equal(queued.length, 1);
+  assert.match(queued[0].job.cause, /^start:alice@/);
 });
 
 test("ci red: one ci-fix event per failing head of a bound PR", (t) => {
@@ -600,4 +633,56 @@ test("recovery: a bound session on a pre-v3 Paseo branch (agent-issue-<n>) takes
   assert.match((await liveSession(engine, b, backend(null))).why, /no longer exists/);
   assert.match((await liveSession(engine, b, backend({ id: "a1", status: "idle", archived: true }))).why, /archived/);
   assert.match((await liveSession(engine, { ...b, model: "opus" }, backend({ id: "a1" }))).why, /runs claude\/sonnet, but the issue is pinned to claude\/opus/);
+});
+
+// A git worktree with one commit on the branch of issue 513.
+async function reattachFixture(t) {
+  const { execFileSync } = await import("node:child_process");
+  const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" }).trim();
+  const wt = fs.realpathSync(tmp(t));
+  git(wt, "init", "-q", "-b", "agent/issue-513");
+  git(wt, "commit", "-q", "--allow-empty", "-m", "x");
+  const dir = tmp(t);
+  const engine = { dir, config: { branchPrefix: "agent/issue-" }, now: () => T0 };
+  const b = { issue: 513, provider: "claude", model: "sonnet", worktree: wt, agent: { kind: "paseo", agentId: "a1", provider: "claude", model: "sonnet" } };
+  const backend = { kind: "paseo", status: async () => ({ id: "a1", status: "idle" }) };
+  const branch = () => { try { return git(wt, "symbolic-ref", "--short", "HEAD"); } catch { return null; } };
+  return { git, wt, dir, engine, b, backend, branch };
+}
+
+test("recovery: a worktree detached at its branch tip is put back on the branch and takes the turn (#513)", async (t) => {
+  const { liveSession } = await import("../workflow/lib/engine/recovery.mjs");
+  const f = await reattachFixture(t);
+  const tip = f.git(f.wt, "rev-parse", "HEAD");
+  f.git(f.wt, "checkout", "-q", "--detach");
+  assert.equal(f.branch(), null);
+  assert.equal((await liveSession(f.engine, f.b, f.backend)).agent.id, "a1");
+  assert.equal(f.branch(), "agent/issue-513");
+  assert.deepEqual(readEvents(f.dir).filter((e) => e.kind === "worktree.reattached").map((e) => [e.issue, e.branch, e.head]), [[513, "agent/issue-513", tip]]);
+});
+
+test("recovery: a detached worktree at another commit, with local changes, or whose branch is elsewhere stays unusable (#513)", async (t) => {
+  const { liveSession } = await import("../workflow/lib/engine/recovery.mjs");
+  // Another commit.
+  let f = await reattachFixture(t);
+  f.git(f.wt, "checkout", "-q", "--detach");
+  f.git(f.wt, "commit", "-q", "--allow-empty", "-m", "y");
+  const moved = f.git(f.wt, "rev-parse", "HEAD");
+  assert.match((await liveSession(f.engine, f.b, f.backend)).why, /not on a branch/);
+  assert.equal(f.git(f.wt, "rev-parse", "HEAD"), moved);
+  assert.equal(f.branch(), null);
+  // Local changes.
+  f = await reattachFixture(t);
+  f.git(f.wt, "checkout", "-q", "--detach");
+  fs.writeFileSync(path.join(f.wt, "dirty.txt"), "x");
+  assert.match((await liveSession(f.engine, f.b, f.backend)).why, /not on a branch/);
+  assert.equal(f.branch(), null);
+  // The branch is checked out in another worktree.
+  f = await reattachFixture(t);
+  f.git(f.wt, "checkout", "-q", "--detach");
+  const other = path.join(fs.realpathSync(tmp(t)), "other");
+  f.git(f.wt, "worktree", "add", "-q", other, "agent/issue-513");
+  assert.match((await liveSession(f.engine, f.b, f.backend)).why, /not on a branch/);
+  assert.equal(f.branch(), null);
+  assert.equal(readEvents(f.dir).filter((e) => e.kind === "worktree.reattached").length, 0);
 });

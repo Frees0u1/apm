@@ -17,6 +17,7 @@ import { createRun, newRun, readRun, transition, updateRun } from "../workflow/l
 import { formatPromotion, recentPromotions } from "../workflow/lib/engine/cli.mjs";
 import { appendEvent, readEvents, writeJson } from "../workflow/lib/engine/store.mjs";
 import { readQueue } from "../workflow/lib/engine/tick.mjs";
+import { postEvent } from "../workflow/lib/engine/implementers.mjs";
 
 const T0 = Date.parse("2026-12-06T10:00:00Z");
 const bash = (command, id) => ({ id, provider: "codebuddy", name: "Bash", kind: "tool", input: { command } });
@@ -144,9 +145,15 @@ test("panel: header facts, decisions, runtime with recently expired entries, cap
   assert.deepEqual(p.decisions, [{
     id: "d-1", kind: "stalled", question: "PR #137 stalled.", facts: { original: "codex", proposed: null, quota: "codex available" },
     options: [{ id: "retry", label: "Retry the merge", effect: "the back-off starts over" }, { id: "hold", label: "Hold PR #137", effect: "a runtime hold" }],
-    ref: { pr: 137 }, run: null, at: new Date(T0).toISOString(), agentId: null, maintainerOnly: false,
+    ref: { pr: 137 }, run: null, at: new Date(T0).toISOString(), agentId: null, maintainerOnly: false, context: { role: null },
     recommendation: { option: "retry", why: "GitHub is back", by: "overseer:1", at: p.decisions[0].recommendation.at },
   }]);
+  // A worker's ask carries its role and each option's needsNote.
+  requestDecision(dir, { kind: "ask", key: "ask:r9", target: "issue-5", ref: { issue: 5, pr: null }, maintainerOnly: true, question: "Which way?", options: [{ id: "reply", label: "Reply", needsNote: true, effect: "your note is posted" }, { id: "drop", label: "Give up", effect: "the work is given up" }], context: { role: "implementer", issue: 5 } }, T0);
+  const ask = panelState({ config, dir, store, now: T0 + 1000 }).decisions.find((d) => d.kind === "ask");
+  assert.equal(ask.context.role, "implementer");
+  assert.equal(ask.options[0].needsNote, true);
+  assert.equal(ask.maintainerOnly, true);
   assert.equal(p.attention, 1);
   assert.deepEqual(p.capacity.find((c) => c.role === "implementer"), { role: "implementer", active: 1, max: 3 });
   assert.deepEqual(p.runs.map((r) => r.state).sort(), ["lost", "running"]);
@@ -205,12 +212,30 @@ test("panel: with a merge queue record, toApprove lists only the PRs the maintai
   const approved = { ...pr(3, ["PendingReview"]), reviewDecision: "APPROVED" };
   writeJson(path.join(dir, "snapshot.json"), { v: 1, at: new Date(T0).toISOString(), issues: [], prs: [pr(1, ["Verdict:Pass"]), pr(2, ["Verdict:Pass"]), approved, pr(4, ["Verdict:Pass"]), pr(5, ["Verdict:Pass"])] });
   const h = "c".repeat(40);
-  writeJson(path.join(dir, "merge-queue.json"), { v: 1, at: new Date(T0).toISOString(), prs: [
+  // The v2 record lists the PRs outside the queue in `holds`; a v1 record listed them in `prs`: both are read.
+  writeJson(path.join(dir, "merge-queue.json"), { v: 2, at: new Date(T0).toISOString(), prs: [], holds: [
     { pr: 1, head: h, stage: "awaiting-approval" }, { pr: 2, head: h, stage: "waiting" }, { pr: 3, head: h, stage: "stale-approval" },
     { pr: 4, head: "d".repeat(40), stage: "waiting" }, { pr: 5, head: h, stage: "unknown" },
   ] });
   // 3: GitHub's APPROVED (a stale approval) does not hide it; 4: an entry for another head and 5: an unknown one fall back to the verdict label.
   assert.deepEqual(panelState({ config, dir, store, now: T0 }).toApprove.map((x) => x.pr), [1, 3, 4, 5]);
+  writeJson(path.join(dir, "merge-queue.json"), { v: 1, at: new Date(T0).toISOString(), prs: [{ pr: 1, head: h, stage: "awaiting-approval" }, { pr: 2, head: h, stage: "waiting" }] });
+  assert.deepEqual(panelState({ config, dir, store, now: T0 }).toApprove.map((x) => x.pr), [1, 4, 5], "a v1 record still reads");
+});
+
+test("panel: reviewers running, findings not sent or a review fix pending clear by themselves: no Needs you card", (t) => {
+  const { dir, store, config } = setup(t);
+  writeJson(path.join(dir, "snapshot.json"), {
+    v: 1, at: new Date(T0).toISOString(), issues: [],
+    prs: [{ number: 144, title: "Lanes", isDraft: false, headRefName: "x", headRefOid: "b".repeat(40), labels: [{ name: "PendingReview" }], reviewDecision: "", comments: [] }],
+  });
+  fs.mkdirSync(path.join(dir, "reviews"));
+  const review = (sent, status) => writeJson(path.join(dir, "reviews", "pr-144.json"), { v: 1, pr: 144, issue: 12, h0: "b".repeat(40), planned: 1, sent, released: null, slots: [{ i: 0, status, run: "r1" }] });
+  for (const [sent, status] of [[false, "running"], [false, "returned"]]) {
+    review(sent, status);
+    const [held] = panelState({ config, dir, store, now: T0 }).noVerdict;
+    assert.equal(held.selfClearing, true, `${status} sent=${sent}`);
+  }
 });
 
 test("panel: a PR whose verifier job is queued stays listed with the queue reason", (t) => {
@@ -221,7 +246,28 @@ test("panel: a PR whose verifier job is queued stays listed with the queue reaso
   });
   writeJson(path.join(dir, "queue.json"), { v: 1, jobs: [{ key: "verifier:-:144:-:1", job: { role: "verifier", issue: null, pr: 144 }, at: new Date(T0).toISOString(), reasons: ["claude paused (quota)"] }] });
   const p = panelState({ config, dir, store, now: T0 });
-  assert.deepEqual(p.noVerdict.map((x) => [x.pr, x.waiting]), [[144, "claude paused (quota)"]]);
+  assert.deepEqual(p.noVerdict.map((x) => [x.pr, x.waiting, x.selfClearing]), [[144, "verifier not started: claude paused (quota)", false]]);
+  writeJson(path.join(dir, "queue.json"), { v: 1, jobs: [{ key: "verifier:-:144:-:1", job: { role: "verifier", issue: null, pr: 144 }, at: new Date(T0).toISOString(), reasons: ["no verifier provider available (claude paused (quota: 95% until 09:30))"], selfClearing: true }] });
+  assert.deepEqual(panelState({ config, dir, store, now: T0 }).noVerdict.map((x) => [x.waiting, x.selfClearing]), [["verifier not started: no verifier provider available (claude paused (quota: 95% until 09:30)); resumes by itself", true]]);
+});
+
+test("panel: a PR whose reviewer waits on a quota pause carries admit's reason, no approval hint and selfClearing; another refusal keeps the hint (#543)", (t) => {
+  const { dir, store, config } = setup(t);
+  writeJson(path.join(dir, "snapshot.json"), {
+    v: 1, at: new Date(T0).toISOString(), issues: [],
+    prs: [{ number: 144, title: "Lanes", isDraft: false, headRefName: "x", headRefOid: "b".repeat(40), labels: [{ name: "PendingReview" }], reviewDecision: "", comments: [] }],
+  });
+  fs.mkdirSync(path.join(dir, "reviews"));
+  writeJson(path.join(dir, "reviews", "pr-144.json"), { v: 1, pr: 144, issue: 12, h0: "b".repeat(40), planned: 1, sent: false, released: null, slots: [{ i: 0, status: "queued", run: null }] });
+  const refusal = (reasons, selfClearing) => writeJson(path.join(dir, "queue.json"), { v: 1, jobs: [{ key: "reviewer:12:144:-:1:slot-0", job: { role: "reviewer", issue: 12, pr: 144, review: { slot: 0 } }, at: new Date(T0).toISOString(), reasons, selfClearing }] });
+  const quota = "no reviewer provider available (claude paused (quota: Session 95% >= 90% until 2026-12-12T01:29:59Z, by engine))";
+  refusal([quota], true);
+  const [held] = panelState({ config, dir, store, now: T0 }).noVerdict;
+  assert.deepEqual([held.waiting, held.selfClearing], [`reviewer not started: ${quota}; resumes by itself`, true]);
+  assert.doesNotMatch(held.waiting, /approval/);
+  refusal(["capacity: 4 of 4 reviewer slots busy"], false);
+  const [busy] = panelState({ config, dir, store, now: T0 }).noVerdict;
+  assert.deepEqual([busy.waiting, busy.selfClearing], ["reviewer not started: capacity: 4 of 4 reviewer slots busy; a maintainer approval of the current head skips them", false]);
 });
 
 test("control: cancel archives the agent and ends the run; retry queues the next attempt once", async (t) => {
@@ -295,6 +341,18 @@ test("panel: recent Backlog promotions appear in panelState and formatPromotion 
   const recent = recentPromotions(dir, T0);
   assert.equal(recent.length, 1);
   assert.match(formatPromotion(recent[0], T0), /#152 Add export · Priority:P1, Bug, Size:S · claude: 5h 42%/);
+});
+
+test("panel: relays are the relayed implementer events of the last 24 h, newest first (#499)", (t) => {
+  const { dir, store, config } = setup(t);
+  const relayed = (issue, text, at) => postEvent(dir, issue, { key: `relay:${issue}@${at}`, kind: "revise", source: "maintainer", relayed: true, relayedBy: "maintainer:ann", origin: "maintainer", text }, at);
+  postEvent(dir, 7, { key: "seed", kind: "implement", source: "engine", text: "go" }, T0 - 3600_000);
+  relayed(8, "too old", T0 - 25 * 3600_000);
+  relayed(7, "first", T0 - 120_000);
+  relayed(9, "line one\nline two", T0 - 60_000);
+  const p = panelState({ config, dir, store, now: T0 });
+  assert.deepEqual(p.relays.map((r) => r.issue), [9, 7]);
+  assert.deepEqual(p.relays[0], { at: new Date(T0 - 60_000).toISOString(), issue: 9, relayedBy: "maintainer:ann", origin: "maintainer", text: "line one line two" });
 });
 
 test("panel: mergeQueue is the record plus the PRs merged in the last 15 minutes; null without a record (#409)", (t) => {

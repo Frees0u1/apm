@@ -13,8 +13,9 @@
 //   hook events.
 // - lastTurn: the final turn's assistant text from the timeline.
 import { createHash } from "node:crypto";
+import fs from "node:fs";
 import { connectPaseo } from "../../../../server/paseo-connect.mjs";
-import { BYPASS_MODES, paseoModeAlias } from "../../providers/index.mjs";
+import { acceptsOutputSchema, BYPASS_MODES, paseoModeAlias } from "../../providers/index.mjs";
 import { toPaseo } from "../models.mjs";
 
 export const PASEO_KIND = "paseo";
@@ -139,6 +140,18 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
     if (spec.mode === "checkout-branch") return { kind: "worktree", cwd, action: "checkout", refName: spec.branch };
     return { kind: "worktree", cwd, action: "branch-off", branchName: spec.newBranch, ...(spec.base ? { baseBranch: spec.base } : {}) };
   };
+  // The id of the project whose root directory is `root` (the name is only a label, and the state directory already
+  // tells repositories apart), made on first use: an empty directory added as a project and renamed. Only with a client.
+  const ensureProject = client && typeof client.addProject === "function" ? async ({ name, root }) => {
+    const found = ((await api.projects.list()).projects ?? []).find((p) => p.projectRootPath === root);
+    if (found) return found.projectId;
+    fs.mkdirSync(root, { recursive: true });
+    const added = await client.addProject(root);
+    const id = added?.project?.projectId;
+    if (!id) throw new Error(`Paseo could not add the project ${name}: ${added?.error ?? "no project returned"}`);
+    await client.renameProject(id, name);
+    return id;
+  } : null;
   const watch = (agentId) => {
     if (subscriptions.has(agentId)) return;
     const timeline = api.agents.ref(agentId).timeline;
@@ -287,8 +300,8 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
         title: spec.title,
         labels,
         metadata: spec.metadata,
-        // Only Codex enforces a schema; Antigravity fails on one, the others ignore it.
-        ...(spec.outputSchema && spec.provider === "codex" ? { outputSchema: spec.outputSchema } : {}),
+        // Only a provider that enforces a schema gets one (Antigravity fails on one, the others ignore it).
+        ...(spec.outputSchema && acceptsOutputSchema(spec.provider) ? { outputSchema: spec.outputSchema } : {}),
       };
       const reused = await reusableWorkspace(spec.labels?.["apm.repo"], spec.worktreeKey);
       let workspaceId = reused?.workspaceId ?? null;
@@ -296,6 +309,19 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
       // A new worktree must exist before the agent starts, so preConfine can write its deny list before the first turn.
       // Paseo's workspace creation makes the worktree (branch-off / checkout-branch / checkout-pr); the agent is then
       // started in that workspace, never with the worktree option that would create it in the same call.
+      // A role's own checkout (planner, reviewer, verifier) is attached to the repository's agents project as a workspace,
+      // so Paseo makes no project of its own for the directory. Without a daemon client this would silently bring the
+      // project per run back, so it refuses.
+      if (!workspaceId && !spec.worktree && spec.project) {
+        if (typeof ensureProject !== "function") throw new Error(`cannot attach the checkout to ${spec.project.name}: the backend has no daemon client`);
+        const projectId = await ensureProject(spec.project);
+        const ws = await api.workspaces.create({
+          source: { kind: "directory", path: spec.cwd, projectId },
+          ...(spec.idempotencyKey ? { idempotencyKey: `${spec.idempotencyKey}:workspace` } : {}),
+        });
+        workspaceId = ws?.id ?? ws?.workspaceId ?? null;
+        if (!workspaceId) throw new Error(`Paseo made no workspace for the checkout in ${spec.project.name}`);
+      }
       if (!preTargetDir && spec.worktree) {
         if (typeof api.workspaces?.create !== "function") throw new Error("Paseo cannot create a workspace before the agent; refusing an unconfined first turn");
         const ws = await api.workspaces.create({
@@ -338,6 +364,28 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
     async archiveWorkspace(workspaceId) {
       await api.workspaces.archive(workspaceId);
     },
+    // Every Paseo workspace as { id, directory, projectId }. Fails rather than return a cut-off list.
+    async listWorkspaces() {
+      const out = [];
+      let cursor;
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const res = await api.workspaces.list({ filter: { includeBackground: true, includeInternal: true }, page: { limit: PAGE, ...(cursor ? { cursor } : {}) } });
+        out.push(...res.entries.map((w) => ({ id: w.id, directory: w.workspaceDirectory ?? null, projectId: w.projectId ?? null })));
+        if (!res.pageInfo?.hasMore || !res.pageInfo.nextCursor) return out;
+        cursor = res.pageInfo.nextCursor;
+      }
+      throw new Error(`Paseo lists more than ${MAX_PAGES * PAGE} workspaces`);
+    },
+    ...(ensureProject ? { ensureProject } : {}),
+    // Every Paseo project as { id, path } (the project list is not paged).
+    async listProjects() {
+      const res = await api.projects.list();
+      return (res.projects ?? []).map((p) => ({ id: p.projectId, path: p.projectRootPath }));
+    },
+    // Cancels a running agent (the SDK's agent handle has no cancel; the daemon client does). Only with a client.
+    ...(client && typeof client.cancelAgent === "function" ? { async cancel(handle) { await client.cancelAgent(handle.agentId); } } : {}),
+    // Deletes a Paseo project and its workspaces (the SDK's `api.projects` can only list). Only with a client.
+    ...(client && typeof client.removeProject === "function" ? { async deleteProject(projectId) { await client.removeProject(projectId); } } : {}),
     // With runs (the engine's reconcile), only those runs' agents, by their apm.run label: a few small lists however
     // many agents the repository has had.
     async list({ labels = {}, runs = null } = {}) {

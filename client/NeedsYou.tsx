@@ -1,7 +1,7 @@
 // Needs you (docs/design.md 9.3.1): the cards at the top of the Reviews tab. It reads nothing itself: the Reviews tab hands it
 // one inbox and engine status per repository, and every action is an RPC that names the card's own repository.
 import { useRpc } from "@getpaseo/plugin/client";
-import { useToast } from "@getpaseo/plugin/client/ui";
+import { TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { ago, decideRpc, engineTickNow, holdMeta, holdTitle, inboxItems, permissionRespond, refText, type EngineStatus, type Inbox, type InboxItem } from "../shared/contracts";
@@ -10,7 +10,7 @@ import { Btn, InlineError, MONO, Skeleton, useUi } from "./kit";
 import { radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
 
-// Card titles per decision kind; the question stays as the body sentence.
+// Card titles per decision kind (an ask is titled by its worker in the card); the question stays as the body sentence.
 const KIND_TITLES: Record<string, string> = { "implementer-handoff": "Move to another model", stalled: "Stalled" };
 
 // One repository's inbox and engine status, as the Reviews tab hands them to Needs you.
@@ -29,6 +29,8 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
   const [more, setMore] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [confirmDrop, setConfirmDrop] = useState<string | null>(null);
+  const [noteFor, setNoteFor] = useState<{ key: string; option: string } | null>(null);
+  const [note, setNote] = useState("");
   const now = useNow(1000);
   const multi = p.sources.length > 1;
   const items: NeedsCard[] = p.sources.flatMap((src) => (src.inbox ? inboxItems(src.inbox) : []).map((it) => ({ src, it })));
@@ -84,19 +86,31 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
       const primary = (rec && rec.option !== "drop" && d.options.find((o) => o.id === rec.option)) || d.options[0];
       const rest = d.options.filter((o) => o !== primary);
       const menuOpen = openMenu === key;
+      // An option that needs a note opens a note field first; Send stays off until the note has text.
+      const noting = noteFor?.key === key ? d.options.find((o) => o.id === noteFor.option) : undefined;
+      const answer = (o: (typeof d.options)[number]) => {
+        if (o.needsNote) {
+          setNote("");
+          return setNoteFor({ key, option: o.id });
+        }
+        void a.act(key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`);
+      };
+      const role = d.context?.role ?? null;
+      const who = d.kind === "ask" ? `${refText(d.ref, role ?? undefined)} ${role ?? "worker"} asks` : [KIND_TITLES[d.kind] ?? "Decision", refText(d.ref)].filter(Boolean).join(" · ");
       return (
         <Row key={key} first={i === 0} icon={d.maintainerOnly ? "ShieldAlert" : "CircleHelp"} iconColor={d.maintainerOnly ? c.statusWarning : c.foreground}
-          title={strong(KIND_TITLES[d.kind] ?? "Decision")}
+          title={strong(who)}
           meta={tagged([`decision ${d.id}`, d.maintainerOnly ? "maintainer only" : null, ago(d.at, now)].filter(Boolean).join(" · "))}>
           <View style={{ paddingLeft: space[7] - space[1], gap: 2 }}>
             <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{d.question}</Text>
             {facts ? <Meta text={facts} /> : null}
-            {rec ? <Meta text={`Overseer recommends ${rec.option}: ${rec.why}`} /> : null}
+            {f?.failure ? <Meta text={["failed", f.failure.summary, f.failure.error, f.failure.run ? `run ${f.failure.run}` : null, f.failure.report].filter(Boolean).join(" · ")} /> : null}
+            {rec ? <Meta text={`${rec.by ? `${rec.by.startsWith("overseer") ? "Overseer" : rec.by[0].toUpperCase() + rec.by.slice(1)} recommends` : "Recommended"} ${rec.option}: ${rec.why}`} /> : null}
             {d.options.map((o) => <Meta key={o.id} text={`${o.label}${o.maintainerOnly && !d.maintainerOnly ? " (yours only)" : ""}: ${o.effect}`} />)}
           </View>
           {actions(<>
             {primary ? <Btn kind="accent" label={primary.label} a11y={`Answer ${d.id}: ${primary.label}`} disabled={!!busy}
-              onPress={() => void a.act(key, () => decide({ repo, id: d.id, option: primary.id }), `${d.id}: ${primary.label}`)} /> : null}
+              onPress={() => answer(primary)} /> : null}
             {rest.length ? <Btn kind="secondary" label={menuOpen ? "Close" : "Other actions"} a11y={`Other actions for ${d.id}`} onPress={() => setOpenMenu(menuOpen ? null : key)} /> : null}
             {d.agentId && p.openAgent ? <Btn kind="quiet" label="Open chat" a11y={`Open chat for ${d.id}`} onPress={() => p.openAgent!(d.agentId!)} /> : null}
           </>)}
@@ -107,8 +121,19 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
                 ? <Btn key={o.id} kind="danger" label={`${o.label}: close and release everything`} a11y={`Confirm ${d.id}: ${o.label}`} disabled={!!busy}
                   onPress={() => void a.act(key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`)} />
                 : <Btn key={o.id} kind="secondary" label={o.label} a11y={`Answer ${d.id}: ${o.label}`} disabled={!!busy}
-                  onPress={() => void a.act(key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`)} />)}
+                  onPress={() => answer(o)} />)}
           </>) : null}
+          {noting ? (
+            <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
+              <TextInput key={`${key}:${noting.id}`} multiline autoFocus onChangeText={setNote} accessibilityLabel={`Note for ${d.id}: ${noting.label}`} placeholder={`${noting.label}: your answer`} textAlignVertical="top"
+                style={{ minHeight: 64, padding: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? 16 : 14 }} />
+              {actions(<>
+                <Btn kind="accent" label="Send" a11y={`Send ${noting.label} for ${d.id}`} disabled={!!busy || !note.trim()}
+                  onPress={() => void a.act(key, () => decide({ repo, id: d.id, option: noting.id, note: note.trim() }), `${d.id}: ${noting.label}`).then((ok) => { if (ok) { setNoteFor(null); setNote(""); } })} />
+                <Btn kind="quiet" label="Cancel" a11y={`Cancel the note for ${d.id}`} onPress={() => { setNoteFor(null); setNote(""); }} />
+              </>)}
+            </View>
+          ) : null}
         </Row>
       );
     }

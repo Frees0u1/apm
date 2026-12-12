@@ -11,6 +11,7 @@
 //     worktree, worktreeKey, since, lastHandoverHead, handoverPending, handovers,
 //     inbox: [event], turn: { run, kind, head, events, previousHandoverHead, at } | null,
 //     counts: { turns, revisions, syncMain, ciFix: { <head>: n }, recoveries },
+//     paused: { by, at, reason } | null (work.mjs: no turn is sent, no slot taken, no recovery counted),
 //     stall: { reason, at } | null, split: { at } | null, seen: [event key], history: [{ at, what, ... }] }
 //
 // event = { key, kind (TURN_KINDS), head (the PR head it is about, or null: never stale), source, text, at }
@@ -49,7 +50,7 @@ export const listBindings = (dir) => readRecords(dir, IMPLEMENTERS).filter((b) =
 // (awaiting approval, verification or CI) stays active.
 const WAIT_OUTCOMES = ["needs-user", "failed", "lost", "no_report", "cancelled", "missing"];
 export function bindingWaits(b, runState = () => null) {
-  if (b.stall) return true;
+  if (b.stall || b.paused) return true;
   if (b.turn) return runState(b.turn.run) === "suspended";
   if (b.inbox?.length) return false;
   const last = [...(b.history || [])].reverse().find((h) => h.what === "turn.end");
@@ -85,6 +86,13 @@ const remember = (b, what, now, extra = {}) => {
   b.history = [...(b.history || []), { at: new Date(now).toISOString(), what, ...extra }].slice(-HISTORY_MAX);
 };
 
+const PREVIEW_MAX = 120;
+// The first line-collapsed PREVIEW_MAX characters of a relayed text.
+const previewOf = (text) => {
+  const s = String(text ?? "").replace(/\s+/g, " ").trim();
+  return s.length > PREVIEW_MAX ? `${s.slice(0, PREVIEW_MAX - 1)}…` : s;
+};
+
 // Adds an event to the issue's inbox (creating the binding when the issue has none yet). An event already waiting or
 // already handled (same key) is not added twice. A maintainer's event lifts a stall and starts the budgets over: the
 // maintainer has handled it. Returns { added, binding }.
@@ -95,7 +103,7 @@ export function postEvent(dir, issue, event, now = Date.now()) {
     if (b.inbox.some((e) => e.key === key) || (b.seen || []).includes(key) || b.turn?.events?.some((e) => e.key === key)) return null;
     if (!TURN_KINDS.includes(event.kind)) throw new Error(`implementer event kind is one of ${TURN_KINDS.join(", ")}`);
     added = true;
-    b.inbox.push({ key, kind: event.kind, head: event.head ?? null, source: event.source ?? "engine", text: event.text ?? "", at: new Date(now).toISOString() });
+    b.inbox.push({ key, kind: event.kind, head: event.head ?? null, source: event.source ?? "engine", text: event.text ?? "", at: new Date(now).toISOString(), ...(event.relayed ? { relayed: true, relayedBy: event.relayedBy ?? null, origin: event.origin ?? null } : {}) });
     if (event.pr && !b.pr) b.pr = event.pr;
     if (event.source === "maintainer" && b.stall) {
       remember(b, "unstall", now, { by: "maintainer", reason: b.stall.reason });
@@ -105,12 +113,19 @@ export function postEvent(dir, issue, event, now = Date.now()) {
     }
     return b;
   }, now);
-  if (added) appendEvent(dir, { kind: "implementer.event", issue, event: event.kind, key: binding.inbox.at(-1)?.key ?? null, source: event.source ?? "engine", head: event.head ?? null }, now);
+  // A relayed instruction also leaves a short preview in the log: the inbox entry is gone once its turn starts.
+  const relayed = event.relayed ? { relayed: true, relayedBy: event.relayedBy ?? null, origin: event.origin ?? null, preview: previewOf(event.text) } : {};
+  if (added) appendEvent(dir, { kind: "implementer.event", issue, event: event.kind, key: binding.inbox.at(-1)?.key ?? null, source: event.source ?? "engine", head: event.head ?? null, ...relayed }, now);
   return { added, binding };
 }
 
-// The source an implementer job's cause names: a maintainer signal, a verifier run, or the engine.
-const sourceOf = (job) => job.source ?? (String(job.cause ?? "").startsWith("signal:") || String(job.cause ?? "").startsWith("start") ? "maintainer" : "engine");
+// The source an implementer job's cause names: a maintainer signal or local start, an agent's start, or the engine.
+export const sourceOf = (job) => {
+  if (job.source) return job.source;
+  const cause = String(job.cause ?? "");
+  if (cause.startsWith("start:agent:")) return "agent";
+  return cause.startsWith("signal:") || cause.startsWith("start") ? "maintainer" : "engine";
+};
 
 // An implementer job made by routing, a maintainer signal or `apm-flow start` as an inbox event.
 export function eventFromJob(job) {
@@ -208,9 +223,10 @@ export function requeueTurn(dir, run, reason, now = Date.now()) {
     b.seen = (b.seen || []).filter((k) => !keys.includes(k));
     if (own) b.turn = null;
     if (run.ref?.pr && !b.pr) b.pr = run.ref.pr;
-    b.counts = { ...emptyCounts(), ...b.counts, recoveries: (b.counts?.recoveries ?? 0) + 1 };
+    // A paused binding (work.mjs) counts no recovery: stopping its turn is the maintainer's pause, not a lost session.
+    b.counts = { ...emptyCounts(), ...b.counts, recoveries: (b.counts?.recoveries ?? 0) + (b.paused ? 0 : 1) };
     remember(b, "turn.requeue", now, { run: run.run, reason });
-    if (b.counts.recoveries > LIMITS.recoveries && !b.stall) {
+    if (b.counts.recoveries > LIMITS.recoveries && !b.stall && !b.paused) {
       stalled = `the session could not be recovered ${b.counts.recoveries} times in a row (${reason})`;
       b.stall = { reason: stalled, at: new Date(now).toISOString() };
     }
@@ -337,13 +353,13 @@ export function markSplit(dir, issue, pr = null, now = Date.now()) {
 
 // Stalls the binding (no turn is sent until the maintainer's next event) and records the fact in stalls.json.
 // `ask: "implementer-handoff"`: only a model change ends this stall (stalled.mjs asks for one).
-export function stallBinding(dir, issue, reason, now = Date.now(), { ask = null, sessionGone = false } = {}) {
+export function stallBinding(dir, issue, reason, now = Date.now(), { ask = null, sessionGone = false, run = null } = {}) {
   const b = editBinding(dir, issue, (b) => {
     b.stall = { reason, at: new Date(now).toISOString() };
     remember(b, "stall", now, { reason });
     return b;
   }, now);
-  recordStall(dir, { key: stallKey(issue), kind: "implementer", issue, pr: b.pr ?? null, provider: b.provider ?? null, model: b.model ?? null, reason, ask, ...(sessionGone ? { sessionGone: true } : {}) }, now);
+  recordStall(dir, { key: stallKey(issue), kind: "implementer", issue, pr: b.pr ?? null, run, provider: b.provider ?? null, model: b.model ?? null, reason, ask, ...(sessionGone ? { sessionGone: true } : {}) }, now);
   return b;
 }
 
@@ -359,13 +375,14 @@ export function approveReplacement(dir, issue, by, now = Date.now()) {
 }
 
 // Lifts the binding's stall on a `retry` answer to its stalled decision (stalled.mjs): the budgets start over, as on a
-// maintainer's event. Returns the binding, or null when it was not stalled.
-export function unstallBinding(dir, issue, by, now = Date.now()) {
+// maintainer's event; `keepCounts` (the engine lifting a stall whose cause went away) leaves them as they are. Returns the
+// binding, or null when it was not stalled.
+export function unstallBinding(dir, issue, by, now = Date.now(), { keepCounts = false } = {}) {
   const b = editBinding(dir, issue, (b, cur) => {
     if (!cur || !b.stall) return null;
     remember(b, "unstall", now, { by, reason: b.stall.reason });
     b.stall = null;
-    b.counts = emptyCounts();
+    if (!keepCounts) b.counts = emptyCounts();
     return b;
   }, now);
   clearStall(dir, stallKey(issue), now, `retry by ${by}`);
@@ -395,7 +412,9 @@ export function turnText(turn) {
     "Start by reading the current GitHub state, even if you remember it: the plan, every open maintainer comment, the latest reviewer and verifier reports, CI, and the PR head. Another session may have worked on this issue before you.",
     "",
     "Handle:",
-    ...(turn.events || []).map((e) => `- [${e.source}${e.head ? `, head ${short(e.head)}` : ""}] ${e.text || e.kind}`),
+    ...(turn.events || []).map((e) => (e.relayed
+      ? `- [${e.source}, relayed by ${e.relayedBy ?? "the overseer"}] The maintainer's instruction: ${e.text}`
+      : `- [${e.source}${e.head ? `, head ${short(e.head)}` : ""}] ${e.text || e.kind}`)),
     "",
     "When you hand back `awaiting-approval`, set `head` in your report to the full SHA of the PR head you handed over: the engine records it as this issue's handover head.",
   ];

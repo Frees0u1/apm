@@ -8,6 +8,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { KIT_ROOT } from "./config.mjs";
+import { PROVIDER_IDS, providerFor } from "./providers/index.mjs";
+import { updateLocalSettings } from "./engine/confine.mjs";
 
 export const WRAPPER_DIR = path.join(KIT_ROOT, "identity", "bin");
 export const SHELL_MARKER = "# apm-flow identity wrapper";
@@ -117,16 +119,23 @@ export function updatePaseoConfigWrapper(file = path.join(home(), ".paseo", "con
   return { file, updated };
 }
 
-export function configuredWrapperLocations(root, { env = process.env, h = home(), wrapperDir = WRAPPER_DIR } = {}) {
+// The repository-relative local settings files (of the providers that take env.PATH there; the adapters name them)
+// whose env.PATH starts with the wrapper directory.
+export function localWrapperFiles(root, wrapperDir = WRAPPER_DIR) {
   const found = [];
-  if (root) {
+  for (const rel of root ? PROVIDER_IDS.map(pathEnvFile).filter(Boolean) : []) {
     try {
-      const p = JSON.parse(fs.readFileSync(path.join(root, ".claude", "settings.local.json"), "utf8")).env?.PATH || "";
-      if (p.split(path.delimiter)[0] === wrapperDir) found.push(".claude/settings.local.json");
+      const p = JSON.parse(fs.readFileSync(path.join(root, rel), "utf8")).env?.PATH || "";
+      if (p.split(path.delimiter)[0] === wrapperDir) found.push(rel);
     } catch (e) {
-      ignore("no readable .claude/settings.local.json: it does not put the wrapper first", e);
+      ignore(`no readable ${rel}: it does not put the wrapper first`, e);
     }
   }
+  return found;
+}
+
+export function configuredWrapperLocations(root, { env = process.env, h = home(), wrapperDir = WRAPPER_DIR } = {}) {
+  const found = localWrapperFiles(root, wrapperDir);
   for (const f of defaultShellProfiles(env, h)) {
     try {
       if (fs.readFileSync(f, "utf8").includes(wrapperDir)) found.push(f);
@@ -306,6 +315,26 @@ export function gitUsesGh(cwd) {
   return GH_HELPER_RE.test(r.stdout || "");
 }
 
+// The local settings file (relative to the repository) that takes env.PATH for a provider, or null: the shell wrapper is the way.
+export const pathEnvFile = (provider) => (providerFor(provider)?.localEnvPath ? providerFor(provider).localProfile.worktreeFile : null);
+
+// Puts the wrapper directory first in env.PATH of a settings file. The provider does not expand variables in env, so
+// without an env.PATH already there this is a copy of the current PATH: rerun after changing it. Strips any stale
+// */workflow/identity/bin entries first. Returns whether the PATH is such a copy; fail(message) reports invalid JSON.
+export function writePathEnv(file, wrapperDir, fail) {
+  let snapshot = false;
+  try {
+    updateLocalSettings(file, (settings) => {
+      snapshot = !settings.env?.PATH;
+      const rest = (settings.env?.PATH || process.env.PATH || "").split(path.delimiter).filter((d) => d && d !== wrapperDir && !isWrapperDir(d));
+      return { ...settings, env: { ...(settings.env || {}), PATH: [wrapperDir, ...rest].join(path.delimiter) } };
+    });
+  } catch (e) {
+    fail(`${file} is not valid JSON or cannot be read (${e.message}); fix it, then run this again`);
+  }
+  return snapshot;
+}
+
 // The one thing to do now in the bot-identity setup, as a command or a link, so nobody has to work out the order.
 export function nextIdentityStep({ slug, keys, facts, perms, config, ghFirst, gitViaGh, provider = "claude" }) {
   const appSlug = facts?.app?.slug || config.appSlug || "<the App's slug>";
@@ -315,7 +344,7 @@ export function nextIdentityStep({ slug, keys, facts, perms, config, ghFirst, gi
   if (!facts.installed) return `install the App on ${slug} (choose "Only select repositories"): ${facts.installUrl}`;
   if (perms?.length) return `give the App the missing permissions (step 4): ${facts.app.url} → Permissions & events, then accept them on ${facts.installation.settings}`;
   if (config.identity !== "app" || config.appSlug !== facts.app.slug) return `apm-flow identity keys --slug ${facts.app.slug}`;
-  if (!ghFirst) return provider === "claude" ? `apm-flow identity session --shell (all providers) or apm-flow identity session --provider claude` : `apm-flow identity session --shell`;
+  if (!ghFirst) return providerFor(provider)?.localEnvPath ? `apm-flow identity session --shell (all providers) or apm-flow identity session --provider ${provider}` : `apm-flow identity session --shell`;
   if (!gitViaGh) return "gh auth setup-git";
   return "nothing: run apm-flow doctor, then start new agent sessions";
 }

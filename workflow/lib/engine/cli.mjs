@@ -1,4 +1,5 @@
 // What bin/apm-flow.mjs needs from the engine: the engine as the CLI runs it and the text the commands print.
+import { ignore } from "../../../shared/ignore.mjs";
 import { repoSlug } from "../state.mjs";
 import { allDecisions, describeDecision, openDecisions } from "./decisions.mjs";
 import { ACTIVE_STATES } from "./runs.mjs";
@@ -23,12 +24,14 @@ export function cliEngine(config, gh, dir, { store = null, refresh = true, snaps
     dir, config, store, repo, now, gh,
     backends,
     launcher: backend ? createLauncher(config, dir, { backend: backend.kind, ...launcherDeps }) : null,
-    publisher: makePublisher({ config, gh: publishGh ?? (() => botGh(config)), backends }),
+    publisher: makePublisher({ config, gh: publishGh ?? (() => botGh(config)), backends, store }),
     // The gh layer the engine uses for the quota Blocked restore; resolved lazily, only after a run resumes.
     quotaGh: publishGh ?? (() => botGh(config)),
     promoteGh: backend ? (publishGh ?? (() => botGh(config))) : null,
     // The engine merges only when it runs work (the engine host's ticks): a bare `engine tick` changes no PR.
     mergeGh: backend ? (publishGh ?? (() => botGh(config))) : null,
+    // Likewise only the engine host removes the worktrees of closed issues (cleanup.mjs).
+    cleanup: Boolean(backend),
     github: refresh ? {
       refresh: () => (snapshotMaxAgeMs > 0 ? freshSnapshot(dir, { repo, maxAgeMs: snapshotMaxAgeMs, now: now() }) : null) ?? refreshSnapshot(dir, gh, config.root, { now, identity }),
     } : null,
@@ -98,6 +101,41 @@ export function formatEngineStatus(dir, runs, now = Date.now()) {
     `Decisions    ${openDecisions(dir).length} open`,
   ];
   return lines.join("\n");
+}
+
+// The dispatch-wide pause as `status` shows it: { off, dispatchLine }. `off` is the structured state (on, no-new, draining,
+// off), `dispatchLine` the one-line text (null when dispatch is on). store: the runtime layer; gates: runtimeGates(store);
+// live: the live runs. Unreadable runtime records show dispatch as not paused.
+export function dispatchStatus(store, gates, live) {
+  let dispatchPause = null;
+  try {
+    dispatchPause = store.runtime({ kind: "pause" }).find((e) => !e.provider) ?? null;
+  } catch (e) {
+    ignore("runtime records unreadable: dispatch is shown as not paused", e);
+  }
+  const off = dispatchPause
+    ? {
+        state: dispatchPause.noNew ? "no-new" : !dispatchPause.hard && live.length > 0 ? "draining" : "off",
+        since: dispatchPause.at,
+        by: dispatchPause.by,
+        reason: dispatchPause.reason ?? null,
+        hard: Boolean(dispatchPause.hard),
+        noNew: Boolean(dispatchPause.noNew),
+        until: dispatchPause.until ?? null,
+        drainingRuns: !dispatchPause.hard ? live.length : 0,
+        stopped: Array.isArray(dispatchPause.stopped) ? dispatchPause.stopped : [],
+      }
+    : { state: "on", stopped: [] };
+  const dispatchLine = dispatchPause
+    ? off.state === "no-new"
+      ? `dispatch: no new work (finishing in-flight${live.length ? `, ${live.length} ${live.length === 1 ? "run" : "runs"} active` : ""}, since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""})`
+      : off.state === "draining"
+        ? `dispatch: draining (${live.length} ${live.length === 1 ? "run" : "runs"} left, since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""})`
+        : `dispatch: off since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.hard ? " (hard off)" : ""}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""}`
+    : gates.paused.all
+      ? `dispatch: ${gates.paused.all}`
+      : null;
+  return { off, dispatchLine };
 }
 
 export function formatDecision(d) {

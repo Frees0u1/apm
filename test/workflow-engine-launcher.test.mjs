@@ -21,13 +21,13 @@ const config = { ...base, root: "/repo", dispatch: { ...base.dispatch, provider:
 const snap = (extra = {}) => ({
   v: 1, repo: "acme/widgets", at: "2026-12-06T10:00:00Z", defaultBranch: "main",
   issues: [{ number: 12, title: "Export button", body: "", labels: [{ name: "Working" }, { name: "Size:S" }], items: [planItem()], complete: true }],
-  prs: [{ number: 30, title: "Add export", headRefName: "agent/issue-12", labels: [], comments: [], complete: true }],
+  prs: [{ number: 30, title: "Add export", headRefName: "agent/issue-12", headRefOid: "a".repeat(40), labels: [], comments: [], complete: true }],
   ...extra,
 });
 
 test("start: <n> is the issue or the PR by role; a PR's issue comes from its branch; usage errors", () => {
   const s = snap();
-  assert.deepEqual(startJob({ role: "implementer", target: "12", by: "alice" }), { role: "implementer", issue: 12, pr: null, phase: "implement", provider: null, model: null, effort: null, force: false, cause: "start:alice" });
+  assert.deepEqual(startJob({ role: "implementer", target: "12", by: "alice", now: 0 }), { role: "implementer", issue: 12, pr: null, phase: "implement", provider: null, model: null, effort: null, force: false, cause: "start:alice@1970-01-01T00:00:00.000Z" });
   assert.equal(startJob({ role: "implementer", target: "#12", pr: 30 }).phase, "revise");
   const v = startJob({ role: "verifier", target: "30", snapshot: s });
   assert.deepEqual([v.issue, v.pr, v.phase], [12, 30, undefined]);
@@ -61,7 +61,7 @@ test("launcher: the prompt names the role's work and carries the report contract
   assert.ok(v.startsWith(verifierRules().split("\n")[0]));
   assert.match(v, /Verify PR #30 \(issue #12\)/);
   assert.match(v, /status is one of pass, fail, needs-user, failed/);
-  assert.match(v, /may be behind the PR: pin the head/);
+  assert.match(v, /own detached checkout of the PR's head.*pin the head/);
   assert.match(rolePrompt({ role: "planner", issue: 12 }, "r", config), /apm-plan-issue skill to plan issue #12/);
   assert.match(rolePrompt({ role: "planner", issue: 12 }, "r", config), /"role": "planner".*status is one of planned, needs-user, failed/);
   // Roles without a report envelope get no prompt: their report could never be collected.
@@ -81,20 +81,41 @@ test("launcher: Codex's schema is the role's flat envelope; a bare JSON answer i
   assert.ok(s.properties.head);
   assert.ok(codexOutputSchema({ role: "implementer", issue: 1 }, "r").properties.head, "the implementer's handover head");
   assert.equal(codexOutputSchema({ role: "planner", issue: 1 }, "r").properties.head, undefined);
-  const bare = JSON.stringify({ v: 1, role: "verifier", issue: 12, pr: 30, status: "needs-user", next: "maintainer", needs: "Which?", summary: "s", run: "run-2", head: null });
+  for (const role of ["implementer", "planner", "verifier"]) {
+    const p = codexOutputSchema({ role, issue: 1 }, "r").properties;
+    assert.deepEqual(p.options.type, ["array", "null"], role);
+    assert.deepEqual(p.recommend.type, ["string", "null"], role);
+    assert.deepEqual(p.recommend.enum, ["A", "B", "C", "D", "E", "F", null], role);
+    assert.deepEqual(p.options.items.properties.id.enum, ["A", "B", "C", "D", "E", "F"], role);
+  }
+  for (const role of ["reviewer"]) assert.equal(codexOutputSchema({ role, issue: 1 }, "r").properties.options, undefined);
+  const bare = JSON.stringify({ v: 1, role: "verifier", issue: 12, pr: 30, status: "needs-user", next: "maintainer", needs: "Which?", summary: "s", run: "run-2", head: null, options: null, recommend: null });
   assert.equal(extractReport(bare, { lenient: true }).report.status, "needs-user");
   assert.equal(extractReport(bare).report, null); // strict readers still want the block
 });
 
 test("launcher: build gives the backend the prompt, worktree, title and, for Codex only, the schema", () => {
-  const l = createLauncher(config, "/state", { backend: "paseo", branchExists: () => false, snapshot: () => snap() });
+  const made = [];
+  const checkout = (root, dir, run, ref) => (made.push({ root, dir, run, ref }), `/state/checkouts/${run}`);
+  const l = createLauncher(config, "/state", { backend: "paseo", branchExists: () => false, snapshot: () => snap(), checkout });
   const run = { run: "run-1" };
   const b = l.build({ role: "verifier", issue: 12, pr: 30 }, { provider: "claude", paseo: { provider: "claude" }, job: { phase: "verify" } }, run);
   assert.equal(l.backend, "paseo");
-  assert.equal(b.cwd, "/repo");
+  // A verifier reads in its own detached checkout at the PR's head, never in the issue's worktree.
+  assert.equal(b.cwd, "/state/checkouts/run-1");
   assert.equal(b.title, "Add export");
-  assert.deepEqual(b.worktree, { mode: "checkout-pr", prNumber: 30 });
-  assert.equal(b.worktreeKey, "issue-12");
+  assert.equal(b.worktree, null);
+  assert.equal(b.worktreeKey, null);
+  assert.deepEqual(made[0].ref, { pr: 30, head: "a".repeat(40), base: "main" });
+  // ...and is attached to the repository's agents project, never made a project of its own (agent-projects.mjs).
+  assert.deepEqual(b.project, { name: "widgets/agents", root: "/state/projects/agents" });
+  assert.equal(b.workspaceTitle, "#12 Add export · verifier"); // one project for every role: the title names the role
+  const rv = l.build({ role: "reviewer", issue: 12, pr: 30, review: { head: "b".repeat(40) } }, { job: {} }, { run: "run-r" });
+  assert.deepEqual([rv.worktree, rv.worktreeKey], [null, null]);
+  assert.deepEqual(made[1].ref, { pr: 30, head: "b".repeat(40), base: "main" });
+  const pl = l.build({ role: "planner", issue: 12 }, { job: {} }, { run: "run-p" });
+  assert.deepEqual([pl.cwd, pl.worktree, pl.worktreeKey], ["/state/checkouts/run-p", null, null]);
+  assert.deepEqual(made[2].ref, { branch: "main" });
   // The role's envelope always; the backend passes it on for Codex only (paseo.mjs).
   assert.equal(b.outputSchema.properties.role.enum[0], "verifier");
   const c = l.build({ role: "implementer", issue: 12 }, { provider: "codex", paseo: { provider: "codex" }, job: { phase: "implement" } }, run);
@@ -107,7 +128,7 @@ function engineFor(t, { backend = memoryBackend() } = {}) {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   writeSnapshot(dir, snap());
   let clock = Date.parse("2026-12-06T10:00:00Z");
-  const engine = { ...cliEngine(config, null, dir, { refresh: false, backend, launcherDeps: { branchExists: () => false } }), repo: "acme/widgets", now: () => clock };
+  const engine = { ...cliEngine(config, null, dir, { refresh: false, backend, launcherDeps: { branchExists: () => false, checkout: (root, dir, run) => `/tmp/checkout-${run}` } }), repo: "acme/widgets", now: () => clock };
   return { dir, engine, backend, advance: (ms) => (clock += ms) };
 }
 
@@ -123,12 +144,13 @@ test("engine: a queued start is admitted and launched on the next tick, with lab
   assert.equal(readQueue(dir).length, 0);
   const run = runs.readRun(dir, r.started[0].run);
   assert.equal(run.state, "running");
-  assert.equal(run.startedBy.cause, "start:alice");
+  assert.match(run.startedBy.cause, /^start:alice@/);
   const agent = backend.byRun(run.run);
   assert.equal(agent.spec.title, "Verifier");
-  assert.equal(agent.spec.workspaceTitle, "#12 Add export");
-  assert.equal(agent.spec.worktreeKey, "issue-12");
-  assert.deepEqual(agent.spec.worktree, { mode: "checkout-pr", prNumber: 30 });
+  assert.equal(agent.spec.workspaceTitle, "#12 Add export · verifier");
+  assert.equal(agent.spec.worktreeKey, null, "a verifier never shares the issue's workspace");
+  assert.equal(agent.spec.worktree, null);
+  assert.equal(agent.spec.cwd, `/tmp/checkout-${run.run}`);
   assert.match(agent.spec.prompt, new RegExp(`"run": "${run.run}"`));
   assert.deepEqual(agent.spec.metadata, { "apm.run": run.run, "apm.repo": run.repo });
   assert.equal(agent.spec.idempotencyKey, run.run);
@@ -197,7 +219,7 @@ test("verifier prompt: the engine's facts name the handover range and the review
   assert.deepEqual(handoverRange(null), { current: null, previous: null, handovers: 0 });
   bindAgent(dir, 12, { agent: { agentId: "ag" }, provider: "claude", model: "sonnet" }, "new", Date.parse("2026-12-10T10:00:00Z"));
   recordHandover(dir, 12, a, Date.parse("2026-12-10T10:10:00Z"));
-  const l = createLauncher(config, dir, { backend: "paseo", branchExists: () => true, snapshot: () => snap() });
+  const l = createLauncher(config, dir, { backend: "paseo", branchExists: () => true, snapshot: () => snap(), checkout: () => "/tmp/checkout" });
   const job = { role: "verifier", issue: 12, pr: 30 };
   let p = l.build(job, { job }, { run: "v1" }).prompt;
   assert.match(p, new RegExp(`Handover head ${a}; this is the first handover`));

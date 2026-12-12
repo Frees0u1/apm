@@ -12,6 +12,7 @@
 // dismisses its open decision. Each decision states the original model, the proposed one, quota now and what every
 // option does. A run that stalled gets a note pointing at the decision, nothing more.
 import { roleProviders } from "../providers.mjs";
+import { blockedStep } from "./blocked.mjs";
 import { allDecisions, dismissDecisions, markApplied, requestDecision } from "./decisions.mjs";
 import { requestDrop } from "./drop.mjs";
 import { approveReplacement, freshSession, moveImplementer, postEvent, readBinding, unstallBinding } from "./implementers.mjs";
@@ -79,6 +80,8 @@ export function openStallDecisions(engine, snap = null, now = engine.now()) {
     opened.push(d.id);
     if (s.run && readRun(dir, s.run)) updateRun(dir, s.run, { note: `stalled: decision ${d.id}` }, now);
   }
+  // Last, so a stall, a run or a decision opened this tick already explains its issue's Blocked.
+  opened.push(...blockedStep(engine, snap, now));
   return opened;
 }
 
@@ -102,13 +105,23 @@ function stallOptions(engine, s, original) {
   ];
 }
 
+// What the stall's run left behind: its report summary, the last error it hit, its id and the report's comment.
+// Null when the stall names no run, or the run is gone.
+function failureOf(engine, s) {
+  const r = s.run ? readRun(engine.dir, s.run) : null;
+  if (!r) return null;
+  const d = r.delivery ?? {};
+  const error = [...(d.evidence ?? [])].reverse().find((e) => e?.error)?.error ?? d.backendError ?? null;
+  return { summary: r.result?.summary ?? null, error: error ? String(error).split("\n")[0].slice(0, 300) : null, run: r.run, report: d.published?.commentUrl ?? null };
+}
+
 function stalledDecision(engine, s, now) {
   const original = modelOf(s.provider, s.model);
   const proposed = s.kind === "merge" ? null : s.kind === "implementer" ? original : "the profile's choice when the run starts";
   return requestDecision(engine.dir, {
     kind: "stalled", key: stallDecisionKey(s), target: targetOf(s), ref: refOf(s), run: s.run ?? null,
     question: `${where(s)} stalled: ${s.reason}.`,
-    facts: { original, proposed, quota: s.provider ? quotaNow(engine, [s.provider], now) : "not involved" },
+    facts: { original, proposed, quota: s.provider ? quotaNow(engine, [s.provider], now) : "not involved", failure: failureOf(engine, s) },
     options: stallOptions(engine, s, original),
     context: { stall: s.key, at: s.at, kind: s.kind },
   }, now).decision;
@@ -129,7 +142,7 @@ export function handoffDecision(engine, s, now = engine.now()) {
     kind: "implementer-handoff", key: stallDecisionKey(s), target: `issue-${s.issue}`, ref: { issue: s.issue, pr: s.pr ?? b?.pr ?? null }, run: s.run ?? null,
     maintainerOnly: true,
     question: `#${s.issue} is pinned to ${original ?? pinned}, and ${s.reason}.`,
-    facts: { original, proposed: all.join(" or "), quota: quotaNow(engine, [pinned, ...all], now) },
+    facts: { original, proposed: all.join(" or "), quota: quotaNow(engine, [pinned, ...all], now), failure: failureOf(engine, s) },
     options: [...options, {
       id: "wait", label: `Keep ${pinned} and wait`,
       effect: `nothing changes: #${s.issue} stays on ${pinned} and stalled until the maintainer comments`,
@@ -158,6 +171,8 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
     moveImplementer(dir, issue, target, { by, why: `decision ${d.id}`, pr: d.ref?.pr ?? null }, now);
     return done(`repin:${target}`);
   }
+  // A worker's question: a maintainer's answer is carried out by the ask step (asks.mjs); any other is void.
+  if (d.kind === "ask") return authorized ? [] : done("rejected-unauthorized");
   if (d.kind !== "stalled") return done("ignored");
   if (!stall) return done("ignored-lifted");
   const chosen = d.options.find((o) => o.id.toLowerCase() === opt);

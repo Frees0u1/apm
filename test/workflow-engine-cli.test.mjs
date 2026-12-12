@@ -143,6 +143,24 @@ test("cli: decide from an agent session (PASEO_AGENT_ID) cannot answer a maintai
   assert.match(run("decide", "list").stdout, /Decision d-1 \(implementer-handoff, #7\): .*The overseer recommends model-1: codex is gone for good\. Maintainer only/);
 });
 
+test("cli: an agent session recommends an ask but cannot answer it (#573)", (t) => {
+  const { repo, dir, env } = scratch(t);
+  const { decision } = decisions.requestDecision(dir, {
+    kind: "ask", key: "ask:r1", target: "issue-7", ref: { issue: 7, pr: null }, run: "r1", maintainerOnly: true, question: "Rename or keep an alias?",
+    options: [{ id: "alias", label: "Keep an alias", effect: "the worker goes on" }, { id: "reply", label: "Reply", needsNote: true, effect: "your note is posted" }],
+    context: { role: "implementer", issue: 7 },
+  });
+  const agentEnv = { ...env, PASEO_AGENT_ID: "paseo-agent-12345678" };
+  const cli = (...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: repo, encoding: "utf8", env: agentEnv });
+  const answer = cli("decide", decision.id, "alias");
+  assert.equal(answer.status, 2, answer.stderr);
+  assert.match(answer.stderr, /maintainer-only and cannot be answered from an agent session/);
+  assert.equal(decisions.readDecision(dir, decision.id).status, "open");
+  const rec = cli("decide", "recommend", decision.id, "alias", "--why", "the old callers keep working");
+  assert.equal(rec.status, 0, rec.stderr);
+  assert.equal(decisions.readDecision(dir, decision.id).recommendation.option, "alias");
+});
+
 test("cli: engine status, runs, signals and ack read the registry; engine tick without refresh writes engine.json", (t) => {
   const { dir, run } = scratch(t);
   assert.match(run("engine", "status").stdout, /Engine {7}no tick yet/);
@@ -187,14 +205,16 @@ test("cli: status reads a fresh snapshot instead of listing GitHub, and lists ru
   runs.transition(dir, "i8", "no_report", { note: "no apm-report block" });
   decisions.requestDecision(dir, { kind: "stalled", key: "k", ref: { issue: 3 }, question: "planner for #3 failed again.", options: [{ id: "retry", label: "Run the planner again", effect: "a fresh run" }, { id: "hold", label: "Hold #3", effect: "a runtime hold" }] });
   const st = run("status", "--fast");
+  // A stalled card is the overseer's to answer: it is listed once, on the Decisions line, and does not make the exit code 1.
   assert.equal(st.status, 0, st.stderr);
+  assert.match(st.stdout, /^Decisions {4}issue #3 d-1 \(stalled\): planner for #3 failed again\.$/m);
+  assert.equal(st.stdout.match(/failed again/g).length, 1);
   assert.match(st.stdout, /Ready {8}1 \(next: issue #4 Ready one\)/);
   assert.match(st.stdout, /Snapshot {5}\d+s old/);
   assert.match(st.stdout, /Runs:\n {2}i7 {2}#7 implementer running · claude · agent a7/);
   assert.match(st.stdout, /Runs needing attention:\n {2}i8 {2}#8 implementer no_report/);
   assert.match(st.stdout, /Paused:\n {2}codex: rate limited until/);
   assert.doesNotMatch(st.stdout, /#3 implementer|No watch|Ledger healed|\[apm\] You orchestrate/);
-  assert.match(st.stdout, /Open decisions:\n {2}Decision d-1 \(stalled, #3\): planner for #3 failed again\./);
   assert.doesNotMatch(st.calls, /issues\?state=open/);
   assert.doesNotMatch(st.calls, /pr list/);
   const js = JSON.parse(run("status", "--fast", "--json").stdout);
@@ -233,4 +253,17 @@ test("cli: start queues a job for the engine and starts nothing; usage errors ex
   assert.equal(run("start", "wizard", "1").status, 2);
   assert.equal(run("start", "lander").status, 2);
   assert.equal(run("start", "implementer", "12", "--phase", "land").status, 2);
+});
+
+test("cli: start from an agent session queues the job as the agent's own; --force and --model are refused", (t) => {
+  const { repo, dir, env } = scratch(t);
+  writeSnapshot(dir, { v: 1, repo: "acme/widgets", at: new Date().toISOString(), defaultBranch: "main", issues: [], prs: [{ number: 30, headRefName: "agent/issue-12", labels: [] }] });
+  const agent = (...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "start", ...args], { cwd: repo, encoding: "utf8", env: { ...env, PASEO_AGENT_ID: "paseo-agent-12345678" } });
+  const r = agent("verifier", "30");
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^queued verifier for PR #30/);
+  const queue = JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")).jobs;
+  assert.match(queue[0].job.cause, /^start:agent:paseo-ag@/, "the cause names the agent");
+  assert.equal(agent("implementer", "12", "--pr", "30", "--force").status, 2);
+  assert.equal(agent("implementer", "12", "--pr", "30", "--model", "x").status, 2);
 });

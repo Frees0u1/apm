@@ -8,7 +8,7 @@ import {
   acceptDesign, agentStats, apmSettings, apmView, approvePr, boardChanges, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
   configExplain, configGet, decideRpc, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, overseerStart, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
-  profileUse, providerPause, runCancel, runGet, runHandoff, runRetry, runsFeed, runtimeExtend, runtimeFeed, runtimeRelease, startWork, webhookNewSecret, webhookStatus,
+  profileUse, providerPause, runCancel, runGet, runHandoff, runRetry, runsFeed, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workPause, workResume, webhookNewSecret, webhookStatus,
 } from "./shared/contracts";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
@@ -86,15 +86,14 @@ export default function contribute(server: PluginServerContext) {
     workflow: async (repo) => (await repoWorkflow(repo)).workflow,
     formats: formatsOf,
     notify: (n) => server.notifications.send(n),
-    scratch: async (id) => {
-      const dir = join(cache, "requests", id);
+    scratch: async () => {
+      // One directory for every request agent: Paseo registers a project per directory an agent starts in, so a
+      // directory per request would add a project per request.
+      const dir = join(cache, "requests");
       await mkdir(dir, { recursive: true });
       return dir;
     },
-    discard: async (id) => {
-      await rm(join(cache, "requests", id), { recursive: true, force: true });
-      await rm(join(cache, "request-images", id), { recursive: true, force: true });
-    },
+    discard: (id) => rm(join(cache, "request-images", id), { recursive: true, force: true }),
     saveImages: (id, images) => saveImages(join(cache, "request-images", id), images),
     loadImages: (id) => loadImages(join(cache, "request-images", id)),
     dropImages: (id) => rm(join(cache, "request-images", id), { recursive: true, force: true }),
@@ -186,6 +185,9 @@ export default function contribute(server: PluginServerContext) {
   server.handle(providerPause, ({ repo, provider, pause, now, reason, restartStopped, dropRuns }) => apm.pause(repo, { provider, pause, now, reason, restartStopped, dropRuns }));
   server.handle(engineTickNow, ({ repo }) => apm.tickNow(repo));
   server.handle(startWork, ({ repo, issue }) => apm.startWork(repo, issue));
+  server.handle(workPause, ({ repo, issue, reason }) => apm.pauseWork(repo, issue, reason));
+  server.handle(workResume, ({ repo, issue }) => apm.resumeWork(repo, issue));
+  server.handle(workClose, ({ repo, issue, reason }) => apm.closeWork(repo, issue, reason));
   server.handle(overseerStart, ({ repo }) => apm.startOverseer(repo));
   server.handle(runtimeRelease, ({ repo, id }) => apm.release(repo, id));
   server.handle(runtimeExtend, ({ repo, id, for: f }) => apm.extend(repo, id, f));

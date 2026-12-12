@@ -241,8 +241,8 @@ test("tick: a worker that ends without a report is re-asked twice, then no_repor
   const r = runs.readRun(dir, run);
   assert.equal(r.state, "no_report");
   assert.deepEqual(r.delivery.checked, ["last message", path.join("/tmp/wt", ".apm", "outbox", run, "report.md")]);
-  assert.match(r.note, /outbox: no file/);
-  assert.match(r.note, /no ```apm-report block/);
+  // The stall now names the run, so the run's note only points at the stall's decision (the reason sits on the stall).
+  assert.match(r.note, /^stalled: decision d-\d+$/);
   // An implementer without a report never gets a new agent or a decision: its issue stalls, its session stays bound.
   assert.equal(r.routed.next, "stall");
   const b = implementers.readBinding(dir, 12);
@@ -296,6 +296,41 @@ test("tick: health goes to engine.json; a failing step is recorded and the other
   assert.equal(engineStale(h, engine.now() + 60_000), false);
   assert.equal(engineStale(h, engine.now() + 91_000), true);
   assert.equal(engineStale(null), true);
+});
+
+test("tick: a queued job refused only for a pause with an end time is stored selfClearing; a pause without one is not (#543)", async (t) => {
+  const { dir, engine, advance } = setup(t, { issues: [issue(12, ["PendingReview"])], prs: [bare(30, 12)] });
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-tick-home-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
+  engine.store = store;
+  enqueueJobs(dir, [{ role: "verifier", issue: 12, pr: 30 }], engine.now());
+  const until = new Date(engine.now() + 3_600_000).toISOString();
+  const timed = store.addRuntime({ kind: "pause", reason: "release day", by: "alice", until });
+  await tick(engine);
+  assert.deepEqual(readQueue(dir).map((q) => q.selfClearing), [true]);
+  store.removeRuntime(timed.id, { by: "alice" });
+  store.addRuntime({ kind: "pause", reason: "release day", by: "alice" });
+  advance(30_000);
+  await tick(engine);
+  assert.deepEqual(readQueue(dir).map((q) => q.selfClearing), [false]);
+});
+
+test("tick: without a launcher, a queued job admitted after a refusal keeps no stale refusal (#543)", async (t) => {
+  const { dir, engine, advance } = setup(t, { launcher: false, issues: [issue(12, ["PendingReview"])], prs: [bare(30, 12)] });
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-tick-home-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
+  engine.store = store;
+  enqueueJobs(dir, [{ role: "verifier", issue: 12, pr: 30 }], engine.now());
+  const timed = store.addRuntime({ kind: "pause", reason: "release day", by: "alice", until: new Date(engine.now() + 3_600_000).toISOString() });
+  await tick(engine);
+  assert.deepEqual(readQueue(dir).map((q) => [q.reasons.length > 0, q.selfClearing]), [[true, true]]);
+  store.removeRuntime(timed.id, { by: "alice" });
+  advance(30_000);
+  await tick(engine);
+  const left = readQueue(dir);
+  assert.ok(left.length === 0 || left.every((q) => q.reasons.length === 0 && q.selfClearing === false), "admitted: the old refusal is gone");
 });
 
 test("tick: a runtime pause, hold or deferral keeps ready work from starting; lifting it starts the work", async (t) => {
@@ -617,6 +652,22 @@ test("tick: drain (graceful off) lets live implementer and verifier finish and r
   assert.deepEqual(implementers.readBinding(dir, 11).inbox.map((e) => [e.kind, e.source, e.head]), [["revise", "verifier", "a".repeat(40)]]);
   // Engine signal notifies the overseer.
   assert.ok(signals.pendingSignals(dir).some((s) => s.key === `engine:pause:${p.entry.id}` && /never resume without the maintainer/.test(s.text)));
+});
+
+test("tick: a verifier fail on a PR outside the branch scheme is never turned into an implementer job or a binding", async (t) => {
+  const approved = { login: "alice", approved: true, changes: false, commit: "a".repeat(40), at: "2026-12-06T09:50:00Z", body: "", bot: false };
+  const outside = { number: 523, title: "PR 523", isDraft: false, author: { login: "alice" }, headRefName: "fix/relay-say", baseRefName: "main", isCrossRepository: false, headRefOid: "a".repeat(40), labels: [], closes: [518], comments: [], reviewItems: [approved], complete: true };
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(518, ["Backlog"])], prs: [outside] });
+  const t1 = await tick(engine);
+  const started = t1.started.find((s) => s.job.role === "verifier");
+  assert.equal(started?.job.pr, 523, "the closing reference gives the approved outside PR a verifier");
+  assert.equal(started.job.issue, null, "the verifier job carries no issue: nothing is bound");
+  mem.finish(started.run, report({ role: "verifier", issue: null, pr: 523, status: "fail", next: "implementer", head: "a".repeat(40), run: started.run }));
+  advance(30_000);
+  const t2 = await tick(engine);
+  assert.deepEqual(t2.errors, []);
+  assert.deepEqual(readQueue(dir).filter((q) => q.job.role === "implementer"), []);
+  assert.deepEqual(implementers.listBindings(dir), []);
 });
 
 test("tick: hard off stops and archives live implementer and verifier within one tick, and resume continues both (#199)", async (t) => {
@@ -1226,7 +1277,7 @@ test("a revision reuses its implementer, rejects the previous turn, and reconcil
   engine.launcher.build = (...args) => ({ ...build(...args), worktreeKey: "issue-12" });
   enqueueJobs(dir, [{ role: "implementer", issue: 12, phase: "implement" }], engine.now());
   const first = (await tick(engine)).started[0].run;
-  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "needs-user", next: "maintainer", needs: "review" }), new Date(engine.now()).toISOString());
+  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "design-review", next: "maintainer" }), new Date(engine.now()).toISOString());
   await tick(engine);
   enqueueJobs(dir, [{ role: "implementer", issue: 12, pr: 55, phase: "revise" }], engine.now());
   const send = mem.send;
@@ -1254,7 +1305,7 @@ test("a revise falls back to an earlier reusable implementer when the latest att
   engine.launcher.build = (...args) => ({ ...build(...args), worktreeKey: "issue-12" });
   enqueueJobs(dir, [{ role: "implementer", issue: 12, phase: "implement" }], engine.now());
   const first = (await tick(engine)).started[0].run;
-  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "needs-user", next: "maintainer", needs: "review" }), new Date(engine.now()).toISOString());
+  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "design-review", next: "maintainer" }), new Date(engine.now()).toISOString());
   await tick(engine);
   // A later attempt that failed to start (no handle) must not block reuse of the earlier session.
   const bad = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, pr: 55, role: "implementer", phase: "revise", run: "bad1" }, engine.now()), engine.now());
@@ -1273,7 +1324,7 @@ test("a quota rejection while sending a reused continuation suspends and auto-re
   enqueueJobs(dir, [{ role: "implementer", issue: 12, phase: "implement" }], engine.now());
   const first = (await tick(engine)).started[0].run;
   const originalAgent = runs.readRun(dir, first).backend.agentId;
-  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "needs-user", next: "maintainer", needs: "review" }), new Date(engine.now()).toISOString());
+  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "design-review", next: "maintainer" }), new Date(engine.now()).toISOString());
   await tick(engine);
   enqueueJobs(dir, [{ role: "implementer", issue: 12, pr: 55, phase: "revise" }], engine.now());
   const send = mem.send;
@@ -1850,14 +1901,14 @@ test("tick: the merge queue record is written on every path (normal, rate limite
   // Normal pass: the PR waits for its verdict/checks; its entry is there with the snapshot's date.
   const a = setup(t, { issues: [issue(12, ["PendingReview"])], prs: [pr] });
   await tick(a.engine);
-  assert.deepEqual(read(a.dir).prs.map((e) => [e.pr, e.approvedBy]), [[30, "alice"]]);
+  assert.deepEqual([...read(a.dir).prs, ...read(a.dir).holds].map((e) => [e.pr, e.approvedBy]), [[30, "alice"]]);
   assert.equal(read(a.dir).snapshotAt, a.snapshot.at);
   // Rate limited: the merge step is skipped, the record is still written from the snapshot on disk, and says why.
   const b = setup(t, { issues: [issue(12, ["PendingReview"])], prs: [pr] });
   b.engine.github = { refresh: () => { throw new Error("API rate limit exceeded"); } };
   await tick(b.engine);
   assert.match(read(b.dir).paused, /^GitHub rate limited until /);
-  assert.equal(read(b.dir).prs.length, 1);
+  assert.equal(read(b.dir).prs.length + read(b.dir).holds.length, 1);
   // A dry run writes nothing.
   const c = setup(t, { issues: [issue(12, ["PendingReview"])], prs: [pr] });
   c.engine.dryRun = true;
@@ -1911,4 +1962,526 @@ test("tick: a CONFLICTING PR gets one sync-main per (PR head, default-branch hea
   assert.deepEqual(conflictEvents(engine, snapOf([prOf()], "e".repeat(40))), []);
   implementers.editBinding(dir, 12, (b) => ({ ...b, turn: null, stall: { reason: "x", at: new Date(engine.now()).toISOString() } }));
   assert.deepEqual(conflictEvents(engine, snapOf([prOf()], "e".repeat(40))), []);
+});
+
+// One start hold for a verifier and a reviewer on every start path.
+const reviewable = (number, issueNo) => ({ ...bare(number, issueNo), labels: [{ name: "PendingReview" }] });
+const holdSetup = (t) => {
+  const s = setup(t, { issues: [issue(12, ["PendingReview"])], prs: [reviewable(30, 12)] });
+  implementers.bindAgent(s.dir, 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", model: "opus", pr: 30 }, "test", s.engine.now());
+  return s;
+};
+const reviewerJob = { role: "reviewer", issue: 12, pr: 30, cause: "review:pr-30:0", attempt: 1, review: { focus: "x", paths: [], head: "f".repeat(40), slot: 0 } };
+const reviewerIntent = { provider: "claude", model: "", thinking: null, permission: { mode: "plan" }, paseo: { provider: "claude", model: "", thinking: null } };
+const syncEvent = { key: "sync-main:x", kind: "sync-main", head: "f".repeat(40), source: "engine", pr: 30, text: "sync" };
+
+test("start hold: a sync-main event waiting for the implementer keeps the verifier and the reviewer queued; they start once its turn is over (#521)", async (t) => {
+  const { dir, engine, advance } = holdSetup(t);
+  implementers.postEvent(dir, 12, syncEvent, engine.now());
+  // A stalled binding keeps its event waiting (no turn is sent), so the hold stays visible across the tick.
+  implementers.editBinding(dir, 12, (b) => ({ ...b, stall: { reason: "x", at: new Date(engine.now()).toISOString() } }));
+  enqueueJobs(dir, [{ role: "verifier", issue: 12, pr: 30, cause: "x" }, reviewerJob], engine.now());
+  const t1 = await tick(engine);
+  assert.deepEqual(t1.errors, []);
+  assert.deepEqual(runs.listRuns(dir).filter((r) => ["verifier", "reviewer"].includes(r.role)), [], "no verifier or reviewer starts beside the implementer's waiting event");
+  assert.equal(readQueue(dir).length, 2);
+  assert.ok(readQueue(dir).every((q) => /implementer of #12/.test(q.reasons?.[0] ?? "")), "each job keeps its hold reason");
+  implementers.editBinding(dir, 12, (b) => ({ ...b, inbox: [], stall: null }));
+  advance(30_000);
+  await tick(engine);
+  const started = runs.listRuns(dir).map((r) => r.role);
+  assert.ok(started.includes("reviewer"), "the reviewer starts once the implementer has no turn and an empty inbox");
+  assert.ok(started.includes("verifier"));
+});
+
+test("start hold: a PR the snapshot shows CONFLICTING or red holds a reviewer before the event is posted (#521)", async (t) => {
+  const { engine } = holdSetup(t);
+  const { startHold } = await import("../workflow/lib/engine/delivery.mjs");
+  const snap = (pr) => ({ issues: [issue(12, ["PendingReview"])], prs: [{ ...reviewable(30, 12), ...pr }] });
+  assert.match(startHold(engine, snap({ mergeable: "CONFLICTING" }), reviewerJob).why, /conflicts/);
+  assert.match(startHold(engine, snap({ checkState: "FAILURE" }), reviewerJob).why, /CI is red/);
+  assert.equal(startHold(engine, snap({ checkState: "FAILURE" }), { role: "verifier", pr: 30 }).red, true);
+  assert.equal(startHold(engine, snap({}), reviewerJob), null);
+});
+
+test("start hold: a held reviewer's create intent stays starting, and a suspended one is not re-created (#521)", async (t) => {
+  const { dir, mem, engine, advance } = holdSetup(t);
+  implementers.postEvent(dir, 12, syncEvent, engine.now());
+  const mk = (id) => runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "reviewer", provider: "claude", run: id }, engine.now()), engine.now());
+  const a = mk("rv-start");
+  runs.transition(dir, a.run, "starting", { backend: { kind: "memory" }, startIntent: { job: reviewerJob, decision: reviewerIntent } }, engine.now());
+  const b = mk("rv-susp");
+  runs.transition(dir, b.run, "starting", { startIntent: { job: reviewerJob, decision: reviewerIntent } }, engine.now());
+  runs.transition(dir, b.run, "suspended", { backend: { kind: "memory" }, suspension: { pool: "claude", failures: 1 } }, engine.now());
+  advance(60_000);
+  await tick(engine);
+  const startRun = runs.readRun(dir, a.run);
+  assert.equal(startRun.state, "starting");
+  assert.match(startRun.note, /^waiting: the implementer of #12/);
+  assert.equal(runs.readRun(dir, b.run).state, "suspended");
+  assert.equal([...mem.agents.values()].filter((x) => ["rv-start", "rv-susp"].includes(x.labels?.["apm.run"])).length, 0);
+});
+
+test("run.confine names the role whose profile the implementer's turn replaced (#521)", async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])], prs: [bare(55, 12)] });
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-wt-"));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd });
+  fs.mkdirSync(path.join(base, "primary"));
+  git(path.join(base, "primary"), "init", "-q");
+  git(path.join(base, "primary"), "commit", "-q", "--allow-empty", "-m", "x");
+  const wt = path.join(base, "wt");
+  git(path.join(base, "primary"), "worktree", "add", "-q", "-b", "agent/issue-12", wt);
+  engine.launcher.build = () => ({ prompt: "work", cwd: wt, worktreeKey: "issue-12", title: "Fix it" });
+  enqueueJobs(dir, [{ role: "implementer", issue: 12, phase: "implement" }], engine.now());
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "design-review", next: "maintainer" }), new Date(engine.now()).toISOString());
+  await tick(engine);
+  // A reviewer's compiled profile is in the shared worktree file now.
+  const file = path.join(wt, ".claude", "settings.local.json");
+  const reviewer = compile(engine.config, "reviewer", "claude", placeholderValues(engine.config, wt)).settings.permissions;
+  fs.writeFileSync(file, JSON.stringify({ permissions: { allow: reviewer.allow, deny: reviewer.deny } }));
+  enqueueJobs(dir, [{ role: "implementer", issue: 12, pr: 55, phase: "revise" }], engine.now());
+  await tick(engine);
+  assert.deepEqual(readEvents(dir).filter((e) => e.kind === "run.confine" && e.replaced).map((e) => e.replaced), ["reviewer"]);
+  const implementer = compile(engine.config, "implementer", "claude", placeholderValues(engine.config, wt)).settings.permissions;
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).permissions.deny, implementer.deny);
+});
+
+// A binding whose last turn ended needs-user waits for the maintainer: a later maintainer comment wakes it.
+const TURN_START = "2026-12-06T09:00:00Z";
+const TURN_END = "2026-12-06T10:00:00Z";
+const LATER = "2026-12-06T11:00:00Z";
+const human = (at, extra = {}) => ({ at, body: "Use option A.", login: "alice", bot: false, ...extra });
+function askedFixture(t, { outcome = "needs-user", ...patch } = {}) {
+  const { dir, engine } = setup(t, { issues: [issue(12, ["Blocked"])], prs: [bare(55, 12)] });
+  implementers.bindAgent(dir, 12, { agent: { kind: "paseo", agentId: "a1" }, provider: "claude", model: "sonnet", worktree: null, pr: 55 }, "start", engine.now());
+  implementers.editBinding(dir, 12, (b) => ({ ...b, ...patch, history: [...b.history, { at: TURN_START, what: "turn", run: "r1", kind: "implement", head: null }, { at: TURN_END, what: "turn.end", run: "r1", outcome }] }));
+  const snap = (items, pr = {}) => ({ issues: [{ ...issue(12, ["Blocked"]), items }], prs: [{ ...bare(55, 12), ...pr }] });
+  return { dir, engine, snap };
+}
+
+test("stallReplies: a maintainer comment after a needs-user turn end wakes the binding, on the issue, the PR or a PR review (#569)", async (t) => {
+  const { stallReplies } = await import("../workflow/lib/engine/stall-lift.mjs");
+  for (const [where, snapOf] of [
+    ["issue", (snap) => snap([human(LATER)])],
+    ["PR comment", (snap) => snap([], { comments: [human(LATER)] })],
+    ["PR review", (snap) => snap([], { reviewItems: [human(LATER, { body: "", approved: false })] })],
+  ]) {
+    const { dir, engine, snap } = askedFixture(t);
+    const out = stallReplies(engine, snapOf(snap));
+    assert.deepEqual(out, [{ issue: 12, pr: 55, at: LATER }], where);
+    const [event] = implementers.readBinding(dir, 12).inbox;
+    assert.equal(event.key, `reply:12@${LATER}`, where);
+    assert.equal(event.source, "maintainer", where);
+    assert.equal(event.kind, "revise", where);
+    // Nothing repeats while the event waits.
+    assert.deepEqual(stallReplies(engine, snapOf(snap)), [], where);
+  }
+});
+
+test("stallReplies: a reply made while the turn ran, before its end was routed, still wakes the binding", async (t) => {
+  const { stallReplies } = await import("../workflow/lib/engine/stall-lift.mjs");
+  const during = "2026-12-06T09:30:00Z";
+  const { engine, snap } = askedFixture(t);
+  assert.deepEqual(stallReplies(engine, snap([human(during)])), [{ issue: 12, pr: 55, at: during }]);
+});
+
+test("stallReplies: no event for an earlier comment, a bot or agent comment, a paused binding or another outcome (#569)", async (t) => {
+  const { stallReplies } = await import("../workflow/lib/engine/stall-lift.mjs");
+  const none = (label, items, opts) => {
+    const { dir, engine, snap } = askedFixture(t, opts);
+    assert.deepEqual(stallReplies(engine, snap(items)), [], label);
+    assert.equal(implementers.readBinding(dir, 12).inbox.length, 0, label);
+  };
+  none("before the turn start", [human("2026-12-06T08:00:00Z")]);
+  none("a bot", [human(LATER, { bot: true })]);
+  none("an agent-prefixed comment", [human(LATER, { body: "[claude] done" })]);
+  none("a stranger", [human(LATER, { login: "mallory" })]);
+  none("paused", [human(LATER)], { paused: { by: "alice", at: TURN_END, reason: "hold" } });
+  none("awaiting-approval", [human(LATER)], { outcome: "awaiting-approval" });
+});
+
+test("tick: a reply on a Blocked issue after a needs-user turn starts exactly one implementer turn (#569)", async (t) => {
+  const blocked = issue(12, ["PendingPick"]);
+  const { dir, mem, engine, advance } = setup(t, { issues: [blocked], prs: [bare(55, 12)] });
+  const build = engine.launcher.build;
+  engine.launcher.build = (...args) => ({ ...build(...args), worktreeKey: "issue-12" });
+  enqueueJobs(dir, [{ role: "implementer", issue: 12, phase: "implement" }], engine.now());
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "needs-user", next: "maintainer", needs: "review" }), new Date(engine.now()).toISOString());
+  await tick(engine);
+  assert.equal(implementers.readBinding(dir, 12).inbox.length, 0);
+  // The issue is Blocked with the implementer's question; the maintainer answers a second later.
+  advance(1000);
+  const at = new Date(engine.now()).toISOString();
+  blocked.labels = [{ name: "Blocked" }];
+  blocked.items.push({ at, body: "<!-- apm:needs-user -->\n[claude] which one?", login: "alice", bot: false });
+  advance(1000);
+  blocked.items.push(human(new Date(engine.now()).toISOString()));
+  const woken = await tick(engine);
+  assert.equal(woken.stallReplies.length, 1);
+  await tick(engine);
+  await tick(engine);
+  const turns = readEvents(dir).filter((e) => e.kind === "implementer.turn" || e.kind === "turn.start");
+  const b = implementers.readBinding(dir, 12);
+  assert.equal(b.counts.turns, 2, `one implement turn plus exactly one for the reply (turn events: ${turns.length})`);
+});
+
+// A stall raised because the bound session could not take a turn lifts itself once it can.
+function recheckFixture(t, status) {
+  const { dir, engine } = setup(t, { issues: [issue(13, ["PendingReview"])] });
+  engine.backends = { paseo: { kind: "paseo", status: async () => status() } };
+  implementers.bindAgent(dir, 13, { agent: { kind: "paseo", agentId: "a1" }, provider: "claude", model: "sonnet", worktree: null }, "start", engine.now());
+  implementers.stallBinding(dir, 13, "its implementer session cannot take the next turn: not on a branch", engine.now(), { sessionGone: true });
+  return { dir, engine };
+}
+
+test("tick: a sessionGone stall lifts once the bound session can take turns again, and stays while it cannot (#513)", async (t) => {
+  let current = () => null;
+  const { dir, engine } = recheckFixture(t, () => current());
+  const { stallRecheck } = await import("../workflow/lib/engine/stall-lift.mjs");
+  // Still unusable, then a status that throws: the stall stays.
+  assert.deepEqual(await stallRecheck(engine), []);
+  current = () => { throw new Error("daemon disconnected"); };
+  assert.deepEqual(await stallRecheck(engine), []);
+  assert.ok(implementers.readBinding(dir, 13).stall);
+  assert.equal(readStalls(dir).length, 1);
+  // A dry run does nothing, even when the session is usable.
+  current = () => ({ id: "a1", status: "idle", provider: "claude", model: "sonnet" });
+  assert.deepEqual(await stallRecheck({ ...engine, dryRun: true }), []);
+  assert.ok(implementers.readBinding(dir, 13).stall);
+  // Usable: the stall and its entry are gone, the same agent stays bound, the budgets are kept, and the event is recorded.
+  implementers.editBinding(dir, 13, (b) => ({ ...b, counts: { ...b.counts, recoveries: 2 } }));
+  assert.equal((await stallRecheck(engine)).length, 1);
+  assert.equal(implementers.readBinding(dir, 13).counts.recoveries, 2);
+  assert.equal(implementers.readBinding(dir, 13).stall, null);
+  assert.equal(implementers.readBinding(dir, 13).agent.agentId, "a1");
+  assert.equal(readStalls(dir).length, 0);
+  assert.equal(readEvents(dir).filter((e) => e.kind === "stall.resolved").length, 1);
+});
+
+test("tick: a sessionGone stall whose replacement the maintainer approved is left to that answer (#513)", async (t) => {
+  const { dir, engine } = recheckFixture(t, () => ({ id: "a1", status: "idle", provider: "claude", model: "sonnet" }));
+  implementers.approveReplacement(dir, 13, "alice", engine.now());
+  const { stallRecheck } = await import("../workflow/lib/engine/stall-lift.mjs");
+  assert.deepEqual(await stallRecheck(engine), []);
+  assert.ok(implementers.readBinding(dir, 13).stall);
+});
+
+test("tick: a sessionGone stall whose cause liveSession cannot see (the permission mode) is not lifted", async (t) => {
+  const { dir, engine } = recheckFixture(t, () => ({ id: "a1", status: "idle", provider: "claude", model: "sonnet" }));
+  implementers.stallBinding(dir, 13, "its implementer session cannot take the next turn: its permission mode could not be switched to the role's policy", engine.now(), { sessionGone: true });
+  const { stallRecheck } = await import("../workflow/lib/engine/stall-lift.mjs");
+  assert.deepEqual(await stallRecheck(engine), []);
+  assert.ok(implementers.readBinding(dir, 13).stall);
+});
+
+test("start hold: a verifier waiting on the hold does not time out; without a snapshot it waits; a moved head cancels it once the hold lifts", async (t) => {
+  const { reconcile } = await import("../workflow/lib/engine/tick.mjs");
+  const { verifierTimeouts } = await import("../workflow/lib/engine/delivery.mjs");
+  const { dir, engine, advance } = holdSetup(t);
+  const job = { role: "verifier", issue: 12, pr: 30, cause: "x" };
+  const r = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "verifier", provider: "claude", run: "v-wait" }, engine.now()), engine.now());
+  runs.transition(dir, r.run, "starting", { backend: { kind: "memory" }, targetHead: "a".repeat(40), startIntent: { job, decision: reviewerIntent } }, engine.now());
+  implementers.postEvent(dir, 12, syncEvent, engine.now());
+  const snap = { issues: [issue(12, ["PendingReview"])], prs: [reviewable(30, 12)] };
+  await reconcile(engine, runs.listRuns(dir), snap);
+  assert.match(runs.readRun(dir, r.run).note, /^waiting: /);
+  // The wait is longer than the verifier timeout, and still not a timeout.
+  advance(60 * 60_000);
+  assert.deepEqual(await verifierTimeouts(engine, runs.listRuns(dir)), []);
+  // No snapshot this tick: the run waits (the hold reads the PR from the snapshot).
+  implementers.editBinding(dir, 12, (b) => ({ ...b, inbox: [] }));
+  await reconcile(engine, runs.listRuns(dir), null);
+  assert.equal(runs.readRun(dir, r.run).state, "starting");
+  assert.match(runs.readRun(dir, r.run).note, /no GitHub snapshot/);
+  // The hold lifted and the PR head moved on (f..., not a...): the verifier is cancelled, not created for the old head.
+  await reconcile(engine, runs.listRuns(dir), snap);
+  assert.equal(runs.readRun(dir, r.run).state, "cancelled");
+});
+
+// A fake GitHub layer for the ask step: the labels and comments of issue 12, and what the engine wrote.
+function askGh({ blockedNotes = ["<!-- apm:blocked -->\n<!-- apm:engine-blocked -->\n**Reason**\n\nx\n"], labels = ["Blocked"] } = {}) {
+  const wrote = { comments: [], states: [] };
+  return {
+    wrote,
+    issueItems: () => [...blockedNotes.map((n) => (typeof n === "string" ? { body: n } : n)), ...wrote.comments.map(([, body]) => ({ body }))],
+    json: () => ({ state: "open", labels: labels.map((name) => ({ name })) }),
+    comment: (n, body) => wrote.comments.push([n, body]),
+    setState: (n, _states, label) => wrote.states.push([n, label]),
+  };
+}
+const askReport = (run, extra = {}) => report({ role: "implementer", run, issue: 12, pr: null, status: "needs-user", next: "maintainer", needs: "Keep the field?", ...extra });
+const OPTS = [{ id: "A", label: "Keep it", does: "the field stays" }, { id: "B", label: "Drop it", does: "the field goes" }];
+const askEvents = (dir, id) => readEvents(dir).filter((e) => e.kind === "implementer.event" && e.key === `decision:${id}`).length;
+// A report the publisher set Blocked for (`published`), as route() sees the run.
+const ask = async (engine, role, run, extra = {}, published = { engineBlocked: true }) => (await import("../workflow/lib/engine/asks.mjs")).openAsk(engine, { run, ref: { issue: 12 }, delivery: { published } }, { role, status: "needs-user", needs: "Which?", options: OPTS, issue: 12, ...extra }, engine.now());
+
+test("an implementer's needs-user opens one maintainer-only ask with its options and recommendation (AC-1)", async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, askReport(first, { options: OPTS, recommend: "B" }), new Date(engine.now()).toISOString());
+  await tick(engine);
+  const [d] = decisions.openDecisions(dir);
+  assert.deepEqual([d.kind, d.target, d.maintainerOnly, d.question, d.options.map((o) => [o.id, o.effect])], ["ask", "issue-12", true, "Keep the field?", [["A", "the field stays"], ["B", "the field goes"]]]);
+  assert.equal(d.recommendation.option, "B");
+  await tick(engine);
+  assert.equal(decisions.openDecisions(dir).length, 1, "a second route of the run opens no second card");
+});
+
+test("a planner's needs-user opens an ask on the issue; a verifier's opens one on its PR with the report's options (#571 AC-1)", async (t) => {
+  const { dir, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const planner = await ask(engine, "planner", "p1");
+  assert.deepEqual([planner.kind, planner.target, planner.context.role, planner.options.length], ["ask", "issue-12", "planner", 2]);
+  const { openAsk } = await import("../workflow/lib/engine/asks.mjs");
+  const v = openAsk(engine, { run: "v1", ref: { issue: 12, pr: 55 }, delivery: {} }, { role: "verifier", status: "needs-user", needs: "Is it intended?", options: OPTS, recommend: "A", pr: 55, head: "a".repeat(40) }, engine.now());
+  assert.deepEqual([v.kind, v.target, v.maintainerOnly, v.options.map((o) => o.id), decisions.readDecision(dir, v.id).recommendation.option, v.context.head], ["ask", "pr-55", true, ["A", "B"], "A", "a".repeat(40)]);
+  // Outside APM (no issue) the card is on the PR as well.
+  const outside = openAsk(engine, { run: "v2", ref: { pr: 77 }, delivery: {} }, { role: "verifier", status: "needs-user", needs: "Which?", pr: 77, head: "b".repeat(40) }, engine.now());
+  assert.deepEqual([outside.target, outside.options.map((o) => o.id)], ["pr-77", ["reply", "drop"]]);
+  assert.equal(decisions.openDecisions(dir).length, 3);
+});
+
+test("an answered verifier card posts the decision on the PR and queues exactly one verifier job; the card survives the issue-closed rule (#571 AC-2, AC-4)", async (t) => {
+  const { askStep, dismissAsks, openAsk } = await import("../workflow/lib/engine/asks.mjs");
+  const { dir, engine } = setup(t, { issues: [issue(12, ["PendingReview"])] });
+  const gh = askGh({ blockedNotes: [], labels: [] });
+  engine.mergeGh = gh;
+  const head = "a".repeat(40);
+  const d = openAsk(engine, { run: "v1", ref: { issue: 12, pr: 55 }, delivery: {} }, { role: "verifier", status: "needs-user", needs: "Is it intended?", options: OPTS, pr: 55, head }, engine.now());
+  const snap = { issues: [], prs: [{ ...bare(55, 12), headRefOid: head }] };
+  assert.deepEqual(dismissAsks(engine, snap), [], "no issue in the snapshot, the PR card stays");
+  decisions.decide(dir, d.id, "A", { by: "alice", note: "yes" });
+  assert.deepEqual(await askStep(engine, snap), [], "the job is queued by the step itself");
+  assert.deepEqual(readQueue(dir).map((q) => [q.job.role, q.job.pr, q.job.cause]), [["verifier", 55, `decision:${d.id}`]], "on disk before the step is recorded");
+  assert.equal(gh.wrote.comments.length, 1);
+  assert.equal(gh.wrote.comments[0][0], 55, "the comment is on the PR");
+  assert.deepEqual(await askStep(engine, snap), [], "once");
+});
+
+test("Give up on a verifier card closes only the PR, not the issue's work (#571)", async (t) => {
+  const { askStep, openAsk } = await import("../workflow/lib/engine/asks.mjs");
+  const { readDrops } = await import("../workflow/lib/engine/drop.mjs");
+  const { dir, engine } = setup(t, { issues: [issue(12, ["PendingReview"])] });
+  engine.mergeGh = askGh({ blockedNotes: [], labels: [] });
+  const head = "a".repeat(40);
+  const d = openAsk(engine, { run: "v1", ref: { issue: 12, pr: 55 }, delivery: {} }, { role: "verifier", status: "needs-user", needs: "?", pr: 55, head }, engine.now());
+  decisions.decide(dir, d.id, "drop", { by: "alice" });
+  await askStep(engine, { issues: [], prs: [{ ...bare(55, 12), headRefOid: head }] });
+  assert.deepEqual(readDrops(dir).map((x) => [x.issue, x.pr]), [[null, 55]]);
+});
+
+test("a PR card is dismissed when the PR closes, its head moves or a newer verifier report arrives, not by a plain comment (#571 AC-4)", async (t) => {
+  const { dismissAsks, openAsk, settleAsks } = await import("../workflow/lib/engine/asks.mjs");
+  const { dir, engine } = setup(t, { issues: [issue(12, ["PendingReview"])] });
+  const head = "a".repeat(40);
+  const open = (run) => openAsk(engine, { run, ref: { issue: 12, pr: 55 }, delivery: {} }, { role: "verifier", status: "needs-user", needs: "?", options: OPTS, pr: 55, head }, engine.now());
+  const pr = (extra = {}) => ({ ...bare(55, 12), headRefOid: head, comments: [], ...extra });
+  const statusOf = (d) => decisions.readDecision(dir, d.id).status;
+  let d = open("v1");
+  dismissAsks(engine, { issues: [issue(12, ["PendingReview"])], prs: [pr({ comments: [human(LATER)] })] });
+  assert.equal(statusOf(d), "open", "a plain comment does not dismiss it");
+  dismissAsks(engine, { issues: [], prs: [pr({ headRefOid: "c".repeat(40) })] });
+  assert.equal(statusOf(d), "dismissed", "head moved");
+  d = open("v2");
+  dismissAsks(engine, { issues: [], prs: [] });
+  assert.equal(statusOf(d), "dismissed", "PR closed");
+  d = open("v3");
+  settleAsks(engine, { run: "v6", ref: { issue: 12, pr: 55 } }, { role: "verifier", status: "failed", pr: 55 }, engine.now());
+  assert.equal(statusOf(d), "open", "a failed report is no verdict");
+  settleAsks(engine, { run: "v4", ref: { issue: 12, pr: 55 } }, { role: "verifier", status: "pass", pr: 55 }, engine.now());
+  assert.equal(statusOf(d), "dismissed", "newer verifier report");
+  // A refused-merge card is not a verifier's: a verdict on the PR leaves it open.
+  const { requestDecision } = await import("../workflow/lib/engine/decisions.mjs");
+  const { decision: mergeCard } = requestDecision(dir, {
+    kind: "ask", key: "ask:merge:pr-55@x", target: "pr-55", ref: { issue: null, pr: 55 }, question: "refused",
+    options: [{ id: "retry", label: "Retry", effect: "e" }, { id: "drop", label: "Close", effect: "e" }], context: { role: "merge", pr: 55, head },
+  }, engine.now());
+  settleAsks(engine, { run: "v7", ref: { issue: 12, pr: 55 } }, { role: "verifier", status: "pass", pr: 55 }, engine.now());
+  assert.equal(statusOf(mergeCard), "open");
+});
+
+
+test("a Blocked a person set on a PR stays when its merge card is answered (#571 AC-3)", async (t) => {
+  const { askStep } = await import("../workflow/lib/engine/asks.mjs");
+  const { requestDecision } = await import("../workflow/lib/engine/decisions.mjs");
+  const head = "d".repeat(40);
+  const { dir, engine } = setup(t, { issues: [], prs: [] });
+  const gh = askGh({ blockedNotes: [{ body: "<!-- apm:blocked -->\nhold on", at: "2999-01-01T00:00:00Z" }], labels: ["Blocked"] });
+  engine.mergeGh = gh;
+  const { decision } = requestDecision(dir, {
+    kind: "ask", key: "ask:merge:pr-90@x", target: "pr-90", ref: { issue: null, pr: 90 }, maintainerOnly: true, question: "refused",
+    options: [{ id: "reply", label: "Reply", needsNote: true, effect: "e" }, { id: "drop", label: "Close", effect: "e" }],
+    context: { role: "merge", pr: 90, issue: null, head, engineBlocked: true },
+  }, engine.now());
+  decisions.decide(dir, decision.id, "reply", { by: "alice", note: "n" });
+  await askStep(engine, { issues: [], prs: [{ number: 90, headRefOid: head, comments: [] }] });
+  assert.deepEqual(gh.wrote.states, []);
+});
+
+test("a needs-user report without options offers Reply (needs a note) and Give up (AC-1)", async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, askReport(first), new Date(engine.now()).toISOString());
+  await tick(engine);
+  const [d] = decisions.openDecisions(dir);
+  assert.deepEqual(d.options.map((o) => [o.id, Boolean(o.needsNote)]), [["reply", true], ["drop", false]]);
+  assert.throws(() => decisions.decide(dir, d.id, "reply", { by: "alice" }), (e) => e.code === "NOTE_REQUIRED");
+  assert.throws(() => decisions.decide(dir, d.id, "reply", { by: "overseer:1", fromAgent: true, note: "x" }), (e) => e.code === "MAINTAINER_ONLY");
+  decisions.recommend(dir, d.id, "reply", { why: "needs data", by: "overseer:1" });
+  assert.equal(decisions.readDecision(dir, d.id).status, "open");
+  // An answer by a login outside the maintainers is void.
+  decisions.decide(dir, d.id, "reply", { by: "mallory", note: "do it" });
+  await tick(engine);
+  assert.equal(decisions.readDecision(dir, d.id).answer.applied.what, "rejected-unauthorized");
+});
+
+test("an answer posts once, wakes the worker once and restores the engine's Blocked to the prior state (AC-2)", async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const gh = askGh();
+  engine.mergeGh = gh;
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, askReport(first, { options: OPTS }), new Date(engine.now()).toISOString());
+  runs.updateRun(dir, first, { delivery: { published: { priorState: "Working", engineBlocked: true } } }, engine.now());
+  await tick(engine);
+  const [d] = decisions.openDecisions(dir);
+  assert.equal(d.context.priorState, "Working");
+  decisions.decide(dir, d.id, "B", { by: "alice", note: "it is unused" });
+  await tick(engine);
+  assert.equal(gh.wrote.comments.length, 1);
+  assert.match(gh.wrote.comments[0][1], /^<!-- apm:decision -->\nMaintainer decision d-\d+ \(by alice\): Drop it — the field goes\.\n\n> it is unused/);
+  assert.deepEqual(gh.wrote.states, [[12, "Working"]]);
+  assert.equal(askEvents(dir, d.id), 1);
+  assert.equal(decisions.readDecision(dir, d.id).answer.applied.what, "B");
+  await tick(engine);
+  await tick(engine);
+  assert.equal(gh.wrote.comments.length, 1, "later ticks post nothing again");
+  assert.equal(askEvents(dir, d.id), 1, "and wake the worker once");
+});
+
+test("a planner's answered ask queues exactly one planner job (AC-2)", async (t) => {
+  const { askStep } = await import("../workflow/lib/engine/asks.mjs");
+  const { dir, engine } = setup(t, { issues: [issue(12, ["Blocked"])] });
+  const gh = askGh();
+  engine.mergeGh = gh;
+  const snap = { issues: [issue(12, ["Blocked"])], prs: [] };
+  const d = await ask(engine, "planner", "p1");
+  decisions.decide(dir, d.id, "A", { by: "alice" });
+  assert.deepEqual(await askStep(engine, snap), [{ role: "planner", issue: 12, phase: "plan", cause: `decision:${d.id}` }]);
+  assert.deepEqual(gh.wrote.states, [[12, "PendingPick"]], "no prior state recorded: board.unblockTo");
+  assert.deepEqual(await askStep(engine, snap), [], "once");
+});
+
+test("an answer that fails halfway is retried without repeating the steps already done (AC-2)", async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const gh = askGh();
+  engine.mergeGh = gh;
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, askReport(first, { options: OPTS }), new Date(engine.now()).toISOString());
+  runs.updateRun(dir, first, { delivery: { published: { engineBlocked: true } } }, engine.now());
+  await tick(engine);
+  const [d] = decisions.openDecisions(dir);
+  decisions.decide(dir, d.id, "A", { by: "alice" });
+  const setState = gh.setState;
+  gh.setState = () => { throw new Error("GitHub is down"); };
+  await tick(engine);
+  assert.equal(gh.wrote.comments.length, 1);
+  assert.deepEqual(decisions.readDecision(dir, d.id).answer.steps, ["comment"]);
+  assert.equal(decisions.readDecision(dir, d.id).status, "answered");
+  gh.setState = setState;
+  await tick(engine);
+  assert.equal(gh.wrote.comments.length, 1, "the comment is not posted again");
+  assert.deepEqual(gh.wrote.states, [[12, "PendingPick"]]);
+  assert.equal(decisions.readDecision(dir, d.id).status, "applied");
+});
+
+test("a Blocked a person set, and paused work, keep Blocked after an answer (AC-3)", async (t) => {
+  const { askStep } = await import("../workflow/lib/engine/asks.mjs");
+  // The publisher did not set it (it was Blocked already), a person's note came after the card, or the work is paused.
+  for (const how of ["not-set-by-engine", "newer-manual-note", "paused"]) {
+    const { dir, engine } = setup(t, { issues: [issue(12, ["Blocked"])] });
+    const gh = askGh();
+    engine.mergeGh = gh;
+    if (how === "paused") engine.store = { runtime: () => [{ kind: "hold", paused: true, issue: 12 }] };
+    const d = await ask(engine, "implementer", "r1", {}, how === "not-set-by-engine" ? {} : { engineBlocked: true });
+    if (how === "newer-manual-note") gh.issueItems = () => [{ body: "<!-- apm:blocked -->\nmine", at: new Date(Date.parse(d.at) + 5000).toISOString() }];
+    decisions.decide(dir, d.id, "A", { by: "alice" });
+    await askStep(engine, { issues: [issue(12, ["Blocked"])], prs: [] });
+    assert.equal(gh.wrote.comments.length, 1);
+    assert.deepEqual(gh.wrote.states, []);
+  }
+});
+
+test("Give up posts the comment and requests the drop, and lifts nothing (AC-2)", async (t) => {
+  const { askStep } = await import("../workflow/lib/engine/asks.mjs");
+  const { readDrops } = await import("../workflow/lib/engine/drop.mjs");
+  const { dir, engine } = setup(t, { issues: [issue(12, ["Blocked"])] });
+  const gh = askGh();
+  engine.mergeGh = gh;
+  const d = await ask(engine, "implementer", "r1", { options: undefined });
+  decisions.decide(dir, d.id, "drop", { by: "alice" });
+  await askStep(engine, { issues: [issue(12, ["Blocked"])], prs: [] });
+  assert.equal(gh.wrote.comments.length, 1);
+  assert.deepEqual(gh.wrote.states, []);
+  assert.deepEqual(readDrops(dir).map((x) => [x.issue, x.decision]), [[12, d.id]]);
+  assert.equal(askEvents(dir, d.id), 0);
+});
+
+test("a plain maintainer comment after the card opened, or a closed issue, dismisses it; the decision comment is agent text (AC-4)", async (t) => {
+  const { dismissAsks } = await import("../workflow/lib/engine/asks.mjs");
+  const { userSignal } = await import("../workflow/lib/protocol.mjs");
+  const { dir, engine } = setup(t, { issues: [issue(12, ["Blocked"])] });
+  const d = await ask(engine, "implementer", "r1");
+  const at = (ms) => new Date(Date.parse(d.at) + ms).toISOString();
+  const snap = (items) => ({ issues: [{ ...issue(12, ["Blocked"]), items }], prs: [] });
+  const agentText = { body: "<!-- apm:decision -->\nMaintainer decision", at: at(1000), login: "alice" };
+  assert.deepEqual(dismissAsks(engine, snap([{ body: "earlier", at: at(-1000), login: "alice" }, agentText])), [], "earlier and agent text do not count");
+  assert.deepEqual(dismissAsks(engine, snap([{ body: "go on with B", at: at(2000), login: "alice" }])), [d.id]);
+  assert.equal(decisions.readDecision(dir, d.id).status, "dismissed");
+  const e = await ask(engine, "implementer", "r2");
+  assert.deepEqual(dismissAsks(engine, { issues: [], prs: [] }), [e.id], "a closed issue");
+  assert.equal(userSignal([agentText], { maintainers: ["alice"], agents: ["claude"] }), null);
+});
+
+test("a reply made after the asking turn started but before the card opened dismisses the card (the reply already woke the worker)", async (t) => {
+  const { dismissAsks } = await import("../workflow/lib/engine/asks.mjs");
+  const { dir, engine } = setup(t, { issues: [issue(12, ["Blocked"])] });
+  const started = new Date(engine.now() - 60_000).toISOString();
+  runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, role: "implementer", phase: "implement", run: "r1" }, engine.now()), engine.now());
+  runs.updateRun(dir, "r1", { times: { started } }, engine.now());
+  const d = await ask(engine, "implementer", "r1");
+  const reply = { body: "use B", at: new Date(engine.now() - 30_000).toISOString(), login: "alice" };
+  assert.ok(Date.parse(reply.at) < Date.parse(d.at), "older than the card");
+  assert.deepEqual(dismissAsks(engine, { issues: [{ ...issue(12, ["Blocked"]), items: [reply] }], prs: [] }), [d.id]);
+});
+
+test("a card that supersedes an unanswered one keeps its prior state and engine-Blocked record (AC-2)", async (t) => {
+  const { dir, engine } = setup(t, { issues: [issue(12, ["Blocked"])] });
+  const a = await ask(engine, "implementer", "r1", {}, { priorState: "Working", engineBlocked: true });
+  const b = await ask(engine, "implementer", "r2", {}, {});
+  assert.equal(decisions.readDecision(dir, a.id).status, "superseded");
+  assert.deepEqual([b.context.priorState, b.context.engineBlocked], ["Working", true]);
+});
+
+test("a later report on the issue (the worker went on) dismisses the earlier run's open card", async (t) => {
+  const { settleAsks } = await import("../workflow/lib/engine/asks.mjs");
+  const { dir, engine } = setup(t, { issues: [issue(12, ["Blocked"])] });
+  const d = await ask(engine, "implementer", "r1");
+  settleAsks(engine, { run: "r1", ref: { issue: 12 } }, { role: "implementer", status: "needs-user", needs: "Which?", options: OPTS, issue: 12 }, engine.now());
+  assert.equal(decisions.readDecision(dir, d.id).status, "open", "its own run's report keeps its card");
+  settleAsks(engine, { run: "r2", ref: { issue: 12, pr: 55 } }, { role: "implementer", status: "awaiting-approval", issue: 12, pr: 55 }, engine.now());
+  assert.equal(decisions.readDecision(dir, d.id).status, "dismissed");
+});
+
+test("askStep carries out no answer a maintainer did not give, even when route did not reject it", async (t) => {
+  const { askStep } = await import("../workflow/lib/engine/asks.mjs");
+  const { dir, engine } = setup(t, { issues: [issue(12, ["Blocked"])] });
+  const gh = askGh();
+  engine.mergeGh = gh;
+  const d = await ask(engine, "implementer", "r1");
+  decisions.decide(dir, d.id, "A", { by: "mallory" });
+  await askStep(engine, { issues: [issue(12, ["Blocked"])], prs: [] });
+  assert.equal(decisions.readDecision(dir, d.id).answer.applied.what, "rejected-unauthorized");
+  assert.deepEqual([gh.wrote.comments, gh.wrote.states, askEvents(dir, d.id)], [[], [], 0]);
 });

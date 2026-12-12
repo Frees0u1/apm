@@ -30,13 +30,16 @@ import { signalOpts } from "../status.mjs";
 import { verifiedFor } from "../verdict.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { postEvent, readBinding, unbind } from "./implementers.mjs";
+import { closesOpenIssue, duplicateOf, prLink } from "./link.mjs";
 import { filedChildren } from "./publisher.mjs";
 import { ACTIVE_STATES, listRuns, ownsTarget, updateRun } from "./runs.mjs";
 import { enqueue } from "./signals.mjs";
+import { cleanMerged } from "./cleanup.mjs";
 import { CHECKS_GRACE_MS, ciState, isRateLimitError, readSnapshot } from "./snapshot.mjs";
 import { reviewGate } from "./reviews.mjs";
 import { clearStall, recordStall } from "./stalls.mjs";
-import { appendEvent, locked, readEvents, readJson, writeJson } from "./store.mjs";
+import { openDecisions, requestDecision } from "./decisions.mjs";
+import { appendEvent, locked, readEvents, readJson, verifierRefusalText, writeJson } from "./store.mjs";
 
 export const MERGES = "merges.json";
 // Transient failures in a row before the merge is recorded as a stall (it keeps backing off).
@@ -113,7 +116,6 @@ export function mergeGate(pr, { config, snap = null, items = pr?.comments || [],
   if (snap?.defaultBranch && pr.baseRefName && pr.baseRefName !== snap.defaultBranch) return no("base", `targets ${pr.baseRefName}, not ${snap.defaultBranch}`);
   const n = issueNumberOf(pr, config);
   const issue = n ? (snap?.issues || []).find((i) => i.number === n) ?? null : null;
-  if (hasManualLabel(pr) || hasManualLabel(issue)) return no("manual", "managed manually");
   if (names(pr).includes("Blocked") || names(issue).includes("Blocked")) return no("blocked", "Blocked");
   if (names(pr).includes("Working") || names(issue).includes("Working")) return no("working", "still Working");
   const approval = approvalOf(pr, config);
@@ -123,6 +125,8 @@ export function mergeGate(pr, { config, snap = null, items = pr?.comments || [],
   const verdict = verifiedFor(items, pr.headRefOid, config);
   if (verdict === "fail") return no("verifier-fail", `the verifier failed head ${short(pr.headRefOid)}`);
   if (verdict === "needs-user") return no("verifier-needs-user", "the verifier asked the maintainer");
+  // A PR linked only by a closing reference (link.mjs) never merges on an approval alone: it needs a verdict on its head.
+  if (!verdict && snap && closesOpenIssue(pr, snap, config)) return no("no-verdict", `no verifier verdict on head ${short(pr.headRefOid)} yet (outside APM, closes an open issue)`, true);
   const ci = ciState(pr);
   if (ci === "red") return no("checks-red", `checks failed on head ${short(pr.headRefOid)}`);
   if (ci === "pending") return no("checks-pending", "checks pending", true);
@@ -167,13 +171,62 @@ export function mergeFailure(error) {
 // The archives of a merged or closed issue: the agents of its (or its PR's) runs that are no longer live (a live run is
 // left alone: the engine reconciles it as usual), then the issue's workspace once none of its runs is live. Returns the
 // archived run ids; one failing archive does not stop the others.
-export async function archiveAgents(engine, { issue = null, pr = null }) {
+// For an issue, the agents are found twice: by the Paseo labels apm.repo and apm.issue (any role, any status, whatever the
+// run records say), and by the run records. A running or initializing agent found by label is cancelled before it is
+// archived. The label search runs only when `found` is given (the cleanup of a finished issue), never for a caller that
+// retires a binding while the issue may stay open, and it skips a run that owns work even before it recorded its agent.
+// `found` is filled for the caller: { cwds, runs: apm.run labels, failed: agent ids that could not
+// be archived, listFailed }.
+export async function archiveAgents(engine, { issue = null, pr = null, found = null }) {
   const out = [];
   const spaces = new Map();
   const live = new Set();
   const runs = listRuns(engine.dir);
   const ownedAgents = new Set(runs.filter(ownsTarget).map((run) => run.backend?.agentId).filter(Boolean));
   const archivedAgents = new Set();
+  if (found) Object.assign(found, { cwds: new Set(), runs: new Set(), failed: [], listFailed: false });
+  // The label search belongs to the cleanup of a finished issue (it passes `found`): the other callers retire a binding
+  // while the issue may stay open.
+  const ownedRuns = new Set(runs.filter(ownsTarget).map((run) => run.run));
+  if (issue && engine.repo && found) {
+    for (const backend of Object.values(engine.backends ?? {})) {
+      if (typeof backend?.list !== "function") continue;
+      let views;
+      try {
+        views = await backend.list({ labels: { "apm.repo": engine.repo, "apm.issue": String(issue) } });
+      } catch (e) {
+        ignore("a label search that failed is tried again by the next cleanup", e);
+        found.listFailed = true;
+        continue;
+      }
+      for (const v of views) {
+        const id = v.handle?.agentId;
+        if (!id) continue;
+        // A run that owns work may not have recorded its agent's handle yet: its label names it. Its paths are not the
+        // issue's to clean.
+        if (ownedAgents.has(id) || ownedRuns.has(v.labels?.["apm.run"])) {
+          if (v.handle.workspaceId) live.add(v.handle.workspaceId);
+          continue;
+        }
+        if (v.handle.cwd) found.cwds.add(v.handle.cwd);
+        if (v.labels?.["apm.run"]) found.runs.add(v.labels["apm.run"]);
+        if (v.archived) {
+          if (v.handle.workspaceId) spaces.set(v.handle.workspaceId, backend);
+          continue;
+        }
+        try {
+          if ((v.status === "running" || v.status === "initializing") && typeof backend.cancel === "function") await backend.cancel(v.handle);
+          await backend.archive(v.handle);
+          archivedAgents.add(id);
+          if (v.handle.workspaceId) spaces.set(v.handle.workspaceId, backend);
+          if (!runs.some((r) => r.run === v.labels?.["apm.run"])) out.push(v.labels?.["apm.run"] ?? id);
+        } catch (e) {
+          ignore("an agent that cannot be archived is left for the maintainer; never stops the cleanup", e);
+          found.failed.push(id);
+        }
+      }
+    }
+  }
   for (const r of runs) {
     const mine = (issue && r.ref?.issue === issue) || (pr && r.ref?.pr === pr);
     if (!mine) continue;
@@ -181,9 +234,11 @@ export async function archiveAgents(engine, { issue = null, pr = null }) {
       if (r.backend?.workspaceId) live.add(r.backend.workspaceId);
       continue;
     }
-    if (r.archived || !r.backend?.agentId || ownedAgents.has(r.backend.agentId)) continue;
-    const backend = engine.backends?.[r.backend.kind];
+    const backend = engine.backends?.[r.backend?.kind];
     if (!backend) continue;
+    // A run archived earlier (planner, verifier and reviewer runs are archived when they report) still names a workspace.
+    if (r.archived && r.backend?.workspaceId && !ownedAgents.has(r.backend.agentId)) spaces.set(r.backend.workspaceId, backend);
+    if (r.archived || !r.backend?.agentId || ownedAgents.has(r.backend.agentId)) continue;
     try {
       if (!archivedAgents.has(r.backend.agentId)) await backend.archive(r.backend);
       archivedAgents.add(r.backend.agentId);
@@ -254,20 +309,99 @@ export function collectMemory(engine, items) {
 // The tracker a merged child belongs to (its `Part of #<parent>` line), closed once every child the engine filed in
 // its `## Children` list is closed: the boxes ticked, a comment, the state cleared. GitHub does not close a parent
 // when its sub-issues close, and admission never starts a tracker, so nothing else would finish it.
-export function closeFinishedTracker(gh, issue) {
-  const child = gh.json("api", `repos/{owner}/{repo}/issues/${issue}`);
-  const parent = Number(/^Part of #(\d+)\.?\s*$/m.exec(child?.body || "")?.[1]) || null;
-  if (!parent) return null;
-  const p = gh.json("api", `repos/{owner}/{repo}/issues/${parent}`);
+//
+// The close cascades: a tracker that closes may itself be a child of a tracker (`Part of` its own body), which is
+// checked the same way, up to TRACKER_DEPTH levels. The checklist ticks every closed child, not only the merged one.
+export const TRACKER_DEPTH = 5;
+const issueRead = (gh, n) => gh.json("api", `repos/{owner}/{repo}/issues/${n}`);
+const partOf = (body) => Number(/^Part of #(\d+)\.?\s*$/m.exec(body || "")?.[1]) || null;
+
+// One tracker: ticks the box of every child that is closed (`isClosed(n)`; `known` is a child known closed) and, when
+// every filed child is closed, comments, closes it and clears its state. Returns { closed, ticked }. A tracker that is
+// not open, lists no engine-filed child, or does not list `known` is left alone.
+export function finishTracker(gh, parent, { known = null, isClosed = (n) => issueRead(gh, n)?.state === "closed", p = null } = {}) {
+  // (the default read throws for a deleted child: the merge path's step catches it, the sweep passes its own isClosed)
+  p ??= issueRead(gh, parent);
   const kids = Object.values(filedChildren(p?.body));
-  if (p?.state !== "open" || !kids.includes(issue)) return null;
-  if (kids.some((n) => n !== issue && gh.json("api", `repos/{owner}/{repo}/issues/${n}`)?.state !== "closed")) return null;
-  const body = p.body.replace(/^(\s*[-*] )\[ \]( #\d+\b.*<!-- apm:child \S+ -->)/gm, "$1[x]$2");
-  if (body !== p.body) gh.json("api", "-X", "PATCH", `repos/{owner}/{repo}/issues/${parent}`, "-f", `body=${body}`);
+  if (p?.state !== "open" || !kids.length || (known != null && !kids.includes(known))) return { closed: false, ticked: false };
+  const closed = new Set(kids.filter((n) => n === known || isClosed(n)));
+  const body = p.body.replace(/^(\s*[-*] )\[ \]( #(\d+)\b.*<!-- apm:child \S+ -->)/gm, (m, a, b, n) => (closed.has(Number(n)) ? `${a}[x]${b}` : m));
+  const ticked = body !== p.body;
+  if (ticked) gh.json("api", "-X", "PATCH", `repos/{owner}/{repo}/issues/${parent}`, "-f", `body=${body}`);
+  if (closed.size < kids.length) return { closed: false, ticked };
   gh.comment(parent, `${marker("done")}\nEvery child issue is closed (${kids.map((n) => `#${n}`).join(", ")}): the APM engine closes this tracker.`);
   gh.gh("issue", "close", String(parent));
   gh.setState(parent, STATES, null);
-  return parent;
+  return { closed: true, ticked };
+}
+
+// Walks up from a closed issue: its tracker, that tracker's tracker, and so on, while each one closes. Stops at the
+// first tracker that stays open, at TRACKER_DEPTH, or on a `Part of` cycle. Returns the trackers it closed, in order.
+export function closeFinishedTracker(gh, issue, opts = {}) {
+  const out = [];
+  const seen = new Set([issue]);
+  let current = issue;
+  let body = opts.body ?? null;
+  for (let depth = 0; depth < TRACKER_DEPTH; depth++) {
+    const parent = partOf(body ?? issueRead(gh, current)?.body);
+    if (!parent || seen.has(parent)) break;
+    seen.add(parent);
+    const p = issueRead(gh, parent);
+    if (hasManualLabel(p) || !finishTracker(gh, parent, { known: current, isClosed: opts.isClosed, p }).closed) break;
+    out.push(parent);
+    current = parent;
+    body = p.body;
+  }
+  return out;
+}
+
+// The tick's tracker sweep: an open tracker (engine-filed `apm:child` lines, not Manual) with a child that is no longer
+// open gets its boxes ticked, and is closed when every child is closed, whatever closed them (by hand, not planned, a
+// child tracker the engine closed); the close then cascades up. The snapshot lists every open issue, so a child
+// missing from it is only a candidate: a live read confirms it, and only for a tracker with an unticked candidate
+// (a tracker already ticked reads nothing). Returns the trackers closed. A dry run does nothing.
+export function trackerSweep(engine, snap) {
+  const gh = engine.gh;
+  if (!snap || !gh || engine.dryRun) return [];
+  const open = new Set((snap.issues || []).map((i) => i.number));
+  const live = new Map();
+  // A trackers this sweep closed counts closed at once (the snapshot still lists it); a child that cannot be read
+  // (deleted, no access) is not closed, so it never stops the other children's boxes from being ticked.
+  const isClosed = (n) => {
+    if (live.has(n)) return live.get(n);
+    if (open.has(n)) return false;
+    let closed = false;
+    try {
+      closed = issueRead(gh, n)?.state === "closed";
+    } catch (e) {
+      ignore("a child that cannot be read is not closed", e);
+    }
+    live.set(n, closed);
+    return closed;
+  };
+  const out = [];
+  for (const t of snap.issues || []) {
+    if (hasManualLabel(t) || !open.has(t.number) || live.get(t.number)) continue;
+    const kids = Object.values(filedChildren(t.body));
+    const gone = kids.filter((n) => !open.has(n));
+    if (!gone.length) continue;
+    // Something to do: a box to tick, or every child is gone so the tracker can close (a close that failed halfway, or
+    // boxes ticked by hand, is retried here).
+    const unticked = new Set([...String(t.body).matchAll(/^\s*[-*] \[ \] #(\d+)\b.*<!-- apm:child \S+ -->/gm)].map((m) => Number(m[1])));
+    if (gone.length < kids.length && !gone.some((n) => unticked.has(n))) continue;
+    try {
+      // The children are confirmed before the tracker is read: one that never reads closed costs no tracker read.
+      if (!gone.some(isClosed) || !finishTracker(gh, t.number, { isClosed }).closed) continue;
+      for (const n of [t.number, ...closeFinishedTracker(gh, t.number, { body: t.body, isClosed })]) {
+        live.set(n, true);
+        out.push(n);
+        appendEvent(engine.dir, { kind: "tracker.closed", issue: n }, engine.now());
+      }
+    } catch (e) {
+      ignore("a tracker that cannot be finished is tried again by the next tick", e);
+    }
+  }
+  return out;
 }
 
 async function cleanUp(engine, gh, rec, facts) {
@@ -305,13 +439,23 @@ async function cleanUp(engine, gh, rec, facts) {
     memory = collectMemory(engine, gh.issueItems(rec.pr));
   });
   let archived = [];
+  let retired = false;
   await step("archive agents", async () => {
     if (!rec.issue) return void (archived = await archiveAgents(engine, { pr: rec.pr }));
     const r = await retireBinding(engine, rec.issue, rec.pr, `PR #${rec.pr} merged`);
     archived = r.archived;
+    retired = r.retired;
     if (!r.retired && readBinding(engine.dir, rec.issue)) leftovers.push(`the implementer of #${rec.issue} is left for the engine host to archive (no agent backend here)`);
   });
-  return { leftovers, memory, archived };
+  // The rest of the issue's cleanup, in the same pass: its worktree and local branches (cleanup.mjs). What it cannot
+  // remove is a leftover here and a board signal there; the issue is not clean until it is resolved.
+  let cleaned = null;
+  await step("clean up the issue", async () => {
+    const r = await cleanMerged(engine, rec.issue, { head: rec.head, binding: retired });
+    cleaned = r.done;
+    for (const l of r.left) leftovers.push(`${l.what}: ${l.why}`);
+  });
+  return { leftovers, memory, archived, cleaned };
 }
 
 // Finishes a merge GitHub reports done (or may: the outcome of `merging` is checked): the cleanup, the event, the
@@ -335,9 +479,9 @@ async function finish(engine, gh, rec) {
     }
     editMerge(engine.dir, rec.pr, (r) => ({ ...(r ?? rec), state: "merged", facts }));
   }
-  const { leftovers, memory, archived } = await cleanUp(engine, gh, rec, facts);
+  const { leftovers, memory, archived, cleaned } = await cleanUp(engine, gh, rec, facts);
   recordMerged(engine, { pr: rec.pr, issue: rec.issue ?? null, facts });
-  appendEvent(engine.dir, { kind: "merge.done", pr: rec.pr, issue: rec.issue ?? null, sha: facts.sha, leftovers, memory, archived }, now);
+  appendEvent(engine.dir, { kind: "merge.done", pr: rec.pr, issue: rec.issue ?? null, sha: facts.sha, leftovers, memory, archived, cleaned: Boolean(cleaned) }, now);
   if (leftovers.length) enqueue(engine.dir, { key: `merge:pr-${rec.pr}:leftovers`, kind: "engine", text: `PR #${rec.pr} merged; cleanup left: ${leftovers.join("; ")}`, ref: { issue: rec.issue ?? null, pr: rec.pr } }, now);
   editMerge(engine.dir, rec.pr, () => null);
   return { pr: rec.pr, issue: rec.issue ?? null, state: "merged", sha: facts.sha, leftovers, archived };
@@ -371,9 +515,23 @@ async function failed(engine, gh, rec, error) {
   }
   try {
     gh.setState(rec.pr, STATES, "Blocked");
-    gh.comment(rec.pr, `${marker("blocked")}\n**Reason**\n\nThe APM engine could not merge this PR at ${short(rec.head)}. GitHub said:\n\n${raw}\n\n**Needed**\n\nUpdate the branch or the repository settings, then approve the new head (or run \`apm-flow merge ${rec.pr}\`).\n`);
+    gh.comment(rec.pr, `${marker("blocked")}\n<!-- apm:engine-blocked -->\n**Reason**\n\nThe APM engine could not merge this PR at ${short(rec.head)}. GitHub said:\n\n${raw}\n\nThis PR is outside APM (its branch maps to no issue): it has no implementer, so nobody updates it for you.\n\n**Needed**\n\nUpdate the branch yourself (merge the default branch in) or close the PR, then approve the new head (or run \`apm-flow merge ${rec.pr}\`).\n`);
   } catch (e) {
     ignore("the Blocked label or comment failed: the signal below still tells the maintainer", e);
+  }
+  try {
+    requestDecision(engine.dir, {
+      kind: "ask", key: `ask:merge:pr-${rec.pr}@${short(rec.head)}`, target: `pr-${rec.pr}`, ref: { issue: null, pr: rec.pr }, maintainerOnly: true,
+      question: `GitHub refused the merge of PR #${rec.pr} (outside APM, so nobody updates it): ${firstLine(raw)}`,
+      options: [
+        { id: "retry", label: "Retry", effect: "the refusal is forgotten and the engine tries the merge again (after you updated the branch)" },
+        { id: "reply", label: "Reply", needsNote: true, effect: "your note is posted on the PR, the Blocked label is lifted and the engine tries the merge again" },
+        { id: "drop", label: "Close the PR", effect: "the PR is closed and its branch kept" },
+      ],
+      context: { role: "merge", pr: rec.pr, issue: null, head: rec.head, engineBlocked: true },
+    }, now);
+  } catch (e) {
+    ignore("the decision card failed: the signal below still tells the maintainer", e);
   }
   enqueue(engine.dir, { key: `merge:pr-${rec.pr}:refused@${short(rec.head)}`, kind: "engine", text: `PR #${rec.pr} could not be merged and is Blocked: ${firstLine(raw)}`, ref: { issue: null, pr: rec.pr } }, now);
   return { pr: rec.pr, state: "refused", routed: "blocked", error: firstLine(raw) };
@@ -422,13 +580,12 @@ const runningVerifier = (engine, pr) => listRuns(engine.dir).find((r) => r.role 
 
 // Why a PR is not merged, by a stable code: what clears the hold, and whether only the maintainer can clear it. The
 // codes come from mergeGate (its `code`) and from the merge step (the rest). Documented in workflow/spec/merge.md.
-const CONFLICT_KEEPS = ["no-head", "draft", "fork", "base", "manual", "blocked", "working", "verifier-needs-user"];
+const CONFLICT_KEEPS = ["no-head", "draft", "fork", "base", "blocked", "working", "verifier-needs-user"];
 export const HOLDS = {
   "no-head": { clears: "a head commit on the PR", needsYou: false },
   draft: { clears: "the maintainer marks the PR ready for review", needsYou: false },
   fork: { clears: "nothing: a fork's PR is merged by hand", needsYou: false },
   base: { clears: "the PR targets the default branch", needsYou: false },
-  manual: { clears: "the Manual label is removed", needsYou: false },
   blocked: { clears: "the maintainer answers the blocker", needsYou: true },
   working: { clears: "the implementer hands over", needsYou: false },
   conflicting: { clears: "the implementer merges the default branch in and pushes", needsYou: false },
@@ -542,6 +699,9 @@ function conflictHold(engine, pr, gateCode) {
   return { code: "conflicting", why: sent ? "conflicting: sync-main sent" : "conflicting" };
 }
 
+// Why a PR has no verdict on its head: a verifier job that waits in the queue says why admit refused it.
+const noVerdictWhy = (engine, pr) => verifierRefusalText(engine.dir, pr.number) ?? `no verifier verdict on head ${short(pr.headRefOid)} yet`;
+
 // For a PR with no maintainer approval of its head: the first other hold, { code, why }, in the order a merge would meet
 // them, or null when the approval is the only thing missing. Reads only the engine's own files and the snapshot.
 function unapprovedHold(engine, pr, { gate, items, now }) {
@@ -562,7 +722,7 @@ function unapprovedHold(engine, pr, { gate, items, now }) {
   if (ci === "red") return { code: "checks-red", why: `checks failed on head ${short(pr.headRefOid)}` };
   if (ci === "pending") return { code: "checks-pending", why: "checks pending" };
   if (ci === "none" && !(now - Date.parse(pr.headSeenAt ?? "") >= CHECKS_GRACE_MS)) return { code: "no-checks", why: `no checks yet on head ${short(pr.headRefOid)}` };
-  if (!verdict) return { code: "no-verdict", why: `no verifier verdict on head ${short(pr.headRefOid)} yet` };
+  if (!verdict) return { code: "no-verdict", why: noVerdictWhy(engine, pr) };
   return null;
 }
 
@@ -576,12 +736,16 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
   const pause = paused ?? gates.paused.all ?? null;
   const held = new Set(gates.held.flatMap((h) => [h.issue, h.pr]).filter(Boolean));
   const records = readMerges(engine.dir);
+  const dups = duplicateOf(snap, config);
   const entries = [];
+  const holds = [];
   for (const pr of snap?.prs || []) {
     if (pr.isDraft) continue;
     const n = issueNumberOf(pr, config);
     const issue = n ? (snap.issues || []).find((i) => i.number === n) ?? null : null;
-    if (hasManualLabel(pr) || hasManualLabel(issue)) continue;
+    const outside = !n;
+    const link = outside ? prLink(pr, snap, config) : null;
+    const linkedBy = link?.via === "closes" ? "closes" : null;
     const approval = latestApproval(pr, config);
     if (!approval && !names(pr).includes("PendingReview") && !names(issue).includes("PendingReview")) continue;
     const gate = mergeGate(pr, { config, snap, items: items.get(pr.number) ?? pr.comments ?? [], now });
@@ -603,6 +767,13 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
       stage = "refused";
       code = "refused";
       why = firstLine(onHead.error ?? "GitHub refused the merge");
+      if (outside) {
+        // Nobody is bound to this branch: say what happened and who acts instead of a bare "needs you".
+        const conflicts = pr.mergeable === "CONFLICTING" || /conflict/i.test(String(onHead.error ?? ""));
+        why = conflicts
+          ? "conflicts with main: outside APM, so nobody syncs it; update the branch yourself or close it"
+          : `GitHub refused the merge: ${why}; outside APM, so nobody updates it`;
+      }
     } else if (onHead?.state === "waiting" && Date.parse(onHead.until) > now) {
       stage = "backing-off";
       code = "backoff";
@@ -632,24 +803,78 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     } else {
       const hold = implementerHoldOf(engine, pr);
       const verifier = !gate.verdict || gate.verdict === "approved without a verdict" ? runningVerifier(engine, pr) : null;
-      if (held.has(pr.number) || held.has(n)) [stage, code, why] = ["held", "runtime-hold", "a runtime hold on the PR or its issue"];
-      else if (pause) [stage, code, why] = ["held", "paused", pause];
-      else if (hold) [stage, code, why] = ["waiting", hold.code, hold.why];
+      // What the implementer or a running verifier still owes comes first: such a PR cannot merge when a pause or hold lifts.
+      if (hold) [stage, code, why] = ["waiting", hold.code, hold.why];
       else if (verifier) [stage, code, why] = ["waiting", "verifier-running", `the verifier is still checking head ${short(pr.headRefOid)}`];
+      else if (held.has(pr.number) || held.has(n)) [stage, code, why] = ["held", "runtime-hold", "a runtime hold on the PR or its issue"];
+      else if (pause) [stage, code, why] = ["held", "paused", pause];
       else [stage, why] = ["next", "ready: merges when its turn comes"];
     }
     const info = code ? HOLDS[code] : null;
-    entries.push({
+    const entry = {
       pr: pr.number, issue: n, title: pr.title ?? null, head: pr.headRefOid ?? null, approvedHead, approvedBy: approval?.by ?? null,
+      outside, linkedBy, linkedIssue: linkedBy ? link.issue : null, duplicateOf: dups.get(pr.number) ?? [],
+      decision: (["verifier-needs-user", "refused"].includes(code) ? openDecisions(engine.dir).find((d) => d.kind === "ask" && d.target === `pr-${pr.number}`)?.id : null) ?? null,
       stage, why, clears: info?.clears ?? null, needsYou: Boolean(info?.needsYou || (code === "refused" && !n)), attempts, until, ...(stage === "unknown" ? { partial: true } : {}),
-    });
+    };
+    // A held entry is queued only when its hold is one the maintainer answers and nothing else stands in the way.
+    const queued = stage === "merging"
+      || (pr.mergeable !== "CONFLICTING" && (["next", "backing-off"].includes(stage) || (stage === "held" && approvedHead === pr.headRefOid && (gate.ok || (code === "blocked" && blockedOnlyByLabel(pr, gate, { config, snap, items: items.get(pr.number) ?? pr.comments ?? [], now }))))));
+    if (queued) entries.push(entry);
+    else holds.push({ ...entry, code });
   }
-  return { v: 1, at: new Date(now).toISOString(), snapshotAt: snap?.at ?? null, paused: pause, prs: entries };
+  return { v: 2, at: new Date(now).toISOString(), snapshotAt: snap?.at ?? null, paused: pause, prs: entries, holds };
+}
+
+// Whether a Blocked PR would be queued if the label did not stand in the way: approved head, green checks, no verdict against it.
+function blockedOnlyByLabel(pr, gate, { config, snap, items, now }) {
+  if (gate.code !== "blocked") return false;
+  const strip = (x) => (x?.labels ? { ...x, labels: x.labels.filter((l) => (l.name ?? l) !== "Blocked") } : x);
+  const n = issueNumberOf(pr, config);
+  const open = { ...snap, issues: (snap?.issues || []).map((i) => (i.number === n ? strip(i) : i)) };
+  return mergeGate(strip(pr), { config, snap: open, items, now }).ok;
 }
 
 export const readMergeQueue = (dir) => readJson(path.join(dir, MERGE_QUEUE), null);
+// Why a PR that was queued is not any more: conflict, new-head, checks-red, verifier-fail, approval-withdrawn, refused,
+// closed or other. `hold` is its entry in holds (undefined: none), `pr` the open PR in the snapshot (undefined: closed).
+function removalReason(was, hold, pr) {
+  if (!pr) return "closed";
+  if (pr.mergeable === "CONFLICTING" || hold?.code === "conflicting") return "conflict";
+  if (was.head && pr.headRefOid && was.head !== pr.headRefOid) return "new-head";
+  if (hold?.code === "checks-red") return "checks-red";
+  if (hold?.code === "verifier-fail") return "verifier-fail";
+  if (hold?.code === "refused") return "refused";
+  if (["no-approval", "later-words"].includes(hold?.code)) return "approval-withdrawn";
+  return "other";
+}
+const QUEUE_STAGES = ["merging", "next", "backing-off", "held"];
+
+// Writes the record. A PR that was queued in the previous record and is not any more gets one `merge.queue.removed` event
+// with its reason, unless it merged. A PR whose comments were cut this tick keeps the place it had: partial data adds
+// and removes nobody, so the events do not flap. A dry run writes nothing.
 export function recordMergeQueue(engine, snap, opts = {}) {
   const queue = mergeQueue(engine, snap, opts);
+  if (engine.dryRun) return queue;
+  // A v1 record listed every PR in prs, and gave `held` to every hard gate failure: from a v1 record only the stages that
+  // were always queued count as having been in the queue.
+  const prev = readMergeQueue(engine.dir);
+  const counted = prev?.v >= 2 ? QUEUE_STAGES : QUEUE_STAGES.filter((s) => s !== "held");
+  const before = (prev?.prs || []).filter((e) => counted.includes(e.stage));
+  const now = opts.now ?? engine.now();
+  for (const was of before) {
+    if (queue.prs.some((e) => e.pr === was.pr)) continue;
+    const hold = queue.holds.find((e) => e.pr === was.pr);
+    if (hold?.stage === "unknown") {
+      queue.prs.push(was);
+      queue.holds = queue.holds.filter((e) => e !== hold);
+      continue;
+    }
+    const merged = (opts.outcomes || []).some((o) => o.pr === was.pr && o.state === "merged") || readEvents(engine.dir, { kind: "merged", since: now - RECENT_MERGES_MS }).some((e) => e.pr === was.pr);
+    if (merged) continue;
+    const pr = (snap?.prs || []).find((p) => p.number === was.pr);
+    appendEvent(engine.dir, { kind: "merge.queue.removed", pr: was.pr, issue: was.issue ?? null, head: was.head ?? null, reason: removalReason(was, hold, pr) }, now);
+  }
   writeJson(path.join(engine.dir, MERGE_QUEUE), queue);
   return queue;
 }
@@ -663,7 +888,9 @@ export function formatMergeQueue(q, now = Date.now()) {
   for (const e of q.prs || []) {
     const approved = e.approvedHead ? ` approved ${short(e.approvedHead)}${e.approvedBy ? ` by ${e.approvedBy}` : ""}` : "";
     const retry = e.attempts ? ` attempt ${e.attempts}/${MERGE_ATTEMPTS}${e.until ? ` until ${e.until}` : ""}` : "";
-    lines.push(`  PR #${e.pr}  ${e.stage}${e.needsYou ? " (needs you)" : ""}: ${e.why}${e.clears ? `; clears when ${e.clears}` : ""} [head ${short(e.head)}${approved}]${retry}`);
+    const outside = e.outside ? ` [outside APM: ${e.linkedBy === "closes" ? `verifier via #${e.linkedIssue}` : "no implementer, no verifier"}]` : "";
+    const dup = e.duplicateOf?.length ? ` [duplicate of ${e.duplicateOf.map((p) => `PR #${p}`).join(", ")}]` : "";
+    lines.push(`  PR #${e.pr}  ${e.stage}${e.needsYou ? " (needs you)" : ""}: ${e.why}${e.clears ? `; clears when ${e.clears}` : ""} [head ${short(e.head)}${approved}]${retry}${outside}${dup}`);
   }
   if (!q.prs?.length) lines.push("  (none)");
   if (q.merged?.length) lines.push("Merged (15 min):", ...q.merged.map((m) => `  PR #${m.pr}${m.issue ? ` (#${m.issue})` : ""} at ${short(m.sha)}, ${m.at}`));
@@ -678,10 +905,11 @@ export async function mergeNow(engine, prNumber, { gh, read = gh }) {
   if (!pr) return { pr: prNumber, state: "not-ready", why: "not an open PR" };
   const snap = { defaultBranch: read.defaultBranch?.() ?? null, issues: [] };
   const n = issueNumberOf(pr, engine.config);
-  if (n) {
+  // The branch's issue, and the open issues the PR closes: the gate sees the same links as the engine's snapshot.
+  for (const k of new Set([n, ...(pr.closes || [])].filter(Boolean))) {
     try {
-      const i = read.json("api", `repos/{owner}/{repo}/issues/${n}`);
-      if (i?.state === "open") snap.issues.push({ number: n, labels: i.labels || [] });
+      const i = read.json("api", `repos/{owner}/{repo}/issues/${k}`);
+      if (i?.state === "open") snap.issues.push({ number: k, labels: i.labels || [] });
     } catch (e) {
       ignore("the linked issue cannot be read: the gate runs without it", e);
     }
@@ -696,12 +924,13 @@ export async function mergeNow(engine, prNumber, { gh, read = gh }) {
 // One open PR from gh in the snapshot's shape (snapshot.mjs normalizePr), or null. headSeenAt comes from the engine's
 // snapshot when it shows the same head (null otherwise: the approve command and a head without checks wait for it).
 export function readPr(gh, n, snap = null) {
-  const p = gh.json("pr", "view", String(n), "--json", "number,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,mergeable,author,labels,commits,statusCheckRollup");
+  const p = gh.json("pr", "view", String(n), "--json", "number,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,mergeable,author,labels,commits,statusCheckRollup,closingIssuesReferences");
   if (!p || p.state !== "OPEN") return null;
   const items = gh.prItems(n);
   return {
     number: p.number, isDraft: p.isDraft, headRefName: p.headRefName, headRefOid: p.headRefOid, baseRefName: p.baseRefName,
     isCrossRepository: p.isCrossRepository, mergeable: p.mergeable ?? "UNKNOWN", author: { login: p.author?.login ?? "" }, labels: p.labels || [],
+    closes: (p.closingIssuesReferences || []).map((c) => c.number),
     headAt: (p.commits || []).at(-1)?.committedDate ?? null,
     headSeenAt: snap?.prs?.find((x) => x.number === p.number && x.headRefOid === p.headRefOid)?.headSeenAt ?? null,
     statusCheckRollup: (p.statusCheckRollup || []).map((c) => ({ __typename: c.__typename, name: c.name, context: c.context, status: c.status, conclusion: c.conclusion || null, state: c.state })),

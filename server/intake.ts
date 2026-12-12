@@ -22,11 +22,12 @@ export type IntakeDeps = {
   workflow(repo: string): Promise<Workflow>;
   formats(repo: string): Promise<RepoFormats>;
   notify(n: Notice): Promise<unknown>;
-  // Makes the empty scratch directory for a request and returns its path (~/.cache/apm/requests/<id>).
-  scratch(id: string): Promise<string>;
-  // Removes that directory, and the request's images, once the request has left the list.
+  // The empty directory every request agent starts in (~/.cache/apm/requests), made if missing. It is one directory
+  // for all requests, so Paseo registers one project for them, not one per request.
+  scratch(): Promise<string>;
+  // Removes the request's images once the request has left the list.
   discard?(id: string): Promise<void>;
-  // A request's images, kept outside its scratch directory so Retry passes them to the next agent; [] when it has none.
+  // A request's images, kept outside the scratch directory so Retry passes them to the next agent; [] when it has none.
   saveImages(id: string, images: RequestImage[]): Promise<void>;
   loadImages(id: string): Promise<RequestImage[]>;
   // Removes them once the issue is filed: later changes go to the same agent, which already holds them.
@@ -197,7 +198,7 @@ export function createIntake(deps: IntakeDeps) {
     const allowed = workflow.labels.filter((l) => SUGGESTED_GROUPS.includes(l.group));
     const images = await deps.loadImages(meta.id);
     const prompt = draftPrompt({ repo: meta.repo, text: meta.text, formats: formats.formats, labels: workflow.labels, intake: workflow.intake, images: images.length });
-    const cwd = await deps.scratch(meta.id);
+    const cwd = await deps.scratch();
     const handle = await api.agents.create({
       idempotencyKey: `${meta.id}:${meta.attempt}`,
       config: { provider: `${current}/${model}`, modeId: mode },

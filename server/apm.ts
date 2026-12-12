@@ -78,7 +78,7 @@ export function partOf(repo: string, part: Part, r: Read, host: HostState | null
   if (part === "runtime") return { repo, entries: p?.runtime ?? [], error: r.error ?? p?.runtimeError ?? null };
   const status: EngineStatus = {
     repo, at: new Date(now).toISOString(), host: host ?? (r.checkout ? { checkout: r.checkout, running: false, lastTick: null, error: null } : null), error: r.error,
-    panel: p ? { health: p.health, stale: p.stale, overseer: p.overseer, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, promotions: p.promotions ?? [], narrative: p.narrative ?? null, watch: p.watch, models: p.models ?? [] } : null,
+    panel: p ? { health: p.health, stale: p.stale, overseer: p.overseer, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, promotions: p.promotions ?? [], relays: p.relays ?? [], narrative: p.narrative ?? null, watch: p.watch, models: p.models ?? [] } : null,
     pauses: (p?.runtime ?? []).filter((e) => e.kind === "pause"),
     overrides: (p?.runtime ?? []).filter((e) => e.kind === "override"),
     openDecisions: p?.decisions.length ?? 0,
@@ -209,6 +209,12 @@ export function createApm(deps: ApmDeps) {
         ...(restartStopped === false ? ["--drop-stopped"] : restartStopped === true ? ["--restart-stopped"] : []),
         ...(restartStopped !== false && dropRuns?.length ? ["--drop", dropRuns.join(",")] : []),
       ]);
+    },
+    pauseWork: (repo: string, issue: number, reason?: string) => write(repo, ["work", "pause", String(issue), ...(reason?.trim() ? ["--reason", reason.trim()] : [])]),
+    resumeWork: (repo: string, issue: number) => write(repo, ["work", "resume", String(issue)]),
+    async closeWork(repo: string, issue: number, reason: string) {
+      if (!reason.trim()) throw new Error("Closing needs a reason.");
+      return write(repo, ["work", "close", String(issue), "--reason", reason.trim()]);
     },
     release: (repo: string, id: string) => write(repo, ["runtime", "rm", id]),
     extend: (repo: string, id: string, forWhat: string) => write(repo, ["runtime", "extend", id, "--for", forWhat]),

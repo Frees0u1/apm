@@ -7,7 +7,9 @@
 //   create(spec)             -> { kind, agentId, workspaceId?, cwd? } the handle (cwd: the agent's worktree, where the
 //                               engine reads the outbox, delivery.mjs). spec: { run, title, cwd, worktree?,
 //                               worktreeKey?, provider, model, thinking, mode, prompt, attachments?, outputSchema?,
-//                               labels, metadata, idempotencyKey } (idempotencyKey = run id: a retried create returns the same agent)
+//                               labels, metadata, idempotencyKey, project? } (idempotencyKey = run id: a retried create returns the same agent;
+//                               project: { name, root }, set for a role's own checkout (planner, reviewer, verifier): the backend
+//                               attaches `cwd` to that project as a workspace and never registers it as a project of its own)
 //                               preConfine?: a callback the backend MUST invoke with the agent's worktree directory
 //                               BEFORE the agent starts (the engine passes it on every create; a backend that makes
 //                               the worktree calls it with the directory it just created, a backend that does not
@@ -24,6 +26,19 @@
 //   respondToPermission(handle, requestId, response)
 //                            -> answers a pending permission request ({ behavior: "allow" | "deny", message? })
 //   archive(handle)          -> archives the agent (after published; never autoArchive)
+//   cancel?(handle)          -> optional: stops a running agent's turn (Paseo: DaemonClient.cancelAgent). The cleanup of a
+//                               finished issue cancels a running or initializing agent before it archives it.
+//   archiveWorkspace?(id)    -> optional: archives a workspace (Paseo keeps a worktree with uncommitted changes).
+//   listWorkspaces?()        -> optional: every workspace as [{ id, directory, projectId }]; fails rather than return a
+//                               cut-off list. With listProjects, deleteProject and archiveWorkspace it lets the cleanup
+//                               of issue N find what lies inside N's paths (its worktrees, its run checkouts, its
+//                               agents' working directories) and remove it.
+//   listProjects?()          -> optional: every project as [{ id, path }].
+//   ensureProject?({ name, root }) -> optional: the id of the project backed by directory `root`, made (and named) when it
+//                               does not exist. Needed for a spec with `project`; create refuses one without it.
+//   deleteProject?(projectId) -> optional: deletes a project and its workspaces (Paseo: DaemonClient.removeProject). Only
+//                               called after the git worktree at the project's path is removed or gone. A backend that
+//                               lacks any of these methods skips that step.
 //   forkContext?(handle)     -> optional: returns a handoff attachment carrying the agent's conversation context for a
 //                               replacement agent (Paseo: client.buildAgentForkContext), or null when unavailable.
 //   sessionModeId?(target, mode) -> optional: the backend's mode id for an APM permission mode on a provider target

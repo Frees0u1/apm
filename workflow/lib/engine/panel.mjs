@@ -1,10 +1,11 @@
 // The board's APM status panel reads one repository through `apm-flow engine panel --json` (see docs/design.md section 9):
 // engine health, the overseer claim, cached preflight failures, the active profile, runtime entries,
 // what waits on the maintainer (decisions, pending permission requests, PRs without a verdict, PRs to approve), runs,
-// capacity and providers (with the usage Paseo reported, usage.json, and the quota gate admission applies). Files only:
+// recent relayed instructions (relays), capacity and providers (with the usage Paseo reported, usage.json, and the quota gate admission applies). Files only:
 // no GitHub call, no Paseo connection, so the board can ask often.
 import path from "node:path";
 import { activeOverseer, readOverseer } from "../overseer.mjs";
+import { pausedWork } from "../config/runtime.mjs";
 import { PREFLIGHT } from "../preflight.mjs";
 import { VERDICT_LABELS } from "../protocol.mjs";
 import { allParticipatingTargets, parseTarget } from "../providers.mjs";
@@ -19,9 +20,11 @@ import { recoveryProviderStatus } from "./recovery.mjs";
 import { activeByRole, isActive, listRuns, ownsTarget } from "./runs.mjs";
 import { pendingSignals } from "./signals.mjs";
 import { readSnapshot } from "./snapshot.mjs";
-import { readJson } from "./store.mjs";
+import { queuedRefusal, readJson, verifierRefusalText } from "./store.mjs";
+import { reviewHold } from "./reviews.mjs";
 import { engineStale, readHealth, readQueue } from "./tick.mjs";
 import { attentionRuns, recentPromotions } from "./cli.mjs";
+import { recentRelays } from "./relay.mjs";
 import { quotaCheck, quotaSettingsFor, readUsage, usageFor } from "./quota.mjs";
 
 // Runs that ended longer ago than this are left out unless they still need someone ("All · 24 h" on the board).
@@ -123,6 +126,7 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
     id: d.id, kind: d.kind, question: d.question, facts: d.facts ?? null, options: d.options, ref: d.ref, run: d.run, at: d.at,
     agentId: d.run ? runs.find((r) => r.run === d.run)?.backend?.agentId ?? null : null,
     maintainerOnly: Boolean(d.maintainerOnly), recommendation: d.recommendation ?? null,
+    context: { role: d.context?.role ?? null },
   }));
 
   const permissions = pendingPermissions(runs, lock);
@@ -130,13 +134,16 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
   // A PR whose verifier job waits in the queue (a quota pause, no free slot) stays listed, with why it waits.
   const noVerdict = pendingReviewJobs({ config, gh: null }, snap, runs, []).map((j) => {
     const pr = snap?.prs?.find((p) => p.number === j.pr);
-    const q = queued.find((e) => e.job.role === "verifier" && e.job.pr === j.pr);
-    return { pr: j.pr, issue: j.issue ?? null, title: pr?.title ?? null, since: pr?.updated_at ?? null, waiting: q?.reasons?.[0] ?? null };
+    // The reviewer gate holds the verifier first; else the verifier's own admission refusal. selfClearing: only a quota
+    // pause or a pause with an end time holds it, so it is no card for the maintainer.
+    const gate = reviewHold(dir, j.pr, j.issue ?? null);
+    const refusal = gate ? null : queuedRefusal(dir, { role: "verifier", pr: j.pr });
+    return { pr: j.pr, issue: j.issue ?? null, title: pr?.title ?? null, since: pr?.updated_at ?? null, waiting: gate ? gate.why : verifierRefusalText(dir, j.pr), selfClearing: Boolean(gate ? gate.selfClearing : refusal?.selfClearing) };
   });
   const queue = readMergeQueue(dir);
   // The PRs only the maintainer's approval holds back (the merge queue's own stage); without a record, the passed ones.
   // An entry for another head, or an `unknown` one (cut comments), judged nothing: the earlier rule applies to that PR.
-  const entries = new Map((queue?.prs || []).map((e) => [e.pr, e]));
+  const entries = new Map([...(queue?.prs || []), ...(queue?.holds || [])].map((e) => [e.pr, e]));
   const toApprove = (snap?.prs || [])
     .filter((p) => {
       if (p.isDraft) return false;
@@ -165,6 +172,8 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
     profile: { name: store?.active() ?? null, overrides: live.filter((e) => e.kind === "override").length },
     runtime: runtime.entries,
     runtimeError: runtime.error,
+    // Work a maintainer or the overseer paused (engine/work.mjs): apart from blocked work, with who, when and why.
+    paused: pausedWork(store),
     // The standby overseer's last status for the maintainer (apm-flow overseer say), the engine's watch facts and the
     // per role x provider x model report rates (watch.mjs).
     narrative: readNarrative(dir),
@@ -183,5 +192,6 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
     queue: queued.length,
     signals: pendingSignals(dir).length,
     promotions: recentPromotions(dir, now, RECENT_MS),
+    relays: recentRelays(dir, now, RECENT_MS),
   };
 }

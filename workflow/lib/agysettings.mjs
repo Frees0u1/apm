@@ -19,6 +19,7 @@ import { apmFlowCommand } from "./broker.mjs";
 import { allows, lookup } from "./manifest.mjs";
 import { agyKitSpec, POLICY_ROLES } from "./policy.mjs";
 import { PROVIDERS } from "./providers.mjs";
+import agy from "./providers/agy.mjs";
 import { stateDir } from "./state.mjs";
 
 export const AGY_SETTINGS_PATH = ".github/apm/agy-settings.json";
@@ -196,9 +197,9 @@ export function gitDirs(cwd) {
 export function placeholderValues(config, cwd) {
   const root = primaryRoot(fs.existsSync(cwd) ? cwd : config.root || process.cwd());
   // The user skills directory, where agy's apm-verifier and the other skills are installed (as in skills.mjs).
-  const own = config.providers?.agy?.skillsDir?.user;
+  const own = config.providers?.[agy.id]?.skillsDir?.user;
   const home = process.env.HOME || os.homedir();
-  const skills = typeof own === "string" && own ? (own === "~" || own.startsWith("~/") ? path.join(home, own.slice(2)) : path.resolve(root, own)) : PROVIDERS.agy.skillsDir.user();
+  const skills = typeof own === "string" && own ? (own === "~" || own.startsWith("~/") ? path.join(home, own.slice(2)) : path.resolve(root, own)) : PROVIDERS[agy.id].skillsDir.user();
   return {
     home,
     repo: realPath(root),
@@ -280,7 +281,7 @@ export function withSettings(args, file) {
 }
 
 // An agy run: the built-in provider, or another name whose command starts agy.
-export const isAgy = (provider) => provider?.name === "agy" || (typeof provider?.command?.[0] === "string" && path.basename(provider.command[0]) === "agy");
+export const isAgy = (provider) => provider?.name === agy.id || (typeof provider?.command?.[0] === "string" && path.basename(provider.command[0]) === agy.settingsBinary);
 
 // The agy settings file for a role's run, or null for another provider.
 export const settingsFor = (config, provider, role, cwd) => (isAgy(provider) ? writeRoleSettings(config, role, cwd) : null);

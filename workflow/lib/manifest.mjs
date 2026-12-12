@@ -34,6 +34,8 @@ export const MANIFEST = {
   migrate: admin,
   model: read,
   doctor: e(["read", "gh-read"], ALL),
+  // Removes worktrees, branches, folders and Paseo items: only the maintainer runs it.
+  cleanup: admin,
   permissions: e(["read"], ALL, { init: admin, grant: admin, revoke: admin, run: admin, explain: read, replay: read }),
   skills: e(["admin"], NONE, { list: read }),
   labels: e(["admin", "gh-write"], NONE, { check: e(["read", "gh-read"], ALL) }),
@@ -46,8 +48,13 @@ export const MANIFEST = {
   pool: e(["read", "gh-read"], ALL),
   promote: e(["gh-write"], OVERSEER),
   hold: e(["state"], OVERSEER, { list: read, ls: read }),
+  // The overseer may pause one piece of work; only a maintainer resumes or closes it (engine/work.mjs).
+  work: e(["state"], OVERSEER, { resume: admin, close: admin }),
   overseer: e(["state"], OVERSEER, { start: e(["state", "gh-read"], OVERSEER), checkpoint: read, status: read, watch: read, say: e(["state"], OVERSEER) }),
   start: e(["state"], OVERSEER),
+  // The maintainer's instruction to the bound implementer, through the engine's inbox. The command itself refuses any
+  // caller that is not the overseer session or a maintainer's own gh login (workflow/lib/engine/relay.mjs).
+  say: e(["state", "gh-write"], OVERSEER),
   admit: read,
   decide: e(["state"], OVERSEER, { list: read, show: read, recommend: e(["state"], OVERSEER) }),
   engine: e(["read"], ALL, { tick: e(["state", "gh-read"], OVERSEER), ack: e(["state"], OVERSEER), cancel: admin, retry: admin, handoff: admin, permission: admin }),

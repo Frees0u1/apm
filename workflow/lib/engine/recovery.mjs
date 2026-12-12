@@ -4,8 +4,9 @@ import { ignore } from "../../../shared/ignore.mjs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { parseTarget } from "../providers.mjs";
-import { BYPASS_MODES } from "../providers/index.mjs";
+import { BYPASS_MODES, providerFor } from "../providers/index.mjs";
 import { admit, gatherAdmitContext } from "./admit.mjs";
+import { heldRun } from "./delivery.mjs";
 import { requeueStoppedRuns, stoppedSnapshot } from "./control.mjs";
 import { readUsage, usageProviderStatus } from "./quota.mjs";
 import { hasHandle, isActive, listRuns, ownsTarget, transition, updateRun } from "./runs.mjs";
@@ -13,7 +14,6 @@ import { requeueTurn } from "./implementers.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
 import { appendEvent, locked, readJson, writeJson } from "./store.mjs";
 
-const AGY_LIMIT = /(?:Individual|Third-party) quota reached\. Please (?:switch to Gemini models or )?upgrade your subscription to increase your limits\.(?: Resets in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?\.)?/i;
 const EXPLICIT_QUOTA = [
   /\b(?:insufficient_quota|exceeded_current_quota_error|billing_hard_limit_reached)\b/i,
   /\bRESOURCE_EXHAUSTED\b[\s\S]{0,500}\bquota\b/i,
@@ -52,9 +52,10 @@ export function quotaRejection(target, signal, at, now, failures = 0) {
     structuredCategory ||
     /\b(?:insufficient_quota|exceeded_current_quota_error|billing_hard_limit_reached)\b/i.test(String(signal?.code ?? ""));
   const diagnostic = `${raw}\n${typeof details === "string" ? details : JSON.stringify(details ?? {})}`;
-  const agy = provider === "agy" ? AGY_LIMIT.exec(diagnostic) : null;
+  const quota = providerFor(provider)?.quota;
+  const agy = quota ? quota.banner.exec(diagnostic) : null;
   if (!structuredQuota && !agy && !EXPLICIT_QUOTA.some((pattern) => pattern.test(diagnostic))) return null;
-  const pool = agy?.[0].startsWith("Individual") ? "agy:gemini" : agy?.[0].startsWith("Third-party") ? "agy:claude-gpt" : target || provider;
+  const pool = (agy && quota.pool(agy[0])) || target || provider;
   const duration = (+agy?.[1] || 0) * 60 * MINUTE + (+agy?.[2] || 0) * MINUTE + (+agy?.[3] || 0) * 1_000;
   const observed = typeof at === "number" ? at : Date.parse(at);
   const reset = duration && duration <= MAX_RESET_MS && Number.isFinite(observed) ? observed + duration : 0;
@@ -139,9 +140,10 @@ export function recoveryProviderStatus(engine, now = engine.now?.() ?? Date.now(
   );
   return (target, opts) => {
     const provider = parseTarget(target).provider;
-    const names = provider === "agy" && target === "agy"
-      ? Object.keys(rejections).filter((name) => parseTarget(name).provider === "agy")
-      : [target, ...(provider === "agy" ? ["agy"] : [])];
+    const pooled = providerFor(provider)?.quota?.pooled;
+    const names = pooled && target === provider
+      ? Object.keys(rejections).filter((name) => parseTarget(name).provider === provider)
+      : [target, ...(pooled ? [provider] : [])];
     const poolEntry = [...new Set(names)].map((name) => ({ name, entry: rejections[name] })).filter((x) => x.entry?.retryAt > now).sort((a, b) => a.entry.retryAt - b.entry.retryAt)[0] ?? null;
     if (poolEntry?.entry?.retryAt > now) {
       // Fresh means a usage report arrived after the rejection was observed. The report's own write time is
@@ -372,6 +374,8 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
       if (!decision.ok) continue;
       if (!hasHandle(run.backend)) {
         if (resumeCreate && run.startIntent && engine.launcher?.backend === backend.kind) {
+          // A verifier or reviewer stays suspended while the start hold applies (a red head is the verifier's own business).
+          if (heldRun(engine, snap, run, now)) continue;
           const starting = transition(engine.dir, run.run, "starting", { quotaRecoveries: hold.failures, quotaProbe: hold.pool }, now);
           const created = await resumeCreate(starting, backend);
           out.push({ run: run.run, to: created.state });
@@ -463,6 +467,37 @@ export function sessionPolicy(config, decision, role) {
   });
 }
 
+const git = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+
+// A worktree detached at the tip of the issue's branch, with a clean tree and the branch free in every other worktree,
+// holds nothing a switch could lose (an agent detached it to review the pushed head): put it back on the branch.
+// Returns the branch name, or null in any other case (or when a git command fails), which stays unusable.
+function reattach(engine, b, want) {
+  try {
+    const head = git(b.worktree, ["rev-parse", "--verify", "HEAD"]);
+    const candidates = [want, want.replace(/\//g, "-")];
+    const branch = candidates.find((name) => {
+      try { return git(b.worktree, ["rev-parse", "--verify", `refs/heads/${name}`]) === head; } catch { return false; }
+    });
+    if (!branch) return null;
+    if (git(b.worktree, ["status", "--porcelain"]) !== "") return null;
+    const here = path.resolve(b.worktree);
+    const listing = git(b.worktree, ["worktree", "list", "--porcelain"]);
+    const taken = listing.split("\n\n").some((block) => {
+      const lines = block.split("\n");
+      const dir = lines.find((l) => l.startsWith("worktree "))?.slice(9);
+      return dir && path.resolve(dir) !== here && lines.includes(`branch refs/heads/${branch}`);
+    });
+    if (taken) return null;
+    git(b.worktree, ["switch", branch]);
+    appendEvent(engine.dir, { kind: "worktree.reattached", issue: b.issue, worktree: b.worktree, branch, head }, engine.now());
+    return branch;
+  } catch (e) {
+    ignore("the worktree could not be reattached: reported as not on a branch", e);
+    return null;
+  }
+}
+
 // The bound implementer session of binding `b` when it can take the next turn: its agent still exists (not archived; Paseo reports an
 // agent that is not running as `closed`, and a message wakes it with its conversation), its provider conversation is the one bound, it runs on the pinned provider and model (a maintainer re-pin
 // changes them), and (Paseo) its workspace still has the issue's branch. The permission mode is checked by the caller
@@ -485,6 +520,7 @@ export async function liveSession(engine, b, backend) {
     } catch (e) {
       ignore("the worktree has no readable branch: reported as not on a branch below", e);
     }
+    if (!branch) branch = reattach(engine, b, want);
     if (!branch) return { why: `its worktree ${b.worktree} is not on a branch (or is gone)` };
     if (branch !== want && branch !== want.replace(/\//g, "-")) return { why: `its worktree is on branch ${branch}, not ${want}` };
   }

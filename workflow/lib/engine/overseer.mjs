@@ -17,7 +17,7 @@
 // replacement. The answer is applied by the engine's route step (tick.mjs).
 import { ignore } from "../../../shared/ignore.mjs";
 import { decide, patternFor } from "../broker.mjs";
-import { hostContext } from "./permissions.mjs";
+import { brokerContext, unattendedFor } from "./permissions.mjs";
 import { activeOverseer, editOverseer, readOverseer } from "../overseer.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
@@ -27,7 +27,6 @@ import { readWatch } from "./watch.mjs";
 import { NO_ISSUE_KEY, workspaceTitle } from "./backend.mjs";
 import { confineWorktree } from "./confine.mjs";
 import { toPaseo } from "./models.mjs";
-import { kitReadPaths } from "../skills.mjs";
 import { profileProviders } from "./quota.mjs";
 import { assistantQuotaRejection, deliverMessage, messageId, quotaRejection, readyToSend, recordQuotaRejection, recoveryProviderStatus } from "./recovery.mjs";
 import { ACTIVE_STATES, listRuns } from "./runs.mjs";
@@ -120,7 +119,7 @@ export function overseerBrief({ repo, rules = [], decisions = [], pause = null, 
       ? `What the engine sees now (new since your last brief marked *):\n${facts.map((f) => `- ${isNew.has(f.key) ? "* " : ""}${f.text}`).join("\n")}`
       : "The engine sees nothing stuck."] : []),
     ...(facts ? ["Tell the maintainer where things stand: `apm-flow overseer say --now <what runs> --stuck <what is stuck and why> --needs <what they need to do, with the command or button>`, in plain words, no jargon."] : []),
-    "Answer a stalled decision (retry or hold) with its apm-flow decide line in the repository's checkout; the engine applies it. A maintainer-only decision (a model change) you cannot answer: recommend an option with `apm-flow decide recommend <id> <option> --why <text>` and tell the maintainer. When the rules and the facts do not settle one, ask the maintainer and answer with what they say.",
+    "Answer a stalled decision (retry or hold) with its apm-flow decide line in the repository's checkout; the engine applies it. A maintainer-only decision (a model change, or a worker's question, kind ask) you cannot answer: recommend an option with `apm-flow decide recommend <id> <option> --why <text>` and tell the maintainer. When the rules and the facts do not settle one, ask the maintainer and answer with what they say.",
   ].join("\n\n");
 }
 
@@ -181,7 +180,7 @@ export async function brokerOverseer(engine, found, backend) {
     // A request left pending is decided again on every pass: a grant added since, or a newer rule, may settle it.
     if (seen[q.id] && seen[q.id] !== "pending") continue;
     const again = seen[q.id] === "pending";
-    const d = decide({ run: { role: "overseer", provider: running }, policy: rolePolicy(engine.config, "overseer"), grants, request: q, ctx: { ...hostContext(engine.config.root), commands: engine.config.commands, checks: engine.config.checks, verification: engine.config.verification, rules: engine.config.permissions?.rules?.overseer, state: engine.dir, repo: engine.config.root, worktree: null, kit: provider ? kitReadPaths(engine.config, provider) : [] } });
+    const d = decide({ run: { role: "overseer", provider: running }, policy: rolePolicy(engine.config, "overseer"), grants, request: q, ctx: { ...brokerContext(engine.config, { role: "overseer", provider, cwd: null, state: engine.dir }), unattended: unattendedFor(engine, { role: "overseer", run: null }) } });
     if (!again || d.response) appendEvent(engine.dir, { kind: "permission", run: null, role: "overseer", provider, agentId, request: q.id, decision: d.decision, rule: d.rule, subject: d.subject, ...(again ? { again: true } : {}) }, now);
     if (again && !d.response) {
       left++;

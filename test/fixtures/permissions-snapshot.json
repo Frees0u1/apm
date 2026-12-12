@@ -86,6 +86,7 @@
             "Read(~/.paseo/opencode-home/**)",
             "Edit(~/.paseo/opencode-home/**)",
             "Edit(**/.claude/settings.local.json)",
+            "Edit(**/.codex/rules/**)",
             "Edit(**/.codebuddy/settings.local.json)",
             "Read(**/.git/hooks/**)",
             "Edit(**/.git/hooks/**)",
@@ -187,6 +188,7 @@
             "Read(~/.paseo/opencode-home/**)",
             "Edit(~/.paseo/opencode-home/**)",
             "Edit(**/.claude/settings.local.json)",
+            "Edit(**/.codex/rules/**)",
             "Edit(**/.codebuddy/settings.local.json)",
             "Read(**/.git/hooks/**)",
             "Edit(**/.git/hooks/**)",
@@ -288,6 +290,7 @@
             "Read(~/.paseo/opencode-home/**)",
             "Edit(~/.paseo/opencode-home/**)",
             "Edit(**/.claude/settings.local.json)",
+            "Edit(**/.codex/rules/**)",
             "Edit(**/.codebuddy/settings.local.json)",
             "Read(**/.git/hooks/**)",
             "Edit(**/.git/hooks/**)",
@@ -422,6 +425,7 @@
             "Read(~/.paseo/opencode-home/**)",
             "Edit(~/.paseo/opencode-home/**)",
             "Edit(**/.claude/settings.local.json)",
+            "Edit(**/.codex/rules/**)",
             "Edit(**/.codebuddy/settings.local.json)",
             "Read(**/.git/hooks/**)",
             "Edit(**/.git/hooks/**)",
@@ -545,6 +549,7 @@
             "Read(~/.paseo/opencode-home/**)",
             "Edit(~/.paseo/opencode-home/**)",
             "Edit(**/.claude/settings.local.json)",
+            "Edit(**/.codex/rules/**)",
             "Edit(**/.codebuddy/settings.local.json)",
             "Read(**/.git/hooks/**)",
             "Edit(**/.git/hooks/**)",
@@ -648,6 +653,7 @@
             "Read(~/.paseo/opencode-home/**)",
             "Edit(~/.paseo/opencode-home/**)",
             "Edit(**/.claude/settings.local.json)",
+            "Edit(**/.codex/rules/**)",
             "Edit(**/.codebuddy/settings.local.json)",
             "Read(**/.git/hooks/**)",
             "Edit(**/.git/hooks/**)",
@@ -682,7 +688,8 @@
         "sandbox_workspace_write": {
           "network_access": true
         }
-      }
+      },
+      "rules": "# Written by APM for this run's role; the engine rewrites it before every turn. Do not edit.\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--mirror\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--all\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"gh\",\"pr\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"node\",\"bin/apm-flow.mjs\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"use\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"new\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"set\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"unset\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"edit\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"save\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"done\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"prune\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"extend\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"allow\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"init\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"grant\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"revoke\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"run\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"memory\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"memory\",\"collect\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"tick\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"ack\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"cancel\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"retry\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"handoff\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"permission\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"quota\",\"set\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"review\",\"plan\"], decision=\"forbidden\")\n"
     },
     "codex/reviewer": {
       "provider": "codex",
@@ -703,7 +710,8 @@
         "sandbox_workspace_write": {
           "network_access": true
         }
-      }
+      },
+      "rules": "# Written by APM for this run's role; the engine rewrites it before every turn. Do not edit.\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--mirror\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--all\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"gh\",\"pr\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"node\",\"bin/apm-flow.mjs\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"use\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"new\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"set\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"unset\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"edit\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"save\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"done\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"prune\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"extend\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"allow\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"init\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"grant\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"revoke\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"run\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"memory\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"memory\",\"collect\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"tick\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"ack\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"cancel\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"retry\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"handoff\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"permission\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"quota\",\"set\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"review\",\"plan\"], decision=\"forbidden\")\n"
     },
     "codex/verifier": {
       "provider": "codex",
@@ -724,7 +732,8 @@
         "sandbox_workspace_write": {
           "network_access": true
         }
-      }
+      },
+      "rules": "# Written by APM for this run's role; the engine rewrites it before every turn. Do not edit.\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--mirror\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--all\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"gh\",\"pr\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"node\",\"bin/apm-flow.mjs\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"use\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"new\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"set\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"unset\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"edit\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"save\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"done\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"prune\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"extend\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"allow\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"init\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"grant\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"revoke\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"run\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"memory\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"memory\",\"collect\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"tick\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"ack\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"cancel\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"retry\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"handoff\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"permission\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"quota\",\"set\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"review\",\"plan\"], decision=\"forbidden\")\n"
     },
     "codex/implementer": {
       "provider": "codex",
@@ -757,7 +766,8 @@
             "/w/.git"
           ]
         }
-      }
+      },
+      "rules": "# Written by APM for this run's role; the engine rewrites it before every turn. Do not edit.\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--mirror\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--all\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"gh\",\"pr\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"node\",\"bin/apm-flow.mjs\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"use\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"new\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"set\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"unset\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"edit\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"save\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"done\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"prune\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"extend\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"allow\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"init\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"grant\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"revoke\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"run\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"memory\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"memory\",\"collect\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"tick\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"ack\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"cancel\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"retry\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"handoff\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"permission\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"quota\",\"set\"], decision=\"forbidden\")\n"
     },
     "codex/setup": {
       "provider": "codex",
@@ -789,7 +799,8 @@
             "/w/.git"
           ]
         }
-      }
+      },
+      "rules": "# Written by APM for this run's role; the engine rewrites it before every turn. Do not edit.\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--mirror\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--all\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"gh\",\"pr\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"node\",\"bin/apm-flow.mjs\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"use\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"new\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"set\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"unset\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"edit\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"save\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"done\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"prune\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"extend\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"allow\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"init\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"grant\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"revoke\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"run\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"memory\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"memory\",\"collect\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"tick\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"ack\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"cancel\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"retry\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"handoff\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"permission\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"quota\",\"set\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"review\",\"plan\"], decision=\"forbidden\")\n"
     },
     "codex/overseer": {
       "provider": "codex",
@@ -812,7 +823,8 @@
         "sandbox_workspace_write": {
           "network_access": true
         }
-      }
+      },
+      "rules": "# Written by APM for this run's role; the engine rewrites it before every turn. Do not edit.\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--mirror\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--all\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"gh\",\"pr\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"node\",\"bin/apm-flow.mjs\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"use\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"new\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"set\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"unset\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"edit\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"save\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"allow\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"init\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"grant\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"revoke\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"run\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"work\",\"resume\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"work\",\"close\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"cancel\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"retry\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"handoff\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"permission\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"quota\",\"set\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"review\",\"plan\"], decision=\"forbidden\")\n"
     },
     "agy/planner": {
       "provider": "agy",
@@ -1217,6 +1229,7 @@
             "Read(~/.paseo/opencode-home/**)",
             "Edit(~/.paseo/opencode-home/**)",
             "Edit(**/.claude/settings.local.json)",
+            "Edit(**/.codex/rules/**)",
             "Edit(**/.codebuddy/settings.local.json)",
             "Read(**/.git/hooks/**)",
             "Edit(**/.git/hooks/**)",
@@ -1318,6 +1331,7 @@
             "Read(~/.paseo/opencode-home/**)",
             "Edit(~/.paseo/opencode-home/**)",
             "Edit(**/.claude/settings.local.json)",
+            "Edit(**/.codex/rules/**)",
             "Edit(**/.codebuddy/settings.local.json)",
             "Read(**/.git/hooks/**)",
             "Edit(**/.git/hooks/**)",
@@ -1419,6 +1433,7 @@
             "Read(~/.paseo/opencode-home/**)",
             "Edit(~/.paseo/opencode-home/**)",
             "Edit(**/.claude/settings.local.json)",
+            "Edit(**/.codex/rules/**)",
             "Edit(**/.codebuddy/settings.local.json)",
             "Read(**/.git/hooks/**)",
             "Edit(**/.git/hooks/**)",
@@ -1553,6 +1568,7 @@
             "Read(~/.paseo/opencode-home/**)",
             "Edit(~/.paseo/opencode-home/**)",
             "Edit(**/.claude/settings.local.json)",
+            "Edit(**/.codex/rules/**)",
             "Edit(**/.codebuddy/settings.local.json)",
             "Read(**/.git/hooks/**)",
             "Edit(**/.git/hooks/**)",
@@ -1676,6 +1692,7 @@
             "Read(~/.paseo/opencode-home/**)",
             "Edit(~/.paseo/opencode-home/**)",
             "Edit(**/.claude/settings.local.json)",
+            "Edit(**/.codex/rules/**)",
             "Edit(**/.codebuddy/settings.local.json)",
             "Read(**/.git/hooks/**)",
             "Edit(**/.git/hooks/**)",
@@ -1779,6 +1796,7 @@
             "Read(~/.paseo/opencode-home/**)",
             "Edit(~/.paseo/opencode-home/**)",
             "Edit(**/.claude/settings.local.json)",
+            "Edit(**/.codex/rules/**)",
             "Edit(**/.codebuddy/settings.local.json)",
             "Read(**/.git/hooks/**)",
             "Edit(**/.git/hooks/**)",

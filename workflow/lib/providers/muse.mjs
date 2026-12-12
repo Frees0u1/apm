@@ -1,6 +1,29 @@
 // Muse Code: compiled to sandbox flags. Its modes are approval postures: a writer asks when no rule covers the action
 // (the broker answers), a read-only role denies what no rule covers; `allowAll` turns approvals off.
-import { needsNetwork, writes } from "./common.mjs";
+import { hasOption, needsNetwork, writes } from "./common.mjs";
+
+const SANDBOX_NETWORKS = ["enabled", "unrestricted", "proxy-only", "restricted"];
+// The local profile: { sandboxNetwork, disableSandbox }. Muse's sandbox keeps .git and everything outside the worktree
+// read-only, so the implement policy's git and gh work needs the sandbox off in the example (the maintainer's reviewed
+// opt-in, never a kit default).
+const localProfile = {
+  init: true, binary: "muse", worktreeFile: null, settingsDir: null,
+  initial: {},
+  expected: "a sandboxNetwork mode (enabled, unrestricted, proxy-only or restricted) and a disableSandbox boolean",
+  validate: (settings) => Object.entries(settings).every(([key, value]) =>
+    (key === "sandboxNetwork" && SANDBOX_NETWORKS.includes(value)) || (key === "disableSandbox" && typeof value === "boolean")),
+  example: () => ({ sandboxNetwork: "enabled", disableSandbox: true }),
+  // Only a headless `muse exec` run without its own sandbox flags takes the profile's.
+  supports: (options) => options.includes("exec") && !hasOption(options, ["--sandbox-network", "--permission-profile", "--disable-sandbox", "--yolo"]),
+  apply(command, profile) {
+    const args = [];
+    if (profile.settings.disableSandbox) args.push("--disable-sandbox");
+    else if (profile.settings.sandboxNetwork) args.push("--sandbox-network", profile.settings.sandboxNetwork);
+    // Muse takes its safety flags after the `exec` subcommand, not as root options.
+    const exec = command.indexOf("exec");
+    return args.length && exec > 0 ? [...command.slice(0, exec + 1), ...args, ...command.slice(exec + 1)] : command;
+  },
+};
 
 // Muse Code has no tool-rule settings file: its OS sandbox is set by flags. A role without `write` gets file writes off
 // (the built-in :read-only profile refuses to combine with --disable-approval, so a headless run cannot use it); network
@@ -15,9 +38,11 @@ export default {
   id: "muse",
   paseoId: "muse",
   modes: { cli: undefined, flag: null, paseo: { "accept-edits": "promptUnmatched", plan: "denyUnmatched" }, bypass: ["allowAll"] },
-  localProfile: { init: true, binary: "muse", worktreeFile: null, settingsDir: null },
+  localProfile,
   capabilities: { rules: "supported", paths: "broker-only", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "broker-only" },
   protectedPaths: () => [],
+  // Muse models offer no thinking option through Paseo; effort only applies to headless `muse exec`.
+  paseoModel: (model, thinking) => ({ model, thinking: null, notes: thinking ? [`muse effort ${thinking} runs as the model's default thinking`] : [] }),
   compile,
   headlessGaps(read, root, local = {}) {
     // Muse's sandbox fails at the OS level, before any approval or broker decision. In-worktree git and gh work through

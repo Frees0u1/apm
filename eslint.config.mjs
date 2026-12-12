@@ -9,7 +9,9 @@ import reactHooks from "eslint-plugin-react-hooks";
 import disableNeedsReason from "./eslint/rules/disable-needs-reason.mjs";
 import noIssueRefs from "./eslint/rules/no-issue-refs.mjs";
 import noSilentCatch from "./eslint/rules/no-silent-catch.mjs";
+import noProviderBranch from "./eslint/rules/no-provider-branch.mjs";
 import maxLines from "./eslint/rules/max-lines.mjs";
+import noSettingsPath from "./eslint/rules/no-settings-path.mjs";
 
 // The repository's own rules (eslint/rules/), registered as plugin `apm`.
 const apm = {
@@ -17,7 +19,9 @@ const apm = {
     "no-issue-refs": noIssueRefs,
     "disable-needs-reason": disableNeedsReason,
     "no-silent-catch": noSilentCatch,
+    "no-provider-branch": noProviderBranch,
     "max-lines": maxLines,
+    "no-settings-path": noSettingsPath,
   },
 };
 
@@ -26,11 +30,11 @@ const apm = {
 // once the file is under MAX_LINES. test/lint-rules.test.mjs fails on a pin above the file's real length.
 export const MAX_LINES = 1000;
 export const MAX_LINES_PINS = {
-  "client/Screen.tsx": 2327,
-  "bin/apm-flow.mjs": 2291,
-  "workflow/lib/mcp.mjs": 1317,
-  "workflow/lib/engine/tick.mjs": 1281,
-  "client/Apm.tsx": 1054,
+  "client/Screen.tsx": 2230,
+  "bin/apm-flow.mjs": 1990,
+  "workflow/lib/mcp.mjs": 1159,
+  "workflow/lib/engine/tick.mjs": 1235,
+  "client/Apm.tsx": 1028,
 };
 
 const TS = "**/*.{ts,tsx,mts}";
@@ -329,6 +333,22 @@ for (const block of [
     files: ["**/*.{js,mjs,cjs,ts,tsx,mts}"],
     plugins: { apm },
     rules: { "apm/no-issue-refs": "error", "apm/disable-needs-reason": "error", "apm/no-silent-catch": "error" },
+  },
+  {
+    // Its own block: the adapters and the registry table are exempt, and an ignore here must not touch the other rules.
+    name: "apm: no provider branch",
+    files: ["workflow/**/*.mjs", "bin/**/*.mjs"],
+    ignores: ["workflow/lib/providers/**", "workflow/lib/providers.mjs"],
+    plugins: { apm },
+    rules: { "apm/no-provider-branch": "error" },
+  },
+  {
+    // Its own block: the adapter path tables and the two settings writers are exempt.
+    name: "apm: no settings path",
+    files: ["workflow/**/*.mjs", "bin/**/*.mjs", "server/**/*.{ts,mts,mjs}", "index.server.ts", "shared/**/*.{ts,mts,mjs}", "scripts/**/*.{mjs,ts,tsx}"],
+    ignores: ["workflow/lib/providers/**", "workflow/lib/providers.mjs", "workflow/lib/engine/confine.mjs", "workflow/lib/hooks.mjs"],
+    plugins: { apm },
+    rules: { "apm/no-settings-path": "error" },
   },
   {
     // Every linted source file except tests; the pins below come after and override the limit per file.

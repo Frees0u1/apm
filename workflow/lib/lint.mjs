@@ -47,6 +47,8 @@ export function lintText(text, { kind, dirName, exists = () => true, commands = 
   const used = new Set([...body.matchAll(/\bapm-flow ([a-z][a-z-]*)/g)].map((m) => m[1]));
   for (const c of used) if (commands.length && !commands.includes(c)) problems.push(`mentions unknown command: apm-flow ${c}`);
   for (const { re, label } of REPO_ONLY) for (const m of body.matchAll(re)) problems.push(`names an APM-repository ${label}: ${m[0].trim()}; repository rules belong in the config (checks, verification)`);
+  // The engine owns the Blocked label (it sets it from a needs-user report and opens an ask card): the implementer's skill never sets it.
+  if (kind === "skill" && dirName === "apm-work-issue" && /issue-state\s+\S+\s+Blocked/.test(body)) problems.push("sets Blocked itself (apm-flow issue-state <n> Blocked): the engine owns the label; hand back needs-user");
   return problems;
 }
 

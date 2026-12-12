@@ -52,6 +52,7 @@ const out = {
       issue(41, "Export the board as CSV", "Backlog"), issue(42, "Dark theme contrast on cards", "Triage"),
       issue(43, "Retry a failed webhook delivery", "PendingPick"), issue(44, "Cards flicker when the list refreshes", "Working"),
       issue(45, "Review list shows stale approvals", "PendingReview"),
+      issue(47, "Webhook retries during the release freeze", "Blocked"),
       issue(46, "Move opens the wrong sheet on phones", "Blocked", { blocker: { body: "Which sheet should open for a card that is already in Working?", author: "agent", createdAt: at, url: "" }, context: "On a phone the Move control opens…", unblockTo: "PendingPick" }),
     ],
     errors: [], states: DEFAULT_STATES, repoStates: { [REPO]: DEFAULT_STATES }, blocked: "Blocked", blockedLabels: ["Blocked"], overseers: [],
@@ -76,15 +77,19 @@ const minute = 60_000;
 const entry = (pr: number, stage: string, why: string, over: object = {}) =>
   ({ pr, issue: pr * 10, title: `Change ${pr}`, head: `${pr}a1b2c3d4e5f`, approvedHead: `${pr}a1b2c3d4e5f`, approvedBy: "maintainer", stage, why, clears: null, needsYou: false, attempts: null, until: null, ...over });
 const mergeQueue = {
-  v: 1, at: ago(5_000), snapshotAt: ago(40_000), paused: null,
+  v: 2, at: ago(5_000), snapshotAt: ago(40_000), paused: null,
   prs: [
+    entry(70, "refused", "conflicts with main: outside APM, so nobody syncs it; update the branch yourself or close it", { issue: null, outside: true, needsYou: true, duplicateOf: [71], clears: "the branch is updated and the new head approved" }),
+    entry(71, "waiting", "no verifier verdict yet (outside APM)", { issue: null, outside: true, linkedBy: "closes", linkedIssue: 710, duplicateOf: [70], clears: "the verifier is started and reports on this head" }),
     entry(61, "merging", "merging now"),
     entry(62, "next", "every gate passes; merges when its turn comes", { clears: "its turn comes (one merge per tick)" }),
     entry(63, "backing-off", "the last merge attempt failed: base branch moved", { clears: "the back-off ends", attempts: 2, until: new Date(Date.now() + 3 * minute).toISOString() }),
+    entry(67, "held", "a runtime hold on the PR or its issue", { clears: "the maintainer lifts the hold" }),
+  ],
+  holds: [
     entry(64, "stale-approval", "approved an older commit", { approvedHead: "0f9e8d7c6b5a4", clears: "a maintainer approves this head" }),
     entry(65, "awaiting-approval", "no maintainer approval yet", { approvedHead: null, approvedBy: null, clears: "a maintainer approves this head" }),
     entry(66, "waiting", "checks are pending", { clears: "the checks finish or register" }),
-    entry(67, "held", "the verifier needs you", { clears: "the maintainer answers the verifier", needsYou: true }),
     entry(68, "refused", "GitHub refused this head: branch protection", { clears: "the branch is updated and the new head approved" }),
     entry(69, "unknown", "the snapshot cut this PR's comments", { partial: true }),
   ],
@@ -98,12 +103,26 @@ const apmEvents = {
       health: { host: "mira", lastTick: ago(12_000), durationMs: 900, error: null, intervalSeconds: 30 }, stale: false,
       overseer: { id: "o1", host: "mira", since: ago(3600_000), seen: ago(minute), agentId: "agent-o", online: true },
       preflight: { at: ago(minute), failed: [] }, profile: { name: "claude-only", overrides: 0 }, providers,
-      capacity: [{ role: "implementer", active: 1, max: 2 }, { role: "verifier", active: 0, max: 1 }], attention: 1, queue: 0, promotions: [], narrative: null, watch: { at: null, digest: null, facts: [] }, models: [],
+      capacity: [{ role: "implementer", active: 1, max: 2 }, { role: "verifier", active: 0, max: 1 }], attention: 1, queue: 0, promotions: [], relays: [{ at: ago(8 * minute), issue: 98, relayedBy: "maintainer:ann", origin: "maintainer", text: "Use the shared helper instead of a new parser" }], narrative: null, watch: { at: null, digest: null, facts: [] }, models: [],
     },
     pauses: [], overrides: [], openDecisions: 0, counts: { runs: 1, waits: 3 },
   }),
   "apm.inbox": inboxSchema.parse({
-    repo: REPO, decisions: [], permissions: [], error: null,
+    repo: REPO, permissions: [], error: null,
+    decisions: [{
+      id: "d-7", kind: "ask", question: "The plan says to rename the export, but two callers outside the repo import it. Rename anyway or keep an alias?",
+      facts: null, ref: { issue: 72, pr: null }, run: "r1", agentId: "a1", at: ago(6 * minute), maintainerOnly: true, context: { role: "implementer" },
+      options: [
+        { id: "alias", label: "Keep an alias", effect: "the old name stays as an alias and the worker goes on" },
+        { id: "reply", label: "Reply", needsNote: true, effect: "your answer (the note) is posted on the issue and the worker goes on with it" },
+        { id: "drop", label: "Give up", effect: "the work is given up: its runs stop, its PR closes and the issue goes back to Triage" },
+      ],
+      recommendation: { option: "alias", why: "the two outside callers keep working", by: "implementer", at: ago(6 * minute) },
+    }, {
+      id: "d-8", kind: "stalled", question: "The implementer on #71 stopped without a report.",
+      facts: { original: "claude/sonnet", proposed: "claude/sonnet", quota: "claude available", failure: { summary: "tests would not start", error: "Process exited with code 1", run: "r3", report: "https://github.com/acme/widgets/issues/71#issuecomment-1" } }, ref: { issue: 71, pr: null }, run: "r3", agentId: null, at: ago(20 * minute), maintainerOnly: false,
+      options: [{ id: "retry", label: "Retry", effect: "starts the work again" }, { id: "hold", label: "Hold", effect: "leaves it until you resume it" }], recommendation: null,
+    }],
     noVerdict: [{ pr: 66, issue: 660, title: "Change 66", since: ago(10 * minute) }],
     toApprove: [{ pr: 65, title: "Change 65", head: "65a1b2c3d4e5f" }, { pr: 67, title: "Change 67", head: "67a1b2c3d4e5f" }],
     mergeQueue,
@@ -121,7 +140,11 @@ const apmEvents = {
       times: { admitted: ago(9 * minute), updated: ago(9_000) }, note: "waiting for claude quota", agentId: null, result: null, delivery: null, routed: null,
     }],
   }),
-  "apm.runtime": runtimeFeedSchema.parse({ repo: REPO, entries: [], error: null }),
+  // One paused piece of work (the Blocked card 47): its card shows who paused it and why, with Resume.
+  "apm.runtime": runtimeFeedSchema.parse({ repo: REPO, entries: [{ id: "h1", kind: "hold", at: ago(2 * 3600_000), by: "maintainer", reason: "release freeze", issue: 47, paused: true }], error: null }),
+  "apm.work.pause": { ok: true, message: "pause recorded; the engine stops its runs at its next tick" },
+  "apm.work.resume": { ok: true, message: "resume recorded" },
+  "apm.work.close": { ok: true, message: "close recorded" },
 } as Record<string, unknown>;
 // The run sheet's read of one run (the call a row's press makes).
 out["apm.run.get"] = {
