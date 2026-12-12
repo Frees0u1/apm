@@ -437,13 +437,7 @@ async function identityCommand(sub) {
     const keys = ["client-id", "app.pem"].every((f) => fs.existsSync(path.join(dir, f)));
     const facts = keys ? await ident.appFacts(slug) : null;
     const first = (p) => (p || "").split(path.delimiter)[0] === WRAPPER_DIR;
-    let claudePath = null;
-    try {
-      claudePath = JSON.parse(fs.readFileSync(path.join(root, ".claude", "settings.local.json"), "utf8")).env?.PATH;
-    } catch (e) {
-      ignore("no readable .claude/settings.local.json: no PATH override to check", e);
-    }
-    const ghFirst = first(process.env.PATH) || first(claudePath) || ident.shellHasWrapper();
+    const ghFirst = first(process.env.PATH) || ident.localWrapperFiles(root).length > 0 || ident.shellHasWrapper();
     const done = (b) => (b ? "[x]" : "[ ]");
     const keyNote = !keys ? "" : facts.error === "keys" ? ` (keys saved, but ${facts.detail})` : !facts.app ? ` (keys saved, not checked: ${facts.detail})` : "";
     const perms = facts?.installation ? ident.missingPermissions(facts.installation.permissions, ident.requiredPermissions({ hasWorkflows })) : null;
@@ -1321,7 +1315,7 @@ async function main() {
       // The engine's snapshot while it is fresh (engine/snapshot.mjs): one GraphQL read instead of a scan per item.
       const snap = freshSnapshot(dir, { repo: repoSlug(config.root) });
       const gh = snap ? snapshotGh(liveGh, snap) : liveGh;
-      const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(dir), paused: pausedWork(configStore(config.root)) });
+      const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(dir), paused: pausedWork(configStore(config.root)), decisions: engineDecisions.openDecisions(dir) });
       // Runs come from the run registry only (engine/runs.mjs): live runs, and runs lost, failed or ended without a
       // report. Pauses and holds come from the runtime layer; decisions from the engine.
       const runs = listEngineRuns(dir);
@@ -1341,13 +1335,13 @@ async function main() {
         ? `\n\nStopped by hard off (requeued on resume):\n${stoppedRuns.map((s) => `  ${s.run}  ${s.role}${s.phase ? ` (${s.phase})` : ""}  ${s.pr ? `PR #${s.pr}` : `#${s.issue}`}`).join("\n")}`
         : "";
       const heldText = gates.held.some((h) => !h.paused) ? `\n\nHeld:\n${gates.held.filter((h) => !h.paused).map((h) => `  ${h.pr ? `PR #${h.pr}` : `#${h.issue}`}: ${h.reason}`).join("\n")}` : "";
-      const decisionsText = openDecisions.length ? `\n\nOpen decisions:\n${openDecisions.map((d) => `  ${engineDecisions.describeDecision(d)}`).join("\n")}` : "";
       const promotedText = promotions.length ? `\n\nPromoted from Backlog (24 h):\n${promotions.map((p) => `  ${formatPromotion(p)}`).join("\n")}` : "";
       const queue = readMergeQueue(dir);
       const mergeQueue = queue ? { ...queue, merged: recentMerges(dir) } : null;
       const queueText = mergeQueue ? `\n\n${formatMergeQueue(mergeQueue)}` : "";
       const snapText = snap ? `\nSnapshot     ${Math.round(snapshotAge(snap) / 1000)}s old (apm-flow engine tick refreshes it)` : "";
-      console.log(flag("--json") ? JSON.stringify({ ...sum, runs: live, attention, off, paused: gates.paused, held: gates.held, decisions: openDecisions, promotions, snapshot: snap ? { at: snap.at } : null, mergeQueue, needsUser: needsUser(sum) }, null, 2) : `${formatSummary(sum)}${snapText}${liveText}${runsText}${pausedText}${stoppedText}${heldText}${decisionsText}${queueText}${promotedText}`);
+      // `decisions` in --json is the full open records on purpose, over the summary's short cards.
+      console.log(flag("--json") ? JSON.stringify({ ...sum, runs: live, attention, off, paused: gates.paused, held: gates.held, decisions: openDecisions, promotions, snapshot: snap ? { at: snap.at } : null, mergeQueue, needsUser: needsUser(sum) }, null, 2) : `${formatSummary(sum)}${snapText}${liveText}${runsText}${pausedText}${stoppedText}${heldText}${queueText}${promotedText}`);
       return process.exit(needsUser(sum) ? 1 : 0);
     }
     case "pool": {
