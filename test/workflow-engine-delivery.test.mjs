@@ -570,7 +570,11 @@ test("collect: a provider banner only counts as the end of a turn (#255, #18)", 
   const long = `${"Working on the change. ".repeat(40)}\n${banner}`;
   assert.ok(long.length > 600);
   assert.ok(assistantQuotaRejection("agy:gemini", { id: "m2", at, text: long }, {}, now));
-  const longPara = `${"Details of the work.\n".repeat(40)}${banner}`;
+  // A long turn whose last line is generic prose that starts like a banner is not one.
+  const prose = `${"Working on the change.\n".repeat(40)}Quota exceeded errors are now retried with backoff.`;
+  assert.equal(assistantQuotaRejection("agy:gemini", { id: "m4", at, text: prose }, {}, now), null);
+  assert.equal(assistantQuotaRejection("agy:gemini", { id: "m5", at, text: `${"More work.\n".repeat(60)}You have reached your decision point: pick A or B.` }, {}, now), null);
+  const longPara =`${"Details of the work.\n".repeat(40)}${banner}`;
   assert.ok(assistantQuotaRejection("agy:gemini", { id: "m3", at, text: longPara }, {}, now));
 });
 

@@ -29,6 +29,8 @@ const ASSISTANT_QUOTA_BANNERS = [
   /^(?:⚠\s*)?(?:You have reached your|Usage limit reached|Spend limit reached|You(?:'|’)ve reached your usage limit)\b/i,
   /^(?:⚠\s*)?(?:额度已用尽|Quota exceeded|Insufficient quota|Billing hard limit reached)\b/i,
 ];
+// The generic openings (`Quota exceeded`, `You have reached your`) are ordinary prose as a last line of a long turn: only these two count there.
+const SPECIFIC_BANNERS = ASSISTANT_QUOTA_BANNERS.slice(0, 2);
 const MINUTE = 60_000;
 const MAX_RESET_MS = 24 * 60 * MINUTE;
 const FILE = "quota-rejections.json";
@@ -81,7 +83,8 @@ export function assistantQuotaRejection(target, turn, run, now = Date.now()) {
   // A provider prints its banner as the whole short message or the end of the turn: it starts the final paragraph or is the final line.
   const lastPara = stripped.split(/\n{2,}/).at(-1)?.trim() ?? "";
   const lastLine = stripped.split("\n").at(-1)?.trim() ?? "";
-  const candidate = [stripped, lastPara, lastLine].find((c) => c && c.length <= 600 && ASSISTANT_QUOTA_BANNERS.some((pattern) => pattern.test(c)));
+  const candidate = [[stripped, ASSISTANT_QUOTA_BANNERS], [lastPara, ASSISTANT_QUOTA_BANNERS], [lastLine, SPECIFIC_BANNERS]]
+    .find(([c, patterns]) => c && c.length <= 600 && patterns.some((pattern) => pattern.test(c)))?.[0];
   if (!candidate) return null;
   if (/^(?:diff --git|@@\s|\+\+\+\s|---\s|(?:const|let|var|function|import|export|class)\s|(?:assert|expect|test|it)\()/m.test(candidate)) return null;
   return quotaRejection(target, candidate, turn.at ?? now, now, run?.quotaRecoveries ?? 0);
