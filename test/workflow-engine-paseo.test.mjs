@@ -199,6 +199,24 @@ test("paseo: reconcile lists only the live runs' agents, and a list past the pag
   await assert.rejects(paseoBackend(endless).list({ labels: { "apm.repo": "acme/widgets" } }), /more than 5000 agents/);
 });
 
+test("paseo: workspaces and projects are listed, a project is deleted and an agent cancelled through the daemon client (#577)", async () => {
+  const calls = [];
+  const api = {
+    workspaces: { list: async () => ({ entries: [{ id: "w1", workspaceDirectory: "/x/w1", projectId: "p1" }], pageInfo: { hasMore: false, nextCursor: null } }) },
+    projects: { list: async () => ({ projects: [{ projectId: "p1", projectRootPath: "/x/w1" }] }) },
+  };
+  const client = { removeProject: async (id) => calls.push(["removeProject", id]), cancelAgent: async (id) => calls.push(["cancelAgent", id]) };
+  const b = paseoBackend(api, { client });
+  assert.deepEqual(await b.listWorkspaces(), [{ id: "w1", directory: "/x/w1", projectId: "p1" }]);
+  assert.deepEqual(await b.listProjects(), [{ id: "p1", path: "/x/w1" }]);
+  await b.deleteProject("p1");
+  await b.cancel({ agentId: "a1" });
+  assert.deepEqual(calls, [["removeProject", "p1"], ["cancelAgent", "a1"]]);
+  assert.equal(paseoBackend(api).deleteProject, undefined, "without a daemon client the optional methods are absent");
+  const endless = { workspaces: { list: async () => ({ entries: [], pageInfo: { hasMore: true, nextCursor: "c" } }) } };
+  await assert.rejects(paseoBackend(endless).listWorkspaces(), /more than 5000 workspaces/);
+});
+
 test("paseo: usage is Paseo's report; a daemon without the usage RPC reports nothing, other failures throw", async () => {
   const api = fakeApi();
   api.providers.listUsage = async () => ({ providers: [{ providerId: "claude", status: "available", windows: [] }] });

@@ -1,7 +1,8 @@
 // The cleanup of a finished issue, a required step of finishing it. It runs in the merge pass, right after the engine
 // merged the issue's last PR (`cleanIssue` from merge.mjs), and as a sweep for an issue closed without a merge
-// (`cleanClosedIssues`, after the grace). It archives the issue's run agents and Paseo workspaces, removes its worktree
-// folder and deletes its local branches, but only when nothing would be lost. Archiving a workspace in Paseo does not
+// (`cleanClosedIssues`, after the grace). It finds the issue's agents, workspaces and projects by Paseo label and path as
+// well as by the run records, archives the agents and workspaces, removes its worktree folder, deletes its local
+// branches and then its Paseo projects, but only when nothing would be lost. Archiving a workspace in Paseo does not
 // delete the git worktree, and planner, verifier and reviewer runs are archived when they report, so nothing else
 // collects them. What it cannot remove (local changes, unpushed commits, a failed archive) is a leftover: it is recorded
 // in `cleanup.json` and queued once as a board signal, and the issue is not done until it is resolved.
@@ -12,6 +13,7 @@ import path from "node:path";
 import { ignore } from "../../../shared/ignore.mjs";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { runtimeGates } from "./admit.mjs";
+import { checkoutDir } from "./checkouts.mjs";
 import { archiveAgents } from "./merge.mjs";
 import { listRuns, ownsTarget } from "./runs.mjs";
 import { listBindings } from "./implementers.mjs";
@@ -93,6 +95,59 @@ export function safeToRemove(git, cwd, mergedHeads = () => [], { rev = "HEAD", w
   }
 }
 
+// Whether `p` is `root` or lies inside it.
+const inside = (p, root) => {
+  const rel = path.relative(root, p);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+};
+
+// The resolved paths of every worktree git lists (detached ones too), or null when git cannot say.
+function worktreePaths(git, root) {
+  try {
+    return new Set(git(root, "worktree", "list", "--porcelain").split("\n").map((l) => /^worktree (.+)$/.exec(l)?.[1]).filter(Boolean).map((p) => path.resolve(p)));
+  } catch (e) {
+    ignore("no worktree list: no project is deleted", e);
+    return null;
+  }
+}
+
+// The paths that belong to issue N: its worktrees, the working directory of each agent found by label or record, and the
+// detached checkout of each of its runs. Never the repository root or a folder that holds it.
+function issueRoots(engine, { mine, runsOf, found }) {
+  const root = path.resolve(engine.config.root);
+  const all = [...mine.map((t) => t.path), ...found.cwds, ...runsOf.map((r) => r.backend?.cwd), ...[...found.runs, ...runsOf.map((r) => r.run)].map((run) => checkoutDir(engine.dir, run))];
+  return [...new Set(all.filter((p) => typeof p === "string" && path.isAbsolute(p)).map((p) => path.resolve(p)).filter((p) => !inside(root, p)))];
+}
+
+// The root of `roots` that holds the project at `p`, or null: never the repository root, a folder that holds it, or
+// anything outside the roots.
+function projectRoot(p, roots, repoRoot) {
+  if (typeof p !== "string" || !path.isAbsolute(p)) return null;
+  const at = path.resolve(p);
+  if (inside(path.resolve(repoRoot), at)) return null;
+  return roots.find((r) => inside(at, r)) ?? null;
+}
+
+// Archives every workspace (of any backend that lists them) whose directory is inside `roots`, except one a run that
+// owns work still holds. Returns the archived ids; a list that fails throws.
+async function archiveWorkspacesIn(engine, roots) {
+  const held = new Set(listRuns(engine.dir).filter(ownsTarget).map((r) => r.backend?.workspaceId).filter(Boolean));
+  const out = [];
+  for (const backend of Object.values(engine.backends ?? {})) {
+    if (typeof backend?.listWorkspaces !== "function" || typeof backend.archiveWorkspace !== "function") continue;
+    for (const w of await backend.listWorkspaces()) {
+      if (!w.directory || held.has(w.id) || !path.isAbsolute(w.directory) || !roots.some((r) => inside(path.resolve(w.directory), r))) continue;
+      try {
+        await backend.archiveWorkspace(w.id);
+        out.push(w.id);
+      } catch (e) {
+        ignore("a workspace that cannot be archived only stays listed", e);
+      }
+    }
+  }
+  return out;
+}
+
 const readState = (dir) => ({ cleaned: {}, goneAt: {}, archived: {}, kept: {}, ...readJson(path.join(dir, FILE), {}) });
 
 // Cleans issue `n`: archives its agents and workspaces, removes its worktrees, deletes its local branches. `closed`:
@@ -111,12 +166,24 @@ export async function cleanIssue(engine, n, { state, trees = null, closed = fals
   const left = [];
   let waiting = false;
 
-  // 1. The agents not archived yet, and every workspace recorded on any of the issue's runs.
+  // 1. The agents not archived yet (found by label and by the run records), every workspace recorded on any of the
+  // issue's runs, and every Paseo workspace inside the issue's paths.
   if (!state.archived[key]) {
-    const agents = await archiveAgents(engine, { issue: n });
+    const found = {};
+    const agents = await archiveAgents(engine, { issue: n, found });
     const runsOf = listRuns(dir).filter((r) => r.ref?.issue === n);
     for (const r of runsOf.filter((x) => !x.archived && !ownsTarget(x) && x.backend?.agentId)) left.push({ what: `agent ${r.backend.agentId} (run ${r.run})`, why: "it could not be archived" });
-    if (!left.length) state.archived[key] = { agents, workspaces: [...new Set(runsOf.map((r) => r.backend?.workspaceId).filter(Boolean))] };
+    for (const id of found.failed.filter((id) => !runsOf.some((r) => r.backend?.agentId === id))) left.push({ what: `agent ${id}`, why: "it could not be archived" });
+    const roots = issueRoots(engine, { mine, runsOf, found });
+    let spaces = [];
+    try {
+      spaces = await archiveWorkspacesIn(engine, roots);
+    } catch (e) {
+      ignore("a workspace list that failed is tried again by the next cleanup", e);
+      waiting = true;
+    }
+    if (found.listFailed) waiting = true;
+    if (!left.length && !waiting) state.archived[key] = { agents, workspaces: [...new Set([...runsOf.map((r) => r.backend?.workspaceId).filter(Boolean), ...spaces])], roots, projects: [] };
   }
 
   // GitHub's word that the issue is closed and not Manual, read at most once per call; a known close needs none.
@@ -202,6 +269,45 @@ export async function cleanIssue(engine, n, { state, trees = null, closed = fals
     }
   }
 
+  // 4. The Paseo projects inside the issue's paths, once git removed the worktree at their path (or it was gone).
+  const rec = state.archived[key];
+  if (rec) {
+    const roots = [...new Set([...mine.map((t) => path.resolve(t.path)), ...(rec.roots ?? [])])];
+    const registered = worktreePaths(git, config.root);
+    for (const backend of Object.values(engine.backends ?? {})) {
+      if (typeof backend?.listProjects !== "function" || typeof backend.deleteProject !== "function") continue;
+      let projects;
+      try {
+        projects = await backend.listProjects();
+      } catch (e) {
+        ignore("a project list that failed is tried again by the next cleanup", e);
+        waiting = true;
+        continue;
+      }
+      for (const p of projects) {
+        const at = projectRoot(p.path, roots, config.root);
+        if (!at) continue;
+        // A project over a worktree git still lists stays: a kept worktree is a leftover, a checkout is removed by its own
+        // cleanup (the next tick looks again).
+        if (!registered || registered.has(at) || registered.has(path.resolve(p.path))) {
+          if (registered && mine.some((t) => path.resolve(t.path) === at)) keep(`project ${p.path}`, "its worktree is kept");
+          else waiting = true;
+          continue;
+        }
+        if (!(await closedOk())) {
+          waiting = true;
+          continue;
+        }
+        try {
+          await backend.deleteProject(p.id);
+          rec.projects = [...(rec.projects ?? []), p.id];
+        } catch (e) {
+          keep(`project ${p.path}`, `Paseo could not delete it (${firstLine(e)})`);
+        }
+      }
+    }
+  }
+
   // What is left stays on the board: one signal per distinct list, until the issue is clean.
   const was = JSON.stringify(state.kept[key] ?? []);
   if (left.length) {
@@ -212,7 +318,7 @@ export async function cleanIssue(engine, n, { state, trees = null, closed = fals
   } else if (!waiting) delete state.kept[key];
   if (left.length || waiting || !state.archived[key]) return { done: null, left };
 
-  const done = { issue: n, agents: state.archived[key].agents, workspaces: state.archived[key].workspaces, worktrees: removedTrees, branches: removedBranches, binding };
+  const done = { issue: n, agents: state.archived[key].agents, workspaces: state.archived[key].workspaces, projects: state.archived[key].projects ?? [], worktrees: removedTrees, branches: removedBranches, binding };
   delete state.goneAt[key];
   state.cleaned[key] = new Date(now).toISOString();
   appendEvent(dir, { kind: "issue.cleaned", ...done }, now);
