@@ -131,6 +131,8 @@ export const WAIT_KINDS = ["main-green", "issue-closed", "pr-merged"];
 // maintainer's event clears it. Returns the binding, or null when the issue has none.
 export function setWait(dir, issue, wait, now = Date.now()) {
   if (!WAIT_KINDS.includes(wait?.on)) throw new Error(`a wait is on one of ${WAIT_KINDS.join(", ")}`);
+  const target = { "issue-closed": wait.issue, "pr-merged": wait.pr }[wait.on];
+  if (wait.on !== "main-green" && !(Number.isInteger(target) && target > 0)) throw new Error(`a ${wait.on} wait names ${wait.on === "pr-merged" ? "pr" : "issue"} as a positive integer`);
   const b = editBinding(dir, issue, (b, cur) => {
     if (!cur) return null;
     b.wait = { on: wait.on, ...(wait.issue ? { issue: wait.issue } : {}), ...(wait.pr ? { pr: wait.pr } : {}), since: new Date(now).toISOString(), by: wait.by ?? "engine", why: wait.why ?? "" };
@@ -139,6 +141,23 @@ export function setWait(dir, issue, wait, now = Date.now()) {
   }, now);
   if (b?.wait) appendEvent(dir, { kind: "implementer.wait", issue, on: wait.on, by: b.wait.by }, now);
   return b;
+}
+
+// Ends the wait recorded at `since` and queues its resume `event` in one edit, so a crash cannot lose the resume and a
+// wait that changed meanwhile (cleared by a maintainer, set again) is left alone. Returns true when it resumed.
+export function resumeWait(dir, issue, since, event, now = Date.now()) {
+  let resumed = false;
+  editBinding(dir, issue, (b, cur) => {
+    if (!cur?.wait || cur.wait.since !== since) return null;
+    resumed = true;
+    remember(b, "wait.cleared", now, { by: "engine", on: b.wait.on });
+    b.wait = null;
+    if (!b.inbox.some((e) => e.key === event.key) && !(b.seen || []).includes(event.key)) b.inbox.push({ head: null, source: "engine", ...event, at: new Date(now).toISOString() });
+    if (event.pr && !b.pr) b.pr = event.pr;
+    return b;
+  }, now);
+  if (resumed) appendEvent(dir, { kind: "implementer.wait.cleared", issue, by: "engine", key: event.key }, now);
+  return resumed;
 }
 
 // Clears the binding's wait. Returns the wait that was cleared, or null when there was none.

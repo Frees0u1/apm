@@ -1137,7 +1137,7 @@ async function tickOnce(engine) {
   result.stallReplies = await step("stall-replies", () => stallReplies(engine, snap), []);
   // A stall whose cause is gone lifts itself (the waiting turn goes to the same session); a wait that holds resumes its implementer.
   result.stallsResolved = await step("stall-recheck", () => stallRecheck(engine), []);
-  result.waitsResumed = await step("waits", () => waitStep(engine, snap), []);
+  result.waitsResumed = rateLimited ? [] : await step("waits", () => waitStep(engine, snap), []);
   result.routed = routed.routed;
   // The engine merge (merge.mjs): an approved, verified, green head merges; a refusal goes to its implementer. Not while rate limited.
   const mergeItems = new Map();

@@ -76,6 +76,31 @@ test("pr-merged: resumes after the merge, not when the PR closed unmerged", asyn
   assert.match(resumes(s.dir)[0].text, /#9 merged/);
 });
 
+test("issue-closed: a PR number closed unmerged is not a closed issue", async (t) => {
+  const s = setup(t, { wait: { on: "issue-closed", issue: 5 }, rest: { "repos/{owner}/{repo}/issues/5": { ...issueRest(5, "closed"), pull_request: {} } } });
+  assert.deepEqual(await s.run(), []);
+  assert.ok(impl.readBinding(s.dir, 7).wait);
+});
+
+test("a wait changed during the REST read is left alone: no stale resume", async (t) => {
+  const s = setup(t, { wait: { on: "issue-closed", issue: 5 } });
+  s.engine.gh.json = async () => {
+    impl.clearWait(s.dir, 7, "maintainer", T0 + 1000);
+    impl.setWait(s.dir, 7, { on: "main-green", by: "engine" }, T0 + 2000);
+    return issueRest(5, "closed");
+  };
+  await s.run();
+  assert.equal(resumes(s.dir).length, 0);
+  assert.equal(impl.readBinding(s.dir, 7).wait.on, "main-green");
+});
+
+test("setWait refuses an issue-closed wait without an issue and a pr-merged wait without a pr", (t) => {
+  const s = setup(t, { wait: { on: "main-green" } });
+  assert.throws(() => impl.setWait(s.dir, 7, { on: "issue-closed" }), /issue as a positive integer/);
+  assert.throws(() => impl.setWait(s.dir, 7, { on: "pr-merged", issue: 3 }), /pr as a positive integer/);
+  assert.throws(() => impl.setWait(s.dir, 7, { on: "pr-merged", pr: "9" }), /positive integer/);
+});
+
 test("a dry run writes nothing", async (t) => {
   const s = setup(t, { wait: { on: "main-green" } });
   s.engine.dryRun = true;
