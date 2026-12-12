@@ -522,7 +522,7 @@ function classifyPart(part, ctx) {
   if (unsafePart(part, ctx, { treeWrites: true })) return null;
   const git = stripGitGlobals(withoutWrappers(part.words));
   if (!git || (git.dir && !readable(git.dir, ctx))) return null;
-  const c = classifyWords(git.words.join(" "), ctx, git.words, git.words.length === part.words.length ? part.single.map((s, i) => s || !!part.plain?.[i]) : null);
+  const c = classifyWords(git.words.join(" "), ctx, git.words, git.words.length === part.words.length ? part.single?.map((s, i) => s || !!part.plain?.[i]) ?? null : null);
   // git run on a repository outside the worktree (`-C <dir>`, or after a `cd` out of it) may only read there: a reset,
   // commit or push would change a directory the worktree's rules never covered (a `permissions.readable` entry).
   if (c && ["git", "push"].includes(c.cap) && (ctx.leaves || (git.dir && !(ctx.worktree && inTree(git.dir, ctx))))) return null;
@@ -748,13 +748,16 @@ const inTree = (w, ctx) => {
 function escapes(part, ctx) {
   if (part.hasBrace || part.hasSubstitution || ctx.leaves) return true;
   if (fileWrites(part).some((r) => !inTree(r.target, ctx)) || fileReads(part).some((r) => !readable(r.target, ctx))) return true;
+  // A `NAME=value` that is not plain data (a path outside the tree, an expansion), alone or in front of a command: a later
+  // part of the line may read it back (`D=/etc/x; cat $D`).
+  if (part.env.some((e) => !dataEnv(e, ctx))) return true;
   const words = withoutWrappers(part.words);
   if (!words.length) return false;
   // A shell's `-c` string, also behind a wrapper (`xargs sh -c '…'`), is code this check does not read.
   if (/^(?:sh|bash|zsh)$/.test(words[0]) && words.slice(1).some((w) => /^-[a-z]*c$/.test(w))) return true;
   const cmd = words.join(" ");
   // `sed -i`, `sort -o` and the like write: they are not plain reads here.
-  if (PLAIN_READS.test(words[0]) && !READ_UNSAFE.test(cmd) && !SORT_WRITE.test(cmd) && (words[0] !== "sed" || sedPrint(words))) return ctx.worktree ? outsideRead(words, ctx) : pathWords(cmd, words).some((w) => w !== "/dev/null" && !expands(w) && !w.startsWith("~") && !readable(w, ctx));
+  if (PLAIN_READS.test(words[0]) && !READ_UNSAFE.test(cmd) && !SORT_WRITE.test(cmd) && (words[0] !== "sed" || sedPrint(words))) return ctx.worktree ? outsideRead(words, ctx) : pathWords(cmd, words).some((w) => w !== "/dev/null" && !expands(w) && !(w.startsWith("~") && w !== "~" && !w.startsWith("~/")) && !readable(w, ctx));
   // A run with no worktree (the overseer) settles plain reads only: anything else has no tree to stay inside.
   if (!ctx.worktree) return true;
   if (/^(?:cd|pushd|popd)$/.test(words[0]) && !cdTarget(words)) return true;

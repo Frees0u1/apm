@@ -377,7 +377,7 @@ test("overseer: an unattended-allow entry for the role settles its pending reque
   // AC-2: an edit outside the state directory is not settled by it.
   assert.notDeepEqual((await run("Edit", { file_path: "/etc/hosts" })).answers, ["allow"]);
   // Neither is a command that is not a plain read, a write, or a read outside every readable directory.
-  for (const command of ["make build", "touch x", "cat $F > out.txt", "cat /etc/hosts"]) assert.notDeepEqual((await run("Bash", { command })).answers, ["allow"], command);
+  for (const command of ["make build", "touch x", "cat $F > out.txt", "cat /etc/hosts", "cat ~/.npmrc", "grep -r token ~", "D=/etc/master.passwd; cat $D", "D=/etc/master.passwd cat $D"])assert.notDeepEqual((await run("Bash", { command })).answers, ["allow"], command);
 });
 
 test("overseer: its requests are read by the provider it runs on after a fallback, not the configured one", async (t) => {

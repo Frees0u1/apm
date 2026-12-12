@@ -1215,6 +1215,9 @@ test("broker: a gh-read substitution settles echo and assignments; a narrow awk 
   // The issue's own line, for the overseer and the planner.
   const pr557 = 'gh pr checks 557 -R Frees0u1/apm 2>&1 | grep -E "^(check|git-install)" | awk "{print \\$2}"';
   for (const role of ["overseer", "planner"]) assert.equal(d(pr557, role).decision, "approve", role);
+  // An assignment-only part has no words: the line is judged, not thrown on.
+  assert.doesNotThrow(() => d("N=3; gh pr list --limit $N", "overseer"));
+  assert.doesNotThrow(() => d("X=1; cat a.txt", "implementer"));
   // AC-4: every read the planner approves, the overseer approves too.
   for (const cmd of ["cat README.md", "ls -la docs | sort -k5 -n", "sed -n 1,5p README.md", "awk -F: '{print $1}' README.md", 'awk "{print \\$1}" README.md', "gh pr view 1 --json title", `echo "$(gh pr view 1 --json title)"`, loop, pr557]) {
     assert.equal(d(cmd, "planner").decision, "approve", `planner: ${cmd}`);
