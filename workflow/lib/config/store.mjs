@@ -1,4 +1,4 @@
-// ConfigStore: every read and write of the personal config layers goes through here (04 4.5). Each write validates
+// ConfigStore: every read and write of the personal config layers goes through here. Each write validates
 // the result first, writes atomically (temp file and rename, under a per-directory lock), keeps YAML comments, and
 // appends an event to the state directory's events.jsonl.
 import crypto from "node:crypto";
@@ -10,6 +10,7 @@ import { GRANT, misplacedKeys, nodeAt, RUNTIME_KINDS, splitKey, validateRuntimeE
 import { KIT_TEMPLATES_DIR, PROFILE_NAME, TEMPLATES_DIR, repoConfigDir, stateDirOf } from "./paths.mjs";
 // A cycle with resolve.mjs, used only at call time: a profile write is checked against the effective config.
 import { resolveConfig } from "./resolve.mjs";
+import { ignore } from "../../../shared/ignore.mjs";
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
@@ -35,7 +36,9 @@ export function withLock(dir, fn, { retries = 100, waitMs = 20, staleMs = 10_000
           fs.rmSync(lock, { recursive: true, force: true });
           continue;
         }
-      } catch {}
+      } catch (e) {
+        ignore("the lock vanished between the failed mkdir and the stat: retry", e);
+      }
       if (i >= retries) throw new Error(`${dir} is locked by another apm-flow; try again`);
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitMs);
     }
@@ -122,7 +125,9 @@ export class ConfigStore {
     try {
       fs.mkdirSync(path.dirname(this.eventsFile), { recursive: true });
       fs.appendFileSync(this.eventsFile, `${line}\n`);
-    } catch {}
+    } catch (e) {
+      ignore("an event that cannot be appended is only logged; the caller still gets the line", e);
+    }
     return line;
   }
 

@@ -1,10 +1,12 @@
+import type { Snapshot } from "./notices";
 import { blockedLabel, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts";
 import { MANUAL_LABEL_DEF } from "../shared/config-schema.mjs";
-import { BLOCKED_STATE, queuedReason, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict } from "./logic";
+import { BLOCKED_STATE, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, columnWhileTurn, enginePreparing, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic";
 import { checkRepo, gh, ghJson, reposOf, whoami } from "./gh";
 import { repoWorkflow } from "./workflow";
 import { issueChips } from "../shared/chips";
-import { agentsOf, mergeLocksOf, repoAgents } from "./agents";
+import { agentsOf, engineRecordsOf, repoAgents, repoSnapshot } from "./agents";
+import { progressOf } from "../shared/progress.ts";
 
 type Label = { name: string };
 const stateOf = (states: string[], labels: Label[]) => states.find((s) => labels.some((l) => l.name === s)) ?? null;
@@ -64,12 +66,38 @@ export async function listIssues() {
   return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], states, repoStates, blocked, blockedLabels, overseers };
 }
 
-async function repoIssues(repo: string, config: Workflow): Promise<Issue[]> {
+// live: read from GitHub, never from the engine's cached snapshot (the notifier must see the change that just happened).
+async function repoIssues(repo: string, config: Workflow, live = false): Promise<Issue[]> {
+  const blocked = blockedLabel(config);
+  const marker = markerRegex(config.blocked.markerPattern);
+  const snap = live ? null : repoSnapshot(repo);
+  if (snap) {
+    const issues = snap.issues.map((i) => toIssue(repo, config, {
+      number: i.number, title: i.title, url: `https://github.com/${repo}/issues/${i.number}`,
+      labels: i.labels, updatedAt: i.updated_at, issueType: i.type ?? null,
+    }));
+    const byNum = new Map(snap.issues.map((i) => [i.number, i]));
+    await Promise.all(issues.filter((i) => blocked && i.state === blocked).map(async (i) => {
+      const s = byNum.get(i.number);
+      i.unblockTo = unblockTarget(config);
+      if (s?.complete) {
+        i.context = bodyExcerpt(s.body);
+        const comments = s.items.map((c) => ({ body: c.body, author: c.login ? { login: c.login } : null, createdAt: c.at, url: c.url || i.url }));
+        const hit = blockerOf(comments, marker);
+        i.blocker = hit && { body: hit.body, author: hit.author?.login || "ghost", createdAt: hit.createdAt, url: hit.url };
+        return;
+      }
+      type Comment = { body: string; author: { login: string } | null; createdAt: string; url: string };
+      const { comments, body } = await ghJson<{ comments: Comment[]; body: string }>(["issue", "view", String(i.number), "-R", repo, "--json", "comments,body"]);
+      i.context = bodyExcerpt(body);
+      const hit = blockerOf(comments, marker);
+      i.blocker = hit && { body: hit.body, author: hit.author?.login ?? "ghost", createdAt: hit.createdAt, url: hit.url };
+    }));
+    return issues;
+  }
   const raw = await ghIssues<RawIssue[]>(["issue", "list", "-R", repo, "--state", "open", "--limit", "200"]);
   const issues = raw.map((i) => toIssue(repo, config, i));
   // Comments are fetched only for blocked issues, to show what is needed from the user.
-  const blocked = blockedLabel(config);
-  const marker = markerRegex(config.blocked.markerPattern);
   await Promise.all(issues.filter((i) => blocked && i.state === blocked).map(async (i) => {
     type Comment = { body: string; author: { login: string } | null; createdAt: string; url: string };
     const { comments, body } = await ghJson<{ comments: Comment[]; body: string }>(["issue", "view", String(i.number), "-R", repo, "--json", "comments,body"]);
@@ -152,26 +180,41 @@ export async function listPrs() {
   return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], overseers };
 }
 
-async function repoPrs(repo: string, config: Workflow, me: string): Promise<Pr[]> {
+async function repoPrs(repo: string, config: Workflow, me: string, live = false): Promise<Pr[]> {
   const { stateLabels, selfApprove, maintainers, branchPrefix } = config;
   const blockedState = blockedLabel(config);
   const owner = repo.split("/")[0];
   const people = [me, ...maintainers.map((m) => (m === "@owner" ? owner : m))].map((m) => m.toLowerCase());
   const trusted = (login: string) => people.includes(login.toLowerCase());
-  const [raw, blockedIssues, manualIssues] = await Promise.all([
-    ghJson<RawPr[]>(["pr", "list", "-R", repo, "--state", "open", "--limit", "100", "--json",
-      "number,title,url,isDraft,updatedAt,headRefName,headRefOid,baseRefName,body,author,labels,statusCheckRollup,reviews"]),
-    // An approved PR whose issue is Blocked (a lander stopped, the PR label was never moved) is blocked too: the issue's
-    // state decides, so one read of the repository's blocked issues places every PR. A failed read changes nothing.
-    blockedState
-      ? ghJson<{ number: number }[]>(["issue", "list", "-R", repo, "--state", "open", "--label", blockedState, "--limit", "100", "--json", "number"])
-        .then((l) => new Set(l.map((i) => i.number))).catch(() => new Set<number>())
-      : Promise.resolve(new Set<number>()),
-    ghJson<{ number: number }[]>(["issue", "list", "-R", repo, "--state", "open", "--label", MANUAL_LABEL, "--limit", "100", "--json", "number"])
-      .then((l) => new Set(l.map((i) => i.number))).catch(() => new Set<number>()),
-  ]);
+  const snap = live ? null : repoSnapshot(repo);
+  const raw: RawPr[] = snap
+    ? snap.prs.map((p) => ({
+      number: p.number, title: p.title, url: `https://github.com/${repo}/pull/${p.number}`,
+      isDraft: p.isDraft, updatedAt: p.updated_at, headRefName: p.headRefName, headRefOid: p.headRefOid, baseRefName: p.baseRefName, body: p.body,
+      author: p.author, labels: p.labels, statusCheckRollup: (p.statusCheckRollup ?? []) as Check[],
+      reviews: p.reviewItems.filter((r) => r.approved || r.changes || r.commit !== undefined).map((r) => ({
+        author: { login: r.login }, state: r.approved ? "APPROVED" : r.changes ? "CHANGES_REQUESTED" : "COMMENTED",
+        commit: r.commit ? { oid: r.commit } : null,
+      })),
+    }))
+    : await ghJson<RawPr[]>(["pr", "list", "-R", repo, "--state", "open", "--limit", "100", "--json",
+      "number,title,url,isDraft,updatedAt,headRefName,headRefOid,baseRefName,body,author,labels,statusCheckRollup,reviews"]);
+  const snapPrs = snap ? new Map(snap.prs.map((p) => [p.number, p])) : null;
+  const snapIssues = snap ? new Map(snap.issues.map((i) => [i.number, i])) : null;
+  // An approved PR whose issue is Blocked (a merge GitHub refused, the PR label was never moved) is blocked too: the issue's
+  // state decides, so one read of the repository's blocked issues places every PR. A failed read changes nothing.
+  const blockedIssues = new Set<number>(blockedState
+    ? snap
+      ? snap.issues.filter((i) => i.labels.some((l) => l.name === blockedState)).map((i) => i.number)
+      : await ghJson<{ number: number }[]>(["issue", "list", "-R", repo, "--state", "open", "--label", blockedState, "--limit", "100", "--json", "number"])
+        .then((l) => l.map((i) => i.number)).catch(() => [])
+    : []);
+  const manualIssues = new Set<number>(snap
+    ? snap.issues.filter((i) => i.labels.some((l) => l.name === MANUAL_LABEL)).map((i) => i.number)
+    : await ghJson<{ number: number }[]>(["issue", "list", "-R", repo, "--state", "open", "--label", MANUAL_LABEL, "--limit", "100", "--json", "number"])
+      .then((l) => l.map((i) => i.number)).catch(() => []));
   const marker = markerRegex(config.blocked.markerPattern);
-  const locks = mergeLocksOf(repo);
+  const engine = engineRecordsOf(repo);
   return Promise.all(raw.map(async (p): Promise<Pr> => {
     const mine = p.author.login.toLowerCase() === me.toLowerCase();
     const issues = prLinkedIssues(repo, p.headRefName ?? "", mine || trusted(p.author.login) ? p.body ?? "" : "", branchPrefix);
@@ -182,17 +225,39 @@ async function repoPrs(repo: string, config: Workflow, me: string): Promise<Pr[]
     const states = stateLabels.includes(REVIEW_STATE) ? stateLabels.filter((s) => p.labels.some((l) => l.name === s)) : [];
     if (isBlocked && !states.includes(BLOCKED_STATE)) states.push(BLOCKED_STATE);
     const shown = cardVerdict(config.labels, p.labels.map((l) => l.name));
-    const column = await placePr({ ...p, states, verdict: shown === "none" ? null : shown }, { me, mine, selfApprove: selfApprove || null },
-      () => ghJson<PrDetail>(["pr", "view", String(p.number), "-R", repo, "--json", "comments,commits"]));
+    const sp = snapPrs?.get(p.number);
+    const implIssue = issues.find((n) => engine.bindings.has(n)) ?? issues[0];
+    const placed = await placePr({ ...p, states, verdict: shown === "none" ? null : shown }, { me, mine, selfApprove: selfApprove || null },
+      sp?.complete
+        ? async () => ({
+          comments: sp.comments.map((c) => ({ author: { login: c.login }, body: c.body, createdAt: c.at })),
+          commits: sp.headAt ? [{ oid: sp.headRefOid, committedDate: sp.headAt }] : [],
+        })
+        : () => ghJson<PrDetail>(["pr", "view", String(p.number), "-R", repo, "--json", "comments,commits"]));
+    const binding = implIssue !== undefined ? engine.bindings.get(implIssue) : undefined;
+    const column = columnWhileTurn(placed, !!binding?.turn || enginePreparing(binding, engine.reviews.get(p.number)));
     // The Needed text comes from the blocking issue's newest blocker comment. A PR labeled Blocked whose issue is not
     // blocked has none (an older comment there would be stale); `apm-flow audit` flags that mismatch.
     const reasonOf = blockingIssue;
-    const blocker = reasonOf === undefined ? null : await ghJson<{ comments: { body: string }[] }>(["issue", "view", String(reasonOf), "-R", repo, "--json", "comments"])
-      .then((v) => blockerOf(v.comments, marker)?.body ?? null).catch(() => null);
+    const si = reasonOf !== undefined ? snapIssues?.get(reasonOf) : undefined;
+    const blocker = reasonOf === undefined ? null
+      : si?.complete
+        ? (blockerOf(si.items.map((c) => ({ body: c.body })), marker)?.body ?? null)
+        : await ghJson<{ comments: { body: string }[] }>(["issue", "view", String(reasonOf), "-R", repo, "--json", "comments"])
+          .then((v) => blockerOf(v.comments, marker)?.body ?? null).catch(() => null);
     return {
       repo, number: p.number, title: p.title, url: p.url, author: p.author.login, column,
       draft: p.isDraft, changes: changesRequested(p.reviews, me), verdict: shown, blocker,
-      queued: column === "merge" ? queuedReason(locks, p.number, p.baseRefName ?? "main") : null,
+      progress: (() => {
+        const issue = implIssue;
+        const planItems = issue !== undefined ? snapIssues?.get(issue)?.items : undefined;
+        return progressOf({
+          binding: issue !== undefined ? engine.bindings.get(issue) ?? null : null,
+          stall: engine.stalls.find((s) => (issue !== undefined && s.issue === issue) || s.pr === p.number) ?? null,
+          review: engine.reviews.get(p.number) ?? null,
+          planned: planItems ? planItems.some((c) => c.body.includes("<!-- apm:plan")) : null,
+        });
+      })(),
       checks: checksOf(p.statusCheckRollup), state, blocked: isBlocked, headSha: p.headRefOid, updatedAt: p.updatedAt, mine,
       selfApprove: mine && selfApprove ? selfApprove : null,
       // Closing keywords count only from a trusted author: anyone can write `Fixes #28` in a PR body.
@@ -209,24 +274,25 @@ export async function selfApprovePr(repo: string, number: number, headSha: strin
   const { selfApprove } = (await repoWorkflow(repo)).workflow;
   if (!selfApprove) throw new Error(`Approving your own pull requests with a comment is off for ${repo}.`);
   const [pr, me] = await Promise.all([
-    ghJson<{ headRefOid: string; author: { login: string }; state: string }>(["pr", "view", String(number), "-R", repo, "--json", "headRefOid,author,state"]),
+    ghJson<{ head: { sha: string }; user: { login: string }; state: string }>(["api", `repos/${repo}/pulls/${number}`]),
     whoami(),
   ]);
-  if (pr.author.login.toLowerCase() !== me.toLowerCase()) throw new Error("Only your own pull requests are approved with a comment.");
-  if (pr.state !== "OPEN") throw new Error(`#${number} is no longer open.`);
-  if (pr.headRefOid !== headSha) throw new Error(STALE_HEAD);
+  if (pr.user.login.toLowerCase() !== me.toLowerCase()) throw new Error("Only your own pull requests are approved with a comment.");
+  if (pr.state.toLowerCase() !== "open") throw new Error(`#${number} is no longer open.`);
+  if (pr.head.sha !== headSha) throw new Error(STALE_HEAD);
   await gh(["pr", "comment", String(number), "-R", repo, "--body-file", "-"], selfApprove);
 }
 
 // Approval is pinned to the commit the user saw: refuse if the head moved, so unseen code is never approved.
+// Uses REST for the pre-check so maintainer actions stay off the GraphQL quota.
 export async function approvePr(repo: string, number: number, headSha: string): Promise<void> {
   await checkRepo(repo);
   const [pr, me] = await Promise.all([
-    ghJson<{ headRefOid: string; author: { login: string } }>(["pr", "view", String(number), "-R", repo, "--json", "headRefOid,author"]),
+    ghJson<{ head: { sha: string }; user: { login: string } }>(["api", `repos/${repo}/pulls/${number}`]),
     whoami(),
   ]);
-  if (pr.author.login.toLowerCase() === me.toLowerCase()) throw new Error("You can't approve your own pull request.");
-  const head = pr.headRefOid;
+  if (pr.user.login.toLowerCase() === me.toLowerCase()) throw new Error("You can't approve your own pull request.");
+  const head = pr.head.sha;
   if (head !== headSha) throw new Error(STALE_HEAD);
   await gh(["api", "-X", "POST", `repos/${repo}/pulls/${number}/reviews`, "--input", "-"], JSON.stringify({ commit_id: head, event: "APPROVE" }));
 }
@@ -273,14 +339,16 @@ export async function acceptDesign(repo: string, number: number, headSha: string
 
 type Detail = {
   headRefOid: string; body: string; additions: number; deletions: number; changedFiles: number;
-  files: { path: string }[]; statusCheckRollup: Check[]; comments: { body: string }[];
+  files: { path: string }[]; statusCheckRollup: Check[]; comments: { body: string; author?: { login: string } | null }[]; labels: Label[];
 };
 
 // The quick summary only gathers facts already on GitHub, no model call: size, checks, files, latest verdict comment.
 export async function summarize(repo: string, number: number) {
   await checkRepo(repo);
-  const { verdictPattern } = (await repoWorkflow(repo)).workflow;
-  const d = await ghJson<Detail>(["pr", "view", String(number), "-R", repo, "--json", "headRefOid,body,additions,deletions,changedFiles,files,statusCheckRollup,comments"]);
+  const { verdictPattern, maintainers, appSlug } = (await repoWorkflow(repo)).workflow;
+  const me = await whoami();
+  const owner = repo.split("/")[0];
+  const d = await ghJson<Detail>(["pr", "view", String(number), "-R", repo, "--json", "headRefOid,body,additions,deletions,changedFiles,files,statusCheckRollup,comments,labels"]);
   let re: RegExp;
   try {
     re = new RegExp(verdictPattern, "i");
@@ -292,7 +360,7 @@ export async function summarize(repo: string, number: number) {
     stats: `+${d.additions} −${d.deletions} · ${d.changedFiles} ${d.changedFiles === 1 ? "file" : "files"}`,
     checks: d.statusCheckRollup.map((c) => `${c.name ?? c.context ?? "check"}: ${result(c).toLowerCase()}`),
     files: d.files.map((f) => f.path),
-    verdict: d.comments.filter((c) => re.test(c.body.slice(0, 80))).at(-1)?.body ?? null,
+    verdict: verdictComment(d.comments, d.headRefOid, d.labels.map((l) => l.name), re, trustedLogins([me, ...maintainers.map((m) => (m === "@owner" ? owner : m))], appSlug)),
     body: d.body.slice(0, 1500),
   };
 }
@@ -352,4 +420,27 @@ export async function setManual(repo: string, kind: "issue" | "pr", number: numb
 export async function listRepos(): Promise<Repo[]> {
   return parseRepos(await gh(["api", "--paginate", "user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member",
     "--jq", ".[] | {name: .full_name, private: .private, pushedAt: .pushed_at}"]));
+}
+
+// One repository's open PRs and blocked issues as the notifier compares them (server/notices.ts): the same reads the
+// board lists use. Ready = waiting on the maintainer with checks and the verifier passing.
+export async function noticeSnapshot(repo: string): Promise<Snapshot> {
+  const { workflow } = await repoWorkflow(repo);
+  const [prs, issues] = await Promise.all([repoPrs(repo, workflow, await whoami(), true), repoIssues(repo, workflow, true)]);
+  const blocked = blockedLabel(workflow);
+  return {
+    prs: prs.map((p) => ({ number: p.number, title: p.title, headSha: p.headSha, ready: p.column === "review" && !p.draft && p.checks === "pass" && p.verdict === "pass" })),
+    blocked: issues.filter((i) => blocked && i.state === blocked).map((i) => ({
+      number: i.number, title: i.title, at: i.blocker?.createdAt ?? i.updatedAt,
+      needed: neededLine(i.blocker?.body ?? null),
+    })),
+  };
+}
+
+// The first line under the blocker comment's "Needed" heading, when it has one.
+const neededLine = (body: string | null) => body?.match(/\*\*Needed\*\*\s*\n+\s*([^\n]+)/)?.[1].trim() ?? null;
+
+// Whether a PR that left the open list was merged, as GitHub says (a closed one is not).
+export async function prMerged(repo: string, number: number): Promise<boolean> {
+  return (await gh(["pr", "view", String(number), "-R", repo, "--json", "state", "--jq", ".state"])).trim() === "MERGED";
 }

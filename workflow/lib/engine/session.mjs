@@ -1,12 +1,14 @@
-// What `apm-flow overseer start` prints after the claim (03 section 3.5): everything an overseer session needs on one
+// What `apm-flow overseer start` prints after the claim: everything an overseer session needs on one
 // screen, from files the engine keeps (no GitHub scan when the snapshot covers it), so it returns in seconds.
 // `overseer checkpoint` closes a turn: it fails while a decision request is unanswered.
+import { ignore } from "../../../shared/ignore.mjs";
 import { describeEntry } from "../config/runtime.mjs";
 import { describe as describeClaim, readOverseer } from "../overseer.mjs";
 import { formatSummary, scan, summarize } from "../status.mjs";
 import { attentionRuns, formatEngineStatus, formatRun } from "./cli.mjs";
 import { describeDecision, openDecisions } from "./decisions.mjs";
 import { activeRules } from "./overseer.mjs";
+import { readMergeQueue } from "./merge.mjs";
 import { formatQuota, readUsage } from "./quota.mjs";
 import { ACTIVE_STATES, listRuns } from "./runs.mjs";
 import { readSnapshot, snapshotAge, snapshotGh } from "./snapshot.mjs";
@@ -45,7 +47,7 @@ export function overseerStart({ config, dir, store, claim, gh = null, preflight 
   if (attention.length) out.push(section("Runs needing attention", attention.map((r) => formatRun(r, now)), ""));
   const snap = readSnapshot(dir);
   if (snap && gh) {
-    const sum = summarize(scan(config, snapshotGh(gh, snap), { withUnanswered: true }));
+    const sum = summarize(scan(config, snapshotGh(gh, snap), { withUnanswered: true }), { queue: readMergeQueue(dir), decisions: openDecisions(dir) });
     out.push(`Summary      from the snapshot ${Math.round(snapshotAge(snap, now) / 1000)}s old\n${formatSummary(sum)}`);
   } else out.push("Summary      no snapshot yet: the engine has not ticked (open the APM board in Paseo; apm-flow status scans GitHub)");
   return out.join("\n\n");
@@ -56,7 +58,9 @@ function providerPauses(store) {
   const out = {};
   try {
     for (const e of store ? store.runtime({ kind: "pause" }) : []) if (e.provider) out[e.provider] ??= `${e.reason || "no reason"}${typeof e.until === "string" ? ` until ${e.until}` : ""}, by ${e.by}`;
-  } catch {}
+  } catch (err) {
+    ignore("unreadable runtime records: no provider is shown as paused", err);
+  }
   return out;
 }
 

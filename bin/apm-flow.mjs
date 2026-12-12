@@ -4,10 +4,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
+import { ignore } from "../shared/ignore.mjs";
 import * as agy from "../workflow/lib/agysettings.mjs";
 import * as ci from "../workflow/lib/ci.mjs";
-import { activeProfile, CONFIG_PATH, configStore, NO_PROFILE, ensureIgnored, EXAMPLE_PATH, identitySettings, isTracked, KIT_ROOT, loadConfig, memoryFile, primaryRoot, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
+import { activeProfile, CONFIG_PATH, configStore, NO_PROFILE, ensureIgnored, EXAMPLE_PATH, identitySettings, isTracked, KIT_ROOT, loadConfig, memoryFile, primaryRoot, repoCheckNames, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
 import * as v2 from "../workflow/lib/config/commands.mjs";
+import { pausedWork } from "../workflow/lib/config/runtime.mjs";
 import { actor } from "../workflow/lib/config/store.mjs";
 import YAML from "yaml";
 import { defaultProbe, failures, formatDoctor, identityChecks, runDoctor } from "../workflow/lib/doctor.mjs";
@@ -19,279 +21,56 @@ import { hooks } from "../workflow/lib/hooks.mjs";
 import * as ident from "../workflow/lib/identity.mjs";
 import { token, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
 import { CLI_COMMANDS, lintAll } from "../workflow/lib/lint.mjs";
-import { applyLocalPermissions, initPermissions, PERMISSION_PROVIDERS, permissionLocation, permissionRunCwd, readPermissions, supportsLocalPermissions } from "../workflow/lib/permissions.mjs";
+import { applyLocalPermissions, initPermissions, PERMISSION_PROVIDERS, permissionLocation, permissionRunCwd, permissionRunHint, readPermissions, supportsLocalPermissions } from "../workflow/lib/permissions.mjs";
 import { audit, issueState, labelsCheck, labelsSync, pool, prLabel, promote } from "../workflow/lib/ops.mjs";
-import { discoverableProviders, parseTarget, providerNames, resolveProvider, roleProviders } from "../workflow/lib/providers.mjs";
-import { describeSize, DISPATCH_ROLES, EFFORT_LEVELS, effortForRole, isMaintainer, MODEL_ROLES, modelChoice, modelListForRole, resolveTier } from "../workflow/lib/protocol.mjs";
-import { addEntry, checkMemory, extractProposals, SECTIONS, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
+import { discoverableProviders, parseTarget, providerNames, resolveProvider, roleProviders } from "../workflow/lib/providers.mjs";import { describeSize, DISPATCH_ROLES, EFFORT_LEVELS, effortForRole, isMaintainer, MODEL_ROLES, modelChoice, modelListForRole, resolveTier } from "../workflow/lib/protocol.mjs";
+import { addEntry, checkMemory, collectProposals, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import * as envelope from "../workflow/lib/report.mjs";
+import * as corrections from "../workflow/lib/corrections.mjs";
 import * as mcp from "../workflow/lib/mcp.mjs";
 import * as mcpAuth from "../workflow/lib/mcp-auth.mjs";
 import * as repos from "../workflow/lib/repos.mjs";
 import * as review from "../workflow/lib/review.mjs";
 import * as schedule from "../workflow/lib/schedule.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
-import * as mergelock from "../workflow/lib/mergelock.mjs";
+import { formatProposal, proposeBaseline } from "../workflow/lib/stack.mjs";
 import * as stats from "../workflow/lib/stats.mjs";
+import { formatQuality, qualityStats, readQualityInputs } from "../workflow/lib/quality.mjs";
 import { describeVerdict, sweepVerdicts, syncVerdict } from "../workflow/lib/verdict.mjs";
 import { readJson, repoSlug, stateDir } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
 import { report } from "../workflow/lib/notify.mjs";
 import { admit, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflow/lib/engine/admit.mjs";
-import { attentionRuns, cliEngine, formatDecisions, formatEngineStatus, formatPromotion, formatRun, recentPromotions } from "../workflow/lib/engine/cli.mjs";
+import { attentionRuns, cliEngine, dispatchStatus, formatDecisions, formatPromotion, formatRun, recentPromotions } from "../workflow/lib/engine/cli.mjs";
+import { ENGINE_READS, engineRead, showDecision } from "../workflow/lib/engine/reads.mjs";
+import { botGh } from "../workflow/lib/engine/publisher.mjs";
+import { sayCommand } from "../workflow/lib/engine/relay.mjs";
+import { describeMerge, formatMergeQueue, mergeNow, readMergeQueue, recentMerges } from "../workflow/lib/engine/merge.mjs";
 import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";
 import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES } from "../workflow/lib/engine/runs.mjs";
 import * as engineSignals from "../workflow/lib/engine/signals.mjs";
 import { freshSnapshot, readSnapshot, snapshotAge, snapshotGh } from "../workflow/lib/engine/snapshot.mjs";
-import { answerOverseerPermission } from "../workflow/lib/engine/overseer.mjs";
+import { answerOverseerPermission, overseerChoice } from "../workflow/lib/engine/overseer.mjs";
 import { askStats, formatAskStats } from "../workflow/lib/engine/asktimeout.mjs";
 import * as permExplain from "../workflow/lib/explain.mjs";
 import { pushPrAssets } from "../workflow/lib/prassets.mjs";
+import * as webhook from "../workflow/lib/webhook.mjs";
 import { brokerPass, tick as engineTick } from "../workflow/lib/engine/tick.mjs";
-import { cancelRun, requeueStoppedRuns, retryRun, stopRunsForHardOff } from "../workflow/lib/engine/control.mjs";
+import { cancelRun, handOffRun, requeueStoppedRuns, retryRun, stopRunsForHardOff } from "../workflow/lib/engine/control.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { answerPermission } from "../workflow/lib/engine/permissions.mjs";
-import { appendEvent, readEvents } from "../workflow/lib/engine/store.mjs";
 import { readRun } from "../workflow/lib/engine/runs.mjs";
+import { workCommand } from "../workflow/lib/engine/work.mjs";
+import { agentProject } from "../workflow/lib/engine/agent-projects.mjs";
 import { connectEngine, paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
 import { describeJob, queueStart, START_ROLES, startJob } from "../workflow/lib/engine/launcher.mjs";
 import { backlogBudget, formatQuota, profileProviders, quotaCheck, quotaSettingsFor, readUsage } from "../workflow/lib/engine/quota.mjs";
 import { recoveryProviderStatus } from "../workflow/lib/engine/recovery.mjs";
 import { checkpoint, overseerStart } from "../workflow/lib/engine/session.mjs";
+import { readNarrative, readWatch, writeNarrative } from "../workflow/lib/engine/watch.mjs";
 import { preflight as runPreflight } from "../workflow/lib/preflight.mjs";
-
-const HELP = `apm-flow ${skills.VERSION}: the APM agent workflow kit
-
-Setup
-  setup [--provider <a,b>] [--prune-labels] [--dry-run]
-                                            set up this machine and repository in one go: checks the tools and the
-                                            GitHub sign-in, then init, labels sync (--prune with --prune-labels),
-                                            skills install (for the given or installed agent CLIs) and doctor; stops
-                                            with the exact command at anything that needs you, and ends with what is left
-  init [--maintainer <login>] [--force]     write ${EXAMPLE_PATH} (shared), issue forms and PR template, and
-                                            create and activate your local profile "default" when none is active
-  config [--json] [--sources]              the effective config: ${EXAMPLE_PATH}, then the active local profile,
-                                            then runtime overrides; --sources names the layer behind every value
-  config get <key> [--json]                 one effective value
-  config explain <key> [--json]             the chain of values for a key, layer by layer, and which one wins
-  config check [--json]                     schema and coherence check of every layer; exit 1 on an error
-  config schema                             the config's JSON Schema
-  profile ls|list [--json]                  local profiles (* active) and the repository's templates
-  profile show [<name>|repo:<name>] [--json]
-                                            a profile's or template's file (default: the active profile)
-  profile use <name> [--by <login>]         switch the active profile in one step (recorded)
-  profile new <name> [--from repo:<template>|<local>] [--force]
-                                            create a local profile: empty, or a copy of a template or another profile
-  profile set <name> <key> <value> | unset <name> <key>
-                                            edit a local profile, validated before writing, comments kept
-  profile edit <name> --changes <json>      several keys in one validated write ({"key": value, "other": null};
-                                            null removes a key)
-  profile diff <a> [<b>] [--json]           compare two profiles (repo:<template> too), or one with the effective
-                                            config now
-  profile save <name> [--force]             save what is in effect now (profile and overrides) as a local profile
-  profile export <name>                     print a profile as a template file, for a PR
-  override add <key> <value> [--for <dur>|--until <time>] --reason <text>
-                                            change a run-policy value for a while (runtime layer)
-  override ls [--json] | rm <id>            list or remove overrides
-  pause [--no-new | --now] [--provider <p>] [--for <dur>|--until <time>] [--reason <text>]
-                                            graceful off (drain: live runs finish and report, nothing new starts);
-                                            --no-new stops picking new issues from PendingPick/Backlog while letting
-                                            in-flight issues and PRs finish revise, verify and land; --now is hard off
-                                            (cancel and archive live runs, keeping worktrees and queue); --provider
-                                            pauses one provider (admit refuses it and falls back)
-  resume [--provider <p>] [--all] [--restart-stopped | --drop-stopped] [--drop <run,...>]
-                                            lift the off state or provider pause; after a hard off, stopped runs are
-                                            requeued as continuations unless --drop-stopped (or --drop) is passed
-  defer <issue> --reason <text> [--for <dur>|--until <time>|--until-label <glob>]
-                                            keep an issue out of the pool, with a reason; --until-label clears
-                                            itself once the issue has a matching label
-  undefer <issue>                           remove the issue's deferral
-  rules add <text> [--for <dur>|--until <time>] [--scope <text>] | ls [--json] | rm|done <id>
-                                            standing maintainer instructions
-  runtime ls [--json] [--all] | prune       every runtime entry with its expiry; prune drops expired ones
-  runtime allow --run <id>|--role <role> --for <dur>|--until <time> --reason <text>
-                                            let the broker approve what would wait for you (Tier 0 invariants and
-                                            deny rules still hold); always expires
-  runtime rm <id> | extend <id> --for <dur>|--until <time>
-                                            release any runtime entry, or move its expiry
-  migrate [--apply] [--force] [--name <profile>] [--json]
-                                            one-time import from v1: ${CONFIG_PATH} into a local profile (default
-                                            "default", made active), PAUSED*, deferred.txt, holds/ and override*.json
-                                            into runtime entries, open agents.md lines into runs in state lost; dry
-                                            run unless --apply; keeps a backup and never deletes the old files
-  repos [list] [--json] [--scan <dir>]...   list APM repositories on this machine from the registry and optional scan roots
-  mcp list [--json] [--provider <name>] [--repo <slug|path>] [--scan <dir>]... [--no-probe]
-                                            inventory MCP servers across APM repositories and providers with auth state
-  mcp auth [--expired-only] [--provider <name>] [--repo <slug|path>] [--scan <dir>]... [--no-probe] [--dry-run]
-                                            run each provider's login for every MCP server that needs it, once per
-                                            shared server; exits 1 when anything failed or needs a manual login
-  model [<issue>|<role>] [--provider <name>] [--effort <level>] [--json]
-                                            the model to start an agent with: for an issue (its implementer) or
-                                            a role (verifier, reviewer, planner, lander, setup); "(default)" when none.
-                                            Without an argument, the tiers, efforts, permissionMode and roles.
-                                            --json includes the resolved effort and permissionMode
-  doctor [--json] [--offline]               check every requirement, including the engine's preflight (Paseo version,
-                                            hook paths, compiled policies, engine health); exits 1 with a fix per
-                                            failure
-  permissions init <agy|claude|codex|codebuddy|muse> [--example]
-                                            create an empty local permission profile, or one compiled from the
-                                            implement policy (--example)
-  permissions path <agy|claude|codex|muse>   locate this repository's local permission profile
-  permissions policy [<role>] [--provider <name>] [--cwd <dir>] [--json]
-                                            a role's permission policy (read, review, implement, land, overseer)
-                                            compiled for a provider: its capabilities, mode and the settings or
-                                            sandbox arguments; without <role>, one line per role. Exit 1 on a problem
-  permissions explain <role> '<command>' | <role> --tool <name> [--input <json>] [--provider <name>] [--cwd <dir>] [--json]
-                                            what the broker would do with a request, without running it: the
-                                            decision, the tier and rule behind it, how it parses and which capability
-  permissions replay [--since <time>] [--cwd <dir>] [--json]
-                                            the requests that waited for you (events.jsonl) again under today's rules
-                                            and grants: what is now allowed, denied, or would still ask
-  permissions ls [--json]                   permission grants ("always allow"), applied under every profile
-  permissions grant --role <role|*> --pattern <glob> [--for <dur>|--until <time>] [--reason <text>]
-                                            record a grant
-  permissions revoke <id>                   remove a grant
-  permissions run <claude|codex|muse> -- <native arguments...>
-                                            launch that provider with this repository's local profile
-  skills install|update|uninstall|list --provider <name> [--scope user|project] [--force]
-  labels sync [--prune] [--dry-run]         make GitHub labels match the config
-  labels check [--json]                     labels and every issue against the rules
-  schedule install|uninstall <job...>       ${SCHEDULE_JOBS.join(", ")} (launchd on macOS, systemd on Linux)
-  schedule print <job> [--format launchd|systemd|cron]
-  hooks install|uninstall|status --provider claude [--scope user|project]
-                                            the optional overseer guard (providers with PreToolUse hooks)
-  identity guide [--name <app>] [--org <org>]
-                                            what is left to give agents a bot identity (a GitHub App), with
-                                            a link that creates the App with every field filled in
-  identity prompt [--name <app>] [--org <org>]
-                                            the same steps as a prompt for an agent that can use your browser
-  identity keys --slug <app> [--client-id <id>] [--pem <file>]
-                                            check the App's key with GitHub, save it for this repository (mode
-                                            600) and set identity: app in your active local profile; pass --client-id for
-                                            private Apps (GitHub only serves public Apps at GET /apps/<slug>), and
-                                            the newest <app>.*.private-key.pem in Downloads is found by default
-  identity session [--shell [--profile <file>]] [--provider <name>]
-                                            put the agent-aware gh/git wrapper first on PATH: --shell configures your
-                                            shell profile (and Paseo launcher) for all providers (claude, agy, codex),
-                                            staying transparent in human shells; --provider claude also writes
-                                            .claude/settings.local.json
-  identity run -- <command...>              run any agent CLI with the gh/git wrapper first on PATH and APM_IDENTITY=app
-  identity path|token [--optional]          the GitHub App wrapper dir, or a token (identity: app)
-  identity check [--json] [--offline]       who agents write to GitHub as: the identity checks of doctor alone;
-                                            exit 1 on a failure
-  memory path|check                         the verifier memory file, and its size and sections
-  memory add --section <${Object.keys(SECTIONS).join("|")}> [--] "<entry>"
-  memory collect --pr <n>|--issue <n>       add the lessons a verifier proposed in its latest apm:report comment
-
-Work
-  status [--json] [--fast]                  what needs whom; exit 1 when the maintainer is needed. Reads the engine's
-                                            GitHub snapshot while it is under 2 minutes old, the run registry (live
-                                            runs, and runs lost, failed or ended without a report), runtime pauses
-                                            and holds, and open decision requests
-  pool                                      PendingPick issues not deferred, then ranked Backlog candidates when
-                                            capacity and quota (Paseo usage) allow
-  promote <issue> [--provider <name>]       move a Backlog candidate to PendingPick with an apm:promoted
-                                            comment (--provider picks the comment prefix)
-  hold <issue|pr> --reason <text> [--for <dur>|--until <time>]
-                                            keep the engine from starting work on an issue or PR (a runtime hold entry)
-  hold release <issue|pr>                   remove its hold
-  hold ls|list [--json]                     active holds
-  overseer start [--force]                  one command to start an overseer session: claim (only overseer.json changes;
-                                            refused while another overseer is online unless --force; the same Paseo
-                                            session resumes its claim), then print the
-                                            effective profile, active rules, open decisions, live runs, preflight and a
-                                            one-screen summary from the engine's snapshot
-  overseer checkpoint                       before ending a turn: exit 1 while a decision request is unanswered
-  overseer claim [--id <yours>] [--force] | release <id> | status
-                                            refresh (--id), take or release the claim; status names the holder and the
-                                            overseer agent the engine briefs
-  merge-lock acquire --pr <n> [--base <branch>] [--timeout <minutes>] | release --pr <n> [--base <branch>] | status
-                                            orders landers on the same base branch (default main): a lander acquires
-                                            before its rebase (waiting for another lander's turn) and releases after
-                                            the merge and its cleanup, or whenever it stops. It never waits for other
-                                            runs. Exit 3 on timeout (default 30); a lock not refreshed for 2 hours is
-                                            ignored
-  start <role> <n> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <level>]
-        [--force] [--json]
-                                            ask the engine to start a run: queues the job, which the engine admits
-                                            and starts on its next tick (it starts no process itself). <n> is the
-                                            issue for implementer and planner, the PR for verifier and lander;
-                                            an implementer with --pr is a revise
-  admit --role <role> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <level>]
-        [--force] [--continue] [--json] [--dry-run]
-                                            every gate a run would pass before it starts (runtime pauses, holds and
-                                            deferrals, one run per target, capacity per role, dependencies, provider
-                                            policy), in one place, and the provider, model, thinking and permission
-                                            it would get; starts nothing. Exit 0 admitted, 3 refused
-  decide <id> <option> [--note <text>] [--by <login>]
-                                            answer an engine decision request (the overseer or the maintainer)
-  decide list [--all] [--json]              open decision requests (--all: answered ones too)
-  engine tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json]
-                                            one engine pass: refresh the GitHub snapshot (one GraphQL query; skipped
-                                            when --no-refresh is set or --snapshot-max-age <sec> finds a fresh cached
-                                            snapshot.json), reconcile runs, collect and publish reports (bot identity),
-                                            route, start admitted work (including a verifier for a PendingReview PR
-                                            without one), queue signals and write engine.json. Only with --paseo (the
-                                            board's engine host) does it start Paseo agents; without it admitted work
-                                            becomes a ready signal
-  engine status [--json]                    engine health, snapshot age, runs by state, queue, signals, decisions
-  engine runs [--all] [--json]              the run registry: live runs and those needing attention (--all: every run)
-  engine signals [--all] [--json]           pending signals in the durable queue (--all: acked ones too)
-  engine panel                              the board's status panel as JSON: health, overseer, preflight, profile,
-                                            runtime, what waits on the maintainer, runs, capacity, providers
-  engine run <id> [--json]                  one run and its events
-  engine cancel <run> | retry <run> [--by <login>]
-                                            cancel a live run (its agent is archived) or queue the next attempt of
-                                            a failed, lost, no_report or cancelled run
-  engine permission <run> <request> deny|once|always [--by <login>]
-                                            answer a permission request the broker left to the maintainer; always
-                                            writes a grant applied under every profile
-  engine ack <key>... [--by <who>]          ack queued signals
-  pr-assets push <pr> <file...> [--agent <name>]
-                                            put screenshots on the pr-assets branch under pr-<pr>/ and print the
-                                            URLs that render inline in the PR description
-  pr-label <pr> <Working|PendingDesign|PendingReview|Blocked|none>
-                                            set the PR's state label, then its verdict label (Verdict:Pass or
-                                            Verdict:Fail only for a verifier report on its current head)
-  verdict [<pr>]                            set the PR's verdict label from the verifier reports on its
-                                            current head (Verdict:Pass, Verdict:Fail, or neither); without
-                                            <pr>, every open PR that carries a verdict label
-  issue-state <issue> <state>               move an issue to one state label and drop its other state labels (the
-                                            only way to change an issue's state; never add or remove them by hand)
-  ci <pr> [--timeout <minutes>] [--head <sha>] [--json]
-                                            wait for CI on the PR's head commit (default 30 min); exit 0 pass or
-                                            no CI (seen after 3 min), 1 failed, 3 still running. The gate before
-                                            review and merge. Run in the PR branch's checkout, it first waits
-                                            until the PR's head is your HEAD (or --head)
-  audit [--dry-run] [--fix]                tick tracker checklists, report label problems, sync Status (writes need --fix)
-  report [--force] [--dry-run]              notify when what needs the maintainer changed, or the engine stalled
-  report parse [--pr <n>|--issue <n>] [--role <role>] [--since <iso>] [--run <id>] [--json]
-                                            validate an apm-report block (stdin, or the latest trusted apm:report
-                                            comment) and print its routing line (a missing v or next is filled in;
-                                            a wrong next is an error). Reads only: the engine records and publishes
-  report template --role <r> --status <s> [--issue <n>] [--pr <n>] [--head <sha>]
-                                            print a valid apm-report block to fill in (--head: the PR head
-                                            a verifier checked; required in its pass and fail)
-  quota [--json]                            each provider of the active profile: its usage windows from Paseo (cached by
-                                            the engine every tick), the pause threshold and any provider pause
-  quota set [--enabled true|false] [--pause <1-100>] [--backlog <1-100>] [--provider <name>]
-                                            update quota settings in your active local profile
-  review plan [--base <ref>] [--json]       split the change into review slices, each with a provider and tool
-  agy-settings --role <role> [--cwd <dir>]  write the agy permission rules for a role's headless run in <dir>
-                                            (default: here): the kit's rules plus .github/apm/agy-settings.json's
-                                            additions; print the file to pass as agy --settings <file>
-  state                                     print this repository's state directory
-  stats [--since <7d|12h|date|all>] [--by role|issue|provider|model|run] [--json]
-                                            runs, active time, tokens and an API-equivalent cost per agent role
-                                            (default --since 30d --by role), read from the Claude Code and Codex
-                                            transcripts on this machine; nothing is recorded. --json lists every run
-
-Maintenance
-  feedback <bug|feature|feedback> --title <title> [--body-file <path|->] [--no-env] [--dry-run] [--] [<text>...]
-                                            file a public issue on apm-flow's own repository (not this one),
-                                            in Triage, with versions unless --no-env; --dry-run only prints it
-  lint                                      lint the kit's own skills and agents
-  version`;
+import { HELP } from "../workflow/lib/help.mjs";
+import { cleanupOrphans } from "../workflow/lib/orphans.mjs";
 
 const argv = process.argv.slice(2);
 // Flags and options are looked up only before `--`; everything after it is positional.
@@ -338,8 +117,9 @@ const fail = (msg) => {
 // error before the command runs, so an unsupported flag never reaches a command that writes (`labels sync --help`
 // once ran the sync).
 const FLAGS = {
-  init: { "--maintainer": true, "--force": false },
+  init: { "--maintainer": true, "--force": false, "--propose": false, "--json": false, "--checks": false, "--ci": false },
   doctor: { "--json": false, "--offline": false },
+  cleanup: { "--orphans": false, "--force": false, "--json": false },
   "permissions init": { "--example": false },
   config: { "--json": false, "--sources": false },
   "config get": { "--json": false },
@@ -378,25 +158,35 @@ const FLAGS = {
   promote: { "--provider": true },
   hold: { "--reason": true, "--for": true, "--until": true, "--by": true },
   "hold release": { "--by": true },
+  ...Object.fromEntries(["pause", "close"].map((sub) => [`work ${sub}`, { "--reason": true, "--by": true }])),
+  "work resume": { "--by": true },
   "hold ls": { "--json": false },
   "hold list": { "--json": false },
   overseer: { "--force": false, "--id": true },
-  "merge-lock": { "--pr": true, "--base": true, "--timeout": true },
+  "overseer say": { "--now": true, "--stuck": true, "--needs": true },
+  "overseer watch": { "--json": false },
+  merge: { "--paseo": false, "--json": false },
   admit: { "--role": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--force": false, "--continue": false, "--json": false, "--dry-run": false },
   decide: { "--note": true, "--by": true },
   "decide list": { "--all": false, "--json": false },
+  "decide show": { "--json": false },
+  "decide recommend": { "--why": true, "--by": true },
   engine: { "--json": false },
   "pr-assets push": { "--agent": true },
+  "webhook setup": { "--url": true, "--repo": true, "--secret-stdin": false },
+  "webhook status": { "--url": true, "--repo": true, "--json": false },
   "engine broker": { "--paseo": false, "--agent": true, "--json": false },
   "engine tick": { "--no-refresh": false, "--snapshot-max-age": true, "--paseo": false, "--json": false },
   "engine status": { "--json": false },
-  "engine runs": { "--all": false, "--json": false },
+  "engine runs": { "--all": false, "--state": true, "--json": false },
+  "engine asks": { "--json": false },
   "engine signals": { "--all": false, "--json": false },
   "engine ack": { "--by": true },
   "engine panel": { "--json": false },
   "engine run": { "--json": false },
   "engine retry": { "--by": true },
   "engine cancel": { "--by": true },
+  "engine handoff": { "--by": true, "--to": true, "--json": false },
   "engine permission": { "--by": true },
   start: { "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--force": false, "--json": false },
   "identity facts": { "--slug": true },
@@ -416,9 +206,10 @@ const FLAGS = {
   "report template": { "--role": true, "--status": true, "--issue": true, "--pr": true, "--head": true },
   quota: { "--json": false },
   "quota set": { "--enabled": true, "--pause": true, "--backlog": true, "--provider": true, "--json": false },
+  corrections: { "--body-file": true, "--base": true },
   review: { "--base": true, "--json": false },
   "agy-settings": { "--role": true, "--cwd": true },
-  stats: { "--since": true, "--by": true, "--json": false },
+  stats: { "--since": true, "--by": true, "--json": false, "--quality": false, "--limit": true },
   schedule: { "--format": true },
   hooks: { "--provider": true, "--scope": true },
   memory: { "--section": true, "--pr": true, "--issue": true },
@@ -475,7 +266,9 @@ const v2ctx = () => {
   let primary = null;
   try {
     primary = primaryRoot(root);
-  } catch {}
+  } catch (e) {
+    ignore("no primary checkout found: primary stays null", e);
+  }
   return { root, primary, store: configStore(root) };
 };
 const byLogin = (root) => {
@@ -483,9 +276,13 @@ const byLogin = (root) => {
   let maintainers = [];
   try {
     maintainers = loadConfig(root).maintainers;
-  } catch {}
+  } catch (e) {
+    ignore("config cannot be loaded: no maintainers are known for the actor", e);
+  }
   return actor({ by: given, maintainers });
 };
+// The engine's own Paseo connection, or the command ends with why there is none.
+const paseoOrFail = () => connectEngine().catch((e) => fail(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`));
 function emit(cmd, run) {
   let r;
   try {
@@ -539,7 +336,7 @@ async function setupCommand() {
   if (!atLeast(gh, "2.48.0")) stop(`gh ${gh} is too old`, "update it to 2.48 or newer: https://cli.github.com (macOS: brew upgrade gh)");
   ok(`gh ${gh}`);
   const providers = wanted ? wanted.split(",").map((x) => x.trim()).filter(Boolean) : discoverableProviders().filter((c) => version(c, ["--version"]));
-  if (!providers.length) stop("no agent CLI found", "install Claude Code (https://claude.com/claude-code), CodeBuddy Code (https://codebuddy.ai), Antigravity CLI (agy), Codex (https://github.com/openai/codex), OpenCode (https://opencode.ai), Gemini CLI (https://github.com/google-gemini/gemini-cli) or Muse (https://dev.meta.ai); or name yours with --provider <name>");
+  if (!providers.length) stop("no agent CLI found", "install Claude Code (https://claude.com/claude-code), CodeBuddy Code (https://codebuddy.ai), Antigravity CLI (agy), Codex (https://github.com/openai/codex), OpenCode (https://opencode.ai) or Muse (https://dev.meta.ai); or name yours with --provider <name>");
   ok(`agent CLI: ${providers.join(", ")}`);
 
   // 2. GitHub sign-in.
@@ -608,6 +405,10 @@ async function setupCommand() {
   if (dryRun) return console.log("\nDry run: nothing was written. The checks and \"What is left\" come with the real run: apm-flow setup.");
   repos.tryRegisterRepo(root);
 
+  // 6b. The Paseo project of the engine's role checkouts; without a daemon the engine makes it on its first run.
+  const projects = self(["engine", "project"]);
+  ok("Paseo project for the agents' checkouts", projects.status === 0 ? projects.stdout.trim() : `not made now (${(projects.stderr || projects.stdout).trim().split("\n")[0]}); the engine makes it on its first run`);
+
   // 7. Doctor.
   const results = runDoctor({ cwd: root });
   const bad = failures(results);
@@ -645,11 +446,7 @@ async function identityCommand(sub) {
     const keys = ["client-id", "app.pem"].every((f) => fs.existsSync(path.join(dir, f)));
     const facts = keys ? await ident.appFacts(slug) : null;
     const first = (p) => (p || "").split(path.delimiter)[0] === WRAPPER_DIR;
-    let claudePath = null;
-    try {
-      claudePath = JSON.parse(fs.readFileSync(path.join(root, ".claude", "settings.local.json"), "utf8")).env?.PATH;
-    } catch {}
-    const ghFirst = first(process.env.PATH) || first(claudePath) || ident.shellHasWrapper();
+    const ghFirst = first(process.env.PATH) || ident.localWrapperFiles(root).length > 0 || ident.shellHasWrapper();
     const done = (b) => (b ? "[x]" : "[ ]");
     const keyNote = !keys ? "" : facts.error === "keys" ? ` (keys saved, but ${facts.detail})` : !facts.app ? ` (keys saved, not checked: ${facts.detail})` : "";
     const perms = facts?.installation ? ident.missingPermissions(facts.installation.permissions, ident.requiredPermissions({ hasWorkflows })) : null;
@@ -699,7 +496,9 @@ async function identityCommand(sub) {
     if (!clientId) {
       try {
         clientId = execFileSync("gh", ["api", `apps/${appSlug}`, "--jq", ".client_id"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-      } catch {}
+      } catch (e) {
+        ignore("a private App returns 404 for its Client ID: the failure below tells the user to pass --client-id", e);
+      }
       if (!clientId) fail(`could not look up Client ID for App ${appSlug} via GET /apps/${appSlug} (GitHub returns 404 for private Apps, which is the default from \`apm-flow identity guide\`). Copy the "Client ID" from the App's settings page (github.com/settings/apps/${appSlug}, or under your organization's Developer settings) and run again with --client-id <Client ID>.`);
     }
     if (pem) console.log(`using ${pem}`);
@@ -739,7 +538,8 @@ async function identityCommand(sub) {
     const useShell = flag("--shell");
     const profile = option("--profile", null);
     if (!provider && !useShell && !profile) fail("identity session --shell [--profile <file>] | --provider <claude|agy|codex|…>");
-    if (useShell || profile || (provider && provider !== "claude")) {
+    const envFile = ident.pathEnvFile(provider);
+    if (useShell || profile || (provider && !envFile)) {
       const targets = profile ? [profile] : ident.defaultShellProfiles();
       for (const f of targets) {
         const { changed } = ident.upsertShellWrapper(f, WRAPPER_DIR);
@@ -750,27 +550,13 @@ async function identityCommand(sub) {
         if (paseoCfg.updated.length) console.log(`updated ${paseoCfg.file} (agents.providers.${paseoCfg.updated.join(", ")}.env.PATH)`);
       }
       console.log("The wrapper activates only inside agent sessions (claude, agy, codex, Paseo, APM_ROLE) on `identity: app` repos; your own human shell is unaffected. Restart agent sessions (and Paseo daemon if used) to pick it up.");
-      if (!provider || provider !== "claude") return;
+      if (!envFile) return;
     }
-    if (provider === "claude") {
-      const file = path.join(root, ".claude", "settings.local.json");
-      if (isTracked(root, ".claude/settings.local.json")) fail(".claude/settings.local.json is committed in this repository; a local PATH does not belong there. Run apm-flow identity session --shell instead.");
-      let settings = {};
-      if (fs.existsSync(file)) {
-        try {
-          settings = JSON.parse(fs.readFileSync(file, "utf8"));
-        } catch (e) {
-          fail(`${file} is not valid JSON (${e.message}); fix it, then run this again`);
-        }
-      }
-      // Claude Code does not expand variables in env, so without an env.PATH already there this is a copy of the
-      // current PATH: rerun after changing it. Strip any stale */workflow/identity/bin entries before prepending.
-      const snapshot = !settings.env?.PATH;
-      const rest = (settings.env?.PATH || process.env.PATH || "").split(path.delimiter).filter((d) => d && d !== WRAPPER_DIR && !ident.isWrapperDir(d));
-      settings.env = { ...(settings.env || {}), PATH: [WRAPPER_DIR, ...rest].join(path.delimiter) };
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`);
-      ensureIgnored(root, ".claude/settings.local.json");
+    if (envFile) {
+      const file = path.join(root, envFile);
+      if (isTracked(root, envFile)) fail(`${envFile} is committed in this repository; a local PATH does not belong there. Run apm-flow identity session --shell instead.`);
+      const snapshot = ident.writePathEnv(file, WRAPPER_DIR, fail);
+      ensureIgnored(root, envFile);
       console.log(`Claude Code sessions in this repository now find the gh wrapper first (${file}, env.PATH). Start new sessions to use it.`);
       if (snapshot) console.log("env.PATH is a copy of your current PATH (Claude Code does not expand $PATH there): run this again after you change PATH.");
       return;
@@ -861,6 +647,38 @@ async function main() {
       const force = flag("--force");
       const example = path.join(root, EXAMPLE_PATH);
       const personal = path.join(root, CONFIG_PATH);
+      // Stack proposals are opt-in: each of these modes does only its own job and returns.
+      const propose = flag("--propose");
+      const json = flag("--json");
+      const wantChecks = flag("--checks");
+      const wantCi = flag("--ci");
+      if (propose || wantChecks || wantCi) {
+        const p = proposeBaseline(root);
+        if (propose) return console.log(json ? JSON.stringify(p, null, 2) : formatProposal(p));
+        if (!p.stacks.length) return console.log(formatProposal(p));
+        if (wantChecks) {
+          if (!fs.existsSync(example)) fail(`${EXAMPLE_PATH} is missing. Run apm-flow init first.`);
+          const doc = YAML.parseDocument(fs.readFileSync(example, "utf8"));
+          const have = doc.toJS()?.checks;
+          if (have && typeof have === "object" && Object.keys(have).length) console.log(`${EXAMPLE_PATH} already has checks, kept: ${Object.keys(have).join(", ")}`);
+          else if (!Object.keys(p.checks).length) console.log("No checks to propose.");
+          else {
+            doc.set("checks", doc.createNode(p.checks));
+            fs.writeFileSync(example, doc.toString());
+            console.log(`wrote checks to ${EXAMPLE_PATH}: ${Object.keys(p.checks).join(", ")} (commit it by PR)`);
+          }
+        }
+        if (wantCi) {
+          const ciFile = path.join(root, p.ci.path);
+          if (fs.existsSync(ciFile) && !force) console.log(`${p.ci.path} exists, kept (use --force to replace)`);
+          else {
+            fs.mkdirSync(path.dirname(ciFile), { recursive: true });
+            fs.writeFileSync(ciFile, p.ci.text);
+            console.log(`wrote ${p.ci.path} (commit it by PR)`);
+          }
+        }
+        return;
+      }
       let maintainer = option("--maintainer");
       // Before the split a repository committed .github/apm.yml itself; it keeps working until it is moved.
       const legacy = !fs.existsSync(example) && isTracked(root, CONFIG_PATH);
@@ -898,6 +716,8 @@ async function main() {
         fs.copyFileSync(path.join(gh, rel), to);
         console.log(`wrote .github/${rel}`);
       }
+      const detected = proposeBaseline(root).stacks;
+      if (detected.length) console.log(`detected ${detected.map((s) => s.stack).join(", ")}: \`apm-flow init --propose\` shows proposed checks, a CI workflow and lint presets (nothing is written unless you choose)`);
       let memoryRel;
       try {
         memoryRel = loadConfig(root).verifierMemory;
@@ -1009,7 +829,7 @@ async function main() {
         if (json) return console.log(JSON.stringify(role ? out[0] : out, null, 2));
         for (const c of out) {
           console.log(`${c.role}: policy ${c.policy} (${c.caps.join(", ")}) on ${provider}, mode ${c.mode}${c.problems.length ? `\n  problems: ${c.problems.join("; ")}` : ""}`);
-          if (role) console.log(c.args ? `  args: ${c.args.join(" ")}` : JSON.stringify(c.settings, null, 2));
+          if (role) console.log(c.args ? `  args: ${c.args.join(" ")}${c.rules ? `\n  rules (execpolicy, written to the worktree's .codex/rules/apm.rules):\n${c.rules.replace(/^(?=.)/gm, "    ")}` : ""}` : JSON.stringify(c.settings, null, 2));
         }
         return process.exit(out.some((c) => c.problems.length) ? 1 : 0);
       }
@@ -1034,7 +854,7 @@ async function main() {
         } catch {
           fail("--input must be JSON");
         }
-        const e = permExplain.explain({ config, grants: store.grants(), role, provider: parseTarget(option("--provider", config.dispatch.provider)).provider, command, tool, input, cwd: path.resolve(option("--cwd", root)), state: dir });
+        const e = permExplain.explain({ config, grants: store.grants(), role, provider: parseTarget(option("--provider", role === "overseer" ? config.overseer?.provider || overseerChoice(config).provider : config.dispatch.provider)).provider, command, tool, input, cwd: path.resolve(option("--cwd", root)), state: dir });
         return console.log(flag("--json") ? JSON.stringify(e, null, 2) : permExplain.formatExplain(e));
       }
       if (["ls", "list", "grant", "revoke"].includes(sub)) {
@@ -1047,7 +867,7 @@ async function main() {
       const example = sub === "init" && flag("--example");
       const args = sub === "init" ? argv.slice(2) : rest;
       const [provider, separator, ...nativeArgs] = args;
-      if (sub === "run" && provider === "agy") fail("Use apm-flow agy-settings --role <role> for AGY.");
+      if (sub === "run" && permissionRunHint(provider)) fail(permissionRunHint(provider));
       if (!PERMISSION_PROVIDERS.includes(provider) || !["init", "path", "run"].includes(sub) ||
           (sub === "run" ? separator !== "--" || !nativeArgs.length : args.length !== 1)) fail(usage(cmd));
       const root = repoRoot(sub === "run" ? permissionRunCwd(provider, nativeArgs) : undefined);
@@ -1182,7 +1002,9 @@ async function main() {
       if (live.some((r) => r.backend?.kind === "paseo" && r.backend.agentId)) {
         try {
           paseo = await connectEngine();
-        } catch {}
+        } catch (e) {
+          ignore("no Paseo daemon reachable: the pause is recorded without touching live agents", e);
+        }
       }
       const backend = paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null;
       try {
@@ -1215,7 +1037,7 @@ async function main() {
       if (sub === "ls" || sub === "list") return emit(cmd, () => v2.runtimeList(store, { json, kind: "rule" }));
       if (sub === "rm" || sub === "done") return emit(cmd, () => v2.runtimeRemove(store, argv[2], { kind: "rule", by: opts.by }));
       if (sub === "add") return emit(cmd, () => v2.ruleAdd(store, positional(2).join(" "), opts));
-      fail(usage(cmd));
+      return fail(usage(cmd));
     }
 
     case "runtime": {
@@ -1242,7 +1064,7 @@ async function main() {
 
     case "model": {
       // The model to start an agent with: by an issue's labels (an implementer, including revise runs), or by role
-      // (verifier, reviewer, planner, lander, setup). Printed as a model id; "" means the provider's or agent's own default.
+      // (verifier, reviewer, planner, setup). Printed as a model id; "" means the provider's or agent's own default.
       const config = loadRepoConfig();
       const json = flag("--json");
       const effortOver = option("--effort", "");
@@ -1318,12 +1140,21 @@ async function main() {
     case "doctor": {
       try {
         repos.tryRegisterRepo(repoRoot());
-      } catch {}
+      } catch (e) {
+        ignore("not inside a repository: doctor runs without registering one", e);
+      }
       const results = runDoctor({ offline: flag("--offline") });
       console.log(argv.includes("--json") ? JSON.stringify({ ok: !failures(results).length, version: skills.VERSION, checks: results }, null, 2) : formatDoctor(results));
       return process.exit(failures(results).length ? 1 : 0);
     }
 
+    case "cleanup": {
+      if (!flag("--orphans")) fail(`apm-flow cleanup: say what to clean\n${usage("cleanup")}`);
+      const config = loadRepoConfig();
+      const out = cleanupOrphans({ config, dir: stateDir(primaryRoot(config.root)), run: defaultProbe().run, force: flag("--force"), json: flag("--json") });
+      console.log(out.text);
+      return process.exit(out.code);
+    }
     case "skills": {
       const provider = option("--provider");
       const scope = option("--scope", "user");
@@ -1380,7 +1211,9 @@ async function main() {
         let pre = null;
         try {
           pre = runPreflight({ config, root, dir, probe: defaultProbe(root) });
-        } catch {}
+        } catch (e) {
+          ignore("preflight could not run: the overseer starts without a preflight section", e);
+        }
         return console.log(overseerStart({ config, dir, store: configStore(root), claim: r, gh, preflight: pre }));
       }
       if (sub === "checkpoint") {
@@ -1406,37 +1239,38 @@ async function main() {
         const agent = overseer.readOverseer(dir)?.agent;
         return console.log(`${lock ? overseer.describe(lock) : "no overseer session online"}${agent ? `; the engine's overseer agent is ${agent.agentId}` : ""}`);
       }
-      return fail("overseer start [--force] | checkpoint | claim [--id <yours>] [--force] | release <id> | status");
+      if (sub === "say") {
+        try {
+          const n = writeNarrative(dir, { now: option("--now", ""), stuck: option("--stuck", ""), needs: option("--needs", ""), by: paseoAgentId ? `overseer:${paseoAgentId}` : (process.env.USER || null) });
+          return console.log(`status recorded at ${n.at}`);
+        } catch (e) {
+          return fail(e.message);
+        }
+      }
+      if (sub === "watch") {
+        const w = readWatch(dir);
+        if (flag("--json")) return console.log(JSON.stringify({ ...w, narrative: readNarrative(dir) }, null, 2));
+        return console.log(w.facts.length ? w.facts.map((f) => `- ${f.text}`).join("\n") : `nothing stuck${w.at ? ` (as of ${w.at})` : " (the engine has not ticked yet)"}`);
+      }
+      return fail("overseer start [--force] | checkpoint | claim [--id <yours>] [--force] | release <id> | status | say --now <t> --stuck <t> --needs <t> | watch [--json]");
     }
-    case "merge-lock": {
-      const dir = stateDir(repoRoot());
-      const usageLine = "merge-lock acquire --pr <n> [--base <branch>] [--timeout <minutes>] | release --pr <n> [--base <branch>] | status";
-      const num = (name) => {
-        const v = option(name, null);
-        if (v != null && !/^\d+$/.test(v)) fail(`${name} takes a number\n${usageLine}`);
-        return v == null ? null : Number(v);
-      };
-      const base = option("--base", null) ?? mergelock.defaultBase(repoRoot());
-      if (sub === "status" || !sub) {
-        const locks = mergelock.activeLocks(dir);
-        return console.log(locks.length ? locks.map(mergelock.describeLock).join("\n") : "no landing holds the merge lock");
+    case "merge": {
+      // The engine's merge for one PR, by hand (workflow/spec/merge.md): the same gate (the maintainer approved the
+      // head, no Fail verdict on it, green checks) and the same merge and cleanup, with the bot identity.
+      if (!/^\d+$/.test(sub || "")) fail("merge <pr> [--paseo] [--json]");
+      const { config, gh } = ctx();
+      const dir = stateDir(primaryRoot(config.root));
+      const paseo = flag("--paseo") ? await paseoOrFail() : null;
+      let r;
+      try {
+        const engine = cliEngine(config, gh, dir, { store: configStore(config.root), refresh: false, backend: paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null });
+        r = await mergeNow(engine, Number(sub), { gh: await botGh(config), read: gh });
+      } finally {
+        await paseo?.close();
       }
-      const pr = num("--pr");
-      if (!pr) fail(usageLine);
-      if (sub === "release") {
-        const err = mergelock.releaseLock(dir, pr, base);
-        if (err) fail(err);
-        return console.log(`merge lock on ${base} released by PR #${pr}`);
-      }
-      if (sub === "acquire") {
-        const timeout = Number(option("--timeout", "30"));
-        if (!(timeout > 0)) fail(usageLine);
-        const r = await mergelock.acquire(dir, { pr, base, timeoutMs: timeout * 60_000, log: (l) => console.error(l) });
-        if (r.ok) return console.log(`merge lock on ${base} held by PR #${pr}`);
-        console.error(`still waiting after ${timeout} min: ${mergelock.describeLock(r.other)}. Do not merge; hand back and land later.`);
-        return process.exit(3);
-      }
-      return fail(usageLine);
+      if (flag("--json")) console.log(JSON.stringify(r, null, 2));
+      else console.log(describeMerge(r));
+      return process.exit(r.state === "merged" ? 0 : r.state === "not-ready" ? 3 : 1);
     }
     case "start": {
       const { config } = ctx();
@@ -1462,17 +1296,10 @@ async function main() {
         const job = startJob({
           role: sub, target: rest[0] ?? null, issue: num("--issue"), pr: num("--pr"), phase: option("--phase", null),
           provider: option("--provider", null), model: option("--model", null), effort, force: flag("--force"),
-          by: option("--by", os.userInfo().username), snapshot: readSnapshot(dir),
+          // An agent's start is the agent's own: its cause names the session, so it never lifts a stall.
+          by: fromAgent ? `agent:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : option("--by", os.userInfo().username),
+          snapshot: readSnapshot(dir),
         });
-        if (fromAgent) {
-          const auth = engineTick.authorizeAgentCreation({ config, repo: repoSlug(config.root) }, {
-            role: job.role,
-            ref: { issue: job.issue, pr: job.pr },
-            job,
-            priorRuns: listEngineRuns(dir),
-          });
-          if (!auth.allowed) fail(`cannot start ${job.role}: ${auth.reason} (maintainer approval required)`);
-        }
         const queued = queueStart(dir, job);
         if (flag("--json")) return console.log(JSON.stringify(queued, null, 2));
         return console.log(queued.added
@@ -1483,6 +1310,21 @@ async function main() {
         throw e;
       }
     }
+    case "say": {
+      // The maintainer's instruction to the implementer bound to an issue (workflow/lib/engine/relay.mjs).
+      const { config } = ctx();
+      const dir = stateDir(primaryRoot(config.root));
+      const label = option("--by", null);
+      const words = positional(2);
+      if (!/^#?\d+$/.test(sub || "") || !words.length) fail("say <issue|pr> <text> [--by <label>]");
+      const loginOf = () => {
+        const who = spawnSync("gh", ["api", "user", "--jq", ".login"], { encoding: "utf8" });
+        return who.status === 0 ? who.stdout.trim() : null;
+      };
+      const r = await sayCommand(dir, { config, target: Number(sub.replace("#", "")), text: words.join(" "), label, claim: overseer.readOverseer(dir), snapshot: readSnapshot(dir), loginOf, botGh });
+      if (!r.ok) fail(r.message);
+      return console.log(r.message);
+    }
     case "status": {
       const { config, gh: liveGh } = ctx();
       const fast = flag("--fast");
@@ -1490,40 +1332,15 @@ async function main() {
       // The engine's snapshot while it is fresh (engine/snapshot.mjs): one GraphQL read instead of a scan per item.
       const snap = freshSnapshot(dir, { repo: repoSlug(config.root) });
       const gh = snap ? snapshotGh(liveGh, snap) : liveGh;
-      const sum = summarize(scan(config, gh, { withUnanswered: !fast }));
+      const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(dir), paused: pausedWork(configStore(config.root)), decisions: engineDecisions.openDecisions(dir) });
       // Runs come from the run registry only (engine/runs.mjs): live runs, and runs lost, failed or ended without a
       // report. Pauses and holds come from the runtime layer; decisions from the engine.
       const runs = listEngineRuns(dir);
-      const live = runs.filter((r) => ACTIVE_STATES.includes(r.state) || r.state === "suspended" || r.state === "awaiting_approval");
+      const live = runs.filter((r) => ACTIVE_STATES.includes(r.state) || r.state === "suspended");
       const attention = attentionRuns(runs);
       const store = configStore(config.root);
       const gates = runtimeGates(store);
-      let dispatchPause = null;
-      try {
-        dispatchPause = store.runtime({ kind: "pause" }).find((e) => !e.provider) ?? null;
-      } catch {}
-      const off = dispatchPause
-        ? {
-            state: dispatchPause.noNew ? "no-new" : !dispatchPause.hard && live.length > 0 ? "draining" : "off",
-            since: dispatchPause.at,
-            by: dispatchPause.by,
-            reason: dispatchPause.reason ?? null,
-            hard: Boolean(dispatchPause.hard),
-            noNew: Boolean(dispatchPause.noNew),
-            until: dispatchPause.until ?? null,
-            drainingRuns: !dispatchPause.hard ? live.length : 0,
-            stopped: Array.isArray(dispatchPause.stopped) ? dispatchPause.stopped : [],
-          }
-        : { state: "on", stopped: [] };
-      const dispatchLine = dispatchPause
-        ? off.state === "no-new"
-          ? `dispatch: no new work (finishing in-flight${live.length ? `, ${live.length} ${live.length === 1 ? "run" : "runs"} active` : ""}, since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""})`
-          : off.state === "draining"
-            ? `dispatch: draining (${live.length} ${live.length === 1 ? "run" : "runs"} left, since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""})`
-            : `dispatch: off since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.hard ? " (hard off)" : ""}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""}`
-        : gates.paused.all
-          ? `dispatch: ${gates.paused.all}`
-          : null;
+      const { off, dispatchLine } = dispatchStatus(store, gates, live);
       const pauses = [...(dispatchLine ? [dispatchLine] : []), ...Object.entries(gates.paused.providers).map(([p, why]) => `${p}: ${why}`)];
       const openDecisions = engineDecisions.openDecisions(dir);
       const promotions = recentPromotions(dir);
@@ -1534,11 +1351,14 @@ async function main() {
       const stoppedText = stoppedRuns.length
         ? `\n\nStopped by hard off (requeued on resume):\n${stoppedRuns.map((s) => `  ${s.run}  ${s.role}${s.phase ? ` (${s.phase})` : ""}  ${s.pr ? `PR #${s.pr}` : `#${s.issue}`}`).join("\n")}`
         : "";
-      const heldText = gates.held.length ? `\n\nHeld:\n${gates.held.map((h) => `  ${h.pr ? `PR #${h.pr}` : `#${h.issue}`}: ${h.reason}`).join("\n")}` : "";
-      const decisionsText = openDecisions.length ? `\n\nOpen decisions:\n${openDecisions.map((d) => `  ${engineDecisions.describeDecision(d)}`).join("\n")}` : "";
+      const heldText = gates.held.some((h) => !h.paused) ? `\n\nHeld:\n${gates.held.filter((h) => !h.paused).map((h) => `  ${h.pr ? `PR #${h.pr}` : `#${h.issue}`}: ${h.reason}`).join("\n")}` : "";
       const promotedText = promotions.length ? `\n\nPromoted from Backlog (24 h):\n${promotions.map((p) => `  ${formatPromotion(p)}`).join("\n")}` : "";
+      const queue = readMergeQueue(dir);
+      const mergeQueue = queue ? { ...queue, merged: recentMerges(dir) } : null;
+      const queueText = mergeQueue ? `\n\n${formatMergeQueue(mergeQueue)}` : "";
       const snapText = snap ? `\nSnapshot     ${Math.round(snapshotAge(snap) / 1000)}s old (apm-flow engine tick refreshes it)` : "";
-      console.log(flag("--json") ? JSON.stringify({ ...sum, runs: live, attention, off, paused: gates.paused, held: gates.held, decisions: openDecisions, promotions, snapshot: snap ? { at: snap.at } : null, needsUser: needsUser(sum) }, null, 2) : `${formatSummary(sum)}${snapText}${liveText}${runsText}${pausedText}${stoppedText}${heldText}${decisionsText}${promotedText}`);
+      // `decisions` in --json is the full open records on purpose, over the summary's short cards.
+      console.log(flag("--json") ? JSON.stringify({ ...sum, runs: live, attention, off, paused: gates.paused, held: gates.held, decisions: openDecisions, promotions, snapshot: snap ? { at: snap.at } : null, mergeQueue, needsUser: needsUser(sum) }, null, 2) : `${formatSummary(sum)}${snapText}${liveText}${runsText}${pausedText}${stoppedText}${heldText}${queueText}${promotedText}`);
       return process.exit(needsUser(sum) ? 1 : 0);
     }
     case "pool": {
@@ -1561,6 +1381,11 @@ async function main() {
       const by = byLogin(root);
       if (sub === "release") return emit(cmd, () => v2.unhold(store, argv[2], { by }));
       return emit(cmd, () => v2.hold(store, sub, { ...timing(), reason: option("--reason"), by }));
+    }
+    case "work": {
+      // Pause or resume one issue and its PR: recorded here, carried out by the engine's next tick (engine/work.mjs).
+      const { store, root } = v2ctx();
+      return emit(cmd, () => workCommand(store, stateDir(primaryRoot(root)), { sub, issue: argv[2], by: byLogin(root), reason: option("--reason") }));
     }
     case "verdict": {
       const { gh, config } = ctx();
@@ -1604,19 +1429,34 @@ async function main() {
         if (flag("--json")) return console.log(JSON.stringify(all ? engineDecisions.allDecisions(dir) : engineDecisions.openDecisions(dir), null, 2));
         return console.log(formatDecisions(dir, { all }));
       }
-      const note = option("--note", null);
-      const [id, choice] = positional(1);
-      if (!id || !choice) fail("decide <id> <option> [--note <text>] | decide list [--all] [--json]");
+      if (sub === "show") return emit("decide show", () => showDecision(dir, positional(2)[0], flag("--json")));
       const fromAgent = Boolean(process.env.PASEO_AGENT_ID);
       // Who answered: the overseer agent inside Paseo, else the person at the shell.
       const by = option("--by", fromAgent ? `overseer:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : os.userInfo().username);
+      if (sub === "recommend") {
+        const [id, choice] = positional(2);
+        const why = option("--why", null);
+        if (!id || !choice || !why) fail("decide recommend <id> <option> --why <text>");
+        try {
+          const d = engineDecisions.recommend(dir, id, choice, { why, by });
+          return console.log(`${d.id}: recommended ${d.recommendation.option}; ${d.maintainerOnly ? "the maintainer confirms it" : "answer it with apm-flow decide"}`);
+        } catch (e) {
+          if (["NO_DECISION", "ANSWERED", "BAD_OPTION", "NO_WHY"].includes(e.code)) fail(e.message);
+          throw e;
+        }
+      }
+      const note = option("--note", null);
+      const [id, choice] = positional(1);
+      if (!id || !choice) fail("decide <id> <option> [--note <text>] | decide recommend <id> <option> --why <text> | decide list [--all] [--json]");
       const existing = engineDecisions.readDecision(dir, id);
       if (existing?.maintainerOnly) {
         if (fromAgent) fail(`decision ${id} is maintainer-only and cannot be answered from an agent session`);
         let maintainers = [];
         try {
           maintainers = ctx().config?.maintainers ?? [];
-        } catch {}
+        } catch (e) {
+          ignore("no config: the maintainer check is skipped", e);
+        }
         if (maintainers.length && !isMaintainer(by, maintainers)) {
           fail(`decision ${id} is maintainer-only: "${by}" is not in configured maintainers (${maintainers.join(", ")})`);
         }
@@ -1630,19 +1470,13 @@ async function main() {
       }
     }
     case "engine": {
-      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | status [--json] | panel [--json] | runs [--all] [--json] | run <id> [--json] | signals [--all] [--json] | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | permission <run|overseer> <request> deny|once|always [--by <who>]";
+      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | status [--json] | panel [--json] | runs [--all] [--state <s,...>] [--json] | asks [--json] | run <id> [--json] | signals [--all] [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | permission <run|overseer> <request> deny|once|always [--by <who>]";
       if (sub === "broker") {
         // The fast path: answer pending permission requests from local state, no GitHub call (design 7.3).
         if (!flag("--paseo")) fail("engine broker --paseo [--agent <id>] [--json]");
         const { config } = ctx();
         const dir = stateDir(primaryRoot(config.root));
-        let paseo;
-        try {
-          paseo = await connectEngine();
-        } catch (e) {
-          console.error(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`);
-          return process.exit(1);
-        }
+        const paseo = await paseoOrFail();
         try {
           const engine = cliEngine(config, null, dir, { store: configStore(config.root), refresh: false, backend: paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) });
           const r = await brokerPass(engine, { agent: option("--agent", null) });
@@ -1662,21 +1496,25 @@ async function main() {
           snapshotMaxAgeMs = sec * 1000;
         }
         const { config, gh } = ctx();
+        // Engine reads use the GitHub App's installation token when identity: app, keeping the maintainer's personal
+        // GraphQL quota for personal actions (approve, Move).
+        let readGh = gh;
+        let readIdentity = "user";
+        if (config.identity === "app") {
+          try {
+            readGh = await botGh(config);
+            readIdentity = "app";
+          } catch (e) {
+            console.error(`warning: could not mint GitHub App token for engine reads (${String(e?.message || e).split("\n")[0]}); falling back to user gh`);
+          }
+        }
         const dir = stateDir(primaryRoot(config.root));
         // --paseo: start admitted work as Paseo agents over the engine's own daemon connection (the board's engine
         // host runs every tick this way); without it the tick starts nothing.
-        let paseo = null;
-        if (flag("--paseo")) {
-          try {
-            paseo = await connectEngine();
-          } catch (e) {
-            console.error(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`);
-            return process.exit(1);
-          }
-        }
+        const paseo = flag("--paseo") ? await paseoOrFail() : null;
         let r;
         try {
-          r = await engineTick(cliEngine(config, gh, dir, { store: configStore(config.root), refresh: !flag("--no-refresh"), snapshotMaxAgeMs, backend: paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null }));
+          r = await engineTick(cliEngine(config, readGh, dir, { store: configStore(config.root), refresh: !flag("--no-refresh"), snapshotMaxAgeMs, readIdentity, backend: paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null }));
         } finally {
           await paseo?.close();
         }
@@ -1690,29 +1528,12 @@ async function main() {
         return process.exit(r.errors.length ? 1 : 0);
       }
       const dir = stateDir(primaryRoot(repoRoot()));
-      if (sub === "status" || !sub) {
-        const runs = listEngineRuns(dir);
-        if (flag("--json")) return console.log(JSON.stringify({ health: readJson(path.join(dir, "engine.json"), null), runs: runs.length, attention: attentionRuns(runs), signals: engineSignals.pendingSignals(dir).length, decisions: engineDecisions.openDecisions(dir) }, null, 2));
-        return console.log(formatEngineStatus(dir, runs));
-      }
-      if (sub === "runs") {
-        const all = flag("--all");
-        const runs = listEngineRuns(dir).filter((r) => all || !["recorded", "cancelled", "failed"].includes(r.state) || attentionRuns([r]).length);
-        if (flag("--json")) return console.log(JSON.stringify(runs, null, 2));
-        return console.log(runs.length ? runs.map((r) => formatRun(r)).join("\n") : "no runs");
-      }
+      if (!sub || ENGINE_READS.includes(sub)) return emit("engine", () => engineRead(sub, dir, { flag, option, positional }, usageLine));
       if (sub === "panel") {
         // The board's APM status panel (docs/architecture-v2/06): files only, no GitHub call, no probe.
         const root = repoRoot();
         const config = loadConfig(root);
         return console.log(JSON.stringify(panelState({ config, dir: stateDir(primaryRoot(root)), store: configStore(root) }), null, 2));
-      }
-      if (sub === "run") {
-        const id = positional(2)[0];
-        const r = id ? readRun(dir, id) : null;
-        if (!r) fail(id ? `no run ${id}` : usageLine);
-        if (flag("--json")) return console.log(JSON.stringify({ run: r, events: readEvents(dir, { run: id }) }, null, 2));
-        return console.log(`${formatRun(r)}\n${readEvents(dir, { run: id }).map((e) => `  ${e.at} ${e.kind}${e.to ? ` ${e.from ?? "-"} -> ${e.to}` : ""}${e.note ? ` (${e.note})` : ""}${e.by ? ` by ${e.by}` : ""}`).join("\n")}`);
       }
       if (sub === "retry") {
         const by = byLogin(repoRoot());
@@ -1726,19 +1547,14 @@ async function main() {
           throw e;
         }
       }
-      if (sub === "cancel" || sub === "permission") {
+      if (sub === "cancel" || sub === "permission" || sub === "handoff") {
         // Both act on the run's agent, over the engine's own Paseo connection.
         const root = repoRoot();
         const by = byLogin(root);
         const [id, request, answer] = positional(2);
         if (!id || (sub === "permission" && (!request || !answer))) fail(usageLine);
         if (sub === "permission" && id === "overseer") {
-          let paseo;
-          try {
-            paseo = await connectEngine();
-          } catch (e) {
-            fail(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`);
-          }
+          const paseo = await paseoOrFail();
           try {
             const engine = { dir, config: loadConfig(root), store: configStore(root), now: () => Date.now() };
             const res = await answerOverseerPermission(engine, request, answer, { by, backend: paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) });
@@ -1764,6 +1580,11 @@ async function main() {
         const config = loadConfig(root);
         const engine = { dir, config, store: configStore(root), now: () => Date.now() };
         try {
+          if (sub === "handoff") {
+            const res = await handOffRun(engine, id, { to: option("--to") || null, by, backend });
+            if (flag("--json")) return console.log(JSON.stringify(res));
+            return console.log(`run ${id} handed off to ${res.to}${res.available ? "" : " (it has no quota yet either; the work waits there)"}`);
+          }
           if (sub === "cancel") {
             const next = await cancelRun(engine, id, { by, backend });
             return console.log(`run ${id} cancelled${next.note && next.note.includes("failed") ? ` (${next.note})` : ""}`);
@@ -1772,16 +1593,22 @@ async function main() {
           const res = await answerPermission(engine, id, request, answer, { by, backend });
           return console.log(`${res.answer === "deny" ? "denied" : "allowed"} request ${request} of run ${id}${res.grant ? `; grant ${res.grant.id} (${res.grant.role}: ${res.grant.pattern}) applies under every profile` : ""}`);
         } catch (e) {
-          if (["NO_RUN", "ENDED", "NOT_PENDING"].includes(e.code)) fail(e.message);
+          if (["NO_RUN", "ENDED", "NOT_PENDING", "NOT_WAITING", "NO_TARGET"].includes(e.code)) fail(e.message);
           throw e;
         } finally {
           await paseo?.close();
         }
       }
-      if (sub === "signals") {
-        const sigs = flag("--all") ? engineSignals.allSignals(dir) : engineSignals.pendingSignals(dir);
-        if (flag("--json")) return console.log(JSON.stringify(sigs, null, 2));
-        return console.log(sigs.length ? sigs.map((x) => `${x.key}  ${x.text}${x.ack ? ` (acked by ${x.ack.by ?? "-"})` : ""}`).join("\n") : "no pending signals");
+      if (sub === "project") {
+        // The repository's Paseo project for the engine's role checkouts (`<repo>/agents`), made if missing; setup runs this.
+        const paseo = await paseoOrFail();
+        try {
+          const project = agentProject(dir, repoSlug(repoRoot()));
+          await paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }).ensureProject(project);
+          return console.log(`Paseo project ready: ${project.name}`);
+        } finally {
+          await paseo.close();
+        }
       }
       if (sub === "ack") {
         const by = option("--by", process.env.PASEO_AGENT_ID ? `overseer:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : os.userInfo().username);
@@ -1802,7 +1629,31 @@ async function main() {
         const urls = pushPrAssets({ cwd: process.cwd(), pr: Number(pr), files, agent: option("--agent", process.env.APM_AGENT || "apm"), log: (m) => console.error(m) });
         return console.log(urls.join("\n"));
       } catch (e) {
-        fail(e.message);
+        return fail(e.message);
+      }
+    }
+    case "webhook": {
+      // The maintainer's own gh identity: hooks need admin rights (see workflow/lib/webhook.mjs).
+      if (sub === "secret") return console.log(webhook.generateSecret());
+      if (sub !== "setup" && sub !== "status") fail(usage(cmd));
+      const wgh = webhook.makeWebhookGh(repoRoot());
+      const given = options("--repo");
+      const repoList = given.length ? given : [wgh(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"])];
+      const url = option("--url", undefined);
+      try {
+        if (sub === "setup") {
+          const secret = flag("--secret-stdin") ? fs.readFileSync(0, "utf8").trim() : process.env.APM_WEBHOOK_SECRET;
+          for (const r of repoList) {
+            for (const a of webhook.setupHook(wgh, r, { url, secret }).actions) console.log(`${r}: ${a.action} hook ${a.id} (secret written)`);
+          }
+          return;
+        }
+        const reports = repoList.map((r) => webhook.hookStatus(wgh, r, { url }));
+        console.log(flag("--json") ? JSON.stringify(reports, null, 2) : webhook.formatStatus(reports));
+        if (!webhook.statusOk(reports)) process.exit(1);
+        return;
+      } catch (e) {
+        return fail(e.message);
       }
     }
     case "pr-label": {
@@ -1895,11 +1746,34 @@ async function main() {
       console.log(usageReport ? `Paseo usage read ${usageReport.at}` : "no Paseo usage report yet: the engine writes it on every tick (open the APM board in Paseo)");
       return console.log(formatQuota(config, usageReport, pauses, Date.now(), status).join("\n"));
     }
+    case "corrections": {
+      const bodyFile = option("--body-file", "");
+      const root = repoRoot();
+      let body;
+      let files;
+      try {
+        if (bodyFile) {
+          body = fs.readFileSync(path.resolve(bodyFile), "utf8");
+          files = review.changedFiles(root, option("--base", review.defaultBase(root)));
+        } else {
+          if (!/^\d+$/.test(sub || "")) fail("corrections <pr> | corrections --body-file <f> [--base <ref>]");
+          const pr = makeGh(root).json("pr", "view", sub, "--json", "body,files");
+          body = pr.body || "";
+          files = (pr.files || []).map((f) => f.path);
+        }
+      } catch (e) {
+        fail(e.message);
+      }
+      const problems = corrections.checkCorrections(corrections.parseCorrections(body), files, repoCheckNames(root));
+      console.log(problems.length ? problems.join("\n") : "ok");
+      process.exitCode = problems.length ? 1 : 0;
+      return;
+    }
     case "review": {
       if (sub !== "plan") fail("review plan [--base <ref>] [--json]");
       const config = loadRepoConfig();
       const base = option("--base", review.defaultBase(config.root));
-      // A headless agy reviewer gets the repository's read-only rules for this checkout (issue #58), filled in from
+      // A headless agy reviewer gets the repository's read-only rules for this checkout, filled in from
       // the primary checkout's config, not the branch's.
       let slices;
       try {
@@ -1917,21 +1791,14 @@ async function main() {
       const cwd = path.resolve(option("--cwd", process.cwd()));
       // The rules, the paths and the commands all come from the primary checkout of <dir>'s repository, never from a
       // PR branch's own config, which could widen what its verifier may read.
-      let config;
       try {
-        config = loadConfig(primaryRoot(cwd));
+        return console.log(agy.writeRoleSettings(loadConfig(primaryRoot(cwd)), role, cwd));
       } catch (e) {
-        fail(e.message);
-      }
-      try {
-        return console.log(agy.writeRoleSettings(config, role, cwd));
-      } catch (e) {
-        fail(e.message);
+        return fail(e.message);
       }
     }
-    case "state": {
+    case "state":
       return console.log(stateDir(repoRoot()));
-    }
     case "stats": {
       const config = loadRepoConfig();
       const by = option("--by", "role");
@@ -1945,8 +1812,19 @@ async function main() {
       const runs = stats.collect(config, { root: primaryRoot(config.root), since });
       const rows = stats.group(runs, by);
       const asks = askStats(stateDir(primaryRoot(config.root)), { since: since || null });
-      if (flag("--json")) return console.log(JSON.stringify({ since: since ? new Date(since).toISOString() : null, by, groups: rows, runs, asks }, null, 2));
-      return console.log(stats.format(rows, by, { runs, since }) + formatAskStats(asks));
+      // GitHub is read only with --quality: the board's Stats view runs plain `stats --json` and stays offline.
+      let quality = null;
+      if (flag("--quality")) {
+        const limit = Number(option("--limit", "200"));
+        if (!Number.isInteger(limit) || limit < 1) fail("apm-flow stats: --limit is a positive integer");
+        try {
+          quality = qualityStats({ ...readQualityInputs(makeGh(config.root), { since: since || null, limit, appSlug: config.appSlug }), since: since || null, config });
+        } catch (e) {
+          fail(`apm-flow stats --quality: ${e.message}`);
+        }
+      }
+      if (flag("--json")) return console.log(JSON.stringify({ since: since ? new Date(since).toISOString() : null, by, groups: rows, runs, asks, ...(quality ? { quality } : {}) }, null, 2));
+      return console.log(stats.format(rows, by, { runs, since }) + formatAskStats(asks) + (quality ? formatQuality(quality) : ""));
     }
 
     case "schedule": {
@@ -2020,7 +1898,7 @@ async function main() {
       }
       if (sub === "facts") return console.log(JSON.stringify(await ident.appFacts(option("--slug", null) || repoSlug(repoRoot()))));
       if (sub === "check") {
-        // One answer to "who do agents write as" (#119): doctor's identity checks only. Exit 1 on a failed check.
+        // One answer to "who do agents write as": doctor's identity checks only. Exit 1 on a failed check.
         const root = repoRoot();
         const results = identityChecks(loadConfig(root), defaultProbe(root), { offline: flag("--offline"), root });
         const bad = failures(results).length;
@@ -2056,13 +1934,7 @@ async function main() {
         const n = option("--pr") || option("--issue");
         if (!/^\d+$/.test(n || "")) fail("memory collect --pr <n>|--issue <n>");
         const { config, gh } = ctx();
-        const body = envelope.latestReport(gh.issueItems(Number(n)), config);
-        let next = text;
-        const added = extractProposals(body).filter((p) => {
-          const out = addEntry(next, p.section, p.entry);
-          next = out.text;
-          return out.added;
-        });
+        const { text: next, added } = collectProposals(text, envelope.latestReport(gh.issueItems(Number(n)), config));
         if (added.length) fs.writeFileSync(file, next);
         console.log(added.length ? `added ${added.length} to ${rel}${isTracked(root, rel) ? "; land it in a PR" : ""}` : "nothing new to add");
         return process.exit(checkMemory(next).length ? 1 : 0);

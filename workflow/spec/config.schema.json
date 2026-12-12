@@ -97,6 +97,51 @@
       },
       "x-apm-scope": "repo"
     },
+    "checks": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      },
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]*$"
+      },
+      "x-apm-scope": "repo",
+      "description": "the repository's own checks, name to one plain command (for example typecheck: go vet ./...); the implementer runs them and its policy pre-allows them",
+      "default": {}
+    },
+    "verification": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1
+          },
+          "artifact": {
+            "type": "string",
+            "minLength": 1
+          },
+          "command": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "paths",
+          "artifact",
+          "command"
+        ]
+      },
+      "x-apm-scope": "repo",
+      "description": "what a change under some paths must show: the artifact the PR body carries and the one plain command that makes it (for example paths client/** and artifact Before/After screenshots from npm run screenshots); the verifier reads it, the implementer runs the command, and the broker treats it as a test",
+      "default": []
+    },
     "designSkills": {
       "type": "object",
       "properties": {
@@ -217,6 +262,21 @@
               "focus": "accuracy against the code, commands and links that work, config that parses"
             }
           ]
+        },
+        "criticalPaths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "x-apm-scope": "repo",
+          "description": "globs whose change needs at least one reviewer in the plan",
+          "default": [
+            "workflow/lib/engine/**",
+            "workflow/lib/permissions.mjs",
+            "workflow/lib/rules.mjs",
+            "shared/config-schema.mjs"
+          ]
         }
       },
       "x-apm-scope": "any"
@@ -301,7 +361,6 @@
               "planner",
               "verifier",
               "reviewer",
-              "lander",
               "setup"
             ]
           },
@@ -320,6 +379,19 @@
           "minimum": 1,
           "default": 5
         },
+        "maxOpenIssues": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "issues that may hold a bound implementer (running or standby) at once; null means twice the implementer cap",
+          "default": null
+        },
         "capacity": {
           "type": "object",
           "additionalProperties": {
@@ -332,7 +404,6 @@
               "planner",
               "verifier",
               "reviewer",
-              "lander",
               "setup"
             ]
           },
@@ -518,7 +589,6 @@
                 "verifier",
                 "reviewer",
                 "planner",
-                "lander",
                 "setup"
               ]
             }
@@ -639,7 +709,6 @@
                       "verifier",
                       "reviewer",
                       "planner",
-                      "lander",
                       "setup"
                     ]
                   }
@@ -790,13 +859,12 @@
               "implementer",
               "setup",
               "verifier",
-              "lander",
               "reviewer",
               "planner",
               "overseer"
             ]
           },
-          "description": "ordered rules per role, first match wins; a later layer's rules come first and the kit's defaults last (docs/architecture-v2/07-permissions-design.md)",
+          "description": "ordered rules per role, first match wins; a later layer's rules come first and the kit's defaults last (workflow/spec/permissions.md)",
           "default": {}
         },
         "askTimeout": {
@@ -822,8 +890,17 @@
               "type": "null"
             }
           ],
-          "description": "fail a run whose permission request waited this long, so a stalled run does not hold its slot overnight (null = wait for ever)",
+          "description": "notify a second time about a permission request that waited this long; the run keeps waiting (null = no second notification)",
           "default": "60m"
+        },
+        "readable": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "absolute directories (or ~/…) every role may read, as it reads its worktree; never written or run from; credential directories stay denied (workflow/spec/permissions.md)",
+          "default": []
         },
         "policies": {
           "type": "object",
@@ -838,7 +915,6 @@
                 "push",
                 "gh-read",
                 "gh-write",
-                "merge",
                 "state",
                 "primary",
                 "install",
@@ -852,26 +928,12 @@
               "read",
               "review",
               "implement",
-              "land",
+              "setup",
               "overseer"
             ]
           },
           "description": "replace a role policy's capability list (workflow/spec/permissions.md)",
           "default": {}
-        },
-        "agentCreation": {
-          "type": "object",
-          "properties": {
-            "requireApprovalFor": {
-              "enum": [
-                "non-new-task",
-                "all"
-              ],
-              "description": "non-new-task: initial new-task dispatch auto-creates while replacements/retries/overseer/subagents require maintainer approval; all: every new agent creation waits for maintainer approval",
-              "default": "non-new-task"
-            }
-          },
-          "x-apm-scope": "policy"
         }
       },
       "x-apm-scope": "policy"

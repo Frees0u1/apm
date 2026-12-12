@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 // Every GitHub call goes through the gh CLI from PATH, run inside the repository so {owner}/{repo} resolve.
 // Identity is whatever gh is signed in as (or GH_TOKEN, e.g. from the app-identity wrappers). `env` replaces the
 // environment gh runs with (the engine's publisher passes the App's GH_TOKEN, engine/publisher.mjs).
-function formatGhError(args, err) {
+export function formatGhError(args, err) {
   const code = err?.status ?? err?.code ?? "unknown";
   const sub = args.slice(0, 2).filter((a) => !a.startsWith("-")).join(" ") || "gh";
   const raw = String(err?.stderr || err?.message || err || "");
@@ -28,7 +28,7 @@ export function makeGh(root, { env } = {}) {
   const json = (...args) => JSON.parse(gh(...args) || "null");
   // REST lists across pages; --slurp wraps each page in an outer array.
   const list = (path) => (json("api", path, "--paginate", "--slurp") || []).flat();
-  const item = (c, at = c.created_at) => ({ body: c.body || "", at, login: c.user?.login || "", bot: c.user?.type === "Bot" });
+  const item = (c, at = c.created_at) => ({ body: c.body || "", at, login: c.user?.login || "", bot: c.user?.type === "Bot", ...(c.html_url ? { url: c.html_url } : {}) });
   const issueItems = (n) => list(`repos/{owner}/{repo}/issues/${n}/comments?per_page=100`).map((c) => item(c));
   const prItems = (n) => [
     ...issueItems(n),

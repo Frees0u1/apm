@@ -4,7 +4,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { execFileSync } from "node:child_process";
 import { parseConfig, resolveMaintainers } from "../workflow/lib/config.mjs";
 import { atLeast, evaluateSkills, parseVersion } from "../workflow/lib/doctor.mjs";
 import { CLI_COMMANDS, lintAll, lintText } from "../workflow/lib/lint.mjs";
@@ -13,7 +12,7 @@ import { marker } from "../workflow/lib/protocol.mjs";
 import { expandCommand, resolveProvider } from "../workflow/lib/providers.mjs";
 import { jobPath, renderCron, renderLaunchd, renderSystemd, unitName } from "../workflow/lib/schedule.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
-import { isBuried, isUnanswered, prSignal, scan, summarize } from "../workflow/lib/status.mjs";
+import { formatSummary, isBuried, isUnanswered, needsUser, prSignal, summarize } from "../workflow/lib/status.mjs";
 
 const template = fs.readFileSync(path.join(skills.PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8");
 const config = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -144,6 +143,46 @@ test("a PR still labeled Working (CI gate running) is not awaiting the maintaine
   assert.deepEqual(sum.toAct.map((a) => a.number), [32]);
 });
 
+test("status: an issue that waits on an open decision is listed under it, not as revise, Blocked or Unanswered (#573)", () => {
+  const blocked = [{ number: 12, title: "t", signal: { action: "revise", at: "t" }, reply: null, buried: true }, { number: 13, title: "u", signal: null, reply: null, buried: false }];
+  const s = scanOf({ blocked, unanswered: [{ number: 12, title: "t", at: "2026-01-01T00:00:00Z" }, { number: 14, title: "v", at: "2026-01-01T00:00:00Z" }] });
+  const before = summarize(s);
+  assert.deepEqual(before.toAct.map((a) => a.number), [12]);
+  assert.deepEqual(before.blocked.map((b) => b.number), [13]);
+  assert.ok(needsUser(before));
+  const ask = { id: "d-7", kind: "ask", question: "Rename or\nkeep an alias?", maintainerOnly: true, ref: { issue: 12, pr: null }, context: { role: "implementer" } };
+  const sum = summarize(s, { decisions: [ask] });
+  assert.deepEqual(sum.toAct, []);
+  assert.deepEqual(sum.blocked.map((b) => b.number), [13]);
+  assert.deepEqual(sum.unanswered.map((u) => u.number), [14]);
+  assert.deepEqual(sum.decisions, [{ id: "d-7", kind: "ask", issue: 12, pr: null, question: "Rename or\nkeep an alias?", role: "implementer", maintainerOnly: true }]);
+  // One line, right after To act (the notification preview takes the first lines).
+  assert.deepEqual(formatSummary(sum).split("\n").slice(0, 2).map((l) => l.split(" ")[0]), ["To", "Decisions"]);
+  assert.match(formatSummary(sum), /Decisions {4}issue #12 d-7 \(ask, implementer\): Rename or keep an alias\?/);
+  // Only a maintainer-only decision waits: needsUser is true for it alone; a stalled card (the overseer's) is not.
+  const only = summarize(scanOf({ blocked: [blocked[0]] }), { decisions: [ask] });
+  assert.ok(needsUser(only));
+  assert.ok(!needsUser(summarize(scanOf(), { decisions: [{ ...ask, kind: "stalled", maintainerOnly: false }] })));
+  assert.deepEqual(summarize(s).decisions, []);
+  assert.doesNotMatch(formatSummary(summarize(s)), /Decisions/);
+});
+
+test("Your review follows the merge queue: only entries waiting on the maintainer; no entry or no record keeps the old rule", () => {
+  const prs = [30, 31, 32, 33, 34, 35, 36].map((n) => ({ number: n, issue: n - 20, signal: null, headSha: "h" }));
+  // v2: the PRs outside the queue are in `holds`; a queued one (34's stage next) is read too and waits on nobody.
+  const queue = { prs: [{ pr: 34, head: "h", stage: "next", needsYou: false }], holds: [
+    { pr: 30, head: "h", stage: "awaiting-approval", needsYou: false },
+    { pr: 31, head: "h", stage: "waiting", needsYou: false },
+    { pr: 32, head: "h", stage: "stale-approval", needsYou: false },
+    { pr: 33, head: "h", stage: "waiting", needsYou: true },
+    { pr: 35, head: "old", stage: "waiting", needsYou: false },
+    { pr: 36, head: "h", stage: "unknown", needsYou: false },
+  ] };
+  // 35: the entry is for an older head; 36: unknown judged nothing; both fall back to the earlier rule.
+  assert.deepEqual(summarize(scanOf({ prs }), { queue }).awaitingReview.map((p) => p.number), [30, 32, 33, 35, 36]);
+  assert.deepEqual(summarize(scanOf({ prs })).awaitingReview.map((p) => p.number), [30, 31, 32, 33, 34, 35, 36]);
+});
+
 test("native Status from labels and agent PRs", () => {
   assert.equal(nativeStatusFor(["Triage"], []), "Backlog");
   assert.equal(nativeStatusFor(["PendingPick"], []), "Todo");
@@ -153,6 +192,14 @@ test("native Status from labels and agent PRs", () => {
   assert.equal(nativeStatusFor([], []), null);
 });
 
+test("lint: apm-work-issue never sets Blocked itself (the engine owns the label)", () => {
+  const skill = (body) => lintText(`---\nname: apm-work-issue\ndescription: Does a thing. Use when asked.\n---\n${body}\n`, { kind: "skill", dirName: "apm-work-issue", commands: CLI_COMMANDS });
+  assert.match(skill("Then run `apm-flow issue-state <n> Blocked`.").join("\n"), /sets Blocked itself/);
+  assert.deepEqual(skill("Run `apm-flow issue-state <n> Working`. Hand back `needs-user`."), []);
+  const other = lintText("---\nname: x\ndescription: Does a thing. Use when asked.\n---\nRun `apm-flow issue-state <n> Blocked`.\n", { kind: "skill", dirName: "x", commands: CLI_COMMANDS });
+  assert.deepEqual(other, [], "only apm-work-issue is held to it");
+});
+
 test("lint: format rules, links and command references", () => {
   const ok = "---\nname: my-skill\ndescription: Does a thing. Use when asked.\n---\nRun `apm-flow doctor`. See [ref](references/a.md).\n";
   assert.deepEqual(lintText(ok, { kind: "skill", dirName: "my-skill", commands: CLI_COMMANDS }), []);
@@ -160,5 +207,10 @@ test("lint: format rules, links and command references", () => {
   const p = lintText(bad, { kind: "skill", dirName: "other", exists: () => false, commands: CLI_COMMANDS }).join("\n");
   for (const want of ["name:", "folder name", "description", "portable set: model", "stamped at install", "broken link: missing.md", "unknown command: apm-flow upgrade"]) assert.ok(p.includes(want), want);
   assert.deepEqual(lintText("no frontmatter", { kind: "skill", dirName: "x" }), ["frontmatter must start on line 1 with ---"]);
+  const withBody = (body, kind = "skill") => lintText(`---\nname: x\ndescription: Does a thing. Use when asked.\n---\n${body}\n`, { kind, dirName: "x", commands: CLI_COMMANDS });
+  assert.match(withBody("Run `npm run screenshots`.").join("\n"), /APM-repository command: npm run screenshots/);
+  assert.match(withBody("Look in `client/app.js`.", "agent").join("\n"), /APM-repository path: client\/app\.js/);
+  assert.match(withBody("client/ is the UI").join("\n"), /APM-repository path/);
+  assert.deepEqual(withBody("See https://github.com/user-attachments/x and apm-client/ and `npm ci`."), []);
   assert.deepEqual(lintAll(skills.SKILLS_SRC, skills.AGENTS_SRC, CLI_COMMANDS), []);
 });

@@ -13,7 +13,7 @@ import { pendingReviewJobs } from "../workflow/lib/engine/delivery.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
-import { adoptOrphans, enqueueJobs, fill, githubSignals, maintainerJobs, readQueue, readyFromSnapshot, stopManualWork, tick } from "../workflow/lib/engine/tick.mjs";
+import { adoptOrphans, enqueueJobs, fill, githubSignals, maintainerJobs, readQueue, readyFromSnapshot, tick } from "../workflow/lib/engine/tick.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const repoExample = fs.readFileSync(path.join(KIT_ROOT, "..", ".github", "apm.example.yml"), "utf8");
@@ -89,18 +89,18 @@ test("maintainerJobs: skips Manual issues and PRs for approve, feedback, design-
       { number: 4, title: "Manual design", body: "", labels: [{ name: "PendingDesign" }, { name: "Manual" }], items: [], complete: true },
     ],
     prs: [
-      // Linked to Manual issue #1 (approved) -> skipped
+      // Linked to Manual issue 1 (approved) -> skipped
       { number: 10, title: "PR 10", isDraft: false, headRefName: "agent/issue-1", headRefOid: SHA, baseRefName: "main", isCrossRepository: false, reviewDecision: "APPROVED", author: { login: "bot" }, labels: [{ name: "PendingReview" }], comments: [], reviewItems: [{ body: "LGTM", at: "2026-12-06T09:10:00Z", login: "alice", bot: false, approved: true, commit: SHA }], headAt: "2026-12-06T09:00:00Z", complete: true },
       // PR itself carries Manual (feedback comment) -> skipped
       { number: 11, title: "PR 11", isDraft: false, headRefName: "agent/issue-2", headRefOid: SHA, baseRefName: "main", isCrossRepository: false, reviewDecision: "", author: { login: "bot" }, labels: [{ name: "PendingReview" }, { name: "Manual" }], comments: [{ body: "Please rename foo", at: "2026-12-06T09:10:00Z", login: "alice", bot: false }], reviewItems: [], headAt: "2026-12-06T09:00:00Z", complete: true },
-      // Accepted design draft linked to Manual issue #4 -> skipped
+      // Accepted design draft linked to Manual issue 4 -> skipped
       { number: 12, title: "PR 12", isDraft: false, headRefName: "agent/issue-4", headRefOid: SHA, baseRefName: "main", isCrossRepository: false, reviewDecision: "", author: { login: "bot" }, labels: [{ name: "PendingDesign" }], comments: [{ body: "<!-- apm:design-review -->\ndraft", at: "2026-12-06T09:00:00Z", login: "bot[bot]", bot: true }], reviewItems: [], headAt: "2026-12-06T09:00:00Z", complete: true },
-      // Standalone non-manual approved PR -> still queued for lander
+      // Standalone non-manual approved PR -> no job either: an approval starts no agent, the engine merges
       { number: 13, title: "PR 13", isDraft: false, headRefName: "fix-typo", headRefOid: SHA, baseRefName: "main", isCrossRepository: false, reviewDecision: "APPROVED", author: { login: "bot" }, labels: [{ name: "PendingReview" }], comments: [], reviewItems: [{ body: "LGTM", at: "2026-12-06T09:10:00Z", login: "alice", bot: false, approved: true, commit: SHA }], headAt: "2026-12-06T09:00:00Z", complete: true },
     ],
   };
   const jobs = maintainerJobs({ config, gh: {} }, snap, []);
-  assert.deepEqual(jobs.map((j) => ({ role: j.role, pr: j.pr ?? null, issue: j.issue ?? null })), [{ role: "lander", pr: 13, issue: null }]);
+  assert.deepEqual(jobs, []);
 });
 
 test("pendingReviewJobs: skips PRs carrying Manual or linked to a Manual issue", () => {
@@ -131,7 +131,7 @@ test("admit: refuses Manual issue/PR unless --force is passed; gatherAdmitContex
   assert.ok(dPr.reasons.includes("manual: #99 is managed manually"));
 
   // Explicit --force overrides Manual.
-  const dForcedIssue = admit({ role: "implementer", issue: 42, force: true }, ctxOf({ issue: { number: 42, labels: [{ name: "Manual" }], body: "" } }));
+  const dForcedIssue = admit({ role: "implementer", issue: 42, force: true }, ctxOf({ issue: { number: 42, labels: [{ name: "Manual" }], body: "" }, plan: { ok: true } }));
   assert.equal(dForcedIssue.ok, true, dForcedIssue.reasons.join("; "));
   const dForcedPr = admit({ role: "verifier", issue: 42, pr: 99, force: true }, ctxOf({ issue: { number: 42, labels: [], body: "" }, pr: { number: 99, labels: [{ name: "Manual" }] } }));
   assert.equal(dForcedPr.ok, true, dForcedPr.reasons.join("; "));
@@ -164,7 +164,7 @@ test("stopManualWork & tick: cancels active non-forced run when Manual is added,
   const now = () => clock;
   const mem = memoryBackend();
 
-  // Start a normal running implementer on #7 and a forced running verifier on PR #70 (linked to #7).
+  // Start a normal running implementer on issue 7 and a forced running verifier on PR 70 (linked to issue 7).
   const normalHandle = await mem.create({ run: "r-normal", title: "Implementer", cwd: "/tmp/wt", prompt: "go", provider: "claude", model: "sonnet", labels: { "apm.repo": "acme/widgets", "apm.run": "r-normal" } });
   const forcedHandle = await mem.create({ run: "r-forced", title: "Verifier", cwd: "/tmp/wt", prompt: "verify", provider: "claude", model: "sonnet", labels: { "apm.repo": "acme/widgets", "apm.run": "r-forced" } });
   const r1 = runs.newRun({ run: "r-normal", repo: "acme/widgets", issue: 7, role: "implementer", backend: { ...normalHandle, kind: "memory" } }, clock);
@@ -189,7 +189,7 @@ test("stopManualWork & tick: cancels active non-forced run when Manual is added,
   };
   writeSnapshot(dir, snap);
 
-  // Also queue a non-forced job on #7 and a forced job on PR #70.
+  // Also queue a non-forced job on issue 7 and a forced job on PR 70.
   enqueueJobs(dir, [{ role: "implementer", issue: 7, phase: "revise", pr: 70 }], clock);
 
   const engine = {
@@ -207,7 +207,7 @@ test("stopManualWork & tick: cancels active non-forced run when Manual is added,
   assert.match(runs.readRun(dir, "r-normal").note, /Manual label added/);
   assert.equal(runs.readRun(dir, "r-forced").state, "running");
   assert.ok(readEvents(dir, { kind: "run.cancel" }).some((e) => e.run === "r-normal" && e.reason === "Manual label added"));
-  // Non-forced queued job on Manual #7 was refused and dropped from the queue.
+  // Non-forced queued job on Manual issue 7 was refused and dropped from the queue.
   assert.equal(readQueue(dir).length, 0);
   assert.ok(res.refused.some((r) => r.job.issue === 7 && r.reasons.some((x) => x.includes("manual: #7 is managed manually"))));
 });
@@ -233,4 +233,20 @@ test("githubSignals & fill: skips Manual items in scan() and refuses issue-only 
   const filled = await fill(engine, [{ role: "implementer", issue: 5, phase: "implement" }], snap);
   assert.equal(filled.admitted.length, 0);
   assert.ok(filled.refused.some((r) => r.job.issue === 5 && r.reasons.includes("manual: #50 is managed manually")));
+});
+
+test("maintainerJobs: one maintainer comment starts one implementer turn, whether the run that took it named the PR or only the issue (#298)", () => {
+  const SHA = "c".repeat(40);
+  const snap = {
+    defaultBranch: "main",
+    issues: [{ number: 2, title: "Normal issue", body: "", labels: [{ name: "PendingReview" }], items: [], complete: true }],
+    prs: [{ number: 11, title: "PR 11", isDraft: false, headRefName: "agent/issue-2", headRefOid: SHA, baseRefName: "main", isCrossRepository: false, reviewDecision: "", author: { login: "bot" }, labels: [{ name: "PendingReview" }], comments: [{ body: "Please rename foo", at: "2026-12-06T09:10:00Z", login: "alice", bot: false }], reviewItems: [], headAt: "2026-12-06T09:00:00Z", complete: true }],
+  };
+  const run = (ref, admitted) => ({ role: "implementer", ref, times: { admitted } });
+  assert.deepEqual(maintainerJobs({ config, gh: {} }, snap, []).map((j) => [j.phase, j.pr]), [["revise", 11]]);
+  // The resume turn was admitted on the issue alone (ref.pr null) after the comment: the feedback is taken.
+  assert.deepEqual(maintainerJobs({ config, gh: {} }, snap, [run({ issue: 2, pr: null }, "2026-12-06T09:11:00Z")]), []);
+  assert.deepEqual(maintainerJobs({ config, gh: {} }, snap, [run({ issue: 2, pr: 11 }, "2026-12-06T09:11:00Z")]), []);
+  // A run admitted before the comment did not see it.
+  assert.equal(maintainerJobs({ config, gh: {} }, snap, [run({ issue: 2, pr: null }, "2026-12-06T09:05:00Z")]).length, 1);
 });

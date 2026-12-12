@@ -42,11 +42,35 @@ intake:
 nativeStatus: false
 
 commands:
+  # The full test command. GitHub CI runs it, and the implementer runs it in its worktree before each handover (with the
+  # typecheck and related tests before each push); every other agent reads the PR's check status instead.
   test: npm test
-  # Run once in a new agent worktree, e.g. npm ci; empty means nothing.
-  setup: npm ci
-  # For a separate deploy flow; landing never runs it (workflow/spec/landing.md). Empty means none.
+  # Run once in a fresh checkout, e.g. npm ci: by a human, CI, or the implementer before its first local test run.
+  # No other agent runs it. Empty means nothing. The cache stays in the (git-ignored) .apm/ of the worktree, because a
+  # provider sandbox refuses writes to ~/.npm.
+  setup: npm ci --cache .apm/npm-cache
+  # For a separate deploy flow; the engine's merge never runs it (workflow/spec/merge.md). Empty means none.
   deploy: ""
+
+# The repository's own checks, name to one plain command (no &&, ||, ;, |, backticks, redirects or parentheses). The
+# implementer's policy pre-allows each one (a command followed by arguments too), the broker treats them as tests, and
+# the implementer runs them before each push. A name may stand in a PR body's Check cell (`typecheck: test/x.test.ts`).
+checks:
+  typecheck: npm run typecheck
+  lint: npm run lint
+  lint-skills: npm run lint:skills
+
+# What a change under some paths must show, and the one plain command that makes it. The verifier blocks a PR whose
+# diff touches `paths` and whose body lacks the `artifact` (unless it quotes the command's own failure output); the
+# implementer runs `command`, opens the result and fixes what it sees. The broker treats the command as a test.
+verification:
+  - paths: ["client/**"]
+    artifact: >-
+      labeled Before and After screenshots of the views the change affects, hosted on pr-assets. Before comes from the
+      base (`npm run screenshots -- --ref origin/main --out .apm/tmp/before`), After from the tree
+      (`npm run screenshots -- --out .apm/tmp/after`; it renders the real client in Chrome on fixture data, wide and
+      phone, light and dark; `--views tasks,reviews,apm,stats`, `--sizes`, `--themes` narrow it)
+    command: npm run screenshots
 
 # Design skills recommended for Design work: one primary that leads, and up to two secondary ones for a second
 # opinion or one aspect (motion, a platform). Recommendations, not requirements: the design agent uses those that are
@@ -84,19 +108,27 @@ review:
 #   apm-flow permissions init codex --example
 # The resulting profiles live outside the checkout.
 #
+# permissions.readable: absolute directories (or ~/...) every role may read like its worktree (cat, grep, ls, the Read,
+# Grep and Glob tools). Never written or run from; ~/.ssh, ~/.gnupg, ~/.aws, ~/.netrc, ~/.config/gh, ~/.config/apm and
+# ~/.paseo stay denied. Lists add up across the repository config and a local profile. Example (the global npm
+# root is already readable):
+# permissions:
+#   readable:
+#     - ~/src/sibling-project
+#
 # Overrides for the built-in provider adapters (agy, claude, codex, codebuddy). Placeholders: {prompt} {model} {cwd}.
 # An argument whose placeholder expands to an empty value is dropped.
 # Model tiers (suggested; copy what you want into your local profile): `apm-flow model <issue|role>` prints the
 # model an agent starts with. Built in for claude: tiers light/standard/deep = haiku/sonnet/opus, models
 # {S: standard, M: [standard, deep], L: deep, Design: deep, default: M}, efforts {M: medium, ...}, roles
-# {verifier: standard, lander: light}. Size picks the implementer model list, efforts the depth; unsized work runs
+# {verifier: standard}. Size picks the implementer model list, efforts the depth; unsized work runs
 # as M (default: M names that entry), and doctor warns when models.default is deeper than M.
 providers: {}
 #  claude:
 #    tiers: {light: haiku, standard: sonnet, deep: opus}
 #    models: {S: standard, M: standard, Explore: standard, Design: deep, default: M}
 #    efforts: {M: medium}
-#    roles: {verifier: standard, reviewer: standard, planner: deep, lander: light, setup: light}
+#    roles: {verifier: standard, reviewer: standard, planner: deep, setup: light}
 #    review: {skill: code-review, command: [claude, -p, "--model={model}", "Review {base}...{head}, files {files}, focus {focus}"]}
 #  codex: {}        # list a provider here to make it a reviewer too
 

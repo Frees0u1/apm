@@ -63,3 +63,14 @@ export function extractProposals(text) {
   }
   return out;
 }
+
+// Adds every lesson a verifier report proposes (extractProposals) to the memory text. Returns { text, added }.
+export function collectProposals(text, report) {
+  let next = text;
+  const added = extractProposals(report).filter((p) => {
+    const out = addEntry(next, p.section, p.entry);
+    next = out.text;
+    return out.added;
+  });
+  return { text: next, added };
+}

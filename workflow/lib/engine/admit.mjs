@@ -1,28 +1,35 @@
-// admit(job): every gate a run passes before it starts, in one place (03 section 3.3). The engine and `apm-flow admit`
-// both call it, so the cap, pauses, holds and provider choice cannot disagree between start paths (root cause R1).
+// admit(job): every gate a run passes before it starts, in one place. The engine and `apm-flow admit`
+// both call it, so the cap, pauses, holds and provider choice cannot disagree between start paths.
 //
 // admit() itself is pure: everything it looks at comes in `ctx`, which gatherAdmitContext() reads from the run
-// registry, the config v2 runtime layer (pauses, holds, deferrals) and the effective config (capacity, providers and
+// registry, the config runtime layer (pauses, holds, deferrals) and the effective config (capacity, providers and
 // models per role). It returns
-//   { ok, provider, model, thinking, permission, reasons[], notes[], paseo, job }
-// where reasons[] lists every gate that refused (all of them, not just the first) and notes[] what the caller should
-// know without refusing (a fallback provider, a thinking level mapped down).
-import { hasManualLabel, issueFromBranch, modelChoice, modelForRole, effortForRole } from "../protocol.mjs";
+//   { ok, provider, model, thinking, permission, reasons[], selfClearing, notes[], paseo, job }
+// where reasons[] lists every gate that refused (all of them, not just the first), selfClearing says every one of them
+// clears by itself (a quota refusal, a pause that is the engine's quota pause or has an end time) and notes[] what the
+// caller should know without refusing (a fallback provider, a thinking level mapped down).
+import { ignore } from "../../../shared/ignore.mjs";
+import { hasManualLabel, issueDependencies, issueFromBranch, modelChoice, modelForRole, effortForRole } from "../protocol.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
 import { resolveProvider, roleProviders, parseTarget } from "../providers.mjs";
 import { conditionMet } from "../config/runtime.mjs";
 import { toPaseo } from "./models.mjs";
 import { activeByRole, listRuns, ownsTarget, refOf, ROLE_PHASE, RUN_ROLES } from "./runs.mjs";
+import { activeBindings, listBindings } from "./implementers.mjs";
+import { isSplit, planState } from "../plan.mjs";
 
 // Concurrent runs per role: dispatch.capacity.<role> from the effective config; without it the implementer cap is
 // dispatch.maxImplementers and the other roles take these kit defaults.
-export const DEFAULT_CAPACITY = { planner: 2, verifier: 3, reviewer: 4, lander: 1, setup: 1 };
+export const DEFAULT_CAPACITY = { planner: 2, verifier: 3, reviewer: 4, setup: 1 };
 // The roles that start work on an issue (dependencies, deferrals and no-new-work drain apply to them).
 const STARTS_WORK = ["implementer", "planner"];
-// A new-issue start (not a revise, PR-attached run, or continuation of in-flight work).
-export const isNewWork = (job) => STARTS_WORK.includes(job.role) && job.phase !== "revise" && !job.pr && !job.continuation;
+// A new-issue start (not a turn of a bound implementer, a PR-attached run, or a continuation of in-flight work).
+export const isNewWork = (job) => STARTS_WORK.includes(job.role) && (job.phase ?? ROLE_PHASE[job.role]) === ROLE_PHASE[job.role] && !job.pr && !job.continuation && !job.turn;
 
+// Capacity counts runs only: for implementers, the ones running a turn. A bound implementer waiting for its next turn
+// takes no slot; dispatch.maxOpenIssues bounds how many issues hold a binding (default twice the implementer cap).
 export const capacityFor = (config, role) => config.dispatch?.capacity?.[role] ?? (role === "implementer" ? config.dispatch?.maxImplementers ?? 5 : DEFAULT_CAPACITY[role] ?? 1);
+export const maxOpenIssuesFor = (config) => config.dispatch?.maxOpenIssues ?? 2 * capacityFor(config, "implementer");
 
 // Checks the job's shape. Returns the problems (usage errors), empty when fine.
 export function jobProblems(job) {
@@ -31,48 +38,52 @@ export function jobProblems(job) {
   if (job.issue != null && !(job.issue > 0)) p.push("issue: a number");
   if (job.pr != null && !(job.pr > 0)) p.push("pr: a number");
   if (!job.issue && !job.pr && job.role !== "setup") p.push("an issue or a PR is required");
-  if (["lander", "verifier", "reviewer"].includes(job.role) && !job.pr) p.push(`the ${job.role} works on a PR: pr is required`);
+  if (["verifier", "reviewer"].includes(job.role) && !job.pr) p.push(`the ${job.role} works on a PR: pr is required`);
   return p;
 }
 
-// The issue numbers an issue body depends on (dependsPattern), without itself.
-export function dependenciesOf(body, pattern, self = null) {
-  if (!body || !pattern) return [];
-  let re;
-  try {
-    re = new RegExp(pattern, "g");
-  } catch {
-    return [];
-  }
-  return [...new Set([...String(body).matchAll(re)].map((m) => Number(m[1])).filter((n) => n > 0 && n !== self))];
-}
+// The issue numbers an issue depends on (an issue: native "blocked by" first, then its body; a string: a body), without itself.
+export const dependenciesOf = (issue, pattern, self = null) => issueDependencies(issue, pattern, self);
 
 export function admit(job, ctx) {
   const { config } = ctx;
   const reasons = [];
+  // The refusals that clear by themselves: decided from the pause records and the quota status, never from the text.
+  const clearing = [];
+  const refuse = (text, clears = false) => {
+    reasons.push(text);
+    if (clears) clearing.push(text);
+  };
   const notes = [];
   const problems = jobProblems(job);
-  if (problems.length) return { ok: false, provider: null, model: null, thinking: null, permission: null, reasons: problems, notes, paseo: null, job };
+  if (problems.length) return { ok: false, provider: null, model: null, thinking: null, permission: null, reasons: problems, selfClearing: false, notes, paseo: null, job };
   const role = job.role;
   const force = Boolean(job.force);
 
   // 1. A dispatch-wide pause (or no-new-work drain for new issue starts).
-  if (ctx.paused?.all) reasons.push(`paused: ${ctx.paused.all}`);
-  else if (ctx.paused?.noNew && isNewWork(job)) reasons.push(`paused (no new work): ${ctx.paused.noNew}`);
+  if (ctx.paused?.all) refuse(`paused: ${ctx.paused.all}`, Boolean(ctx.paused.clears?.all));
+  else if (ctx.paused?.noNew && isNewWork(job)) refuse(`paused (no new work): ${ctx.paused.noNew}`, Boolean(ctx.paused.clears?.noNew));
 
   // 2. One live run per role and target.
   const ref = refOf({ ref: { issue: job.issue ?? null, pr: job.pr ?? null } });
-  const dup = (ctx.activeRuns || []).find((r) => r.role === role && r.ref === ref && r.run !== job.resumeRun);
+  const dup = (ctx.activeRuns || []).find((r) => r.role === role && r.ref === ref && r.run !== job.resumeRun && (role !== "reviewer" || r.slot === (job.review?.slot ?? null)));
   if (dup) reasons.push(`already running: ${ref} ${role}${dup.run ? ` (run ${dup.run})` : ""}`);
 
   // 3. Capacity per role.
   const cap = ctx.capacity?.[role] ?? capacityFor(config, role);
   const busy = ctx.active?.[role] ?? 0;
   if (busy >= cap) reasons.push(`capacity: ${busy} of ${cap} ${role} slots busy`);
+  // 3b. Open issues: a new implementer binding only while fewer than dispatch.maxOpenIssues bindings are in the active
+  // queue; a binding that waits (stalled, needing the maintainer, failed, waiting for quota) takes no slot.
+  if (role === "implementer" && isNewWork(job) && ctx.bound && !ctx.bound.has(job.issue)) {
+    const open = maxOpenIssuesFor(config);
+    const busy = ctx.activeBound?.size ?? ctx.bound.size;
+    if (busy >= open) reasons.push(`open issues: ${busy} of ${open} issues hold an active implementer`);
+  }
 
   // 4. Dependencies, deferrals, holds.
   if (STARTS_WORK.includes(role) && job.issue) {
-    const deps = job.dependsOn ?? dependenciesOf(ctx.issue?.body, config.dependsPattern, job.issue);
+    const deps = job.dependsOn ?? dependenciesOf(ctx.issue, config.dependsPattern, job.issue);
     const open = ctx.openIssues ? deps.filter((n) => ctx.openIssues.has(n)) : [];
     if (open.length) reasons.push(`depends on open ${open.map((n) => `#${n}`).join(", ")}`);
     const d = ctx.deferred?.get(job.issue);
@@ -82,36 +93,49 @@ export function admit(job, ctx) {
     // Issues and PRs share one number sequence on GitHub, so a hold's number names one of them either way.
     if ([h.issue, h.pr].some((n) => n && (n === job.issue || n === job.pr))) reasons.push(`held: ${h.pr ? `PR #${h.pr}` : `#${h.issue}`} (${h.reason || "no reason"})`);
   }
+  // 4b. The plan gate (docs/architecture-v3 section 4): a new implementer starts only on the issue's valid plan, and
+  // never on a tracker (a plan of the largest size: its child issues are the work). A bound implementer's turns are
+  // not new work: its plan is frozen.
+  if (role === "implementer" && isNewWork(job)) {
+    if (!ctx.plan?.ok) reasons.push(`plan: ${ctx.plan?.reason ?? `#${job.issue} has no checked plan`}`);
+    else if (ctx.plan.split) reasons.push(`plan: #${job.issue} is planned ${ctx.plan.size}, a tracker: its child issues are the work`);
+  }
   if (!force) {
     if (hasManualLabel(ctx.issue)) reasons.push(`manual: #${ctx.issue.number ?? job.issue} is managed manually`);
     else if (hasManualLabel(ctx.pr)) reasons.push(`manual: #${ctx.pr.number ?? job.pr} is managed manually`);
   }
 
   // 5. Provider policy and availability: a provider pause (a rate-limit cooldown is one), and quota when the caller
-  // passes providerStatus. A named provider must be one the role allows (unless forced) and is never swapped; without
-  // one, the first available in the role's list wins. --force ignores quota, never a pause.
-  const allowed = role === "lander" && job.escalated
-    ? [...new Set([...roleProviders(config, "implementer"), ...roleProviders(config, "lander")])]
-    : roleProviders(config, role);
-  const pauseOf = (t) => ctx.paused?.providers?.[t] ?? ctx.paused?.providers?.[parseTarget(t).provider] ?? null;
+  // passes providerStatus. A named provider must be one the role allows (unless forced, or pinned: a bound implementer
+  // keeps the model it started with, so a profile change affects new issues only) and is never swapped; without one,
+  // the first available in the role's list wins. --force ignores quota, never a pause.
+  const allowed = roleProviders(config, role);
+  // Every pause that applies to a target: its own and its base provider's. All of them show in the reason, and the
+  // target clears by itself only when every one of them does (a maintainer's untimed pause beside a quota pause holds it).
+  const pausesOf = (t) => [...new Set([t, parseTarget(t).provider])].filter((k) => ctx.paused?.providers?.[k] !== undefined);
+  const pauseOf = (t) => {
+    const keys = pausesOf(t);
+    return keys.length ? keys.map((k) => (keys.length > 1 ? `${k}: ` : "") + ctx.paused.providers[k]).join("; ") : null;
+  };
+  const pauseClears = (t) => pausesOf(t).every((k) => ctx.paused?.clears?.providers?.[k]);
   const statusOf = (t) => {
-    const status = ctx.providerStatus?.(t, { role, land: role === "lander", startWork: role === "implementer" && job.phase !== "revise" && !job.pr && !job.continuation });
+    const status = ctx.providerStatus?.(t, { role, startWork: role === "implementer" && isNewWork(job) });
     return force && !status?.hard ? { available: true } : status ?? { available: true };
   };
   let provider = null;
   if (job.provider) {
-    if (!allowed.includes(job.provider) && !force) reasons.push(`provider policy: ${job.provider} is not among ${role}'s providers (${allowed.join(", ")})`);
-    if (pauseOf(job.provider)) reasons.push(`paused: ${job.provider} (${pauseOf(job.provider)})`);
+    if (!allowed.includes(job.provider) && !force && !job.pinned) reasons.push(`provider policy: ${job.provider} is not among ${role}'s providers (${allowed.join(", ")})`);
+    if (pauseOf(job.provider)) refuse(`paused: ${job.provider} (${pauseOf(job.provider)})`, pauseClears(job.provider));
     const st = statusOf(job.provider);
-    if (!st.available) reasons.push(`quota: ${job.provider} unavailable (${st.detail})`);
+    if (!st.available) refuse(`quota: ${job.provider} unavailable (${st.detail})`, true);
     provider = job.provider;
   } else {
-    const checked = allowed.map((t) => ({ t, st: pauseOf(t) ? { available: false, detail: `paused (${pauseOf(t)})` } : statusOf(t) }));
+    const checked = allowed.map((t) => ({ t, st: pauseOf(t) ? { available: false, detail: `paused (${pauseOf(t)})`, clears: pauseClears(t) } : { ...statusOf(t), clears: true } }));
     const hit = checked.find((c) => c.st.available);
     if (hit) {
       provider = hit.t;
       if (hit !== checked[0]) notes.push(`fallback to ${hit.t}: ${checked.slice(0, checked.indexOf(hit)).map((c) => `${c.t} ${c.st.detail}`).join("; ")}`);
-    } else reasons.push(`no ${role} provider available (${checked.map((c) => `${c.t} ${c.st.detail}`).join("; ")})`);
+    } else refuse(`no ${role} provider available (${checked.map((c) => `${c.t} ${c.st.detail}`).join("; ")})`, checked.length > 0 && checked.every((c) => c.st.clears));
   }
 
   // 6. Model, thinking and permission for the chosen provider.
@@ -130,10 +154,6 @@ export function admit(job, ctx) {
         const choice = modelChoice(ctx.issue || {}, p, config.labels || [], job.effort ?? "");
         model = job.model ?? choice.model ?? "";
         thinking = choice.effort || "";
-      } else if (role === "lander" && job.escalated) {
-        const choice = modelChoice(ctx.issue || {}, p, config.labels || [], job.effort ?? "");
-        model = job.model ?? choice.model ?? "";
-        thinking = job.effort === null ? "" : (job.effort || choice.effort || "");
       } else {
         model = job.model ?? modelForRole(p, role);
         thinking = effortForRole(p, role, job.effort ?? "");
@@ -143,17 +163,18 @@ export function admit(job, ctx) {
       notes.push(...paseo.notes);
     }
   }
-  // The role's policy (with the profile's override); the mode comes from the policy compiler (03 section 3.6).
+  // The role's policy (with the profile's override); the mode comes from the policy compiler.
   const rp = rolePolicy(config, role);
-  const permission = { policy: rp.policy, caps: rp.caps, mode: modeFor(provider ? parseTarget(provider).provider : null, rp.caps) };
-  return { ok: reasons.length === 0, provider, model: model || null, thinking: thinking || null, permission, reasons, notes, paseo, job: { ...job, phase: job.phase ?? ROLE_PHASE[role] } };
+  const permission = { policy: rp.policy, caps: rp.caps, mode: modeFor(rp.caps) };
+  return { ok: reasons.length === 0, provider, model: model || null, thinking: thinking || null, permission, reasons, selfClearing: reasons.length > 0 && clearing.length === reasons.length, notes, paseo, job: { ...job, phase: job.phase ?? ROLE_PHASE[role] } };
 }
 
 // The runtime layer as admit() reads it: { paused: {all, providers}, held: [{issue, pr, reason}], deferred: Map issue ->
-// reason }. store is a ConfigStore (null: no runtime entries). A deferral whose label condition is met no longer counts
-// (#139). An unreadable runtime.json refuses everything: a pause written there must never be skipped.
+// reason }. store is a ConfigStore (null: no runtime entries). A deferral whose label condition is met no longer counts.
+// An unreadable runtime.json refuses everything: a pause written there must never be skipped.
 export function runtimeGates(store, { issue = null } = {}) {
-  const out = { paused: { all: null, noNew: null, providers: {} }, held: [], deferred: new Map() };
+  // paused.clears: for each pause, whether it clears by itself (the engine's quota pause, or one with an end time).
+  const out = { paused: { all: null, noNew: null, providers: {}, clears: { all: false, noNew: false, providers: {} } }, held: [], deferred: new Map() };
   if (!store) return out;
   let entries;
   try {
@@ -163,13 +184,20 @@ export function runtimeGates(store, { issue = null } = {}) {
     return out;
   }
   const why = (e) => `${e.reason || "no reason"}${typeof e.until === "string" ? ` until ${e.until}` : ""}, by ${e.by}`;
+  const clears = (e) => typeof e.until === "string" || (e.by === "engine" && String(e.reason || "").startsWith("quota:"));
   for (const e of entries) {
     if (e.kind === "pause" && !e.provider) {
-      if (e.noNew) out.paused.noNew ??= why(e);
-      else out.paused.all ??= why(e);
+      if (e.noNew) {
+        if (out.paused.noNew === null) [out.paused.noNew, out.paused.clears.noNew] = [why(e), clears(e)];
+      } else if (out.paused.all === null) [out.paused.all, out.paused.clears.all] = [why(e), clears(e)];
     }
-    else if (e.kind === "pause") out.paused.providers[e.provider] ??= why(e);
-    else if (e.kind === "hold") out.held.push({ issue: e.issue ?? null, pr: e.pr ?? null, reason: why(e) });
+    else if (e.kind === "pause") {
+      // Pauses of one provider stack (the engine's quota pause beside a maintainer's): all are named, and it clears only if all do.
+      const p = out.paused.providers;
+      out.paused.clears.providers[e.provider] = (p[e.provider] === undefined || out.paused.clears.providers[e.provider]) && clears(e);
+      p[e.provider] = p[e.provider] === undefined ? why(e) : `${p[e.provider]}; ${why(e)}`;
+    }
+    else if (e.kind === "hold") out.held.push({ issue: e.issue ?? null, pr: e.pr ?? null, reason: why(e), ...(e.paused ? { paused: true } : {}) });
     else if (e.kind === "defer") {
       const labels = issue?.number === e.issue ? (issue.labels || []).map((l) => (typeof l === "string" ? l : l?.name)) : [];
       if (!conditionMet(e.until, labels)) out.deferred.set(e.issue, why(e));
@@ -180,10 +208,11 @@ export function runtimeGates(store, { issue = null } = {}) {
 
 // Everything admit() needs. config is the effective config, dir the state directory (run registry), store the
 // ConfigStore (runtime layer). opts: { gh, job, now, issue,
-// openIssues, providerStatus }.
+// openIssues, providerStatus }. ctx.plan is the plan gate's input (plan.mjs planState, plus `split`) for a new
+// implementer, null otherwise.
 export function gatherAdmitContext(config, dir, { store = null, gh = null, job = {}, now = Date.now(), issue = undefined, pr = undefined, openIssues = undefined, providerStatus = null } = {}) {
   const runs = listRuns(dir);
-  const activeRuns = runs.filter(ownsTarget).map((r) => ({ role: r.role, ref: refOf(r), run: r.run }));
+  const activeRuns = runs.filter(ownsTarget).map((r) => ({ role: r.role, ref: refOf(r), run: r.run, slot: r.review?.slot ?? null }));
   const active = activeByRole(runs);
   let prObj = pr;
   if (prObj === undefined && gh && job.pr) {
@@ -204,7 +233,15 @@ export function gatherAdmitContext(config, dir, { store = null, gh = null, job =
   }
   let open = openIssues;
   if (open === undefined && gh && job.issue && STARTS_WORK.includes(job.role)) {
-    const deps = dependenciesOf(iss?.body, config.dependsPattern, job.issue);
+    // A live read (no snapshot): GitHub's native "blocked by" relation comes from its own endpoint.
+    if (iss && !Array.isArray(iss.blockedBy)) {
+      try {
+        iss = { ...iss, blockedBy: (gh.json("api", `repos/{owner}/{repo}/issues/${job.issue}/dependencies/blocked_by`) || []).map((b) => b.number) };
+      } catch (e) {
+        ignore("the blocked_by endpoint is unavailable: only the body's Depends on lines count", e);
+      }
+    }
+    const deps = dependenciesOf(iss, config.dependsPattern, job.issue);
     open = new Set();
     for (const n of deps) {
       try {
@@ -214,8 +251,23 @@ export function gatherAdmitContext(config, dir, { store = null, gh = null, job =
       }
     }
   }
+  // The plan gate's input, for a new implementer: the issue with its comments (the snapshot's items, else read live).
+  let plan = null;
+  if (job.role === "implementer" && isNewWork(job) && iss) {
+    let withItems = iss;
+    if (!Array.isArray(iss.items) && gh && job.issue) {
+      try {
+        withItems = { ...iss, number: iss.number ?? job.issue, items: gh.issueItems(job.issue) };
+      } catch (e) {
+        ignore("the issue's comments cannot be read: the plan is judged without them", e);
+      }
+    }
+    const st = planState({ ...withItems, number: withItems.number ?? job.issue }, config);
+    plan = st.ok ? { ...st, split: isSplit(st.plan, config) } : st;
+  }
   return {
-    config, now, runs, activeRuns, active,
+    config, now, runs, activeRuns, active, bound: new Set(listBindings(dir).map((b) => b.issue)),
+    activeBound: new Set(activeBindings(dir, runs).map((b) => b.issue)), plan,
     ...runtimeGates(store, { issue: iss && job.issue ? { ...iss, number: iss.number ?? job.issue } : null }),
     issue: iss ?? null, pr: prObj ?? null, openIssues: open ?? null,
     providerStatus,

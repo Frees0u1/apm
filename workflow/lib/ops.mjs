@@ -87,7 +87,7 @@ export function syncNativeStatus(config, gh, issues) {
 
 // The engine wrote Blocked only for a published failed/needs-user report of these roles; a label a person added has no
 // such run, and is left alone.
-const BLOCKING_ROLES = new Set(["implementer", "planner", "lander"]);
+const BLOCKING_ROLES = new Set(["implementer", "planner"]);
 const blockingTime = (r) => Date.parse(r.times?.published ?? r.times?.ended ?? r.times?.updated ?? "") || 0;
 
 // The runs that blocked an issue, judged from the start of the current Blocked period: the latest run that
@@ -119,6 +119,12 @@ function quotaCaused(run, now) {
     strictQuotaRejection(run.provider, run.result?.summary, at, now, run.quotaRecoveries),
   );
 }
+
+// Whether the issue's Blocked came solely from a confirmed quota-wall run (the audit restores it; no card is due).
+export const quotaBlocked = (issueRuns, now = Date.now()) => {
+  const cause = blockCause(issueRuns, now);
+  return Boolean(cause) && quotaCaused(cause, now);
+};
 
 // Restores open Blocked issues whose Blocked transition came solely from a confirmed quota-wall run. `issues`/`prs`
 // let the engine pass its snapshot after a quota probe resumes a run, instead of listing GitHub again.
@@ -272,7 +278,7 @@ export function hasRequestedReviewer(requests, login) {
 
 export const firstLine = (e) => String(e.stderr || "").trim().split("\n")[0] || "gh failed";
 
-// Restores a missing review request for the eligible first maintainer on an open PR (issue #62). `view` is
+// Restores a missing review request for the eligible first maintainer on an open PR. `view` is
 // `gh pr view --json state,isDraft,author,reviewRequests`. Uses the REST endpoint, since `gh pr edit --add-reviewer`
 // fails on some gh versions (Projects classic), and checks the response. Never throws; returns
 // { status: "present" | "requested" | "ineligible" | "skipped" | "unrecorded" | "failed", reviewer, reason }.

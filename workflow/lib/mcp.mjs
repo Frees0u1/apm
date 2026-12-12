@@ -6,9 +6,10 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { PROVIDER_IDS, providerFor } from "./providers/index.mjs";
 import { discoverRepos, inspectCheckout } from "./repos.mjs";
 
-export const MCP_PROVIDERS = ["claude", "codex", "codebuddy", "agy"];
+export const MCP_PROVIDERS = PROVIDER_IDS.filter((id) => providerFor(id).mcp);
 export const AUTH_STATES = ["none", "missing", "valid", "expired", "unknown"];
 export const INVENTORY_VERSION = 1;
 
@@ -121,7 +122,7 @@ export function stripJsonc(text) {
 export function parseJsonc(text, file = "<json>") {
   try {
     return JSON.parse(stripJsonc(text));
-  } catch (e) {
+  } catch {
     // Never echo the parser's message: some Node versions quote the input.
     throw new Error(`${file}: invalid JSON`);
   }
@@ -559,135 +560,51 @@ function firstExisting(candidates) {
   return null;
 }
 
-function readClaudeConfigs(repos, env) {
-  const entries = [];
-  const warnings = [];
-  const userFile = env.CLAUDE_CONFIG_DIR
-    ? path.join(env.CLAUDE_CONFIG_DIR, ".claude.json")
-    : path.join(homeDir(env), ".claude.json");
+// One candidate is read as is (a missing file is no entry, an unreadable one a warning); several: the first existing file.
+const pickFile = (candidates) => (candidates.length === 1 ? candidates[0] : firstExisting(candidates));
 
-  const userRes = readJsonFile(userFile);
-  if (userRes.error) {
-    warnings.push({ provider: "claude", file: userFile, repo: null, reason: userRes.error });
-  } else if (userRes.data) {
-    entries.push(...collectMapEntries(userRes.data.mcpServers, { provider: "claude", scope: "user", repo: null, repoPath: null, file: userFile }));
-    for (const repo of repos) {
-      const proj = lookupProjectEntry(userRes.data.projects, repo.path);
-      if (proj?.mcpServers) {
-        entries.push(...collectMapEntries(proj.mcpServers, { provider: "claude", scope: "local", repo: repo.slug, repoPath: repo.path, file: userFile }));
-      }
-    }
-  }
-
-  for (const repo of repos) {
-    const projFile = path.join(repo.path, ".mcp.json");
-    const res = readJsonFile(projFile);
-    if (res.error) {
-      warnings.push({ provider: "claude", file: projFile, repo: repo.slug, reason: res.error });
-    } else if (res.data) {
-      entries.push(...collectMapEntries(res.data.mcpServers, { provider: "claude", scope: "project", repo: repo.slug, repoPath: repo.path, file: projFile }));
-    }
-  }
-  return { entries, warnings };
+function readConfigFile(file, format) {
+  if (format === "toml") return readTomlFile(file);
+  return readJsonFile(file, { jsonc: format === "jsonc" });
 }
 
-function readCodexConfigs(repos, env) {
-  const entries = [];
-  const warnings = [];
-  const codexHome = env.CODEX_HOME || path.join(homeDir(env), ".codex");
-  const userFile = path.join(codexHome, "config.toml");
-
-  const userRes = readTomlFile(userFile);
-  if (userRes.error) {
-    warnings.push({ provider: "codex", file: userFile, repo: null, reason: userRes.error });
-  } else if (userRes.data) {
-    entries.push(...collectMapEntries(userRes.data.mcp_servers, { provider: "codex", scope: "user", repo: null, repoPath: null, file: userFile }));
-  }
-
-  for (const repo of repos) {
-    const projFile = path.join(repo.path, ".codex", "config.toml");
-    const res = readTomlFile(projFile);
-    if (res.error) {
-      warnings.push({ provider: "codex", file: projFile, repo: repo.slug, reason: res.error });
-    } else if (res.data) {
-      entries.push(...collectMapEntries(res.data.mcp_servers, { provider: "codex", scope: "project", repo: repo.slug, repoPath: repo.path, file: projFile }));
-    }
-  }
-  return { entries, warnings };
-}
-
-function readCodebuddyConfigs(repos, env) {
+// Reads one provider's user, local and project MCP configs, as its adapter's `mcp` facts describe them.
+function readProviderConfigs(provider, repos, env) {
+  const facts = providerFor(provider).mcp;
   const entries = [];
   const warnings = [];
   const home = homeDir(env);
-  const userFile = firstExisting([
-    path.join(home, ".codebuddy", ".mcp.json"),
-    path.join(home, ".codebuddy", "mcp.json"),
-    path.join(home, ".codebuddy.json"),
-  ]);
 
+  const userFile = pickFile(facts.userFiles(env, home));
   if (userFile) {
-    const userRes = readJsonFile(userFile, { jsonc: true });
+    const userRes = readConfigFile(userFile, facts.format);
     if (userRes.error) {
-      warnings.push({ provider: "codebuddy", file: userFile, repo: null, reason: userRes.error });
+      warnings.push({ provider, file: userFile, repo: null, reason: userRes.error });
     } else if (userRes.data) {
-      entries.push(...collectMapEntries(userRes.data.mcpServers, { provider: "codebuddy", scope: "user", repo: null, repoPath: null, file: userFile }));
-      for (const repo of repos) {
-        const proj = lookupProjectEntry(userRes.data.projects, repo.path);
-        if (proj?.mcpServers) {
-          entries.push(...collectMapEntries(proj.mcpServers, { provider: "codebuddy", scope: "local", repo: repo.slug, repoPath: repo.path, file: userFile }));
+      entries.push(...collectMapEntries(userRes.data[facts.serversKey], { provider, scope: "user", repo: null, repoPath: null, file: userFile }));
+      if (facts.localProjects) {
+        for (const repo of repos) {
+          const proj = lookupProjectEntry(userRes.data.projects, repo.path);
+          if (proj?.[facts.serversKey]) {
+            entries.push(...collectMapEntries(proj[facts.serversKey], { provider, scope: "local", repo: repo.slug, repoPath: repo.path, file: userFile }));
+          }
         }
       }
     }
   }
 
   for (const repo of repos) {
-    const projFile = firstExisting([
-      path.join(repo.path, ".mcp.json"),
-      path.join(repo.path, "mcp.json"),
-    ]);
+    const projFile = pickFile(facts.projectFiles(repo.path));
     if (!projFile) continue;
-    const res = readJsonFile(projFile, { jsonc: true });
+    const res = readConfigFile(projFile, facts.format);
     if (res.error) {
-      warnings.push({ provider: "codebuddy", file: projFile, repo: repo.slug, reason: res.error });
+      warnings.push({ provider, file: projFile, repo: repo.slug, reason: res.error });
     } else if (res.data) {
-      entries.push(...collectMapEntries(res.data.mcpServers, { provider: "codebuddy", scope: "project", repo: repo.slug, repoPath: repo.path, file: projFile }));
+      entries.push(...collectMapEntries(res.data[facts.serversKey], { provider, scope: "project", repo: repo.slug, repoPath: repo.path, file: projFile }));
     }
   }
   return { entries, warnings };
 }
-
-function readAgyConfigs(repos, env) {
-  const entries = [];
-  const warnings = [];
-  const home = homeDir(env);
-  const userFile = path.join(home, ".gemini", "config", "mcp_config.json");
-
-  const userRes = readJsonFile(userFile);
-  if (userRes.error) {
-    warnings.push({ provider: "agy", file: userFile, repo: null, reason: userRes.error });
-  } else if (userRes.data) {
-    entries.push(...collectMapEntries(userRes.data.mcpServers, { provider: "agy", scope: "user", repo: null, repoPath: null, file: userFile }));
-  }
-
-  for (const repo of repos) {
-    const projFile = path.join(repo.path, ".agents", "mcp_config.json");
-    const res = readJsonFile(projFile);
-    if (res.error) {
-      warnings.push({ provider: "agy", file: projFile, repo: repo.slug, reason: res.error });
-    } else if (res.data) {
-      entries.push(...collectMapEntries(res.data.mcpServers, { provider: "agy", scope: "project", repo: repo.slug, repoPath: repo.path, file: projFile }));
-    }
-  }
-  return { entries, warnings };
-}
-
-const PROVIDER_READERS = {
-  claude: readClaudeConfigs,
-  codex: readCodexConfigs,
-  codebuddy: readCodebuddyConfigs,
-  agy: readAgyConfigs,
-};
 
 // --- Live non-interactive probes (best-effort, injectable for tests) ---
 
@@ -711,23 +628,6 @@ export function parseClaudeMcpList(stdout) {
     }
   }
   return states;
-}
-
-function defaultClaudeProbe(cwd, env) {
-  try {
-    const out = execFileSync("claude", ["mcp", "list"], {
-      cwd: cwd || process.cwd(),
-      env,
-      encoding: "utf8",
-      timeout: PROBE_TIMEOUT_MS,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    return parseClaudeMcpList(out);
-  } catch (e) {
-    // claude mcp list may exit non-zero while still printing statuses on stdout.
-    if (e?.stdout) return parseClaudeMcpList(e.stdout);
-    return new Map();
-  }
 }
 
 export function parseCodexMcpListJson(stdout) {
@@ -754,17 +654,22 @@ export function parseCodexMcpListJson(stdout) {
   return states;
 }
 
-function defaultCodexProbe(cwd, env) {
+const PROBE_PARSERS = { "text-list": parseClaudeMcpList, "json-list": parseCodexMcpListJson };
+
+// Runs a provider's list command (its adapter's `mcp.probe`) and parses the output into a Map of server name -> state.
+function runListProbe(probe, cwd, env) {
   try {
-    const out = execFileSync("codex", ["mcp", "list", "--json"], {
+    const out = execFileSync(probe.command, probe.args, {
       cwd: cwd || process.cwd(),
       env,
       encoding: "utf8",
       timeout: PROBE_TIMEOUT_MS,
       stdio: ["ignore", "pipe", "pipe"],
     });
-    return parseCodexMcpListJson(out);
-  } catch {
+    return PROBE_PARSERS[probe.format](out);
+  } catch (e) {
+    // The list command may exit non-zero while still printing statuses on stdout.
+    if (probe.stdoutOnError && e?.stdout) return PROBE_PARSERS[probe.format](e.stdout);
     return new Map();
   }
 }
@@ -820,18 +725,20 @@ function extractTransport(raw) {
   return { transport: typeof raw.type === "string" ? raw.type : "unknown", url: null, command: null, args: [] };
 }
 
-function collectEnvAuthInfo(provider, raw) {
+function collectEnvAuthInfo(facts, raw) {
   const requiredVars = new Set();
   let hasEnvAuth = false;
   let hasEmptyAuthHeader = false;
 
-  if (provider === "codex") {
-    if (typeof raw.bearer_token_env_var === "string" && raw.bearer_token_env_var.trim()) {
+  if (facts.envAuth) {
+    const token = raw[facts.envAuth.tokenVar];
+    if (typeof token === "string" && token.trim()) {
       hasEnvAuth = true;
-      requiredVars.add(raw.bearer_token_env_var.trim());
+      requiredVars.add(token.trim());
     }
-    if (raw.env_http_headers && typeof raw.env_http_headers === "object") {
-      for (const varName of Object.values(raw.env_http_headers)) {
+    const headerVars = raw[facts.envAuth.headerVars];
+    if (headerVars && typeof headerVars === "object") {
+      for (const varName of Object.values(headerVars)) {
         if (typeof varName === "string" && varName.trim()) {
           hasEnvAuth = true;
           requiredVars.add(varName.trim());
@@ -858,6 +765,7 @@ function collectEnvAuthInfo(provider, raw) {
 
 function classifyEntry(entry, { env, probeEnabled, probes, probeCaches }) {
   const { provider, raw, name, repoPath } = entry;
+  const facts = providerFor(provider).mcp;
   const info = extractTransport(raw);
   const disabled = raw.disabled === true || raw.enabled === false;
 
@@ -872,7 +780,7 @@ function classifyEntry(entry, { env, probeEnabled, probes, probeCaches }) {
     };
   }
 
-  if (provider === "agy" && raw.authProviderType === "google_credentials") {
+  if (facts.credentialAuth && raw.authProviderType === facts.credentialAuth.authProviderType) {
     let result;
     if (!probeEnabled && !probes.adc) {
       result = { authState: "unknown", detail: "ADC probe skipped" };
@@ -893,7 +801,7 @@ function classifyEntry(entry, { env, probeEnabled, probes, probeCaches }) {
     };
   }
 
-  const envAuth = collectEnvAuthInfo(provider, raw);
+  const envAuth = collectEnvAuthInfo(facts, raw);
   if (envAuth.hasEnvAuth) {
     const missingEnv = envAuth.requiredVars.filter((v) => !env[v]);
     if (missingEnv.length > 0) {
@@ -927,85 +835,22 @@ function classifyEntry(entry, { env, probeEnabled, probes, probeCaches }) {
   }
 
   // Remote server with no static/env header: OAuth (interactive).
-  if (provider === "claude") {
-    if (probeEnabled || probes.claude) {
-      const cwdKey = repoPath || "<default>";
-      if (!probeCaches.claude.has(cwdKey)) {
-        const fn = probes.claude || defaultClaudeProbe;
-        const map = fn(repoPath || null, env);
-        probeCaches.claude.set(cwdKey, map instanceof Map ? map : new Map(Object.entries(map || {})));
-      }
-      const hit = probeCaches.claude.get(cwdKey)?.get(name);
-      if (hit && AUTH_STATES.includes(hit.authState)) {
-        return {
-          ...info,
-          authType: "oauth",
-          authState: hit.authState,
-          detail: hit.detail || `claude reports ${hit.authState}`,
-          missingEnv: [],
-          disabled,
-        };
-      }
+  const oauth = (authState, detail) => ({ ...info, authType: "oauth", authState, detail, missingEnv: [], disabled });
+  const listProbe = facts.probe;
+  if (listProbe && (probeEnabled || probes[provider])) {
+    const cwdKey = repoPath || "<default>";
+    let byDir = probeCaches.lists.get(provider);
+    if (!byDir) probeCaches.lists.set(provider, (byDir = new Map()));
+    if (!byDir.has(cwdKey)) {
+      const map = probes[provider] ? probes[provider](repoPath || null, env) : runListProbe(listProbe, repoPath, env);
+      byDir.set(cwdKey, map instanceof Map ? map : new Map(Object.entries(map || {})));
     }
-    return {
-      ...info,
-      authType: "oauth",
-      authState: "unknown",
-      detail: "live OAuth status unavailable from claude mcp list",
-      missingEnv: [],
-      disabled,
-    };
-  }
-
-  if (provider === "codex") {
-    if (probeEnabled || probes.codex) {
-      const cwdKey = repoPath || "<default>";
-      if (!probeCaches.codex.has(cwdKey)) {
-        const fn = probes.codex || defaultCodexProbe;
-        const map = fn(repoPath || null, env);
-        probeCaches.codex.set(cwdKey, map instanceof Map ? map : new Map(Object.entries(map || {})));
-      }
-      const hit = probeCaches.codex.get(cwdKey)?.get(name);
-      if (hit && AUTH_STATES.includes(hit.authState)) {
-        return {
-          ...info,
-          authType: "oauth",
-          authState: hit.authState,
-          detail: hit.detail || `codex reports ${hit.authState}`,
-          missingEnv: [],
-          disabled,
-        };
-      }
+    const hit = byDir.get(cwdKey)?.get(name);
+    if (hit && AUTH_STATES.includes(hit.authState)) {
+      return oauth(hit.authState, hit.detail || `${provider} reports ${hit.authState}`);
     }
-    return {
-      ...info,
-      authType: "oauth",
-      authState: "unknown",
-      detail: "OAuth token lives in credential store; live status not exposed without connecting",
-      missingEnv: [],
-      disabled,
-    };
   }
-
-  if (provider === "codebuddy") {
-    return {
-      ...info,
-      authType: "oauth",
-      authState: "unknown",
-      detail: "CodeBuddy keeps live OAuth state in-session; not readable without an agent",
-      missingEnv: [],
-      disabled,
-    };
-  }
-
-  return {
-    ...info,
-    authType: "oauth",
-    authState: "unknown",
-    detail: "agy has no interactive OAuth token store for non-Google servers",
-    missingEnv: [],
-    disabled,
-  };
+  return oauth("unknown", facts.unknownDetail);
 }
 
 function serverKey(name, classified) {
@@ -1097,16 +942,13 @@ export function inventoryMcpServers({
   const allEntries = [];
   const warnings = [];
   for (const p of activeProviders) {
-    const res = PROVIDER_READERS[p](targetRepos, env);
+    const res = readProviderConfigs(p, targetRepos, env);
     allEntries.push(...res.entries);
     warnings.push(...res.warnings);
   }
 
-  const probeCaches = {
-    claude: new Map(),
-    codex: new Map(),
-    adc: null,
-  };
+  // Per-provider list-probe results by working directory, and the one ADC result.
+  const probeCaches = { lists: new Map(), adc: null };
 
   const groups = new Map();
   for (const entry of allEntries) {

@@ -7,7 +7,6 @@ import YAML from "yaml";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { pool, promote } from "../workflow/lib/ops.mjs";
 import { backlogCandidates } from "../workflow/lib/protocol.mjs";
-import { stateDir } from "../workflow/lib/state.mjs";
 import { backlogBudget } from "../workflow/lib/engine/quota.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -35,7 +34,7 @@ test("backlog: eligibility is labels, body and lists only", () => {
   const got = backlogCandidates(issues, opts(issues, { skip: new Set([3]), linked: new Set([4]) }));
   assert.deepEqual(got.map((c) => [c.issue.number, c.plan]), [[1, false], [8, true]]);
   assert.equal(got[0].why, "Priority:P1, Bug, Size:S");
-  // The dependency is closed: #5 qualifies. Without issueTypes the untyped #6 does too. No size sorts after Size:L.
+  // The dependency is closed: issue 5 qualifies. Without issueTypes the untyped issue 6 does too. No size sorts after Size:L.
   const closed = backlogCandidates(issues, opts(issues, { open: new Set([5, 6]), skip: new Set([3]), linked: new Set([4]), issueTypes: [] }));
   assert.deepEqual(closed.map((c) => c.issue.number), [1, 8, 5, 6]);
   assert.throws(() => backlogCandidates(issues, { ...opts(issues), catalog: undefined }), /label catalog/);

@@ -7,7 +7,6 @@ import test from "node:test";
 import { configHome, repoConfigDir } from "../workflow/lib/config/paths.mjs";
 import { actor, ConfigStore, grantCovers, isExpired, parseUntil, withLock } from "../workflow/lib/config/store.mjs";
 import { badge, explain, resolveConfig } from "../workflow/lib/config/resolve.mjs";
-import { validateValue } from "../shared/config-schema.mjs";
 import { conditionMet, deferredIssues, dispatchPause } from "../workflow/lib/config/runtime.mjs";
 
 const tmp = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
@@ -106,6 +105,15 @@ test("store: the lock serializes writers and a stale lock is taken over", () => 
   fs.utimesSync(path.join(dir, ".lock"), old, old);
   assert.equal(withLock(dir, () => 42), 42);
   assert.equal(fs.existsSync(path.join(dir, ".lock")), false);
+});
+
+test("resolve: permissions.readable is additive across the repository config and a local profile",() => {
+  const { store } = setup({ example: "maintainers: [alice]\npermissions:\n  readable: [/opt/a, /opt/b]\nlabels: []\n" });
+  store.writeProfileText("mine", "permissions:\n  readable: [/opt/b, ~/c]\n", { by: "alice" });
+  store.use("mine", "alice");
+  const r = resolveConfig(store, { runtime: false });
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.config.permissions.readable, ["/opt/a", "/opt/b", "~/c"]);
 });
 
 test("resolve: kit -> repo -> local profile -> runtime, with a source per value; a template is never a layer", () => {

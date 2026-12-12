@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { blockedCheck, checksCheck, runDoctor } from "../workflow/lib/doctor.mjs";
+import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
+import { useLocalProfile } from "./profile-helper.mjs";
+
+const wf = (...runs) => ({ file: ".github/workflows/ci.yml", text: `jobs:\n  t:\n    steps:\n${runs.map((r) => `      - run: ${JSON.stringify(r)}\n`).join("")}` });
+const found = (c) => (c === "missing" ? "" : `/bin/${c}`);
+const opts = (workflows, over = {}) => ({ root: "/repo", which: found, exists: () => true, workflows, ...over });
+const byId = (results, id) => results.find((r) => r.id === id);
+
+test("checksCheck: a program that does not resolve is a warning naming the check", () => {
+  const r = checksCheck({ typecheck: "tsc --noEmit", lint: "missing run", build: "FOO=1 ./gradlew test" }, opts([wf("tsc --noEmit", "missing run", "FOO=1 ./gradlew test")], { exists: () => false }));
+  const res = byId(r, "checks.resolve");
+  assert.equal(res.ok, false);
+  assert.equal(res.level, "warn");
+  assert.match(res.detail, /lint, build/);
+  assert.doesNotMatch(res.detail, /typecheck/);
+  assert.equal(byId(r, "checks.ci").ok, true);
+});
+
+test("checksCheck: a check no workflow step runs is a warning, also with no workflow at all", () => {
+  const some = checksCheck({ typecheck: "tsc", lint: "eslint ." }, opts([wf("tsc")]));
+  const ci = byId(some, "checks.ci");
+  assert.equal(ci.ok, false);
+  assert.equal(ci.level, "warn");
+  assert.match(ci.detail, /lint/);
+  assert.doesNotMatch(ci.detail, /typecheck/);
+  const none = byId(checksCheck({ lint: "eslint ." }, opts([])), "checks.ci");
+  assert.equal(none.ok, false);
+  assert.match(none.detail, /no workflow file/);
+  const bad = byId(checksCheck({ lint: "eslint ." }, opts([{ file: ".github/workflows/x.yml", text: "jobs: [unclosed" }])), "checks.ci");
+  assert.equal(bad.ok, false);
+  assert.match(bad.detail, /could not parse \.github\/workflows\/x\.yml/);
+});
+
+test("checksCheck: ok for single lines, multi-line blocks, && chains and extra arguments; nothing without checks", () => {
+  const checks = { a: "npm run typecheck", b: "npm run lint", c: "npm test" };
+  const workflows = [{ file: ".github/workflows/ci.yml", text: "jobs:\n  t:\n    steps:\n      - run: npm run typecheck\n      - run: |\n          echo hi\n          npm run lint -- --max-warnings 0\n      - run: cd x && npm test\n" }];
+  const r = checksCheck(checks, opts(workflows));
+  assert.deepEqual(r.map((x) => [x.id, x.ok]), [["checks.resolve", true], ["checks.ci", true]]);
+  assert.deepEqual(checksCheck({}, opts([])), []);
+  assert.deepEqual(checksCheck(undefined, opts([])), []);
+  // A longer command is not a match: `npm run lint:skills` does not run `npm run lint`.
+  assert.equal(byId(checksCheck({ b: "npm run lint" }, opts([wf("npm run lint:skills")])), "checks.ci").ok, false);
+});
+
+test("runDoctor includes the checks results, using the injected probe", () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-doctor-checks-"));
+  spawnSync("git", ["init", "-q"], { cwd: repo });
+  spawnSync("git", ["remote", "add", "origin", "https://github.com/octo/repo.git"], { cwd: repo });
+  fs.mkdirSync(path.join(repo, ".github", "apm"), { recursive: true });
+  const base = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]");
+  fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), `${base}\nchecks:\n  lint: npm run lint\n`);
+  useLocalProfile(repo, { text: "dispatch:\n  provider: claude\n" });
+  const probe = {
+    run: (c) => (c === "git" ? { ok: true, out: "git version 2.45.0" } : c === "gh" ? { ok: true, out: "gh version 2.69.0" } : { ok: true, out: "1.0.0" }),
+    which: () => "/usr/local/bin/x",
+    whichAll: () => [],
+    exists: () => false,
+    read: () => null,
+    listWorkflows: () => [wf("npm run lint")],
+  };
+  const r = runDoctor({ cwd: repo, offline: true, probe });
+  assert.equal(byId(r, "checks.resolve")?.ok, true);
+  assert.equal(byId(r, "checks.ci")?.ok, true);
+  const none = runDoctor({ cwd: repo, offline: true, probe: { ...probe, listWorkflows: () => [] } });
+  assert.equal(byId(none, "checks.ci")?.ok, false);
+});
+
+test("blockedCheck lists a Blocked issue the engine has no record for, and passes when there is none (#572 AC-4)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-doctor-blocked-"));
+  try {
+    const config = { branchPrefix: "agent/issue-" };
+    const issues = (...items) => ({ ok: true, out: JSON.stringify([items.map(([number, ...labels]) => ({ number, labels: labels.map((name) => ({ name })) }))]) });
+    const probe = (list) => ({ run: (cmd, args) => (args[0] === "api" ? list : { ok: true, out: "[]" }) });
+    const store = { runtime: () => [] };
+    const found = blockedCheck(config, probe(issues([7, "Blocked"], [8, "Working"], [9, "Blocked", "Manual"])), { dir, root: "/repo", slug: "acme/widgets", store });
+    assert.equal(found.ok, false);
+    assert.equal(found.level, "warn");
+    assert.match(found.detail, /^#7 Blocked with no record/);
+    assert.doesNotMatch(found.detail, /#8|#9/);
+    assert.match(found.fix, /apm-flow decide list/);
+    assert.equal(blockedCheck(config, probe(issues([8, "Working"])), { dir, root: "/repo", slug: "acme/widgets", store }).ok, true);
+    assert.equal(blockedCheck(config, probe({ ok: false, out: "" }), { dir, root: "/repo", slug: "acme/widgets", store }).ok, true, "not checked offline or without access");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

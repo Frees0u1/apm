@@ -1,0 +1,49 @@
+// The per-repository engine snapshot (status, inbox, runs, runtime), subscribed once per repository for the whole screen:
+// Tasks cards (Start now refusal reasons, Working run lookup, Blocked engine waits), the Reviews badge and Needs you read it.
+// It shares the same cached `engine panel --json` read as EngineChip on the server (server/apm.ts).
+import { createContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import type { RepoEngineSnapshot } from "../shared/contracts";
+import { useRepoEngineSnapshot } from "./Apm";
+
+// Opens the APM panel on a repository, optionally opening a specific run's sheet (docs/design.md 9.2).
+export const OpenApmContext = createContext<(repo: string, runId?: string) => void>(() => {});
+
+export const RepoEnginesContext = createContext<Map<string, RepoEngineSnapshot>>(new Map());
+
+function RepoEngineSub({ repo, onUpdate }: { repo: string; onUpdate(repo: string, snap: RepoEngineSnapshot): void }) {
+  const snap = useRepoEngineSnapshot(repo);
+  useEffect(() => {
+    onUpdate(repo, snap);
+  }, [repo, snap.status, snap.inbox, snap.inboxError, snap.runs, snap.runtime, onUpdate]); // eslint-disable-line react-hooks/exhaustive-deps -- snap is a new object each render; its fields are listed
+  return null;
+}
+
+export function RepoEnginesProvider({ repos, children }: { repos: string[]; children: ReactNode }) {
+  const [map, setMap] = useState<Map<string, RepoEngineSnapshot>>(() => new Map());
+  const repoKey = repos.map((r) => r.toLowerCase()).join("\0");
+  // Snapshots of repositories that left the list are dropped (adjusted during render).
+  const keep = new Set(repoKey ? repoKey.split("\0") : []);
+  let stale = false;
+  for (const k of map.keys()) if (!keep.has(k)) { stale = true; break; }
+  if (stale) {
+    const next = new Map<string, RepoEngineSnapshot>();
+    for (const [k, v] of map) if (keep.has(k)) next.set(k, v);
+    setMap(next);
+  }
+  const onUpdate = useMemo(() => (repo: string, snap: RepoEngineSnapshot) => {
+    const k = repo.toLowerCase();
+    setMap((prev) => {
+      const cur = prev.get(k);
+      if (cur && cur.status === snap.status && cur.inbox === snap.inbox && cur.inboxError === snap.inboxError && cur.runs === snap.runs && cur.runtime === snap.runtime) return prev;
+      const next = new Map(prev);
+      next.set(k, snap);
+      return next;
+    });
+  }, []);
+  return (
+    <RepoEnginesContext.Provider value={map}>
+      {repos.map((r) => <RepoEngineSub key={r} repo={r} onUpdate={onUpdate} />)}
+      {children}
+    </RepoEnginesContext.Provider>
+  );
+}

@@ -1,4 +1,4 @@
-// The APM status panel's server (docs/architecture-v2/06 section 6.6, docs/design.md section 9). The plugin bundle
+// The APM status panel's server (docs/design.md section 9). The plugin bundle
 // cannot import the engine or ConfigStore (test/plugin-boundary.test.ts), so every read and write goes through the
 // board's bundled apm-flow in the repository's checkout, the same way the engine host ticks: `engine panel --json`
 // for the Status tab, `config --sources --json` for Settings, and the CLI's own commands for every write. The server
@@ -8,7 +8,8 @@
 // and passes the maintainer's gh login as --by, so the CLI records it in events.jsonl. Dependencies are injected so
 // test/apm-panel.test.ts drives it with fakes.
 import { LIVE_RUN_STATES } from "../shared/cards.ts";
-import { changeErrors, configViewSchema, panelSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
+import { ignore } from "../shared/ignore.mjs";
+import { changeErrors, configViewSchema, inboxItems, panelSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
 
 export type ApmDeps = {
   // The repository's checkout on this host, or null.
@@ -56,25 +57,28 @@ async function cliJson(deps: ApmDeps, checkout: string, args: string[]): Promise
     if (out) {
       try {
         return JSON.parse(out);
-      } catch {}
+      } catch (parseError) {
+        ignore("stdout is not JSON: fall through to the original error", parseError);
+      }
     }
     throw e;
   }
 }
 
-export function inboxCount(p: Pick<Panel, "decisions" | "permissions" | "noVerdict" | "toApprove">) {
-  return p.decisions.length + p.permissions.length + p.noVerdict.length + p.toApprove.length;
+// The chip's badge counts what Waits on you lists: one card per PR, held approved PRs included.
+export function inboxCount(p: Pick<Panel, "decisions" | "permissions" | "noVerdict" | "toApprove" | "mergeQueue">) {
+  return inboxItems(p).length;
 }
 
 // The part of a read each subscription pushes.
 export function partOf(repo: string, part: Part, r: Read, host: HostState | null, now: number) {
   const p = r.panel;
-  if (part === "inbox") return { repo, decisions: p?.decisions ?? [], permissions: p?.permissions ?? [], noVerdict: p?.noVerdict ?? [], toApprove: p?.toApprove ?? [], error: r.error } satisfies Inbox;
+  if (part === "inbox") return { repo, decisions: p?.decisions ?? [], permissions: p?.permissions ?? [], noVerdict: p?.noVerdict ?? [], toApprove: p?.toApprove ?? [], mergeQueue: p?.mergeQueue ?? null, error: r.error } satisfies Inbox;
   if (part === "runs") return { repo, runs: p?.runs ?? [], error: r.error };
   if (part === "runtime") return { repo, entries: p?.runtime ?? [], error: r.error ?? p?.runtimeError ?? null };
   const status: EngineStatus = {
     repo, at: new Date(now).toISOString(), host: host ?? (r.checkout ? { checkout: r.checkout, running: false, lastTick: null, error: null } : null), error: r.error,
-    panel: p ? { health: p.health, stale: p.stale, overseer: p.overseer, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, promotions: p.promotions ?? [] } : null,
+    panel: p ? { health: p.health, stale: p.stale, overseer: p.overseer, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, promotions: p.promotions ?? [], relays: p.relays ?? [], narrative: p.narrative ?? null, watch: p.watch, models: p.models ?? [] } : null,
     pauses: (p?.runtime ?? []).filter((e) => e.kind === "pause"),
     overrides: (p?.runtime ?? []).filter((e) => e.kind === "override"),
     openDecisions: p?.decisions.length ?? 0,
@@ -194,6 +198,7 @@ export function createApm(deps: ApmDeps) {
     permission: (repo: string, run: string, request: string, answer: "deny" | "once" | "always") => write(repo, ["engine", "permission", run, request, answer]),
     retry: (repo: string, run: string) => write(repo, ["engine", "retry", run]),
     cancel: (repo: string, run: string) => write(repo, ["engine", "cancel", run]),
+    handoff: (repo: string, run: string, to?: string) => write(repo, ["engine", "handoff", run, ...(to ? ["--to", to] : [])]),
     pause: (repo: string, { provider, pause, now, noNew, autoResumeOnQuota, reason, restartStopped, dropRuns }: { provider?: string; pause: boolean; now?: boolean; noNew?: boolean; autoResumeOnQuota?: boolean; reason?: string; restartStopped?: boolean; dropRuns?: string[] }) => {
       if (pause) {
         return write(repo, ["pause", ...(provider ? ["--provider", provider] : []), ...(now ? ["--now"] : []), ...(noNew ? ["--no-new"] : []), ...(autoResumeOnQuota === false ? ["--no-auto-resume"] : []), "--reason", reason || (now ? "stopped from the board" : noNew ? "finishing in-flight from the board" : "paused from the board")]);
@@ -204,6 +209,12 @@ export function createApm(deps: ApmDeps) {
         ...(restartStopped === false ? ["--drop-stopped"] : restartStopped === true ? ["--restart-stopped"] : []),
         ...(restartStopped !== false && dropRuns?.length ? ["--drop", dropRuns.join(",")] : []),
       ]);
+    },
+    pauseWork: (repo: string, issue: number, reason?: string) => write(repo, ["work", "pause", String(issue), ...(reason?.trim() ? ["--reason", reason.trim()] : [])]),
+    resumeWork: (repo: string, issue: number) => write(repo, ["work", "resume", String(issue)]),
+    async closeWork(repo: string, issue: number, reason: string) {
+      if (!reason.trim()) throw new Error("Closing needs a reason.");
+      return write(repo, ["work", "close", String(issue), "--reason", reason.trim()]);
     },
     release: (repo: string, id: string) => write(repo, ["runtime", "rm", id]),
     extend: (repo: string, id: string, forWhat: string) => write(repo, ["runtime", "extend", id, "--for", forWhat]),
@@ -220,7 +231,7 @@ export function createApm(deps: ApmDeps) {
       return write(repo, ["override", "add", key, JSON.stringify(value), "--for", forWhat, "--reason", reason]);
     },
     revoke: (repo: string, id: string) => write(repo, ["permissions", "revoke", id]),
-    // "Start now" on a PendingPick card (issue #191, #228): check admission first so a refusal returns the exact
+    // "Start now" on a PendingPick card: check admission first so a refusal returns the exact
     // `apm-flow admit` reasons without queueing, then queue `apm-flow start implementer <n>` and nudge the engine.
     // When `admit` refuses solely because the same implementer run is already active, return the live run's metadata
     // instead of throwing so the board can offer to open its conversation.
@@ -252,8 +263,8 @@ export function createApm(deps: ApmDeps) {
                 state = detail.run.state ?? state;
                 agentId = detail.run.backend?.agentId ?? agentId;
               }
-            } catch {
-              // Run detail unavailable; fall back to parsedRunId with null state/agentId.
+            } catch (detailError) {
+              ignore("run detail unavailable: fall back to parsedRunId with null state/agentId", detailError);
             }
           }
           changed(repo);
@@ -278,7 +289,7 @@ export function createApm(deps: ApmDeps) {
       changed(repo);
       return { ok: true as const, message: "The engine ticks within a few seconds." };
     },
-    // "Start overseer" (06 decision 3): the engine creates the overseer agent at its next tick while a decision is
+    // "Start overseer": the engine creates the overseer agent at its next tick while a decision is
     // open (workflow/lib/engine/overseer.mjs), on the profile's overseer provider and model; the board ticks it now.
     async startOverseer(repo: string) {
       await deps.checkRepo(repo);

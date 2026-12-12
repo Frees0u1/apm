@@ -34,8 +34,9 @@ jobs:
         run: node scripts/check-release.mjs pr "$BASE_SHA" "$HEAD_SHA"
       - run: npm ci
       - run: npm run typecheck
+      - run: npm run lint
       - run: npm test
-      - run: node bin/apm-flow.mjs lint
+      - run: npm run lint:skills
 
   git-install:
     if: github.event_name != 'schedule'

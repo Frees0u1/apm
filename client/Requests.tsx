@@ -4,15 +4,17 @@ import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { Icon, Markdown, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Platform, Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
 import {
   canSendRequest, confirmRequest, discardRequest, firstLineOf, MAX_IMAGES, paginate, partitionRequests, refreshRequests, requestChips, withEditedImages, withEditedWords, newRequestId, reopenRequest, requestProviders, requestsFeed, retryRequest, reviseRequest, submitRequest, SUBMITTED_PAGE_SIZE, undoRequest,
   type IssueCard, type RequestChip, type RequestImage, type RequestRow,
 } from "../shared/contracts";
 import { canAttach, ImageTarget, pickImages, readImages, Thumbnails } from "./images";
-import { Banner, Btn, GhBanner, IconButton, InlineError, msg, open, PickRow, Sheet, TABULAR, useUi, type C, type PressState } from "./kit";
+import { Banner, Btn, GhBanner, IconButton, InlineError, msg, open, PickRow, Sheet, TABULAR, useUi, type C, Press } from "./kit";
 import { cachedTone, stateFamily } from "./tint";
+import { useNow } from "./useNow";
+import { radius, space, type } from "./tokens";
 
 // The words typed and the images added (web only), kept until they are sent, so closing the sheet by accident or changing
 // the repository loses nothing. The repository is not kept: every new form starts with none selected (6.3).
@@ -63,13 +65,13 @@ export function RequestsProvider(p: {
   // `opened` counts compose() calls, so the form reloads the draft even when it is already open (Edit on a failed request).
   const [sheet, setSheet] = useState<{ open: boolean; repo: string | null; opened: number }>({ open: false, repo: null, opened: 0 });
   const sheetOpen = useRef(false);
-  sheetOpen.current = sheet.open;
+  useLayoutEffect(() => { sheetOpen.current = sheet.open; }, [sheet.open]);
   const [listOpen, setListOpen] = useState(false);
   const listOpenRef = useRef(false);
-  listOpenRef.current = listOpen;
+  useLayoutEffect(() => { listOpenRef.current = listOpen; }, [listOpen]);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const previewIdRef = useRef<string | null>(null);
-  previewIdRef.current = previewId;
+  useLayoutEffect(() => { previewIdRef.current = previewId; }, [previewId]);
   const [refreshing, setRefreshing] = useState(false);
   const refreshSeq = useRef(0);
   const [toast, setToast] = useState<Toast | null>(null);
@@ -228,18 +230,18 @@ export function RequestsProvider(p: {
     }
   };
 
-  // Sync submitted issues' live type, GitHub status and APM state whenever the Requests list opens.
-  useEffect(() => {
-    if (!listOpen) return;
+  // Opening the Requests list syncs submitted issues' live type, GitHub status and APM state.
+  const openList = () => {
+    setListOpen(true);
     void runRefresh(true);
-  }, [listOpen]); // eslint-disable-line react-hooks/exhaustive-deps -- sync on open
+  };
 
   const doRefresh = () => {
     if (!refreshing) void runRefresh(false);
   };
 
   const noProvider = sheet.open && providers.data && !providers.data.current ? NO_PROVIDER : null;
-  const ctl: Ctl = { rows, compose, openList: () => setListOpen(true), openPreview };
+  const ctl: Ctl = { rows, compose, openList, openPreview };
   return (
     <RequestsContext.Provider value={ctl}>
       {p.children}
@@ -247,7 +249,7 @@ export function RequestsProvider(p: {
         <RequestToast toast={toast} busy={busy} canChange={!!p.openAgent} onDismiss={() => setToast(null)}
           onPreview={(r) => openPreview(r.id)} onDiscard={doDiscard}
           onChange={change} onUndo={doUndo} onReopen={doReopen}
-          onEdit={(w) => { setToast(null); compose(w.repo, w.text, w.images); }} onOpenList={() => { setToast(null); setListOpen(true); }} />
+          onEdit={(w) => { setToast(null); compose(w.repo, w.text, w.images); }} onOpenList={() => { setToast(null); openList(); }} />
       ) : null}
       <ComposeSheet open={sheet.open} repo={sheet.repo} opened={sheet.opened} repos={p.repos} compact={compact} toast={toastApi}
         blocked={noProvider} signedIn={p.signedIn} loading={providers.isLoading}
@@ -325,16 +327,16 @@ function ComposeBody(p: {
       {/* Always shown, even with one configured repository: the user picks where the issue goes (6.3). */}
       <View style={{ gap: 6 }}>
         <Text style={{ fontSize: 12, fontWeight: "600", color: c.foregroundMuted }}>Repository</Text>
-        <Pressable accessibilityRole="button" aria-expanded={p.picking} onPress={() => p.onPicking(!p.picking)}
+        <Press accessibilityRole="button" aria-expanded={p.picking} onPress={() => p.onPicking(!p.picking)}
           accessibilityLabel={p.repo ? `Repository: ${p.repo}. Change` : "Repository: none selected. Choose a repository"}
           style={(s) => ({
             flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 44 : 36, paddingHorizontal: 12, borderRadius: 8,
             borderWidth: 1, borderColor: p.picking ? c.foregroundMuted : c.border,
-            backgroundColor: (s as { hovered?: boolean }).hovered || s.pressed ? c.surface2 : c.surface0,
+            backgroundColor: s.hovered || s.pressed ? c.surface2 : c.surface0,
           })}>
           <Text numberOfLines={1} style={{ flex: 1, fontSize: compact ? 16 : 14, color: p.repo ? c.foreground : c.foregroundMuted }}>{p.repo ?? "Choose a repository"}</Text>
           <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
-        </Pressable>
+        </Press>
         {p.picking ? (
           <View>
             {p.repos.map((r) => <PickRow key={r} label={r} current={r === p.repo} onPress={() => { p.onRepo(r); p.onPicking(false); input.current?.focus(); }} />)}
@@ -358,26 +360,26 @@ function ComposeBody(p: {
         <Thumbnails images={p.images} onRemove={p.onRemoveImage} />
         <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
           {canAttach ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Add images (or paste or drop them)" disabled={p.images.length >= MAX_IMAGES}
+            <Press accessibilityRole="button" accessibilityLabel="Add images (or paste or drop them)" disabled={p.images.length >= MAX_IMAGES}
               accessibilityState={{ disabled: p.images.length >= MAX_IMAGES }} onPress={() => pickImages(p.onFiles)}
-              style={(s) => ({
+              style={{
                 height: compact ? 44 : 32, width: compact ? 44 : 32, borderRadius: 8, alignItems: "center", justifyContent: "center",
-                backgroundColor: (s as { hovered?: boolean }).hovered || s.pressed ? c.surface2 : "transparent", opacity: p.images.length >= MAX_IMAGES ? 0.5 : 1,
-              })}>
+
+              }}>
               <Icon name="ImagePlus" size={16} color={c.foregroundMuted} />
-            </Pressable>
+            </Press>
           ) : null}
           <Text style={{ flex: 1, fontSize: 12, color: c.foregroundMuted }}>
             {p.repo ? "Drafted for your preview before anything is filed." : "Choose a repository to draft."}
           </Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Draft request" accessibilityState={{ disabled: !p.canSend }} disabled={!p.canSend} onPress={p.onSendNow}
-            style={({ pressed }) => ({
+          <Press accessibilityRole="button" accessibilityLabel="Draft request" accessibilityState={{ disabled: !p.canSend }} disabled={!p.canSend} onPress={p.onSendNow}
+            style={{
               height: compact ? 44 : 36, minWidth: compact ? 44 : 36, paddingHorizontal: 14, borderRadius: compact ? 22 : 8, backgroundColor: c.accent,
-              flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, opacity: !p.canSend ? 0.5 : pressed ? 0.85 : 1,
-            })}>
+              flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6,
+            }}>
             {p.loading ? <ActivityIndicator size="small" color={c.accentForeground} /> : <Icon name="ArrowUp" size={14} color={c.accentForeground} />}
             <Text style={{ fontSize: 13, fontWeight: "600", color: c.accentForeground }}>Draft</Text>
-          </Pressable>
+          </Press>
         </View>
       </View>
       </ImageTarget>
@@ -385,7 +387,7 @@ function ComposeBody(p: {
   );
 }
 
-/* ---------- Preview before filing (issue #70) ---------- */
+/* ---------- Preview before filing ---------- */
 
 function PreviewSheet(p: {
   open: boolean; row: RequestRow | null; busy: string | null; signedIn: boolean; toast: ToastApi;
@@ -493,10 +495,10 @@ function RequestToast(p: {
   const { c, compact, reduceMotion } = useUi();
   const t = p.toast;
   const button = (label: string, a11y: string, onPress: () => void, busy?: boolean) => (
-    <Pressable key={label} accessibilityRole="button" accessibilityLabel={a11y} disabled={busy} onPress={onPress}
-      style={({ pressed }) => ({ minHeight: compact ? 44 : 32, paddingHorizontal: 12, borderRadius: 6, justifyContent: "center", backgroundColor: c.surface2, opacity: busy ? 0.5 : pressed ? 0.85 : 1 })}>
+    <Press key={label} accessibilityRole="button" accessibilityLabel={a11y} disabled={busy} onPress={onPress}
+      style={{ minHeight: compact ? 44 : 32, paddingHorizontal: 12, borderRadius: 6, justifyContent: "center", backgroundColor: c.surface2 }}>
       <Text style={{ fontSize: 13, fontWeight: "600", color: c.foreground }}>{busy ? "…" : label}</Text>
-    </Pressable>
+    </Press>
   );
   let icon: ReactNode;
   let title: string;
@@ -581,27 +583,27 @@ export function RequestsIndicator() {
     const n = failed || preview || filing || drafting;
     const label = failed ? `Requests, ${failed} failed` : preview ? `Requests, ${preview} to review` : filing ? `Requests, ${filing} filing` : drafting ? `Requests, ${drafting} drafting` : "Requests";
     return (
-      <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={ctl.openList} hitSlop={2}
-        style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 6, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.85 : 1 })}>
+      <Press accessibilityRole="button" accessibilityLabel={label} onPress={ctl.openList} hitSlop={2}
+        style={{ width: 40, height: 40, borderRadius: 6, alignItems: "center", justifyContent: "center" }}>
         <Icon name={failed ? "AlertCircle" : preview ? "FileText" : "Inbox"} size={16} color={failed ? c.statusDanger : preview ? c.accent : c.foregroundMuted} />
         {n ? (
           <View style={{ position: "absolute", top: 4, right: 4, minWidth: 16, height: 16, borderRadius: 8, paddingHorizontal: 4, alignItems: "center", justifyContent: "center", backgroundColor: failed ? c.statusDanger : c.accent }}>
             <Text style={{ fontSize: 10, fontWeight: "700", color: failed ? c.surface0 : c.accentForeground, fontVariant: TABULAR }}>{n}</Text>
           </View>
         ) : null}
-      </Pressable>
+      </Press>
     );
   }
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`Requests: ${words}`} onPress={ctl.openList}
-      style={(s) => ({ height: 28, paddingHorizontal: 10, borderRadius: 14, borderWidth: 1, borderColor: preview ? c.accent : c.border, flexDirection: "row", alignItems: "center", gap: 6,
-        backgroundColor: (s as { hovered?: boolean }).hovered || s.pressed ? c.surface2 : "transparent" })}>
+    <Press accessibilityRole="button" accessibilityLabel={`Requests: ${words}`} onPress={ctl.openList}
+      style={{ height: 28, paddingHorizontal: 10, borderRadius: 14, borderWidth: 1, borderColor: preview ? c.accent : c.border, flexDirection: "row", alignItems: "center", gap: 6,
+}}>
       {failed ? <Icon name="AlertCircle" size={14} color={c.statusDanger} />
         : preview ? <Icon name="FileText" size={14} color={c.accent} />
         : filing || drafting ? <ActivityIndicator size="small" color={c.foregroundMuted} />
         : <Icon name="Inbox" size={14} color={c.foregroundMuted} />}
       <Text style={{ fontSize: 12, fontWeight: "500", color: failed ? c.statusDanger : preview ? c.accent : c.foreground, fontVariant: TABULAR }}>{words}</Text>
-    </Pressable>
+    </Press>
   );
 }
 
@@ -617,11 +619,10 @@ export function RequestFab() {
   const { c } = useUi();
   if (!ctl) return null;
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel="New request" onPress={() => ctl.compose()}
-      style={({ pressed }) => ({ position: "absolute", right: 16, bottom: 16, width: 56, height: 56, borderRadius: 28, backgroundColor: c.accent, alignItems: "center", justifyContent: "center",
-        opacity: pressed ? 0.85 : 1, shadowColor: "#000", shadowOpacity: 0.2, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 5 })}>
+    <Press accessibilityRole="button" accessibilityLabel="New request" onPress={() => ctl.compose()}
+      style={{ position: "absolute", right: 16, bottom: 16, width: 56, height: 56, borderRadius: 28, backgroundColor: c.accent, alignItems: "center", justifyContent: "center", shadowColor: "#000", shadowOpacity: 0.2, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 5 }}>
       <Icon name="Plus" size={22} color={c.accentForeground} />
-    </Pressable>
+    </Press>
   );
 }
 
@@ -635,22 +636,20 @@ function RequestsList(p: {
   onPreview(r: RequestRow): void; onDiscard(r: RequestRow): void;
   onChange(r: RequestRow): void; onCloseIssue(r: RequestRow): void; onRetry(r: RequestRow): void; onEdit(r: RequestRow): void;
 }) {
-  const [now, setNow] = useState(Date.now());
   const [submittedOpen, setSubmittedOpen] = useState(false);
   const [page, setPage] = useState(1);
   // Every time the sheet opens, unfinished items (drafting, preview, filing, failed) show first and submitted items start collapsed on page 1.
-  useEffect(() => {
+  // Adjusted during render when `open` turns true (React's "adjust state when a prop changes").
+  const [wasOpen, setWasOpen] = useState(p.open);
+  if (p.open !== wasOpen) {
+    setWasOpen(p.open);
     if (p.open) {
       setSubmittedOpen(false);
       setPage(1);
     }
-  }, [p.open]);
+  }
   const ticking = p.open && p.rows.some((r) => r.status === "drafting" || r.status === "filing");
-  useEffect(() => {
-    if (!ticking) return;
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [ticking]);
+  const now = useNow(ticking ? 1000 : null);
   return (
     <Sheet title="Requests" open={p.open} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: 16, gap: 12 }}>
       <RequestsListBody {...p} now={now} submittedOpen={submittedOpen} onToggleSubmitted={() => setSubmittedOpen((v) => !v)} page={page} onPage={setPage} />
@@ -766,16 +765,15 @@ function RequestsListBody(p: {
       {submitted.length ? (
         <View style={{ gap: 8, ...(attention.length ? { borderTopWidth: 1, borderTopColor: c.border, paddingTop: 10 } : {}) }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-            <Pressable accessibilityRole="button" accessibilityState={{ expanded: p.submittedOpen }} aria-expanded={p.submittedOpen}
+            <Press accessibilityRole="button" accessibilityState={{ expanded: p.submittedOpen }} aria-expanded={p.submittedOpen}
               accessibilityLabel={`Submitted requests, ${submitted.length}`} onPress={p.onToggleSubmitted}
-              style={(s) => ({
+              style={{
                 flex: 1, flexDirection: "row", alignItems: "center", gap: 6, minHeight: compact ? 44 : 32, paddingHorizontal: 8, borderRadius: 6,
-                backgroundColor: (s as PressState).hovered || s.pressed ? c.surface2 : "transparent",
-              })}>
+              }}>
               <Icon name={p.submittedOpen ? "ChevronDown" : "ChevronRight"} size={14} color={c.foregroundMuted} />
               <Text style={{ fontSize: 13, fontWeight: "600", color: c.foreground }}>Submitted</Text>
               <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{submitted.length}</Text>
-            </Pressable>
+            </Press>
             <IconButton icon="RefreshCw" label="Refresh submitted statuses" busy={p.refreshing} onPress={p.onRefresh} />
           </View>
           {p.submittedOpen ? (
@@ -821,23 +819,23 @@ export function IssueCardItem({ item, theme }: PluginTimelineItemProps<IssueCard
   }
   const tags = [d.type, d.state, ...d.labels.filter((l) => l !== d.state)].filter((x): x is string => !!x);
   return (
-    <Pressable accessibilityRole={d.url ? "link" : undefined} disabled={!d.url} onPress={() => d.url && open(d.url)}
-      style={({ pressed }) => ({ borderWidth: 1, borderColor: c.border, borderRadius: 8, padding: 12, gap: 6, backgroundColor: c.surface1, opacity: pressed ? 0.85 : 1 })}>
+    <Press accessibilityRole={d.url ? "link" : undefined} disabled={!d.url} dim={false} onPress={() => d.url && open(d.url)}
+      style={{ borderWidth: 1, borderColor: c.border, borderRadius: radius.card, paddingVertical: space[3], paddingHorizontal: 14, gap: space[2], backgroundColor: c.surface1 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         <Icon name={d.verb === "drafted" ? "FileText" : "CircleCheck"} size={14} color={d.verb === "drafted" ? c.accent : d.verb === "closed" ? c.foregroundMuted : c.statusSuccess} />
-        <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{verbLine(d)}</Text>
+        <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{verbLine(d)}</Text>
       </View>
-      {d.title ? <Text style={{ fontSize: 14, fontWeight: "600", color: c.foreground }}>{d.title}</Text> : null}
+      {d.title ? <Text style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: type.title.fontWeight, color: c.foreground }}>{d.title}</Text> : null}
       {tags.length ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
           {tags.map((t) => (
-            <View key={t} style={{ borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, backgroundColor: c.surface2 }}>
-              <Text style={{ fontSize: 11, fontWeight: "500", color: c.foreground }}>{t}</Text>
+            <View key={t} style={{ height: 20, justifyContent: "center", borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, paddingHorizontal: space[2], backgroundColor: c.surface2 }}>
+              <Text style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: c.foreground }}>{t}</Text>
             </View>
           ))}
         </View>
       ) : null}
-      {d.text ? <Text style={{ fontSize: 12, color: c.foregroundMuted }}>{d.text}</Text> : null}
-    </Pressable>
+      {d.text ? <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{d.text}</Text> : null}
+    </Press>
   );
 }

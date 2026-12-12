@@ -1,0 +1,944 @@
+// The engine merge (workflow/spec/merge.md, docs/architecture-v3 section 8): the gate on the current head (strict
+// approval, the verifier's verdict, green checks), the merge pinned to that head, the cleanup, and how a failed merge is
+// routed (sync-main to the bound implementer, Blocked for a stand-alone PR, back-off, a head that moved).
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
+import * as impl from "../workflow/lib/engine/implementers.mjs";
+import * as runs from "../workflow/lib/engine/runs.mjs";
+import { decide, readDecision } from "../workflow/lib/engine/decisions.mjs";
+import { duplicateOf, prLink } from "../workflow/lib/engine/link.mjs";
+import { approvalOf, formatMergeQueue, HOLDS, latestApproval, MERGE_ATTEMPTS, mergeFailure, mergeGate, mergeNow, mergeQueue, mergeStep, readMergeQueue, readMerge, readMerges, recentMerges, recordMergeQueue } from "../workflow/lib/engine/merge.mjs";
+import { applyDecision, openStallDecisions } from "../workflow/lib/engine/stalled.mjs";
+import { readStalls } from "../workflow/lib/engine/stalls.mjs";
+import { CHECKS_GRACE_MS, ciState, markHeadsSeen } from "../workflow/lib/engine/snapshot.mjs";
+import { appendEvent, readEvents } from "../workflow/lib/engine/store.mjs";
+import { ciRedEvents } from "../workflow/lib/engine/tick.mjs";
+import { compile } from "../workflow/lib/policy.mjs";
+import { userSignal } from "../workflow/lib/protocol.mjs";
+import { invariant } from "../workflow/lib/rules.mjs";
+
+const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
+const config = { ...parseConfig(template.replace("[octocat]", "[alice]")).config, root: "/repo" };
+const H = "a".repeat(40);
+const H2 = "b".repeat(40);
+const green = [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS" }];
+const approve = (commit = H, login = "alice", at = "2026-12-06T10:00:00Z") => ({ login, approved: true, changes: false, commit, at, body: "", bot: false });
+const report = (status, head = H, at = "2026-12-06T09:30:00Z") => ({
+  body: `<!-- apm:report -->\n\`\`\`apm-report\n${JSON.stringify({ v: 1, role: "verifier", issue: 12, pr: 30, status, next: status === "pass" ? "maintainer" : status === "fail" ? "implementer" : "maintainer", needs: status === "needs-user" ? "which?" : null, summary: "s", head })}\n\`\`\``,
+  at, login: "alice", bot: false,
+});
+const prOf = (extra = {}) => ({
+  number: 30, title: "Add export", isDraft: false, isCrossRepository: false, author: { login: "bot" }, headRefName: "agent/issue-12", headRefOid: H,
+  baseRefName: "main", headAt: "2026-12-06T09:00:00Z", headSeenAt: "2026-12-06T09:01:00Z", labels: [{ name: "PendingReview" }], comments: [report("pass")], reviewItems: [approve()],
+  statusCheckRollup: green, complete: true, ...extra,
+});
+const snapOf = (prs, issues = [{ number: 12, labels: [{ name: "PendingReview" }] }]) => ({ at: "2026-12-06T10:05:00Z", defaultBranch: "main", issues, prs });
+
+// A gh layer that records every call; `fail` makes `gh pr merge` throw the given error.
+function fakeGh({ fail = null, merged = true } = {}) {
+  const calls = [];
+  const states = [];
+  const comments = [];
+  const issue = { state: "open", labels: [] };
+  return {
+    calls, states, comments, issue,
+    gh: (...args) => {
+      calls.push(args.join(" "));
+      if (args[0] === "pr" && args[1] === "merge" && fail) throw Object.assign(new Error(fail), { stderr: fail });
+      return "";
+    },
+    json: (...args) => {
+      if (args[0] === "api" && /issues\/\d+$/.test(args[1])) return issue;
+      if (args[0] === "pr" && args[1] === "view") return { state: !fail && merged ? "MERGED" : "OPEN", mergeCommit: { oid: "c".repeat(40) }, baseRefName: "main", files: [{ path: "a.js" }], changedFiles: 1 };
+      return null;
+    },
+    comment: (n, body) => comments.push([n, body]),
+    setState: (n, _states, to) => states.push([n, to]),
+    issueItems: () => [],
+  };
+}
+
+function engineFor(t, gh, extra = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-merge-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let clock = Date.parse("2026-12-06T10:05:00Z");
+  const archived = [];
+  const engine = {
+    dir, repo: "acme/widgets", config, now: () => clock, mergeGh: gh, store: null, gh: null,
+    backends: { memory: { archive: async (h) => archived.push(h.agentId), archiveWorkspace: async () => {} } },
+    ...extra,
+  };
+  return { dir, engine, archived, advance: (ms) => (clock += ms) };
+}
+
+test("merge gate: strict approval of the current head, the verifier's verdict, green checks", () => {
+  const NOW = Date.parse("2026-12-06T10:05:00Z");
+  const gate = (pr, snap = snapOf([pr]), now = NOW) => mergeGate(pr, { config, snap, items: pr.comments, now });
+  assert.deepEqual(gate(prOf()), { ok: true, approval: { by: "alice", sha: H, at: "2026-12-06T10:00:00Z" }, verdict: "pass" });
+  // Strict approval: none, a stranger's, or one on an older commit does not count; a later change request takes it back.
+  assert.match(gate(prOf({ reviewItems: [] })).why, /no maintainer approval of head aaaaaaaaaaaa/);
+  assert.equal(gate(prOf({ reviewItems: [approve(H, "mallory")] })).ok, false);
+  assert.equal(gate(prOf({ reviewItems: [approve(H2)] })).ok, false, "an approval does not carry over to a new head");
+  assert.equal(gate(prOf({ reviewItems: [approve(), { login: "alice", approved: false, changes: true, commit: H, at: "2026-12-06T10:01:00Z" }] })).ok, false);
+  // A maintainer's own PR: /approve after the engine first saw the head; one before it is stale.
+  const own = (at, extra = {}) => prOf({ author: { login: "alice" }, reviewItems: [], comments: [report("pass"), { body: "/approve", at, login: "alice", bot: false }], ...extra });
+  assert.equal(approvalOf(own("2026-12-06T09:10:00Z"), config).by, "alice");
+  assert.equal(approvalOf(own("2026-12-06T08:00:00Z"), config), null);
+  // The head was committed at 10:00 but pushed (first seen) at 10:10; a /approve at 10:05 was about the previous head.
+  assert.equal(approvalOf(own("2026-12-06T10:05:00Z", { headAt: "2026-12-06T10:00:00Z", headSeenAt: "2026-12-06T10:10:30Z" }), config), null);
+  assert.equal(approvalOf(own("2026-12-06T10:05:00Z", { headSeenAt: null }), config), null, "a head the engine never saw takes no approve command");
+  // The maintainer wrote after approving (feedback, /reject, a change request): the implementer answers first.
+  const later = (item) => gate(prOf({ comments: [report("pass"), { login: "alice", bot: false, at: "2026-12-06T10:02:00Z", ...item }] }));
+  assert.match(later({ body: "one more thing: fix X" }).why, /alice wrote after approving head/);
+  assert.equal(later({ body: "/reject" }).ok, false);
+  assert.equal(later({ body: "[claude] done" }).ok, true, "an agent's text under the maintainer's login is not the maintainer's word");
+  assert.equal(later({ body: "/approve" }).ok, true);
+  // The verdict on this head: fail or a question holds it; none means the maintainer approved anyway.
+  assert.match(gate(prOf({ comments: [report("fail")] })).why, /verifier failed head/);
+  assert.match(gate(prOf({ comments: [report("needs-user")] })).why, /asked the maintainer/);
+  assert.equal(gate(prOf({ comments: [] })).verdict, "approved without a verdict");
+  assert.equal(gate(prOf({ comments: [report("fail", H2)] })).ok, true, "a verdict on another head does not count");
+  // Checks: pending waits, red holds (also cancelled, stale, action required, or a FAILURE rollup listing no red check).
+  assert.deepEqual(gate(prOf({ statusCheckRollup: [{ name: "test", status: "IN_PROGRESS", conclusion: null }] })), { ok: false, wait: true, why: "checks pending" });
+  for (const conclusion of ["FAILURE", "CANCELLED", "ACTION_REQUIRED", "STALE", "TIMED_OUT"]) {
+    assert.match(gate(prOf({ statusCheckRollup: [{ name: "test", status: "COMPLETED", conclusion }] })).why, /checks failed/, conclusion);
+  }
+  assert.equal(ciState(prOf({ statusCheckRollup: [...green, { __typename: "StatusContext", context: "ci/x", state: "ERROR" }] })), "red");
+  assert.equal(ciState(prOf({ checkState: "FAILURE" })), "red", "GitHub's rollup is red though no listed check is");
+  // No checks: a head just pushed waits for CI to register its runs; one seen without any for the grace period merges.
+  assert.deepEqual(gate(prOf({ statusCheckRollup: [], headSeenAt: "2026-12-06T10:04:00Z" })), { ok: false, wait: true, why: "no checks yet on head aaaaaaaaaaaa" });
+  assert.equal(gate(prOf({ statusCheckRollup: [], headSeenAt: null })).ok, false);
+  assert.equal(gate(prOf({ statusCheckRollup: [], headSeenAt: new Date(NOW - CHECKS_GRACE_MS).toISOString() })).ok, true);
+  // Never: a draft, a fork, another base, Blocked or Working on the PR or its issue.
+  assert.equal(gate(prOf({ isDraft: true })).ok, false);
+  assert.equal(gate(prOf({ isCrossRepository: true })).ok, false);
+  assert.match(gate(prOf({ baseRefName: "release" })).why, /targets release/);
+  assert.equal(gate(prOf(), snapOf([prOf()], [{ number: 12, labels: [{ name: "Blocked" }] }])).ok, false);
+  // Manual no longer holds: the engine merges a Manual PR under the same rules.
+  assert.equal(gate(prOf(), snapOf([prOf()], [{ number: 12, labels: [{ name: "Manual" }] }])).ok, true);
+  assert.equal(gate(prOf({ labels: [{ name: "Working" }] })).ok, false);
+});
+
+test("merge failure kinds: transient back-off, a moved head, everything else is GitHub's refusal", () => {
+  assert.equal(mergeFailure(new Error("HTTP 502: Bad Gateway")), "transient");
+  assert.equal(mergeFailure(new Error("API rate limit exceeded for installation")), "transient");
+  assert.equal(mergeFailure(new Error("Head branch was modified. Review and try the merge again.")), "moved");
+  assert.equal(mergeFailure(new Error("Pull request is not mergeable: the merge commit cannot be cleanly created.")), "refused");
+  assert.equal(mergeFailure(new Error("the head branch is not up to date with the base branch")), "refused");
+  // A PR number is not an HTTP status.
+  assert.equal(mergeFailure(new Error("Pull request acme/widgets#502 is not mergeable: the merge commit cannot be cleanly created.")), "refused");
+  assert.equal(mergeFailure(new Error("gh: Service Unavailable (HTTP 503)")), "transient");
+});
+
+test("merge step: merges the approved green head pinned to it, cleans up, retires the binding and records one merged event", async (t) => {
+  const gh = fakeGh();
+  const { dir, engine, archived } = engineFor(t, gh);
+  impl.bindAgent(dir, 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
+  const out = await mergeStep(engine, snapOf([prOf()]));
+  assert.equal(out.length, 1);
+  assert.equal(out[0].state, "merged");
+  assert.equal(out[0].approvedBy, "alice");
+  assert.ok(gh.calls.includes(`pr merge 30 --squash --match-head-commit ${H}`), gh.calls.join("\n"));
+  assert.ok(gh.calls.includes("api -X DELETE repos/{owner}/{repo}/git/refs/heads/agent/issue-12"));
+  assert.ok(gh.calls.includes("issue close 12"));
+  assert.match(gh.comments.find(([n]) => n === 12)[1], /^<!-- apm:done -->/);
+  assert.deepEqual(gh.states, [[12, null], [30, null]]);
+  assert.equal(impl.readBinding(dir, 12), null, "the binding is retired");
+  assert.deepEqual(archived, ["impl-12"]);
+  const merged = readEvents(dir, { kind: "merged" });
+  assert.equal(merged.length, 1);
+  assert.deepEqual([merged[0].pr, merged[0].issue, merged[0].sha, merged[0].files], [30, 12, "c".repeat(40), ["a.js"]]);
+  assert.deepEqual(readMerges(dir), {});
+  // Nothing again: the PR is gone from the next snapshot.
+  assert.deepEqual(await mergeStep(engine, snapOf([])), []);
+  assert.equal(readEvents(dir, { kind: "merged" }).length, 1);
+});
+
+test("merge step: pending checks wait, a red head or a missing approval never calls gh pr merge", async (t) => {
+  const gh = fakeGh();
+  const { engine } = engineFor(t, gh);
+  const pending = prOf({ statusCheckRollup: [{ name: "test", status: "QUEUED", conclusion: null }] });
+  assert.deepEqual(await mergeStep(engine, snapOf([pending])), [{ pr: 30, state: "waiting", why: "checks pending" }]);
+  assert.deepEqual(await mergeStep(engine, snapOf([prOf({ statusCheckRollup: [{ name: "test", status: "COMPLETED", conclusion: "FAILURE" }] })])), []);
+  assert.deepEqual(await mergeStep(engine, snapOf([prOf({ reviewItems: [approve(H2)] })])), []);
+  assert.deepEqual(gh.calls, []);
+  // The issue's implementer is mid-turn (it may push): the merge waits for its handover.
+  impl.bindAgent(engine.dir, 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
+  impl.beginTurn(engine.dir, 12, { run: "t1", kind: "ci-fix", head: H, events: [] }, engine.now());
+  assert.deepEqual(await mergeStep(engine, snapOf([prOf()])), [{ pr: 30, state: "waiting", why: "the implementer is in a ci-fix turn" }]);
+  assert.deepEqual(gh.calls, []);
+  // Events waiting in the implementer's inbox (a ci-fix, the maintainer's feedback): the merge waits too.
+  impl.endTurn(engine.dir, 12, "t1", "awaiting-approval", engine.now());
+  assert.equal(impl.readBinding(engine.dir, 12).turn, null);
+  impl.postEvent(engine.dir, 12, { key: "revise:x", kind: "revise", source: "maintainer", pr: 30, text: "fix X" }, engine.now());
+  assert.deepEqual(await mergeStep(engine, snapOf([prOf()])), [{ pr: 30, state: "waiting", why: "the implementer has 1 event(s) waiting (revise)" }]);
+  assert.deepEqual(gh.calls, []);
+  // No merging identity (or a dry run): the engine merges nothing.
+  assert.deepEqual(await mergeStep({ ...engine, mergeGh: null }, snapOf([prOf()])), []);
+});
+
+test("merge step: an approved head without a verdict waits while a verifier still checks it", async (t) => {
+  const gh = fakeGh();
+  const { engine } = engineFor(t, gh);
+  const pr = prOf({ comments: [] });
+  runs.createRun(engine.dir, { v: 2, run: "v1", role: "verifier", ref: { issue: 12, pr: 30 }, state: "running", targetHead: pr.headRefOid, backend: { kind: "memory", agentId: "ver" }, times: { admitted: new Date(engine.now()).toISOString() } }, engine.now());
+  const [w] = await mergeStep(engine, snapOf([pr]));
+  assert.equal(w.state, "waiting");
+  assert.match(w.why, /the verifier is still checking head/);
+  assert.deepEqual(gh.calls, []);
+  runs.transition(engine.dir, "v1", "cancelled", {}, engine.now());
+  const [m] = await mergeStep(engine, snapOf([pr]));
+  assert.equal(m.state, "merged");
+});
+
+test("merge step: GitHub's refusal goes to the bound implementer as a sync-main turn, once per head", async (t) => {
+  const raw = "GraphQL: Pull Request is not mergeable (mergePullRequest)";
+  const gh = fakeGh({ fail: raw });
+  const { dir, engine } = engineFor(t, gh);
+  impl.bindAgent(dir, 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
+  const [o] = await mergeStep(engine, snapOf([prOf()]));
+  assert.deepEqual([o.state, o.routed], ["refused", "sync-main"]);
+  const inbox = impl.readBinding(dir, 12).inbox;
+  assert.equal(inbox.length, 1);
+  assert.equal(inbox[0].kind, "sync-main");
+  assert.equal(inbox[0].head, H);
+  assert.ok(inbox[0].text.includes(raw), "GitHub's own words reach the implementer");
+  assert.equal(readMerge(dir, 30).state, "refused");
+  // The refused head is not tried again; a new head (after the sync) clears the record.
+  assert.deepEqual(await mergeStep(engine, snapOf([prOf()])), []);
+  assert.equal(gh.calls.filter((c) => c.startsWith("pr merge")).length, 1);
+  await mergeStep(engine, snapOf([prOf({ headRefOid: H2, reviewItems: [] })]));
+  assert.equal(readMerge(dir, 30), null);
+});
+
+test("merge step: a stand-alone PR GitHub refused goes to Blocked with GitHub's words", async (t) => {
+  const gh = fakeGh({ fail: "Required status check \"e2e\" is expected." });
+  const { dir, engine } = engineFor(t, gh);
+  const [o] = await mergeStep(engine, snapOf([prOf({ number: 44, headRefName: "fix-typo" })], []));
+  assert.deepEqual([o.state, o.routed], ["refused", "blocked"]);
+  assert.deepEqual(gh.states, [[44, "Blocked"]]);
+  assert.match(gh.comments[0][1], /^<!-- apm:blocked -->[\s\S]*Required status check "e2e" is expected\./);
+  assert.deepEqual(impl.listBindings(dir), []);
+});
+
+test("merge step: a refused stand-alone PR opens an ask with retry / reply / close, tagged engine-blocked; retry clears the record, reply and close do not (#571)", async (t) => {
+  const { askStep } = await import("../workflow/lib/engine/asks.mjs");
+  const { openDecisions } = await import("../workflow/lib/engine/decisions.mjs");
+  const { readDrops } = await import("../workflow/lib/engine/drop.mjs");
+  for (const choice of ["retry", "reply", "drop"]) {
+    const gh = fakeGh({ fail: "Pull request is not mergeable: merge conflict" });
+    gh.issue.labels = [{ name: "Blocked" }];
+    const posted = [];
+    gh.issueItems = () => [...gh.comments, ...posted].map(([, body]) => ({ body }));
+    const { dir, engine } = engineFor(t, gh);
+    const snap = snapOf([prOf({ number: 44, headRefName: "fix-typo" })], []);
+    await mergeStep(engine, snap);
+    assert.match(gh.comments[0][1], /<!-- apm:engine-blocked -->/);
+    const [card] = openDecisions(dir);
+    assert.deepEqual([card.kind, card.target, card.options.map((o) => o.id)], ["ask", "pr-44", ["retry", "reply", "drop"]]);
+    assert.match(card.question, /merge conflict/);
+    const queued = judge(engine, snap).holds.find((h) => h.pr === 44) ?? judge(engine, snap).prs.find((h) => h.pr === 44);
+    assert.equal(queued.decision, card.id, "the queue entry carries the card");
+    decide(dir, card.id, choice, { by: "alice", note: "n" });
+    gh.comments.length = 0;
+    assert.deepEqual(await askStep(engine, snap), []);
+    assert.equal(gh.comments[0][0], 44, "the decision is posted on the PR");
+    if (choice === "drop") {
+      assert.equal(gh.states.filter(([, s]) => s !== "Blocked").length, 0, "Blocked stays until the PR closes");
+      assert.equal(readDrops(dir).length, 1);
+    } else assert.deepEqual(gh.states.at(-1), [44, "PendingReview"]);
+    if (choice !== "drop") assert.equal(readMerge(dir, 44), null, "the refused record is cleared, so the merge is tried again");
+    else assert.equal(readMerge(dir, 44).state, "refused");
+  }
+});
+
+test("merge step: a rate limit backs off, a moved head drops the intent, a merge gh lost the reply to still finishes", async (t) => {
+  const gh = fakeGh({ fail: "HTTP 403: API rate limit exceeded" });
+  const { dir, engine, advance } = engineFor(t, gh);
+  const [o] = await mergeStep(engine, snapOf([prOf()]));
+  assert.equal(o.state, "waiting");
+  assert.equal(readMerge(dir, 30).attempts, 1);
+  advance(30_000);
+  const [w] = await mergeStep(engine, snapOf([prOf()]));
+  assert.match(w.why, /backing off until/);
+  assert.equal(gh.calls.filter((c) => c.startsWith("pr merge")).length, 1);
+  advance(60_000);
+  await mergeStep(engine, snapOf([prOf()]));
+  assert.equal(readMerge(dir, 30).attempts, 2);
+
+  const moved = fakeGh({ fail: "Head branch was modified. Review and try the merge again." });
+  const m = engineFor(t, moved);
+  const [mo] = await mergeStep(m.engine, snapOf([prOf()]));
+  assert.equal(mo.state, "moved");
+  assert.equal(readMerge(m.dir, 30), null);
+
+  const lost = fakeGh({ fail: "connection reset" });
+  lost.json = (...args) => (args[0] === "pr" ? { state: "MERGED", mergeCommit: { oid: "d".repeat(40) }, baseRefName: "main", files: [], changedFiles: 0 } : { state: "open" });
+  const l = engineFor(t, lost);
+  const [lo] = await mergeStep(l.engine, snapOf([prOf()]));
+  assert.equal(lo.state, "merged");
+  assert.equal(readEvents(l.dir, { kind: "merged" })[0].sha, "d".repeat(40));
+});
+
+test("merge step: past MERGE_ATTEMPTS the merge stalls with a stalled decision; retry starts the back-off over", async (t) => {
+  const gh = fakeGh({ fail: "HTTP 502: Bad Gateway (timeout)" });
+  const { dir, engine, advance } = engineFor(t, gh);
+  for (let i = 0; i < MERGE_ATTEMPTS; i++) {
+    await mergeStep(engine, snapOf([prOf()]));
+    advance(60 * 60_000);
+  }
+  assert.equal(readMerge(dir, 30).attempts, MERGE_ATTEMPTS);
+  assert.deepEqual(readStalls(dir).map((x) => [x.key, x.kind]), [["merge:30", "merge"]]);
+  const [id] = openStallDecisions(engine, snapOf([prOf()]));
+  const d = readDecision(dir, id);
+  assert.deepEqual([d.kind, d.target, d.facts.original, d.facts.quota], ["stalled", "pr-30", null, "not involved"]);
+  assert.match(d.options[0].effect, /merge back-off starts over/);
+  decide(dir, id, "retry", { by: "alice" });
+  applyDecision(engine, readDecision(dir, id), { authorized: true });
+  assert.deepEqual([readMerge(dir, 30).attempts, readMerge(dir, 30).until], [0, null]);
+  assert.deepEqual(readStalls(dir), []);
+  // A stall whose PR closed is cleared, and its open decision dismissed.
+  await mergeStep(engine, snapOf([prOf()]));
+  for (let i = 1; i < MERGE_ATTEMPTS; i++) {
+    advance(60 * 60_000);
+    await mergeStep(engine, snapOf([prOf()]));
+  }
+  const [again] = openStallDecisions(engine, snapOf([prOf()]));
+  openStallDecisions(engine, snapOf([]));
+  assert.deepEqual(readStalls(dir), []);
+  assert.equal(readDecision(dir, again).status, "dismissed");
+});
+
+test("apm-flow merge: the same gate on a live read; not-ready names why", async (t) => {
+  const gh = fakeGh();
+  const { engine } = engineFor(t, gh);
+  const read = {
+    json: (...args) => (args[0] === "pr"
+      ? { number: 30, state: "OPEN", isDraft: false, headRefName: "agent/issue-12", headRefOid: H, baseRefName: "main", isCrossRepository: false, author: { login: "bot" }, labels: [], commits: [{ committedDate: "2026-12-06T09:00:00Z" }], statusCheckRollup: [{ name: "test", status: "IN_PROGRESS", conclusion: "" }] }
+      : { state: "open", labels: [] }),
+    prItems: () => [approve()],
+    issueItems: () => [report("pass")],
+    defaultBranch: () => "main",
+  };
+  assert.deepEqual(await mergeNow(engine, 30, { gh, read }), { pr: 30, state: "not-ready", why: "checks pending" });
+  assert.deepEqual(gh.calls, []);
+});
+
+test("Tier 0: no agent role may merge, by gh, the merge API or apm-flow merge", () => {
+  const cmd = (line) => ({ kind: "command", cmd: line, words: line.split(" ") });
+  for (const role of ["implementer", "verifier", "planner", "reviewer", "setup", "overseer"]) {
+    assert.equal(invariant(cmd(`gh pr merge 30 --squash --match-head-commit ${H}`), role), "merge-engine-only", role);
+    assert.equal(invariant(cmd("gh api -X PUT repos/acme/widgets/pulls/30/merge"), role), "merge-engine-only", role);
+    assert.equal(invariant(cmd("apm-flow merge 30"), role), "merge-engine-only", role);
+  }
+});
+
+test("apm-flow merge: an approved PR outside the branch scheme that closes an open issue needs a verdict, as in the engine", async (t) => {
+  const gh = fakeGh();
+  const { engine } = engineFor(t, gh);
+  const read = (verdict) => ({
+    json: (...args) => (args[0] === "pr"
+      ? { number: 523, state: "OPEN", isDraft: false, headRefName: "fix/relay-say", headRefOid: H, baseRefName: "main", isCrossRepository: false, author: { login: "bot" }, labels: [], commits: [{ committedDate: "2026-12-06T09:00:00Z" }], statusCheckRollup: green, closingIssuesReferences: [{ number: 518 }] }
+      : { state: "open", labels: [] }),
+    prItems: () => [approve()],
+    issueItems: () => (verdict ? [report("pass")] : []),
+    defaultBranch: () => "main",
+  });
+  const held = await mergeNow(engine, 523, { gh, read: read(false) });
+  assert.deepEqual([held.state, /no verifier verdict/.test(held.why)], ["not-ready", true]);
+  assert.deepEqual(gh.calls.filter((c) => c.startsWith("pr merge")), []);
+});
+
+test("merge gate: another PR (even a draft) naming the issue never lifts the verdict a closing-reference PR needs", () => {
+  const NOW = Date.parse("2026-12-06T10:05:00Z");
+  const a = outsidePr();
+  const draft = prOf({ number: 600, headRefName: "agent/issue-518", isDraft: true });
+  for (const prs of [[a, draft], [a, outsidePr({ number: 524, headRefName: "fix/other" })]]) {
+    const gate = mergeGate(a, { config, snap: snapOf(prs, issues518), items: a.comments, now: NOW });
+    assert.deepEqual([gate.ok, gate.code], [false, "no-verdict"]);
+  }
+  assert.deepEqual(prLink(a, { issues: issues518, prs: [a, draft] }, config), { issue: 518, via: "closes" }, "a draft does not take the link");
+});
+
+test("apm-flow merge without an agent backend leaves the binding for the engine host to retire", async (t) => {
+  const gh = fakeGh();
+  const { dir, engine, archived } = engineFor(t, gh, { backends: {} });
+  impl.bindAgent(dir, 12, { agent: { kind: "paseo", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
+  const read = {
+    json: (...args) => (args[0] === "pr"
+      ? { number: 30, state: "OPEN", isDraft: false, headRefName: "agent/issue-12", headRefOid: H, baseRefName: "main", isCrossRepository: false, author: { login: "bot" }, labels: [], commits: [{ committedDate: "2026-12-06T09:00:00Z" }], statusCheckRollup: green }
+      : { state: "open", labels: [] }),
+    prItems: () => [approve()],
+    issueItems: () => [report("pass")],
+    defaultBranch: () => "main",
+  };
+  const o = await mergeNow(engine, 30, { gh, read });
+  assert.equal(o.state, "merged");
+  assert.deepEqual(archived, []);
+  assert.ok(impl.readBinding(dir, 12), "the binding stays until the closed-work sweep archives its session");
+  assert.match(o.leftovers.join("\n"), /left for the engine host/);
+});
+
+test("apm-flow merge: a cancelled check is red, not pending forever", async (t) => {
+  const gh = fakeGh();
+  const { engine } = engineFor(t, gh);
+  const read = {
+    json: (...args) => (args[0] === "pr"
+      ? { number: 30, state: "OPEN", isDraft: false, headRefName: "agent/issue-12", headRefOid: H, baseRefName: "main", isCrossRepository: false, author: { login: "bot" }, labels: [], commits: [], statusCheckRollup: [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "CANCELLED" }] }
+      : { state: "open", labels: [] }),
+    prItems: () => [approve()],
+    issueItems: () => [report("pass")],
+    defaultBranch: () => "main",
+  };
+  assert.match((await mergeNow(engine, 30, { gh, read })).why, /checks failed/);
+});
+
+test("ci-fix: a red head with no listed red check still sends the implementer a ci-fix", (t) => {
+  const { dir, engine } = engineFor(t, fakeGh());
+  impl.bindAgent(dir, 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
+  const out = ciRedEvents(engine, snapOf([prOf({ statusCheckRollup: green, checkState: "FAILURE" })]));
+  assert.equal(out.length, 1);
+  const [ev] = impl.readBinding(dir, 12).inbox;
+  assert.equal(ev.kind, "ci-fix");
+  assert.match(ev.text, /a check GitHub reports failed/);
+  // A cancelled check is named.
+  impl.dropStale(dir, 12, [ev.key], engine.now());
+  ciRedEvents(engine, snapOf([prOf({ statusCheckRollup: [{ __typename: "CheckRun", name: "e2e", status: "COMPLETED", conclusion: "CANCELLED", databaseId: 7 }] })]));
+  assert.match(impl.readBinding(dir, 12).inbox.at(-1).text, /\(e2e\)/);
+});
+
+test("heads seen: a head keeps the time the engine first saw it until it changes", () => {
+  const snap = (at, head) => ({ repo: "acme/widgets", at, prs: [{ number: 30, headRefOid: head }] });
+  const first = markHeadsSeen(snap("2026-12-06T10:00:00Z", H), null);
+  assert.equal(first.prs[0].headSeenAt, "2026-12-06T10:00:00Z");
+  assert.equal(markHeadsSeen(snap("2026-12-06T10:01:00Z", H), first).prs[0].headSeenAt, "2026-12-06T10:00:00Z");
+  assert.equal(markHeadsSeen(snap("2026-12-06T10:02:00Z", H2), first).prs[0].headSeenAt, "2026-12-06T10:02:00Z");
+  assert.equal(markHeadsSeen({ ...snap("2026-12-06T10:03:00Z", H), repo: "acme/other" }, first).prs[0].headSeenAt, "2026-12-06T10:03:00Z");
+});
+
+test("signals: the maintainer's feedback after an approval is a revise, not the approval", () => {
+  const opts = { maintainers: ["alice"], agents: [], headSha: H };
+  assert.equal(userSignal([approve(), { login: "alice", bot: false, at: "2026-12-06T10:02:00Z", body: "one more thing" }], opts).action, "revise");
+  assert.equal(userSignal([{ login: "alice", bot: false, at: "2026-12-06T09:58:00Z", body: "nit" }, approve()], opts).action, "approve");
+});
+
+test("Tier 0 in the providers' own rules: every role denies gh pr merge and apm-flow merge; no merge capability", () => {
+  for (const provider of ["claude", "codebuddy"]) {
+    for (const role of ["implementer", "verifier", "reviewer", "planner", "setup", "overseer"]) {
+      const { settings } = compile(config, role, provider, { worktree: "/w", repo: "/r", state: "/s", skills: "/k" });
+      for (const r of ["Bash(gh pr merge:*)", "Bash(apm-flow merge:*)"]) assert.ok(settings.permissions.deny.includes(r), `${provider} ${role} denies ${r}`);
+      assert.ok(!settings.permissions.allow.some((r) => /gh pr merge/.test(r)));
+    }
+  }
+  assert.ok(compile(config, "implementer", "agy", { worktree: "/w", repo: "/r", state: "/s", skills: "/k" }).settings.permissions.deny.includes("command(gh pr merge)"));
+  // A profile that names `merge` in a policy names an unknown capability: it compiles no allow rule for it.
+  const granted = { ...config, permissions: { ...config.permissions, policies: { implement: ["read", "merge"] } } };
+  const c = compile(granted, "implementer", "claude", { worktree: "/w", repo: "/r", state: "/s", skills: "/k" });
+  assert.match(c.problems.join("\n"), /unknown capabilities: merge/);
+  assert.ok(!c.settings?.permissions.allow.some((r) => /merge/.test(r) && !/git merge/.test(r)));
+});
+
+test("closeFinishedTracker: the last child merged closes its tracker, boxes ticked; an open sibling or a foreign parent leaves it (#298)", async () => {
+  const { closeFinishedTracker } = await import("../workflow/lib/engine/merge.mjs");
+  const tracker = "Adopt ESLint.\n\n## Children\n\n- [ ] #331 A <!-- apm:child A -->\n- [ ] #332 B <!-- apm:child B -->\n";
+  const fake = (states, parentBody = tracker) => {
+    const calls = [];
+    const issues = { 325: { state: "open", body: parentBody }, 331: { state: states[331], body: "Do A.\n\nPart of #325." }, 332: { state: states[332], body: "Do B.\n\nPart of #325.\n\nDepends on #331" }, 400: { state: "closed", body: "No parent." } };
+    return {
+      calls,
+      json: (...a) => {
+        if (a[1] === "-X") { calls.push(`patch ${a[3]} ${a[5]}`); return {}; }
+        return issues[Number(a[1].split("/").pop())];
+      },
+      gh: (...a) => calls.push(a.join(" ")),
+      comment: (n, text) => calls.push(`comment ${n} ${text.split("\n")[1]}`),
+      setState: (n, _s, v) => calls.push(`state ${n} ${v}`),
+    };
+  };
+  const done = fake({ 331: "closed", 332: "closed" });
+  assert.deepEqual(closeFinishedTracker(done, 332), [325]);
+  assert.match(done.calls[0], /^patch repos\/\{owner\}\/\{repo\}\/issues\/325 body=.*- \[x\] #331 A .*- \[x\] #332 B /s);
+  assert.deepEqual(done.calls.slice(1), ["comment 325 Every child issue is closed (#331, #332): the APM engine closes this tracker.", "issue close 325", "state 325 null"]);
+  // AC-3: the closed sibling's box is ticked, the tracker stays open.
+  const open = fake({ 331: "open", 332: "closed" });
+  assert.deepEqual(closeFinishedTracker(open, 332), []);
+  assert.equal(open.calls.length, 1);
+  assert.match(open.calls[0], /^patch .*- \[ \] #331 A .*- \[x\] #332 B /s);
+  const none = fake({ 331: "closed", 332: "closed" });
+  assert.deepEqual(closeFinishedTracker(none, 400), [], "no Part of line");
+  const notListed = fake({ 331: "closed", 332: "closed" }, "A tracker someone wrote.\n- [ ] #331 A\n");
+  assert.deepEqual(closeFinishedTracker(notListed, 331), [], "a parent without the engine's child list is not closed");
+  assert.deepEqual(notListed.calls, []);
+});
+
+// A fake gh over a mutable issue table; every write is recorded.
+function trackerGh(issues) {
+  const calls = [];
+  return {
+    calls,
+    json: (...a) => {
+      if (a[1] === "-X") {
+        const n = Number(a[3].split("/").pop());
+        issues[n].body = a[5].replace(/^body=/, "");
+        calls.push(`patch ${n}`);
+        return {};
+      }
+      return issues[Number(a[1].split("/").pop())];
+    },
+    gh: (...a) => {
+      calls.push(a.join(" "));
+      if (a[0] === "issue" && a[1] === "close") issues[Number(a[2])].state = "closed";
+    },
+    comment: (n) => calls.push(`comment ${n}`),
+    setState: (n) => calls.push(`state ${n}`),
+  };
+}
+const box = (n, key, done = false) => `- [${done ? "x" : " "}] #${n} T${n} <!-- apm:child ${key} -->\n`;
+
+test("closeFinishedTracker: the last grandchild closes the child tracker and then its parent (#601)", async () => {
+  const { closeFinishedTracker } = await import("../workflow/lib/engine/merge.mjs");
+  const issues = {
+    10: { state: "open", body: `Top.\n\n## Children\n\n${box(20, "a")}` },
+    20: { state: "open", body: `Mid.\n\nPart of #10.\n\n## Children\n\n${box(30, "b", true)}${box(31, "c")}` },
+    30: { state: "closed", body: "Part of #20." },
+    31: { state: "closed", body: "Part of #20." },
+  };
+  const gh = trackerGh(issues);
+  assert.deepEqual(closeFinishedTracker(gh, 31), [20, 10]);
+  assert.equal(issues[20].state, "closed");
+  assert.equal(issues[10].state, "closed");
+  assert.match(issues[10].body, /\[x\] #20/);
+  assert.deepEqual(gh.calls.filter((c) => c.startsWith("comment")), ["comment 20", "comment 10"]);
+});
+
+test("closeFinishedTracker stops at the depth limit and on a Part of cycle (#601)", async () => {
+  const { closeFinishedTracker, TRACKER_DEPTH } = await import("../workflow/lib/engine/merge.mjs");
+  const chain = {};
+  for (let n = 1; n <= TRACKER_DEPTH + 3; n++) chain[n] = { state: "open", body: `${n > 1 ? `Part of #${n - 1}.\n\n` : ""}## Children\n\n${box(n + 1, `k${n}`)}` };
+  // The chain climbs from the deepest issue: #n is Part of #n-1.
+  chain[TRACKER_DEPTH + 4] = { state: "closed", body: `Part of #${TRACKER_DEPTH + 3}.` };
+  assert.equal(closeFinishedTracker(trackerGh(chain), TRACKER_DEPTH + 4).length, TRACKER_DEPTH);
+  const loop = { 1: { state: "open", body: `Part of #2.\n\n${box(2, "x")}` }, 2: { state: "open", body: `Part of #1.\n\n${box(1, "y")}` }, 3: { state: "closed", body: "Part of #1." } };
+  loop[1].body += box(3, "z");
+  const g = trackerGh(loop);
+  assert.ok(closeFinishedTracker(g, 3).length <= 2, "a cycle ends");
+});
+
+test("trackerSweep retries a tracker with every box ticked, survives an unreadable child, and the cascade stops at a Manual tracker (#601)", async () => {
+  const { trackerSweep, closeFinishedTracker } = await import("../workflow/lib/engine/merge.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-sweep-"));
+  const issues = {
+    // All boxes ticked and all children closed, but the tracker is still open (a close that failed halfway).
+    10: { number: 10, state: "open", labels: [], body: `Done.\n\n## Children\n\n${box(11, "a", true)}${box(12, "b", true)}` },
+    11: { state: "closed", body: "" },
+    12: { state: "closed", body: "" },
+    // A deleted child (the read throws) does not stop the closed child's box from being ticked, and the tracker stays open.
+    20: { number: 20, state: "open", labels: [], body: `Gone.\n\n## Children\n\n${box(21, "c")}${box(22, "d")}` },
+    21: { state: "closed", body: "" },
+  };
+  const gh = trackerGh(issues);
+  const read = gh.json;
+  gh.json = (...a) => {
+    if (a[1] !== "-X" && !issues[Number(a[1].split("/").pop())]) throw new Error("HTTP 404");
+    return read(...a);
+  };
+  const snap = { issues: [issues[10], issues[20]] };
+  assert.deepEqual(trackerSweep({ gh, dir, now: () => Date.now() }, snap), [10]);
+  assert.equal(issues[10].state, "closed");
+  assert.equal(issues[20].state, "open");
+  assert.match(issues[20].body, /\[x\] #21 .*\[ \] #22 /s);
+  // A Manual grandparent is not closed by the cascade.
+  const tree = {
+    1: { state: "open", labels: [{ name: "Manual" }], body: `Top.\n\n${box(2, "t")}` },
+    2: { state: "open", labels: [], body: `Mid.\n\nPart of #1.\n\n${box(3, "u")}` },
+    3: { state: "closed", labels: [], body: "Part of #2." },
+  };
+  assert.deepEqual(closeFinishedTracker(trackerGh(tree), 3), [2]);
+  assert.equal(tree[1].state, "open");
+});
+
+test("trackerSweep closes a tracker whose children closed outside a merge, cascades, and leaves the rest (#601)", async () => {
+  const { trackerSweep } = await import("../workflow/lib/engine/merge.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-sweep-"));
+  const issues = {
+    10: { number: 10, state: "open", labels: [], body: `Top.\n\n## Children\n\n${box(20, "a")}` },
+    20: { number: 20, state: "open", labels: [], body: `Mid.\n\nPart of #10.\n\n## Children\n\n${box(30, "b")}${box(31, "c")}` },
+    30: { state: "closed", body: "Part of #20." },
+    31: { state: "closed", body: "Part of #20." },
+    40: { number: 40, state: "open", labels: [], body: `Half.\n\n## Children\n\n${box(41, "d")}${box(42, "e")}` },
+    41: { state: "closed", body: "" },
+    42: { number: 42, state: "open", labels: [], body: "" },
+    50: { number: 50, state: "open", labels: [{ name: "Manual" }], body: `Mine.\n\n## Children\n\n${box(51, "f")}` },
+    51: { state: "closed", body: "" },
+    60: { number: 60, state: "open", labels: [], body: "Hand written.\n- [ ] #61 A\n" },
+    61: { state: "closed", body: "" },
+  };
+  const snapOf = () => ({ issues: Object.values(issues).filter((i) => i.state === "open" && i.number) });
+  const gh = trackerGh(issues);
+  const engine = { gh, dir, now: () => Date.now(), dryRun: true };
+  assert.deepEqual(trackerSweep(engine, snapOf()), [], "a dry run does nothing");
+  assert.deepEqual(gh.calls, []);
+  engine.dryRun = false;
+  assert.deepEqual(trackerSweep(engine, snapOf()), [20, 10]);
+  assert.equal(issues[10].state, "closed");
+  assert.equal(issues[40].state, "open");
+  assert.match(issues[40].body, /\[x\] #41 .*\[ \] #42 /s, "a closed child's box is ticked, the tracker stays open");
+  assert.equal(issues[50].state, "open", "a Manual tracker is left alone");
+  assert.equal(issues[60].state, "open", "a checklist without apm:child markers is left alone");
+  const before = gh.calls.length;
+  assert.deepEqual(trackerSweep(engine, snapOf()), []);
+  assert.equal(gh.calls.length, before, "nothing left to do: no more writes");
+  assert.deepEqual(readEvents(dir, { kind: "tracker.closed" }).map((e) => e.issue), [20, 10]);
+});
+
+// The record's two lists as one: every PR with its judgement, queued or not.
+const judge = (...args) => {
+  const q = mergeQueue(...args);
+  return { ...q, prs: [...q.prs, ...q.holds] };
+};
+
+test("merge queue: one entry per reviewable PR with the gate's hold code, what clears it, and the approval beside the head", (t) => {
+  const { engine } = engineFor(t, fakeGh());
+  const queue = (prs, snap = snapOf(prs), opts = {}) => judge(engine, snap, opts);
+  const only = (pr, opts) => queue([pr], undefined, opts).prs[0];
+  // Passes the gate and nothing holds it: next. Drafts and Manual PRs have no entry; an unapproved PendingReview PR does.
+  assert.deepEqual(only(prOf()), { pr: 30, issue: 12, title: "Add export", head: H, approvedHead: H, approvedBy: "alice", decision: null, stage: "next", why: "ready: merges when its turn comes", clears: null, needsYou: false, attempts: null, until: null, outside: false, linkedBy: null, linkedIssue: null, duplicateOf: [] });
+  assert.deepEqual(queue([prOf({ isDraft: true })]).prs, []);
+  assert.equal(only(prOf({ number: 31, labels: [{ name: "Manual" }], reviewItems: [] })).stage, "awaiting-approval");
+  assert.equal(only(prOf({ number: 31, labels: [{ name: "Manual" }] })).stage, "next", "an approved Manual PR is queued like any other");
+  assert.equal(only(prOf({ reviewItems: [] })).stage, "awaiting-approval");
+  assert.deepEqual(queue([prOf({ labels: [], reviewItems: [] })], snapOf([prOf({ labels: [], reviewItems: [] })], [{ number: 12, labels: [] }])).prs, [], "no approval and not in PendingReview: no entry");
+  // An approval of an older commit only shows beside the head; a change request on that commit takes it back.
+  const stale = only(prOf({ reviewItems: [approve(H2)] }));
+  assert.deepEqual([stale.stage, stale.approvedHead, stale.approvedBy, stale.head], ["stale-approval", H2, "alice", H]);
+  assert.equal(only(prOf({ reviewItems: [approve(H2), { login: "alice", approved: false, changes: true, commit: H2, at: "2026-12-06T10:01:00Z" }] })).stage, "awaiting-approval");
+  assert.equal(latestApproval(prOf({ reviewItems: [approve(H2, "mallory")] }), config), null);
+  // The gate's reasons carry their codes; needsYou is true for a verifier question and for Blocked.
+  const asked = only(prOf({ comments: [report("needs-user")] }));
+  assert.deepEqual([asked.needsYou, asked.clears], [true, HOLDS["verifier-needs-user"].clears]);
+  assert.equal(only(prOf({ comments: [report("fail")] })).clears, HOLDS["verifier-fail"].clears);
+  assert.equal(queue([prOf({ labels: [{ name: "Blocked" }, { name: "PendingReview" }] })]).prs[0].needsYou, true);
+  const pending = only(prOf({ statusCheckRollup: [{ name: "test", status: "IN_PROGRESS", conclusion: null }] }));
+  assert.deepEqual([pending.stage, pending.why, pending.clears], ["waiting", "checks pending", HOLDS["checks-pending"].clears]);
+  assert.equal(only(prOf({ statusCheckRollup: [{ name: "test", status: "COMPLETED", conclusion: "FAILURE" }] })).stage, "held");
+  // Every gate code has a HOLDS entry.
+  for (const c of ["no-head", "draft", "fork", "base", "blocked", "working", "no-approval", "later-words", "verifier-fail", "verifier-needs-user", "checks-red", "checks-pending", "no-checks"]) assert.ok(HOLDS[c], c);
+  // A pause (dispatch-wide, or GitHub rate limited) holds a PR that passes the gate.
+  const paused = queue([prOf()], undefined, { paused: "GitHub rate limited until X" });
+  assert.deepEqual([paused.paused, paused.prs[0].stage, paused.prs[0].why], ["GitHub rate limited until X", "held", "GitHub rate limited until X"]);
+  // The snapshot is dated; no snapshot gives an empty queue.
+  assert.equal(paused.snapshotAt, "2026-12-06T10:05:00Z");
+  assert.deepEqual([judge(engine, null).prs, judge(engine, null).snapshotAt], [[], null]);
+});
+
+test("merge queue: an implementer turn, a running verifier, a back-off and a refusal are stages; the record and the 15 minute tail are files", async (t) => {
+  const gh = fakeGh({ fail: "HTTP 502: Bad Gateway" });
+  const { dir, engine, advance } = engineFor(t, gh);
+  const snap = snapOf([prOf()]);
+  // The step fills the comment items the record reuses, so the queue needs no GitHub call.
+  const items = new Map();
+  const out = await mergeStep(engine, snap, { items });
+  assert.equal(out[0].state, "waiting");
+  assert.ok(items.has(30));
+  const backing = judge(engine, snap, { outcomes: out, items }).prs[0];
+  assert.deepEqual([backing.stage, backing.attempts, backing.until, backing.clears], ["backing-off", 1, out[0].until, HOLDS.backoff.clears]);
+  assert.equal(MERGE_ATTEMPTS, 5);
+  // A refusal on this head; a stand-alone PR needs the maintainer.
+  const refused = fakeGh({ fail: "the merge commit cannot be cleanly created" });
+  const r = engineFor(t, refused);
+  const standalone = snapOf([prOf({ headRefName: "feature" })], []);
+  await mergeStep(r.engine, standalone);
+  const entry = judge(r.engine, standalone).prs[0];
+  assert.deepEqual([entry.stage, entry.needsYou], ["refused", true]);
+  // The bound implementer in a turn holds the merge.
+  const w = engineFor(t, fakeGh());
+  impl.bindAgent(w.dir, 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", w.engine.now());
+  impl.postEvent(w.dir, 12, { key: "k", kind: "ci-fix", source: "engine", text: "t" }, w.engine.now());
+  const hold = judge(w.engine, snap).prs[0];
+  assert.deepEqual([hold.stage, hold.clears], ["waiting", HOLDS["implementer-inbox"].clears]);
+  // A conflicting PR (no CI) says so, and whether the sync-main went out. An unapproved one with nothing before it too.
+  const c = engineFor(t, fakeGh());
+  const conflicting = judge(c.engine, snapOf([prOf({ reviewItems: [], mergeable: "CONFLICTING" })])).prs[0];
+  assert.deepEqual([conflicting.stage, conflicting.why, conflicting.clears], ["waiting", "conflicting", HOLDS.conflicting.clears]);
+  impl.bindAgent(c.dir, 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", c.engine.now());
+  impl.postEvent(c.dir, 12, { key: "sync-main:conflict:" + H + ":x", kind: "sync-main", head: H, source: "engine", pr: 30, text: "t" }, c.engine.now());
+  assert.equal(judge(c.engine, snapOf([prOf({ mergeable: "CONFLICTING" })])).prs[0].why, "conflicting: sync-main sent");
+  // A hold only the maintainer clears keeps its own entry, and so does a stalled implementer.
+  const blockedConflict = judge(c.engine, snapOf([prOf({ mergeable: "CONFLICTING", labels: [{ name: "Blocked" }, { name: "PendingReview" }] })])).prs[0];
+  assert.deepEqual([blockedConflict.needsYou, blockedConflict.why], [true, "Blocked"]);
+  impl.stallBinding(c.dir, 12, "needs a decision", c.engine.now());
+  assert.notEqual(judge(c.engine, snapOf([prOf({ mergeable: "CONFLICTING" })])).prs[0].why, "conflicting: sync-main sent");
+  // This tick's merge shows as merging; the record and the merged tail are files.
+  assert.equal(judge(engine, snap, { outcomes: [{ pr: 30, state: "merged" }] }).prs[0].stage, "merging");
+  recordMergeQueue(engine, snap);
+  assert.equal(readMergeQueue(dir).prs.length, 1);
+  assert.equal(readMergeQueue(fs.mkdtempSync(path.join(os.tmpdir(), "apm-mq-"))), null);
+  const now = engine.now();
+  appendEvent(dir, { kind: "merged", pr: 29, issue: 11, sha: "c".repeat(40) }, now - 20 * 60_000);
+  appendEvent(dir, { kind: "merged", pr: 28, issue: 10, sha: "d".repeat(40) }, now - 60_000);
+  advance(0);
+  assert.deepEqual(recentMerges(dir, now).map((m) => m.pr), [28]);
+  assert.match(formatMergeQueue({ ...readMergeQueue(dir), merged: recentMerges(dir, now) }, now), /Merge queue \(snapshot .*\):\n {2}PR #30 {2}backing-off|Merged \(15 min\):\n {2}PR #28/);
+});
+
+test("merge queue: a PR with partial snapshot comments whose items were not read is unknown, not next (#409 review)", (t) => {
+  const { engine } = engineFor(t, fakeGh());
+  const pr = prOf({ complete: false, comments: [] });
+  const snap = snapOf([pr]);
+  const e = judge(engine, snap).prs[0];
+  assert.deepEqual([e.stage, e.partial, e.needsYou], ["unknown", true, false]);
+  // With the full items the merge step read, the verdict decides again.
+  const full = judge(engine, snap, { items: new Map([[30, [report("needs-user")]]]) }).prs[0];
+  assert.deepEqual([full.stage, full.needsYou, full.partial], ["held", true, undefined]);
+  // A reason that does not depend on comments is still shown.
+  assert.equal(judge(engine, snapOf([prOf({ complete: false, comments: [], statusCheckRollup: [{ name: "t", status: "COMPLETED", conclusion: "FAILURE" }] })])).prs[0].stage, "held");
+});
+
+test("merge queue: an unstarted reviewer or verifier names admit's refusal, with 'resumes by itself' only for a quota or timed pause (#543)", (t) => {
+  const { dir, engine } = engineFor(t, fakeGh());
+  const entry = (extra) => judge(engine, snapOf([prOf({ reviewItems: [], ...extra })])).prs[0];
+  const queued = (job, reasons, selfClearing) => fs.writeFileSync(path.join(dir, "queue.json"), JSON.stringify({ v: 1, jobs: [{ key: "k", job, at: "2026-12-06T10:00:00Z", reasons, selfClearing }] }));
+  const quota = "no verifier provider available (claude paused (quota: 95% until 2026-12-12T01:29:59Z, by engine))";
+  // No verdict, the verifier job refused for a quota pause.
+  queued({ role: "verifier", pr: 30 }, [quota], true);
+  let e = entry({ comments: [] });
+  assert.deepEqual([e.stage, e.needsYou, e.why], ["waiting", false, `verifier not started: ${quota}; resumes by itself`]);
+  queued({ role: "verifier", pr: 30 }, ["capacity: 3 of 3 verifier slots busy"], false);
+  assert.equal(entry({ comments: [] }).why, "verifier not started: capacity: 3 of 3 verifier slots busy");
+  fs.writeFileSync(path.join(dir, "queue.json"), JSON.stringify({ v: 1, jobs: [] }));
+  assert.equal(entry({ comments: [] }).why, `no verifier verdict on head ${H.slice(0, 12)} yet`);
+  // A reviewer slot with no run (queued) refused for a quota pause: the reviewers hold says so, with no approval hint.
+  fs.mkdirSync(path.join(dir, "reviews"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "reviews", "pr-30.json"), JSON.stringify({ v: 1, pr: 30, planned: 1, sent: false, h0: H, slots: [{ i: 0, status: "queued", run: null }] }));
+  const why = "no reviewer provider available (claude paused (quota: 95% until 2026-12-12T01:29:59Z, by engine))";
+  queued({ role: "reviewer", pr: 30, review: { slot: 0 } }, [why], true);
+  e = entry({ comments: [] });
+  assert.equal(e.why, `reviewer not started: ${why}; resumes by itself`);
+  assert.equal(e.clears, HOLDS.reviewers.clears);
+  assert.doesNotMatch(e.why, /approval/);
+  queued({ role: "reviewer", pr: 30, review: { slot: 0 } }, ["held: PR #30 (x)"], false);
+  assert.match(entry({ comments: [] }).why, /reviewer not started: held: PR #30 \(x\); a maintainer approval of the current head skips them/);
+});
+
+test("the board's copy of the attempt limit (shared/panel.ts, which cannot import the engine) is the engine's", async () => {
+  const { MERGE_ATTEMPTS: board } = await import("../shared/panel.ts");
+  assert.equal(board, MERGE_ATTEMPTS);
+});
+
+test("merge queue: an unapproved PR waits on the first hold someone else clears; awaiting-approval only when approval is all that is missing", (t) => {
+  const { dir, engine } = engineFor(t, fakeGh());
+  const entry = (extra) => judge(engine, snapOf([prOf({ reviewItems: [], ...extra })])).prs[0];
+  const red = [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE" }];
+  const pending = [{ __typename: "CheckRun", name: "test", status: "IN_PROGRESS", conclusion: null }];
+  // Green, verified, idle: only the approval is missing.
+  assert.equal(entry().stage, "awaiting-approval");
+  assert.equal(judge(engine, snapOf([prOf({ reviewItems: [approve(H2)] })])).prs[0].stage, "stale-approval");
+  // Each other hold, on its own.
+  const cases = [
+    [{ comments: [report("fail")] }, "verifier-fail"],
+    [{ comments: [report("needs-user")] }, "verifier-needs-user"],
+    [{ statusCheckRollup: red }, "checks-red"],
+    [{ statusCheckRollup: pending }, "checks-pending"],
+    [{ statusCheckRollup: [], headSeenAt: "2026-12-06T10:05:00Z" }, "no-checks"],
+    [{ comments: [] }, "no-verdict"],
+    [{ mergeable: "CONFLICTING" }, "conflicting"],
+  ];
+  for (const [extra, code] of cases) {
+    const e = entry(extra);
+    assert.deepEqual([e.stage, e.clears], ["waiting", HOLDS[code].clears], code);
+  }
+  assert.equal(entry({ comments: [report("needs-user")] }).needsYou, true);
+  assert.ok(HOLDS.reviewers && HOLDS["no-verdict"]);
+  // A running verifier on a head without a verdict.
+  runs.createRun(dir, { v: 2, run: "v1", role: "verifier", ref: { issue: 12, pr: 30 }, state: "running", targetHead: H, backend: { kind: "memory", agentId: "ver" }, times: { admitted: new Date(engine.now()).toISOString() } }, engine.now());
+  assert.equal(entry({ comments: [] }).clears, HOLDS["verifier-running"].clears);
+  runs.transition(dir, "v1", "cancelled", {}, engine.now());
+  // Reviewers still open come before the verifier's fail and the checks; the implementer's turn before the reviewers.
+  fs.mkdirSync(path.join(dir, "reviews"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "reviews", "pr-30.json"), JSON.stringify({ v: 1, pr: 30, planned: 1, sent: false, h0: H, slots: [{ i: 0, status: "running" }] }));
+  assert.equal(entry({ comments: [report("fail")], statusCheckRollup: red }).clears, HOLDS.reviewers.clears);
+  impl.bindAgent(dir, 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
+  impl.postEvent(dir, 12, { key: "k", kind: "ci-fix", source: "engine", text: "t" }, engine.now());
+  assert.equal(entry({ comments: [report("fail")] }).clears, HOLDS["implementer-inbox"].clears);
+  // The verifier's question to the maintainer comes before every hold that is not theirs.
+  const asked = entry({ comments: [report("needs-user")] });
+  assert.deepEqual([asked.clears, asked.needsYou], [HOLDS["verifier-needs-user"].clears, true]);
+  // An approved PR keeps the gate's own codes.
+  assert.equal(judge(engine, snapOf([prOf({ comments: [report("fail")] })])).prs[0].clears, HOLDS["verifier-fail"].clears);
+});
+
+test("merge queue (#544): only approved, green, mergeable PRs are in prs; every other PR's judgement is in holds", (t) => {
+  const { engine } = engineFor(t, fakeGh());
+  const q = (pr, opts) => mergeQueue(engine, snapOf([pr]), opts);
+  const red = [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE" }];
+  for (const [what, pr] of [
+    ["unapproved", prOf({ reviewItems: [] })],
+    ["stale approval", prOf({ reviewItems: [approve(H2)] })],
+    ["conflicting", prOf({ mergeable: "CONFLICTING" })],
+    ["red checks", prOf({ statusCheckRollup: red })],
+    ["verifier fail", prOf({ comments: [report("fail")] })],
+    ["verifier needs-user", prOf({ comments: [report("needs-user")] })],
+  ]) {
+    const r = q(pr);
+    assert.deepEqual(r.prs, [], what);
+    assert.equal(r.holds.length, 1, what);
+  }
+  assert.equal(q(prOf()).prs[0].stage, "next");
+  assert.equal(q(prOf()).holds.length, 0);
+  assert.equal(q(prOf(), { paused: "dispatch paused" }).prs[0].stage, "held");
+  // A Blocked PR whose only obstacle is the label stays queued as held (needs the maintainer); an unapproved one does not.
+  const blocked = q(prOf({ labels: [{ name: "Blocked" }, { name: "PendingReview" }] }));
+  assert.deepEqual([blocked.prs[0]?.stage, blocked.prs[0]?.needsYou], ["held", true]);
+  assert.equal(q(prOf({ labels: [{ name: "Blocked" }, { name: "PendingReview" }], reviewItems: [] })).prs.length, 0);
+});
+
+test("merge queue (#544): a pause or a runtime hold does not queue a PR the implementer or a verifier still owes", (t) => {
+  const w = engineFor(t, fakeGh());
+  impl.bindAgent(w.dir, 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", w.engine.now());
+  impl.postEvent(w.dir, 12, { key: "k", kind: "ci-fix", source: "engine", text: "t" }, w.engine.now());
+  const q = mergeQueue(w.engine, snapOf([prOf()]), { paused: "GitHub rate limited until X" });
+  assert.deepEqual([q.prs.length, q.holds[0].stage, q.holds[0].code], [0, "waiting", "implementer-inbox"]);
+});
+
+test("merge queue (#544): a Manual PR keeps its removal reason and its place on partial data; a v1 record's held entries are no removals", (t) => {
+  const { dir, engine } = engineFor(t, fakeGh());
+  const manual = { labels: [{ name: "Manual" }, { name: "PendingReview" }] };
+  const red = [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE" }];
+  const removed = () => readEvents(dir, { kind: "merge.queue.removed" }).map((e) => [e.pr, e.reason]);
+  const tickWith = (pr) => recordMergeQueue(engine, snapOf([pr]));
+  tickWith(prOf(manual));
+  tickWith(prOf({ ...manual, statusCheckRollup: red }));
+  assert.deepEqual(removed(), [[30, "checks-red"]]);
+  tickWith(prOf(manual));
+  tickWith(prOf({ ...manual, complete: false, comments: [] }));
+  assert.equal(removed().length, 1, "partial data removes nobody");
+  // A v1 record: `held` covered every hard gate failure, so it says nothing about the queue.
+  fs.writeFileSync(path.join(dir, "merge-queue.json"), JSON.stringify({ v: 1, prs: [{ pr: 30, issue: 12, head: H, stage: "held", why: "checks failed" }, { pr: 31, issue: 13, head: H, stage: "next", why: "ready" }] }));
+  recordMergeQueue(engine, snapOf([prOf({ statusCheckRollup: red })]));
+  assert.deepEqual(removed().slice(1), [[31, "closed"]]);
+});
+
+test("merge queue (#544): a Manual PR is queued without a verdict, and merged; a verifier fail keeps it out", async (t) => {
+  const manual = { labels: [{ name: "Manual" }, { name: "PendingReview" }] };
+  const a = engineFor(t, fakeGh());
+  assert.equal(mergeQueue(a.engine, snapOf([prOf({ ...manual, comments: [] })])).prs[0].stage, "next");
+  assert.equal(mergeQueue(a.engine, snapOf([prOf({ ...manual, comments: [report("fail")] })])).prs.length, 0);
+  const out = await mergeStep(a.engine, snapOf([prOf({ ...manual, comments: [] })]));
+  assert.equal(out.at(-1).state, "merged");
+  const b = engineFor(t, fakeGh());
+  assert.deepEqual(await mergeStep(b.engine, snapOf([prOf({ ...manual, comments: [report("fail")] })])), []);
+});
+
+test("merge queue (#544): a PR that leaves the queue gets one removal event with its reason; a merge and partial data give none", (t) => {
+  const { dir, engine } = engineFor(t, fakeGh());
+  const red = [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE" }];
+  const removed = () => readEvents(dir, { kind: "merge.queue.removed" }).map((e) => [e.pr, e.reason]);
+  const tickWith = (pr, opts) => recordMergeQueue(engine, snapOf(pr ? [pr] : []), opts);
+  for (const [pr, reason] of [
+    [prOf({ mergeable: "CONFLICTING" }), "conflict"],
+    [prOf({ headRefOid: H2 }), "new-head"],
+    [prOf({ statusCheckRollup: red }), "checks-red"],
+    [prOf({ comments: [report("fail")] }), "verifier-fail"],
+    [prOf({ reviewItems: [] }), "approval-withdrawn"],
+    [null, "closed"],
+  ]) {
+    tickWith(prOf());
+    tickWith(pr);
+    assert.equal(removed().at(-1)?.[1], reason, reason);
+    const n = removed().length;
+    tickWith(pr);
+    assert.equal(removed().length, n, `${reason}: one event only`);
+  }
+  const before = removed().length;
+  // Partial comments keep the previous place and write nothing.
+  tickWith(prOf());
+  const partial = tickWith(prOf({ complete: false, comments: [] }));
+  assert.equal(removed().length, before);
+  assert.equal(partial.prs.length, 1);
+  // A merge is no removal.
+  tickWith(prOf());
+  tickWith(null, { outcomes: [{ pr: 30, state: "merged" }] });
+  assert.equal(removed().length, before);
+  // A dry run writes nothing.
+  tickWith(prOf());
+  engine.dryRun = true;
+  tickWith(null);
+  assert.equal(removed().length, before);
+});
+
+// A PR outside the agent branch scheme: its closing reference is a read-only link (a verifier, a verdict gate),
+// never an implementer.
+const outsidePr = (extra = {}) => prOf({ number: 523, headRefName: "fix/relay-say", labels: [], closes: [518], comments: [], ...extra });
+const issues518 = [{ number: 518, labels: [], parent: null }];
+
+test("link: a branch links an issue; a PR outside the scheme links its single open closing issue unless another open PR has it", () => {
+  const snap = (prs, issues = issues518) => ({ issues, prs });
+  assert.deepEqual(prLink(prOf(), snap([prOf()]), config), { issue: 12, via: "branch" });
+  assert.deepEqual(prLink(outsidePr(), snap([outsidePr()]), config), { issue: 518, via: "closes" });
+  assert.deepEqual(prLink(outsidePr({ closes: [] }), snap([outsidePr({ closes: [] })]), config), { issue: null, via: null });
+  const two = outsidePr({ closes: [518, 519] });
+  assert.deepEqual(prLink(two, snap([two], [...issues518, { number: 519, labels: [] }]), config), { issue: null, via: null }, "two issues: no link");
+  const closed = outsidePr({ closes: [999] });
+  assert.deepEqual(prLink(closed, snap([closed]), config), { issue: null, via: null }, "a closed issue: no link");
+  const other = outsidePr({ number: 524, headRefName: "fix/other" });
+  assert.deepEqual(prLink(outsidePr(), snap([outsidePr(), other]), config), { issue: null, via: null }, "another open PR closes it too");
+  const byBranch = prOf({ number: 525, headRefName: "agent/issue-518", closes: [] });
+  assert.deepEqual(prLink(outsidePr(), snap([outsidePr(), byBranch]), config), { issue: null, via: null }, "another open PR is on its branch");
+});
+
+test("duplicates (#589): the same issue, or a parent and its child, name each other; sibling children do not", () => {
+  const issues = [{ number: 518, parent: 500 }, { number: 501, parent: 500 }, { number: 500, parent: null }, { number: 12, parent: null }];
+  const a = outsidePr(); // closes 518, no branch link
+  const b = prOf({ number: 522, headRefName: "agent/issue-518", closes: [518] });
+  const c = prOf({ number: 600, headRefName: "agent/issue-12", closes: [] });
+  const d = prOf({ number: 601, headRefName: "agent/issue-501", closes: [] });
+  const draft = prOf({ number: 602, headRefName: "agent/issue-518", isDraft: true });
+  // AC-1 and AC-3: 522 and 523 share 518 (branch vs closing reference); 601 is a sibling of 518 and is not flagged; the draft is ignored.
+  const dup = duplicateOf({ issues, prs: [a, b, c, d, draft] }, config);
+  assert.deepEqual([...dup.entries()], [[523, [522]], [522, [523]]]);
+  // AC-2: a PR on the parent 500 and PRs on its children name each other, in both directions; the siblings still do not.
+  const parent = prOf({ number: 700, headRefName: "agent/issue-500", closes: [] });
+  const both = duplicateOf({ issues, prs: [parent, d, b] }, config);
+  assert.deepEqual([...both.entries()], [[700, [522, 601]], [601, [700]], [522, [700]]]);
+  // A PR with several linked issues matches through any of them: 701's branch issue is 12, but it also closes the parent 500.
+  const multi = prOf({ number: 701, headRefName: "agent/issue-12", closes: [500] });
+  assert.deepEqual([...duplicateOf({ issues, prs: [multi, d] }, config).entries()], [[701, [601]], [601, [701]]]);
+});
+
+test("merge gate: a PR linked only by its closing reference needs a verdict; a branch-linked agent PR still merges on approval", () => {
+  const NOW = Date.parse("2026-12-06T10:05:00Z");
+  const gate = (p) => mergeGate(p, { config, snap: snapOf([p], issues518), items: p.comments, now: NOW });
+  const held = gate(outsidePr());
+  assert.deepEqual([held.ok, held.wait, held.code], [false, true, "no-verdict"]);
+  assert.equal(gate(outsidePr({ comments: [report("pass")] })).verdict, "pass");
+  assert.equal(gate(outsidePr({ closes: [] })).verdict, "approved without a verdict", "not linked: the approval alone merges, as before");
+  assert.equal(gate(prOf({ comments: [] })).verdict, "approved without a verdict");
+});
+
+test("merge queue: an outside PR is marked, a refusal names the cause and who acts, status prints it, duplicates name each other", async (t) => {
+  const g = fakeGh({ fail: "Pull Request is not mergeable: merge conflict" });
+  const { dir, engine } = engineFor(t, g);
+  const a = outsidePr({ comments: [report("pass")] });
+  const b = prOf({ number: 522, headRefName: "agent/issue-518", closes: [518] });
+  const q = judge(engine, snapOf([a, b], [{ number: 518, labels: [{ name: "PendingReview" }], parent: null }]));
+  const ea = q.prs.find((e) => e.pr === 523);
+  assert.deepEqual([ea.outside, ea.linkedBy, ea.linkedIssue, ea.duplicateOf], [true, null, null, [522]], "another open PR is on #518: no closing link");
+  assert.deepEqual(q.prs.find((e) => e.pr === 522).duplicateOf, [523]);
+  const solo = judge(engine, snapOf([a], issues518)).prs[0];
+  assert.deepEqual([solo.outside, solo.linkedBy, solo.linkedIssue, solo.duplicateOf], [true, "closes", 518, []]);
+  assert.match(formatMergeQueue({ ...q, merged: [] }), /PR #523 .*\[outside APM: no implementer, no verifier\] \[duplicate of PR #522\]/);
+  assert.match(formatMergeQueue({ v: 1, prs: [solo], merged: [] }), /\[outside APM: verifier via #518\]/);
+  // GitHub refuses the merge: nobody is bound, so the PR goes to Blocked with who acts, and no sync-main is posted.
+  const [o] = await mergeStep(engine, snapOf([a], issues518));
+  assert.deepEqual([o.state, o.routed], ["refused", "blocked"]);
+  assert.match(g.comments[0][1], /outside APM[\s\S]*nobody updates it for you/);
+  assert.deepEqual(impl.listBindings(dir), []);
+  assert.deepEqual(readEvents(dir, { kind: "sync-main" }), []);
+  const refused = judge(engine, snapOf([a], issues518)).prs[0];
+  assert.deepEqual([refused.stage, refused.needsYou], ["refused", true]);
+  assert.equal(refused.why, "conflicts with main: outside APM, so nobody syncs it; update the branch yourself or close it");
+});

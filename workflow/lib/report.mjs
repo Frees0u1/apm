@@ -9,35 +9,32 @@ export const REPORT_MARKER = marker("report");
 export const SUMMARY_MAX = 120;
 
 const MAINTAINER = (what) => ({ next: "maintainer", action: `A run signal: the overseer passes \`needs\` to the maintainer verbatim (${what}); the worker left the issue in Blocked.` });
-const RETRY = { next: "retry", action: "The engine starts the next attempt within the retry budget (default one retry), continuing from the checkpoint; past it, a decision request." };
+const RETRY = { next: "retry", action: "The target stalls with a `stalled` decision: the engine starts no new agent by itself, and a fresh run of the role is the maintainer's `retry`." };
 const READY = { next: "dispatch", action: "The child issues are ready work: the engine starts them as capacity allows." };
 
 // role -> status -> { next, action }. `next` is fixed by the status; the action is what the engine does with it.
 export const ROUTES = {
   implementer: {
-    "awaiting-approval": { next: "verify", action: "The engine starts a verifier on the PR." },
+    "awaiting-approval": { next: "verify", action: "The engine records the report's `head` as the issue's handover head (where the next incremental self-review starts; without one, the head the verifier then checks) and starts a verifier on the PR once the head's checks are green (none while they are red or running)." },
     "design-review": { next: "maintainer", action: "A run signal: the design draft PR waits for the maintainer." },
-    split: READY,
+    split: { ...READY, action: `${READY.action} The parent is a tracker: once it has no open PR, the engine archives its implementer session and removes the binding.` },
     "needs-user": MAINTAINER("implementation question"),
-    failed: RETRY,
+    failed: { next: "retry", action: "The engine records a stall for the issue: its bound implementer session stays, no agent is created; the maintainer's next comment on the issue or its PR lifts the stall and goes to the same session." },
   },
   verifier: {
-    pass: { next: "maintainer", action: "The publisher posts the report on the PR and sets `Verdict:Pass` for the head it checked; a run signal tells the maintainer the PR is ready for approval." },
-    fail: { next: "implementer", action: "The publisher posts the report on the PR and sets `Verdict:Fail`; the engine starts the implementer's revise run, which fixes every blocking item and nit in that report." },
+    pass: { next: "maintainer", action: "The publisher posts the report on the PR and sets `Verdict:Pass` for the head it checked; a run signal tells the maintainer the PR is ready for approval. Once the maintainer approves that head and its checks are green, the engine merges it (workflow/spec/merge.md)." },
+    fail: { next: "implementer", action: "The publisher posts the report on the PR and sets `Verdict:Fail`; the engine sends a revise turn about the checked head to the issue's bound implementer session, which fixes every blocking item and nit in that report." },
     "needs-user": MAINTAINER("the verdict needs a decision"),
     failed: RETRY,
   },
-  lander: {
-    done: { next: "none", action: "The engine records the `merged` event and archives the issue's agents; the issue is done." },
-    "awaiting-approval": { next: "verify", action: "The lander changed the PR after approval, so the approval no longer counts: the engine starts the verifier again and the maintainer approves anew." },
-    escalate: { next: "escalate", action: "The light-tier lander hit a large rebase conflict (>5 files): the engine queues an escalated lander on the implementer's model, or opens a decision request if already escalated." },
-    "needs-user": MAINTAINER("landing needs approval or a decision"),
-    failed: RETRY,
-  },
   planner: {
-    planned: READY,
+    planned: { next: "dispatch", action: "The publisher posts the plan on the issue (`<!-- apm:plan -->`) and sets its Size label; the plan gate then lets an implementer start on it. A plan of the largest size is a tracker: the publisher files the children its plan names in the parent's state, and its child issues are ready work, and no implementer starts on the parent." },
     "needs-user": MAINTAINER("scope decision"),
     failed: RETRY,
+  },
+  reviewer: {
+    reviewed: { next: "review", action: "The engine records the findings; once every reviewer the plan asked for has reported on the PR's first head (or the maintainer approved the current head), it sends all findings in one review-fix turn to the issue's bound implementer, which addresses every one. Until then no verifier starts." },
+    failed: { next: "review", action: "The review is missing at once: a stall until the maintainer answers `retry` (another attempt on a provider not tried yet) or approves the current head, which skips it." },
   },
   setup: {
     ready: { next: "none", action: "Nothing: the engine goes on." },
@@ -49,19 +46,67 @@ export const ROLES = Object.keys(ROUTES);
 export const NEXTS = [...new Set(Object.values(ROUTES).flatMap((r) => Object.values(r).map((x) => x.next)))];
 const KEYS = ["v", "role", "issue", "pr", "status", "next", "needs", "summary"];
 // The verifier's `head`: the PR head commit it checked, so its verdict labels that commit only (workflow/lib/verdict.mjs).
-// Required on its pass and fail, allowed on its other statuses, and no other role has it.
+// Required on its pass and fail, allowed on its other statuses. The implementer's optional `head`: the PR head it handed
+// over, which the engine records as the issue's handover head. No other role has it.
 // The optional `run`: the id of the engine run that wrote the report (the launcher names it in the prompt), so a report
 // is matched to its run and concurrent or back-to-back runs of one role are told apart. Any role may carry it.
-const OPTIONAL = ["head", "run"];
+// The reviewer's `focus` (its part of the plan) and `findings` ([{ file, line, scenario, suggestion }]: findings only, no
+// severity or fix verdict; the implementer addresses every one). Only the reviewer has them.
+// The decision card of a needs-user report (implementer, planner, verifier): `options` ([{ id, label, does }], 2-6, ids
+// A-F) and `recommend` (the id of one option). `needs` stays the one-line question.
+const OPTIONAL = ["head", "run", "focus", "findings", "options", "recommend"];
+const REVIEWER_KEYS = ["focus", "findings"];
+export const OPTION_ROLES = ["implementer", "planner", "verifier"];
+export const OPTION_IDS = ["A", "B", "C", "D", "E", "F"];
+export const OPTION_ID = /^[A-F]$/;
+export const OPTIONS_MIN = 2;
+export const OPTIONS_MAX = 6;
+const OPTION_KEYS = ["id", "label", "does"];
+const allowsOptions = (r) => OPTION_ROLES.includes(r?.role) && r.status === "needs-user";
 export const RUN_ID = /^[\w.:-]{1,64}$/;
 export const HEAD_STATUSES = ["pass", "fail"];
 const SHA = /^[0-9a-f]{40}$/;
-export const needsHead = (r) => r?.role === "verifier" && HEAD_STATUSES.includes(r.status);
+export const needsHead = (r) => (r?.role === "verifier" && HEAD_STATUSES.includes(r.status)) || (r?.role === "reviewer" && r.status === "reviewed");
+export const HEAD_ROLES = ["verifier", "implementer", "reviewer"];
+const FINDING_KEYS = ["file", "line", "scenario", "suggestion"];
+const str = (v) => typeof v === "string" && v.trim().length > 0;
+export function findingErrors(findings) {
+  if (!Array.isArray(findings)) return ["findings is a list of { file, line, scenario, suggestion } (empty when there are none)"];
+  return findings.flatMap((f, i) =>
+    !f || typeof f !== "object" || Array.isArray(f) || !str(f.file) || !str(f.scenario) || !str(f.suggestion) || !(f.line == null || (Number.isInteger(f.line) && f.line > 0)) || Object.keys(f).some((k) => !FINDING_KEYS.includes(k))
+      ? [`findings[${i}] is { file, line (a positive integer or null), scenario, suggestion }`]
+      : [],
+  );
+}
+
+export function optionErrors(r) {
+  const errors = [];
+  if (!allowsOptions(r)) {
+    const stray = ["options", "recommend"].filter((k) => k in r);
+    return stray.length ? [`${stray.join(" and ")} only on a needs-user report of the implementer, the planner or the verifier`] : [];
+  }
+  const ids = [];
+  if ("options" in r) {
+    const o = r.options;
+    if (!Array.isArray(o) || o.length < OPTIONS_MIN || o.length > OPTIONS_MAX) errors.push(`options is a list of ${OPTIONS_MIN}-${OPTIONS_MAX} { id, label, does }`);
+    else
+      o.forEach((x, i) => {
+        if (!x || typeof x !== "object" || Array.isArray(x) || OPTION_KEYS.some((k) => !str(x[k])) || Object.keys(x).some((k) => !OPTION_KEYS.includes(k)) || !OPTION_ID.test(x.id)) errors.push(`options[${i}] is { id (A-F), label, does }, all non-empty strings`);
+        else if (ids.includes(x.id)) errors.push(`options[${i}] repeats id ${x.id}`);
+        else ids.push(x.id);
+      });
+  }
+  if ("recommend" in r) {
+    if (!("options" in r)) errors.push("recommend needs options");
+    else if (typeof r.recommend !== "string" || !ids.includes(r.recommend)) errors.push("recommend is the id of one of the options");
+  }
+  return errors;
+}
 
 // What the engine does when a report is missing or invalid (workflow/spec/engine.md, "Delivery").
 export const MISSING = {
   resend: { next: "resend", action: "The engine re-asks the agent for its block (at most twice), naming the outbox file." },
-  stuck: { next: "no_report", action: "The run is `no_report`, with the sources checked: retried within the budget, else a decision request." },
+  stuck: { next: "no_report", action: "The run is `no_report`, with the sources checked. An implementer's issue stalls (the same session keeps it, never a new agent); another role is retried within the budget, else its target stalls with a `stalled` decision." },
 };
 
 const isNum = (v) => v === null || (Number.isInteger(v) && v > 0);
@@ -83,8 +128,16 @@ export function validateReport(r) {
   if (r.status === "needs-user" ? typeof r.needs !== "string" || !r.needs.trim() : r.needs !== null) errors.push("needs is the maintainer question when status is needs-user, otherwise null");
   if (typeof r.summary !== "string" || !r.summary.trim() || r.summary.length > SUMMARY_MAX || /\n/.test(r.summary)) errors.push(`summary is one line of 1-${SUMMARY_MAX} characters`);
   if ("run" in r && (typeof r.run !== "string" || !RUN_ID.test(r.run))) errors.push("run is the run id: 1-64 letters, digits, . : _ -");
-  if ("head" in r && r.role !== "verifier") errors.push("head is only for the verifier");
-  else if ("head" in r ? typeof r.head !== "string" || !SHA.test(r.head) : needsHead(r)) errors.push("head is the full SHA of the PR head commit the verifier checked (lowercase hex)");
+  if ("head" in r && !HEAD_ROLES.includes(r.role)) errors.push("head is only for the verifier, the implementer and the reviewer");
+  else if ("head" in r ? typeof r.head !== "string" || !SHA.test(r.head) : needsHead(r)) errors.push("head is the full SHA of the PR head commit the verifier checked, the implementer handed over or the reviewer reviewed (lowercase hex)");
+  if (r.role !== "reviewer") {
+    const stray = REVIEWER_KEYS.filter((k) => k in r);
+    if (stray.length) errors.push(`${stray.join(" and ")} only for the reviewer`);
+  } else {
+    if ("focus" in r && typeof r.focus !== "string") errors.push("focus is the reviewer's focus from the plan");
+    if (r.status === "reviewed" || "findings" in r) errors.push(...findingErrors(r.findings));
+  }
+  errors.push(...optionErrors(r));
   return errors;
 }
 
@@ -93,9 +146,11 @@ export function validateReport(r) {
 export function completeReport(r) {
   if (!r || typeof r !== "object" || Array.isArray(r)) return r;
   const route = ROUTES[r.role]?.[r.status];
-  const { head, ...rest } = r;
-  // A null head (Codex's strict schema makes every key required) is no head.
-  return { v: 1, ...(route ? { next: route.next } : {}), ...rest, ...(head === null || head === undefined ? {} : { head }) };
+  const { head, focus, findings, options, recommend, ...rest } = r;
+  // A null head, focus, findings, options or recommend (Codex's strict schema makes every key required) is none, and so
+  // is an empty options list or recommend string, which Codex may send instead of null.
+  const set = (k, v) => (v === null || v === undefined || (k === "options" && Array.isArray(v) && !v.length) || (k === "recommend" && v === "") ? {} : { [k]: v });
+  return { v: 1, ...(route ? { next: route.next } : {}), ...rest, ...set("head", head), ...set("focus", focus), ...set("findings", findings), ...set("options", options), ...set("recommend", recommend) };
 }
 
 // A valid block to fill in, for `apm-flow report template`. A verifier's pass or fail carries `head`: the given SHA,
@@ -105,8 +160,9 @@ export function reportTemplate(role, status, { issue = null, pr = null, head = n
   const route = ROUTES[role]?.[status];
   if (!route) throw new Error(ROUTES[role] ? `status for ${role} must be one of ${Object.keys(ROUTES[role]).join(", ")}` : `role must be one of ${ROLES.join(", ")}`);
   const r = { v: 1, role, issue, pr, status, next: route.next, needs: status === "needs-user" ? "<the question for the maintainer>" : null, summary: "<one line: what happened>" };
-  if (head !== null && role !== "verifier") throw new Error("--head is only for the verifier");
+  if (head !== null && !HEAD_ROLES.includes(role)) throw new Error("--head is only for the verifier, the implementer and the reviewer");
   if (head !== null || needsHead(r)) r.head = head ?? HEAD_PLACEHOLDER;
+  if (role === "reviewer" && status === "reviewed") r.findings = [];
   const errors = validateReport(r.head === HEAD_PLACEHOLDER ? { ...r, head: "0".repeat(40) } : r);
   if (errors.length) throw new Error(errors.join("; "));
   return "```" + FENCE + "\n" + JSON.stringify(r, null, 2) + "\n```";
@@ -173,7 +229,36 @@ export const formatLine = (r) => `${ref(r)} ${r.role} ${r.status} -> ${r.next}${
 export const routeOf = (r) => ROUTES[r.role][r.status];
 
 // The comment that carries the report on GitHub: the marker, then the agent's message (details first, block last).
-export const reportComment = (text) => `${REPORT_MARKER}\n${String(text).trim()}\n`;
+// Local file links (an agent's inline images are file:// attachments on its machine) never render on GitHub and leak a
+// path: an image becomes a short note, a link keeps its text, a bare URL goes.
+const cleanLinks = (s) =>
+  s
+    .replace(/!\[[^\]]*\]\(\s*file:\/\/[^)]*\)/gi, "(local image not published)")
+    .replace(/\[([^\]]*)\]\(\s*file:\/\/[^)]*\)/gi, "$1")
+    .replace(/<?file:\/\/[^\s)>\]"'`]*>?/gi, "(local path not published)");
+
+// Prose only: fenced code blocks (the apm-report and apm-plan blocks among them, which stay byte for byte so strict
+// readers parse them) and inline code spans are quoted text and are left as written.
+export function stripLocalLinks(text) {
+  const source = String(text);
+  let out = "";
+  let at = 0;
+  for (const m of source.matchAll(/```[\s\S]*?```|`[^`\n]*`/g)) {
+    out += cleanLinks(source.slice(at, m.index)) + m[0];
+    at = m.index + m[0].length;
+  }
+  return out + cleanLinks(source.slice(at));
+}
+
+// The report with local links taken out of its string fields (summary, needs, findings), as the block is posted as JSON.
+export function stripReportLinks(value) {
+  if (typeof value === "string") return cleanLinks(value);
+  if (Array.isArray(value)) return value.map(stripReportLinks);
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, stripReportLinks(v)]));
+  return value;
+}
+
+export const reportComment = (text) => `${REPORT_MARKER}\n${stripLocalLinks(String(text).trim())}\n`;
 export const isReportComment = (body = "") => hasMarker(body, "report");
 // Reports count only from a maintainer's login, or with identity: app the App's bot login; anyone else could forge one.
 export const trustedReport = (item, config) => isReportComment(item.body) && isTrustedActor(item.login, item.bot, config);
@@ -228,6 +313,7 @@ export function reportSchema() {
     type: "object",
     additionalProperties: false,
     required: KEYS,
+    dependentRequired: { recommend: ["options"] },
     properties: {
       v: { const: 1 },
       role: { enum: ROLES },
@@ -238,15 +324,32 @@ export function reportSchema() {
       needs: { anyOf: [{ type: "string", minLength: 1 }, { type: "null" }] },
       summary: { type: "string", minLength: 1, maxLength: SUMMARY_MAX, pattern: "^[^\\n]*$" },
       head: { type: "string", pattern: SHA.source },
+      focus: { type: "string" },
+      findings: {
+        type: "array",
+        items: {
+          type: "object", additionalProperties: false, required: ["file", "scenario", "suggestion"],
+          properties: { file: { type: "string", minLength: 1 }, line: { anyOf: [{ type: "integer", minimum: 1 }, { type: "null" }] }, scenario: { type: "string", minLength: 1 }, suggestion: { type: "string", minLength: 1 } },
+        },
+      },
+      options: {
+        type: "array", minItems: OPTIONS_MIN, maxItems: OPTIONS_MAX,
+        items: {
+          type: "object", additionalProperties: false, required: OPTION_KEYS,
+          properties: { id: { type: "string", pattern: OPTION_ID.source }, label: { type: "string", minLength: 1 }, does: { type: "string", minLength: 1 } },
+        },
+      },
+      recommend: { type: "string", pattern: OPTION_ID.source },
       run: { type: "string", pattern: RUN_ID.source },
     },
     allOf: ROLES.map((role) => ({
       if: { properties: { role: { const: role } } },
       then: {
-        ...(role === "verifier" ? {} : { not: { required: ["head"] } }),
+        ...(role === "reviewer" ? {} : { not: { anyOf: [{ required: ["head"] }, { required: ["focus"] }, { required: ["findings"] }].slice(HEAD_ROLES.includes(role) ? 1 : 0) } }),
         oneOf: Object.entries(ROUTES[role]).map(([status, r]) => ({
           properties: { status: { const: status }, next: { const: r.next }, needs: status === "needs-user" ? { type: "string", minLength: 1 } : { type: "null" } },
-          ...(needsHead({ role, status }) ? { required: ["head"] } : {}),
+          ...(needsHead({ role, status }) ? { required: role === "reviewer" ? ["head", "findings"] : ["head"] } : {}),
+          ...(allowsOptions({ role, status }) ? {} : { not: { anyOf: [{ required: ["options"] }, { required: ["recommend"] }] } }),
         })),
       },
     })),

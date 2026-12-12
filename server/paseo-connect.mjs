@@ -1,4 +1,4 @@
-// The engine's own Paseo daemon connection (docs/architecture-v2/02 spike S1), shared by the CLI's engine tick
+// The engine's own Paseo daemon connection, shared by the CLI's engine tick
 // (workflow/lib/engine/backends/paseo.mjs) and the board's server (server/paseo-connection.ts). It authenticates with
 // the local credential the daemon writes at start, read again on every connect because a daemon restart rewrites it.
 // The SDK comes in as an argument: the board imports it statically (its bundle), the CLI loads it on demand.

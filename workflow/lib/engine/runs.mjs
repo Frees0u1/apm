@@ -1,4 +1,4 @@
-// The run registry (docs/architecture-v2/03 section 3.2, spec: workflow/spec/engine.md). One record per run, keyed by
+// The run registry (spec: workflow/spec/engine.md). One record per run, keyed by
 // run id and owned by the repository: several runs of one role on one issue coexist, a claim moves nothing, and every
 // run ends in an explicit state (published, recorded, failed, lost, no_report, cancelled), never silently.
 //
@@ -17,19 +17,18 @@ import path from "node:path";
 import fs from "node:fs";
 import { appendEvent, fileKey, locked, newId, readJson, readRecords, RUNS, writeJson } from "./store.mjs";
 
-export const RUN_STATES = ["queued", "starting", "awaiting_approval", "running", "waiting", "suspended", "ended", "reported", "published", "recorded", "failed", "lost", "no_report", "cancelled"];
+export const RUN_STATES = ["queued", "starting", "running", "waiting", "suspended", "ended", "reported", "published", "recorded", "failed", "lost", "no_report", "cancelled"];
 export const ACTIVE_STATES = ["queued", "starting", "running", "waiting"];
 export const TERMINAL_STATES = ["recorded", "failed", "lost", "no_report", "cancelled"];
 // States whose report still has to reach routing (the engine collects, publishes and routes them).
 export const OPEN_STATES = ["suspended", "ended", "reported", "published"];
-export const OWNING_STATES = [...ACTIVE_STATES, "awaiting_approval", "suspended"];
+export const OWNING_STATES = [...ACTIVE_STATES, "suspended"];
 export const ownsTarget = (r) => OWNING_STATES.includes(r?.state);
 
 // from -> allowed next states. Every state may be cancelled until terminal; lost is reachable from any live state.
 export const TRANSITIONS = {
   queued: ["starting", "failed", "cancelled"],
-  starting: ["awaiting_approval", "running", "waiting", "ended", "suspended", "failed", "lost", "cancelled"],
-  awaiting_approval: ["starting", "failed", "cancelled"],
+  starting: ["running", "waiting", "ended", "suspended", "failed", "lost", "cancelled"],
   running: ["waiting", "ended", "lost", "cancelled"],
   waiting: ["running", "ended", "lost", "cancelled"],
   // ended -> running: the engine re-asked the agent for its report (send), which starts a new turn.
@@ -44,7 +43,7 @@ export const TRANSITIONS = {
   cancelled: [],
 };
 
-export const ROLE_PHASE = { implementer: "implement", lander: "land", verifier: "verify", planner: "plan", reviewer: "review", setup: "setup" };
+export const ROLE_PHASE = { implementer: "implement", verifier: "verify", planner: "plan", reviewer: "review", setup: "setup" };
 export const RUN_ROLES = Object.keys(ROLE_PHASE);
 const TIME_OF = { queued: "admitted", starting: "starting", running: "started", ended: "ended", reported: "reported", published: "published", recorded: "recorded", failed: "ended", lost: "ended", no_report: "ended", cancelled: "ended" };
 const RUN_ID = /^[\w.:-]{1,64}$/;
@@ -75,7 +74,6 @@ export function newRun(fields, now = Date.now()) {
     role,
     phase: fields.phase ?? ROLE_PHASE[role],
     attempt: fields.attempt ?? 1,
-    ...(fields.escalated ? { escalated: true } : {}),
     state: "queued",
     startedBy: fields.startedBy ?? { kind: "engine" },
     backend: fields.backend ?? null,
@@ -127,7 +125,7 @@ export function createRun(dir, record, now = Date.now()) {
 
 // Moves a run to `to`, merging `patch` (shallow; times merge by key). Throws on an unknown run or a transition the state
 // machine does not allow. A transition to the state the run is already in only applies the patch.
-// A run with no backend handle cannot become running or waiting (03 3.2: fixes pid-less verifiers).
+// A run with no backend handle cannot become running or waiting (this fixes pid-less verifiers).
 export function transition(dir, run, to, patch = {}, now = Date.now()) {
   if (!RUN_STATES.includes(to)) throw new Error(`unknown run state ${to}`);
   return locked(dir, RUN_MUTEX(run), () => {
@@ -165,9 +163,11 @@ export function updateRun(dir, run, patchOrFn, now = Date.now()) {
 // A handle names an agent on its backend.
 export const hasHandle = (b) => Boolean(b?.kind && b.agentId);
 
-// Active runs per role, the capacity count admit() uses.
+// Runs per role in the active queue, the capacity count admit() uses. A run that waits (`waiting`: on a permission
+// answer, or on a backend that cannot tell whether its session is alive) or is suspended for quota is in the wait
+// queue and takes no slot; it takes one again when it runs.
 export function activeByRole(runs) {
   const out = {};
-  for (const r of runs) if (isActive(r)) out[r.role] = (out[r.role] || 0) + 1;
+  for (const r of runs) if (isActive(r) && r.state !== "waiting") out[r.role] = (out[r.role] || 0) + 1;
   return out;
 }

@@ -1,4 +1,4 @@
-// Usage-based quota from Paseo (03 sections 3.3 and 3.7, 02 spike item 7). Paseo reports each provider account's
+// Usage-based quota from Paseo. Paseo reports each provider account's
 // usage windows (`providers.listUsage`, what `paseo usage ls` prints); APM no longer starts provider CLIs to probe.
 //
 // Every tick with a backend that reports usage, the engine
@@ -10,13 +10,14 @@
 //      again, the engine removes its own quota pause. A pause the maintainer wrote is never touched.
 // Admission reads the same cache (providerStatus): a provider over the threshold, or over `quota.startWorkPercent` for
 // new work, is skipped for the next one in the role's list. A report older than USAGE_MAX_AGE_MS, a provider Paseo
-// has no usage source for (CodeBuddy, OpenCode, Gemini CLI), or a failed fetch (status error, or no measured window) counts as unknown:
+// has no usage source for (CodeBuddy, OpenCode), or a failed fetch (status error, or no measured window) counts as unknown:
 // available, and never clears a quota pause.
 import path from "node:path";
+import { ignore } from "../../../shared/ignore.mjs";
 import { parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
 import { DISPATCH_ROLES } from "../protocol.mjs";
 import { requeueStoppedRuns } from "./control.mjs";
-import { PASEO_PROVIDER } from "./models.mjs";
+import { paseoProviderId } from "./models.mjs";
 import { listRuns } from "./runs.mjs";
 import { appendEvent, readJson, writeJson } from "./store.mjs";
 
@@ -60,7 +61,7 @@ export const writeUsage = (dir, usage) => writeJson(path.join(dir, USAGE), usage
 // too old).
 export function usageFor(config, usage, target, now = Date.now()) {
   const base = parseTarget(target).provider;
-  const u = usage?.providers?.[PASEO_PROVIDER[base] ?? base];
+  const u = usage?.providers?.[paseoProviderId(base)];
   if (!u || u.status === "unavailable" || u.status === "error") return null;
   const at = Date.parse(u.fetchedAt || usage.at);
   if (!(now - at < USAGE_MAX_AGE_MS)) return null;
@@ -70,7 +71,9 @@ export function usageFor(config, usage, target, now = Date.now()) {
   let group = null;
   try {
     group = resolveProvider(config, target).quotaGroup ?? null;
-  } catch {}
+  } catch (e) {
+    ignore("an unknown provider has no quota group: all measured windows apply", e);
+  }
   if (group) {
     const words = String(group).toLowerCase().split("-");
     const mine = windows.filter((w) => words.some((g) => `${w.id} ${w.label}`.toLowerCase().includes(g)));
@@ -143,9 +146,7 @@ export function syncManualQuotaPauses(engine, usage, now = engine.now?.() ?? Dat
   const manual = entries.filter((e) => e.by !== "engine" && e.autoResumeOnQuota === true);
   if (!manual.length) return [];
   const rejections = readJson(path.join(engine.dir, "quota-rejections.json"), {});
-  // A suspended run waiting on a human (decisionId set) is parked for a non-quota reason: it never resumes on its
-  // own, so its pool must not veto the pause auto-lift.
-  const suspendedPools = new Set(listRuns(engine.dir, { state: "suspended" }).filter((r) => !r.suspension?.decisionId).map((r) => r.suspension?.pool).filter(Boolean));
+  const suspendedPools = new Set(listRuns(engine.dir, { state: "suspended" }).map((r) => r.suspension?.pool).filter(Boolean));
   const engineQuotaPools = new Set(entries.filter((e) => e.by === "engine" && String(e.reason || "").startsWith(QUOTA_REASON)).map((e) => e.provider).filter(Boolean));
   const activeRejected = new Set(Object.entries(rejections).filter(([, v]) => v?.retryAt > now).map(([k]) => k));
   const overInUsage = new Set();

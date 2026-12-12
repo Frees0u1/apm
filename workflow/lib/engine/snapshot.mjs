@@ -1,6 +1,6 @@
-// The GitHub snapshot (03 section 3.5 step 1): one GraphQL query (paged) for every open issue and PR with its labels,
+// The GitHub snapshot: one GraphQL query (paged) for every open issue and PR with its labels,
 // head, reviews and recent comments, written to snapshot.json. `status` (and later pool, audit and the board) read the
-// snapshot while it is fresh instead of rescanning GitHub item by item (one `status` took 48 s, 01 section 1.1).
+// snapshot while it is fresh instead of rescanning GitHub item by item (one `status` took 48 s).
 //
 // snapshotGh(gh, snap) wraps the gh helper of github.mjs so status.mjs's scan() runs unchanged on the snapshot: the list
 // calls and per-item reads come from the snapshot, and anything the snapshot does not hold completely (an item with
@@ -18,24 +18,26 @@ const REVIEWS = 50;
 const REVIEW_COMMENTS = 20;
 
 const AUTHOR = "author{__typename login}";
-const COMMENT = `totalCount nodes{body createdAt ${AUTHOR}}`;
+const COMMENT = `totalCount nodes{body createdAt url ${AUTHOR}}`;
 // Newest first, the order the REST lists return, so scan() sees the same order either way.
 // withType: issueType is newer GraphQL; a server without it gets the query without it.
 export function snapshotQuery({ withType = true } = {}) {
   return `query($owner:String!,$name:String!,$issuesAfter:String,$prsAfter:String,$issues:Boolean!,$prs:Boolean!){
+  rateLimit{limit remaining resetAt cost}
   repository(owner:$owner,name:$name){
-    defaultBranchRef{name}
+    defaultBranchRef{name target{oid}}
     issues(states:OPEN,first:${PAGE},after:$issuesAfter,orderBy:{field:CREATED_AT,direction:DESC}) @include(if:$issues){
       pageInfo{hasNextPage endCursor}
-      nodes{number title body createdAt updatedAt ${AUTHOR}${withType ? " issueType{name}" : ""} labels(first:50){nodes{name}} comments(last:${COMMENTS}){${COMMENT}}}
+      nodes{number title body createdAt updatedAt lastEditedAt editor{login} ${AUTHOR}${withType ? " issueType{name}" : ""} labels(first:50){nodes{name}} blockedBy(first:20){nodes{number}} parent{number} comments(last:${COMMENTS}){${COMMENT}}}
     }
     pullRequests(states:OPEN,first:${PAGE},after:$prsAfter,orderBy:{field:CREATED_AT,direction:DESC}) @include(if:$prs){
       pageInfo{hasNextPage endCursor}
-      nodes{number title isDraft headRefName headRefOid baseRefName isCrossRepository reviewDecision updatedAt ${AUTHOR}
+      nodes{number title body isDraft headRefName headRefOid baseRefName isCrossRepository mergeable reviewDecision updatedAt ${AUTHOR}
+        closingIssuesReferences(first:10){nodes{number}}
         labels(first:50){nodes{name}}
         comments(last:${COMMENTS}){${COMMENT}}
         reviews(last:${REVIEWS}){totalCount nodes{state submittedAt body ${AUTHOR} commit{oid} comments(last:${REVIEW_COMMENTS}){${COMMENT}}}}
-        commits(last:1){nodes{commit{committedDate}}}}
+        commits(last:1){nodes{commit{committedDate statusCheckRollup{state contexts(last:50){nodes{__typename ... on CheckRun{name status conclusion databaseId completedAt} ... on StatusContext{context state createdAt}}}}}}}}
     }
   }
 }`;
@@ -44,7 +46,7 @@ export function snapshotQuery({ withType = true } = {}) {
 // GraphQL drops the [bot] suffix REST logins carry; the protocol compares REST logins.
 const login = (a) => (a ? (a.__typename === "Bot" && !/\[bot\]$/.test(a.login) ? `${a.login}[bot]` : a.login) : "");
 const isBot = (a) => a?.__typename === "Bot";
-const item = (c, at = c.createdAt) => ({ body: c.body || "", at, login: login(c.author), bot: isBot(c.author) });
+const item = (c, at = c.createdAt) => ({ body: c.body || "", at, login: login(c.author), bot: isBot(c.author), ...(c.url ? { url: c.url } : {}) });
 const byAt = (a, b) => String(a.at).localeCompare(String(b.at));
 
 export function normalizeIssue(n) {
@@ -52,6 +54,10 @@ export function normalizeIssue(n) {
     number: n.number, title: n.title, body: n.body || "", labels: (n.labels?.nodes || []).map((l) => ({ name: l.name })),
     user: n.author ? { login: login(n.author), type: isBot(n.author) ? "Bot" : "User" } : null,
     type: n.issueType ? { name: n.issueType.name } : null, created_at: n.createdAt, updated_at: n.updatedAt,
+    // The body's last edit (the plan goes stale when a maintainer edits it after the plan: plan.mjs).
+    lastEditedAt: n.lastEditedAt ?? null, editor: n.editor?.login ?? null,
+    // GitHub's native relations: the issues blocking this one (its dependencies, read before the body's lines) and its parent.
+    blockedBy: (n.blockedBy?.nodes || []).map((b) => b.number), parent: n.parent?.number ?? null,
     items: (n.comments?.nodes || []).map((c) => item(c)).sort(byAt),
     complete: (n.comments?.totalCount ?? 0) <= (n.comments?.nodes?.length ?? 0),
   };
@@ -60,16 +66,21 @@ export function normalizeIssue(n) {
 export function normalizePr(n) {
   const reviews = (n.reviews?.nodes || []).filter((r) => r.submittedAt && r.state !== "PENDING");
   const inline = reviews.flatMap((r) => r.comments?.nodes || []).map((c) => item(c));
+  const headCommit = n.commits?.nodes?.[0]?.commit;
   return {
-    number: n.number, title: n.title, isDraft: n.isDraft, headRefName: n.headRefName, headRefOid: n.headRefOid, baseRefName: n.baseRefName,
-    isCrossRepository: n.isCrossRepository, reviewDecision: n.reviewDecision || "", author: { login: login(n.author) },
+    number: n.number, title: n.title, body: n.body || "", isDraft: n.isDraft, headRefName: n.headRefName, headRefOid: n.headRefOid, baseRefName: n.baseRefName,
+    isCrossRepository: n.isCrossRepository, mergeable: n.mergeable ?? "UNKNOWN", reviewDecision: n.reviewDecision || "", author: { login: login(n.author) },
     labels: (n.labels?.nodes || []).map((l) => ({ name: l.name })), updated_at: n.updatedAt,
+    // The issues GitHub says this PR closes: the engine's fallback link for a PR whose branch maps to no issue (link.mjs).
+    closes: (n.closingIssuesReferences?.nodes || []).map((c) => c.number),
     comments: (n.comments?.nodes || []).map((c) => item(c)).sort(byAt),
     reviewItems: [
       ...reviews.map((r) => ({ ...item(r, r.submittedAt), approved: r.state === "APPROVED", changes: r.state === "CHANGES_REQUESTED", commit: r.commit?.oid ?? null })),
       ...inline,
     ].sort(byAt),
-    headAt: n.commits?.nodes?.[0]?.commit?.committedDate ?? null,
+    headAt: headCommit?.committedDate ?? null,
+    statusCheckRollup: headCommit?.statusCheckRollup?.contexts?.nodes || [],
+    checkState: headCommit?.statusCheckRollup?.state ?? null,
     complete:
       (n.comments?.totalCount ?? 0) <= (n.comments?.nodes?.length ?? 0) &&
       (n.reviews?.totalCount ?? 0) <= (n.reviews?.nodes?.length ?? 0) &&
@@ -77,13 +88,62 @@ export function normalizePr(n) {
   };
 }
 
+// The checks on a PR's head as the engine gates on them (docs/architecture-v3 section 3): "red" when a check finished
+// without passing (failed, timed out, cancelled, stale, waiting for an action) or GitHub's rollup says FAILURE/ERROR,
+// "pending" while one has not finished (or the rollup still says so), "green" when all passed, "none" when the head has
+// no checks at all (the merge gate waits CHECKS_GRACE_MS after the engine first saw such a head, since CI may not have
+// registered its runs yet: merge.mjs). The engine judges every check, not only the ones a ruleset marks required: it depends on no GitHub
+// setting, and GitHub still enforces its own required checks when the engine merges.
+export const CHECKS_GRACE_MS = 5 * 60_000;
+const PASSED = ["SUCCESS", "NEUTRAL", "SKIPPED"];
+const RED_STATES = ["FAILURE", "ERROR"];
+// One check: "pass", "red" or "pending". A CheckRun's conclusion decides once it has one (anything but a pass is red);
+// a commit status (StatusContext) by its state.
+function checkOutcome(c) {
+  const conclusion = String(c.conclusion ?? "").toUpperCase();
+  if (conclusion) return PASSED.includes(conclusion) ? "pass" : "red";
+  if (c.__typename === "CheckRun" || c.status) return "pending";
+  const state = String(c.state ?? "").toUpperCase();
+  return state === "SUCCESS" ? "pass" : RED_STATES.includes(state) ? "red" : "pending";
+}
+export const redChecks = (pr) => (pr?.statusCheckRollup || []).filter((c) => checkOutcome(c) === "red");
+export const failedChecks = (pr) => redChecks(pr).map((c) => c.name ?? c.context ?? "check");
+export function ciState(pr) {
+  const checks = pr?.statusCheckRollup || [];
+  const rollup = String(pr?.checkState ?? "").toUpperCase();
+  if (redChecks(pr).length || RED_STATES.includes(rollup)) return "red";
+  if (!checks.length) return rollup ? (rollup === "SUCCESS" ? "green" : "pending") : "none";
+  if (checks.some((c) => checkOutcome(c) !== "pass") || ["PENDING", "EXPECTED"].includes(rollup)) return "pending";
+  return "green";
+}
+
+// When the engine first saw each open PR's current head: carried over from the previous snapshot while the head is the
+// same, else this snapshot's time. Both the merge gate's no-checks grace and the approve command (merge.mjs approvalOf) count
+// from it, since a commit's own date says nothing about when it was pushed.
+export function markHeadsSeen(snap, prev) {
+  const before = new Map(prev && prev.repo === snap.repo ? (prev.prs || []).map((p) => [p.number, p]) : []);
+  for (const p of snap.prs) {
+    const old = before.get(p.number);
+    p.headSeenAt = old?.headSeenAt && old.headRefOid === p.headRefOid ? old.headSeenAt : snap.at;
+  }
+  return snap;
+}
+
+// True when an error from gh / GitHub API indicates a GraphQL or REST rate limit.
+export function isRateLimitError(err) {
+  const text = String(err?.stderr || err?.message || err || "");
+  return /API rate limit.*exceeded|rate limit exceeded|secondary rate limit|HTTP 429|\b403\b.*rate limit/i.test(text);
+}
+
 // graphql(query, variables) -> parsed response { data } (ghGraphql below runs it through gh). Pages until both lists end.
-export function fetchSnapshot({ graphql, repo, now = () => Date.now() }) {
+export function fetchSnapshot({ graphql, repo, now = () => Date.now(), identity = null }) {
   const [owner, name] = repo.split("/");
   const started = now();
   const issues = [];
   const prs = [];
   let defaultBranch = null;
+  let defaultBranchOid = null;
+  let rateLimit = null;
   let withType = true;
   let vars = { owner, name, issuesAfter: null, prsAfter: null, issues: true, prs: true };
   let pages = 0;
@@ -105,10 +165,15 @@ export function fetchSnapshot({ graphql, repo, now = () => Date.now() }) {
       }
       throw new Error(`GitHub GraphQL: ${res.errors.map((x) => x.message).join("; ")}`);
     }
+    if (res?.data?.rateLimit) {
+      const rl = res.data.rateLimit;
+      rateLimit = { limit: rl.limit, remaining: rl.remaining, resetAt: rl.resetAt ?? null, cost: rl.cost ?? null, ...(identity ? { identity } : {}) };
+    }
     const r = res?.data?.repository;
     if (!r) throw new Error(`GitHub GraphQL: no repository ${repo}`);
     pages++;
     defaultBranch ??= r.defaultBranchRef?.name ?? null;
+    defaultBranchOid ??= r.defaultBranchRef?.target?.oid ?? null;
     if (vars.issues) issues.push(...(r.issues?.nodes || []).map(normalizeIssue));
     if (vars.prs) prs.push(...(r.pullRequests?.nodes || []).map(normalizePr));
     vars = {
@@ -118,7 +183,7 @@ export function fetchSnapshot({ graphql, repo, now = () => Date.now() }) {
     };
   }
   const done = now();
-  return { v: SNAPSHOT_VERSION, repo, at: new Date(done).toISOString(), tookMs: done - started, pages, defaultBranch, issues, prs };
+  return { v: SNAPSHOT_VERSION, repo, at: new Date(done).toISOString(), tookMs: done - started, pages, defaultBranch, defaultBranchOid, ...(rateLimit ? { rateLimit } : {}), issues, prs };
 }
 
 // Runs a query through the gh CLI (makeGh(root).gh). Variables: strings with -f, booleans with -F; nulls are left out.
@@ -148,7 +213,7 @@ export function freshSnapshot(dir, { repo = null, maxAgeMs = SNAPSHOT_MAX_AGE_MS
 
 // Refreshes snapshot.json from GitHub for the repository at root. Returns the snapshot.
 export function refreshSnapshot(dir, gh, root, opts = {}) {
-  const snap = fetchSnapshot({ graphql: opts.graphql || ghGraphql(gh), repo: opts.repo || repoSlug(root), now: opts.now });
+  const snap = markHeadsSeen(fetchSnapshot({ graphql: opts.graphql || ghGraphql(gh), repo: opts.repo || repoSlug(root), now: opts.now, identity: opts.identity ?? null }), readSnapshot(dir));
   writeSnapshot(dir, snap);
   return snap;
 }
@@ -162,7 +227,7 @@ export function snapshotGh(gh, snap) {
     ...gh,
     snapshot: snap,
     openIssues: () => snap.issues.map(strip),
-    openPrs: () => snap.prs.map(({ comments, reviewItems, headAt, complete, ...rest }) => rest),
+    openPrs: () => snap.prs.map(({ comments, reviewItems, headAt, headSeenAt, complete, ...rest }) => rest),
     defaultBranch: () => snap.defaultBranch ?? gh.defaultBranch(),
     issueItems: (n) => {
       const i = issues.get(n);
@@ -175,6 +240,7 @@ export function snapshotGh(gh, snap) {
       const p = prs.get(n);
       return p?.complete ? [...p.comments, ...p.reviewItems] : gh.prItems(n);
     },
-    headAt: (n) => prs.get(n)?.headAt ?? gh.headAt(n),
+    // The approve command counts after the engine first saw the head (markHeadsSeen), not after its commit date.
+    headAt: (n) => prs.get(n)?.headSeenAt ?? prs.get(n)?.headAt ?? gh.headAt(n),
   };
 }

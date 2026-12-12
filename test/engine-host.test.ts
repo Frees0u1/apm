@@ -122,21 +122,54 @@ test("engine host: with live webhooks routine ticks reuse the cached snapshot; a
   const clock = fakeClock();
   const calls: string[] = [];
   const host = createEngineHost({
-    repos: async () => ["acme/a", "acme/b"],
+    repos: async () => ["acme/a", "acme/b", "acme/c"],
     checkoutOf: async (repo) => `/src/${repo}`,
     tick: async (checkout, opts) => (calls.push(`${checkout.replace("/src/", "")}:${opts?.snapshotMaxAgeSec ?? 0}`), ok(30)),
-    snapshotMaxAgeSec: () => 600,
+    snapshotMaxAgeSec: (repo) => (repo === "acme/c" ? 0 : 600),
     setTimer: clock.setTimer, clearTimer: clock.clearTimer, now: clock.now, log: () => {},
-    nudgeMs: 2_000, syncMs: 60_000,
+    nudgeMs: 2_000, syncMs: 60_000, refreshMinMs: 0,
   });
   await host.start();
   await clock.advance(0);
-  assert.deepEqual(calls.splice(0), ["acme/a:0", "acme/b:0"]); // first tick of a repository always refreshes
+  assert.deepEqual(calls.splice(0), ["acme/a:0", "acme/b:0", "acme/c:0"]); // first tick of a repository always refreshes
   await clock.advance(30_000);
-  assert.deepEqual(calls.splice(0), ["acme/a:600", "acme/b:600"]); // routine tick: cache
+  assert.deepEqual(calls.splice(0), ["acme/a:600", "acme/b:600", "acme/c:0"]); // routine tick: cache, but not for c (no deliveries)
   host.nudge("acme/a", { refreshGithub: true });
   await clock.advance(2_000);
   assert.deepEqual(calls.splice(0), ["acme/a:0"]); // webhook for a: forced refresh, b untouched
+  host.nudge("acme/a"); // the agent's turn ends right after the delivery: a plain nudge
+  await clock.advance(2_000);
+  assert.deepEqual(calls.splice(0), ["acme/a:600"]); // it does not use up the promised re-read
+  await clock.advance(30_000);
+  assert.deepEqual(calls.splice(0).sort(), ["acme/a:0", "acme/b:600", "acme/c:0"]); // the first tick 10 s after the delivery reads again, once
+  await clock.advance(30_000);
+  assert.deepEqual(calls.splice(0).sort(), ["acme/a:600", "acme/b:600", "acme/c:0"]);
+  host.stop();
+});
+
+test("engine host: forced refreshes come at most once a minute; deliveries inside the window share the next one (#298)", async () => {
+  const clock = fakeClock();
+  const calls: string[] = [];
+  const host = createEngineHost({
+    repos: async () => ["acme/a"],
+    checkoutOf: async (repo) => `/src/${repo}`,
+    tick: async (_checkout, opts) => (calls.push(`${clock.now()}:${opts?.snapshotMaxAgeSec ?? 0}`), ok(30)),
+    snapshotMaxAgeSec: () => 600,
+    setTimer: clock.setTimer, clearTimer: clock.clearTimer, now: clock.now, log: () => {},
+    nudgeMs: 2_000, syncMs: 600_000, refreshMinMs: 60_000,
+  });
+  await host.start();
+  await clock.advance(0);
+  assert.deepEqual(calls.splice(0).map((c) => c.split(":")[1]), ["0"]); // the first tick refreshes
+  // A burst of deliveries: the ticks still run (permissions, routing), on the cache, at 2 s and the routine 32 s ...
+  for (let i = 0; i < 5; i++) host.nudge("acme/a", { refreshGithub: true });
+  await clock.advance(59_000);
+  assert.deepEqual(calls.splice(0), ["2000:600", "32000:600"]);
+  // ... and the refresh they asked for comes once, when the minute since the last one is up.
+  await clock.advance(1_000);
+  assert.deepEqual(calls.splice(0), ["60000:0"]);
+  await clock.advance(30_000);
+  assert.deepEqual(calls.splice(0), ["90000:600"], "nothing pending: a routine tick uses the cache");
   host.stop();
 });
 

@@ -22,7 +22,7 @@ Four sections, in this order. Each entry is one line, `- YYYY-MM-DD: <rule> (<so
 | Section | Holds |
 |---|---|
 | `## Invariants` | What must always be true of the code or data (a single source of truth, a forbidden pattern, a contract). |
-| `## Always check` | Commands and checks to run on every PR beyond `commands.test` (typecheck, lint, a build, a version bump). |
+| `## Always check` | Checks that run on every PR beyond `commands.test` (typecheck, lint, a build, a version bump). GitHub CI runs them; the verifier confirms the diff-visible ones from the diff and runs none. |
 | `## Recurring pitfalls` | Mistakes that reached review more than once. |
 | `## Intentional (not bugs)` | Things that look wrong but are deliberate, so the verifier does not flag them. |
 
@@ -36,5 +36,5 @@ Limits: at most 120 lines and 8000 bytes. `apm-flow memory check` fails beyond t
   - a finding of the same kind already failed an earlier PR (pitfalls);
   - a maintainer states a rule in review that is not written anywhere (invariants or checks);
   - something it would flag is, by a maintainer's word, deliberate (intentional).
-  It does not propose one-off bugs, rules already enforced by a test or linter, or anything specific to a single PR. The overseer runs `apm-flow memory collect --pr <n>` after every verifier report, which adds the proposals mechanically; `apm-flow memory add --section <section> "<entry>"` does the same for one entry by hand. Both skip entries equal to an existing one (ignoring date, case, punctuation and the trailing source). A local memory needs nothing more; a tracked one lands through a PR like any other change.
+  It does not propose one-off bugs, rules already enforced by a test or linter, or anything specific to a single PR. The engine's merge adds the latest verifier report's proposals mechanically (`apm-flow memory collect --pr <n>` does the same by hand); `apm-flow memory add --section <section> "<entry>"` does the same for one entry by hand. Both skip entries equal to an existing one (ignoring date, case, punctuation and the trailing source). A local memory needs nothing more; a tracked one lands through a PR like any other change.
 - **Prune** when the file nears its limit or a rule no longer holds: delete entries whose code is gone, whose rule a test or linter now enforces, or that no verdict needed for months. Merge entries that say the same thing. For a tracked memory, pruning is a maintainer-reviewed PR too.

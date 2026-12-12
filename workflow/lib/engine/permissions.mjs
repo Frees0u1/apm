@@ -1,18 +1,59 @@
-// The engine's permission hook (03 section 3.6, spec: workflow/spec/permissions.md). Every tick's reconcile calls
+// The engine's permission hook (spec: workflow/spec/permissions.md). Every tick's reconcile calls
 // brokerRequests() for each live run with the pending requests its agent lists (`agent.permission.before` only nudges
-// the board's engine host to tick early; hook events are hints, spike S1). onPermission() decides each new request; an
+// the board's engine host to tick early; hook events are hints). onPermission() decides each new request; an
 // approve or deny is answered on the backend (respondToPermission). A pending request is left for the maintainer: the
 // run is marked `waiting` and a `permission` signal is queued, so the board and the overseer see it; once the
 // maintainer answers in Paseo the agent lists no request and reconcile moves the run back to `running`. The maintainer's "Always allow" calls
 // alwaysAllow(), which writes a grant into permissions.yml (applied under every profile).
+import { ignore } from "../../../shared/ignore.mjs";
 import { decide, normalize, patternFor } from "../broker.mjs";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import os from "node:os";
 import { waitMsOf } from "./asktimeout.mjs";
 import { rolePolicy } from "../policy.mjs";
-import { kitReadPaths } from "../skills.mjs";
+import { globalNpmRoot, kitReadPaths, readableDirs } from "../skills.mjs";
 import { listRuns, readRun, transition, updateRun } from "./runs.mjs";
 import { enqueue } from "./signals.mjs";
 import { appendEvent } from "./store.mjs";
+
+const defaultBranches = new Map();
+// The repository's default branch (origin/HEAD), read once per checkout; null when it cannot be told.
+function defaultBranchOf(repo) {
+  if (!repo) return null;
+  if (!defaultBranches.has(repo)) {
+    const r = spawnSync("git", ["-C", repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { encoding: "utf8" });
+    defaultBranches.set(repo, r.status === 0 ? r.stdout.trim().replace(/^origin\//, "") || null : null);
+  }
+  return defaultBranches.get(repo);
+}
+
+// The host facts the broker and the policy compiler need but never read themselves (they do no IO): the home
+// directory, the repository's default branch and a disk check for a worktree's installed bins. Spread it into the
+// ctx of every decide() call, before the run's own values.
+// Also: the read-only directories (the global npm root) and the realpath check the broker applies to a path in them.
+const realpathOrNull = (p) => {
+  try {
+    return fs.realpathSync(p);
+  } catch (e) {
+    ignore("a missing path has no real path: not readable", e);
+    return null;
+  }
+};
+export const hostContext = (repo) => {
+  const npmRoot = globalNpmRoot();
+  return { home: os.homedir(), defaultBranch: defaultBranchOf(repo), binExists: (p) => fs.existsSync(p), readOnly: npmRoot ? [npmRoot] : [], realpath: realpathOrNull };
+};
+
+// The distinct worktrees of the repository's run records (the overseer may read them), never the primary checkout.
+const runWorktrees = (state, root) => [...new Set(listRuns(state).map((r) => r.cwd).filter((c) => c && c !== root))];
+
+// The context a run of `role` is judged in, for a worktree at `cwd`: the one builder the engine's overseer broker and
+// `permissions explain` share. The overseer has no worktree; it reads the state directory and the recorded run worktrees.
+export function brokerContext(config, { role, provider, cwd, state }) {
+  const overseer = role === "overseer";
+  return { ...hostContext(config.root), commands: config.commands, checks: config.checks, verification: config.verification, rules: config.permissions?.rules?.[role], state, kit: provider ? kitReadPaths(config, provider) : [], readable: readableDirs(config), repo: config.root, worktree: overseer ? null : cwd, ...(overseer ? { worktrees: runWorktrees(state, config.root) } : {}) };
+}
 
 // The run a request belongs to: by run id, else by the agent id of its backend handle.
 export function runFor(dir, { run = null, agentId = null } = {}) {
@@ -22,7 +63,7 @@ export function runFor(dir, { run = null, agentId = null } = {}) {
 }
 
 // Whether an active unattended-allow runtime entry covers the run (by run id or by role).
-const unattendedFor = (engine, r) => (engine.store?.runtime?.({ kind: "unattended-allow" }) ?? []).some((e) => (e.run ? e.run === r.run : e.role === r.role));
+export const unattendedFor = (engine, r) => (engine.store?.runtime?.({ kind: "unattended-allow" }) ?? []).some((e) => (e.run ? e.run === r.run : e.role === r.role));
 
 const label = (r) => `${r.ref?.pr && r.role !== "implementer" ? `PR #${r.ref.pr}` : r.ref?.issue ? `#${r.ref.issue}` : r.role} ${r.role}`;
 
@@ -32,15 +73,25 @@ const label = (r) => `${r.ref?.pr && r.role !== "implementer" ? `PR #${r.ref.pr}
 // agents directories, the apm-flow package: kitReadPaths) are readable too).
 // Returns the broker's decision ({ decision, rule, response, ... }); an unknown run is pending ("not an APM run").
 // The broker's decision for run r, with no side effects.
-const decideFor = (engine, r, request, ctx) =>
-  decide({ run: { role: r.role, provider: r.provider }, policy: rolePolicy(engine.config, r.role), grants: engine.store ? engine.store.grants() : [], request, ctx: { unattended: unattendedFor(engine, r), commands: engine.config?.commands, rules: engine.config?.permissions?.rules?.[r.role], state: engine.dir, home: os.homedir(), kit: r.provider ? kitReadPaths(engine.config, r.provider) : [], ...ctx } });
+// A request the broker cannot judge (an exception) waits for the maintainer with the error as its rule: one bad request
+// never stops the broker pass for the others.
+const decideFor = (engine, r, request, ctx) => {
+  try {
+    return decideOnce(engine, r, request, ctx);
+  } catch (e) {
+    const subject = request?.input?.command ?? request?.input?.file_path ?? request?.name ?? "";
+    return { decision: "pending", rule: `broker-error: ${String(e?.message || e).split("\n")[0]}`, subject, cap: null, grant: null, tier: 3, response: null };
+  }
+};
+const decideOnce = (engine, r, request, ctx) =>
+  decide({ run: { role: r.role, provider: r.provider }, policy: rolePolicy(engine.config, r.role), grants: engine.store ? engine.store.grants() : [], request, ctx: { ...hostContext(ctx.repo), unattended: unattendedFor(engine, r), commands: engine.config?.commands, checks: engine.config?.checks, verification: engine.config?.verification, rules: engine.config?.permissions?.rules?.[r.role], state: engine.dir, kit: r.provider ? kitReadPaths(engine.config, r.provider) : [], readable: readableDirs(engine.config), ...ctx } });
 
 export function onPermission(engine, target, request, ctx = {}) {
   const now = engine.now ? engine.now() : Date.now();
   const r = runFor(engine.dir, target);
-  if (!r) return { decision: "pending", rule: "no-run", subject: normalize(request).subject, response: null };
+  if (!r) return { decision: "pending", rule: "no-run", subject: normalize(request, null).subject, response: null };
   const d = decideFor(engine, r, request, ctx);
-  appendEvent(engine.dir, { kind: "permission", run: r.run, request: request.id ?? null, decision: d.decision, rule: d.rule, subject: d.subject }, now);
+  appendEvent(engine.dir, { kind: "permission", run: r.run, role: r.role, provider: r.provider ?? null, request: request.id ?? null, decision: d.decision, rule: d.rule, subject: d.subject }, now);
   if (d.decision === "pending") {
     if (r.state === "running") transition(engine.dir, r.run, "waiting", { note: `permission: ${d.subject}` }, now);
     enqueue(engine.dir, { key: `permission:${r.run}:${String(request.id ?? "request").replace(/[^\w#@.:+-]/g, "_")}`.slice(0, 200), kind: "permission", text: `${label(r)} asks to run \`${d.subject}\` (${d.rule}); approve once or always`, ref: r.ref }, now);
@@ -53,7 +104,7 @@ export function alwaysAllow(engine, target, request, { by, reason = null, patter
   const r = runFor(engine.dir, target);
   if (!r) throw new Error("not an APM run");
   if (!engine.store) throw new Error("no config store to write the grant to");
-  return engine.store.addGrant({ role: r.role, pattern: pattern || patternFor(request), by, reason: reason || `always allowed from run ${r.run}` });
+  return engine.store.addGrant({ role: r.role, pattern: pattern || patternFor(request, r.provider), by, reason: reason || `always allowed from run ${r.run}` });
 }
 
 // The requests an agent lists for run `r` (backend list()/status() shape: `requests`, Paseo AgentPermissionRequest
@@ -79,9 +130,11 @@ export async function brokerRequests(engine, r, agent, backend) {
         try {
           await backend.respondToPermission(r.backend, q.id, again.response);
           decided[q.id] = again.decision;
-          appendEvent(engine.dir, { kind: "permission", run: r.run, request: q.id, decision: again.decision, rule: again.rule, subject: again.subject, again: true, waitMs: waitMsOf(r.asks?.[q.id], engine.now()), resolution: "broker" }, engine.now());
+          appendEvent(engine.dir, { kind: "permission", run: r.run, role: r.role, provider: r.provider ?? null, request: q.id, decision: again.decision, rule: again.rule, subject: again.subject, again: true, waitMs: waitMsOf(r.asks?.[q.id], engine.now()), resolution: "broker" }, engine.now());
           continue;
-        } catch {}
+        } catch (e) {
+          ignore("the repeated answer could not be sent: the request stays open for the maintainer", e);
+        }
       }
       left++;
       continue;
@@ -98,7 +151,7 @@ export async function brokerRequests(engine, r, agent, backend) {
     } else {
       decided[q.id] = "pending";
       // What the maintainer is asked (the board's "Waits on you"), and the grant "Always allow" would write.
-      asked[q.id] = { subject: d.subject, rule: d.rule, pattern: patternFor(q), at: new Date(engine.now()).toISOString() };
+      asked[q.id] = { subject: d.subject, rule: d.rule, pattern: patternFor(q, r.provider), at: new Date(engine.now()).toISOString() };
       left++;
     }
   }
@@ -137,7 +190,8 @@ export async function answerPermission(engine, run, requestId, answer, { by, bac
   if (!r) throw Object.assign(new Error(`no run ${run}`), { code: "NO_RUN" });
   if (r.permissions?.[requestId] !== "pending") throw Object.assign(new Error(`run ${run} has no pending request ${requestId}`), { code: "NOT_PENDING" });
   const ask = r.asks?.[requestId] ?? null;
-  const grant = answer === "always" ? alwaysAllow(engine, { run }, { id: requestId }, { by, pattern: ask?.pattern ?? null }) : null;
+  // A script-like command has no pattern (patternFor returns null): "always" is answered once and no grant is written.
+  const grant = answer === "always" && ask?.pattern !== null ? alwaysAllow(engine, { run }, { id: requestId }, { by, pattern: ask?.pattern ?? null }) : null;
   const response = answer === "deny" ? { behavior: "deny", message: `The maintainer (${by}) denied this. Say so in your report instead of working around it.` } : { behavior: "allow" };
   await backend.respondToPermission(r.backend, requestId, response);
   // Merged inside the run's mutex: a broker tick writing other requests meanwhile keeps them, and this answer.

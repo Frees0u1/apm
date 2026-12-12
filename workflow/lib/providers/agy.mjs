@@ -1,0 +1,138 @@
+// Antigravity CLI: action(target) rules; it cannot ask, so only its rules apply. A command rule matches word by word
+// from the start, a regex rule the whole raw command line. The read rules refuse write flags and anything the shell could
+// expand (see the git and gh regexes): agy matches before the shell runs.
+import path from "node:path";
+import { EFFORT_LEVELS } from "../protocol.mjs";
+import { checkCommands, isObject, regexEscape, ruleLists, WORD } from "./common.mjs";
+
+// The roles a local profile may extend.
+export const AGY_LOCAL_ROLES = ["implementer"];
+// The local profile: { roles: { implementer: { allow, deny } } }. agy has no `binary`: a run gets its rules from
+// `apm-flow agy-settings`, so `permissions run` refuses it with `runHint`.
+const localProfile = {
+  init: true, binary: null, worktreeFile: null, settingsDir: null,
+  initial: { roles: {} },
+  expected: "roles.implementer with allow or deny lists of strings",
+  validate: (settings) => Object.keys(settings).length === 1 && isObject(settings.roles) &&
+    Object.entries(settings.roles).every(([role, value]) => AGY_LOCAL_ROLES.includes(role) && ruleLists(value, ["allow", "deny"])),
+  example: () => ({ roles: { implementer: { allow: [] } } }),
+  runHint: "Use apm-flow agy-settings --role <role> for AGY.",
+};
+
+// The quota banner of agy's own pools (the match carries the reset time in groups 1-3) and the pool a match belongs to.
+const QUOTA_BANNER = /(?:Individual|Third-party) quota reached\. Please (?:switch to Gemini models or )?upgrade your subscription to increase your limits\.(?: Resets in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?\.)?/i;
+const quotaPool = (match) => (match.startsWith("Individual") ? "agy:gemini" : match.startsWith("Third-party") ? "agy:claude-gpt" : null);
+// Antigravity encodes effort in the model name; Paseo splits it into model plus thinking. Its Claude models stop at high.
+const EFFORT_SUFFIX = new RegExp(`^(.*)-(${EFFORT_LEVELS.join("|")})$`, "i");
+const CLAUDE_MAX = "high";
+function paseoModel(model, thinking) {
+  const notes = [];
+  let m = model;
+  let t = thinking;
+  const s = EFFORT_SUFFIX.exec(m);
+  if (s) {
+    m = s[1];
+    t = s[2].toLowerCase();
+  }
+  if (/^claude-/.test(m) && t && EFFORT_LEVELS.indexOf(t) > EFFORT_LEVELS.indexOf(CLAUDE_MAX)) {
+    notes.push(`${m} on antigravity stops at thinking ${CLAUDE_MAX} (asked ${t})`);
+    t = CLAUDE_MAX;
+  }
+  return { model: m, thinking: t, notes };
+}
+
+export const AGY_RULES = {
+  read: [
+    "read_file({repo})", "read_file({worktree})", "read_file({state})", "read_file({skills})",
+    `command(regex:git (diff|show|log|diff-tree)( (--|${WORD}|-${WORD}|--[A-Za-np-z0-9_./:@~%=+-][A-Za-z0-9_./:@~%=+-]*|--o[A-Za-tv-z0-9_./:@~%+-][A-Za-z0-9_./:@~%=+-]*|--ou[A-Za-su-z0-9_./:@~%=+-][A-Za-z0-9_./:@~%=+-]*))*)`,
+    "command(git status)", "command(git rev-parse)", "command(git merge-base)", "command(git ls-files)", "command(git ls-remote)",
+  ],
+  // agy matches word by word (`lint:skills` is not the word `lint`) and a headless run cannot ask, so the broker's test
+  // classifiers are regex rules here, every word limited to plain characters (no shell operators, quotes or globs).
+  test: [
+    "command({test})", "command({setup})",
+    `command(regex:node( --[A-Za-z0-9-]+(=${WORD})?| --import ${WORD})* --test( ${WORD})+)`,
+  ],
+  write: ["write_file({worktree})"],
+  git: [
+    ...["add", "commit", "fetch", "pull", "merge", "rebase", "cherry-pick", "stash", "checkout", "switch", "reset", "restore", "rm", "mv", "branch", "worktree"].map((c) => `command(git ${c})`),
+    // A linked worktree's own git directory and the shared objects, refs and logs; never the shared config or hooks.
+    "write_file({gitdir})", "write_file({gitcommon}/objects)", "write_file({gitcommon}/refs)", "write_file({gitcommon}/logs)", "write_file({gitcommon}/packed-refs)",
+  ],
+  push: ["command(git push)"],
+  "gh-read": [
+    "command(regex:gh api repos/(\\{owner\\}|\\{repo\\}|[A-Za-z0-9_/:@~%=+-]|\\.[A-Za-z0-9_:@~%=+-])+( --paginate| --slurp)*)",
+    "command(regex:gh pr view( [0-9]+)?( --json [A-Za-z,]+| --comments)*)",
+    "command(regex:gh issue view( [0-9]+)?( --json [A-Za-z,]+| --comments)*)",
+    "command(regex:gh pr diff( [0-9]+)?( --name-only| --patch)*)",
+    "command(regex:gh pr checks( [0-9]+)?( --required)?)",
+    "command(regex:gh run view [0-9]+( --log-failed| --log| --job [0-9]+)*)",
+    "command(regex:gh run list( --branch [A-Za-z0-9_./:@~%+][A-Za-z0-9_./:@~%+-]*| --limit [0-9]+| --workflow [A-Za-z0-9_./:@~%+][A-Za-z0-9_./:@~%+-]*| --status [a-z_]+)*)",
+  ],
+  "gh-write": ["command(gh pr create)", "command(gh pr edit)", "command(gh pr comment)", "command(gh issue create)", "command(gh issue edit)", "command(gh issue comment)", "command(gh run rerun)"],
+  state: [],
+  primary: ["write_file({repo})"],
+  install: ["command(npm install -g)", "command(npm i -g)"],
+  "paseo-plugin": ["command(paseo plugin)"],
+  admin: [],
+};
+// agy: an agent other than the overseer never puts an issue in PendingPick or Backlog (a regex rule reads the whole line).
+export const AGY_APPROVE_WORK_DENY = [
+  "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(PendingPick|Backlog)(['\",].*| .*)?)",
+  "command(regex:.*apm-flow issue-state [^ ]+ (PendingPick|Backlog)( .*)?)",
+];
+// The merge invariant for agy, in every role's group of the kit's agy settings.
+export const AGY_TIER0_DENY = ["command(gh pr merge)", "command(apm-flow merge)", "command(node bin/apm-flow.mjs merge)"];
+
+// The rules the test capability gains from the configured checks: the command and plain-word arguments.
+const checkRules = (config) => checkCommands(config).map((c) => `command(regex:${regexEscape(c)}( (--|-?-?${WORD}))*)`);
+const apmRule = (c) => `command(apm-flow ${c})`;
+
+// The raw (placeholders unfilled) rules of a role, plus the pieces the kit's rule file is made of: byCap (the rules of each
+// capability, a group of the file) and apmAllow/deny (the role's own group). c: { role, caps, config, apm }.
+function compile({ role, caps, config, apm }) {
+  const byCap = Object.fromEntries(caps.map((c) => [c, [...(AGY_RULES[c] || []), ...(c === "test" ? checkRules(config) : [])]]));
+  const apmAllow = apm.allow.map(apmRule);
+  // The overseer is the one role that may put an issue in PendingPick or Backlog.
+  const deny = [...AGY_TIER0_DENY, ...(role === "overseer" ? [] : AGY_APPROVE_WORK_DENY), ...apm.deny.map(apmRule)];
+  return { allow: [...Object.values(byCap).flat(), ...apmAllow], deny, byCap, apmAllow };
+}
+
+export default {
+  id: "agy",
+  paseoId: "antigravity",
+  modes: { cli: { "accept-edits": "accept-edits", auto: "auto", plan: "plan" }, flag: "--mode", paseo: {}, bypass: [] },
+  localProfile,
+  // engineRules: Paseo's Antigravity provider takes no rules, settings or arguments at create, and no worktree file of agy
+  // is known to be read, so only the broker confines an engine run (headless runs get `--settings`).
+  capabilities: { rules: "supported", paths: "supported", sandbox: "supported", askChannel: "none", modes: "supported", engineRules: "broker-only" },
+  // The rules of every capability, whatever a role's policy lists (the groups of the kit's rule file).
+  allRules: AGY_RULES,
+  // Quota: pooled (a bare "agy" target covers every pool), banner (the text of a rejection) and pool(match).
+  quota: { pooled: true, banner: QUOTA_BANNER, pool: quotaPool },
+  paseoModel,
+  // The command name that takes the kit's `--settings` rule file.
+  settingsBinary: "agy",
+  checkRules,
+  protectedPaths: () => [],
+  compile,
+  tools: {
+    shell: ["command"],
+    edit: ["write_file", "edit_file"],
+    read: ["read_file", "view_file", "list_dir", "grep_search", "find_by_name"],
+    fetch: ["search_web", "read_url_content"],
+    subagent: ["invoke_subagent", "define_subagent", "run_workflow", "swarm"],
+  },
+  mcp: {
+    format: "json",
+    serversKey: "mcpServers",
+    localProjects: false,
+    userFiles: (env, home) => [path.join(home, ".gemini", "config", "mcp_config.json")],
+    projectFiles: (repoPath) => [path.join(repoPath, ".agents", "mcp_config.json")],
+    envAuth: null,
+    // A server with this `authProviderType` is checked with Google Application Default Credentials.
+    credentialAuth: { authProviderType: "google_credentials" },
+    probe: null,
+    unknownDetail: "agy has no interactive OAuth token store for non-Google servers",
+  },
+};

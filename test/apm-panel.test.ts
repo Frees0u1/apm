@@ -2,11 +2,11 @@
 // the bundled apm-flow (server/apm.ts, with fakes), and the pure view steps the client draws from (shared/panel.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createApm, partOf, type ApmDeps } from "../server/apm.ts";
-import { configExplain, profileDiff, startWork } from "../shared/contracts.ts";
+import { createApm, inboxCount, partOf, type ApmDeps } from "../server/apm.ts";
+import { configExplain, profileDiff, startWork, workClose, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, capacityOverride, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, runtimeFeedSchema, runtimeWhat, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
-  type EngineStatus, type Panel, type RunRow,
+  decisionSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, mergeMeta, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
 const NOW = Date.parse("2026-12-06T10:00:00Z");
@@ -21,8 +21,8 @@ const panel = (over: Partial<Panel> = {}): Panel => ({
   at: iso(0), health: { host: "mira", lastTick: iso(12_000), durationMs: 900, error: null, intervalSeconds: 30 }, stale: false,
   overseer: { id: "o1", host: "mira", since: iso(3600_000), seen: iso(60_000), agentId: "agent-o", online: true },
   preflight: { at: iso(0), failed: [] }, profile: { name: "codebuddy-only", overrides: 2 }, runtime: [], runtimeError: null,
-  decisions: [], permissions: [], noVerdict: [], toApprove: [], runs: [run()], attention: 0,
-  capacity: [{ role: "implementer", active: 1, max: 3 }], providers: [{ name: "codebuddy", allowed: true, running: [], pause: null, quota: null }], queue: 0, signals: 0, promotions: [], ...over,
+  decisions: [], permissions: [], noVerdict: [], toApprove: [], mergeQueue: null, runs: [run()], attention: 0,
+  capacity: [{ role: "implementer", active: 1, max: 3 }], providers: [{ name: "codebuddy", allowed: true, running: [], pause: null, quota: null }], queue: 0, signals: 0, promotions: [], relays: [], narrative: null, watch: { at: null, digest: null, facts: [] }, models: [], ...over,
 });
 
 function fakes(over: Partial<ApmDeps> = {}) {
@@ -73,6 +73,29 @@ test("apm server: every write checks the repository, runs the CLI in the checkou
   await assert.rejects(apm.cancel("acme/empty", "r1"), /No checkout of acme\/empty/);
 });
 
+test("apm server: pause, resume and close run `apm-flow work` with --by; close needs a reason", async () => {
+  const f = fakes();
+  const apm = createApm(f.deps);
+  await assert.rejects(apm.closeWork("acme/widgets", 7, "  "), /needs a reason/);
+  assert.equal(f.calls.length, 0);
+  await apm.pauseWork("acme/widgets", 7);
+  await apm.pauseWork("acme/widgets", 7, " release freeze ");
+  await apm.resumeWork("acme/widgets", 7);
+  await apm.closeWork("acme/widgets", 7, " superseded by #9 ");
+  assert.deepEqual(f.calls.map((c) => c.args.join(" ")), [
+    "work pause 7 --by alice",
+    "work pause 7 --reason release freeze --by alice",
+    "work resume 7 --by alice",
+    "work close 7 --reason superseded by #9 --by alice",
+  ]);
+  assert.equal(f.nudges(), 4);
+  assert.equal(workClose.input.safeParse({ repo: "acme/widgets", issue: 7, reason: "  " }).success, false);
+  assert.equal(workClose.input.safeParse({ repo: "acme/widgets", issue: 7, reason: "done" }).success, true);
+  assert.equal(workClose.name, "apm.work.close");
+  assert.equal(workPause.name, "apm.work.pause");
+  assert.equal(workResume.name, "apm.work.resume");
+});
+
 test("apm server: config writes are validated with the shared schema before the CLI runs", async () => {
   const f = fakes();
   const apm = createApm(f.deps);
@@ -99,8 +122,8 @@ test("apm server: a subscription pushes its part now, after a write, and stops w
   assert.equal(f.calls.filter((c) => c.args[1] === "panel").length, 1, "both parts share one read");
   const s = pushed[0] as EngineStatus;
   assert.deepEqual([s.panel?.profile.name, s.counts.runs, s.counts.waits], ["codebuddy-only", 1, 0]);
-  f.outputs["engine panel --json"] = panel({ decisions: [{ id: "d-1", question: "Retry?", options: [{ id: "A", label: "retry" }, { id: "B", label: "drop" }], ref: { pr: 137 }, run: null, at: iso(0) }] });
-  await apm.decide("acme/widgets", "d-0", "A");
+  f.outputs["engine panel --json"] = panel({ decisions: [{ id: "d-1", kind: "stalled", question: "Retry?", facts: null, options: [{ id: "retry", label: "Retry", effect: "runs again" }, { id: "hold", label: "Hold", effect: "holds" }], ref: { pr: 137 }, run: null, at: iso(0), maintainerOnly: false, recommendation: null }] });
+  await apm.decide("acme/widgets", "d-0", "retry");
   await new Promise((r) => setTimeout(r, 10));
   assert.equal((pushed.at(-1) as EngineStatus).counts.waits, 1);
   assert.equal(inboxPushed.length, 2);
@@ -127,8 +150,8 @@ test("apm server: Start overseer ticks the engine, which creates the overseer ag
   await assert.rejects(createApm(f.deps).startOverseer("evil/repo"), /not one of the configured repositories/);
 });
 
-const status = (p: Partial<Panel> = {}, over: Partial<EngineStatus> = {}): EngineStatus =>
-  partOf("acme/widgets", "status", { checkout: "/src/widgets", panel: panel(p), error: null }, { checkout: "/src/widgets", running: false, lastTick: NOW, error: null }, NOW) as EngineStatus & typeof over;
+const status = (p: Partial<Panel> = {}): EngineStatus =>
+  partOf("acme/widgets", "status", { checkout: "/src/widgets", panel: panel(p), error: null }, { checkout: "/src/widgets", running: false, lastTick: NOW, error: null }, NOW) as EngineStatus;
 
 test("panel view: the header's states (running, draining, paused, off, error, overseer-missing), first match wins", () => {
   assert.deepEqual(engineHeader(status(), NOW), { state: "running", line: "tick 12 s ago · overseer idle · 0 need attention" });
@@ -150,7 +173,7 @@ test("panel view: the header's states (running, draining, paused, off, error, ov
   assert.equal(engineHeader(status({ runs: [], runtime: [{ ...pause, until: iso(-3600_000) }] }), NOW).state, "paused");
   const quota = status({ providers: [{ name: "claude", allowed: true, running: [], pause: { ...pause, provider: "claude", until: iso(-60_000), reason: "5h 92%" }, quota: null }] });
   assert.equal(engineHeader(quota, NOW).state, "paused");
-  const missing = status({ overseer: null, decisions: [{ id: "d-1", question: "q", options: [], ref: null, run: null, at: iso(0) }, { id: "d-2", question: "q", options: [], ref: null, run: null, at: iso(0) }] });
+  const missing = status({ overseer: null, decisions: [{ id: "d-1", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }, { id: "d-2", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }] });
   assert.deepEqual(engineHeader(missing, NOW), { state: "overseer-missing", line: "no overseer agent · 2 decisions wait" });
 });
 
@@ -207,13 +230,95 @@ test("panel view: started by you, the capacity override marker, and only a worki
 
 test("panel view: inbox order, run filters and pills", () => {
   const ask = { run: "r1", request: "q1", role: "implementer", provider: "codebuddy", model: null, ref: { issue: 98 }, agentId: "a1", subject: "npm view x", rule: "unclassified", pattern: "npm view *", at: iso(0) };
-  const items = inboxItems({ decisions: [{ id: "d-1", question: "q", options: [], ref: null, run: null, at: iso(0) }], permissions: [ask], noVerdict: [{ pr: 144, issue: null, title: null, since: null }], toApprove: [{ pr: 166, title: "x", head: "a3f9c1e" }] });
+  const items = inboxItems({ decisions: [{ id: "d-1", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }], permissions: [ask], noVerdict: [{ pr: 144, issue: null, title: null, since: null, waiting: null, selfClearing: false }], toApprove: [{ pr: 166, title: "x", head: "a3f9c1e" }] });
   assert.deepEqual(items.map((i) => i.kind), ["permission", "decision", "noVerdict", "review"]);
   const runs = [run(), run({ run: "r2", state: "lost" }), run({ run: "r3", state: "recorded" }), run({ run: "r4", state: "lost", routed: { next: "retry" } })];
   assert.deepEqual(filterRuns(runs, "active").map((r) => r.run), ["r1", "r2"]);
   assert.deepEqual(filterRuns(runs, "attention").map((r) => r.run), ["r2"]);
   assert.equal(filterRuns(runs, "all").length, 4);
   assert.deepEqual([runPill("waiting").family, runPill("running").family, runPill("lost").outline, runPill("no_report").word], ["blocked", "working", "statusDanger", "no report"]);
+});
+
+test("panel view: every open decision kind is a Needs-you card; an ask keeps its worker and each option's needsNote (#573)", () => {
+  const d = (id: string, kind: string, extra = {}) => ({ id, kind, question: "q", facts: null, options: [{ id: "reply", label: "Reply", effect: "e", needsNote: true }], ref: { issue: 12, pr: null }, run: null, at: iso(0), maintainerOnly: kind !== "stalled", recommendation: null, ...extra });
+  const decisions = ["ask", "stalled", "implementer-handoff"].map((k, i) => d(`d-${i}`, k, k === "ask" ? { context: { role: "implementer" } } : {}));
+  const parsed = decisions.map((x) => decisionSchema.parse(x));
+  assert.deepEqual(inboxItems({ decisions: parsed, permissions: [], noVerdict: [], toApprove: [] }).map((i) => i.kind), ["decision", "decision", "decision"]);
+  assert.equal(parsed[0].context?.role, "implementer");
+  assert.equal(parsed[0].options[0].needsNote, true);
+  // An older engine's JSON (no context, no needsNote) still parses.
+  assert.doesNotThrow(() => decisionSchema.parse({ ...d("d-9", "ask"), options: [{ id: "a", label: "A", effect: "e" }] }));
+});
+
+test("panel view: a PR held only by something that clears by itself is no Needs-you card; one that does not clear stays (#543)", () => {
+  const waiting = "reviewer not started: no reviewer provider available (claude paused (quota: …)); resumes by itself";
+  const nv = (pr: number, selfClearing: boolean) => ({ pr, issue: null, title: null, since: null, waiting, selfClearing });
+  const items = inboxItems({ decisions: [], permissions: [], noVerdict: [nv(1, true), nv(2, false)], toApprove: [] });
+  assert.deepEqual(items.map((i) => i.key), ["n:2"]);
+  // Old panel data without the field reads as not clearing by itself.
+  assert.equal(panelSchema.shape.noVerdict.parse([{ pr: 3, issue: null, title: null, since: null }])[0].selfClearing, false);
+});
+
+const entry = (over: Partial<MergeEntry> = {}): MergeEntry => ({
+  pr: 7, issue: 70, title: "Fix it", head: "aaaaaaa1111", approvedHead: "aaaaaaa1111", approvedBy: "maint", stage: "next", why: "ready", clears: null, needsYou: false, attempts: null, until: null, ...over,
+});
+const queue = (prs: MergeEntry[], over: Partial<MergeQueue> = {}): MergeQueue => ({ v: 1, at: iso(0), snapshotAt: iso(40_000), paused: null, prs, holds: [], merged: [], ...over });
+
+test("merge queue: a needsYou entry is one mergeHold card that replaces the PR's other items and counts once in the badge", () => {
+  const held = entry({ pr: 9, stage: "held", why: "the verifier needs you", clears: "the maintainer answers the verifier", needsYou: true });
+  const mergeQueue = queue([held, entry({ pr: 10, stage: "waiting", why: "checks pending" })]);
+  const base = { decisions: [], permissions: [], noVerdict: [{ pr: 9, issue: 90, title: null, since: null, waiting: null, selfClearing: false }, { pr: 11, issue: null, title: null, since: null, waiting: null, selfClearing: false }], toApprove: [{ pr: 9, title: "x", head: "a" }], mergeQueue };
+  const items = inboxItems(base);
+  assert.deepEqual(items.map((i) => i.key), ["m:9", "n:11"]);
+  assert.equal(inboxCount(base), 2);
+  const p = panel({ ...base, mergeQueue });
+  const inboxPart = partOf("acme/widgets", "inbox", { checkout: "/src/widgets", panel: p, error: null }, null, NOW) as Inbox;
+  assert.equal(inboxPart.mergeQueue?.prs.length, 2);
+  assert.equal(status(p).counts.waits, 2);
+  assert.deepEqual(inboxItems({ ...base, mergeQueue: null }).map((i) => i.key), ["n:9", "n:11", "r:9"]);
+});
+
+test("relays: the panel schema keeps them and defaults to none for an older CLI (#499)", () => {
+  const relays = [{ at: iso(60_000), issue: 7, relayedBy: "maintainer:ann", origin: "maintainer", text: "use the shared helper" }];
+  assert.deepEqual(panelSchema.parse(panel({ relays })).relays, relays);
+  const { relays: _drop, ...older } = panel();
+  assert.deepEqual(panelSchema.parse(older).relays, []);
+});
+
+test("merge queue: the schemas accept every stage, partial and merged, and a panel without the key", () => {
+  const prs = HOLD_STAGES.map((stage, i) => entry({ pr: 100 + i, stage, partial: stage === "unknown" ? true : undefined, attempts: stage === "backing-off" ? 2 : null, until: stage === "backing-off" ? iso(-60_000) : null }));
+  const raw = { ...panel(), mergeQueue: { v: 1, at: iso(0), snapshotAt: null, paused: "GitHub rate limited until 10:05", prs, merged: [{ pr: 5, issue: null, sha: "abc1234", at: iso(120_000) }] } };
+  assert.equal(panelSchema.parse(raw).mergeQueue?.prs.length, HOLD_STAGES.length);
+  assert.deepEqual(panelSchema.parse(raw).mergeQueue?.holds, [], "an older record without holds parses");
+  const withHolds = { ...raw, mergeQueue: { ...raw.mergeQueue, v: 2, prs: [], holds: prs } };
+  assert.equal(panelSchema.parse(withHolds).mergeQueue?.holds.length, HOLD_STAGES.length);
+  const needs = entry({ pr: 12, stage: "waiting", why: "the verifier asked", needsYou: true });
+  assert.deepEqual(inboxItems({ decisions: [], permissions: [], noVerdict: [], toApprove: [], mergeQueue: queue([], { holds: [needs] }) }).map((i) => i.key), ["m:12"], "a hold that needs you is still a card");
+  assert.equal(inboxSchema.parse({ repo: "acme/widgets", decisions: [], permissions: [], noVerdict: [], toApprove: [], mergeQueue: raw.mergeQueue, error: null }).mergeQueue?.merged.length, 1);
+  const { mergeQueue: _drop, ...older } = panel();
+  assert.equal(panelSchema.parse(older).mergeQueue, null);
+  assert.equal(inboxSchema.parse({ repo: "acme/widgets", decisions: [], permissions: [], noVerdict: [], toApprove: [], error: null }).mergeQueue, null);
+  assert.equal(panelSchema.parse({ ...older, mergeQueue: { snapshotAt: null, prs: [] } }).mergeQueue?.merged.length, 0);
+});
+
+test("merge queue: the row meta shows head against approved head, a stale approval, attempts out of 5 and partial", () => {
+  assert.equal(mergeMeta(entry(), NOW), "Fix it · head aaaaaaa · approved aaaaaaa by maint");
+  assert.match(mergeMeta(entry({ approvedHead: "bbbbbbb2222" }), NOW), /approved bbbbbbb by maint \(stale\)/);
+  assert.match(mergeMeta(entry({ approvedHead: null, stage: "awaiting-approval" }), NOW), /not approved/);
+  assert.match(mergeMeta(entry({ stage: "backing-off", attempts: 2, until: iso(-60_000) }), NOW), /attempt 2 of 5 · until \d\d:\d\d/);
+  assert.match(mergeMeta(entry({ stage: "unknown", partial: true }), NOW), /partial/);
+  assert.deepEqual(Object.keys(MERGE_STAGE).sort(), [...MERGE_STAGES].sort());
+});
+
+test("merge queue: the hold card says approved only when the approval covers the current head", () => {
+  const e = entry({ stage: "held", why: "blocked", needsYou: true });
+  assert.equal(holdTitle(e), "PR #7 approved, held: blocked");
+  const stale = entry({ stage: "held", why: "blocked", needsYou: true, approvedHead: "bbbbbbb2222" });
+  assert.equal(holdTitle(stale), "PR #7 held: blocked");
+  assert.match(holdMeta(stale), /approved bbbbbbb \(stale\)/);
+  const none = entry({ stage: "held", why: "blocked", needsYou: true, approvedHead: null, approvedBy: null });
+  assert.equal(holdTitle(none), "PR #7 held: blocked");
+  assert.match(holdMeta(none), /not approved/);
 });
 
 test("panel view: config rows are grouped, badges name their source, values parse and validate by the schema", () => {

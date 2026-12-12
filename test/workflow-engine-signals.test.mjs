@@ -39,48 +39,76 @@ test("signals: dedupe by key, ack once, re-open only on a newer `at`, prune acke
   assert.ok(readEvents(dir, { kind: "signal.ack" }).length >= 2);
 });
 
-test("decisions: open once per situation, answer with a listed option, apply once", (t) => {
+const opts = [{ id: "retry", label: "Run the verifier again", effect: "a fresh verifier run starts" }, { id: "hold", label: "Hold PR #144", effect: "a runtime hold on PR #144" }];
+const stalledReq = (key, extra = {}) => ({
+  kind: "stalled", key, ref: { issue: 12, pr: 144 }, target: "pr-144", question: "PR #144 stalled: the verifier was lost twice.",
+  facts: { original: "codex/gpt-5", proposed: "the profile's choice when the run starts", quota: "codex available" }, options: opts, run: "r9", ...extra,
+});
+
+test("decisions: only two kinds; open once per situation, answer with a listed option, apply once", (t) => {
   const dir = tmp(t);
-  const req = { key: "run:r9:lost", question: "verifier for PR #144 was lost.", options: [{ id: "A", label: "retry" }, { id: "B", label: "ask the maintainer" }], run: "r9" };
-  const first = decisions.requestDecision(dir, req, T0);
+  const first = decisions.requestDecision(dir, stalledReq("stall:a"), T0);
   assert.equal(first.created, true);
   assert.equal(first.decision.id, "d-1");
-  assert.equal(decisions.requestDecision(dir, req, T0 + 1).created, false);
-  assert.match(decisions.describeDecision(first.decision), /^Decision d-1: verifier for PR #144 was lost\. Options: A retry, B ask the maintainer\. Answer with `apm-flow decide d-1 <A\|B> \[--note \.\.\.\]`\.$/);
-  assert.throws(() => decisions.decide(dir, "d-1", "Z"), /offers A, B, not Z/);
-  assert.throws(() => decisions.decide(dir, "d-7", "A"), /no decision d-7/);
-  const answered = decisions.decide(dir, "d-1", "a", { note: "once more", by: "alice", now: T0 + 2 });
-  assert.equal(answered.answer.option, "A");
+  assert.equal(decisions.requestDecision(dir, stalledReq("stall:a"), T0 + 1).created, false, "the same situation is asked once");
+  // The text lists the facts and what each option does, and how to answer.
+  assert.equal(decisions.describeDecision(first.decision),
+    "Decision d-1 (stalled, #12 (PR #144)): PR #144 stalled: the verifier was lost twice. Facts: original model codex/gpt-5; proposed model the profile's choice when the run starts; quota now: codex available. " +
+    "Options: retry (Run the verifier again): a fresh verifier run starts | hold (Hold PR #144): a runtime hold on PR #144. Answer with `apm-flow decide d-1 <retry|hold> [--note ...]`.");
+  assert.throws(() => decisions.decide(dir, "d-1", "Z"), /offers retry, hold, not Z/);
+  assert.throws(() => decisions.decide(dir, "d-7", "retry"), /no decision d-7/);
+  const answered = decisions.decide(dir, "d-1", "RETRY", { note: "once more", by: "overseer:1", fromAgent: true, now: T0 + 2 });
+  assert.equal(answered.answer.option, "retry");
   assert.equal(answered.answer.note, "once more");
-  assert.throws(() => decisions.decide(dir, "d-1", "B"), /already answered/);
+  assert.throws(() => decisions.decide(dir, "d-1", "hold"), /already answered/);
   assert.equal(decisions.openDecisions(dir).length, 0);
   assert.equal(decisions.answeredDecisions(dir).length, 1);
   decisions.markApplied(dir, "d-1", "retry", T0 + 3);
   assert.equal(decisions.answeredDecisions(dir).length, 0);
-  // The situation can be raised again once the first is answered.
-  assert.equal(decisions.requestDecision(dir, req, T0 + 4).decision.id, "d-2");
-  assert.throws(() => decisions.requestDecision(dir, { key: "k", question: "q?", options: [{ id: "A", label: "x" }] }), /at least two options/);
-  assert.throws(() => decisions.requestDecision(dir, { key: "k", question: "q?", options: [{ id: "A", label: "x" }, { id: "a", label: "y" }] }), /must differ/);
-  assert.deepEqual(readEvents(dir, { kind: "decision.answer" }).map((e) => [e.id, e.option, e.by]), [["d-1", "A", "alice"]]);
+  assert.equal(decisions.requestDecision(dir, stalledReq("stall:a"), T0 + 4).decision.id, "d-2", "raised again once the first is answered");
+  assert.throws(() => decisions.requestDecision(dir, { ...stalledReq("k"), kind: "agent-create" }), /a decision kind is one of implementer-handoff, stalled/);
+  assert.throws(() => decisions.requestDecision(dir, { ...stalledReq("k"), kind: "quota" }), /a decision kind/);
+  assert.throws(() => decisions.requestDecision(dir, stalledReq("k", { options: [opts[0]] })), /at least two options/);
+  assert.throws(() => decisions.requestDecision(dir, stalledReq("k", { options: [opts[0], { ...opts[1], id: "RETRY" }] })), /must differ/);
+  assert.throws(() => decisions.requestDecision(dir, stalledReq("k", { options: [opts[0], { id: "hold", label: "Hold" }] })), /option hold needs its effect/);
+  assert.deepEqual(readEvents(dir, { kind: "decision.answer" }).map((e) => [e.id, e.option, e.by]), [["d-1", "retry", "overseer:1"]]);
 });
 
-test("decisions: one-time A/B/C migration preserves answers and removes legacy choices", (t) => {
+test("decisions: a newer decision for the same target and kind supersedes the older one, with a pointer", (t) => {
   const dir = tmp(t);
-  const legacy = (key) => decisions.requestDecision(dir, {
-    key, question: `${key}?`, options: [{ id: "A", label: "retry" }, { id: "B", label: "ask the maintainer" }, { id: "C", label: "drop it" }], run: key,
+  const old = decisions.requestDecision(dir, stalledReq("stall:a"), T0).decision;
+  // Another kind, or another target, is not superseded.
+  const handoff = decisions.requestDecision(dir, {
+    kind: "implementer-handoff", key: "handoff:12", ref: { issue: 12 }, maintainerOnly: true, question: "Move #12?",
+    options: [{ id: "model-1", label: "Move #12 to claude", effect: "pinned to claude" }, { id: "wait", label: "Keep codex and wait", effect: "nothing changes" }],
   }, T0).decision;
-  const open = legacy("old-open");
-  const retry = legacy("old-retry");
-  const ask = legacy("old-ask");
-  const drop = legacy("old-drop");
-  decisions.decide(dir, retry.id, "A", { by: "alice", now: T0 + 1 });
-  decisions.decide(dir, ask.id, "B", { by: "alice", now: T0 + 1 });
-  decisions.decide(dir, drop.id, "C", { by: "alice", now: T0 + 1 });
+  const other = decisions.requestDecision(dir, stalledReq("stall:c", { target: "pr-145" }), T0).decision;
+  const next = decisions.requestDecision(dir, stalledReq("stall:b"), T0 + 1);
+  assert.deepEqual(next.superseded, [old.id]);
+  const closed = decisions.readDecision(dir, old.id);
+  assert.deepEqual([closed.status, closed.supersededBy], ["superseded", next.decision.id]);
+  assert.deepEqual(decisions.openDecisions(dir).map((d) => d.id).sort(), [handoff.id, other.id, next.decision.id].sort());
+  assert.throws(() => decisions.decide(dir, old.id, "retry"), new RegExp(`already superseded by ${next.decision.id}`));
+  assert.deepEqual(readEvents(dir, { kind: "decision" }).at(-1).supersedes, [old.id]);
+});
 
-  assert.deepEqual(decisions.migrateLegacyDecisions(dir, T0 + 2).sort(), [open.id, retry.id, ask.id, drop.id].sort());
-  assert.deepEqual(decisions.readDecision(dir, open.id).options.map((option) => option.id), ["resume", "restart"]);
-  assert.equal(decisions.readDecision(dir, retry.id).answer.option, "resume");
-  assert.equal(decisions.readDecision(dir, ask.id).status, "open");
-  assert.equal(decisions.readDecision(dir, drop.id).status, "dismissed");
-  assert.deepEqual(decisions.migrateLegacyDecisions(dir, T0 + 3), [], "the migration is idempotent");
+test("decisions: maintainer-only decisions refuse agents; any open decision takes a recommendation", (t) => {
+  const dir = tmp(t);
+  const d = decisions.requestDecision(dir, {
+    kind: "implementer-handoff", key: "handoff:12", ref: { issue: 12 }, maintainerOnly: true, question: "#12 is pinned to codex, and codex is gone.",
+    facts: { original: "codex/gpt-5", proposed: "claude", quota: "codex unavailable (removed), claude available" },
+    options: [{ id: "model-1", label: "Move #12 to claude", effect: "#12 is pinned to claude" }, { id: "wait", label: "Keep codex and wait", effect: "nothing changes" }],
+  }, T0).decision;
+  assert.equal(d.notifyOverseer, true, "the overseer is briefed, so it can recommend");
+  assert.throws(() => decisions.decide(dir, d.id, "model-1", { by: "overseer:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
+  assert.throws(() => decisions.recommend(dir, d.id, "model-1", { by: "overseer:1" }), (e) => e.code === "NO_WHY");
+  assert.throws(() => decisions.recommend(dir, d.id, "model-9", { why: "x" }), (e) => e.code === "BAD_OPTION");
+  const rec = decisions.recommend(dir, d.id, "MODEL-1", { why: "codex was removed from the profile", by: "overseer:1", now: T0 + 1 });
+  assert.deepEqual([rec.status, rec.recommendation.option, rec.recommendation.by], ["open", "model-1", "overseer:1"]);
+  const text = decisions.describeDecision(rec);
+  assert.match(text, /Facts: original model codex\/gpt-5; proposed model claude; quota now: codex unavailable \(removed\), claude available\./);
+  assert.match(text, /The overseer recommends model-1: codex was removed from the profile\. Maintainer only; the overseer may recommend/);
+  const done = decisions.decide(dir, d.id, "model-1", { by: "alice", now: T0 + 2 });
+  assert.equal(done.recommendation.option, "model-1", "the recommendation stays on the record");
+  assert.throws(() => decisions.recommend(dir, d.id, "wait", { why: "x" }), (e) => e.code === "ANSWERED");
 });

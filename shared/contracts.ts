@@ -1,6 +1,8 @@
 import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
+import { progressSchema } from "./progress.ts";
 import { AGENT_ROLES } from "./agents.ts";
+import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
 import { configViewSchema, engineStatusSchema, inboxSchema, runsFeedSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
 import { intakeSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema } from "./request.ts";
 
@@ -133,6 +135,11 @@ export const settingsSchema = z.object({
     port: z.number().int("Use a whole number").min(1, "Use a port from 1 to 65535").max(65535, "Use a port from 1 to 65535").default(8787),
     path: z.string().trim().regex(/^\/\S*$/, "Start the path with /").default("/apm/webhook"),
     secret: z.string().trim().default(""),
+    // The address GitHub posts to (the reverse proxy or tunnel in front of this listener); only used to build the
+    // setup command in the settings panel, never by the listener.
+    publicUrl: z.string().trim().refine((v) => v === "" || /^https?:\/\/\S+$/.test(v), "Use an http:// or https:// address, or leave it empty").default(""),
+    // Push notifications for a PR ready for approval, a merge and an issue entering Blocked; off by default.
+    notify: z.boolean().default(false),
   }).refine((w) => !w.enabled || w.secret.length > 0, { path: ["secret"], message: "Set a secret: GitHub signs each delivery with it" }).prefault({}),
 });
 export type Settings = z.infer<typeof settingsSchema>;
@@ -145,7 +152,7 @@ export const apmSettings = defineSettings({ id: "apm", scope: "host", version: 1
 export const viewSchema = z.object({ collapsed: z.array(z.string()).default([]) });
 export const apmView = defineSettings({ id: "apm-view", scope: "host", version: 1, schema: viewSchema });
 
-/* ---------- The APM status panel (docs/architecture-v2/06 section 6.6, docs/design.md section 9) ---------- */
+/* ---------- The APM status panel (docs/design.md section 9) ---------- */
 
 const repoIn = z.object({ repo: z.string() });
 const ok = z.object({ ok: z.literal(true), message: z.string() });
@@ -181,6 +188,7 @@ export const decideRpc = defineRpc({ name: "apm.decide", input: repoIn.extend({ 
 export const permissionRespond = defineRpc({ name: "apm.permission.respond", input: repoIn.extend({ run: z.string(), request: z.string(), answer: z.enum(["deny", "once", "always"]) }), output: ok });
 export const runRetry = defineRpc({ name: "apm.run.retry", input: repoIn.extend({ run: z.string() }), output: ok });
 export const runCancel = defineRpc({ name: "apm.run.cancel", input: repoIn.extend({ run: z.string() }), output: ok });
+export const runHandoff = defineRpc({ name: "apm.run.handoff", input: repoIn.extend({ run: z.string(), to: z.string().optional() }), output: ok });
 export const providerPause = defineRpc({
   name: "apm.provider.pause",
   input: repoIn.extend({
@@ -198,9 +206,13 @@ export const providerPause = defineRpc({
   output: ok,
 });
 export const engineTickNow = defineRpc({ name: "apm.engine.tick", input: repoIn, output: ok });
-// "Start now" on a PendingPick card (issue #191, #228): checks admission and queues the implementer ahead of other ready
+// "Start now" on a PendingPick card: checks admission and queues the implementer ahead of other ready
 // work, or returns alreadyRunning with the live run's metadata when the same implementer run is already active.
 export const startWork = defineRpc({ name: "apm.work.start", input: repoIn.extend({ issue: z.number().int().positive() }), output: startWorkResultSchema });
+// Pause, resume and close one piece of work (an issue and its PR) through `apm-flow work`. Close is for good, so it needs a reason.
+export const workPause = defineRpc({ name: "apm.work.pause", input: repoIn.extend({ issue: z.number().int().positive(), reason: z.string().optional() }), output: ok });
+export const workResume = defineRpc({ name: "apm.work.resume", input: repoIn.extend({ issue: z.number().int().positive() }), output: ok });
+export const workClose = defineRpc({ name: "apm.work.close", input: repoIn.extend({ issue: z.number().int().positive(), reason: z.string().trim().min(1) }), output: ok });
 // "Start overseer": ticks the engine, which creates the overseer agent while a decision is open.
 export const overseerStart = defineRpc({ name: "apm.overseer.start", input: repoIn, output: ok });
 export const runtimeRelease = defineRpc({ name: "apm.runtime.release", input: repoIn.extend({ id: z.string() }), output: ok });
@@ -229,7 +241,9 @@ export const workflowSchema = z.object({
   labels: z.array(labelSchema).default([]),
   // Whose closing keywords link a PR to its issue, with the signed-in user: maintainers ("@owner" = the repository owner).
   maintainers: z.array(z.string()).default([]),
-  // Branch prefix that maps a PR branch back to its issue (e.g. "agent/issue-72" -> #72).
+  // The App the agents write as (`identity: app`), whose reports the board shows as the latest verdict; "" otherwise.
+  appSlug: z.string().default(""),
+  // Branch prefix that maps a PR branch back to its issue (e.g. "agent/issue-72" -> `#72`).
   branchPrefix: z.string().min(1).default("agent/issue-"),
 });
 export type Workflow = z.infer<typeof workflowSchema>;
@@ -327,8 +341,8 @@ export const prSchema = z.object({
   issues: z.array(z.number()).default([]),
   // Blocked PRs: the body of the blocking issue's newest blocker comment (its "Needed" section is shown); null when none.
   blocker: z.string().nullable().default(null),
-  // Pending merge only: why an approved PR is not landing yet (another PR holds the merge lock on this host), else null.
-  queued: z.string().nullable().default(null),
+  // Where the PR stands in the pipeline, from the engine's records on this host (shared/progress.ts); null outside it.
+  progress: progressSchema.nullable().default(null),
   // Agents the engine ran for this PR and its linked issues, from its run registry (docs/design.md 2.6).
   agents: z.array(ledgerAgentSchema).default([]),
   // Maintainer-managed lifecycle: true when the PR or a linked issue carries Manual.
@@ -443,7 +457,7 @@ export const prSummary = defineRpc({
 
 const requestId = z.string().regex(requestIdPattern, "Not a request id");
 // Starts the drafting agent and returns at once. repo, or cwd: a checkout of a board repository (the /request command).
-// images: for the drafting agent only, never uploaded to GitHub (issue #57).
+// images: for the drafting agent only, never uploaded to GitHub.
 export const submitRequest = defineRpc({
   name: "apm.request.submit",
   input: z.object({
@@ -452,19 +466,19 @@ export const submitRequest = defineRpc({
   }),
   output: z.object({ repo: z.string() }),
 });
-// Confirms the current previewed draft and files it on GitHub (issue #70).
+// Confirms the current previewed draft and files it on GitHub.
 export const confirmRequest = defineRpc({
   name: "apm.request.confirm",
   input: z.object({ requestId }),
   output: z.object({ number: z.number(), url: z.string() }),
 });
-// Sends user feedback to the drafting agent so it regenerates the draft for preview again (issue #70).
+// Sends user feedback to the drafting agent so it regenerates the draft for preview again.
 export const reviseRequest = defineRpc({
   name: "apm.request.revise",
   input: z.object({ requestId, feedback: z.string().trim().min(1) }),
   output: z.object({ ok: z.literal(true) }),
 });
-// Discards an unfiled draft: archives the agent and cleans up without filing anything on GitHub (issue #70).
+// Discards an unfiled draft: archives the agent and cleans up without filing anything on GitHub.
 export const discardRequest = defineRpc({
   name: "apm.request.discard",
   input: z.object({ requestId }),
@@ -496,10 +510,121 @@ export const repoFormats = defineRpc({
 });
 // Live list of requests; each event is the whole list. The server also reconciles when a subscriber arrives.
 export const requestsFeed = defineSubscription({ name: "apm.requests", input: z.object({}), event: z.object({ requests: z.array(requestRowSchema) }) });
-// GitHub webhook deliveries (server/webhook.ts). One event on subscribing (version 0) and one per delivery that touches
-// a board repository; the board refetches its lists then. live: the listener is up, so polling can slow down.
-export const boardChanges = defineSubscription({ name: "apm.board.changes", input: z.object({}), event: z.object({ version: z.number(), live: z.boolean() }) });
-// What the settings panel shows under the webhook fields: whether the listener is up and when GitHub last reached it.
-export const webhookStatus = defineRpc({ name: "apm.webhook.status", input: z.object({}), output: z.object({ listening: z.boolean(), address: z.string().nullable(), error: z.string().nullable(), lastDelivery: z.number().nullable() }) });
+// GitHub webhook deliveries (server/webhook.ts). One event on subscribing (version 0, no repo) and one per coalesced
+// burst for a board repository; the board refetches its lists then. live: the listener is up, so polling can slow
+// down. repo/events name the burst, one `event.action` entry per distinct delivery kind (`event` alone when the payload
+// has no action), so the client refetches only the lists those can change (webhookScopes).
+export const boardChanges = defineSubscription({ name: "apm.board.changes", input: z.object({}), event: z.object({ version: z.number(), live: z.boolean(), repo: z.string().nullable(), events: z.array(z.string()) }) });
+// What the settings panel shows under the webhook fields: whether the listener is up, when GitHub last reached it,
+// each board repository's delivery health, and the newest verified deliveries (newest first).
+export const webhookStatus = defineRpc({
+  name: "apm.webhook.status",
+  input: z.object({}),
+  output: z.object({
+    listening: z.boolean(), address: z.string().nullable(), error: z.string().nullable(), lastDelivery: z.number().nullable(),
+    repos: z.array(z.object({ repo: z.string(), lastDelivery: z.number().nullable(), lastEvent: z.string().nullable() })),
+    recent: z.array(z.object({ repo: z.string(), event: z.string(), target: z.number().nullable(), at: z.number() })),
+  }),
+});
+
+// A new random signing secret for the webhook (64 lowercase hex characters), made on the server from node:crypto.
+// Nothing is stored: the settings panel puts it in the Secret field and it applies on Save.
+export const webhookNewSecret = defineRpc({ name: "apm.webhook.new-secret", input: z.object({}), output: z.object({ secret: z.string() }) });
+
+// The GitHub events the listener acts on (server/webhook.ts) and the setup command subscribes to.
+export const WEBHOOK_EVENTS: readonly string[] = WATCHED_EVENT_LIST;
+// True when any webhook field differs between the saved settings and the form.
+export const webhookDirty = (saved: Settings["webhook"], draft: Settings["webhook"]): boolean =>
+  saved.enabled !== draft.enabled || saved.host !== draft.host || saved.port !== draft.port || saved.path !== draft.path
+  || saved.secret !== draft.secret || saved.publicUrl !== draft.publicUrl;
+// The fields the Board settings form edits.
+export type BoardDraft = Pick<Settings, "repos" | "ghUser" | "ghPath" | "requests" | "statsCheckouts" | "webhook">;
+// True when the Board settings form differs from the saved settings. Checkout paths compare trimmed with empty ones
+// dropped, as Save stores them, so typing a space does not light Save.
+export function boardSettingsDirty(saved: BoardDraft, draft: BoardDraft): boolean {
+  const paths = (m: Record<string, string>) => JSON.stringify(Object.entries(m).map(([r, p]) => [r, p.trim()] as const).filter(([, p]) => p).sort(([a], [b]) => (a < b ? -1 : 1)));
+  return saved.repos.join("\n") !== draft.repos.join("\n") || saved.ghUser !== draft.ghUser || saved.ghPath !== draft.ghPath
+    || saved.requests.provider !== draft.requests.provider || saved.requests.model !== draft.requests.model
+    || paths(saved.statsCheckouts) !== paths(draft.statsCheckouts) || saved.webhook.notify !== draft.webhook.notify || webhookDirty(saved.webhook, draft.webhook);
+}
+const shellQuote = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
+// A gh command that adds this listener as a webhook of one repository. It carries the secret: it is only copied.
+export function webhookSetupCommand(repo: string, url: string, secret: string): string {
+  const fields = [`name=web`, ...WEBHOOK_EVENTS.map((e) => `events[]=${e}`), `config[url]=${url}`, `config[content_type]=json`, `config[secret]=${secret}`];
+  return `gh api -X POST repos/${repo}/hooks ${fields.map((f) => `-f ${shellQuote(f)}`).join(" ")}`;
+}
+
+// Which board lists a burst of webhook deliveries may have changed. Each entry of `events` is `event.action` (just
+// `event` when the payload has no action). Check and status events only move PR cards and their summaries; a PR reads
+// its linked issue's labels (Blocked, Manual), so an issue's labels, title, body, state or comments move both lists.
+// Cards show GitHub's `updated_at`, which assignments, milestones, locks, review requests, auto-merge and merge-queue
+// changes and inline review comments and threads also bump, so those refetch only the list of their own item (an
+// issue's silent actions never move a PR card; a PR's never move an issue card). Only a new label definition touches
+// no card and refetches nothing. An unknown event or action, or an entry with no action, refreshes both lists, so
+// nothing new leaves a list stale.
+type Scope = { issues: boolean; prs: boolean };
+const BOTH: Scope = { issues: true, prs: true };
+const PRS: Scope = { issues: false, prs: true };
+const ISSUES: Scope = { issues: true, prs: false };
+const NONE: Scope = { issues: false, prs: false };
+const ISSUE_SILENT = new Set(["assigned", "unassigned", "milestoned", "demilestoned", "pinned", "unpinned", "locked", "unlocked"]);
+const PR_ONLY_EVENTS = new Set(["check_run", "check_suite", "status", "workflow_run"]);
+function entryScope(entry: string): Scope {
+  const dot = entry.indexOf(".");
+  const event = dot < 0 ? entry : entry.slice(0, dot);
+  const action = dot < 0 ? "" : entry.slice(dot + 1);
+  if (PR_ONLY_EVENTS.has(event)) return PRS;
+  if (!action) return BOTH;
+  if (event === "issues") return ISSUE_SILENT.has(action) ? ISSUES : BOTH;
+  if (event === "label") return action === "created" ? NONE : BOTH;
+  if (event.startsWith("pull_request")) return PRS; // pull_request, _review, _review_comment, _review_thread
+  return BOTH;
+}
+export function webhookScopes(events: string[]): Scope {
+  if (events.length === 0) return { ...BOTH };
+  const out = { issues: false, prs: false };
+  for (const e of events) {
+    const s = entryScope(e);
+    out.issues ||= s.issues;
+    out.prs ||= s.prs;
+  }
+  return out;
+}
+// Merges the scopes of webhook bursts that arrive close together into one refresh (client/Screen.tsx). Scopes are
+// OR-ed, never replaced; the flush runs `quietMs` after the last push but never later than `maxMs` after the first, so
+// a delivery shows within about 2 s however busy the repository is. `cancel` drops a pending flush (unmount).
+export type ScopeMerger = { push(scopes: { issues: boolean; prs: boolean }): void; cancel(): void };
+export type MergerTimers = { set(fn: () => void, ms: number): unknown; clear(handle: unknown): void; now(): number };
+const realTimers: MergerTimers = { set: (fn, ms) => setTimeout(fn, ms), clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>), now: () => Date.now() };
+export function createScopeMerger(
+  flush: (scopes: { issues: boolean; prs: boolean }) => void,
+  opts: { quietMs?: number; maxMs?: number; timers?: MergerTimers } = {},
+): ScopeMerger {
+  const quietMs = opts.quietMs ?? 1000;
+  const maxMs = opts.maxMs ?? 2000;
+  const timers = opts.timers ?? realTimers;
+  let pending: { issues: boolean; prs: boolean } | null = null;
+  let first = 0;
+  let handle: unknown = null;
+  const run = () => {
+    handle = null;
+    const scopes = pending;
+    pending = null;
+    if (scopes) flush(scopes);
+  };
+  return {
+    push(scopes) {
+      const now = timers.now();
+      if (pending) { pending = { issues: pending.issues || scopes.issues, prs: pending.prs || scopes.prs }; if (handle !== null) timers.clear(handle); }
+      else { pending = { ...scopes }; first = now; }
+      handle = timers.set(run, Math.max(0, Math.min(quietMs, first + maxMs - now)));
+    },
+    cancel() {
+      if (handle !== null) timers.clear(handle);
+      handle = null;
+      pending = null;
+    },
+  };
+}
 // Refreshes the Requests list and syncs submitted issues' type, GitHub status and APM state from GitHub.
 export const refreshRequests = defineRpc({ name: "apm.requests.refresh", input: z.object({}), output: z.object({ ok: z.literal(true) }) });

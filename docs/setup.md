@@ -4,7 +4,7 @@ The three commands to start are in the [README quick start](../README.md#quick-s
 
 ## Adopt the kit
 
-You need [Node.js](https://nodejs.org) 22+ and [git](https://git-scm.com/downloads). `apm-flow setup` tells you about anything else it needs: the [GitHub CLI](https://cli.github.com) 2.48+ signed in with `gh auth login`, and an agent CLI ([Claude Code](https://claude.com/claude-code), [CodeBuddy Code](https://codebuddy.ai), [Codex](https://github.com/openai/codex), Antigravity CLI (`agy`), [OpenCode](https://opencode.ai), [Gemini CLI](https://github.com/google-gemini/gemini-cli), or [Muse](https://dev.meta.ai)). Then three commands:
+You need [Node.js](https://nodejs.org) 22+ and [git](https://git-scm.com/downloads). `apm-flow setup` tells you about anything else it needs: the [GitHub CLI](https://cli.github.com) 2.48+ signed in with `gh auth login`, and an agent CLI ([Claude Code](https://claude.com/claude-code), [CodeBuddy Code](https://codebuddy.ai), [Codex](https://github.com/openai/codex), Antigravity CLI (`agy`), [OpenCode](https://opencode.ai), or [Muse](https://dev.meta.ai)). Then three commands:
 
 ```sh
 npm install -g github:Frees0u1/apm           # the newest code; pin a release with #v<version> (see Releases); a fork uses its own owner
@@ -17,7 +17,8 @@ If `npm install -g` fails with a permissions error (EACCES), your Node.js was in
 `apm-flow setup` does the rest in order:
 1. It checks the tools, your `gh` sign-in and your push access.
 2. It writes the config (`apm-flow init`), syncs the labels (`apm-flow labels sync`, or `--prune` with `--prune-labels`), and installs the skills for the agent CLIs it finds (`--provider` to choose).
-3. It runs `apm-flow doctor`, which includes the engine's preflight: identity, a Paseo version that meets the plugin's requirement, hook commands that point at files that exist, role policies that compile, and a fresh engine ([permissions.md](../workflow/spec/permissions.md)).
+3. It makes the Paseo project the planner, reviewer and verifier checkouts live in (`<repo>/agents`), so Paseo does not register one project per run. Without a Paseo daemon it says so and the engine makes it on its first run (`apm-flow engine project` does it by hand).
+4. It runs `apm-flow doctor`, which includes the engine's preflight: identity, a Paseo version that meets the plugin's requirement, hook commands that point at files that exist, role policies that compile against sample Paseo and local worktree paths (a deny rule covering either one fails the check), and a fresh engine ([permissions.md](../workflow/spec/permissions.md)). It also warns (`checks.resolve`, `checks.ci`) about a configured `checks` command whose program is not found on this machine, and one no `run:` step under `.github/workflows` runs. Doctor probes each CLI by running it with its XDG data and cache dirs pointed at a scratch directory, so a CLI that writes a log at startup still probes cleanly inside a sandboxed agent session; a missing or failing CLI still fails.
 
 When something needs you, it stops with `STOP` and says exactly what to do. Do it, then run `apm-flow setup` again; what it already did is kept.
 
@@ -38,8 +39,10 @@ The global npm package is named `apm`. If you installed the older `paseo-apm` pa
 
 If your GitHub repository was renamed, see the [local migration steps](../workflow/spec/config.md).
 
-The steps `apm-flow setup` runs, by hand: `apm-flow init`, `apm-flow labels sync`, `apm-flow skills install --provider claude` (and/or `codebuddy`, `codex`, `agy`, `opencode`, `gemini`, `muse`), `apm-flow doctor`.
+**Checks for your stack.** `apm-flow init --propose` detects the stack from its marker files (Go, Maven, Gradle, npm, Rust, Python; it reads files only and runs no toolchain) and prints proposed `checks`, a CI workflow that runs the same commands and recommended lint presets. Nothing is written until you choose: `apm-flow init --checks` adds the checks to `.github/apm.example.yml` when it has none, `apm-flow init --ci` writes `.github/workflows/apm-checks.yml` when it is missing (`--force` replaces it). Presets (errcheck for Go, ArchUnit for Java, ...) are only printed. A plain `init` just mentions what it detected. Commit the results by PR.
 
-Keep exactly one `apm-flow` on PATH (`which -a apm-flow`): agents may run with another PATH than your shell, for example with a tool's own Node first, and would pick up an older copy. Doctor warns about extra copies (`cli.copies`). After upgrading, run `apm-flow skills update --provider <name>` and restart agent sessions.
+The steps `apm-flow setup` runs, by hand: `apm-flow init`, `apm-flow labels sync`, `apm-flow skills install --provider claude` (and/or `codebuddy`, `codex`, `agy`, `opencode`, `muse`), `apm-flow doctor`.
+
+Keep exactly one `apm-flow` on PATH (`which -a apm-flow`): agents may run with another PATH than your shell, for example with a tool's own Node first, and would pick up an older copy. Doctor warns about extra copies (`cli.copies`). After upgrading, run `apm-flow skills update --provider <name>` and restart agent sessions. Upgrading from a version with a lander needs no migrate command: loading the config removes the keys that version had (a backup of each changed profile stays next to it), the engine's first tick upgrades its state, and the overseer reports both ([engine.md](../workflow/spec/engine.md#upgrade-on-restart)).
 
 The **apm-setup** skill does all of the above idempotently as well, starting with `apm-flow setup`, and finishes when `apm-flow doctor` passes. Settings are documented in [workflow/spec/config.md](../workflow/spec/config.md).

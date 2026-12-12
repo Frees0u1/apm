@@ -19,10 +19,10 @@ test("stats view: totals, roles in the kit's order, issues by cost with No issue
     run({ role: "implementer", issue: 1, costUsd: 2 }),
     run({ role: "overseer", costUsd: 0.5 }),
     run({ role: "implementer", issue: 2, costUsd: 9, unpriced: ["mystery"] }),
-    run({ role: "lander", issue: 3, costUsd: 1 }),
+    run({ role: "reviewer", issue: 3, costUsd: 1 }),
   ];
   const v = statsView(runs, { offset: 0, limit: 2 });
-  assert.deepEqual(v.byRole.map((r) => r.key), ["overseer", "implementer", "verifier", "lander"]);
+  assert.deepEqual(v.byRole.map((r) => r.key), ["overseer", "implementer", "verifier", "reviewer"]);
   assert.equal(v.totals.runs, 5);
   assert.equal(v.totals.costUsd, 17.5);
   assert.equal(v.unpriced, true);

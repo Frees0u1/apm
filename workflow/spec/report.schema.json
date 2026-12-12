@@ -13,6 +13,11 @@
     "needs",
     "summary"
   ],
+  "dependentRequired": {
+    "recommend": [
+      "options"
+    ]
+  },
   "properties": {
     "v": {
       "const": 1
@@ -21,8 +26,8 @@
       "enum": [
         "implementer",
         "verifier",
-        "lander",
         "planner",
+        "reviewer",
         "setup"
       ]
     },
@@ -58,8 +63,8 @@
         "dispatch",
         "retry",
         "implementer",
-        "none",
-        "escalate"
+        "review",
+        "none"
       ]
     },
     "needs": {
@@ -83,6 +88,78 @@
       "type": "string",
       "pattern": "^[0-9a-f]{40}$"
     },
+    "focus": {
+      "type": "string"
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "file",
+          "scenario",
+          "suggestion"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "minLength": 1
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scenario": {
+            "type": "string",
+            "minLength": 1
+          },
+          "suggestion": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "options": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 6,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "label",
+          "does"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-F]$"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "does": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "recommend": {
+      "type": "string",
+      "pattern": "^[A-F]$"
+    },
     "run": {
       "type": "string",
       "pattern": "^[\\w.:-]{1,64}$"
@@ -99,8 +176,17 @@
       },
       "then": {
         "not": {
-          "required": [
-            "head"
+          "anyOf": [
+            {
+              "required": [
+                "focus"
+              ]
+            },
+            {
+              "required": [
+                "findings"
+              ]
+            }
           ]
         },
         "oneOf": [
@@ -115,6 +201,20 @@
               "needs": {
                 "type": "null"
               }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "options"
+                  ]
+                },
+                {
+                  "required": [
+                    "recommend"
+                  ]
+                }
+              ]
             }
           },
           {
@@ -128,6 +228,20 @@
               "needs": {
                 "type": "null"
               }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "options"
+                  ]
+                },
+                {
+                  "required": [
+                    "recommend"
+                  ]
+                }
+              ]
             }
           },
           {
@@ -141,6 +255,20 @@
               "needs": {
                 "type": "null"
               }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "options"
+                  ]
+                },
+                {
+                  "required": [
+                    "recommend"
+                  ]
+                }
+              ]
             }
           },
           {
@@ -168,6 +296,20 @@
               "needs": {
                 "type": "null"
               }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "options"
+                  ]
+                },
+                {
+                  "required": [
+                    "recommend"
+                  ]
+                }
+              ]
             }
           }
         ]
@@ -182,6 +324,20 @@
         }
       },
       "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "focus"
+              ]
+            },
+            {
+              "required": [
+                "findings"
+              ]
+            }
+          ]
+        },
         "oneOf": [
           {
             "properties": {
@@ -197,7 +353,21 @@
             },
             "required": [
               "head"
-            ]
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "options"
+                  ]
+                },
+                {
+                  "required": [
+                    "recommend"
+                  ]
+                }
+              ]
+            }
           },
           {
             "properties": {
@@ -213,90 +383,20 @@
             },
             "required": [
               "head"
-            ]
-          },
-          {
-            "properties": {
-              "status": {
-                "const": "needs-user"
-              },
-              "next": {
-                "const": "maintainer"
-              },
-              "needs": {
-                "type": "string",
-                "minLength": 1
-              }
-            }
-          },
-          {
-            "properties": {
-              "status": {
-                "const": "failed"
-              },
-              "next": {
-                "const": "retry"
-              },
-              "needs": {
-                "type": "null"
-              }
-            }
-          }
-        ]
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "role": {
-            "const": "lander"
-          }
-        }
-      },
-      "then": {
-        "not": {
-          "required": [
-            "head"
-          ]
-        },
-        "oneOf": [
-          {
-            "properties": {
-              "status": {
-                "const": "done"
-              },
-              "next": {
-                "const": "none"
-              },
-              "needs": {
-                "type": "null"
-              }
-            }
-          },
-          {
-            "properties": {
-              "status": {
-                "const": "awaiting-approval"
-              },
-              "next": {
-                "const": "verify"
-              },
-              "needs": {
-                "type": "null"
-              }
-            }
-          },
-          {
-            "properties": {
-              "status": {
-                "const": "escalate"
-              },
-              "next": {
-                "const": "escalate"
-              },
-              "needs": {
-                "type": "null"
-              }
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "options"
+                  ]
+                },
+                {
+                  "required": [
+                    "recommend"
+                  ]
+                }
+              ]
             }
           },
           {
@@ -324,6 +424,20 @@
               "needs": {
                 "type": "null"
               }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "options"
+                  ]
+                },
+                {
+                  "required": [
+                    "recommend"
+                  ]
+                }
+              ]
             }
           }
         ]
@@ -339,8 +453,22 @@
       },
       "then": {
         "not": {
-          "required": [
-            "head"
+          "anyOf": [
+            {
+              "required": [
+                "head"
+              ]
+            },
+            {
+              "required": [
+                "focus"
+              ]
+            },
+            {
+              "required": [
+                "findings"
+              ]
+            }
           ]
         },
         "oneOf": [
@@ -355,6 +483,20 @@
               "needs": {
                 "type": "null"
               }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "options"
+                  ]
+                },
+                {
+                  "required": [
+                    "recommend"
+                  ]
+                }
+              ]
             }
           },
           {
@@ -382,6 +524,91 @@
               "needs": {
                 "type": "null"
               }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "options"
+                  ]
+                },
+                {
+                  "required": [
+                    "recommend"
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "role": {
+            "const": "reviewer"
+          }
+        }
+      },
+      "then": {
+        "oneOf": [
+          {
+            "properties": {
+              "status": {
+                "const": "reviewed"
+              },
+              "next": {
+                "const": "review"
+              },
+              "needs": {
+                "type": "null"
+              }
+            },
+            "required": [
+              "head",
+              "findings"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "options"
+                  ]
+                },
+                {
+                  "required": [
+                    "recommend"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "properties": {
+              "status": {
+                "const": "failed"
+              },
+              "next": {
+                "const": "review"
+              },
+              "needs": {
+                "type": "null"
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "options"
+                  ]
+                },
+                {
+                  "required": [
+                    "recommend"
+                  ]
+                }
+              ]
             }
           }
         ]
@@ -397,8 +624,22 @@
       },
       "then": {
         "not": {
-          "required": [
-            "head"
+          "anyOf": [
+            {
+              "required": [
+                "head"
+              ]
+            },
+            {
+              "required": [
+                "focus"
+              ]
+            },
+            {
+              "required": [
+                "findings"
+              ]
+            }
           ]
         },
         "oneOf": [
@@ -413,6 +654,20 @@
               "needs": {
                 "type": "null"
               }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "options"
+                  ]
+                },
+                {
+                  "required": [
+                    "recommend"
+                  ]
+                }
+              ]
             }
           },
           {
@@ -427,6 +682,20 @@
                 "type": "string",
                 "minLength": 1
               }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "options"
+                  ]
+                },
+                {
+                  "required": [
+                    "recommend"
+                  ]
+                }
+              ]
             }
           },
           {
@@ -440,6 +709,20 @@
               "needs": {
                 "type": "null"
               }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "options"
+                  ]
+                },
+                {
+                  "required": [
+                    "recommend"
+                  ]
+                }
+              ]
             }
           }
         ]

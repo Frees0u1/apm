@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { age, approvalConfirmation, enterChoice, errorText, firstLine, matchesRepo, neededPreview, stageOf } from "../client/format.ts";
+import { age, approvalConfirmation, enterChoice, errorText, firstLine, matchesRepo, neededPreview, reviewBadge, reviewSections, stageOf } from "../client/format.ts";
 import { bodyExcerpt } from "../server/logic.ts";
 
 test("card age is compact and rounds down", () => {
@@ -53,12 +53,11 @@ test("error text drops the RPC transport wrapper", () => {
   assert.equal(errorText("Plain reason"), "Plain reason");
 });
 
-test("stageOf: a blocked PR waits on the maintainer, an approved PR behind another landing is queued", () => {
-  const pr = { column: "working", draft: false, state: "Blocked", blocked: true, queued: null } as const;
+test("stageOf: a blocked PR waits on the maintainer; an approved PR has no stage (the engine merges it)", () => {
+  const pr = { column: "working", draft: false, state: "Blocked", blocked: true } as const;
   assert.equal(stageOf(pr), "Waiting on maintainer");
   assert.equal(stageOf({ ...pr, state: "Working", blocked: false }), "Coding");
   assert.equal(stageOf({ ...pr, column: "merge", state: "PendingReview", blocked: false }), null);
-  assert.equal(stageOf({ ...pr, column: "merge", blocked: false, queued: "PR #7 is landing" }), "Queued: PR #7 is landing");
   assert.equal(stageOf({ ...pr, column: "review", blocked: false, state: "PendingReview" }), "Code review");
 });
 
@@ -145,4 +144,28 @@ test("approvalConfirmation: passing verdict, verdicts disabled, and draft design
     confirmA11y: "Accept design PR #135 at commit 3f9c1e2",
     actionKind: "accept",
   });
+});
+
+test("Reviews badge: PRs to review plus the cards, a PR to approve counted once", () => {
+  const prs = [{ repo: "o/r", number: 1 }, { repo: "o/r", number: 2 }];
+  assert.equal(reviewBadge([], []), 0);
+  assert.equal(reviewBadge(prs, []), 2);
+  // A card for a listed PR adds nothing (repository compared without case).
+  assert.equal(reviewBadge(prs, [{ repo: "O/R", pr: 2 }]), 2);
+  // A card with no PR (a decision, a permission) and a card for a PR not listed each add one; a listed one (here PR 1) adds none.
+  assert.equal(reviewBadge(prs, [{ repo: "o/r", pr: 9 }, { repo: "o/r" }, { repo: "o/r", pr: 1 }]), 4);
+  // The same PR number in another repository is a different PR.
+  assert.equal(reviewBadge(prs, [{ repo: "o/other", pr: 1 }]), 3);
+});
+
+test("Reviews sections: To review first, revise before working, empty sections left out", () => {
+  const pr = (id: number, column: "review" | "revise" | "working" | "merge") => ({ id, column });
+  const all = [pr(1, "merge"), pr(2, "working"), pr(3, "review"), pr(4, "revise"), pr(5, "review")];
+  const sections = reviewSections(all);
+  assert.deepEqual(sections.map((s) => s.title), ["To review", "Agents revising", "Merging"]);
+  assert.deepEqual(sections[0].items.map((p) => p.id), [3, 5]);
+  assert.deepEqual(sections[1].items.map((p) => p.id), [4, 2]);
+  assert.deepEqual(sections[2].items.map((p) => p.id), [1]);
+  assert.deepEqual(reviewSections([pr(1, "working")]).map((s) => s.key), ["revising"]);
+  assert.deepEqual(reviewSections([]), []);
 });

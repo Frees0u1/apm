@@ -22,11 +22,12 @@ export type IntakeDeps = {
   workflow(repo: string): Promise<Workflow>;
   formats(repo: string): Promise<RepoFormats>;
   notify(n: Notice): Promise<unknown>;
-  // Makes the empty scratch directory for a request and returns its path (~/.cache/apm/requests/<id>).
-  scratch(id: string): Promise<string>;
-  // Removes that directory, and the request's images, once the request has left the list.
+  // The empty directory every request agent starts in (~/.cache/apm/requests), made if missing. It is one directory
+  // for all requests, so Paseo registers one project for them, not one per request.
+  scratch(): Promise<string>;
+  // Removes the request's images once the request has left the list.
   discard?(id: string): Promise<void>;
-  // A request's images, kept outside its scratch directory so Retry passes them to the next agent; [] when it has none.
+  // A request's images, kept outside the scratch directory so Retry passes them to the next agent; [] when it has none.
   saveImages(id: string, images: RequestImage[]): Promise<void>;
   loadImages(id: string): Promise<RequestImage[]>;
   // Removes them once the issue is filed: later changes go to the same agent, which already holds them.
@@ -197,7 +198,7 @@ export function createIntake(deps: IntakeDeps) {
     const allowed = workflow.labels.filter((l) => SUGGESTED_GROUPS.includes(l.group));
     const images = await deps.loadImages(meta.id);
     const prompt = draftPrompt({ repo: meta.repo, text: meta.text, formats: formats.formats, labels: workflow.labels, intake: workflow.intake, images: images.length });
-    const cwd = await deps.scratch(meta.id);
+    const cwd = await deps.scratch();
     const handle = await api.agents.create({
       idempotencyKey: `${meta.id}:${meta.attempt}`,
       config: { provider: `${current}/${model}`, modeId: mode },
@@ -303,7 +304,7 @@ export function createIntake(deps: IntakeDeps) {
       }
       return fail(h, meta, "The agent answered to close it; nothing was filed");
     }
-    // Never auto-file on GitHub: hold the draft in preview until the user explicitly confirms (issue #70).
+    // Never auto-file on GitHub: hold the draft in preview until the user explicitly confirms.
     await ready(h, meta, answer, turn.turnId, workflow.intake.state);
   }
 
@@ -731,7 +732,7 @@ export function createIntake(deps: IntakeDeps) {
       return { repo };
     },
 
-    // Confirms the previewed draft and files it on GitHub (issue #70).
+    // Confirms the previewed draft and files it on GitHub.
     async confirm(api: Api, id: string): Promise<{ number: number; url: string }> {
       touch(api);
       const row = rowOf(id);
@@ -758,7 +759,7 @@ export function createIntake(deps: IntakeDeps) {
       return result;
     },
 
-    // Sends user feedback to the drafting agent to regenerate the draft for preview again (issue #70).
+    // Sends user feedback to the drafting agent to regenerate the draft for preview again.
     async revise(api: Api, id: string, feedback: string): Promise<void> {
       touch(api);
       const row = rowOf(id);
@@ -802,7 +803,7 @@ export function createIntake(deps: IntakeDeps) {
       }
     },
 
-    // Discards an unfiled draft without posting anything to GitHub (issue #70).
+    // Discards an unfiled draft without posting anything to GitHub.
     async discard(api: Api, id: string): Promise<void> {
       touch(api);
       const row = rowOf(id);

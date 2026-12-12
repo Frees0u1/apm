@@ -1,35 +1,132 @@
-// Worktree confinement (design 7.3, 7.4): the compiled policy of a run's role is written into the run's worktree, where
-// Claude Code and CodeBuddy read it as their own local settings, so the provider itself refuses what the role may not do
-// (Tier 0 invariants and the role's deny rules) before the broker is asked. Git-excluded, never committed. The broker
-// stays the authority: a provider without such a file (Codex, Antigravity) is confined by its sandbox and the broker.
+// Worktree confinement (design 7.3, 7.4): the compiled policy of a run's role reaches the provider through its adapter:
+// writes it into the run's worktree, where Claude Code and CodeBuddy read it as their own local settings, and
+// `launchOptions` gives the Paseo create options (Codex sandbox, Muse network), so the provider itself refuses what the role
+// may not do (Tier 0 invariants and the role's deny rules) before the broker is asked. Files are git-excluded, never
+// committed. The broker stays the authority: a provider with neither channel (Antigravity, OpenCode) is confined by the broker.
+// The primary checkout (the overseer's directory) is the exception to "the run's own rules": its local settings reach every
+// linked worktree of the repository, and a deny always beats an allow, so only the deny rules every role shares are written
+// there; a rule of the overseer alone (no `git push`, no edits) would block every worker.
 import fs from "node:fs";
 import path from "node:path";
+import { ignore } from "../../../shared/ignore.mjs";
 import { placeholderValues } from "../agysettings.mjs";
-import { compile } from "../policy.mjs";
+import { compile, POLICY_ROLES } from "../policy.mjs";
+import { providerFor } from "../providers/index.mjs";
 
-// provider -> the settings file in the worktree.
-export const LOCAL_SETTINGS = { claude: ".claude/settings.local.json", codebuddy: ".codebuddy/settings.local.json" };
+// A linked worktree has a `.git` file pointing at the shared git directory; the primary checkout has a `.git` directory.
+function isLinkedWorktree(cwd) {
+  try {
+    return fs.statSync(path.join(cwd, ".git")).isFile();
+  } catch {
+    return false;
+  }
+}
 
-// Writes the compiled settings for run `r` over a file already there (its other keys stay; its allow and deny lists are
-// replaced, so a worktree reused by another role never keeps the previous role's rules). Returns { file, problems } or null when the provider has no such file or the policy
-// does not compile. Never throws: a worktree that cannot be written costs only the first layer.
+// The deny rules every role's compiled policy has: no worker is blocked by them.
+function sharedDeny(config, provider, deny, cwd) {
+  const vars = placeholderValues(config, cwd);
+  const others = POLICY_ROLES.map((role) => new Set(compile(config, role, provider, vars).settings?.permissions.deny || []));
+  return deny.filter((rule) => others.every((set) => set.has(rule)));
+}
+
+// The one writer of a provider's local settings file: reads the JSON object `file` holds (empty when missing or blank),
+// writes what `update(current)` returns and returns the file. Whatever keys `update` keeps stay, so the writers (the
+// compiled policy here, env.PATH from `identity session`) never drop each other's keys. Only a missing file counts as
+// empty: an unreadable or invalid one throws `cannot read <label>` and is left untouched, since overwriting it would
+// silently drop every key the user keeps there.
+export function updateLocalSettings(file, update, label = file) {
+  let cur = {};
+  try {
+    // A blank file holds no keys, so it counts as empty like a missing one.
+    const text = fs.readFileSync(file, "utf8");
+    if (text.trim()) cur = JSON.parse(text);
+    if (cur === null || typeof cur !== "object" || Array.isArray(cur)) throw new Error("not a JSON object");
+  } catch (e) {
+    if (e?.code !== "ENOENT") throw new Error(`cannot read ${label}: ${e?.message || e}`);
+    ignore("no settings file yet: start from empty settings", e);
+  }
+  const next = update(cur);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`);
+  return file;
+}
+
+// Writes the compiled settings over the file `rel` already there (its other keys stay; its allow and deny lists are
+// replaced, so a worktree reused by another role never keeps the previous role's rules). Returns the file.
+function writeSettings(cwd, rel, settings, deny, replacedBy) {
+  let replaced = null;
+  const file = updateLocalSettings(
+    path.join(cwd, rel),
+    (cur) => {
+      replaced = replacedBy?.(cur.permissions?.allow, cur.permissions?.deny) ?? null;
+      return { ...cur, permissions: { ...cur.permissions, allow: settings.permissions.allow, deny } };
+    },
+    rel,
+  );
+  return { file, replaced };
+}
+
+const SHARES_WORKTREE = ["reviewer", "verifier"];
+
+// The role whose compiled profile (allow and deny lists) the settings file held, other than `own`, or null.
+function profileOwner(config, provider, cwd, own, linked) {
+  const vars = placeholderValues(config, cwd);
+  const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  return (allow, deny) => {
+    if (!allow && !deny) return null;
+    // Roles that run in an implementer's worktree come first: when two roles compile to the same lists, the one that
+    // could have written the file is named.
+    const order = [...POLICY_ROLES].sort((a, b) => Number(SHARES_WORKTREE.includes(b)) - Number(SHARES_WORKTREE.includes(a)));
+    const holds = (role) => {
+      const s = compile(config, role, provider, vars).settings;
+      if (!s) return false;
+      const d = linked ? s.permissions.deny : sharedDeny(config, provider, s.permissions.deny, cwd);
+      return same(allow, s.permissions.allow) && same(deny, d);
+    };
+    // A file that is the run's own profile replaced nothing, even when another role compiles to the same lists.
+    if (holds(own)) return null;
+    return order.find((role) => role !== own && holds(role)) ?? null;
+  };
+}
+
+// Whether a bound session was created with other options than the role's policy gives now (the options apply at create,
+// so only a new session takes them). A session whose binding records none (created before they were recorded) is not judged.
+export const launchChanged = (agent, confined) => Boolean(agent && "launch" in agent && confined && !confined.problems?.length && JSON.stringify(agent.launch ?? null) !== JSON.stringify(confined.launch ?? null));
+
+// Delivers the compiled policy of run `r` through the provider's channels: its settings file in the worktree (the
+// adapter's localProfile.worktreeFile) and its Paseo create options (the adapter's `launchOptions`). Returns
+// { file, launch, problems } or null when the provider has neither channel or the worktree has no git. Never throws: a
+// worktree that cannot be written costs only the first layer.
 export function confineWorktree(config, r, cwd) {
-  const rel = LOCAL_SETTINGS[r.provider];
-  if (!rel || !cwd || !fs.existsSync(path.join(cwd, ".git"))) return null;
+  const adapter = providerFor(r.provider);
+  const rel = adapter?.localProfile.worktreeFile;
+  if (!adapter || (!rel && !adapter.launchOptions && !adapter.worktreeFiles) || !cwd || !fs.existsSync(path.join(cwd, ".git"))) return null;
   try {
     const out = compile(config, r.role, r.provider, placeholderValues(config, cwd));
-    if (out.problems?.length) return { file: null, problems: out.problems };
-    if (!out.settings) return { file: null, problems: [`${r.provider} produced no local settings`] };
-    const file = path.join(cwd, rel);
-    let cur = {};
-    try {
-      cur = JSON.parse(fs.readFileSync(file, "utf8"));
-    } catch {}
-    const next = { ...cur, permissions: { ...cur.permissions, allow: out.settings.permissions.allow, deny: out.settings.permissions.deny } };
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`);
-    return { file, problems: out.problems };
+    if (out.problems?.length) return { file: null, launch: null, problems: out.problems };
+    let file = null;
+    let replaced = null;
+    if (rel) {
+      if (!out.settings) return { file: null, launch: null, problems: [`${r.provider} produced no local settings`] };
+      const linked = isLinkedWorktree(cwd);
+      const deny = linked ? out.settings.permissions.deny : sharedDeny(config, r.provider, out.settings.permissions.deny, cwd);
+      ({ file, replaced } = writeSettings(cwd, rel, out.settings, deny, profileOwner(config, r.provider, cwd, r.role, linked)));
+    }
+    // A provider's own text files (Codex execpolicy rules) are written whole: they hold only this role's rules. The primary
+    // checkout (the overseer's directory) gets none: its project files may reach the repository's other checkouts, and a
+    // rule of the overseer alone must not bind a worker.
+    if (isLinkedWorktree(cwd))
+      for (const f of adapter.worktreeFiles?.(out) ?? []) {
+        const target = path.join(cwd, f.rel);
+        const dir = path.dirname(target);
+        fs.mkdirSync(dir, { recursive: true });
+        // Codex loads every `*.rules` file of the folder: whatever else a run left there is not this role's rules.
+        for (const name of fs.readdirSync(dir)) if (name !== path.basename(target)) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
+        fs.writeFileSync(target, f.text);
+        file ??= target;
+      }
+    return { file, launch: adapter.launchOptions?.(out) ?? null, problems: out.problems, ...(replaced ? { replaced } : {}) };
   } catch (e) {
-    return { file: null, problems: [String(e?.message || e)] };
+    return { file: null, launch: null, problems: [String(e?.message || e)] };
   }
 }

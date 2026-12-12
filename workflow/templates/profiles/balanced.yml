@@ -1,4 +1,4 @@
-# Recommended profile "balanced": Claude plans, verifies and lands; implementation and review spread over the
+# Recommended profile "balanced": Claude plans and verifies; implementation and review spread over the
 # providers you have. Use it with `apm-flow profile use balanced` (a local profile extending this one is created);
 # change your own copy with `apm-flow profile set balanced <key> <value>`. Run policy only (workflow/spec/config.md).
 dispatch:
@@ -9,7 +9,6 @@ dispatch:
     implementer: [claude, agy, codex]
     verifier: [claude, codex]
     reviewer: [claude, codex]
-    lander: [claude]
   maxImplementers: 3
 quota:
   enabled: true

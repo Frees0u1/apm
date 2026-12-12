@@ -1,17 +1,19 @@
 // Recovery state is separate from a worker's report: infrastructure must never publish a verdict or Blocked label.
 import { createHash } from "node:crypto";
+import { ignore } from "../../../shared/ignore.mjs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { compile } from "../policy.mjs";
-import { parseTarget, roleProviders } from "../providers.mjs";
+import { parseTarget } from "../providers.mjs";
+import { BYPASS_MODES, providerFor } from "../providers/index.mjs";
 import { admit, gatherAdmitContext } from "./admit.mjs";
+import { heldRun } from "./delivery.mjs";
 import { requeueStoppedRuns, stoppedSnapshot } from "./control.mjs";
 import { readUsage, usageProviderStatus } from "./quota.mjs";
-import { hasHandle, isActive, isTerminal, listRuns, ownsTarget, transition, updateRun } from "./runs.mjs";
-import { answeredDecisions, dismissRunQuotaDecisions, requestDecision } from "./decisions.mjs";
+import { hasHandle, isActive, listRuns, ownsTarget, transition, updateRun } from "./runs.mjs";
+import { requeueTurn } from "./implementers.mjs";
+import { clearStall, readStalls } from "./stalls.mjs";
 import { appendEvent, locked, readJson, writeJson } from "./store.mjs";
 
-const AGY_LIMIT = /(?:Individual|Third-party) quota reached\. Please (?:switch to Gemini models or )?upgrade your subscription to increase your limits\.(?: Resets in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?\.)?/i;
 const EXPLICIT_QUOTA = [
   /\b(?:insufficient_quota|exceeded_current_quota_error|billing_hard_limit_reached)\b/i,
   /\bRESOURCE_EXHAUSTED\b[\s\S]{0,500}\bquota\b/i,
@@ -50,9 +52,10 @@ export function quotaRejection(target, signal, at, now, failures = 0) {
     structuredCategory ||
     /\b(?:insufficient_quota|exceeded_current_quota_error|billing_hard_limit_reached)\b/i.test(String(signal?.code ?? ""));
   const diagnostic = `${raw}\n${typeof details === "string" ? details : JSON.stringify(details ?? {})}`;
-  const agy = provider === "agy" ? AGY_LIMIT.exec(diagnostic) : null;
+  const quota = providerFor(provider)?.quota;
+  const agy = quota ? quota.banner.exec(diagnostic) : null;
   if (!structuredQuota && !agy && !EXPLICIT_QUOTA.some((pattern) => pattern.test(diagnostic))) return null;
-  const pool = agy?.[0].startsWith("Individual") ? "agy:gemini" : agy?.[0].startsWith("Third-party") ? "agy:claude-gpt" : target || provider;
+  const pool = (agy && quota.pool(agy[0])) || target || provider;
   const duration = (+agy?.[1] || 0) * 60 * MINUTE + (+agy?.[2] || 0) * MINUTE + (+agy?.[3] || 0) * 1_000;
   const observed = typeof at === "number" ? at : Date.parse(at);
   const reset = duration && duration <= MAX_RESET_MS && Number.isFinite(observed) ? observed + duration : 0;
@@ -137,9 +140,10 @@ export function recoveryProviderStatus(engine, now = engine.now?.() ?? Date.now(
   );
   return (target, opts) => {
     const provider = parseTarget(target).provider;
-    const names = provider === "agy" && target === "agy"
-      ? Object.keys(rejections).filter((name) => parseTarget(name).provider === "agy")
-      : [target, ...(provider === "agy" ? ["agy"] : [])];
+    const pooled = providerFor(provider)?.quota?.pooled;
+    const names = pooled && target === provider
+      ? Object.keys(rejections).filter((name) => parseTarget(name).provider === provider)
+      : [target, ...(pooled ? [provider] : [])];
     const poolEntry = [...new Set(names)].map((name) => ({ name, entry: rejections[name] })).filter((x) => x.entry?.retryAt > now).sort((a, b) => a.entry.retryAt - b.entry.retryAt)[0] ?? null;
     if (poolEntry?.entry?.retryAt > now) {
       // Fresh means a usage report arrived after the rejection was observed. The report's own write time is
@@ -178,17 +182,31 @@ export async function readyToSend(backend, handle, view, expectedSession = null)
   const current = view.status === "error" && backend.reload ? await backend.reload(handle) : view;
   // A provider quota rejection can leave the agent marked `error` even though its conversation is intact.
   // Preserve Resume as a user-authorized attempt; only a missing/replaced/archived session proves it is unusable.
-  if (!current || current.archived || current.status === "closed" ||
+  // `closed` is Paseo's resting state for an agent that is not running: a message wakes it with its conversation.
+  if (!current || current.archived ||
       current.pendingPermissions || current.activeTurn || current.status === "running" || current.status === "initializing") return false;
   const original = expectedSession ?? view.sessionKey;
   // A status that omits the persisted session id is unknown, not changed: the conversation may still be the original.
   return !original || !current.sessionKey || current.sessionKey === original;
 }
 
-async function sessionModeMatches(backend, run, agent) {
+export async function sessionModeMatches(backend, run, agent) {
   if (typeof backend.sessionModeId !== "function") return true;
   const expected = await backend.sessionModeId(run.provider, run.permission?.mode);
+  // No resolvable expected mode is unknown, not a mismatch: a provider without a mode mapping (muse before its
+  // aliases existed) must not make resume impossible by comparing a live mode against null.
+  if (!expected) return true;
   return agent.modeId === expected;
+}
+
+// The expected mode id of a run, or null when the provider has none resolvable.
+export async function expectedModeId(backend, run) {
+  if (typeof backend?.sessionModeId !== "function") return null;
+  try {
+    return await backend.sessionModeId(run.provider, run.permission?.mode);
+  } catch {
+    return null;
+  }
 }
 
 export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.now()) {
@@ -225,7 +243,9 @@ export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.no
       try {
         turn = await backend.lastTurn(r.backend);
         quota = assistantQuotaRejection(r.provider, turn, r, now) ?? quotaRejection(r.provider, turn?.text, turn?.at ?? now, now, r.quotaRecoveries);
-      } catch {}
+      } catch (e) {
+        ignore("the last turn cannot be read: no quota rejection is found for this run", e);
+      }
     }
     // The probe is the expensive part (a timeline read, sometimes a status): at most two looks per historical run.
     const checked = () => updateRun(engine.dir, r.run, { quotaChecks: (r.quotaChecks ?? 0) + 1 }, now);
@@ -238,7 +258,7 @@ export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.no
     if (r.state === "reported" || r.state === "published") {
       transition(engine.dir, r.run, "cancelled", { note: `cancelled: quota-failed report on ${quota.pool} (reconciled); work requeued` }, now);
       requeueStoppedRuns(engine.dir, [stoppedSnapshot(r)], { by: "engine", now });
-      dismissRunQuotaDecisions(engine.dir, r.run, "ignored-reconciled-quota", now, [`run:${r.run}:quota:`]);
+      liftRunStalls(engine.dir, r, now);
       appendEvent(engine.dir, { kind: "run.quota_reconciled", run: r.run, pool: quota.pool, requeued: true }, now);
       out.push({ run: r.run, pool: quota.pool });
       continue;
@@ -246,7 +266,9 @@ export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.no
     let agent = null;
     try {
       agent = await backend.status(r.backend);
-    } catch {}
+    } catch (e) {
+      ignore("the agent's status cannot be read: treated as gone, the check is counted", e);
+    }
     if (!agent || agent.archived || agent.status === "closed") {
       checked();
       continue;
@@ -261,9 +283,9 @@ export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.no
       note: `queued: quota on ${quota.pool} (reconciled)`,
       quotaReconciledAt: atIso,
       providerSessionKey: r.providerSessionKey ?? agent.sessionKey ?? null,
-      suspension: { ...quota, failedTurn: turn?.id ?? turn?.at ?? null, intent: null, autoResume: true },
+      suspension: { ...quota, failedTurn: turn?.id ?? turn?.at ?? null, intent: null },
     }, now);
-    dismissRunQuotaDecisions(engine.dir, r.run, "ignored-reconciled-quota", now, [`run:${r.run}:no_report`, `run:${r.run}:failed`, `run:${r.run}:quota:`]);
+    liftRunStalls(engine.dir, r, now);
     appendEvent(engine.dir, { kind: "run.quota_reconciled", run: r.run, pool: quota.pool }, now);
     out.push({ run: r.run, pool: quota.pool });
   }
@@ -286,176 +308,110 @@ export function queueReasonOf(run) {
   };
 }
 
-export function suspendRun(engine, run, rejection, turn, { autoResume = true } = {}) {
+// A run that turns out to have been a quota rejection waits in place again: the stall its end recorded is lifted.
+function liftRunStalls(dir, r, now) {
+  for (const st of readStalls(dir).filter((x) => x.run === r.run)) clearStall(dir, st.key, now, "a quota wait, not a failure");
+}
+
+// Quota is a wait in place (docs/architecture-v3 section 9): the run is suspended and resumes by itself once the pool
+// has quota again, however long that takes. Only the maintainer moves it elsewhere (control.mjs handOffRun).
+export function suspendRun(engine, run, rejection, turn) {
   const now = engine.now();
   recordQuotaRejection(engine.dir, rejection, now);
-  const suspension = { ...rejection, observedAt: new Date(now).toISOString(), failedTurn: turn?.id ?? turn?.at ?? null, intent: null, autoResume };
+  const suspension = { ...rejection, observedAt: new Date(now).toISOString(), failedTurn: turn?.id ?? turn?.at ?? null, intent: null };
   const queueReason = queueReasonOf({ state: "suspended", provider: run.provider, times: run.times, suspension });
-  const next = transition(engine.dir, run.run, "suspended", {
-    note: autoResume ? `queued: quota on ${rejection.pool}` : `provider quota rejected on ${rejection.pool}; waiting for your decision`,
-    suspension,
-    queueReason,
-  }, now);
-  appendEvent(engine.dir, { kind: "run.suspended", run: run.run, pool: rejection.pool, autoResume }, now);
-  return autoResume ? next : ensureQuotaDecision(engine, next, now);
+  const next = transition(engine.dir, run.run, "suspended", { note: `queued: quota on ${rejection.pool}`, suspension, queueReason }, now);
+  appendEvent(engine.dir, { kind: "run.suspended", run: run.run, pool: rejection.pool }, now);
+  return next;
 }
 
-export function ensureQuotaDecision(engine, run, now = engine.now()) {
-  if (run.state !== "suspended" || !run.suspension || run.suspension.decisionId) return run;
-  const hold = run.suspension;
-  const choice = hold.choiceAttempts ?? 0;
-  const unrecoverable = Boolean(hold.resumeUnavailable);
-  const { decision } = requestDecision(engine.dir, {
-    key: `run:${run.run}:quota:${hold.failures}:choice:${choice}`,
-    ...(unrecoverable ? { kind: "agent-create", maintainerOnly: true, priorAgentId: run.backend?.agentId ?? null, reasonCode: "unrecoverable-session" } : {}),
-    question: `${run.role} for ${run.ref?.pr ? `PR #${run.ref.pr}` : `#${run.ref?.issue ?? run.run}`} was rejected because ${hold.pool} quota is exhausted.${hold.resumeUnavailable ? ` ${hold.resumeUnavailable}` : ""} Choose when and how to continue.`,
-    options: unrecoverable
-      ? [{ id: "approve-create-agent", label: "Approve new agent" }, { id: "cancel", label: "Cancel" }]
-      : [{ id: "resume", label: "Resume this agent" }, { id: "approve-create-agent", label: "Approve new agent" }, { id: "cancel", label: "Cancel" }],
-    notifyOverseer: false,
-    ref: run.ref, run: run.run,
-  }, now);
-  return updateRun(engine.dir, run.run, { suspension: { ...hold, decisionId: decision.id } }, now);
+// A suspended implementer turn whose session cannot resume goes back to the issue's inbox: the next turn takes the
+// recovery order (a replacement on the same model), with no decision (section 5).
+function handBack(engine, run, reason, now) {
+  transition(engine.dir, run.run, "cancelled", { note: `quota resume: ${reason} The turn goes back to the issue's implementer inbox.`, routed: { at: new Date(now).toISOString(), next: "retry", by: "engine" } }, now);
+  requeueTurn(engine.dir, run, reason, now);
+  return { run: run.run, to: "cancelled", requeued: true };
 }
 
-function requestQuotaChoiceAgain(engine, run, reason, now) {
-  const hold = run.suspension;
-  const next = updateRun(engine.dir, run.run, {
-    note: `cannot resume the original agent: ${reason}`,
-    suspension: { ...hold, manualRequested: false, decisionId: null, choiceAttempts: (hold.choiceAttempts ?? 0) + 1, resumeUnavailable: reason },
-  }, now);
-  return ensureQuotaDecision(engine, next, now);
+// Another role's suspended run whose session cannot resume is lost: routing starts a fresh run of the role once, then
+// stalls (tick.mjs route).
+function lose(engine, run, reason, now) {
+  transition(engine.dir, run.run, "lost", { note: `quota resume: ${reason}` }, now);
+  return { run: run.run, to: "lost" };
 }
 
-// Resume with the same backend handle. A persisted id lets the backend deduplicate a resend after a lost response.
+// Resume with the same backend handle once the pool has quota. A persisted id lets the backend deduplicate a resend
+// after a lost response. The run waits on its own provider and model (a profile change affects new runs only); its
+// permission mode is switched when the policy changed (never to a bypass mode); a session that is gone hands an
+// implementer's turn back to its inbox, and loses another role's run.
 export async function resumeSuspended(engine, snap, resumeCreate) {
   if (engine.dryRun) return [];
   const out = [];
   const now = engine.now();
   for (const run of listRuns(engine.dir, { state: "suspended" })) {
-    let hold = run.suspension;
+    const hold = run.suspension;
     if (!hold || run.goneAt) continue;
-    if (hold.autoResume === false && !hold.manualRequested) {
-      ensureQuotaDecision(engine, run, now);
-      continue;
-    }
-    // A "hold" answer parks the run behind its decisionId, but the profile may have been fixed since: re-check
-    // the profile before skipping, so a run held for a temporary profile change resumes once it matches again.
-    if (hold.profileMismatch && roleProviders(engine.config, run.role).includes(run.provider)) {
-      hold = updateRun(engine.dir, run.run, { suspension: { ...hold, profileMismatch: false, decisionId: null } }, now).suspension;
-      // The "hold" answer also recorded a runtime hold for the issue, which admission refuses: lift it now that
-      // the profile matches again, or the run would stay parked behind the hold with no path out.
-      engine.store?.removeRuntime?.((e) => e.kind === "hold" && e.reason === "profile mismatch hold" && (e.issue === run.ref?.issue || e.pr === run.ref?.pr), { by: "engine", reason: "profile fixed" });
-    }
-    if (hold.decisionId && !hold.manualRequested) continue;
+    const impl = run.role === "implementer" && Boolean(run.ref?.issue);
+    const giveUp = (reason) => out.push(impl ? handBack(engine, run, reason, now) : lose(engine, run, reason, now));
     try {
       const providerStatus = recoveryProviderStatus(engine, now);
-      if (!providerStatus(hold.pool, { startWork: false, resumeRun: run.run }).available && !hold.manualRequested) continue;
+      if (!providerStatus(hold.pool, { startWork: false, resumeRun: run.run }).available) continue;
       const backend = engine.backends?.[run.backend?.kind];
       if (!backend) {
-        requestQuotaChoiceAgain(engine, run, "The original backend is unavailable.", now);
+        giveUp("The original backend is unavailable.");
         continue;
       }
-      const job = { ...run.ref, role: run.role, phase: run.phase, provider: run.provider, model: run.model, effort: run.thinking, continuation: true, resumeRun: run.run };
+      const job = { ...run.ref, role: run.role, phase: run.phase, provider: run.provider, model: run.model, effort: run.thinking, continuation: true, resumeRun: run.run, pinned: true };
       const ctx = gatherAdmitContext(engine.config, engine.dir, {
         store: engine.store, job, now,
         issue: snap?.issues.find((i) => i.number === job.issue),
         openIssues: snap ? new Set(snap.issues.map((i) => i.number)) : undefined,
-        providerStatus: (target, opts) => (hold.autoResume !== false || hold.manualRequested) && parseTarget(target).provider === parseTarget(run.provider).provider
+        providerStatus: (target, opts) => parseTarget(target).provider === parseTarget(run.provider).provider
           ? { available: true }
           : providerStatus(target, { ...opts, startWork: false, resumeRun: run.run }),
       });
-      const allowedByProfile = roleProviders(engine.config, run.role).includes(run.provider);
-      const decision = admit({ ...job, ...(hold.resumeOriginal ? { force: true } : {}) }, ctx);
-      const policyMismatch = !allowedByProfile || (run.sessionPolicy && decision.ok && sessionPolicy(engine.config, decision, run.role) !== run.sessionPolicy);
-      if (policyMismatch && !hold.resumeOriginal) {
-        if (!hold.profileMismatch) {
-          const { decision: pmDecision } = requestDecision(engine.dir, {
-            key: `run:${run.run}:profile-mismatch`,
-            kind: "agent-create",
-            maintainerOnly: true,
-            notifyOverseer: false,
-            priorAgentId: run.backend?.agentId ?? null,
-            reasonCode: "profile-mismatch",
-            question: `${run.role} for ${run.ref?.pr ? `PR #${run.ref.pr}` : `#${run.ref?.issue ?? run.run}`} is suspended on ${run.provider}, which no longer matches the active profile. Choose how to continue.`,
-            options: [
-              { id: "resume-original", label: "Resume original conversation" },
-              { id: "approve-create-agent", label: "Approve new agent" },
-              { id: "hold", label: "Hold" },
-            ],
-            ref: run.ref, run: run.run,
-          }, now);
-          updateRun(engine.dir, run.run, {
-            note: "paused: profile-mismatch",
-            suspension: { ...hold, substate: "paused: profile-mismatch", profileMismatch: true, decisionId: pmDecision.id },
-            queueReason: { ...queueReasonOf(run), substate: "paused: profile-mismatch" },
-          }, now);
-        }
-        continue;
-      }
-      if (hold.resumeOriginal) {
-        const compiled = compile(engine.config, run.role, parseTarget(run.provider).provider, {});
-        const problems = (compiled.problems ?? []).filter((p) => !/no compiler for provider/.test(p));
-        if (problems.length) {
-          // A compile problem is not a silent stall: open a new maintainer decision with the problem as the reason,
-          // so the run the maintainer approved to resume is not parked for ever with nothing on screen.
-          requestQuotaChoiceAgain(engine, run, `The role policy no longer compiles: ${problems.join("; ")}`, now);
-          out.push({ run: run.run, to: "suspended" });
-          continue;
-        }
-      } else if (!decision.ok) {
-        continue;
-      }
+      const decision = admit(job, ctx);
+      if (!decision.ok) continue;
       if (!hasHandle(run.backend)) {
-        if (resumeCreate && run.startIntent && engine.launcher?.backend === backend.kind && run.suspension?.autoResume !== false && !run.creationApproval?.required) {
+        if (resumeCreate && run.startIntent && engine.launcher?.backend === backend.kind) {
+          // A verifier or reviewer stays suspended while the start hold applies (a red head is the verifier's own business).
+          if (heldRun(engine, snap, run, now)) continue;
           const starting = transition(engine.dir, run.run, "starting", { quotaRecoveries: hold.failures, quotaProbe: hold.pool }, now);
           const created = await resumeCreate(starting, backend);
           out.push({ run: run.run, to: created.state });
-        } else requestQuotaChoiceAgain(engine, run, "This run has no recoverable agent session.", now);
+        } else giveUp("This run has no recoverable agent session.");
         continue;
       }
       const agent = await backend.status(run.backend);
       if (!agent || agent.archived || agent.status === "closed") {
-        requestQuotaChoiceAgain(engine, run, "The original agent is no longer available.", now);
-        out.push({ run: run.run, to: "suspended" });
+        giveUp("The original agent is no longer available.");
         continue;
       }
-      if (!await sessionModeMatches(backend, run, agent)) {
-        requestQuotaChoiceAgain(engine, run, "The original agent's permission mode changed and cannot be safely resumed.", now);
-        out.push({ run: run.run, to: "suspended" });
+      if (!await sessionModeMatches(backend, run, agent) && !await alignMode(engine, backend, run)) {
+        giveUp("The original agent's permission mode could not be switched.");
         continue;
       }
       const continuation = run.session?.job && engine.launcher ? run.session : null;
       const intent = hold.intent ?? { id: continuation?.messageId ?? messageId(run.run, `quota:${hold.failures}`), at: new Date(now).toISOString() };
-      if (run.role === "verifier" || run.role === "lander") {
-        // A failed snapshot is a one-tick GitHub hiccup, not a moved PR: skip this run and retry on the next tick
-        // instead of parking it behind a maintainer decision that stays open until answered.
+      if (run.role === "verifier") {
+        // A failed snapshot is a one-tick GitHub hiccup, not a moved PR: wait for the next tick.
         if (!snap) continue;
         const pr = snap.prs.find((item) => item.number === run.ref?.pr);
         if (!pr || !run.targetHead || pr.headRefOid !== run.targetHead) {
-          requestQuotaChoiceAgain(engine, run, "The PR head changed or cannot be verified; restart to review the current head.", now);
-          out.push({ run: run.run, to: "suspended" });
-          continue;
-        }
-        const approved = pr.reviewItems?.some((review) => review.approved && review.commit === pr.headRefOid &&
-          (!engine.config.maintainers?.length || engine.config.maintainers.includes(review.login)));
-        if (run.role === "lander" && !approved) {
-          requestQuotaChoiceAgain(engine, run, "The PR no longer has maintainer approval for its current head.", now);
-          out.push({ run: run.run, to: "suspended" });
+          giveUp("The PR head changed or cannot be verified.");
           continue;
         }
       }
       if (!hold.intent) {
         if (!await readyToSend(backend, run.backend, agent, run.providerSessionKey)) {
-          if (agent.status === "error" || agent.archived || agent.status === "closed" || run.providerSessionKey && agent.sessionKey && agent.sessionKey !== run.providerSessionKey) {
-            requestQuotaChoiceAgain(engine, run, "The original agent cannot accept a resume message.", now);
+          if (agent.status === "error" || run.providerSessionKey && agent.sessionKey && agent.sessionKey !== run.providerSessionKey) {
+            giveUp("The original agent cannot accept a resume message.");
           }
           continue;
         }
         updateRun(engine.dir, run.run, { providerSessionKey: run.providerSessionKey ?? agent.sessionKey ?? null, suspension: { ...hold, intent } }, now);
       } else if (run.providerSessionKey && agent.sessionKey && agent.sessionKey !== run.providerSessionKey) {
-        requestQuotaChoiceAgain(engine, run, "The provider conversation changed and cannot be safely resumed.", now);
-        out.push({ run: run.run, to: "suspended" });
+        giveUp("The provider conversation changed and cannot be safely resumed.");
         continue;
       }
       try {
@@ -472,13 +428,15 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
           let delivered = false;
           try {
             delivered = (await backend.hasMessage?.(run.backend, intent.id)) ?? false;
-          } catch {}
+          } catch (probeError) {
+            ignore("the delivery probe failed: the message counts as not delivered", probeError);
+          }
           if (!delivered) {
             updateRun(engine.dir, run.run, { note: `resume send failed: ${error.message}`, suspension: { ...hold, intent: null } }, now);
           }
           throw error;
         }
-        suspendRun(engine, run, rejection, { id: hold.failedTurn }, { autoResume: hold.autoResume !== false });
+        suspendRun(engine, run, rejection, { id: hold.failedTurn });
         out.push({ run: run.run, to: "suspended" });
         continue;
       }
@@ -509,43 +467,87 @@ export function sessionPolicy(config, decision, role) {
   });
 }
 
-// Verifiers retain independent reviews. A compatible implementer can carry implementation context into revision.
-// Choose the most recent session for the target, so a late retry cannot rewind to an older conversation.
-export function previousImplementer(runs, repo, ref, current = null) {
-  const previous = runs.findLast((r) => r.run !== current && r.role === "implementer" && r.repo === repo &&
-    (ref.issue ? r.ref?.issue === ref.issue : r.ref?.pr === ref.pr));
-  if (!previous || !hasHandle(previous.backend) || previous.archived || ["lost", "cancelled"].includes(previous.state)) return null;
-  return isTerminal(previous) || (previous.state === "reported" && previous.routed) ? previous : null;
-}
+const git = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 
-export function reusableImplementer(engine, record, built, backend) {
-  if (record.role !== "implementer" || !built.worktreeKey) return null;
-  const previous = previousImplementer(listRuns(engine.dir), record.repo, record.ref, record.run);
-  if (!previous || previous.backend.kind !== backend.kind ||
-      previous.sessionPolicy !== record.sessionPolicy || previous.worktreeKey !== built.worktreeKey ||
-      (previous.ref?.pr ?? previous.result?.pr) && record.ref.pr && (previous.ref?.pr ?? previous.result?.pr) !== record.ref.pr ||
-      !previous.cwd) return null;
-  // A Paseo workspace can be switched in its UI. Confirm it still has the issue's branch before sending.
-  if (backend.kind === "paseo") {
-    try {
-      const branch = execFileSync("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], { cwd: previous.cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-      if (!record.ref.issue || branch !== `${engine.config.branchPrefix}${record.ref.issue}`) return null;
-    } catch {
-      return null;
-    }
+// A worktree detached at the tip of the issue's branch, with a clean tree and the branch free in every other worktree,
+// holds nothing a switch could lose (an agent detached it to review the pushed head): put it back on the branch.
+// Returns the branch name, or null in any other case (or when a git command fails), which stays unusable.
+function reattach(engine, b, want) {
+  try {
+    const head = git(b.worktree, ["rev-parse", "--verify", "HEAD"]);
+    const candidates = [want, want.replace(/\//g, "-")];
+    const branch = candidates.find((name) => {
+      try { return git(b.worktree, ["rev-parse", "--verify", `refs/heads/${name}`]) === head; } catch { return false; }
+    });
+    if (!branch) return null;
+    if (git(b.worktree, ["status", "--porcelain"]) !== "") return null;
+    const here = path.resolve(b.worktree);
+    const listing = git(b.worktree, ["worktree", "list", "--porcelain"]);
+    const taken = listing.split("\n\n").some((block) => {
+      const lines = block.split("\n");
+      const dir = lines.find((l) => l.startsWith("worktree "))?.slice(9);
+      return dir && path.resolve(dir) !== here && lines.includes(`branch refs/heads/${branch}`);
+    });
+    if (taken) return null;
+    git(b.worktree, ["switch", branch]);
+    appendEvent(engine.dir, { kind: "worktree.reattached", issue: b.issue, worktree: b.worktree, branch, head }, engine.now());
+    return branch;
+  } catch (e) {
+    ignore("the worktree could not be reattached: reported as not on a branch", e);
+    return null;
   }
-  return previous;
 }
 
+// The bound implementer session of binding `b` when it can take the next turn: its agent still exists (not archived; Paseo reports an
+// agent that is not running as `closed`, and a message wakes it with its conversation), its provider conversation is the one bound, it runs on the pinned provider and model (a maintainer re-pin
+// changes them), and (Paseo) its workspace still has the issue's branch. The permission mode is checked by the caller
+// (launchTurn); busyness and quota wait when the turn is sent (dispatchContinuation). Null otherwise: the recovery order
+// goes on with a replacement. Throws when the backend cannot tell (status failed: a daemon disconnect or a timeout):
+// the session's fate is unknown, so the caller waits instead of replacing a session that may be alive.
+// Whether the bound session can take a turn: { agent } when it can, else { why } in plain words for the maintainer.
+export async function liveSession(engine, b, backend) {
+  const agent = await backend.status(b.agent);
+  if (!agent || agent.archived) return { why: `its agent no longer exists${agent?.archived ? " (archived)" : ""}` };
+  if (b.agent.sessionKey && agent.sessionKey && agent.sessionKey !== b.agent.sessionKey) return { why: "its agent now holds a different conversation" };
+  if (b.agent.provider && (b.agent.provider !== b.provider || (b.agent.model ?? null) !== (b.model ?? null))) return { why: `its agent runs ${b.agent.provider}${b.agent.model ? `/${b.agent.model}` : ""}, but the issue is pinned to ${b.provider}${b.model ? `/${b.model}` : ""}` };
+  // A Paseo workspace can be switched in its UI. Confirm it still has the issue's branch before sending. Worktrees
+  // Paseo made before v3 name the branch with dashes (agent-issue-218 for agent/issue-218): the same branch.
+  if (backend.kind === "paseo" && b.worktree) {
+    const want = `${engine.config.branchPrefix}${b.issue}`;
+    let branch = null;
+    try {
+      branch = execFileSync("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], { cwd: b.worktree, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    } catch (e) {
+      ignore("the worktree has no readable branch: reported as not on a branch below", e);
+    }
+    if (!branch) branch = reattach(engine, b, want);
+    if (!branch) return { why: `its worktree ${b.worktree} is not on a branch (or is gone)` };
+    if (branch !== want && branch !== want.replace(/\//g, "-")) return { why: `its worktree is on branch ${branch}, not ${want}` };
+  }
+  return { agent };
+}
+
+// Switches a live agent to the run's permission mode (the role policy changed since the agent started). Never to a
+// bypass mode. Returns the agent's view once it matches, else null.
+export async function alignMode(engine, backend, run) {
+  const expected = await expectedModeId(backend, run);
+  if (!expected || BYPASS_MODES.has(expected) || typeof backend.setMode !== "function") return null;
+  const view = await Promise.resolve(backend.setMode(run.backend, expected)).catch(() => null);
+  if (!view || !await sessionModeMatches(backend, run, view)) return null;
+  appendEvent(engine.dir, { kind: "run.mode", run: run.run, agentId: run.backend?.agentId ?? null, mode: expected }, engine.now());
+  return view;
+}
+// Sends a turn to the bound implementer session: waits while the agent is busy or its provider out of quota, switches
+// its permission mode when the role policy changed, then delivers the turn's prompt (once, by message id).
 export async function dispatchContinuation(engine, run, backend) {
   const now = engine.now();
   const session = run.session;
   const agent = await backend.status(run.backend);
-  if (!agent || agent.archived || agent.status === "closed") {
+  if (!agent || agent.archived) {
     return transition(engine.dir, run.run, "lost", { note: "continuation: original agent no longer exists" }, now);
   }
-  if (!await sessionModeMatches(backend, run, agent)) {
-    return transition(engine.dir, run.run, "lost", { note: "continuation: original agent permission mode changed" }, now);
+  if (!await sessionModeMatches(backend, run, agent) && !await alignMode(engine, backend, run)) {
+    return transition(engine.dir, run.run, "lost", { note: "continuation: the agent's permission mode could not be switched" }, now);
   }
   const available = recoveryProviderStatus(engine, now);
   if (!available(run.provider, { startWork: false }).available) return run;
@@ -554,8 +556,8 @@ export async function dispatchContinuation(engine, run, backend) {
     providerStatus: available,
   });
   if (isActive(run)) ctx.active[run.role]--;
-  const decision = admit({ ...session.job, provider: run.provider, model: run.model, effort: run.thinking, continuation: true, resumeRun: run.run }, ctx);
-  if (!decision.ok || sessionPolicy(engine.config, decision, run.role) !== run.sessionPolicy) return run;
+  const decision = admit({ ...session.job, provider: run.provider, model: run.model, effort: run.thinking, continuation: true, resumeRun: run.run, pinned: true }, ctx);
+  if (!decision.ok) return run;
   const retry = Boolean(session.dispatchedAt);
   if (!retry) {
     if (!await readyToSend(backend, run.backend, agent, run.providerSessionKey)) return run;

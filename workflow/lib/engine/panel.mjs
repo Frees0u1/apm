@@ -1,42 +1,50 @@
-// The board's APM status panel reads one repository through `apm-flow engine panel --json` (docs/architecture-v2/06
-// section 6.6): engine health, the overseer claim, cached preflight failures, the active profile, runtime entries,
+// The board's APM status panel reads one repository through `apm-flow engine panel --json` (see docs/design.md section 9):
+// engine health, the overseer claim, cached preflight failures, the active profile, runtime entries,
 // what waits on the maintainer (decisions, pending permission requests, PRs without a verdict, PRs to approve), runs,
-// capacity and providers (with the usage Paseo reported, usage.json, and the quota gate admission applies). Files only:
+// recent relayed instructions (relays), capacity and providers (with the usage Paseo reported, usage.json, and the quota gate admission applies). Files only:
 // no GitHub call, no Paseo connection, so the board can ask often.
 import path from "node:path";
 import { activeOverseer, readOverseer } from "../overseer.mjs";
+import { pausedWork } from "../config/runtime.mjs";
 import { PREFLIGHT } from "../preflight.mjs";
 import { VERDICT_LABELS } from "../protocol.mjs";
 import { allParticipatingTargets, parseTarget } from "../providers.mjs";
 import { capacityFor } from "./admit.mjs";
+import { handoffTargets } from "./control.mjs";
 import { openDecisions } from "./decisions.mjs";
+import { readMergeQueue, recentMerges } from "./merge.mjs";
+import { readStalls } from "./stalls.mjs";
+import { readNarrative, readWatch, reportRates } from "./watch.mjs";
 import { pendingReviewJobs } from "./delivery.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
 import { activeByRole, isActive, listRuns, ownsTarget } from "./runs.mjs";
 import { pendingSignals } from "./signals.mjs";
 import { readSnapshot } from "./snapshot.mjs";
-import { readJson } from "./store.mjs";
+import { queuedRefusal, readJson, verifierRefusalText } from "./store.mjs";
+import { reviewHold } from "./reviews.mjs";
 import { engineStale, readHealth, readQueue } from "./tick.mjs";
 import { attentionRuns, recentPromotions } from "./cli.mjs";
+import { recentRelays } from "./relay.mjs";
 import { quotaCheck, quotaSettingsFor, readUsage, usageFor } from "./quota.mjs";
 
 // Runs that ended longer ago than this are left out unless they still need someone ("All · 24 h" on the board).
 export const RECENT_MS = 24 * 3600_000;
-// Expired runtime entries stay this long, struck through, then drop (06 section 6.3).
+// Expired runtime entries stay this long, struck through, then drop.
 export const EXPIRED_SHOWN_MS = 10 * 60_000;
 // The roles the Capacity line always shows; others only while one runs.
-const CAPACITY_ROLES = ["implementer", "verifier", "lander", "reviewer"];
+const CAPACITY_ROLES = ["implementer", "verifier", "reviewer"];
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
-const slimRun = (r) => ({
+// A run waiting for quota lists where the maintainer could hand it off (the run sheet's Hand off).
+const slimRun = (r, engine) => ({
   run: r.run, role: r.role, phase: r.phase, ref: r.ref, state: r.state, attempt: r.attempt ?? 1, provider: r.provider, model: r.model,
   startedBy: r.startedBy ?? null, times: r.times, note: r.note ?? null, agentId: r.backend?.agentId ?? null,
   result: r.result ? { status: r.result.status ?? null, summary: r.result.summary ?? null } : null,
-  delivery: r.delivery ? { source: r.delivery.source ?? null, checked: r.delivery.checked ?? null, lastError: r.delivery.lastError ?? null, publishError: r.delivery.publishError ?? null } : null,
+  delivery: r.delivery ? { source: r.delivery.source ?? null, checked: r.delivery.checked ?? null, lastError: r.delivery.lastError ?? null, publishError: r.delivery.publishError ?? null, evidence: r.delivery.evidence ?? null } : null,
   routed: r.routed ?? null,
   bypass: r.bypass ?? null,
   queueReason: r.queueReason ?? null,
-  creationApproval: r.creationApproval ?? null,
+  handoff: r.state === "suspended" && engine ? handoffTargets(engine, r, engine.now()) : null,
 });
 
 function runtimeEntries(store, now) {
@@ -90,6 +98,18 @@ function providers(config, dir, runs, pauses, now) {
   });
 }
 
+// Permission requests nobody answered yet: those of the active runs, then the engine's overseer
+// (overseer.json permissions.asks). The panel and `apm-flow engine asks` read the same list.
+export function pendingPermissions(runs, lock) {
+  const permissions = runs.filter(isActive).flatMap((r) =>
+    Object.entries(r.permissions || {})
+      .filter(([, v]) => v === "pending")
+      .map(([request]) => ({ run: r.run, request, role: r.role, provider: r.provider, model: r.model, ref: r.ref, agentId: r.backend?.agentId ?? null, ...(r.asks?.[request] ?? { subject: null, rule: null, pattern: null, at: r.times?.updated ?? null }) })));
+  const overseerAsks = Object.entries(lock?.permissions?.asks || {}).filter(([id]) => lock.permissions.seen?.[id] === "pending");
+  for (const [request, ask] of overseerAsks) permissions.push({ run: "overseer", request, role: "overseer", provider: lock.agent?.provider ?? null, model: null, ref: null, agentId: lock.permissions.agentId ?? null, ...ask });
+  return permissions;
+}
+
 // The panel's read model. config: the effective config; dir: the state directory; store: the ConfigStore.
 export function panelState({ config, dir, store = null, now = Date.now() }) {
   const health = readHealth(dir);
@@ -103,29 +123,34 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
   const queued = readQueue(dir);
 
   const decisions = openDecisions(dir).map((d) => ({
-    id: d.id, question: d.question, options: d.options, ref: d.ref, run: d.run, at: d.at,
+    id: d.id, kind: d.kind, question: d.question, facts: d.facts ?? null, options: d.options, ref: d.ref, run: d.run, at: d.at,
     agentId: d.run ? runs.find((r) => r.run === d.run)?.backend?.agentId ?? null : null,
-    ...(d.kind ? { kind: d.kind } : {}),
-    ...(d.maintainerOnly ? { maintainerOnly: true } : {}),
-    ...(d.priorAgentId !== undefined ? { priorAgentId: d.priorAgentId } : {}),
-    ...(d.reasonCode ? { reasonCode: d.reasonCode } : {}),
+    maintainerOnly: Boolean(d.maintainerOnly), recommendation: d.recommendation ?? null,
+    context: { role: d.context?.role ?? null },
   }));
 
-  const permissions = runs.filter(isActive).flatMap((r) =>
-    Object.entries(r.permissions || {})
-      .filter(([, v]) => v === "pending")
-      .map(([request]) => ({ run: r.run, request, role: r.role, provider: r.provider, model: r.model, ref: r.ref, agentId: r.backend?.agentId ?? null, ...(r.asks?.[request] ?? { subject: null, rule: null, pattern: null, at: r.times?.updated ?? null }) })));
+  const permissions = pendingPermissions(runs, lock);
 
-  // What the engine's overseer asked and the maintainer has not answered (overseer.json permissions.asks).
-  const overseerAsks = Object.entries(lock?.permissions?.asks || {}).filter(([id]) => lock.permissions.seen?.[id] === "pending");
-  for (const [request, ask] of overseerAsks) permissions.push({ run: "overseer", request, role: "overseer", provider: lock.agent?.provider ?? null, model: null, ref: null, agentId: lock.permissions.agentId ?? null, ...ask });
-
-  const noVerdict = pendingReviewJobs({ config, gh: null }, snap, runs, queued.map((q) => q.job)).map((j) => {
+  // A PR whose verifier job waits in the queue (a quota pause, no free slot) stays listed, with why it waits.
+  const noVerdict = pendingReviewJobs({ config, gh: null }, snap, runs, []).map((j) => {
     const pr = snap?.prs?.find((p) => p.number === j.pr);
-    return { pr: j.pr, issue: j.issue ?? null, title: pr?.title ?? null, since: pr?.updated_at ?? null };
+    // The reviewer gate holds the verifier first; else the verifier's own admission refusal. selfClearing: only a quota
+    // pause or a pause with an end time holds it, so it is no card for the maintainer.
+    const gate = reviewHold(dir, j.pr, j.issue ?? null);
+    const refusal = gate ? null : queuedRefusal(dir, { role: "verifier", pr: j.pr });
+    return { pr: j.pr, issue: j.issue ?? null, title: pr?.title ?? null, since: pr?.updated_at ?? null, waiting: gate ? gate.why : verifierRefusalText(dir, j.pr), selfClearing: Boolean(gate ? gate.selfClearing : refusal?.selfClearing) };
   });
+  const queue = readMergeQueue(dir);
+  // The PRs only the maintainer's approval holds back (the merge queue's own stage); without a record, the passed ones.
+  // An entry for another head, or an `unknown` one (cut comments), judged nothing: the earlier rule applies to that PR.
+  const entries = new Map([...(queue?.prs || []), ...(queue?.holds || [])].map((e) => [e.pr, e]));
   const toApprove = (snap?.prs || [])
-    .filter((p) => !p.isDraft && names(p).includes(VERDICT_LABELS.pass) && p.reviewDecision !== "APPROVED")
+    .filter((p) => {
+      if (p.isDraft) return false;
+      const e = entries.get(p.number);
+      if (e && e.stage !== "unknown" && e.head === p.headRefOid) return ["awaiting-approval", "stale-approval"].includes(e.stage);
+      return names(p).includes(VERDICT_LABELS.pass) && p.reviewDecision !== "APPROVED";
+    })
     .map((p) => ({ pr: p.number, title: p.title ?? null, head: p.headRefOid ? p.headRefOid.slice(0, 7) : null }));
 
   const active = activeByRole(runs);
@@ -147,16 +172,26 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
     profile: { name: store?.active() ?? null, overrides: live.filter((e) => e.kind === "override").length },
     runtime: runtime.entries,
     runtimeError: runtime.error,
+    // Work a maintainer or the overseer paused (engine/work.mjs): apart from blocked work, with who, when and why.
+    paused: pausedWork(store),
+    // The standby overseer's last status for the maintainer (apm-flow overseer say), the engine's watch facts and the
+    // per role x provider x model report rates (watch.mjs).
+    narrative: readNarrative(dir),
+    watch: readWatch(dir),
+    stalls: readStalls(dir),
+    models: reportRates(runs, now),
     decisions,
     permissions,
     noVerdict,
     toApprove,
-    runs: recent.reverse().map(slimRun),
+    mergeQueue: queue ? { ...queue, merged: recentMerges(dir, now) } : null,
+    runs: recent.reverse().map((r) => slimRun(r, { config, dir, now: () => now })),
     attention: attentionRuns(runs).length,
     capacity,
     providers: providers(config, dir, runs, live.filter((e) => e.kind === "pause"), now),
     queue: queued.length,
     signals: pendingSignals(dir).length,
     promotions: recentPromotions(dir, now, RECENT_MS),
+    relays: recentRelays(dir, now, RECENT_MS),
   };
 }

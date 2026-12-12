@@ -1,45 +1,122 @@
-// A small, dependency-free POSIX shell lexer for the permission broker (docs/architecture-v2/07-permissions-design.md
-// section 7.2). It turns a command line into a tree the broker judges part by part:
+// A small, dependency-free POSIX shell lexer for the permission broker (spec: workflow/spec/permissions.md).
+// It turns a command line into a tree the broker judges part by part:
 //   { kind: "simple", words, env, redirects, hasSubstitution, hasBrace, hasHeredoc }
 //   { kind: "pipeline" | "list", ops, parts }       `|` joins a pipeline; `&&`, `||`, `;`, a newline or `&` a list
 // Single quotes are literal; in double quotes only an unescaped `$(` or backtick substitutes; an unquoted `{a,b}` is a
-// brace expansion. Anything the lexer cannot read (an unterminated quote, a subshell) answers `null`: the broker then
+// brace expansion: plain path alternatives (absolute and `..` ones too) are expanded into the words the shell passes, any other stays `hasBrace`. Anything the lexer cannot read (an unterminated quote, a subshell) answers `null`: the broker then
 // leaves the line pending instead of guessing.
 
 const OPS = ["&&", "||", "|&", "|", ";", "&", "\n"];
 const REDIRECT = /^(\d*|&)(>>?|<)(&\d+|)$/;
 
-// Split a line into words and operators. A word keeps what the shell would pass: quotes removed, escapes resolved.
+// The end index of an arithmetic expansion `$((..))` starting at i, or -1. Pure arithmetic runs nothing: only digits,
+// names, operators and grouping, with no `$`, backtick or `;`, so `$((l-6))` stays a literal word like any other.
+function arithEnd(src, i) {
+  if (!src.startsWith("$((", i)) return -1;
+  let depth = 2;
+  for (let j = i + 3; j < src.length; j++) {
+    if (src[j] === "(") depth++;
+    else if (src[j] === ")") {
+      if (--depth === 1) return src[j + 1] === ")" && /^[\w\s+\-*/%()<>=!&|^~?:,]*$/.test(src.slice(i + 3, j)) ? j + 1 : -1;
+    }
+  }
+  return -1;
+}
+
+// The end index (of the closing `)`) of a command substitution `$(` starting at i, or -1 when the broker cannot read
+// it: backticks, a `#` comment or a heredoc inside could hide the real end, and an unterminated quote or paren has none.
+export function subEnd(src, i) {
+  if (!src.startsWith("$(", i) || src.startsWith("$((", i)) return -1;
+  let depth = 1;
+  for (let j = i + 2; j < src.length; j++) {
+    const c = src[j];
+    if (c === "\\") j++;
+    else if (c === "'") { j = src.indexOf("'", j + 1); if (j < 0) return -1; }
+    else if (c === '"') {
+      for (j++; j < src.length && src[j] !== '"'; j++) {
+        if (src[j] === "\\") j++;
+        else if (src[j] === "`") return -1;
+        else if (src[j] === "$" && src[j + 1] === "(") { const e = subEnd(src, j); if (e < 0) return -1; j = e; }
+      }
+      if (j >= src.length) return -1;
+    } else if (c === "`" || (c === "<" && src[j + 1] === "<") || (c === "#" && /\s/.test(src[j - 1] ?? " "))) return -1;
+    else if (c === "$" && src[j + 1] === "(" && src[j + 2] !== "(") { const e = subEnd(src, j); if (e < 0) return -1; j = e; }
+    else if (c === "(") depth++;
+    else if (c === ")" && --depth === 0) return j;
+  }
+  return -1;
+}
+
+// Split a line into words and operators. A word keeps what the shell would pass: quotes removed, escapes resolved. A
+// readable `$(..)` leaves the marker `$(N)` in the word and its inner source in the token's `subs` ({ n, text }).
 function lex(src) {
   const tokens = [];
   let word = null;
-  const flags = { sub: false, brace: false };
+  // single: the word is exactly one single-quoted segment, with nothing unquoted or double-quoted next to it.
+  // plain: the word is exactly one double-quoted segment in which nothing expands (no unescaped `$`, no backtick), so
+  // the shell passes its text unchanged; an escaped `\$`, `\"`, `\\` or `` \` `` is fine.
+  const flags = { sub: false, brace: false, quoted: false, single: false, plain: false };
+  let subs = [];
+  let qrefs = {}; // variables referenced inside double quotes: name -> count
+  let count = 0;
   const push = () => {
-    if (word !== null) tokens.push({ word, ...flags });
+    if (word !== null) tokens.push({ word, ...flags, subs, qrefs });
     word = null;
-    flags.sub = flags.brace = false;
+    subs = [];
+    qrefs = {};
+    flags.sub = flags.brace = flags.quoted = flags.single = flags.plain = false;
   };
-  const add = (s) => (word = (word ?? "") + s);
+  const addSub = (i, quoted = false) => {
+    const e = subEnd(src, i);
+    if (e < 0) return -1;
+    subs.push({ n: count, text: src.slice(i + 2, e), quoted });
+    add(`$(${count++})`);
+    return e;
+  };
+  const add = (s) => { word = (word ?? "") + s; flags.single = flags.plain = false; };
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
     if (c === "'") {
       const end = src.indexOf("'", i + 1);
       if (end < 0) return null;
+      const first = word === null;
+      flags.quoted = true;
       add(src.slice(i + 1, end));
+      flags.single = first;
       i = end;
     } else if (c === '"') {
+      const first = word === null;
+      let expands = false;
+      flags.quoted = true;
       add("");
       for (i++; i < src.length && src[i] !== '"'; i++) {
-        if (src[i] === "\\" && i + 1 < src.length && '"\\$`\n'.includes(src[i + 1])) add(src[++i] === "\n" ? "" : src[i]);
+        if (src[i] === "$" || src[i] === "`") expands = true;
+        if (src[i] === "\\" && i + 1 < src.length && '"\\$`\n'.includes(src[i + 1])) { expands = expands || src[i + 1] === "\n"; add(src[++i] === "\n" ? "" : src[i]); }
+        else if (arithEnd(src, i) > 0) { const e = arithEnd(src, i); add(src.slice(i, e + 1)); i = e; }
+        else if (src[i] === "$" && src[i + 1] === "(" && subEnd(src, i) > 0) i = addSub(i, true);
         else if (src[i] === "`" || (src[i] === "$" && src[i + 1] === "(")) { flags.sub = true; add(src[i]); }
+        else if (src[i] === "$" && /^\$(?:\{\w+\}|\w)/.test(src.slice(i, i + 3 + 64))) {
+          const m = /^\$(?:\{(\w+)\}|(\w+))/.exec(src.slice(i));
+          qrefs[m[1] ?? m[2]] = (qrefs[m[1] ?? m[2]] ?? 0) + 1;
+          add("$");
+        }
         else add(src[i]);
       }
       if (src[i] !== '"') return null;
+      flags.plain = first && !expands;
     } else if (c === "\\") {
       if (i + 1 >= src.length) return null;
+      flags.quoted = true;
       if (src[i + 1] !== "\n") add(src[i + 1]);
       i++;
-    } else if (c === "`" || (c === "$" && src[i + 1] === "(")) {
+    } else if (c === "$" && arithEnd(src, i) > 0) {
+      const e = arithEnd(src, i);
+      add(src.slice(i, e + 1));
+      i = e;
+    } else if (c === "$" && src[i + 1] === "(" && subEnd(src, i) > 0) {
+      i = addSub(i);
+    } else if (c === "`" || (c === "$" && (src[i + 1] === "(" || src[i + 1] === "'" || src[i + 1] === '"'))) {
+      // `$'..'` and `$"..."` change what the quoted text becomes: no word built from them can be read as written.
       flags.sub = true;
       add(c);
     } else if (c === " " || c === "\t") {
@@ -63,7 +140,8 @@ function lex(src) {
         tokens.push({ op });
         i += op.length - 1;
       } else {
-        if (c === "{" ) flags.brace ||= /^\{[^}\s]*,[^}\s]*\}/.test(src.slice(i));
+        // A comma group or a `{x..y}` sequence: the shell turns either into several words.
+        if (c === "{") flags.brace ||= /^\{[^}]*(?:,|\.\.)[^}]*\}/.test(src.slice(i));
         add(c);
       }
     }
@@ -74,13 +152,52 @@ function lex(src) {
 
 const ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
+// The words an unquoted brace word stands for (`dir/{a,b}.mjs` -> `dir/a.mjs`, `dir/b.mjs`), or null when the broker
+// cannot be sure what the shell passes: a nested group, a group with one alternative, an empty alternative, text
+// outside the plain path characters, or more than 64 words. An absolute or `..` alternative expands like any other: the
+// caller judges every expanded word, so a path outside the worktree is seen as one.
+const PLAIN = /^[\w.@+/-]+$/;
+function expandBraces(word) {
+  let out = [""];
+  let groups = 0;
+  for (let i = 0; i < word.length; ) {
+    if (word[i] !== "{") {
+      let j = i;
+      while (j < word.length && word[j] !== "{") j++;
+      const lit = word.slice(i, j);
+      if (lit.includes("}") || !PLAIN.test(lit)) return null;
+      out = out.map((p) => p + lit);
+      i = j;
+      continue;
+    }
+    const end = word.indexOf("}", i);
+    if (end < 0) return null;
+    const alts = word.slice(i + 1, end).split(",");
+    if (alts.length < 2 || alts.some((a) => !PLAIN.test(a))) return null;
+    out = out.flatMap((p) => alts.map((a) => p + a));
+    if (out.length > 64) return null;
+    groups++;
+    i = end + 1;
+  }
+  return groups ? out : null;
+}
+
 // Words and redirections of one simple command, or null for an empty or unreadable one.
 function simple(tokens) {
   const env = [];
   const words = [];
+  const single = []; // per word: it is exactly one single-quoted segment
+  const plain = []; // per word: it is exactly one double-quoted segment in which nothing expands
   const redirects = [];
   let hasSubstitution = false;
   let hasBrace = false;
+  let braced = false;
+  let braceTarget = false;
+  // subs: the readable `$(..)` of the words ({ n, text }); subsReadable: nothing else in the command substitutes
+  // (an unreadable one, a heredoc body, a redirect target).
+  const subs = [];
+  const qrefs = {};
+  let subsReadable = true;
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
     if (t.op) {
@@ -89,22 +206,34 @@ function simple(tokens) {
       if (/&\d+$/.test(t.op)) { redirects.push({ op: t.op, target: null }); continue; }
       if (!target || target.op) return null;
       redirects.push({ op: t.op, target: target.word });
-      hasSubstitution ||= target.sub;
+      hasSubstitution ||= target.sub || target.subs.length > 0;
+      if (target.sub || target.subs.length) { subsReadable = false; subs.push(...target.subs); }
+      // zsh expands a brace group in a redirect target too; the broker does not expand it, so the line stays hidden.
+      if (target.brace && !target.quoted) hasBrace = braceTarget = true;
       i++;
       continue;
     }
-    hasSubstitution ||= t.sub;
+    hasSubstitution ||= t.sub || t.subs.length > 0;
+    if (t.sub) subsReadable = false;
+    subs.push(...t.subs);
     if (!words.length && ASSIGN.test(t.word)) {
       const eq = t.word.indexOf("=");
       env.push({ name: t.word.slice(0, eq), value: t.word.slice(eq + 1) });
       continue;
     }
+    for (const [k, v] of Object.entries(t.qrefs)) qrefs[k] = (qrefs[k] ?? 0) + v;
     // Brace expansion matters only for a word the shell would expand: it was flagged as unquoted by the lexer.
-    hasBrace ||= t.brace;
-    words.push(t.word);
+    const expanded = t.brace && !t.quoted && !t.sub ? expandBraces(t.word) : null;
+    if (expanded) { words.push(...expanded); single.push(...expanded.map(() => false)); plain.push(...expanded.map(() => false)); braced = true; }
+    else {
+      hasBrace ||= t.brace;
+      words.push(t.word);
+      single.push(t.single);
+      plain.push(t.plain && !t.sub && !t.subs.length);
+    }
   }
-  if (!words.length) return env.length ? { kind: "simple", words, env, redirects, hasSubstitution, hasBrace } : null;
-  return { kind: "simple", words, env, redirects, hasSubstitution, hasBrace };
+  if (!words.length) return env.length ? { kind: "simple", words, env, redirects, hasSubstitution, hasBrace, subs, subsReadable, qrefs } : null;
+  return { kind: "simple", words, single, plain, env, redirects, hasSubstitution, hasBrace, braceTarget, braced, subs, subsReadable, qrefs };
 }
 
 // Heredoc bodies are stdin text: cut them out before lexing, noting whether the delimiter was quoted (literal body).
@@ -152,7 +281,7 @@ export function parseCommand(src) {
   else if (ops.length && ops.at(-1) !== "&" && ops.at(-1) !== ";" && ops.at(-1) !== "\n") return null;
   if (!parts.length) return null;
   const heredocSub = cut.bodies.some((b) => !b.quoted && /`|\$\(/.test(b.text));
-  for (const p of parts) if (heredocSub) p.hasSubstitution = true;
+  for (const p of parts) if (heredocSub) { p.hasSubstitution = true; p.subsReadable = false; }
   const list = ops.slice(0, parts.length - 1);
   const kind = parts.length === 1 ? "simple" : list.every((o) => o === "|" || o === "|&") ? "pipeline" : "list";
   return kind === "simple" ? parts[0] : { kind, ops: list, parts };
@@ -184,5 +313,3 @@ export function stripGitGlobals(words) {
   return { words: rest, dir };
 }
 
-// Variables a command may carry in front of it: they change nothing the broker must see.
-export const SAFE_ENV = /^(GIT_EDITOR|GIT_SEQUENCE_EDITOR|EDITOR|VISUAL|CI|NO_COLOR|FORCE_COLOR|TERM|TZ|LANG|LC_[A-Z]+)$/;

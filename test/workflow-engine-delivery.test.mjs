@@ -13,11 +13,13 @@ import { cliEngine } from "../workflow/lib/engine/cli.mjs";
 import { excludeOutbox, outboxDir, outboxReport, pendingReviewJobs, readOutbox, reask, verifierTimeouts } from "../workflow/lib/engine/delivery.mjs";
 import { reportContract } from "../workflow/lib/engine/launcher.mjs";
 import { archiveAfterPublish, botGh, COMMENT_MAX, commentBody, makePublisher, targetOf } from "../workflow/lib/engine/publisher.mjs";
+import * as impl from "../workflow/lib/engine/implementers.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { pendingSignals } from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { PUBLISH_SIGNAL_AFTER, readQueue, tick } from "../workflow/lib/engine/tick.mjs";
 import { extractReport, reportSchema } from "../workflow/lib/report.mjs";
+import { planItem, planText } from "./plan-helper.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -38,7 +40,9 @@ function fakeGh({ login = "alice", bot = false, prs = {} } = {}) {
     issueItems: (n) => [...(items.get(n) || [])],
     comment(n, body) {
       calls.push(["comment", n]);
-      items.set(n, [...(items.get(n) || []), { body, at: new Date((clock += 1000)).toISOString(), login, bot }]);
+      const url = `https://github.com/acme/widgets/issues/${n}#issuecomment-${calls.length}`;
+      items.set(n, [...(items.get(n) || []), { body, at: new Date((clock += 1000)).toISOString(), login, bot, url }]);
+      return JSON.stringify({ html_url: url });
     },
     json(...args) {
       if (args[0] === "pr" && args[1] === "view") return prs[Number(args[2])] ?? null;
@@ -94,7 +98,7 @@ test("contract: the prompt carries the schema, the run id and the outbox; the re
 });
 
 test("collect: a report in the last message is taken first", async (t) => {
-  const s = setup(t, { issues: [{ number: 12, title: "x", body: "", labels: names(["PendingPick"]), items: [], complete: true }] });
+  const s = setup(t, { issues: [{ number: 12, title: "x", body: "", labels: names(["PendingPick"]), items: [planItem()], complete: true }] });
   const started = (await tick(s.engine)).started[0].run;
   assert.equal(s.mem.byRun(started).spec.prompt, "verify it", "the prompt is the launcher's (it carries the contract)");
   assert.equal(runs.readRun(s.dir, started).cwd, s.wt, "the worktree is recorded for the outbox");
@@ -128,7 +132,6 @@ test("collect: without a report in the last message the outbox file counts, befo
 
 test("collect: an outbox report of another run or role does not count; re-asked twice, then no_report with both sources (A5)", async (t) => {
   const s = setup(t);
-  s.engine.retryBudget = 0;
   const r = await verifierRun(s);
   fs.mkdirSync(path.dirname(outboxReport(s.wt, r.run)), { recursive: true });
   fs.writeFileSync(outboxReport(s.wt, r.run), report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD, run: "someone-else" }));
@@ -141,7 +144,24 @@ test("collect: an outbox report of another run or role does not count; re-asked 
   assert.equal(got.state, "no_report");
   assert.deepEqual(got.delivery.checked, ["last message", outboxReport(s.wt, r.run)]);
   assert.match(got.note, /last message: no ```apm-report block; outbox: the report names another run \(someone-else\)/);
-  assert.deepEqual(s.mem.sent.map((x) => x.text), [reask(r.run), reask(r.run)]);
+  const named = reask(r.run, null, "the report names another run (someone-else)");
+  assert.deepEqual(s.mem.sent.map((x) => x.text), [named, named]);
+});
+
+test("collect: a report block that is there but invalid is named in the re-ask, so the agent fixes it (#298)", async (t) => {
+  const s = setup(t);
+  const r = await verifierRun(s);
+  const long = "x".repeat(121);
+  s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD, run: r.run, summary: long }));
+  s.advance(30_000);
+  await tick(s.engine);
+  assert.equal(s.mem.sent.length, 1);
+  assert.match(s.mem.sent[0].text, /yours was rejected: summary is one line of 1-120 characters/);
+  // A message with no block at all gets the plain re-ask.
+  s.mem.finish(r.run, "no block");
+  s.advance(130_000);
+  await tick(s.engine);
+  assert.equal(s.mem.sent.at(-1).text, reask(r.run));
 });
 
 test("collect: a run without a recorded worktree says so in the sources checked", async (t) => {
@@ -185,8 +205,12 @@ test("publisher: a re-run never posts twice; a failure is recorded and retried n
   const gh = fakeGh({ prs: { 30: ghPr() } });
   const pub = makePublisher({ config, gh, backends: {} });
   const run = { run: "v9", role: "verifier", ref: { issue: 12, pr: 30 }, result: extractReport(block({ role: "verifier", pr: 30, issue: null, status: "fail", next: "implementer", head: HEAD })).report, delivery: { text: block({ role: "verifier", pr: 30, issue: null, status: "fail", next: "implementer", head: HEAD }) } };
-  assert.equal((await pub(run)).comment, "posted");
-  assert.equal((await pub(run)).comment, "already posted");
+  const first = await pub(run);
+  assert.equal(first.comment, "posted");
+  assert.match(first.commentUrl, /^https:\/\/github\.com\/acme\/widgets\/issues\/30#issuecomment-/, "the posted comment's own link");
+  const again = await pub(run);
+  assert.equal(again.comment, "already posted");
+  assert.equal(again.commentUrl, first.commentUrl, "the link of the comment already there");
   assert.equal(gh.calls.filter((c) => c[0] === "comment").length, 1);
   await assert.rejects(pub({ ...run, result: { ...run.result, status: "nope" } }), /invalid report/);
 
@@ -244,7 +268,7 @@ test("publisher: only a trusted comment naming the run counts as already posted"
   assert.equal((await makePublisher({ config, gh, backends: {} })(run)).comment, "already posted");
 });
 
-test("publisher: the outbox folder is removed once the agent is archived, kept when it is not", async (t) => {
+test("publisher: the outbox folder is removed once the agent is archived, kept when it is not; an implementer stays bound", async (t) => {
   const wt = fs.mkdtempSync(path.join(os.tmpdir(), "apm-wt-"));
   t.after(() => fs.rmSync(wt, { recursive: true, force: true }));
   const mem = memoryBackend();
@@ -253,12 +277,18 @@ test("publisher: the outbox folder is removed once the agent is archived, kept w
     fs.mkdirSync(outboxDir(wt, run), { recursive: true });
     fs.writeFileSync(path.join(outboxDir(wt, run), "shot.png"), "x");
     const handle = mem.create({ labels: { "apm.run": run }, idempotencyKey: run });
-    return { run, role: "implementer", ref: { issue: 12, pr: 30 }, cwd: wt, backend: handle, result: extractReport(block(r)).report, delivery: { text: block(r) } };
+    const text = (r.role === "planner" && r.status === "planned" ? planText() : "") + block(r);
+    return { run, role: r.role, ref: { issue: 12, pr: r.pr ?? null }, cwd: wt, backend: handle, result: extractReport(block(r)).report, delivery: { text } };
   };
-  assert.equal((await pub(make("i1", { role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify" }))).archived, true);
+  assert.equal((await pub(make("p1", { role: "planner", issue: 12, pr: null, status: "planned", next: "dispatch" }))).archived, true);
+  assert.equal(fs.existsSync(outboxDir(wt, "p1")), false);
+  assert.equal((await pub(make("p2", { role: "planner", issue: 12, pr: null, status: "needs-user", next: "maintainer", needs: "Which API?" }))).archived, false);
+  assert.equal(fs.existsSync(outboxDir(wt, "p2")), true, "the maintainer may still look at it");
+  // The implementer session stays bound to its issue: never archived by the publisher; its run's outbox goes.
+  const i1 = make("i1", { role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify" });
+  assert.equal((await pub(i1)).archived, false);
+  assert.equal(mem.status(i1.backend).archived, false);
   assert.equal(fs.existsSync(outboxDir(wt, "i1")), false);
-  assert.equal((await pub(make("i2", { role: "implementer", issue: 12, pr: 30, status: "needs-user", next: "maintainer", needs: "Which API?" }))).archived, false);
-  assert.equal(fs.existsSync(outboxDir(wt, "i2")), true, "the maintainer may still look at it");
 });
 
 test("publish: a run that keeps failing to publish raises one run signal and keeps being retried", async (t) => {
@@ -314,15 +344,33 @@ test("publisher: target, archive policy, trimming and the bot identity", async (
   assert.equal(targetOf({ ref: { issue: 12, pr: null }, result: { pr: null } }), 12);
   assert.equal(targetOf({ ref: { issue: null, pr: null }, result: { issue: null, pr: null } }), null);
   assert.equal(archiveAfterPublish("verifier", "needs-user"), true);
-  assert.equal(archiveAfterPublish("implementer", "awaiting-approval"), true);
-  assert.equal(archiveAfterPublish("implementer", "needs-user"), false);
-  assert.equal(archiveAfterPublish("implementer", "failed"), false);
+  assert.equal(archiveAfterPublish("implementer", "awaiting-approval"), false, "the bound implementer stays until the issue closes");
+  assert.equal(archiveAfterPublish("planner", "planned"), true);
+  assert.equal(archiveAfterPublish("planner", "needs-user"), false);
+  assert.equal(archiveAfterPublish("planner", "failed"), false);
 
   const long = `${"x".repeat(COMMENT_MAX * 2)}\n\n${block({ role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify" })}`;
   const body = commentBody(long, { ...extractReport(long).report, run: "r1" });
   assert.ok(body.length <= COMMENT_MAX);
   assert.match(body, /details trimmed/);
   assert.equal(extractReport(body).report.run, "r1");
+
+  // Local file links never reach GitHub; the report block stays parseable.
+  const withImg = `Looked.\n\n![Image](file:///Users/x/.paseo/paseo-attachments/h.png)\nsee [log](file:///tmp/a.log) and file:///tmp/b\n\n${block({ role: "verifier", issue: 12, pr: 30, status: "pass", next: "maintainer", head: "a".repeat(40) })}`;
+  const clean = commentBody(withImg, { ...extractReport(withImg).report, run: "r2" });
+  assert.doesNotMatch(clean, /file:\/\//);
+  assert.match(clean, /\(local image not published\)/);
+  assert.equal(extractReport(clean).report.run, "r2");
+  // Quoted code is not prose: an inline span and a js fence keep their text, quotes and backticks.
+  const quoted = "Uses `new URL(\"file:///tmp/x\")` and\n\n```js\nconst u = 'file:///tmp/y';\n```\n\nbut see file:///tmp/z.";
+  const kept = commentBody(`${quoted}\n\n${block({ role: "verifier", issue: 12, pr: 30, status: "pass", next: "maintainer", head: "a".repeat(40) })}`, { v: 1, role: "verifier", issue: 12, pr: 30, status: "pass", next: "maintainer", needs: null, summary: "ok", head: "a".repeat(40), run: "r3" });
+  assert.ok(kept.includes("`new URL(\"file:///tmp/x\")`") && kept.includes("'file:///tmp/y'"));
+  assert.doesNotMatch(kept, /file:\/\/\/tmp\/z/);
+  // A local path in the report's own fields is taken out of the posted block.
+  const leaky = { v: 1, role: "verifier", issue: 12, pr: 30, status: "needs-user", next: "maintainer", needs: "see file:///Users/x/h.png", summary: "ok", run: "r4" };
+  const posted = commentBody(`Details.\n\n${block(leaky)}`, leaky);
+  assert.doesNotMatch(posted, /file:\/\//);
+  assert.match(extractReport(posted).report.needs, /local path not published/);
 
   const made = [];
   const make = (root, opts) => (made.push({ root, opts }), { kind: "gh" });
@@ -337,7 +385,7 @@ test("publisher: target, archive policy, trimming and the bot identity", async (
   assert.equal(typeof e.publisher, "function");
 });
 
-test("verifier timeout: a verifier past verifier.timeoutMinutes is archived and lost, then opens a maintainer-only agent-create decision", async (t) => {
+test("verifier timeout: a verifier past verifier.timeoutMinutes is archived and lost, then stalls for the maintainer", async (t) => {
   const s = setup(t);
   s.engine.config = { ...config, verifier: { timeoutMinutes: 5 } };
   const r = await verifierRun(s);
@@ -350,8 +398,8 @@ test("verifier timeout: a verifier past verifier.timeoutMinutes is archived and 
   assert.equal(got.state, "lost");
   assert.equal(got.note, "timed out after 5 min");
   assert.equal(s.mem.byRun(r.run).archived, true);
-  assert.equal(got.routed.next, "decision");
-  assert.equal(s.mem.agents.size, 1, "no replacement verifier created without maintainer approval");
+  assert.equal(got.routed.next, "stall");
+  assert.deepEqual(t1.started, [], "no new verifier agent without the maintainer");
   // Other roles have no such timeout; the default is 20 minutes.
   s.engine.config = config;
   const v2 = await verifierRun(s, "v2");
@@ -397,6 +445,16 @@ test("PendingReview rule: what counts as covered", (t) => {
   assert.equal(pendingReviewJobs(e, snap([openPr()]), [run("recorded", { result: { ...pass, head: NEW_HEAD } })]).length, 1);
   // A job already pending covers it.
   assert.deepEqual(pendingReviewJobs(e, snap([openPr()]), [], [{ role: "verifier", pr: 30 }]), []);
+  // A PR outside the branch scheme that closes exactly one open issue: a verifier once it is approved or in
+  // PendingReview, for that issue; none when another open PR links the issue, or when nothing asks for a review yet.
+  const approved = { login: "alice", approved: true, changes: false, commit: HEAD, at: "2026-12-06T09:50:00Z", body: "", bot: false };
+  const outside = (extra = {}) => openPr([], { number: 523, headRefName: "fix/relay-say", closes: [518], reviewItems: [], ...extra });
+  const issues = [{ number: 518, labels: names([]), parent: null }];
+  assert.deepEqual(pendingReviewJobs(e, snap([outside()], issues), []), [], "no approval, no PendingReview");
+  assert.deepEqual(pendingReviewJobs(e, snap([outside({ reviewItems: [approved] })], issues), []), [{ role: "verifier", issue: null, pr: 523, cause: "pending-review" }]);
+  assert.equal(pendingReviewJobs(e, snap([outside()], [{ number: 518, labels: names(["PendingReview"]) }]), []).length, 1);
+  assert.deepEqual(pendingReviewJobs(e, snap([outside({ reviewItems: [approved] }), outside({ number: 524, headRefName: "fix/other" })], issues), []), [], "another open PR closes the issue too");
+  assert.deepEqual(pendingReviewJobs(e, snap([outside({ reviewItems: [approved], closes: [] })], issues), []), [], "no closing reference: not linked");
   // The newest verifier run went to a decision after the head commit: the overseer decides, no new verifier.
   assert.deepEqual(pendingReviewJobs(e, snap([openPr()]), [run("lost", { routed: { next: "decision" } })]), []);
   // ... unless the head moved after that run.
@@ -426,20 +484,41 @@ test("publisher: an implementer's needs-user or failed moves its open issue to B
   await pub(run(172, "needs-user"));
   await pub(run(173, "failed"));
   await pub({ ...run(171, "needs-user", "verifier"), run: "v171" });
-  // A lander's escalate leaves the open issue unblocked (the engine queues an escalated lander instead).
-  const esc = await pub({ run: "l171esc", role: "lander", ref: { issue: 171, pr: 30 }, result: { v: 1, role: "lander", issue: 171, pr: 30, status: "escalate", next: "escalate", summary: "7 conflicted files", needs: null }, delivery: { text: "" } });
-  assert.equal(esc.published, true);
-  assert.equal(esc.state, undefined);
-  assert.equal(moved.length, 1, "already Blocked, closed, verifier, or lander escalate: no move");
+  assert.equal(moved.length, 1, "already Blocked, closed, or a verifier: no move");
 });
 
-test("pending review: no verifier starts on a PR a lander is merging or queued to land (live acceptance)", async () => {
-  const { pendingReviewJobs } = await import("../workflow/lib/engine/delivery.mjs");
-  const snap = { issues: [{ number: 5, labels: [{ name: "PendingReview" }] }], prs: [{ number: 9, headRefName: "agent/issue-5", headRefOid: "abc", labels: [{ name: "PendingReview" }], comments: [] }] };
-  const engine = { config: { branchPrefix: "agent/issue-" } };
-  assert.equal(pendingReviewJobs(engine, snap, []).length, 1);
-  assert.equal(pendingReviewJobs(engine, snap, [{ role: "lander", ref: { pr: 9 }, state: "running" }]).length, 0);
-  assert.equal(pendingReviewJobs(engine, snap, [], [{ role: "lander", pr: 9, escalated: true }]).length, 0);
+test("pending review: a verifier starts only on a green head whose implementer handed over; red CI stops a live one (section 3)", async (t) => {
+  const { pendingReviewJobs, stopRedVerifiers, startHold } = await import("../workflow/lib/engine/delivery.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-ci-gate-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const check = (conclusion, status = "COMPLETED") => ({ __typename: "CheckRun", name: "test", status, conclusion });
+  const prOf = (checks) => ({ number: 9, headRefName: "agent/issue-5", headRefOid: "a".repeat(40), labels: [{ name: "PendingReview" }], comments: [], statusCheckRollup: checks });
+  const snapOf = (checks) => ({ issues: [{ number: 5, labels: [{ name: "PendingReview" }] }], prs: [prOf(checks)] });
+  const archived = [];
+  const engine = { dir, config: { branchPrefix: "agent/issue-" }, now: () => Date.parse("2026-12-06T10:00:00Z"), backends: { memory: { archive: async (h) => archived.push(h.agentId) } } };
+  // Green (or no checks at all): a verifier job.
+  assert.equal(pendingReviewJobs(engine, snapOf([check("SUCCESS")]), []).length, 1);
+  assert.equal(pendingReviewJobs(engine, snapOf([]), []).length, 1);
+  // Pending: it waits. Red: no verifier on that head; the implementer's ci-fix comes first.
+  assert.deepEqual(pendingReviewJobs(engine, snapOf([check(null, "IN_PROGRESS")]), []), []);
+  assert.match(startHold(engine, snapOf([check(null, "IN_PROGRESS")]), { role: "verifier", pr: 9 }).why, /CI is still running/);
+  assert.deepEqual(pendingReviewJobs(engine, snapOf([check("FAILURE")]), []), []);
+  assert.equal(startHold(engine, snapOf([check("FAILURE")]), { role: "verifier", pr: 9 }).red, true);
+  // The issue's implementer is mid-turn: its handover is not final, no verifier yet.
+  impl.bindAgent(dir, 5, { agent: { kind: "memory", agentId: "i5" } }, "test", engine.now());
+  impl.beginTurn(dir, 5, { run: "t1", kind: "revise", head: null, events: [] }, engine.now());
+  assert.match(startHold(engine, snapOf([check("SUCCESS")]), { role: "verifier", pr: 9 }).why, /in a revise turn/);
+  assert.deepEqual(pendingReviewJobs(engine, snapOf([check("SUCCESS")]), []), []);
+  // A live verifier on a head that turned red is cancelled and its agent archived; one on a green head is left alone.
+  const live = runs.newRun({ repo: "acme/widgets", issue: 5, pr: 9, role: "verifier", startedBy: { kind: "engine" }, backend: { kind: "memory" } }, engine.now());
+  runs.createRun(dir, live, engine.now());
+  runs.transition(dir, live.run, "starting", {}, engine.now());
+  runs.updateRun(dir, live.run, { state: "running", backend: { kind: "memory", agentId: "v9" }, targetHead: "a".repeat(40) }, engine.now());
+  assert.deepEqual(await stopRedVerifiers(engine, snapOf([check("SUCCESS")]), runs.listRuns(dir)), []);
+  const out = await stopRedVerifiers(engine, snapOf([check("FAILURE")]), runs.listRuns(dir));
+  assert.deepEqual(out.map((o) => o.run), [live.run]);
+  assert.equal(runs.readRun(dir, live.run).state, "cancelled");
+  assert.deepEqual(archived, ["v9"]);
 });
 
 test("collect: AGY assistant-turn quota banner with idle status and null backend errors suspends immediately (#189)", async (t) => {
@@ -454,8 +533,7 @@ test("collect: AGY assistant-turn quota banner with idle status and null backend
   assert.equal(saved.state, "suspended");
   assert.equal(saved.delivery?.asks ?? 0, 0);
   assert.equal(s.mem.sent.length, 0);
-  assert.equal(saved.suspension?.autoResume, true);
-  assert.equal(saved.suspension?.decisionId, undefined);
+  assert.equal(saved.note, "queued: quota on agy:gemini", "a wait in place, no decision");
 });
 
 test("collect: quota-induced failed report is intercepted as suspended rather than published as Blocked (#196)", async (t) => {
@@ -506,7 +584,7 @@ test("collect: quota detection still suspends with the quota guard off and no us
   }
 });
 
-test("collect: stale turns, blockquotes, fenced code, and prose mentioning quota do not trigger false quota suspension", async (t) => {
+test("collect: stale turns, blockquotes, fenced code, and prose mentioning quota do not trigger false quota suspension", async () => {
   const { assistantQuotaRejection } = await import("../workflow/lib/engine/recovery.mjs");
   const now = Date.parse("2026-12-08T10:00:00Z");
   const run = { delivery: { dispatchedAt: "2026-12-08T09:50:00Z", previousTurn: "t0" } };
@@ -515,4 +593,85 @@ test("collect: stale turns, blockquotes, fenced code, and prose mentioning quota
   assert.equal(assistantQuotaRejection("agy:gemini", { id: "t2", at: "2026-12-08T09:55:00Z", text: "> Individual quota reached. Please upgrade your subscription to increase your limits." }, run, now), null);
   assert.equal(assistantQuotaRejection("agy:gemini", { id: "t3", at: "2026-12-08T09:55:00Z", text: "```text\nIndividual quota reached. Please upgrade your subscription to increase your limits.\n```" }, run, now), null);
   assert.equal(assistantQuotaRejection("agy:gemini", { id: "t4", at: "2026-12-08T09:55:00Z", text: "I updated the parser so that the phrase Individual quota reached. Please upgrade your subscription to increase your limits. is handled cleanly in #248." }, run, now), null);
+});
+
+test("publisher: a planner's split is filed by the engine in the parent's approved state, with dependencies and a tracker, never twice (#298)", async () => {
+  const { PLAN } = await import("./plan-helper.mjs");
+  const children = [
+    { key: "A", title: "Lint foundation", body: "Config, script and CI.", size: "M", dependsOn: [], type: "Task" },
+    { key: "B", title: "Baseline for workflow/", body: "Fix what the rules find.", size: "M", dependsOn: ["A"] },
+    { key: "C", title: "Repository constraints", body: "no-restricted-imports.", size: "S", dependsOn: ["A", 218] },
+  ];
+  const parent = { state: "open", labels: names(["PendingPick", "Size:L", "Priority:P2", "Area:Kit"]), body: "Adopt ESLint." };
+  const gh = fakeGh();
+  const filed = [];
+  let next = 400;
+  gh.json = (...a) => {
+    if (a[0] === "api" && a[1] === "-X" && a[2] === "POST" && a[3] === "repos/{owner}/{repo}/issues") {
+      const f = Object.fromEntries(a.slice(4).filter((x) => x !== "-f").map((x) => [x.slice(0, x.indexOf("=")), x.slice(x.indexOf("=") + 1)]));
+      const labels = a.slice(4).filter((x) => x.startsWith("labels[]=")).map((x) => x.slice(9));
+      filed.push({ number: ++next, title: f.title, body: f.body, labels });
+      return { number: next, id: 9000 + next };
+    }
+    if (a[0] === "api" && /issues\/218$/.test(a[1])) return { number: 218, id: 9218 };
+    return a[0] === "api" && /issues\/325$/.test(a[1]) ? parent : null;
+  };
+  const relations = [];
+  gh.gh = (...a) => {
+    if (a[2] === "POST" && /sub_issues|blocked_by/.test(a[3])) relations.push(`${a[3].replace("repos/{owner}/{repo}/issues/", "")} ${a[5]}`);
+    if (a[2] === "PATCH" && /issues\/325$/.test(a[3])) parent.body = a[5].slice("body=".length);
+    return "";
+  };
+  gh.setState = () => {};
+  const pub = makePublisher({ config, gh });
+  const plan = { ...PLAN, size: "L", children };
+  const run = (id) => ({ run: id, role: "planner", ref: { issue: 325, pr: null }, result: { v: 1, role: "planner", issue: 325, pr: null, status: "planned", next: "dispatch", summary: "s", needs: null }, delivery: { text: planText(plan) } });
+  const out = await pub(run("p1"));
+  assert.equal(out.stateError, undefined);
+  assert.deepEqual(out.children, [{ key: "A", issue: 401, state: "PendingPick" }, { key: "B", issue: 402, state: "PendingPick" }, { key: "C", issue: 403, state: "PendingPick" }]);
+  assert.deepEqual(filed[0].labels, ["PendingPick", "Size:M", "Priority:P2", "Area:Kit"]);
+  assert.match(filed[1].body, /Part of #325\.\n\nDepends on #401$/);
+  assert.match(filed[2].body, /Depends on #401\n\nDepends on #218$/);
+  // Native relations: each child a sub-issue of the parent, blocked by its dependencies (ids, not numbers).
+  assert.deepEqual(relations, [
+    "325/sub_issues sub_issue_id=9401",
+    "325/sub_issues sub_issue_id=9402", "402/dependencies/blocked_by issue_id=9401",
+    "325/sub_issues sub_issue_id=9403", "403/dependencies/blocked_by issue_id=9401", "403/dependencies/blocked_by issue_id=9218",
+  ]);
+  assert.match(parent.body, /^Adopt ESLint\.\n\n## Children\n\n- \[ \] #401 Lint foundation <!-- apm:child A -->\n- \[ \] #402 .*\n- \[ \] #403 .*<!-- apm:child C -->$/);
+  // Published again (a retry, or the same plan): nothing is filed twice.
+  assert.deepEqual((await pub(run("p2"))).children, []);
+  assert.equal(filed.length, 3);
+  // A parent in Backlog passes Backlog on.
+  parent.body = "Adopt ESLint.";
+  parent.labels = names(["Backlog", "Size:L"]);
+  assert.deepEqual((await pub(run("p3"))).children.map((c) => c.state), ["Backlog", "Backlog", "Backlog"]);
+});
+
+test("publisher: a plan published for a Blocked issue moves it to PendingPick, except while its work is paused", async () => {
+  const run = (id) => ({ run: id, role: "planner", ref: { issue: 325, pr: null }, result: { v: 1, role: "planner", issue: 325, pr: null, status: "planned", next: "dispatch", summary: "s", needs: null }, delivery: { text: planText() } });
+  for (const [paused, expected] of [[false, [[325, "PendingPick"]]], [true, []]]) {
+    const gh = fakeGh();
+    const moved = [];
+    gh.json = (...a) => (a[0] === "api" && /issues\/325$/.test(a[1]) ? { state: "open", labels: names(["Blocked", "Size:M"]) } : null);
+    gh.setState = (n, _group, state) => moved.push([n, state]);
+    const store = { runtime: () => (paused ? [{ kind: "hold", paused: true, issue: 325 }] : []) };
+    await makePublisher({ config, gh, store })(run(`p-${paused}`));
+    assert.deepEqual(moved, expected, `paused: ${paused}`);
+  }
+});
+
+test("dependencies: GitHub's native blocked-by comes first, the body's Depends on lines only without it (#298)", async () => {
+  const { issueDependencies, pickIssue } = await import("../workflow/lib/protocol.mjs");
+  const { normalizeIssue } = await import("../workflow/lib/engine/snapshot.mjs");
+  const P = "Depends on #(\\d+)";
+  assert.deepEqual(issueDependencies({ number: 5, body: "Depends on #3", blockedBy: [4, 5] }, P), [4], "native wins, without itself");
+  assert.deepEqual(issueDependencies({ number: 5, body: "Depends on #3\nDepends on #3", blockedBy: [] }, P), [3], "no native relation: the body");
+  assert.deepEqual(issueDependencies("Depends on #7", P), [7]);
+  // The snapshot carries the native relations.
+  const n = normalizeIssue({ number: 9, title: "t", body: "", labels: { nodes: [] }, comments: { totalCount: 0, nodes: [] }, blockedBy: { nodes: [{ number: 8 }] }, parent: { number: 1 } });
+  assert.deepEqual([n.blockedBy, n.parent], [[8], 1]);
+  // Picking: an issue blocked natively by an open issue waits, though its body names none.
+  const catalog = [{ name: "Priority:P1", group: "priority" }];
+  assert.equal(pickIssue([{ number: 9, body: "", labels: [], blockedBy: [8] }, { number: 10, body: "", labels: [] }], new Set([8]), P, catalog).number, 10);
 });

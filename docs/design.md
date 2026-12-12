@@ -6,15 +6,90 @@ The file has three pages, because the Starter plan allows no more:
 
 - **Components & tokens:** Lucide icons and all components.
 - **Screens:** one Section per surface (Tasks, Reviews, Settings, First run, States), holding the 13 frames below as editable layers, plus the New request (#6) Sections described in section 6.
-- **Open decision:** Settings as a gear versus Settings as a third tab.
+- **Open decision:** Settings as a gear versus Settings as a third tab. Decided on #286: a gear (see "Design direction" below). The page is kept as a record.
 
 Colors are bound to the variable collections `Paseo theme / Light` and `Paseo theme / Dark`. Starter allows one mode per collection, so dark frames bind to the Dark collection instead of switching modes. On a Professional plan the two collections can be merged into one collection with Light/Dark modes.
 
 APM (Agent Program Manager) is a Paseo screen for one GitHub repository worked on by a person and several agents. It has three views: **Tasks** (issues by state label), **Reviews** (pull requests by what they wait on), and **Settings**. Section 8 adds a fourth, **Stats** (agent statistics), and section 9 a fifth, **APM** (the engine's status panel); the gear is **Board settings**.
 
+**Redesign (epic #285):** the direction is chosen. It is the interactive prototype `docs/design/redesign.html`, benchmarked against Asana, recorded in "Design direction" below. That section is the target for every redesign child issue. Sections 1 to 9 remain the spec of the shipped board, and each child issue updates its own section when it lands. Where they disagree, the shipped board follows sections 1 to 9 and new work follows "Design direction".
+
 This document is the visual and interaction spec. A static prototype that renders every frame described here is at `docs/design/prototype.html`, using real Paseo token values. Open it with query params: `?theme=light|dark&view=tasks|reviews|settings|onboard|states|avatars&compact=1&drag=1&sheet=1&col=<state>&agents=1`; the New request views and their params are listed in section 6, the repository lanes views in section 7, the agent statistics views in section 8. The screenshots in `docs/design/` were taken from it.
 
 The sidebar and screen header in the mockups approximate the host chrome; only the area under the header is ours.
+
+## Design direction
+
+Chosen on #286 by the maintainer: the prototype in `docs/design/redesign.html` (PR #305), not the Figma directions A–C. Every redesign child issue of #285 (#287–#300) builds toward this section. The prototype is the reference for exact values. Open it locally with `?view=tasks|reviews|stats|apm|settings`, `&pane=apm` (Settings), `&theme=dark`, `&size=compact` (390 px), `&motion=reduce`, `&sheet=1` (New request), `&page=spec` (Tokens & motion) or `&page=states` (empty, loading and error states).
+
+**North star.** Asana's project-board language applied to an agent workflow: quiet cards on a neutral canvas, a state icon that carries the state, and one next action per card. The board starts with what waits on the maintainer.
+
+**Density.** Comfortable on the board and compact in lists. Board cards have 12×14 padding with 10 between their parts, and columns are at least 244 wide with 16 between them. List rows (Reviews, Settings, tables) are 44 to 52 high with hairline dividers. The spacing scale is 4, 8, 12, 16, 20, 24 and 32. The type scale has seven roles in the system font:
+
+| Role | Size/line · weight | Used for |
+| --- | --- | --- |
+| display | 28/32 · 600 | KPI values |
+| heading | 20/26 · 600 | Repository name, page titles |
+| section | 15/20 · 600 | Column and section headers |
+| title | 14/20 · 500 | Card and row titles |
+| body | 13/18 · 400 | Body text, table cells |
+| meta | 12/16 · 400 | Footers, column labels |
+| caption | 11/14 · 500 | Tags, badges |
+
+**Hierarchy, the one element that leads per surface:**
+
+| Surface | Leads | Then |
+| --- | --- | --- |
+| Tasks | The filled next action (a `foreground` fill) on the cards that wait on you (Review, Answer); Triage gets an outline button, routine actions a quiet one | Inside every card: state icon and title, then P1/P2 or Design, then the footer (#, agent, checks) and its one action |
+| Reviews | The "Needs you" cards, then the "To review" section with its filled Review buttons | "Agents revising", then "Merging"; rows show agent, checks, verifier, updated, one action |
+| APM | The Engine panel | Runs (the breathing ring only while running), then Engine and Capacity in the side column |
+| Stats | The four KPI tiles, values in the display role | The window switch (7 days, 30 days, All time), then the by-agent table |
+| Settings | The Board / APM pane switch at the top | Sections with one row per setting; Save stays disabled until something changes |
+| New request | The Title field, focused when the sheet opens | Details, repository, images; File request is the sheet's only accent button |
+
+**Corners and elevation.** There are four radii: control 6 (buttons, inputs), card 8 (cards, slots, alerts), panel 12 (panels, KPI tiles, settings groups, the wide sheet) and pill (full: tags, chips, the engine badge). On compact the sheet rises from the bottom with a 16 top radius. Columns have no fill and sit on the canvas. The canvas is `surface2` in light themes and `surface0` in dark ones, and cards sit one step up (`surface0` in light, `surface1` in dark). One lift shadow marks hover, drag, sheets and toasts (1.1). A pressed button scales to .97, hover moves one surface step, and focus draws a 2 px ring.
+
+**Color.** Only the host tokens, plus hue mixes in the manner of `client/tint.ts`. Hue appears only in state icons, tags and agent tiles, never in a column or card fill. The icon's shape tells the state on its own: a dashed ring for Triage, an empty ring for Ready, a half-filled ring for In progress, a three-quarter ring for In review, and a filled disc with a bar for Blocked. The Tasks board follows this since #291: the color families of 1.1.1 color the state icon only.
+
+**Motion personality.** Calm and quick. Only small things overshoot (counts, the filed check mark), and the running ring is the only idle loop. There are four springs from `oil-motion-effect`, with React Native `Animated.spring` values:
+
+| Spring | Stiffness / damping | Duration · overshoot | Used for |
+| --- | --- | --- | --- |
+| `snap` | 503.6 / 39.5 | 229 ms · 0% | Press, toggles, tab ink, segmented thumb, chips |
+| `glide` | 223.8 / 29.9 | 497 ms · 0% | Sheets, toasts, a card moving between columns, sections that expand |
+| `flow` | 157.9 / 25.1 | 592 ms · 0% | View switches (Reviews, Tasks, Stats, APM), large moves |
+| `pop` | 385.5 / 26.7 | 351 ms · 5.4% | Count changes, the filed check mark; small things only |
+
+Exits use `cubic-bezier(0.55, 0, 1, 0.45)` and take 60–70% of the entry time. With reduced motion, translate and scale land at once and only fades remain.
+
+**Settings.** Settings opens from a gear in the sub-bar. It is not a main tab. It holds two panes, Board (this host's board configuration) and APM (the repository's run configuration and profile). This replaced the Status | Settings tabs and the "Board settings" gear of 9.1 (#299): the gear is labeled **Settings**, and the APM view is the Status page only.
+
+**Accepted points from #305:**
+
+- The project tile is the repository's brand mark (`docs/assets/apm-icon-light.svg` / `-dark.svg`, as `client/brand.tsx` draws it).
+- Columns use plain names for kit states (Ready, In progress, In review). The label name stays in the tooltip.
+- One lift shadow covers hover, drag and sheets (1.1).
+- Cards sit on `surface0` in light themes, so muted text keeps its contrast. On the light canvas (`surface2`) it reads at only 4.4:1.
+
+**Copy and metadata.** The UI states intent; it does not explain itself.
+
+- A card shows the state icon, the title, P1/P2 or Design (no other tags), and a footer with #, the agent, checks and one action. It shows no area bars, size, age, comment counts or per-column menus.
+- There are no helper sentences under fields, no keyboard hints and no "this will…" toast tails. Labels are one or two words ("Details", "Comment"), and toasts name the result ("Approved #276").
+- Numbers carry the meaning: `4/4`, not `4/4 passing`.
+- Each fact shows once: the engine appears once ("Running"), and the sub-bar's only summary is the actionable "N wait on you", which filters the board.
+
+**Reference views** (screenshots in `docs/design/redesign/`, taken from the prototype):
+
+| Surface | Wide | Phone |
+| --- | --- | --- |
+| Tasks | [light](design/redesign/tasks-wide-light.png), [dark](design/redesign/tasks-wide-dark.png), ["wait on you" filter](design/redesign/waits-filter-wide.png), [Answer](design/redesign/answer-wide.png) | [light](design/redesign/tasks-phone-light.png), [dark](design/redesign/tasks-phone-dark.png), [Answer](design/redesign/answer-phone.png) |
+| Reviews | [light](design/redesign/reviews-wide-light.png), [dark](design/redesign/reviews-wide-dark.png), [review sheet](design/redesign/review-sheet-wide.png) | [light](design/redesign/reviews-phone-light.png) |
+| APM | [light](design/redesign/apm-wide-light.png), [dark](design/redesign/apm-wide-dark.png) | [light](design/redesign/apm-phone-light.png) |
+| Stats | [light](design/redesign/stats-wide-light.png) | [light](design/redesign/stats-phone-light.png) |
+| Settings | [Board](design/redesign/settings-board-wide.png), [Board dark](design/redesign/settings-board-wide-dark.png), [APM](design/redesign/settings-apm-wide.png) | [Board](design/redesign/settings-board-phone.png), [APM](design/redesign/settings-apm-phone.png) |
+| New request | [sheet](design/redesign/request-wide.png), [filed](design/redesign/request-filed-wide.png) | [sheet](design/redesign/request-phone.png) |
+| States | [light](design/redesign/states-wide-light.png), [dark](design/redesign/states-wide-dark.png) | [phone](design/redesign/states-phone.png) |
+| Tokens & motion | [page](design/redesign/tokens-and-motion.png) | |
 
 ## 1. Fitting into Paseo
 
@@ -41,13 +116,13 @@ Rules that follow from the real palettes:
 - **Accent changes per theme.** It is green in the default themes, near-white in zinc dark, and blue or orange in others. Use it only as a fill under `accentForeground`, or as a 1px outline. Never use it as text on a surface.
 - **In dark themes, `border` is almost the same as `surface2`** (`#252B2A` vs `#272A29`). Separate things by surface step (surface0 → surface1 → surface2), not by borders alone. The card is `surface1` on a `surface0` screen, so it reads in both themes even if the border disappears.
 - **No alpha tints.** Do not build colors like `${c.statusDanger}1a`, as pr-views and the workbench do; the token format is not part of the contract. Status colors appear only as text, icons and 1px outlines. They are muted and text-safe in both palettes.
-- **State tones (issue #39) are the one exception, and are mixed, not alpha.** Each board column, and every card in it, has a soft color family of its state (1.1.1), mixed in `client/tint.ts` from the host's own tokens. It reads `surface0`, `surface1`, `surface2`, `border`, `foreground` and `foregroundMuted`; when any of them is not a plain `#rgb`, `#rrggbb` or `rgb(r, g, b)` color (8-digit hex, `rgba()` and `hsl()` are not read), the board draws neutral, as before.
-- **One shadow-free plane.** Cards have no shadow. The drag image on web is drawn by the browser.
-- **State never relies on color alone.** Checks show a distinct icon shape plus a word. The drop target changes fill and outline and shows an insertion slot. Errors carry an `AlertCircle` icon and text. The selected column pill is bold and outlined in its state's dot color (inverted in a neutral column), and every pill and column title names its state.
+- **State hues (issue #39, reduced by #291) are mixed, not alpha.** Each state has a color family (1.1.1), mixed in `client/tint.ts` from the host's own tokens. On Tasks it colors only the state icon (`iconColor`); columns and cards are neutral. Reviews still tints a blocked PR's card and its pill (#293 will follow). It reads `surface0`, `surface1`, `surface2`, `border`, `foreground` and `foregroundMuted`; when any of them is not a plain `#rgb`, `#rrggbb` or `rgb(r, g, b)` color (8-digit hex, `rgba()` and `hsl()` are not read), the icon is a neutral gray.
+- **One lift shadow.** Surfaces are flat at rest. A single shadow, the lift, marks what floats above the board: a hovered or dragged card, a sheet, a toast. Nothing else has a shadow and there is no second elevation. The lift is drawn in black at low opacity (the prototype's `--lift`, one value per theme), never a token with an alpha suffix. This replaces the earlier "one shadow-free plane" rule (decided on #286). The token is `lift(surface0)` in `client/tokens.ts` (1.2); the shipped cards in section 2 take it as their surface issues land.
+- **State never relies on color alone.** Checks show a distinct icon shape plus a word. The drop target changes fill and outline and shows an insertion slot. Errors carry an `AlertCircle` icon and text. The selected column pill is inverted and bold, and every pill and column title names its state next to its icon, whose shape alone tells the state.
 
 #### 1.1.1 State color families
 
-Each column has its own color family, and every card in it takes that family's background (maintainer review on PR #48: the card background changes with the column, one color family per column). The kit's families sit far apart on the color wheel, at least 40° between any two on the same board, so neighboring columns never look alike; `Backlog` is the one gray. A repository's own state labels take spare families from the gaps between them, 25–35° from their kit neighbors. They stay soft: pastel on a light theme, a muted deep tone on a dark one, never a saturated label color. The hues are fixed; how much of each goes into a surface depends on the theme, so they fit every Paseo palette.
+Each state has its own color family (since #291 it colors the state icon and the column header mark, not a column or card background; before, every card took the family's background, PR #48). The kit's families sit far apart on the color wheel, at least 40° between any two on the same board, so neighboring columns never look alike; `Backlog` is the one gray. A repository's own state labels take spare families from the gaps between them, 25–35° from their kit neighbors. They stay soft: pastel on a light theme, a muted deep tone on a dark one, never a saturated label color. The hues are fixed; how much of each goes into a surface depends on the theme, so they fit every Paseo palette.
 
 | Column | Family |
 | --- | --- |
@@ -79,17 +154,45 @@ Inside a column the tone replaces `surface1`, `surface2`, `border`, `foregroundM
 
 The prototype (`docs/design/prototype.html`) applies the same math to its tokens, and the Tasks, Reviews, Settings and States PNGs were shot from it; the Figma frames and the New request frames of section 6 (`request-*.png`) predate the colors and are not updated.
 
-### 1.2 Type, spacing, radius, touch (host scale)
+### 1.2 Tokens: type, spacing, radius, lift, touch
 
-Values come from the Paseo app bundle:
+`client/tokens.ts` holds these values, typed, and `client/kit.tsx` builds from it; the names below are the code's names, and the Figma file has variables and text styles under the same names (collections `Space` and `Radius`: `space/1`…`space/7`, `radius/control`…; text styles `type/display`…`type/caption`). Colors are not here: they stay the host tokens (1.1) and `client/tint.ts`. Compact and touch variants come from `Ui` (`compact`, `touch`), not from new flags.
 
-- **Font**: the host's `system-ui` stack, so do not set `fontFamily`. The one exception is monospace for commit SHAs, file paths and the gh path: `Platform.select({ ios: "Menlo", default: "monospace" })`, as pr-views does.
-- **Sizes**: 12 (meta), 13 (controls, column titles, summary body), 14 (card titles), 16 (sheet title), 20 (onboarding heading). Nothing below 12; the skeleton uses 11 in `Block`.
-- **Weights**: 500 and 600 only.
-- **Numbers**: `fontVariant: ["tabular-nums"]` on counts and `#123`.
-- **Spacing** uses a 4-point grid: 4, 8, 12, 16, 24.
-- **Radii**: 4 (pills, tags), 6 (buttons, inputs), 8 (cards, segmented track, banners), 12 (settings groups), 16 (column pills, sheet top).
+- **Font**: the host's `system-ui` stack, so do not set `fontFamily`. The one exception is monospace for commit SHAs, file paths and the gh path: `MONO` in `client/kit.tsx`, `Platform.select({ ios: "Menlo", default: "monospace" })`.
+- **Numbers**: `TABULAR` (`fontVariant: ["tabular-nums"]`) on counts and `#123`.
 - **Touch targets**: 44 on touch and 36 with a pointer (host `TOUCH_TARGET`). Small visual controls such as Move get `hitSlop` up to 44 on compact.
+
+`space`, a 4-point scale:
+
+| Token | `space[1]` | `[2]` | `[3]` | `[4]` | `[5]` | `[6]` | `[7]` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Value | 4 | 8 | 12 | 16 | 20 | 24 | 32 |
+
+`radius`:
+
+| Token | Value | Used for |
+| --- | --- | --- |
+| `control` | 6 | Buttons, inputs |
+| `card` | 8 | Cards, slots, alerts |
+| `panel` | 12 | Panels, KPI tiles, settings groups, the wide sheet |
+| `pill` | 999 (full) | Tags, chips, the engine badge |
+| `sheetTop` | 16 | The top corners of the compact sheet |
+
+`type`, seven roles (`fontSize`, `lineHeight`, `fontWeight`):
+
+| Role | Size/line · weight | Used for |
+| --- | --- | --- |
+| `display` | 28/32 · 600 | KPI values |
+| `heading` | 20/26 · 600 | Repository name, page titles |
+| `section` | 15/20 · 600 | Column and section headers |
+| `title` | 14/20 · 500 | Card and row titles |
+| `body` | 13/18 · 400 | Body text, table cells |
+| `meta` | 12/16 · 400 | Footers, column labels |
+| `caption` | 11/14 · 500 | Tags, badges |
+
+`lift(surface0)` returns the one shadow as a React Native `boxShadow` (0.81), the prototype's `--lift` verbatim, so web, iOS and Android draw the same two layers: light `0 1px 2px rgba(16,18,20,.06), 0 6px 16px rgba(16,18,20,.08)`, dark `0 1px 2px rgba(0,0,0,.4), 0 8px 20px rgba(0,0,0,.35)`. It is the dark one when `surface0` is dark (`isDarkSurface`) and also when `surface0` cannot be read (`hsl()`, `rgba()`, 8-digit hex), because the dark lift still shows on a light canvas and the light one vanishes on a dark canvas.
+
+The kit components use these tokens at the values they rendered before. Values off the scale stay literal where a control's own size is the spec (`Btn` height 32/44, `IconButton` 32/40, the 20 px `Chip`), and the surfaces' own paddings (10, gap 6) move to the scale in their surface issues of #285. The states every control shares (press, hover, focus, disabled) are in section 1.7.
 
 ### 1.3 Host components to reuse (`@getpaseo/plugin/client/ui` and `/client`)
 
@@ -98,7 +201,7 @@ Values come from the Paseo app bundle:
 | Icons | `Icon` with Lucide names: `Check`, `X`, `CircleCheck`, `CircleX`, `CircleDashed`, `ChevronDown`, `ChevronUp`, `RefreshCw`, `Settings`, `AlertCircle`, `ExternalLink`, `Copy` | Glyphs such as `●` |
 | Move-to picker | `Modal` + `Modal.Content`. Host-styled, keyboard-dismissable, and pr-views uses it for dialogs | Inline chip expansion |
 | Transient results | `useToast()`: `.error(...)` for a failed move, `.show(..., { variant: "success" })` for an approval | A persistent `ErrorLine` above the board |
-| Settings form | `SettingsSection`, `SettingsCard`, `SettingsRow` (`error` prop for field errors), `SettingsInput` | Hand-made `TextInput` fields |
+| Settings form | kit `SettingGroup`, `SettingRow` (`error` for field errors), `SettingInput`, `Switch` (1.7) | Hand-made `TextInput` fields |
 | Rich text | `Markdown` for the verdict comment and the PR description | Plain `Text` with `numberOfLines` |
 | Links out | `openExternalUrl` from `@getpaseo/plugin/client`, or `ExternalLink` | `client/web.ts` (duplicates the SDK) |
 | Copy | `copyText` for `gh auth login` | — |
@@ -110,7 +213,7 @@ Values come from the Paseo app bundle:
 
 - `layout.compact` is true below 600px wide (host breakpoints xs/sm). Two modes are enough:
   - **Wide (≥600)**: the board scrolls horizontally, and columns sit side by side.
-  - **Compact (<600)**: one column at a time, picked from a horizontally scrolling pill row. Cards are full width, refresh is pull-to-refresh (`RefreshControl`, as in pr-views), and the toolbar loses the repo link and the Refresh button.
+  - **Compact (<600)**: one column at a time, picked from a horizontally scrolling pill row. Cards are full width, refresh is pull-to-refresh (`RefreshControl`, as in pr-views), and the toolbar loses New request (the floating button replaces it) and the Refresh button.
 - `layout.platform === "web"` is the only place drag and drop exists (HTML5 DnD). On iOS and Android the Move control is the only way to move a card. It is visible on every platform, so the two are equal entry points.
 - Do not rely on hover. Hover may add a `surface2` background to quiet buttons on web (`({ hovered, pressed })` style function), but nothing is revealed only on hover.
 
@@ -154,38 +257,74 @@ Line numbers refer to `client/Screen.tsx` as of this review (310 lines, English 
 | L270–271 `Card` | Radius 10, padding 10, `surface0`. | Radius 8, padding 12, `surface1`. |
 | L274–292 `Chip`, `SmallButton` | `minHeight: 32` on touch. | 36 pointer / 44 touch (hitSlop is fine). Pressed opacity 0.85. Disabled 0.5. |
 | `client/dnd.tsx` | The source card is not dimmed. There is no `dragend`, so the hover highlight can stick after a cancelled drag. `dragleave` fires when the pointer enters a child card, so the highlight flickers. | Dim the source in `dragstart` and restore it in `dragend`. Count `dragenter`/`dragleave`, or check `relatedTarget` containment. Clear on `drop` and `dragend`. |
-| Everywhere | No reduced-motion handling. | `AccessibilityInfo.isReduceMotionEnabled()` plus `reduceMotionChanged`. With it on, skip translate and keep instant swaps (section 3). |
+| Everywhere | No reduced-motion handling (now `useReduceMotion` in `client/motion.ts`, section 3). | `AccessibilityInfo.isReduceMotionEnabled()` plus `reduceMotionChanged`. With it on, skip translate and keep instant swaps (section 3). |
+
+### 1.7 Kit components (`client/kit.tsx`, issue #289)
+
+`kit.tsx` is the one place that sets how a control looks and responds. A surface puts these together and adds no press, hover or disabled styling of its own. The linter fails a `client/` style whose `opacity` depends on `pressed`.
+
+**`Press`** is the one pressable. The outer `Pressable` carries the handlers, accessibility props, `hitSlop` and placement (`width`, `height`, `min*`, `max*`, `flex*`, `alignSelf`, `margin*`, `position` and its offsets, `zIndex`); an `Animated.View` inside carries everything else of `style` and the press scale. `style` is one `ViewStyle`, or a function of `{ pressed, hovered, focused, disabled }` when the look depends on them. Props `title` (web tooltip), `dim={false}` (an inert control stays at full opacity: `PickRow`'s current choice) and `hover={false}` (no hover step: a link).
+
+| State | Look |
+| --- | --- |
+| Pressed | Scale 0.97 on `snap` and back. Under reduce motion, no scale. Opacity never changes. |
+| Hover (web) | A control with no background (or `transparent`) takes `surface2`. A filled control with a fixed look steps its fill 12% towards the foreground (towards `surface0` for a foreground-colored fill; `hoverStep` in `client/tint.ts`). A control whose `style` is a function decides its own hover. |
+| Focus (web, after a key press) | A 2 px `accent` ring (`boxShadow` on the inner view; the outer Pressable has no outline, so it is the only indicator). A mouse click that focuses shows no ring: a module flag is set by `keydown` and cleared by `pointerdown`. Native has no ring. |
+| Disabled | Opacity 0.5, no hover, `accessibilityState.disabled`; it never starts a press. |
+
+On native the animated view animates only `transform`; hover and focus are plain style values.
+
+| Component | Props | Use |
+| --- | --- | --- |
+| `Btn` | `kind` (`quiet`, `secondary`, `accent`, `primary`, `warning`), `label`, `a11y`, `onPress`, `icon`, `iconRight`, `disabled`, `full`, `expanded` | Every labelled action |
+| `IconButton` | `icon`, `label`, `onPress`, `busy`, `pressed` (a toggle: filled and `aria-pressed`) | Icon-only actions |
+| `PickRow` | `label`, `current`, `onPress`, `detail`, `disabled` | One choice in a Sheet list; the current one is checked and inert |
+| `Banner`, `InlineError` | `text`, `onRetry` (`Banner` also takes `detail`, `retryLabel` and children) | Errors. `detail` is the cause, muted after the short message. They come in with `glide` (`useEnter` with `appear`); under reduce motion they only fade |
+| `GhBanner` | `toast`, `onRetry` | The gh-not-signed-in banner with the copyable `gh auth login` row; `onRetry` adds **Check again** |
+| `Chip` / `Pill` | `label`, `dot` (state color), `check`, `count` (tabular), `selected` | A tag, filter or status; `radius.pill`, `caption` type |
+| `Segmented` | `options`, `value`, `onChange`, `a11y` | One of a few. Equal-width `tab`s in a `tablist`, selected state, an indicator that slides on `snap` |
+| `Tabs` | `options` (`value`, `label`, `count`), `value` (or null), `onChange`, `a11y` | The board's views as underline tabs: variable-width `tab`s in a `tablist`, a 2px ink that slides on `snap`, a `CountBadge` for a count above 0 |
+| `CountBadge` | `count` | A filled caption badge that pops on `pop` when the number changes while shown |
+| `Card` | `outlined` | The card surface: `surface1`, `radius.card`, a `space[3]` padding |
+| `SettingGroup` | `title`, `aside`, children (rows) | A titled card (`surface1`, `radius.panel`, 1px `border`) of setting rows with hairline dividers. `type.section` title. |
+| `SettingRow` | `label`, `children` (the control), `badge`, `trailing`, `error`, `note`, `inline`, `mono` | One setting: wide has a 200 px label column and the control beside it, at least 52 high; compact stacks the label above the control, except `inline` (a switch) keeps it on the label's line. `error` and `note` (a status line, never advice) sit under the control. |
+| `Switch` | `value`, `onValueChange`, `label` | `role="switch"`. The track (`statusSuccess` when on) and the callback update first; the thumb moves by `translateX` on `snap` from where it is, so a second tap mid-way reverses it. Under reduce motion it lands at once. |
+| `SettingInput` | `value`, `onChangeText`, `label`, `invalid`, `secure`, `mono`, `resetKey` | The text field of a row. Uncontrolled: typing never resets the cursor; a new `resetKey` shows another value. |
+| `AnchoredMenu` | `anchor` (the trigger's window box), `onClose`, `label` | A menu that opens from its trigger (`menuPlacement`: below, flipped above, clamped), grows from the trigger's corner on `snap`, closes on an outside press or Escape. The close backdrop sits behind the menu, not around it. |
+| `Skeleton` | `h` (76, or 56 for a short one), `r` | The one loading block: card surface and border, static, no shimmer |
+| `Empty` | `title`, `text`, `icon`, `iconColor`, children (the action) | The one empty form: optional icon, title 16/600, optional muted line, optional action |
+| `Slot` | `color`, `height` | The empty column slot and the drop slot: a dashed outline, no text |
+| `Sheet` | `title`, `open`, `onOpenChange` | The one way to open a host Modal; it re-provides `useUi()` |
+
+`Chip`, `Segmented` and the other new pieces are available now; each surface issue of #285 adopts them where it rebuilds a surface.
 
 ## 2. Screens
 
 ### 2.1 Shell
 
-Below the host header there is one toolbar row and then content. The toolbar is 48px tall on wide and 52px on compact, has 16/12 horizontal padding, and a 1px `border` bottom divider.
+Below the host header there is one toolbar and then content. The toolbar has 16/12 horizontal padding and a 1px `border` bottom divider. It has two rows: the title row (56px tall on wide, 52 on compact) and the view tabs under it.
 
-- **Left: segmented control `Tasks | Reviews 3`.**
-  - Track is `surface2`, radius 8, padding 2.
-  - Segments are 28px tall (36 on compact), 13/500 `foregroundMuted`.
-  - Active segment: `surface0` fill, 1px `border`, 13/600 `foreground`.
-  - The number on Reviews is the count of **To review** PRs I can act on (all design reviews; code reviews except my own PRs in a repository with no approve comment). It is the one number worth carrying across views because it means "someone is waiting on me". It is 13/500 muted and hidden at 0.
-- **Right:**
-  - `owner/name ↗`, 12 muted, wide only. It opens the repo and shows which repo this is.
-  - **Refresh** (`RefreshCw` 16, icon button 32/40). While a refetch runs, the icon is replaced by a small `ActivityIndicator` in `foregroundMuted`.
-  - **Settings** (`Settings` 16). When Settings is open, this button shows `surface2` fill with `foreground` color and `aria-pressed`, and no segment is selected.
-- **Why Settings is a button, not a third segment:** the coordinator asked for tabs "Tasks, Reviews, Settings", and all three are still reachable with those labels. Settings is visited once and the boards daily, so a peer segment would give a rare action the same weight as the two boards. If a third segment is preferred, the rest of this spec still holds.
+- **Title row, left:** the brand tile, then the repository name in the `heading` role (20/600) when one repository is configured, or `N repos` (same role, the names in its accessible label) when there are several.
+- **Title row, right:** Live (a dot, with the word on wide), the **engine chip** (9.2, one repository only), the Requests indicator, **New request** (wide), **Refresh** (wide, `RefreshCw` 16, icon button 32/40; while its own refresh runs, from the press until that fetch settles, the icon becomes a small `ActivityIndicator`; polls, deliveries and other background refetches never show it) and **Settings** (`Settings` 16; when open it shows `surface2` fill with `foreground` color and `aria-pressed`, and no tab is selected). #299 moves the gear to the sub-bar.
+- **Engine chip placement:** with one repository the chip is here and not in the lane header, so the engine shows once; with several repositories each lane header keeps its chip. On compact the toolbar chip shrinks to its status dot and keeps its full accessible label.
+- **View tabs** (`Tabs`, 1.7): `Reviews 3 | Tasks | Stats | APM`, 14/500, `foregroundMuted`, the chosen one `foreground`. Each tab is 36 tall (40 on compact) and as wide as its text plus 12 padding. A 2px `foreground` ink under the chosen tab slides to the next on `snap` (transforms only; the first placement and reduce motion land at once). The row is a `tablist`, each tab a `tab` with its selected state, and keyboard focus shows the `Press` ring. On web the chosen tab (the first when none is chosen) is the row's one Tab stop, and Left, Right, Home and End move focus and choose the tab (`tabStep`, wrapping at the ends).
+- **Reviews count:** the number of **To review** PRs I can act on (all design reviews; code reviews except my own PRs in a repository with no approve comment). It is a `CountBadge` (caption 11/600, `foreground` fill, `surface0` text, radius pill) that pops on `pop` only when the number changes while it is shown (not on mount, not when it appears from or drops to 0, never under reduce motion). Hidden at 0.
+- **View switch:** the view state changes on press; the incoming view then enters with opacity and a 16px `translateX` on `flow` from the side of the chosen tab (`viewDirection`: from the right when the new tab is to the right of the old one). The settings page, which is not a tab, only fades in. Enter-only: the old view is gone at once, so a heavy board never renders twice. Under reduce motion the view lands at once.
+- **Why Settings is a button, not a tab:** Settings is visited once and the boards daily, so a peer tab would give a rare action the same weight as the boards.
 - **Not configured:** the toolbar is hidden and onboarding fills the screen (2.4.1).
 
 ### 2.2 Tasks
 
-Frames: `tasks-wide-light-drag.png`, `tasks-wide-dark.png`, `tasks-compact-light-move.png`, `tasks-compact-dark.png`.
+Frames (the redesign, #291): `redesign/tasks-wide-light.png`, `redesign/tasks-wide-dark.png`, `redesign/tasks-phone-light.png`, `redesign/tasks-phone-dark.png`, and `redesign/answer-wide.png` and `redesign/answer-phone.png` for Answer. The older `tasks-*.png` in `docs/design/` show the board before the redesign.
 
 #### 2.2.1 Columns (wide)
 
-- Width 272 plus an 8px lane on each side, gap 12, board padding 16, scrolling horizontally.
-- The lane is the column's state tone (1.1.1), radius 12, full height; a neutral column has none.
+- Width 272, gap 16, board padding 16, scrolling horizontally. The cell keeps 4px of bleed around its cards, for the drop highlight.
+- Columns have no fill. They sit on the board canvas, `surface2` in a light theme and `surface0` in a dark one, and the cards are one step up (`surface0` light, `surface1` dark; `boardSurfaces` in `client/tokens.ts`). Text on the canvas (counts, notes) is the muted color moved until it reads 4.5:1 on canvas and card (`mutedOn`).
 - Each column scrolls vertically on its own, and the header stays visible.
-- Header: 28px tall. The state's 8px dot, label name 13/600 `foreground`, then count 12/500 muted 8px to the right, tabular. No box.
+- Header: the state icon (16, 2.2.6), the column name in the `section` role, then the count in `meta` muted, tabular. No box. Kit states show plain names, **Ready** (`PendingPick`), **In progress** (`Working`) and **In review** (`PendingReview`); every other state keeps its label name. The label name is the tooltip and the accessibility label.
 - Columns follow the board order (issue #29; `shared/contracts.ts` `boardColumns`): `PendingPick`, `Working`, `Blocked`, `PendingReview`, `Backlog`, `Triage`, then any other state labels in config order (first appearance across repositories). `PendingDesign` has no column of its own: those issues show in `Working` (when their repository has it, judged per repository), chipped **Design**. A leading **No state** column appears only when such issues exist. It is not a drop target, because removing the state label is not a move.
-- Cards stack with 8px gaps.
+- Cards stack with 8px gaps. An empty column shows a dashed `radius.card` slot with no text; loading shows two card-shaped skeletons (card surface, border, grey bars).
 
 #### 2.2.2 Issue card
 
@@ -193,21 +332,25 @@ Top to bottom:
 
 | Element | Spec |
 | --- | --- |
-| Container | The column's card tone (1.1.1; `surface1` in a neutral column), 1px border tone, radius 8, padding 12, gap 8. No shadow. |
-| Title | 14/500 `foreground`, line height 20, max 3 lines. Pressable as a link: opens the issue (`accessibilityRole="link"`, label "Open issue #N"). |
-| Chips (issue #104) | Between title and meta row, only when the issue has any. A wrapping row, gap 6, of at most 3 chips, then `+N` (11/500 `foregroundMuted`) for the rest. Order: priority, size, issue type, mode (labels found by their `labels` group; a missing group gives no chip). A chip is outlined like the stage chip but smaller: 1px `border`, radius 4, padding 0×6, 11/500 `foregroundMuted`. The repository's two highest priorities use `statusDanger` then `statusWarning` for border and text, 11/600 (these status colors are already readable in the column's tone). A mode chip equal to the stage chip (`Design` on a `PendingDesign` card) is left out before the row is cut to three. Not pressable. Frames: `prototype.html?view=tasks` (`&chips=0` is the board before). |
-| Meta row (min height 24) | In the `Working` column only, a stage chip first: **Design** (labeled `PendingDesign`) or **Coding** (labeled `Working`), outlined like the Reviews stage chip (1px `border`, radius 4, padding 0×6, 12/600 `foreground`), 8px before the text. Then `#188` · `6d` in 12/500 `foregroundMuted`, tabular. Age is `updatedAt` relative (`12m`, `5h`, `6d`, `2w`). Then a flexible spacer. |
-| Move control | Right side of the meta row, between the agent avatars and the primary button: `Move` 12/500 `foregroundMuted` plus `ChevronDown` 14. Visual 24 high with 6px padding and radius 6, pressed/hovered `surface2`. hitSlop to 44 on compact. Label "Move #188". |
-| Primary button (issue #191, #228) | Right-most control on the meta row (the only filled control on the card): `foreground` fill with `surface0` 12/600 text, 24 high (32 on compact), radius 6. Order left to right on the right side: agent avatars, `Move`, primary button; wraps on a phone with the primary button at the right end of its line. Per kit state: `Ready` (no state, `Triage`, `Backlog`, or `Blocked` with nothing waiting), `Start now` (`PendingPick` when no live implementer run is known, via `apm.work.start`, disabled with the refusal reason shown underneath from panel state and re-checked via `apm-flow admit` on press; when `admit` refuses solely because an implementer is already running, returns `alreadyRunning: true` with the live run's metadata and shows a confirmation dialog offering **Open agent** / **Cancel** — waiting with a loading state until `agentId` is ready if still `queued`/`starting`, or falling back to **Open in APM**), `Open agent` (`Working`, or `PendingPick` when the engine snapshot already lists an active implementer run, opening the live Paseo agent or the run in the APM panel), `Review design` (`PendingDesign`), `Review` (`PendingReview`), `Answer` (`Blocked` when a blocker comment, decision, or permission waits). Custom states/workflows show no primary button. |
+| Container | `Card` with `board`: card surface, 1px `border`, `radius.card`, padding 12×14, gap 10. At rest flat; on web, hovered, it takes the lift shadow (1.1) and rises 1px. The container is not a control: the title link and the buttons are. |
+| Title row | The state icon (16, with its state name as the accessibility label), then the title: `title` role (14/500), max 3 lines, a link (`accessibilityRole="link"`, label "Open issue #N"). |
+| Tags | Only when there are any. A wrapping row, gap 6, of kit `Chip`s: **Manual** (purple family), the repository's two highest priorities, and **Design**. No size, issue type, age or other labels on the card. |
+| Blocked ask | On a `Blocked` card, the quoted ask under the tags (opens the Answer sheet). |
+| Footer row (min height 24) | `#188` in `meta` muted, tabular; the stage chip in the `Working` column (**Design** on `PendingDesign`, **Coding** on `Working`; a kit `Chip`); then a flexible spacer and, right-aligned, the agent avatars, the quiet `Take over`/`Hand back` and `Move` controls (`meta`, `foregroundMuted`, 24 high, radius 6, hitSlop to 44 on compact; label "Move #188"), and the primary action. Wraps on a phone with the primary action at the right end of its line. |
+| Primary action (issue #191, #228) | The one emphasised control, 24 high (32 on compact), radius 6, 12/600. **Review**, **Review design** and **Answer** (what waits on the maintainer) are filled (`foreground` fill, `surface0` text). **Ready** (Triage's) is outlined (1px `foregroundMuted`, `foreground` text). **Start now** and **Open agent** are quiet (no fill, `foreground` text at 500). Per kit state: `Ready` (no state, `Triage`, `Backlog`, or `Blocked` with nothing waiting), `Start now` (`PendingPick` when no live implementer run is known, via `apm.work.start`, disabled with the refusal reason shown underneath from panel state and re-checked via `apm-flow admit` on press; when `admit` refuses solely because an implementer is already running, returns `alreadyRunning: true` with the live run's metadata and shows a confirmation dialog offering **Open agent** / **Cancel** — waiting with a loading state until `agentId` is ready if still `queued`/`starting`, or falling back to **Open in APM**), `Open agent` (`Working`, or `PendingPick` when the engine snapshot already lists an active implementer run, opening the live Paseo agent or the run in the APM panel), `Review design` (`PendingDesign`), `Review` (`PendingReview`), `Answer` (`Blocked` when a blocker comment, decision, or permission waits). Custom states/workflows show no primary button. |
 
-There is no state pill on issue cards because the column already says the state; the Working chip tells its two states apart.
+The state icon on the card repeats the column's, so a card still tells its state when it is read alone (a phone shows one column at a time); the stage chip tells the `Working` column's two states apart.
+
+#### 2.2.6 State icon
+
+`client/state-icon.ts` draws it as an inline SVG (`stateIcon`), in the family's hue (`iconColor`, at least 3:1 against canvas and card in both default themes, tested). The shape alone tells the state: **Triage** a dashed ring, **Ready** an empty ring, **In progress** a ring with a filled half (`PendingDesign` too, in its magenta), **In review** a ring with three quarters filled, **Blocked** a filled disc with a bar, **Backlog** a dotted gray ring. A repository's own state, and no state, is an empty ring. On Reviews the columns use the same shapes: To review three quarters, Revise dashed, Working half, Pending merge a ring.
 
 #### 2.2.3 Move control
 
 1. Press Move. A host `Modal` opens titled `Move #214`. On compact it presents as a bottom sheet (assumed; see section 5).
 2. The body lists every column in board order as full-width rows, min height 44 (48 on compact), 14/500 `foreground`.
 3. The row of the card's state is `foregroundMuted`, has a trailing `Check` icon, `accessibilityState={{ selected: true, disabled: true }}`, and does nothing on press. A row the state machine does not allow from the card's state (`canMoveTo`, [states.md](../workflow/spec/states.md) section 1) is `foregroundMuted` and disabled the same way, without the check. A `PendingDesign` card has no checked row: it can move to `Working`, the column it shows in (the design accepted, or feedback), though a drop on that column is no move.
-4. Choosing a row closes the modal at once and runs the same optimistic move as a drop.
+4. Choosing a row closes the modal at once and runs the same optimistic move as a drop. The card travels to its new place on `glide` (3), and the wide board scrolls sideways to the column on `flow` when it is off screen.
 5. Escape, the scrim, and the host close button dismiss it. Focus returns to the Move control.
 
 There is no "Cancel" row; the host close is enough.
@@ -216,10 +359,10 @@ There is no "Cancel" row; the host close is enough.
 
 | Phase | Visual |
 | --- | --- |
-| Pick up (`dragstart`) | The source card drops to opacity 0.4 and stays in place (keeps the gap). The browser draws the drag image; we add none. Cursor: `grab` at rest, `grabbing` while dragging. |
-| Over a valid target (`dragover` on another state column the state machine allows from the card's state) | That column's lane (8px around its cards, radius 12, 1.1.1) gets a neutral `surface2` fill and a 1px `accent` outline in place of its tone; the outline is always there, transparent, so nothing shifts. A 64px dashed 1px `accent` slot appears at the top of its list (where the card will land). The source column is never highlighted. |
+| Pick up (`dragstart`) | The drag image is taken lifted: the card at scale 1.02 with the lift shadow, set synchronously in the handler (reduce motion: no scale). In the next tick the card goes back to scale 1 and drops to opacity 0.4, and stays in place (keeps the gap). We draw no image of our own. Cursor: `grab` at rest, `grabbing` while dragging. |
+| Over a valid target (`dragover` on another state column the state machine allows from the card's state) | That column's cell (4px around its cards, radius 12) gets a neutral fill one step off the canvas (the canvas moved 7% towards `foreground`; `surface2` is the canvas itself in a light theme) and a 1px `accent` outline; the outline is always there, transparent, so nothing shifts. A 40px dashed 1px `accent` slot opens at the top of its list (where the card will land) on `glide`, and the cards below slide down on `glide`. The fill and outline are one layer behind the cards whose opacity springs on `snap`. The source column is never highlighted. |
 | Over an invalid area, the source column, or a column the state machine does not allow | No highlight; `dropEffect` stays `none`. |
-| Drop | Optimistic: the card leaves the source and appears first in the target, fading in (3). Its meta row shows `Moving…` (12 muted) in place of the Move control until the server answers. The rest of the card is unchanged. |
+| Drop | Optimistic: the card leaves the source and appears in the target, travelling from where it was (3). Its meta row shows `Moving…` (12 muted) in place of the Move control until the server answers. The rest of the card is unchanged. |
 | Success | Nothing extra; the card's new place is the confirmation. A background refetch reconciles order. |
 | Failure | The card returns to its original column (same insert motion). Then `toast.error("Couldn't move #203. Moved back to Working.")`. The toast carries the reason when the server gives one. |
 | Cancel (Esc or drop outside) | `dragend` restores opacity and clears the highlight. |
@@ -229,10 +372,10 @@ During a move, that card's Move control is disabled, so a second move cannot rac
 #### 2.2.5 Compact
 
 1. The column pill row sits under the toolbar: a horizontal ScrollView with 12px padding, 8px gaps and a bottom divider.
-2. Each pill is 32 high (44 hit), radius 16, `surface2`, the state's 8px dot, 13/500 `foreground`, with the count 12 muted.
-3. The selected pill is the state's strong tone with a 1px outline in its dot color, text at 600 and the count in the muted tone. A neutral column's selected pill is a `foreground` fill with `surface0` text at 600, and the count at 0.7 opacity.
+2. Each pill is 32 high (44 hit), pill radius, a card surface with a 1px `border` (so it keeps a shape on the canvas), the state icon (14), the plain column name in `body`, with the count in `meta` muted.
+3. The selected pill is a `foreground` fill with `surface0` text at 600, the icon in `surface0`, and the count at 0.7 opacity.
 4. The selected pill is scrolled into view on mount and on change. The selection persists per view across visits.
-5. Below the row is the full-width list of the selected column on its lane tone: padding 12, gap 8, and pull-to-refresh.
+5. Below the row is the full-width list of the selected column on the canvas (2.2.1): padding 12, gap 8, and pull-to-refresh.
 6. An empty column shows `No issues in Triage`, 13 muted, centred 48px from the top.
 
 ### 2.3 Reviews
@@ -248,20 +391,39 @@ The columns are fixed: **To review / Revise / Working / Pending merge** (issues 
 
 The verdict is the PR's `Verdict:Pass` or `Verdict:Fail` label (both at once count as fail). The workflow sets it from the verifier's trusted report and keeps it to the head commit the report names, clearing it when the head moves (`workflow/lib/verdict.mjs`), so the board reads labels only and makes no extra request. Drafts, `Blocked` and an accepted design (`PendingDesign` on a ready PR) are not moved by a verdict.
 
-They are 304 wide; the extra width over Tasks is because the summary expands inline. Headers, gaps, state color families (To review purple, Revise amber, Working green, Pending merge cyan; 1.1.1) and the compact pill switcher work as in Tasks. PR cards are not draggable.
+The columns above decide where a PR sits; the Reviews view shows them as a list in three sections (issue #293, the "Design direction" Reviews views): **To review**, **Agents revising** (Revise, then Working) and **Merging** (Pending merge). Sections are in that order, show a count, fold on `glide` (a chevron turns on `snap`) and are left out when empty; an empty list says "No pull requests". Above the sections sit the **Needs you** cards (9.3.1). The `reviewSections` helper in `client/format.ts` is the mapping. Rows are not draggable. Pressing a row, or its **Review** button, opens the review sheet (2.3.2).
 
-#### 2.3.1 PR card
+#### 2.3.1 PR row
+
+The list has a header row (Pull request, Agent, Checks, Verifier, Updated). A row is 52 high (64 on compact) with a hairline divider and enters on `glide`.
+
+| Element | Spec |
+| --- | --- |
+| State icon | `CircleDot` (waits on you), `CircleDashed` (revising), `GitMerge` (merging), `OctagonAlert` in `statusDanger` for a blocked PR; 16. |
+| Title | `#231` (`owner/name#231` with several repositories) in muted tabular text, then the title, 14/500, one line (two on compact). Pressing it opens the sheet. Under it, 12 muted: the "Needed" preview of a blocked PR, else the progress line (its detail is the hover text). |
+| Flags | **Manual** badge, the stage chip (**Code review**, **Design review**, **Coding**, **Designing**, **Draft**, **Waiting on maintainer**; outlined, 12/600), "Your PR" and "You requested changes" as 12/500 muted. On compact they sit under the title. |
+| Agent | The agent avatars (`AgentRow`); hidden on compact. |
+| Checks | A chip with an icon and a word: `CircleCheck` **Passed** (`statusSuccess`), `CircleX` **Failed** (`statusDanger`), `CircleDashed` **Running** (`statusWarning`); omitted with no checks. |
+| Verifier | A chip with an icon and a word on code reviews in To review and Agents revising: `ShieldCheck` **Pass**, `ShieldX` **Fail**, `Shield` **None**; none for a design review or in a repository without verdict labels. |
+| Updated | The age, 12 muted, tabular; hidden on compact. |
+| Action | One button, right-aligned: **Review** (`primary`) where the maintainer can act (all design reviews; code reviews except their own PRs in a repository with no approve comment), **Open agent** (quiet) on a PR whose agent is live, **Open** (quiet) otherwise. On compact the chips and the action share the second line, so neither is ever hidden. |
+
+A blocked PR is drawn in the Blocked color family. The state-label pill moves into the sheet, where it shows in Agents revising and in To review when the label is not `PendingReview` or `PendingDesign`.
+
+#### 2.3.1a Former PR card
 
 | Element | Spec |
 | --- | --- |
 | Container | Same as the issue card. |
 | Title | 14/500, max 3 lines, link to the PR. |
 | Meta line 1 | `#231 · dev-bot · 2h`, 12/500 muted, tabular. |
-| Meta line 2 | Stage chip, then "Your PR" and "You requested changes" (To review only) as 12/500 muted text, then the state-label pill, then checks. The stage chip says what the PR waits on or what is being done: **Code review** / **Design review** in To review, **Coding** / **Designing** (draft) in Working for a PR with a state label other than the repository's blocked label (`Blocked` by default, whose pill says it), **Draft** for an unlabeled draft and no chip for an unlabeled open PR, **Waiting on maintainer** for a blocked PR, none in Pending merge unless the PR is queued: **Queued: <reason>** (same outlined style) when another PR holds the merge lock on this host on the PR's base ("PR #N is landing"). It is outlined (1px `border`, no fill), radius 4, padding 0×6, 12/600 `foreground`, so it reads before the muted pill. After the stage chip, a code review (not a draft) in To review or Revise shows its verdict as a shield icon at 16, `ShieldCheck` in `statusSuccess` ("Verification passed"), `ShieldX` in `statusDanger` ("Verification failed") or `Shield` in `foregroundMuted` ("No verdict"), and no shield in a repository that lists no verdict labels; the quoted words are its accessible label (role image) and hover text, so the verdict never relies on color alone. The state-label pill shows in Working and Revise (still `PendingReview`, or `Working` once an agent revises it), and in To review when the label is not `PendingReview` or `PendingDesign` (a revised PR still labeled `Working`); elsewhere the column already says it; it takes the chip and muted tones of its own state, not the column's (a revised PR in To review still reads as Working), else `surface2`, radius 4, padding 0×6, 12/500 muted. Checks are an icon at 14 plus a word at 12/500 in the status color: `CircleCheck` + "Checks passed" (`statusSuccess`), `CircleX` + "Checks failed" (`statusDanger`), `CircleDashed` + "Checks running" (`statusWarning`). With no checks the element is omitted, and the line too if both parts are absent. |
-| Actions row | Right-aligned, gap 8. **Summary** is a quiet button: 13/500 muted, `ChevronDown`/`ChevronUp` 14, `aria-expanded`. **Approve** is secondary: `surface2` fill, 13/600 `foreground`, `Check` 14, height 32 (44 touch), radius 6. In To review the action is **Approve** on a code review and **Accept** on a design review, with the same style. Revise, Working and Pending merge cards show only Summary. |
+| Meta line 2 | Stage chip, then "Your PR" and "You requested changes" (To review only) as 12/500 muted text, then the state-label pill, then checks. The stage chip says what the PR waits on or what is being done: **Code review** / **Design review** in To review, **Coding** / **Designing** (draft) in Working for a PR with a state label other than the repository's blocked label (`Blocked` by default, whose pill says it), **Draft** for an unlabeled draft and no chip for an unlabeled open PR, **Waiting on maintainer** for a blocked PR, none in Pending merge (the engine merges an approved head). It is outlined (1px `border`, no fill), radius 4, padding 0×6, 12/600 `foreground`, so it reads before the muted pill. After the stage chip, a code review (not a draft) in To review or Revise shows its verdict as a shield icon at 16, `ShieldCheck` in `statusSuccess` ("Verification passed"), `ShieldX` in `statusDanger` ("Verification failed") or `Shield` in `foregroundMuted` ("No verdict"), and no shield in a repository that lists no verdict labels; the quoted words are its accessible label (role image) and hover text, so the verdict never relies on color alone. The state-label pill shows in Working and Revise (still `PendingReview`, or `Working` once an agent revises it), and in To review when the label is not `PendingReview` or `PendingDesign` (a revised PR still labeled `Working`); elsewhere the column already says it; it takes the chip and muted tones of its own state, not the column's (a revised PR in To review still reads as Working), else `surface2`, radius 4, padding 0×6, 12/500 muted. Checks are an icon at 14 plus a word at 12/500 in the status color: `CircleCheck` + "Checks passed" (`statusSuccess`), `CircleX` + "Checks failed" (`statusDanger`), `CircleDashed` + "Checks running" (`statusWarning`). With no checks the element is omitted, and the line too if both parts are absent. |
+| Actions row | (Replaced by the row action and the review sheet.) Right-aligned, gap 8. **Summary** is a quiet button: 13/500 muted, `ChevronDown`/`ChevronUp` 14, `aria-expanded`. **Approve** is secondary: `surface2` fill, 13/600 `foreground`, `Check` 14, height 32 (44 touch), radius 6. In To review the action is **Approve** on a code review and **Accept** on a design review, with the same style. Revise, Working and Pending merge cards show only Summary. |
 | Summary | Inline below the actions (2.3.3). |
 
-#### 2.3.2 Approve in two steps
+#### 2.3.2 Review sheet and approve in two steps
+
+The review sheet (the kit `Sheet`) holds everything the old card did. Its title is the PR title and reference. Top to bottom: the agents, author and age, the Manual badge, stage chip, "Your PR", "You requested changes" and the state pill; a facts box (**Checks**, **Verifier** and **Changes**, each with its icon and word); the summary (2.3.3). Below them, outside the scroll area, is a footer pinned to the bottom of the sheet at every width and in both themes: the failure error with Retry, the no-verdict notice, and the actions row (**Take over manually** / **Hand back to APM**, **Open on GitHub** and **Approve** or **Accept**). The content scrolls above it and the footer's top divider keeps it from covering the last lines, so confirming and retrying never need a scroll. The kit `Sheet` takes this as its optional `footer` (`Modal.Content scrollable={false}` with its own `ScrollView`); a sheet without one scrolls as before. The host gives a bounded body a fixed height (85% of the window on wide), so a short summary leaves empty space above the footer; that is accepted, the footer stays where the eye expects it. The body pads itself, since the footer divider runs edge to edge. It reads from the live list, so it follows the PR while open. Retry, the stale-head errors and the 5s auto-cancel below work as they did on the card; the confirm notice and button label grow from the pressed button on `glide`. On success the toast is the one message naming the result and the sheet closes at once; the lists refetch immediately.
 
 1. **Approve** pins the 7-character head SHA (from `pr.headSha`, or `summary.headSha` when loaded) and enters the confirm state without sending a GitHub write. Summary is replaced by a quiet **Cancel**:
    - **Verification passed**, repositories with verdicts disabled (`pr.verdict === null`), and draft design **Accept**: the same button takes `accent` fill and `accentForeground` text, with label `Approve 3f9c1e2` (or `Comment /approve` on your own PRs). Accessible label: "Approve PR #231 at commit 3f9c1e2" (or "Comment /approve on your PR #231 at commit 3f9c1e2").
@@ -269,7 +431,7 @@ They are 304 wide; the extra width over Tasks is because the summary expands inl
    - Focus stays on the button, so keyboard users press Enter twice.
 2. Press again to submit. On the standard accent confirmation, Cancel or 5s without a second press returns to step 0 with no message; the missing-verdict warning confirmation stays open until you press Cancel or Approve anyway so it does not disappear while reading.
 3. **Submitting**: label `Approving…`, disabled at opacity 0.5. Cancel is hidden.
-4. **Success**: `toast.show("Approved #231", { variant: "success" })`. The card fades out and the refetch places it in Pending merge.
+4. **Success**: `toast.show("Approved #231", { variant: "success" })`. The sheet closes with no line of its own, and the refetch places the PR in Merging.
 5. **Head changed** (server refuses a stale SHA): the button returns to Approve. An inline error appears under meta line 2 in `statusDanger` 12 with `AlertCircle`: "New commits since you looked. Not approved." The summary query is invalidated so the next look shows the new head.
 6. **Other failure**: the same inline error with the server message, plus Retry in the same row.
 
@@ -277,13 +439,13 @@ They are 304 wide; the extra width over Tasks is because the summary expands inl
 
 #### 2.3.3 Summary, expanded in place
 
-- The expanded summary is part of the card: a 1px `border` divider and 12px top padding, with 12px between sections.
+- The summary is the body of the review sheet, with 16px between sections.
 - Section headings are 12/600 muted. Order is by decision value:
   1. **Latest verdict** (only if a comment matches the pattern). Host `Markdown` at 13, indented 10 with a 2px `border` rule on the left.
   2. **Checks**: one line each, icon + name at 12 in status color, failing first, then running, then passing. More than 6 shows `+N more`, a link to the checks page.
   3. **Changes** `+86 −12 · 4 files`: stats in mono 12 inline with the heading. File paths below in mono 12 `foreground`, at most 8, then `+N more`, a link to the files tab.
   4. **Description**: host `Markdown` at 13, clipped to 240px. Full text is one tap away via the link below.
-  5. `Open on GitHub ↗`: 12 muted, underlined.
+  5. The agents on the PR.
 - **Loading**: two `surface2` bars (12 high, 60% and 85% wide).
 - **Error**: inline `AlertCircle` + "Couldn't load summary" + Retry.
 - A refetch keeps the open state. It is keyed by number and `headSha`, so a new commit reloads automatically.
@@ -301,13 +463,15 @@ A single column, max width 420, centred horizontally, with 96px top padding (48 
 3. **Connect**: full width, 44 high, `accent` fill.
 4. An identity line, 13 muted: an 8px dot plus `Acting as mira via gh`.
    - With gh signed in, the dot is `statusSuccess`.
-   - With gh not signed in, the identity line is replaced by the gh banner (2.5) and Connect is disabled.
+   - With gh not signed in, the identity line is replaced by the gh banner (2.5), with its **Check again** button that re-reads the login, and Connect is disabled.
+
+The ApmLockup and the column enter once per app session with opacity and a short rise (`useEnter` with `appear`, `glide`, under 800 ms; a module flag skips it on later visits). Under reduce motion it only fades. Nothing waits on it.
 
 Validation errors (bad format, repo not found or no access) appear under the input in `statusDanger` 12 with `AlertCircle`. Everything else keeps its default and lives in Settings.
 
 #### 2.4.2 Settings
 
-Use the host `SettingsSection` and `SettingsCard` with one `SettingsRow` per field, max width 600, centred, scrolling.
+Settings is one view opened by the gear (labeled **Settings**), with a `Settings` heading and a Board | APM `Segmented` switch at the top, max width 760, centred. **Board** (this section) is the plugin's own settings; **APM** is 9.4. Every setting is a `SettingRow` (label, control, optional source badge) in a titled `SettingGroup` card (1.7): no helper sentences, only the label and the control. Errors, the webhook status and the delivery lines stay. The host `Settings*` components are not used.
 
 - **GitHub**
   - Repository
@@ -315,11 +479,13 @@ Use the host `SettingsSection` and `SettingsCard` with one `SettingsRow` per fie
   - Account (placeholder "Active gh account")
   - gh path (mono)
 - **Board**
-  - **State labels.** P0 is a `SettingsInput`, comma-separated, with the host `hint`: "Comma-separated, in column order". P2 is the tag editor in the mockup: removable tags and an "Add label" input, which drops the hint.
+  - **State labels.** P0 is a kit `SettingInput`, comma-separated, with the host `hint`: "Comma-separated, in column order". P2 is the tag editor in the mockup: removable tags and an "Add label" input, which drops the hint.
   - Verdict pattern (mono).
-- **Footer**: the config file path in mono 12 muted on the left (useful for an open-source user editing JSON by hand), then **Cancel** (secondary) and **Save** (`accent`). Cancel is hidden on onboarding.
+- **Live updates** (webhook): a `Switch`, Listen address, Port, Path, Public URL, Secret with Generate (over a saved secret it asks once, in place: **Replace secret**) and Copy, a Notifications `Switch`, the listener status and a delivery line with Copy setup command per repository.
+- **Requests** (drafting agent, model), **Agent statistics** (a checkout path per repository, with where it was found), and the read-only **Workflow** values per repository.
+- **Footer**, sticky: **Discard** and **Save** (`accent`). Save is disabled until the form differs from what is saved (`boardSettingsDirty`); it shows "Saving", then "Saved" with a check.
 - **Errors**: zod issues go to the matching row's `error`. Unknown errors show under the footer.
-- **After Save**: a success toast `Settings saved`, then return to the last board.
+- **After Save**: a success toast `Settings saved`; Settings stays open.
 
 No paragraph about GH_TOKEN or identity mechanics; that goes in `OVERVIEW.md`.
 
@@ -330,11 +496,11 @@ Frames: `states-wide-light.png`, `states-wide-dark.png`.
 | State | Treatment |
 | --- | --- |
 | First config load | Host `Loading`. |
-| Board loading | Real column headers with count `–`, plus 2 `surface2` blocks per column, 76 and 96 high (card shapes). No shimmer, so nothing to disable for reduced motion. |
-| Board error | Banner at the top of the content: `surface1`, 1px `statusDanger` outline, radius 8, padding 10×12. `AlertCircle` in `statusDanger`, message 13 `foreground` ("Couldn't load issues: GitHub returned 502"), secondary **Retry**. Stale data, if any, stays visible below. |
-| gh not signed in | The same banner with "gh is not signed in" and a mono row `gh auth login` on `surface2` with a Copy icon button (`copyText`, label "Copy command"). Shown on boards, onboarding and Settings. |
+| Loading | Real column headers with count `–`, plus 2 kit `Skeleton` blocks per column (76 and 56 high, card surface and border). The Reviews list, the APM panels, ApmSettings, the Summary and the repository list use the same block. No shimmer, so nothing to disable for reduced motion. |
+| Board error | Banner at the top of the content: `surface1`, 1px `statusDanger` outline, radius 8, padding 10×12. `AlertCircle` in `statusDanger`, message 13 `foreground` ("Couldn't load issues") with the cause muted after it (`· GitHub returned 502`), secondary **Retry** in place. Stale data, if any, stays visible below. |
+| gh not signed in | The same banner with "gh is not signed in", a mono row `gh auth login` on `surface2` with a Copy icon button (`copyText`, label "Copy command") and a secondary **Check again**. Shown on boards, onboarding and Settings. |
 | Empty column | Wide: dashed 1px `border` slot, 64 high, no text. Compact: `No issues in <State>` / `No pull requests in <Column>`. |
-| Everything empty | The same per column. No special hero. |
+| Everything empty | Tasks, read without error and with no issue in any repository: kit `Empty` "No open issues" with **New request**, instead of the columns. Errors and loading take precedence. Reviews: `Empty` "No pull requests". Needs you with no card: not shown (no "All clear" row). |
 | Moving / approving / summary | See 2.2.4, 2.3.2, 2.3.3. |
 
 ### 2.6 Agent avatars on PR and issue cards
@@ -381,7 +547,6 @@ Three things identify an agent, each with its own cue: the **provider** by the a
 | `agy` | Helmet: top corners fully round, bottom corners 18% | A white visor bar across the face with two eye dots in the fill color showing through it | Blue-indigo |
 | `codebuddy` | Rounded square (corner radius 36%) | Two tall pill eyes and a short flat mouth | Violet |
 | `opencode` | Leaf: top corners fully round, bottom corners 10% | Angle brackets `< >` of four slanted strokes | Rose |
-| `gemini` | Inverted helmet: top corners 18%, bottom corners fully round | Two diamond eyes (rotated squares) | Cyan |
 | `muse` | Softened top, round bottom: top corners 36%, bottom corners fully round | Two dot eyes and a diamond spark | Amber |
 | anything else, or unknown | Circle | Two dot eyes, no mouth | Neutral gray |
 
@@ -394,25 +559,25 @@ The provider comes from the Paseo snapshot (`provider`) or the ledger's `provide
 | Size | 24 with a pointer (hitSlop 6, a 36 target), 28 on touch. 28 in the agents list. |
 | Fill | The shade for the provider and role, from the table below. |
 | Badge | A disk at the bottom right, offset −4: 14 with a 10 icon on the 24 avatar, 16 with an 11 icon on 28. It is in the same shade as the fill, with a 2px `surface1` ring (`surface0` in the list) that cuts it out of the avatar, and holds the role's Lucide icon, white, stroke 2.75. The badge icon is the role cue; the shade only supports it, since five shades of one family are close. The label and the list name the role in words. |
-| Order | Needs input first, then running, then by lifecycle: planner, implementer, verifier, lander, setup. So when the row truncates, the agents with a ring stay visible. |
+| Order | Needs input first, then running, then by lifecycle: planner, implementer, reviewer, verifier, setup. So when the row truncates, the agents with a ring stay visible. |
 | Overflow | Up to 3 avatars, 12px apart with a pointer, so the 36 targets, the 4px badge overhang and the ring never touch the neighbour. From 4 agents up: the first 2 in the order above, then a `+N` chip (24/28 high, radius 12/14, `surface2`, 12/500 `foreground`, tabular) that opens the agents list. If a hidden agent needs input, the chip gets the same dashed `statusWarning` ring. |
 | Touch | On touch, the whole avatar row is one press target, at least 44 high, with hitSlop to 44. With one agent, it opens that agent. With several, it opens the agents list, where each row is 56 high. Avatars sit 10px apart (rings never touch) and are not separate targets, so small targets never crowd. |
 | Place | In the meta row, after the flexible spacer and 8px before Move, so Move stays at the same spot on every card. The meta text gives way (`numberOfLines={1}`, `flexShrink: 1`) before the avatars do, which matters for long `owner/name#n` tags on multi-repo boards. The avatars are their own press targets; the card itself has none (the title is the link). |
 | None recorded | Nothing is drawn: no placeholder, and the row looks as it does today. |
 
-Colors: one family per provider (its hue), one shade per role within it. Within a family the planner is the deepest and the lander the lightest, with the hue turning slightly from step to step; setup is the family's muted shade. Every shade is at least 3.1:1 against `surface1` in both bundled themes (`#fafafa` and `#1E2120`), and the white features and badge icon are at least 3.5:1 on it (WCAG 1.4.11 for graphics: they are shapes, never text). So one palette serves both themes and there is no theme detection.
+Colors: one family per provider (its hue), one shade per role within it. Within a family the planner is the deepest and the reviewer the lightest (planner, implementer, verifier, reviewer), with the hue turning slightly from step to step; setup is the family's muted shade. Every shade is at least 3.1:1 against `surface1` in both bundled themes (`#fafafa` and `#1E2120`), and the white features and badge icon are at least 3.5:1 on it (WCAG 1.4.11 for graphics: they are shapes, never text). So one palette serves both themes and there is no theme detection.
 
-| Role | Badge icon | `claude` | `codex` | `agy` | other |
-| --- | --- | --- | --- | --- | --- |
-| Planner | `ListTree` | `#C3412E` | `#167E4D` | `#2C6FBB` | `#6E6E6E` |
-| Implementer | `Hammer` | `#C0592D` | `#188766` | `#4A73D4` | `#777777` |
-| Verifier | `ShieldCheck` | `#BD6B2C` | `#19907C` | `#6578DB` | `#808080` |
-| Lander | `PlaneLanding` | `#B87B2B` | `#1B9793` | `#7B7EE0` | `#888888` |
-| Setup | `Wrench` | `#906856` | `#4A7B6C` | `#5E719C` | `#717171` |
+| Role | Badge icon | `claude` | `codex` | `agy` | `codebuddy` | `opencode` | `muse` | other |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Planner | `ListTree` | `#C3412E` | `#167E4D` | `#2C6FBB` | `#8A4DD0` | `#C03F80` | `#9C7300` | `#6E6E6E` |
+| Implementer | `Hammer` | `#C0592D` | `#188766` | `#4A73D4` | `#9453CC` | `#C4457F` | `#A86E00` | `#777777` |
+| Reviewer | `ScanSearch` | `#B87B2B` | `#1B9793` | `#7B7EE0` | `#A860C0` | `#CC5282` | `#B57E00` | `#888888` |
+| Verifier | `ShieldCheck` | `#BD6B2C` | `#19907C` | `#6578DB` | `#9E59C6` | `#C84B80` | `#B07600` | `#808080` |
+| Setup | `Wrench` | `#906856` | `#4A7B6C` | `#5E719C` | `#8A6AA6` | `#94607C` | `#8A6D2B` | `#717171` |
 
-Lowest ratios: 3.17:1 (`codex` planner on `#1E2120`), 3.41:1 (the landers on `#fafafa`), 3.56:1 (white on the landers).
+Lowest ratios: 3.17:1 (`codex` planner on `#1E2120`), 3.41:1 (the `claude` reviewer on `#fafafa`), 3.56:1 (white on the `claude` reviewer).
 
-**This is a deliberate exception to 1.1 ("never hardcode").** The theme gives 11 colors and none of them can name three providers and five roles. These colors are identity data, like GitHub label colors, not theme surfaces: they are never text, never a surface the theme owns, and they always come with the provider's shape and the badge icon, so color is never the only cue. Implement them as one `AGENT_COLORS[provider][role]` table (`shared/agents.ts`), not scattered literals.
+**This is a deliberate exception to 1.1 ("never hardcode").** The theme gives 11 colors and none of them can name seven providers and five roles. These colors are identity data, like GitHub label colors, not theme surfaces: they are never text, never a surface the theme owns, and they always come with the provider's shape and the badge icon, so color is never the only cue. Implement them as one `AGENT_COLORS[provider][role]` table (`shared/agents.ts`), not scattered literals.
 
 #### 2.6.3 States
 
@@ -427,7 +592,7 @@ The ring is the one status signal on the card. Words are in the accessible label
 
 #### 2.6.4 Press, label, list
 
-- **Press** (every avatar on a card, issue #94): opens the agent's **profile** (below), not the conversation. Pressed opacity 0.85. On web, hover adds no fill, because the avatar is already a filled shape, and shows the tooltip; hover does not open the profile, so mouse and touch behave the same. On touch, a row with one agent opens its profile; with several, it opens the list, whose rows open the profiles.
+- **Press** (every avatar on a card, issue #94): opens the agent's **profile** (below), not the conversation. Press feedback is the `snap` scale of `Press` (section 1.7). On web, hover adds no fill, because the avatar is already a filled shape, and shows the tooltip; hover does not open the profile, so mouse and touch behave the same. On touch, a row with one agent opens its profile; with several, it opens the list, whose rows open the profiles.
 - **Profile**: a host `Modal` (`Sheet`, a bottom sheet on compact) titled `Agent profile`: the avatar at 40 with its ring, the name at 16/600 and the role under it, then rows for Role, Provider, Model (when the snapshot has one), State, Since (`6m ago`) and Working on (`#198`), at 13. Under them one full-width primary button, **Open conversation**, which closes the sheet and opens the agent. A subagent's button reads **Open overseer conversation** with a 12/400 muted note saying why. With a conversation but no `navigation` (an older host) there is no button and the note reads "Paseo navigation is not available here." The no-conversation line reads "No Paseo conversation: the agent is archived or gone, or was never a Paseo agent." Provider shows "Unknown" when it is not claude, codex or agy. An agent with no conversation (archived or gone, or never a Paseo agent) has no button, and a muted line says so. The conversation opens in Paseo's own navigation, as before. Choosing a row in the agents list closes the list and opens that agent's profile, so on touch every agent's profile is reachable.
 - **Accessible label**: the avatar is a button labeled "Profile of brave_turing, claude implementer for #28, running" (the same for an agent without a conversation). The profile's button is labeled "Open brave_turing, claude implementer for #28, running"; for a subagent "Open the overseer's conversation for brave_turing, …". An agent without a conversation is described as "brave_turing, claude implementer for #28, no Paseo conversation" in the tooltip and the list. An agent of unknown provider drops the provider word ("brave_turing, implementer …"). On touch, the row's label lists them: "Agents on #28: brave_turing implementer running, quirky_hopper verifier idle. Open". On web, the tooltip (`title`) is the plain description ("brave_turing, claude implementer for #28, running"). Nothing depends on hover.
 - **Agents list** (the `+N` chip, or the row on touch): a host `Modal` titled `Agents on #198`, the same component as the Move picker, so it is a bottom sheet on compact. One row per agent, min height 56: avatar 28, then the name at 14/500 `foreground` with the role after it at 14/400 muted (`brave_turing · Implementer`), under it `claude · opus · Running · 6m` at 12 muted (the provider, from the snapshot or the ledger, omitted when unknown; the model from the Paseo snapshot when there is one; then the state word, always; then the time since the status changed), and a trailing `ChevronRight`. A long name truncates at the end, never the role. A row for an agent without a conversation keeps the name, role and avatar at full color, ends its second line with `· no Paseo conversation`, and its profile has no button. Every row has the chevron. Choosing a row closes the modal and opens that agent's profile (issue #94; it used to open the conversation).
@@ -451,14 +616,51 @@ When `AccessibilityInfo.isReduceMotionEnabled()` is true (react-native-web maps 
 
 | Trigger | Element | Purpose | Spec |
 | --- | --- | --- | --- |
-| `dragstart` | Source card | Feedback | Opacity 1 → 0.4, 120ms ease-out. Back on `dragend`. |
-| `dragover` target | Column fill, outline, slot | Feedback | Instant (≤100ms). It follows the pointer and must not lag. |
-| Drop, move, or rollback | The card at its new place | Origin | Opacity 0 → 1 and translateY 4 → 0, 160ms ease-out. Reduced: instant. |
-| Press any button | Button | Feedback | Pressed opacity 0.85. No scale, to match host controls. |
+| `dragstart` | Dragged card | Feedback | The drag image is lifted (scale 1.02, lift shadow); the card left in place goes to scale 1 and opacity 0.4, 120ms ease-out. Back on `dragend`. Reduced: no scale. |
+| `dragover` target | Column fill and outline | Feedback | One layer behind the cards, opacity on `snap`. |
+| `dragover` target | Drop slot, cards below it | Origin | The slot opens on `glide` (`useEnter`); the cards below slide down on `glide` (`useCardMotion`). |
+| Drop, Move sheet, Ready, Start now, or rollback | The card | Origin | Wide board: the card is drawn at its old place and springs to the new one on `glide`; the old copy is gone at once. Compact, or the old place off screen: it exits on the exit curve 24px towards the target column's side and enters from the other side. A rollback is the same motion back. Reduced: no translate, opacity still fades. |
+| Cards that stay | Neighbours | Origin | A card whose position changes is drawn where it was and springs to the new one on `glide`; a second change mid-slide continues from where it is drawn. Reduced: instant. |
+| A refresh adds or removes cards | The card | Origin | Added: fades in with a rise of 8px on `glide`; removed: stays until its exit on the exit curve ends, then unmounts. A batch is staggered 60ms per card (`staggerDelay`), the whole batch inside 800ms. Nothing animates on the first load, when another column is picked on compact, or when the window changes between wide and compact. A card removed while its lane is collapsed is dropped, not played later. |
+| Move lands in an off-screen column; a pill is selected | Board scroll, pill row | Origin | One `flow` spring drives `scrollTo` (`useFlowScroll`). Reduced: lands at once. |
+| Press any button | Button | Feedback | `snap` scale 0.97 on press and back (`Press`, section 1.7). No opacity change. Reduced: no scale. |
 | Approve → confirm | Same button | Feedback | Fill and label swap instantly; the color change is the signal. |
 | Approve success | Card | Origin | Opacity 1 → 0 over 120ms ease-in before the refetch moves it. Reduced: instant. |
 | Summary open | Summary block | Origin | Content opacity 0 → 1, 140ms. No height animation; the chevron icon swaps. |
 | Modal | Move picker | — | Host-owned. |
+
+### Motion tokens and helpers (issue #288)
+
+The vocabulary of "Motion personality" (Design direction) lives in code. `client/motion-tokens.ts` holds the plain values (no `react-native` import, tested in `test/motion.test.ts`); `client/motion.ts` holds the hooks and re-exports the tokens. Surfaces (#289–#300) import from `./motion` and pick a feel; they do not write their own spring numbers. The press row in the table above is already replaced (`Press`); the insert and fade rows are replaced by these feels as each surface issue lands (the board's drag, move and list rows by #292).
+
+| Feel | Stiffness / damping | Entry · exit | Use for |
+| --- | --- | --- | --- |
+| `snap` | 503.6 / 39.5 | 229 · 149 ms | Press, toggles, selection |
+| `glide` | 223.8 / 29.9 | 497 · 323 ms | Sheets, toasts, popovers, a card moving between columns |
+| `flow` | 157.9 / 25.1 | 592 · 385 ms | View switches, large moves |
+| `pop` | 385.5 / 26.7 | 351 · 228 ms | Badges and counts (small things only; 5.4% overshoot) |
+
+Entry is `Animated.spring` with the stiffness and damping above (mass 1). Exit is `Animated.timing` on `EXIT_EASING` (`cubic-bezier(0.55, 0, 1, 0.45)`) for 65% of the entry time (`exitMs(feel)`).
+
+- `usePressScale(reduceMotion)` returns `{ style, handlers }`: spread `handlers` on a `Pressable`, put `style` on the `Animated.View` inside it. Scale 0.97 on press, `snap` back.
+- `useEnter(visible, { feel = "glide", distance = 8, reduceMotion, appear = false })` returns `{ mounted, style }`. Render the element only while `mounted` is true; it stays mounted until the exit finishes. Opacity and a `translateY` from `distance` px. With `appear`, the entry also plays on mount (otherwise an element that is visible on mount starts shown).
+- A card's slide needs its position change. Native fires `onLayout` for that; react-native-web does not (it fires on size changes only), so on web the card reads its `offsetTop` after every render. The cell's list owns the drop slot's mount state, so the cards render again when the slot opens or closes. A card travelling between columns is raised (`zIndex`, and its column's) until its spring ends, so it is not painted under the columns it crosses.
+- `useCardMotion({ id, leaving, fresh, order, wide, reduceMotion, onGone })` returns `{ bind, onLayout, style }` for one board card: put `bind` (the ref), `onLayout` and `style` on an `Animated.View`. It plays the enter (from the recorded old place on the wide board, else from the move's direction, else a rise), the exit and the slide when its layout y changes.
+- `recordTravel(key, dir)` is called just before a move (and its rollback): it keeps the card's window position and the move's direction (`moveDirection(from, to)`) for 4 seconds, for the card that shows up in the target column.
+- `usePresence(items, keyOf, loading, scope)` returns `{ shown, gone }`: the current cards plus the removed ones kept (leaving) until `gone(key)`. One entry per key, so a card moved and refetched is never shown twice, and a card that returns stops leaving. `mergePresence`, `dropLeaving`, `staggerDelay` and `slideFrom` are the pure parts, tested in `test/motion.test.ts`.
+- `useFlowScroll(reduceMotion)` returns `{ scrollTo(view, x, from), notify(x) }`: scrolls a horizontal ScrollView on `flow`. Call `notify` from the view's `onScroll`: an offset the spring did not just write means the user scrolled, and the spring stops so it never pulls the view back.
+- `useAnimatedNumber(value, reduceMotion)` returns the integer to show; it eases with `pop` (so it may overshoot by one and settle). It drives rendered text, so it uses the JS driver.
+- `useViewEnter(viewKey, order, reduceMotion)` returns an animated style for the view area: when `viewKey` changes it enters with opacity and a `VIEW_SHIFT` (16px) `translateX` on `flow`, from the side `viewDirection(order, from, to)` gives (0 for a key outside `order`, such as the settings page). The first render does not animate.
+- `useCountPop(value, reduceMotion)` returns a scale style that pops from 1.2 on `pop` when `countPops(prev, next, reduceMotion)` says so: the number changed while shown, not on mount, not from or to 0, never under reduce motion.
+- `useReduceMotion()` is the one subscription to `AccessibilityInfo`. `ApmScreen` calls it once and shares it as `useUi().reduceMotion`; `RunningRing`, `Draggable` and any surface read it from there.
+
+**Interruption.** Each helper drives one `Animated.Value`, and a new animation starts from the value's current position (Animated stops the running one), so a press released early or a panel closed mid-entry reverses from where it is and never jumps.
+
+**Drivers.** `useNativeDriver: Platform.OS !== "web"`, and only opacity and transform are animated, so web, Electron, iOS and Android run the same curves.
+
+**Reduce motion.** `reduced(channel, reduceMotion)` is true for `translate` and `scale` (they land at once) and false for `opacity` (it still fades).
+
+**Decision: plain `Animated` is enough.** `Animated.spring` takes stiffness, damping and mass directly, which is what the tokens are, and it runs on the native driver and under react-native-web. The only thing it lacks is exit presence, which `useEnter` covers in a few lines. No new dependency (a library such as `react-native-reanimated` would also need native setup the plugin host does not offer).
 
 ## 4. Implementation checklist
 
@@ -495,7 +697,7 @@ Everything stays inside `client/`; `shared/contracts.ts` changes are marked as s
 14. Error banner with `AlertCircle` and Retry. A dedicated "gh is not signed in" banner with a copyable `gh auth login` (`copyText`). This needs the server to report the not-signed-in case distinctly: an `error` code or `user: null` already works for config.
 15. Onboarding: a single-field Choose a repository screen with Connect and the identity line, replacing the forced Settings tab.
 16. Settings:
-    - Host `SettingsSection` / `SettingsCard` / `SettingsRow` / `SettingsInput`, in two sections (GitHub, Board).
+    - Kit `SettingGroup` / `SettingRow` / `SettingInput` (9.1), in the Board pane's groups.
     - Field errors via `error`.
     - Footer with the config path, Cancel and Save.
     - Remove the explanatory paragraph; move the GH_TOKEN note to `OVERVIEW.md`.
@@ -604,7 +806,7 @@ A host `Modal`: a bottom sheet on compact, a 560-wide dialog on wide.
 The server RPC `submitRequest({ repo, text, requestId, images? })` returns as soon as the agent is started; the sheet closes. Everything below runs in the board's server, not on the phone.
 
 1. **Context:** the repository's issue formats (6.8), its labels in the allowed groups with their descriptions, the start states, `intake.language`, `intake.guidance`. A pure, tested `draftPrompt()` in `shared/` builds the prompt.
-2. **Where it runs:** an empty scratch directory per request, `~/.cache/apm/requests/<request id>`, never the repository's checkout. A planning mode still allows read-only tools (6.11); an empty directory leaves nothing to read. A request's images (validated again on the server: count, size, and a type that matches the file's first bytes; the client also takes the type from the bytes, not the file name) are written to `~/.cache/apm/request-images/<request id>`, outside that directory, so every attempt, including Retry, gets the same images. They are removed once the issue is filed (later changes go to the same agent, which already holds them), at once when no agent could start, and otherwise with the scratch directory when the request leaves the list. The agent's metadata records nothing of the images.
+2. **Where it runs:** one empty scratch directory, `~/.cache/apm/requests`, shared by every request and attempt, never the repository's checkout. Paseo registers a project for each directory an agent starts in, so a directory per request would leave one Paseo project behind per request; the shared directory keeps it at one, and the board never has a per-request Paseo project to clean up. The agents only read their prompt, so sharing it is safe. A planning mode still allows read-only tools (6.11); an empty directory leaves nothing to read. A request's images (validated again on the server: count, size, and a type that matches the file's first bytes; the client also takes the type from the bytes, not the file name) are written to `~/.cache/apm/request-images/<request id>`, outside that directory, so every attempt, including Retry, gets the same images. They are removed once the issue is filed (later changes go to the same agent, which already holds them), at once when no agent could start, and otherwise when the request leaves the list. The agent's metadata records nothing of the images.
 3. **Start:** `context.paseo.agents.create({ idempotencyKey: `${requestId}:${attempt}`, config: { provider, modeId }, cwd, prompt, images?, outputSchema, background: true, title: "Request: <first line>", labels: { "apm.request": "<owner/name>" }, metadata: { "apm.request": { id, repo, text, startedAt, attempt } } })`.
    - `provider` is one `"<provider>/<model>"` string (the SDK has no separate model field), from the plugin settings **Drafting agent** and **Model** (6.9).
    - `modeId`: the provider's most restricted mode from `listModes`: `colorTier: planning` (Claude's and OpenCode's `plan`), else `safe` (asks before every tool). Providers with neither are not offered (decision 5).
@@ -777,7 +979,7 @@ No Figma frames were added for this section (see 7.8). The prototype's lane chip
 
 ### 7.1 Lanes (wide)
 
-Both boards become a grid: columns across, one **lane** per repository down. Columns stay what they are today (Tasks: every repository's state labels in order of first appearance; Reviews: To review, Working, Pending merge).
+The Tasks board becomes a grid: columns across, one **lane** per repository down (every repository's state labels in order of first appearance). Reviews is a list without lanes since #293 (2.3, 7.4).
 
 - **One scroll area** for the whole board, both directions. The column header row sticks to the top; it keeps today's header style (13/600 title, 12/500 muted count), and its count is the total across lanes. Each lane header sticks to the left edge, so the repository and its status stay in view while the board scrolls sideways. Columns keep their widths (272 Tasks, 304 Reviews) and 16 gap, so a column lines up through every lane.
 - **Lane order** is the order of `repos` in Settings. Lanes are separated by 24px of space and a 1px `border` rule above the lane header; the lane itself has no box or fill (1.5: no box in a box).
@@ -799,7 +1001,7 @@ Both boards become a grid: columns across, one **lane** per repository down. Col
 
 - The column pill row stays, with counts summed across repositories.
 - The list of the selected column is split into one **section per repository**, in Settings order. The section header (min 44 high, sticky at the top of the list, `surface0`): collapse control (32, hitSlop to 44), repository name 13/600 (one line, ellipsized), then the engine chip without its profile (9.2). 16px between sections.
-- An empty section shows `No issues in Working` / `No pull requests in To review` (13 muted), so every repository's status stays visible in every column. A state the repository does not have shows `Not a state in acme/docs-site`.
+- An empty section shows `No issues in Working` (13 muted, Tasks only; the Reviews list has no lanes), so every repository's status stays visible in every column. A state the repository does not have shows `Not a state in acme/docs-site`.
 - A collapsed section keeps its header and shows its count in that column after the name.
 - With one repository there is one section header, without the collapse control.
 
@@ -809,7 +1011,7 @@ The lane header carries the engine chip of its repository (9.2). The v1 overseer
 
 ### 7.4 Reviews
 
-The same lanes and chip on the Reviews board. The `Reviews` count in the toolbar stays the total across repositories. A PR's place inside a lane follows `prColumn` as today.
+The Reviews view is a list, not lanes (2.3): it has no lane headers, and with several repositories each row's reference names its repository (`owner/name#231`). The `Reviews` count in the toolbar stays the total across repositories. A PR's section follows `prColumn` as today.
 
 ### 7.5 Contract and server
 
@@ -845,7 +1047,7 @@ Planned to merge on their own; after the decisions were answered they shipped to
 
 Status: **implemented** (PR #63). The maintainer took every recommendation in 8.8 (1A 2A 3A 4A 5A). The section was 7 in the draft; the overseer lanes (issue #43) took that number first.
 
-The maintainer wants to see what the agents spend: per role (overseer, implementer, verifier, lander, reviewer, planner, other) and per issue, the runs, active time, tokens and an estimated cost, for a chosen window. The numbers already exist: `apm-flow stats --json` (issue #44, `workflow/lib/stats.mjs`, research in `docs/reports/agent-stats.md`) reads the Claude Code and Codex transcripts on the machine that ran the agents, plus the agy runs the dispatcher recorded in the state directory (issue #51). This section adds a **Stats** view to the board, an **Agents** section to the PR summary, and the path that gets the numbers from that machine to the board.
+The maintainer wants to see what the agents spend: per role (overseer, implementer, verifier, reviewer, planner, other) and per issue, the runs, active time, tokens and an estimated cost, for a chosen window. The numbers already exist: `apm-flow stats --json` (issue #44, `workflow/lib/stats.mjs`, research in `docs/reports/agent-stats.md`) reads the Claude Code and Codex transcripts on the machine that ran the agents, plus the agy runs the dispatcher recorded in the state directory (issue #51). This section adds a **Stats** view to the board, an **Agents** section to the PR summary, and the path that gets the numbers from that machine to the board.
 
 Frames (`?view=stats&since=24h|7d|30d|all`, `?view=stats-pr`, `?view=stats-states`, each with `&theme` and `&compact=1` in `prototype.html`). All figures in them are made up.
 
@@ -868,9 +1070,9 @@ The Figma file is not updated for this section; the prototype and its screenshot
 
 A single scrolling column, max width 960, centred, padding 16 top and 24 sides, 24 between blocks. Frames: `stats-wide-light.png`, `stats-wide-dark.png`.
 
-1. **Filter row.** The window as a segmented control in the toolbar's style, but a radio group to assistive tech (`accessibilityRole="radiogroup"`, each option `radio` with `checked`), named "Window": `24h | 7d | 30d | All`, default `7d` (decision 3), kept while the screen is open, like the board's column choice. Then the repository, as a `pickf` field (`acme/widgets ⌄`, opens a `PickRow` list), shown only when the board has more than one repository; the first one is the default and the choice is kept while the screen is open. There is no sum over all repositories: each has its own checkout, and issue numbers would collide. On the right, `Updated 2m ago` 12 muted, the age of the server's figures; while a refetch runs it reads `Updating…` (a polite live region), and the figures below stay as they are.
+1. **Filter row.** The window as a segmented control in the toolbar's style, but a radio group to assistive tech (`accessibilityRole="radiogroup"`, each option `radio` with `checked`), named "Window": `24h | 7d | 30d | All`, default `7d` (decision 3), kept while the screen is open, like the board's column choice. Then the repository, as a `pickf` field (`acme/widgets ⌄`, opens a `PickRow` list), shown only when the board has more than one repository; the first one is the default and the choice is kept while the screen is open. There is no sum over all repositories: each has its own checkout, and issue numbers would collide. On the right, `Updated 2m ago` 12 muted, the age of the server's figures; while the user's own pull refresh runs it reads `Updating…` (a polite live region), and the figures below stay as they are.
 2. **Totals.** Four figures in one row, 40 apart, no boxes: `$221.83` **Est. cost**, `18h29m` **Active time**, `184` **Runs**, `483.5M` **Tokens** (all five token kinds summed). Value 20/600 tabular, label 12/500 muted below. The cost comes first: it is the one number that compares roles and issues.
-3. **By role.** Heading 13/600 muted. A `surface1` group (1px `border`, radius 12, the Settings group style) with a header row (32 high, 12/500 muted) and one 44-high row per role that has runs, in the kit's order: Overseer, Implementer, Verifier, Lander, Reviewer, Planner, Other. React Native has no column-header role, so the header row is visual only and each row is one accessible element whose label reads the whole row (never a bare number), "Implementer: 25 runs, 5 hours 33 minutes, estimated cost $89.89". Columns: the role (13/500), then right-aligned, 72 wide, tabular: **Runs**, **Time**, **Input**, **Output**, **Cache read**, **Cache write** (5-minute and 1-hour writes summed), **Est. cost** (13/600). Rows are not pressable. Below 760 of content width (a narrow wide window, or a tablet in portrait) **Input** and **Cache write** are dropped, so the first column keeps at least 160; below 600 the compact layout applies (section 1.4).
+3. **By role.** Heading 13/600 muted. A `surface1` group (1px `border`, radius 12, the Settings group style) with a header row (32 high, 12/500 muted) and one 44-high row per role that has runs, in the kit's order: Overseer, Implementer, Verifier, Reviewer, Planner, Other. React Native has no column-header role, so the header row is visual only and each row is one accessible element whose label reads the whole row (never a bare number), "Implementer: 25 runs, 5 hours 33 minutes, estimated cost $89.89". Columns: the role (13/500), then right-aligned, 72 wide, tabular: **Runs**, **Time**, **Input**, **Output**, **Cache read**, **Cache write** (5-minute and 1-hour writes summed), **Est. cost** (13/600). Rows are not pressable. Below 760 of content width (a narrow wide window, or a tablet in portrait) **Input** and **Cache write** are dropped, so the first column keeps at least 160; below 600 the compact layout applies (section 1.4).
 4. **By issue.** Heading with the number of issues (`By issue 14 issues`). The same table, the first column `#203` (muted) plus the issue title (13/500, one line, ellipsis); the row is a link that opens the issue (`openExternalUrl`, label "Open issue #203, estimated cost $27.10"). Sorted by cost, highest first; the first 5 rows, then **No issue** (muted: the overseer, and runs whose prompt names no issue; the command's `-` key) last, then `Show 9 more`, which adds up to 25 rows in place (and loads their titles) each time it is pressed; the added rows go above **No issue**, which stays last.
 5. **Note.** 12 muted, three short lines under the tables, not a banner:
    - "Est. cost is what these tokens would cost at API list prices. It is not a bill: a subscription is not charged per token."
@@ -894,7 +1096,7 @@ Frames: `stats-compact-light.png`, `stats-compact-dark.png`.
 Frame: `stats-pr-summary-wide-dark.png`.
 
 - Last in the expanded summary, after **Description** and before `Open on GitHub` (section 2.3.3), so that arriving late it moves nothing the maintainer is reading: heading **Agents**, then `$12.40 est. · 1h52m · 9 runs` 12 muted, then one line per role with runs: the role, `2 runs · 1h21m` muted, the cost right-aligned at 600, all 12.
-- The runs counted are those with this PR's number, plus those of the issue it closes (GitHub's `closingIssuesReferences`, which the `agentStats` handler reads for that PR), all time: an issue's implementer, reviewers, verifier and lander are the PR's cost.
+- The runs counted are those with this PR's number, plus those of the issue it closes (GitHub's `closingIssuesReferences`, which the `agentStats` handler reads for that PR), all time: an issue's implementer, reviewers and verifier are the PR's cost.
 - Left out entirely when there are no such runs, when the repository has no checkout on this host, or when reading fails: the summary is about the PR, and the Stats view says why figures are missing. It is its own query (`agentStats` with `pr`, 8.5), started when the summary opens, so a slow read never holds back the verdict and checks.
 
 ### 8.5 Where the numbers come from
@@ -971,43 +1173,47 @@ The engine's status panel, specified in [architecture-v2/06](architecture-v2/06-
 
 ### 9.1 Where it lives
 
-- A fourth toolbar segment, **APM**, after Stats. It opens the panel on the repository last shown (the first one at first), with a repository picker as in Stats (8.2).
-- The lane header's chip is the **engine chip** (9.2); pressing it opens the panel on that repository, Status tab.
-- Tabs `Status | Settings` as a segmented control under the toolbar (32 high, hit area 44 on touch). The board's gear is labeled **Board settings** so it cannot be confused with the Settings tab, which holds the repository's run configuration on this host.
-- Wide: max width 1120; Status has two columns (2/3, 1/3). Compact: one column, inbox first; Runs as two-line rows; the confirm and override dialogs are bottom sheets.
+- A fourth toolbar tab, **APM**, after Stats. It opens the panel on the repository last shown (the first one at first), with a repository picker as in Stats (8.2).
+- The **engine chip** (9.2) sits in the toolbar with one repository, and in each lane header with several; pressing it opens the panel on that repository, Status tab.
+- The APM view is the Status page; it has no tabs. The gear in the toolbar, labeled **Settings**, opens the one Settings view (2.4.2) with a Board | APM `Segmented` switch. The engine's **Profile** row and Capacity **Change** open the APM pane on that repository; Stats **Open Settings** opens the Board pane. With several repositories, the APM pane has a repository picker under the heading.
+- Wide: max width 1120; Status has a flexible main column (Merge queue, Runs, Promoted from Backlog, Relayed) and a 340 px side column (Engine, Capacity, Providers, Runtime, Overseer, Recent activity), 20 px apart. The engine error and failed preflight checks are banners above both columns. Compact: one column, Engine first, then Merge queue and the rest; Runs as two-line rows; the confirm and override dialogs are bottom sheets.
 
 ### 9.2 The engine chip
 
-One outlined pressable (1px `border`, radius 6, 28 high, 32 on compact, `surface0`): `[icon] State · profile | N runs · M wait`.
+One outlined pill (a `Press`, 1px `border`, `radius.pill`, 28 high, 32 on compact, `surface0`): `[dot] State · profile | N runs · M wait`. In the toolbar on compact it is the dot alone.
 
-- **State:** icon at 14 and word at 12/600 in the state's color, from the same rules as the panel header (9.3): Running (`Activity`, success), Paused (`CirclePause`, warning), Paused (quota) (`CirclePause`, warning), Stopped (`CircleStop`, muted), Error (`AlertCircle`, danger), Overseer missing (`UserX`, warning), Not set up (`CircleHelp`, muted).
+- **State:** an 8px dot and the word at 12/600 in the state's color, from the same rules as the panel header (9.3): Running (success), Paused (warning), Paused (quota) (warning), Stopped (muted), Error (danger), Overseer missing (warning), Not set up (muted).
 - **Profile** (wide only), 12/500 muted.
-- **Counts:** runs that are queued, starting, running or waiting, then the items in Waits on you in `statusDanger` text (left out at 0).
+- **Counts:** runs that are queued, starting, running or waiting, then the Needs you cards in `statusDanger` text (left out at 0). The count is `inboxItems(...).length`, so a held PR is counted once, as its one `mergeHold` card. With cards waiting, pressing the chip opens Reviews scrolled to Needs you; with none it opens the APM panel.
 - Loading: a `surface2` block. Unreadable: `Status unavailable` with `AlertCircle`, muted, still pressable. The lane and its cards never depend on it.
 - Accessible label: "APM engine of acme/api: Running, profile frugal, 3 runs, 2 waiting on you. Open the APM panel".
 
 ### 9.3 Status tab
 
-- **Header:** state icon at 18 and word at 16/600, the detail line (`tick 12 s ago · overseer idle · 0 need attention`), the profile chip (`frugal · 2 overrides`, opens Settings) and the state's actions: Pause all / Resume, Retry now (error), Start overseer (overseer missing: ticks the engine, which creates the overseer agent on the profile's `overseer.*` provider and model while a decision is open), Open overseer (the claiming session while its claim is fresh, else the engine's overseer agent), Set up (not set up: a sheet with the commands). **Paused (quota)** shows when every allowed provider is paused or out for quota and at least one for quota: the engine's quota pause (by `engine`, reason `quota: …`, written from Paseo's usage), or usage in `usage.json` over the gate admission applies: `quota: claude 5h 92% · resumes 17:20`. It lifts when the engine clears its pause at the window's reset. A stale panel (the last tick failed) keeps its data and says since when. A failed preflight adds one row per failed check with a `statusWarning` 1px outline and the fix.
-- **Waits on you** (the lead block): decisions with their options as small buttons; permission requests with **Deny** (danger outline), **Allow once** and **Always allow**, which asks once more in place ("Allow for implementer in all profiles") before it writes a grant; reviews (Verdict:Pass, not yet approved) with **Open in Reviews**; PRs with no verdict and no verifier with **Start now** (ticks the engine; disabled while every verifier slot is busy). A pending permission request leaves the block once the agent no longer lists it (answered in Paseo, or its turn cancelled). Empty: "Nothing waits on you."
-- **Runs:** filter pills Active, Needs attention, All (24 h); wide is a table (avatar, role and target, provider and model, state pill, age, started by: `engine`, `overseer …`, or `you` for the signed-in gh login), compact two-line rows. State pills use the tint families (1.1.1): `running` working, `waiting` blocked, `lost` and `no report` a `statusDanger` outline, the rest muted. A row opens the run sheet: the timeline from `events.jsonl`, the delivery sources the engine checked, Retry (failed, lost, no report, cancelled), Cancel (queued, starting, running, waiting; in two steps; an ended run is left to deliver its report) and Open conversation.
-- **Providers:** `allowed`, `not in profile`, `paused` or `paused · quota` (the engine's quota pause, or over its quota gate with `Pause threshold 90% · resumes 17:20`), running count, the usage windows Paseo reported as thin meters (`5h 41% · resets 17:20`), and Pause provider / Resume.
+- **Engine panel** (top of the side column; on compact first): the title `Engine` with the state pill (icon at 14 and word at 13/600 in the state's color), then key-value rows in the row anatomy below: the detail line (`tick 12 s ago · overseer idle · 0 need attention`), Host, GitHub (rate limit, or `rate limited until 14:05` in `statusDanger`) and Profile (`frugal · 2 overrides`; the row opens Settings), then the state's actions: the on/off menu (Turn off, Resume), Retry now (error), Start overseer (overseer missing: ticks the engine, which creates the overseer agent on the profile's `overseer.*` provider and model while a decision is open), Open overseer (the claiming session while its claim is fresh, else the engine's overseer agent), Set up (not set up: a sheet with the commands). **Paused (quota)** shows when every allowed provider is paused or out for quota and at least one for quota: the engine's quota pause (by `engine`, reason `quota: …`, written from Paseo's usage), or usage in `usage.json` over the gate admission applies: `quota: claude 5h 92% · resumes 17:20`. It lifts when the engine clears its pause at the window's reset. A stale panel (the last tick failed) keeps its data and says since when. The engine's error is a `Banner`, and a failed preflight a `statusWarning` 1px outline banner with the fix and a copy button, both above the columns.
+- **One row anatomy** for every panel (Needs you, Engine, Capacity, Providers, Runtime, Overseer, Promoted, Relayed, Recent activity): icon at 16, then the title (`type.title`, 600) with an optional tag and the meta (`type.meta`, muted) on the left, and the actions on the right (on compact they wrap under the text). Rows sit in a `radius.panel` group on `surface1` with `space[3]`/`space[4]` padding; panel titles are `type.section`, and their counts ease to a new value (`useAnimatedNumber`) without animating on mount. A destructive confirmation is a `Btn` of kind `danger` (1px `statusDanger` border and text on `surface2`).
+- **Needs you** (the lead block of the Reviews tab, above its PR sections; `NeedsYou` in `client/NeedsYou.tsx`, fed by the per-repository feeds of `RepoEnginesProvider` in `client/RepoEngines.tsx`; the APM tab no longer shows it): one list across every repository, each card naming its repository when the board lists several and acting on it. Nothing to show renders nothing; loading with no data yet is a skeleton and a failed read one inline error line. On compact it shows 2 cards and an "N more" row. The Reviews tab badge is the PRs to review plus these cards, a PR to approve counted once (`reviewBadge` in `client/format.ts`). Cards: decisions (titled by kind, Stalled or Model change, with their facts: original model, proposed model, quota now) with their options as small buttons, each option's effect beside it, and the overseer's recommendation with its reason as the primary button; permission requests with **Deny** (danger outline), **Allow once** and **Always allow**, which asks once more in place ("Allow for implementer in all profiles") before it writes a grant; reviews (Verdict:Pass, not yet approved) with **Open in Reviews**; PRs with no verdict and no verifier with **Start now** (ticks the engine; disabled while every verifier slot is busy), except a PR held only by a quota pause or a pause with an end time (the entry's `selfClearing`), which resumes by itself and is no card; and one `mergeHold` card for each merge queue entry with `needsYou` (an approved head held by a verifier `needs-user`, a Blocked issue or a refused stand-alone PR): `GitMerge` in `statusWarning`, the title "PR #n approved, held: <why>" ("PR #n held: <why>" when no approval covers the current head), the meta "clears when …" with the head, the approved head (marked stale when it differs, or "not approved") and the issue, and **Open in Reviews**. It is a card, not a decision record (`needs-user` is not a decision, [engine.md](../workflow/spec/engine.md)), has no answer buttons, and replaces that PR's no-verdict and review cards, so each PR has one. A pending permission request leaves the block once the agent no longer lists it (answered in Paseo, or its turn cancelled). **Open in Reviews** opens that PR's review sheet on the same tab.
+- **Merge queue** (first in the main column; left out while `mergeQueue` is null): only PRs that can merge now (approved, green, not conflicting; a PR outside the queue is not a row); the title with the PR count and, right-aligned in muted meta text, `snapshot 40 s ago · Live updates on` (`Live updates off`, or `Live updates on · no delivery yet` when the listener is up but this repository has had no delivery, since the engine then does not use its 2-minute snapshot cache; `paused: <reason>` when nothing merges). Live updates is the `apm.webhook.status` query Recent activity uses (same key, no extra request). One row per PR in the row anatomy: the stage icon and word in the stage color (`merging`/`next` success, `backing off`/`held` warning), then `PR #n: <why>`, a `needs you` tag, and the meta "clears when …", the head, the approved head, `attempt n of 5 · until hh:mm` and `partial`. A row opens the PR on GitHub. Then a row per merge of the last 15 minutes (`PR #n merged`, sha and age). Empty record: "No PR waits to merge". While the inbox is loading it shows a skeleton and a failed read an inline error; only a successful read without a record leaves the section out.
+- **Runs:** the kit `Segmented` filter Active, Needs attention, All (24 h; "Attention" and "All" on compact); wide is a table (avatar, role and target, provider and model, state pill, age, started by: `engine`, `overseer …`, or `you` for the signed-in gh login), compact two-line rows. Only running work moves: the avatar shows the breathing ring (the agents' `RunningRing`) only while the run is running, static under reduce motion. A run the feed adds glides in and a run it drops fades out on the exit curve (65% of the entry time) and stays in place, not pressable, until the exit ends; a refresh with the same runs, the first data and a filter switch animate nothing, and reduce motion keeps only the opacity (`usePresence` with `useRowMotion`, section 3). State pills use the tint families (1.1.1); on a state change the pill's frame stays put, its tone eases and the old word and icon cross-fade into the new (instant under reduce motion), and its accessible label ("State: …") changes at once: `running` working, `waiting` blocked, `lost` and `no report` a `statusDanger` outline, the rest muted. A row opens the run sheet: the timeline from `events.jsonl`, the delivery sources the engine checked, Retry (failed, lost, no report, cancelled), Cancel (queued, starting, running, waiting; in two steps; an ended run is left to deliver its report) and Open conversation.
+- **Providers:** `allowed`, `not in profile`, `paused` or `paused · quota` (the engine's quota pause, or over its quota gate with `Pause threshold 90% · resumes 17:20`), running count, the usage windows Paseo reported as thin meters (a full-width bar scaled from the left with `scaleX` on `glide`; capacity meters the same, and neither animates on mount, on an unchanged refresh or under reduce motion) (`5h 41% · resets 17:20`), and Pause provider / Resume.
 - **Runtime:** pauses, holds, deferrals and rules with reason, author and expiry; Release, Extend (+1 h), Done (a rule; both remove the entry). Expired entries stay 10 minutes, struck through.
-- **Capacity:** one row per role with busy and allowed slots (`implementer 2/3`), and a live override of `dispatch.capacity.<role>` marked in `statusWarning` (`override → 1 until 18:00`), as the Figma frame draws it; Change opens Settings.
+- **Capacity:** one row per role with busy and allowed slots (`implementer 2 of 3`, with a 4 px meter under it), and a live override of `dispatch.capacity.<role>` marked in `statusWarning` (`override → 1 until 18:00`); Change opens Settings.
 
-### 9.4 Settings tab
+### 9.4 Settings, APM pane
 
-- **Profile bar:** one card per local profile and repository template (`Active` with a check; Switch, or Create from template), New profile, Diff, Suggest as template (exports the profile and opens a New request with it; copies it when requests are unavailable). Switching first shows the diff, then the toast "Switched to X · takes effect within 30 s". Compact: a picker row.
-- **Overrides strip:** one chip per active override (`capacity.implementer = 1 · until 18:00 · by alice · land one at a time ✕`) with a `statusWarning` 1px outline; ✕ removes it.
-- **Effective config:** groups Providers and policy, Roles and models, Capacity, Quota, Review, Permissions, Engine and notify, then **From the repository** (read-only, "change by PR"). Wide has a group list on the left as a filter, with the override count per group. Each row: key and doc, the value (a switch for booleans, a text field otherwise, an `edited` marker and inline schema errors), the source badge (9.4.1) and a row menu: Change in profile, Override for a while…, Reset to base (or Remove the override), Explain (the chain from `config explain`).
-- **Permissions** lists the grants with the badge `grant · all profiles` and Revoke in two steps.
-- **Saving:** edits collect in a sticky footer (`3 changes to frugal`, Discard, Review and save). The confirm dialog lists each change old → new with the layer it writes to and its errors; Save (`accent`) is disabled while any exists. Success: the toast "Saved to X"; failure: an inline error with Retry. Writes go to the local profile (`profile edit`), never to a committed file.
+The pane is the repository's run settings on this host, in the row anatomy of 1.7 (`SettingGroup`, `SettingRow`, `Switch`). There is no helper text under a field.
+
+- **Profile:** a group with an **Active** row (a picker button) and **Diff** and **New** in the group header. The picker sheet lists the local profiles (choosing one shows the diff, then the toast "Switched to X · takes effect within 30 s"), "Create from template" for each repository template, and Suggest as template (exports the profile and opens a New request with it; copies it when requests are unavailable).
+- **Overrides:** a group with one row per active override (the key, then `capacity.implementer = 1 · until 18:00 · by alice · land one at a time`) and a **Remove** button.
+- **Effective config:** groups Providers and policy, Roles and models, Capacity, Quota, Review, Permissions, Engine and notify, then **From the repository** (read-only, "change by PR"). Every group is shown, one card each (there is no group filter). Each row: the key, the value (a `Switch` for booleans, a text field otherwise, an `edited` marker and inline schema errors), the source badge (9.4.1) and a ⋯ row menu. On wide the menu opens anchored to its trigger (below it, flipped above near the window's bottom, clamped inside the window, growing from the trigger's corner on `snap`; an outside press or Escape closes it); on compact it is a bottom sheet. Its items: Change in profile, Override for a while…, Reset to base (or Remove the override), Explain (the chain from `config explain`).
+- **Permissions** lists the grants as rows (`<role> may run`, the pattern, who and when) with the badge `grant · all profiles` and Revoke in two steps.
+- **Saving:** the footer is always shown. With edits it reads `3 changes to frugal`; **Discard** and **Review and save** are disabled until something is edited. The confirm dialog lists each change old → new with the layer it writes to and its errors; Save (`accent`) is disabled while any exists. It shows "Saving" while the write runs, then a confirmed state (a check per change, **Done**) and the toast "Saved to X"; failure: an inline error with Retry. Writes go to the local profile (`profile edit`), never to a committed file.
 - **Override dialog:** new value, For (1 h, 2 h, Until 09:00, Custom: `45m`, `3h`, `1d` or a time), a reason (required); it writes a runtime entry, and says the profile value comes back when it expires.
 
 #### 9.4.1 The source badge
 
-12/500 text on `surface2`, radius 4, 20 high, padding 6: `kit` and `repo` muted, `profile: <name>` and `grant · all profiles` in `foreground`, `override · until 18:00` in `statusWarning` with a 1px `statusWarning` outline. On compact it sits under the value. It names the layer that set the value, so a value is never shown without where it came from.
+Caption (11/500) text on `surface2`, a pill (radius 999), 20 high, padding 8: `kit` and `repo` muted, `profile: <name>` and `grant · all profiles` in `foreground`, `override · until 18:00` in `statusWarning` with a 1px `statusWarning` outline. In a `SettingRow` it sits at the right of the row (beside the label on compact). It names the layer that set the value, so a value is never shown without where it came from.
 
 ### 9.5 Data
 
-The board's server (`server/apm.ts`) cannot import the engine (the plugin boundary), so it runs the bundled `apm-flow` in the repository's checkout, as the engine host does: `engine panel --json` once per 3 s per repository, shared by the four subscriptions `apm.engine.status`, `apm.inbox`, `apm.runs` and `apm.runtime` (pushed every 10 s and right after a write); `config --sources --json`, `profile ls --json` and `permissions ls --json` for `apm.config.get`. Every write checks that the repository is selected in Board settings, validates config values with the shared schema, and runs the CLI command with `--by <gh login>`, so the event in `events.jsonl` names the maintainer: `decide`, `engine permission`, `engine retry|cancel`, `pause`/`resume`, `runtime rm|extend`, `profile use|new|edit`, `override add`, `permissions revoke`. Every lane's engine chip keeps an `apm.engine.status` subscription open, so while the board is open it runs `engine panel` about every 10 s per repository, not only while the panel is open; the read is files only (no GitHub call, no probe), which keeps that cheap.
+The board's server (`server/apm.ts`) cannot import the engine (the plugin boundary), so it runs the bundled `apm-flow` in the repository's checkout, as the engine host does: `engine panel --json` once per 3 s per repository, shared by the four subscriptions `apm.engine.status`, `apm.inbox`, `apm.runs` and `apm.runtime` (pushed every 10 s and right after a write); `config --sources --json`, `profile ls --json` and `permissions ls --json` for `apm.config.get`. The merge queue (`mergeQueue` of `engine panel --json`, [merge.md](../workflow/spec/merge.md) section 3a) arrives on `apm.inbox`; a panel without the key (an older bundled CLI) parses as `null`, and the Merge queue section is then left out. Every write checks that the repository is selected in Board settings, validates config values with the shared schema, and runs the CLI command with `--by <gh login>`, so the event in `events.jsonl` names the maintainer: `decide`, `engine permission`, `engine retry|cancel`, `pause`/`resume`, `runtime rm|extend`, `profile use|new|edit`, `override add`, `permissions revoke`. Every lane's engine chip keeps an `apm.engine.status` subscription open, so while the board is open it runs `engine panel` about every 10 s per repository, not only while the panel is open; the read is files only (no GitHub call, no probe), which keeps that cheap.

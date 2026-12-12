@@ -1,0 +1,109 @@
+// The standby overseer's watch (docs/architecture-v3 section 9): the facts the engine computes, the wake rules, and the
+// status the overseer records for the maintainer (apm-flow overseer say).
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
+import { ConfigStore } from "../workflow/lib/config/store.mjs";
+import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
+import * as decisions from "../workflow/lib/engine/decisions.mjs";
+import { briefOverseer, OVERSEER_CHECK_MS } from "../workflow/lib/engine/overseer.mjs";
+import { panelState } from "../workflow/lib/engine/panel.mjs";
+import * as runs from "../workflow/lib/engine/runs.mjs";
+import { recordStall } from "../workflow/lib/engine/stalls.mjs";
+import { appendEvent } from "../workflow/lib/engine/store.mjs";
+import { computeWatch, readNarrative, readWatch, reportRates, updateWatch, writeNarrative } from "../workflow/lib/engine/watch.mjs";
+
+const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
+const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
+const T0 = Date.parse("2026-12-10T10:00:00Z");
+const H = 3_600_000;
+
+function setup(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-watch-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let clock = T0;
+  const config = { ...base, root: dir, dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, maxImplementers: 1 } };
+  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: path.join(dir, ".config"), XDG_STATE_HOME: path.join(dir, ".state") }, now: () => clock });
+  const mem = memoryBackend();
+  const engine = { dir, config, store, repo: "acme/widgets", now: () => clock, backends: { memory: mem }, launcher: { backend: "memory", build: () => ({}) } };
+  return { dir, mem, engine, store, advance: (ms) => (clock += ms), now: () => clock };
+}
+
+const run = (dir, id, { role = "implementer", issue = 12, pr = null, state = "running", provider = "claude", model = "sonnet", at = T0 } = {}) =>
+  runs.createRun(dir, {
+    v: 2, run: id, role, ref: { issue, pr }, provider, model, state, backend: { kind: "memory", agentId: `ag-${id}` },
+    times: { admitted: new Date(at).toISOString(), started: new Date(at).toISOString(), updated: new Date(at).toISOString() },
+  }, at);
+
+test("watch: stalls, slow turns, unanswered decisions, idle work, red CI without a turn, no-report rates and merges", (t) => {
+  const { dir, engine, now } = setup(t);
+  recordStall(dir, { key: "implementer:7", kind: "implementer", issue: 7, reason: "15 turns spent" }, T0 - H);
+  run(dir, "slow", { issue: 12, at: T0 - 3 * H });
+  run(dir, "fresh", { issue: 13, at: T0 - 10 * 60_000 });
+  decisions.requestDecision(dir, { kind: "stalled", key: "k", target: "issue-7", ref: { issue: 7 }, question: "Q?", options: [{ id: "retry", label: "Retry", effect: "runs again" }, { id: "hold", label: "Hold", effect: "holds it" }] }, T0 - 2 * H);
+  for (let i = 0; i < 4; i++) run(dir, `v${i}`, { role: "verifier", pr: 40, state: i < 2 ? "no_report" : "published", provider: "codex", model: "gpt-5", at: T0 - H });
+  appendEvent(dir, { kind: "merged", pr: 41, issue: 9, sha: "abc" }, T0 - 10 * 60_000);
+  const snap = {
+    issues: [
+      { number: 20, labels: [{ name: "Working" }], updated_at: new Date(T0 - 30 * H).toISOString() },
+      { number: 12, labels: [{ name: "Working" }], updated_at: new Date(T0 - 30 * H).toISOString() }, // a live run covers it
+      { number: 21, labels: [{ name: "PendingPick" }], updated_at: new Date(T0 - 30 * H).toISOString() },
+    ],
+    prs: [{ number: 50, labels: [], headRefOid: "f".repeat(40), checkState: "FAILURE", statusCheckRollup: [] }],
+  };
+  const facts = computeWatch(engine, snap, now());
+  const kinds = (k) => facts.filter((f) => f.kind === k);
+  assert.deepEqual(kinds("stall").map((f) => f.issue), [7]);
+  assert.deepEqual(kinds("slow-turn").map((f) => f.key), ["slow-turn:slow"]);
+  assert.equal(kinds("decision").length, 1);
+  assert.deepEqual(kinds("idle").map((f) => f.issue), [20]);
+  assert.deepEqual(kinds("no-report").map((f) => f.key), ["no-report:verifier:codex:gpt-5"]);
+  assert.match(kinds("no-report")[0].text, /2 of 4 times/);
+  assert.deepEqual(kinds("merged").map((f) => f.pr), [41]);
+  assert.deepEqual(kinds("ci-red").map((f) => f.pr), [50]);
+  assert.deepEqual(reportRates(runs.listRuns(dir), now()).find((r) => r.role === "verifier"), { role: "verifier", provider: "codex", model: "gpt-5", runs: 4, noReport: 2, rate: 0.5 });
+});
+
+test("watch: the overseer wakes for a new fact, not for the same facts, and re-checks changed facts every 30 minutes", async (t) => {
+  const { dir, mem, engine, advance } = setup(t);
+  updateWatch(engine, null);
+  assert.equal(await briefOverseer(engine), null, "nothing stuck: no overseer");
+  recordStall(dir, { key: "implementer:7", kind: "implementer", issue: 7, reason: "15 turns spent" }, T0);
+  updateWatch(engine, null);
+  const first = await briefOverseer(engine);
+  assert.equal(first.created, true);
+  const agent = mem.agents.get(first.agentId);
+  assert.match(agent.spec.prompt, /\* #7 stalled: 15 turns spent/);
+  assert.match(agent.spec.prompt, /apm-flow overseer say --now/);
+  agent.status = "idle";
+  updateWatch(engine, null);
+  assert.equal(await briefOverseer(engine), null, "the same facts do not wake it");
+  // A fact that goes away is a change, but not urgent: it waits for the 30-minute check.
+  run(dir, "slow", { issue: 12, at: T0 - 3 * H });
+  updateWatch(engine, null);
+  assert.ok((await briefOverseer(engine)).watch, "a new fact wakes it at once");
+  runs.transition(dir, "slow", "cancelled", {}, T0);
+  updateWatch(engine, null);
+  assert.equal(await briefOverseer(engine), null);
+  agent.status = "idle";
+  advance(OVERSEER_CHECK_MS);
+  updateWatch(engine, null);
+  assert.ok((await briefOverseer(engine)).watch, "changed facts wake it on the 30-minute check");
+});
+
+test("overseer say: three required parts, stored for the panel with the watch", (t) => {
+  const { dir, engine, store } = setup(t);
+  assert.throws(() => writeNarrative(dir, { now: "two implementers run", stuck: "", needs: "nothing" }), /--stuck/);
+  updateWatch(engine, null);
+  const n = writeNarrative(dir, { now: "#12 is being implemented", stuck: "#7 used all 15 turns", needs: "answer d-1 (retry or hold)", by: "overseer:ab" }, T0);
+  assert.deepEqual(readNarrative(dir), n);
+  assert.equal(n.watch, readWatch(dir).digest);
+  const panel = panelState({ config: engine.config, dir, store, now: T0 });
+  assert.equal(panel.narrative.needs, "answer d-1 (retry or hold)");
+  assert.deepEqual(panel.watch.facts, []);
+  assert.deepEqual(panel.stalls, []);
+  assert.ok(Array.isArray(panel.models));
+});

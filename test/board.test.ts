@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { acceptRefusal, newestPhase, blockerOf, bodyExcerpt, changesRequested, checksOf, cardVerdict, verdictOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, queuedReason, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
-import { BLOCKED_TEMPLATE, activeImplementerRun, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, ISSUE_CARD_ACTIONS_ORDER, issuePrimaryAction, issueStage, linkedPrForIssue, moveRefusal, importLegacy, markerRegex, settingsSchema, STALE_DESIGN, startWorkRefusal, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema, workingRunForIssue, type EngineStatus, type Inbox, type Pr, type RepoEngineSnapshot, type RunRow, type RuntimeEntry } from "../shared/contracts.ts";
+import { acceptRefusal, newestPhase, blockerOf, bodyExcerpt, changesRequested, checksOf, cardVerdict, trustedLogins, verdictComment, verdictOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
+import { BLOCKED_TEMPLATE, activeImplementerRun, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, ISSUE_CARD_ACTIONS_ORDER, issuePrimaryAction, issueStage, linkedPrForIssue, moveRefusal, importLegacy, closingWorkFor, pausedLine, pausedWorkFor, runWorkControls, workControls, markerRegex, settingsSchema, STALE_DESIGN, startWorkRefusal, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema, workingRunForIssue, type EngineStatus, type Inbox, type Pr, type RepoEngineSnapshot, type RunRow, type RuntimeEntry } from "../shared/contracts.ts";
 import { alreadyRunningDescription, waitForRunAgent } from "../client/startWorkFlow.ts";
 import { parseLegacy } from "../server/config.ts";
 import { resolveWorkflow } from "../server/workflow.ts";
@@ -23,6 +23,24 @@ test("prLinkedIssues extracts issue numbers from branch prefix and same-repo clo
   assert.deepEqual(prLinkedIssues("acme/widgets", "feat/url", "Fixes https://github.com/acme/widgets/issues/21 and closes https://github.com/other/repo/issues/22", "agent/issue-"), [21]);
   assert.deepEqual(prLinkedIssues("acme/widgets", "agent/issue-72-extra", "", "agent/issue-"), []);
   assert.deepEqual(prLinkedIssues("acme/widgets", "custom/5", "", "custom/"), [5]);
+});
+
+test("Reviews columns: a PR to review while its implementer runs a turn is being revised; other columns stay (#450)", async () => {
+  const { columnWhileTurn } = await import("../server/logic.ts");
+  assert.equal(columnWhileTurn("review", true), "revise");
+  assert.equal(columnWhileTurn("review", false), "review");
+  for (const c of ["revise", "working", "merge"] as const) assert.equal(columnWhileTurn(c, true), c);
+});
+
+test("Reviews columns: a PR the engine is still preparing (reviewers out, findings unsent, review fix pending) is not a PR to review", async () => {
+  const { enginePreparing } = await import("../server/logic.ts");
+  const done = { planned: 1, sent: true, slots: [{ status: "returned" }] };
+  assert.equal(enginePreparing(null, null), false);
+  assert.equal(enginePreparing({ turn: null, inbox: [] }, done), false);
+  assert.equal(enginePreparing(null, { planned: 2, sent: false, slots: [{ status: "returned" }, { status: "running" }] }), true);
+  assert.equal(enginePreparing(null, { planned: 1, sent: false, slots: [{ status: "returned" }] }), true);
+  assert.equal(enginePreparing({ inbox: [{ kind: "review-fix" }] }, done), true);
+  assert.equal(enginePreparing({ turn: { kind: "review-fix" } }, done), true);
 });
 
 test("Reviews columns: to review by state label and draft, working otherwise, pending merge once approved", () => {
@@ -70,6 +88,38 @@ test("the verdict comes from the PR's Verdict labels; both labels count as fail"
   assert.equal(verdictOf(["Verdict:Pass", "Verdict:Fail"]), "fail");
   assert.equal(verdictOf(["PendingReview", "verdict:pass"]), null); // exact names, as the workflow sets them
   assert.equal(verdictOf([]), null);
+});
+
+test("the latest verdict is the newest verifier report on the head, however long its preamble", () => {
+  const rep = (status: string, head: string, role = "verifier") =>
+    `<!-- apm:report -->\nVerifying the screenshots now.\n\n![Image](file:///x/${"a".repeat(80)}.png)\n\n### Verdict\n${status}\n\n\`\`\`apm-report\n${JSON.stringify({ v: 1, role, status, head })}\n\`\`\``;
+  const re = /verdict|review/i;
+  const h = "1".repeat(40);
+  const trusted = trustedLogins(["me", "Acme-Maintainer"], "apm-bot");
+  const by = (login: string, body: string) => ({ author: { login }, body });
+  const bot = (body: string) => by("apm-bot", body);
+  const comments = [bot(rep("fail", h)), bot(rep("fail", h)), bot(rep("pass", h))];
+  assert.equal(verdictComment(comments, h, ["Verdict:Pass"], re, trusted), comments[2].body, "the Pass past character 80 wins over the earlier Fails");
+  // A report for another head or role is not the verdict.
+  const mixed = [bot(rep("fail", h)), bot(rep("pass", "2".repeat(40))), bot(rep("pass", h, "implementer"))];
+  assert.equal(verdictComment(mixed, h, ["Verdict:Fail"], re, trusted), mixed[0].body);
+  // A report that disagrees with the engine's label is skipped, and reports never enter the pattern fallback.
+  assert.equal(verdictComment([bot(rep("pass", h))], h, ["Verdict:Fail"], re, trusted), null);
+  // Head A failed, head B has no verifier report yet: no stale Fail, no reviewer report.
+  const reviewer = bot(`<!-- apm:report -->\n\`\`\`apm-report\n${JSON.stringify({ role: "reviewer", status: "reviewed", head: h })}\n\`\`\``);
+  assert.equal(verdictComment([bot(rep("fail", "2".repeat(40))), reviewer], h, [], re, trusted), null);
+  // Only trusted authors: a stranger's forged report is ignored, with or without a label; maintainers and the App count.
+  assert.equal(verdictComment([by("mallory", rep("pass", h))], h, [], re, trusted), null);
+  assert.equal(verdictComment([by("mallory", rep("pass", h)), bot(rep("fail", h))], h, ["Verdict:Fail"], re, trusted), rep("fail", h));
+  assert.equal(verdictComment([by("acme-maintainer", rep("pass", h))], h, [], re, trusted), rep("pass", h));
+  assert.equal(verdictComment([by("apm-bot[bot]", rep("pass", h))], h, [], re, trusted), rep("pass", h));
+  // A later verifier needs-user (the engine cleared the label) wins over the older Pass.
+  const asked = bot(`<!-- apm:report -->\nNeed an answer.\n\n\`\`\`apm-report\n${JSON.stringify({ role: "verifier", status: "needs-user" })}\n\`\`\``);
+  assert.equal(verdictComment([bot(rep("pass", h)), asked], h, [], re, trusted), asked.body);
+  // No verifier report on the head: a plain comment whose whole body matches the pattern decides.
+  const old = [by("me", `${"x".repeat(200)}\nreview: looks fine`), by("me", "unrelated")];
+  assert.equal(verdictComment(old, h, [], re, trusted), old[0].body);
+  assert.equal(verdictComment([by("me", "unrelated")], h, [], re, trusted), null);
 });
 
 test("a card's verdict is null (no shield, placed as before) when the repository lists no verdict label", () => {
@@ -341,7 +391,7 @@ test("Accept: only a design draft, or an accepted design whose label move failed
   assert.match(acceptRefusal(pr({ comments: [{ body: "see <!-- apm:design-review -->" }] }), head)!, /no design draft posted/);
   assert.match(acceptRefusal(pr({ comments: [{ body: "<!-- apm:report -->\ntext\n<!-- apm:design-review -->" }] }), head)!, /no design draft posted/);
   assert.match(acceptRefusal(pr({ comments: [{ body: "```\n<!-- apm:design-review -->\n```" }] }), head)!, /no design draft posted/);
-  // A report that is also a phase change: the marker on the second line counts (issue #122).
+  // A report that is also a phase change: the marker on the second line counts.
   const both = { body: "<!-- apm:report -->\n<!-- apm:design-review -->\n[claude] Revised: x" };
   assert.equal(acceptRefusal(pr({ comments: [marker("plan"), both] }), head), null);
   assert.equal(newestPhase([marker("plan"), both]), "design-review");
@@ -435,16 +485,6 @@ test("Tasks moves follow the state machine in workflow/spec/states.md", () => {
   assert.equal(canMoveTo("Triage", "PendingDesign", ["Triage", "PendingDesign"]), true); // no Working: its own column
 });
 
-test("queuedReason: another PR's fresh merge lock on the same base queues an approved PR; its own, a stale one, another base's and none do not", () => {
-  const now = Date.parse("2026-12-06T12:00:00Z");
-  const lock = { pr: 7, base: "main", since: "2026-12-06T11:30:00Z", seen: "2026-12-06T11:59:00Z" };
-  assert.equal(queuedReason([lock], 9, "main", now), "PR #7 is landing");
-  assert.equal(queuedReason([lock], 7, "main", now), null);
-  assert.equal(queuedReason([lock], 9, "release-1", now), null);
-  assert.equal(queuedReason([{ ...lock, seen: "2026-12-06T08:00:00Z" }], 9, "main", now), null);
-  assert.equal(queuedReason([], 9, "main", now), null);
-});
-
 test("a PR whose issue is blocked is not Pending merge once Blocked is among its states", () => {
   const approved = [{ author: { login: "me" }, state: "APPROVED" }];
   assert.equal(prColumn({ isDraft: false, states: ["PendingReview"], reviews: approved }, "me"), "merge");
@@ -475,6 +515,10 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
       attention: 0,
       queue: 0,
       promotions: [],
+      relays: [],
+      narrative: null,
+      watch: { at: null, digest: null, facts: [] },
+      models: [],
     },
     pauses: [],
     overrides: [],
@@ -482,7 +526,7 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
     counts: { runs: 0, waits: 0 },
     ...over,
   });
-  const emptyInbox: Inbox = { repo: "acme/widgets", decisions: [], permissions: [], noVerdict: [], toApprove: [], error: null };
+  const emptyInbox: Inbox = { repo: "acme/widgets", decisions: [], permissions: [], noVerdict: [], toApprove: [], mergeQueue: null, error: null };
   const engine = (over: Partial<RepoEngineSnapshot> = {}): RepoEngineSnapshot => ({
     status: baseStatus(),
     inbox: emptyInbox,
@@ -513,7 +557,7 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
   };
   assert.match(startWorkRefusal("acme/widgets", 191, engine({ runs: [liveRun] })) ?? "", /already running: #191 implementer \(run r9\)/);
   assert.equal(startWorkRefusal("acme/widgets", 191, engine({ runs: [{ ...liveRun, state: "recorded" }] })), null);
-  // When the engine snapshot already has a live implementer run, PendingPick shows Open agent directly (#228).
+  // When the engine snapshot already has a live implementer run, PendingPick shows Open agent directly.
   for (const state of ["queued", "starting", "running", "waiting"]) {
     assert.deepEqual(issuePrimaryAction(issue("PendingPick"), K, engine({ runs: [{ ...liveRun, state }] })), { kind: "open-agent", label: "Open agent" });
     assert.equal(activeImplementerRun([{ ...liveRun, state }], 191)?.state, state);
@@ -544,11 +588,44 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
   // Blocked: Answer when blocker comment, decision, or permission waits; otherwise Ready.
   const blocker = { body: "**Needed**\nChoose A or B", author: "apm-bot", createdAt: "2026-12-06T11:00:00Z", url: "https://github.com/acme/widgets/issues/191#issuecomment-1" };
   assert.deepEqual(issuePrimaryAction(issue("Blocked", { blocker }), K, engine()), { kind: "answer", label: "Answer", target: "blocked" });
-  const decisionInbox: Inbox = { ...emptyInbox, decisions: [{ id: "d1", question: "Split?", options: [{ id: "A", label: "Yes" }], ref: { issue: 191 }, run: "r1", at: "2026-12-06T11:00:00Z" }] };
+  const decisionInbox: Inbox = { ...emptyInbox, decisions: [{ id: "d1", kind: "stalled", question: "Split?", facts: null, options: [{ id: "retry", label: "Retry", effect: "runs again" }], ref: { issue: 191 }, run: "r1", at: "2026-12-06T11:00:00Z", maintainerOnly: false, recommendation: null }] };
   assert.deepEqual(issuePrimaryAction(issue("Blocked"), K, engine({ inbox: decisionInbox })), { kind: "answer", label: "Answer", target: "apm" });
   const permInbox: Inbox = { ...emptyInbox, permissions: [{ run: "r1", request: "req1", role: "implementer", provider: "claude", model: null, ref: { issue: 191 }, agentId: "a1", subject: "git push", rule: "ask", pattern: null, at: "2026-12-06T11:00:00Z" }] };
   assert.deepEqual(issuePrimaryAction(issue("Blocked"), K, engine({ inbox: permInbox })), { kind: "answer", label: "Answer", target: "apm" });
   assert.deepEqual(issuePrimaryAction(issue("Blocked"), K, engine()), { kind: "ready", label: "Ready", to: "PendingPick" });
+
+  // Paused work: Resume is the primary action, ahead of Blocked's Answer and Ready; the hold entry's words show on the card.
+  const pausedHold: RuntimeEntry = { id: "h2", kind: "hold", at: "2026-12-06T11:00:00Z", by: "alice", reason: "release freeze", issue: 191, paused: true };
+  assert.equal(pausedWorkFor([pausedHold], 191)?.by, "alice");
+  assert.equal(pausedWorkFor([pausedHold], 192), null);
+  assert.equal(pausedWorkFor([{ ...pausedHold, paused: undefined }], 191), null, "a plain hold is not a pause");
+  assert.equal(pausedWorkFor([{ ...pausedHold, expired: true }], 191), null);
+  assert.deepEqual(issuePrimaryAction(issue("Blocked", { blocker }), K, engine({ runtime: [pausedHold] })), { kind: "resume", label: "Resume" });
+  assert.deepEqual(issuePrimaryAction(issue("Blocked"), K, engine({ runtime: [pausedHold] })), { kind: "resume", label: "Resume" });
+  // A close that has not finished leaves its hold up, marked `closing`: no pause, no Resume, no controls.
+  const closingHold: RuntimeEntry = { ...pausedHold, reason: "superseded", closing: true };
+  assert.equal(pausedWorkFor([closingHold], 191), null);
+  assert.equal(closingWorkFor([closingHold], 191)?.reason, "superseded");
+  assert.equal(issuePrimaryAction(issue("Blocked", { blocker }), K, engine({ runtime: [closingHold] })), null);
+  assert.deepEqual(workControls(issue("Working"), K, engine({ runtime: [closingHold] })), { pause: false, resume: false, close: false });
+  assert.deepEqual(runWorkControls([closingHold], 191, "running"), { pause: false, resume: false, close: false });
+  assert.equal(pausedLine(closingHold, "2h"), "Closing, asked by alice 2h ago: superseded");
+  // The run sheet offers controls only for a run in flight (suspended counts) or for paused work, never for a finished run.
+  assert.deepEqual(runWorkControls([], 191, "running"), { pause: true, resume: false, close: true });
+  assert.deepEqual(runWorkControls([], 191, "suspended"), { pause: true, resume: false, close: true });
+  assert.deepEqual(runWorkControls([], 191, "recorded"), { pause: false, resume: false, close: false });
+  assert.deepEqual(runWorkControls([pausedHold], 191, "recorded"), { pause: false, resume: true, close: true });
+  assert.deepEqual(workControls(issue("Backlog"), K, engine({ runs: [{ ...liveRun, state: "suspended" }] })), { pause: true, resume: false, close: true });
+  assert.equal(pausedLine(pausedHold, "2h"), "Paused by alice 2h ago: release freeze");
+  assert.equal(pausedLine({ by: "alice" }, "2h"), "Paused by alice 2h ago");
+  // Pause for work in flight, Resume for paused work, Close for any open kit issue, nothing outside the kit's workflow.
+  assert.deepEqual(workControls(issue("Triage"), K, engine()), { pause: false, resume: false, close: true });
+  assert.deepEqual(workControls(issue("Working"), K, engine()), { pause: true, resume: false, close: true });
+  assert.deepEqual(workControls(issue("PendingReview"), K, engine()), { pause: true, resume: false, close: true });
+  assert.deepEqual(workControls(issue("Backlog"), K, engine({ runs: [liveRun] })), { pause: true, resume: false, close: true });
+  assert.deepEqual(workControls(issue("Triage"), K, engine(), true), { pause: true, resume: false, close: true });
+  assert.deepEqual(workControls(issue("Blocked"), K, engine({ runtime: [pausedHold] })), { pause: false, resume: true, close: true });
+  assert.deepEqual(workControls(issue("Working"), ["Todo", "Doing", "Done"], engine()), { pause: false, resume: false, close: false });
 
   // Custom states and custom workflows show no primary button.
   assert.equal(issuePrimaryAction(issue("QA"), [...K, "QA"], engine()), null);
@@ -561,7 +638,7 @@ test("Tasks card helpers: linkedPrForIssue, workingRunForIssue, and action row l
     repo: "acme/widgets", number: 10, title: "PR", url: "https://github.com/acme/widgets/pull/10", author: "bot",
     column: "review", draft: false, changes: false, verdict: "pass", checks: "pass", state: "PendingReview",
     blocked: false, headSha: "abc1234", updatedAt: "2026-12-06T12:00:00Z", mine: false, selfApprove: null,
-    issues: [191], blocker: null, queued: null, agents: [], manual: false, ...over,
+    issues: [191], blocker: null, progress: null, agents: [], manual: false, ...over,
   });
   const draftPr = mkPr({ number: 11, draft: true, state: "PendingDesign" });
   const reviewPr = mkPr({ number: 12, draft: false, column: "review" });
@@ -581,7 +658,7 @@ test("Tasks card helpers: linkedPrForIssue, workingRunForIssue, and action row l
   // Layout order: agent avatars, Move, then the primary button as the right-most control.
   assert.deepEqual(ISSUE_CARD_ACTIONS_ORDER, ["agents", "move", "primary"]);
   const screenSrc = fs.readFileSync(path.resolve(import.meta.dirname, "../client/Screen.tsx"), "utf8");
-  const cardMatch = screenSrc.match(/function IssueCard[\s\S]*?\n\}\n\n\/\/ Priority/);
+  const cardMatch = screenSrc.match(/function IssueCard[\s\S]*?\n\}\n\n\/\/ The tags under the title/);
   assert.ok(cardMatch, "IssueCard exists in client/Screen.tsx");
   const cardBody = cardMatch[0];
   const agentsPos = cardBody.indexOf("<AgentRow");
@@ -671,7 +748,8 @@ test("already-running Start now dialog: copy, bounded agent readiness polling, e
   const screenSrc = fs.readFileSync(path.resolve(import.meta.dirname, "../client/Screen.tsx"), "utf8");
   assert.match(screenSrc, /if \(r\.alreadyRunning\)/);
   assert.match(screenSrc, /<AlreadyRunningDialog/);
-  assert.match(screenSrc, /Implementer already running/);
-  assert.match(screenSrc, /Open agent/);
-  assert.match(screenSrc, /Open in APM/);
+  const dialogSrc = fs.readFileSync(path.resolve(import.meta.dirname, "../client/AlreadyRunningDialog.tsx"), "utf8");
+  assert.match(dialogSrc, /Implementer already running/);
+  assert.match(dialogSrc, /Open agent/);
+  assert.match(dialogSrc, /Open in APM/);
 });

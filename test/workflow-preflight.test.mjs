@@ -7,6 +7,7 @@ import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { identityChecks } from "../workflow/lib/doctor.mjs";
 import { commandPaths, engineCheck, hooksCheck, paseoRequirement, paseoVersionCheck, policiesCheck, preflight, PREFLIGHT, staleHooks } from "../workflow/lib/preflight.mjs";
+import { TIER0_TOOL_DENY } from "../workflow/lib/policy.mjs";
 import { writeJson } from "../workflow/lib/state.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -40,6 +41,19 @@ test("preflight: a hook command naming a file that is gone is found, with the fi
   assert.equal(hooksCheck([]).ok, true);
 });
 
+test("preflight: a deny rule covering a real worktree location fails the policies check (#393)", () => {
+  assert.equal(policiesCheck(config, "/r", "/home/m").ok, true);
+  TIER0_TOOL_DENY.push("Read(~/.paseo/**)");
+  try {
+    const bad = policiesCheck(config, "/r", "/home/m");
+    assert.equal(bad.ok, false);
+    assert.match(bad.detail, /\/home\/m\/\.paseo\/worktrees\/x\/agent-issue-0/);
+  } finally {
+    TIER0_TOOL_DENY.pop();
+  }
+  assert.equal(policiesCheck(config, "/r", "/home/m").ok, true);
+});
+
 test("preflight: compiled policies and the engine's health", () => {
   assert.equal(policiesCheck(config, "/r").ok, true);
   const bad = policiesCheck({ ...config, permissions: { policies: { implement: ["write", "teleport"] } } }, "/r");
@@ -63,7 +77,7 @@ test("preflight: cached in the state directory; force runs it again", () => {
   const first = preflight({ config: { ...config, root }, dir, probe, now, home: root });
   assert.equal(first.cached, false);
   assert.ok(fs.existsSync(path.join(dir, PREFLIGHT)));
-  assert.deepEqual(first.results.map((r) => r.id), ["preflight.identity", "paseo.version", "hooks.paths", "policies", "engine"]);
+  assert.deepEqual(first.results.map((r) => r.id), ["preflight.identity", "paseo.version", "hooks.paths", "policies", "engine", "orphans"]);
   const second = preflight({ config: { ...config, root }, dir, probe, now: now + 60_000, home: root });
   assert.deepEqual([second.cached, runs], [true, 1]);
   assert.equal(preflight({ config: { ...config, root }, dir, probe, now: now + 60_000, force: true, home: root }).cached, false);

@@ -1,4 +1,4 @@
-// The publisher (docs/architecture-v2/03 section 3.4): puts a reported run's report on GitHub with the bot identity.
+// The publisher: puts a reported run's report on GitHub with the bot identity.
 // Workers never post their own reports. For each `reported` run the engine's publish step calls publish(run), which:
 //   1. validates the report against the envelope (workflow/spec/report.schema.json, generated from report.mjs);
 //   2. replaces the agent's block with the validated report plus the run id (a lenient block without `v` or `next` is
@@ -6,19 +6,90 @@
 //      `<!-- apm:report -->` comment on the PR (or the issue without one), unless a trusted report comment naming this
 //      run is already there: a re-run never posts twice;
 //   3. for a verifier report on a PR, syncs the verdict label for the PR's head (verdict.mjs);
-//   3b. for an implementer, planner or lander report of `needs-user` or `failed`, moves its open issue to Blocked
+//   2b. for a planner's `planned` report, posts it as the issue's plan comment (both the report and the plan marker
+//      lead; plan.mjs) and gives the issue the plan's Size label when it has none; an issue the planner had blocked on
+//      a question goes back to PendingPick (the maintainer answered it, and the plan is the answer's result);
+//   2c. for a planner's split (a plan of the largest size), files the children the plan names (fileChildren): in the
+//      parent's state (PendingPick or Backlog: the maintainer approved the parent, so its split is approved too), with
+//      their Size, the parent's Priority/Area labels, `Depends on #<n>` lines and GitHub's native sub-issue and
+//      "blocked by" relations (admission reads the native ones first and keeps the order), and
+//      writes the parent's tracker checklist. Re-publishing files no child twice;
+//   3b. for an implementer or planner report of `needs-user` or `failed`, moves its open issue to Blocked
 //      (states.md section 5) unless it is there already: a worker that stopped before claiming the issue left it in
 //      PendingPick, where the engine would start it again and again;
 //   4. archives the agent when the role's policy says so (ARCHIVE), and then removes its outbox folder.
 // The engine then records `published`. Every GitHub write goes through the injected gh layer (github.mjs shape:
 // issueItems, comment, json, gh, list); tests pass a fake.
+import { ignore } from "../../../shared/ignore.mjs";
+import { pausedWork } from "../config/runtime.mjs";
 import { makeGh } from "../github.mjs";
 import { token as appToken } from "../identity.mjs";
-import { extractReport, replaceBlock, reportComment, trustedReport, validateReport } from "../report.mjs";
+import { extractReport, replaceBlock, reportComment, stripReportLinks, trustedReport, validateReport } from "../report.mjs";
 import { repoSlug } from "../state.mjs";
 import { STATES } from "../protocol.mjs";
 import { syncVerdict } from "../verdict.mjs";
 import { removeOutbox } from "./delivery.mjs";
+import { issueSize, isSplit, PLAN_FENCE, sizeLabel, sizesOf, extractPlan, planOptions, withPlanMarker } from "../plan.mjs";
+
+// The states that approve an issue as work: a split's children are filed in the parent's.
+const APPROVED = ["PendingPick", "Backlog"];
+const labelsOf = (i) => (i?.labels || []).map((l) => l.name ?? l);
+const CHILD_LINE = /^\s*[-*] \[[ xX]\] #(\d+)\b.*<!-- apm:child (\S+) -->/gm;
+// The children already filed for a parent, from its tracker checklist: { key: number }.
+export const filedChildren = (body) => Object.fromEntries([...String(body || "").matchAll(CHILD_LINE)].map((m) => [m[2], Number(m[1])]));
+// Files a split's children in order (each depends only on earlier ones) and keeps the parent's tracker checklist,
+// `- [ ] #<n> <title> <!-- apm:child <key> -->`, up to date after each, so a publish that stops halfway resumes
+// without filing twice. Returns [{ key, issue, state }] for the children filed now.
+function fileChildren(g, config, parent, number, children, state) {
+  const sizes = sizesOf(config);
+  const inherited = labelsOf(parent).filter((l) => /^(?:Priority|Area):/.test(l));
+  const nums = filedChildren(parent.body);
+  let body = String(parent.body || "").replace(/\s+$/, "");
+  const out = [];
+  // GitHub's REST relations take an issue's id, not its number.
+  const ids = new Map();
+  const idOf = (n) => {
+    if (!ids.has(n)) ids.set(n, g.json("api", `repos/{owner}/{repo}/issues/${n}`)?.id ?? null);
+    return ids.get(n);
+  };
+  for (const c of children || []) {
+    if (nums[c.key]) continue;
+    const deps = c.dependsOn.map((d) => (typeof d === "number" ? d : nums[d])).filter(Boolean);
+    const text = [c.body.trim(), `Part of #${number}.`, ...deps.map((n) => `Depends on #${n}`)].join("\n\n");
+    const labels = [state, sizeLabel(c.size, sizes), ...inherited].filter(Boolean);
+    const made = g.json("api", "-X", "POST", "repos/{owner}/{repo}/issues", "-f", `title=${c.title}`, "-f", `body=${text}`, ...labels.flatMap((l) => ["-f", `labels[]=${l}`]));
+    if (!made?.number) throw new Error(`filing child ${c.key} of #${number} returned no issue`);
+    nums[c.key] = made.number;
+    if (made.id) ids.set(made.number, made.id);
+    // The native relations (the board, GitHub's own views and admission read them first): a sub-issue of the parent,
+    // blocked by each dependency. Best effort: the body's lines above still carry both.
+    const relations = [];
+    try {
+      g.gh("api", "-X", "POST", `repos/{owner}/{repo}/issues/${number}/sub_issues`, "-F", `sub_issue_id=${idOf(made.number)}`);
+    } catch (e) {
+      relations.push(`sub-issue: ${String(e?.stderr || e?.message || e).split("\n")[0]}`);
+    }
+    for (const d of deps) {
+      try {
+        g.gh("api", "-X", "POST", `repos/{owner}/{repo}/issues/${made.number}/dependencies/blocked_by`, "-F", `issue_id=${idOf(d)}`);
+      } catch (e) {
+        relations.push(`blocked by #${d}: ${String(e?.stderr || e?.message || e).split("\n")[0]}`);
+      }
+    }
+    if (c.type) {
+      try {
+        g.gh("api", "-X", "PATCH", `repos/{owner}/{repo}/issues/${made.number}`, "-f", `type=${c.type}`);
+      } catch (e) {
+        ignore("a repository without issue types", e);
+      }
+    }
+    if (!/^#{1,6} Children\s*$/m.test(body)) body += "\n\n## Children\n";
+    body += `\n- [ ] #${made.number} ${c.title} <!-- apm:child ${c.key} -->`;
+    g.gh("api", "-X", "PATCH", `repos/{owner}/{repo}/issues/${number}`, "-f", `body=${body}`);
+    out.push({ key: c.key, issue: made.number, state, ...(relations.length ? { relationErrors: relations } : {}) });
+  }
+  return out;
+}
 
 // A GitHub comment holds at most 65,536 characters; longer details are trimmed, the block always stays.
 export const COMMENT_MAX = 65_000;
@@ -37,17 +108,23 @@ const blockedCommentBody = (template, report) => {
   return filled.replace("<!-- apm:blocked -->", `<!-- apm:blocked -->\n${ENGINE_BLOCKED_MARKER}`);
 };
 
-// When the agent is archived after its report is published: always for the read-only and one-shot roles; for the
-// others unless the report hands a question or a failure to someone (the maintainer may want to look at the agent).
-export const ARCHIVE = { verifier: "always", reviewer: "always", lander: "always", implementer: "done", planner: "done", setup: "done" };
+// When the agent is archived after its report is published: always for the read-only and one-shot roles; never for the
+// implementer, whose session stays bound to the issue until it is merged or closed (implementers.mjs); for the others
+// unless the report hands a question or a failure to someone (the maintainer may want to look at the agent).
+export const ARCHIVE = { verifier: "always", reviewer: "always", implementer: "never", planner: "done", setup: "done" };
 export const archiveAfterPublish = (role, status) => (ARCHIVE[role] === "always" ? true : ARCHIVE[role] === "done" ? !["needs-user", "failed"].includes(status) : false);
 
 // The comment body: marker, details, then the block holding `report` (the validated report with its run id); details
-// trimmed so the whole fits in one comment.
+// trimmed so the whole fits in one comment. A planner's plan is the comment's plan: it gets the plan marker, and its
+// ```apm-plan block is kept whole when the details are trimmed.
 export function commentBody(text, report) {
-  const body = reportComment(replaceBlock(text, report));
+  const isPlan = report.role === "planner" && report.status === "planned";
+  const clean = stripReportLinks(report);
+  const body = isPlan ? withPlanMarker(reportComment(replaceBlock(String(text).replace(/^\s*<!-- apm:plan -->[ \t]*\n/, ""), clean))) : reportComment(replaceBlock(text, clean));
   if (body.length <= COMMENT_MAX) return body;
-  const i = body.lastIndexOf("```apm-report");
+  let i = body.lastIndexOf("```apm-report");
+  const plan = isPlan ? body.lastIndexOf("```" + PLAN_FENCE) : -1;
+  if (plan >= 0 && plan < i) i = plan;
   const block = body.slice(i);
   const note = "\n\n… (details trimmed to fit one comment)\n\n";
   return body.slice(0, Math.max(0, COMMENT_MAX - block.length - note.length)) + note + block;
@@ -63,9 +140,18 @@ export async function botGh(config, root = config.root, { token = appToken, make
   return make(root, { env: { ...env, GH_TOKEN: await token(repoSlug(root)) } });
 }
 
+// The html_url in what `gh api -X POST .../comments` printed; null when it printed something else.
+function commentUrl(out) {
+  try {
+    return JSON.parse(out)?.html_url ?? null;
+  } catch {
+    return null;
+  }
+}
+
 // publisher({ config, gh, backends }) -> async (run) -> { published: true, target, comment, verdict, archived }.
 // gh: the gh layer, or an async function returning it (resolved once, on the first report).
-export function makePublisher({ config, gh, backends = {} }) {
+export function makePublisher({ config, gh, backends = {}, store = null }) {
   let ghP = null;
   const ghOf = () => (ghP ??= Promise.resolve(typeof gh === "function" ? gh() : gh));
   return async function publish(run) {
@@ -75,18 +161,45 @@ export function makePublisher({ config, gh, backends = {} }) {
     const body = commentBody(run.delivery?.text || "", { ...report, run: run.run });
     const strict = extractReport(body);
     if (strict.errors.length) throw new Error(`run ${run.run}: the comment would not parse: ${strict.errors.join("; ")}`);
+    const planned = run.role === "planner" && report.status === "planned" ? extractPlan(body, planOptions(config, { issueType: run.issueType })) : null;
+    if (planned && !planned.plan) throw new Error(`run ${run.run}: invalid plan: ${planned.errors.join("; ")}`);
     const target = targetOf(run);
     const out = { published: true, target, comment: null, verdict: null, archived: false };
     if (target) {
       const g = await ghOf();
-      const posted = g.issueItems(target).some((i) => trustedReport(i, config) && extractReport(i.body, { lenient: true }).report?.run === run.run);
-      if (!posted) g.comment(target, body);
+      const posted = g.issueItems(target).find((i) => trustedReport(i, config) && extractReport(i.body, { lenient: true }).report?.run === run.run);
+      // The link a stalled card points at: the comment already there, or the one just posted.
+      out.commentUrl = posted ? posted.url ?? null : commentUrl(g.comment(target, body));
       out.comment = posted ? "already posted" : "posted";
       const issue = run.ref?.issue ?? report.issue;
-      if (BLOCKS.includes(report.status) && ["implementer", "planner", "lander"].includes(run.role) && issue) {
+      if (planned && issue) {
+        try {
+          const i = g.json("api", `repos/{owner}/{repo}/issues/${issue}`);
+          const label = sizeLabel(planned.plan.size, sizesOf(config));
+          if (i?.state === "open" && label && (config.labels || []).some((l) => l.group === "size") && !issueSize(i, config)) {
+            g.setState(issue, sizesOf(config), label);
+            out.size = label;
+          }
+          // A paused issue stays Blocked until `work resume` (work.mjs).
+          if (i?.state === "open" && (i.labels || []).some((l) => (l.name ?? l) === "Blocked") && !pausedWork(store).some((p) => p.issue === issue)) {
+            g.setState(issue, STATES, "PendingPick");
+            out.state = "PendingPick";
+          }
+          if (i?.state === "open" && isSplit(planned.plan, config)) {
+            const state = out.state ?? APPROVED.find((s) => labelsOf(i).includes(s)) ?? "Triage";
+            out.children = fileChildren(g, config, i, issue, planned.plan.children, state);
+          }
+        } catch (e) {
+          out.stateError = String(e?.stderr || e?.message || e).trim().split("\n")[0];
+        }
+      }
+      if (BLOCKS.includes(report.status) && ["implementer", "planner"].includes(run.role) && issue) {
         try {
           const i = g.json("api", `repos/{owner}/{repo}/issues/${issue}`);
           if (i?.state === "open" && !(i.labels || []).some((l) => (l.name ?? l) === "Blocked")) {
+            // The state it had before: answering the report's ask card restores it (asks.mjs).
+            out.priorState = STATES.find((s) => labelsOf(i).includes(s)) ?? null;
+            out.engineBlocked = true;
             g.setState(issue, STATES, "Blocked");
             out.state = "Blocked";
             // Mark the Blocked period the engine opened, so the audit's quota restore can tell it from a
@@ -113,7 +226,7 @@ export function makePublisher({ config, gh, backends = {} }) {
       }
     }
     const backend = backends[run.backend?.kind];
-    if (backend && run.backend?.agentId && run.role === "implementer" && run.sessionPolicy && run.worktreeKey) {
+    if (run.role === "implementer") {
       removeOutbox(run);
     } else if (backend && run.backend?.agentId && archiveAfterPublish(run.role, report.status)) {
       try {

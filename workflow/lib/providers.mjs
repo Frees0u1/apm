@@ -1,8 +1,8 @@
 // Provider adapters: how to run an agent headless, where its skills and agents live, and the quota pool (quotaGroup) an agy model bills to.
 // A provider missing here can still be used by defining `providers.<name>.command` in .github/apm.yml.
-import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { PROVIDER_IDS, providerFor } from "./providers/index.mjs";
 
 const home = () => process.env.HOME || os.homedir();
 const codexHome = () => process.env.CODEX_HOME || path.join(home(), ".codex");
@@ -12,13 +12,14 @@ export const PROVIDERS = {
     // Edits are allowed; other tools follow the user's Claude Code permission settings. Skipping all permission
     // checks is an explicit opt-in in .github/apm.yml (see the template), never a default.
     command: ["claude", "-p", "{prompt}", "--model={model}", "--effort={effort}", "--permission-mode", "acceptEdits"],
-    permissionModes: { "accept-edits": "acceptEdits", auto: "auto", plan: "plan" },
+    permissionModes: providerFor("claude").modes.cli,
+    modeFlag: providerFor("claude").modes.flag,
     // Tiers name models, so models and roles can say how much model a job needs; any value may also be a model id.
     tiers: { light: "haiku", standard: "sonnet", deep: "opus" },
     // Unsized work (no Size label) runs as M: medium effort, not the deepest setting. Size picks the model list,
     // efforts picks the reasoning depth.
     models: { S: "standard", M: ["standard", "deep"], L: "deep", Design: "deep", default: "M" },
-    roles: { verifier: "standard", lander: "light" },
+    roles: { verifier: "standard" },
     efforts: { light: "low", standard: "medium", deep: "high", M: "medium", default: "medium" },
     // Read-only review: the code-review skill inside a session, or headless through the CLI.
     review: {
@@ -51,10 +52,11 @@ export const PROVIDERS = {
     // Antigravity CLI: accept-edits by default (safe); set dispatch.permissionMode: auto in .github/apm.yml for auto mode.
     // Effort is encoded in the model name (e.g. gemini-4-neon-medium); agy rejects --effort alongside a depth-suffixed model.
     command: ["agy", "-p", "{prompt}", "--model={model}", "--mode", "accept-edits"],
-    permissionModes: { "accept-edits": "accept-edits", auto: "auto", plan: "plan" },
+    permissionModes: providerFor("agy").modes.cli,
+    modeFlag: providerFor("agy").modes.flag,
     tiers: { light: "gemini-4-carbon-low", standard: "gemini-4-neon-medium", deep: "gemini-4-neon-high" },
     models: { S: ["standard"], M: ["standard", "deep"], L: ["gemini-4-neon-xhigh", "deep"], default: "M" },
-    roles: { verifier: "standard", reviewer: "standard", planner: "deep", lander: "light", setup: "light" },
+    roles: { verifier: "standard", reviewer: "standard", planner: "deep", setup: "light" },
     efforts: { light: "low", standard: "medium", deep: "high", M: "medium", default: "medium" },
     // agy tracks Gemini and Claude/GPT quotas in separate buckets; address them as agy:gemini and agy:claude-gpt.
     pools: {
@@ -69,7 +71,7 @@ export const PROVIDERS = {
           Design: ["gemini-4-neon-high"],
           default: "M",
         },
-        roles: { verifier: ["gemini-4-neon-medium"], reviewer: ["gemini-4-neon-medium"], planner: ["gemini-4-neon-high"], lander: ["gemini-4-carbon-low"], setup: ["gemini-4-carbon-low"] },
+        roles: { verifier: ["gemini-4-neon-medium"], reviewer: ["gemini-4-neon-medium"], planner: ["gemini-4-neon-high"], setup: ["gemini-4-carbon-low"] },
         efforts: { light: "low", standard: "medium", deep: "high", M: "medium", default: "medium" },
       },
       "claude-gpt": {
@@ -83,7 +85,7 @@ export const PROVIDERS = {
           Design: ["claude-opus-5-5-high"],
           default: "M",
         },
-        roles: { verifier: ["claude-sonnet-5-5-high"], reviewer: ["claude-sonnet-5-5-high"], planner: ["claude-opus-5-5-high"], lander: ["claude-sonnet-5-5-low"], setup: ["claude-sonnet-5-5-low"] },
+        roles: { verifier: ["claude-sonnet-5-5-high"], reviewer: ["claude-sonnet-5-5-high"], planner: ["claude-opus-5-5-high"], setup: ["claude-sonnet-5-5-low"] },
         efforts: { light: "low", standard: "medium", deep: "high", M: "medium", default: "medium" },
       },
     },
@@ -99,13 +101,14 @@ export const PROVIDERS = {
     // CodeBuddy Code (codebuddy|cbc): edits are allowed, other tools follow the user's settings. Skipping all
     // permission checks is an explicit opt-in in .github/apm.yml (--dangerously-skip-permissions), never a default.
     command: ["codebuddy", "-p", "{prompt}", "--model={model}", "--effort={effort}", "--permission-mode", "acceptEdits"],
-    permissionModes: { "accept-edits": "acceptEdits", auto: "auto", plan: "plan" },
+    permissionModes: providerFor("codebuddy").modes.cli,
+    modeFlag: providerFor("codebuddy").modes.flag,
     // Tiers name models, so models and roles can say how much model a job needs; any value may also be a model id.
     tiers: { light: "hy4flash", standard: "hy4std", deep: "deepseek-v4-pro" },
     // Unsized work (no Size label) runs as M: medium effort, not the deepest setting. Size picks the model list,
     // efforts picks the reasoning depth.
     models: { S: "standard", M: ["standard", "deep"], L: "deep", Design: "deep", default: "M" },
-    roles: { verifier: "standard", lander: "light" },
+    roles: { verifier: "standard" },
     efforts: { light: "low", standard: "medium", deep: "high", M: "medium", default: "medium" },
     // Read-only review: the code-review skill inside a session, or headless through the CLI.
     review: {
@@ -131,22 +134,6 @@ export const PROVIDERS = {
     // OpenCode reads skills from ~/.config/opencode/skills and .opencode/skills (it also reads .agents/skills).
     skillsDir: { user: () => path.join(process.env.XDG_CONFIG_HOME || path.join(home(), ".config"), "opencode", "skills"), project: ".opencode/skills" },
   },
-  gemini: {
-    // Gemini CLI (`gemini -p`): edits are auto-approved, other tools follow the user's settings. `--yolo` (approve all
-    // tools) is an explicit opt-in in the profile, never a default.
-    command: ["gemini", "-p", "{prompt}", "--model={model}", "--approval-mode", "auto_edit"],
-    permissionModes: { "accept-edits": "auto_edit", auto: "auto_edit", plan: "plan" },
-    tiers: { light: "gemini-3.5-flash-lite", standard: "gemini-3.8-flash", deep: "gemini-4-neon" },
-    models: { S: "standard", M: ["standard", "deep"], L: "deep", Design: "deep", default: "M" },
-    roles: { verifier: "standard", lander: "light" },
-    // Gemini CLI has no reasoning-effort setting.
-    efforts: {},
-    review: {
-      skill: null,
-      command: ["gemini", "-p", "Review the changes {base}...{head}, only these files: {files}. Focus: {focus}. Read only: no edits, commits or pushes. Start the report with the exact tool you invoked; if it is unavailable, say the review was not done.", "--model={model}", "--approval-mode", "plan"],
-    },
-    skillsDir: { user: () => path.join(home(), ".gemini", "skills"), project: ".gemini/skills" },
-  },
   muse: {
     // Muse Code (`muse exec`): Meta's automation posture — approvals off with the OS sandbox on — and the
     // workspace trusted, without which project skills are skipped. The role's compiled sandbox flags
@@ -159,7 +146,7 @@ export const PROVIDERS = {
     // Unsized work (no Size label) runs as M: medium effort, not the deepest setting. Size picks the model list,
     // efforts picks the reasoning depth.
     models: { S: "standard", M: ["standard", "deep"], L: "deep", Design: "deep", default: "M" },
-    roles: { verifier: "standard", lander: "light" },
+    roles: { verifier: "standard" },
     efforts: { light: "low", standard: "medium", deep: "high", M: "medium", default: "medium" },
     review: {
       skill: null,
@@ -189,11 +176,6 @@ export function roleProviders(config, role = "implementer") {
   if (Array.isArray(fromRoles) && fromRoles.length) return [...fromRoles];
   if (typeof fromRoles === "string" && fromRoles) return [fromRoles];
   if (role === "reviewer" && config.review?.providers?.length) return [...config.review.providers];
-  if (role === "lander") {
-    const impl = config.dispatch?.roles?.implementer;
-    if (Array.isArray(impl) && impl.length) return [...impl];
-    if (typeof impl === "string" && impl) return [impl];
-  }
   if (config.dispatch?.providers?.length) return [...config.dispatch.providers];
   return [config.dispatch?.provider || "claude"];
 }
@@ -235,12 +217,12 @@ export function resolveProvider(config, target) {
   };
 }
 
-// Rewrites the provider's mode flag (--permission-mode for claude, --mode for agy, --approval-mode for gemini) to match dispatch.permissionMode.
+// Rewrites the provider's mode flag (--permission-mode for claude, --mode for agy) to match dispatch.permissionMode.
 export function applyPermissionMode(command, provider, mode) {
   if (!mode || !provider.permissionModes?.[mode]) return [...command];
   const mapped = provider.permissionModes[mode];
   const out = [...command];
-  for (const flagName of ["--permission-mode", "--mode", "--approval-mode"]) {
+  for (const flagName of provider.modeFlag ? [provider.modeFlag] : ["--permission-mode", "--mode"]) {
     const i = out.indexOf(flagName);
     if (i >= 0 && i + 1 < out.length) {
       out[i + 1] = mapped;
@@ -274,52 +256,15 @@ export function expandCommand(template, vars) {
 export const UNSANDBOXED_FLAGS = ["--dangerously-skip-permissions", "--dangerously-bypass-approvals-and-sandbox", "--yolo", "--auto"];
 export const isUnsandboxed = (command = []) => command.some((a) => UNSANDBOXED_FLAGS.includes(a));
 
-const allowFrom = (read, file) => {
-  try {
-    const allow = JSON.parse(read(file) || "{}").permissions?.allow;
-    return Array.isArray(allow) ? allow.filter((rule) => typeof rule === "string") : [];
-  } catch {
-    return [];
-  }
-};
+// A provider's settings files, user then repository then the compiled local file, from its registry adapter. `home`
+// defaults to the user's home directory.
+export const settingsFiles = (id, root, userHome = home()) => providerFor(id).settingsFiles(root, userHome);
 
 // What a headless run with the default (checked or sandboxed) command still cannot do, judged from the provider's own
-// settings files. read(path) -> text | null. Returns the gaps to report; [] when allowed or when the check is unknown.
-// shortcut: a text check of the settings files, not the provider's full permission evaluation; it can miss
-// equivalent rules written differently (wildcards, managed settings), which is why doctor only warns.
-export const HEADLESS_ACCESS = {
-  claude(read, root, local = {}) {
-    const files = [path.join(home(), ".claude", "settings.json"), path.join(root, ".claude", "settings.json"), path.join(root, ".claude", "settings.local.json")];
-    const allow = [...files.flatMap((file) => allowFrom(read, file)), ...(local.permissions?.allow || [])];
-    const has = (re) => allow.some((rule) => re.test(rule));
-    return [
-      ...(has(/^Bash\(git push\b/) || has(/^Bash\(git\b[: ]?\*?\)$/) ? [] : ["`git push` is not allowed (permissions.allow: \"Bash(git push:*)\")"]),
-      ...(has(/^Bash\(gh\b/) ? [] : ["`gh` is not allowed (permissions.allow: \"Bash(gh:*)\")"]),
-    ];
-  },
-  codebuddy(read, root, local = {}) {
-    const files = [path.join(home(), ".codebuddy", "settings.json"), path.join(root, ".codebuddy", "settings.json"), path.join(root, ".codebuddy", "settings.local.json")];
-    const allow = [...files.flatMap((file) => allowFrom(read, file)), ...(local.permissions?.allow || [])];
-    const has = (re) => allow.some((rule) => re.test(rule));
-    return [
-      ...(has(/^Bash\(git push\b/) || has(/^Bash\(git\b[: ]?\*?\)$/) ? [] : ["`git push` is not allowed (permissions.allow: \"Bash(git push:*)\")"]),
-      ...(has(/^Bash\(gh\b/) ? [] : ["`gh` is not allowed (permissions.allow: \"Bash(gh:*)\")"]),
-    ];
-  },
-  codex(read, root, local = {}) {
-    const config = read(path.join(codexHome(), "config.toml")) || "";
-    // The section runs up to the next header line; values such as `writable_roots = [...]` may contain brackets.
-    const section = /^\[sandbox_workspace_write\][ \t]*(?:#.*)?$([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(config)?.[1] ?? "";
-    return (local.networkAccess ?? /^\s*network_access\s*=\s*true\b/m.test(section)) ? [] : ["the workspace-write sandbox has no network, so push and gh fail (networkAccess: true in the local profile, or [sandbox_workspace_write] network_access = true in Codex settings)"];
-  },
-  muse(read, root, local = {}) {
-    // Muse's sandbox fails at the OS level, before any approval or broker decision. In-worktree git and gh
-    // work through it, but writes outside the worktree (the APM state directory, the local profiles) are refused,
-    // so an agent-run `apm-flow` command that writes state fails instead of asking the broker.
-    if (local.disableSandbox) return [];
-    return [
-      ...(local.sandboxNetwork === "restricted" ? ["the sandbox network is restricted, so `gh` and `git push` fail (sandboxNetwork: \"enabled\" in the local profile)"] : []),
-      "the sandbox keeps the filesystem outside the worktree read-only, so APM state writes (~/.local/state/apm) and other outside-worktree writes fail (disableSandbox: true in the local profile; never a kit default)",
-    ];
-  },
-};
+// settings files, by each adapter's `headlessGaps`. read(path) -> text | null. Returns the gaps to report; [] when
+// allowed. Only the providers whose adapter has one are here. It can miss equivalent rules written differently
+// (wildcards, managed settings), which is why doctor only warns.
+export const HEADLESS_ACCESS = Object.fromEntries(
+  PROVIDER_IDS.filter((id) => providerFor(id).headlessGaps).map((id) => [id, (read, root, local) => providerFor(id).headlessGaps(read, root, local, { home: home(), codexHome: codexHome() })]),
+);
+

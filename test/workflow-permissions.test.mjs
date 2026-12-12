@@ -63,8 +63,9 @@ test("local provider profiles are shared by worktrees and isolated from other cl
   assert.deepEqual(JSON.parse(fs.readFileSync(agy)).roles.implementer.allow, []);
   // The example is compiled from the implement policy, not a hand-written file: its git, gh and apm-flow commands.
   const claude = JSON.parse(fs.readFileSync(apm(other, "init", "claude", "--example")));
-  for (const rule of ["Bash(git push:*)", "Bash(gh pr create:*)", "Bash(npm test:*)", "Bash(apm-flow pr-label:*)"]) assert.ok(claude.permissions.allow.includes(rule), rule);
+  for (const rule of ["Bash(git push:*)", "Bash(gh pr create:*)", "Bash(apm-flow pr-label:*)"]) assert.ok(claude.permissions.allow.includes(rule), rule);
   assert.ok(!claude.permissions.allow.includes("Bash(gh pr merge:*)"));
+  assert.ok(claude.permissions.allow.includes("Bash(npm test:*)"), "the implement policy includes test");
   assert.equal(JSON.parse(fs.readFileSync(apm(repo, "init", "codex", "--example"))).networkAccess, true);
   // Muse's example profile is compiled from the implement policy too: network on, sandbox off (its .git is read-only).
   assert.deepEqual(JSON.parse(fs.readFileSync(apm(other, "init", "muse", "--example"))), { sandboxNetwork: "enabled", disableSandbox: true });
@@ -80,10 +81,10 @@ test("local provider profiles are shared by worktrees and isolated from other cl
   const impl = render("implementer");
   assert.equal(impl.status, 0, impl.stderr);
   const active = JSON.parse(fs.readFileSync(impl.stdout.trim())).permissions;
-  assert.ok(active.allow.includes("command(npm test)"));
+  assert.ok(active.allow.includes("command(npm test)"), "the implement policy includes test");
   assert.ok(active.allow.includes("command(npm run apm-local-test)"));
   assert.ok(active.deny.includes("command(git push)"));
-  for (const role of ["lander", "verifier", "reviewer", "planner"]) {
+  for (const role of ["verifier", "reviewer", "planner"]) {
     const run = render(role);
     assert.equal(run.status, 0, run.stderr);
     assert.ok(!JSON.parse(fs.readFileSync(run.stdout.trim())).permissions.allow.includes("command(npm run apm-local-test)"));

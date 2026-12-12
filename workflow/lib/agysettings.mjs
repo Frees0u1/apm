@@ -1,4 +1,4 @@
-// Permission rules for headless Antigravity CLI (agy) runs (issue #58).
+// Permission rules for headless Antigravity CLI (agy) runs.
 // `agy -p` cannot prompt, so every tool that needs a permission is denied unless a rule allows it. The rules are the
 // kit's, generated from the role policies and the command manifest (policy.mjs agyKitSpec); a repository's
 // .github/apm/agy-settings.json only adds to them: its own groups (for example its test commands) and the groups each
@@ -17,14 +17,15 @@ import { primaryRoot } from "./config.mjs";
 import { AGY_LOCAL_ROLES, readPermissions } from "./permissions.mjs";
 import { apmFlowCommand } from "./broker.mjs";
 import { allows, lookup } from "./manifest.mjs";
-import { agyKitSpec } from "./policy.mjs";
+import { agyKitSpec, POLICY_ROLES } from "./policy.mjs";
 import { PROVIDERS } from "./providers.mjs";
+import agy from "./providers/agy.mjs";
 import { stateDir } from "./state.mjs";
 
 export const AGY_SETTINGS_PATH = ".github/apm/agy-settings.json";
 const PLACEHOLDERS = ["repo", "worktree", "state", "skills", "gitdir", "gitcommon", "test", "setup", "deploy"];
 // Every role an agy run can have: a file without one would stop that run only once it starts.
-export const AGY_ROLES = ["implementer", "lander", "verifier", "reviewer", "planner"];
+export const AGY_ROLES = POLICY_ROLES;
 
 // The repository's additions when it has the file, else the kit's rules alone. { file, source: "repository" } or
 // { file: null, source: "kit", text } (the kit's rules are generated, not a file).
@@ -196,10 +197,11 @@ export function gitDirs(cwd) {
 export function placeholderValues(config, cwd) {
   const root = primaryRoot(fs.existsSync(cwd) ? cwd : config.root || process.cwd());
   // The user skills directory, where agy's apm-verifier and the other skills are installed (as in skills.mjs).
-  const own = config.providers?.agy?.skillsDir?.user;
+  const own = config.providers?.[agy.id]?.skillsDir?.user;
   const home = process.env.HOME || os.homedir();
-  const skills = typeof own === "string" && own ? (own === "~" || own.startsWith("~/") ? path.join(home, own.slice(2)) : path.resolve(root, own)) : PROVIDERS.agy.skillsDir.user();
+  const skills = typeof own === "string" && own ? (own === "~" || own.startsWith("~/") ? path.join(home, own.slice(2)) : path.resolve(root, own)) : PROVIDERS[agy.id].skillsDir.user();
   return {
+    home,
     repo: realPath(root),
     worktree: realPath(cwd),
     state: realPath(stateDir(root)),
@@ -279,7 +281,7 @@ export function withSettings(args, file) {
 }
 
 // An agy run: the built-in provider, or another name whose command starts agy.
-export const isAgy = (provider) => provider?.name === "agy" || (typeof provider?.command?.[0] === "string" && path.basename(provider.command[0]) === "agy");
+export const isAgy = (provider) => provider?.name === agy.id || (typeof provider?.command?.[0] === "string" && path.basename(provider.command[0]) === agy.settingsBinary);
 
 // The agy settings file for a role's run, or null for another provider.
 export const settingsFor = (config, provider, role, cwd) => (isAgy(provider) ? writeRoleSettings(config, role, cwd) : null);

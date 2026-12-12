@@ -1,20 +1,23 @@
-// Preflight (docs/architecture-v2/03 section 3.6, spec: workflow/spec/permissions.md): the checks the engine and
+// Preflight (spec: workflow/spec/permissions.md): the checks the engine and
 // `apm-flow doctor` run before work starts, cached in the state directory (preflight.json) so the engine can ask on
 // every start-up without paying for them each time.
-//   preflight.identity  who agents write to GitHub as (doctor's identity checks, one line) (#119)
+//   preflight.identity  who agents write to GitHub as (doctor's identity checks, one line)
 //   paseo.version       the Paseo CLI is at least paseo-plugin.json requirements.paseo
 //   hooks.paths         every hook command in the providers' settings names a file that exists (a stale plugin path)
 //   policies            every role's policy compiles for every participating provider
-//   engine              engine.json is fresh (a crashed engine is not restarted by Paseo, spike S1)
+//   engine              engine.json is fresh (a crashed engine is not restarted by Paseo)
 // Each check is { id, ok, level, detail, fix } as doctor.mjs makes them.
 import fs from "node:fs";
+import { ignore } from "../../shared/ignore.mjs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { atLeast, check, identityChecks, parseVersion } from "./doctor.mjs";
 import { engineStale, readHealth } from "./engine/tick.mjs";
 import { COMPILED_PROVIDERS, policyProblems } from "./policy.mjs";
-import { allParticipatingProviders } from "./providers.mjs";
+import { allParticipatingProviders, settingsFiles } from "./providers.mjs";
+import { capabilityGaps, providerFor, SETTINGS_PROVIDERS } from "./providers/index.mjs";
+import { describeOrphan, findOrphans, snapshotProblem } from "./orphans.mjs";
 import { readJson, writeJson } from "./state.mjs";
 
 export const PREFLIGHT = "preflight.json";
@@ -38,7 +41,7 @@ export function paseoVersionCheck(run, want = paseoRequirement()) {
 
 // The settings files whose hooks run commands: Claude Code and CodeBuddy Code, user and repository scope.
 export function hookSettingsFiles(root, home = process.env.HOME || os.homedir()) {
-  return ["claude", "codebuddy"].flatMap((p) => [path.join(home, `.${p}`, "settings.json"), path.join(root, `.${p}`, "settings.json"), path.join(root, `.${p}`, "settings.local.json")]);
+  return SETTINGS_PROVIDERS.flatMap((p) => settingsFiles(p, root, home));
 }
 
 // The files a hook command names: absolute or ~ paths, and relative paths of a script (.mjs, .js, .sh ...).
@@ -74,11 +77,51 @@ export function hooksCheck(stale) {
   return check("hooks.paths", false, list.join("; "), `edit or remove those hooks; for APM's own overseer guard run apm-flow hooks install --provider claude (it rewrites the path)`);
 }
 
-export function policiesCheck(config, root) {
-  const providers = allParticipatingProviders(config).filter((p) => COMPILED_PROVIDERS.includes(p));
-  const vars = { repo: root, worktree: root, state: root, skills: root, gitdir: "", gitcommon: path.join(root, ".git"), test: config.commands?.test || "", setup: config.commands?.setup || "" };
-  const problems = policyProblems(config, providers, vars);
-  return check("policies", !problems.length, problems.length ? problems.join("; ") : `every role compiles for ${providers.join(", ") || "no provider"}`, "fix permissions.policies in your local profile (apm-flow profile set; workflow/spec/permissions.md)");
+// Compiled against a sample worktree of each backend (Paseo's and the local one), so a deny rule that covers where
+// worktrees really live fails here, not only one that covers the repository root.
+export function policiesCheck(config, root, home = process.env.HOME || os.homedir()) {
+  const participating = allParticipatingProviders(config);
+  const providers = participating.filter((p) => COMPILED_PROVIDERS.includes(p));
+  const brokerOnly = participating.filter((p) => !COMPILED_PROVIDERS.includes(p));
+  const samples = [path.join(home, ".paseo", "worktrees", "x", "agent-issue-0"), path.resolve(root, config.worktreeDir || ".worktrees", "issue-0")];
+  const problems = [
+    ...new Set(
+      samples.flatMap((worktree) =>
+        policyProblems(config, providers, { repo: root, worktree, state: root, skills: root, gitdir: "", gitcommon: path.join(root, ".git"), test: config.commands?.test || "", setup: config.commands?.setup || "", home }),
+      ),
+    ),
+  ];
+  return check("policies", !problems.length, problems.length ? problems.join("; ") : `every role compiles for ${providers.join(", ") || "no provider"}${brokerOnly.length ? `; no compiler, broker-only: ${brokerOnly.join(", ")}` : ""}`, "fix permissions.policies in your local profile (apm-flow profile set; workflow/spec/permissions.md)");
+}
+
+// provider.capabilities: each participating provider's capabilities the registry does not list as supported (a provider
+// with no compiler is broker-only), so a provider's gap is named, not skipped (providers/index.mjs).
+export function providerCapabilitiesCheck(config) {
+  const providers = allParticipatingProviders(config);
+  const gaps = providers.flatMap((p) => {
+    const g = Object.entries(capabilityGaps(p));
+    if (providerFor(p) === null) return [`${p}: not a built-in provider; the broker alone enforces its rules`];
+    return g.length ? [`${p}: ${g.map(([k, v]) => `${k} ${v}`).join(", ")}${providerFor(p).capabilities.rules === "supported" ? "" : " (no compiled profile)"}`] : [];
+  });
+  return check("provider.capabilities", !gaps.length, gaps.length ? gaps.join("; ") : `${providers.join(", ") || "no provider"}: no capability gaps`, "the broker alone enforces each gap named (workflow/spec/permissions.md, Providers); nothing to fix unless you need provider-side rules there", "warn");
+}
+
+export const GITHUB_RATE_LIMIT_WARN = 500;
+
+export function githubRateLimitCheck(dir, now = Date.now(), threshold = GITHUB_RATE_LIMIT_WARN) {
+  const h = readHealth(dir);
+  const backoff = h?.rateLimitBackoff;
+  if (backoff?.until && Date.parse(backoff.until) > now) {
+    return check("github.quota", false, `rate limited until ${backoff.until}`, "wait for the GitHub GraphQL window to reset, or switch identity to app (apm-flow identity guide)", "warn");
+  }
+  const rl = h?.rateLimit;
+  if (!rl || typeof rl.remaining !== "number") return null;
+  const who = rl.identity ? ` (${rl.identity})` : "";
+  const reset = rl.resetAt ? `, resets ${rl.resetAt}` : "";
+  if (rl.remaining < threshold) {
+    return check("github.quota", false, `GraphQL budget low: ${rl.remaining}/${rl.limit}${who}${reset}`, "reduce polling or wait for the GitHub GraphQL window to reset", "warn");
+  }
+  return check("github.quota", true, `${rl.remaining}/${rl.limit} GraphQL${who}${reset}`);
 }
 
 export function engineCheck(dir, now = Date.now()) {
@@ -88,17 +131,38 @@ export function engineCheck(dir, now = Date.now()) {
   return check("engine", false, `engine.json is stale: last tick ${h.lastTick} on ${h.host}${h.error ? ` (${h.error})` : ""}; Paseo does not restart a crashed plugin`, "paseo plugin reload apm");
 }
 
+// What APM made on this machine that no open issue, running run or live request claims (orphans.mjs). Without an engine
+// snapshot nothing is known about open issues, so the check passes.
+export function orphansCheck(config, dir, run, opts = {}) {
+  let found;
+  try {
+    found = findOrphans({ config, dir, run, ...opts });
+  } catch (e) {
+    return check("orphans", false, `could not look for orphans: ${String(e.message).split("\n")[0]}`, "apm-flow cleanup --orphans after fixing the error", "warn");
+  }
+  if (!found) return check("orphans", true, `not checked: ${snapshotProblem(dir, opts.now)}`);
+  const { orphans, notApm, kept, unavailable } = found;
+  const note = [notApm.length ? `${notApm.length} not APM's, left alone` : null, unavailable.length ? `${unavailable.join(", ")} could not be listed` : null].filter(Boolean).join("; ");
+  if (!orphans.length && !kept.length) return check("orphans", true, `nothing APM made is unclaimed${note ? ` (${note})` : ""}`);
+  const lines = [...orphans.map(describeOrphan), ...kept.map((l) => `#${l.issue}: ${l.what} (${l.why})`)];
+  const detail = `${lines.slice(0, 5).join("; ")}${lines.length > 5 ? `; and ${lines.length - 5} more` : ""}${note ? ` (${note})` : ""}`;
+  return check("orphans", false, detail, "apm-flow cleanup --orphans removes them and keeps anything with uncommitted or unpushed work; review a kept one by hand", "warn");
+}
+
 // The checks, run now. probe: doctor's probe ({ run, exists, read?, which, ... }).
 export function preflightChecks({ config, root = config.root, dir, probe, now = Date.now(), home } = {}) {
   const read = probe.read || ((f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : null));
   const ident = identityChecks(config, probe, { offline: true, root });
   const bad = ident.filter((r) => !r.ok && r.level === "error");
+  const rlCheck = githubRateLimitCheck(dir, now);
   return [
     check("preflight.identity", !bad.length, bad.length ? bad.map((r) => r.detail).join("; ") : `identity ${config.identity}`, bad[0]?.fix ?? null),
     paseoVersionCheck(probe.run),
     hooksCheck(staleHooks(hookSettingsFiles(root, home), read, probe.exists, root)),
-    policiesCheck(config, root),
+    policiesCheck(config, root, home),
     engineCheck(dir, now),
+    orphansCheck(config, dir, probe.run, { now }),
+    ...(rlCheck ? [rlCheck] : []),
   ];
 }
 
@@ -114,8 +178,8 @@ export function preflight(opts) {
   try {
     fs.mkdirSync(dir, { recursive: true });
     writeJson(file, out);
-  } catch {
-    // a read-only state directory only loses the cache
+  } catch (e) {
+    ignore("a read-only state directory only loses the cache", e);
   }
   return { ...out, cached: false };
 }

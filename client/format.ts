@@ -48,17 +48,38 @@ export function errorText(message: string): string {
     .trim() || message;
 }
 
-// The stage chip: what the PR waits on (To review) or what is being done (Working). Pending merge needs none, unless
-// an approved PR is queued behind another landing ("Queued: <reason>", from the merge lock).
+// The stage chip: what the PR waits on (To review) or what is being done (Working). Pending merge needs none: the
+// engine merges an approved head (the progress line says where it stands).
 // In Working the chip says what an agent is doing, so only for a PR in the workflow, and an unlabeled PR is only
 // marked when it is a draft. A blocked PR waits on the maintainer, not on an agent.
-export const stageOf = (pr: Pick<Pr, "column" | "draft" | "state" | "blocked" | "queued">): string | null =>
+export const stageOf = (pr: Pick<Pr, "column" | "draft" | "state" | "blocked">): string | null =>
   pr.column === "review" ? (pr.draft ? "Design review" : "Code review")
-  : pr.column === "merge" ? (pr.queued ? `Queued: ${pr.queued}` : null)
   : pr.column !== "working" ? null
   : pr.blocked ? "Waiting on maintainer"
   : !pr.state ? (pr.draft ? "Draft" : null)
   : pr.draft ? "Designing" : "Coding";
+
+// The Reviews list: sections in reading order, each holding the PR columns it shows (docs/design.md 2.3). Empty
+// sections are left out, and PRs keep their column order within a section, then their input order.
+export const REVIEW_SECTIONS = [
+  { key: "waits", title: "To review", columns: ["review"] },
+  { key: "revising", title: "Agents revising", columns: ["revise", "working"] },
+  { key: "merging", title: "Merging", columns: ["merge"] },
+] as const satisfies readonly { key: string; title: string; columns: readonly Pr["column"][] }[];
+
+export function reviewSections<T extends Pick<Pr, "column">>(prs: readonly T[]): { key: string; title: string; items: T[] }[] {
+  return REVIEW_SECTIONS
+    .map((s) => ({ key: s.key, title: s.title, items: s.columns.flatMap((col) => prs.filter((p) => p.column === col)) }))
+    .filter((s) => s.items.length > 0);
+}
+
+// The Reviews tab badge: the PRs to review plus the Needs you cards. A "PR to approve" card for a PR already in the
+// To review count adds nothing, whatever its kind; the repository name compares without case.
+export function reviewBadge(toReview: readonly { repo: string; number: number }[], cards: readonly { repo: string; pr?: number }[]): number {
+  const key = (repo: string, n: number) => `${repo.toLowerCase()}#${n}`;
+  const listed = new Set(toReview.map((p) => key(p.repo, p.number)));
+  return listed.size + cards.filter((x) => !(x.pr !== undefined && listed.has(key(x.repo, x.pr)))).length;
+}
 
 export type ApprovalConfirm = {
   warning: boolean;

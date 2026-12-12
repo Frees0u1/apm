@@ -1,13 +1,13 @@
-// The command manifest (docs/architecture-v2/03 section 3.6, spec: workflow/spec/permissions.md). Every apm-flow
+// The command manifest (spec: workflow/spec/permissions.md). Every apm-flow
 // command declares the capabilities it needs and the roles that may call it. A sub-command entry overrides its
 // command's entry; a sub-command without its own entry takes the command's. roles: [] means only the maintainer runs
 // it (by hand or from the board). The policy compiler (policy.mjs) and the permission broker (broker.mjs) read this
 // table, so no permission template lists apm-flow commands by hand. test/workflow-manifest.test.mjs fails when a
 // command of bin/apm-flow.mjs has no entry, or when a role's policy lacks a capability its commands need.
 
-const WORKERS = ["implementer", "lander", "verifier", "reviewer", "planner", "setup"];
+const WORKERS = ["implementer", "verifier", "reviewer", "planner", "setup"];
 const ALL = [...WORKERS, "overseer"];
-const WRITERS = ["implementer", "lander", "setup"];
+const WRITERS = ["implementer", "setup"];
 const OVERSEER = ["overseer"];
 const NONE = [];
 
@@ -34,6 +34,8 @@ export const MANIFEST = {
   migrate: admin,
   model: read,
   doctor: e(["read", "gh-read"], ALL),
+  // Removes worktrees, branches, folders and Paseo items: only the maintainer runs it.
+  cleanup: admin,
   permissions: e(["read"], ALL, { init: admin, grant: admin, revoke: admin, run: admin, explain: read, replay: read }),
   skills: e(["admin"], NONE, { list: read }),
   labels: e(["admin", "gh-write"], NONE, { check: e(["read", "gh-read"], ALL) }),
@@ -46,23 +48,33 @@ export const MANIFEST = {
   pool: e(["read", "gh-read"], ALL),
   promote: e(["gh-write"], OVERSEER),
   hold: e(["state"], OVERSEER, { list: read, ls: read }),
-  overseer: e(["state"], OVERSEER, { start: e(["state", "gh-read"], OVERSEER), checkpoint: read, status: read }),
+  // The overseer may pause one piece of work; only a maintainer resumes or closes it (engine/work.mjs).
+  work: e(["state"], OVERSEER, { resume: admin, close: admin }),
+  overseer: e(["state"], OVERSEER, { start: e(["state", "gh-read"], OVERSEER), checkpoint: read, status: read, watch: read, say: e(["state"], OVERSEER) }),
   start: e(["state"], OVERSEER),
+  // The maintainer's instruction to the bound implementer, through the engine's inbox. The command itself refuses any
+  // caller that is not the overseer session or a maintainer's own gh login (workflow/lib/engine/relay.mjs).
+  say: e(["state", "gh-write"], OVERSEER),
   admit: read,
-  decide: e(["state"], OVERSEER, { list: read }),
-  engine: e(["read"], ALL, { tick: e(["state", "gh-read"], OVERSEER), ack: e(["state"], OVERSEER), cancel: admin, retry: admin, permission: admin }),
-  "merge-lock": e(["read"], ALL, { acquire: e(["state"], ["lander"]), release: e(["state"], ["lander"]) }),
+  decide: e(["state"], OVERSEER, { list: read, show: read, recommend: e(["state"], OVERSEER) }),
+  engine: e(["read"], ALL, { tick: e(["state", "gh-read"], OVERSEER), ack: e(["state"], OVERSEER), cancel: admin, retry: admin, handoff: admin, permission: admin }),
+  // The engine merges; by hand only the maintainer (Tier 0 denies it to every agent).
+  merge: e(["gh-read", "gh-write"], NONE),
   "pr-label": e(["gh-write"], [...WRITERS, "overseer"]),
   "issue-state": e(["gh-write"], [...WRITERS, "overseer"]),
   // Screenshots to the pr-assets branch (the design draft's Before/After images); no shell script of the agent's own.
   "pr-assets": e(["push"], ["implementer"]),
-  verdict: e(["gh-write"], ["lander", "overseer"]),
-  ci: e(["read", "gh-read"], ALL),
+  // The maintainer sets up the repository webhook as themselves: it needs hook admin rights the bot App has none of.
+  webhook: e(["gh-write"], NONE, { secret: read, status: e(["gh-read"], NONE) }),
+  verdict: e(["gh-write"], OVERSEER),
+  // Maintainers wait on CI by hand; in-flow agents read `gh pr checks` instead and never run this.
+  ci: e(["read", "gh-read"], NONE),
   audit: e(["gh-write"], OVERSEER),
   // Workers never post their own report: the engine collects and publishes it. `report` alone is the scheduled notice.
   report: e(["state", "gh-read"], NONE, { parse: read, template: read }),
   quota: e(["read"], ALL, { set: admin }),
-  review: e(["read", "gh-read"], ALL, { plan: e(["read", "gh-read"], ["implementer", "lander"]) }),
+  corrections: e(["read", "gh-read"], ALL),
+  review: e(["read", "gh-read"], ALL, { plan: e(["read", "gh-read"], ["implementer"]) }),
   "agy-settings": e(["state"], NONE),
   state: read,
   stats: read,

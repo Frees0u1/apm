@@ -8,7 +8,7 @@ import {
   acceptDesign, agentStats, apmSettings, apmView, approvePr, boardChanges, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
   configExplain, configGet, decideRpc, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, overseerStart, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
-  profileUse, providerPause, runCancel, runGet, runRetry, runsFeed, runtimeExtend, runtimeFeed, runtimeRelease, startWork, webhookStatus,
+  profileUse, providerPause, runCancel, runGet, runHandoff, runRetry, runsFeed, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workPause, workResume, webhookNewSecret, webhookStatus,
 } from "./shared/contracts";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
@@ -22,7 +22,8 @@ import { createStats, primaryOf, readRepoRegistry, runBundled } from "./server/s
 import { createEngineHost, LIVE_SNAPSHOT_MAX_AGE_SEC, runCli, runEngineBroker, runEngineTick } from "./server/engine-host";
 import { createApm, type Part } from "./server/apm";
 import { connectBoard } from "./server/paseo-connection";
-import { createWebhook } from "./server/webhook";
+import { createWebhook, newWebhookSecret } from "./server/webhook";
+import { createNotices } from "./server/notices";
 
 const run = promisify(execFile);
 const cache = join(homedir(), ".cache", "apm");
@@ -85,15 +86,14 @@ export default function contribute(server: PluginServerContext) {
     workflow: async (repo) => (await repoWorkflow(repo)).workflow,
     formats: formatsOf,
     notify: (n) => server.notifications.send(n),
-    scratch: async (id) => {
-      const dir = join(cache, "requests", id);
+    scratch: async () => {
+      // One directory for every request agent: Paseo registers a project per directory an agent starts in, so a
+      // directory per request would add a project per request.
+      const dir = join(cache, "requests");
       await mkdir(dir, { recursive: true });
       return dir;
     },
-    discard: async (id) => {
-      await rm(join(cache, "requests", id), { recursive: true, force: true });
-      await rm(join(cache, "request-images", id), { recursive: true, force: true });
-    },
+    discard: (id) => rm(join(cache, "request-images", id), { recursive: true, force: true }),
     saveImages: (id, images) => saveImages(join(cache, "request-images", id), images),
     loadImages: (id) => loadImages(join(cache, "request-images", id)),
     dropImages: (id) => rm(join(cache, "request-images", id), { recursive: true, force: true }),
@@ -106,37 +106,52 @@ export default function contribute(server: PluginServerContext) {
   // (the server context has no PaseoApi, spike S1).
   let connection: ReturnType<typeof connectBoard> | null = null;
   const paseoApi = async () => (await (connection ??= connectBoard().catch((e) => { connection = null; throw e; }))).api;
-  let webhookLive = () => false;
+  let webhookLive = (_repo: string) => false;
   const engines = createEngineHost({
     repos: async () => (await readSettings()).repos,
     checkoutOf: async (repo) => stats.checkout(await paseoApi(), repo),
     tick: (checkout, opts) => runEngineTick(checkout, null, opts),
     broker: (checkout) => runEngineBroker(checkout, null),
-    snapshotMaxAgeSec: () => (webhookLive() ? LIVE_SNAPSHOT_MAX_AGE_SEC : 0),
+    snapshotMaxAgeSec: (repo) => (webhookLive(repo) ? LIVE_SNAPSHOT_MAX_AGE_SEC : 0),
     setTimer: (fn, ms) => setTimeout(fn, ms),
     clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
     now: Date.now,
     log: (m) => console.warn(m),
   });
   void engines.start();
-  // GitHub webhooks: a delivery for a board repository nudges only that repository's engine (forcing a fresh snapshot)
-  // and tells every open board to refetch. While listening, routine 30 s ticks reuse the cached snapshot up to 10 min.
-  const watchers = new Set<(event: { version: number; live: boolean }) => void>();
+  // GitHub webhooks: a burst of deliveries for a board repository nudges only that repository's engine (forcing a
+  // fresh snapshot) and tells every open board to refetch the lists those events can change. While listening, a repository
+  // that has had a verified delivery gets routine 30 s ticks that reuse the cached snapshot up to 2 min.
+  type BoardChange = { version: number; live: boolean; repo: string | null; events: string[] };
+  const watchers = new Set<(event: BoardChange) => void>();
   let version = 0;
+  // Opt-in push notifications (docs/board.md): each burst triggers one fresh read, compared with the last.
+  const notifyOn = async () => webhook.status().listening && (await readSettings()).webhook.notify;
+  const notices = createNotices({
+    enabled: notifyOn,
+    read: board.noticeSnapshot,
+    merged: board.prMerged,
+    notify: (n) => server.notifications.send(n),
+    log: (m) => console.warn(m),
+  });
   const webhook = createWebhook({
     settings: readSettings,
-    onChange: (repo) => {
+    onChange: (repo, events) => {
       version++;
+      void notices.onChange(repo).catch((e) => console.warn(`notices ${repo}: ${(e as Error).message}`));
       engines.nudge(repo, { refreshGithub: true });
-      for (const fn of watchers) fn({ version, live: true });
+      // Read live at fire time: the listener may have stopped inside the coalescing window, and a stuck live flag
+      // would slow the board to 10-minute polling with no deliveries coming.
+      for (const fn of watchers) fn({ version, live: webhook.status().listening, repo, events });
     },
     now: Date.now,
     log: (m) => console.warn(m),
   });
-  webhookLive = () => webhook.status().listening;
+  webhookLive = (repo) => webhook.liveFor(repo);
   void webhook.apply();
-  const stopSettings = settingsStore.subscribe(() => void webhook.apply().then(() => {
-    for (const fn of watchers) fn({ version, live: webhook.status().listening });
+  const stopSettings = settingsStore.subscribe(() => void webhook.apply().then(async () => {
+    if (!(await notifyOn())) notices.clear();
+    for (const fn of watchers) fn({ version, live: webhook.status().listening, repo: null, events: [] });
   }));
   // The APM status panel (docs/architecture-v2/06): reads and writes through the bundled apm-flow in the checkout.
   const apm = createApm({
@@ -166,9 +181,13 @@ export default function contribute(server: PluginServerContext) {
   server.handle(permissionRespond, ({ repo, run, request, answer }) => apm.permission(repo, run, request, answer));
   server.handle(runRetry, ({ repo, run }) => apm.retry(repo, run));
   server.handle(runCancel, ({ repo, run }) => apm.cancel(repo, run));
+  server.handle(runHandoff, ({ repo, run, to }) => apm.handoff(repo, run, to));
   server.handle(providerPause, ({ repo, provider, pause, now, reason, restartStopped, dropRuns }) => apm.pause(repo, { provider, pause, now, reason, restartStopped, dropRuns }));
   server.handle(engineTickNow, ({ repo }) => apm.tickNow(repo));
   server.handle(startWork, ({ repo, issue }) => apm.startWork(repo, issue));
+  server.handle(workPause, ({ repo, issue, reason }) => apm.pauseWork(repo, issue, reason));
+  server.handle(workResume, ({ repo, issue }) => apm.resumeWork(repo, issue));
+  server.handle(workClose, ({ repo, issue, reason }) => apm.closeWork(repo, issue, reason));
   server.handle(overseerStart, ({ repo }) => apm.startOverseer(repo));
   server.handle(runtimeRelease, ({ repo, id }) => apm.release(repo, id));
   server.handle(runtimeExtend, ({ repo, id, for: f }) => apm.extend(repo, id, f));
@@ -224,12 +243,13 @@ export default function contribute(server: PluginServerContext) {
     intake.subscribe(paseo, (requests) => void push({ requests }).catch(() => {}), signal);
   });
   server.handle(boardChanges, (_input, { push, signal }) => {
-    const send = (event: { version: number; live: boolean }) => void push(event).catch(() => {});
+    const send = (event: BoardChange) => void push(event).catch(() => {});
     watchers.add(send);
     signal.addEventListener("abort", () => watchers.delete(send), { once: true });
-    send({ version, live: webhook.status().listening });
+    send({ version, live: webhook.status().listening, repo: null, events: [] });
   });
   server.handle(webhookStatus, () => webhook.status());
+  server.handle(webhookNewSecret, () => ({ secret: newWebhookSecret() }));
   server.handle(refreshRequests, async (_input, { paseo }) => {
     await intake.refresh(paseo);
     return { ok: true as const };
@@ -297,7 +317,7 @@ export default function contribute(server: PluginServerContext) {
     stopClose();
     stopPermission();
     engines.stop();
-    stopSettings();
+    void stopSettings();
     void webhook.stop();
     void connection?.then((c) => c.close(), () => {});
   };

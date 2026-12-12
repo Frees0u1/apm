@@ -1,11 +1,11 @@
-// Images with a New request (issue #57, docs/design.md 6.3): web and Electron only, through the browser's own file
+// Images with a New request (docs/design.md 6.3): web and Electron only, through the browser's own file
 // picker, paste and drop. The plugin SDK has no image picker or clipboard images on iOS/Android, so nothing shows there.
 // The images go only to the drafting agent; nothing is uploaded to GitHub.
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { createElement, useRef, useState, type ReactNode } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { createElement, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { Platform, View } from "react-native";
 import { IMAGE_TYPES, imageProblem, imageTypeOf, MAX_IMAGES, type RequestImage } from "../shared/contracts";
-import { useUi } from "./kit";
+import { useUi, Press } from "./kit";
 
 export const canAttach = Platform.OS === "web";
 
@@ -14,7 +14,8 @@ type FileListLike = ArrayLike<WebFile>;
 type Transfer = { files: FileListLike; types: ArrayLike<string>; dropEffect: string };
 type DragEvt = { preventDefault(): void; dataTransfer: Transfer | null };
 type PasteEvt = { preventDefault(): void; clipboardData: { files: FileListLike; types: ArrayLike<string> } | null };
-const div = (props: Record<string, unknown>, children: ReactNode) => createElement("div", props as never, children);
+// The element for JSX: handlers that touch a ref are passed as props, which the refs rule accepts, unlike a call argument.
+const Div = "div" as unknown as ComponentType<Record<string, unknown>>;
 
 function readFile(file: WebFile): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -57,10 +58,10 @@ export function ImageTarget(p: { onFiles(files: FileListLike): void; children: R
   const depth = useRef(0);
   if (!canAttach) return <>{p.children}</>;
   const hasFiles = (e: DragEvt) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
-  return div(
-    {
-      style: { display: "flex", flexDirection: "column", borderRadius: 12, outline: over ? `2px dashed ${c.foregroundMuted}` : "none", outlineOffset: 2 },
-      onPaste: (e: PasteEvt) => {
+  return (
+    <Div
+      style={{ display: "flex", flexDirection: "column", borderRadius: 12, outline: over ? `2px dashed ${c.foregroundMuted}` : "none", outlineOffset: 2 }}
+      onPaste={(e: PasteEvt) => {
         const data = e.clipboardData;
         // Copied from a page or a document (rich text): paste the text. A file copied in Finder or Explorer also
         // carries its name as plain text; then the file is meant.
@@ -68,28 +69,29 @@ export function ImageTarget(p: { onFiles(files: FileListLike): void; children: R
         e.preventDefault();
         // Copied now: the event's DataTransfer is locked once this handler returns.
         p.onFiles(Array.from(data.files));
-      },
+      }}
       // Enter/leave fire at every child boundary, so count depth.
-      onDragEnter: (e: DragEvt) => { if (hasFiles(e)) { depth.current++; setOver(true); } },
-      onDragOver: (e: DragEvt) => {
+      onDragEnter={(e: DragEvt) => { if (hasFiles(e)) { depth.current++; setOver(true); } }}
+      onDragOver={(e: DragEvt) => {
         if (!hasFiles(e)) return;
         e.preventDefault();
         if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
-      },
-      onDragLeave: (e: DragEvt) => {
+      }}
+      onDragLeave={(e: DragEvt) => {
         if (!hasFiles(e)) return;
         depth.current = Math.max(0, depth.current - 1);
         if (depth.current === 0) setOver(false);
-      },
-      onDrop: (e: DragEvt) => {
+      }}
+      onDrop={(e: DragEvt) => {
         depth.current = 0;
         setOver(false);
         if (!e.dataTransfer?.files.length) return;
         e.preventDefault();
         p.onFiles(Array.from(e.dataTransfer.files));
-      },
-    },
-    p.children,
+      }}
+    >
+      {p.children}
+    </Div>
   );
 }
 
@@ -115,14 +117,14 @@ export function Thumbnails(p: { images: readonly RequestImage[]; onRemove(index:
       {p.images.map((img, i) => (
         <View key={img.data.slice(-24) + i} style={{ width: size, height: size, borderRadius: 8, overflow: "hidden", borderWidth: 1, borderColor: c.border }}>
           {createElement("img", { src: `data:${img.mimeType};base64,${img.data}`, alt: `Image ${i + 1}`, style: { width: "100%", height: "100%", objectFit: "cover", display: "block" } })}
-          <Pressable accessibilityRole="button" accessibilityLabel={`Remove image ${i + 1}`} onPress={() => p.onRemove(i)}
+          <Press accessibilityRole="button" accessibilityLabel={`Remove image ${i + 1}`} onPress={() => p.onRemove(i)}
             hitSlop={6}
-            style={({ pressed }) => ({
+            style={{
               position: "absolute", top: 2, right: 2, width: 20, height: 20, borderRadius: 10, alignItems: "center", justifyContent: "center",
-              backgroundColor: c.surface0, opacity: pressed ? 0.7 : 0.9,
-            })}>
+              backgroundColor: c.surface0, opacity: 0.9,
+            }}>
             <Icon name="X" size={12} color={c.foreground} />
-          </Pressable>
+          </Press>
         </View>
       ))}
     </View>

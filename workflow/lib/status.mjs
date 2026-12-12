@@ -48,7 +48,7 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
   const isManualIssue = (n) => manualIssues.has(n) || manualPrIssues.has(n);
   let defaultBranch;
   const prs = rawPrs
-    // A PR still labeled Working is the agent's (e.g. waiting for its CI gate), not yet the maintainer's to review.
+    // A PR still labeled Working is the agent's (e.g. being revised), not yet the maintainer's to review.
     .map((pr) => ({ number: pr.number, title: pr.title, isDraft: pr.isDraft, author: pr.author?.login || "", headSha: pr.headRefOid || null, headBranch: pr.headRefName, baseBranch: pr.baseRefName, crossRepository: pr.isCrossRepository, reviewDecision: pr.reviewDecision, issue: issueFromBranch(config.branchPrefix, pr.headRefName), working: (pr.labels || []).some((l) => l.name === "Working"), manual: hasManualLabel(pr) }))
     .filter((pr) => !pr.manual && !(pr.issue != null && manualIssues.has(pr.issue)))
     .filter((pr) => pr.issue || (pr.crossRepository === false && !pr.isDraft && !pr.working &&
@@ -60,7 +60,7 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
       const headAt = isMaintainer(pr.author, config.maintainers) ? gh.headAt(pr.number) : null;
       return { ...pr, signal: prSignal(items, { ...pr, headAt }, opts) };
     })
-    .filter((pr) => pr.issue || pr.signal?.action === "land");
+    .filter((pr) => pr.issue || pr.signal?.action === "approve");
   const prByIssue = new Map(prs.filter((p) => p.issue).map((p) => [p.issue, p]));
   const blocked = issues
     .filter((i) => names(i).includes("Blocked") && !isManualIssue(i.number))
@@ -82,24 +82,42 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
   return { prs, blocked, ready, waiting, open, unanswered };
 }
 
-// The overseer's summary: what needs whom.
-export function summarize(s) {
+// The overseer's summary: what needs whom. queue: the merge queue record (engine/merge.mjs); with it, a PR is under
+// "Your review" only when its entry waits on the maintainer (approval, or an answer), not on the verifier, CI or the
+// implementer. A PR without an entry (a draft design, no record yet) keeps the rule without a record.
+// decisions: the open decision cards (engine/decisions.mjs). An issue that waits on one is listed under it, not as a
+// revise signal, Blocked or Unanswered: the card is the question, and answering it moves the work on. Left out (the
+// engine's own signal scan), the output is what it was before.
+export function summarize(s, { queue = null, paused = [], decisions = [] } = {}) {
+  const pausedIssues = new Set(paused.map((p) => p.issue));
+  const waiting = new Set(decisions.map((d) => d.ref?.issue).filter(Boolean));
+  const cards = decisions.map((d) => ({ id: d.id, kind: d.kind, issue: d.ref?.issue ?? null, pr: d.ref?.pr ?? null, question: d.question, role: d.context?.role ?? null, maintainerOnly: Boolean(d.maintainerOnly) }));
+  const entries = new Map([...(queue?.prs || []), ...(queue?.holds || [])].map((e) => [e.pr, e]));
+  const yours = (p) => {
+    // An entry judges only the head it was written for, and an `unknown` one (cut comments) judged nothing.
+    const e = entries.get(p.number);
+    if (!e || e.stage === "unknown" || e.head !== p.headSha) return true;
+    return ["awaiting-approval", "stale-approval"].includes(e.stage) || Boolean(e.needsYou);
+  };
   const toAct = [
     ...s.prs.filter((p) => p.signal).map((p) => ({ kind: "pr", number: p.number, issue: p.issue, signal: p.signal.action, at: p.signal.at })),
-    ...s.blocked.filter((b) => b.signal || b.reply).map((b) => ({ kind: "issue", number: b.number, issue: b.number, signal: b.signal?.action || "unblock", at: b.signal?.at || b.reply })),
+    ...s.blocked.filter((b) => (b.signal || b.reply) && !waiting.has(b.number)).map((b) => ({ kind: "issue", number: b.number, issue: b.number, signal: b.signal?.action || "unblock", at: b.signal?.at || b.reply })),
   ];
   return {
     toAct,
-    awaitingReview: s.prs.filter((p) => !p.signal && !p.working).map((p) => ({ number: p.number, issue: p.issue, title: p.title, draft: p.isDraft })),
-    blocked: s.blocked.filter((b) => !b.signal && !b.reply).map((b) => ({ number: b.number, title: b.title, buried: b.buried })),
-    unanswered: s.unanswered,
+    awaitingReview: s.prs.filter((p) => !p.signal && !p.working && yours(p)).map((p) => ({ number: p.number, issue: p.issue, title: p.title, draft: p.isDraft })),
+    // Paused work is Blocked on GitHub, but it waits for a resume, not an answer: listed apart.
+    blocked: s.blocked.filter((b) => !b.signal && !b.reply && !pausedIssues.has(b.number) && !waiting.has(b.number)).map((b) => ({ number: b.number, title: b.title, buried: b.buried })),
+    pausedWork: paused,
+    unanswered: s.unanswered.filter((u) => !waiting.has(u.number)),
+    decisions: cards,
     readyQueue: s.ready.length,
     nextUp: s.ready.slice(0, 5).map((i) => ({ number: i.number, title: i.title, labels: names(i) })),
     dependencyWait: s.waiting,
   };
 }
 
-export const needsUser = (sum) => sum.awaitingReview.length > 0 || sum.blocked.length > 0 || sum.unanswered.length > 0;
+export const needsUser = (sum) => sum.awaitingReview.length > 0 || sum.blocked.length > 0 || sum.unanswered.length > 0 || Boolean(sum.decisions?.some((d) => d.maintainerOnly));
 
 export function formatSummary(sum) {
   const list = (xs, f) => (xs.length ? xs.map(f).join(", ") : "none");
@@ -108,6 +126,10 @@ export function formatSummary(sum) {
     `Your review  ${list(sum.awaitingReview, (p) => `PR #${p.number}${p.draft ? " (draft)" : ""}`)}`,
     `Blocked      ${list(sum.blocked, (b) => `issue #${b.number}${b.buried ? " (reply may be buried, reread the comments)" : ""}`)}`,
   ];
+  // Right after To act, so the first lines (the notification preview) name what waits on a decision. One line each:
+  // a report's question may span lines.
+  if (sum.decisions?.length) lines.splice(1, 0, `Decisions    ${list(sum.decisions, (d) => `${d.issue ? `issue #${d.issue}` : d.pr ? `PR #${d.pr}` : "-"} ${d.id} (${[d.kind, d.role].filter(Boolean).join(", ")}): ${String(d.question).replace(/\s+/g, " ").trim()}`)}`);
+  if (sum.pausedWork?.length) lines.push(`Paused work  ${list(sum.pausedWork, (p) => `issue #${p.issue}${p.pr ? ` (PR #${p.pr})` : ""} by ${p.by} at ${String(p.at).slice(0, 16)}: ${p.reason}`)}`);
   if (sum.unanswered.length) lines.push(`Unanswered   ${list(sum.unanswered, (u) => `issue #${u.number} (${u.at.slice(0, 16)})`)}`);
   lines.push(`Ready        ${sum.readyQueue}${sum.nextUp[0] ? ` (next: issue #${sum.nextUp[0].number} ${sum.nextUp[0].title})` : ""}`);
   if (sum.dependencyWait.length) lines.push(`Waiting on dependencies  ${sum.dependencyWait.map((n) => `#${n}`).join(", ")}`);

@@ -1,10 +1,11 @@
 // What bin/apm-flow.mjs needs from the engine: the engine as the CLI runs it and the text the commands print.
+import { ignore } from "../../../shared/ignore.mjs";
 import { repoSlug } from "../state.mjs";
 import { allDecisions, describeDecision, openDecisions } from "./decisions.mjs";
 import { ACTIVE_STATES } from "./runs.mjs";
 import { botGh, makePublisher } from "./publisher.mjs";
 import { pendingSignals } from "./signals.mjs";
-import { ghMergedFacts } from "./landing.mjs";
+import { ghMergedFacts } from "./merge.mjs";
 import { createLauncher } from "./launcher.mjs";
 import { freshSnapshot, refreshSnapshot } from "./snapshot.mjs";
 import { readEvents } from "./store.mjs";
@@ -12,22 +13,27 @@ import { DEFAULT_INTERVAL_SECONDS, engineStale, readHealth, readQueue } from "./
 
 // The engine `apm-flow engine tick` runs. Without a backend it starts nothing: admitted work becomes a `ready` signal.
 // With one (`engine tick --paseo`, how the board's engine host runs every tick) the launcher starts admitted work on
-// it. The publisher posts reports with the bot identity (botGh, or `publishGh` when given) and archives agents on the
-// backend. The runtime layer comes from store; the snapshot is refreshed from GitHub unless refresh is false or
+// it, and the engine merges approved PRs with the bot identity (merge.mjs). The publisher posts reports with the bot
+// identity (botGh, or `publishGh` when given) and archives agents on the backend. The runtime layer comes from store; the snapshot is refreshed from GitHub unless refresh is false or
 // snapshotMaxAgeMs > 0 and the cached snapshot.json is still within that age.
-export function cliEngine(config, gh, dir, { store = null, refresh = true, snapshotMaxAgeMs = 0, now = () => Date.now(), backend = null, launcherDeps = {}, publishGh = null } = {}) {
+export function cliEngine(config, gh, dir, { store = null, refresh = true, snapshotMaxAgeMs = 0, readIdentity = null, now = () => Date.now(), backend = null, launcherDeps = {}, publishGh = null } = {}) {
   const backends = backend ? { [backend.kind]: backend } : {};
   const repo = repoSlug(config.root);
+  const identity = readIdentity ?? (config.identity === "app" ? "app" : "user");
   return {
     dir, config, store, repo, now, gh,
     backends,
     launcher: backend ? createLauncher(config, dir, { backend: backend.kind, ...launcherDeps }) : null,
-    publisher: makePublisher({ config, gh: publishGh ?? (() => botGh(config)), backends }),
+    publisher: makePublisher({ config, gh: publishGh ?? (() => botGh(config)), backends, store }),
     // The gh layer the engine uses for the quota Blocked restore; resolved lazily, only after a run resumes.
     quotaGh: publishGh ?? (() => botGh(config)),
     promoteGh: backend ? (publishGh ?? (() => botGh(config))) : null,
+    // The engine merges only when it runs work (the engine host's ticks): a bare `engine tick` changes no PR.
+    mergeGh: backend ? (publishGh ?? (() => botGh(config))) : null,
+    // Likewise only the engine host removes the worktrees of closed issues (cleanup.mjs).
+    cleanup: Boolean(backend),
     github: refresh ? {
-      refresh: () => (snapshotMaxAgeMs > 0 ? freshSnapshot(dir, { repo, maxAgeMs: snapshotMaxAgeMs, now: now() }) : null) ?? refreshSnapshot(dir, gh, config.root, { now }),
+      refresh: () => (snapshotMaxAgeMs > 0 ? freshSnapshot(dir, { repo, maxAgeMs: snapshotMaxAgeMs, now: now() }) : null) ?? refreshSnapshot(dir, gh, config.root, { now, identity }),
     } : null,
     mergedFacts: gh ? ghMergedFacts(gh) : null,
     intervalSeconds: config.engine?.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS,
@@ -50,9 +56,7 @@ export function formatRun(r, now = Date.now()) {
         const clock = when ? `, resets ${new Date(when).toISOString().slice(11, 16)}` : "";
         return `${q.substate ?? "queued: quota"} (${q.pool}${clock})`;
       })()
-    : r.state === "awaiting_approval"
-      ? `awaiting approval (new agent: ${r.creationApproval?.reasonCode ?? r.note ?? "approval required"})`
-      : r.state;
+    : r.state;
   return `${r.run}  ${target(r)} ${r.role} ${stateText}${res} · ${r.provider || "-"} · ${handle} · attempt ${r.attempt ?? 1} · ${age(r.times?.updated || r.times?.admitted, now)} ago${r.note ? ` · ${r.note}` : ""}`;
 }
 
@@ -76,9 +80,21 @@ export function formatEngineStatus(dir, runs, now = Date.now()) {
   const h = readHealth(dir);
   const counts = {};
   for (const r of runs) counts[r.state] = (counts[r.state] || 0) + 1;
+  const rl = h?.rateLimit;
+  const backoff = h?.rateLimitBackoff;
+  const until = (iso) => {
+    const s = Math.max(0, Math.round((Date.parse(iso) - now) / 1000));
+    return s < 120 ? `${s}s` : `${Math.round(s / 60)}m`;
+  };
+  const ghLine = backoff?.until && Date.parse(backoff.until) > now
+    ? `GitHub       rate limited until ${backoff.until} (in ${until(backoff.until)})${rl?.identity ? ` (${rl.identity})` : ""}`
+    : rl
+      ? `GitHub       ${rl.remaining}/${rl.limit} GraphQL${rl.identity ? ` (${rl.identity})` : ""}${rl.resetAt ? ` · resets in ${until(rl.resetAt)}` : ""}`
+      : null;
   const lines = [
     h ? `Engine       last tick ${age(h.lastTick, now)} ago on ${h.host} (${h.durationMs} ms)${engineStale(h, now) ? " · stale: no tick for three intervals" : ""}${h.error ? ` · error: ${h.error}` : ""}` : "Engine       no tick yet (apm-flow engine tick)",
     `Snapshot     ${h?.snapshotAt ? `${age(h.snapshotAt, now)} old` : "none"}`,
+    ...(ghLine ? [ghLine] : []),
     `Runs         ${Object.keys(counts).length ? Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(", ") : "none"}`,
     `Queue        ${readQueue(dir).length} job(s) waiting to start`,
     `Signals      ${pendingSignals(dir).length} pending`,
@@ -87,12 +103,59 @@ export function formatEngineStatus(dir, runs, now = Date.now()) {
   return lines.join("\n");
 }
 
+// The dispatch-wide pause as `status` shows it: { off, dispatchLine }. `off` is the structured state (on, no-new, draining,
+// off), `dispatchLine` the one-line text (null when dispatch is on). store: the runtime layer; gates: runtimeGates(store);
+// live: the live runs. Unreadable runtime records show dispatch as not paused.
+export function dispatchStatus(store, gates, live) {
+  let dispatchPause = null;
+  try {
+    dispatchPause = store.runtime({ kind: "pause" }).find((e) => !e.provider) ?? null;
+  } catch (e) {
+    ignore("runtime records unreadable: dispatch is shown as not paused", e);
+  }
+  const off = dispatchPause
+    ? {
+        state: dispatchPause.noNew ? "no-new" : !dispatchPause.hard && live.length > 0 ? "draining" : "off",
+        since: dispatchPause.at,
+        by: dispatchPause.by,
+        reason: dispatchPause.reason ?? null,
+        hard: Boolean(dispatchPause.hard),
+        noNew: Boolean(dispatchPause.noNew),
+        until: dispatchPause.until ?? null,
+        drainingRuns: !dispatchPause.hard ? live.length : 0,
+        stopped: Array.isArray(dispatchPause.stopped) ? dispatchPause.stopped : [],
+      }
+    : { state: "on", stopped: [] };
+  const dispatchLine = dispatchPause
+    ? off.state === "no-new"
+      ? `dispatch: no new work (finishing in-flight${live.length ? `, ${live.length} ${live.length === 1 ? "run" : "runs"} active` : ""}, since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""})`
+      : off.state === "draining"
+        ? `dispatch: draining (${live.length} ${live.length === 1 ? "run" : "runs"} left, since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""})`
+        : `dispatch: off since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.hard ? " (hard off)" : ""}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""}`
+    : gates.paused.all
+      ? `dispatch: ${gates.paused.all}`
+      : null;
+  return { off, dispatchLine };
+}
+
+export function formatDecision(d) {
+  return d.status === "open" ? describeDecision(d) : d.status === "dismissed"
+    ? `${d.id} dismissed: ${d.dismissed?.reason ?? "resolved"} · ${d.question}`
+    : d.status === "superseded"
+    ? `${d.id} superseded by ${d.supersededBy} · ${d.question}`
+    : `${d.id} ${d.status}: ${d.answer?.option}${d.answer?.note ? ` (${d.answer.note})` : ""} by ${d.answer?.by ?? "-"} · ${d.question}`;
+}
+
 export function formatDecisions(dir, { all = false } = {}) {
   const ds = all ? allDecisions(dir) : openDecisions(dir);
   if (!ds.length) return all ? "no decision requests" : "no open decision requests";
-  return ds.map((d) => (d.status === "open" ? describeDecision(d) : d.status === "dismissed"
-    ? `${d.id} dismissed: ${d.dismissed?.reason ?? "resolved"} · ${d.question}`
-    : `${d.id} ${d.status}: ${d.answer?.option}${d.answer?.note ? ` (${d.answer.note})` : ""} by ${d.answer?.by ?? "-"} · ${d.question}`)).join("\n");
+  return ds.map(formatDecision).join("\n");
+}
+
+// One line per pending permission request, newest first.
+export function formatAsks(asks) {
+  if (!asks.length) return "no pending permission requests";
+  return asks.map((a) => `${a.run} ${a.request} ${a.role} · ${a.subject ?? "-"} · rule ${a.rule ?? "-"} · since ${a.at ?? "-"}`).join("\n");
 }
 
 export { ACTIVE_STATES };

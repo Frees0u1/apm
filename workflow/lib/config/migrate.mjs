@@ -1,4 +1,4 @@
-// apm-flow migrate (04 4.7): the one-time import of a v1 setup into v2. Dry run by default. With apply it writes a
+// apm-flow migrate: the one-time import of a v1 setup into v2. Dry run by default. With apply it writes a
 // backup, the local profile (made active), the runtime entries and the run records; it is safe to run twice and never
 // deletes or edits the old files, which nothing reads afterwards.
 //   .github/apm.yml                     -> local profile `default` (run policy only), made active; without the file,
@@ -20,6 +20,7 @@ import { CONFIG_PATH, EXAMPLE_PATH, legacyPersonalFile, resolveConfig } from "./
 import { validateConfig } from "../config.mjs";
 import { createRun, newRun, readRun, RUN_ROLES } from "../engine/runs.mjs";
 import { unitName } from "../schedule.mjs";
+import { ignore } from "../../../shared/ignore.mjs";
 
 // The errors the config would have once the profile is active: the repository config and the profile, checked as
 // loadConfig checks them. A repository from before the split keeps its facts (maintainers, labels, ...) only in
@@ -86,7 +87,9 @@ export function runtimeFromState(stateDir, existing, now) {
   let holdFiles = [];
   try {
     holdFiles = fs.readdirSync(path.join(stateDir, "holds")).filter((f) => !f.endsWith(".tmp")).sort();
-  } catch {}
+  } catch (e) {
+    ignore("no holds directory: no holds to migrate", e);
+  }
   for (const f of holdFiles) {
     const h = readJsonFile(path.join(stateDir, "holds", f));
     const n = Number(/^#?(\d+):/.exec(String(h?.key ?? ""))?.[1]);
@@ -101,7 +104,9 @@ export function runtimeFromState(stateDir, existing, now) {
   let files = [];
   try {
     files = fs.readdirSync(stateDir).filter((f) => /^override(-.+)?\.json$/.test(f)).sort();
-  } catch {}
+  } catch (e) {
+    ignore("no state directory: no overrides to migrate", e);
+  }
   for (const f of files) {
     const until = Number(readJsonFile(path.join(stateDir, f))?.until);
     if (!(until > now)) continue;
@@ -125,7 +130,9 @@ export function lostRunsFromLedger(stateDir, { repo = null, now = Date.now() } =
   const files = [path.join(stateDir, "agents.md")];
   try {
     for (const d of fs.readdirSync(path.join(stateDir, "previous"))) files.push(path.join(stateDir, "previous", d, "agents.md"));
-  } catch {}
+  } catch (e) {
+    ignore("no previous directory: only the current agents.md is read", e);
+  }
   const byKey = new Map();
   for (const file of files) {
     for (const line of (readText(file) ?? "").split("\n")) {
@@ -170,10 +177,10 @@ export function planMigration(store, { name = "default", primary = null, stateDi
     facts = misplacedKeys(raw, ["policy"]);
     const doc = YAML.parseDocument(fs.readFileSync(legacy, "utf8"));
     for (const k of facts) doc.deleteIn(k.split("."));
-    // The v1 landing hooks are retired (landing only merges and cleans up): never carried into a profile.
+    // The v1 landing hooks are retired (the engine's merge only merges and cleans up): never carried into a profile.
     const retired = RETIRED_KEYS.filter((k) => Object.hasOwn(raw, k));
     for (const k of retired) doc.delete(k);
-    if (retired.length) notes.push(`${retired.join(", ")} dropped: landing in v2 only merges and cleans up (workflow/spec/landing.md); a post-merge file stays as your own checklist`);
+    if (retired.length) notes.push(`${retired.join(", ")} dropped: the merge only merges and cleans up (workflow/spec/merge.md); a post-merge file stays as your own checklist`);
     // The scheduled v1 dispatcher is retired: the engine runs the loop.
     const dropped = RETIRED_DISPATCH_KEYS.filter((k) => raw.dispatch && typeof raw.dispatch === "object" && Object.hasOwn(raw.dispatch, k)).map((k) => `dispatch.${k}`);
     for (const k of dropped) doc.deleteIn(k.split("."));

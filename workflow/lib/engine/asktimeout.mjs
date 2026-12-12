@@ -1,8 +1,7 @@
 // Measured asking (design 7.6): how long each permission request waits for the maintainer, a notification once it has
-// waited `permissions.askTimeout`, and a lost run (routing retries it or asks the overseer) once it has waited `permissions.askTimeoutFatal`, so a stalled run
-// never holds its slot overnight.
+// waited `permissions.askTimeout`, and a second one once it has waited `permissions.askTimeoutFatal`. The run keeps waiting: an ask never ends an agent.
 import { sendNotify } from "../notify.mjs";
-import { ACTIVE_STATES, listRuns, transition, updateRun } from "./runs.mjs";
+import { ACTIVE_STATES, listRuns, updateRun } from "./runs.mjs";
 import { appendEvent, readEvents } from "./store.mjs";
 
 const UNIT = { s: 1e3, m: 6e4, h: 36e5, d: 864e5 };
@@ -12,13 +11,13 @@ export const durationMs = (v) => {
 };
 export const waitMsOf = (ask, now) => (ask?.at ? Math.max(0, now - Date.parse(ask.at)) : null);
 
-// One pass over the runs with a pending request. Each ask is notified once (`notified` on the ask) and fails its run
-// at most once. Returns { notified: [...], failed: [...] } as { run, request, subject, waitMs }.
-export async function askTimeouts(engine, { backend = null } = {}) {
+// One pass over the runs with a pending request. Each ask is notified once (`notified` on the ask) and escalated once
+// (`escalated` on the ask). Returns { notified: [...], escalated: [...] } as { run, request, subject, waitMs }.
+export async function askTimeouts(engine) {
   const now = engine.now();
   const soft = durationMs(engine.config?.permissions?.askTimeout ?? "5m");
   const hard = durationMs(engine.config?.permissions?.askTimeoutFatal ?? "60m");
-  const out = { notified: [], failed: [] };
+  const out = { notified: [], escalated: [] };
   if (!soft && !hard) return out;
   for (const r of listRuns(engine.dir).filter((x) => ACTIVE_STATES.includes(x.state))) {
     for (const [id, state] of Object.entries(r.permissions || {})) {
@@ -28,17 +27,14 @@ export async function askTimeouts(engine, { backend = null } = {}) {
       if (waitMs == null) continue;
       const item = { run: r.run, request: id, subject: ask.subject, waitMs };
       const what = `${r.ref?.pr ? `PR #${r.ref.pr}` : r.ref?.issue ? `#${r.ref.issue}` : r.run} ${r.role}`;
-      if (hard && waitMs >= hard) {
-        const note = `permission ask timed out after ${engine.config?.permissions?.askTimeoutFatal ?? "60m"}: ${ask.subject}`;
-        // The agent is archived and the run is `lost`: routing then retries it or asks the overseer, as for any lost run.
-        try {
-          const b = backend ?? engine.backends?.[r.backend?.kind];
-          if (b && r.backend?.agentId) await b.archive(r.backend);
-        } catch {}
-        transition(engine.dir, r.run, "lost", { note }, now);
-        appendEvent(engine.dir, { kind: "permission.timeout", run: r.run, request: id, subject: ask.subject, waitMs, resolution: "timeout" }, now);
-        out.failed.push(item);
-        break;
+      // An unanswered ask never ends the agent: only finishing the work or the maintainer's cancel or deny does. Past the
+      // fatal threshold the maintainer is reminded once more, and the run keeps waiting under Waits on you.
+      if (hard && waitMs >= hard && !ask.escalated) {
+        updateRun(engine.dir, r.run, (cur) => ({ asks: { ...(cur.asks || {}), [id]: { ...(cur.asks?.[id] || ask), escalated: new Date(now).toISOString() } } }), now);
+        sendNotify(engine.config, `${engine.repo}: ${what} is still waiting`, `${what} has waited ${Math.round(waitMs / 60000)}m for permission to run: ${ask.subject}. It keeps waiting until you answer.`);
+        appendEvent(engine.dir, { kind: "permission.timeout", run: r.run, request: id, subject: ask.subject, waitMs, resolution: "waiting" }, now);
+        out.escalated.push(item);
+        continue;
       }
       if (soft && waitMs >= soft && !ask.notified) {
         updateRun(engine.dir, r.run, (cur) => ({ asks: { ...(cur.asks || {}), [id]: { ...(cur.asks?.[id] || ask), notified: new Date(now).toISOString() } } }), now);
@@ -69,8 +65,9 @@ export function askStats(dir, { since = null } = {}) {
   }
   for (const e of [...readEvents(dir, { kind: "permission.answer", since }), ...readEvents(dir, { kind: "permission.resolved", since }), ...readEvents(dir, { kind: "permission.timeout", since })]) if (e.waitMs != null) row(profileOf(e.run)).waits.push(e.waitMs);
   for (const e of readEvents(dir, { kind: "merged", since })) {
-    const lander = [...runs.values()].find((r) => r.role === "lander" && r.ref?.pr === e.pr);
-    row(lander?.profile ?? "(none)").merged++;
+    // The engine merges; the merge counts for the profile the issue's implementer ran under.
+    const impl = [...runs.values()].filter((r) => r.role === "implementer" && (r.ref?.pr === e.pr || (e.issue && r.ref?.issue === e.issue))).at(-1);
+    row(impl?.profile ?? "(none)").merged++;
   }
   return [...rows.values()].map(({ waits, ...r }) => ({ ...r, perMerged: r.merged ? Number((r.asks / r.merged).toFixed(2)) : null, waitTotalMs: waits.reduce((a, b) => a + b, 0), waitMedianMs: median(waits) }));
 }

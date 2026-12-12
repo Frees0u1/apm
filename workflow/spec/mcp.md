@@ -11,7 +11,7 @@ apm-flow mcp list [--json] [--provider <name>] [--repo <slug|path>] [--scan <dir
 ```
 
 - Works from any working directory.
-- `--provider <name>`: restrict the inventory to one or more supported providers (`claude`, `codex`, `codebuddy`, `agy`). Repeatable or comma-separated. Unknown providers fail with exit code 1.
+- `--provider <name>`: restrict the inventory to one or more supported providers (`claude`, `codex`, `agy`, `codebuddy`). Repeatable or comma-separated. Unknown providers fail with exit code 1.
 - `--repo <slug|path>`: restrict the inventory to one repository, matched by slug (case-insensitive) or canonical path from `discoverRepos()`. If the value points to an existing local checkout not yet in the registry, it is inspected read-only (`inspectCheckout(..., { allowWorktree: true })`). Unknown repositories fail.
 - `--scan <dir>`: optional read-only scan root passed to `discoverRepos()` (repeatable).
 - `--no-probe`: skip live CLI probes (`claude mcp list`, `codex mcp list --json`, `gcloud auth application-default print-identity-token`) and classify purely from config files and environment variables. Note: with probing enabled (the default), `claude mcp list` connects to configured servers and may start project-scope stdio servers from `.mcp.json`.
@@ -82,7 +82,7 @@ Implemented in `workflow/lib/mcp-auth.mjs` on top of the inventory above (the fi
 ```json
 {
   "version": 1,
-  "providers": ["claude", "codex", "codebuddy", "agy"],
+  "providers": ["claude", "codex", "agy", "codebuddy"],
   "repositories": [
     {
       "slug": "owner/repo",

@@ -6,8 +6,10 @@ import YAML from "yaml";
 import { DISPATCH_ROLES, EFFORT_LEVELS, MODEL_ROLES, PERMISSION_MODES, STATES, VERDICT_LABELS } from "./protocol.mjs";
 import { repoSlug } from "./state.mjs";
 import { DEFAULT_DOMAINS } from "./review.mjs";
+import { DEFAULT_CRITICAL_PATHS, KNOWN_PROVIDERS } from "../../shared/config-schema.mjs";
 import { resolveConfig } from "./config/resolve.mjs";
 import { ConfigStore } from "./config/store.mjs";
+import { upgradeProfiles } from "./config/upgrade.mjs";
 
 export const KIT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // The repository config (workflow/spec/config.md): committed, shared by everyone and read by CI and the board. Each
@@ -16,7 +18,8 @@ export const EXAMPLE_PATH = ".github/apm.example.yml";
 // The v1 personal file: only apm-flow migrate reads it.
 export const CONFIG_PATH = ".github/apm.yml";
 export const SCHEDULE_JOBS = ["report", "audit"];
-const KNOWN_PROVIDERS = ["claude", "codex", "agy", "codebuddy", "opencode", "gemini", "muse"];
+// Providers the kit dropped, with the message naming their replacement; a custom provider with its own command under the same name still works.
+const RETIRED_PROVIDERS = { gemini: "Gemini CLI was removed (replaced by Antigravity); use agy or agy:gemini" };
 const BUILTIN_POOLS = { agy: ["gemini", "claude-gpt"] };
 // Groups the kit interprets (rules in workflow/spec/labels.md); `area` and `custom` belong to the repository.
 export const KIT_GROUPS = ["state", "priority", "size", "mode", "source", "verdict"];
@@ -44,14 +47,16 @@ const DEFAULTS = {
   intake: { state: "Triage", language: "", guidance: "" },
   nativeStatus: false,
   commands: { test: "npm test", setup: "", deploy: "" },
+  checks: {},
+  verification: [],
   designSkills: { primary: "", secondary: [] },
   schedule: { jobs: [], intervalMinutes: 10 },
-  review: { providers: [], maxReviewers: 2, domains: DEFAULT_DOMAINS },
+  review: { providers: [], maxReviewers: 2, domains: DEFAULT_DOMAINS, criticalPaths: DEFAULT_CRITICAL_PATHS },
   approveCommand: "/approve",
   report: { language: "en" },
   verifierMemory: ".github/apm/verifier-memory.md",
   board: { unblockTo: "PendingPick", verdictPattern: "verdict|review", blockedTemplate: "" },
-  dispatch: { provider: "claude", providers: [], roles: {}, permissionMode: "accept-edits", maxImplementers: 5, backlog: { enabled: true, quotaPercent: 70, maxPerRun: null, exclude: [] } },
+  dispatch: { provider: "claude", providers: [], roles: {}, permissionMode: "accept-edits", maxImplementers: 5, maxOpenIssues: null, backlog: { enabled: true, quotaPercent: 70, maxPerRun: null, exclude: [] } },
   quota: { enabled: false, pausePercent: 90, startWorkPercent: null, providers: {} },
   // apm-flow stats: model id -> USD per million tokens, over the built-in Claude list (workflow/lib/stats.mjs).
   stats: { prices: {} },
@@ -131,6 +136,7 @@ export function validateConfig(raw) {
     };
     for (const [name, pv] of Object.entries(c.providers)) {
       if (!isObj(pv)) continue;
+      if (RETIRED_PROVIDERS[name] && !Array.isArray(pv.command)) errors.push(`providers.${name}: ${RETIRED_PROVIDERS[name]}`);
       checkProviderBlock(`providers.${name}`, pv);
       if (pv.pools !== undefined && pv.pools !== null) {
         if (!isObj(pv.pools)) errors.push(`providers.${name}.pools: a mapping of pool name to {quotaGroup, tiers, models, roles, efforts}`);
@@ -140,6 +146,8 @@ export function validateConfig(raw) {
   }
   const n = c.dispatch.maxImplementers;
   if (!Number.isInteger(n) || n < 1) errors.push("dispatch.maxImplementers: a whole number of at least 1");
+  const open = c.dispatch.maxOpenIssues;
+  if (open != null && (!Number.isInteger(open) || open < 1)) errors.push("dispatch.maxOpenIssues: a whole number of at least 1, or null for twice the implementer cap");
   const b = c.dispatch.backlog;
   if (typeof b.enabled !== "boolean") errors.push("dispatch.backlog.enabled: true or false");
   if (typeof b.quotaPercent !== "number" || b.quotaPercent <= 0 || b.quotaPercent > 100) errors.push("dispatch.backlog.quotaPercent: 1 to 100");
@@ -156,13 +164,18 @@ export function validateConfig(raw) {
     if (pool === null) return true;
     return Boolean(pool) && ((BUILTIN_POOLS[p] || []).includes(pool) || Boolean(c.providers?.[p]?.pools?.[pool]));
   };
+  // A retired provider name gets one clear error instead of "needs providers.<name>".
+  const targetError = (t, generic) => {
+    const p = typeof t === "string" ? t.split(":")[0] : "";
+    return RETIRED_PROVIDERS[p] && !Array.isArray(c.providers?.[p]?.command) ? `${p}: ${RETIRED_PROVIDERS[p]}` : generic;
+  };
   if (typeof c.quota.pausePercent !== "number" || c.quota.pausePercent <= 0 || c.quota.pausePercent > 100) errors.push("quota.pausePercent: 1 to 100");
   const startWorkPercent = c.quota.startWorkPercent;
   if (startWorkPercent !== null && (!Number.isFinite(startWorkPercent) || startWorkPercent < 1 || startWorkPercent > 100)) errors.push("quota.startWorkPercent: 1 to 100, or null to use the general threshold");
   if (raw.quota?.providers !== undefined && !isObj(raw.quota.providers)) errors.push("quota.providers: a mapping of provider name to {enabled, pausePercent}");
   else
     for (const [pname, pq] of Object.entries(c.quota.providers)) {
-      if (!knownTarget(pname)) errors.push(`quota.providers.${pname}: needs providers.${pname}`);
+      if (!knownTarget(pname)) errors.push(targetError(pname, `quota.providers.${pname}: needs providers.${pname}`));
       if (!isObj(pq)) {
         errors.push(`quota.providers.${pname}: a mapping of {enabled, pausePercent}`);
         continue;
@@ -173,9 +186,11 @@ export function validateConfig(raw) {
   if (!strList(c.schedule.jobs) || c.schedule.jobs.some((j) => !SCHEDULE_JOBS.includes(j))) errors.push(`schedule.jobs: any of ${SCHEDULE_JOBS.join(", ")}`);
   if (!Number.isInteger(c.schedule.intervalMinutes) || c.schedule.intervalMinutes < 1) errors.push("schedule.intervalMinutes: a whole number of minutes");
   if (!PERMISSION_MODES.includes(c.dispatch.permissionMode)) errors.push(`dispatch.permissionMode: one of ${PERMISSION_MODES.join(", ")}`);
-  if (isObj(c.providers) && !knownTarget(c.dispatch.provider)) errors.push(`dispatch.provider: "${c.dispatch.provider}" needs providers.${c.dispatch.provider}.command`);
+  if (isObj(c.providers) && !knownTarget(c.dispatch.provider)) errors.push(targetError(c.dispatch.provider, `dispatch.provider: "${c.dispatch.provider}" needs providers.${c.dispatch.provider}.command`));
+  const ovProvider = c.overseer?.provider;
+  if (ovProvider && !knownTarget(ovProvider)) errors.push(targetError(ovProvider, `overseer.provider: "${ovProvider}" needs providers.${ovProvider}`));
   if (!strList(c.dispatch.providers)) errors.push("dispatch.providers: a list of provider names");
-  else for (const p of c.dispatch.providers) if (!knownTarget(p)) errors.push(`dispatch.providers: "${p}" needs providers.${p}`);
+  else for (const p of c.dispatch.providers) if (!knownTarget(p)) errors.push(targetError(p, `dispatch.providers: "${p}" needs providers.${p}`));
   if (raw.dispatch?.roles !== undefined && !isObj(raw.dispatch.roles)) errors.push(`dispatch.roles: a mapping of ${DISPATCH_ROLES.join(", ")} to provider name(s)`);
   else
     for (const [role, val] of Object.entries(c.dispatch.roles)) {
@@ -184,13 +199,14 @@ export function validateConfig(raw) {
       if (!list || !list.length) errors.push(`dispatch.roles.${role}: a provider name or non-empty list of provider names`);
       else {
         c.dispatch.roles[role] = list;
-        for (const p of list) if (!knownTarget(p)) errors.push(`dispatch.roles.${role}: "${p}" needs providers.${p}`);
+        for (const p of list) if (!knownTarget(p)) errors.push(targetError(p, `dispatch.roles.${role}: "${p}" needs providers.${p}`));
       }
     }
   const r = c.review;
   if (!strList(r.providers)) errors.push("review.providers: a list of provider names");
-  else for (const p of r.providers) if (!knownTarget(p)) errors.push(`review.providers: "${p}" needs providers.${p}`);
+  else for (const p of r.providers) if (!knownTarget(p)) errors.push(targetError(p, `review.providers: "${p}" needs providers.${p}`));
   if (!Number.isInteger(r.maxReviewers) || r.maxReviewers < 1) errors.push("review.maxReviewers: a whole number of at least 1");
+  if (!strList(r.criticalPaths)) errors.push("review.criticalPaths: a list of globs");
   if (!Array.isArray(r.domains) || r.domains.some((d) => !isObj(d) || typeof d.name !== "string" || !strList(d.paths) || !d.paths.length)) errors.push("review.domains: a list of {name, paths: [globs], focus}");
   if (raw.stats !== undefined && raw.stats !== null && !isObj(raw.stats)) errors.push("stats: a mapping with prices");
   else if (!isObj(c.stats.prices)) errors.push("stats.prices: a mapping of model id to {input, output, cacheRead, cacheWrite, cacheWrite1h} in USD per million tokens");
@@ -285,6 +301,19 @@ export function configFiles(root) {
   return { example: fs.existsSync(example) ? example : null };
 }
 
+// The names under `checks` of the shared config. A repository fact (scope repo: a profile cannot set it), so it is read
+// from the example file alone and needs no local profile.
+export function repoCheckNames(root) {
+  const { example } = configFiles(root);
+  if (!example) return [];
+  try {
+    const checks = YAML.parse(fs.readFileSync(example, "utf8"))?.checks;
+    return isObj(checks) ? Object.keys(checks) : [];
+  } catch {
+    return [];
+  }
+}
+
 export function isTracked(root, rel) {
   try {
     execFileSync("git", ["ls-files", "--error-unmatch", "--", rel], { cwd: root, stdio: "ignore" });
@@ -337,8 +366,12 @@ export function loadConfig(root = repoRoot()) {
   const profile = activeProfile(root);
   if (!profile) throw Object.assign(new Error(NO_PROFILE), { code: "NO_PROFILE" });
   const store = configStore(root);
+  // Upgrade on restart: keys v3 removed (the lander role, the agent-creation gate) leave the local profiles first.
+  upgradeProfiles(store);
   const r = resolveConfig(store, { includeKit: false });
-  const names = [files.example && EXAMPLE_PATH, `profile ${profile}`].filter(Boolean).join(" + ");
+  const repoSrc = r.layers.find((l) => l.layer === "repo")?.file;
+  if (repoSrc && !path.isAbsolute(repoSrc)) files.example = repoSrc;
+  const names = [repoSrc && (path.isAbsolute(repoSrc) ? EXAMPLE_PATH : repoSrc), `profile ${profile}`].filter(Boolean).join(" + ");
   if (r.errors.length) throw new Error(`${names} is invalid:\n- ${r.errors.join("\n- ")}`);
   files.profile = store.profileFile(profile);
   const { config, errors } = validateConfig(r.config);

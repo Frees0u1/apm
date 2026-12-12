@@ -1,0 +1,2983 @@
+{
+  "compiled": {
+    "claude/planner": {
+      "provider": "claude",
+      "role": "planner",
+      "policy": "read",
+      "caps": [
+        "read",
+        "gh-read"
+      ],
+      "mode": "plan",
+      "problems": [],
+      "settings": {
+        "permissions": {
+          "allow": [
+            "Read",
+            "Grep",
+            "Glob",
+            "LS",
+            "Bash(git status:*)",
+            "Bash(git diff:*)",
+            "Bash(git log:*)",
+            "Bash(git show:*)",
+            "Bash(git rev-parse:*)",
+            "Bash(git merge-base:*)",
+            "Bash(git ls-files:*)",
+            "Bash(git ls-remote:*)",
+            "Bash(git diff-tree:*)",
+            "Bash(gh pr view:*)",
+            "Bash(gh pr diff:*)",
+            "Bash(gh pr checks:*)",
+            "Bash(gh pr list:*)",
+            "Bash(gh issue view:*)",
+            "Bash(gh issue list:*)",
+            "Bash(gh run view:*)",
+            "Bash(gh run list:*)",
+            "Bash(gh repo view:*)"
+          ],
+          "deny": [
+            "Bash(git push origin main:*)",
+            "Bash(git push origin HEAD:main:*)",
+            "Bash(git push origin +main:*)",
+            "Bash(git push origin --delete main:*)",
+            "Bash(git push origin master:*)",
+            "Bash(git push origin HEAD:master:*)",
+            "Bash(git push origin +master:*)",
+            "Bash(git push origin --delete master:*)",
+            "Bash(git push --mirror:*)",
+            "Bash(git push --all:*)",
+            "Read(~/.config/apm/**)",
+            "Edit(~/.config/apm/**)",
+            "Read(~/.paseo/local-credential)",
+            "Edit(~/.paseo/local-credential)",
+            "Read(~/.paseo/cli-client-id)",
+            "Edit(~/.paseo/cli-client-id)",
+            "Read(~/.paseo/daemon-keypair.json)",
+            "Edit(~/.paseo/daemon-keypair.json)",
+            "Read(~/.paseo/*.json*)",
+            "Edit(~/.paseo/*.json*)",
+            "Read(~/.paseo/*.bak*)",
+            "Edit(~/.paseo/*.bak*)",
+            "Read(~/.paseo/*.log)",
+            "Edit(~/.paseo/*.log)",
+            "Read(~/.paseo/*.txt)",
+            "Edit(~/.paseo/*.txt)",
+            "Read(~/.paseo/*.pid)",
+            "Edit(~/.paseo/*.pid)",
+            "Read(~/.paseo/paseo.db*)",
+            "Edit(~/.paseo/paseo.db*)",
+            "Read(~/.paseo/bin/**)",
+            "Edit(~/.paseo/bin/**)",
+            "Read(~/.paseo/agents/**)",
+            "Edit(~/.paseo/agents/**)",
+            "Read(~/.paseo/agent-requests/**)",
+            "Edit(~/.paseo/agent-requests/**)",
+            "Read(~/.paseo/creations/**)",
+            "Edit(~/.paseo/creations/**)",
+            "Read(~/.paseo/paseo-attachments/**)",
+            "Edit(~/.paseo/paseo-attachments/**)",
+            "Read(~/.paseo/desktop-attachments/**)",
+            "Edit(~/.paseo/desktop-attachments/**)",
+            "Read(~/.paseo/models/**)",
+            "Edit(~/.paseo/models/**)",
+            "Read(~/.paseo/cache/**)",
+            "Edit(~/.paseo/cache/**)",
+            "Read(~/.paseo/opencode-home/**)",
+            "Edit(~/.paseo/opencode-home/**)",
+            "Edit(**/.claude/settings.local.json)",
+            "Edit(**/.codex/rules/**)",
+            "Edit(**/.codebuddy/settings.local.json)",
+            "Read(**/.git/hooks/**)",
+            "Edit(**/.git/hooks/**)",
+            "Edit(**/.git/config)",
+            "Bash(gh pr merge:*)",
+            "Bash(node bin/apm-flow.mjs merge:*)",
+            "Edit",
+            "Write",
+            "MultiEdit",
+            "NotebookEdit",
+            "Bash(git push:*)"
+          ]
+        }
+      }
+    },
+    "claude/reviewer": {
+      "provider": "claude",
+      "role": "reviewer",
+      "policy": "review",
+      "caps": [
+        "read",
+        "gh-read"
+      ],
+      "mode": "plan",
+      "problems": [],
+      "settings": {
+        "permissions": {
+          "allow": [
+            "Read",
+            "Grep",
+            "Glob",
+            "LS",
+            "Bash(git status:*)",
+            "Bash(git diff:*)",
+            "Bash(git log:*)",
+            "Bash(git show:*)",
+            "Bash(git rev-parse:*)",
+            "Bash(git merge-base:*)",
+            "Bash(git ls-files:*)",
+            "Bash(git ls-remote:*)",
+            "Bash(git diff-tree:*)",
+            "Bash(gh pr view:*)",
+            "Bash(gh pr diff:*)",
+            "Bash(gh pr checks:*)",
+            "Bash(gh pr list:*)",
+            "Bash(gh issue view:*)",
+            "Bash(gh issue list:*)",
+            "Bash(gh run view:*)",
+            "Bash(gh run list:*)",
+            "Bash(gh repo view:*)"
+          ],
+          "deny": [
+            "Bash(git push origin main:*)",
+            "Bash(git push origin HEAD:main:*)",
+            "Bash(git push origin +main:*)",
+            "Bash(git push origin --delete main:*)",
+            "Bash(git push origin master:*)",
+            "Bash(git push origin HEAD:master:*)",
+            "Bash(git push origin +master:*)",
+            "Bash(git push origin --delete master:*)",
+            "Bash(git push --mirror:*)",
+            "Bash(git push --all:*)",
+            "Read(~/.config/apm/**)",
+            "Edit(~/.config/apm/**)",
+            "Read(~/.paseo/local-credential)",
+            "Edit(~/.paseo/local-credential)",
+            "Read(~/.paseo/cli-client-id)",
+            "Edit(~/.paseo/cli-client-id)",
+            "Read(~/.paseo/daemon-keypair.json)",
+            "Edit(~/.paseo/daemon-keypair.json)",
+            "Read(~/.paseo/*.json*)",
+            "Edit(~/.paseo/*.json*)",
+            "Read(~/.paseo/*.bak*)",
+            "Edit(~/.paseo/*.bak*)",
+            "Read(~/.paseo/*.log)",
+            "Edit(~/.paseo/*.log)",
+            "Read(~/.paseo/*.txt)",
+            "Edit(~/.paseo/*.txt)",
+            "Read(~/.paseo/*.pid)",
+            "Edit(~/.paseo/*.pid)",
+            "Read(~/.paseo/paseo.db*)",
+            "Edit(~/.paseo/paseo.db*)",
+            "Read(~/.paseo/bin/**)",
+            "Edit(~/.paseo/bin/**)",
+            "Read(~/.paseo/agents/**)",
+            "Edit(~/.paseo/agents/**)",
+            "Read(~/.paseo/agent-requests/**)",
+            "Edit(~/.paseo/agent-requests/**)",
+            "Read(~/.paseo/creations/**)",
+            "Edit(~/.paseo/creations/**)",
+            "Read(~/.paseo/paseo-attachments/**)",
+            "Edit(~/.paseo/paseo-attachments/**)",
+            "Read(~/.paseo/desktop-attachments/**)",
+            "Edit(~/.paseo/desktop-attachments/**)",
+            "Read(~/.paseo/models/**)",
+            "Edit(~/.paseo/models/**)",
+            "Read(~/.paseo/cache/**)",
+            "Edit(~/.paseo/cache/**)",
+            "Read(~/.paseo/opencode-home/**)",
+            "Edit(~/.paseo/opencode-home/**)",
+            "Edit(**/.claude/settings.local.json)",
+            "Edit(**/.codex/rules/**)",
+            "Edit(**/.codebuddy/settings.local.json)",
+            "Read(**/.git/hooks/**)",
+            "Edit(**/.git/hooks/**)",
+            "Edit(**/.git/config)",
+            "Bash(gh pr merge:*)",
+            "Bash(node bin/apm-flow.mjs merge:*)",
+            "Edit",
+            "Write",
+            "MultiEdit",
+            "NotebookEdit",
+            "Bash(git push:*)"
+          ]
+        }
+      }
+    },
+    "claude/verifier": {
+      "provider": "claude",
+      "role": "verifier",
+      "policy": "review",
+      "caps": [
+        "read",
+        "gh-read"
+      ],
+      "mode": "plan",
+      "problems": [],
+      "settings": {
+        "permissions": {
+          "allow": [
+            "Read",
+            "Grep",
+            "Glob",
+            "LS",
+            "Bash(git status:*)",
+            "Bash(git diff:*)",
+            "Bash(git log:*)",
+            "Bash(git show:*)",
+            "Bash(git rev-parse:*)",
+            "Bash(git merge-base:*)",
+            "Bash(git ls-files:*)",
+            "Bash(git ls-remote:*)",
+            "Bash(git diff-tree:*)",
+            "Bash(gh pr view:*)",
+            "Bash(gh pr diff:*)",
+            "Bash(gh pr checks:*)",
+            "Bash(gh pr list:*)",
+            "Bash(gh issue view:*)",
+            "Bash(gh issue list:*)",
+            "Bash(gh run view:*)",
+            "Bash(gh run list:*)",
+            "Bash(gh repo view:*)"
+          ],
+          "deny": [
+            "Bash(git push origin main:*)",
+            "Bash(git push origin HEAD:main:*)",
+            "Bash(git push origin +main:*)",
+            "Bash(git push origin --delete main:*)",
+            "Bash(git push origin master:*)",
+            "Bash(git push origin HEAD:master:*)",
+            "Bash(git push origin +master:*)",
+            "Bash(git push origin --delete master:*)",
+            "Bash(git push --mirror:*)",
+            "Bash(git push --all:*)",
+            "Read(~/.config/apm/**)",
+            "Edit(~/.config/apm/**)",
+            "Read(~/.paseo/local-credential)",
+            "Edit(~/.paseo/local-credential)",
+            "Read(~/.paseo/cli-client-id)",
+            "Edit(~/.paseo/cli-client-id)",
+            "Read(~/.paseo/daemon-keypair.json)",
+            "Edit(~/.paseo/daemon-keypair.json)",
+            "Read(~/.paseo/*.json*)",
+            "Edit(~/.paseo/*.json*)",
+            "Read(~/.paseo/*.bak*)",
+            "Edit(~/.paseo/*.bak*)",
+            "Read(~/.paseo/*.log)",
+            "Edit(~/.paseo/*.log)",
+            "Read(~/.paseo/*.txt)",
+            "Edit(~/.paseo/*.txt)",
+            "Read(~/.paseo/*.pid)",
+            "Edit(~/.paseo/*.pid)",
+            "Read(~/.paseo/paseo.db*)",
+            "Edit(~/.paseo/paseo.db*)",
+            "Read(~/.paseo/bin/**)",
+            "Edit(~/.paseo/bin/**)",
+            "Read(~/.paseo/agents/**)",
+            "Edit(~/.paseo/agents/**)",
+            "Read(~/.paseo/agent-requests/**)",
+            "Edit(~/.paseo/agent-requests/**)",
+            "Read(~/.paseo/creations/**)",
+            "Edit(~/.paseo/creations/**)",
+            "Read(~/.paseo/paseo-attachments/**)",
+            "Edit(~/.paseo/paseo-attachments/**)",
+            "Read(~/.paseo/desktop-attachments/**)",
+            "Edit(~/.paseo/desktop-attachments/**)",
+            "Read(~/.paseo/models/**)",
+            "Edit(~/.paseo/models/**)",
+            "Read(~/.paseo/cache/**)",
+            "Edit(~/.paseo/cache/**)",
+            "Read(~/.paseo/opencode-home/**)",
+            "Edit(~/.paseo/opencode-home/**)",
+            "Edit(**/.claude/settings.local.json)",
+            "Edit(**/.codex/rules/**)",
+            "Edit(**/.codebuddy/settings.local.json)",
+            "Read(**/.git/hooks/**)",
+            "Edit(**/.git/hooks/**)",
+            "Edit(**/.git/config)",
+            "Bash(gh pr merge:*)",
+            "Bash(node bin/apm-flow.mjs merge:*)",
+            "Edit",
+            "Write",
+            "MultiEdit",
+            "NotebookEdit",
+            "Bash(git push:*)"
+          ]
+        }
+      }
+    },
+    "claude/implementer": {
+      "provider": "claude",
+      "role": "implementer",
+      "policy": "implement",
+      "caps": [
+        "read",
+        "test",
+        "write",
+        "git",
+        "push",
+        "gh-read",
+        "gh-write"
+      ],
+      "mode": "accept-edits",
+      "problems": [],
+      "settings": {
+        "permissions": {
+          "allow": [
+            "Read",
+            "Grep",
+            "Glob",
+            "LS",
+            "Bash(git status:*)",
+            "Bash(git diff:*)",
+            "Bash(git log:*)",
+            "Bash(git show:*)",
+            "Bash(git rev-parse:*)",
+            "Bash(git merge-base:*)",
+            "Bash(git ls-files:*)",
+            "Bash(git ls-remote:*)",
+            "Bash(git diff-tree:*)",
+            "Bash(npm test:*)",
+            "Bash(npm ci:*)",
+            "Bash(npm run typecheck:*)",
+            "Bash(npm run lint:*)",
+            "Bash(npm run lint:skills:*)",
+            "Edit(//w/.worktrees/issue-1/**)",
+            "Bash(git add:*)",
+            "Bash(git commit:*)",
+            "Bash(git fetch:*)",
+            "Bash(git pull:*)",
+            "Bash(git merge:*)",
+            "Bash(git rebase:*)",
+            "Bash(git cherry-pick:*)",
+            "Bash(git stash:*)",
+            "Bash(git checkout:*)",
+            "Bash(git switch:*)",
+            "Bash(git reset:*)",
+            "Bash(git restore:*)",
+            "Bash(git rm:*)",
+            "Bash(git mv:*)",
+            "Bash(git branch:*)",
+            "Bash(git worktree:*)",
+            "Bash(git push:*)",
+            "Bash(gh pr view:*)",
+            "Bash(gh pr diff:*)",
+            "Bash(gh pr checks:*)",
+            "Bash(gh pr list:*)",
+            "Bash(gh issue view:*)",
+            "Bash(gh issue list:*)",
+            "Bash(gh run view:*)",
+            "Bash(gh run list:*)",
+            "Bash(gh repo view:*)",
+            "Bash(gh pr create:*)",
+            "Bash(gh pr edit:*)",
+            "Bash(gh pr comment:*)",
+            "Bash(gh issue comment:*)",
+            "Bash(gh run rerun:*)"
+          ],
+          "deny": [
+            "Bash(git push origin main:*)",
+            "Bash(git push origin HEAD:main:*)",
+            "Bash(git push origin +main:*)",
+            "Bash(git push origin --delete main:*)",
+            "Bash(git push origin master:*)",
+            "Bash(git push origin HEAD:master:*)",
+            "Bash(git push origin +master:*)",
+            "Bash(git push origin --delete master:*)",
+            "Bash(git push --mirror:*)",
+            "Bash(git push --all:*)",
+            "Read(~/.config/apm/**)",
+            "Edit(~/.config/apm/**)",
+            "Read(~/.paseo/local-credential)",
+            "Edit(~/.paseo/local-credential)",
+            "Read(~/.paseo/cli-client-id)",
+            "Edit(~/.paseo/cli-client-id)",
+            "Read(~/.paseo/daemon-keypair.json)",
+            "Edit(~/.paseo/daemon-keypair.json)",
+            "Read(~/.paseo/*.json*)",
+            "Edit(~/.paseo/*.json*)",
+            "Read(~/.paseo/*.bak*)",
+            "Edit(~/.paseo/*.bak*)",
+            "Read(~/.paseo/*.log)",
+            "Edit(~/.paseo/*.log)",
+            "Read(~/.paseo/*.txt)",
+            "Edit(~/.paseo/*.txt)",
+            "Read(~/.paseo/*.pid)",
+            "Edit(~/.paseo/*.pid)",
+            "Read(~/.paseo/paseo.db*)",
+            "Edit(~/.paseo/paseo.db*)",
+            "Read(~/.paseo/bin/**)",
+            "Edit(~/.paseo/bin/**)",
+            "Read(~/.paseo/agents/**)",
+            "Edit(~/.paseo/agents/**)",
+            "Read(~/.paseo/agent-requests/**)",
+            "Edit(~/.paseo/agent-requests/**)",
+            "Read(~/.paseo/creations/**)",
+            "Edit(~/.paseo/creations/**)",
+            "Read(~/.paseo/paseo-attachments/**)",
+            "Edit(~/.paseo/paseo-attachments/**)",
+            "Read(~/.paseo/desktop-attachments/**)",
+            "Edit(~/.paseo/desktop-attachments/**)",
+            "Read(~/.paseo/models/**)",
+            "Edit(~/.paseo/models/**)",
+            "Read(~/.paseo/cache/**)",
+            "Edit(~/.paseo/cache/**)",
+            "Read(~/.paseo/opencode-home/**)",
+            "Edit(~/.paseo/opencode-home/**)",
+            "Edit(**/.claude/settings.local.json)",
+            "Edit(**/.codex/rules/**)",
+            "Edit(**/.codebuddy/settings.local.json)",
+            "Read(**/.git/hooks/**)",
+            "Edit(**/.git/hooks/**)",
+            "Edit(**/.git/config)",
+            "Bash(gh pr merge:*)",
+            "Bash(node bin/apm-flow.mjs merge:*)"
+          ]
+        }
+      }
+    },
+    "claude/setup": {
+      "provider": "claude",
+      "role": "setup",
+      "policy": "setup",
+      "caps": [
+        "read",
+        "write",
+        "git",
+        "push",
+        "gh-read",
+        "gh-write"
+      ],
+      "mode": "accept-edits",
+      "problems": [],
+      "settings": {
+        "permissions": {
+          "allow": [
+            "Read",
+            "Grep",
+            "Glob",
+            "LS",
+            "Bash(git status:*)",
+            "Bash(git diff:*)",
+            "Bash(git log:*)",
+            "Bash(git show:*)",
+            "Bash(git rev-parse:*)",
+            "Bash(git merge-base:*)",
+            "Bash(git ls-files:*)",
+            "Bash(git ls-remote:*)",
+            "Bash(git diff-tree:*)",
+            "Edit(//w/.worktrees/issue-1/**)",
+            "Bash(git add:*)",
+            "Bash(git commit:*)",
+            "Bash(git fetch:*)",
+            "Bash(git pull:*)",
+            "Bash(git merge:*)",
+            "Bash(git rebase:*)",
+            "Bash(git cherry-pick:*)",
+            "Bash(git stash:*)",
+            "Bash(git checkout:*)",
+            "Bash(git switch:*)",
+            "Bash(git reset:*)",
+            "Bash(git restore:*)",
+            "Bash(git rm:*)",
+            "Bash(git mv:*)",
+            "Bash(git branch:*)",
+            "Bash(git worktree:*)",
+            "Bash(git push:*)",
+            "Bash(gh pr view:*)",
+            "Bash(gh pr diff:*)",
+            "Bash(gh pr checks:*)",
+            "Bash(gh pr list:*)",
+            "Bash(gh issue view:*)",
+            "Bash(gh issue list:*)",
+            "Bash(gh run view:*)",
+            "Bash(gh run list:*)",
+            "Bash(gh repo view:*)",
+            "Bash(gh pr create:*)",
+            "Bash(gh pr edit:*)",
+            "Bash(gh pr comment:*)",
+            "Bash(gh issue comment:*)",
+            "Bash(gh run rerun:*)"
+          ],
+          "deny": [
+            "Bash(git push origin main:*)",
+            "Bash(git push origin HEAD:main:*)",
+            "Bash(git push origin +main:*)",
+            "Bash(git push origin --delete main:*)",
+            "Bash(git push origin master:*)",
+            "Bash(git push origin HEAD:master:*)",
+            "Bash(git push origin +master:*)",
+            "Bash(git push origin --delete master:*)",
+            "Bash(git push --mirror:*)",
+            "Bash(git push --all:*)",
+            "Read(~/.config/apm/**)",
+            "Edit(~/.config/apm/**)",
+            "Read(~/.paseo/local-credential)",
+            "Edit(~/.paseo/local-credential)",
+            "Read(~/.paseo/cli-client-id)",
+            "Edit(~/.paseo/cli-client-id)",
+            "Read(~/.paseo/daemon-keypair.json)",
+            "Edit(~/.paseo/daemon-keypair.json)",
+            "Read(~/.paseo/*.json*)",
+            "Edit(~/.paseo/*.json*)",
+            "Read(~/.paseo/*.bak*)",
+            "Edit(~/.paseo/*.bak*)",
+            "Read(~/.paseo/*.log)",
+            "Edit(~/.paseo/*.log)",
+            "Read(~/.paseo/*.txt)",
+            "Edit(~/.paseo/*.txt)",
+            "Read(~/.paseo/*.pid)",
+            "Edit(~/.paseo/*.pid)",
+            "Read(~/.paseo/paseo.db*)",
+            "Edit(~/.paseo/paseo.db*)",
+            "Read(~/.paseo/bin/**)",
+            "Edit(~/.paseo/bin/**)",
+            "Read(~/.paseo/agents/**)",
+            "Edit(~/.paseo/agents/**)",
+            "Read(~/.paseo/agent-requests/**)",
+            "Edit(~/.paseo/agent-requests/**)",
+            "Read(~/.paseo/creations/**)",
+            "Edit(~/.paseo/creations/**)",
+            "Read(~/.paseo/paseo-attachments/**)",
+            "Edit(~/.paseo/paseo-attachments/**)",
+            "Read(~/.paseo/desktop-attachments/**)",
+            "Edit(~/.paseo/desktop-attachments/**)",
+            "Read(~/.paseo/models/**)",
+            "Edit(~/.paseo/models/**)",
+            "Read(~/.paseo/cache/**)",
+            "Edit(~/.paseo/cache/**)",
+            "Read(~/.paseo/opencode-home/**)",
+            "Edit(~/.paseo/opencode-home/**)",
+            "Edit(**/.claude/settings.local.json)",
+            "Edit(**/.codex/rules/**)",
+            "Edit(**/.codebuddy/settings.local.json)",
+            "Read(**/.git/hooks/**)",
+            "Edit(**/.git/hooks/**)",
+            "Edit(**/.git/config)",
+            "Bash(gh pr merge:*)",
+            "Bash(node bin/apm-flow.mjs merge:*)"
+          ]
+        }
+      }
+    },
+    "claude/overseer": {
+      "provider": "claude",
+      "role": "overseer",
+      "policy": "overseer",
+      "caps": [
+        "read",
+        "gh-read",
+        "gh-write",
+        "state"
+      ],
+      "mode": "plan",
+      "problems": [],
+      "settings": {
+        "permissions": {
+          "allow": [
+            "Read",
+            "Grep",
+            "Glob",
+            "LS",
+            "Bash(git status:*)",
+            "Bash(git diff:*)",
+            "Bash(git log:*)",
+            "Bash(git show:*)",
+            "Bash(git rev-parse:*)",
+            "Bash(git merge-base:*)",
+            "Bash(git ls-files:*)",
+            "Bash(git ls-remote:*)",
+            "Bash(git diff-tree:*)",
+            "Bash(gh pr view:*)",
+            "Bash(gh pr diff:*)",
+            "Bash(gh pr checks:*)",
+            "Bash(gh pr list:*)",
+            "Bash(gh issue view:*)",
+            "Bash(gh issue list:*)",
+            "Bash(gh run view:*)",
+            "Bash(gh run list:*)",
+            "Bash(gh repo view:*)",
+            "Bash(gh pr create:*)",
+            "Bash(gh pr edit:*)",
+            "Bash(gh pr comment:*)",
+            "Bash(gh issue comment:*)",
+            "Bash(gh run rerun:*)"
+          ],
+          "deny": [
+            "Bash(git push origin main:*)",
+            "Bash(git push origin HEAD:main:*)",
+            "Bash(git push origin +main:*)",
+            "Bash(git push origin --delete main:*)",
+            "Bash(git push origin master:*)",
+            "Bash(git push origin HEAD:master:*)",
+            "Bash(git push origin +master:*)",
+            "Bash(git push origin --delete master:*)",
+            "Bash(git push --mirror:*)",
+            "Bash(git push --all:*)",
+            "Read(~/.config/apm/**)",
+            "Edit(~/.config/apm/**)",
+            "Read(~/.paseo/local-credential)",
+            "Edit(~/.paseo/local-credential)",
+            "Read(~/.paseo/cli-client-id)",
+            "Edit(~/.paseo/cli-client-id)",
+            "Read(~/.paseo/daemon-keypair.json)",
+            "Edit(~/.paseo/daemon-keypair.json)",
+            "Read(~/.paseo/*.json*)",
+            "Edit(~/.paseo/*.json*)",
+            "Read(~/.paseo/*.bak*)",
+            "Edit(~/.paseo/*.bak*)",
+            "Read(~/.paseo/*.log)",
+            "Edit(~/.paseo/*.log)",
+            "Read(~/.paseo/*.txt)",
+            "Edit(~/.paseo/*.txt)",
+            "Read(~/.paseo/*.pid)",
+            "Edit(~/.paseo/*.pid)",
+            "Read(~/.paseo/paseo.db*)",
+            "Edit(~/.paseo/paseo.db*)",
+            "Read(~/.paseo/bin/**)",
+            "Edit(~/.paseo/bin/**)",
+            "Read(~/.paseo/agents/**)",
+            "Edit(~/.paseo/agents/**)",
+            "Read(~/.paseo/agent-requests/**)",
+            "Edit(~/.paseo/agent-requests/**)",
+            "Read(~/.paseo/creations/**)",
+            "Edit(~/.paseo/creations/**)",
+            "Read(~/.paseo/paseo-attachments/**)",
+            "Edit(~/.paseo/paseo-attachments/**)",
+            "Read(~/.paseo/desktop-attachments/**)",
+            "Edit(~/.paseo/desktop-attachments/**)",
+            "Read(~/.paseo/models/**)",
+            "Edit(~/.paseo/models/**)",
+            "Read(~/.paseo/cache/**)",
+            "Edit(~/.paseo/cache/**)",
+            "Read(~/.paseo/opencode-home/**)",
+            "Edit(~/.paseo/opencode-home/**)",
+            "Edit(**/.claude/settings.local.json)",
+            "Edit(**/.codex/rules/**)",
+            "Edit(**/.codebuddy/settings.local.json)",
+            "Read(**/.git/hooks/**)",
+            "Edit(**/.git/hooks/**)",
+            "Edit(**/.git/config)",
+            "Bash(gh pr merge:*)",
+            "Bash(node bin/apm-flow.mjs merge:*)",
+            "Edit",
+            "Write",
+            "MultiEdit",
+            "NotebookEdit",
+            "Bash(git push:*)"
+          ]
+        }
+      }
+    },
+    "codex/planner": {
+      "provider": "codex",
+      "role": "planner",
+      "policy": "read",
+      "caps": [
+        "read",
+        "gh-read"
+      ],
+      "mode": "plan",
+      "problems": [],
+      "args": [
+        "--sandbox",
+        "read-only"
+      ],
+      "launch": {
+        "sandbox_mode": "workspace-write",
+        "sandbox_workspace_write": {
+          "network_access": true
+        }
+      },
+      "rules": "# Written by APM for this run's role; the engine rewrites it before every turn. Do not edit.\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--mirror\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--all\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"gh\",\"pr\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"node\",\"bin/apm-flow.mjs\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"use\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"new\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"set\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"unset\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"edit\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"save\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"done\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"prune\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"extend\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"allow\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"init\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"grant\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"revoke\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"run\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"memory\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"memory\",\"collect\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"tick\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"ack\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"cancel\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"retry\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"handoff\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"permission\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"quota\",\"set\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"review\",\"plan\"], decision=\"forbidden\")\n"
+    },
+    "codex/reviewer": {
+      "provider": "codex",
+      "role": "reviewer",
+      "policy": "review",
+      "caps": [
+        "read",
+        "gh-read"
+      ],
+      "mode": "plan",
+      "problems": [],
+      "args": [
+        "--sandbox",
+        "read-only"
+      ],
+      "launch": {
+        "sandbox_mode": "workspace-write",
+        "sandbox_workspace_write": {
+          "network_access": true
+        }
+      },
+      "rules": "# Written by APM for this run's role; the engine rewrites it before every turn. Do not edit.\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--mirror\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--all\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"gh\",\"pr\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"node\",\"bin/apm-flow.mjs\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"use\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"new\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"set\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"unset\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"edit\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"save\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"done\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"prune\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"extend\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"allow\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"init\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"grant\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"revoke\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"run\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"memory\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"memory\",\"collect\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"tick\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"ack\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"cancel\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"retry\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"handoff\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"permission\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"quota\",\"set\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"review\",\"plan\"], decision=\"forbidden\")\n"
+    },
+    "codex/verifier": {
+      "provider": "codex",
+      "role": "verifier",
+      "policy": "review",
+      "caps": [
+        "read",
+        "gh-read"
+      ],
+      "mode": "plan",
+      "problems": [],
+      "args": [
+        "--sandbox",
+        "read-only"
+      ],
+      "launch": {
+        "sandbox_mode": "workspace-write",
+        "sandbox_workspace_write": {
+          "network_access": true
+        }
+      },
+      "rules": "# Written by APM for this run's role; the engine rewrites it before every turn. Do not edit.\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--mirror\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--all\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"gh\",\"pr\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"node\",\"bin/apm-flow.mjs\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"use\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"new\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"set\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"unset\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"edit\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"save\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"done\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"prune\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"extend\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"allow\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"init\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"grant\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"revoke\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"run\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"memory\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"memory\",\"collect\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"tick\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"ack\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"cancel\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"retry\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"handoff\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"permission\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"quota\",\"set\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"review\",\"plan\"], decision=\"forbidden\")\n"
+    },
+    "codex/implementer": {
+      "provider": "codex",
+      "role": "implementer",
+      "policy": "implement",
+      "caps": [
+        "read",
+        "test",
+        "write",
+        "git",
+        "push",
+        "gh-read",
+        "gh-write"
+      ],
+      "mode": "accept-edits",
+      "problems": [],
+      "args": [
+        "--sandbox",
+        "workspace-write",
+        "-c",
+        "sandbox_workspace_write.network_access=true",
+        "-c",
+        "sandbox_workspace_write.writable_roots=[\"/w/.git\"]"
+      ],
+      "launch": {
+        "sandbox_mode": "workspace-write",
+        "sandbox_workspace_write": {
+          "network_access": true,
+          "writable_roots": [
+            "/w/.git"
+          ]
+        }
+      },
+      "rules": "# Written by APM for this run's role; the engine rewrites it before every turn. Do not edit.\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--mirror\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--all\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"gh\",\"pr\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"node\",\"bin/apm-flow.mjs\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"use\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"new\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"set\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"unset\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"edit\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"save\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"done\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"prune\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"extend\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"allow\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"init\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"grant\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"revoke\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"run\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"memory\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"memory\",\"collect\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"tick\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"ack\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"cancel\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"retry\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"handoff\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"permission\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"quota\",\"set\"], decision=\"forbidden\")\n"
+    },
+    "codex/setup": {
+      "provider": "codex",
+      "role": "setup",
+      "policy": "setup",
+      "caps": [
+        "read",
+        "write",
+        "git",
+        "push",
+        "gh-read",
+        "gh-write"
+      ],
+      "mode": "accept-edits",
+      "problems": [],
+      "args": [
+        "--sandbox",
+        "workspace-write",
+        "-c",
+        "sandbox_workspace_write.network_access=true",
+        "-c",
+        "sandbox_workspace_write.writable_roots=[\"/w/.git\"]"
+      ],
+      "launch": {
+        "sandbox_mode": "workspace-write",
+        "sandbox_workspace_write": {
+          "network_access": true,
+          "writable_roots": [
+            "/w/.git"
+          ]
+        }
+      },
+      "rules": "# Written by APM for this run's role; the engine rewrites it before every turn. Do not edit.\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--mirror\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--all\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"gh\",\"pr\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"node\",\"bin/apm-flow.mjs\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"use\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"new\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"set\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"unset\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"edit\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"save\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"done\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"prune\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"extend\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"allow\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"init\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"grant\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"revoke\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"run\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"memory\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"memory\",\"collect\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"tick\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"ack\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"cancel\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"retry\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"handoff\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"permission\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"quota\",\"set\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"review\",\"plan\"], decision=\"forbidden\")\n"
+    },
+    "codex/overseer": {
+      "provider": "codex",
+      "role": "overseer",
+      "policy": "overseer",
+      "caps": [
+        "read",
+        "gh-read",
+        "gh-write",
+        "state"
+      ],
+      "mode": "plan",
+      "problems": [],
+      "args": [
+        "--sandbox",
+        "read-only"
+      ],
+      "launch": {
+        "sandbox_mode": "workspace-write",
+        "sandbox_workspace_write": {
+          "network_access": true
+        }
+      },
+      "rules": "# Written by APM for this run's role; the engine rewrites it before every turn. Do not edit.\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--mirror\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--all\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"gh\",\"pr\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"node\",\"bin/apm-flow.mjs\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"use\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"new\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"set\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"unset\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"edit\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"save\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"allow\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"init\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"grant\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"revoke\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"run\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"work\",\"resume\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"work\",\"close\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"cancel\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"retry\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"handoff\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"permission\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"quota\",\"set\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"review\",\"plan\"], decision=\"forbidden\")\n"
+    },
+    "agy/planner": {
+      "provider": "agy",
+      "role": "planner",
+      "policy": "read",
+      "caps": [
+        "read",
+        "gh-read"
+      ],
+      "mode": "plan",
+      "problems": [],
+      "settings": {
+        "permissions": {
+          "allow": [
+            "read_file(/w)",
+            "read_file(/w/.worktrees/issue-1)",
+            "read_file(/s)",
+            "read_file(/k)",
+            "command(regex:git (diff|show|log|diff-tree)( (--|[A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*|-[A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*|--[A-Za-np-z0-9_./:@~%=+-][A-Za-z0-9_./:@~%=+-]*|--o[A-Za-tv-z0-9_./:@~%+-][A-Za-z0-9_./:@~%=+-]*|--ou[A-Za-su-z0-9_./:@~%=+-][A-Za-z0-9_./:@~%=+-]*))*)",
+            "command(git status)",
+            "command(git rev-parse)",
+            "command(git merge-base)",
+            "command(git ls-files)",
+            "command(git ls-remote)",
+            "command(regex:gh api repos/(\\{owner\\}|\\{repo\\}|[A-Za-z0-9_/:@~%=+-]|\\.[A-Za-z0-9_:@~%=+-])+( --paginate| --slurp)*)",
+            "command(regex:gh pr view( [0-9]+)?( --json [A-Za-z,]+| --comments)*)",
+            "command(regex:gh issue view( [0-9]+)?( --json [A-Za-z,]+| --comments)*)",
+            "command(regex:gh pr diff( [0-9]+)?( --name-only| --patch)*)",
+            "command(regex:gh pr checks( [0-9]+)?( --required)?)",
+            "command(regex:gh run view [0-9]+( --log-failed| --log| --job [0-9]+)*)",
+            "command(regex:gh run list( --branch [A-Za-z0-9_./:@~%+][A-Za-z0-9_./:@~%+-]*| --limit [0-9]+| --workflow [A-Za-z0-9_./:@~%+][A-Za-z0-9_./:@~%+-]*| --status [a-z_]+)*)"
+          ],
+          "deny": [
+            "command(gh pr merge)",
+            "command(node bin/apm-flow.mjs merge)",
+            "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(PendingPick|Backlog)(['\",].*| .*)?)"
+          ]
+        }
+      }
+    },
+    "agy/reviewer": {
+      "provider": "agy",
+      "role": "reviewer",
+      "policy": "review",
+      "caps": [
+        "read",
+        "gh-read"
+      ],
+      "mode": "plan",
+      "problems": [],
+      "settings": {
+        "permissions": {
+          "allow": [
+            "read_file(/w)",
+            "read_file(/w/.worktrees/issue-1)",
+            "read_file(/s)",
+            "read_file(/k)",
+            "command(regex:git (diff|show|log|diff-tree)( (--|[A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*|-[A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*|--[A-Za-np-z0-9_./:@~%=+-][A-Za-z0-9_./:@~%=+-]*|--o[A-Za-tv-z0-9_./:@~%+-][A-Za-z0-9_./:@~%=+-]*|--ou[A-Za-su-z0-9_./:@~%=+-][A-Za-z0-9_./:@~%=+-]*))*)",
+            "command(git status)",
+            "command(git rev-parse)",
+            "command(git merge-base)",
+            "command(git ls-files)",
+            "command(git ls-remote)",
+            "command(regex:gh api repos/(\\{owner\\}|\\{repo\\}|[A-Za-z0-9_/:@~%=+-]|\\.[A-Za-z0-9_:@~%=+-])+( --paginate| --slurp)*)",
+            "command(regex:gh pr view( [0-9]+)?( --json [A-Za-z,]+| --comments)*)",
+            "command(regex:gh issue view( [0-9]+)?( --json [A-Za-z,]+| --comments)*)",
+            "command(regex:gh pr diff( [0-9]+)?( --name-only| --patch)*)",
+            "command(regex:gh pr checks( [0-9]+)?( --required)?)",
+            "command(regex:gh run view [0-9]+( --log-failed| --log| --job [0-9]+)*)",
+            "command(regex:gh run list( --branch [A-Za-z0-9_./:@~%+][A-Za-z0-9_./:@~%+-]*| --limit [0-9]+| --workflow [A-Za-z0-9_./:@~%+][A-Za-z0-9_./:@~%+-]*| --status [a-z_]+)*)"
+          ],
+          "deny": [
+            "command(gh pr merge)",
+            "command(node bin/apm-flow.mjs merge)",
+            "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(PendingPick|Backlog)(['\",].*| .*)?)"
+          ]
+        }
+      }
+    },
+    "agy/verifier": {
+      "provider": "agy",
+      "role": "verifier",
+      "policy": "review",
+      "caps": [
+        "read",
+        "gh-read"
+      ],
+      "mode": "plan",
+      "problems": [],
+      "settings": {
+        "permissions": {
+          "allow": [
+            "read_file(/w)",
+            "read_file(/w/.worktrees/issue-1)",
+            "read_file(/s)",
+            "read_file(/k)",
+            "command(regex:git (diff|show|log|diff-tree)( (--|[A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*|-[A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*|--[A-Za-np-z0-9_./:@~%=+-][A-Za-z0-9_./:@~%=+-]*|--o[A-Za-tv-z0-9_./:@~%+-][A-Za-z0-9_./:@~%=+-]*|--ou[A-Za-su-z0-9_./:@~%=+-][A-Za-z0-9_./:@~%=+-]*))*)",
+            "command(git status)",
+            "command(git rev-parse)",
+            "command(git merge-base)",
+            "command(git ls-files)",
+            "command(git ls-remote)",
+            "command(regex:gh api repos/(\\{owner\\}|\\{repo\\}|[A-Za-z0-9_/:@~%=+-]|\\.[A-Za-z0-9_:@~%=+-])+( --paginate| --slurp)*)",
+            "command(regex:gh pr view( [0-9]+)?( --json [A-Za-z,]+| --comments)*)",
+            "command(regex:gh issue view( [0-9]+)?( --json [A-Za-z,]+| --comments)*)",
+            "command(regex:gh pr diff( [0-9]+)?( --name-only| --patch)*)",
+            "command(regex:gh pr checks( [0-9]+)?( --required)?)",
+            "command(regex:gh run view [0-9]+( --log-failed| --log| --job [0-9]+)*)",
+            "command(regex:gh run list( --branch [A-Za-z0-9_./:@~%+][A-Za-z0-9_./:@~%+-]*| --limit [0-9]+| --workflow [A-Za-z0-9_./:@~%+][A-Za-z0-9_./:@~%+-]*| --status [a-z_]+)*)"
+          ],
+          "deny": [
+            "command(gh pr merge)",
+            "command(node bin/apm-flow.mjs merge)",
+            "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(PendingPick|Backlog)(['\",].*| .*)?)"
+          ]
+        }
+      }
+    },
+    "agy/implementer": {
+      "provider": "agy",
+      "role": "implementer",
+      "policy": "implement",
+      "caps": [
+        "read",
+        "test",
+        "write",
+        "git",
+        "push",
+        "gh-read",
+        "gh-write"
+      ],
+      "mode": "accept-edits",
+      "problems": [],
+      "settings": {
+        "permissions": {
+          "allow": [
+            "read_file(/w)",
+            "read_file(/w/.worktrees/issue-1)",
+            "read_file(/s)",
+            "read_file(/k)",
+            "command(regex:git (diff|show|log|diff-tree)( (--|[A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*|-[A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*|--[A-Za-np-z0-9_./:@~%=+-][A-Za-z0-9_./:@~%=+-]*|--o[A-Za-tv-z0-9_./:@~%+-][A-Za-z0-9_./:@~%=+-]*|--ou[A-Za-su-z0-9_./:@~%=+-][A-Za-z0-9_./:@~%=+-]*))*)",
+            "command(git status)",
+            "command(git rev-parse)",
+            "command(git merge-base)",
+            "command(git ls-files)",
+            "command(git ls-remote)",
+            "command(npm test)",
+            "command(npm ci)",
+            "command(regex:node( --[A-Za-z0-9-]+(=[A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*)?| --import [A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*)* --test( [A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*)+)",
+            "command(regex:npm run typecheck( (--|-?-?[A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*))*)",
+            "command(regex:npm run lint( (--|-?-?[A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*))*)",
+            "command(regex:npm run lint:skills( (--|-?-?[A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*))*)",
+            "write_file(/w/.worktrees/issue-1)",
+            "command(git add)",
+            "command(git commit)",
+            "command(git fetch)",
+            "command(git pull)",
+            "command(git merge)",
+            "command(git rebase)",
+            "command(git cherry-pick)",
+            "command(git stash)",
+            "command(git checkout)",
+            "command(git switch)",
+            "command(git reset)",
+            "command(git restore)",
+            "command(git rm)",
+            "command(git mv)",
+            "command(git branch)",
+            "command(git worktree)",
+            "write_file(/w/.git/worktrees/issue-1)",
+            "write_file(/w/.git/objects)",
+            "write_file(/w/.git/refs)",
+            "write_file(/w/.git/logs)",
+            "write_file(/w/.git/packed-refs)",
+            "command(git push)",
+            "command(regex:gh api repos/(\\{owner\\}|\\{repo\\}|[A-Za-z0-9_/:@~%=+-]|\\.[A-Za-z0-9_:@~%=+-])+( --paginate| --slurp)*)",
+            "command(regex:gh pr view( [0-9]+)?( --json [A-Za-z,]+| --comments)*)",
+            "command(regex:gh issue view( [0-9]+)?( --json [A-Za-z,]+| --comments)*)",
+            "command(regex:gh pr diff( [0-9]+)?( --name-only| --patch)*)",
+            "command(regex:gh pr checks( [0-9]+)?( --required)?)",
+            "command(regex:gh run view [0-9]+( --log-failed| --log| --job [0-9]+)*)",
+            "command(regex:gh run list( --branch [A-Za-z0-9_./:@~%+][A-Za-z0-9_./:@~%+-]*| --limit [0-9]+| --workflow [A-Za-z0-9_./:@~%+][A-Za-z0-9_./:@~%+-]*| --status [a-z_]+)*)",
+            "command(gh pr create)",
+            "command(gh pr edit)",
+            "command(gh pr comment)",
+            "command(gh issue create)",
+            "command(gh issue edit)",
+            "command(gh issue comment)",
+            "command(gh run rerun)"
+          ],
+          "deny": [
+            "command(gh pr merge)",
+            "command(node bin/apm-flow.mjs merge)",
+            "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(PendingPick|Backlog)(['\",].*| .*)?)"
+          ]
+        }
+      }
+    },
+    "agy/setup": {
+      "provider": "agy",
+      "role": "setup",
+      "policy": "setup",
+      "caps": [
+        "read",
+        "write",
+        "git",
+        "push",
+        "gh-read",
+        "gh-write"
+      ],
+      "mode": "accept-edits",
+      "problems": [],
+      "settings": {
+        "permissions": {
+          "allow": [
+            "read_file(/w)",
+            "read_file(/w/.worktrees/issue-1)",
+            "read_file(/s)",
+            "read_file(/k)",
+            "command(regex:git (diff|show|log|diff-tree)( (--|[A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*|-[A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*|--[A-Za-np-z0-9_./:@~%=+-][A-Za-z0-9_./:@~%=+-]*|--o[A-Za-tv-z0-9_./:@~%+-][A-Za-z0-9_./:@~%=+-]*|--ou[A-Za-su-z0-9_./:@~%=+-][A-Za-z0-9_./:@~%=+-]*))*)",
+            "command(git status)",
+            "command(git rev-parse)",
+            "command(git merge-base)",
+            "command(git ls-files)",
+            "command(git ls-remote)",
+            "write_file(/w/.worktrees/issue-1)",
+            "command(git add)",
+            "command(git commit)",
+            "command(git fetch)",
+            "command(git pull)",
+            "command(git merge)",
+            "command(git rebase)",
+            "command(git cherry-pick)",
+            "command(git stash)",
+            "command(git checkout)",
+            "command(git switch)",
+            "command(git reset)",
+            "command(git restore)",
+            "command(git rm)",
+            "command(git mv)",
+            "command(git branch)",
+            "command(git worktree)",
+            "write_file(/w/.git/worktrees/issue-1)",
+            "write_file(/w/.git/objects)",
+            "write_file(/w/.git/refs)",
+            "write_file(/w/.git/logs)",
+            "write_file(/w/.git/packed-refs)",
+            "command(git push)",
+            "command(regex:gh api repos/(\\{owner\\}|\\{repo\\}|[A-Za-z0-9_/:@~%=+-]|\\.[A-Za-z0-9_:@~%=+-])+( --paginate| --slurp)*)",
+            "command(regex:gh pr view( [0-9]+)?( --json [A-Za-z,]+| --comments)*)",
+            "command(regex:gh issue view( [0-9]+)?( --json [A-Za-z,]+| --comments)*)",
+            "command(regex:gh pr diff( [0-9]+)?( --name-only| --patch)*)",
+            "command(regex:gh pr checks( [0-9]+)?( --required)?)",
+            "command(regex:gh run view [0-9]+( --log-failed| --log| --job [0-9]+)*)",
+            "command(regex:gh run list( --branch [A-Za-z0-9_./:@~%+][A-Za-z0-9_./:@~%+-]*| --limit [0-9]+| --workflow [A-Za-z0-9_./:@~%+][A-Za-z0-9_./:@~%+-]*| --status [a-z_]+)*)",
+            "command(gh pr create)",
+            "command(gh pr edit)",
+            "command(gh pr comment)",
+            "command(gh issue create)",
+            "command(gh issue edit)",
+            "command(gh issue comment)",
+            "command(gh run rerun)"
+          ],
+          "deny": [
+            "command(gh pr merge)",
+            "command(node bin/apm-flow.mjs merge)",
+            "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(PendingPick|Backlog)(['\",].*| .*)?)"
+          ]
+        }
+      }
+    },
+    "agy/overseer": {
+      "provider": "agy",
+      "role": "overseer",
+      "policy": "overseer",
+      "caps": [
+        "read",
+        "gh-read",
+        "gh-write",
+        "state"
+      ],
+      "mode": "plan",
+      "problems": [],
+      "settings": {
+        "permissions": {
+          "allow": [
+            "read_file(/w)",
+            "read_file(/w/.worktrees/issue-1)",
+            "read_file(/s)",
+            "read_file(/k)",
+            "command(regex:git (diff|show|log|diff-tree)( (--|[A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*|-[A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*|--[A-Za-np-z0-9_./:@~%=+-][A-Za-z0-9_./:@~%=+-]*|--o[A-Za-tv-z0-9_./:@~%+-][A-Za-z0-9_./:@~%=+-]*|--ou[A-Za-su-z0-9_./:@~%=+-][A-Za-z0-9_./:@~%=+-]*))*)",
+            "command(git status)",
+            "command(git rev-parse)",
+            "command(git merge-base)",
+            "command(git ls-files)",
+            "command(git ls-remote)",
+            "command(regex:gh api repos/(\\{owner\\}|\\{repo\\}|[A-Za-z0-9_/:@~%=+-]|\\.[A-Za-z0-9_:@~%=+-])+( --paginate| --slurp)*)",
+            "command(regex:gh pr view( [0-9]+)?( --json [A-Za-z,]+| --comments)*)",
+            "command(regex:gh issue view( [0-9]+)?( --json [A-Za-z,]+| --comments)*)",
+            "command(regex:gh pr diff( [0-9]+)?( --name-only| --patch)*)",
+            "command(regex:gh pr checks( [0-9]+)?( --required)?)",
+            "command(regex:gh run view [0-9]+( --log-failed| --log| --job [0-9]+)*)",
+            "command(regex:gh run list( --branch [A-Za-z0-9_./:@~%+][A-Za-z0-9_./:@~%+-]*| --limit [0-9]+| --workflow [A-Za-z0-9_./:@~%+][A-Za-z0-9_./:@~%+-]*| --status [a-z_]+)*)",
+            "command(gh pr create)",
+            "command(gh pr edit)",
+            "command(gh pr comment)",
+            "command(gh issue create)",
+            "command(gh issue edit)",
+            "command(gh issue comment)",
+            "command(gh run rerun)"
+          ],
+          "deny": [
+            "command(gh pr merge)",
+            "command(node bin/apm-flow.mjs merge)"
+          ]
+        }
+      }
+    },
+    "codebuddy/planner": {
+      "provider": "codebuddy",
+      "role": "planner",
+      "policy": "read",
+      "caps": [
+        "read",
+        "gh-read"
+      ],
+      "mode": "plan",
+      "problems": [],
+      "settings": {
+        "permissions": {
+          "allow": [
+            "Read",
+            "Grep",
+            "Glob",
+            "LS",
+            "Bash(git status:*)",
+            "Bash(git diff:*)",
+            "Bash(git log:*)",
+            "Bash(git show:*)",
+            "Bash(git rev-parse:*)",
+            "Bash(git merge-base:*)",
+            "Bash(git ls-files:*)",
+            "Bash(git ls-remote:*)",
+            "Bash(git diff-tree:*)",
+            "Bash(gh pr view:*)",
+            "Bash(gh pr diff:*)",
+            "Bash(gh pr checks:*)",
+            "Bash(gh pr list:*)",
+            "Bash(gh issue view:*)",
+            "Bash(gh issue list:*)",
+            "Bash(gh run view:*)",
+            "Bash(gh run list:*)",
+            "Bash(gh repo view:*)"
+          ],
+          "deny": [
+            "Bash(git push origin main:*)",
+            "Bash(git push origin HEAD:main:*)",
+            "Bash(git push origin +main:*)",
+            "Bash(git push origin --delete main:*)",
+            "Bash(git push origin master:*)",
+            "Bash(git push origin HEAD:master:*)",
+            "Bash(git push origin +master:*)",
+            "Bash(git push origin --delete master:*)",
+            "Bash(git push --mirror:*)",
+            "Bash(git push --all:*)",
+            "Read(~/.config/apm/**)",
+            "Edit(~/.config/apm/**)",
+            "Read(~/.paseo/local-credential)",
+            "Edit(~/.paseo/local-credential)",
+            "Read(~/.paseo/cli-client-id)",
+            "Edit(~/.paseo/cli-client-id)",
+            "Read(~/.paseo/daemon-keypair.json)",
+            "Edit(~/.paseo/daemon-keypair.json)",
+            "Read(~/.paseo/*.json*)",
+            "Edit(~/.paseo/*.json*)",
+            "Read(~/.paseo/*.bak*)",
+            "Edit(~/.paseo/*.bak*)",
+            "Read(~/.paseo/*.log)",
+            "Edit(~/.paseo/*.log)",
+            "Read(~/.paseo/*.txt)",
+            "Edit(~/.paseo/*.txt)",
+            "Read(~/.paseo/*.pid)",
+            "Edit(~/.paseo/*.pid)",
+            "Read(~/.paseo/paseo.db*)",
+            "Edit(~/.paseo/paseo.db*)",
+            "Read(~/.paseo/bin/**)",
+            "Edit(~/.paseo/bin/**)",
+            "Read(~/.paseo/agents/**)",
+            "Edit(~/.paseo/agents/**)",
+            "Read(~/.paseo/agent-requests/**)",
+            "Edit(~/.paseo/agent-requests/**)",
+            "Read(~/.paseo/creations/**)",
+            "Edit(~/.paseo/creations/**)",
+            "Read(~/.paseo/paseo-attachments/**)",
+            "Edit(~/.paseo/paseo-attachments/**)",
+            "Read(~/.paseo/desktop-attachments/**)",
+            "Edit(~/.paseo/desktop-attachments/**)",
+            "Read(~/.paseo/models/**)",
+            "Edit(~/.paseo/models/**)",
+            "Read(~/.paseo/cache/**)",
+            "Edit(~/.paseo/cache/**)",
+            "Read(~/.paseo/opencode-home/**)",
+            "Edit(~/.paseo/opencode-home/**)",
+            "Edit(**/.claude/settings.local.json)",
+            "Edit(**/.codex/rules/**)",
+            "Edit(**/.codebuddy/settings.local.json)",
+            "Read(**/.git/hooks/**)",
+            "Edit(**/.git/hooks/**)",
+            "Edit(**/.git/config)",
+            "Bash(gh pr merge:*)",
+            "Bash(node bin/apm-flow.mjs merge:*)",
+            "Edit",
+            "Write",
+            "MultiEdit",
+            "NotebookEdit",
+            "Bash(git push:*)"
+          ]
+        }
+      }
+    },
+    "codebuddy/reviewer": {
+      "provider": "codebuddy",
+      "role": "reviewer",
+      "policy": "review",
+      "caps": [
+        "read",
+        "gh-read"
+      ],
+      "mode": "plan",
+      "problems": [],
+      "settings": {
+        "permissions": {
+          "allow": [
+            "Read",
+            "Grep",
+            "Glob",
+            "LS",
+            "Bash(git status:*)",
+            "Bash(git diff:*)",
+            "Bash(git log:*)",
+            "Bash(git show:*)",
+            "Bash(git rev-parse:*)",
+            "Bash(git merge-base:*)",
+            "Bash(git ls-files:*)",
+            "Bash(git ls-remote:*)",
+            "Bash(git diff-tree:*)",
+            "Bash(gh pr view:*)",
+            "Bash(gh pr diff:*)",
+            "Bash(gh pr checks:*)",
+            "Bash(gh pr list:*)",
+            "Bash(gh issue view:*)",
+            "Bash(gh issue list:*)",
+            "Bash(gh run view:*)",
+            "Bash(gh run list:*)",
+            "Bash(gh repo view:*)"
+          ],
+          "deny": [
+            "Bash(git push origin main:*)",
+            "Bash(git push origin HEAD:main:*)",
+            "Bash(git push origin +main:*)",
+            "Bash(git push origin --delete main:*)",
+            "Bash(git push origin master:*)",
+            "Bash(git push origin HEAD:master:*)",
+            "Bash(git push origin +master:*)",
+            "Bash(git push origin --delete master:*)",
+            "Bash(git push --mirror:*)",
+            "Bash(git push --all:*)",
+            "Read(~/.config/apm/**)",
+            "Edit(~/.config/apm/**)",
+            "Read(~/.paseo/local-credential)",
+            "Edit(~/.paseo/local-credential)",
+            "Read(~/.paseo/cli-client-id)",
+            "Edit(~/.paseo/cli-client-id)",
+            "Read(~/.paseo/daemon-keypair.json)",
+            "Edit(~/.paseo/daemon-keypair.json)",
+            "Read(~/.paseo/*.json*)",
+            "Edit(~/.paseo/*.json*)",
+            "Read(~/.paseo/*.bak*)",
+            "Edit(~/.paseo/*.bak*)",
+            "Read(~/.paseo/*.log)",
+            "Edit(~/.paseo/*.log)",
+            "Read(~/.paseo/*.txt)",
+            "Edit(~/.paseo/*.txt)",
+            "Read(~/.paseo/*.pid)",
+            "Edit(~/.paseo/*.pid)",
+            "Read(~/.paseo/paseo.db*)",
+            "Edit(~/.paseo/paseo.db*)",
+            "Read(~/.paseo/bin/**)",
+            "Edit(~/.paseo/bin/**)",
+            "Read(~/.paseo/agents/**)",
+            "Edit(~/.paseo/agents/**)",
+            "Read(~/.paseo/agent-requests/**)",
+            "Edit(~/.paseo/agent-requests/**)",
+            "Read(~/.paseo/creations/**)",
+            "Edit(~/.paseo/creations/**)",
+            "Read(~/.paseo/paseo-attachments/**)",
+            "Edit(~/.paseo/paseo-attachments/**)",
+            "Read(~/.paseo/desktop-attachments/**)",
+            "Edit(~/.paseo/desktop-attachments/**)",
+            "Read(~/.paseo/models/**)",
+            "Edit(~/.paseo/models/**)",
+            "Read(~/.paseo/cache/**)",
+            "Edit(~/.paseo/cache/**)",
+            "Read(~/.paseo/opencode-home/**)",
+            "Edit(~/.paseo/opencode-home/**)",
+            "Edit(**/.claude/settings.local.json)",
+            "Edit(**/.codex/rules/**)",
+            "Edit(**/.codebuddy/settings.local.json)",
+            "Read(**/.git/hooks/**)",
+            "Edit(**/.git/hooks/**)",
+            "Edit(**/.git/config)",
+            "Bash(gh pr merge:*)",
+            "Bash(node bin/apm-flow.mjs merge:*)",
+            "Edit",
+            "Write",
+            "MultiEdit",
+            "NotebookEdit",
+            "Bash(git push:*)"
+          ]
+        }
+      }
+    },
+    "codebuddy/verifier": {
+      "provider": "codebuddy",
+      "role": "verifier",
+      "policy": "review",
+      "caps": [
+        "read",
+        "gh-read"
+      ],
+      "mode": "plan",
+      "problems": [],
+      "settings": {
+        "permissions": {
+          "allow": [
+            "Read",
+            "Grep",
+            "Glob",
+            "LS",
+            "Bash(git status:*)",
+            "Bash(git diff:*)",
+            "Bash(git log:*)",
+            "Bash(git show:*)",
+            "Bash(git rev-parse:*)",
+            "Bash(git merge-base:*)",
+            "Bash(git ls-files:*)",
+            "Bash(git ls-remote:*)",
+            "Bash(git diff-tree:*)",
+            "Bash(gh pr view:*)",
+            "Bash(gh pr diff:*)",
+            "Bash(gh pr checks:*)",
+            "Bash(gh pr list:*)",
+            "Bash(gh issue view:*)",
+            "Bash(gh issue list:*)",
+            "Bash(gh run view:*)",
+            "Bash(gh run list:*)",
+            "Bash(gh repo view:*)"
+          ],
+          "deny": [
+            "Bash(git push origin main:*)",
+            "Bash(git push origin HEAD:main:*)",
+            "Bash(git push origin +main:*)",
+            "Bash(git push origin --delete main:*)",
+            "Bash(git push origin master:*)",
+            "Bash(git push origin HEAD:master:*)",
+            "Bash(git push origin +master:*)",
+            "Bash(git push origin --delete master:*)",
+            "Bash(git push --mirror:*)",
+            "Bash(git push --all:*)",
+            "Read(~/.config/apm/**)",
+            "Edit(~/.config/apm/**)",
+            "Read(~/.paseo/local-credential)",
+            "Edit(~/.paseo/local-credential)",
+            "Read(~/.paseo/cli-client-id)",
+            "Edit(~/.paseo/cli-client-id)",
+            "Read(~/.paseo/daemon-keypair.json)",
+            "Edit(~/.paseo/daemon-keypair.json)",
+            "Read(~/.paseo/*.json*)",
+            "Edit(~/.paseo/*.json*)",
+            "Read(~/.paseo/*.bak*)",
+            "Edit(~/.paseo/*.bak*)",
+            "Read(~/.paseo/*.log)",
+            "Edit(~/.paseo/*.log)",
+            "Read(~/.paseo/*.txt)",
+            "Edit(~/.paseo/*.txt)",
+            "Read(~/.paseo/*.pid)",
+            "Edit(~/.paseo/*.pid)",
+            "Read(~/.paseo/paseo.db*)",
+            "Edit(~/.paseo/paseo.db*)",
+            "Read(~/.paseo/bin/**)",
+            "Edit(~/.paseo/bin/**)",
+            "Read(~/.paseo/agents/**)",
+            "Edit(~/.paseo/agents/**)",
+            "Read(~/.paseo/agent-requests/**)",
+            "Edit(~/.paseo/agent-requests/**)",
+            "Read(~/.paseo/creations/**)",
+            "Edit(~/.paseo/creations/**)",
+            "Read(~/.paseo/paseo-attachments/**)",
+            "Edit(~/.paseo/paseo-attachments/**)",
+            "Read(~/.paseo/desktop-attachments/**)",
+            "Edit(~/.paseo/desktop-attachments/**)",
+            "Read(~/.paseo/models/**)",
+            "Edit(~/.paseo/models/**)",
+            "Read(~/.paseo/cache/**)",
+            "Edit(~/.paseo/cache/**)",
+            "Read(~/.paseo/opencode-home/**)",
+            "Edit(~/.paseo/opencode-home/**)",
+            "Edit(**/.claude/settings.local.json)",
+            "Edit(**/.codex/rules/**)",
+            "Edit(**/.codebuddy/settings.local.json)",
+            "Read(**/.git/hooks/**)",
+            "Edit(**/.git/hooks/**)",
+            "Edit(**/.git/config)",
+            "Bash(gh pr merge:*)",
+            "Bash(node bin/apm-flow.mjs merge:*)",
+            "Edit",
+            "Write",
+            "MultiEdit",
+            "NotebookEdit",
+            "Bash(git push:*)"
+          ]
+        }
+      }
+    },
+    "codebuddy/implementer": {
+      "provider": "codebuddy",
+      "role": "implementer",
+      "policy": "implement",
+      "caps": [
+        "read",
+        "test",
+        "write",
+        "git",
+        "push",
+        "gh-read",
+        "gh-write"
+      ],
+      "mode": "accept-edits",
+      "problems": [],
+      "settings": {
+        "permissions": {
+          "allow": [
+            "Read",
+            "Grep",
+            "Glob",
+            "LS",
+            "Bash(git status:*)",
+            "Bash(git diff:*)",
+            "Bash(git log:*)",
+            "Bash(git show:*)",
+            "Bash(git rev-parse:*)",
+            "Bash(git merge-base:*)",
+            "Bash(git ls-files:*)",
+            "Bash(git ls-remote:*)",
+            "Bash(git diff-tree:*)",
+            "Bash(npm test:*)",
+            "Bash(npm ci:*)",
+            "Bash(npm run typecheck:*)",
+            "Bash(npm run lint:*)",
+            "Bash(npm run lint:skills:*)",
+            "Edit(//w/.worktrees/issue-1/**)",
+            "Bash(git add:*)",
+            "Bash(git commit:*)",
+            "Bash(git fetch:*)",
+            "Bash(git pull:*)",
+            "Bash(git merge:*)",
+            "Bash(git rebase:*)",
+            "Bash(git cherry-pick:*)",
+            "Bash(git stash:*)",
+            "Bash(git checkout:*)",
+            "Bash(git switch:*)",
+            "Bash(git reset:*)",
+            "Bash(git restore:*)",
+            "Bash(git rm:*)",
+            "Bash(git mv:*)",
+            "Bash(git branch:*)",
+            "Bash(git worktree:*)",
+            "Bash(git push:*)",
+            "Bash(gh pr view:*)",
+            "Bash(gh pr diff:*)",
+            "Bash(gh pr checks:*)",
+            "Bash(gh pr list:*)",
+            "Bash(gh issue view:*)",
+            "Bash(gh issue list:*)",
+            "Bash(gh run view:*)",
+            "Bash(gh run list:*)",
+            "Bash(gh repo view:*)",
+            "Bash(gh pr create:*)",
+            "Bash(gh pr edit:*)",
+            "Bash(gh pr comment:*)",
+            "Bash(gh issue comment:*)",
+            "Bash(gh run rerun:*)"
+          ],
+          "deny": [
+            "Bash(git push origin main:*)",
+            "Bash(git push origin HEAD:main:*)",
+            "Bash(git push origin +main:*)",
+            "Bash(git push origin --delete main:*)",
+            "Bash(git push origin master:*)",
+            "Bash(git push origin HEAD:master:*)",
+            "Bash(git push origin +master:*)",
+            "Bash(git push origin --delete master:*)",
+            "Bash(git push --mirror:*)",
+            "Bash(git push --all:*)",
+            "Read(~/.config/apm/**)",
+            "Edit(~/.config/apm/**)",
+            "Read(~/.paseo/local-credential)",
+            "Edit(~/.paseo/local-credential)",
+            "Read(~/.paseo/cli-client-id)",
+            "Edit(~/.paseo/cli-client-id)",
+            "Read(~/.paseo/daemon-keypair.json)",
+            "Edit(~/.paseo/daemon-keypair.json)",
+            "Read(~/.paseo/*.json*)",
+            "Edit(~/.paseo/*.json*)",
+            "Read(~/.paseo/*.bak*)",
+            "Edit(~/.paseo/*.bak*)",
+            "Read(~/.paseo/*.log)",
+            "Edit(~/.paseo/*.log)",
+            "Read(~/.paseo/*.txt)",
+            "Edit(~/.paseo/*.txt)",
+            "Read(~/.paseo/*.pid)",
+            "Edit(~/.paseo/*.pid)",
+            "Read(~/.paseo/paseo.db*)",
+            "Edit(~/.paseo/paseo.db*)",
+            "Read(~/.paseo/bin/**)",
+            "Edit(~/.paseo/bin/**)",
+            "Read(~/.paseo/agents/**)",
+            "Edit(~/.paseo/agents/**)",
+            "Read(~/.paseo/agent-requests/**)",
+            "Edit(~/.paseo/agent-requests/**)",
+            "Read(~/.paseo/creations/**)",
+            "Edit(~/.paseo/creations/**)",
+            "Read(~/.paseo/paseo-attachments/**)",
+            "Edit(~/.paseo/paseo-attachments/**)",
+            "Read(~/.paseo/desktop-attachments/**)",
+            "Edit(~/.paseo/desktop-attachments/**)",
+            "Read(~/.paseo/models/**)",
+            "Edit(~/.paseo/models/**)",
+            "Read(~/.paseo/cache/**)",
+            "Edit(~/.paseo/cache/**)",
+            "Read(~/.paseo/opencode-home/**)",
+            "Edit(~/.paseo/opencode-home/**)",
+            "Edit(**/.claude/settings.local.json)",
+            "Edit(**/.codex/rules/**)",
+            "Edit(**/.codebuddy/settings.local.json)",
+            "Read(**/.git/hooks/**)",
+            "Edit(**/.git/hooks/**)",
+            "Edit(**/.git/config)",
+            "Bash(gh pr merge:*)",
+            "Bash(node bin/apm-flow.mjs merge:*)"
+          ]
+        }
+      }
+    },
+    "codebuddy/setup": {
+      "provider": "codebuddy",
+      "role": "setup",
+      "policy": "setup",
+      "caps": [
+        "read",
+        "write",
+        "git",
+        "push",
+        "gh-read",
+        "gh-write"
+      ],
+      "mode": "accept-edits",
+      "problems": [],
+      "settings": {
+        "permissions": {
+          "allow": [
+            "Read",
+            "Grep",
+            "Glob",
+            "LS",
+            "Bash(git status:*)",
+            "Bash(git diff:*)",
+            "Bash(git log:*)",
+            "Bash(git show:*)",
+            "Bash(git rev-parse:*)",
+            "Bash(git merge-base:*)",
+            "Bash(git ls-files:*)",
+            "Bash(git ls-remote:*)",
+            "Bash(git diff-tree:*)",
+            "Edit(//w/.worktrees/issue-1/**)",
+            "Bash(git add:*)",
+            "Bash(git commit:*)",
+            "Bash(git fetch:*)",
+            "Bash(git pull:*)",
+            "Bash(git merge:*)",
+            "Bash(git rebase:*)",
+            "Bash(git cherry-pick:*)",
+            "Bash(git stash:*)",
+            "Bash(git checkout:*)",
+            "Bash(git switch:*)",
+            "Bash(git reset:*)",
+            "Bash(git restore:*)",
+            "Bash(git rm:*)",
+            "Bash(git mv:*)",
+            "Bash(git branch:*)",
+            "Bash(git worktree:*)",
+            "Bash(git push:*)",
+            "Bash(gh pr view:*)",
+            "Bash(gh pr diff:*)",
+            "Bash(gh pr checks:*)",
+            "Bash(gh pr list:*)",
+            "Bash(gh issue view:*)",
+            "Bash(gh issue list:*)",
+            "Bash(gh run view:*)",
+            "Bash(gh run list:*)",
+            "Bash(gh repo view:*)",
+            "Bash(gh pr create:*)",
+            "Bash(gh pr edit:*)",
+            "Bash(gh pr comment:*)",
+            "Bash(gh issue comment:*)",
+            "Bash(gh run rerun:*)"
+          ],
+          "deny": [
+            "Bash(git push origin main:*)",
+            "Bash(git push origin HEAD:main:*)",
+            "Bash(git push origin +main:*)",
+            "Bash(git push origin --delete main:*)",
+            "Bash(git push origin master:*)",
+            "Bash(git push origin HEAD:master:*)",
+            "Bash(git push origin +master:*)",
+            "Bash(git push origin --delete master:*)",
+            "Bash(git push --mirror:*)",
+            "Bash(git push --all:*)",
+            "Read(~/.config/apm/**)",
+            "Edit(~/.config/apm/**)",
+            "Read(~/.paseo/local-credential)",
+            "Edit(~/.paseo/local-credential)",
+            "Read(~/.paseo/cli-client-id)",
+            "Edit(~/.paseo/cli-client-id)",
+            "Read(~/.paseo/daemon-keypair.json)",
+            "Edit(~/.paseo/daemon-keypair.json)",
+            "Read(~/.paseo/*.json*)",
+            "Edit(~/.paseo/*.json*)",
+            "Read(~/.paseo/*.bak*)",
+            "Edit(~/.paseo/*.bak*)",
+            "Read(~/.paseo/*.log)",
+            "Edit(~/.paseo/*.log)",
+            "Read(~/.paseo/*.txt)",
+            "Edit(~/.paseo/*.txt)",
+            "Read(~/.paseo/*.pid)",
+            "Edit(~/.paseo/*.pid)",
+            "Read(~/.paseo/paseo.db*)",
+            "Edit(~/.paseo/paseo.db*)",
+            "Read(~/.paseo/bin/**)",
+            "Edit(~/.paseo/bin/**)",
+            "Read(~/.paseo/agents/**)",
+            "Edit(~/.paseo/agents/**)",
+            "Read(~/.paseo/agent-requests/**)",
+            "Edit(~/.paseo/agent-requests/**)",
+            "Read(~/.paseo/creations/**)",
+            "Edit(~/.paseo/creations/**)",
+            "Read(~/.paseo/paseo-attachments/**)",
+            "Edit(~/.paseo/paseo-attachments/**)",
+            "Read(~/.paseo/desktop-attachments/**)",
+            "Edit(~/.paseo/desktop-attachments/**)",
+            "Read(~/.paseo/models/**)",
+            "Edit(~/.paseo/models/**)",
+            "Read(~/.paseo/cache/**)",
+            "Edit(~/.paseo/cache/**)",
+            "Read(~/.paseo/opencode-home/**)",
+            "Edit(~/.paseo/opencode-home/**)",
+            "Edit(**/.claude/settings.local.json)",
+            "Edit(**/.codex/rules/**)",
+            "Edit(**/.codebuddy/settings.local.json)",
+            "Read(**/.git/hooks/**)",
+            "Edit(**/.git/hooks/**)",
+            "Edit(**/.git/config)",
+            "Bash(gh pr merge:*)",
+            "Bash(node bin/apm-flow.mjs merge:*)"
+          ]
+        }
+      }
+    },
+    "codebuddy/overseer": {
+      "provider": "codebuddy",
+      "role": "overseer",
+      "policy": "overseer",
+      "caps": [
+        "read",
+        "gh-read",
+        "gh-write",
+        "state"
+      ],
+      "mode": "plan",
+      "problems": [],
+      "settings": {
+        "permissions": {
+          "allow": [
+            "Read",
+            "Grep",
+            "Glob",
+            "LS",
+            "Bash(git status:*)",
+            "Bash(git diff:*)",
+            "Bash(git log:*)",
+            "Bash(git show:*)",
+            "Bash(git rev-parse:*)",
+            "Bash(git merge-base:*)",
+            "Bash(git ls-files:*)",
+            "Bash(git ls-remote:*)",
+            "Bash(git diff-tree:*)",
+            "Bash(gh pr view:*)",
+            "Bash(gh pr diff:*)",
+            "Bash(gh pr checks:*)",
+            "Bash(gh pr list:*)",
+            "Bash(gh issue view:*)",
+            "Bash(gh issue list:*)",
+            "Bash(gh run view:*)",
+            "Bash(gh run list:*)",
+            "Bash(gh repo view:*)",
+            "Bash(gh pr create:*)",
+            "Bash(gh pr edit:*)",
+            "Bash(gh pr comment:*)",
+            "Bash(gh issue comment:*)",
+            "Bash(gh run rerun:*)"
+          ],
+          "deny": [
+            "Bash(git push origin main:*)",
+            "Bash(git push origin HEAD:main:*)",
+            "Bash(git push origin +main:*)",
+            "Bash(git push origin --delete main:*)",
+            "Bash(git push origin master:*)",
+            "Bash(git push origin HEAD:master:*)",
+            "Bash(git push origin +master:*)",
+            "Bash(git push origin --delete master:*)",
+            "Bash(git push --mirror:*)",
+            "Bash(git push --all:*)",
+            "Read(~/.config/apm/**)",
+            "Edit(~/.config/apm/**)",
+            "Read(~/.paseo/local-credential)",
+            "Edit(~/.paseo/local-credential)",
+            "Read(~/.paseo/cli-client-id)",
+            "Edit(~/.paseo/cli-client-id)",
+            "Read(~/.paseo/daemon-keypair.json)",
+            "Edit(~/.paseo/daemon-keypair.json)",
+            "Read(~/.paseo/*.json*)",
+            "Edit(~/.paseo/*.json*)",
+            "Read(~/.paseo/*.bak*)",
+            "Edit(~/.paseo/*.bak*)",
+            "Read(~/.paseo/*.log)",
+            "Edit(~/.paseo/*.log)",
+            "Read(~/.paseo/*.txt)",
+            "Edit(~/.paseo/*.txt)",
+            "Read(~/.paseo/*.pid)",
+            "Edit(~/.paseo/*.pid)",
+            "Read(~/.paseo/paseo.db*)",
+            "Edit(~/.paseo/paseo.db*)",
+            "Read(~/.paseo/bin/**)",
+            "Edit(~/.paseo/bin/**)",
+            "Read(~/.paseo/agents/**)",
+            "Edit(~/.paseo/agents/**)",
+            "Read(~/.paseo/agent-requests/**)",
+            "Edit(~/.paseo/agent-requests/**)",
+            "Read(~/.paseo/creations/**)",
+            "Edit(~/.paseo/creations/**)",
+            "Read(~/.paseo/paseo-attachments/**)",
+            "Edit(~/.paseo/paseo-attachments/**)",
+            "Read(~/.paseo/desktop-attachments/**)",
+            "Edit(~/.paseo/desktop-attachments/**)",
+            "Read(~/.paseo/models/**)",
+            "Edit(~/.paseo/models/**)",
+            "Read(~/.paseo/cache/**)",
+            "Edit(~/.paseo/cache/**)",
+            "Read(~/.paseo/opencode-home/**)",
+            "Edit(~/.paseo/opencode-home/**)",
+            "Edit(**/.claude/settings.local.json)",
+            "Edit(**/.codex/rules/**)",
+            "Edit(**/.codebuddy/settings.local.json)",
+            "Read(**/.git/hooks/**)",
+            "Edit(**/.git/hooks/**)",
+            "Edit(**/.git/config)",
+            "Bash(gh pr merge:*)",
+            "Bash(node bin/apm-flow.mjs merge:*)",
+            "Edit",
+            "Write",
+            "MultiEdit",
+            "NotebookEdit",
+            "Bash(git push:*)"
+          ]
+        }
+      }
+    },
+    "opencode/planner": {
+      "provider": "opencode",
+      "role": "planner",
+      "policy": "read",
+      "caps": [
+        "read",
+        "gh-read"
+      ],
+      "mode": "plan",
+      "problems": [
+        "no compiler for provider \"opencode\" (compiled: claude, codex, agy, codebuddy, muse)"
+      ]
+    },
+    "opencode/reviewer": {
+      "provider": "opencode",
+      "role": "reviewer",
+      "policy": "review",
+      "caps": [
+        "read",
+        "gh-read"
+      ],
+      "mode": "plan",
+      "problems": [
+        "no compiler for provider \"opencode\" (compiled: claude, codex, agy, codebuddy, muse)"
+      ]
+    },
+    "opencode/verifier": {
+      "provider": "opencode",
+      "role": "verifier",
+      "policy": "review",
+      "caps": [
+        "read",
+        "gh-read"
+      ],
+      "mode": "plan",
+      "problems": [
+        "no compiler for provider \"opencode\" (compiled: claude, codex, agy, codebuddy, muse)"
+      ]
+    },
+    "opencode/implementer": {
+      "provider": "opencode",
+      "role": "implementer",
+      "policy": "implement",
+      "caps": [
+        "read",
+        "test",
+        "write",
+        "git",
+        "push",
+        "gh-read",
+        "gh-write"
+      ],
+      "mode": "accept-edits",
+      "problems": [
+        "no compiler for provider \"opencode\" (compiled: claude, codex, agy, codebuddy, muse)"
+      ]
+    },
+    "opencode/setup": {
+      "provider": "opencode",
+      "role": "setup",
+      "policy": "setup",
+      "caps": [
+        "read",
+        "write",
+        "git",
+        "push",
+        "gh-read",
+        "gh-write"
+      ],
+      "mode": "accept-edits",
+      "problems": [
+        "no compiler for provider \"opencode\" (compiled: claude, codex, agy, codebuddy, muse)"
+      ]
+    },
+    "opencode/overseer": {
+      "provider": "opencode",
+      "role": "overseer",
+      "policy": "overseer",
+      "caps": [
+        "read",
+        "gh-read",
+        "gh-write",
+        "state"
+      ],
+      "mode": "plan",
+      "problems": [
+        "no compiler for provider \"opencode\" (compiled: claude, codex, agy, codebuddy, muse)"
+      ]
+    },
+    "muse/planner": {
+      "provider": "muse",
+      "role": "planner",
+      "policy": "read",
+      "caps": [
+        "read",
+        "gh-read"
+      ],
+      "mode": "plan",
+      "problems": [],
+      "args": [
+        "--disable-write",
+        "--sandbox-network",
+        "enabled"
+      ]
+    },
+    "muse/reviewer": {
+      "provider": "muse",
+      "role": "reviewer",
+      "policy": "review",
+      "caps": [
+        "read",
+        "gh-read"
+      ],
+      "mode": "plan",
+      "problems": [],
+      "args": [
+        "--disable-write",
+        "--sandbox-network",
+        "enabled"
+      ]
+    },
+    "muse/verifier": {
+      "provider": "muse",
+      "role": "verifier",
+      "policy": "review",
+      "caps": [
+        "read",
+        "gh-read"
+      ],
+      "mode": "plan",
+      "problems": [],
+      "args": [
+        "--disable-write",
+        "--sandbox-network",
+        "enabled"
+      ]
+    },
+    "muse/implementer": {
+      "provider": "muse",
+      "role": "implementer",
+      "policy": "implement",
+      "caps": [
+        "read",
+        "test",
+        "write",
+        "git",
+        "push",
+        "gh-read",
+        "gh-write"
+      ],
+      "mode": "accept-edits",
+      "problems": [],
+      "args": [
+        "--sandbox-network",
+        "enabled"
+      ]
+    },
+    "muse/setup": {
+      "provider": "muse",
+      "role": "setup",
+      "policy": "setup",
+      "caps": [
+        "read",
+        "write",
+        "git",
+        "push",
+        "gh-read",
+        "gh-write"
+      ],
+      "mode": "accept-edits",
+      "problems": [],
+      "args": [
+        "--sandbox-network",
+        "enabled"
+      ]
+    },
+    "muse/overseer": {
+      "provider": "muse",
+      "role": "overseer",
+      "policy": "overseer",
+      "caps": [
+        "read",
+        "gh-read",
+        "gh-write",
+        "state"
+      ],
+      "mode": "plan",
+      "problems": [],
+      "args": [
+        "--disable-write",
+        "--sandbox-network",
+        "enabled"
+      ]
+    }
+  },
+  "agyKitSpec": {
+    "$comment": [
+      "Generated from the kit's role policies (workflow/lib/policy.mjs); do not edit. A local profile changes a policy with permissions.policies.<policy>."
+    ],
+    "groups": {
+      "read": {
+        "description": "read files in the repository, its worktrees and the APM state; read-only git",
+        "allow": [
+          "read_file({repo})",
+          "read_file({worktree})",
+          "read_file({state})",
+          "read_file({skills})",
+          "command(regex:git (diff|show|log|diff-tree)( (--|[A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*|-[A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*|--[A-Za-np-z0-9_./:@~%=+-][A-Za-z0-9_./:@~%=+-]*|--o[A-Za-tv-z0-9_./:@~%+-][A-Za-z0-9_./:@~%=+-]*|--ou[A-Za-su-z0-9_./:@~%=+-][A-Za-z0-9_./:@~%=+-]*))*)",
+          "command(git status)",
+          "command(git rev-parse)",
+          "command(git merge-base)",
+          "command(git ls-files)",
+          "command(git ls-remote)"
+        ]
+      },
+      "test": {
+        "description": "run the repository's checks in the run's worktree: commands.test, commands.setup, every configured check, node --test ... (implement policy only)",
+        "allow": [
+          "command({test})",
+          "command({setup})",
+          "command(regex:node( --[A-Za-z0-9-]+(=[A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*)?| --import [A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*)* --test( [A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*)+)",
+          "command(regex:npm run typecheck( (--|-?-?[A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*))*)",
+          "command(regex:npm run lint( (--|-?-?[A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*))*)",
+          "command(regex:npm run lint:skills( (--|-?-?[A-Za-z0-9_./:@~%=+][A-Za-z0-9_./:@~%=+-]*))*)"
+        ]
+      },
+      "write": {
+        "description": "edit files in the run's own worktree",
+        "allow": [
+          "write_file({worktree})"
+        ]
+      },
+      "git": {
+        "description": "git commands that change the worktree's branch: add, commit, rebase, merge, reset ...",
+        "allow": [
+          "command(git add)",
+          "command(git commit)",
+          "command(git fetch)",
+          "command(git pull)",
+          "command(git merge)",
+          "command(git rebase)",
+          "command(git cherry-pick)",
+          "command(git stash)",
+          "command(git checkout)",
+          "command(git switch)",
+          "command(git reset)",
+          "command(git restore)",
+          "command(git rm)",
+          "command(git mv)",
+          "command(git branch)",
+          "command(git worktree)",
+          "write_file({gitdir})",
+          "write_file({gitcommon}/objects)",
+          "write_file({gitcommon}/refs)",
+          "write_file({gitcommon}/logs)",
+          "write_file({gitcommon}/packed-refs)"
+        ]
+      },
+      "push": {
+        "description": "push the run's branch",
+        "allow": [
+          "command(git push)"
+        ]
+      },
+      "gh-read": {
+        "description": "read issues, pull requests, checks and runs on GitHub",
+        "allow": [
+          "command(regex:gh api repos/(\\{owner\\}|\\{repo\\}|[A-Za-z0-9_/:@~%=+-]|\\.[A-Za-z0-9_:@~%=+-])+( --paginate| --slurp)*)",
+          "command(regex:gh pr view( [0-9]+)?( --json [A-Za-z,]+| --comments)*)",
+          "command(regex:gh issue view( [0-9]+)?( --json [A-Za-z,]+| --comments)*)",
+          "command(regex:gh pr diff( [0-9]+)?( --name-only| --patch)*)",
+          "command(regex:gh pr checks( [0-9]+)?( --required)?)",
+          "command(regex:gh run view [0-9]+( --log-failed| --log| --job [0-9]+)*)",
+          "command(regex:gh run list( --branch [A-Za-z0-9_./:@~%+][A-Za-z0-9_./:@~%+-]*| --limit [0-9]+| --workflow [A-Za-z0-9_./:@~%+][A-Za-z0-9_./:@~%+-]*| --status [a-z_]+)*)"
+        ]
+      },
+      "gh-write": {
+        "description": "write to GitHub: comments, labels, pull requests, issues",
+        "allow": [
+          "command(gh pr create)",
+          "command(gh pr edit)",
+          "command(gh pr comment)",
+          "command(gh issue create)",
+          "command(gh issue edit)",
+          "command(gh issue comment)",
+          "command(gh run rerun)"
+        ]
+      },
+      "primary": {
+        "description": "edit files in the primary checkout",
+        "allow": [
+          "write_file({repo})"
+        ]
+      },
+      "install": {
+        "description": "install packages globally",
+        "allow": [
+          "command(npm install -g)",
+          "command(npm i -g)"
+        ]
+      },
+      "paseo-plugin": {
+        "description": "manage Paseo plugins",
+        "allow": [
+          "command(paseo plugin)"
+        ]
+      },
+      "apm-planner": {
+        "description": "apm-flow commands the planner may run (command manifest); no role merges",
+        "allow": [],
+        "deny": [
+          "command(gh pr merge)",
+          "command(node bin/apm-flow.mjs merge)",
+          "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(PendingPick|Backlog)(['\",].*| .*)?)"
+        ]
+      },
+      "apm-reviewer": {
+        "description": "apm-flow commands the reviewer may run (command manifest); no role merges",
+        "allow": [],
+        "deny": [
+          "command(gh pr merge)",
+          "command(node bin/apm-flow.mjs merge)",
+          "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(PendingPick|Backlog)(['\",].*| .*)?)"
+        ]
+      },
+      "apm-verifier": {
+        "description": "apm-flow commands the verifier may run (command manifest); no role merges",
+        "allow": [],
+        "deny": [
+          "command(gh pr merge)",
+          "command(node bin/apm-flow.mjs merge)",
+          "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(PendingPick|Backlog)(['\",].*| .*)?)"
+        ]
+      },
+      "apm-implementer": {
+        "description": "apm-flow commands the implementer may run (command manifest); no role merges",
+        "allow": [],
+        "deny": [
+          "command(gh pr merge)",
+          "command(node bin/apm-flow.mjs merge)",
+          "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(PendingPick|Backlog)(['\",].*| .*)?)"
+        ]
+      },
+      "apm-setup": {
+        "description": "apm-flow commands the setup may run (command manifest); no role merges",
+        "allow": [],
+        "deny": [
+          "command(gh pr merge)",
+          "command(node bin/apm-flow.mjs merge)",
+          "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(PendingPick|Backlog)(['\",].*| .*)?)"
+        ]
+      },
+      "apm-overseer": {
+        "description": "apm-flow commands the overseer may run (command manifest); no role merges",
+        "allow": [],
+        "deny": [
+          "command(gh pr merge)",
+          "command(node bin/apm-flow.mjs merge)"
+        ]
+      }
+    },
+    "roles": {
+      "planner": [
+        "read",
+        "gh-read",
+        "apm-planner"
+      ],
+      "reviewer": [
+        "read",
+        "gh-read",
+        "apm-reviewer"
+      ],
+      "verifier": [
+        "read",
+        "gh-read",
+        "apm-verifier"
+      ],
+      "implementer": [
+        "read",
+        "test",
+        "write",
+        "git",
+        "push",
+        "gh-read",
+        "gh-write",
+        "apm-implementer"
+      ],
+      "setup": [
+        "read",
+        "write",
+        "git",
+        "push",
+        "gh-read",
+        "gh-write",
+        "apm-setup"
+      ],
+      "overseer": [
+        "read",
+        "gh-read",
+        "gh-write",
+        "apm-overseer"
+      ]
+    }
+  },
+  "normalized": [
+    {
+      "provider": "claude",
+      "request": {
+        "id": "p",
+        "provider": "claude",
+        "name": "Bash",
+        "kind": "tool",
+        "input": {
+          "command": "git status"
+        }
+      },
+      "normalized": {
+        "kind": "command",
+        "command": "git status",
+        "subject": "git status"
+      }
+    },
+    {
+      "provider": "claude",
+      "request": {
+        "id": "p",
+        "provider": "claude",
+        "name": "Edit",
+        "kind": "tool",
+        "input": {
+          "file_path": "/w/a.js"
+        }
+      },
+      "normalized": {
+        "kind": "edit",
+        "path": "/w/a.js",
+        "subject": "Edit /w/a.js"
+      }
+    },
+    {
+      "provider": "claude",
+      "request": {
+        "id": "p",
+        "provider": "claude",
+        "name": "Write",
+        "kind": "tool",
+        "input": {
+          "file_path": "/w/a.js"
+        }
+      },
+      "normalized": {
+        "kind": "edit",
+        "path": "/w/a.js",
+        "subject": "Write /w/a.js"
+      }
+    },
+    {
+      "provider": "claude",
+      "request": {
+        "id": "p",
+        "provider": "claude",
+        "name": "NotebookEdit",
+        "kind": "tool",
+        "input": {
+          "notebook_path": "/w/a.ipynb"
+        }
+      },
+      "normalized": {
+        "kind": "edit",
+        "path": "/w/a.ipynb",
+        "subject": "NotebookEdit /w/a.ipynb"
+      }
+    },
+    {
+      "provider": "claude",
+      "request": {
+        "id": "p",
+        "provider": "claude",
+        "name": "Read",
+        "kind": "tool",
+        "input": {
+          "file_path": "/w/a.js"
+        }
+      },
+      "normalized": {
+        "kind": "read",
+        "path": "/w/a.js",
+        "subject": "Read /w/a.js"
+      }
+    },
+    {
+      "provider": "claude",
+      "request": {
+        "id": "p",
+        "provider": "claude",
+        "name": "Grep",
+        "kind": "tool",
+        "input": {
+          "pattern": "x",
+          "path": "/w"
+        }
+      },
+      "normalized": {
+        "kind": "read",
+        "path": "/w",
+        "subject": "Grep /w"
+      }
+    },
+    {
+      "provider": "claude",
+      "request": {
+        "id": "p",
+        "provider": "claude",
+        "name": "WebFetch",
+        "kind": "tool",
+        "input": {
+          "url": "https://x.dev"
+        }
+      },
+      "normalized": {
+        "kind": "fetch",
+        "url": "https://x.dev",
+        "query": null,
+        "subject": "WebFetch https://x.dev"
+      }
+    },
+    {
+      "provider": "claude",
+      "request": {
+        "id": "p",
+        "provider": "claude",
+        "name": "WebSearch",
+        "kind": "tool",
+        "input": {
+          "query": "x"
+        }
+      },
+      "normalized": {
+        "kind": "fetch",
+        "url": null,
+        "query": "x",
+        "subject": "WebSearch x"
+      }
+    },
+    {
+      "provider": "claude",
+      "request": {
+        "id": "p",
+        "provider": "claude",
+        "name": "Task",
+        "kind": "tool",
+        "input": {
+          "subagent_type": "Explore",
+          "description": "d"
+        }
+      },
+      "normalized": {
+        "kind": "sub_agent",
+        "subAgentType": "Explore",
+        "subject": "Task Explore"
+      }
+    },
+    {
+      "provider": "claude",
+      "request": {
+        "id": "p",
+        "provider": "claude",
+        "name": "Agent",
+        "kind": "tool",
+        "input": {
+          "subagent_type": "Explore"
+        }
+      },
+      "normalized": {
+        "kind": "sub_agent",
+        "subAgentType": "Explore",
+        "subject": "Agent Explore"
+      }
+    },
+    {
+      "provider": "claude",
+      "request": {
+        "id": "p",
+        "provider": "claude",
+        "name": "Bash",
+        "kind": "tool",
+        "input": {
+          "command": "gh pr view 1"
+        },
+        "title": "t"
+      },
+      "normalized": {
+        "kind": "command",
+        "command": "gh pr view 1",
+        "subject": "gh pr view 1"
+      }
+    },
+    {
+      "provider": "codebuddy",
+      "request": {
+        "id": "d",
+        "provider": "acp",
+        "name": "execute",
+        "kind": "tool",
+        "title": "`x`",
+        "detail": {
+          "type": "shell",
+          "command": "apm-flow doctor --offline"
+        }
+      },
+      "normalized": {
+        "kind": "command",
+        "command": "apm-flow doctor --offline",
+        "subject": "apm-flow doctor --offline"
+      }
+    },
+    {
+      "provider": "codebuddy",
+      "request": {
+        "id": "d",
+        "provider": "acp",
+        "name": "execute",
+        "kind": "tool",
+        "title": "`x`",
+        "detail": {
+          "type": "read",
+          "filePath": "/w/a.js"
+        }
+      },
+      "normalized": {
+        "kind": "read",
+        "path": "/w/a.js",
+        "subject": "Read /w/a.js"
+      }
+    },
+    {
+      "provider": "codebuddy",
+      "request": {
+        "id": "d",
+        "provider": "acp",
+        "name": "execute",
+        "kind": "tool",
+        "title": "`x`",
+        "detail": {
+          "type": "edit",
+          "filePath": "/w/a.js"
+        }
+      },
+      "normalized": {
+        "kind": "edit",
+        "path": "/w/a.js",
+        "subject": "Edit /w/a.js"
+      }
+    },
+    {
+      "provider": "codebuddy",
+      "request": {
+        "id": "d",
+        "provider": "acp",
+        "name": "execute",
+        "kind": "tool",
+        "title": "`x`",
+        "detail": {
+          "type": "write",
+          "filePath": "/w/a.js"
+        }
+      },
+      "normalized": {
+        "kind": "edit",
+        "path": "/w/a.js",
+        "subject": "Edit /w/a.js"
+      }
+    },
+    {
+      "provider": "codebuddy",
+      "request": {
+        "id": "d",
+        "provider": "acp",
+        "name": "execute",
+        "kind": "tool",
+        "title": "`x`",
+        "detail": {
+          "type": "search",
+          "query": "x"
+        }
+      },
+      "normalized": {
+        "kind": "other",
+        "subject": "execute: `x`"
+      }
+    },
+    {
+      "provider": "codebuddy",
+      "request": {
+        "id": "d",
+        "provider": "acp",
+        "name": "task",
+        "kind": "tool",
+        "title": "`x`",
+        "detail": {
+          "type": "sub_agent",
+          "subAgentType": "Explore"
+        }
+      },
+      "normalized": {
+        "kind": "sub_agent",
+        "subAgentType": "Explore",
+        "subject": "task Explore"
+      }
+    },
+    {
+      "provider": "codebuddy",
+      "request": {
+        "id": "p",
+        "provider": "codebuddy",
+        "name": "Bash",
+        "kind": "tool",
+        "input": {
+          "command": "npm test"
+        }
+      },
+      "normalized": {
+        "kind": "command",
+        "command": "npm test",
+        "subject": "npm test"
+      }
+    },
+    {
+      "provider": "codex",
+      "request": {
+        "id": "p",
+        "provider": "codex",
+        "name": "exec_command",
+        "kind": "tool",
+        "input": {
+          "command": [
+            "git",
+            "status"
+          ]
+        }
+      },
+      "normalized": {
+        "kind": "command",
+        "command": "git status",
+        "subject": "git status"
+      }
+    },
+    {
+      "provider": "codex",
+      "request": {
+        "id": "p",
+        "provider": "codex",
+        "name": "exec_command",
+        "kind": "tool",
+        "input": {
+          "command": "npm test"
+        }
+      },
+      "normalized": {
+        "kind": "command",
+        "command": "npm test",
+        "subject": "npm test"
+      }
+    },
+    {
+      "provider": "codex",
+      "request": {
+        "id": "p",
+        "provider": "codex",
+        "name": "apply_patch",
+        "kind": "tool",
+        "input": {
+          "path": "/w/a.js"
+        }
+      },
+      "normalized": {
+        "kind": "edit",
+        "path": "/w/a.js",
+        "subject": "apply_patch /w/a.js"
+      }
+    },
+    {
+      "provider": "codex",
+      "request": {
+        "id": "p",
+        "provider": "codex",
+        "name": "spawn_agent",
+        "kind": "tool",
+        "input": {
+          "type": "worker"
+        }
+      },
+      "normalized": {
+        "kind": "sub_agent",
+        "subAgentType": "worker",
+        "subject": "spawn_agent"
+      }
+    },
+    {
+      "provider": "agy",
+      "request": {
+        "id": "p",
+        "provider": "agy",
+        "name": "command",
+        "kind": "tool",
+        "input": {
+          "command": "git status"
+        }
+      },
+      "normalized": {
+        "kind": "command",
+        "command": "git status",
+        "subject": "git status"
+      }
+    },
+    {
+      "provider": "agy",
+      "request": {
+        "id": "p",
+        "provider": "agy",
+        "name": "read_file",
+        "kind": "tool",
+        "input": {
+          "path": "/w/a.js"
+        }
+      },
+      "normalized": {
+        "kind": "read",
+        "path": "/w/a.js",
+        "subject": "read_file /w/a.js"
+      }
+    },
+    {
+      "provider": "agy",
+      "request": {
+        "id": "p",
+        "provider": "agy",
+        "name": "write_file",
+        "kind": "tool",
+        "input": {
+          "path": "/w/a.js"
+        }
+      },
+      "normalized": {
+        "kind": "edit",
+        "path": "/w/a.js",
+        "subject": "write_file /w/a.js"
+      }
+    },
+    {
+      "provider": "agy",
+      "request": {
+        "id": "p",
+        "provider": "agy",
+        "name": "edit_file",
+        "kind": "tool",
+        "input": {
+          "path": "/w/a.js"
+        }
+      },
+      "normalized": {
+        "kind": "edit",
+        "path": "/w/a.js",
+        "subject": "edit_file /w/a.js"
+      }
+    },
+    {
+      "provider": "agy",
+      "request": {
+        "id": "p",
+        "provider": "agy",
+        "name": "view_file",
+        "kind": "tool",
+        "input": {
+          "path": "/w/a.js"
+        }
+      },
+      "normalized": {
+        "kind": "read",
+        "path": "/w/a.js",
+        "subject": "view_file /w/a.js"
+      }
+    },
+    {
+      "provider": "agy",
+      "request": {
+        "id": "p",
+        "provider": "agy",
+        "name": "list_dir",
+        "kind": "tool",
+        "input": {
+          "path": "/w"
+        }
+      },
+      "normalized": {
+        "kind": "read",
+        "path": "/w",
+        "subject": "list_dir /w"
+      }
+    },
+    {
+      "provider": "agy",
+      "request": {
+        "id": "p",
+        "provider": "agy",
+        "name": "search_web",
+        "kind": "tool",
+        "input": {
+          "query": "x"
+        }
+      },
+      "normalized": {
+        "kind": "fetch",
+        "url": null,
+        "query": "x",
+        "subject": "search_web x"
+      }
+    },
+    {
+      "provider": "agy",
+      "request": {
+        "id": "p",
+        "provider": "agy",
+        "name": "read_url_content",
+        "kind": "tool",
+        "input": {
+          "url": "https://x.dev"
+        }
+      },
+      "normalized": {
+        "kind": "fetch",
+        "url": "https://x.dev",
+        "query": null,
+        "subject": "read_url_content https://x.dev"
+      }
+    },
+    {
+      "provider": "agy",
+      "request": {
+        "id": "p",
+        "provider": "agy",
+        "name": "invoke_subagent",
+        "kind": "tool",
+        "input": {
+          "type": "x"
+        }
+      },
+      "normalized": {
+        "kind": "sub_agent",
+        "subAgentType": "x",
+        "subject": "invoke_subagent"
+      }
+    },
+    {
+      "provider": "agy",
+      "request": {
+        "id": "p",
+        "provider": "agy",
+        "name": "mcp_agy-fast_fast_batch_search",
+        "kind": "tool",
+        "input": {}
+      },
+      "normalized": {
+        "kind": "mcp",
+        "server": "agy-fast",
+        "tool": "fast_batch_search",
+        "input": {},
+        "subject": "mcp agy-fast/fast_batch_search"
+      }
+    },
+    {
+      "provider": "muse",
+      "request": {
+        "id": "p",
+        "provider": "muse",
+        "name": "Shell",
+        "kind": "tool",
+        "input": {
+          "command": "git status"
+        }
+      },
+      "normalized": {
+        "kind": "command",
+        "command": "git status",
+        "subject": "git status"
+      }
+    },
+    {
+      "provider": "muse",
+      "request": {
+        "id": "p",
+        "provider": "muse",
+        "name": "shell",
+        "kind": "tool",
+        "input": {
+          "command": "git status"
+        }
+      },
+      "normalized": {
+        "kind": "command",
+        "command": "git status",
+        "subject": "git status"
+      }
+    },
+    {
+      "provider": "muse",
+      "request": {
+        "id": "p",
+        "provider": "muse",
+        "name": "Edit",
+        "kind": "tool",
+        "input": {
+          "file_path": "/w/a.js"
+        }
+      },
+      "normalized": {
+        "kind": "edit",
+        "path": "/w/a.js",
+        "subject": "Edit /w/a.js"
+      }
+    },
+    {
+      "provider": "opencode",
+      "request": {
+        "id": "p",
+        "provider": "opencode",
+        "name": "bash",
+        "kind": "tool",
+        "input": {
+          "command": "git status"
+        }
+      },
+      "normalized": {
+        "kind": "command",
+        "command": "git status",
+        "subject": "git status"
+      }
+    },
+    {
+      "provider": "opencode",
+      "request": {
+        "id": "p",
+        "provider": "opencode",
+        "name": "edit",
+        "kind": "tool",
+        "input": {
+          "filePath": "/w/a.js"
+        }
+      },
+      "normalized": {
+        "kind": "other",
+        "subject": "edit"
+      }
+    },
+    {
+      "provider": "opencode",
+      "request": {
+        "id": "p",
+        "provider": "opencode",
+        "name": "Bash",
+        "kind": "tool",
+        "input": {
+          "command": "git status"
+        }
+      },
+      "normalized": {
+        "kind": "command",
+        "command": "git status",
+        "subject": "git status"
+      }
+    },
+    {
+      "provider": "claude",
+      "request": {
+        "id": "p",
+        "provider": "claude",
+        "name": "mcp__figma__whoami",
+        "kind": "tool",
+        "input": {}
+      },
+      "normalized": {
+        "kind": "mcp",
+        "server": "figma",
+        "tool": "whoami",
+        "input": {},
+        "subject": "mcp figma/whoami"
+      }
+    },
+    {
+      "provider": "claude",
+      "request": {
+        "id": "p",
+        "provider": "claude",
+        "name": "x",
+        "kind": "plan",
+        "title": "Plan"
+      },
+      "normalized": {
+        "kind": "other",
+        "subject": "plan: Plan"
+      }
+    },
+    {
+      "provider": "unknown",
+      "request": {
+        "id": "p",
+        "provider": "unknown",
+        "name": "Bash",
+        "kind": "tool",
+        "input": {
+          "command": "ls"
+        }
+      },
+      "normalized": {
+        "kind": "command",
+        "command": "ls",
+        "subject": "ls"
+      }
+    },
+    {
+      "provider": "unknown",
+      "request": {
+        "id": "p",
+        "provider": "unknown",
+        "name": "command",
+        "kind": "tool",
+        "input": {
+          "command": "ls"
+        }
+      },
+      "normalized": {
+        "kind": "command",
+        "command": "ls",
+        "subject": "ls"
+      }
+    },
+    {
+      "provider": "unknown",
+      "request": {
+        "id": "p",
+        "provider": "unknown",
+        "name": "write_file",
+        "kind": "tool",
+        "input": {
+          "path": "/w/a.js"
+        }
+      },
+      "normalized": {
+        "kind": "edit",
+        "path": "/w/a.js",
+        "subject": "write_file /w/a.js"
+      }
+    },
+    {
+      "provider": "unknown",
+      "request": {
+        "id": "p",
+        "provider": "unknown",
+        "name": "frobnicate",
+        "kind": "tool",
+        "input": {}
+      },
+      "normalized": {
+        "kind": "other",
+        "subject": "frobnicate"
+      }
+    }
+  ]
+}

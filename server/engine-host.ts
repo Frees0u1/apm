@@ -1,13 +1,14 @@
-// The engine host (docs/architecture-v2/03 sections 3.1 and 3.5): one engine per repository selected in the board's
+// The engine host: one engine per repository selected in the board's
 // settings, each ticking on its own timer every engine.intervalSeconds (default 30 s). A tick is the bundled
 // `apm-flow engine tick --paseo --json`, run in the repository's checkout: the engine is the CLI's library, which the
 // plugin bundle cannot import (test/plugin-boundary.test.ts), and a child process keeps a slow or crashing tick out
-// of the board's process. It opens its own daemon connection (spike S1). A repository whose tick fails (no checkout,
+// of the board's process. It opens its own daemon connection. A repository whose tick fails (no checkout,
 // an invalid config, a failed step) records its error and is tried again after its interval; it never delays another
 // repository. Hook events only nudge an early tick: the tick itself lists agents by label.
 // Dependencies are injected so test/engine-host.test.ts drives it with fakes and a fake clock.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { ignore } from "../shared/ignore.mjs";
 import { locateCli } from "./stats.ts";
 
 export type HostTick = { skipped?: string; errors: { step: string; error: string }[]; health?: { intervalSeconds?: number } | null };
@@ -25,8 +26,9 @@ export type EngineHostDeps = {
   broker?(checkout: string, agentId?: string): Promise<unknown>;
   // How long requests of one repository coalesce before the broker runs (default 50 ms).
   brokerMs?: number;
-  // When > 0 (e.g. live webhooks active), ticks reuse cached snapshot.json up to this age unless nudged with refreshGithub.
-  snapshotMaxAgeSec?: () => number;
+  // When > 0 (this repository receives live webhook deliveries), its ticks reuse cached snapshot.json up to this age,
+  // except the nudged tick and the first tick RECHECK_MS or more after the delivery (a read that lagged behind it is repeated once).
+  snapshotMaxAgeSec?: (repo: string) => number;
   setTimer(fn: () => void, ms: number): unknown;
   clearTimer(handle: unknown): void;
   now(): number;
@@ -34,20 +36,29 @@ export type EngineHostDeps = {
   // How soon a nudge ticks (default 2 s), and how often the repository list is re-read (default 60 s).
   nudgeMs?: number;
   syncMs?: number;
+  // The least time between two forced snapshot refreshes (default FORCED_REFRESH_MIN_MS).
+  refreshMinMs?: number;
 };
 
 export type RepoState = { repo: string; checkout: string | null; running: boolean; lastTick: number | null; error: string | null; nextAt: number | null };
 
 export const DEFAULT_INTERVAL_MS = 30_000;
-// While the GitHub webhook listener is up, ticks reuse the cached snapshot for up to 10 min unless a delivery nudges a refresh.
-export const LIVE_SNAPSHOT_MAX_AGE_SEC = 10 * 60;
+// While the GitHub webhook listener is up, ticks reuse the cached snapshot for up to 2 min unless a delivery nudges a refresh: a webhook that stops delivering delays the engine by at most that, not by the old 10 minutes.
+// A delivery also promises a second fresh read this long after it, for a read that lagged behind GitHub's own delivery.
+export const RECHECK_MS = 10_000;
+export const LIVE_SNAPSHOT_MAX_AGE_SEC = 2 * 60;
+// A forced refresh (a webhook delivery, a board action) refetches the snapshot at most this often: a busy repository
+// sends many deliveries a minute (CI check runs above all), and a fresh snapshot costs ~30 GraphQL points, so one per
+// delivery spent the App's 5,000 an hour. Deliveries inside the window share the next refresh; none is lost.
+export const FORCED_REFRESH_MIN_MS = 60_000;
 
 export function createEngineHost(deps: EngineHostDeps) {
   const nudgeMs = deps.nudgeMs ?? 2_000;
   const syncMs = deps.syncMs ?? 60_000;
   const brokerMs = deps.brokerMs ?? 50;
   const brokering = new Map<string, { timer: unknown; again: boolean; running: boolean }>();
-  const repos = new Map<string, RepoState & { timer: unknown; again: boolean; refresh: boolean; lastLoggedError: string | null; repeatCount: number }>();
+  const refreshMinMs = deps.refreshMinMs ?? FORCED_REFRESH_MIN_MS;
+  const repos = new Map<string, RepoState & { timer: unknown; again: boolean; refresh: boolean; recheckAt: number | null; lastForced: number | null; lastLoggedError: string | null; repeatCount: number }>();
   let syncTimer: unknown = null;
   let stopped = true;
 
@@ -67,13 +78,21 @@ export function createEngineHost(deps: EngineHostDeps) {
       return;
     }
     r.running = true;
-    const forceRefresh = r.refresh;
-    r.refresh = false;
+    // Fresh when a nudge asked for it, or when the re-read promised after a delivery is due (not just on whichever
+    // tick comes next: a turn-end nudge seconds after the delivery must not use it up). A forced refresh inside the
+    // rate-limit window stays pending: this tick uses the cache, and the tick at the window's end refreshes.
+    const recheckDue = r.recheckAt !== null && deps.now() >= r.recheckAt;
+    const forceRefresh = (r.refresh || recheckDue) && (r.lastForced === null || deps.now() - r.lastForced >= refreshMinMs);
+    if (forceRefresh) {
+      r.refresh = false;
+      if (recheckDue) r.recheckAt = null;
+      r.lastForced = deps.now();
+    }
     let interval = DEFAULT_INTERVAL_MS;
     try {
       r.checkout = await deps.checkoutOf(repo);
       if (!r.checkout) throw new Error(`no local checkout of ${repo} on this host`);
-      const maxAge = forceRefresh ? 0 : Math.max(0, deps.snapshotMaxAgeSec?.() ?? 0);
+      const maxAge = forceRefresh ? 0 : Math.max(0, deps.snapshotMaxAgeSec?.(repo) ?? 0);
       const res = await deps.tick(r.checkout, maxAge > 0 ? { snapshotMaxAgeSec: maxAge } : {});
       interval = Math.max(5, res.health?.intervalSeconds || 30) * 1000;
       r.error = res.skipped ? null : res.errors.length ? res.errors.map((e) => `${e.step}: ${e.error}`).join("; ") : null;
@@ -102,7 +121,10 @@ export function createEngineHost(deps: EngineHostDeps) {
       r.repeatCount = 0;
     }
     if (!repos.has(repo)) return;
-    schedule(r, r.again ? nudgeMs : interval);
+    // A pending forced refresh (or promised re-read) wakes the engine when it is due and the rate-limit window is over.
+    const dueIn = r.refresh ? 0 : r.recheckAt !== null ? Math.max(0, r.recheckAt - deps.now()) : null;
+    const pending = dueIn === null ? Infinity : Math.max(dueIn, r.lastForced !== null ? Math.max(0, r.lastForced + refreshMinMs - deps.now()) : 0);
+    schedule(r, Math.min(r.again ? nudgeMs : interval, pending));
     r.again = false;
   }
 
@@ -124,7 +146,7 @@ export function createEngineHost(deps: EngineHostDeps) {
     }
     for (const repo of list) {
       if (repos.has(repo)) continue;
-      const r = { repo, checkout: null, running: false, lastTick: null, error: null, nextAt: null, timer: null, again: false, refresh: true, lastLoggedError: null as string | null, repeatCount: 0 };
+      const r = { repo, checkout: null, running: false, lastTick: null, error: null, nextAt: null, timer: null, again: false, refresh: true, recheckAt: null, lastForced: null as number | null, lastLoggedError: null as string | null, repeatCount: 0 };
       repos.set(repo, r);
       schedule(r, 0);
     }
@@ -145,12 +167,15 @@ export function createEngineHost(deps: EngineHostDeps) {
     },
     // A hint that something changed (a turn ended, an agent closed, a permission request, a webhook delivery): tick
     // soon, without waiting for the interval. Pass `repo` to nudge only one repository, and `refreshGithub: true` when
-    // GitHub itself changed so the next tick bypasses the cached snapshot. A tick already running ticks again right after.
+    // GitHub itself changed so the next tick, and the first one RECHECK_MS later, bypass the cached snapshot. A tick already running ticks again right after.
     nudge(repo?: string, opts?: NudgeOptions) {
       const target = repo?.toLowerCase() ?? null;
       for (const r of repos.values()) {
         if (target && r.repo.toLowerCase() !== target) continue;
-        if (opts?.refreshGithub) r.refresh = true;
+        if (opts?.refreshGithub) {
+          r.refresh = true;
+          r.recheckAt = deps.now() + RECHECK_MS;
+        }
         if (r.running) r.again = true;
         else if (r.nextAt === null || r.nextAt - deps.now() > nudgeMs) schedule(r, nudgeMs);
       }
@@ -196,7 +221,9 @@ export function parseTick(stdout: string, stderr = ""): HostTick {
   try {
     const r = JSON.parse(stdout) as HostTick;
     if (r && Array.isArray(r.errors)) return r;
-  } catch {}
+  } catch (e) {
+    ignore("stdout is not a tick result: report the CLI error below", e);
+  }
   const line = stderr.trim().split("\n").filter(Boolean).at(-1) ?? "apm-flow engine tick printed no result";
   throw new Error(line.replace(/^apm-flow:\s*/, ""));
 }

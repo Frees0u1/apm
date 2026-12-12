@@ -199,6 +199,24 @@ test("paseo: reconcile lists only the live runs' agents, and a list past the pag
   await assert.rejects(paseoBackend(endless).list({ labels: { "apm.repo": "acme/widgets" } }), /more than 5000 agents/);
 });
 
+test("paseo: workspaces and projects are listed, a project is deleted and an agent cancelled through the daemon client (#577)", async () => {
+  const calls = [];
+  const api = {
+    workspaces: { list: async () => ({ entries: [{ id: "w1", workspaceDirectory: "/x/w1", projectId: "p1" }], pageInfo: { hasMore: false, nextCursor: null } }) },
+    projects: { list: async () => ({ projects: [{ projectId: "p1", projectRootPath: "/x/w1" }] }) },
+  };
+  const client = { removeProject: async (id) => calls.push(["removeProject", id]), cancelAgent: async (id) => calls.push(["cancelAgent", id]) };
+  const b = paseoBackend(api, { client });
+  assert.deepEqual(await b.listWorkspaces(), [{ id: "w1", directory: "/x/w1", projectId: "p1" }]);
+  assert.deepEqual(await b.listProjects(), [{ id: "p1", path: "/x/w1" }]);
+  await b.deleteProject("p1");
+  await b.cancel({ agentId: "a1" });
+  assert.deepEqual(calls, [["removeProject", "p1"], ["cancelAgent", "a1"]]);
+  assert.equal(paseoBackend(api).deleteProject, undefined, "without a daemon client the optional methods are absent");
+  const endless = { workspaces: { list: async () => ({ entries: [], pageInfo: { hasMore: true, nextCursor: "c" } }) } };
+  await assert.rejects(paseoBackend(endless).listWorkspaces(), /more than 5000 workspaces/);
+});
+
 test("paseo: usage is Paseo's report; a daemon without the usage RPC reports nothing, other failures throw", async () => {
   const api = fakeApi();
   api.providers.listUsage = async () => ({ providers: [{ providerId: "claude", status: "available", windows: [] }] });
@@ -209,6 +227,24 @@ test("paseo: usage is Paseo's report; a daemon without the usage RPC reports not
   await assert.rejects(paseoBackend(api).usage(), /socket closed/);
 });
 
+test("paseo: usage prefers the per-account reports, whose fetchedAt is current, over the legacy list (#400)", async () => {
+  const api = fakeApi();
+  api.providers.listUsage = async () => ({ providers: [{ providerId: "claude", status: "available", fetchedAt: "2026-12-10T13:26:04Z", windows: [{ id: "five_hour", label: "Session", usedPct: 98 }] }] });
+  const win = { id: "five_hour", label: "Session", usedPct: 98, remainingPct: 2, resetsAt: "2026-12-11T04:40:00Z" };
+  const client = { listUsageReports: async () => ({ reports: [
+    { sourceId: "claude", fetchedAt: "2026-12-11T03:37:43Z", report: { status: "available", windows: [win] } },
+    { sourceId: "cursor", fetchedAt: "2026-12-11T03:36:17Z", report: { status: "unavailable" } },
+    { sourceId: "antigravity", fetchedAt: "2026-12-11T03:30:00Z", report: { status: "unavailable" }, lastSuccessful: { fetchedAt: "2026-12-10T13:26:04Z", report: { status: "available", windows: [] } } },
+  ] }) };
+  const u = await paseoBackend(api, { client }).usage();
+  assert.deepEqual(u.providers.map((p) => [p.providerId, p.status, p.fetchedAt]), [
+    ["claude", "available", "2026-12-11T03:37:43Z"], ["cursor", "unavailable", "2026-12-11T03:36:17Z"], ["antigravity", "available", "2026-12-10T13:26:04Z"],
+  ]);
+  // A client whose reports call fails falls back to the legacy list.
+  const broken = { listUsageReports: async () => { throw new Error("Update the host to see usage."); } };
+  assert.equal((await paseoBackend(api, { client: broken }).usage()).providers[0].fetchedAt, "2026-12-10T13:26:04Z");
+});
+
 test("paseo: a missing SDK says so instead of blaming the daemon", async () => {
   const missing = async (name) => { throw Object.assign(new Error(`Cannot find package '${name}'`), { code: "ERR_MODULE_NOT_FOUND" }); };
   await assert.rejects(connectEngine({}, missing), (e) => e.code === "NO_SDK" && /@getpaseo\/client is not installed/.test(e.message));
@@ -217,25 +253,54 @@ test("paseo: a missing SDK says so instead of blaming the daemon", async () => {
 test("paseo: helpers for turns, modes and agent views", () => {
   assert.equal(finalTurn([]), null);
   assert.equal(finalTurn([{ item: { type: "user_message", text: "x" } }]), null);
+  // The delivered text starts at the last message holding the block; a block-only message keeps the details before it.
+  const say = (...texts) => texts.map((text, i) => ({ turnId: "t", timestamp: String(i), item: { type: "assistant_message", text } }));
+  const blk = "```apm-report\n{}\n```";
+  const details = "Findings: ".padEnd(300, "x");
+  assert.equal(finalTurn(say("progress line", `${details}\n\n${blk}`)).text, `${details}\n\n${blk}`);
+  assert.equal(finalTurn(say("progress line", "more progress", details, blk)).text, `${details}\n\n${blk}`);
+  // A short lead-in with the block keeps the details before it.
+  assert.equal(finalTurn(say("progress line", details, `Done, verdict below.\n\n${blk}`)).text, `${details}\n\nDone, verdict below.\n\n${blk}`);
+  // A plan and its block, in an earlier message than the report, stay.
+  const plan = "```apm-plan\n{}\n```";
+  assert.equal(finalTurn(say("progress", `The plan.\n\n${plan}`, "tool note", `Nothing changed.\n\n${blk}`)).text, `The plan.\n\n${plan}\n\ntool note\n\nNothing changed.\n\n${blk}`);
+  assert.equal(finalTurn(say("one", "two")).text, "one\n\ntwo");
   assert.equal(pickMode([{ id: "accept-edits" }], "accept-edits"), "accept-edits");
   assert.equal(pickMode([{ id: "plan" }], "auto"), null);
   assert.equal(pickMode([{ id: "plan" }], null), null);
+  // Muse modes are approval postures, mapped like OpenCode's build (see MODE_ALIASES in paseo.mjs).
+  const museModes = [{ id: "allowAll" }, { id: "promptUnmatched" }, { id: "onRequest" }, { id: "denyUnmatched" }];
+  assert.equal(pickMode(museModes, "promptUnmatched"), "promptUnmatched");
   assert.equal(agentView({ id: "a", status: "idle" }).pendingPermissions, 0);
 });
 
-test("paseo: accept-edits becomes OpenCode's build mode; Gemini CLI stays in its default mode", async () => {
+test("paseo: accept-edits becomes OpenCode's build mode", async () => {
   const created = [];
   const api = {
     providers: {
       listModels: async () => ({ models: [{ id: "m", isDefault: true }] }),
-      listModes: async (p) => ({ modes: p === "gemini" ? [{ id: "default" }, { id: "autoEdit" }, { id: "plan" }] : [{ id: "build" }, { id: "plan" }] }),
+      listModes: async () => ({ modes: [{ id: "build" }, { id: "plan" }] }),
     },
     agents: { create: async (o) => (created.push(o.config), { id: "a", cwd: "/w", workspaceId: "w" }), list: async () => ({ entries: [], pageInfo: {} }) },
     workspaces: { ref: () => ({ refresh: async () => null }) },
   };
   const b = paseoBackend(api);
-  for (const [provider, mode] of [["gemini", "accept-edits"], ["opencode", "accept-edits"], ["gemini", "plan"]]) await b.create({ provider, mode, prompt: "x", title: "t", labels: {}, metadata: {}, cwd: "/w" }).catch(() => {});
-  assert.deepEqual(created.map((c) => c.modeId), [undefined, "build", "plan"]);
+  for (const [provider, mode] of [["opencode", "accept-edits"], ["opencode", "plan"]]) await b.create({ provider, mode, prompt: "x", title: "t", labels: {}, metadata: {}, cwd: "/w" }).catch(() => {});
+  assert.deepEqual(created.map((c) => c.modeId), ["build", "plan"]);
+});
+
+test("paseo: muse modes map to its approval postures, so an expected mode exists", async () => {
+  const api = {
+    providers: {
+      listModels: async () => ({ models: [{ id: "muse-spark-1.3", isDefault: true }] }),
+      listModes: async () => ({ modes: [{ id: "allowAll" }, { id: "promptUnmatched" }, { id: "onRequest" }, { id: "denyUnmatched" }] }),
+    },
+    agents: { create: async () => ({ id: "a", cwd: "/w", workspaceId: "w" }), list: async () => ({ entries: [], pageInfo: {} }) },
+    workspaces: { ref: () => ({ refresh: async () => null }) },
+  };
+  const b = paseoBackend(api);
+  assert.equal(await b.sessionModeId("muse", "accept-edits"), "promptUnmatched");
+  assert.equal(await b.sessionModeId("muse", "plan"), "denyUnmatched");
 });
 
 test("paseo connection: the local credential is read on every connect and never required to exist", async (t) => {
@@ -431,7 +496,7 @@ test("paseo: refuses BYPASS_MODES and pre-confines a new worktree before the fir
 });
 
 test("paseo: a closed agent's quota death is still recovered from the timeline after a restart", async () => {
-  // Quota-detection accuracy case, tracked in #255: a quota death ending in a closed session must not be missed
+  // Quota-detection accuracy case: a quota death ending in a closed session must not be missed
   // after a daemon restart.
   const api = fakeApi();
   const b = paseoBackend(api);
@@ -450,4 +515,32 @@ test("paseo: a mode list that cannot be read refuses launch instead of guessing 
   api.providers.listModes = async () => { throw new Error("daemon unreachable"); };
   const b = paseoBackend(api);
   await assert.rejects(b.create(spec({ mode: "plan" })), /cannot list modes of claude: daemon unreachable/);
+});
+
+test("paseo: a role's checkout is a workspace of the repository's agents project, made on first use, and creates no project of its own", async (t) => {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "apm-projects-"));
+  t.after(() => fs.rmSync(state, { recursive: true, force: true }));
+  const api = fakeApi();
+  const projects = [];
+  api.projects = { list: async () => ({ projects: projects.map((p) => ({ ...p })) }) };
+  const client = {
+    calls: [],
+    addProject: async (root) => (client.calls.push(["add", root]), projects.push({ projectId: "p-new", projectDisplayName: "agents", projectRootPath: root }), { project: { projectId: "p-new" }, error: null }),
+    renameProject: async (id, name) => (client.calls.push(["rename", id, name]), (projects[0].projectCustomName = name)),
+  };
+  const b = paseoBackend(api, { client });
+  const project = { name: "widgets/agents", root: path.join(state, "projects", "agents") };
+  const one = await b.create(spec({ cwd: "/state/checkouts/r1", worktree: null, worktreeKey: null, project }));
+  const two = await b.create(spec({ run: "r2", idempotencyKey: "r2", cwd: "/state/checkouts/r2", worktree: null, worktreeKey: null, project }));
+  assert.deepEqual(client.calls, [["add", project.root], ["rename", "p-new", "widgets/agents"]], "the project is made once");
+  const made = api.calls.filter((c) => c[0] === "create-workspace").map((c) => c[1].source);
+  assert.deepEqual(made, [{ kind: "directory", path: "/state/checkouts/r1", projectId: "p-new" }, { kind: "directory", path: "/state/checkouts/r2", projectId: "p-new" }]);
+  assert.equal(api.calls.some((c) => c[0] === "create"), false, "no agent is started on a bare directory");
+  assert.ok(one.workspaceId && two.workspaceId && one.workspaceId !== two.workspaceId);
+});
+
+test("paseo: a checkout that must join the agents project is refused when the backend has no daemon client", async () => {
+  const b = paseoBackend(fakeApi());
+  const project = { name: "widgets/agents", root: "/state/projects/agents" };
+  await assert.rejects(b.create(spec({ cwd: "/state/checkouts/r1", worktree: null, worktreeKey: null, project })), /no daemon client/);
 });

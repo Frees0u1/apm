@@ -22,7 +22,7 @@ test("runs: a run walks the state machine, every change is an event, and bad mov
   assert.throws(() => runs.createRun(dir, runs.newRun({ issue: 12, role: "verifier", run: "r1" }, T0)), /already exists/);
   assert.throws(() => runs.transition(dir, "r1", "running", {}, T0), /queued -> running is not allowed/);
   runs.transition(dir, "r1", "starting", {}, T0 + 1);
-  // No backend handle: it cannot be running (pid-less verifiers, #162).
+  // No backend handle: it cannot be running (pid-less verifiers).
   assert.throws(() => runs.transition(dir, "r1", "running", {}, T0 + 2), /no backend handle/);
   runs.transition(dir, "r1", "running", { backend: { kind: "paseo", agentId: "8b68bc6f-aaaa" } }, T0 + 2);
   runs.transition(dir, "r1", "waiting", {}, T0 + 3);
@@ -97,4 +97,10 @@ test("runs: a handle names an agent; a pid alone is not one", () => {
 test("store: file keys differ by case on a case-insensitive file system and decode back", () => {
   assert.notEqual(fileKey("ready:A").toLowerCase(), fileKey("ready:a").toLowerCase());
   for (const k of ["ready:A", "run:abc.1:lost", "#12 PR"]) assert.equal(unfileKey(fileKey(k)), k);
+});
+
+test("capacity counts the active queue only: waiting and suspended runs take no slot (#298)", async () => {
+  const { activeByRole } = await import("../workflow/lib/engine/runs.mjs");
+  const runs = ["queued", "starting", "running", "waiting", "suspended", "recorded"].map((state, i) => ({ run: `r${i}`, role: "implementer", state }));
+  assert.deepEqual(activeByRole(runs), { implementer: 3 });
 });

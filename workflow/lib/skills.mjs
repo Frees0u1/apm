@@ -1,11 +1,14 @@
 // Installs the kit's skills and agents for a provider. One set of sources serves every provider: installing binds
 // the `[<agent>]` placeholder, stamps `metadata.version` with the CLI version (doctor compares them), and translates
 // agents into the provider's format (Markdown for Claude Code, TOML for Codex, a skill where there is none).
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import { ignore } from "../../shared/ignore.mjs";
 import path from "node:path";
 import YAML from "yaml";
 import { KIT_ROOT } from "./config.mjs";
 import { resolveProvider } from "./providers.mjs";
+import { providerFor } from "./providers/index.mjs";
 
 export const PACKAGE_ROOT = path.dirname(KIT_ROOT);
 export const VERSION = JSON.parse(fs.readFileSync(path.join(PACKAGE_ROOT, "package.json"), "utf8")).version;
@@ -66,16 +69,83 @@ function dirs(config, providerName, scope, root) {
 // What an agent of this provider may read of the kit: its user skills and agents directories (instructions, no
 // secrets; agents look for their skills there; for agy also the shared `~/.agents/skills`) and the apm-flow package itself (skills, specs, templates). Paths only;
 // nothing is read. A provider without a known skills directory contributes only the package.
+// The global npm root (`npm root -g`): globally installed packages (the paseo CLI, apm-flow) are code an agent reads to
+// understand its tools. It is read-only (ctx.readOnly, not the kit: no script runs from it). Resolved once per process without a shell; null when npm fails or prints nothing.
+// APM_GLOBAL_NPM_ROOT overrides it (empty: none); the test setup sets it empty so no test spawns npm.
+let npmRootCache;
+export function globalNpmRoot() {
+  if (npmRootCache !== undefined) return npmRootCache;
+  const fromEnv = process.env.APM_GLOBAL_NPM_ROOT;
+  if (fromEnv !== undefined) return fromEnv ? path.resolve(fromEnv) : null;
+  try {
+    const out = execFileSync("npm", ["root", "-g"], { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+    npmRootCache = out && path.isAbsolute(out) ? out : null;
+  } catch (e) {
+    ignore("npm root -g failed: the global npm root is not readable", e);
+    npmRootCache = null;
+  }
+  return npmRootCache;
+}
+
 export function kitReadPaths(config, providerName) {
   const out = [PACKAGE_ROOT];
   try {
     const d = dirs(config, providerName, "user", PACKAGE_ROOT);
     out.push(d.skills);
     if (d.agents) out.push(d.agents);
-    // Antigravity also looks for skills in the shared `~/.agents/skills` (the directory Codex installs to).
-    if (providerName.split(":")[0] === "agy") out.push(path.join(process.env.HOME || "", ".agents", "skills"));
-  } catch {
-    // unknown provider: the package only
+    // The shared `~/.agents/skills` (the directory Codex installs to; Antigravity looks there too) holds skills other
+    // tools install, such as oil-motion-effect: any provider may read and run them.
+    out.push(path.join(process.env.HOME || "", ".agents", "skills"));
+  } catch (e) {
+    ignore("unknown provider: the package only", e);
+  }
+  return out;
+}
+
+
+// Secrets under the home directory: a `permissions.readable` entry may not be, hold or lie inside one of them. Tier 0
+// matches the text of a command; this list also guards a path that reaches one through a symlink or a recursive search.
+const CREDENTIAL_HOME_PATHS = [".ssh", ".gnupg", ".aws", ".netrc", ".config/gh", ".config/apm", ".config/gcloud", ".paseo", ".codex", ".claude/.credentials.json", ".docker/config.json", ".kube"];
+const within = (file, dir) => {
+  const rel = path.relative(dir, file);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+};
+const realOr = (p) => {
+  try {
+    return fs.realpathSync(p);
+  } catch (e) {
+    ignore("path does not exist: compare as written", e);
+    return path.resolve(p);
+  }
+};
+const forms = (p) => [...new Set([path.resolve(p), realOr(p)])];
+
+// Why an absolute, existing `permissions.readable` entry is refused, or null: the whole filesystem, the home directory
+// or an ancestor of it, a directory that holds or lies inside a credential path (compared by real path too, so a
+// symlink cannot hide one). Paseo's worktrees, under ~/.paseo, are fine.
+export function readableProblem(abs, home) {
+  const mine = forms(abs);
+  if (mine.some((p) => p === path.parse(p).root)) return "the whole filesystem";
+  if (mine.some((p) => forms(home).some((h) => within(h, p)))) return "the home directory or an ancestor";
+  const worktrees = forms(path.join(home, ".paseo", "worktrees"));
+  for (const c of CREDENTIAL_HOME_PATHS) {
+    for (const cred of forms(path.join(home, c))) {
+      if (mine.some((p) => within(cred, p))) return "contains credentials";
+      if (mine.some((p) => within(p, cred)) && !(c === ".paseo" && mine.some((p) => worktrees.some((w) => within(p, w))))) return "inside a credential directory";
+    }
+  }
+  return null;
+}
+
+// The maintainer's `permissions.readable` entries, each as { entry, dirs: [written, real] }: `~` expanded, symlinks
+// resolved (both spellings stay, so either reads). Relative, missing and risky entries are skipped (readableProblem;
+// doctor reports each).
+export function readableDirs(config, home = process.env.HOME || "") {
+  const out = [];
+  for (const entry of config?.permissions?.readable || []) {
+    const written = entry === "~" ? home : entry.startsWith("~/") ? path.join(home, entry.slice(2)) : entry;
+    if (!path.isAbsolute(written) || !fs.existsSync(written) || readableProblem(written, home)) continue;
+    out.push({ entry, dirs: forms(written) });
   }
   return out;
 }
@@ -98,7 +168,7 @@ export function plan(config, providerName, scope, root) {
       const to = path.join(d.agents, file);
       // The agent source is written with Claude model aliases (e.g. `model: sonnet`); drop that key for providers
       // whose model namespace differs, so the installed agent does not name a model the CLI does not support.
-      units.push({ entry: to, remove: to, files: [{ path: to, text: renderMarkdown(text, providerName, null, providerName === "claude" ? [] : ["model"]) }] });
+      units.push({ entry: to, remove: to, files: [{ path: to, text: renderMarkdown(text, providerName, null, providerFor(providerName)?.keepsModelFrontmatter ? [] : ["model"]) }] });
     } else if (d.agentFormat === "toml") {
       const to = path.join(d.agents, `${base}.toml`);
       units.push({ entry: to, remove: to, files: [{ path: to, text: renderToml(text, providerName) }] });

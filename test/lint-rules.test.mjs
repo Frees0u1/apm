@@ -1,0 +1,345 @@
+// The repository's own lint rules (eslint.config.mjs), pinned with the ESLint Node API (lintText: no files, no
+// sockets) and, for the suppression ratchet, the repository's eslint CLI on a throwaway fixture under .apm/tmp.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { ESLint } from "eslint";
+import { ignore } from "../shared/ignore.mjs";
+import { MAX_LINES, MAX_LINES_PINS } from "../eslint.config.mjs";
+import { countLines } from "../eslint/rules/max-lines.mjs";
+
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const eslint = new ESLint({ cwd: repo });
+
+async function messages(code, filePath) {
+  const [result] = await eslint.lintText(code, { filePath: path.join(repo, filePath) });
+  return result.messages;
+}
+const silent = (ms) => ms.filter((m) => m.ruleId === "apm/no-silent-catch");
+
+// One file per linted directory; the TypeScript ones avoid syntax the type-aware rules would need a project for.
+const DIRS = [
+  ["workflow/lib/x.mjs", "mjs"],
+  ["workflow/hooks/x.mjs", "mjs"],
+  ["bin/x.mjs", "mjs"],
+  ["scripts/x.mjs", "mjs"],
+  ["scripts/screenshots/fixtures.ts", "ts"],
+  ["scripts/screenshots/harness.tsx", "ts"],
+  ["shared/x.mjs", "mjs"],
+  ["server/x.mjs", "mjs"],
+  ["client/Agents.tsx", "ts"],
+  ["test/x.mjs", "mjs"],
+  ["x.mjs", "mjs"],
+];
+
+for (const [file] of DIRS) {
+  test(`empty catch is an error in ${file}`, async () => {
+    const empty = silent(await messages("try { f(); } catch (e) {}\n", file));
+    assert.ok(empty.length >= 1, "an empty catch is reported");
+    assert.match(empty[0].message, /root cause/);
+    assert.equal(empty[0].severity, 2);
+    const commentOnly = silent(await messages("try { f(); } catch {\n  // nothing\n}\n", file));
+    assert.equal(commentOnly.length, 1, "a comment-only catch is reported");
+  });
+
+  test(`handled catch passes in ${file}`, async () => {
+    assert.deepEqual(silent(await messages('try { f(); } catch (e) { ignore("why", e); }\n', file)), []);
+    assert.deepEqual(silent(await messages("try { f(); } catch (e) { throw e; }\n", file)), []);
+  });
+}
+
+test("a recorded catch cannot absorb another violation: console.log still fails next to suppressed catches", () => {
+  const base = path.join(repo, ".apm", "tmp");
+  fs.mkdirSync(base, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(base, "absorb-"));
+  try {
+    // The fixture reuses the repository's own config, with today's kind of suppression for the catch.
+    fs.writeFileSync(
+      path.join(dir, "eslint.config.mjs"),
+      `export { default } from ${JSON.stringify(path.join(repo, "eslint.config.mjs"))};\n`,
+    );
+    fs.mkdirSync(path.join(dir, "workflow", "lib"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "workflow", "lib", "a.mjs"),
+      "console.log(1);\ntry { globalThis.f(); } catch {}\n",
+    );
+    fs.writeFileSync(
+      path.join(dir, "eslint-suppressions.json"),
+      JSON.stringify({
+        "workflow/lib/a.mjs": { "apm/no-silent-catch": { count: 1 }, "no-empty": { count: 1 } },
+      }),
+    );
+    const out = spawnSync(process.execPath, [path.join(repo, "node_modules", "eslint", "bin", "eslint.js"), "."], {
+      cwd: dir,
+      encoding: "utf8",
+    });
+    assert.notEqual(out.status, 0, "console.log is not absorbed by the catch suppression");
+    assert.match(out.stdout, /console\.log/);
+    assert.doesNotMatch(out.stdout, /Empty catch/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the catch rule did not replace the other restrictions of its block", async () => {
+  const ms = await messages("console.log(1);\ntry { f(); } catch {}\n", "workflow/lib/x.mjs");
+  assert.ok(ms.some((m) => m.ruleId === "no-restricted-syntax" && /console\.log/.test(m.message)));
+  assert.ok(silent(ms).length >= 1);
+  const shared = await messages("const u = import.meta.url;\ntry { f(); } catch {}\n", "shared/x.mjs");
+  assert.ok(shared.some((m) => /import\.meta/.test(m.message)));
+  assert.ok(silent(shared).length >= 1);
+});
+
+const ENGINE_FILE = "workflow/lib/engine/x.mjs";
+const waits = (ms) => ms.filter((m) => /engine never waits/.test(m.message));
+
+test("engine files fail lint on timers, Atomics.wait and timers imports; the message names the owners", async () => {
+  const cases = [
+    "setTimeout(f, 1);\n",
+    "setInterval(f, 1);\n",
+    "setImmediate(f);\n",
+    "globalThis.setTimeout(f, 1);\n",
+    "Atomics.wait(a, 0, 0, 5);\n",
+    "await new Promise((r) => setTimeout(r, 10));\n",
+    'import { setTimeout as sleep } from "node:timers/promises";\nsleep(1);\n',
+  ];
+  for (const code of cases) {
+    const ms = waits(await messages(code, ENGINE_FILE));
+    assert.ok(ms.length >= 1, code);
+    assert.match(ms[0].message, /server\/engine-host\.ts/);
+    assert.match(ms[0].message, /locked\(\) from workflow\/lib\/engine\/store\.mjs/);
+  }
+});
+
+test("Atomics.wait is allowed only inside locked() of the engine store", async () => {
+  const inLocked = "function locked(p, fn) {\n  Atomics.wait(a, 0, 0, 5);\n  return fn();\n}\n";
+  assert.deepEqual(waits(await messages(inLocked, "workflow/lib/engine/store.mjs")), []);
+  const elsewhere = "function other() {\n  Atomics.wait(a, 0, 0, 5);\n}\n";
+  assert.ok(waits(await messages(elsewhere, "workflow/lib/engine/store.mjs")).length >= 1);
+});
+
+test("the timer rule is limited to the engine and keeps the other engine restrictions", async () => {
+  assert.deepEqual(waits(await messages("setTimeout(f, 1);\n", "workflow/lib/x.mjs")), []);
+  const ms = await messages('console.log(1);\nimport fs from "fs";\nfs.x;\n', ENGINE_FILE);
+  assert.ok(ms.some((m) => /console\.log/.test(m.message)));
+  assert.ok(ms.some((m) => /node: prefix/.test(m.message)));
+});
+
+test("ignore() needs a reason, is silent by default and writes to stderr under APM_DEBUG", () => {
+  for (const bad of ["", "  ", undefined, 3]) assert.throws(() => ignore(bad, new Error("x")), TypeError);
+  const lines = [];
+  const original = console.error;
+  const saved = process.env.APM_DEBUG;
+  console.error = (line) => lines.push(line);
+  try {
+    delete process.env.APM_DEBUG;
+    ignore("best effort", new Error("boom"));
+    assert.deepEqual(lines, []);
+    process.env.APM_DEBUG = "1";
+    ignore("best effort", new Error("boom"));
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /best effort/);
+    assert.match(lines[0], /boom/);
+  } finally {
+    console.error = original;
+    if (saved === undefined) delete process.env.APM_DEBUG;
+    else process.env.APM_DEBUG = saved;
+  }
+});
+
+// The ratchet: eslint-suppressions.json records today's sites; a new one and a stale entry both fail `eslint`.
+test("suppressions ratchet: recorded site passes, a new one and a stale entry fail", () => {
+  const base = path.join(repo, ".apm", "tmp");
+  fs.mkdirSync(base, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(base, "ratchet-"));
+  try {
+    fs.writeFileSync(
+      path.join(dir, "eslint.config.mjs"),
+      `export default [{ files: ["**/*.js"], rules: { "no-restricted-syntax": ["error", { selector: "CatchClause > BlockStatement[body.length=0]", message: "empty catch" }] } }];\n`,
+    );
+    const run = () =>
+      spawnSync(process.execPath, [path.join(repo, "node_modules", "eslint", "bin", "eslint.js"), "."], {
+        cwd: dir,
+        encoding: "utf8",
+        env: { ...process.env, TMPDIR: os.tmpdir() },
+      });
+    const site = (n) => `try { f(); } catch (e) {}\n`.repeat(n);
+    const record = (n) =>
+      fs.writeFileSync(
+        path.join(dir, "eslint-suppressions.json"),
+        JSON.stringify({ "a.js": { "no-restricted-syntax": { count: n } } }),
+      );
+
+    fs.writeFileSync(path.join(dir, "a.js"), site(1));
+    record(1);
+    assert.equal(run().status, 0, "the recorded site passes");
+
+    fs.writeFileSync(path.join(dir, "a.js"), site(2));
+    const added = run();
+    assert.notEqual(added.status, 0, "a new empty catch fails");
+    assert.match(added.stdout, /empty catch/);
+
+    fs.writeFileSync(path.join(dir, "a.js"), "export const a = 1;\n");
+    const stale = run();
+    assert.notEqual(stale.status, 0, "a stale suppression fails");
+    assert.match(stale.stderr + stale.stdout, /suppress/i);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// File-size ratchet (apm/max-lines): a limit for every source file, a pin for each file that was over it.
+const sizeMessages = async (code, file) => (await messages(code, file)).filter((m) => m.ruleId === "apm/max-lines");
+const lines = (n) => "// filler\n".repeat(n);
+
+test("max-lines: a new source file over the limit fails and says to split it; at the limit it passes", async () => {
+  const over = await sizeMessages(lines(MAX_LINES + 1), "workflow/lib/x.mjs");
+  assert.equal(over.length, 1);
+  assert.match(over[0].message, /Split it by responsibility/);
+  assert.deepEqual(await sizeMessages(lines(MAX_LINES), "workflow/lib/x.mjs"), []);
+});
+
+test("max-lines: a pinned file may not grow past its pin", async () => {
+  const pin = MAX_LINES_PINS["bin/apm-flow.mjs"];
+  assert.equal((await sizeMessages(lines(pin + 1), "bin/apm-flow.mjs")).length, 1);
+  assert.deepEqual(await sizeMessages(lines(pin), "bin/apm-flow.mjs"), []);
+});
+
+test("max-lines: test files have no limit", async () => {
+  assert.deepEqual(await sizeMessages(lines(1500), "test/x.test.mjs"), []);
+});
+
+test("max-lines: countLines equals wc -l", () => {
+  assert.equal(countLines(""), 0);
+  assert.equal(countLines("a"), 1);
+  assert.equal(countLines("a\n"), 1);
+  assert.equal(countLines("a\nb\n"), 2);
+});
+
+for (const [file, pin] of Object.entries(MAX_LINES_PINS)) {
+  test(`max-lines: the pin for ${file} is not above its length`, () => {
+    const full = path.join(repo, file);
+    assert.ok(fs.existsSync(full), `${file} is pinned but missing: remove its pin in eslint.config.mjs`);
+    const actual = countLines(fs.readFileSync(full, "utf8"));
+    assert.ok(pin <= actual, `${file} has ${actual} lines, its pin is ${pin}: lower its pin in eslint.config.mjs`);
+    assert.ok(pin > MAX_LINES, `${file} is under ${MAX_LINES} lines: delete its pin in eslint.config.mjs`);
+  });
+}
+
+const restricted = (ms) => ms.filter((m) => m.ruleId === "@typescript-eslint/no-restricted-imports" || m.ruleId === "no-restricted-syntax");
+
+test("engine backends import only models.mjs from workflow/lib/engine", async () => {
+  const file = "workflow/lib/engine/backends/x.mjs";
+  for (const spec of ["../runs.mjs", "../backend.mjs", "../store.mjs"]) {
+    const ms = restricted(await messages(`import { a } from "${spec}";\nexport { a };\n`, file));
+    assert.ok(ms.some((m) => /only \.\.\/models\.mjs/.test(m.message)), spec);
+  }
+  assert.deepEqual(restricted(await messages('import { a } from "../models.mjs";\nexport { a };\n', file)), []);
+  assert.deepEqual(restricted(await messages('import { a } from "../../../../server/paseo-connect.mjs";\nexport { a };\n', file)), []);
+  assert.deepEqual(restricted(await messages('import { a } from "./runs.mjs";\nexport { a };\n', "workflow/lib/engine/x.mjs")), []);
+});
+
+test("broker.mjs, policy.mjs and the provider adapters do no IO: no fs, child_process, os or process, and console.log still fails", async () => {
+  for (const file of ["workflow/lib/broker.mjs", "workflow/lib/policy.mjs", "workflow/lib/providers/claude.mjs", "workflow/lib/providers/tool-rules.mjs"]) {
+    for (const spec of ["node:fs", "node:child_process", "node:os"]) {
+      const ms = restricted(await messages(`import x from "${spec}";\nexport { x };\n`, file));
+      assert.ok(ms.some((m) => /do no IO/.test(m.message) && /hostContext/.test(m.message)), `${file} ${spec}`);
+    }
+    assert.ok(restricted(await messages('import x from "fs";\nexport { x };\n', file)).length >= 1);
+    assert.ok(restricted(await messages("export const h = process.env.HOME;\n", file)).some((m) => /do no IO/.test(m.message)));
+    assert.ok(restricted(await messages("console.log(1);\n", file)).some((m) => /console\.log/.test(m.message)));
+    assert.deepEqual(restricted(await messages('import path from "node:path";\nexport const p = path.join("a", "b");\n', file)), []);
+  }
+  assert.deepEqual(restricted(await messages('import os from "node:os";\nexport const h = os.homedir();\n', "workflow/lib/engine/permissions.mjs")), []);
+});
+
+const branch = (ms) => ms.filter((m) => m.ruleId === "apm/no-provider-branch");
+const BRANCH_SHAPES = {
+  "strict, literal right": 'export const f = (p) => p === "codex";\n',
+  "strict, literal left": 'export const f = (p) => "codex" === p;\n',
+  "negated strict": 'export const f = (p) => p !== "claude";\n',
+  loose: 'export const f = (p) => p == "agy";\n',
+  "loose negated": 'export const f = (p) => p != "agy";\n',
+  case: 'export const f = (p) => { switch (p) { case "codex": return 1; default: return 0; } };\n',
+  "computed member": 'export const f = (t) => t["claude"];\n',
+  includes: 'export const f = (l) => l.includes("codex");\n',
+  has: 'export const f = (s) => s.has("codex");\n',
+  indexOf: 'export const f = (l) => l.indexOf("codex");\n',
+  "table of two ids": "export const t = { claude: 1, codex: 2 };\n",
+  "dot access": "export const f = (c) => c.agy;\n",
+  "optional dot access": "export const f = (c) => c.providers?.agy?.dir;\n",
+  "in operator": 'export const f = (t) => "codex" in t;\n',
+  "array of two ids": 'export const l = ["claude", "codex"];\n',
+  "map of id pairs": 'export const m = new Map([["claude", 1], ["codex", 2]]);\n',
+};
+
+test("apm/no-provider-branch fires on every shape in workflow/lib and bin, and names the adapter", async () => {
+  for (const file of ["workflow/lib/x.mjs", "bin/x.mjs"]) {
+    for (const [name, code] of Object.entries(BRANCH_SHAPES)) {
+      const ms = branch(await messages(code, file));
+      assert.ok(ms.length >= 1, `${file}: ${name}`);
+      assert.match(ms[0].message, /workflow\/lib\/providers\/.*providerFor\(id\)/);
+    }
+  }
+});
+
+test("apm/no-provider-branch is silent in the adapters, the registry table, client and test", async () => {
+  for (const file of ["workflow/lib/providers/x.mjs", "workflow/lib/providers.mjs", "client/x.mjs", "test/x.mjs"]) {
+    for (const [name, code] of Object.entries(BRANCH_SHAPES)) {
+      assert.deepEqual(branch(await messages(code, file)), [], `${file}: ${name}`);
+    }
+  }
+});
+
+test("apm/no-provider-branch is silent on a non-provider literal and a single provider-id key", async () => {
+  const file = "workflow/lib/x.mjs";
+  assert.deepEqual(branch(await messages('export const f = (p) => p === "other";\n', file)), []);
+  assert.deepEqual(branch(await messages("export const t = { claude: 1, other: 2 };\n", file)), []);
+  assert.deepEqual(branch(await messages('export const f = (l) => l.includes("other");\n', file)), []);
+  assert.deepEqual(branch(await messages("export const f = (c) => c.other;\n", file)), []);
+  assert.deepEqual(branch(await messages('export const l = ["claude", "other"];\n', file)), []);
+  assert.deepEqual(branch(await messages('export const f = (t) => "other" in t;\n', file)), []);
+});
+
+test("eslint-suppressions.json suppresses only apm/no-provider-branch", () => {
+  const recorded = JSON.parse(fs.readFileSync(path.join(repo, "eslint-suppressions.json"), "utf8"));
+  const rules = new Set(Object.values(recorded).flatMap((r) => Object.keys(r)));
+  // Empty once every site is fixed; the file stays so the ratchet is still configured.
+  assert.deepEqual([...rules].filter((rule) => rule !== "apm/no-provider-branch"), []);
+});
+
+const settingsPath = (ms) => ms.filter((m) => m.ruleId === "apm/no-settings-path");
+const SETTINGS_SHAPES = {
+  "string literal": 'export const f = (p) => p.join(".claude/settings.local.json");\n',
+  "bare name": 'export const f = (p) => p.join(dir, "settings.json");\n',
+  "template part": "export const f = (d) => `${d}/.codebuddy/settings.local.json`;\n",
+};
+
+test("apm/no-settings-path fires on a settings-file path literal and names both owners", async () => {
+  for (const file of ["workflow/lib/x.mjs", "bin/x.mjs", "server/x.mjs", "index.server.ts", "shared/x.mjs", "scripts/x.mjs"]) {
+    for (const [name, code] of Object.entries(SETTINGS_SHAPES)) {
+      const ms = settingsPath(await messages(code, file));
+      assert.ok(ms.length >= 1, `${file}: ${name}`);
+      assert.match(ms[0].message, /confine\.mjs.*hooks\.mjs/);
+    }
+  }
+});
+
+test("apm/no-settings-path is silent in the owners, the adapters and test, and on agy-settings.json and prose", async () => {
+  for (const file of ["workflow/lib/engine/confine.mjs", "workflow/lib/hooks.mjs", "workflow/lib/providers/x.mjs", "workflow/lib/providers.mjs", "test/x.mjs"]) {
+    for (const [name, code] of Object.entries(SETTINGS_SHAPES)) {
+      assert.deepEqual(settingsPath(await messages(code, file)), [], `${file}: ${name}`);
+    }
+  }
+  const file = "workflow/lib/x.mjs";
+  assert.deepEqual(settingsPath(await messages('export const p = ".github/apm/agy-settings.json";\n', file)), []);
+  assert.deepEqual(settingsPath(await messages('export const t = "the settings are kept";\n', file)), []);
+});
+
+test("eslint-suppressions.json holds no apm/no-settings-path entry", () => {
+  assert.doesNotMatch(fs.readFileSync(path.join(repo, "eslint-suppressions.json"), "utf8"), /no-settings-path/);
+});

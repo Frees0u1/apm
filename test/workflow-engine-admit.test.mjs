@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
-import { admit, capacityFor, dependenciesOf, formatAdmit, gatherAdmitContext } from "../workflow/lib/engine/admit.mjs";
+import { admit, capacityFor, dependenciesOf, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflow/lib/engine/admit.mjs";
 import { toPaseo } from "../workflow/lib/engine/models.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 
@@ -13,7 +13,7 @@ const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.y
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
 const config = { ...base, dispatch: { ...base.dispatch, provider: "claude", providers: ["claude", "codex"], roles: {}, maxImplementers: 2 } };
 const ok = () => ({ available: true, detail: "ok" });
-const ctxOf = (extra = {}) => ({ config, active: {}, activeRuns: [], providerStatus: ok, deferred: new Map(), held: [], issue: { labels: [], body: "" }, openIssues: new Set(), ...extra });
+const ctxOf = (extra = {}) => ({ config, active: {}, activeRuns: [], providerStatus: ok, deferred: new Map(), held: [], issue: { labels: [], body: "" }, openIssues: new Set(), plan: { ok: true }, ...extra });
 
 test("admit: a free slot on the primary provider is ok, with model, thinking, permission and Paseo ids", () => {
   const d = admit({ role: "implementer", issue: 12 }, ctxOf());
@@ -39,38 +39,15 @@ test("admit: every gate that refuses is listed, not just the first", () => {
   assert.match(formatAdmit(d), /refused[\s\S]*- capacity/);
 });
 
-test("admit: landers never wait for another landing; dependencies and deferrals do not apply to them; a hold on the PR does", () => {
-  const land = admit({ role: "lander", issue: 9, pr: 41 }, ctxOf({ active: { lander: 0 }, deferred: new Map([[9, "x"]]), issue: { labels: ["Size:L"], body: "" } }));
-  assert.equal(land.ok, true);
-  // Lander resolves its model by role (roles.lander = light -> haiku), independent of the issue's Size:L label.
-  assert.equal(land.model, "haiku");
-  assert.equal(land.thinking, "low");
-  // Custom providers.<name>.roles.lander overrides the built-in default.
-  const stdLand = admit({ role: "lander", pr: 41 }, ctxOf({ config: { ...config, providers: { claude: { roles: { lander: "standard" } } } } }));
-  assert.equal(stdLand.ok, true);
-  assert.equal(stdLand.model, "sonnet");
-  assert.equal(stdLand.thinking, "medium");
-  assert.match(admit({ role: "lander", issue: 9, pr: 41 }, ctxOf({ held: [{ issue: 41, pr: null, reason: "provider decision" }] })).reasons.join(), /held: #41/);
+test("admit: a verifier needs its PR and takes its model by role; dependencies and deferrals do not apply to it; a hold does; there is no lander", () => {
+  const v = admit({ role: "verifier", issue: 9, pr: 41 }, ctxOf({ deferred: new Map([[9, "x"]]), issue: { labels: ["Size:L"], body: "" } }));
+  assert.equal(v.ok, true, v.reasons.join("; "));
+  // By role (roles.verifier = standard -> sonnet), independent of the issue's Size:L label.
+  assert.equal(v.model, "sonnet");
+  assert.match(admit({ role: "verifier", issue: 9, pr: 41 }, ctxOf({ held: [{ issue: 41, pr: null, reason: "provider decision" }] })).reasons.join(), /held: #41/);
   assert.match(admit({ role: "verifier", issue: 9 }, ctxOf()).reasons.join(), /pr is required/);
-
-  // Escalated lander: allows implementer providers and resolves via implementer modelChoice (or preserves explicit model/effort).
-  const splitCfg = { ...config, dispatch: { ...config.dispatch, roles: { implementer: ["claude"], lander: ["codex"] } } };
-  const escExplicit = admit({ role: "lander", issue: 9, pr: 41, escalated: true, provider: "claude", model: "opus", effort: "high" }, ctxOf({ config: splitCfg, issue: { labels: ["Size:L"], body: "" } }));
-  assert.equal(escExplicit.ok, true, escExplicit.reasons.join("; "));
-  assert.equal(escExplicit.provider, "claude");
-  assert.equal(escExplicit.model, "opus");
-  assert.equal(escExplicit.thinking, "high");
-  // Explicit effort: null preserves null thinking (does not inherit light-tier lander effort).
-  const escNullEffort = admit({ role: "lander", issue: 9, pr: 41, escalated: true, provider: "claude", model: "sonnet", effort: null }, ctxOf({ config: splitCfg }));
-  assert.equal(escNullEffort.ok, true);
-  assert.equal(escNullEffort.model, "sonnet");
-  assert.equal(escNullEffort.thinking, null);
-  // Without explicit model/effort, escalated lander uses implementer modelChoice for the issue.
-  const escFallback = admit({ role: "lander", issue: 9, pr: 41, escalated: true }, ctxOf({ config: splitCfg, issue: { labels: ["Size:L"], body: "" } }));
-  assert.equal(escFallback.ok, true, escFallback.reasons.join("; "));
-  assert.equal(escFallback.provider, "claude");
-  assert.equal(escFallback.model, "opus");
-  assert.equal(escFallback.thinking, "high");
+  // The engine merges: no lander role, no land phase.
+  assert.match(admit({ role: "lander", issue: 9, pr: 41 }, ctxOf()).reasons.join(), /role is one of/);
 });
 
 test("admit: provider policy, quota fallback, a named provider is never swapped, --force ignores quota", () => {
@@ -116,7 +93,7 @@ test("capacity per role comes from dispatch.capacity, then maxImplementers and t
   assert.equal(capacityFor({ dispatch: { capacity: { verifier: 7 }, maxImplementers: 2 } }, "verifier"), 7);
   assert.equal(capacityFor({ dispatch: { maxImplementers: 2 } }, "implementer"), 2);
   assert.equal(capacityFor({ dispatch: { capacity: { implementer: 1 }, maxImplementers: 2 } }, "implementer"), 1);
-  assert.equal(capacityFor({ dispatch: {} }, "lander"), 1);
+  assert.equal(capacityFor({ dispatch: {} }, "setup"), 1);
   const d = admit({ role: "verifier", issue: 1, pr: 2 }, ctxOf({ config: { ...config, dispatch: { ...config.dispatch, capacity: { verifier: 1 } } }, active: { verifier: 1 } }));
   assert.match(d.reasons.join(), /capacity: 1 of 1 verifier/);
 });
@@ -138,7 +115,7 @@ test("gatherAdmitContext: counts registry runs only and reads pauses, holds and 
   const bare = gatherAdmitContext(config, dir, { store, now, issue: null, openIssues: new Set() });
   assert.equal(bare.active.implementer, 1);
   assert.equal(bare.paused.all, null);
-  assert.equal(admit({ role: "implementer", issue: 9 }, { ...bare, active: {} }).ok, true);
+  assert.equal(admit({ role: "implementer", issue: 9 }, { ...bare, active: {}, plan: { ok: true } }).ok, true);
 
   store.addRuntime({ kind: "pause", reason: "release day", by: "alice" });
   store.addRuntime({ kind: "pause", provider: "claude", until: new Date(now + 3600_000).toISOString(), reason: "rate limited", by: "engine" });
@@ -153,19 +130,104 @@ test("gatherAdmitContext: counts registry runs only and reads pauses, holds and 
   assert.ok(!ctx.deferred.has(10));
   // A Working label on GitHub takes no slot: only registry runs do (an orphan becomes a lost run, adoptOrphans).
   assert.equal(gatherAdmitContext(config, dir, { store, now, working: 4, issue: null, openIssues: new Set() }).active.implementer, 1);
+  assert.equal(ctx.plan.state, "missing", "the plan gate's input: #9 has no plan comment");
   const d = admit({ role: "implementer", issue: 9 }, ctx);
-  assert.match(d.reasons.join("\n"), /paused: release day[\s\S]*deferred: #9 \(no size/);
+  assert.match(d.reasons.join("\n"), /paused: release day[\s\S]*deferred: #9 \(no size[\s\S]*plan: #9 has no plan/);
   // A provider pause skips that provider; the next allowed one takes the work. A named paused provider is refused.
-  const fb = admit({ role: "implementer", issue: 11 }, { ...ctx, active: {}, paused: { all: null, providers: ctx.paused.providers } });
+  const fb = admit({ role: "implementer", issue: 11 }, { ...ctx, active: {}, plan: { ok: true }, paused: { all: null, providers: ctx.paused.providers } });
   assert.equal(fb.ok, true, fb.reasons.join());
   assert.equal(fb.provider, "codex");
   assert.match(fb.notes.join(), /fallback to codex: claude paused \(rate limited/);
-  assert.match(admit({ role: "implementer", issue: 11, provider: "claude", force: true }, { ...ctx, active: {}, paused: { all: null, providers: ctx.paused.providers } }).reasons.join(), /paused: claude/);
-  assert.match(admit({ role: "lander", issue: 4, pr: 5 }, ctx).reasons.join(), /held: PR #5/);
+  assert.match(admit({ role: "implementer", issue: 11, provider: "claude", force: true }, { ...ctx, active: {}, plan: { ok: true }, paused: { all: null, providers: ctx.paused.providers } }).reasons.join(), /paused: claude/);
+  assert.match(admit({ role: "verifier", issue: 4, pr: 5 }, ctx).reasons.join(), /held: PR #5/);
   // A deferral whose label condition is met no longer counts.
   const labelled = gatherAdmitContext(config, dir, { store, now, issue: { number: 9, labels: [{ name: "Size:S" }] }, openIssues: new Set(), job: { role: "implementer", issue: 9 } });
   assert.ok(!labelled.deferred.has(9));
   // An unreadable runtime.json refuses everything.
   fs.writeFileSync(store.runtimeFile, "{");
   assert.match(gatherAdmitContext(config, dir, { store, now, issue: null, openIssues: new Set() }).paused.all, /runtime entries unreadable/);
+});
+
+test("gatherAdmitContext: a live read takes GitHub's native blocked-by before the body's Depends on lines (#298)", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-admit-deps-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const states = { 7: "open", 8: "closed" };
+  const gh = {
+    json: (...a) => {
+      if (/issues\/12\/dependencies\/blocked_by$/.test(a[1])) return [{ number: 7 }];
+      const m = /issues\/(\d+)$/.exec(a[1]);
+      if (Number(m?.[1]) === 12) return { number: 12, state: "open", body: "Depends on #8", labels: [] };
+      return m ? { number: Number(m[1]), state: states[m[1]] ?? "open" } : null;
+    },
+    issueItems: () => [],
+  };
+  const ctx = gatherAdmitContext(config, dir, { gh, job: { role: "implementer", issue: 12, phase: "implement", turn: true }, now: Date.now() });
+  assert.deepEqual([...ctx.openIssues], [7], "#7 blocks it natively; the body's #8 is not read");
+  assert.ok(admit({ role: "implementer", issue: 12, phase: "implement", turn: true }, ctx).reasons.some((r) => /depends on open #7/.test(r)));
+});
+
+test("admit: selfClearing is true only when every refusal clears by itself (quota, the engine's quota pause, a pause with an end time)", () => {
+  const job = { role: "reviewer", issue: 9, pr: 41 };
+  const none = { all: false, noNew: false, providers: {} };
+  const quota = (t) => ({ available: false, detail: `${t} 95% >= 90%` });
+  // A quota refusal of every provider, soft or hard.
+  assert.equal(admit(job, ctxOf({ providerStatus: quota })).selfClearing, true);
+  assert.equal(admit(job, ctxOf({ providerStatus: () => ({ available: false, hard: true, detail: "waiting for the quota recovery probe" }) })).selfClearing, true);
+  assert.equal(admit({ ...job, provider: "claude" }, ctxOf({ providerStatus: quota })).selfClearing, true);
+  // A provider pause: the engine's quota pause or one with an end time clears; one without does not.
+  const paused = (c) => ctxOf({ paused: { all: null, providers: { claude: "quota: 95% until 2026-12-12T01:30:00Z, by engine", codex: "x until y, by a" }, clears: { ...none, providers: c } } });
+  assert.equal(admit(job, paused({ claude: true, codex: true })).selfClearing, true);
+  assert.equal(admit(job, paused({ claude: true, codex: false })).selfClearing, false);
+  assert.equal(admit(job, paused({})).selfClearing, false);
+  // A dispatch-wide pause with an end time clears; without, it does not.
+  assert.equal(admit(job, ctxOf({ paused: { all: "until 10:00, by a", providers: {}, clears: { ...none, all: true } } })).selfClearing, true);
+  assert.equal(admit(job, ctxOf({ paused: { all: "release day, by a", providers: {}, clears: none } })).selfClearing, false);
+  // Any other refusal, next to a quota refusal or alone: hold, deferral, dependency, manual, plan, policy, capacity, a duplicate.
+  const impl = { role: "implementer", issue: 1 };
+  for (const [name, j, extra] of [
+    ["hold", job, { held: [{ issue: 9, pr: null, reason: "x" }] }],
+    ["capacity", job, { active: { reviewer: 4 } }],
+    ["manual", job, { issue: { labels: ["Manual"], body: "" } }],
+    ["deferral", impl, { deferred: new Map([[1, "x"]]) }],
+    ["dependency", impl, { issue: { labels: [], body: "Depends on #3" }, openIssues: new Set([3]) }],
+    ["plan", impl, { plan: { ok: false, reason: "none" } }],
+    ["policy", { ...job, provider: "gemini" }, {}],
+    ["already running", job, { activeRuns: [{ role: "reviewer", ref: "#9", run: "x", slot: null }] }],
+  ]) {
+    const alone = admit(j, ctxOf(extra));
+    const mixed = admit(j, ctxOf({ ...extra, providerStatus: quota }));
+    assert.equal(mixed.ok, false, name);
+    assert.equal(mixed.selfClearing, false, `${name} next to a quota refusal`);
+    assert.equal(alone.selfClearing, false, `${name} alone`);
+  }
+  // An admitted job refuses nothing.
+  assert.equal(admit(job, ctxOf()).selfClearing, false);
+});
+
+test("admit: a quota pause on a target beside a maintainer's untimed pause on its provider does not clear by itself (#543)", () => {
+  const job = { role: "reviewer", issue: 9, pr: 41 };
+  const entries = [
+    { kind: "pause", provider: "claude:opus", reason: "quota: 95%", by: "engine", until: "2026-12-12T09:30:00Z" },
+    { kind: "pause", provider: "claude", reason: "broken", by: "bob" },
+  ];
+  const gates = runtimeGates({ runtime: () => entries });
+  assert.equal(gates.paused.clears.providers.claude, false);
+  const d = admit({ ...job, provider: "claude:opus", pinned: true }, ctxOf({ paused: gates.paused }));
+  assert.equal(d.selfClearing, false);
+  assert.match(d.reasons.join(), /claude:opus: quota: 95%.*until 2026-12-12T09:30:00Z, by engine; claude: broken, by bob/);
+  // Two stacked pauses on one provider that both clear.
+  const both = runtimeGates({ runtime: () => [{ kind: "pause", provider: "claude", reason: "quota: 95%", by: "engine" }, { kind: "pause", provider: "claude", reason: "x", by: "bob", until: "2026-12-12T09:30:00Z" }] });
+  assert.equal(both.paused.clears.providers.claude, true);
+  assert.equal(admit(job, ctxOf({ paused: { ...both.paused, providers: { ...both.paused.providers, codex: "x until y, by a" }, clears: { ...both.paused.clears, providers: { ...both.paused.clears.providers, codex: true } } } })).selfClearing, true);
+});
+
+test("admit: runtimeGates records for each pause whether it clears by itself", () => {
+  const entries = [
+    { kind: "pause", provider: "claude", reason: "quota: 95%", by: "engine" },
+    { kind: "pause", provider: "codex", reason: "rate limited", by: "bob", until: "2026-12-12T09:30:00Z" },
+    { kind: "pause", provider: "agy", reason: "broken", by: "bob" },
+    { kind: "pause", reason: "release day", by: "bob" },
+  ];
+  assert.deepEqual(runtimeGates({ runtime: () => entries }).paused.clears, { all: false, noNew: false, providers: { claude: true, codex: true, agy: false } });
+  assert.equal(runtimeGates({ runtime: () => [{ kind: "pause", noNew: true, reason: "drain", by: "bob", until: "2026-12-12T09:30:00Z" }] }).paused.clears.noNew, true);
 });

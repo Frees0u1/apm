@@ -51,11 +51,11 @@ export function userSignal(items, opts) {
   if (fresh.some((i) => /(^|\s)\/reject\b/.test(i.body || ""))) return { action: "reject", at: fresh.at(-1).at };
   // An item without a commit key (older callers) counts as before; GitHub's null commit (unknown) is stale.
   const current = (i) => !opts.headSha || i.commit === undefined || i.commit === opts.headSha;
-  const land = fresh.filter((i) => (i.approved && current(i)) || (selfPr && approveComment(i) && opts.headAt && i.at > opts.headAt));
-  if (land.length) return { action: "land", at: land.at(-1).at, by: land.at(-1).login };
+  const approved = fresh.filter((i) => (i.approved && current(i)) || (selfPr && approveComment(i) && opts.headAt && i.at > opts.headAt));
   // A stale approval (a /approve older than the head commit, an Approve review on an older commit) is neither
-  // approval nor feedback.
+  // approval nor feedback. Feedback after the newest approval wins over it: the implementer answers it first.
   const said = fresh.filter((i) => i.changes || (!i.approved && text(i) && !approveComment(i)));
+  if (approved.length && !(said.length && said.at(-1).at > approved.at(-1).at)) return { action: "approve", at: approved.at(-1).at, by: approved.at(-1).login };
   return said.length ? { action: "revise", at: said.at(-1).at } : null;
 }
 
@@ -87,10 +87,23 @@ const groupRank = (issue, catalog, group) => {
   return ranks.length ? Math.min(...ranks) : Infinity;
 };
 const priority = (issue, catalog) => groupRank(issue, catalog, "priority");
-const dependsOnOpen = (dependsPattern, openNumbers) => {
-  const re = new RegExp(dependsPattern, "gi");
-  return (issue) => [...(issue.body || "").matchAll(re)].some((m) => openNumbers.has(Number(m[1])));
-};
+// The issues an issue depends on: GitHub's native "blocked by" relation first (issue.blockedBy, numbers, from the
+// snapshot or the dependencies API), and only when it names none, the `Depends on #<n>` lines of the body
+// (dependsPattern). Without itself.
+export function issueDependencies(issue, dependsPattern, self = issue?.number ?? null) {
+  const native = Array.isArray(issue?.blockedBy) ? issue.blockedBy.filter((n) => Number.isInteger(n) && n > 0 && n !== self) : [];
+  if (native.length) return [...new Set(native)];
+  const body = typeof issue === "string" ? issue : issue?.body;
+  if (!body || !dependsPattern) return [];
+  let re;
+  try {
+    re = new RegExp(dependsPattern, "gi");
+  } catch {
+    return [];
+  }
+  return [...new Set([...String(body).matchAll(re)].map((m) => Number(m[1])).filter((n) => n > 0 && n !== self))];
+}
+const dependsOnOpen = (dependsPattern, openNumbers) => (issue) => issueDependencies(issue, dependsPattern).some((n) => openNumbers.has(n));
 
 // Highest priority first, then lowest number; issues that depend on a still-open issue wait.
 export function pickIssue(issues, openNumbers, dependsPattern, catalog) {
@@ -99,7 +112,7 @@ export function pickIssue(issues, openNumbers, dependsPattern, catalog) {
   return issues.filter((i) => !waits(i)).sort((a, b) => priority(a, catalog) - priority(b, catalog) || a.number - b.number)[0] || null;
 }
 
-const typeOf = (issue) => issue.type?.name ?? issue.type ?? null;
+export const typeOf = (issue) => issue.type?.name ?? issue.type ?? null;
 
 // Backlog issues the overseer or dispatcher may move to PendingPick on their own, best first. Mechanical: labels,
 // body and the lists below, no judgment. Ranked by priority, then type in `issueTypes` order, then smaller size,
@@ -129,8 +142,8 @@ export function backlogCandidates(issues, { open, skip = new Set(), linked = new
 }
 
 // Agents other than implementers get their model by role (revisers are implementers, so they still use the issue's model).
-export const MODEL_ROLES = ["verifier", "reviewer", "planner", "lander", "setup"];
-export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer", "lander", "setup"];
+export const MODEL_ROLES = ["verifier", "reviewer", "planner", "setup"];
+export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer", "setup"];
 export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 export const PERMISSION_MODES = ["accept-edits", "auto", "plan"];
 

@@ -8,7 +8,11 @@
 //   snapshot.json     the last GitHub snapshot (snapshot.mjs)
 //   engine.json       engine health: host, pid, last tick, duration, error (tick.mjs)
 //   queue.json        jobs routing made that could not start yet (tick.mjs): retried on every tick
+//   implementers/     one binding per issue: its implementer session, inbox and budgets (implementers.mjs)
+//   stalls.json       stall facts the engine recorded (stalls.mjs)
+//   merges.json       the engine's merges in flight: intent, backoff, a head GitHub refused (merge.mjs)
 import crypto from "node:crypto";
+import { ignore } from "../../../shared/ignore.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { withMutex } from "../mutex.mjs";
@@ -21,10 +25,25 @@ export const DECISIONS = "decisions";
 export const SNAPSHOT = "snapshot.json";
 export const ENGINE = "engine.json";
 export const QUEUE = "queue.json";
-// Everything the engine owns.
-export const ENGINE_FILES = [RUNS, EVENTS, SIGNALS, DECISIONS, SNAPSHOT, ENGINE, QUEUE];
+// Everything the engine owns (implementers/, stalls.json, merges.json: implementers.mjs, stalls.mjs, merge.mjs).
+export const ENGINE_FILES = [RUNS, EVENTS, SIGNALS, DECISIONS, SNAPSHOT, ENGINE, QUEUE, "implementers", "stalls.json", "merges.json", "reviews", "drops.json"];
 
 export { readJson, writeJson };
+
+export const readQueue = (dir) => readJson(path.join(dir, QUEUE), { v: 1, jobs: [] }).jobs || [];
+
+// Why a queued job has not started: { reasons, selfClearing } as admit() refused it on the last tick, or null when no
+// such job waits or none was refused yet. slot narrows a reviewer to its slot.
+export function queuedRefusal(dir, { role, pr, slot = null }) {
+  const entry = readQueue(dir).find((e) => e.job?.role === role && e.job?.pr === pr && (slot == null || e.job?.review?.slot === slot));
+  return entry?.reasons?.length ? { reasons: entry.reasons, selfClearing: Boolean(entry.selfClearing) } : null;
+}
+
+// The words for a queued verifier's refusal, or null: `verifier not started: <admit's reasons>[; resumes by itself]`.
+export function verifierRefusalText(dir, pr) {
+  const r = queuedRefusal(dir, { role: "verifier", pr });
+  return r ? `verifier not started: ${r.reasons.join("; ")}${r.selfClearing ? "; resumes by itself" : ""}` : null;
+}
 
 export const ensureDir = (dir, sub) => {
   const p = path.join(dir, sub);
@@ -69,8 +88,8 @@ export function appendEvent(dir, event, now = Date.now(), { maxBytes = EVENTS_MA
   const file = path.join(dir, EVENTS);
   try {
     if (fs.statSync(file).size > maxBytes) fs.renameSync(file, path.join(dir, "events.1.jsonl"));
-  } catch {
-    // no log yet
+  } catch (e) {
+    ignore("no event log yet: nothing to rotate", e);
   }
   fs.appendFileSync(file, `${line}\n`);
   return line;

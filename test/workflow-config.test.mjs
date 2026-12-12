@@ -132,7 +132,7 @@ test("labels check: unlisted labels on GitHub and on issues are left alone; unli
 test("config: designSkills recommends one primary and up to two secondary skills, never required", () => {
   assert.deepEqual(parseConfig(template).config.designSkills, { primary: "", secondary: [] });
   assert.equal(parseConfig(repoConfig).config.designSkills.primary, "oil-ui");
-  const errorsFor = (yaml) => parseConfig(template.replace(/^designSkills:\n(  .*\n)+/m, `${yaml}\n`)).errors.join();
+  const errorsFor = (yaml) => parseConfig(template.replace(/^designSkills:\n( {2}.*\n)+/m, `${yaml}\n`)).errors.join();
   assert.equal(errorsFor("designSkills: {primary: oil-ui, secondary: [oil-motion-effect, figma:figma-use]}"), "");
   assert.match(errorsFor("designSkills: {primary: oil-ui, secondary: [a, b, c]}"), /at most two/);
   assert.match(errorsFor("designSkills: {secondary: [a]}"), /set designSkills.primary first/);
@@ -153,8 +153,9 @@ test("config: provider tiers, models and roles", () => {
   assert.equal(withProviders("{claude: {tiers: {light: haiku, deep: opus}, models: {S: light, default: deep}, roles: {verifier: light, reviewer: deep}}}"), "");
   assert.match(withProviders("{claude: {tiers: {light: ''}}}"), /providers.claude.tiers/);
   assert.match(withProviders("{claude: {tiers: [haiku]}}"), /providers.claude.tiers/);
-  assert.equal(withProviders("{claude: {roles: {lander: light}}}"), "");
-  assert.match(withProviders("{claude: {roles: {bogus: deep}}}"), /"bogus" is not one of verifier, reviewer, planner, lander, setup/);
+  assert.equal(withProviders("{claude: {roles: {setup: light}}}"), "");
+  // No lander: the engine merges, so a lander tier is an unknown role.
+  assert.match(withProviders("{claude: {roles: {lander: light}}}"), /"lander" is not one of verifier, reviewer, planner, setup/);
   assert.equal(withProviders("{claude: {models: {S: [sonnet, haiku]}}}"), "");
   assert.match(withProviders("{claude: {models: {S: []}}}"), /providers.claude.models/);
   assert.match(withProviders("{claude: {tiers: {standard: deep, deep: opus}}}"), /tiers.standard: "deep" is another tier/);

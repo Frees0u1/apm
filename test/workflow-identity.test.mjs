@@ -6,7 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { appChecks, botRecommendation, runDoctor } from "../workflow/lib/doctor.mjs";
-import { appFacts, browserPrompt, findDownloadedKey, GH_HELPER_RE, gitUsesGh, isAgentSession, isWrapperDir, nextIdentityStep, paseoLaunchPath, permissionLines, defaultAppName, missingPermissions, newAppUrl, requiredPermissions, updatePaseoConfigWrapper, upsertShellWrapper, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
+import { appFacts, browserPrompt, findDownloadedKey, GH_HELPER_RE, gitUsesGh, isAgentSession, isWrapperDir, nextIdentityStep, paseoLaunchPath, permissionLines, defaultAppName, missingPermissions, newAppUrl, requiredPermissions, updatePaseoConfigWrapper, upsertShellWrapper, WRAPPER_DIR, writePathEnv } from "../workflow/lib/identity.mjs";
+import { updateLocalSettings } from "../workflow/lib/engine/confine.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
 
@@ -131,6 +132,37 @@ test("cli: identity session and keys write only local, ignored files", () => {
   assert.match(noClient.stderr, /private Apps.*--client-id/i);
 });
 
+test("identity: writePathEnv shares confine's writer: keeps other keys, refuses invalid JSON, confine keeps env.PATH", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-pathenv-"));
+  const file = path.join(dir, "local.json");
+  fs.writeFileSync(file, JSON.stringify({ permissions: { allow: ["Read"], deny: [] }, other: 1 }));
+  assert.equal(writePathEnv(file, WRAPPER_DIR, (m) => assert.fail(m)), true);
+  const merged = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.deepEqual(merged.permissions, { allow: ["Read"], deny: [] });
+  assert.equal(merged.other, 1);
+  assert.equal(merged.env.PATH.split(path.delimiter)[0], WRAPPER_DIR);
+  // The other writer keeps env.PATH.
+  updateLocalSettings(file, (cur) => ({ ...cur, permissions: { allow: [], deny: ["Bash"] } }));
+  const after = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal(after.env.PATH, merged.env.PATH);
+  assert.deepEqual(after.permissions.deny, ["Bash"]);
+  // An invalid file is reported and never overwritten.
+  fs.writeFileSync(file, "{ not json");
+  let failed = null;
+  writePathEnv(file, WRAPPER_DIR, (m) => { failed = m; });
+  assert.match(failed, /local\.json/);
+  assert.equal(fs.readFileSync(file, "utf8"), "{ not json");
+  // Valid JSON that is not an object is refused the same way, by both writers.
+  for (const text of ["[1,2]", "null", '"x"']) {
+    fs.writeFileSync(file, text);
+    failed = null;
+    writePathEnv(file, WRAPPER_DIR, (m) => { failed = m; });
+    assert.match(failed, /not a JSON object/, text);
+    assert.throws(() => updateLocalSettings(file, (cur) => cur, "local.json"), /cannot read local\.json: not a JSON object/, text);
+    assert.equal(fs.readFileSync(file, "utf8"), text);
+  }
+});
+
 test("identity: the newest downloaded key of the App is found, others are not", () => {
   const dl = fs.mkdtempSync(path.join(os.tmpdir(), "apm-dl-"));
   assert.equal(findDownloadedKey("my-bot", dl), null);
@@ -191,7 +223,7 @@ test("cli: setup stops with the exact next step, before writing anything", () =>
   assert.match(r.stdout, /STOP gh 2\.20\.0 is too old/);
   stub("gh", 'case "$1" in --version) echo "gh version 2.60.0";; *) exit 1;; esac');
   r = run();
-  assert.match(r.stdout, /ok   agent CLI: claude/);
+  assert.match(r.stdout, /ok {3}agent CLI: claude/);
   assert.match(r.stdout, /STOP gh is not signed in[\s\S]*gh auth login/);
   stub("gh", 'case "$1" in --version) echo "gh version 2.60.0";; api) echo tester;; *) exit 1;; esac');
   r = run();

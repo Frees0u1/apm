@@ -1,11 +1,15 @@
-// The effective config with a source per value (04 4.3): kit defaults -> repository config -> the active local profile
+// The effective config with a source per value: kit defaults -> repository config -> the active local profile
 // -> runtime overrides. Mappings merge key by key; lists and values replace, unless the schema marks a list additive.
 // A profile is complete on its own: templates (.github/apm/profiles/) are only copied by `profile new --from`, never
 // merged. The v1 personal file (.github/apm.yml) is never read here; `apm-flow migrate` imports it once.
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import YAML from "yaml";
 import path from "node:path";
 import { coherence, joinKey, kitDefaults, misplacedKeys, nodeAt, splitKey, validateValue } from "../../../shared/config-schema.mjs";
+import { stateDirOf } from "./paths.mjs";
+import { readRepoBase } from "./repo-base.mjs";
 import { parseYamlFile, validateProfile } from "./store.mjs";
 
 export const EXAMPLE_PATH = ".github/apm.example.yml";
@@ -72,6 +76,52 @@ export function legacyPersonalFile(root, primary) {
   return null;
 }
 
+const git = (root, args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+// Whether root is a primary checkout (not a linked worktree). null when it is not a git checkout at all.
+export function isPrimaryCheckout(root) {
+  try {
+    const abs = (p) => fs.realpathSync(path.resolve(root, p));
+    return abs(git(root, ["rev-parse", "--git-dir"])) === abs(git(root, ["rev-parse", "--git-common-dir"]));
+  } catch {
+    return null;
+  }
+}
+
+// The repository config layer: { raw, file, warning }. In the primary checkout (where the engine, the broker and the
+// agy settings run) it is the file at the default-branch commit the engine last fetched and recorded in the state
+// directory (repo-base.mjs), so a checkout that fell behind never feeds runs an old config. It is a recorded commit,
+// not a ref: agents can move refs/remotes/origin/* (shared by every worktree), never the state directory. The working
+// tree is read instead in a linked worktree (an implementer's branch may change the config in its PR), in a primary
+// checkout where nothing is recorded yet, and, with a warning, when the recorded commit cannot be read.
+export function repoLayer(root, stateDir) {
+  const file = path.join(root, EXAMPLE_PATH);
+  const fromTree = () => (fs.existsSync(file) ? { raw: parseYamlFile(file, EXAMPLE_PATH), file } : { raw: null });
+  const base = isPrimaryCheckout(root) === true ? readRepoBase(stateDir) : null;
+  if (!base) return fromTree();
+  const label = `origin/${base.branch}@${base.sha.slice(0, 12)}:${EXAMPLE_PATH}`;
+  let text;
+  try {
+    git(root, ["cat-file", "-e", `${base.sha}^{commit}`]);
+    try {
+      text = git(root, ["show", `${base.sha}:${EXAMPLE_PATH}`]);
+    } catch (e) {
+      if (/exists on disk, but not in|does not exist in|path '.*' does not exist/.test(String(e.stderr))) return { raw: null };
+      throw e;
+    }
+  } catch (e) {
+    return { ...fromTree(), warning: `recorded commit ${base.sha.slice(0, 12)} of ${base.branch} cannot be read (${String(e.stderr || e.message).split("\n")[0]}); the repository config comes from the working tree` };
+  }
+  let raw;
+  try {
+    raw = YAML.parse(text) ?? {};
+  } catch (e) {
+    throw new Error(`${label}: not valid YAML: ${e.message.split("\n")[0]}`);
+  }
+  if (!isObj(raw)) throw new Error(`${label}: the file must be a mapping`);
+  return { raw, file: label };
+}
+
 // Returns { config, sources, layers, profile, warnings, errors, revision }.
 //   includeKit: start from the kit defaults (false: the files only, for loadConfig, which fills defaults itself).
 //   profile: resolve this local profile (or a template, repo:<name>) instead of the active one; null for none.
@@ -88,8 +138,9 @@ export function resolveConfig(store, { includeKit = true, profile, runtime = tru
   };
   if (includeKit) add(kitDefaults(), { layer: "kit" });
 
-  const example = path.join(store.root, EXAMPLE_PATH);
-  if (fs.existsSync(example)) add(parseYamlFile(example, EXAMPLE_PATH), { layer: "repo", file: example });
+  const repo = repoLayer(store.root, stateDirOf(store.slug, store.env));
+  if (repo.warning) warnings.push(repo.warning);
+  if (repo.raw) add(repo.raw, { layer: "repo", file: repo.file });
 
   const active = profile === undefined ? store.active() : profile;
   let profileInfo = null;

@@ -1,0 +1,158 @@
+// The planner's plan (workflow/lib/plan.mjs), the planning trigger (engine/planning.mjs) and the plan gate (admit).
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
+import { admit } from "../workflow/lib/engine/admit.mjs";
+import { commentBody } from "../workflow/lib/engine/publisher.mjs";
+import { planJobs } from "../workflow/lib/engine/planning.mjs";
+import { launch } from "../workflow/lib/engine/tick.mjs";
+import { readRun } from "../workflow/lib/engine/runs.mjs";
+import { bindAgent } from "../workflow/lib/engine/implementers.mjs";
+import { criticalHits, extractPlan, isSplit, pathsOverlap, planBlock, planOptions, planState, validatePlan } from "../workflow/lib/plan.mjs";
+import { reportIn } from "../workflow/lib/engine/delivery.mjs";
+import { PLAN, planItem, planned } from "./plan-helper.mjs";
+
+const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
+const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
+const config = { ...base, dispatch: { ...base.dispatch, provider: "claude", providers: ["claude"], roles: {}, maxImplementers: 2 } };
+const issue = (number, labels = ["PendingPick"], extra = {}) => ({ number, title: `Issue ${number}`, body: "", labels: labels.map((name) => ({ name })), created_at: "2025-12-01T00:00:00Z", updated_at: "2025-12-01T00:00:00Z", items: [], complete: true, ...extra });
+
+test("plan: a valid block parses; every rule of the block is checked at once", () => {
+  assert.deepEqual(validatePlan(PLAN), []);
+  assert.deepEqual(extractPlan(`text\n${planBlock(PLAN)}\n`).plan, PLAN);
+  const bad = validatePlan({ v: 2, size: "XL", ac: [], nonGoals: "x", paths: [], review: { reviewers: [{ focus: "" }], extra: 1 }, other: true });
+  const all = bad.join("\n");
+  for (const re of [/unknown keys: other/, /v must be 1/, /size is one of S, M, L/, /ac lists/, /nonGoals/, /paths lists/, /reviewers\[0\]/, /review.why/, /only reviewers and why/]) assert.match(all, re);
+  assert.match(extractPlan("no block").errors[0], /no ```apm-plan block/);
+  assert.match(extractPlan("```apm-plan\n{oops\n```").errors[0], /not valid JSON/);
+  // The last block wins, so an example quoted earlier never counts.
+  assert.equal(extractPlan(`${planBlock({ ...PLAN, size: "M" })}\n${planBlock(PLAN)}`).plan.size, "S");
+});
+
+test("plan: touching review.criticalPaths needs at least one reviewer; at most review.maxReviewers", () => {
+  assert.equal(pathsOverlap("workflow/lib/engine/tick.mjs", "workflow/lib/engine/**"), true);
+  assert.equal(pathsOverlap("workflow/lib/**", "workflow/lib/engine/**"), true, "a wider planned glob covers the critical one");
+  assert.equal(pathsOverlap("docs/x.md", "workflow/lib/engine/**"), false);
+  const engine = { ...PLAN, paths: ["workflow/lib/engine/tick.mjs"] };
+  assert.deepEqual(criticalHits(engine), ["workflow/lib/engine/tick.mjs"]);
+  assert.match(validatePlan(engine).join(), /criticalPaths .*at least one reviewer/);
+  assert.deepEqual(validatePlan({ ...engine, review: { reviewers: [{ focus: "lease", paths: ["workflow/lib/engine/**"] }], why: "engine" } }), []);
+  const three = { focus: "f", paths: ["src/x.mjs"] };
+  assert.match(validatePlan({ ...PLAN, review: { reviewers: [three, three, three], why: "w" } }, { maxReviewers: 2 }).join(), /at most review.maxReviewers \(2\)/);
+});
+
+test("plan: state is missing, invalid, stale after a maintainer comment or body edit, else valid; only trusted comments count", () => {
+  assert.equal(planState(issue(5), config).state, "missing");
+  assert.equal(planState(issue(5, ["PendingPick"], { items: [planItem({ login: "mallory" })] }), config).state, "missing", "a stranger's plan does not count");
+  const invalid = issue(5, ["PendingPick"], { items: [{ ...planItem(), body: "<!-- apm:report -->\n<!-- apm:plan -->\n```apm-plan\n{}\n```" }] });
+  assert.equal(planState(invalid, config).state, "invalid");
+  const valid = planState(planned(issue(5)), config);
+  assert.equal(valid.ok, true);
+  assert.equal(valid.size, "Size:S");
+  const commented = issue(5, ["PendingPick"], { items: [planItem(), { body: "Also handle the empty case.", at: "2026-02-01T00:00:00Z", login: "alice", bot: false }] });
+  assert.equal(planState(commented, config).state, "stale");
+  const stranger = issue(5, ["PendingPick"], { items: [planItem(), { body: "+1", at: "2026-02-01T00:00:00Z", login: "mallory", bot: false }] });
+  assert.equal(planState(stranger, config).ok, true, "a stranger's comment does not make the plan stale");
+  assert.equal(planState({ ...planned(issue(5)), lastEditedAt: "2026-02-01T00:00:00Z", editor: "alice" }, config).state, "stale");
+  assert.equal(isSplit({ ...PLAN, size: "L" }, config), true);
+  assert.equal(isSplit(PLAN, config), false);
+});
+
+test("plan gate: a new implementer needs a valid plan and never starts on a tracker; a bound implementer's turn is not gated", () => {
+  const ctx = (plan) => ({ config, active: {}, activeRuns: [], providerStatus: () => ({ available: true }), deferred: new Map(), held: [], issue: { labels: [], body: "" }, openIssues: new Set(), plan });
+  assert.match(admit({ role: "implementer", issue: 5 }, ctx({ ok: false, reason: "#5 has no plan" })).reasons.join(), /plan: #5 has no plan/);
+  assert.match(admit({ role: "implementer", issue: 5 }, ctx({ ok: true, split: true, size: "Size:L" })).reasons.join(), /tracker/);
+  assert.equal(admit({ role: "implementer", issue: 5 }, ctx({ ok: true })).ok, true);
+  assert.equal(admit({ role: "implementer", issue: 5, phase: "revise", pr: 9 }, ctx(null)).reasons.some((r) => /^plan:/.test(r)), false);
+});
+
+function engineFor(t, issues) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-plan-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return { dir, engine: { dir, config, store: null, now: () => Date.parse("2026-03-01T00:00:00Z") }, snap: { issues, prs: [] } };
+}
+
+test("planning: unplanned and stale issues get a planner, valid and bound ones do not; at most the free planner slots", (t) => {
+  const fresh = issue(1);
+  const stale = issue(2, ["PendingPick"], { items: [planItem(), { body: "Change of plan.", at: "2026-02-01T00:00:00Z", login: "alice", bot: false }] });
+  const ok = planned(issue(3));
+  const bound = issue(4);
+  const manual = issue(5, ["PendingPick", "Manual"]);
+  const { dir, engine, snap } = engineFor(t, [fresh, stale, ok, bound, manual]);
+  bindAgent(dir, 4, { agent: { kind: "memory", agentId: "a4" }, provider: "claude", model: "opus" }, "new", Date.parse("2026-02-01T00:00:00Z"));
+  const jobs = planJobs(engine, snap, []);
+  assert.deepEqual(jobs.map((j) => [j.role, j.issue, j.phase]), [["planner", 1, "plan"], ["planner", 2, "plan"]]);
+  assert.match(jobs[1].cause, /^plan:stale@/);
+  // A planner run admitted after the issue's last change covers it.
+  const covered = planJobs(engine, snap, [{ role: "planner", ref: { issue: 1 }, state: "running", times: { admitted: "2026-02-15T00:00:00Z" } }]);
+  assert.deepEqual(covered.map((j) => j.issue), [2]);
+  // Queued planner jobs take slots: capacity 2 is full.
+  assert.deepEqual(planJobs(engine, snap, [], [{ role: "planner", issue: 7 }, { role: "planner", issue: 8 }]), []);
+});
+
+test("publisher: a planned report is posted as the issue's plan comment with both markers, the plan block kept whole when trimmed", () => {
+  const text = `Goal: export.\n${"x".repeat(70_000)}\n${planBlock(PLAN)}\n\n\`\`\`apm-report\n{"v":1,"role":"planner","issue":5,"pr":null,"status":"planned","next":"dispatch","needs":null,"summary":"planned"}\n\`\`\``;
+  const body = commentBody(text, { v: 1, role: "planner", issue: 5, pr: null, status: "planned", next: "dispatch", needs: null, summary: "planned", run: "r1" });
+  assert.match(body, /^<!-- apm:report -->\n<!-- apm:plan -->\n/);
+  assert.ok(body.length <= 65_000);
+  assert.deepEqual(extractPlan(body).plan, PLAN);
+});
+
+test("plan: a split (size L) names at least two children that fit one PR each, depending only on earlier ones (#298)", () => {
+  const A = { key: "A", title: "Foundation", body: "Config and CI.", size: "M", dependsOn: [] };
+  const B = { key: "B", title: "Fixes", body: "Fix what it finds.", size: "S", dependsOn: ["A", 218], type: "Task" };
+  assert.deepEqual(validatePlan({ ...PLAN, size: "L", children: [A, B] }), []);
+  const errs = (children) => validatePlan({ ...PLAN, size: "L", children }).join("; ");
+  assert.match(validatePlan({ ...PLAN, size: "L" }).join(";"), /children lists the split's issues/);
+  assert.match(errs([A]), /at least two/);
+  assert.match(errs([A, { ...B, dependsOn: ["C"] }]), /children\[1\]\.dependsOn/);
+  assert.match(errs([{ ...B, key: "B", dependsOn: ["A"] }, A]), /children\[0\]\.dependsOn/, "a dependency comes first");
+  assert.match(errs([A, { ...B, size: "L" }]), /children\[1\]\.size fits one PR: S or M/);
+  assert.match(errs([A, { ...A }]), /children\[1\]\.key is a short unique id/);
+  assert.match(errs([A, { ...B, extra: 1 }]), /children\[1\] has only/);
+  assert.match(validatePlan({ ...PLAN, children: [A, B] }).join(";"), /children belong to a plan of size L only/);
+});
+
+test("plan check: required for a Bug plan when it arrives, optional for others, and posted Bug plans stay valid", () => {
+  const bug = { issueType: "Bug" };
+  assert.match(validatePlan(PLAN, bug).join(), /a Bug plan names the check/);
+  assert.deepEqual(validatePlan({ ...PLAN, check: "test: a plan without check fails validation" }, bug), []);
+  assert.deepEqual(validatePlan({ ...PLAN, check: "none: a race only a live run shows" }, bug), []);
+  assert.match(validatePlan({ ...PLAN, check: "somehow" }, bug).join(), /lint\|type\|test\|doctor\|api/);
+  assert.match(validatePlan({ ...PLAN, check: "lint:" }).join(), /none: <reason>/, "a malformed check is rejected for any type");
+  for (const issueType of ["Task", "Feature", null]) assert.deepEqual(validatePlan(PLAN, { issueType }), []);
+  assert.deepEqual(extractPlan(planBlock(PLAN), planOptions(config)).errors, [], "planOptions without a type asks nothing");
+  assert.match(extractPlan(planBlock(PLAN), planOptions(config, { issueType: "Bug" })).errors.join(), /a Bug plan names the check/);
+  const posted = planState(planned(issue(5, ["PendingPick"], { type: { name: "Bug" } })), config);
+  assert.equal(posted.ok, true, "planState passes no type, so a posted Bug plan without check stays valid");
+});
+
+test("plan check: the planner job carries the issue's type; delivery asks a Bug plan again without check", (t) => {
+  const { engine, snap } = engineFor(t, [issue(7, ["PendingPick"], { type: { name: "Bug" } }), issue(8)]);
+  const jobs = planJobs(engine, snap, []);
+  assert.equal(jobs.find((j) => j.issue === 7).issueType, "Bug");
+  assert.equal(jobs.find((j) => j.issue === 8).issueType, null);
+  const text = `${planBlock(PLAN)}\n\n\`\`\`apm-report\n{"v":1,"role":"planner","issue":7,"pr":null,"status":"planned","next":"dispatch","needs":null,"summary":"planned","run":"r1"}\n\`\`\``;
+  const run = { run: "r1", role: "planner", ref: { issue: 7, pr: null } };
+  assert.match(reportIn(text, { ...run, issueType: "Bug" }, config).plan, /a Bug plan names the check/);
+  assert.ok(reportIn(text, { ...run, issueType: "Task" }, config).report);
+  assert.ok(reportIn(text, run, config).report, "a run queued before the upgrade has no type");
+});
+
+test("plan check: launch() records the issue type on a planner run, also for a job built without one", async (t) => {
+  const { dir, snap } = engineFor(t, [issue(7, ["PendingPick"], { type: { name: "Bug" } }), issue(8)]);
+  const built = [];
+  const engine = {
+    dir, config, repo: "o/r", now: () => Date.parse("2026-03-01T00:00:00Z"), store: null, backends: { fake: { kind: "fake" } },
+    launcher: { backend: "fake", build: async (job) => { built.push(job); throw new Error("stop after the record is written"); } },
+  };
+  const decision = { provider: "claude", model: "m", thinking: null, permission: "accept-edits", job: { phase: "plan" } };
+  const bug = await launch(engine, { role: "planner", issue: 7, phase: "plan" }, decision, snap);
+  assert.equal(readRun(dir, bug.run).issueType, "Bug");
+  assert.equal(built[0].issueType, "Bug", "the launcher sees the type for the prompt");
+  const task = await launch(engine, { role: "planner", issue: 8, phase: "plan" }, decision, snap);
+  assert.equal(readRun(dir, task.run).issueType ?? null, null);
+});

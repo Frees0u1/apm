@@ -1,4 +1,5 @@
-import { phaseOf } from "../shared/markers.mjs";
+import { ignore } from "../shared/ignore.mjs";
+import { hasMarker, phaseOf, reportBlockOf } from "../shared/markers.mjs";
 import { type Pr, type Repo, STALE_DESIGN, VERDICT_LABELS } from "../shared/contracts.ts";
 
 // Pure functions with no gh dependency, so they are testable.
@@ -55,12 +56,40 @@ export function verdictOf(labels: string[]): "pass" | "fail" | null {
   return labels.includes(VERDICT_LABELS.pass) ? "pass" : null;
 }
 
+// Who may author a report the board shows: the signed-in user, the maintainers and, with `identity: app`, the App's bot
+// (its login with or without the `[bot]` suffix). Lower case. Same rule as isTrustedActor in workflow/lib/protocol.mjs.
+export const trustedLogins = (people: string[], appSlug = "") =>
+  [...people, ...(appSlug ? [appSlug, `${appSlug}[bot]`] : [])].map((p) => p.toLowerCase());
+
+// The comment the quick summary shows as the latest verdict. A trusted author's verifier apm:report on the PR's current
+// head, pass or fail, whose status agrees with the PR's Verdict label (the engine sets the label from trusted reports,
+// so a stale or disagreeing report is skipped); the newest wins. A trusted verifier needs-user posted after it wins over
+// it (the engine cleared the label). Only when the head has no such report, the newest comment that is not an apm:report
+// and whose whole body matches the repository's verdictPattern: reports always match it, so they stay out of the fallback.
+export function verdictComment(
+  comments: { body: string; author?: { login: string } | null }[], headRefOid: string, labels: string[], re: RegExp, trusted: string[],
+): string | null {
+  const label = verdictOf(labels);
+  const reports = comments.flatMap((c) => {
+    if (!hasMarker(c.body, "report") || !trusted.includes((c.author?.login ?? "").toLowerCase())) return [];
+    const r = reportBlockOf(c.body);
+    return r?.role === "verifier" ? [{ c, status: r.status, head: r.head }] : [];
+  });
+  const decided = reports.filter((r) => (r.status === "pass" || r.status === "fail") && r.head === headRefOid && (!label || r.status === label));
+  const newest = decided.at(-1);
+  if (newest) {
+    const asked = reports.slice(reports.indexOf(newest) + 1).filter((r) => r.status === "needs-user").at(-1);
+    return (asked ?? newest).c.body;
+  }
+  return comments.filter((c) => !hasMarker(c.body, "report") && re.test(c.body)).at(-1)?.body ?? null;
+}
+
 // A card's verdict (Pr.verdict): null when the repository lists no verdict label, which turns verdicts off
 // (workflow/spec/labels.md), so stray labels place nothing and no shield shows; else pass, fail or none.
 export const cardVerdict = (repoLabels: { group: string }[], labels: string[]) =>
   repoLabels.some((l) => l.group === "verdict") ? verdictOf(labels) ?? "none" : null;
 
-// The Reviews column (issues #27, #64). `states` are the PR's state labels; empty in a repository whose workflow does
+// The Reviews column. `states` are the PR's state labels; empty in a repository whose workflow does
 // not use the kit's PendingReview label (the caller decides), so its PRs are placed as outside the workflow.
 // Pending merge: approved at the head commit, by my Approve review or, on my own PR, my approve comment (selfOk). An
 // approval covers the commit it was given on (workflow/spec/states.md §3.1): once the head moves, the PR waits on
@@ -73,6 +102,16 @@ export const cardVerdict = (repoLabels: { group: string }[], labels: string[]) =
 // verdict does not hold a PR labeled PendingReview back: the label says when it waits again. Otherwise it waits on
 // the author until new commits arrive. Other labels (Blocked, PendingDesign after Accept) keep their meaning:
 // Working.
+// A PR placed to review while its implementer runs a turn on it (a ci-fix, a review fix, a sync) is not ready for the
+// maintainer: it is being revised. Only the review column changes; a PR to merge stays where it is.
+// The engine is still preparing a PR for the maintainer while its reviewers are not all in, their findings are not
+// sent, or a review fix is queued or running (mirrors the reviewer gate, engine/reviews.mjs reviewHold).
+export function enginePreparing(b: { turn?: { kind?: string } | null; inbox?: { kind?: string }[] } | null | undefined, r: { planned?: number; sent?: boolean | null; slots?: { status: string }[] } | null | undefined): boolean {
+  if (b?.turn?.kind === "review-fix" || b?.inbox?.some((e) => e.kind === "review-fix")) return true;
+  return !!r?.planned && ((r.slots ?? []).some((s) => !["returned", "skipped"].includes(s.status)) || !r.sent);
+}
+export const columnWhileTurn = (column: Pr["column"], turnActive: boolean): Pr["column"] => (column === "review" && turnActive ? "revise" : column);
+
 export function prColumn(
   p: { isDraft: boolean; reviews: Review[]; headRefOid?: string; states?: string[] },
   me: string, selfOk = false, verdict: "pass" | "fail" | null = null,
@@ -92,22 +131,6 @@ export function prColumn(
   const unrevised = mine?.state === "CHANGES_REQUESTED" && (!p.headRefOid || !mine.commit || mine.commit.oid === p.headRefOid);
   if (unrevised) return "working";
   return (verdict === "pass" && states.includes(WORKING_STATE)) || !states.length ? "review" : "working";
-}
-
-// A merge lock as workflow/lib/mergelock.mjs writes it (merge-lock.json in the repository's state directory holds
-// { v: 2, locks: { <base>: lock } }, one per base branch).
-export type MergeLock = { pr: number; base?: string; host?: string; since?: string; seen?: string };
-// workflow/lib/mergelock.mjs STALE_MS: a lock not refreshed for two hours belongs to a lander that died.
-export const MERGE_LOCK_STALE_MS = 2 * 3600_000;
-
-// Why an approved PR waits in Pending merge (Pr.queued): another PR holds the merge lock of its base branch. Null with
-// no lock on that base, a stale one, or the PR's own lock (it is landing).
-export function queuedReason(locks: MergeLock[], pr: number, base = "main", now = Date.now()): string | null {
-  const lock = locks.find((l) => (l.base ?? "main") === base);
-  if (!lock || typeof lock.pr !== "number" || lock.pr === pr) return null;
-  const at = Date.parse(lock.seen || lock.since || "");
-  if (!(now - at < MERGE_LOCK_STALE_MS)) return null;
-  return `PR #${lock.pr} is landing`;
 }
 
 // gh's stderr when there is no usable login: no account at all, or the configured ghUser is not logged in.
@@ -168,8 +191,8 @@ export function ghErrorText(stderr: string, stdout = ""): string {
   let body: { message?: unknown; errors?: unknown } | null = null;
   try {
     body = JSON.parse(stdout);
-  } catch {
-    // not a JSON error body
+  } catch (e) {
+    ignore("stdout is not a JSON error body: use stderr", e);
   }
   const errors = Array.isArray(body?.errors)
     ? body.errors.map((e) => (typeof e === "string" ? e : typeof e?.message === "string" ? e.message : "")).filter(Boolean)

@@ -1,10 +1,54 @@
-// Loaded before every test file (package.json "test": node --import ./test/setup.mjs). Points the personal config
-// home and the state home at a fresh temporary directory, so no test reads or writes the real ~/.config/apm
-// (active profile, runtime.json) or ~/.local/state/apm. A test that sets either variable itself still wins.
+// Loaded before every test file (package.json "test": node --import ./test/setup.mjs), in the runner and in each test
+// file's own process. Keeps the suite inside the repository so it runs in a provider's sandbox (an implementer runs it in
+// its worktree) and never touches the machine:
+//   - temporary files go to a fresh <repo>/.apm/tmp/test-XXXXXX (TMPDIR, so every os.tmpdir() caller follows; .apm/ is
+//     git-ignored), made unique by mkdtemp so a leftover folder is never reused, and removed when the process that made
+//     it exits or is interrupted (SIGINT, SIGTERM); test file processes reuse the runner's directory;
+//   - git reads an empty global config of its own and no system config, and commits with a fixed identity, so no test
+//     depends on (or changes) the machine's git setup, and never looks above the temporary directory for a repository;
+//   - the personal config home and the state home are fresh directories there, so no test reads or writes the real
+//     ~/.config/apm or ~/.local/state/apm. A test that sets either variable itself still wins;
+//   - npm (a test that packs the kit) keeps its cache and logs there too, not in ~/.npm, which a sandbox refuses.
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-test-home-"));
-process.env.APM_CONFIG_HOME ??= path.join(base, "config");
-process.env.XDG_STATE_HOME ??= path.join(base, "state");
+if (!process.env.APM_TEST_TMP) {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const base = path.join(root, ".apm", "tmp");
+  fs.mkdirSync(base, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(base, "test-"));
+  process.env.APM_TEST_TMP = dir;
+  const cleanup = () => fs.rmSync(dir, { recursive: true, force: true });
+  process.on("exit", cleanup);
+  // Node skips "exit" handlers when a signal kills the process: clean up, then die of the same signal.
+  for (const signal of ["SIGINT", "SIGTERM"])
+    process.once(signal, () => {
+      cleanup();
+      process.kill(process.pid, signal);
+    });
+}
+const tmp = process.env.APM_TEST_TMP;
+process.env.TMPDIR = process.env.TMP = process.env.TEMP = tmp;
+
+const gitconfig = path.join(tmp, "gitconfig");
+if (!fs.existsSync(gitconfig)) fs.writeFileSync(gitconfig, "[init]\n\tdefaultBranch = main\n");
+Object.assign(process.env, {
+  GIT_CONFIG_GLOBAL: gitconfig,
+  GIT_CONFIG_NOSYSTEM: "1",
+  // The temporary directory sits inside this repository: a test's "outside any git repository" folder must not find it.
+  // (git still checks the starting folder itself when it is a ceiling, so the ceiling is the folder above).
+  GIT_CEILING_DIRECTORIES: path.dirname(tmp),
+  GIT_AUTHOR_NAME: "APM Test",
+  GIT_AUTHOR_EMAIL: "apm-test@example.invalid",
+  GIT_COMMITTER_NAME: "APM Test",
+  GIT_COMMITTER_EMAIL: "apm-test@example.invalid",
+});
+
+process.env.APM_CONFIG_HOME ??= path.join(tmp, "config");
+process.env.XDG_STATE_HOME ??= path.join(tmp, "state");
+process.env.npm_config_cache = path.join(tmp, "npm-cache");
+process.env.npm_config_logs_dir = path.join(tmp, "npm-logs");
+process.env.npm_config_update_notifier = "false";
+// kitReadPaths would run `npm root -g`: no test spawns npm for that (a test passes the root it wants).
+process.env.APM_GLOBAL_NPM_ROOT ??= "";

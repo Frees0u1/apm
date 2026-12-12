@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { overlay, parseConfig, validateConfig } from "../workflow/lib/config.mjs";
-import { agyEffortProblem, commandPassesEffort, effortForIssue, effortForRole, effortFromModel, modelChoice } from "../workflow/lib/protocol.mjs";
+import { commandPassesEffort, effortForIssue, effortForRole } from "../workflow/lib/protocol.mjs";
 import { runDoctor } from "../workflow/lib/doctor.mjs";
 import {
   allParticipatingProviders,
@@ -105,7 +105,6 @@ test("config validation: dispatch.providers, dispatch.roles, permissionMode, eff
   assert.deepEqual(ok.errors, []);
   assert.deepEqual(roleProviders(ok.config, "planner"), ["claude", "agy"]);
   assert.deepEqual(roleProviders(ok.config, "implementer"), ["agy", "claude"]);
-  assert.deepEqual(roleProviders(ok.config, "lander"), ["agy", "claude"]);
   assert.deepEqual(roleProviders(ok.config, "reviewer"), ["claude"]);
   assert.deepEqual(reviewProviders(ok.config), ["claude"]);
   assert.deepEqual(allParticipatingProviders(ok.config), ["agy", "claude"]);
@@ -179,15 +178,7 @@ test("cli: quota set edits the active local profile; model --json reports effort
   assert.equal(gemSetup.status, 0, gemSetup.stderr);
   assert.equal(JSON.parse(gemSetup.stdout).effort, "low");
 
-  const claudeLander = run("model", "lander", "--provider", "claude", "--json");
-  assert.equal(claudeLander.status, 0, claudeLander.stderr);
-  assert.equal(JSON.parse(claudeLander.stdout).model, "haiku");
-  assert.equal(JSON.parse(claudeLander.stdout).effort, "low");
-
-  const agyLander = run("model", "lander", "--provider", "agy:claude-gpt", "--json");
-  assert.equal(agyLander.status, 0, agyLander.stderr);
-  assert.equal(JSON.parse(agyLander.stdout).model, "claude-sonnet-5-5-low");
-  assert.equal(JSON.parse(agyLander.stdout).effort, "low");
+  assert.notEqual(run("model", "lander", "--provider", "claude", "--json").status, 0, "no lander role: the engine merges");
 
   const rPool = run("quota", "set", "--provider", "agy:gemini", "--pause", "88");
   assert.equal(rPool.status, 0, rPool.stderr);
@@ -244,7 +235,7 @@ test("codebuddy provider: built-in safe defaults, permission mode mapping and mo
   assert.equal(p.tiers.standard, "hy4std");
   assert.deepEqual(p.models.M, ["standard", "deep"]);
   assert.equal(p.roles.verifier, "standard");
-  assert.equal(p.roles.lander, "light");
+  assert.equal(p.roles.lander, undefined);
   assert.equal(p.skillsDir.project, ".codebuddy/skills");
   assert.match(p.command[0], /^codebuddy$/);
 });
@@ -256,8 +247,8 @@ test("setup auto-discovery probes the adapter registry, so a CodeBuddy-only mach
 });
 
 
-test("opencode and gemini are built-in adapters with the paths and flags their CLIs use", () => {
-  assert.ok(discoverableProviders().includes("opencode") && discoverableProviders().includes("gemini"));
+test("opencode is a built-in adapter with the paths and flags their CLIs use", () => {
+  assert.ok(discoverableProviders().includes("opencode"));
   const oc = resolveProvider({ providers: {} }, "opencode");
   assert.deepEqual(expandCommand(oc.command, { prompt: "go", model: "" }), ["opencode", "run", "go"]);
   assert.deepEqual(expandCommand(oc.command, { prompt: "go", model: "google/gemini-4-neon" }), ["opencode", "run", "--model=google/gemini-4-neon", "go"]);
@@ -266,19 +257,28 @@ test("opencode and gemini are built-in adapters with the paths and flags their C
   assert.equal(oc.agentsDir, undefined, "the verifier agent installs as a skill");
   assert.ok(oc.review.command.includes("plan"), "review runs OpenCode's read-only plan agent");
 
-  const gm = resolveProvider({ providers: {} }, "gemini");
-  assert.equal(gm.command[0], "gemini");
-  assert.equal(gm.tiers.standard, "gemini-3.8-flash");
-  assert.equal(gm.skillsDir.project, ".gemini/skills");
-  const mode = (m) => { const c = applyPermissionMode(gm.command, gm, m); return c[c.indexOf("--approval-mode") + 1]; };
-  assert.equal(mode("accept-edits"), "auto_edit");
-  assert.equal(mode("plan"), "plan");
-  assert.equal(gm.review.command[gm.review.command.indexOf("--approval-mode") + 1], "plan");
-  assert.equal(effortForRole(gm, "reviewer"), "", "Gemini CLI takes no effort");
-  assert.ok(isUnsandboxed(["gemini", "--yolo"]) && isUnsandboxed(["opencode", "run", "--auto"]), "the opt-in bypass flags are flagged");
+  assert.ok(isUnsandboxed(["opencode", "run", "--auto"]), "the opt-in bypass flag is flagged");
 
   const base = parseConfig(baseYaml).config;
-  for (const name of ["opencode", "gemini"]) assert.deepEqual(validateConfig(overlay(base, { dispatch: { provider: name, providers: [name], roles: { verifier: [name] } } })).errors, [], name);
+  assert.deepEqual(validateConfig(overlay(base, { dispatch: { provider: "opencode", providers: ["opencode"], roles: { verifier: ["opencode"] } } })).errors, []);
+});
+
+test("gemini is a retired provider: config check names agy, a custom provider of that name still works", () => {
+  const base = parseConfig(baseYaml).config;
+  assert.ok(!discoverableProviders().includes("gemini"));
+  const hint = /gemini: Gemini CLI was removed \(replaced by Antigravity\); use agy or agy:gemini/;
+  const errorsOf = (over) => validateConfig(overlay(base, over)).errors;
+  for (const over of [
+    { dispatch: { provider: "gemini" } },
+    { dispatch: { providers: ["claude", "gemini"] } },
+    { dispatch: { roles: { verifier: ["gemini:x"] } } },
+    { review: { providers: ["gemini"] } },
+    { quota: { providers: { gemini: { enabled: true } } } },
+    { overseer: { provider: "gemini" } },
+    { providers: { gemini: { tiers: { light: "m" } } } },
+  ]) assert.ok(errorsOf(over).some((e) => hint.test(e)), JSON.stringify(over));
+  assert.deepEqual(errorsOf({ dispatch: { providers: ["agy:gemini"] } }), [], "agy's gemini pool is untouched");
+  assert.deepEqual(errorsOf({ dispatch: { provider: "gemini", providers: ["gemini"] }, providers: { gemini: { command: ["my-gemini", "{prompt}"] } } }), [], "a custom provider with a command is allowed");
 });
 
 test("muse is a built-in adapter with the paths and flags its CLI uses", () => {

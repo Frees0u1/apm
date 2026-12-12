@@ -1,5 +1,7 @@
 # Workflow kit design
 
+> **Historical.** This is the original v1 design plan (it still describes the lander role, `.github/apm.yml` as the only config, and `apm-flow dispatch` and `schedule`). The current architecture is in [architecture-v3](architecture-v3/README.md); configuration is in [configuration.md](configuration.md).
+
 Status: accepted, implemented in this pull request, except migrating the origin project (section 6). The proposal this replaces recommended other options for several decisions. The maintainer's choices are recorded in section 2 and the rest of this document follows them.
 
 ## Goal
@@ -135,7 +137,7 @@ polish-pr runs three rounds: a self-review with ponytail-review; independent rev
 
 ## 4. The board and the kit
 
-The board reads each repository's `.github/apm.yml` from its default branch through the GitHub API, cached for a minute. It takes the state labels (the `group: state` labels, in order), `approveCommand`, and `board.unblockTo`, `board.verdictPattern` and `board.blockedTemplate`. A missing file means the kit's defaults. A key with a bad value falls back to its default, and the board shows the error. Its own settings (repositories, gh account, gh path) are Paseo plugin settings with host scope. On first start it imports these from the old `~/.config/apm/config.json` (or `APM_CONFIG`) once, and it never deletes that file. Settings shows the workflow in effect per repository, read-only, with a link to the file.
+The board reads each repository's `.github/apm.yml` from its default branch through the GitHub API, cached for a minute. It takes the state labels (the `group: state` labels, in order), `approveCommand`, and `board.unblockTo`, `board.verdictPattern` (only the fallback for the latest verdict: the board first shows the newest verifier report on the current head that agrees with the `Verdict:*` label) and `board.blockedTemplate`. A missing file means the kit's defaults. A key with a bad value falls back to its default, and the board shows the error. Its own settings (repositories, gh account, gh path) are Paseo plugin settings with host scope. On first start it imports these from the old `~/.config/apm/config.json` (or `APM_CONFIG`) once, and it never deletes that file. Settings shows the workflow in effect per repository, read-only, with a link to the file.
 
 ## 5. Open-source setup
 

@@ -24,7 +24,7 @@ test("config schema: unknown keys are warnings with a suggestion, wrong types ar
   assert.ok(r.warnings.some((w) => w.startsWith("reprot: unknown key (did you mean report?)")));
   assert.ok(r.errors.some((e) => e.startsWith("dispatch.maxImplementers: a whole number")));
   assert.ok(r.errors.includes("quota.pausePercent: at most 100"));
-  assert.deepEqual(validateValue({ dispatch: { roles: { implementor: "claude" } } }).errors, ['dispatch.roles.implementor: "implementor" is not one of implementer, planner, verifier, reviewer, lander, setup (did you mean implementer?)']);
+  assert.deepEqual(validateValue({ dispatch: { roles: { implementor: "claude" } } }).errors, ['dispatch.roles.implementor: "implementor" is not one of implementer, planner, verifier, reviewer, setup (did you mean implementer?)']);
   assert.equal(suggest("zzz", ["report"]), null);
   // Open provider blocks accept adapter keys the kit does not list.
   assert.deepEqual(validateValue({ providers: { claude: { someNewKey: 1, tiers: { light: "haiku" } } } }), { errors: [], warnings: [] });
@@ -33,7 +33,7 @@ test("config schema: unknown keys are warnings with a suggestion, wrong types ar
   assert.ok(validateValue({ providers: { agy: { skillsDir: "~/.gemini/config/skills" } } }).errors.length);
 });
 
-test("config schema: landing has no hooks (preMerge, postMerge) and the profile can replace a permission policy", () => {
+test("config schema: merging has no hooks (preMerge, postMerge), no land policy or lander role, and the profile can replace a permission policy", () => {
   for (const key of ["preMerge", "postMerge"]) {
     assert.equal(nodeAt(key), null);
     assert.deepEqual(validateValue({ [key]: ".github/apm/x.md" }).errors, []);
@@ -42,6 +42,8 @@ test("config schema: landing has no hooks (preMerge, postMerge) and the profile 
   assert.deepEqual(validateValue({ permissions: { policies: { review: ["read", "gh-read"] } } }), { errors: [], warnings: [] });
   assert.ok(validateValue({ permissions: { policies: { review: ["fly"] } } }).errors.length);
   assert.ok(validateValue({ permissions: { policies: { deploy: ["read"] } } }).errors.length);
+  assert.ok(validateValue({ permissions: { policies: { land: ["read"] } } }).errors.length);
+  assert.ok(validateValue({ dispatch: { capacity: { lander: 1 } } }).errors.length + validateValue({ dispatch: { capacity: { lander: 1 } } }).warnings.length);
   assert.equal(scopeOf("permissions.policies"), "policy");
 });
 
@@ -77,6 +79,15 @@ test("config schema: runtime entries are typed by kind", () => {
   // A cooldown is a provider pause with an end; the fleet hold is gone.
   assert.deepEqual(validateRuntimeEntry({ ...base, kind: "pause", provider: "agy", until: "2026-12-06T18:00:00Z" }), []);
   for (const kind of ["providerCooldown", "fleetHold"]) assert.ok(validateRuntimeEntry({ ...base, kind }).length, kind);
+});
+
+test("config schema: verification entries need paths, an artifact and one plain command (#420)", () => {
+  const entry = { paths: ["client/**"], artifact: "screenshots", command: "npm run screenshots" };
+  assert.deepEqual(validateValue({ verification: [entry] }), { errors: [], warnings: [] });
+  assert.deepEqual(coherence({ verification: [entry] }), []);
+  assert.ok(validateValue({ verification: [{ artifact: "x", command: "x" }] }).errors.length, "paths are required");
+  assert.ok(validateValue({ verification: [{ ...entry, paths: [] }] }).errors.length, "paths need an entry");
+  for (const command of ["npm run a && rm -rf /", "x; y", "x | y", "x $(id)", "x > f"]) assert.equal(coherence({ verification: [{ ...entry, command }] }).length, 1, command);
 });
 
 test("config schema: workflow/spec/config.schema.json is generated from the schema", () => {

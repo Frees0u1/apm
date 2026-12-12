@@ -1,19 +1,23 @@
 // Agent statistics (docs/design.md section 8): the Stats view, the PR summary's Agents section and the Settings section.
 // Figures come from the server's agentStats RPC, which runs `apm-flow stats --json` in a checkout on the Paseo host.
 import { useRpc } from "@getpaseo/plugin/client";
-import { Icon, ScrollView, SettingsCard, SettingsInput, SettingsSection } from "@getpaseo/plugin/client/ui";
-import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, type ReactNode } from "react";
+import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
+import { type QueryClient, useQuery } from "@tanstack/react-query";
+import { useState, type ReactNode } from "react";
 import { Pressable, RefreshControl, Text, View } from "react-native";
 import {
   agentStats, longerWindow, STATS_FIRST, STATS_PAGE, STATS_WINDOWS, statsCheckouts, tokenTotal, WINDOW_TEXT,
   type AgentStats, type IssueRow, type StatsRow, type StatsWindow,
 } from "../shared/contracts";
+import { useUserRefresh } from "./refresh";
 import { human, minutes, money } from "../shared/stats-view.mjs";
 import { age } from "./format";
-import { Banner, Btn, MONO, msg, open, PickRow, Sheet, TABULAR, useUi } from "./kit";
+import { Banner, Btn, Empty, MONO, msg, open, PickRow, SettingGroup, SettingInput, SettingRow, Sheet, TABULAR, useUi, Press } from "./kit";
+import { type } from "./tokens";
 
 export const STATS_KEY = ["apm", "stats"];
+// The server caches statistics for 2 minutes, so a fresher client copy gains nothing: refocus and remount reuse it.
+const STATS_STALE_MS = 2 * 60_000;
 type Result = AgentStats | { status: "no-checkout" } | { status: "error"; message: string };
 
 // Refresh bypasses the server's 2-minute cache: the next read of each active statistics query asks for a fresh one.
@@ -46,18 +50,21 @@ export function StatsView(p: { repos: string[]; window: StatsWindow; onWindow(w:
   const q = useQuery({
     queryKey: [...STATS_KEY, repo, p.window, limit],
     queryFn: () => fetch({ repo, window: p.window, issues: { offset: 0, limit }, refresh: forceNext || undefined }),
+    staleTime: STATS_STALE_MS,
     // While a new window or page loads the previous figures stay; another repository's never stand in.
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[2] === repo ? prev : undefined),
   });
   const choose = (w: StatsWindow) => { setLimit(STATS_FIRST); p.onWindow(w); };
   const data = q.data;
   // The last figures read for this repository: they stay under the error banner when a later read fails (8.7).
-  const last = useRef<{ key: string; data: AgentStats } | null>(null);
+  const [last, setLast] = useState<{ key: string; data: AgentStats } | null>(null);
   const lastKey = `${repo} ${p.window}`;
-  if (data?.status === "ok" && !q.isPlaceholderData) last.current = { key: lastKey, data };
-  const shown = data?.status === "ok" ? data : data?.status === "error" && last.current?.key === lastKey ? last.current.data : null;
+  if (data?.status === "ok" && !q.isPlaceholderData && (last?.data !== data || last.key !== lastKey)) setLast({ key: lastKey, data });
+  const shown = data?.status === "ok" ? data : data?.status === "error" && last?.key === lastKey ? last.data : null;
   const loading = !data && q.isLoading;
-  const updating = q.isFetching && !loading;
+  // Only the user's own pull shows "Updating…" and the spinner; polls and refocus refetches stay silent.
+  const pull = useUserRefresh(() => refreshStatsQuery(q.refetch));
+  const updating = pull.refreshing && !loading;
 
   let content: ReactNode;
   if (q.error && !data) content = <Banner text={`Couldn't read agent statistics: ${msg(q.error)}`} onRetry={() => void q.refetch()} />;
@@ -98,16 +105,16 @@ export function StatsView(p: { repos: string[]; window: StatsWindow; onWindow(w:
       {compact ? <WindowPills value={p.window} onPick={choose} /> : null}
       <ScrollView style={{ flex: 1 }} onLayout={(e) => setWidth(Math.min(960, e.nativeEvent.layout.width - (compact ? 24 : 48)))}
         contentContainerStyle={{ paddingTop: compact ? 12 : 16, paddingHorizontal: compact ? 12 : 24, paddingBottom: 24 }}
-        refreshControl={compact ? <RefreshControl refreshing={updating} onRefresh={() => void refreshStatsQuery(q.refetch)} tintColor={c.foregroundMuted} /> : undefined}>
+        refreshControl={compact ? <RefreshControl refreshing={updating} onRefresh={pull.start} tintColor={c.foregroundMuted} /> : undefined}>
         <View style={{ width: "100%", maxWidth: 960, alignSelf: "center", gap: 24 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             {compact ? null : <WindowSegments value={p.window} onPick={choose} />}
             {p.repos.length > 1 ? (
-              <Pressable accessibilityRole="button" accessibilityLabel={`Repository: ${repo}. Change`} onPress={() => setPicking(true)}
-                style={({ pressed }) => ({ minHeight: 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6, opacity: pressed ? 0.85 : 1 })}>
+              <Press accessibilityRole="button" accessibilityLabel={`Repository: ${repo}. Change`} onPress={() => setPicking(true)}
+                style={{ minHeight: 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6 }}>
                 <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: "500", color: c.foreground }}>{repo}</Text>
                 <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
-              </Pressable>
+              </Press>
             ) : null}
             <View style={{ flex: 1 }} />
             {shown || updating ? (
@@ -143,13 +150,13 @@ function WindowSegments({ value, onPick }: { value: StatsWindow; onPick(w: Stats
       {STATS_WINDOWS.map((w) => {
         const on = w === value;
         return (
-          <Pressable key={w} accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onPick(w)} hitSlop={{ top: 4, bottom: 4 }}
-            style={({ pressed }) => ({
+          <Press key={w} accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onPick(w)} hitSlop={{ top: 4, bottom: 4 }}
+            style={{
               height: 28, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, justifyContent: "center",
-              borderColor: on ? c.border : "transparent", backgroundColor: on ? c.surface0 : "transparent", opacity: pressed ? 0.85 : 1,
-            })}>
+              borderColor: on ? c.border : "transparent", backgroundColor: on ? c.surface0 : "transparent",
+            }}>
             <Text style={{ fontSize: 13, fontWeight: on ? "600" : "500", color: on ? c.foreground : c.foregroundMuted }}>{w === "all" ? "All" : w}</Text>
-          </Pressable>
+          </Press>
         );
       })}
     </View>
@@ -163,10 +170,10 @@ function WindowPills({ value, onPick }: { value: StatsWindow; onPick(w: StatsWin
       {STATS_WINDOWS.map((w) => {
         const on = w === value;
         return (
-          <Pressable key={w} accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onPick(w)} hitSlop={6}
-            style={({ pressed }) => ({ height: 32, paddingHorizontal: 12, borderRadius: 16, justifyContent: "center", backgroundColor: on ? c.foreground : c.surface2, opacity: pressed ? 0.85 : 1 })}>
+          <Press key={w} accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onPick(w)} hitSlop={6}
+            style={{ height: 32, paddingHorizontal: 12, borderRadius: 16, justifyContent: "center", backgroundColor: on ? c.foreground : c.surface2 }}>
             <Text style={{ fontSize: 13, fontWeight: on ? "600" : "500", color: on ? c.surface0 : c.foreground }}>{w === "all" ? "All" : w}</Text>
-          </Pressable>
+          </Press>
         );
       })}
     </View>
@@ -237,7 +244,7 @@ function Table({ title, head, count, rows, width, more }: { title: string; head:
     const style = { minHeight: compact ? 56 : 44, paddingHorizontal: 12, justifyContent: "center" as const, borderTopWidth: i || !compact ? 1 : 0, borderColor: c.border };
     const label = cell.label ?? rowLabel(cell.ref ? `Issue ${cell.ref} ${cell.name}` : cell.name, r);
     return cell.url ? (
-      <Pressable key={r.key} accessibilityRole="link" accessibilityLabel={label} onPress={() => open(cell.url!)} style={({ pressed }) => ({ ...style, opacity: pressed ? 0.85 : 1 })}>{body}</Pressable>
+      <Press key={r.key} accessibilityRole="link" accessibilityLabel={label} onPress={() => open(cell.url!)} hover={false} style={style}>{body}</Press>
     ) : <View key={r.key} accessible accessibilityLabel={label} style={style}>{body}</View>;
   };
   return (
@@ -280,17 +287,6 @@ function Note({ unpriced }: { unpriced: boolean }) {
   );
 }
 
-function Empty({ title, text, children }: { title: string; text: string; children?: ReactNode }) {
-  const { c } = useUi();
-  return (
-    <View style={{ paddingVertical: 32, alignItems: "center", gap: 8 }}>
-      <Text accessibilityRole="header" style={{ fontSize: 16, fontWeight: "600", color: c.foreground, textAlign: "center" }}>{title}</Text>
-      <Text style={{ maxWidth: 480, fontSize: 13, color: c.foregroundMuted, textAlign: "center" }}>{text}</Text>
-      {children ? <View style={{ marginTop: 8 }}>{children}</View> : null}
-    </View>
-  );
-}
-
 /* ---------- The PR summary's Agents section (8.4) ---------- */
 
 // Started when the summary opens, beside the summary's own query, so a slow read never holds it back.
@@ -322,24 +318,30 @@ export function PrAgents({ data }: { data: Result | undefined }) {
 
 /* ---------- Settings: Agent statistics (8.6) ---------- */
 
-export function StatsSettings({ repos, value, errors, onChange }: { repos: string[]; value: Record<string, string>; errors: Record<string, string>; onChange(v: Record<string, string>): void }) {
+export function StatsSettings({ repos, value, errors, gen, onChange }: { repos: string[]; value: Record<string, string>; errors: Record<string, string>; gen: number; onChange(v: Record<string, string>): void }) {
+  const { c } = useUi();
   const fetch = useRpc(statsCheckouts);
   const q = useQuery({ queryKey: ["apm", "stats-checkouts", repos.join()], queryFn: () => fetch({}) });
-  const hint = (repo: string) => {
+  // Where the checkout is found: a status line under the field, not advice.
+  const status = (repo: string) => {
     const found = q.data?.checkouts.find((x) => x.repo === repo);
     if (!found) return q.isLoading ? "Looking for a checkout…" : undefined;
     if (!found.path) return "No checkout found on this host";
     return found.source === "settings" ? `Using ${found.path}` : found.source === "registry" ? `From this machine's repository list: ${found.path}` : `From the Paseo workspace ${found.path}`;
   };
   return (
-    <SettingsSection title="Agent statistics">
-      <SettingsCard>
-        {repos.map((repo) => (
-          <SettingsInput key={repo} label={repo} hint={hint(repo)} error={errors[repo]} placeholder="Found automatically" initialValue={value[repo] ?? ""}
-            onChangeText={(t) => onChange({ ...value, [repo]: t })} />
-        ))}
-      </SettingsCard>
-    </SettingsSection>
+    <SettingGroup title="Agent statistics">
+      {repos.map((repo) => {
+        const t = status(repo);
+        return (
+          <SettingRow key={repo} label={repo} error={errors[repo]} mono
+            note={t ? <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{t}</Text> : null}>
+            <SettingInput label={`Checkout path of ${repo}`} value={value[repo] ?? ""} resetKey={gen} placeholder="Found automatically" mono invalid={!!errors[repo]}
+              onChangeText={(t2) => onChange({ ...value, [repo]: t2 })} />
+          </SettingRow>
+        );
+      })}
+    </SettingGroup>
   );
 }
 

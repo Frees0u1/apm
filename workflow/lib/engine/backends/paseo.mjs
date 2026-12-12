@@ -1,19 +1,21 @@
-// The Paseo backend (03 section 3.3, spikes S1, S4 and S5): the launcher interface (../backend.mjs) over the
-// @getpaseo/client PaseoApi. The only backend v2 implements.
+// The Paseo backend: the launcher interface (../backend.mjs) over the
+// @getpaseo/client PaseoApi. The only backend implemented.
 //
 // - Connection: the engine's own daemon connection (connectEngine), authenticated with ~/.paseo/local-credential, read
-//   again on every connect because the daemon rewrites it at start (S1). It does not wait for a hook to hand it an API.
+//   again on every connect because the daemon rewrites it at start. It does not wait for a hook to hand it an API.
 // - create: labels apm.repo / apm.issue / apm.pr / apm.role / apm.run (and apm.worktree), metadata { "apm.run", "apm.repo" } (the board's hooks nudge only that repository),
-//   idempotencyKey = run id, never autoArchive (S5: the engine archives after publishing). Returns the agent's cwd (its
+//   idempotencyKey = run id, never autoArchive (the engine archives after publishing). Returns the agent's cwd (its
 //   worktree), where the engine reads the outbox. One worktree per issue: an
-//   earlier run's live workspace with the same apm.worktree key is reused (workspaceId, S5); otherwise
+//   earlier run's live workspace with the same apm.worktree key is reused (workspaceId); otherwise
 //   `api.workspaces.create` makes the worktree (checkout-branch, branch-off or checkout-pr) and its workspace *before*
-//   the agent starts, so preConfine writes the first turn's deny list first. outputSchema only for Codex (S3).
+//   the agent starts, so preConfine writes the first turn's deny list first. outputSchema only for Codex.
 // - list: agents by label (per run for reconcile), archived ones included, so the engine reconciles every tick without
-//   hook events (S1).
-// - lastTurn: the final turn's assistant text from the timeline (S3/S5).
+//   hook events.
+// - lastTurn: the final turn's assistant text from the timeline.
 import { createHash } from "node:crypto";
+import fs from "node:fs";
 import { connectPaseo } from "../../../../server/paseo-connect.mjs";
+import { acceptsOutputSchema, BYPASS_MODES, paseoModeAlias } from "../../providers/index.mjs";
 import { toPaseo } from "../models.mjs";
 
 export const PASEO_KIND = "paseo";
@@ -70,19 +72,31 @@ export function agentView(agent, lastFailure = undefined) {
   };
 }
 
+// A report message with less text than this around its block is a lead-in ("Done, verdict below."), not the details.
+const LEAD_IN_MAX = 200;
+
 // The final turn of a timeline page ({ entries: [{ item, timestamp, turnId? }] }): its assistant text, or null.
 export function finalTurn(entries = []) {
   const id = [...entries].reverse().find((e) => e.turnId)?.turnId ?? null;
   const turn = id ? entries.filter((e) => e.turnId === id) : entries;
   const said = turn.filter((e) => e.item?.type === "assistant_message");
   if (!said.length) return null;
-  return { id, text: said.map((e) => e.item.text).join("\n\n"), at: said.at(-1).timestamp ?? null };
+  // The delivered text starts at the last message that holds the report block, so the progress lines the agent wrote
+  // earlier in its turn are not published. When that message is only the block with a short lead-in, the details are in
+  // the message before it and stay. A plan's block and text (an earlier message) stay too. No message with a block (a
+  // re-ask is coming): all of them, as before.
+  const holds = (fence) => (e) => new RegExp("```" + fence).test(e.item.text ?? "");
+  const last = said.findLastIndex(holds("apm-report"));
+  const outside = (t) => t.replace(/```apm-(?:report|plan)[ \t]*\n[\s\S]*?\n?```/g, "").trim();
+  let from = last > 0 && outside(said[last].item.text).length >= LEAD_IN_MAX ? last : Math.max(last - 1, 0);
+  if (last < 0) from = 0;
+  const plan = said.findIndex(holds("apm-plan"));
+  if (plan >= 0 && plan < from) from = plan;
+  return { id, text: said.slice(from).map((e) => e.item.text).join("\n\n"), at: said.at(-1).timestamp ?? null };
 }
 
 // An APM permission mode word (accept-edits, auto, plan) to one of the provider's Paseo mode ids, or null for the
-// provider's default (S2: mode ids are provider-specific).
-export const BYPASS_MODES = new Set(["full-access", "bypassPermissions", "danger-full-access", "fullAccess"]);
-
+// provider's default (mode ids are provider-specific).
 export function pickMode(modes = [], wanted) {
   if (!wanted) return null;
   const camel = String(wanted).replace(/-(\w)/g, (_, c) => c.toUpperCase());
@@ -91,10 +105,25 @@ export function pickMode(modes = [], wanted) {
   return candidates.find((c) => ids.includes(c)) ?? null;
 }
 
-// Mode ids that differ from the APM word or its camelCase form: OpenCode's editing agent is `build` (it has no
-// accept-edits mode). Gemini CLI's `autoEdit` is deliberately not used: Gemini refuses it in an untrusted folder, which
-// every worktree is, so accept-edits runs in its default mode and the permission broker answers the requests.
-const MODE_ALIASES = { opencode: { "accept-edits": "build" } };
+// Mode ids that differ from the APM word or its camelCase form come from the provider registry (modes.paseo):
+// without them the expected mode of OpenCode or Muse resolved to null and resume could never match.
+
+// Paseo's usage reports ({ reports: [{ sourceId, fetchedAt, successfulAt, report, lastSuccessful }] }) in the shape of the
+// provider list (quota.mjs normalizeUsage): one entry per source, the newest successful report of its accounts; a source
+// with no successful report is unavailable.
+export function usageFromReports(payload) {
+  const best = new Map();
+  for (const r of payload?.reports || []) {
+    const ok = r.report?.status === "available" ? { at: r.successfulAt ?? r.fetchedAt, report: r.report } : r.lastSuccessful ? { at: r.lastSuccessful.fetchedAt, report: r.lastSuccessful.report } : null;
+    const cur = best.get(r.sourceId);
+    if (!cur || (ok && (!cur.ok || Date.parse(ok.at) > Date.parse(cur.ok.at)))) best.set(r.sourceId, { ok, entry: r });
+  }
+  const providers = [...best].map(([providerId, { ok, entry }]) => ok
+    ? { providerId, status: "available", fetchedAt: ok.at, windows: ok.report.windows || [], error: null }
+    : { providerId, status: entry.report?.status ?? "unavailable", fetchedAt: entry.fetchedAt, windows: [], error: null });
+  return { fetchedAt: new Date().toISOString(), providers };
+}
+
 
 export function paseoBackend(api, { client = null, log = () => {} } = {}) {
   const models = new Map();
@@ -111,6 +140,18 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
     if (spec.mode === "checkout-branch") return { kind: "worktree", cwd, action: "checkout", refName: spec.branch };
     return { kind: "worktree", cwd, action: "branch-off", branchName: spec.newBranch, ...(spec.base ? { baseBranch: spec.base } : {}) };
   };
+  // The id of the project whose root directory is `root` (the name is only a label, and the state directory already
+  // tells repositories apart), made on first use: an empty directory added as a project and renamed. Only with a client.
+  const ensureProject = client && typeof client.addProject === "function" ? async ({ name, root }) => {
+    const found = ((await api.projects.list()).projects ?? []).find((p) => p.projectRootPath === root);
+    if (found) return found.projectId;
+    fs.mkdirSync(root, { recursive: true });
+    const added = await client.addProject(root);
+    const id = added?.project?.projectId;
+    if (!id) throw new Error(`Paseo could not add the project ${name}: ${added?.error ?? "no project returned"}`);
+    await client.renameProject(id, name);
+    return id;
+  } : null;
   const watch = (agentId) => {
     if (subscriptions.has(agentId)) return;
     const timeline = api.agents.ref(agentId).timeline;
@@ -174,7 +215,7 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
     if (!mode) return { modeId: null, defaultModeId: null };
     try {
       const list = (await cached(modes, provider, () => api.providers.listModes(provider))).modes ?? [];
-      const modeId = pickMode(list, MODE_ALIASES[provider]?.[mode] ?? mode);
+      const modeId = pickMode(list, paseoModeAlias(provider, mode) ?? mode);
       const defaultModeId = list.find((m) => m.isDefault)?.id ?? null;
       return { modeId, defaultModeId };
     } catch (e) {
@@ -233,6 +274,14 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
     async sessionModeId(target, mode) {
       return (await modeOf(toPaseo(target).provider, mode)).modeId;
     },
+    // Switches a live agent to a mode id (the maintainer-approved align step of an "Update & resume" answer).
+    // Null when this backend has no client that can do it.
+    async setMode(handle, modeId) {
+      if (!client || typeof client.setAgentMode !== "function" || !handle?.agentId || !modeId) return null;
+      await client.setAgentMode(handle.agentId, modeId);
+      const r = await api.agents.ref(handle.agentId).refresh().catch(() => null);
+      return r?.agent ? view(r.agent) : null;
+    },
     async create(spec) {
       const model = await modelOf(spec.provider, spec.model);
       const { modeId, defaultModeId } = await modeOf(spec.provider, spec.mode);
@@ -251,8 +300,8 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
         title: spec.title,
         labels,
         metadata: spec.metadata,
-        // Spike S3: only Codex enforces a schema; Antigravity fails on one, the others ignore it.
-        ...(spec.outputSchema && spec.provider === "codex" ? { outputSchema: spec.outputSchema } : {}),
+        // Only a provider that enforces a schema gets one (Antigravity fails on one, the others ignore it).
+        ...(spec.outputSchema && acceptsOutputSchema(spec.provider) ? { outputSchema: spec.outputSchema } : {}),
       };
       const reused = await reusableWorkspace(spec.labels?.["apm.repo"], spec.worktreeKey);
       let workspaceId = reused?.workspaceId ?? null;
@@ -260,6 +309,19 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
       // A new worktree must exist before the agent starts, so preConfine can write its deny list before the first turn.
       // Paseo's workspace creation makes the worktree (branch-off / checkout-branch / checkout-pr); the agent is then
       // started in that workspace, never with the worktree option that would create it in the same call.
+      // A role's own checkout (planner, reviewer, verifier) is attached to the repository's agents project as a workspace,
+      // so Paseo makes no project of its own for the directory. Without a daemon client this would silently bring the
+      // project per run back, so it refuses.
+      if (!workspaceId && !spec.worktree && spec.project) {
+        if (typeof ensureProject !== "function") throw new Error(`cannot attach the checkout to ${spec.project.name}: the backend has no daemon client`);
+        const projectId = await ensureProject(spec.project);
+        const ws = await api.workspaces.create({
+          source: { kind: "directory", path: spec.cwd, projectId },
+          ...(spec.idempotencyKey ? { idempotencyKey: `${spec.idempotencyKey}:workspace` } : {}),
+        });
+        workspaceId = ws?.id ?? ws?.workspaceId ?? null;
+        if (!workspaceId) throw new Error(`Paseo made no workspace for the checkout in ${spec.project.name}`);
+      }
       if (!preTargetDir && spec.worktree) {
         if (typeof api.workspaces?.create !== "function") throw new Error("Paseo cannot create a workspace before the agent; refusing an unconfined first turn");
         const ws = await api.workspaces.create({
@@ -271,7 +333,8 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
         if (!workspaceId || !preTargetDir) throw new Error("Paseo created no workspace directory for the new worktree");
       }
       if (preTargetDir && typeof spec.preConfine === "function") {
-        await spec.preConfine(preTargetDir);
+        const launch = await spec.preConfine(preTargetDir);
+        if (launch) options.config.providerOptions = launch;
       }
       if (reused && client && typeof client.updateAgent === "function") {
         for (const a of reused.earlier) {
@@ -301,6 +364,28 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
     async archiveWorkspace(workspaceId) {
       await api.workspaces.archive(workspaceId);
     },
+    // Every Paseo workspace as { id, directory, projectId }. Fails rather than return a cut-off list.
+    async listWorkspaces() {
+      const out = [];
+      let cursor;
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const res = await api.workspaces.list({ filter: { includeBackground: true, includeInternal: true }, page: { limit: PAGE, ...(cursor ? { cursor } : {}) } });
+        out.push(...res.entries.map((w) => ({ id: w.id, directory: w.workspaceDirectory ?? null, projectId: w.projectId ?? null })));
+        if (!res.pageInfo?.hasMore || !res.pageInfo.nextCursor) return out;
+        cursor = res.pageInfo.nextCursor;
+      }
+      throw new Error(`Paseo lists more than ${MAX_PAGES * PAGE} workspaces`);
+    },
+    ...(ensureProject ? { ensureProject } : {}),
+    // Every Paseo project as { id, path } (the project list is not paged).
+    async listProjects() {
+      const res = await api.projects.list();
+      return (res.projects ?? []).map((p) => ({ id: p.projectId, path: p.projectRootPath }));
+    },
+    // Cancels a running agent (the SDK's agent handle has no cancel; the daemon client does). Only with a client.
+    ...(client && typeof client.cancelAgent === "function" ? { async cancel(handle) { await client.cancelAgent(handle.agentId); } } : {}),
+    // Deletes a Paseo project and its workspaces (the SDK's `api.projects` can only list). Only with a client.
+    ...(client && typeof client.removeProject === "function" ? { async deleteProject(projectId) { await client.removeProject(projectId); } } : {}),
     // With runs (the engine's reconcile), only those runs' agents, by their apm.run label: a few small lists however
     // many agents the repository has had.
     async list({ labels = {}, runs = null } = {}) {
@@ -362,7 +447,16 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
     },
     // The provider usage report Paseo caches (`paseo usage ls`): the engine's quota source (quota.mjs). A daemon
     // without the usage RPC (older than v0.1.98, "Update the host to list provider usage.") reports nothing: null.
+    // The per-account reports (`client.listUsageReports`) carry each account's own fetchedAt; the legacy list stamps every
+    // provider with the oldest source's time, which made a current 98% read as stale. The legacy list stays the fallback.
     async usage() {
+      if (client && typeof client.listUsageReports === "function") {
+        try {
+          return usageFromReports(await client.listUsageReports({}));
+        } catch (e) {
+          log(`usage reports: ${e.message}; using the provider list`);
+        }
+      }
       try {
         return await api.providers.listUsage();
       } catch (e) {
