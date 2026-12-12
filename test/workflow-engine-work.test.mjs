@@ -351,6 +351,7 @@ test("close: a PR that will not close keeps the branch and the request; the next
   assert.ok(fs.existsSync(s.wt));
   assert.equal(readWorks(s.dir)[0].error, "HTTP 502");
   assert.ok(pausedEntry(s.store, 12), "the hold stays up");
+  assert.equal(pausedEntry(s.store, 12).closing, true, "and says it belongs to a close, so the board offers no Resume");
   s.gh.failClose = false;
   assert.equal((await workStep(s.engine, s.snap))[0].done, true);
   assert.equal(s.gh.log.filter((c) => c[0] === "pr" && c[1] === "close").length, 2, "only the failed attempt and the one that worked");

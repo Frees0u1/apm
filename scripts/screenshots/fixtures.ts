@@ -52,6 +52,7 @@ const out = {
       issue(41, "Export the board as CSV", "Backlog"), issue(42, "Dark theme contrast on cards", "Triage"),
       issue(43, "Retry a failed webhook delivery", "PendingPick"), issue(44, "Cards flicker when the list refreshes", "Working"),
       issue(45, "Review list shows stale approvals", "PendingReview"),
+      issue(47, "Webhook retries during the release freeze", "Blocked"),
       issue(46, "Move opens the wrong sheet on phones", "Blocked", { blocker: { body: "Which sheet should open for a card that is already in Working?", author: "agent", createdAt: at, url: "" }, context: "On a phone the Move control opens…", unblockTo: "PendingPick" }),
     ],
     errors: [], states: DEFAULT_STATES, repoStates: { [REPO]: DEFAULT_STATES }, blocked: "Blocked", blockedLabels: ["Blocked"], overseers: [],
@@ -125,7 +126,11 @@ const apmEvents = {
       times: { admitted: ago(9 * minute), updated: ago(9_000) }, note: "waiting for claude quota", agentId: null, result: null, delivery: null, routed: null,
     }],
   }),
-  "apm.runtime": runtimeFeedSchema.parse({ repo: REPO, entries: [], error: null }),
+  // One paused piece of work (the Blocked card 47): its card shows who paused it and why, with Resume.
+  "apm.runtime": runtimeFeedSchema.parse({ repo: REPO, entries: [{ id: "h1", kind: "hold", at: ago(2 * 3600_000), by: "maintainer", reason: "release freeze", issue: 47, paused: true }], error: null }),
+  "apm.work.pause": { ok: true, message: "pause recorded; the engine stops its runs at its next tick" },
+  "apm.work.resume": { ok: true, message: "resume recorded" },
+  "apm.work.close": { ok: true, message: "close recorded" },
 } as Record<string, unknown>;
 // The run sheet's read of one run (the call a row's press makes).
 out["apm.run.get"] = {

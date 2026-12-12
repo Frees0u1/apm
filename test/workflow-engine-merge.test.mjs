@@ -737,15 +737,23 @@ test("link: a branch links an issue; a PR outside the scheme links its single op
   assert.deepEqual(prLink(outsidePr(), snap([outsidePr(), byBranch]), config), { issue: null, via: null }, "another open PR is on its branch");
 });
 
-test("duplicates: open PRs on the same issue, or a parent and its child, name each other", () => {
+test("duplicates (#589): the same issue, or a parent and its child, name each other; sibling children do not", () => {
   const issues = [{ number: 518, parent: 500 }, { number: 501, parent: 500 }, { number: 500, parent: null }, { number: 12, parent: null }];
-  const a = outsidePr();
+  const a = outsidePr(); // closes 518, no branch link
   const b = prOf({ number: 522, headRefName: "agent/issue-518", closes: [518] });
   const c = prOf({ number: 600, headRefName: "agent/issue-12", closes: [] });
   const d = prOf({ number: 601, headRefName: "agent/issue-501", closes: [] });
   const draft = prOf({ number: 602, headRefName: "agent/issue-518", isDraft: true });
+  // AC-1 and AC-3: 522 and 523 share 518 (branch vs closing reference); 601 is a sibling of 518 and is not flagged; the draft is ignored.
   const dup = duplicateOf({ issues, prs: [a, b, c, d, draft] }, config);
-  assert.deepEqual([...dup.entries()], [[523, [522, 601]], [522, [523, 601]], [601, [522, 523]]]);
+  assert.deepEqual([...dup.entries()], [[523, [522]], [522, [523]]]);
+  // AC-2: a PR on the parent 500 and PRs on its children name each other, in both directions; the siblings still do not.
+  const parent = prOf({ number: 700, headRefName: "agent/issue-500", closes: [] });
+  const both = duplicateOf({ issues, prs: [parent, d, b] }, config);
+  assert.deepEqual([...both.entries()], [[700, [522, 601]], [601, [700]], [522, [700]]]);
+  // A PR with several linked issues matches through any of them: 701's branch issue is 12, but it also closes the parent 500.
+  const multi = prOf({ number: 701, headRefName: "agent/issue-12", closes: [500] });
+  assert.deepEqual([...duplicateOf({ issues, prs: [multi, d] }, config).entries()], [[701, [601]], [601, [701]]]);
 });
 
 test("merge gate: a PR linked only by its closing reference needs a verdict; a branch-linked agent PR still merges on approval", () => {

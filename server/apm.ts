@@ -210,6 +210,12 @@ export function createApm(deps: ApmDeps) {
         ...(restartStopped !== false && dropRuns?.length ? ["--drop", dropRuns.join(",")] : []),
       ]);
     },
+    pauseWork: (repo: string, issue: number, reason?: string) => write(repo, ["work", "pause", String(issue), ...(reason?.trim() ? ["--reason", reason.trim()] : [])]),
+    resumeWork: (repo: string, issue: number) => write(repo, ["work", "resume", String(issue)]),
+    async closeWork(repo: string, issue: number, reason: string) {
+      if (!reason.trim()) throw new Error("Closing needs a reason.");
+      return write(repo, ["work", "close", String(issue), "--reason", reason.trim()]);
+    },
     release: (repo: string, id: string) => write(repo, ["runtime", "rm", id]),
     extend: (repo: string, id: string, forWhat: string) => write(repo, ["runtime", "extend", id, "--for", forWhat]),
     use: (repo: string, name: string) => write(repo, ["profile", "use", name]),

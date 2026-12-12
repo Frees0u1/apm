@@ -28,11 +28,11 @@ const apm = {
 // once the file is under MAX_LINES. test/lint-rules.test.mjs fails on a pin above the file's real length.
 export const MAX_LINES = 1000;
 export const MAX_LINES_PINS = {
-  "client/Screen.tsx": 2327,
+  "client/Screen.tsx": 2230,
   "bin/apm-flow.mjs": 2006,
   "workflow/lib/mcp.mjs": 1159,
   "workflow/lib/engine/tick.mjs": 1235,
-  "client/Apm.tsx": 1032,
+  "client/Apm.tsx": 1028,
 };
 
 const TS = "**/*.{ts,tsx,mts}";

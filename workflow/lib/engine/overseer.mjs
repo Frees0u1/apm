@@ -17,7 +17,7 @@
 // replacement. The answer is applied by the engine's route step (tick.mjs).
 import { ignore } from "../../../shared/ignore.mjs";
 import { decide, patternFor } from "../broker.mjs";
-import { brokerContext } from "./permissions.mjs";
+import { brokerContext, unattendedFor } from "./permissions.mjs";
 import { activeOverseer, editOverseer, readOverseer } from "../overseer.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
@@ -180,7 +180,7 @@ export async function brokerOverseer(engine, found, backend) {
     // A request left pending is decided again on every pass: a grant added since, or a newer rule, may settle it.
     if (seen[q.id] && seen[q.id] !== "pending") continue;
     const again = seen[q.id] === "pending";
-    const d = decide({ run: { role: "overseer", provider: running }, policy: rolePolicy(engine.config, "overseer"), grants, request: q, ctx: brokerContext(engine.config, { role: "overseer", provider, cwd: null, state: engine.dir }) });
+    const d = decide({ run: { role: "overseer", provider: running }, policy: rolePolicy(engine.config, "overseer"), grants, request: q, ctx: { ...brokerContext(engine.config, { role: "overseer", provider, cwd: null, state: engine.dir }), unattended: unattendedFor(engine, { role: "overseer", run: null }) } });
     if (!again || d.response) appendEvent(engine.dir, { kind: "permission", run: null, role: "overseer", provider, agentId, request: q.id, decision: d.decision, rule: d.rule, subject: d.subject, ...(again ? { again: true } : {}) }, now);
     if (again && !d.response) {
       left++;

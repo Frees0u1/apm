@@ -6,23 +6,25 @@ import {
 import { type QueryClient, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
-  ActivityIndicator, Animated, Platform, Pressable, RefreshControl, Text, View,
+  Animated, Platform, Pressable, RefreshControl, Text, View,
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  acceptDesign, activeImplementerRun, apmSettings, approvePr, boardChanges, boardSettingsDirty, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_STATES, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, importLegacy, inboxItems, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, moveIssue, prSummary, repoName,
-  repoFormats, repoWorkflows, requestProviders, runGet, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, webhookDirty, webhookNewSecret, webhookScopes, webhookSetupCommand, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type Settings, type StatsWindow,
+  acceptDesign, apmSettings, approvePr, boardChanges, boardSettingsDirty, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_STATES, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, importLegacy, inboxItems, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, closingWorkFor, pausedLine, pausedWorkFor, workControls, moveIssue, prSummary, repoName,
+  repoFormats, repoWorkflows, requestProviders, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, workPause, workResume, webhookDirty, webhookNewSecret, webhookScopes, webhookSetupCommand, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type Settings, type StatsWindow,
 } from "../shared/contracts";
 import { applied, prActKey, type PrAct, type PrList } from "./prAction";
-import { alreadyRunningDescription, waitForRunAgent, type AlreadyRunningTarget } from "./startWorkFlow";
+import { type AlreadyRunningTarget } from "./startWorkFlow";
+import { AlreadyRunningDialog } from "./AlreadyRunningDialog";
 import { Draggable, DropZone } from "./dnd";
 import { moveDirection, recordTravel, reduced, springTo, useAnimatedValue, useCardMotion, useEnter, useFlowScroll, usePresence, useReduceMotion, useViewEnter, type Entry } from "./motion";
 import { Banner, Btn, Chip, GhBanner, IconButton, InlineError, MONO, msg, open, PickRow, Segmented, SettingGroup, SettingInput, SettingRow, Sheet, signedOut, Switch, Tabs, TABULAR, UiContext, useUi, type Ui, Press, Card, Skeleton, Empty, Slot } from "./kit";
 import { ApmSettingsTab } from "./ApmSettings";
 import { ApmView, EngineChip, useCollapsed } from "./Apm";
 import { NeedsYou } from "./NeedsYou";
-import { RepoEnginesContext, RepoEnginesProvider } from "./RepoEngines";
+import { OpenApmContext, RepoEnginesContext, RepoEnginesProvider } from "./RepoEngines";
 import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
+import { CloseWorkDialog } from "./WorkClose";
 
 import { LIST_STALE_MS, LIVE_REFRESH_MS, REFRESH_MS, SUMMARY_STALE_MS, useUserRefresh } from "./refresh";
 import { cleanCheckouts, PrAgents, refreshStats, StatsSettings, StatsView, usePrAgents } from "./Stats";
@@ -84,8 +86,6 @@ function useLegacyImport(state: ReturnType<typeof useSettings<typeof settingsSch
 const HighlightContext = createContext<string | null>(null);
 // The repositories in Settings order: one lane each on the boards (docs/design.md section 7).
 const ReposContext = createContext<string[]>([]);
-// Opens the APM panel on a repository, optionally opening a specific run's sheet (docs/design.md 9.2).
-const OpenApmContext = createContext<(repo: string, runId?: string) => void>(() => {});
 // Opens the Reviews view focused on a PR (expanding its summary) from a Tasks card's Review / Review design button.
 // consume clears the request once the Reviews list has opened it.
 const FocusPrContext = createContext<{ focus: { key: string; nonce: number } | null; consume(): void }>({ focus: null, consume: () => {} });
@@ -328,6 +328,18 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
   const move = useRpc(moveIssue);
   const start = useRpc(startWork);
   const manualToggle = useRpc(toggleManual);
+  const pauseWork = useRpc(workPause);
+  const resumeWork = useRpc(workResume);
+  // Pause and Resume only record the request: the engine acts at its next tick, and the CLI's words say so.
+  const [pausing, setPausing] = useState<string[]>([]);
+  const [closing, setClosing] = useState<{ repo: string; issue: number } | null>(null);
+  const workWrite = (i: Issue, what: "Pause" | "Resume") => {
+    const k = keyOf(i);
+    setPausing((l) => [...l, k]);
+    (what === "Pause" ? pauseWork({ repo: i.repo, issue: i.number }) : resumeWork({ repo: i.repo, issue: i.number }))
+      .then((r) => toast.show((r as { message?: string }).message || `${what} requested for #${i.number}`, { variant: "success" }), (e) => toast.error(`Couldn't ${what.toLowerCase()} #${i.number}. ${msg(e)}`))
+      .finally(() => { setPausing((l) => l.filter((x) => x !== k)); void qc.invalidateQueries({ queryKey: ["apm", "issues"] }); });
+  };
   // A card moves only inside its own repository's lane, so the drag and the hovered cell carry the repository.
   const [drag, setDrag] = useState<{ key: string; repo: string; from: string | null; states: string[] } | null>(null);
   const [hover, setHover] = useState<string | null>(null); // `${repo}\0${state}`
@@ -469,6 +481,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
         }))}
         render={(i: Issue) => (
           <IssueCard issue={i} icon={{ shape: stateShape(i.state === null ? null : columnOf(i.state, statesOf(i)), blockedLabels), family: i.state === null ? null : families.get(columnOf(i.state, statesOf(i))) ?? null, label: i.state === null ? "No state" : columnTitle(columnOf(i.state, statesOf(i))) }} states={statesOf(i)} stage={issueStage(i.state, statesOf(i))} working={i.state !== null && columnOf(i.state, statesOf(i)) === "Working"} blocked={!!blocked && i.state === blocked}
+            hasPr={linkedPrForIssue(prs, i.repo, i.number) !== null} pausing={pausing.includes(keyOf(i))} onPause={() => workWrite(i, "Pause")} onResume={() => workWrite(i, "Resume")} onCloseWork={() => setClosing({ repo: i.repo, issue: i.number })}
             moving={moving.includes(keyOf(i))} starting={starting.includes(keyOf(i))} togglingManual={togglingManual.includes(keyOf(i))} prs={prs} openAgent={openAgent}
             onMove={() => setPicking(keyOf(i))} onReady={() => moveTo(keyOf(i), "PendingPick")} onStart={() => startMut.mutate({ repo: i.repo, issue: i.number })}
             onToggleManual={() => manualMut.mutate({ repo: i.repo, number: i.number, manual: !i.manual })} onOpenBlocked={() => setDetail(keyOf(i))} onOpenReview={onOpenReview}
@@ -485,6 +498,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
       <BlockedSheet issue={q.data?.issues.find((i) => keyOf(i) === detail) ?? null} setState={setState} onClose={() => setDetail(null)} />
       <BlockDialog target={blocking} onClose={() => setBlocking(null)}
         submit={(reason, needed) => mut.mutateAsync({ ...blocking!, to: blocked!, reason, needed, inDialog: true })} />
+      <CloseWorkDialog target={closing} onClose={() => setClosing(null)} onDone={(m) => { toast.show(m, { variant: "success" }); void qc.invalidateQueries({ queryKey: ["apm", "issues"] }); }} />
       <AlreadyRunningDialog target={alreadyRunning} openAgent={openAgent} onClose={() => setAlreadyRunning(null)} />
     </AgentsProvider>
   );
@@ -544,135 +558,6 @@ function BlockDialog({ target, onClose, submit }: {
   );
 }
 
-// Shown when "Start now" finds an implementer run is already active for the issue.
-// Offers to jump directly to its Paseo conversation, waiting briefly if the run is still queued or starting.
-function AlreadyRunningDialog({ target, openAgent, onClose }: {
-  target: AlreadyRunningTarget | null; openAgent?: (agentId: string) => void; onClose(): void;
-}) {
-  const { c } = useUi();
-  const openApm = useContext(OpenApmContext);
-  const engine = useContext(RepoEnginesContext).get(target?.repo.toLowerCase() ?? "") ?? null;
-  const getRun = useRpc(runGet);
-  const liveRun = target
-    ? (target.run ? engine?.runs?.find((r) => r.run === target.run) : null) ?? activeImplementerRun(engine?.runs, target.issue)
-    : null;
-  const resolvedRun = liveRun?.run ?? target?.run ?? null;
-  const resolvedState = liveRun?.state ?? target?.state ?? null;
-  const resolvedAgentId = liveRun?.agentId ?? target?.agentId ?? null;
-  const [waiting, setWaiting] = useState(false);
-  const [fallbackNote, setFallbackNote] = useState<string | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
-  const targetKey = target ? `${target.repo}\0${target.issue}\0${target.run ?? ""}` : null;
-
-  // A new target starts clean (adjusted during render).
-  const [seenTarget, setSeenTarget] = useState(targetKey);
-  if (seenTarget !== targetKey) {
-    setSeenTarget(targetKey);
-    setWaiting(false);
-    setFallbackNote(null);
-  }
-  useEffect(() => {
-    abortRef.current?.abort();
-    abortRef.current = null;
-    return () => {
-      abortRef.current?.abort();
-      abortRef.current = null;
-    };
-  }, [targetKey]);
-
-  useEffect(() => {
-    if (!target || !waiting || !resolvedAgentId) return;
-    abortRef.current?.abort();
-    abortRef.current = null;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- reacts to the engine snapshot delivering the agent id: waiting must clear in the same pass that navigates away
-    setWaiting(false);
-    onClose();
-    if (openAgent) openAgent(resolvedAgentId);
-    else openApm(target.repo, resolvedRun ?? undefined);
-  }, [target, waiting, resolvedAgentId, resolvedRun, openAgent, openApm, onClose]);
-
-  const cancel = () => {
-    abortRef.current?.abort();
-    abortRef.current = null;
-    setWaiting(false);
-    onClose();
-  };
-
-  const openInApm = () => {
-    if (!target) return;
-    cancel();
-    openApm(target.repo, resolvedRun ?? undefined);
-  };
-
-  const confirm = () => {
-    if (!target || waiting) return;
-    if (resolvedAgentId) {
-      cancel();
-      if (openAgent) openAgent(resolvedAgentId);
-      else openApm(target.repo, resolvedRun ?? undefined);
-      return;
-    }
-    if (!resolvedRun || !openAgent) {
-      openInApm();
-      return;
-    }
-    setWaiting(true);
-    setFallbackNote(null);
-    const ctl = new AbortController();
-    abortRef.current = ctl;
-    void waitForRunAgent({
-      repo: target.repo,
-      run: resolvedRun,
-      initialState: resolvedState,
-      getRun,
-      signal: ctl.signal,
-    }).then((res) => {
-      if (ctl.signal.aborted || res.status === "aborted") return;
-      abortRef.current = null;
-      setWaiting(false);
-      if (res.status === "ready") {
-        onClose();
-        openAgent(res.agentId);
-      } else if (res.status === "ended") {
-        setFallbackNote(`Run ${resolvedRun} ended (${res.state}) before creating an agent conversation.`);
-      } else {
-        setFallbackNote(
-          `The agent conversation isn't ready yet${res.state ? ` (still ${res.state})` : ""}. Open the run in the APM panel to check its progress.`,
-        );
-      }
-    });
-  };
-
-  return (
-    <Sheet title="Implementer already running" open={!!target} onOpenChange={(o) => { if (!o) cancel(); }} contentContainerStyle={{ gap: 16 }}>
-      {target ? (
-        <>
-          <Text style={{ fontSize: 14, lineHeight: 20, color: c.foreground }}>
-            {alreadyRunningDescription(target.issue, resolvedState, resolvedRun)}
-          </Text>
-          {waiting ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <ActivityIndicator size="small" color={c.foregroundMuted} />
-              <Text style={{ fontSize: 13, color: c.foregroundMuted }}>Waiting for agent conversation…</Text>
-            </View>
-          ) : null}
-          {fallbackNote ? (
-            <Text style={{ fontSize: 13, lineHeight: 18, color: c.foregroundMuted }}>{fallbackNote}</Text>
-          ) : null}
-          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-            <Btn kind="secondary" label="Cancel" a11y="Cancel" onPress={cancel} />
-            {fallbackNote ? (
-              <Btn kind="primary" label="Open in APM" a11y={`Open run ${resolvedRun ?? ""} in APM panel`} onPress={openInApm} />
-            ) : (
-              <Btn kind="primary" label={waiting ? "Opening…" : "Open agent"} a11y={`Open agent for #${target.issue}`} disabled={waiting} onPress={confirm} />
-            )}
-          </View>
-        </>
-      ) : null}
-    </Sheet>
-  );
-}
-
 // Uncontrolled on purpose: inside a host Modal on native the content lives in a portal host that receives updates a
 // render late, so a controlled `value` could overwrite newer typing (dropped characters, cursor jumps). Remount with
 // a new `key` to reset it.
@@ -692,7 +577,8 @@ function Multiline({ label, initial, onChange, hideLabel, mono, minHeight = 88, 
 
 function IssueCard(p: {
   issue: Issue; icon: { shape: StateShape; family: Family | null; label: string }; states: string[]; stage: string | null; working: boolean; blocked: boolean; moving: boolean; starting: boolean; togglingManual: boolean;
-  prs: Pr[]; openAgent?: (agentId: string) => void;
+  prs: Pr[]; openAgent?: (agentId: string) => void; hasPr: boolean; pausing: boolean;
+  onPause(): void; onResume(): void; onCloseWork(): void;
   onMove(): void; onReady(): void; onStart(): void; onToggleManual(): void; onOpenBlocked(): void; onOpenReview(pr: Pr | null): void; onDragStart(): void; onDragEnd(): void;
 }) {
   const { c, compact, multi } = useUi();
@@ -702,8 +588,10 @@ function IssueCard(p: {
   const engine = useContext(RepoEnginesContext).get(issue.repo.toLowerCase()) ?? null;
   const liveAgentId = useLiveAgentId(issue);
   const action = issuePrimaryAction(issue, p.states, engine);
+  const controls = workControls(issue, p.states, engine, p.hasPr);
+  const paused = pausedWorkFor(engine?.runtime, issue.number) ?? closingWorkFor(engine?.runtime, issue.number);
   const disabledReason = action?.kind === "start" ? action.disabledReason : null;
-  const primaryDisabled = p.moving || p.starting || Boolean(disabledReason);
+  const primaryDisabled = p.moving || p.starting || p.pausing || Boolean(disabledReason);
   const primaryLabel = action ? (action.kind === "start" && p.starting ? "Starting…" : action.label) : null;
   const primaryA11y = action
     ? disabledReason
@@ -711,10 +599,13 @@ function IssueCard(p: {
       : `${action.label} #${issue.number}`
     : "";
   // The one emphasised control: what waits on the maintainer (Review, Answer) is filled, Triage's Ready is outlined, the rest is quiet.
-  const emphasis = action?.kind === "review" || action?.kind === "review-design" || action?.kind === "answer" ? "filled" : action?.kind === "ready" ? "outline" : "quiet";
+  const emphasis = action?.kind === "review" || action?.kind === "review-design" || action?.kind === "answer" ? "filled" : action?.kind === "ready" || action?.kind === "resume" ? "outline" : "quiet";
   const onPrimary = () => {
     if (!action || primaryDisabled) return;
     switch (action.kind) {
+      case "resume":
+        p.onResume();
+        return;
       case "ready":
         p.onReady();
         return;
@@ -754,10 +645,22 @@ function IssueCard(p: {
           <View style={{ flex: 1 }}><TitleLink title={issue.title} url={issue.url} label={`Open issue ${refOf(issue, multi)}`} /></View>
         </View>
         <IssueTags issue={issue} />
-        {p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}
+        {paused ? (
+          <Text numberOfLines={2} style={{ fontSize: type.caption.fontSize, lineHeight: 15, color: c.foregroundMuted }}>{pausedLine(paused, age(paused.at))}</Text>
+        ) : p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2], minHeight: 24 }}>
           <Meta shrink label={`${refOf(issue, multi)}, updated ${age(issue.updatedAt)} ago`}>#{issue.number}</Meta>
           {stage ? <StageChip label={stage} /> : null}
+          {controls.pause ? (
+            <Press accessibilityRole="button" accessibilityLabel={`Pause #${issue.number}`} title="Pause" disabled={p.pausing} onPress={p.onPause} hitSlop={compact ? 10 : 6} style={{ ...quiet, paddingHorizontal: 4 }}>
+              <Icon name="Pause" size={14} color={c.foregroundMuted} />
+            </Press>
+          ) : null}
+          {controls.close ? (
+            <Press accessibilityRole="button" accessibilityLabel={`Close #${issue.number}`} title="Close" onPress={p.onCloseWork} hitSlop={compact ? 10 : 6} style={{ ...quiet, paddingHorizontal: 4 }}>
+              <Icon name="X" size={14} color={c.foregroundMuted} />
+            </Press>
+          ) : null}
           <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: compact ? 10 : space[2], marginLeft: "auto" }}>
             <AgentRow item={issue} refText={refOf(issue, multi)} activeOnly={!p.working} />
             <Press accessibilityRole="button" accessibilityLabel={`${manualTitle} #${issue.number}`} disabled={p.togglingManual} onPress={p.onToggleManual}

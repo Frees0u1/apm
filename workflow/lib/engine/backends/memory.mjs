@@ -4,6 +4,10 @@ export function memoryBackend({ kind = "memory" } = {}) {
   const agents = new Map();
   const sent = [];
   const archivedWorkspaces = [];
+  const workspaces = [];
+  const projects = [];
+  const deletedProjects = [];
+  const calls = []; // [method, id] in call order: archive, cancel, archiveWorkspace, deleteProject
   let seq = 0;
   let turnSeq = 0;
   let usageReport = { fetchedAt: new Date(0).toISOString(), providers: [] };
@@ -15,6 +19,8 @@ export function memoryBackend({ kind = "memory" } = {}) {
     agents,
     sent,
     archivedWorkspaces,
+    deletedProjects,
+    calls,
     create(spec) {
       const existing = spec.idempotencyKey ? [...agents.values()].find((a) => a.idempotencyKey === spec.idempotencyKey) : null;
       if (existing) return existing.handle;
@@ -59,7 +65,24 @@ export function memoryBackend({ kind = "memory" } = {}) {
     },
     archive(h) {
       const a = get(h);
+      calls.push(["archive", a?.handle.agentId ?? h?.agentId]);
       if (a) a.archived = true;
+    },
+    cancel(h) {
+      const a = get(h);
+      calls.push(["cancel", a?.handle.agentId ?? h?.agentId]);
+      if (a) a.status = "idle";
+    },
+    // Paseo workspaces and projects, planted by a test (plantWorkspace / plantProject): { id, directory, projectId } and { id, path }.
+    listWorkspaces() {
+      return workspaces.filter((w) => !archivedWorkspaces.includes(w.id)).map((w) => ({ ...w }));
+    },
+    listProjects() {
+      return projects.filter((p) => !deletedProjects.includes(p.id)).map((p) => ({ ...p }));
+    },
+    deleteProject(id) {
+      calls.push(["deleteProject", id]);
+      deletedProjects.push(id);
     },
     // The mode id for an APM permission mode: the memory backend uses the mode name itself.
     sessionModeId(target, mode) {
@@ -77,6 +100,7 @@ export function memoryBackend({ kind = "memory" } = {}) {
       return { type: "text", mimeType: "text/plain", contextKind: "fork", title: `Handoff from ${a.handle.agentId}`, text: summary };
     },
     archiveWorkspace(id) {
+      calls.push(["archiveWorkspace", id]);
       archivedWorkspaces.push(id);
     },
     // The provider usage report (Paseo's listUsage payload); a test sets it with setUsage().
@@ -88,6 +112,19 @@ export function memoryBackend({ kind = "memory" } = {}) {
       usageReport = report;
     },
     byRun,
+    // An agent that no run record names, as the daemon would list it: labels, status, cwd and workspace.
+    plantAgent({ labels, status = "idle", cwd = null, workspaceId = null, archived = false }) {
+      const agentId = `mem-${++seq}`;
+      const handle = { kind, agentId, workspaceId, cwd };
+      agents.set(agentId, { handle, spec: {}, launch: null, labels: { ...labels }, idempotencyKey: null, status, pendingPermissions: 0, requests: [], archived, turns: [], modeId: null });
+      return handle;
+    },
+    plantWorkspace(w) {
+      workspaces.push(w);
+    },
+    plantProject(p) {
+      projects.push(p);
+    },
     finish(run, text, at = new Date().toISOString()) {
       const a = byRun(run);
       a.turns.push({ id: `turn-${++turnSeq}`, text, at });
