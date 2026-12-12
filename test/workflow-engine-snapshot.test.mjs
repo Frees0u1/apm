@@ -58,6 +58,9 @@ test("snapshot: pages one query, drops issueType when GitHub lacks it, keeps RES
   assert.match(snap.snapshotQuery(), /isCrossRepository mergeable /);
   assert.equal(s.prs[0].mergeable, "UNKNOWN", "a node without the field is UNKNOWN");
   assert.equal(snap.normalizePr({ ...prNode(31, "agent/issue-4"), mergeable: "CONFLICTING" }).mergeable, "CONFLICTING");
+  assert.match(snap.snapshotQuery(), /closingIssuesReferences\(first:10\)\{nodes\{number\}\}/);
+  assert.deepEqual(snap.normalizePr({ ...prNode(32, "fix/x"), closingIssuesReferences: { nodes: [{ number: 518 }] } }).closes, [518]);
+  assert.deepEqual(snap.normalizePr(prNode(33, "fix/y")).closes, [], "a node without references closes nothing");
   assert.equal(s.issues[0].complete, true);
   assert.equal(s.issues[1].complete, false); // 80 comments, none fetched
   const pr = s.prs[0];
