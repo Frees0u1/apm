@@ -26,6 +26,7 @@ import { describeSize, DISPATCH_ROLES, EFFORT_LEVELS, effortForRole, isMaintaine
 import { addEntry, checkMemory, extractProposals, SECTIONS, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import * as envelope from "../workflow/lib/report.mjs";
 import * as mcp from "../workflow/lib/mcp.mjs";
+import * as mcpAuth from "../workflow/lib/mcp-auth.mjs";
 import * as repos from "../workflow/lib/repos.mjs";
 import * as review from "../workflow/lib/review.mjs";
 import * as schedule from "../workflow/lib/schedule.mjs";
@@ -121,6 +122,9 @@ Setup
   repos [list] [--json] [--scan <dir>]...   list APM repositories on this machine from the registry and optional scan roots
   mcp list [--json] [--provider <name>] [--repo <slug|path>] [--scan <dir>]... [--no-probe]
                                             inventory MCP servers across APM repositories and providers with auth state
+  mcp auth [--expired-only] [--provider <name>] [--repo <slug|path>] [--scan <dir>]... [--no-probe] [--dry-run]
+                                            run each provider's login for every MCP server that needs it, once per
+                                            shared server; exits 1 when anything failed or needs a manual login
   model [<issue>|<role>] [--provider <name>] [--effort <level>] [--json]
                                             the model to start an agent with: for an issue (its implementer) or
                                             a role (verifier, reviewer, planner, lander, setup); "(default)" when none.
@@ -363,8 +367,9 @@ const FLAGS = {
   migrate: { "--apply": false, "--force": false, "--name": true, "--json": false, "--by": true },
   repos: { "--json": false, "--scan": true },
   "repos list": { "--json": false, "--scan": true },
-  mcp: { "--json": false, "--provider": true, "--repo": true, "--scan": true, "--no-probe": false },
+  mcp: { "--json": false, "--provider": true, "--repo": true, "--scan": true, "--no-probe": false, "--expired-only": false, "--dry-run": false },
   "mcp list": { "--json": false, "--provider": true, "--repo": true, "--scan": true, "--no-probe": false },
+  "mcp auth": { "--provider": true, "--repo": true, "--scan": true, "--no-probe": false, "--expired-only": false, "--dry-run": false },
   model: { "--provider": true, "--effort": true, "--json": false },
   skills: { "--provider": true, "--scope": true, "--force": false },
   "labels sync": { "--prune": false, "--dry-run": false },
@@ -959,10 +964,26 @@ async function main() {
       const repo = option("--repo", null);
       const scanDirs = options("--scan");
       const noProbe = flag("--no-probe");
+      const dryRun = flag("--dry-run");
+      const expiredOnly = flag("--expired-only");
       const argsLeft = positional(1);
       const action = argsLeft[0] || "list";
+      if (action === "auth" && argsLeft.length === 1) {
+        const inventory = mcp.inventoryMcpServers({
+          providers: providers.length ? providers : undefined,
+          repo,
+          scanDirs,
+          probe: !noProbe,
+        });
+        const plan = mcpAuth.planAuth(inventory, { expiredOnly });
+        console.log(mcpAuth.formatAuthPlan(plan, { dryRun }));
+        const outcome = mcpAuth.runAuth(plan, { dryRun });
+        console.log(mcpAuth.formatAuthResult(outcome));
+        process.exitCode = mcpAuth.authExitCode(outcome);
+        return;
+      }
       if (action !== "list" || argsLeft.length > 1) {
-        fail("mcp list [--json] [--provider <name>] [--repo <slug|path>] [--scan <dir>]... [--no-probe]");
+        fail("mcp list [--json] [--provider <name>] [--repo <slug|path>] [--scan <dir>]... [--no-probe]\n       mcp auth [--expired-only] [--provider <name>] [--repo <slug|path>] [--scan <dir>]... [--dry-run]");
       }
       const result = mcp.inventoryMcpServers({
         providers: providers.length ? providers : undefined,
