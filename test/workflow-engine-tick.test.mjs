@@ -2048,6 +2048,86 @@ test("run.confine names the role whose profile the implementer's turn replaced (
   assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).permissions.deny, implementer.deny);
 });
 
+// A binding whose last turn ended needs-user waits for the maintainer: a later maintainer comment wakes it.
+const TURN_START = "2026-12-06T09:00:00Z";
+const TURN_END = "2026-12-06T10:00:00Z";
+const LATER = "2026-12-06T11:00:00Z";
+const human = (at, extra = {}) => ({ at, body: "Use option A.", login: "alice", bot: false, ...extra });
+function askedFixture(t, { outcome = "needs-user", ...patch } = {}) {
+  const { dir, engine } = setup(t, { issues: [issue(12, ["Blocked"])], prs: [bare(55, 12)] });
+  implementers.bindAgent(dir, 12, { agent: { kind: "paseo", agentId: "a1" }, provider: "claude", model: "sonnet", worktree: null, pr: 55 }, "start", engine.now());
+  implementers.editBinding(dir, 12, (b) => ({ ...b, ...patch, history: [...b.history, { at: TURN_START, what: "turn", run: "r1", kind: "implement", head: null }, { at: TURN_END, what: "turn.end", run: "r1", outcome }] }));
+  const snap = (items, pr = {}) => ({ issues: [{ ...issue(12, ["Blocked"]), items }], prs: [{ ...bare(55, 12), ...pr }] });
+  return { dir, engine, snap };
+}
+
+test("stallReplies: a maintainer comment after a needs-user turn end wakes the binding, on the issue, the PR or a PR review (#569)", async (t) => {
+  const { stallReplies } = await import("../workflow/lib/engine/stall-lift.mjs");
+  for (const [where, snapOf] of [
+    ["issue", (snap) => snap([human(LATER)])],
+    ["PR comment", (snap) => snap([], { comments: [human(LATER)] })],
+    ["PR review", (snap) => snap([], { reviewItems: [human(LATER, { body: "", approved: false })] })],
+  ]) {
+    const { dir, engine, snap } = askedFixture(t);
+    const out = stallReplies(engine, snapOf(snap));
+    assert.deepEqual(out, [{ issue: 12, pr: 55, at: LATER }], where);
+    const [event] = implementers.readBinding(dir, 12).inbox;
+    assert.equal(event.key, `reply:12@${LATER}`, where);
+    assert.equal(event.source, "maintainer", where);
+    assert.equal(event.kind, "revise", where);
+    // Nothing repeats while the event waits.
+    assert.deepEqual(stallReplies(engine, snapOf(snap)), [], where);
+  }
+});
+
+test("stallReplies: a reply made while the turn ran, before its end was routed, still wakes the binding", async (t) => {
+  const { stallReplies } = await import("../workflow/lib/engine/stall-lift.mjs");
+  const during = "2026-12-06T09:30:00Z";
+  const { engine, snap } = askedFixture(t);
+  assert.deepEqual(stallReplies(engine, snap([human(during)])), [{ issue: 12, pr: 55, at: during }]);
+});
+
+test("stallReplies: no event for an earlier comment, a bot or agent comment, a paused binding or another outcome (#569)", async (t) => {
+  const { stallReplies } = await import("../workflow/lib/engine/stall-lift.mjs");
+  const none = (label, items, opts) => {
+    const { dir, engine, snap } = askedFixture(t, opts);
+    assert.deepEqual(stallReplies(engine, snap(items)), [], label);
+    assert.equal(implementers.readBinding(dir, 12).inbox.length, 0, label);
+  };
+  none("before the turn start", [human("2026-12-06T08:00:00Z")]);
+  none("a bot", [human(LATER, { bot: true })]);
+  none("an agent-prefixed comment", [human(LATER, { body: "[claude] done" })]);
+  none("a stranger", [human(LATER, { login: "mallory" })]);
+  none("paused", [human(LATER)], { paused: { by: "alice", at: TURN_END, reason: "hold" } });
+  none("awaiting-approval", [human(LATER)], { outcome: "awaiting-approval" });
+});
+
+test("tick: a reply on a Blocked issue after a needs-user turn starts exactly one implementer turn (#569)", async (t) => {
+  const blocked = issue(12, ["PendingPick"]);
+  const { dir, mem, engine, advance } = setup(t, { issues: [blocked], prs: [bare(55, 12)] });
+  const build = engine.launcher.build;
+  engine.launcher.build = (...args) => ({ ...build(...args), worktreeKey: "issue-12" });
+  enqueueJobs(dir, [{ role: "implementer", issue: 12, phase: "implement" }], engine.now());
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "needs-user", next: "maintainer", needs: "review" }), new Date(engine.now()).toISOString());
+  await tick(engine);
+  assert.equal(implementers.readBinding(dir, 12).inbox.length, 0);
+  // The issue is Blocked with the implementer's question; the maintainer answers a second later.
+  advance(1000);
+  const at = new Date(engine.now()).toISOString();
+  blocked.labels = [{ name: "Blocked" }];
+  blocked.items.push({ at, body: "<!-- apm:needs-user -->\n[claude] which one?", login: "alice", bot: false });
+  advance(1000);
+  blocked.items.push(human(new Date(engine.now()).toISOString()));
+  const woken = await tick(engine);
+  assert.equal(woken.stallReplies.length, 1);
+  await tick(engine);
+  await tick(engine);
+  const turns = readEvents(dir).filter((e) => e.kind === "implementer.turn" || e.kind === "turn.start");
+  const b = implementers.readBinding(dir, 12);
+  assert.equal(b.counts.turns, 2, `one implement turn plus exactly one for the reply (turn events: ${turns.length})`);
+});
+
 // A stall raised because the bound session could not take a turn lifts itself once it can.
 function recheckFixture(t, status) {
   const { dir, engine } = setup(t, { issues: [issue(13, ["PendingReview"])] });
