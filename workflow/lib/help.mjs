@@ -124,7 +124,7 @@ Setup
                                             put the agent-aware gh/git wrapper first on PATH: --shell configures your
                                             shell profile (and Paseo launcher) for all providers (claude, agy, codex),
                                             staying transparent in human shells; --provider claude also writes
-                                            .claude/settings.local.json
+                                            the provider's local settings file (env.PATH)
   identity run -- <command...>              run any agent CLI with the gh/git wrapper first on PATH and APM_IDENTITY=app
   identity path|token [--optional]          the GitHub App wrapper dir, or a token (identity: app)
   identity check [--json] [--offline]       who agents write to GitHub as: the identity checks of doctor alone;

@@ -119,7 +119,7 @@ export function overseerBrief({ repo, rules = [], decisions = [], pause = null, 
       ? `What the engine sees now (new since your last brief marked *):\n${facts.map((f) => `- ${isNew.has(f.key) ? "* " : ""}${f.text}`).join("\n")}`
       : "The engine sees nothing stuck."] : []),
     ...(facts ? ["Tell the maintainer where things stand: `apm-flow overseer say --now <what runs> --stuck <what is stuck and why> --needs <what they need to do, with the command or button>`, in plain words, no jargon."] : []),
-    "Answer a stalled decision (retry or hold) with its apm-flow decide line in the repository's checkout; the engine applies it. A maintainer-only decision (a model change) you cannot answer: recommend an option with `apm-flow decide recommend <id> <option> --why <text>` and tell the maintainer. When the rules and the facts do not settle one, ask the maintainer and answer with what they say.",
+    "Answer a stalled decision (retry or hold) with its apm-flow decide line in the repository's checkout; the engine applies it. A maintainer-only decision (a model change, or a worker's question, kind ask) you cannot answer: recommend an option with `apm-flow decide recommend <id> <option> --why <text>` and tell the maintainer. When the rules and the facts do not settle one, ask the maintainer and answer with what they say.",
   ].join("\n\n");
 }
 

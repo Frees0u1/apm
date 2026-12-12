@@ -126,6 +126,7 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
     id: d.id, kind: d.kind, question: d.question, facts: d.facts ?? null, options: d.options, ref: d.ref, run: d.run, at: d.at,
     agentId: d.run ? runs.find((r) => r.run === d.run)?.backend?.agentId ?? null : null,
     maintainerOnly: Boolean(d.maintainerOnly), recommendation: d.recommendation ?? null,
+    context: { role: d.context?.role ?? null },
   }));
 
   const permissions = pendingPermissions(runs, lock);

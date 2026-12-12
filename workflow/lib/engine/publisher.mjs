@@ -187,6 +187,9 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
         try {
           const i = g.json("api", `repos/{owner}/{repo}/issues/${issue}`);
           if (i?.state === "open" && !(i.labels || []).some((l) => (l.name ?? l) === "Blocked")) {
+            // The state it had before: answering the report's ask card restores it (asks.mjs).
+            out.priorState = STATES.find((s) => labelsOf(i).includes(s)) ?? null;
+            out.engineBlocked = true;
             g.setState(issue, STATES, "Blocked");
             out.state = "Blocked";
             // Mark the Blocked period the engine opened, so the audit's quota restore can tell it from a
