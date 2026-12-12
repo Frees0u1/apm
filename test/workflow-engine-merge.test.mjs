@@ -536,6 +536,32 @@ test("merge queue: a PR with partial snapshot comments whose items were not read
   assert.equal(mergeQueue(engine, snapOf([prOf({ complete: false, comments: [], statusCheckRollup: [{ name: "t", status: "COMPLETED", conclusion: "FAILURE" }] })])).prs[0].stage, "held");
 });
 
+test("merge queue: an unstarted reviewer or verifier names admit's refusal, with 'resumes by itself' only for a quota or timed pause (#543)", (t) => {
+  const { dir, engine } = engineFor(t, fakeGh());
+  const entry = (extra) => mergeQueue(engine, snapOf([prOf({ reviewItems: [], ...extra })])).prs[0];
+  const queued = (job, reasons, selfClearing) => fs.writeFileSync(path.join(dir, "queue.json"), JSON.stringify({ v: 1, jobs: [{ key: "k", job, at: "2026-12-06T10:00:00Z", reasons, selfClearing }] }));
+  const quota = "no verifier provider available (claude paused (quota: 95% until 2026-12-12T01:29:59Z, by engine))";
+  // No verdict, the verifier job refused for a quota pause.
+  queued({ role: "verifier", pr: 30 }, [quota], true);
+  let e = entry({ comments: [] });
+  assert.deepEqual([e.stage, e.needsYou, e.why], ["waiting", false, `verifier not started: ${quota}; resumes by itself`]);
+  queued({ role: "verifier", pr: 30 }, ["capacity: 3 of 3 verifier slots busy"], false);
+  assert.equal(entry({ comments: [] }).why, "verifier not started: capacity: 3 of 3 verifier slots busy");
+  fs.writeFileSync(path.join(dir, "queue.json"), JSON.stringify({ v: 1, jobs: [] }));
+  assert.equal(entry({ comments: [] }).why, `no verifier verdict on head ${H.slice(0, 12)} yet`);
+  // A reviewer slot with no run (queued) refused for a quota pause: the reviewers hold says so, with no approval hint.
+  fs.mkdirSync(path.join(dir, "reviews"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "reviews", "pr-30.json"), JSON.stringify({ v: 1, pr: 30, planned: 1, sent: false, h0: H, slots: [{ i: 0, status: "queued", run: null }] }));
+  const why = "no reviewer provider available (claude paused (quota: 95% until 2026-12-12T01:29:59Z, by engine))";
+  queued({ role: "reviewer", pr: 30, review: { slot: 0 } }, [why], true);
+  e = entry({ comments: [] });
+  assert.equal(e.why, `reviewer not started: ${why}; resumes by itself`);
+  assert.equal(e.clears, HOLDS.reviewers.clears);
+  assert.doesNotMatch(e.why, /approval/);
+  queued({ role: "reviewer", pr: 30, review: { slot: 0 } }, ["held: PR #30 (x)"], false);
+  assert.match(entry({ comments: [] }).why, /reviewer not started: held: PR #30 \(x\); a maintainer approval of the current head skips them/);
+});
+
 test("the board's copy of the attempt limit (shared/panel.ts, which cannot import the engine) is the engine's", async () => {
   const { MERGE_ATTEMPTS: board } = await import("../shared/panel.ts");
   assert.equal(board, MERGE_ATTEMPTS);
