@@ -28,7 +28,7 @@ import { addEntry, checkMemory, collectProposals, TEMPLATE as MEMORY_TEMPLATE } 
 import * as envelope from "../workflow/lib/report.mjs";
 import * as corrections from "../workflow/lib/corrections.mjs";
 import * as artifacts from "../workflow/lib/artifacts.mjs";
-import { baseVerification, readPrInputs } from "../workflow/lib/prbody.mjs";
+import { readPrInputs } from "../workflow/lib/prbody.mjs";
 import * as mcp from "../workflow/lib/mcp.mjs";
 import * as mcpAuth from "../workflow/lib/mcp-auth.mjs";
 import * as repos from "../workflow/lib/repos.mjs";
@@ -1735,8 +1735,8 @@ async function main() {
       const root = repoRoot();
       let problems;
       try {
-        const { body, files, base } = readPrInputs({ root, gh: makeGh(root), sub, bodyFile: option("--body-file", ""), base: option("--base", ""), usage: `${cmd} <pr> | ${cmd} --body-file <f> [--base <ref>]` });
-        problems = cmd === "artifacts" ? artifacts.missingArtifacts(baseVerification(root, base), files, body) : corrections.checkCorrections(corrections.parseCorrections(body), files, repoCheckNames(root));
+        const { body, files, verification } = readPrInputs({ root, gh: makeGh(root), sub, bodyFile: option("--body-file", ""), base: option("--base", ""), usage: `${cmd} <pr> | ${cmd} --body-file <f> [--base <ref>]`, withEntries: cmd === "artifacts" });
+        problems = cmd === "artifacts" ? artifacts.missingArtifacts(verification, files, body) : corrections.checkCorrections(corrections.parseCorrections(body), files, repoCheckNames(root));
       } catch (e) {
         fail(e.message);
       }
