@@ -1142,6 +1142,10 @@ test("figma-upload: only the presigned bundle upload to blobs.figma.com of a fil
     assert.notEqual(decision(role, upload()).decision, "approve", role);
     assert.notEqual(decision(role, upload(), { unattended: true }).decision, "approve", `${role} unattended`);
   }
+  // A configured `command curl *` allow never settles the line for a role without the rule: the line keeps its decision.
+  for (const role of ["verifier", "reviewer", "planner", "setup", "overseer"]) {
+    assert.notEqual(decision(role, upload(), { rules: [{ match: "command curl *", decision: "allow" }] }).decision, "approve", `${role} with a configured curl allow`);
+  }
   const no = {
     "a lookalike host": upload({ url: "https://blobs.figma.com.evil.io/x" }),
     "userinfo": upload({ url: "https://blobs.figma.com@evil.io/x" }),

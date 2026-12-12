@@ -831,9 +831,10 @@ export function unitsOf(req, ctx) {
       // The whole-line text scans below read the raw line, which does not show the words a brace word expands to.
       const local = !c && !media && !part.braced && !opts.length && ((!!part.xargsOk && !!ctx.worktree && !ctx.leaves) || isLocal(part, withoutWrappers(part.words), ctx));
       const outside = !bad && !!git && !c && !local && !media && !opts.length && outsideRead(withoutWrappers(words), ctx);
-      // The recognized upload: the curl part and its two openssl parts are one unit each, marked for the rule `figma-upload`.
-      // `escapes` stays as computed, so a role without the rule gets today's decision, unattended runs included.
-      return { kind: "command", escapes: !ctx.worktree || escapes(part, ctx), words, cmd: words.join(" "), c, cap: figma ? "write" : c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), envCmds: optionCommands([], part.env), rawScan: opts.includes(UNREADABLE_COMMAND), unsafe: !figma && (bad || !git || opts.length > 0) && !local, figma };
+      // The recognized upload: the curl part and its two openssl parts are one unit each, marked for the rule `figma-upload`
+      // only. cap, unsafe and escapes stay as computed, so no other rule (a configured `command curl *`) and no other role
+      // gets more than today's decision; decide() lets `figma-upload` alone past `unsafe`.
+      return { kind: "command", escapes: !ctx.worktree || escapes(part, ctx), words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), envCmds: optionCommands([], part.env), rawScan: opts.includes(UNREADABLE_COMMAND), unsafe: (bad || !git || opts.length > 0) && !local, figma };
     });
   }
   if (req.kind === "read") {
@@ -887,9 +888,11 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
   const ds = units.map((u) => {
     // A unit the broker could not read safely takes no allowance from a rule, but a deny still holds.
     let r = firstRule(rules, u);
-    if (u.unsafe && r?.decision !== "deny") r = null;
+    // The recognized Figma upload is the one exception, and only for its own rule (it needs the policy's `write` below).
+    const figma = !!u.figma && r?.match === "figma-upload";
+    if (u.unsafe && r?.decision !== "deny" && !figma) r = null;
     // A kit default never allows more than the role's policy (pinning the PR head is the one step a read-only role takes beyond it): a profile that narrows `permissions.policies` still narrows.
-    if (r?.tier === 2 && r.decision === "allow" && u.cap && !u.pin && !r.beyondPolicy && !policy.caps.includes(u.cap)) r = null;
+    if (r?.tier === 2 && r.decision === "allow" && (u.cap || figma) && !u.pin && !r.beyondPolicy && !policy.caps.includes(figma ? "write" : u.cap)) r = null;
     if (r) return { decision: r.decision === "ask" ? "pending" : r.decision === "allow" ? "approve" : "deny", rule: `rule:${r.match}`, cap: u.cap || null, tier: r.tier };
     return { ...judge(u.c, run, policy), tier: 3 };
   });
