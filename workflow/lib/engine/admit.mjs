@@ -4,9 +4,10 @@
 // admit() itself is pure: everything it looks at comes in `ctx`, which gatherAdmitContext() reads from the run
 // registry, the config runtime layer (pauses, holds, deferrals) and the effective config (capacity, providers and
 // models per role). It returns
-//   { ok, provider, model, thinking, permission, reasons[], notes[], paseo, job }
-// where reasons[] lists every gate that refused (all of them, not just the first) and notes[] what the caller should
-// know without refusing (a fallback provider, a thinking level mapped down).
+//   { ok, provider, model, thinking, permission, reasons[], selfClearing, notes[], paseo, job }
+// where reasons[] lists every gate that refused (all of them, not just the first), selfClearing says every one of them
+// clears by itself (a quota refusal, a pause that is the engine's quota pause or has an end time) and notes[] what the
+// caller should know without refusing (a fallback provider, a thinking level mapped down).
 import { ignore } from "../../../shared/ignore.mjs";
 import { hasManualLabel, issueDependencies, issueFromBranch, modelChoice, modelForRole, effortForRole } from "../protocol.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
@@ -47,15 +48,21 @@ export const dependenciesOf = (issue, pattern, self = null) => issueDependencies
 export function admit(job, ctx) {
   const { config } = ctx;
   const reasons = [];
+  // The refusals that clear by themselves: decided from the pause records and the quota status, never from the text.
+  const clearing = [];
+  const refuse = (text, clears = false) => {
+    reasons.push(text);
+    if (clears) clearing.push(text);
+  };
   const notes = [];
   const problems = jobProblems(job);
-  if (problems.length) return { ok: false, provider: null, model: null, thinking: null, permission: null, reasons: problems, notes, paseo: null, job };
+  if (problems.length) return { ok: false, provider: null, model: null, thinking: null, permission: null, reasons: problems, selfClearing: false, notes, paseo: null, job };
   const role = job.role;
   const force = Boolean(job.force);
 
   // 1. A dispatch-wide pause (or no-new-work drain for new issue starts).
-  if (ctx.paused?.all) reasons.push(`paused: ${ctx.paused.all}`);
-  else if (ctx.paused?.noNew && isNewWork(job)) reasons.push(`paused (no new work): ${ctx.paused.noNew}`);
+  if (ctx.paused?.all) refuse(`paused: ${ctx.paused.all}`, Boolean(ctx.paused.clears?.all));
+  else if (ctx.paused?.noNew && isNewWork(job)) refuse(`paused (no new work): ${ctx.paused.noNew}`, Boolean(ctx.paused.clears?.noNew));
 
   // 2. One live run per role and target.
   const ref = refOf({ ref: { issue: job.issue ?? null, pr: job.pr ?? null } });
@@ -104,6 +111,7 @@ export function admit(job, ctx) {
   // the first available in the role's list wins. --force ignores quota, never a pause.
   const allowed = roleProviders(config, role);
   const pauseOf = (t) => ctx.paused?.providers?.[t] ?? ctx.paused?.providers?.[parseTarget(t).provider] ?? null;
+  const pauseClears = (t) => Boolean(ctx.paused?.clears?.providers?.[ctx.paused?.providers?.[t] !== undefined ? t : parseTarget(t).provider]);
   const statusOf = (t) => {
     const status = ctx.providerStatus?.(t, { role, startWork: role === "implementer" && isNewWork(job) });
     return force && !status?.hard ? { available: true } : status ?? { available: true };
@@ -111,17 +119,17 @@ export function admit(job, ctx) {
   let provider = null;
   if (job.provider) {
     if (!allowed.includes(job.provider) && !force && !job.pinned) reasons.push(`provider policy: ${job.provider} is not among ${role}'s providers (${allowed.join(", ")})`);
-    if (pauseOf(job.provider)) reasons.push(`paused: ${job.provider} (${pauseOf(job.provider)})`);
+    if (pauseOf(job.provider)) refuse(`paused: ${job.provider} (${pauseOf(job.provider)})`, pauseClears(job.provider));
     const st = statusOf(job.provider);
-    if (!st.available) reasons.push(`quota: ${job.provider} unavailable (${st.detail})`);
+    if (!st.available) refuse(`quota: ${job.provider} unavailable (${st.detail})`, true);
     provider = job.provider;
   } else {
-    const checked = allowed.map((t) => ({ t, st: pauseOf(t) ? { available: false, detail: `paused (${pauseOf(t)})` } : statusOf(t) }));
+    const checked = allowed.map((t) => ({ t, st: pauseOf(t) ? { available: false, detail: `paused (${pauseOf(t)})`, clears: pauseClears(t) } : { ...statusOf(t), clears: true } }));
     const hit = checked.find((c) => c.st.available);
     if (hit) {
       provider = hit.t;
       if (hit !== checked[0]) notes.push(`fallback to ${hit.t}: ${checked.slice(0, checked.indexOf(hit)).map((c) => `${c.t} ${c.st.detail}`).join("; ")}`);
-    } else reasons.push(`no ${role} provider available (${checked.map((c) => `${c.t} ${c.st.detail}`).join("; ")})`);
+    } else refuse(`no ${role} provider available (${checked.map((c) => `${c.t} ${c.st.detail}`).join("; ")})`, checked.length > 0 && checked.every((c) => c.st.clears));
   }
 
   // 6. Model, thinking and permission for the chosen provider.
@@ -152,14 +160,15 @@ export function admit(job, ctx) {
   // The role's policy (with the profile's override); the mode comes from the policy compiler.
   const rp = rolePolicy(config, role);
   const permission = { policy: rp.policy, caps: rp.caps, mode: modeFor(rp.caps) };
-  return { ok: reasons.length === 0, provider, model: model || null, thinking: thinking || null, permission, reasons, notes, paseo, job: { ...job, phase: job.phase ?? ROLE_PHASE[role] } };
+  return { ok: reasons.length === 0, provider, model: model || null, thinking: thinking || null, permission, reasons, selfClearing: reasons.length > 0 && clearing.length === reasons.length, notes, paseo, job: { ...job, phase: job.phase ?? ROLE_PHASE[role] } };
 }
 
 // The runtime layer as admit() reads it: { paused: {all, providers}, held: [{issue, pr, reason}], deferred: Map issue ->
 // reason }. store is a ConfigStore (null: no runtime entries). A deferral whose label condition is met no longer counts.
 // An unreadable runtime.json refuses everything: a pause written there must never be skipped.
 export function runtimeGates(store, { issue = null } = {}) {
-  const out = { paused: { all: null, noNew: null, providers: {} }, held: [], deferred: new Map() };
+  // paused.clears: for each pause, whether it clears by itself (the engine's quota pause, or one with an end time).
+  const out = { paused: { all: null, noNew: null, providers: {}, clears: { all: false, noNew: false, providers: {} } }, held: [], deferred: new Map() };
   if (!store) return out;
   let entries;
   try {
@@ -169,12 +178,16 @@ export function runtimeGates(store, { issue = null } = {}) {
     return out;
   }
   const why = (e) => `${e.reason || "no reason"}${typeof e.until === "string" ? ` until ${e.until}` : ""}, by ${e.by}`;
+  const clears = (e) => typeof e.until === "string" || (e.by === "engine" && String(e.reason || "").startsWith("quota:"));
   for (const e of entries) {
     if (e.kind === "pause" && !e.provider) {
-      if (e.noNew) out.paused.noNew ??= why(e);
-      else out.paused.all ??= why(e);
+      if (e.noNew) {
+        if (out.paused.noNew === null) [out.paused.noNew, out.paused.clears.noNew] = [why(e), clears(e)];
+      } else if (out.paused.all === null) [out.paused.all, out.paused.clears.all] = [why(e), clears(e)];
     }
-    else if (e.kind === "pause") out.paused.providers[e.provider] ??= why(e);
+    else if (e.kind === "pause") {
+      if (out.paused.providers[e.provider] === undefined) [out.paused.providers[e.provider], out.paused.clears.providers[e.provider]] = [why(e), clears(e)];
+    }
     else if (e.kind === "hold") out.held.push({ issue: e.issue ?? null, pr: e.pr ?? null, reason: why(e) });
     else if (e.kind === "defer") {
       const labels = issue?.number === e.issue ? (issue.labels || []).map((l) => (typeof l === "string" ? l : l?.name)) : [];

@@ -30,6 +30,15 @@ export const ENGINE_FILES = [RUNS, EVENTS, SIGNALS, DECISIONS, SNAPSHOT, ENGINE,
 
 export { readJson, writeJson };
 
+export const readQueue = (dir) => readJson(path.join(dir, QUEUE), { v: 1, jobs: [] }).jobs || [];
+
+// Why a queued job has not started: { reasons, selfClearing } as admit() refused it on the last tick, or null when no
+// such job waits or none was refused yet. slot narrows a reviewer to its slot.
+export function queuedRefusal(dir, { role, pr, slot = null }) {
+  const entry = readQueue(dir).find((e) => e.job?.role === role && e.job?.pr === pr && (slot == null || e.job?.review?.slot === slot));
+  return entry?.reasons?.length ? { reasons: entry.reasons, selfClearing: Boolean(entry.selfClearing) } : null;
+}
+
 export const ensureDir = (dir, sub) => {
   const p = path.join(dir, sub);
   fs.mkdirSync(p, { recursive: true });

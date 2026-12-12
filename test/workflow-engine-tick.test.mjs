@@ -298,6 +298,24 @@ test("tick: health goes to engine.json; a failing step is recorded and the other
   assert.equal(engineStale(null), true);
 });
 
+test("tick: a queued job refused only for a pause with an end time is stored selfClearing; a pause without one is not (#543)", async (t) => {
+  const { dir, engine, advance } = setup(t, { issues: [issue(12, ["PendingReview"])], prs: [bare(30, 12)] });
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-tick-home-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
+  engine.store = store;
+  enqueueJobs(dir, [{ role: "verifier", issue: 12, pr: 30 }], engine.now());
+  const until = new Date(engine.now() + 3_600_000).toISOString();
+  const timed = store.addRuntime({ kind: "pause", reason: "release day", by: "alice", until });
+  await tick(engine);
+  assert.deepEqual(readQueue(dir).map((q) => q.selfClearing), [true]);
+  store.removeRuntime(timed.id, { by: "alice" });
+  store.addRuntime({ kind: "pause", reason: "release day", by: "alice" });
+  advance(30_000);
+  await tick(engine);
+  assert.deepEqual(readQueue(dir).map((q) => q.selfClearing), [false]);
+});
+
 test("tick: a runtime pause, hold or deferral keeps ready work from starting; lifting it starts the work", async (t) => {
   const { dir, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-tick-home-"));

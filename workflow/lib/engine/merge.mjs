@@ -36,7 +36,7 @@ import { enqueue } from "./signals.mjs";
 import { CHECKS_GRACE_MS, ciState, isRateLimitError, readSnapshot } from "./snapshot.mjs";
 import { reviewGate } from "./reviews.mjs";
 import { clearStall, recordStall } from "./stalls.mjs";
-import { appendEvent, locked, readEvents, readJson, writeJson } from "./store.mjs";
+import { appendEvent, locked, queuedRefusal, readEvents, readJson, writeJson } from "./store.mjs";
 
 export const MERGES = "merges.json";
 // Transient failures in a row before the merge is recorded as a stall (it keeps backing off).
@@ -542,6 +542,13 @@ function conflictHold(engine, pr, gateCode) {
   return { code: "conflicting", why: sent ? "conflicting: sync-main sent" : "conflicting" };
 }
 
+// Why a PR has no verdict on its head: a verifier job that waits in the queue says why admit refused it.
+function noVerdictWhy(engine, pr) {
+  const base = `no verifier verdict on head ${short(pr.headRefOid)} yet`;
+  const refusal = queuedRefusal(engine.dir, { role: "verifier", pr: pr.number });
+  return refusal ? `verifier not started: ${refusal.reasons.join("; ")}${refusal.selfClearing ? "; resumes by itself" : ""}` : base;
+}
+
 // For a PR with no maintainer approval of its head: the first other hold, { code, why }, in the order a merge would meet
 // them, or null when the approval is the only thing missing. Reads only the engine's own files and the snapshot.
 function unapprovedHold(engine, pr, { gate, items, now }) {
@@ -562,7 +569,7 @@ function unapprovedHold(engine, pr, { gate, items, now }) {
   if (ci === "red") return { code: "checks-red", why: `checks failed on head ${short(pr.headRefOid)}` };
   if (ci === "pending") return { code: "checks-pending", why: "checks pending" };
   if (ci === "none" && !(now - Date.parse(pr.headSeenAt ?? "") >= CHECKS_GRACE_MS)) return { code: "no-checks", why: `no checks yet on head ${short(pr.headRefOid)}` };
-  if (!verdict) return { code: "no-verdict", why: `no verifier verdict on head ${short(pr.headRefOid)} yet` };
+  if (!verdict) return { code: "no-verdict", why: noVerdictWhy(engine, pr) };
   return null;
 }
 
