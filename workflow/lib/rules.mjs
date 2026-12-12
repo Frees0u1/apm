@@ -343,6 +343,7 @@ const NAMED = {
   "heredoc-write": (u) => u.kind === "command" && !!u.heredoc && /^(?:cat|tee)$/.test(u.words[0]),
   "scratch-media": (u) => u.kind === "command" && !!u.scratch,
   "local-command": (u) => u.kind === "command" && !!u.local,
+  "figma-upload": (u) => u.kind === "command" && !!u.figma,
   install: (u) => u.kind === "command" && u.cap === "install",
   "write worktree": (u) => u.kind === "edit" && !!u.inWorktree,
   "write outside-worktree": (u) => u.kind === "edit" && !u.inWorktree,
@@ -398,7 +399,7 @@ const allow = (...m) => m.map((match) => ({ match, decision: "allow" }));
 const deny = (...m) => m.map((match) => ({ match, decision: "deny" }));
 const READ = ["read-search", "git-read", "gh-read"];
 export const KIT_RULES = {
-  implementer: [...deny(...BAD_FORMS), ...allow(...READ, "write worktree", "scratch-media", "local-command", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree", "read-outside")],
+  implementer: [...deny(...BAD_FORMS), ...allow(...READ, "write worktree", "scratch-media", "figma-upload", "local-command", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree", "read-outside")],
   setup: [...deny(...BAD_FORMS), ...allow(...READ, "write worktree", "scratch-media", "local-command", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
   verifier: [...deny(...BAD_FORMS), ...allow(...READ, "git-pin-head", "scratch-media"), ...deny("write worktree", "write outside-worktree", "git-worktree", "gh-write", "spawn-agent", "read-outside")],
   reviewer: [...deny(...BAD_FORMS), ...allow(...READ), ...deny("write worktree", "write outside-worktree", "git-worktree", "spawn-agent", "read-outside")],
