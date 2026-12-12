@@ -17,6 +17,7 @@ import { allWorkflows, clearWorkflowCache, repoWorkflow } from "./server/workflo
 import { clearFormatCache, repoFormats as formatsOf } from "./server/formats";
 import { loadImages, saveImages } from "./server/images";
 import { createIntake } from "./server/intake";
+import { releaseRequest, sweepRequests, type CleanupDeps } from "./server/request-cleanup";
 import { remoteRepo } from "./server/logic";
 import { createStats, primaryOf, readRepoRegistry, runBundled } from "./server/stats";
 import { createEngineHost, LIVE_SNAPSHOT_MAX_AGE_SEC, runCli, runEngineBroker, runEngineTick } from "./server/engine-host";
@@ -78,7 +79,15 @@ export default function contribute(server: PluginServerContext) {
     },
     now: Date.now,
   });
-  // New request (docs/design.md section 6).
+  // The board's own daemon connection: the high-level api, and the low-level client for the project calls the api lacks.
+  let connection: ReturnType<typeof connectBoard> | null = null;
+  const paseo = async () => connection ??= connectBoard().catch((e) => { connection = null; throw e; });
+  const paseoApi = async () => (await paseo()).api;
+  // New request (docs/design.md section 6): the cleanup of an ended session touches only <cache>/requests/<id>.
+  const cleanup = async () => {
+    const { api, client } = await paseo();
+    return { cache, api, client } satisfies CleanupDeps;
+  };
   const intake = createIntake({
     gh: (args, input) => gh(args, input),
     login: ghWhoami,
@@ -91,10 +100,8 @@ export default function contribute(server: PluginServerContext) {
       await mkdir(dir, { recursive: true });
       return dir;
     },
-    discard: async (id) => {
-      await rm(join(cache, "requests", id), { recursive: true, force: true });
-      await rm(join(cache, "request-images", id), { recursive: true, force: true });
-    },
+    release: async (id) => releaseRequest(await cleanup(), id),
+    sweep: async (live, busy) => sweepRequests(await cleanup(), live, busy),
     saveImages: (id, images) => saveImages(join(cache, "request-images", id), images),
     loadImages: (id) => loadImages(join(cache, "request-images", id)),
     dropImages: (id) => rm(join(cache, "request-images", id), { recursive: true, force: true }),
@@ -105,8 +112,6 @@ export default function contribute(server: PluginServerContext) {
   // The engine (docs/architecture-v2/03 3.5): one per board repository, each tick a child `apm-flow engine tick
   // --paseo`. Finding a repository's checkout needs the Paseo workspaces, through the board's own daemon connection
   // (the server context has no PaseoApi, spike S1).
-  let connection: ReturnType<typeof connectBoard> | null = null;
-  const paseoApi = async () => (await (connection ??= connectBoard().catch((e) => { connection = null; throw e; }))).api;
   let webhookLive = (_repo: string) => false;
   const engines = createEngineHost({
     repos: async () => (await readSettings()).repos,

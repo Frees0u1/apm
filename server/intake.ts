@@ -9,6 +9,7 @@ import {
   type Answer, type IssueCard, type RequestImage, type RequestRow, type Settings, type Workflow,
 } from "../shared/contracts.ts";
 import type { RepoFormats } from "./formats.ts";
+import { createReleases } from "./intake-release.ts";
 
 type Api = Pick<PaseoApi, "agents" | "providers">;
 type Entry = Awaited<ReturnType<PaseoAgentHandle["timeline"]["refetch"]>>["entries"][number];
@@ -24,8 +25,12 @@ export type IntakeDeps = {
   notify(n: Notice): Promise<unknown>;
   // Makes the empty scratch directory for a request and returns its path (~/.cache/apm/requests/<id>).
   scratch(id: string): Promise<string>;
-  // Removes that directory, and the request's images, once the request has left the list.
-  discard?(id: string): Promise<void>;
+  // Ends a request's session for good: archives its Paseo workspaces, deletes its Paseo projects, removes its scratch
+  // directory and images. Returns what could not be removed, with the reason; [] when nothing is left.
+  release?(id: string): Promise<string[]>;
+  // Releases what no live request claims under the requests directory (leftovers of earlier sessions). live: request ids
+  // to keep; busy: directories of agents still running. Returns what is left per id; throws when Paseo cannot be read.
+  sweep?(live: ReadonlySet<string>, busy: string[]): Promise<Map<string, string[]>>;
   // A request's images, kept outside its scratch directory so Retry passes them to the next agent; [] when it has none.
   saveImages(id: string, images: RequestImage[]): Promise<void>;
   loadImages(id: string): Promise<RequestImage[]>;
@@ -80,6 +85,11 @@ export function createIntake(deps: IntakeDeps) {
   let reconciling: Promise<void> | null = null;
   const log = (m: string) => deps.log?.(`[apm requests] ${m}`);
   const iso = () => new Date(deps.now()).toISOString();
+  const releases = createReleases(deps, log, (id, text) => {
+    const row = rows.get(id);
+    if (row) { rows.set(id, { ...row, leftover: text }); publish(); }
+  });
+  const release = releases.release;
 
   function hold(id: string, work: () => Promise<void>): Promise<void> {
     const prev = inflight.get(id) ?? Promise.resolve();
@@ -121,6 +131,7 @@ export function createIntake(deps: IntakeDeps) {
       similar: meta.similar ?? [],
       error: meta.failed ?? meta.fileError ?? meta.reviseError ?? null,
       retry: meta.failed ? "agent" : meta.fileError ? "github" : null,
+      leftover: releases.leftOf(meta.id),
       updatedAt: extra.updatedAt ?? iso(),
     });
     publish();
@@ -296,7 +307,7 @@ export function createIntake(deps: IntakeDeps) {
         delete meta.reviseError;
         await save(h, meta);
         await h.archive().catch((e) => log(`archive: ${(e as Error).message}`));
-        await deps.discard?.(meta.id).catch((e) => log(`discard: ${(e as Error).message}`));
+        await release(meta.id);
         setRow(meta, h.id, { archived: true });
         await note(h, meta, "Draft discarded; nothing was filed.");
         return;
@@ -454,6 +465,7 @@ export function createIntake(deps: IntakeDeps) {
     if (issue.state === "closed" || state !== meta.state) {
       await note(h, meta, `#${meta.filed} is ${issue.state === "closed" ? "closed" : state ? `in ${state}` : "out of its start state"} now; change it on GitHub.`);
       try { await h.archive(); } catch (e) { log(`archive: ${(e as Error).message}`); }
+      await release(meta.id);
       setRow(meta, h.id, { archived: true });
       return;
     }
@@ -524,11 +536,15 @@ export function createIntake(deps: IntakeDeps) {
     const { repos } = await deps.settings();
     const now = deps.now();
     const seen = new Set<string>();
+    // Requests the sweep must leave alone; it runs only when every repository's agents were listed.
+    const keep = new Set<string>();
+    let listed = true;
     for (const repo of repos) {
       let agents: PaseoAgent[];
       try {
         agents = await agentsOf(api, repo);
       } catch (e) {
+        listed = false;
         log(`list ${repo}: ${(e as Error).message}`);
         // Keep what the list showed for this repository until a listing works again.
         for (const r of rows.values()) if (r.repo.toLowerCase() === repo.toLowerCase()) seen.add(r.id);
@@ -550,9 +566,16 @@ export function createIntake(deps: IntakeDeps) {
         if (!active && now - last > REQUEST_TTL_MS) {
           // Filed rows go after a day, and the agent with them.
           if (!agent.archivedAt) await api.agents.ref(agent).archive().catch(() => {});
-          await deps.discard?.(meta.id).catch(() => {});
+          if (!releases.done(meta.id) && !inflight.has(meta.id)) await release(meta.id);
+          if (releases.leftOf(meta.id)) {
+            // Kept on the list, with what is left, until a later reconcile removes it.
+            seen.add(meta.id);
+            if (!inflight.has(meta.id)) setRow(meta, agent.id, { archived: true, updatedAt: agent.updatedAt });
+          }
           continue;
         }
+        // An archived agent keeps its folder only while its request waits for Retry.
+        if (!agent.archivedAt || meta.failed) keep.add(meta.id);
         seen.add(meta.id);
         if (!inflight.has(meta.id)) setRow(meta, agent.id, { archived: !!agent.archivedAt, updatedAt: agent.updatedAt });
         if (inflight.has(meta.id) || meta.failed || meta.closed || agent.archivedAt) continue;
@@ -593,6 +616,7 @@ export function createIntake(deps: IntakeDeps) {
       }
     }
     for (const id of [...rows.keys()]) if (!seen.has(id) && !inflight.has(id)) rows.delete(id);
+    if (listed) await releases.sweep(api, new Set([...keep, ...inflight.keys()]));
     const liveKeys = new Set([...rows.values()].filter((r) => r.number != null).map((r) => issueKey(r.repo, r.number!)));
     for (const key of [...synced.keys()]) {
       if (!liveKeys.has(key)) {
@@ -721,7 +745,7 @@ export function createIntake(deps: IntakeDeps) {
           h = await start(api, meta);
         } catch (e) {
           // No agent holds this request, so nothing would ever remove its images; a resend brings them again.
-          await deps.discard?.(meta.id).catch(() => {});
+          await release(meta.id);
           return refused(e);
         }
         started();
@@ -822,7 +846,7 @@ export function createIntake(deps: IntakeDeps) {
             setRow(meta, h.id, { archived: true });
           }
         }
-        await deps.discard?.(id).catch((e) => log(`discard: ${(e as Error).message}`));
+        await release(id);
       });
     },
 
@@ -877,6 +901,7 @@ export function createIntake(deps: IntakeDeps) {
         meta.closed = true;
         await save(h, meta);
         await h.archive().catch((e) => log(`archive: ${(e as Error).message}`));
+        await release(meta.id);
         setRow(meta, h.id, { archived: true });
       });
       if (refused) throw new Error(refused);

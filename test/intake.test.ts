@@ -30,6 +30,7 @@ class FakeAgent {
     this.metadata = structuredClone(options.metadata as Record<string, unknown>);
     this.labels = options.labels as Record<string, string>;
   }
+  get cwd() { return this.options.cwd as string; }
   get meta() { return this.metadata[META_KEY] as Record<string, unknown>; }
   async waitForFinish() {
     const w = this.waits.shift() ?? { status: "idle" };
@@ -82,9 +83,10 @@ function setup(opts: { modes?: Record<string, { id: string; colorTier?: string }
         return a;
       },
       ref: (x: string | { id: string }) => agents.get(typeof x === "string" ? x : x.id)!,
-      async list(o: { filter: { labels: Record<string, string> } }) {
-        const want = o.filter.labels[META_KEY];
-        return { entries: [...agents.values()].filter((a) => a.labels[META_KEY] === want).map((agent) => ({ agent })), pageInfo: { hasMore: false, nextCursor: null } };
+      async list(o: { filter: { labels?: Record<string, string>; includeArchived?: boolean } }) {
+        const want = o.filter.labels?.[META_KEY];
+        const hit = [...agents.values()].filter((a) => (want === undefined || a.labels[META_KEY] === want) && (o.filter.includeArchived !== false || !a.archivedAt));
+        return { entries: hit.map((agent) => ({ agent })), pageInfo: { hasMore: false, nextCursor: null } };
       },
     },
     providers: {
@@ -129,6 +131,9 @@ function setup(opts: { modes?: Record<string, { id: string; colorTier?: string }
   };
   let now = Date.parse("2026-12-04T10:00:00Z");
   const discarded: string[] = [];
+  const releaseLeft = new Map<string, string[]>();
+  const sweeps: { live: string[]; busy: string[] }[] = [];
+  const sweepLeft = new Map<string, string[]>();
   const stored = new Map<string, RequestImage[]>();
   const flags = { workflowDown: false };
   const deps: IntakeDeps = {
@@ -138,7 +143,8 @@ function setup(opts: { modes?: Record<string, { id: string; colorTier?: string }
     formats: async () => ({ formats: kitFormats(), source: "kit", error: null }),
     notify: async (n) => { notes.push(n); return { status: "sent" }; },
     scratch: async (id) => `/tmp/apm-requests/${id}`,
-    discard: async (id) => { discarded.push(id); stored.delete(id); },
+    release: async (id) => { discarded.push(id); stored.delete(id); return releaseLeft.get(id) ?? []; },
+    sweep: async (live, busy) => { sweeps.push({ live: [...live], busy }); return sweepLeft; },
     saveImages: async (id, images) => { stored.set(id, images); },
     loadImages: async (id) => stored.get(id) ?? [],
     dropImages: async (id) => { stored.delete(id); },
@@ -148,7 +154,7 @@ function setup(opts: { modes?: Record<string, { id: string; colorTier?: string }
   const intake = createIntake(deps);
   const drain = async () => { while (intake.inflight.size) await Promise.all([...intake.inflight.values()]); };
   const paseo = api as never;
-  return { intake, paseo, agents, created, calls, notes, issues, drain, discarded, stored, flags, tick: (ms: number) => { now += ms; } };
+  return { intake, paseo, agents, created, calls, notes, issues, drain, discarded, releaseLeft, sweeps, sweepLeft, stored, flags, tick: (ms: number) => { now += ms; } };
 }
 
 const ID = "req-0001-abcd";
@@ -767,4 +773,73 @@ test("revise: a discard that arrives before the regenerated turn is read stands"
   const [row] = s.intake.rows();
   assert.equal(row.status, "closed");
   assert.equal(posts(s.calls).length, 0);
+});
+
+/* ---------- Cleanup at the end of a session ---------- */
+
+test("cleanup: a filed request keeps its workspace and folder through the day; Undo, a moved-out issue and the age-out release it", async () => {
+  const s = await filed();
+  await s.intake.reconcile(s.paseo);
+  assert.deepEqual(s.discarded, [], "a filed request within its day keeps its session");
+  // The issue left its start state: the agent is archived and the session released.
+  s.issues.get(240)!.labels = [{ name: "Working" }];
+  s.agent.entries = [say("t2", answer({ action: "update" }))];
+  await s.intake.onTurn(s.paseo, turn(s.agent, "t2"));
+  assert.ok(s.agent.archivedAt);
+  assert.deepEqual(s.discarded, [ID]);
+  // Undo releases too.
+  const u = await filed();
+  await u.intake.undo(u.paseo, ID);
+  assert.deepEqual(u.discarded, [ID]);
+  // The age-out releases once, not on every reconcile.
+  const t = await filed();
+  t.tick(REQUEST_TTL_MS * 2);
+  t.agent.updatedAt = new Date(0).toISOString();
+  await t.intake.reconcile(t.paseo);
+  await t.intake.reconcile(t.paseo);
+  assert.deepEqual(t.discarded, [ID]);
+});
+
+test("cleanup: a failed request waiting for Retry keeps its folder; Retry starts in it", async () => {
+  const s = setup({ script: (a) => { a.entries = [say("t1", "not json")]; } });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+  await s.drain();
+  assert.equal(s.intake.rows()[0].status, "failed");
+  await s.intake.reconcile(s.paseo);
+  assert.deepEqual(s.discarded, []);
+  assert.deepEqual(s.sweeps.at(-1)!.live, [ID], "the sweep keeps it");
+  await s.intake.retry(s.paseo, ID);
+  assert.equal(s.created.length, 2);
+  assert.equal(s.created[1].options.cwd, s.created[0].options.cwd);
+  assert.deepEqual(s.discarded, []);
+});
+
+test("cleanup: a release that fails shows what is left, keeps the row past the day and clears once it works", async () => {
+  const s = await filed();
+  s.releaseLeft.set(ID, ["Paseo project /c/requests/x not deleted: refused"]);
+  await s.intake.undo(s.paseo, ID);
+  assert.match(s.intake.rows()[0].leftover!, /not deleted: refused/);
+  s.tick(REQUEST_TTL_MS * 2);
+  s.agent.updatedAt = new Date(0).toISOString();
+  await s.intake.reconcile(s.paseo);
+  assert.equal(s.intake.rows().length, 1, "stays listed while something is left");
+  assert.match(s.intake.rows()[0].leftover!, /refused/);
+  s.releaseLeft.clear();
+  await s.intake.reconcile(s.paseo);
+  assert.equal(s.intake.rows().length, 0);
+});
+
+test("cleanup: the reconcile sweeps what no request claims, at most every five minutes, keeping running agents' requests", async () => {
+  const s = await filed();
+  // The first contact already swept once, before the agent existed.
+  const before = s.sweeps.length;
+  await s.intake.reconcile(s.paseo);
+  assert.equal(s.sweeps.length, before, "not again within five minutes");
+  s.tick(5 * 60_000);
+  s.sweepLeft.set(ID, ["Paseo workspace /c/requests/x not archived: busy"]);
+  await s.intake.reconcile(s.paseo);
+  assert.equal(s.sweeps.length, before + 1);
+  assert.deepEqual(s.sweeps.at(-1)!.live, [ID]);
+  assert.deepEqual(s.sweeps.at(-1)!.busy, [s.agent.options.cwd]);
+  assert.match(s.intake.rows()[0].leftover!, /not archived: busy/);
 });
