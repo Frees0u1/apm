@@ -165,11 +165,17 @@ export async function findOverseer(engine, backend, now) {
 // Returns how many requests are still pending.
 export async function brokerOverseer(engine, found, backend) {
   const requests = (found.view.requests || []).filter((q) => q?.id);
-  if (found.view.labels?.["apm.role"] !== "overseer" || !requests.length) return found.view.pendingPermissions ?? 0;
+  const listed = Array.isArray(found.view.requests);
+  if (found.view.labels?.["apm.role"] !== "overseer" || (!requests.length && !listed)) return found.view.pendingPermissions ?? 0;
   const now = engine.now();
   const agentId = found.handle.agentId;
   const lock = readOverseer(engine.dir);
   const seen = lock?.permissions?.agentId === agentId ? { ...lock.permissions.seen } : {};
+  // A pending request the agent no longer lists was answered in Paseo itself, or its turn was cancelled: drop it.
+  const ids = new Set(requests.map((q) => q.id));
+  const gone = Object.keys(seen).filter((id) => seen[id] === "pending" && !ids.has(id));
+  if (!requests.length && !gone.length) return found.view.pendingPermissions ?? 0;
+  for (const id of gone) delete seen[id];
   // The provider the agent runs on (after a fallback it is not the configured one); unknown reads its requests by every adapter's tool names.
   const running = lock?.agent?.agentId === agentId ? lock.agent.provider ?? null : null;
   const provider = running || engine.config.overseer?.provider || overseerChoice(engine.config).provider;
@@ -184,6 +190,8 @@ export async function brokerOverseer(engine, found, backend) {
     if (!again || d.response) appendEvent(engine.dir, { kind: "permission", run: null, role: "overseer", provider, agentId, request: q.id, decision: d.decision, rule: d.rule, subject: d.subject, ...(again ? { again: true } : {}) }, now);
     if (again && !d.response) {
       left++;
+      // Dedupe keeps an existing signal; one the expiry dropped meanwhile comes back.
+      enqueue(engine.dir, { key: permissionKey("overseer", q.id), kind: "permission", text: `the overseer asks to run \`${d.subject}\` (${d.rule}); approve once or always`, ref: null }, now);
       continue;
     }
     if (d.response) {
@@ -200,7 +208,9 @@ export async function brokerOverseer(engine, found, backend) {
       enqueue(engine.dir, { key: permissionKey("overseer", q.id), kind: "permission", text: `the overseer asks to run \`${d.subject}\` (${d.rule}); approve once or always`, ref: null }, now);
     }
   }
-  editOverseer(engine.dir, (cur) => ({ ...(cur || {}), permissions: { agentId, seen, asks: { ...(lock?.permissions?.agentId === agentId ? lock.permissions.asks : {}), ...asks } } }), now);
+  const kept = lock?.permissions?.agentId === agentId ? { ...lock.permissions.asks } : {};
+  for (const id of gone) delete kept[id];
+  editOverseer(engine.dir, (cur) => ({ ...(cur || {}), permissions: { agentId, seen, asks: { ...kept, ...asks } } }), now);
   return left;
 }
 

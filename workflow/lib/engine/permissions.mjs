@@ -137,6 +137,8 @@ export async function brokerRequests(engine, r, agent, backend) {
         }
       }
       left++;
+      // Dedupe keeps an existing signal; one the expiry dropped meanwhile comes back.
+      enqueue(engine.dir, { key: permissionKey(r.run, q.id), kind: "permission", text: `${label(r)} asks to run \`${again.subject}\` (${again.rule}); approve once or always`, ref: r.ref }, engine.now());
       continue;
     }
     if (prior) continue; // answered on an earlier tick; the agent has not dropped it yet
