@@ -21,13 +21,16 @@ try {
   execFileSync("tar", ["-x", "-C", refDir], { input: tar });
   fs.symlinkSync(path.join(root, "node_modules"), path.join(refDir, "node_modules"));
 
-  fs.rmSync(out, { recursive: true, force: true });
+  // Remove only what this script writes, never --out itself (it may be the root or hold the ref directory).
+  for (const f of ["base", "tree", "policy.diff"]) fs.rmSync(path.join(out, f), { recursive: true, force: true });
   for (const [side, dir] of [["base", refDir], ["tree", root]]) {
     fs.mkdirSync(path.join(out, side), { recursive: true });
     for (const provider of COMPILED_PROVIDERS) {
       // Exit 1 means the compile reported problems; the output is still the policy. Any other failure (a provider the base does
       // not know, a crash) is recorded as text so the diff shows it instead of the run stopping.
       const r = spawnSync(process.execPath, [path.join(dir, "bin/apm-flow.mjs"), "permissions", "policy", "--json", "--provider", provider, "--cwd", root], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 });
+      // The tree must compile: an error there is a failure of the change (or the checkout), never an artifact.
+      if (side === "tree" && !r.stdout.trim()) throw new Error(`the tree's permissions policy for ${provider} failed: ${(r.stderr || String(r.error ?? `exit ${r.status}`)).trim()}`);
       const text = r.stdout.trim() ? r.stdout : `${JSON.stringify({ error: (r.stderr || String(r.error ?? `exit ${r.status}`)).trim() }, null, 2)}\n`;
       fs.writeFileSync(path.join(out, side, `${provider}.json`), text.endsWith("\n") ? text : `${text}\n`);
     }
