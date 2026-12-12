@@ -169,7 +169,9 @@ const readableIn = (file, p, ctx) => (ctx.readOnly || []).some((d) => {
 const readable = (p, ctx, { readOnly = true } = {}) => {
   const own = ownProjectDir(ctx);
   // The maintainer's `permissions.readable` directories are read-only like ctx.readOnly: a NODE_PATH may not load from them.
-  const dirs = [ctx.worktree, ctx.repo, ctx.state, own, ...(ctx.kit || []), ...(readOnly ? (ctx.readable || []).flatMap((r) => r.dirs) : [])].filter(Boolean);
+  // The state directory is also readable by its real path (engine.dir may be a symlink). ctx.worktrees (the overseer's
+  // recorded run worktrees) are read-only: never a NODE_PATH source, and no write is in-tree through them.
+  const dirs = [ctx.worktree, ctx.repo, ctx.state, ctx.state && ctx.realpath?.(ctx.state), own, ...(ctx.kit || []), ...(readOnly ? [...(ctx.worktrees || []), ...(ctx.readable || []).flatMap((r) => r.dirs)] : [])].filter(Boolean);
   if (!dirs.length && !(readOnly && ctx.readOnly?.length)) return false;
   if (expands(p)) return false;
   // `~` and `~/x` are the home directory (ctx.home), as the shell expands them; `~user` is not.

@@ -17,7 +17,7 @@ The APM engine is deterministic code. Every tick it reads GitHub once, starts wo
 
 You never start a worker as your own subagent, post a report, edit code, read diffs, transcripts or logs, or set state or verdict labels by hand. When a result looks doubtful, the verifier judges it, not you. Run each command as its own shell call: chained commands are what permission checks refuse.
 
-You work from `apm-flow` commands and the board snapshot, never from scripts over the state directory. `node -e`, `python3 -c`, `bash -c`, a heredoc write and `echo $?` are denied for you by the broker. Reading the state directory stays allowed, but do not: no `grep`, `cat` or `require` over `runs/`, `decisions/` or `events.jsonl`; ask with a command:
+You work from `apm-flow` commands and the board snapshot, never from scripts over the state directory. `node -e`, `python3 -c`, `bash -c`, a heredoc write and `echo $?` are denied for you by the broker. Reading the state directory (by its real path too) and the worktrees of the runs the engine recorded stays allowed, but `apm-flow engine runs`, `asks` and `status` are the first choice: do not `grep`, `cat` or `require` over `runs/`, `decisions/` or `events.jsonl` when a command answers; ask with a command:
 
 | You want | Run |
 |---|---|
