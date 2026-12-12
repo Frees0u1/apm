@@ -173,6 +173,18 @@ test("cli: engine status, runs, signals and ack read the registry; engine tick w
   assert.match(listed.stdout, /^v5 {2}#5 PR #9 verifier lost · codex · agent abcdef12 · attempt 1 · .* · backend gone/);
   assert.match(run("engine", "runs", "--state", "lost,failed").stdout, /^v5 /);
   assert.match(run("engine", "runs", "--state", "running").stdout, /no runs/);
+  // The panel prints compact JSON; --rows pages the runs the panel leaves out (a lost run is the panel's, not a page row).
+  const panelOut = run("engine", "panel", "--json").stdout;
+  assert.equal(panelOut.trim().split("\n").length, 1);
+  assert.deepEqual(JSON.parse(panelOut).runs.map((r) => r.run), ["v5"]);
+  assert.deepEqual(JSON.parse(run("engine", "runs", "--all", "--since", "24h", "--limit", "50", "--json", "--rows").stdout), { runs: [], more: 0, cursor: null });
+  assert.equal(JSON.parse(run("engine", "runs", "--json").stdout)[0].run, "v5", "without the new flags the output keeps its shape");
+  // --rows reads every run, with or without --all: an ended run is a row and a valid cursor.
+  runs.createRun(dir, runs.newRun({ issue: 6, role: "verifier", pr: 10, run: "v6" }));
+  runs.transition(dir, "v6", "cancelled");
+  assert.deepEqual(JSON.parse(run("engine", "runs", "--rows", "--json").stdout).runs.map((r) => r.run), ["v6"]);
+  assert.equal(run("engine", "runs", "--rows", "--before", "v6").status, 0);
+  assert.equal(run("engine", "runs", "--rows", "--limit", "x").status, 1);
   const badState = run("engine", "runs", "--state", "nope");
   assert.equal(badState.status, 1);
   assert.match(badState.stderr, /unknown run state nope; valid: queued, .*cancelled/);

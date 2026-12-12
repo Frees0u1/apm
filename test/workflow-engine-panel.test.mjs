@@ -14,7 +14,8 @@ import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { USAGE, usageProviderStatus } from "../workflow/lib/engine/quota.mjs";
 import { answerPermission, brokerRequests } from "../workflow/lib/engine/permissions.mjs";
 import { allSignals, permissionKey } from "../workflow/lib/engine/signals.mjs";
-import { createRun, newRun, readRun, transition, updateRun } from "../workflow/lib/engine/runs.mjs";
+import { createRun, listRuns, newRun, readRun, transition, updateRun } from "../workflow/lib/engine/runs.mjs";
+import { runRows } from "../workflow/lib/engine/reads.mjs";
 import { formatPromotion, recentPromotions } from "../workflow/lib/engine/cli.mjs";
 import { appendEvent, readEvents, writeJson } from "../workflow/lib/engine/store.mjs";
 import { readQueue } from "../workflow/lib/engine/tick.mjs";
@@ -408,4 +409,79 @@ test("panel: mergeQueue is the record plus the PRs merged in the last 15 minutes
   assert.equal(q.snapshotAt, new Date(T0 - 5000).toISOString());
   assert.deepEqual(q.prs.map((e) => e.pr), [30]);
   assert.deepEqual(q.merged.map((m) => [m.pr, m.issue]), [[28, 10]]);
+});
+
+// Finished runs (cancelled) admitted i seconds before T0: f0 is the newest.
+function finishedRuns(dir, n) {
+  for (let i = 0; i < n; i++) {
+    const at = T0 - i * 1000;
+    createRun(dir, newRun({ repo: "acme/widgets", role: "verifier", pr: 1000 + i, run: `f${i}` }, at), at);
+    transition(dir, `f${i}`, "cancelled", {}, at);
+  }
+}
+// A run that is lost (needs attention) or live, admitted at `at`.
+function startedRun(dir, run, at, to) {
+  createRun(dir, newRun({ repo: "acme/widgets", role: "implementer", issue: Number(run.replace(/\D/g, "")) || 1, run }, at), at);
+  transition(dir, run, "starting", {}, at);
+  if (to) transition(dir, run, to, to === "running" ? { backend: { kind: "memory", agentId: `agent-${run}` } } : {}, at);
+}
+
+test("panel: the runs list holds the live and attention runs and the newest 50 others, with the window's size and the rest (#656)", (t) => {
+  const { dir, store, config } = setup(t);
+  finishedRuns(dir, 500);
+  for (let i = 1; i <= 3; i++) startedRun(dir, `live${i}`, T0 - 400_000, "running");
+  for (let i = 1; i <= 2; i++) startedRun(dir, `lost${i}`, T0 - 400_000, "lost");
+  const p = panelState({ config, dir, store, now: T0 + 1000 });
+  assert.deepEqual(p.runs.filter((r) => r.run.startsWith("f")).map((r) => r.run), Array.from({ length: 50 }, (_, i) => `f${i}`));
+  assert.equal(p.runs.length, 55);
+  assert.equal(p.runs.filter((r) => r.state === "running").length, 3);
+  assert.equal(p.runs.filter((r) => r.state === "lost").length, 2);
+  assert.equal(p.runsTotal, 505);
+  assert.equal(p.runsMore, 450);
+  assert.equal(p.runsCursor, "f49");
+});
+
+test("panel: a live run and an attention run older than every finished run stay in the runs list (#656)", (t) => {
+  const { dir, store, config } = setup(t);
+  finishedRuns(dir, 80);
+  startedRun(dir, "oldlive", T0 - 20 * 3600_000, "running");
+  startedRun(dir, "oldlost", T0 - 20 * 3600_000, "lost");
+  const p = panelState({ config, dir, store, now: T0 + 1000 });
+  assert.ok(p.runs.some((r) => r.run === "oldlive"));
+  assert.ok(p.runs.some((r) => r.run === "oldlost"));
+  assert.equal(p.runsMore, 30);
+});
+
+test("panel: a finished run older than 24 h is outside the window and not counted (#656)", (t) => {
+  const { dir, store, config } = setup(t);
+  finishedRuns(dir, 3);
+  const old = T0 - 30 * 3600_000;
+  createRun(dir, newRun({ repo: "acme/widgets", role: "verifier", pr: 5, run: "ancient" }, old), old);
+  transition(dir, "ancient", "cancelled", {}, old);
+  const p = panelState({ config, dir, store, now: T0 + 1000 });
+  assert.equal(p.runsTotal, 3);
+  assert.equal(p.runsMore, 0);
+  assert.equal(p.runsCursor, null);
+});
+
+test("runs: --rows pages the window's other runs, newest first, from a cursor (#656)", (t) => {
+  const { dir } = setup(t);
+  finishedRuns(dir, 120);
+  startedRun(dir, "live1", T0 - 400_000, "running");
+  const first = runRows(listRuns(dir), { since: "24h", before: "f49", limit: "50", now: T0 + 1000 });
+  assert.deepEqual(first.runs.map((r) => r.run), Array.from({ length: 50 }, (_, i) => `f${50 + i}`));
+  assert.equal(first.more, 20);
+  assert.equal(first.cursor, "f99");
+  const next = runRows(listRuns(dir), { since: "24h", before: first.cursor, limit: "50", now: T0 + 1000 });
+  assert.equal(next.runs.length, 20);
+  assert.equal(next.more, 0);
+  const all = runRows(listRuns(dir), { since: null, before: null, limit: null, now: T0 });
+  assert.equal(all.runs.length, 50);
+  assert.ok(!all.runs.some((r) => r.run === "live1"), "a live run is the panel's, not a page row");
+  // A cursor that went live since the last page still pages on from its place.
+  startedRun(dir, "f60x", T0 - 60_500, "running");
+  assert.equal(runRows(listRuns(dir), { since: "24h", before: "f60x", limit: "50", now: T0 + 1000 }).runs[0].run, "f61");
+  assert.throws(() => runRows(listRuns(dir), { since: "yesterday", before: null, limit: null, now: T0 }), /--since/);
+  assert.throws(() => runRows(listRuns(dir), { since: null, before: "nope", limit: null, now: T0 }), /--before/);
+  assert.throws(() => runRows(listRuns(dir), { since: null, before: null, limit: "0", now: T0 }), /--limit/);
 });
