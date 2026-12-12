@@ -1901,14 +1901,14 @@ test("tick: the merge queue record is written on every path (normal, rate limite
   // Normal pass: the PR waits for its verdict/checks; its entry is there with the snapshot's date.
   const a = setup(t, { issues: [issue(12, ["PendingReview"])], prs: [pr] });
   await tick(a.engine);
-  assert.deepEqual(read(a.dir).prs.map((e) => [e.pr, e.approvedBy]), [[30, "alice"]]);
+  assert.deepEqual([...read(a.dir).prs, ...read(a.dir).holds].map((e) => [e.pr, e.approvedBy]), [[30, "alice"]]);
   assert.equal(read(a.dir).snapshotAt, a.snapshot.at);
   // Rate limited: the merge step is skipped, the record is still written from the snapshot on disk, and says why.
   const b = setup(t, { issues: [issue(12, ["PendingReview"])], prs: [pr] });
   b.engine.github = { refresh: () => { throw new Error("API rate limit exceeded"); } };
   await tick(b.engine);
   assert.match(read(b.dir).paused, /^GitHub rate limited until /);
-  assert.equal(read(b.dir).prs.length, 1);
+  assert.equal(read(b.dir).prs.length + read(b.dir).holds.length, 1);
   // A dry run writes nothing.
   const c = setup(t, { issues: [issue(12, ["PendingReview"])], prs: [pr] });
   c.engine.dryRun = true;

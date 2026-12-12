@@ -142,7 +142,7 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
   const queue = readMergeQueue(dir);
   // The PRs only the maintainer's approval holds back (the merge queue's own stage); without a record, the passed ones.
   // An entry for another head, or an `unknown` one (cut comments), judged nothing: the earlier rule applies to that PR.
-  const entries = new Map((queue?.prs || []).map((e) => [e.pr, e]));
+  const entries = new Map([...(queue?.prs || []), ...(queue?.holds || [])].map((e) => [e.pr, e]));
   const toApprove = (snap?.prs || [])
     .filter((p) => {
       if (p.isDraft) return false;

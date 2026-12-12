@@ -87,7 +87,7 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
 // implementer. A PR without an entry (a draft design, no record yet) keeps the rule without a record.
 export function summarize(s, { queue = null, paused = [] } = {}) {
   const pausedIssues = new Set(paused.map((p) => p.issue));
-  const entries = new Map((queue?.prs || []).map((e) => [e.pr, e]));
+  const entries = new Map([...(queue?.prs || []), ...(queue?.holds || [])].map((e) => [e.pr, e]));
   const yours = (p) => {
     // An entry judges only the head it was written for, and an `unknown` one (cut comments) judged nothing.
     const e = entries.get(p.number);
