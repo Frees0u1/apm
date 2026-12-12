@@ -54,7 +54,7 @@ export function requestDecision(dir, req, now = Date.now()) {
     for (const d of older) writeJson(fileOf(dir, d.id), { ...d, status: "superseded", supersededBy: id, closedAt: at });
     const decision = {
       id, seq, kind: req.kind, key: req.key, target, question: req.question.trim(),
-      facts: { original: req.facts?.original ?? null, proposed: req.facts?.proposed ?? null, quota: req.facts?.quota ?? null },
+      facts: { original: req.facts?.original ?? null, proposed: req.facts?.proposed ?? null, quota: req.facts?.quota ?? null, ...(req.facts?.failure ? { failure: req.facts.failure } : {}) },
       options: options.map((o) => ({ id: o.id, label: o.label, effect: o.effect, ...(o.maintainerOnly ? { maintainerOnly: true } : {}), ...(o.needsNote ? { needsNote: true } : {}) })),
       ref: req.ref ?? null, run: req.run ?? null,
       ...(req.maintainerOnly ? { maintainerOnly: true } : {}),
@@ -69,6 +69,14 @@ export function requestDecision(dir, req, now = Date.now()) {
   });
 }
 
+// facts.failure: { summary, error, run, report }, each part optional: what a failed run left behind.
+export const failureText = (f) => [
+  f.summary ? `report "${f.summary}"` : null,
+  f.error ? `last error "${f.error}"` : null,
+  f.run ? `run ${f.run} (apm-flow engine run ${f.run})` : null,
+  f.report ? `report comment ${f.report}` : null,
+].filter(Boolean).join("; ");
+
 // The brief the engine sends the overseer (and `apm-flow decide list` prints): what happened, the facts, each option
 // with its effect, the overseer's recommendation, and the command.
 export function describeDecision(d) {
@@ -78,11 +86,12 @@ export function describeDecision(d) {
     `proposed model ${f.proposed ?? "-"}`,
     `quota now: ${f.quota ?? "unknown"}`,
   ].join("; ")}.`;
+  const failure = f.failure ? ` What failed: ${failureText(f.failure)}.` : "";
   const options = d.options.map((o) => `${o.id} (${o.label}${o.maintainerOnly && !d.maintainerOnly ? ", maintainer only" : ""}): ${o.effect}`).join(" | ");
   const rec = d.recommendation ? ` The overseer recommends ${d.recommendation.option}: ${d.recommendation.why}.` : "";
   const who = d.maintainerOnly ? " Maintainer only; the overseer may recommend with `apm-flow decide recommend " + d.id + " <option> --why <text>`."
     : d.options.some((o) => o.maintainerOnly) ? " Options marked maintainer only are the maintainer's; the overseer may recommend one with `apm-flow decide recommend " + d.id + " <option> --why <text>`." : "";
-  return `Decision ${d.id} (${d.kind}, ${where(d.ref)}): ${d.question}${facts} Options: ${options}.${rec}${who} Answer with \`apm-flow decide ${d.id} <${d.options.map((o) => o.id).join("|")}> [--note ...]\`.`;
+  return `Decision ${d.id} (${d.kind}, ${where(d.ref)}): ${d.question}${facts}${failure} Options: ${options}.${rec}${who} Answer with \`apm-flow decide ${d.id} <${d.options.map((o) => o.id).join("|")}> [--note ...]\`.`;
 }
 
 const optionOf = (d, option) => {

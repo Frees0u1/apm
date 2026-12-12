@@ -120,6 +120,12 @@ function quotaCaused(run, now) {
   );
 }
 
+// Whether the issue's Blocked came solely from a confirmed quota-wall run (the audit restores it; no card is due).
+export const quotaBlocked = (issueRuns, now = Date.now()) => {
+  const cause = blockCause(issueRuns, now);
+  return Boolean(cause) && quotaCaused(cause, now);
+};
+
 // Restores open Blocked issues whose Blocked transition came solely from a confirmed quota-wall run. `issues`/`prs`
 // let the engine pass its snapshot after a quota probe resumes a run, instead of listing GitHub again.
 export function reconcileQuotaBlockedIssues(config, gh, dir, { dryRun = false, fix = true, now = Date.now(), issues = null, prs = null, runs = null } = {}) {

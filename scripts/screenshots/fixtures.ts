@@ -108,7 +108,18 @@ const apmEvents = {
     pauses: [], overrides: [], openDecisions: 0, counts: { runs: 1, waits: 3 },
   }),
   "apm.inbox": inboxSchema.parse({
-    repo: REPO, decisions: [], permissions: [], error: null,
+    repo: REPO,
+    decisions: [{
+      id: "d-4", kind: "stalled", question: "#98 stalled: the implementer reported failed (run i98).",
+      facts: { original: "claude/sonnet", proposed: "claude/sonnet", quota: "claude available", failure: { summary: "tests would not start", error: "Process exited with code 1", run: "i98", report: "https://github.com/acme/widgets/issues/98#issuecomment-1" } },
+      options: [
+        { id: "retry", label: "Retry the same implementer", effect: "the stall is lifted and the bound session takes the next turn" },
+        { id: "hold", label: "Hold #98", effect: "the engine starts nothing on it until you release it" },
+        { id: "drop", label: "Give up #98", effect: "its runs are cancelled and the issue goes back to Triage", maintainerOnly: true },
+      ],
+      ref: { issue: 98, pr: null }, run: "i98", agentId: null, at, maintainerOnly: false, recommendation: null,
+    }],
+    permissions: [], error: null,
     noVerdict: [{ pr: 66, issue: 660, title: "Change 66", since: ago(10 * minute) }],
     toApprove: [{ pr: 65, title: "Change 65", head: "65a1b2c3d4e5f" }, { pr: 67, title: "Change 67", head: "67a1b2c3d4e5f" }],
     mergeQueue,

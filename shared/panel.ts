@@ -63,7 +63,7 @@ export type RunRow = z.infer<typeof runRowSchema>;
 // made one, is the primary button.
 export const decisionSchema = z.object({
   id: z.string(), kind: z.string(), question: z.string(),
-  facts: z.object({ original: z.string().nullable(), proposed: z.string().nullable(), quota: z.string().nullable() }).nullable(),
+  facts: z.object({ original: z.string().nullable(), proposed: z.string().nullable(), quota: z.string().nullable(), failure: z.object({ summary: z.string().nullable(), error: z.string().nullable(), run: z.string().nullable(), report: z.string().nullable() }).nullish() }).nullable(),
   options: z.array(z.object({ id: z.string(), label: z.string(), effect: z.string(), maintainerOnly: z.boolean().optional() })), ref, run: z.string().nullable(), agentId: z.string().nullable().optional(), at: z.string(),
   maintainerOnly: z.boolean(), recommendation: z.object({ option: z.string(), why: z.string(), by: z.string().nullable(), at: z.string() }).nullable(),
 });

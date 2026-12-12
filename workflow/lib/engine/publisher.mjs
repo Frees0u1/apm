@@ -140,6 +140,15 @@ export async function botGh(config, root = config.root, { token = appToken, make
   return make(root, { env: { ...env, GH_TOKEN: await token(repoSlug(root)) } });
 }
 
+// The html_url in what `gh api -X POST .../comments` printed; null when it printed something else.
+function commentUrl(out) {
+  try {
+    return JSON.parse(out)?.html_url ?? null;
+  } catch {
+    return null;
+  }
+}
+
 // publisher({ config, gh, backends }) -> async (run) -> { published: true, target, comment, verdict, archived }.
 // gh: the gh layer, or an async function returning it (resolved once, on the first report).
 export function makePublisher({ config, gh, backends = {}, store = null }) {
@@ -158,8 +167,9 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
     const out = { published: true, target, comment: null, verdict: null, archived: false };
     if (target) {
       const g = await ghOf();
-      const posted = g.issueItems(target).some((i) => trustedReport(i, config) && extractReport(i.body, { lenient: true }).report?.run === run.run);
-      if (!posted) g.comment(target, body);
+      const posted = g.issueItems(target).find((i) => trustedReport(i, config) && extractReport(i.body, { lenient: true }).report?.run === run.run);
+      // The link a stalled card points at: the comment already there, or the one just posted.
+      out.commentUrl = posted ? posted.url ?? null : commentUrl(g.comment(target, body));
       out.comment = posted ? "already posted" : "posted";
       const issue = run.ref?.issue ?? report.issue;
       if (planned && issue) {
