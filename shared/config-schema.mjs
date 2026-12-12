@@ -125,7 +125,7 @@ export const SCHEMA = obj({
   notify: list(str(), { scope: "policy", default: [] }),
   engine: obj({ intervalSeconds: int({ default: 30, min: 5 }) }, { scope: "policy" }),
   verifier: obj({ timeoutMinutes: num({ default: 20, min: 0, exclusiveMin: true }) }, { scope: "policy" }),
-  overseer: obj({ provider: str(), model: str(), effort: oneOf(EFFORT_LEVELS) }, { scope: "policy" }),
+  overseer: obj({ provider: str(), model: str(), effort: oneOf(EFFORT_LEVELS), mode: oneOf(["on", "recommend", "off"], { default: "on", doc: "on: the overseer answers; recommend: it may only recommend; off: no overseer agent is started or briefed and every decision is the maintainer's" }) }, { scope: "policy" }),
   permissions: obj(
     {
       rules: map(list(obj({ match: str({ min: 1 }), decision: oneOf(RULE_DECISIONS) }, { required: ["match", "decision"] }), { prepend: true }), { keys: RULE_ROLES, default: {}, doc: "ordered rules per role, first match wins; a later layer's rules come first and the kit's defaults last (workflow/spec/permissions.md)" }),
@@ -433,6 +433,11 @@ export const RUNTIME_ENTRY = obj({
   text: str(),
   run: str({ min: 1 }),
   role: str({ min: 1 }),
+  // A stall hold that lifts itself (decide <id> hold --on <signal>): the signal it waits for, the decision that set it
+  // and the stall it retries when it fires.
+  release: obj({ signal: str({ min: 1 }), target: union([int({ min: 1 }), node("null")]), since: str({ min: 1 }) }),
+  decision: str({ min: 1 }),
+  stall: obj({ key: str({ min: 1 }), at: any() }),
 });
 
 // Per-kind required fields, beyond id, kind, at and by.

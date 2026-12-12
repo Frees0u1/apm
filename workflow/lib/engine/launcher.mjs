@@ -13,6 +13,7 @@ import { workspaceTitle } from "./backend.mjs";
 import { outboxRel } from "./delivery.mjs";
 import { handoverRange, readBinding, turnText } from "./implementers.mjs";
 import { readReview, reviewSummary } from "./reviews.mjs";
+import { SIGNALS } from "./subscription.mjs";
 import { readSnapshot } from "./snapshot.mjs";
 import { enqueueJobs, readQueue } from "./tick.mjs";
 import { agentProject } from "./agent-projects.mjs";
@@ -185,7 +186,10 @@ export function codexOutputSchema(job, run) {
     run: job.role === "implementer" ? { type: "string" } : { type: "string", enum: [run] },
     ...(["verifier", "implementer", "reviewer"].includes(job.role) ? { head: nullable("string") } : {}),
     ...(["verifier", "implementer", "planner"].includes(job.role) ? {
-      options: { type: ["array", "null"], items: { type: "object", additionalProperties: false, required: ["id", "label", "does"], properties: { id: { type: "string", enum: OPTION_IDS }, label: { type: "string" }, does: { type: "string" } } } },
+      options: { type: ["array", "null"], items: { type: "object", additionalProperties: false, required: ["id", "label", "does", ...(job.role === "implementer" ? ["subscribe"] : [])], properties: {
+        id: { type: "string", enum: OPTION_IDS }, label: { type: "string" }, does: { type: "string" },
+        ...(job.role === "implementer" ? { subscribe: { type: ["object", "null"], additionalProperties: false, required: ["signal", "target"], properties: { signal: { type: "string", enum: SIGNALS }, target: nullable("integer") } } } : {}),
+      } } },
       recommend: { type: ["string", "null"], enum: [...OPTION_IDS, null] },
     } : {}),
     ...(job.role === "reviewer" ? {
