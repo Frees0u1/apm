@@ -534,3 +534,48 @@ test("a checkout whose run has not recorded its report is neither removed nor a 
   assert.deepEqual(out.map((x) => x.issue), [34]);
   assert.equal(fs.existsSync(c.dir), false);
 });
+
+// A run whose agent the backend no longer has counts as archived; a real failure stays a leftover.
+function goneWorld(t, n, kind, agentId, backend) {
+  const w = world(t, { gh: { closed: [n] } });
+  const rid = w.run(n, "planner", { agentId, workspaceId: `ws-${n}` });
+  runs.updateRun(w.dir, rid, { backend: { ...runs.readRun(w.dir, rid).backend, kind } }, NOW);
+  w.engine.backends = { [kind === "v1" ? "paseo" : kind]: backend };
+  return { w, rid };
+}
+const archivedAt = (w, rid) => runs.readRun(w.dir, rid).archived;
+const missing = async () => { throw new Error("agent not found"); };
+
+test("a run whose agent the backend does not list counts as archived (archive throws, list has no such id)", async (t) => {
+  const { w, rid } = goneWorld(t, 80, "memory", "ghost", { archive: missing, list: async () => [{ handle: { agentId: "other" }, archived: false }] });
+  assert.deepEqual(await archiveAgents(w.engine, { issue: 80 }), [rid]);
+  assert.ok(archivedAt(w, rid));
+  assert.match(runs.readRun(w.dir, rid).archiveNote, /no such agent/);
+});
+
+test("a v1-imported run is looked up in Paseo by its short id: nothing listed counts as archived", async (t) => {
+  const { w, rid } = goneWorld(t, 81, "v1", "50914660", { archive: async () => { throw new Error("must not archive"); }, list: async () => [{ handle: { agentId: "aaaa1111-x" }, archived: false }] });
+  assert.deepEqual(await archiveAgents(w.engine, { issue: 81 }), [rid]);
+  assert.ok(archivedAt(w, rid));
+});
+
+test("a v1-imported run whose agent Paseo still lists gets that agent archived", async (t) => {
+  const calls = [];
+  const { w, rid } = goneWorld(t, 82, "v1", "50914660", { archive: async (h) => calls.push(h.agentId), list: async () => [{ handle: { agentId: "50914660-full" }, archived: false }] });
+  assert.deepEqual(await archiveAgents(w.engine, { issue: 82 }), [rid]);
+  assert.deepEqual(calls, ["50914660-full"]);
+});
+
+test("a real archive failure stays a leftover: the agent exists, the list fails, or no backend serves the kind", async (t) => {
+  const exists = goneWorld(t, 83, "memory", "live", { archive: missing, list: async () => [{ handle: { agentId: "live" }, archived: false }] });
+  assert.deepEqual(await archiveAgents(exists.w.engine, { issue: 83 }), []);
+  assert.equal(archivedAt(exists.w, exists.rid), undefined);
+  const down = goneWorld(t, 84, "memory", "x", { archive: missing, list: async () => { throw new Error("daemon down"); } });
+  assert.deepEqual(await archiveAgents(down.w.engine, { issue: 84 }), []);
+  assert.equal(archivedAt(down.w, down.rid), undefined);
+  const v1down = goneWorld(t, 85, "v1", "5091", { archive: missing, list: async () => { throw new Error("daemon down"); } });
+  assert.deepEqual(await archiveAgents(v1down.w.engine, { issue: 85 }), []);
+  const none = goneWorld(t, 86, "memory", "y", { archive: missing });
+  none.w.engine.backends = {};
+  assert.deepEqual(await archiveAgents(none.w.engine, { issue: 86 }), []);
+});
