@@ -3,9 +3,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createApm, inboxCount, partOf, type ApmDeps } from "../server/apm.ts";
-import { configExplain, profileDiff, startWork, workClose, workPause, workResume } from "../shared/contracts.ts";
+import { configExplain, profileDiff, queuedJobsFor, queuedLine, startWork, workClose, workPause, workResume } from "../shared/contracts.ts";
 import {
-  canCancel, capacityOverride, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, runtimeFeedSchema, runtimeWhat, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
+  canCancel, capacityOverride, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, runsFeedSchema, runtimeFeedSchema, runtimeWhat, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
   decisionSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, mergeMeta, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
@@ -22,7 +22,7 @@ const panel = (over: Partial<Panel> = {}): Panel => ({
   overseer: { id: "o1", host: "mira", since: iso(3600_000), seen: iso(60_000), agentId: "agent-o", online: true },
   preflight: { at: iso(0), failed: [] }, profile: { name: "codebuddy-only", overrides: 2 }, runtime: [], runtimeError: null,
   decisions: [], permissions: [], noVerdict: [], toApprove: [], mergeQueue: null, runs: [run()], attention: 0,
-  capacity: [{ role: "implementer", active: 1, max: 3 }], providers: [{ name: "codebuddy", allowed: true, running: [], pause: null, quota: null }], queue: 0, signals: 0, promotions: [], relays: [], narrative: null, watch: { at: null, digest: null, facts: [] }, models: [], ...over,
+  capacity: [{ role: "implementer", active: 1, max: 3 }], providers: [{ name: "codebuddy", allowed: true, running: [], pause: null, quota: null }], queue: 0, queued: [], signals: 0, promotions: [], relays: [], narrative: null, watch: { at: null, digest: null, facts: [] }, models: [], ...over,
 });
 
 function fakes(over: Partial<ApmDeps> = {}) {
@@ -283,6 +283,31 @@ test("relays: the panel schema keeps them and defaults to none for an older CLI 
   assert.deepEqual(panelSchema.parse(panel({ relays })).relays, relays);
   const { relays: _drop, ...older } = panel();
   assert.deepEqual(panelSchema.parse(older).relays, []);
+});
+
+test("queued jobs: the schema keeps them and defaults to none for an older CLI; cards match by issue or PR and word the line (#251)", () => {
+  const queued = [
+    { role: "implementer", phase: "revise", issue: 246, pr: 246, attempt: 1, at: iso(60_000), reasons: ["capacity: 1 of 1 implementer slots busy"], selfClearing: false },
+    { role: "verifier", phase: null, issue: null, pr: 144, attempt: 1, at: iso(1000), reasons: ["claude paused (quota)"], selfClearing: true },
+    { role: "implementer", phase: "implement", issue: 7, pr: null, attempt: 1, at: null, reasons: [], selfClearing: false },
+  ];
+  assert.deepEqual(panelSchema.parse(panel({ queued })).queued, queued);
+  const { queued: _drop, ...older } = panel();
+  assert.deepEqual(panelSchema.parse(older).queued, []);
+  assert.deepEqual(runsFeedSchema.parse({ repo: "acme/widgets", runs: [], error: null }).queued, []);
+  assert.deepEqual(partOf("acme/widgets", "runs", { panel: panel({ queued }), error: null } as never, null, NOW), { repo: "acme/widgets", runs: [run()], queued, error: null });
+
+  assert.deepEqual(queuedJobsFor(queued, { issue: 246 }).map((j) => j.pr), [246]);
+  assert.deepEqual(queuedJobsFor(queued, { pr: 144 }).map((j) => j.role), ["verifier"]);
+  assert.deepEqual(queuedJobsFor(queued, { issue: 999, pr: 999 }), []);
+  assert.deepEqual(queuedJobsFor(null, { issue: 1 }), []);
+  assert.equal(queuedLine([]), null);
+  assert.deepEqual(queuedLine(queuedJobsFor(queued, { issue: 246 })), { text: "Queued revise · capacity: 1 of 1 implementer slots busy", detail: "Queued revise · capacity: 1 of 1 implementer slots busy" });
+  assert.deepEqual(queuedLine(queuedJobsFor(queued, { pr: 144 })), { text: "Queued verifier · claude paused (quota)", detail: "Queued verifier · claude paused (quota); resumes by itself" });
+  assert.equal(queuedLine(queuedJobsFor(queued, { issue: 7 }))?.text, "Queued implement · waiting for a tick");
+  const two = queuedLine([queued[0], queued[1]]);
+  assert.equal(two?.text, "Queued revise · capacity: 1 of 1 implementer slots busy (+1 more)");
+  assert.equal(two?.detail.split("\n").length, 2);
 });
 
 test("merge queue: the schemas accept every stage, partial and merged, and a panel without the key", () => {

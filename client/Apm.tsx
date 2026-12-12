@@ -10,7 +10,7 @@ import {
   ago, apmView, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, needsAttention,
   MERGE_STAGE, mergeMeta, shortSha, overseerStart, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
   eventText, type RunDetail,
-  runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type Narrative, type ProviderBlock, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry, type WatchFact,
+  runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type Narrative, type ProviderBlock, type QueuedJob, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry, type WatchFact,
 } from "../shared/contracts";
 import { RunningRing } from "./Agents";
 import { Promotions, Relays } from "./ApmFeeds";
@@ -36,13 +36,13 @@ export const useEngineStatus = (repo: string) => useFeed<EngineStatus>(engineSta
 export function useRepoEngineSnapshot(repo: string): RepoEngineSnapshot {
   const status = useEngineStatus(repo);
   const box = useFeed<Inbox>(inbox as never, repo);
-  const runs = useFeed<{ runs: RunRow[]; error: string | null }>(runsFeed as never, repo);
+  const runs = useFeed<{ runs: RunRow[]; queued?: QueuedJob[]; error: string | null }>(runsFeed as never, repo);
   const runtime = useFeed<{ entries: RuntimeEntry[]; error: string | null }>(runtimeFeed as never, repo);
   return {
     status: status.data,
     inbox: box.data,
     inboxError: !box.data && box.state.status === "error" ? msg(box.state.error) : null,
-    runs: runs.data?.runs ?? null,
+    runs: runs.data?.runs ?? null, queued: runs.data?.queued ?? null,
     runtime: runtime.data?.entries ?? null,
   };
 }
