@@ -294,7 +294,7 @@ function closeSetup(t, { prState = "OPEN", failClose = false } = {}) {
   const wt = path.join(repo, ".worktrees", "issue-12");
   git("worktree", "add", "-q", "-b", "agent/issue-12", wt);
   impl.editBinding(s.dir, 12, (b) => Object.assign(b, { worktree: wt }), T0);
-  const gh = { pr: { state: prState }, issue: { state: "open" }, branches: new Set(["agent/issue-12"]), log: [], failClose };
+  const gh = { pr: { state: prState }, issue: { state: "open" }, branches: new Set(["agent/issue-12"]), log: [], comments: {}, failClose };
   const fake = {
     setState: (n, _st, state) => gh.log.push(["state", n, state]),
     comment: (n, body) => gh.log.push(["comment", n, body]),
@@ -303,8 +303,11 @@ function closeSetup(t, { prState = "OPEN", failClose = false } = {}) {
       if (a[0] === "api") return gh.issue;
       throw new Error(`unexpected json ${a.join(" ")}`);
     },
+    issueItems: (n) => (gh.comments[n] ?? []).map((body) => ({ body })),
     gh: (...a) => {
       gh.log.push(a);
+      // `--comment` posts before the close, as GitHub does: a failed close leaves the comment behind.
+      if (a[1] === "close" && a.includes("--comment")) (gh.comments[a[2]] ??= []).push(a[a.indexOf("--comment") + 1]);
       if (a[0] === "pr" && a[1] === "close") {
         if (gh.failClose) throw new Error("HTTP 502");
         gh.pr.state = "CLOSED";
@@ -351,12 +354,29 @@ test("close: a PR that will not close keeps the branch and the request; the next
   s.gh.failClose = false;
   assert.equal((await workStep(s.engine, s.snap))[0].done, true);
   assert.equal(s.gh.log.filter((c) => c[0] === "pr" && c[1] === "close").length, 2, "only the failed attempt and the one that worked");
+  assert.equal(s.gh.comments[30].length, 1, "the comment that landed with the failed close is not posted again");
+  assert.ok(!s.gh.log.filter((c) => c[0] === "pr" && c[1] === "close").at(-1).includes("--comment"));
   assert.deepEqual([...s.gh.branches], []);
   // A third pass over a closed PR and issue closes nothing more.
   const n = s.gh.log.length;
   requestWork(s.dir, { action: "close", issue: 12, by: "alice", reason: "stop" }, T0);
   await workStep(s.engine, s.snap);
   assert.equal(s.gh.log.slice(n).filter((c) => (c[0] === "pr" || c[0] === "issue") && c[1] === "close").length, 0);
+});
+
+test("close: a worktree that cannot be removed keeps the binding, so the next tick still finds it", async (t) => {
+  const s = closeSetup(t);
+  s.git("worktree", "lock", s.wt); // a locked worktree refuses a single --force
+  requestWork(s.dir, { action: "close", issue: 12, by: "alice", reason: "stop" }, T0);
+  const [first] = await workStep(s.engine, s.snap);
+  assert.equal(first.done, false);
+  assert.equal(impl.readBinding(s.dir, 12).worktree, s.wt, "the binding still names the worktree");
+  assert.ok(fs.existsSync(s.wt));
+  assert.ok(pausedEntry(s.store, 12), "the hold stays up");
+  s.git("worktree", "unlock", s.wt);
+  assert.equal((await workStep(s.engine, s.snap))[0].done, true);
+  assert.ok(!fs.existsSync(s.wt));
+  assert.equal(impl.readBinding(s.dir, 12), null);
 });
 
 test("close: a PR that still reads open after the close keeps the branch", async (t) => {

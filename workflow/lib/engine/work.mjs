@@ -188,7 +188,10 @@ async function close(engine, snap, req, { rateLimited }) {
   const gh = await mergerOf(engine);
   const guess = `${config.branchPrefix}${req.issue}`;
   const pr = readPrFacts(gh, entry.pr ?? binding?.pr ?? null, guess);
-  if (pr?.state === "OPEN") gh.gh("pr", "close", String(pr.number), "--comment", `${marker("closed")}\n${why}`);
+  const note = `${marker("closed")}\n${why}`;
+  // The comment is posted with the close; one that landed before a failed close is not posted again.
+  const closeWith = (kind, n, ...extra) => gh.gh(kind, "close", String(n), ...extra, ...(gh.issueItems(n).some((i) => i.body === note) ? [] : ["--comment", note]));
+  if (pr?.state === "OPEN") closeWith("pr", pr.number);
   // The branch goes only once GitHub shows the PR closed: deleting it earlier closes the PR without the comment.
   const branch = pr?.branch ?? guess;
   if (pr?.state === "OPEN") {
@@ -202,16 +205,17 @@ async function close(engine, snap, req, { rateLimited }) {
       if (!/Reference does not exist|Not Found|HTTP 404|HTTP 422/i.test(firstLine(e))) throw e;
     }
   }
-  const spaces = listRuns(dir).filter((x) => x.role === "implementer" && x.ref?.issue === req.issue).map((x) => x.backend?.cwd);
-  await retireBinding(engine, req.issue, pr?.number ?? entry.pr ?? null, why);
+  const spaces = listRuns(dir).filter((x) => x.role === "implementer" && x.ref?.issue === req.issue).map((x) => x.backend?.cwd ?? x.cwd);
+  // The worktree goes before the binding that names it: a removal that fails leaves the path for the retry.
   removeWorktree(config.root, [binding?.worktree, ...spaces]);
   try {
     git(config.root, "branch", "-D", branch);
   } catch (e) {
     ignore("the local branch is already gone or checked out elsewhere", e);
   }
+  await retireBinding(engine, req.issue, pr?.number ?? entry.pr ?? null, why);
   const issue = gh.json("api", `repos/{owner}/{repo}/issues/${req.issue}`);
-  if (issue?.state === "open") gh.gh("issue", "close", String(req.issue), "--reason", "not planned", "--comment", `${marker("closed")}\n${why}`);
+  if (issue?.state === "open") closeWith("issue", req.issue, "--reason", "not planned");
   gh.setState(req.issue, STATES, null);
   if (pr) gh.setState(pr.number, STATES, null);
   for (const s of readStalls(dir).filter((x) => x.issue === req.issue || (pr && x.pr === pr.number))) clearStall(dir, s.key, engine.now(), why);
