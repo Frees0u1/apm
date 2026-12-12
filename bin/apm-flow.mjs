@@ -68,6 +68,7 @@ import { checkpoint, overseerStart } from "../workflow/lib/engine/session.mjs";
 import { readNarrative, readWatch, writeNarrative } from "../workflow/lib/engine/watch.mjs";
 import { preflight as runPreflight } from "../workflow/lib/preflight.mjs";
 import { HELP } from "../workflow/lib/help.mjs";
+import { cleanupOrphans } from "../workflow/lib/orphans.mjs";
 
 const argv = process.argv.slice(2);
 // Flags and options are looked up only before `--`; everything after it is positional.
@@ -116,6 +117,7 @@ const fail = (msg) => {
 const FLAGS = {
   init: { "--maintainer": true, "--force": false, "--propose": false, "--json": false, "--checks": false, "--ci": false },
   doctor: { "--json": false, "--offline": false },
+  cleanup: { "--orphans": false, "--force": false, "--json": false },
   "permissions init": { "--example": false },
   config: { "--json": false, "--sources": false },
   "config get": { "--json": false },
@@ -1127,6 +1129,14 @@ async function main() {
       return process.exit(failures(results).length ? 1 : 0);
     }
 
+    case "cleanup": {
+      if (!flag("--orphans")) fail(`apm-flow cleanup: say what to clean\n${usage("cleanup")}`);
+      const config = loadRepoConfig();
+      const out = cleanupOrphans({ config, dir: stateDir(primaryRoot(config.root)), run: defaultProbe().run, force: flag("--force"), json: flag("--json") });
+      if (!out) fail("apm-flow cleanup --orphans: no engine snapshot to tell which issues are open; start the engine first");
+      console.log(out.text);
+      return process.exit(out.code);
+    }
     case "skills": {
       const provider = option("--provider");
       const scope = option("--scope", "user");
@@ -1625,21 +1635,19 @@ async function main() {
       if (sub === "secret") return console.log(webhook.generateSecret());
       if (sub !== "setup" && sub !== "status") fail(usage(cmd));
       const wgh = webhook.makeWebhookGh(repoRoot());
-      let repoList = options("--repo");
-      if (!repoList.length) repoList = [wgh(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"])];
+      const given = options("--repo");
+      const repoList = given.length ? given : [wgh(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"])];
       const url = option("--url", undefined);
       try {
         if (sub === "setup") {
           const secret = flag("--secret-stdin") ? fs.readFileSync(0, "utf8").trim() : process.env.APM_WEBHOOK_SECRET;
           for (const r of repoList) {
-            const done = webhook.setupHook(wgh, r, { url, secret });
-            for (const a of done.actions) console.log(`${r}: ${a.action} hook ${a.id} (secret written)`);
+            for (const a of webhook.setupHook(wgh, r, { url, secret }).actions) console.log(`${r}: ${a.action} hook ${a.id} (secret written)`);
           }
           return;
         }
-        const asJson = flag("--json");
         const reports = repoList.map((r) => webhook.hookStatus(wgh, r, { url }));
-        console.log(asJson ? JSON.stringify(reports, null, 2) : webhook.formatStatus(reports));
+        console.log(flag("--json") ? JSON.stringify(reports, null, 2) : webhook.formatStatus(reports));
         if (!webhook.statusOk(reports)) process.exit(1);
         return;
       } catch (e) {
@@ -1755,9 +1763,8 @@ async function main() {
         fail(e.message);
       }
       const problems = corrections.checkCorrections(corrections.parseCorrections(body), files, repoCheckNames(root));
-      if (!problems.length) return console.log("ok");
-      console.log(problems.join("\n"));
-      process.exitCode = 1;
+      console.log(problems.length ? problems.join("\n") : "ok");
+      process.exitCode = problems.length ? 1 : 0;
       return;
     }
     case "review": {
@@ -1782,21 +1789,14 @@ async function main() {
       const cwd = path.resolve(option("--cwd", process.cwd()));
       // The rules, the paths and the commands all come from the primary checkout of <dir>'s repository, never from a
       // PR branch's own config, which could widen what its verifier may read.
-      let config;
       try {
-        config = loadConfig(primaryRoot(cwd));
-      } catch (e) {
-        fail(e.message);
-      }
-      try {
-        return console.log(agy.writeRoleSettings(config, role, cwd));
+        return console.log(agy.writeRoleSettings(loadConfig(primaryRoot(cwd)), role, cwd));
       } catch (e) {
         return fail(e.message);
       }
     }
-    case "state": {
+    case "state":
       return console.log(stateDir(repoRoot()));
-    }
     case "stats": {
       const config = loadRepoConfig();
       const by = option("--by", "role");

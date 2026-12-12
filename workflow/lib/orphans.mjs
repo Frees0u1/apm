@@ -1,0 +1,318 @@
+// Orphans: what APM made on this machine and nothing claims any more (spec: workflow/spec/engine.md, "Orphans").
+// `findOrphans` lists them (doctor's `orphans` check, the board's APM panel through the preflight) and `removeOrphans`
+// removes them (`apm-flow cleanup --orphans`). The sources are git (worktrees, local branches), the Paseo CLI (agents,
+// workspaces, projects) and two folders (the detached checkouts of runs, the request scratch directories). Everything
+// runs through an injected `run(cmd, args) -> { ok, out }`, so a test never touches the daemon.
+//
+// An item is APM's when it is on an APM branch (`<branchPrefix><n>`, the legacy `agent-issue-<n>`), a run agent (label
+// `apm.repo`), a request folder, a run checkout, or a workspace or project whose folder is inside APM's roots. It is
+// claimed when an open issue or PR, a run that is not over, or a live request owns it. Anything else of the repository
+// is "not APM's": listed, never removed. Items younger than the grace are skipped (a launch may be racing us).
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { ignore } from "../../shared/ignore.mjs";
+import { checkoutDir, checkoutsDir } from "./engine/checkouts.mjs";
+import { readKept, safeToRemove } from "./engine/cleanup.mjs";
+import { isTerminal, listRuns } from "./engine/runs.mjs";
+import { readSnapshot } from "./engine/snapshot.mjs";
+import { issueFromBranch } from "./protocol.mjs";
+import { repoSlug } from "./state.mjs";
+
+export const ORPHAN_GRACE_MS = 10 * 60_000;
+const LEGACY = /^agent-issue-(\d+)$/;
+const inside = (p, root) => p === root || p.startsWith(root + path.sep);
+const firstLine = (e) => String(e?.message || e).split("\n")[0];
+export const requestsDir = (home = os.homedir()) => path.join(home, ".cache", "apm", "requests");
+
+// A listing the CLI printed as JSON: an array, or an object holding one. null when the call or the parse failed.
+function listing(run, args, keys) {
+  const r = run("paseo", args);
+  if (!r.ok) return null;
+  try {
+    const v = JSON.parse(r.out);
+    if (Array.isArray(v)) return v;
+    for (const k of keys) if (Array.isArray(v?.[k])) return v[k];
+  } catch (e) {
+    ignore("an unreadable Paseo listing is unknown, not empty", e);
+  }
+  return null;
+}
+
+// The real path, also for a path that is gone: its nearest existing parent is resolved (macOS /var -> /private/var).
+const real = (p) => {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    const abs = path.resolve(p);
+    return abs === path.dirname(abs) ? abs : path.join(real(path.dirname(abs)), path.basename(abs));
+  }
+};
+const dirOf = (o) => o?.workspaceDirectory ?? o?.directory ?? o?.path ?? o?.cwd ?? o?.rootPath ?? o?.root ?? null;
+const issueOf = (prefix, branch) => (prefix ? issueFromBranch(prefix, branch) : null) ?? (LEGACY.test(branch) ? Number(LEGACY.exec(branch)[1]) : null);
+
+// What owns things right now, read from the engine's files: { issues, branches, runs, agentIds, workspaceIds, paths }.
+export function readClaims(dir, snap) {
+  const live = listRuns(dir).filter((r) => !isTerminal(r));
+  const claims = {
+    issues: new Set([...(snap?.issues || []).map((i) => i.number), ...live.map((r) => r.ref?.issue)].filter(Boolean)),
+    branches: new Set((snap?.prs || []).map((p) => p.headRefName).filter(Boolean)),
+    runs: new Set(live.map((r) => r.run)),
+    agentIds: new Set(live.map((r) => r.backend?.agentId).filter(Boolean)),
+    workspaceIds: new Set(live.map((r) => r.backend?.workspaceId).filter(Boolean)),
+    paths: new Set(live.map((r) => r.backend?.cwd).filter(Boolean).map(real)),
+  };
+  for (const r of live) claims.paths.add(real(checkoutDir(dir, r.run)));
+  return claims;
+}
+
+export function isClaimed(item, c) {
+  return (item.issue != null && c.issues.has(item.issue)) || (item.branch && c.branches.has(item.branch)) || (item.run && c.runs.has(item.run))
+    || (item.agentId && c.agentIds.has(item.agentId)) || (item.workspaceId && c.workspaceIds.has(item.workspaceId)) || (item.path && c.paths.has(real(item.path)));
+}
+
+const sizeKb = (run, p) => {
+  const r = run("du", ["-sk", p]);
+  const n = r.ok ? Number(/^\d+/.exec(r.out)?.[0]) : NaN;
+  return Number.isFinite(n) ? n : null;
+};
+const mtime = (p) => {
+  try {
+    return fs.statSync(p).mtimeMs;
+  } catch {
+    return null;
+  }
+};
+
+// { orphans, notApm, kept, claims, unavailable }, or null without an engine snapshot (nothing is known about open issues).
+export function findOrphans({ config, dir, run, now = Date.now(), repo = repoSlug(config.root), requests = requestsDir() }) {
+  const snap = readSnapshot(dir);
+  if (!snap) return null;
+  const root = real(config.root);
+  const prefix = config.branchPrefix || "";
+  const claims = readClaims(dir, snap);
+  const checkouts = real(checkoutsDir(dir));
+  const reqRoot = real(requests);
+  const unavailable = [];
+  const orphans = [];
+  const notApm = [];
+  const git = (...args) => run("git", ["-C", config.root, ...args]);
+  const old = (at) => at != null && now - at >= ORPHAN_GRACE_MS;
+  const add = (item, claimed, at) => {
+    if (claimed || !old(at)) return;
+    orphans.push({ ...item, ageMs: Math.max(0, now - at) });
+  };
+  // Folders of APM's items, for the workspaces and projects over them: path -> orphaned?
+  const known = new Map();
+  const apmParents = new Set([real(path.join(root, config.worktreeDir || ".worktrees")), checkouts, reqRoot]);
+
+  // 1. Worktrees: an APM branch or a run checkout is APM's, any other is not.
+  const listed = git("worktree", "list", "--porcelain");
+  const held = new Set();
+  for (const block of (listed.ok ? listed.out : "").split(/\n\s*\n/)) {
+    const wt = /^worktree (.+)$/m.exec(block)?.[1];
+    if (!wt || real(wt) === root) continue;
+    const branch = /^branch refs\/heads\/(.+)$/m.exec(block)?.[1] ?? null;
+    if (branch) held.add(branch);
+    const p = real(wt);
+    const issue = branch ? issueOf(prefix, branch) : null;
+    const gone = /^prunable/m.test(block) || !fs.existsSync(wt);
+    if (issue == null && !inside(p, checkouts)) {
+      notApm.push({ kind: "worktree", path: wt, branch, why: "not on an APM branch and not a run checkout" });
+      continue;
+    }
+    if (issue != null) apmParents.add(path.dirname(p));
+    const item = { kind: "worktree", path: wt, branch, issue, prunable: gone, ...(gone ? {} : { sizeKb: sizeKb(run, wt) }) };
+    const claimed = isClaimed({ issue, branch, path: wt }, claims);
+    known.set(p, !claimed);
+    add(item, claimed, gone ? 0 : mtime(wt) ?? 0);
+  }
+
+  // 2. Local branches on an APM name that no worktree holds.
+  const refs = git("for-each-ref", "--format=%(refname:short)\t%(committerdate:unix)", "refs/heads/");
+  for (const line of (refs.ok ? refs.out : "").split("\n")) {
+    const [branch, unix] = line.split("\t");
+    const issue = branch ? issueOf(prefix, branch) : null;
+    if (issue == null || held.has(branch)) continue;
+    add({ kind: "branch", branch, issue }, isClaimed({ issue, branch }, claims), Number(unix) * 1000);
+  }
+
+  // 3. Folders of run checkouts that git no longer lists, and request scratch folders.
+  const folders = (parent, kind) => {
+    let names = [];
+    try {
+      names = fs.readdirSync(parent);
+    } catch (e) {
+      ignore("no such folder: nothing in it", e);
+    }
+    return names.map((n) => ({ kind, path: path.join(parent, n) }));
+  };
+  const agentsOf = (args) => listing(run, args, ["agents"]);
+  const mine = agentsOf(["ls", "-g", "--background", "--label", `apm.repo=${repo}`, "--json"]);
+  const reqAgents = agentsOf(["ls", "-g", "--background", "--label", `apm.request=${repo}`, "--json"]);
+  let everyone = null;
+  for (const f of folders(checkouts, "folder")) {
+    if (known.has(real(f.path))) continue; // git lists it: the worktree item covers it
+    const claimed = isClaimed({ path: f.path }, claims);
+    known.set(real(f.path), !claimed);
+    add({ ...f, sizeKb: sizeKb(run, f.path) }, claimed, mtime(f.path));
+  }
+  for (const f of folders(reqRoot, "request")) {
+    const here = real(f.path);
+    let claimed = (reqAgents || []).some((a) => a.cwd && real(a.cwd) === here);
+    if (!claimed && mtime(f.path) != null && old(mtime(f.path))) {
+      // Another repository's request agent owns the folder: ask for every agent once.
+      everyone ??= listing(run, ["ls", "-g", "--background", "--json"], ["agents"]);
+      claimed = everyone == null || everyone.some((a) => a.cwd && real(a.cwd) === here);
+    }
+    known.set(here, !claimed);
+    add({ ...f, sizeKb: sizeKb(run, f.path) }, claimed, mtime(f.path));
+  }
+
+  // 4. Run agents (unarchived): a run that is over, or an issue that is no longer open. Request agents are live requests.
+  if (mine == null) unavailable.push("Paseo agents");
+  for (const a of mine || []) {
+    const l = a.labels ?? {};
+    if (!l["apm.run"] && !l["apm.issue"]) continue;
+    const issue = l["apm.issue"] ? Number(l["apm.issue"]) : null;
+    const item = { kind: "agent", agentId: a.id, run: l["apm.run"] ?? null, issue, path: null, title: a.title ?? null, running: a.status === "running" };
+    const claimed = isClaimed(item, claims);
+    add(item, claimed, Date.parse(a.createdAt) || null);
+  }
+
+  // 5. Workspaces and projects inside APM's roots.
+  const scoped = (p) => p && [...apmParents].some((r) => inside(p, r));
+  const over = (kind, rows) => {
+    if (rows == null) {
+      unavailable.push(`Paseo ${kind}s`);
+      return;
+    }
+    for (const w of rows) {
+      const wp = dirOf(w);
+      if (!wp || w.archivedAt || w.archived) continue;
+      const p = real(wp);
+      if (!scoped(p)) continue;
+      const exists = fs.existsSync(wp);
+      const item = { kind, [`${kind}Id`]: w.id, path: wp, ...(kind === "workspace" ? { workspaceId: w.id } : {}), title: w.name ?? w.title ?? null, exists };
+      if (!known.has(p) && exists) {
+        notApm.push({ ...item, why: "its folder is under APM's roots but no APM item" });
+        continue;
+      }
+      // A workspace of a live run is claimed by id; over an orphaned folder or a gone folder it is an orphan.
+      const claimed = isClaimed({ workspaceId: kind === "workspace" ? w.id : null, path: wp }, claims) || (exists && known.get(p) === false);
+      add(item, claimed, (Date.parse(w.createdAt) || mtime(wp)) ?? 0);
+    }
+  };
+  over("workspace", listing(run, ["workspace", "ls", "--background", "--json"], ["workspaces"]));
+  over("project", listing(run, ["project", "ls", "--json"], ["projects"]));
+
+  const kept = Object.entries(readKept(dir)).filter(([n]) => !claims.issues.has(Number(n))).flatMap(([n, items]) => (Array.isArray(items) ? items : []).map((l) => ({ issue: Number(n), ...l })));
+  return { orphans, notApm, kept, claims, unavailable, requests: reqRoot };
+}
+
+const KB = (kb) => (kb == null ? "" : kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`);
+const AGE = (ms) => (ms >= 86_400_000 ? `${Math.floor(ms / 86_400_000)}d` : ms >= 3_600_000 ? `${Math.floor(ms / 3_600_000)}h` : `${Math.floor(ms / 60_000)}m`);
+
+// One line per item: what, where or which id, and size and age.
+export function describeOrphan(o) {
+  const what = o.kind === "agent" ? `agent ${o.agentId}` : o.kind === "branch" ? `branch ${o.branch}` : o.kind === "workspace" ? `workspace ${o.workspaceId}` : o.kind === "project" ? `project ${o.projectId}` : `${o.kind === "worktree" ? "worktree" : o.kind === "request" ? "request folder" : "checkout folder"} ${o.path}`;
+  const path_ = o.path && (o.kind === "workspace" || o.kind === "project") ? ` ${o.path}` : "";
+  const bits = [o.issue ? `#${o.issue}` : null, KB(o.sizeKb) || null, o.ageMs != null ? AGE(o.ageMs) : null, o.kind === "project" || o.kind === "workspace" ? (o.exists ? null : "folder gone") : null].filter(Boolean);
+  return `${what}${path_}${bits.length ? ` (${bits.join(", ")})` : ""}`;
+}
+
+// `apm-flow cleanup --orphans`: find, remove, report. { text, code } (code 1 when something was kept), or null without
+// an engine snapshot.
+export function cleanupOrphans({ config, dir, run, force = false, json = false, ...rest }) {
+  const found = findOrphans({ config, dir, run, ...rest });
+  if (!found) return null;
+  const out = removeOrphans(found, { run, config, dir, force, claims: () => readClaims(dir, readSnapshot(dir)), requests: found.requests });
+  const code = out.kept.length ? 1 : 0;
+  if (json) return { code, text: JSON.stringify({ removed: out.removed, kept: out.kept, notApm: found.notApm, unavailable: found.unavailable }, null, 2) };
+  const lines = [
+    ...out.removed.map((o) => `removed ${describeOrphan(o)}`),
+    ...out.kept.map((k) => `kept    ${describeOrphan(k.item)}: ${k.why}`),
+    ...found.notApm.map((n) => `not APM's, left alone: ${n.kind} ${n.path ?? n.branch} (${n.why})`),
+    ...found.unavailable.map((u) => `could not list ${u}`),
+  ];
+  return { code, text: out.removed.length || out.kept.length ? lines.join("\n") : ["nothing to clean", ...lines].join("\n") };
+}
+
+const ORDER =["agent", "workspace", "worktree", "branch", "folder", "request", "project"];
+
+// Removes what `findOrphans` found. `claims()` re-reads the engine's files; an item that became claimed is skipped.
+// Returns { removed, kept: [{ item, why }] }. Never touches `notApm`.
+export function removeOrphans(found, { run, claims, config, dir, force = false }) {
+  const git = (cwd, ...args) => {
+    const r = run("git", ["-C", cwd, ...args]);
+    if (!r.ok) throw new Error(r.out);
+    return r.out;
+  };
+  const removed = [];
+  const kept = [];
+  const keep = (item, why) => kept.push({ item, why });
+  const roots = [real(checkoutsDir(dir)), real(found.requests ?? requestsDir())];
+  const sorted = [...found.orphans].sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
+  for (const item of sorted) {
+    if (isClaimed(item, claims())) {
+      keep(item, "it became claimed while this ran");
+      continue;
+    }
+    try {
+      if (item.kind === "agent") {
+        if (item.running && !force) {
+          keep(item, "its agent is running (--force stops it)");
+          continue;
+        }
+        if (item.running) run("paseo", ["stop", item.agentId]);
+        const r = run("paseo", ["archive", item.agentId]);
+        if (!r.ok) throw new Error(r.out);
+      } else if (item.kind === "workspace") {
+        const r = run("paseo", ["workspace", "archive", item.workspaceId]);
+        if (!r.ok) throw new Error(r.out);
+      } else if (item.kind === "worktree") {
+        if (item.prunable) {
+          git(config.root, "worktree", "prune");
+        } else {
+          const v = safeToRemove(git, item.path);
+          if (!v.ok && !force) {
+            keep(item, v.reason);
+            continue;
+          }
+          git(config.root, "worktree", "remove", ...(force ? ["--force"] : []), item.path);
+          git(config.root, "worktree", "prune");
+        }
+      } else if (item.kind === "branch") {
+        const v = safeToRemove(git, config.root, () => [], { rev: `refs/heads/${item.branch}`, worktree: false });
+        if (!v.ok && !force) {
+          keep(item, v.reason);
+          continue;
+        }
+        git(config.root, "branch", "-D", item.branch);
+      } else if (item.kind === "folder" || item.kind === "request") {
+        // Only a folder directly inside a root APM owns, and never one git still lists as a worktree.
+        const p = real(item.path);
+        if (!roots.some((r) => path.dirname(p) === r)) {
+          keep(item, "it is outside APM's folders");
+          continue;
+        }
+        if (fs.existsSync(path.join(p, ".git"))) {
+          keep(item, "git still lists it as a worktree");
+          continue;
+        }
+        fs.rmSync(p, { recursive: true, force: true });
+      } else if (item.kind === "project") {
+        if (fs.existsSync(item.path)) {
+          keep(item, "its folder still exists");
+          continue;
+        }
+        const r = run("paseo", ["project", "delete", item.projectId]);
+        if (!r.ok) throw new Error(r.out);
+      }
+      removed.push(item);
+    } catch (e) {
+      keep(item, `it could not be removed (${firstLine(e)})`);
+    }
+  }
+  return { removed, kept };
+}

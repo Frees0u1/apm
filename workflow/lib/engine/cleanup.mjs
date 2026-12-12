@@ -299,13 +299,4 @@ export async function cleanClosedIssues(engine, snap) {
   return out;
 }
 
-// What doctor lists: worktrees and unarchived run agents of issues that are no longer open (per the cached snapshot),
-// and what a finished issue's cleanup left (`kept` of cleanup.json).
-export function leftovers({ worktrees = [], runs = [], openIssues = new Set(), kept = {} }) {
-  const trees = worktrees.filter((t) => !openIssues.has(t.issue));
-  const agents = runs.filter((r) => r.ref?.issue && !openIssues.has(r.ref.issue) && !r.archived && r.backend?.agentId);
-  const left = Object.entries(kept).filter(([n]) => !openIssues.has(Number(n))).flatMap(([n, items]) => (Array.isArray(items) ? items : []).map((l) => ({ issue: Number(n), ...l })));
-  return { trees, agents, left };
-}
-
 export const readKept = (dir) => readState(dir).kept;
