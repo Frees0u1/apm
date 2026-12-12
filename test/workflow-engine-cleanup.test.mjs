@@ -566,6 +566,43 @@ test("a v1-imported run whose agent Paseo still lists gets that agent archived",
   assert.deepEqual(calls, ["50914660-full"]);
 });
 
+test("a v1 short id archives only one safe match: too short, several, running or owned matches stay leftovers", async (t) => {
+  const view = (agentId, status = "idle") => ({ handle: { agentId }, status, archived: false });
+  const calls = [];
+  const archive = async (h) => calls.push(h.agentId);
+  const cases = [
+    [86, "5", [view("5aaaaaaa-1")]],
+    [87, "50914660", [view("50914660-a"), view("50914660-b")]],
+    [88, "50914660", [view("50914660-a", "running")]],
+    [89, "50914660", [view("50914660-a", "initializing")]],
+  ];
+  for (const [n, id, views] of cases) {
+    const c = goneWorld(t, n, "v1", id, { archive, list: async () => views });
+    assert.deepEqual(await archiveAgents(c.w.engine, { issue: n }), [], `issue ${n}`);
+    assert.equal(archivedAt(c.w, c.rid), undefined);
+  }
+  // An agent a run that owns work records by its full id is never archived through a short id.
+  const owned = goneWorld(t, 90, "v1", "50914660", { archive, list: async () => [view("50914660-a")] });
+  const impl = runs.newRun({ repo: "acme/widgets", issue: 90, pr: null, role: "implementer", phase: runs.ROLE_PHASE.implementer, startedBy: { kind: "engine" } }, NOW);
+  impl.state = "running";
+  impl.backend = { kind: "paseo", agentId: "50914660-a" };
+  runs.createRun(owned.w.dir, impl, NOW);
+  await archiveAgents(owned.w.engine, { issue: 90 });
+  assert.equal(archivedAt(owned.w, owned.rid), undefined);
+  assert.deepEqual(calls, []);
+});
+
+test("the gone check lists the repository's agents by label, once for all runs of the issue", async (t) => {
+  const seen = [];
+  const list = async (q) => { seen.push(q); return [{ handle: { agentId: "other" }, archived: false }]; };
+  const w = world(t, { gh: { closed: [91] } });
+  const a = w.run(91, "planner", { agentId: "g1", workspaceId: "ws-a" });
+  const b = w.run(91, "verifier", { agentId: "g2", workspaceId: "ws-b" });
+  w.engine.backends = { memory: { archive: missing, list } };
+  assert.deepEqual((await archiveAgents(w.engine, { issue: 91 })).sort(), [a, b].sort());
+  assert.deepEqual(seen, [{ labels: { "apm.repo": "acme/widgets" } }]);
+});
+
 test("a real archive failure stays a leftover: the agent exists, the list fails, or no backend serves the kind", async (t) => {
   const exists = goneWorld(t, 83, "memory", "live", { archive: missing, list: async () => [{ handle: { agentId: "live" }, archived: false }] });
   assert.deepEqual(await archiveAgents(exists.w.engine, { issue: 83 }), []);
