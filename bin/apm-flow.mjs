@@ -153,7 +153,7 @@ const FLAGS = {
   promote: { "--provider": true },
   hold: { "--reason": true, "--for": true, "--until": true, "--by": true },
   "hold release": { "--by": true },
-  "work pause": { "--reason": true, "--by": true },
+  ...Object.fromEntries(["pause", "close"].map((sub) => [`work ${sub}`, { "--reason": true, "--by": true }])),
   "work resume": { "--by": true },
   "hold ls": { "--json": false },
   "hold list": { "--json": false },

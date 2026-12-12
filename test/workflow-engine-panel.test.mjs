@@ -217,6 +217,21 @@ test("panel: with a merge queue record, toApprove lists only the PRs the maintai
   assert.deepEqual(panelState({ config, dir, store, now: T0 }).toApprove.map((x) => x.pr), [1, 4, 5], "a v1 record still reads");
 });
 
+test("panel: reviewers running, findings not sent or a review fix pending clear by themselves: no Needs you card", (t) => {
+  const { dir, store, config } = setup(t);
+  writeJson(path.join(dir, "snapshot.json"), {
+    v: 1, at: new Date(T0).toISOString(), issues: [],
+    prs: [{ number: 144, title: "Lanes", isDraft: false, headRefName: "x", headRefOid: "b".repeat(40), labels: [{ name: "PendingReview" }], reviewDecision: "", comments: [] }],
+  });
+  fs.mkdirSync(path.join(dir, "reviews"));
+  const review = (sent, status) => writeJson(path.join(dir, "reviews", "pr-144.json"), { v: 1, pr: 144, issue: 12, h0: "b".repeat(40), planned: 1, sent, released: null, slots: [{ i: 0, status, run: "r1" }] });
+  for (const [sent, status] of [[false, "running"], [false, "returned"]]) {
+    review(sent, status);
+    const [held] = panelState({ config, dir, store, now: T0 }).noVerdict;
+    assert.equal(held.selfClearing, true, `${status} sent=${sent}`);
+  }
+});
+
 test("panel: a PR whose verifier job is queued stays listed with the queue reason", (t) => {
   const { dir, store, config } = setup(t);
   writeJson(path.join(dir, "snapshot.json"), {

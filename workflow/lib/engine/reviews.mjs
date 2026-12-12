@@ -96,7 +96,8 @@ export function reviewSummary(rec) {
 
 const SKIP_HINT = "a maintainer approval of the current head skips them";
 
-// What holds the verifier on PR `pr` at the reviewer gate: { why, selfClearing } or null. A queued reviewer that admit()
+// What holds the verifier on PR `pr` at the reviewer gate: { why, selfClearing } or null. Work in progress (reviewers
+// running, findings not sent or not addressed yet) clears by itself: no card for the maintainer. A queued reviewer that admit()
 // refused says so, with admit's own reason; while every open slot waits only on a refusal that clears by itself (a quota
 // pause, a pause with an end time) the text says so and leaves out the approval hint, and selfClearing is true.
 export function reviewHold(dir, pr, issue = null) {
@@ -107,14 +108,14 @@ export function reviewHold(dir, pr, issue = null) {
       const refused = open.map((s) => (s.status === "queued" ? queuedRefusal(dir, { role: "reviewer", pr, slot: s.i }) : null));
       const held = refused.filter(Boolean);
       const selfClearing = held.length === open.length && held.every((r) => r.selfClearing);
-      if (!held.length) return { why: `waiting for ${open.length} of ${rec.planned} reviewer${rec.planned === 1 ? "" : "s"} (${open.map((s) => s.status).join(", ")}); ${SKIP_HINT}`, selfClearing: false };
+      if (!held.length) return { why: `waiting for ${open.length} of ${rec.planned} reviewer${rec.planned === 1 ? "" : "s"} (${open.map((s) => s.status).join(", ")}); ${SKIP_HINT}`, selfClearing: true };
       const reasons = [...new Set(held.map((r) => r.reasons.join("; ")))].join("; ");
       return { why: `reviewer not started: ${reasons}${held.every((r) => r.selfClearing) ? "; resumes by itself" : ""}${selfClearing ? "" : `; ${SKIP_HINT}`}`, selfClearing };
     }
-    if (!rec.sent) return { why: "the reviewers' findings are not sent to the implementer yet", selfClearing: false };
+    if (!rec.sent) return { why: "the reviewers' findings are not sent to the implementer yet", selfClearing: true };
   }
   const b = issue ? readBinding(dir, issue) : null;
-  if (b && (b.inbox.some((e) => e.kind === "review-fix") || b.turn?.kind === "review-fix" || b.turn?.events?.some((e) => e.kind === "review-fix"))) return { why: "the implementer has not addressed the reviewers' findings yet", selfClearing: false };
+  if (b && (b.inbox.some((e) => e.kind === "review-fix") || b.turn?.kind === "review-fix" || b.turn?.events?.some((e) => e.kind === "review-fix"))) return { why: "the implementer has not addressed the reviewers' findings yet", selfClearing: true };
   return null;
 }
 

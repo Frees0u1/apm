@@ -1,6 +1,7 @@
 // Pausing and resuming one piece of work (engine/work.mjs): the hold, the stopped runs, the binding's pause flag, the
 // Blocked state and its comment, admission while paused, and the resume.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -280,4 +281,133 @@ test("status: paused work is listed apart from blocked work, with who, when and 
   const text = formatSummary(sum);
   assert.match(text, /Blocked\s+issue #13/);
   assert.match(text, /Paused work\s+issue #12 \(PR #30\) by alice at 2026-12-12T10:00: wrong direction/);
+});
+
+// close: a real git repository with the issue's linked worktree, and a fake GitHub that remembers what was done.
+function closeSetup(t, { prState = "OPEN", failClose = false } = {}) {
+  const s = setup(t);
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-work-repo-"));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const git = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { cwd: repo, encoding: "utf8" });
+  git("init", "-q", "-b", "main");
+  git("commit", "-q", "--allow-empty", "-m", "init");
+  const wt = path.join(repo, ".worktrees", "issue-12");
+  git("worktree", "add", "-q", "-b", "agent/issue-12", wt);
+  impl.editBinding(s.dir, 12, (b) => Object.assign(b, { worktree: wt }), T0);
+  const gh = { pr: { state: prState }, issue: { state: "open" }, branches: new Set(["agent/issue-12"]), log: [], comments: {}, failClose };
+  const fake = {
+    setState: (n, _st, state) => gh.log.push(["state", n, state]),
+    comment: (n, body) => gh.log.push(["comment", n, body]),
+    json: (...a) => {
+      if (a[0] === "pr" && a[1] === "view") return { state: gh.pr.state, headRefName: "agent/issue-12", isCrossRepository: false };
+      if (a[0] === "api") return gh.issue;
+      throw new Error(`unexpected json ${a.join(" ")}`);
+    },
+    issueItems: (n) => (gh.comments[n] ?? []).map((body) => ({ body })),
+    gh: (...a) => {
+      gh.log.push(a);
+      // `--comment` posts before the close, as GitHub does: a failed close leaves the comment behind.
+      if (a[1] === "close" && a.includes("--comment")) (gh.comments[a[2]] ??= []).push(a[a.indexOf("--comment") + 1]);
+      if (a[0] === "pr" && a[1] === "close") {
+        if (gh.failClose) throw new Error("HTTP 502");
+        gh.pr.state = "CLOSED";
+      } else if (a[0] === "issue" && a[1] === "close") gh.issue.state = "closed";
+      else if (a[0] === "api") gh.branches.delete(a[3].replace(/^.*heads\//, ""));
+    },
+  };
+  const engine = { ...s.engine, config: { ...config, root: repo }, mergeGh: fake };
+  return { ...s, engine, gh, repo, wt, git };
+}
+
+test("close: PR closed with a comment, branch, worktree, binding and hold gone, issue closed as not planned", async (t) => {
+  const s = closeSetup(t);
+  assert.equal(workCommand(s.store, s.dir, { sub: "close", issue: "12", by: "alice", reason: "wrong approach" }).out.includes("close recorded"), true);
+  assert.deepEqual(await workStep(s.engine, s.snap), [{ issue: 12, action: "close", done: true }]);
+  assert.deepEqual(readWorks(s.dir), []);
+  for (const r of [s.impRun, s.verRun]) {
+    assert.equal(readRun(s.dir, r.run).state, "cancelled");
+    assert.equal(s.mem.status(r.handle).archived, true);
+  }
+  assert.deepEqual(s.gh.log.filter((c) => c[0] === "pr" || c[0] === "issue"), [
+    ["pr", "close", "30", "--comment", "<!-- apm:closed -->\nclosed by alice: wrong approach"],
+    ["issue", "close", "12", "--reason", "not planned", "--comment", "<!-- apm:closed -->\nclosed by alice: wrong approach"],
+  ]);
+  assert.deepEqual([...s.gh.branches], [], "the remote branch is deleted");
+  assert.ok(!fs.existsSync(s.wt), "the worktree directory is gone");
+  assert.ok(!s.git("worktree", "list", "--porcelain").includes("issue-12"));
+  assert.ok(!s.git("branch", "--list", "agent/issue-12").trim(), "the local branch is deleted");
+  assert.equal(impl.readBinding(s.dir, 12), null);
+  assert.equal(pausedEntry(s.store, 12), null);
+  assert.ok(s.gh.log.some((c) => c[0] === "state" && c[1] === 12 && c[2] === null));
+  assert.ok(readEvents(s.dir, { kind: "work.close" }).length);
+});
+
+test("close: a PR that will not close keeps the branch and the request; the next tick finishes without a second comment", async (t) => {
+  const s = closeSetup(t, { failClose: true });
+  requestWork(s.dir, { action: "close", issue: 12, by: "alice", reason: "stop" }, T0);
+  const [first] = await workStep(s.engine, s.snap);
+  assert.deepEqual([first.done, first.error], [false, "HTTP 502"]);
+  assert.deepEqual([...s.gh.branches], ["agent/issue-12"], "the branch survives");
+  assert.ok(fs.existsSync(s.wt));
+  assert.equal(readWorks(s.dir)[0].error, "HTTP 502");
+  assert.ok(pausedEntry(s.store, 12), "the hold stays up");
+  s.gh.failClose = false;
+  assert.equal((await workStep(s.engine, s.snap))[0].done, true);
+  assert.equal(s.gh.log.filter((c) => c[0] === "pr" && c[1] === "close").length, 2, "only the failed attempt and the one that worked");
+  assert.equal(s.gh.comments[30].length, 1, "the comment that landed with the failed close is not posted again");
+  assert.ok(!s.gh.log.filter((c) => c[0] === "pr" && c[1] === "close").at(-1).includes("--comment"));
+  assert.deepEqual([...s.gh.branches], []);
+  // A third pass over a closed PR and issue closes nothing more.
+  const n = s.gh.log.length;
+  requestWork(s.dir, { action: "close", issue: 12, by: "alice", reason: "stop" }, T0);
+  await workStep(s.engine, s.snap);
+  assert.equal(s.gh.log.slice(n).filter((c) => (c[0] === "pr" || c[0] === "issue") && c[1] === "close").length, 0);
+});
+
+test("close: a worktree that cannot be removed keeps the binding, so the next tick still finds it", async (t) => {
+  const s = closeSetup(t);
+  s.git("worktree", "lock", s.wt); // a locked worktree refuses a single --force
+  requestWork(s.dir, { action: "close", issue: 12, by: "alice", reason: "stop" }, T0);
+  const [first] = await workStep(s.engine, s.snap);
+  assert.equal(first.done, false);
+  assert.equal(impl.readBinding(s.dir, 12).worktree, s.wt, "the binding still names the worktree");
+  assert.ok(fs.existsSync(s.wt));
+  assert.ok(pausedEntry(s.store, 12), "the hold stays up");
+  s.git("worktree", "unlock", s.wt);
+  assert.equal((await workStep(s.engine, s.snap))[0].done, true);
+  assert.ok(!fs.existsSync(s.wt));
+  assert.equal(impl.readBinding(s.dir, 12), null);
+});
+
+test("close: a PR that still reads open after the close keeps the branch", async (t) => {
+  const s = closeSetup(t);
+  const gh = s.engine.mergeGh.gh;
+  s.engine.mergeGh.gh = (...a) => { if (a[0] === "pr" && a[1] === "close") return; gh(...a); };
+  requestWork(s.dir, { action: "close", issue: 12, by: "alice", reason: "stop" }, T0);
+  const [r] = await workStep(s.engine, s.snap);
+  assert.equal(r.done, false);
+  assert.match(r.error, /still reads open/);
+  assert.deepEqual([...s.gh.branches], ["agent/issue-12"]);
+});
+
+test("close: without a reason it is a usage error and records nothing", (t) => {
+  const s = setup(t);
+  assert.throws(() => workCommand(s.store, s.dir, { sub: "close", issue: "12", by: "alice" }), (e) => e.usage === true);
+  assert.deepEqual(readWorks(s.dir), []);
+});
+
+test("close: works on a paused issue, and on one with no PR and no binding", async (t) => {
+  const s = closeSetup(t);
+  requestWork(s.dir, { action: "pause", issue: 12, by: "alice", reason: "stop" }, T0);
+  await workStep(s.engine, s.snap);
+  requestWork(s.dir, { action: "close", issue: 12, by: "alice", reason: "done with it" }, T0);
+  assert.equal((await workStep(s.engine, s.snap))[0].done, true);
+  assert.equal(pausedEntry(s.store, 12), null);
+  assert.equal(s.gh.issue.state, "closed");
+  // Issue 40: nothing but the issue itself.
+  const bare = { ...s.engine, mergeGh: { ...s.engine.mergeGh, json: (...a) => (a[0] === "pr" ? [] : { state: "open" }) } };
+  const snap = { ...s.snap, issues: [issueObj(40, ["Triage"])], prs: [] };
+  requestWork(s.dir, { action: "close", issue: 40, by: "alice", reason: "not needed" }, T0);
+  assert.equal((await workStep(bare, snap))[0].done, true);
+  assert.ok(s.gh.log.some((c) => c[0] === "issue" && c[2] === "40"));
 });

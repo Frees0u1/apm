@@ -1127,6 +1127,32 @@ test("broker: global node_modules are readable, and data-only env prefixes keep 
   assert.notEqual(run("cd /tmp && NODE_PATH=$PWD/node_modules node x.mjs").decision, "approve");
 });
 
+test("broker: a gh-read substitution settles echo and assignments; a narrow awk is a read (#546)", () => {
+  const d = (cmd, role = "overseer", policy = rolePolicy({}, role)) => decide({ run: { role, provider: "claude" }, policy, request: bash(cmd), ctx });
+  const cap = (cmd) => classify(normalize(bash(cmd), "claude"), ctx)?.cap;
+  const loop = `for p in 514 516 522; do echo "#$p $(gh pr checks $p -R o/r 2>&1 | grep -E '^(check|git-install)' | awk '{print $1"="$2}' | tr '\\n' ' ')"; done`;
+  // AC-1: the overseer's checks loop, and the implementer's.
+  for (const role of ["overseer", "implementer"]) {
+    const r = d(loop, role);
+    assert.equal(r.decision, "approve", role);
+    assert.ok(r.rule, role);
+  }
+  assert.equal(d(`B=$(gh pr view 1 --json title); echo "$B"`).decision, "approve");
+  // AC-2: awk forms that run, write, read a command's output or the environment are not reads; the narrow one is.
+  for (const cmd of [`awk '{system("rm x")}' f`, `awk '{print > "/tmp/x"}' f`, `awk -f prog.awk f`, `awk '{print ENVIRON["GH_TOKEN"]}'`, `awk '{print | "sh"}' f`,
+    `awk 'BEGIN{"date" | getline d}'`, `awk -v x=1 '{print x}' f`, `awk "{print 1}" f`, `awk '{print $1}' /etc/passwd`, `awk '{close("x")}' f`,
+    `awk 'BEGIN{ARGV[1]="/etc/hosts";ARGC=2} {print}'`, `awk 'BEGIN{ARGV[ARGC++]="/etc/hosts"} {print}'`, `gawk '{print SYMTAB["ENVI" "RON"]["GH_TOKEN"]}'`, `gawk '{print PROCINFO["pid"]}'`, `gawk '{@f()}'`,
+    `awk '-f' evil.awk`, `gawk '-fevil.awk'`, `gawk '--exec=evil.awk'`, `gawk '--load=/tmp/x.so'`, `gawk '-e' '{print}'`, `gawk '@include "x.awk"' f`, `gawk '@load "/tmp/x.so"' f`,
+    `awk 'BEGIN{ARGV[1]="/Users/u/.s" "sh/id_rsa"; ARGC=2} 1' README.md`]) assert.notEqual(cap(cmd), "read", cmd);
+  for (const cmd of ["awk -F: '{print $1}' file", "awk -F : '{print $2}' file", "gawk '{print $1}' file"]) assert.equal(cap(cmd), "read", cmd);
+  // AC-3: a gh write inside a substitution leaves the line unsettled.
+  for (const cmd of [`echo "$(gh pr comment 1 -b x)"`, `echo "$(gh api -X POST repos/o/r/issues/1/comments -f body=x)"`, `B=$(gh pr comment 1 -b x); echo "$B"`]) assert.notEqual(d(cmd).decision, "approve", cmd);
+  // AC-4: a gh value never stands for a path or a program word; a policy without gh-read does not settle the loop.
+  for (const cmd of [`cat "$(gh pr view 1 --json body)"`, `cat $(gh pr view 1 --json body)`, `rm $(gh pr view 1 --json body)`, `grep x "$(gh pr view 1 --json body)"`]) assert.notEqual(d(cmd).decision, "approve", cmd);
+  const noGh = { role: "overseer", policy: "overseer", caps: ["read", "state"] };
+  assert.notEqual(d(loop, "overseer", noGh).decision, "approve");
+});
+
 test("figma-upload: only the presigned bundle upload to blobs.figma.com of a file in .apm/tmp is approved, for the implementer", () => {
   const upload = (over = {}) => {
     const o = { url: "https://blobs.figma.com/blobs/us/upload/prod", sum: ".apm/tmp/figma-import.tgz", file: ".apm/tmp/figma-import.tgz", flags: "--fail-with-body --retry 3 --retry-connrefused -X POST", field: "", ...over };

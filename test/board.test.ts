@@ -32,6 +32,17 @@ test("Reviews columns: a PR to review while its implementer runs a turn is being
   for (const c of ["revise", "working", "merge"] as const) assert.equal(columnWhileTurn(c, true), c);
 });
 
+test("Reviews columns: a PR the engine is still preparing (reviewers out, findings unsent, review fix pending) is not a PR to review", async () => {
+  const { enginePreparing } = await import("../server/logic.ts");
+  const done = { planned: 1, sent: true, slots: [{ status: "returned" }] };
+  assert.equal(enginePreparing(null, null), false);
+  assert.equal(enginePreparing({ turn: null, inbox: [] }, done), false);
+  assert.equal(enginePreparing(null, { planned: 2, sent: false, slots: [{ status: "returned" }, { status: "running" }] }), true);
+  assert.equal(enginePreparing(null, { planned: 1, sent: false, slots: [{ status: "returned" }] }), true);
+  assert.equal(enginePreparing({ inbox: [{ kind: "review-fix" }] }, done), true);
+  assert.equal(enginePreparing({ turn: { kind: "review-fix" } }, done), true);
+});
+
 test("Reviews columns: to review by state label and draft, working otherwise, pending merge once approved", () => {
   const r = (login: string, state: string) => ({ author: { login }, state });
   const col = (isDraft: boolean, state: string | null, reviews: { author: { login: string } | null; state: string }[] = [], selfOk = false) =>
