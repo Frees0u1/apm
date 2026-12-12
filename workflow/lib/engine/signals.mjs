@@ -57,6 +57,32 @@ export function ackSignals(dir, keys, { by = null, now = Date.now() } = {}) {
   });
 }
 
+// The key of a permission signal: the run (or "overseer") and the cleaned request id. The queueing code and the expiry
+// check build it here, so a waiting request is always recognised.
+export const permissionKey = (run, id) => `permission:${run}:${String(id ?? "request").replace(/[^\w#@.:+-]/g, "_")}`.slice(0, 200);
+
+export const SIGNAL_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+export const EXPIRING_KINDS = ["run", "permission", "merged", "engine", "decision", "quota"];
+
+// Drops signals of the kinds nobody acks (EXPIRING_KINDS), acked or not, that were queued before `before` (ms), whose
+// key is not in `live` (the tick queued it again) and that are either settled (`settled(signal)`) or older than
+// `maxAgeMs`. Github and ready signals stay with pruneSignals. Returns the dropped keys.
+export function expireSignals(dir, { live = null, before = Date.now(), now = Date.now(), settled = () => false, maxAgeMs = SIGNAL_MAX_AGE_MS } = {}) {
+  return locked(dir, MUTEX, () => {
+    const gone = [];
+    for (const s of allSignals(dir)) {
+      if (!EXPIRING_KINDS.includes(s.kind)) continue;
+      if (!(Date.parse(s.queued ?? s.at) < before)) continue;
+      if (live && live.has(s.key)) continue;
+      const old = now - Date.parse(s.at) > maxAgeMs;
+      if (s.kind === "permission" ? !settled(s) : !(old || settled(s))) continue;
+      fs.rmSync(fileOf(dir, s.key), { force: true });
+      gone.push(s.key);
+    }
+    return gone;
+  });
+}
+
 // Drops acked signals acked before `before` (ms) whose key is not in `live` (GitHub no longer shows it), so the same
 // signal coming back later is new again. `kinds` limits the pruning to those kinds. Returns the dropped keys.
 export function pruneSignals(dir, { live = null, before = Date.now(), kinds = null } = {}) {
