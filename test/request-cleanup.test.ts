@@ -120,7 +120,7 @@ test("sweepRequests: releases requests no one claims, keeps live ones and agents
   const busyDir = await s.request("busy");
   await mkdir(path.join(s.root, "stray-folder"), { recursive: true });
   await mkdir(path.join(s.cache, "request-images", "stray-images"), { recursive: true });
-  const left = await sweepRequests(s.deps, new Set(["live"]), [path.join(busyDir, "nested")]);
+  const left = await sweepRequests(s.deps, (id) => id === "live", [path.join(busyDir, "nested")]);
   assert.equal(left.size, 0);
   assert.deepEqual(s.archived, ["w-orphan"]);
   assert.deepEqual(s.removed, ["p-orphan"]);
@@ -135,8 +135,14 @@ test("sweepRequests: reports a failed release per id and throws when Paseo canno
   const s = await setup();
   await s.request("orphan");
   s.fail.project = true;
-  const left = await sweepRequests(s.deps, new Set());
+  const left = await sweepRequests(s.deps, () => false);
   assert.match(left.get("orphan")![0], /not deleted: daemon refused/);
   s.deps.api.workspaces.list = async () => { throw new Error("no daemon"); };
-  await assert.rejects(sweepRequests(s.deps, new Set()), /no daemon/);
+  await assert.rejects(sweepRequests(s.deps, () => false), /no daemon/);
+  // A request that becomes live while the sweep runs is not taken.
+  s.deps.api.workspaces.list = async () => ({ entries: [], pageInfo: { hasMore: false, nextCursor: null } });
+  s.fail.project = false;
+  await s.request("late");
+  assert.equal((await sweepRequests(s.deps, (id) => id === "late")).size, 0);
+  assert.equal(existsSync(path.join(s.root, "late")), true);
 });

@@ -44,7 +44,7 @@ export function createReleases(deps: Pick<IntakeDeps, "release" | "sweep" | "now
 
     // Releases what no request claims: leftovers of sessions that ended before a restart or a failed cleanup. An agent
     // still running anywhere under the requests directory keeps its request, whichever repository it belongs to.
-    async sweep(api: Pick<PaseoApi, "agents">, keep: ReadonlySet<string>) {
+    async sweep(api: Pick<PaseoApi, "agents">, keep: (id: string) => boolean) {
       if (!deps.sweep || deps.now() - lastSweep < SWEEP_EVERY_MS) return;
       try {
         const busy: string[] = [];

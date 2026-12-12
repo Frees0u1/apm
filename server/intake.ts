@@ -30,7 +30,7 @@ export type IntakeDeps = {
   release?(id: string): Promise<string[]>;
   // Releases what no live request claims under the requests directory (leftovers of earlier sessions). live: request ids
   // to keep; busy: directories of agents still running. Returns what is left per id; throws when Paseo cannot be read.
-  sweep?(live: ReadonlySet<string>, busy: string[]): Promise<Map<string, string[]>>;
+  sweep?(live: (id: string) => boolean, busy: string[]): Promise<Map<string, string[]>>;
   // A request's images, kept outside its scratch directory so Retry passes them to the next agent; [] when it has none.
   saveImages(id: string, images: RequestImage[]): Promise<void>;
   loadImages(id: string): Promise<RequestImage[]>;
@@ -616,7 +616,7 @@ export function createIntake(deps: IntakeDeps) {
       }
     }
     for (const id of [...rows.keys()]) if (!seen.has(id) && !inflight.has(id)) rows.delete(id);
-    if (listed) await releases.sweep(api, new Set([...keep, ...inflight.keys()]));
+    if (listed) await releases.sweep(api, (id) => keep.has(id) || inflight.has(id));
     const liveKeys = new Set([...rows.values()].filter((r) => r.number != null).map((r) => issueKey(r.repo, r.number!)));
     for (const key of [...synced.keys()]) {
       if (!liveKeys.has(key)) {

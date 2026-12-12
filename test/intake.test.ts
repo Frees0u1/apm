@@ -144,7 +144,7 @@ function setup(opts: { modes?: Record<string, { id: string; colorTier?: string }
     notify: async (n) => { notes.push(n); return { status: "sent" }; },
     scratch: async (id) => `/tmp/apm-requests/${id}`,
     release: async (id) => { discarded.push(id); stored.delete(id); return releaseLeft.get(id) ?? []; },
-    sweep: async (live, busy) => { sweeps.push({ live: [...live], busy }); return sweepLeft; },
+    sweep: async (live, busy) => { sweeps.push({ live: ["req-0001-abcd", "stray"].filter(live), busy }); return sweepLeft; },
     saveImages: async (id, images) => { stored.set(id, images); },
     loadImages: async (id) => stored.get(id) ?? [],
     dropImages: async (id) => { stored.delete(id); },

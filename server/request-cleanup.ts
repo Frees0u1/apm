@@ -99,9 +99,10 @@ export async function releaseRequest(d: CleanupDeps, id: string): Promise<string
 // Releases every request under the requests folder (folders, workspaces, projects) and every image folder that no live
 // request claims. `live`: ids kept; `busy`: directories of agents still running, which also keep their request.
 // Returns what is left per id; a request with nothing left is absent. Throws when Paseo cannot be read.
-export async function sweepRequests(d: CleanupDeps, live: ReadonlySet<string>, busy: readonly string[] = []): Promise<Map<string, string[]>> {
+// `live` is asked again just before each release, so a request submitted while the sweep runs is not taken.
+export async function sweepRequests(d: CleanupDeps, live: (id: string) => boolean, busy: readonly string[] = []): Promise<Map<string, string[]>> {
   const root = path.join(d.cache, "requests");
-  const kept = new Set(live);
+  const kept = new Set<string>();
   for (const dir of busy) {
     const id = await requestIdOf(root, dir);
     if (id) kept.add(id);
@@ -114,7 +115,7 @@ export async function sweepRequests(d: CleanupDeps, live: ReadonlySet<string>, b
   }
   const out = new Map<string, string[]>();
   for (const id of ids) {
-    if (kept.has(id)) continue;
+    if (kept.has(id) || live(id)) continue;
     const left = await releaseWith(d, root, id, s, null);
     if (left.length) out.set(id, left);
   }
