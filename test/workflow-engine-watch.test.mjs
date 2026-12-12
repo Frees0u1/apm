@@ -11,6 +11,7 @@ import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import { briefOverseer, OVERSEER_CHECK_MS } from "../workflow/lib/engine/overseer.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
+import { editBinding, postEvent, setWait } from "../workflow/lib/engine/implementers.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { recordStall } from "../workflow/lib/engine/stalls.mjs";
 import { appendEvent } from "../workflow/lib/engine/store.mjs";
@@ -65,6 +66,15 @@ test("watch: stalls, slow turns, unanswered decisions, idle work, red CI without
   assert.deepEqual(kinds("merged").map((f) => f.pr), [41]);
   assert.deepEqual(kinds("ci-red").map((f) => f.pr), [50]);
   assert.deepEqual(reportRates(runs.listRuns(dir), now()).find((r) => r.role === "verifier"), { role: "verifier", provider: "codex", model: "gpt-5", runs: 4, noReport: 2, rate: 0.5 });
+});
+
+test("watch: a PR parked on main-green raises no ci-red fact", (t) => {
+  const { dir, engine, now } = setup(t);
+  postEvent(dir, 12, { key: "s", kind: "implement", source: "engine" }, T0);
+  setWait(dir, 12, { on: "main-green", by: "engine" }, T0);
+  editBinding(dir, 12, (b) => { b.pr = 50; b.inbox = []; return b; }, T0);
+  const snap = { issues: [], prs: [{ number: 50, labels: [], headRefOid: "f".repeat(40), checkState: "FAILURE", statusCheckRollup: [] }] };
+  assert.deepEqual(computeWatch(engine, snap, now()).filter((f) => f.kind === "ci-red"), []);
 });
 
 test("watch: the overseer wakes for a new fact, not for the same facts, and re-checks changed facts every 30 minutes", async (t) => {
