@@ -3,6 +3,7 @@
 // publishes it (publisher.mjs) and routes it by `next` (engine/tick.mjs); no agent posts or records a report.
 import { hasMarker } from "../../shared/markers.mjs";
 import { isTrustedActor, marker } from "./protocol.mjs";
+import { SIGNALS, TARGET_KIND } from "./engine/subscription.mjs";
 
 export const FENCE = "apm-report";
 export const REPORT_MARKER = marker("report");
@@ -62,6 +63,13 @@ export const OPTION_ID = /^[A-F]$/;
 export const OPTIONS_MIN = 2;
 export const OPTIONS_MAX = 6;
 const OPTION_KEYS = ["id", "label", "does"];
+// An implementer's option may also carry `subscribe` { signal, target }: picking it makes the engine register that wait
+// instead of waking the implementer (workflow/spec/report.md).
+const SUBSCRIBE_KEYS = ["signal", "target"];
+export const validSubscribe = (s) => {
+  if (!s || typeof s !== "object" || Array.isArray(s) || Object.keys(s).some((k) => !SUBSCRIBE_KEYS.includes(k)) || !SIGNALS.includes(s.signal)) return false;
+  return TARGET_KIND[s.signal] ? Number.isInteger(s.target) && s.target > 0 : s.target == null;
+};
 const allowsOptions = (r) => OPTION_ROLES.includes(r?.role) && r.status === "needs-user";
 export const RUN_ID = /^[\w.:-]{1,64}$/;
 export const HEAD_STATUSES = ["pass", "fail"];
@@ -91,7 +99,8 @@ export function optionErrors(r) {
     if (!Array.isArray(o) || o.length < OPTIONS_MIN || o.length > OPTIONS_MAX) errors.push(`options is a list of ${OPTIONS_MIN}-${OPTIONS_MAX} { id, label, does }`);
     else
       o.forEach((x, i) => {
-        if (!x || typeof x !== "object" || Array.isArray(x) || OPTION_KEYS.some((k) => !str(x[k])) || Object.keys(x).some((k) => !OPTION_KEYS.includes(k)) || !OPTION_ID.test(x.id)) errors.push(`options[${i}] is { id (A-F), label, does }, all non-empty strings`);
+        if (!x || typeof x !== "object" || Array.isArray(x) || OPTION_KEYS.some((k) => !str(x[k])) || Object.keys(x).some((k) => !OPTION_KEYS.includes(k) && !(k === "subscribe" && r.role === "implementer")) || !OPTION_ID.test(x.id)) errors.push(`options[${i}] is { id (A-F), label, does }, all non-empty strings${r.role === "implementer" ? ", and optionally subscribe" : ""}`);
+        else if ("subscribe" in x && !validSubscribe(x.subscribe)) errors.push(`options[${i}].subscribe is { signal (${SIGNALS.join(", ")}), target }: a positive integer target, none for main-green`);
         else if (ids.includes(x.id)) errors.push(`options[${i}] repeats id ${x.id}`);
         else ids.push(x.id);
       });
@@ -150,7 +159,7 @@ export function completeReport(r) {
   // A null head, focus, findings, options or recommend (Codex's strict schema makes every key required) is none, and so
   // is an empty options list or recommend string, which Codex may send instead of null.
   const set = (k, v) => (v === null || v === undefined || (k === "options" && Array.isArray(v) && !v.length) || (k === "recommend" && v === "") ? {} : { [k]: v });
-  return { v: 1, ...(route ? { next: route.next } : {}), ...rest, ...set("head", head), ...set("focus", focus), ...set("findings", findings), ...set("options", options), ...set("recommend", recommend) };
+  return { v: 1, ...(route ? { next: route.next } : {}), ...rest, ...set("head", head), ...set("focus", focus), ...set("findings", findings), ...set("options", Array.isArray(options) ? options.map((o) => (o && typeof o === "object" && o.subscribe == null ? Object.fromEntries(Object.entries(o).filter(([k]) => k !== "subscribe")) : o)) : options), ...set("recommend", recommend) };
 }
 
 // A valid block to fill in, for `apm-flow report template`. A verifier's pass or fail carries `head`: the given SHA,
@@ -336,7 +345,12 @@ export function reportSchema() {
         type: "array", minItems: OPTIONS_MIN, maxItems: OPTIONS_MAX,
         items: {
           type: "object", additionalProperties: false, required: OPTION_KEYS,
-          properties: { id: { type: "string", pattern: OPTION_ID.source }, label: { type: "string", minLength: 1 }, does: { type: "string", minLength: 1 } },
+          properties: { id: { type: "string", pattern: OPTION_ID.source }, label: { type: "string", minLength: 1 }, does: { type: "string", minLength: 1 },
+            subscribe: {
+              type: "object", additionalProperties: false, required: ["signal"],
+              properties: { signal: { enum: SIGNALS }, target: { anyOf: [{ type: "integer", minimum: 1 }, { type: "null" }] } },
+            },
+          },
         },
       },
       recommend: { type: "string", pattern: OPTION_ID.source },
@@ -345,6 +359,7 @@ export function reportSchema() {
     allOf: ROLES.map((role) => ({
       if: { properties: { role: { const: role } } },
       then: {
+        ...(role === "implementer" ? {} : { properties: { options: { items: { not: { required: ["subscribe"] } } } } }),
         ...(role === "reviewer" ? {} : { not: { anyOf: [{ required: ["head"] }, { required: ["focus"] }, { required: ["findings"] }].slice(HEAD_ROLES.includes(role) ? 1 : 0) } }),
         oneOf: Object.entries(ROUTES[role]).map(([status, r]) => ({
           properties: { status: { const: status }, next: { const: r.next }, needs: status === "needs-user" ? { type: "string", minLength: 1 } : { type: "null" } },

@@ -208,7 +208,9 @@ Work
   engine status [--json]                    engine health, snapshot age, runs by state, queue, signals, decisions
   engine runs [--all] [--state <s,...>] [--json]
                                             the run registry: live runs and those needing attention (--all: every
-                                            run; --state: only runs in those states)
+                                            run; --state: only runs in those states; --rows [--since <ISO|24h>]
+                                            [--before <run>] [--limit <n>]: one page of the runs the panel leaves out;
+                                            ignores --all and --state)
   engine asks [--json]                      pending permission requests of every run and of the overseer
   engine signals [--all] [--json]           pending signals in the durable queue (--all: acked ones too)
   engine panel                              the board's status panel as JSON: health, overseer, preflight, profile,
@@ -265,6 +267,10 @@ Work
   corrections --body-file <f> [--base <ref>]  a check (lint, type, test, doctor, api) or \`none: <reason>\`; exit 1
                                             with the problems listed. The second form reads a draft body from <f>
                                             and the changed files from the local diff against <ref>
+  artifacts <pr>                            list each \`verification\` entry of the base config whose paths match the
+  artifacts --body-file <f> [--base <ref>]  diff and whose \`Verification: <name>\` PR body section is missing or
+                                            empty; exit 1 with the list, \`ok\` otherwise. The second form reads a
+                                            draft body from <f> and the diff against <ref>
   review plan [--base <ref>] [--json]       split the change into review slices, each with a provider and tool
   agy-settings --role <role> [--cwd <dir>]  write the agy permission rules for a role's headless run in <dir>
                                             (default: here): the kit's rules plus .github/apm/agy-settings.json's

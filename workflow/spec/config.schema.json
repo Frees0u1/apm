@@ -115,6 +115,11 @@
       "items": {
         "type": "object",
         "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[a-z0-9][a-z0-9-]*$"
+          },
           "paths": {
             "type": "array",
             "items": {
@@ -133,13 +138,14 @@
           }
         },
         "required": [
+          "name",
           "paths",
           "artifact",
           "command"
         ]
       },
       "x-apm-scope": "repo",
-      "description": "what a change under some paths must show: the artifact the PR body carries and the one plain command that makes it (for example paths client/** and artifact Before/After screenshots from npm run screenshots); the verifier reads it, the implementer runs the command, and the broker treats it as a test",
+      "description": "what a change under some paths must show: a unique name (the PR body's `Verification: <name>` section), the artifact the PR body carries and the one plain command that makes it (for example paths client/** and artifact Before/After screenshots from npm run screenshots); the verifier reads it, the implementer runs the command, and the broker treats it as a test",
       "default": []
     },
     "designSkills": {

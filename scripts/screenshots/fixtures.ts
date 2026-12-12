@@ -128,7 +128,7 @@ const apmEvents = {
     mergeQueue,
   }),
   "apm.runs": runsFeedSchema.parse({
-    repo: REPO, error: null,
+    repo: REPO, error: null, runsMore: 12, runsCursor: "r3",
     queued: [
       { role: "implementer", phase: "revise", issue: 43, pr: null, attempt: 1, at: ago(4 * minute), reasons: ["capacity: 2 of 2 implementer slots busy"], selfClearing: false },
       { role: "verifier", phase: null, issue: null, pr: 51, attempt: 1, at: ago(2 * minute), reasons: ["verifier not started: claude paused (quota)"], selfClearing: true },

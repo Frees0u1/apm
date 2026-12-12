@@ -9,7 +9,7 @@ import { readStalls } from "./stalls.mjs";
 import { appendEvent } from "./store.mjs";
 
 // The tick rechecks what keeps a binding from its turn: a stall whose cause is gone, and a wait that holds (waits.mjs).
-export { waitStep } from "./waits.mjs";
+export { holdReleaseStep, waitStep } from "./waits.mjs";
 
 // Two bindings wait for the maintainer, and their first comment after the wait, on the issue or its PR (whatever the
 // labels say), is the maintainer's event for the binding (implementers.mjs postEvent); the bound session takes it as its
@@ -25,7 +25,8 @@ function waitingSince(b) {
   // The turn's start, not its end: the end is stamped when the engine routes the run, after the session stopped, so a
   // reply in between (or during the turn) would be dated before it. A reply that started the turn is older than it.
   const started = [...b.history].reverse().find((h) => h.what === "turn" && h.run === last.run);
-  return { at: started?.at ?? last.at, why: "the implementer asked for it" };
+  // A wait set by the answer (asks.mjs) is the answer: only a comment after it ends the wait.
+  return { at: b.wait?.since ?? started?.at ?? last.at, why: "the implementer asked for it" };
 }
 
 export function stallReplies(engine, snap) {
