@@ -1055,7 +1055,62 @@ test("broker: a read-only $(..) and a loop over worktree globs are judged by the
   assert.equal(expandLoop("for f in /etc/*; do cat $f; done", c), null);
   assert.equal(expandLoop("for f in a/../*; do cat $f; done", c), null);
   assert.equal(expandLoop("mkdir -p d; for f in a b; do cat $f; done", c), "mkdir -p d\ncat a\ncat b");
-  assert.equal(expandLoop("for g in x; do for f in a b; do cat $f; done; done", c), null);
+  assert.equal(expandLoop("for g in x; do for f in a b; do cat $f; done; done", c), "cat a\ncat b");
+});
+
+test("broker: nested and sequential for-loops, tree-files, single-quoted text and .git/ (#537)", () => {
+  const c = { ...ctx, home: "/h", kit: ["/h/.claude/skills"] };
+  const decision = (cmd, role = "implementer") => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: { ...c, unattended: false } });
+  // A screenshot-copy line an implementer waited on: a mkdir, two nested loops in sequence, then a cp and an ls.
+  const shots = [
+    "mkdir -p .apm/tmp/assets",
+    'for s in live replay many empty loading error; do for z in phone wide; do cp ".apm/tmp/shots-final/agents-$s-$z.png" ".apm/tmp/assets/6b4d4bb-agents-$s-$z.png"; done; done',
+    'for v in tasks reviews apm; do for z in phone wide; do cp ".apm/tmp/shots-before/$v-$z-light.png" ".apm/tmp/assets/6b4d4bb-$v-$z-light.png"; done; done',
+    'cp ".apm/tmp/motion-check-play2/03-时间线_整屏.png" .apm/tmp/assets/6b4d4bb-motion-play-phone.png',
+    "ls .apm/tmp/assets",
+  ].join("\n");
+  const r = decision(shots);
+  assert.equal(r.decision, "approve");
+  assert.match(r.rule, /^rule:/);
+  assert.equal(decision("for a in 1 2; do for b in 1 2; do for c in 1 2; do cp .apm/tmp/f .apm/tmp/$a$b$c; done; done; done").decision, "approve");
+  // The unrolling: a nest in sequence with commands around it; words next to each other do not run together.
+  assert.equal(expandLoop("for a in 1 2; do for b in 3 4; do echo $a$b; done; done", c), "echo 13\necho 14\necho 23\necho 24");
+  assert.equal(expandLoop("mkdir d\nfor a in x; do cat $a; done && for b in y; do cat $b; done; ls d", c), "mkdir d\ncat x\ncat y\nls d");
+  assert.equal(expandLoop("for a in x; do for a in y; do cat $a; done; done", c), "cat y");
+  // The cap is on the product of one nest; a loop of its own may follow.
+  const words = (n) => Array.from({ length: n }, (_, i) => `w${i}`).join(" ");
+  assert.notEqual(expandLoop(`for a in ${words(5)}; do for b in ${words(8)}; do cat $a$b; done; done`, c), null);
+  assert.equal(expandLoop(`for a in ${words(5)}; do for b in ${words(9)}; do cat $a$b; done; done`, c), null);
+  assert.notEqual(expandLoop(`for a in ${words(40)}; do cat $a; done; for b in ${words(40)}; do cat $b; done`, c), null);
+  // Not unrolled: a word that expands, a variable left over, other constructs, a heredoc, a comment, unbalanced text.
+  for (const cmd of ["for a in x; do for b in $(ls); do cat $b; done; done", "for a in x; do for b in `ls`; do cat $b; done; done", "for a in $X; do cat $a; done",
+    "for a in x; do cat ${a:-y}; done","for a in x; do while true; do cat $a; done; done", "for a in x; do if true; then cat $a; fi; done",
+    "for a in x; do cat $a; done | sh", "for a in x; do cat $a; done > out", "for a in x; do cat $a", "cat x; done", "for a in x\ndo cat $a; done", "for a in x; do cat <<EOF\n$a\nEOF\ndone",
+    "for a in x; do cat $a; done # for b in y; do rm -rf x; done", "false || for a in x; do cat $a; done"]) assert.equal(expandLoop(cmd, c), null, cmd);
+  // Nothing hides an escape in the nest: each unrolled command is judged as itself.
+  const key = `~/.${"ssh"}/id_${"rsa"}`;
+  for (const cmd of [`for a in x; do for b in y; do cp ${key} .apm/tmp/$a$b; done; done`, "for a in x; do for b in y; do cp .apm/tmp/f /tmp/$a$b; done; done",
+    "for a in x; do rm -rf .git/$a; done", "rm -rf .git/x", "for a in x; do for b in $(ls); do cp .apm/tmp/f .apm/tmp/$b; done; done",
+    "for a in x; do for b in $(cat .apm/tmp/list); do cp .apm/tmp/f .apm/tmp/$b; done; done",
+    `for a in 1 2 3; do for b in 1 2 3; do for c in ${words(5)}; do cp .apm/tmp/f .apm/tmp/$a$b$c; done; done; done`,
+    "for a in x; do for b in y; do cp .apm/tmp/f ../$a$b; done; done", "for a in x; do for b in y; do cp .apm/tmp/f .git/$a$b; done; done"]) assert.notEqual(decision(cmd).decision, "approve", cmd);
+  // tree-files: a copy from a readable directory into the worktree, for the implementer only.
+  for (const cmd of ["cp /h/.claude/skills/x/SKILL.md docs/x.md", "cp ~/.claude/skills/x/SKILL.md docs/x.md", "cp -r /r/docs docs-copy", "ln -s /h/.claude/skills/x/SKILL.md docs/x.md",
+    "mv docs/a.md docs/b.md", "touch docs/a.md", "mkdir -p docs/new"]) assert.equal(decision(cmd).decision, "approve", cmd);
+  assert.equal(decision("cp ~/.claude/skills/x/SKILL.md docs/x.md").rule, "rule:tree-files");
+  for (const cmd of [`cp ${key} docs/x`, "cp /etc/hosts docs/x", "cp ~/.claude/skills/x/SKILL.md /tmp/x", "cp ~/.claude/skills/x/SKILL.md ../x", "cp -t /r docs/x", "cp ~/.claude/skills/x/SKILL.md .git/hooks/x",
+    "cp ~/.claude/skills/x/SKILL.md $HOME/x", "ln -s ~/.claude/skills/x/SKILL.md /tmp/x", "mv /r/README.md docs/x", "rm -rf .git", "touch .git/x", "mkdir -p .git/x", "cp ~/.claude/skills/x/SKILL.md ."]) assert.notEqual(decision(cmd).decision, "approve", cmd);
+  assert.notEqual(decision("cp ~/.claude/skills/x/SKILL.md docs/x.md", "verifier").decision, "approve");
+  assert.equal(decision("cp ~/.claude/skills/x/SKILL.md .apm/tmp/x.md", "verifier").decision, "approve");
+  // Single-quoted text is text: a backtick or `$(` in it is not a substitution; in double quotes or unquoted it still is.
+  for (const cmd of ["sed -i '' 's/x/`a` y/' docs/board.md", "sed -i '' 's/x/(a) y/' docs/board.md", "sed -i '' 's/x/a; b/' docs/board.md", "sed -i '' 's/x/apm-flow say/' docs/board.md",
+    "sed -i '' 's/x/$(a) y/' docs/board.md"]) assert.equal(decision(cmd).rule, "rule:local-command", cmd);
+  for (const cmd of ['sed -i "" "s/x/`rm -rf ~`/" f', "sed -i '' \"s/x/`rm -rf ~`/\" f", "sed -i '' s/x/`rm -rf ~`/ f", 'sed -i "" "s/x/$(rm -rf ~)/" f', "sed -i '' 's/x/y/'`rm -rf ~` f",
+    "sed -i '' 's/x/`a`/' ../f", "sed -i '' 's/x/`a`/' .git/config"]) assert.notEqual(decision(cmd).decision, "approve", cmd);
+  // The worktree's .git is not local, but a read of it still is a read.
+  for (const cmd of ["sed -i '' s/x/y/ .git/config", "python3 .apm/tmp/fix.py .git/hooks/x", "echo x > .git/hooks/x"]) assert.notEqual(decision(cmd).decision, "approve", cmd);
+  assert.equal(decision("cat .git/HEAD").decision, "approve");
+  assert.equal(decision("sed -i '' s/x/y/ .gitignore").rule, "rule:local-command");
 });
 
 test("broker: xargs sh -c over worktree paths with an all-read script is a local command for a writer; [ and test are reads (#509)", () => {
