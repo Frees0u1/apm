@@ -329,16 +329,17 @@ const inlineFlag = (words) => {
 };
 // The one inline script a writer may run: `node [--input-type=module] -e|--eval|-p|--print '<code>'` whose words stay in its
 // worktree (u.local) and whose code names no URL, network or process module, dynamic code, home or absolute or `..` path.
-// isLocal never reads the code word, so this scan is the only check on it; a program node can build from pieces still
-// runs under the same worktree-only sandbox as `node .apm/tmp/x.mjs`.
+// isLocal never reads the code word, so this scan is the only check on it. It is best effort: an allowed program has the
+// same reach as `node .apm/tmp/x.mjs`, which the implementer may already run.
 const NODE_EVAL = /^(?:-e|-p|-pe|--eval|--print)$/;
 const NODE_CODE_BAD = [
   /:\/\//,
-  /\b(?:fetch|WebSocket|XMLHttpRequest|eval|Function)\s*\(/,
+  /\b(?:fetch|WebSocket|XMLHttpRequest|eval|Function|getBuiltinModule|constructor|_load|fromCharCode|globalThis|mainModule|Reflect)\b/,
   /\bimport\s*\(/,
   /\brequire\s*\(\s*(?![`'"][^`'"]*[`'"]\s*\))/,
   /\b(?:node:)?(?:https?|http2|net|tls|dgram|dns|child_process|worker_threads|cluster|vm|os)\b['"`]/,
-  /\bprocess\s*\.\s*(?:env|binding|chdir|kill|dlopen)\b|\bhomedir\b|\btmpdir\b/,
+  /\bprocess\s*(?:\.\s*(?:env|binding|chdir|kill|dlopen)\b|\[)|\bhomedir\b|\btmpdir\b/,
+  /\\[xu/0-7]/,
   /~/,
   /(?:^|[\s'"`(=,:[{])\/[\w.~-]/,
   /(?<!\.)\.\.(?!\.)/,
@@ -347,10 +348,12 @@ const nodeInlineLocal = (u) => {
   if (!u.local || u.words[0] !== "node") return false;
   let i = 1;
   while (i < u.words.length && u.words[i].startsWith("-") && !NODE_EVAL.test(u.words[i])) {
-    if (u.words[i] === "-" || !/^--(?:input-type|no-warnings|experimental-[\w-]+|enable-source-maps)(?:=[\w-]+)?$/.test(u.words[i])) return false;
+    if (!/^--(?:input-type=module|input-type=commonjs|no-warnings)$/.test(u.words[i])) return false;
     i += 1;
   }
   if (!NODE_EVAL.test(u.words[i] ?? "") || i + 1 >= u.words.length) return false;
+  // Node runs the last -e and isLocal skips every word after an -e, so a second eval option could hide a program from the scan.
+  if (u.words.filter((w) => NODE_EVAL.test(w)).length > 1) return false;
   return !NODE_CODE_BAD.some((re) => re.test(u.words[i + 1]));
 };
 const NAMED = {

@@ -836,13 +836,20 @@ test("broker: a writer's local commands in its worktree are approved without the
     ["node -e 'fs.writeFileSync(\"/tmp/x\", \"1\")'", "inline-script outside"], ["node -e 'fs.rmSync(\"../x\")'", "inline-script outside"], ["node -e 'fs.rmSync(\"~/x\")'", "inline-script outside"],
     ["node -e 'fetch(\"https://x\")'", "inline-script outside"], ["node -e 'require(\"child_process\").execSync(\"id\")'", "inline-script outside"],
     ["node -e 'import(\"node:net\")'", "inline-script outside"], ["node -e 'require(n)'", "inline-script outside"], ["node -e 'process.env.HOME'", "inline-script outside"],
-    ["node --inspect -e 'x'", "inline-script outside"], ["node -e", "inline-script outside"]]) {
+    ["node --inspect -e 'x'", "inline-script outside"],
+    ["node -e 1 -e 'require(\"child_process\").execSync(\"id\")'", "inline-script outside"], ["node -p 1 -e 'x'", "inline-script outside"],
+    ["node -e 'process.getBuiltinModule(\"child_\"+\"process\")'", "inline-script outside"], ["node -e 'process[\"env\"].HOME'", "inline-script outside"],
+    ["node -e 'fetch.call(null, \"x\")'", "inline-script outside"], ["node -e 'require(\"fs\").writeFileSync(\"\\/tmp\\/x\", \"1\")'", "inline-script outside"],
+    ["node -e 'module.constructor._load(\"x\")'", "inline-script outside"], ["node -e 'String.fromCharCode(47)'", "inline-script outside"],["node -e", "inline-script outside"]]) {
     const d = askl("implementer", c);
     assert.deepEqual([d.decision, d.rule], ["deny", `rule:${rule}`], c);
     assert.match(d.response.message, /allowed|Use/, "the denial says what is allowed");
   }
   assert.equal(askl("implementer", "cat > ~/.config/apm/key <<'EOF'\nx\nEOF").decision, "deny");
   assert.equal(askl("implementer", "tee .git/hooks/x <<'EOF'\nx\nEOF").decision, "deny");
+  // A heredoc body is scanned too: it is written to a file a later `node` may run.
+  assert.equal(askl("implementer", "cat > .apm/tmp/r.mjs <<'EOF'\nreadFileSync('/h/.config/apm/key')\nEOF").rule, "invariant:credentials");
+  assert.equal(askl("implementer", "cat > .apm/tmp/r.mjs <<'EOF'\nexecSync('claude -p hi')\nEOF").rule, "rule:heredoc-write outside");
   // Every other role keeps today's deny for the same commands.
   const other = (role, c) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(c), ctx: lctx });
   for (const role of ["verifier", "reviewer", "planner", "overseer", "setup"]) {
