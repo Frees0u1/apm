@@ -91,6 +91,18 @@ export default {
   // keeps none of the old role's rules.
   worktreeFiles: (compiled) => (typeof compiled.rules === "string" ? [{ rel: RULES_FILE, text: compiled.rules }] : []),
   tools: { shell: ["exec_command"], edit: ["apply_patch"], read: [], fetch: [], subagent: ["spawn_agent"] },
+  mcp: {
+    format: "toml",
+    serversKey: "mcp_servers",
+    localProjects: false,
+    userFiles: (env, home) => [path.join(env.CODEX_HOME || path.join(home, ".codex"), "config.toml")],
+    projectFiles: (repoPath) => [path.join(repoPath, ".codex", "config.toml")],
+    // Server keys that name an env var holding a credential: a bearer token, and a header-name -> env var map.
+    envAuth: { tokenVar: "bearer_token_env_var", headerVars: "env_http_headers" },
+    credentialAuth: null,
+    probe: { command: "codex", args: ["mcp", "list", "--json"], format: "json-list", stdoutOnError: false },
+    unknownDetail: "OAuth token lives in credential store; live status not exposed without connecting",
+  },
   headlessGaps(read, root, local = {}, env = {}) {
     const config = read(path.join(env.codexHome, "config.toml")) || "";
     // The section runs up to the next header line; values such as `writable_roots = [...]` may contain brackets.

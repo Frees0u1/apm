@@ -1,4 +1,5 @@
 // Claude Code: tool rules in .claude/settings.local.json; Paseo asks and the broker answers.
+import path from "node:path";
 import { compileToolRules, TOOL_NAMES, toolRuleFiles, toolRuleGaps, validateToolRules } from "./tool-rules.mjs";
 
 const localProfile = { init: true, binary: "claude", worktreeFile: ".claude/settings.local.json", settingsDir: ".claude" };
@@ -16,4 +17,16 @@ export default {
   // The user, repository and local settings files a headless run reads, and what they still leave out.
   settingsFiles: (root, home) => toolRuleFiles(localProfile, root, home),
   headlessGaps: (read, root, local, env) => toolRuleGaps(localProfile, read, root, local, env),
+  // Where `apm-flow mcp list` reads this provider's MCP servers and how it checks their login (pure facts, no IO).
+  mcp: {
+    format: "json",
+    serversKey: "mcpServers",
+    localProjects: true,
+    userFiles: (env, home) => [path.join(env.CLAUDE_CONFIG_DIR || home, ".claude.json")],
+    projectFiles: (repoPath) => [path.join(repoPath, ".mcp.json")],
+    envAuth: null,
+    credentialAuth: null,
+    probe: { command: "claude", args: ["mcp", "list"], format: "text-list", stdoutOnError: true },
+    unknownDetail: "live OAuth status unavailable from claude mcp list",
+  },
 };

@@ -29,11 +29,6 @@
       "count": 1
     }
   },
-  "workflow/lib/mcp.mjs": {
-    "apm/no-provider-branch": {
-      "count": 18
-    }
-  },
   "workflow/lib/permissions.mjs": {
     "apm/no-provider-branch": {
       "count": 14

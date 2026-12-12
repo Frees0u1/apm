@@ -1,6 +1,7 @@
 // Antigravity CLI: action(target) rules; it cannot ask, so only its rules apply. A command rule matches word by word
 // from the start, a regex rule the whole raw command line. The read rules refuse write flags and anything the shell could
 // expand (see the git and gh regexes): agy matches before the shell runs.
+import path from "node:path";
 import { checkCommands, regexEscape, WORD } from "./common.mjs";
 
 export const AGY_RULES = {
@@ -79,5 +80,17 @@ export default {
     read: ["read_file", "view_file", "list_dir", "grep_search", "find_by_name"],
     fetch: ["search_web", "read_url_content"],
     subagent: ["invoke_subagent", "define_subagent", "run_workflow", "swarm"],
+  },
+  mcp: {
+    format: "json",
+    serversKey: "mcpServers",
+    localProjects: false,
+    userFiles: (env, home) => [path.join(home, ".gemini", "config", "mcp_config.json")],
+    projectFiles: (repoPath) => [path.join(repoPath, ".agents", "mcp_config.json")],
+    envAuth: null,
+    // A server with this `authProviderType` is checked with Google Application Default Credentials.
+    credentialAuth: { authProviderType: "google_credentials" },
+    probe: null,
+    unknownDetail: "agy has no interactive OAuth token store for non-Google servers",
   },
 };
