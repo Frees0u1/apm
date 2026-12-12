@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { readRepoBase } from "../workflow/lib/config/repo-base.mjs";
-import { checkoutDir, ensureCheckout, pruneCheckouts } from "../workflow/lib/engine/checkouts.mjs";
+import { checkoutDir, checkoutState, ensureCheckout, pruneCheckouts } from "../workflow/lib/engine/checkouts.mjs";
 import { createLauncher } from "../workflow/lib/engine/launcher.mjs";
 import { createRun, newRun } from "../workflow/lib/engine/runs.mjs";
 
@@ -100,6 +100,36 @@ test("checkout: pruned once the run is over or no run names it; kept while it ca
   for (const kept of ["running", "reported", "published", "revivable"]) assert.ok(fs.existsSync(checkoutDir(dir, kept)), `${kept} keeps its checkout`);
   for (const gone of removed) assert.ok(!fs.existsSync(checkoutDir(dir, gone)));
   assert.deepEqual(await pruneCheckouts(engine), []);
+});
+
+test("checkout: a finished issue run's dirty or moved checkout is not forced away by the prune; clean ones and orphans still go", async (t) => {
+  const { root, dir } = repo(t);
+  const now = Date.now();
+  runsWithCheckouts(root, dir, now, { dirty: { state: "recorded" }, moved: { state: "recorded" }, clean: { state: "recorded" } });
+  fs.writeFileSync(path.join(checkoutDir(dir, "dirty"), "x.txt"), "work");
+  fs.writeFileSync(path.join(checkoutDir(dir, "moved"), "y.txt"), "y");
+  git(checkoutDir(dir, "moved"), "add", "y.txt");
+  git(checkoutDir(dir, "moved"), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "own");
+  ensureCheckout(root, dir, "orphan", { branch: "main" });
+  fs.writeFileSync(path.join(checkoutDir(dir, "orphan"), "z.txt"), "z");
+  const removed = (await pruneCheckouts({ dir, config: { root }, backends: {}, now: () => now })).sort();
+  assert.deepEqual(removed, ["clean", "orphan"]);
+  assert.ok(fs.existsSync(checkoutDir(dir, "dirty")) && fs.existsSync(checkoutDir(dir, "moved")));
+});
+
+test("checkout: the start commit is recorded, survives a disabled or expired reflog, and a checkout without a record counts as moved", (t) => {
+  const { root, dir, main } = repo(t);
+  const c = ensureCheckout(root, dir, "p1", { branch: "main" });
+  fs.rmSync(path.join(git(c, "rev-parse", "--absolute-git-dir"), "logs"), { recursive: true, force: true });
+  assert.deepEqual(checkoutState(c), { dirty: false, moved: false });
+  fs.writeFileSync(path.join(c, "own.txt"), "x");
+  git(c, "add", "own.txt");
+  git(c, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "own");
+  assert.notEqual(git(c, "rev-parse", "HEAD"), main);
+  assert.equal(checkoutState(c).moved, true, "a commit of its own is never the start");
+  fs.rmSync(path.join(git(c, "rev-parse", "--absolute-git-dir"), "apm-start"));
+  git(c, "reset", "--quiet", "--hard", main);
+  assert.equal(checkoutState(c).moved, true, "no record: moved, not an error");
 });
 
 test("checkout: removing a run's checkout archives its Paseo workspace unless a run that owns work shares it", async (t) => {

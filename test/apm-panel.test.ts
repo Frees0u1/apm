@@ -3,10 +3,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createApm, inboxCount, partOf, type ApmDeps } from "../server/apm.ts";
-import { configExplain, profileDiff, startWork } from "../shared/contracts.ts";
+import { configExplain, profileDiff, startWork, workClose, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, capacityOverride, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, runtimeFeedSchema, runtimeWhat, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
-  holdMeta, holdTitle, inboxSchema, MERGE_STAGE, MERGE_STAGES, mergeMeta, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
+  holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, mergeMeta, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
 const NOW = Date.parse("2026-12-06T10:00:00Z");
@@ -71,6 +71,29 @@ test("apm server: every write checks the repository, runs the CLI in the checkou
   ]);
   assert.equal(f.nudges(), 5);
   await assert.rejects(apm.cancel("acme/empty", "r1"), /No checkout of acme\/empty/);
+});
+
+test("apm server: pause, resume and close run `apm-flow work` with --by; close needs a reason", async () => {
+  const f = fakes();
+  const apm = createApm(f.deps);
+  await assert.rejects(apm.closeWork("acme/widgets", 7, "  "), /needs a reason/);
+  assert.equal(f.calls.length, 0);
+  await apm.pauseWork("acme/widgets", 7);
+  await apm.pauseWork("acme/widgets", 7, " release freeze ");
+  await apm.resumeWork("acme/widgets", 7);
+  await apm.closeWork("acme/widgets", 7, " superseded by #9 ");
+  assert.deepEqual(f.calls.map((c) => c.args.join(" ")), [
+    "work pause 7 --by alice",
+    "work pause 7 --reason release freeze --by alice",
+    "work resume 7 --by alice",
+    "work close 7 --reason superseded by #9 --by alice",
+  ]);
+  assert.equal(f.nudges(), 4);
+  assert.equal(workClose.input.safeParse({ repo: "acme/widgets", issue: 7, reason: "  " }).success, false);
+  assert.equal(workClose.input.safeParse({ repo: "acme/widgets", issue: 7, reason: "done" }).success, true);
+  assert.equal(workClose.name, "apm.work.close");
+  assert.equal(workPause.name, "apm.work.pause");
+  assert.equal(workResume.name, "apm.work.resume");
 });
 
 test("apm server: config writes are validated with the shared schema before the CLI runs", async () => {
@@ -228,7 +251,7 @@ test("panel view: a PR held only by something that clears by itself is no Needs-
 const entry = (over: Partial<MergeEntry> = {}): MergeEntry => ({
   pr: 7, issue: 70, title: "Fix it", head: "aaaaaaa1111", approvedHead: "aaaaaaa1111", approvedBy: "maint", stage: "next", why: "ready", clears: null, needsYou: false, attempts: null, until: null, ...over,
 });
-const queue = (prs: MergeEntry[], over: Partial<MergeQueue> = {}): MergeQueue => ({ v: 1, at: iso(0), snapshotAt: iso(40_000), paused: null, prs, merged: [], ...over });
+const queue = (prs: MergeEntry[], over: Partial<MergeQueue> = {}): MergeQueue => ({ v: 1, at: iso(0), snapshotAt: iso(40_000), paused: null, prs, holds: [], merged: [], ...over });
 
 test("merge queue: a needsYou entry is one mergeHold card that replaces the PR's other items and counts once in the badge", () => {
   const held = entry({ pr: 9, stage: "held", why: "the verifier needs you", clears: "the maintainer answers the verifier", needsYou: true });
@@ -252,9 +275,14 @@ test("relays: the panel schema keeps them and defaults to none for an older CLI 
 });
 
 test("merge queue: the schemas accept every stage, partial and merged, and a panel without the key", () => {
-  const prs = MERGE_STAGES.map((stage, i) => entry({ pr: 100 + i, stage, partial: stage === "unknown" ? true : undefined, attempts: stage === "backing-off" ? 2 : null, until: stage === "backing-off" ? iso(-60_000) : null }));
+  const prs = HOLD_STAGES.map((stage, i) => entry({ pr: 100 + i, stage, partial: stage === "unknown" ? true : undefined, attempts: stage === "backing-off" ? 2 : null, until: stage === "backing-off" ? iso(-60_000) : null }));
   const raw = { ...panel(), mergeQueue: { v: 1, at: iso(0), snapshotAt: null, paused: "GitHub rate limited until 10:05", prs, merged: [{ pr: 5, issue: null, sha: "abc1234", at: iso(120_000) }] } };
-  assert.equal(panelSchema.parse(raw).mergeQueue?.prs.length, MERGE_STAGES.length);
+  assert.equal(panelSchema.parse(raw).mergeQueue?.prs.length, HOLD_STAGES.length);
+  assert.deepEqual(panelSchema.parse(raw).mergeQueue?.holds, [], "an older record without holds parses");
+  const withHolds = { ...raw, mergeQueue: { ...raw.mergeQueue, v: 2, prs: [], holds: prs } };
+  assert.equal(panelSchema.parse(withHolds).mergeQueue?.holds.length, HOLD_STAGES.length);
+  const needs = entry({ pr: 12, stage: "waiting", why: "the verifier asked", needsYou: true });
+  assert.deepEqual(inboxItems({ decisions: [], permissions: [], noVerdict: [], toApprove: [], mergeQueue: queue([], { holds: [needs] }) }).map((i) => i.key), ["m:12"], "a hold that needs you is still a card");
   assert.equal(inboxSchema.parse({ repo: "acme/widgets", decisions: [], permissions: [], noVerdict: [], toApprove: [], mergeQueue: raw.mergeQueue, error: null }).mergeQueue?.merged.length, 1);
   const { mergeQueue: _drop, ...older } = panel();
   assert.equal(panelSchema.parse(older).mergeQueue, null);

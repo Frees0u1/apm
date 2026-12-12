@@ -8,7 +8,7 @@ import {
   acceptDesign, agentStats, apmSettings, apmView, approvePr, boardChanges, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
   configExplain, configGet, decideRpc, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, overseerStart, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
-  profileUse, providerPause, runCancel, runGet, runHandoff, runRetry, runsFeed, runtimeExtend, runtimeFeed, runtimeRelease, startWork, webhookNewSecret, webhookStatus,
+  profileUse, providerPause, runCancel, runGet, runHandoff, runRetry, runsFeed, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workPause, workResume, webhookNewSecret, webhookStatus,
 } from "./shared/contracts";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
@@ -191,6 +191,9 @@ export default function contribute(server: PluginServerContext) {
   server.handle(providerPause, ({ repo, provider, pause, now, reason, restartStopped, dropRuns }) => apm.pause(repo, { provider, pause, now, reason, restartStopped, dropRuns }));
   server.handle(engineTickNow, ({ repo }) => apm.tickNow(repo));
   server.handle(startWork, ({ repo, issue }) => apm.startWork(repo, issue));
+  server.handle(workPause, ({ repo, issue, reason }) => apm.pauseWork(repo, issue, reason));
+  server.handle(workResume, ({ repo, issue }) => apm.resumeWork(repo, issue));
+  server.handle(workClose, ({ repo, issue, reason }) => apm.closeWork(repo, issue, reason));
   server.handle(overseerStart, ({ repo }) => apm.startOverseer(repo));
   server.handle(runtimeRelease, ({ repo, id }) => apm.release(repo, id));
   server.handle(runtimeExtend, ({ repo, id, for: f }) => apm.extend(repo, id, f));

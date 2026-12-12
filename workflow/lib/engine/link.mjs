@@ -29,19 +29,20 @@ export function closesOpenIssue(pr, snap, config) {
   return (pr?.closes || []).some((c) => open.has(c));
 }
 
-// Open, non-draft PRs that work on the same issue family: Map(pr number -> the other PRs' numbers, ascending). A PR's
-// family keys are the issues it is linked to (its branch's and every closing reference), each replaced by its parent when
-// the snapshot shows one, so a PR on a parent and a PR on its child share a key.
+// Open, non-draft PRs that work on the same issue: Map(pr number -> the other PRs' numbers, ascending). Two PRs are
+// duplicates when they are linked to the same issue (by branch or closing reference), or when one is linked to an issue
+// and the other to that issue's direct child. PRs on two children of one parent are not: a split's slices are separate work.
 export function duplicateOf(snap, config) {
   const parentOf = new Map((snap?.issues || []).map((i) => [i.number, i.parent ?? null]));
   const keysOf = (pr) => {
     const n = config?.branchPrefix ? issueFromBranch(config.branchPrefix, pr.headRefName) : null;
-    return new Set([n, ...(pr.closes || [])].filter(Boolean).map((i) => parentOf.get(i) ?? i));
+    return new Set([n, ...(pr.closes || [])].filter(Boolean));
   };
+  const related = (ka, kb) => ka === kb || parentOf.get(ka) === kb || parentOf.get(kb) === ka;
   const prs = (snap?.prs || []).filter((p) => !p.isDraft).map((p) => ({ number: p.number, keys: keysOf(p) }));
   const out = new Map();
   for (const a of prs) {
-    const others = prs.filter((b) => b.number !== a.number && [...a.keys].some((k) => b.keys.has(k))).map((b) => b.number).sort((x, y) => x - y);
+    const others = prs.filter((b) => b.number !== a.number && [...a.keys].some((ka) => [...b.keys].some((kb) => related(ka, kb)))).map((b) => b.number).sort((x, y) => x - y);
     if (others.length) out.set(a.number, others);
   }
   return out;

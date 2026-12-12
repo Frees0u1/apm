@@ -5,6 +5,9 @@ import { createContext, useEffect, useMemo, useState, type ReactNode } from "rea
 import type { RepoEngineSnapshot } from "../shared/contracts";
 import { useRepoEngineSnapshot } from "./Apm";
 
+// Opens the APM panel on a repository, optionally opening a specific run's sheet (docs/design.md 9.2).
+export const OpenApmContext = createContext<(repo: string, runId?: string) => void>(() => {});
+
 export const RepoEnginesContext = createContext<Map<string, RepoEngineSnapshot>>(new Map());
 
 function RepoEngineSub({ repo, onUpdate }: { repo: string; onUpdate(repo: string, snap: RepoEngineSnapshot): void }) {

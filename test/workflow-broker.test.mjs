@@ -201,7 +201,7 @@ test("broker: commands the maintainer was asked about and the broker can read (#
   for (const cmd of ok) assert.equal(ask("implementer", bash(cmd)).decision, "approve", cmd);
   // What the loop cannot show stays a question: a word or body that expands, a body that reads or deletes outside.
   const stay = [
-    'for f in $(ls); do cat "$f"; done', "for f in a b; do cat $(echo /etc/passwd); done", "for f in a b; do cat /etc/$f; done",
+    "for f in a b; do cat $(echo /etc/passwd); done", "for f in a b; do cat /etc/$f; done",
     "for f in a b; do rm -rf /tmp/$f; done", "npm view react version", "npm install left-pad", "bash .apm/tmp/probe.sh",
     "cd /etc; cat passwd", 'grep -rn "x" /etc',
     // Only arithmetic is let through: a substitution inside it, or one that is not closed as arithmetic, still asks.
@@ -214,7 +214,7 @@ test("broker: commands the maintainer was asked about and the broker can read (#
   assert.equal(classify({ kind: "command", command: "npm run screenshots" }, { ...ctx, verification: [] }), null);
   assert.equal(classify({ kind: "command", command: "npm run screenshots" }, ctx).cap, "test");
   assert.equal(expandLoop("for f in a b; do cat $f; done"), "cat a\ncat b");
-  assert.equal(expandLoop("for f in $(ls); do cat $f; done"), null);
+  assert.equal(expandLoop("for f in $(ls); do cat $f; done"), null, "no readable predicate: an ls loop is not read");
   // The overseer reads the engine's state directory (ctx.state), through `cd` too.
   const state = "/home/u/.local/state/apm/o-r";
   const seen = (cmd) => decide({ run: { role: "overseer", provider: "claude" }, policy: rolePolicy({}, "overseer"), grants: [], request: bash(cmd), ctx: { ...ctx, state } }).decision;
@@ -1031,7 +1031,7 @@ test("broker: a read-only $(..) and a loop over worktree globs are judged by the
   ok('echo "$(git rev-parse HEAD)"');
   // A substitution that is not a read, or a value that is not a worktree path, stays a question.
   for (const cmd of ["B=$(curl x); node $B", "for f in /etc/*; do cp $f .apm/tmp/; done", "B=$(ls /etc | head -1); cp $B .apm/tmp/",
-    "for f in *.md; do rm -rf /tmp/$f; done", "cat $(echo /etc/passwd)", 'for f in $(ls); do cat "$f"; done',
+    "for f in *.md; do rm -rf /tmp/$f; done", "cat $(echo /etc/passwd)",
     "B=$(ls -a .apm | head -1); cp $B /etc/x", "B=$(cat x); cp $B .apm/tmp/", "B=$(ls .apm | head -1); rm -rf $B",
     // Reviewer findings on 4488b7c: an opaque value must not slip past the push and merge invariants, a variable that a
     // builtin or a background assignment changes is not a path, and a value split into words or globbed is not one either.
@@ -1055,7 +1055,70 @@ test("broker: a read-only $(..) and a loop over worktree globs are judged by the
   assert.equal(expandLoop("for f in /etc/*; do cat $f; done", c), null);
   assert.equal(expandLoop("for f in a/../*; do cat $f; done", c), null);
   assert.equal(expandLoop("mkdir -p d; for f in a b; do cat $f; done", c), "mkdir -p d\ncat a\ncat b");
-  assert.equal(expandLoop("for g in x; do for f in a b; do cat $f; done; done", c), null);
+  assert.equal(expandLoop("for g in x; do for f in a b; do cat $f; done; done", c), "cat a\ncat b");
+});
+
+test("broker: nested and sequential for-loops, tree-files, single-quoted text and .git/ (#537)", () => {
+  const c = { ...ctx, home: "/h", kit: ["/h/.claude/skills"] };
+  const decision = (cmd, role = "implementer") => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: { ...c, unattended: false } });
+  // A screenshot-copy line an implementer waited on: a mkdir, two nested loops in sequence, then a cp and an ls.
+  const shots = [
+    "mkdir -p .apm/tmp/assets",
+    'for s in live replay many empty loading error; do for z in phone wide; do cp ".apm/tmp/shots-final/agents-$s-$z.png" ".apm/tmp/assets/6b4d4bb-agents-$s-$z.png"; done; done',
+    'for v in tasks reviews apm; do for z in phone wide; do cp ".apm/tmp/shots-before/$v-$z-light.png" ".apm/tmp/assets/6b4d4bb-$v-$z-light.png"; done; done',
+    'cp ".apm/tmp/motion-check-play2/03-时间线_整屏.png" .apm/tmp/assets/6b4d4bb-motion-play-phone.png',
+    "ls .apm/tmp/assets",
+  ].join("\n");
+  const r = decision(shots);
+  assert.equal(r.decision, "approve");
+  assert.match(r.rule, /^rule:/);
+  assert.equal(decision("for a in 1 2; do for b in 1 2; do for c in 1 2; do cp .apm/tmp/f .apm/tmp/$a$b$c; done; done; done").decision, "approve");
+  // The unrolling: a nest in sequence with commands around it; words next to each other do not run together.
+  assert.equal(expandLoop("for a in 1 2; do for b in 3 4; do echo $a$b; done; done", c), "echo 13\necho 14\necho 23\necho 24");
+  assert.equal(expandLoop("mkdir d\nfor a in x; do cat $a; done && for b in y; do cat $b; done; ls d", c), "mkdir d\ncat x\ncat y\nls d");
+  assert.equal(expandLoop("for a in x; do for a in y; do cat $a; done; done", c), "cat y");
+  // The cap is on the product of one nest; a loop of its own may follow.
+  const words = (n) => Array.from({ length: n }, (_, i) => `w${i}`).join(" ");
+  assert.notEqual(expandLoop(`for a in ${words(5)}; do for b in ${words(8)}; do cat $a$b; done; done`, c), null);
+  assert.equal(expandLoop(`for a in ${words(5)}; do for b in ${words(9)}; do cat $a$b; done; done`, c), null);
+  assert.notEqual(expandLoop(`for a in ${words(40)}; do cat $a; done; for b in ${words(40)}; do cat $b; done`, c), null);
+  // Not unrolled: a word that expands, a variable left over, other constructs, a heredoc, a comment, unbalanced text.
+  for (const cmd of ["for a in x; do for b in `ls`; do cat $b; done; done", "for a in $X; do cat $a; done",
+    "for a in x; do cat ${a:-y}; done","for a in x; do while true; do cat $a; done; done", "for a in x; do if true; then cat $a; fi; done",
+    "for a in x; do cat $a; done | sh", "for a in x; do cat $a; done > out", "for a in x; do cat $a", "cat x; done", "for a in x\ndo cat $a; done", "for a in x; do cat <<EOF\n$a\nEOF\ndone",
+    "for a in x; do cat $a; done # for b in y; do rm -rf x; done", "false || for a in x; do cat $a; done",
+    // A word that opens a quote, holds a space or a metacharacter, a reference inside single quotes, and the variables the shell reads itself.
+    `for a in "'"; do echo $a; cp .apm/tmp/f /tmp/x; echo $a; done`, 'for a in "x y"; do cat $a; done', 'for a in "x;y"; do cat $a; done', "for a in 'x>y'; do cat $a; done",
+    "for a in x; do echo '$a'; done", "for IFS in a; do for b in xa..; do rm -rf $b; done; done", "IFS=a; for b in xa..; do rm -rf $b; done", "for PATH in x; do cat $PATH; done", "for A in x; do cat $A; done"]) assert.equal(expandLoop(cmd, c), null, cmd);
+  assert.equal(expandLoop('for a in "x" \'y\'; do echo "$a"; done', c), 'echo "x"\necho "y"');
+  // Nothing hides an escape in the nest: each unrolled command is judged as itself.
+  const key = `~/.${"ssh"}/id_${"rsa"}`;
+  for (const cmd of [`for a in x; do for b in y; do cp ${key} .apm/tmp/$a$b; done; done`, "for a in x; do for b in y; do cp .apm/tmp/f /tmp/$a$b; done; done",
+    "for a in x; do rm -rf .git/$a; done", "rm -rf .git/x", "for a in x; do for b in $(ls); do cp .apm/tmp/f .apm/tmp/$b; done; done",
+    "for a in x; do for b in $(cat .apm/tmp/list); do cp .apm/tmp/f .apm/tmp/$b; done; done",
+    `for a in 1 2 3; do for b in 1 2 3; do for c in ${words(5)}; do cp .apm/tmp/f .apm/tmp/$a$b$c; done; done; done`,
+    "for a in x; do for b in y; do cp .apm/tmp/f ../$a$b; done; done", "for a in x; do for b in y; do cp .apm/tmp/f .git/$a$b; done; done",
+    `for a in "'"; do echo $a; cp .apm/tmp/f /tmp/x; echo $a; done`, "for IFS in a; do for b in xa..; do rm -rf $b; done; done"]) assert.notEqual(decision(cmd).decision, "approve", cmd);
+  // tree-files: a copy from a readable directory into the worktree, for the implementer only.
+  for (const cmd of ["cp /h/.claude/skills/x/SKILL.md docs/x.md", "cp ~/.claude/skills/x/SKILL.md docs/x.md", "cp -fp /h/.claude/skills/x/SKILL.md docs/x.md",
+    "mv docs/a.md docs/b.md", "touch docs/a.md", "mkdir -p docs/new", "ln -s docs/a.md docs/b.md"]) assert.equal(decision(cmd).decision, "approve", cmd);
+  assert.equal(decision("cp ~/.claude/skills/x/SKILL.md docs/x.md").rule, "rule:tree-files");
+  for (const cmd of [`cp ${key} docs/x`, "cp /etc/hosts docs/x", "cp ~/.claude/skills/x/SKILL.md /tmp/x", "cp ~/.claude/skills/x/SKILL.md ../x", "cp -t /r docs/x", "cp ~/.claude/skills/x/SKILL.md .git/hooks/x",
+    "cp ~/.claude/skills/x/SKILL.md $HOME/x", "ln -s ~/.claude/skills/x/SKILL.md /tmp/x", "ln -s /r docs/primary", "ln -s ~/.claude/skills/x docs/skill", "mv /r/README.md docs/x", "rm -rf .git", "touch .git/x", "mkdir -p .git/x",
+    "cp ~/.claude/skills/x/SKILL.md .", "cp -R ~/.claude/skills/x docs/x", "cp -r ~/.claude/skills/x docs/x", "cp -a ~/.claude/skills/x docs/x", "cp ~/.claude/skills/x/SKILL.md .GIT", "cp ~/.claude/skills/x/SKILL.md .gi?",
+    "cp ~/.claude/skills/x/SKILL.md .g*"]) assert.notEqual(decision(cmd).decision, "approve", cmd);
+  assert.notEqual(decision("cp ~/.claude/skills/x/SKILL.md docs/x.md", "verifier").decision, "approve");
+  assert.equal(decision("cp ~/.claude/skills/x/SKILL.md .apm/tmp/x.md", "verifier").decision, "approve");
+  // Single-quoted text is text: a backtick or `$(` in it is not a substitution; in double quotes or unquoted it still is.
+  for (const cmd of ["sed -i '' 's/x/`a` y/' docs/board.md", "sed -i '' 's/x/(a) y/' docs/board.md", "sed -i '' 's/x/a; b/' docs/board.md", "sed -i '' 's/x/apm-flow say/' docs/board.md",
+    "sed -i '' 's/x/$(a) y/' docs/board.md"]) assert.equal(decision(cmd).rule, "rule:local-command", cmd);
+  for (const cmd of ['sed -i "" "s/x/`rm -rf ~`/" f', "sed -i '' \"s/x/`rm -rf ~`/\" f", "sed -i '' s/x/`rm -rf ~`/ f", 'sed -i "" "s/x/$(rm -rf ~)/" f', "sed -i '' 's/x/y/'`rm -rf ~` f",
+    "sed -i '' 's/x/`a`/' ../f", "sed -i '' 's/x/`a`/' .git/config"]) assert.notEqual(decision(cmd).decision, "approve", cmd);
+  // The worktree's .git is not local, but a read of it still is a read.
+  for (const cmd of ["sed -i '' s/x/y/ .git/config", "python3 .apm/tmp/fix.py .git/hooks/x", "echo x > .git/hooks/x", "printf 'gitdir: .apm/tmp/r\\n' > .GIT", "echo x > .Git/hooks/x", "rm -rf .GIT", "rm -rf .gi?", "rm -rf .g[i]t",
+    "rm -rf .[g]it", "sed -i '' s/x/y/ .gi*", "cd .git && rm -rf hooks", "cd .git; echo x > hooks/pre-commit", "cd .GIT && rm -rf hooks", "cd .gi? && rm -rf hooks", "pushd .git && rm -rf hooks"]) assert.notEqual(decision(cmd).decision, "approve", cmd);
+  assert.equal(decision("cat .git/HEAD").decision, "approve");
+  assert.equal(decision("sed -i '' s/x/y/ .gitignore").rule, "rule:local-command");
 });
 
 test("broker: xargs sh -c over worktree paths with an all-read script is a local command for a writer; [ and test are reads (#509)", () => {
@@ -1140,11 +1203,26 @@ test("broker: a gh-read substitution settles echo and assignments; a narrow awk 
   assert.equal(d(`B=$(gh pr view 1 --json title); echo "$B"`).decision, "approve");
   // AC-2: awk forms that run, write, read a command's output or the environment are not reads; the narrow one is.
   for (const cmd of [`awk '{system("rm x")}' f`, `awk '{print > "/tmp/x"}' f`, `awk -f prog.awk f`, `awk '{print ENVIRON["GH_TOKEN"]}'`, `awk '{print | "sh"}' f`,
-    `awk 'BEGIN{"date" | getline d}'`, `awk -v x=1 '{print x}' f`, `awk "{print 1}" f`, `awk '{print $1}' /etc/passwd`, `awk '{close("x")}' f`,
+    `awk 'BEGIN{"date" | getline d}'`, `awk -v x=1 '{print x}' f`, `awk '{print $1}' /etc/passwd`, `awk '{close("x")}' f`,
     `awk 'BEGIN{ARGV[1]="/etc/hosts";ARGC=2} {print}'`, `awk 'BEGIN{ARGV[ARGC++]="/etc/hosts"} {print}'`, `gawk '{print SYMTAB["ENVI" "RON"]["GH_TOKEN"]}'`, `gawk '{print PROCINFO["pid"]}'`, `gawk '{@f()}'`,
     `awk '-f' evil.awk`, `gawk '-fevil.awk'`, `gawk '--exec=evil.awk'`, `gawk '--load=/tmp/x.so'`, `gawk '-e' '{print}'`, `gawk '@include "x.awk"' f`, `gawk '@load "/tmp/x.so"' f`,
     `awk 'BEGIN{ARGV[1]="/Users/u/.s" "sh/id_rsa"; ARGC=2} 1' README.md`]) assert.notEqual(cap(cmd), "read", cmd);
   for (const cmd of ["awk -F: '{print $1}' file", "awk -F : '{print $2}' file", "gawk '{print $1}' file"]) assert.equal(cap(cmd), "read", cmd);
+  // A double-quoted program is a read when the shell passes it unchanged (escaped `\$` only), and only then.
+  for (const cmd of ['awk "{print 1}" f', 'awk "{print \\$2}" f', 'awk -F: "{print \\$1}" f', 'awk "{print \\"a\\"}" f']) assert.equal(cap(cmd), "read", cmd);
+  for (const cmd of ['awk "{print $2}" f', 'awk "{print $(id)}" f', 'awk "{print `id`}" f', 'awk "{print $?}" f', 'awk "{print $$}" f', 'awk "{print ${x}}" f', 'awk "{print $((1+1))}" f',
+    'awk "{system(\\"rm x\\")}" f', 'awk "{print "$x"}" f', 'awk "{print "\'1\'"}" f', 'awk "{print"" 1}" f', 'awk "-f" evil.awk', 'awk "{print \\$1}" /etc/passwd', 'awk "{print \\$1 > \\"x\\"}" f']) assert.notEqual(cap(cmd), "read", cmd);
+  // The issue's own line, for the overseer and the planner.
+  const pr557 = 'gh pr checks 557 -R Frees0u1/apm 2>&1 | grep -E "^(check|git-install)" | awk "{print \\$2}"';
+  for (const role of ["overseer", "planner"]) assert.equal(d(pr557, role).decision, "approve", role);
+  // An assignment-only part has no words: the line is judged, not thrown on.
+  assert.doesNotThrow(() => d("N=3; gh pr list --limit $N", "overseer"));
+  assert.doesNotThrow(() => d("X=1; cat a.txt", "implementer"));
+  // AC-4: every read the planner approves, the overseer approves too.
+  for (const cmd of ["cat README.md", "ls -la docs | sort -k5 -n", "sed -n 1,5p README.md", "awk -F: '{print $1}' README.md", 'awk "{print \\$1}" README.md', "gh pr view 1 --json title", `echo "$(gh pr view 1 --json title)"`, loop, pr557]) {
+    assert.equal(d(cmd, "planner").decision, "approve", `planner: ${cmd}`);
+    assert.equal(d(cmd, "overseer").decision, "approve", `overseer: ${cmd}`);
+  }
   // AC-3: a gh write inside a substitution leaves the line unsettled.
   for (const cmd of [`echo "$(gh pr comment 1 -b x)"`, `echo "$(gh api -X POST repos/o/r/issues/1/comments -f body=x)"`, `B=$(gh pr comment 1 -b x); echo "$B"`]) assert.notEqual(d(cmd).decision, "approve", cmd);
   // AC-4: a gh value never stands for a path or a program word; a policy without gh-read does not settle the loop.
@@ -1217,4 +1295,64 @@ test("figma-upload: only the presigned bundle upload to blobs.figma.com of a fil
     if (!name.startsWith("curl -d")) assert.notEqual(decision("implementer", cmd, { unattended: true }).decision, "approve", `${name} unattended`);
   }
   assert.equal(decision("implementer", no["curl -d @ to another host"]).decision, "pending");
+});
+
+test("broker: a loop over $(ls) of a readable directory and case ... esac are judged by the commands they run (#547)", () => {
+  const state = "/home/u/.local/state/apm/o-r";
+  const c = { ...ctx, home: "/h", state, kit: ["/h/.claude/skills"] };
+  const decision = (cmd, role = "overseer") => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), grants: [], request: bash(cmd), ctx: { ...c, unattended: false } });
+  const readable = (p) => { const f = path.resolve(c.worktree, p); return f === path.dirname(c.worktree) || f === c.worktree || f.startsWith(`${c.worktree}/`) || f === state || f.startsWith(`${state}/`); };
+  const x = (cmd, o = { readable }) => expandLoop(cmd, c, o);
+  const issue = `cd ${state}/runs && for f in $(ls -t | head -40); do s=$(grep -oE '"state": ?"[a-z_]+"' $f | head -1); case "$s" in *running*|*waiting*) echo "$f $s";; esac; done`;
+  // AC-1: the overseer's line is approved by a named rule.
+  const r = decision(issue);
+  assert.equal(r.decision, "approve");
+  assert.match(r.rule, /^rule:/);
+  assert.equal(x(issue), `cd ${state}/runs\nls -t\ns=$(grep -oE '"state": ?"[a-z_]+"' ${state}/runs/ls-item | head -1)\necho "${state}/runs/ls-item $s"`);
+  // AC-2: not approved.
+  for (const cmd of [
+    `cd ${state}/runs && for f in $(ls /etc); do cat "$f"; done`, `for f in $(ls /etc); do cat "$f"; done`, `cd /etc && for f in $(ls); do cat "$f"; done`,
+    `cd ${state}/runs && for f in $(ls -t | head -40); do rm $f; done`, `cd ${state}/runs && for f in $(ls); do rg x $f; done`, `cd ${state}/runs && for f in $(ls); do cp "$f" /etc/x; done`,
+    `cd ${state}/runs && for f in $(ls); do x=$f; rm $x; done`, `cd ${state}/runs && for f in $(ls); do cat $(rm $f); done`,
+    `cd ${state}/runs && for f in $(cat x); do cat "$f"; done`, `cd ${state}/runs && for f in $(ls -l); do cat "$f"; done`, `cd ${state}/runs && for f in $(ls -R); do cat "$f"; done`,
+    `cd ${state}/runs && cd .. && for f in $(ls); do cat "$f"; done; cd /etc`, `for f in $(ls); do cd /etc; cat "$f"; done`,
+    "case x in a) echo hi > /etc/x;; esac", "case $(rm x) in a) echo hi;; esac", "case x in $(rm x)) echo hi;; esac", "case x in a) rm -rf /etc;; esac",
+    "case x in a) echo a;& b) echo b;; esac", "case x in a) echo a;;& b) echo b;; esac", "case x in a) case y in b) echo b;; esac;; esac", "case x in a) echo a;;",
+    "case x in a) echo a;; esac | sh", "case `rm x` in a) echo a;; esac",
+  ]) assert.notEqual(decision(cmd).decision, "approve", cmd);
+  for (const cmd of [`for f in $(ls /etc); do cat "$f"; done`, `cd ${state}/runs && for f in $(ls -t | head -40); do rm $f; done`, `cd ${state}/runs && for f in $(ls); do rg x $f; done`, "case x in a) echo hi > /etc/x;; esac", "case $(rm x) in a) echo hi;; esac"]) assert.notEqual(decision(cmd, "implementer").decision, "approve", `implementer: ${cmd}`);
+  // The implementer reads its own worktree: a worktree listing and a case are reads, and what the loop cannot show is not.
+  for (const cmd of ['for f in $(ls); do cat "$f"; done', "for f in $(ls -t .apm | head -3); do wc -l $f; done", 'case "$x" in a|b) echo a;; *) cat README.md;; esac']) assert.equal(decision(cmd, "implementer").decision, "approve", cmd);
+  for (const cmd of ["for f in $(ls); do cp $f /etc/x; done", "for f in $(ls); do rg x $f; done", 'for f in $(ls); do cp "$f" .apm/tmp/x; done', 'for f in $(ls); do echo "$f" | xargs rm; done']) assert.notEqual(decision(cmd, "implementer").decision, "approve", cmd);
+  // `$NAME` is a word of its own: text glued to it would make the written-out path mean something else to the shell.
+  for (const cmd of ["for f in $(ls); do echo x >> ../../../$f/u/.zshrc; done", "for f in $(ls); do cat ../../$f/passwd; done", 'for f in $(ls); do cat "../../$f/passwd"; done',
+    'for f in $(ls); do cat "$f"/x; done', 'for f in $(ls); do cat "a"$f; done', "for f in $(ls); do cat ${f}x; done"]) {
+    assert.equal(x(cmd), null, cmd);
+    assert.notEqual(decision(cmd, "implementer").decision, "approve", cmd);
+  }
+  assert.notEqual(x('for f in $(ls); do cat "$f" "x $f y"; done'), null);
+  // An unquoted `$NAME` may be split into `..`: the parent of the directory must be readable too.
+  const noParent = (p) => readable(p) && path.resolve(c.worktree, p) !== path.dirname(c.worktree);
+  assert.equal(expandLoop("for f in $(ls); do grep -r T $f; done", c, { readable: noParent }), null);
+  assert.equal(expandLoop('for f in $(ls); do grep T "$f"; done', c, { readable: noParent }), `ls\ngrep T "${c.worktree}/ls-item"`);
+  assert.notEqual(x("for f in $(ls); do grep T $f; done"), null);
+  // The literal loops and an ls loop nest in either order.
+  assert.equal(x("for a in 1 2; do for f in $(ls); do cat $f; done; done"), `ls\ncat ${c.worktree}/ls-item\nls\ncat ${c.worktree}/ls-item`);
+  assert.equal(x("for f in $(ls); do for a in 1 2; do cat $f $a; done; done"), `ls\ncat ${c.worktree}/ls-item 1\ncat ${c.worktree}/ls-item 2`);
+  const words = (n) => Array.from({ length: n }, (_, i) => `w${i}`).join(" ");
+  assert.notEqual(x(`for a in ${words(40)}; do for f in $(ls); do cat $f; done; done`), null);
+  assert.equal(x(`for a in ${words(21)}; do for b in 1 2; do for f in $(ls); do cat $f; done; done; done`), null);
+  // AC-4: the representative is the cd directory, else the worktree; the listing is its own line; case arms are written out.
+  assert.equal(x("for f in $(ls); do cat $f; done"), `ls\ncat ${c.worktree}/ls-item`);
+  assert.equal(x("cd .apm && for f in $(ls -1 | head -n 5); do cat $f; done"), `cd .apm\nls -1\ncat ${c.worktree}/.apm/ls-item`);
+  assert.equal(x('for f in $(ls -tr .apm); do cat "$f"; done'), `ls -tr .apm\ncat "${c.worktree}/ls-item"`);
+  assert.equal(x("for f in $(ls); do cat $f; done", {}), null);
+  assert.equal(x("for f in $(ls /etc); do cat $f; done"), null);
+  assert.equal(x('case "$s" in a|b) echo 1; echo 2;; *) echo 3;; esac'), "echo 1\necho 2\necho 3");
+  assert.equal(x("for a in x y; do case $a in x) echo $a;; esac; done"), "echo x\necho y");
+  assert.equal(x("case x in a) echo 1\nesac"), "echo 1");
+  for (const cmd of ["case x in a) echo 1;& b) echo 2;; esac", "case x in a) case y in b) echo;; esac;; esac", "case $(id) in a) echo 1;; esac", "case x in a) echo 1;;", "case x in `id`) echo 1;; esac",
+    "case x in a) echo $(id | tee x);; esac | cat", "case x in (a) echo 1;; esac", "for f in $(ls -l); do cat $f; done", "for f in $(ls -t | head -n); do cat $f; done",
+    "cd /etc; cd ..; for f in $(ls); do cat $f; done", "for f in $(ls); do cd x; cat $f; done", "cd -; for f in $(ls); do cat $f; done", "for f in $(ls); do tee $f; done",
+    "for f in $(ls); do cat $(tee $f); done", "for f in $(ls); do cat `tee $f`; done"]) assert.equal(x(cmd), null, cmd);
 });

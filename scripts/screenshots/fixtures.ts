@@ -52,6 +52,7 @@ const out = {
       issue(41, "Export the board as CSV", "Backlog"), issue(42, "Dark theme contrast on cards", "Triage"),
       issue(43, "Retry a failed webhook delivery", "PendingPick"), issue(44, "Cards flicker when the list refreshes", "Working"),
       issue(45, "Review list shows stale approvals", "PendingReview"),
+      issue(47, "Webhook retries during the release freeze", "Blocked"),
       issue(46, "Move opens the wrong sheet on phones", "Blocked", { blocker: { body: "Which sheet should open for a card that is already in Working?", author: "agent", createdAt: at, url: "" }, context: "On a phone the Move control opens…", unblockTo: "PendingPick" }),
     ],
     errors: [], states: DEFAULT_STATES, repoStates: { [REPO]: DEFAULT_STATES }, blocked: "Blocked", blockedLabels: ["Blocked"], overseers: [],
@@ -76,17 +77,19 @@ const minute = 60_000;
 const entry = (pr: number, stage: string, why: string, over: object = {}) =>
   ({ pr, issue: pr * 10, title: `Change ${pr}`, head: `${pr}a1b2c3d4e5f`, approvedHead: `${pr}a1b2c3d4e5f`, approvedBy: "maintainer", stage, why, clears: null, needsYou: false, attempts: null, until: null, ...over });
 const mergeQueue = {
-  v: 1, at: ago(5_000), snapshotAt: ago(40_000), paused: null,
+  v: 2, at: ago(5_000), snapshotAt: ago(40_000), paused: null,
   prs: [
     entry(70, "refused", "conflicts with main: outside APM, so nobody syncs it; update the branch yourself or close it", { issue: null, outside: true, needsYou: true, duplicateOf: [71], clears: "the branch is updated and the new head approved" }),
     entry(71, "waiting", "no verifier verdict yet (outside APM)", { issue: null, outside: true, linkedBy: "closes", linkedIssue: 710, duplicateOf: [70], clears: "the verifier is started and reports on this head" }),
     entry(61, "merging", "merging now"),
     entry(62, "next", "every gate passes; merges when its turn comes", { clears: "its turn comes (one merge per tick)" }),
     entry(63, "backing-off", "the last merge attempt failed: base branch moved", { clears: "the back-off ends", attempts: 2, until: new Date(Date.now() + 3 * minute).toISOString() }),
+    entry(67, "held", "a runtime hold on the PR or its issue", { clears: "the maintainer lifts the hold" }),
+  ],
+  holds: [
     entry(64, "stale-approval", "approved an older commit", { approvedHead: "0f9e8d7c6b5a4", clears: "a maintainer approves this head" }),
     entry(65, "awaiting-approval", "no maintainer approval yet", { approvedHead: null, approvedBy: null, clears: "a maintainer approves this head" }),
     entry(66, "waiting", "checks are pending", { clears: "the checks finish or register" }),
-    entry(67, "held", "the verifier needs you", { clears: "the maintainer answers the verifier", needsYou: true }),
     entry(68, "refused", "GitHub refused this head: branch protection", { clears: "the branch is updated and the new head approved" }),
     entry(69, "unknown", "the snapshot cut this PR's comments", { partial: true }),
   ],
@@ -134,7 +137,11 @@ const apmEvents = {
       times: { admitted: ago(9 * minute), updated: ago(9_000) }, note: "waiting for claude quota", agentId: null, result: null, delivery: null, routed: null,
     }],
   }),
-  "apm.runtime": runtimeFeedSchema.parse({ repo: REPO, entries: [], error: null }),
+  // One paused piece of work (the Blocked card 47): its card shows who paused it and why, with Resume.
+  "apm.runtime": runtimeFeedSchema.parse({ repo: REPO, entries: [{ id: "h1", kind: "hold", at: ago(2 * 3600_000), by: "maintainer", reason: "release freeze", issue: 47, paused: true }], error: null }),
+  "apm.work.pause": { ok: true, message: "pause recorded; the engine stops its runs at its next tick" },
+  "apm.work.resume": { ok: true, message: "resume recorded" },
+  "apm.work.close": { ok: true, message: "close recorded" },
 } as Record<string, unknown>;
 // The run sheet's read of one run (the call a row's press makes).
 out["apm.run.get"] = {

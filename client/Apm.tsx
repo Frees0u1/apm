@@ -9,10 +9,12 @@ import { Animated, Pressable, Text, View } from "react-native";
 import {
   ago, apmView, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, needsAttention,
   MERGE_STAGE, mergeMeta, shortSha, overseerStart, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
+  eventText, type RunDetail,
   runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type Narrative, type ProviderBlock, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry, type WatchFact,
 } from "../shared/contracts";
 import { RunningRing } from "./Agents";
 import { Promotions, Relays } from "./ApmFeeds";
+import { RunWorkButtons } from "./WorkClose";
 import { exitMs, meterFraction, useAnimatedNumber, useAnimatedValue, useMeter, usePresence, useRowMotion } from "./motion";
 import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Segmented, Sheet, TABULAR, useUi, type C, Press, Skeleton } from "./kit";
 import { cachedTone, stateFamily } from "./tint";
@@ -243,7 +245,7 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
           </View>
         )}
       </View>
-      <RunSheet repo={p.repo} run={sheet} me={me} a={a} toast={p.toast} openAgent={p.openAgent} onClose={() => setSheet(null)} />
+      <RunSheet repo={p.repo} run={sheet} runtime={runtime.data?.entries ?? null} me={me} a={a} toast={p.toast} openAgent={p.openAgent} onClose={() => setSheet(null)} />
     </ScrollView>
   );
 }
@@ -725,16 +727,9 @@ function Runs({ data, me, onOpen }: { data: RunRow[] | null; me: string | null; 
   );
 }
 
-type RunDetail = { run: Record<string, unknown>; events: { at?: string; kind?: string; from?: string | null; to?: string; note?: string; by?: string; decision?: string; subject?: string; answer?: string }[] };
-const eventText = (e: RunDetail["events"][number]) =>
-  e.kind === "run" ? `${e.from ? `${e.from} → ` : ""}${e.to}${e.note ? ` · ${e.note}` : ""}`
-  : e.kind === "permission" ? `permission ${e.decision}: ${e.subject}`
-  : e.kind === "permission.answer" ? `${e.by} answered ${e.answer}: ${e.subject ?? ""}`
-  : e.kind === "run.cancel" ? `cancelled by ${e.by}` : e.kind === "run.retry" ? `retry queued by ${e.by}` : e.kind ?? "";
-
 // The run sheet (9.3.3): timeline, delivery sources, and Retry / Hand off / Cancel / Open conversation. Hand off is
 // the only way a run waiting for quota moves to another provider: the engine itself waits in place.
-function RunSheet(p: { repo: string; run: RunRow | null; me: string | null; a: Act; toast: ToastApi; openAgent?: (agentId: string) => void; onClose(): void }) {
+function RunSheet(p: { repo: string; run: RunRow | null; runtime: RuntimeEntry[] | null; me: string | null; a: Act; toast: ToastApi; openAgent?: (agentId: string) => void; onClose(): void }) {
   const { c } = useUi();
   const get = useRpc(runGet);
   const retry = useRpc(runRetry);
@@ -816,6 +811,7 @@ function RunSheet(p: { repo: string; run: RunRow | null; me: string | null; a: A
             {canCancel(r) ? (sure
               ? <Btn kind="danger" label="Cancel the run and archive its agent" a11y="Confirm cancel" disabled={!!p.a.busy} onPress={() => void p.a.act(r.run, () => cancel({ repo: p.repo, run: r.run })).then((ok) => ok && p.onClose())} />
               : <Btn kind="quiet" label="Cancel run" a11y={`Cancel ${runTitle(r)}`} onPress={() => setSure(true)} />) : null}
+            <RunWorkButtons repo={p.repo} issue={r.ref?.issue ?? null} state={r.state} runtime={p.runtime} a={p.a} toast={p.toast} onClose={p.onClose} />
           </View>
         </>
       ) : null}
@@ -964,7 +960,7 @@ function MergeQueuePanel({ repo, inbox: box }: { repo: string; inbox: Inbox | nu
       {!queue.prs.length && !queue.merged.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No PR waits to merge</Text> : (
         <Group>
           {queue.prs.map((e, i) => {
-            const s = MERGE_STAGE[e.stage];
+            const s = MERGE_STAGE[e.stage as keyof typeof MERGE_STAGE] ?? MERGE_STAGE.held;
             const stale = !!e.approvedHead && e.approvedHead !== e.head;
             return (
               <Row key={e.pr} first={i === 0} icon={s.icon} iconColor={c[s.color]} onPress={() => open(gh(repo, e.pr, true))} label={`Open PR #${e.pr} on GitHub`}

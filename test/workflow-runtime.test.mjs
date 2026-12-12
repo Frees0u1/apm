@@ -145,7 +145,8 @@ test("a PR still labeled Working (CI gate running) is not awaiting the maintaine
 
 test("Your review follows the merge queue: only entries waiting on the maintainer; no entry or no record keeps the old rule", () => {
   const prs = [30, 31, 32, 33, 34, 35, 36].map((n) => ({ number: n, issue: n - 20, signal: null, headSha: "h" }));
-  const queue = { prs: [
+  // v2: the PRs outside the queue are in `holds`; a queued one (34's stage next) is read too and waits on nobody.
+  const queue = { prs: [{ pr: 34, head: "h", stage: "next", needsYou: false }], holds: [
     { pr: 30, head: "h", stage: "awaiting-approval", needsYou: false },
     { pr: 31, head: "h", stage: "waiting", needsYou: false },
     { pr: 32, head: "h", stage: "stale-approval", needsYou: false },
@@ -154,7 +155,7 @@ test("Your review follows the merge queue: only entries waiting on the maintaine
     { pr: 36, head: "h", stage: "unknown", needsYou: false },
   ] };
   // 35: the entry is for an older head; 36: unknown judged nothing; both fall back to the earlier rule.
-  assert.deepEqual(summarize(scanOf({ prs }), { queue }).awaitingReview.map((p) => p.number), [30, 32, 33, 34, 35, 36]);
+  assert.deepEqual(summarize(scanOf({ prs }), { queue }).awaitingReview.map((p) => p.number), [30, 32, 33, 35, 36]);
   assert.deepEqual(summarize(scanOf({ prs })).awaitingReview.map((p) => p.number), [30, 31, 32, 33, 34, 35, 36]);
 });
 
