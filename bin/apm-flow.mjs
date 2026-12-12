@@ -60,7 +60,7 @@ import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { answerPermission } from "../workflow/lib/engine/permissions.mjs";
 import { readRun } from "../workflow/lib/engine/runs.mjs";
 import { workCommand } from "../workflow/lib/engine/work.mjs";
-import { ensureAgentProject } from "../workflow/lib/engine/agent-projects.mjs";
+import { agentProject } from "../workflow/lib/engine/agent-projects.mjs";
 import { connectEngine, paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
 import { describeJob, queueStart, START_ROLES, startJob } from "../workflow/lib/engine/launcher.mjs";
 import { backlogBudget, formatQuota, profileProviders, quotaCheck, quotaSettingsFor, readUsage } from "../workflow/lib/engine/quota.mjs";
@@ -1490,15 +1490,7 @@ async function main() {
         const dir = stateDir(primaryRoot(config.root));
         // --paseo: start admitted work as Paseo agents over the engine's own daemon connection (the board's engine
         // host runs every tick this way); without it the tick starts nothing.
-        let paseo = null;
-        if (flag("--paseo")) {
-          try {
-            paseo = await connectEngine();
-          } catch (e) {
-            console.error(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`);
-            return process.exit(1);
-          }
-        }
+        const paseo = flag("--paseo") ? await paseoOrFail() : null;
         let r;
         try {
           r = await engineTick(cliEngine(config, readGh, dir, { store: configStore(config.root), refresh: !flag("--no-refresh"), snapshotMaxAgeMs, readIdentity, backend: paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null }));
@@ -1590,8 +1582,9 @@ async function main() {
         // The repository's Paseo project for the engine's role checkouts (`<repo>/agents`), made if missing; setup runs this.
         const paseo = await paseoOrFail();
         try {
-          const name = await ensureAgentProject(paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }), dir, repoSlug(repoRoot()));
-          return console.log(`Paseo project ready: ${name}`);
+          const project = agentProject(dir, repoSlug(repoRoot()));
+          await paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }).ensureProject(project);
+          return console.log(`Paseo project ready: ${project.name}`);
         } finally {
           await paseo.close();
         }

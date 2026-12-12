@@ -525,7 +525,7 @@ test("paseo: a role's checkout is a workspace of the repository's agents project
   api.projects = { list: async () => ({ projects: projects.map((p) => ({ ...p })) }) };
   const client = {
     calls: [],
-    addProject: async (root) => (client.calls.push(["add", root]), projects.push({ projectId: "p-new", projectDisplayName: "reviewer", projectRootPath: root }), { project: { projectId: "p-new" }, error: null }),
+    addProject: async (root) => (client.calls.push(["add", root]), projects.push({ projectId: "p-new", projectDisplayName: "agents", projectRootPath: root }), { project: { projectId: "p-new" }, error: null }),
     renameProject: async (id, name) => (client.calls.push(["rename", id, name]), (projects[0].projectCustomName = name)),
   };
   const b = paseoBackend(api, { client });
@@ -537,4 +537,10 @@ test("paseo: a role's checkout is a workspace of the repository's agents project
   assert.deepEqual(made, [{ kind: "directory", path: "/state/checkouts/r1", projectId: "p-new" }, { kind: "directory", path: "/state/checkouts/r2", projectId: "p-new" }]);
   assert.equal(api.calls.some((c) => c[0] === "create"), false, "no agent is started on a bare directory");
   assert.ok(one.workspaceId && two.workspaceId && one.workspaceId !== two.workspaceId);
+});
+
+test("paseo: a checkout that must join the agents project is refused when the backend has no daemon client", async () => {
+  const b = paseoBackend(fakeApi());
+  const project = { name: "widgets/agents", root: "/state/projects/agents" };
+  await assert.rejects(b.create(spec({ cwd: "/state/checkouts/r1", worktree: null, worktreeKey: null, project })), /no daemon client/);
 });

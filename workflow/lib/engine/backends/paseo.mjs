@@ -140,10 +140,10 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
     if (spec.mode === "checkout-branch") return { kind: "worktree", cwd, action: "checkout", refName: spec.branch };
     return { kind: "worktree", cwd, action: "branch-off", branchName: spec.newBranch, ...(spec.base ? { baseBranch: spec.base } : {}) };
   };
-  // The id of the project `name` (its custom name, or its root directory), made on first use: an empty directory added
-  // as a project and renamed. Only with a client.
+  // The id of the project whose root directory is `root` (the name is only a label, and the state directory already
+  // tells repositories apart), made on first use: an empty directory added as a project and renamed. Only with a client.
   const ensureProject = client && typeof client.addProject === "function" ? async ({ name, root }) => {
-    const found = ((await api.projects.list()).projects ?? []).find((p) => (p.projectCustomName ?? p.projectDisplayName) === name || p.projectRootPath === root);
+    const found = ((await api.projects.list()).projects ?? []).find((p) => p.projectRootPath === root);
     if (found) return found.projectId;
     fs.mkdirSync(root, { recursive: true });
     const added = await client.addProject(root);
@@ -309,9 +309,11 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
       // A new worktree must exist before the agent starts, so preConfine can write its deny list before the first turn.
       // Paseo's workspace creation makes the worktree (branch-off / checkout-branch / checkout-pr); the agent is then
       // started in that workspace, never with the worktree option that would create it in the same call.
-      // A role's own checkout (planner, reviewer, verifier) is attached to the role's project as a workspace, so Paseo
-      // makes no project of its own for the directory.
-      if (!workspaceId && !spec.worktree && spec.project && typeof ensureProject === "function") {
+      // A role's own checkout (planner, reviewer, verifier) is attached to the repository's agents project as a workspace,
+      // so Paseo makes no project of its own for the directory. Without a daemon client this would silently bring the
+      // project per run back, so it refuses.
+      if (!workspaceId && !spec.worktree && spec.project) {
+        if (typeof ensureProject !== "function") throw new Error(`cannot attach the checkout to ${spec.project.name}: the backend has no daemon client`);
         const projectId = await ensureProject(spec.project);
         const ws = await api.workspaces.create({
           source: { kind: "directory", path: spec.cwd, projectId },

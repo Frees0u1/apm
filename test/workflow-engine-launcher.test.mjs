@@ -107,7 +107,7 @@ test("launcher: build gives the backend the prompt, worktree, title and, for Cod
   assert.equal(b.worktree, null);
   assert.equal(b.worktreeKey, null);
   assert.deepEqual(made[0].ref, { pr: 30, head: "a".repeat(40), base: "main" });
-  // ...and is attached to the role's project of this repository, never made a project of its own (agent-projects.mjs).
+  // ...and is attached to the repository's agents project, never made a project of its own (agent-projects.mjs).
   assert.deepEqual(b.project, { name: "widgets/agents", root: "/state/projects/agents" });
   assert.equal(b.workspaceTitle, "#12 Add export · verifier"); // one project for every role: the title names the role
   const rv = l.build({ role: "reviewer", issue: 12, pr: 30, review: { head: "b".repeat(40) } }, { job: {} }, { run: "run-r" });

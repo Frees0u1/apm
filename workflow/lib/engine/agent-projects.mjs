@@ -8,10 +8,3 @@ import path from "node:path";
 // empty directory that backs it, inside the engine's state directory `dir`.
 export const agentProject = (dir, repo) => ({ name: `${String(repo || "repo").split("/").at(-1)}/agents`, root: path.join(dir, "projects", "agents") });
 
-// Makes sure the project exists (the backend's ensureProject is idempotent); returns its name.
-export async function ensureAgentProject(backend, dir, repo) {
-  if (typeof backend?.ensureProject !== "function") throw new Error("this backend cannot make projects");
-  const project = agentProject(dir, repo);
-  await backend.ensureProject(project);
-  return project.name;
-}

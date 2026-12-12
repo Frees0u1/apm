@@ -194,6 +194,8 @@ Work
                                             without one), queue signals and write engine.json. Only with --paseo (the
                                             board's engine host) does it start Paseo agents; without it admitted work
                                             becomes a ready signal
+  engine project                            make the Paseo project for the engine's planner, reviewer and verifier checkouts
+                                            (<repo>/agents) if it is missing; setup runs it
   engine status [--json]                    engine health, snapshot age, runs by state, queue, signals, decisions
   engine runs [--all] [--state <s,...>] [--json]
                                             the run registry: live runs and those needing attention (--all: every
