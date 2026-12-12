@@ -2,7 +2,21 @@
 // from the start, a regex rule the whole raw command line. The read rules refuse write flags and anything the shell could
 // expand (see the git and gh regexes): agy matches before the shell runs.
 import { EFFORT_LEVELS } from "../protocol.mjs";
-import { checkCommands, regexEscape, WORD } from "./common.mjs";
+import { checkCommands, isObject, regexEscape, ruleLists, WORD } from "./common.mjs";
+
+// The roles a local profile may extend.
+export const AGY_LOCAL_ROLES = ["implementer"];
+// The local profile: { roles: { implementer: { allow, deny } } }. agy has no `binary`: a run gets its rules from
+// `apm-flow agy-settings`, so `permissions run` refuses it with `runHint`.
+const localProfile = {
+  init: true, binary: null, worktreeFile: null, settingsDir: null,
+  initial: { roles: {} },
+  expected: "roles.implementer with allow or deny lists of strings",
+  validate: (settings) => Object.keys(settings).length === 1 && isObject(settings.roles) &&
+    Object.entries(settings.roles).every(([role, value]) => AGY_LOCAL_ROLES.includes(role) && ruleLists(value, ["allow", "deny"])),
+  example: () => ({ roles: { implementer: { allow: [] } } }),
+  runHint: "Use apm-flow agy-settings --role <role> for AGY.",
+};
 
 // The quota banner of agy's own pools (the match carries the reset time in groups 1-3) and the pool a match belongs to.
 const QUOTA_BANNER = /(?:Individual|Third-party) quota reached\. Please (?:switch to Gemini models or )?upgrade your subscription to increase your limits\.(?: Resets in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?\.)?/i;
@@ -87,7 +101,7 @@ export default {
   id: "agy",
   paseoId: "antigravity",
   modes: { cli: { "accept-edits": "accept-edits", auto: "auto", plan: "plan" }, flag: "--mode", paseo: {}, bypass: [] },
-  localProfile: { init: true, binary: null, worktreeFile: null, settingsDir: null },
+  localProfile,
   // engineRules: Paseo's Antigravity provider takes no rules, settings or arguments at create, and no worktree file of agy
   // is known to be read, so only the broker confines an engine run (headless runs get `--settings`).
   capabilities: { rules: "supported", paths: "supported", sandbox: "supported", askChannel: "none", modes: "supported", engineRules: "broker-only" },

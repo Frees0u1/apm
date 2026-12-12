@@ -1,7 +1,7 @@
 // Claude Code: tool rules in .claude/settings.local.json; Paseo asks and the broker answers.
-import { compileToolRules, TOOL_NAMES, toolRuleFiles, toolRuleGaps, validateToolRules } from "./tool-rules.mjs";
+import { compileToolRules, TOOL_NAMES, toolRuleFiles, toolRuleGaps, toolRuleProfile, validateToolRules } from "./tool-rules.mjs";
 
-const localProfile = { init: true, binary: "claude", worktreeFile: ".claude/settings.local.json", settingsDir: ".claude" };
+const localProfile = { init: true, binary: "claude", worktreeFile: ".claude/settings.local.json", settingsDir: ".claude", ...toolRuleProfile };
 
 // Claude aliases Paseo does not list (it lists `opus`, but not `haiku` or `sonnet`): resolved to full ids.
 const ALIASES = { haiku: "claude-haiku-5-5", sonnet: "claude-sonnet-5-5", opus: "claude-opus-5-5" };

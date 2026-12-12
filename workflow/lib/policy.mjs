@@ -190,12 +190,6 @@ export function agyKitSpec(config = {}) {
 // The example local permission profile of a provider (`apm-flow permissions init <p> --example`), compiled from the
 // implement policy instead of a hand-written file.
 export function exampleProfile(provider, config = {}) {
-  if (provider === "codex") return { networkAccess: true, allowGitMetadata: true };
-  // Muse's sandbox keeps .git and everything outside the worktree read-only, so the implement policy's git and
-  // gh work needs the sandbox off in the local profile (the maintainer's reviewed opt-in, never a kit default).
-  if (provider === "muse") return { sandboxNetwork: "enabled", disableSandbox: true };
-  if (provider === "agy") return { roles: { implementer: { allow: [] } } };
-  const { settings } = compile(config, "implementer", provider, { test: config.commands?.test || "npm test", setup: config.commands?.setup || "" });
-  // Path rules need a run's worktree, so the example keeps only the command rules.
-  return { permissions: { allow: settings.permissions.allow.filter((r) => r.startsWith("Bash(")) } };
+  return providerFor(provider).localProfile.example(() =>
+    compile(config, "implementer", provider, { test: config.commands?.test || "npm test", setup: config.commands?.setup || "" }).settings);
 }
