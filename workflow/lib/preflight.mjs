@@ -17,6 +17,7 @@ import { engineStale, readHealth } from "./engine/tick.mjs";
 import { COMPILED_PROVIDERS, policyProblems } from "./policy.mjs";
 import { allParticipatingProviders, settingsFiles } from "./providers.mjs";
 import { capabilityGaps, providerFor, SETTINGS_PROVIDERS } from "./providers/index.mjs";
+import { describeOrphan, findOrphans, snapshotProblem } from "./orphans.mjs";
 import { readJson, writeJson } from "./state.mjs";
 
 export const PREFLIGHT = "preflight.json";
@@ -130,6 +131,24 @@ export function engineCheck(dir, now = Date.now()) {
   return check("engine", false, `engine.json is stale: last tick ${h.lastTick} on ${h.host}${h.error ? ` (${h.error})` : ""}; Paseo does not restart a crashed plugin`, "paseo plugin reload apm");
 }
 
+// What APM made on this machine that no open issue, running run or live request claims (orphans.mjs). Without an engine
+// snapshot nothing is known about open issues, so the check passes.
+export function orphansCheck(config, dir, run, opts = {}) {
+  let found;
+  try {
+    found = findOrphans({ config, dir, run, ...opts });
+  } catch (e) {
+    return check("orphans", false, `could not look for orphans: ${String(e.message).split("\n")[0]}`, "apm-flow cleanup --orphans after fixing the error", "warn");
+  }
+  if (!found) return check("orphans", true, `not checked: ${snapshotProblem(dir, opts.now)}`);
+  const { orphans, notApm, kept, unavailable } = found;
+  const note = [notApm.length ? `${notApm.length} not APM's, left alone` : null, unavailable.length ? `${unavailable.join(", ")} could not be listed` : null].filter(Boolean).join("; ");
+  if (!orphans.length && !kept.length) return check("orphans", true, `nothing APM made is unclaimed${note ? ` (${note})` : ""}`);
+  const lines = [...orphans.map(describeOrphan), ...kept.map((l) => `#${l.issue}: ${l.what} (${l.why})`)];
+  const detail = `${lines.slice(0, 5).join("; ")}${lines.length > 5 ? `; and ${lines.length - 5} more` : ""}${note ? ` (${note})` : ""}`;
+  return check("orphans", false, detail, "apm-flow cleanup --orphans removes them and keeps anything with uncommitted or unpushed work; review a kept one by hand", "warn");
+}
+
 // The checks, run now. probe: doctor's probe ({ run, exists, read?, which, ... }).
 export function preflightChecks({ config, root = config.root, dir, probe, now = Date.now(), home } = {}) {
   const read = probe.read || ((f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : null));
@@ -142,6 +161,7 @@ export function preflightChecks({ config, root = config.root, dir, probe, now = 
     hooksCheck(staleHooks(hookSettingsFiles(root, home), read, probe.exists, root)),
     policiesCheck(config, root, home),
     engineCheck(dir, now),
+    orphansCheck(config, dir, probe.run, { now }),
     ...(rlCheck ? [rlCheck] : []),
   ];
 }

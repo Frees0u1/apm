@@ -77,7 +77,7 @@ test("preflight: cached in the state directory; force runs it again", () => {
   const first = preflight({ config: { ...config, root }, dir, probe, now, home: root });
   assert.equal(first.cached, false);
   assert.ok(fs.existsSync(path.join(dir, PREFLIGHT)));
-  assert.deepEqual(first.results.map((r) => r.id), ["preflight.identity", "paseo.version", "hooks.paths", "policies", "engine"]);
+  assert.deepEqual(first.results.map((r) => r.id), ["preflight.identity", "paseo.version", "hooks.paths", "policies", "engine", "orphans"]);
   const second = preflight({ config: { ...config, root }, dir, probe, now: now + 60_000, home: root });
   assert.deepEqual([second.cached, runs], [true, 1]);
   assert.equal(preflight({ config: { ...config, root }, dir, probe, now: now + 60_000, force: true, home: root }).cached, false);

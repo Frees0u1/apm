@@ -34,6 +34,8 @@ export const MANIFEST = {
   migrate: admin,
   model: read,
   doctor: e(["read", "gh-read"], ALL),
+  // Removes worktrees, branches, folders and Paseo items: only the maintainer runs it.
+  cleanup: admin,
   permissions: e(["read"], ALL, { init: admin, grant: admin, revoke: admin, run: admin, explain: read, replay: read }),
   skills: e(["admin"], NONE, { list: read }),
   labels: e(["admin", "gh-write"], NONE, { check: e(["read", "gh-read"], ALL) }),

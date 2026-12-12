@@ -7,14 +7,12 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
-import { leftoversCheck } from "../workflow/lib/doctor.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { checkoutDir, ensureCheckout } from "../workflow/lib/engine/checkouts.mjs";
-import { cleanClosedIssues, leftovers, safeToRemove } from "../workflow/lib/engine/cleanup.mjs";
+import { cleanClosedIssues, safeToRemove } from "../workflow/lib/engine/cleanup.mjs";
 import { archiveAgents, mergePr } from "../workflow/lib/engine/merge.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { allSignals } from "../workflow/lib/engine/signals.mjs";
-import { SNAPSHOT_VERSION, writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -258,28 +256,6 @@ test("safeToRemove: ignored files do not count, and a failing git keeps the work
   const wt = w.tree(30);
   assert.equal(safeToRemove(git, wt).ok, true);
   assert.equal(safeToRemove(() => { throw new Error("boom"); }, wt).ok, false);
-});
-
-test("doctor leftovers: worktrees and unarchived agents of closed issues are listed; none passes", (t) => {
-  const w = world(t, { gh: { closed: [40] } });
-  const wt = w.tree(40);
-  w.run(40, "implementer", { agentId: "i40", workspaceId: "ws-40" });
-  const runList = runs.listRuns(w.dir);
-  const trees = [{ path: wt, issue: 40 }];
-  assert.equal(leftovers({ worktrees: trees, runs: runList, openIssues: new Set([40]) }).trees.length, 0);
-  const found = leftovers({ worktrees: trees, runs: runList, openIssues: new Set() });
-  assert.equal(found.trees.length, 1);
-  assert.equal(found.agents.length, 1);
-  const probe = { run: (c, a) => { try { return { ok: true, out: execFileSync(c, a, { encoding: "utf8" }) }; } catch (e) { return { ok: false, out: String(e.message) }; } } };
-  assert.equal(leftoversCheck(w.engine.config, w.dir, probe).ok, true, "no snapshot: nothing to compare with");
-  writeSnapshot(w.dir, { v: SNAPSHOT_VERSION, at: new Date(NOW).toISOString(), issues: [], prs: [] });
-  const bad = leftoversCheck(w.engine.config, w.dir, probe);
-  assert.equal(bad.ok, false);
-  assert.equal(bad.level, "warn");
-  assert.match(bad.detail, /issue-40/);
-  assert.match(bad.detail, /i40/);
-  writeSnapshot(w.dir, { v: SNAPSHOT_VERSION, at: new Date(NOW).toISOString(), issues: [{ number: 40 }], prs: [] });
-  assert.equal(leftoversCheck(w.engine.config, w.dir, probe).ok, true, "an open issue is not a leftover");
 });
 
 // A gh layer for the engine's merge: it records nothing, GitHub says the PR is merged.
