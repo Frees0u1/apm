@@ -759,12 +759,64 @@ function escapes(part, ctx) {
   return values.some((w) => (w.includes("/") || w.startsWith(".") || w.startsWith("~") || expands(w)) && !inTree(w, ctx));
 }
 
+// The Figma MCP's code import returns a one-time presigned form, and the bundle goes to it with `curl`. The one command
+// the rule `figma-upload` approves: a single `curl -X POST https://blobs.figma.com/…` whose every word is accounted for
+// (allowed flags, `--form-string` literals, one `-F` checksum field holding `$(openssl dgst -sha256 -binary <F> | openssl
+// base64 -A)`, and one `-F file=@<F>`), where <F> is the same file in both places and lies in <worktree>/.apm/tmp.
+const FIGMA_FLAGS = /^(?:--fail-with-body|--retry-connrefused|-s|-S|-sS|-Ss|--silent|--show-error)$/;
+const FIGMA_CHECKSUM = /^openssl dgst -sha256 -binary (?:"([^"$`\\]+)"|'([^']+)'|([^\s"'$`\\|;&<>*?[\]{}~()!]+)) \| openssl base64 -A$/;
+const FIGMA_FILE = /^file=@(?:"([^"]+)"|([^";,]+))(?:;type=[\w.+/-]+)?$/;
+const FIGMA_FIELD = /^[\w.-]+=[^@<;"'\s][^;"\s]*$/;
+const FIGMA_URL =/^https:\/\/blobs\.figma\.com\/[\w./%+=~-]*$/;
+function figmaUpload(tree, extras, ctx) {
+  if (!ctx.worktree || tree.kind !== "simple" || tree.words[0] !== "curl" || tree.env.length || tree.redirects.length || tree.hasBrace || tree.subs.length !== 1) return false;
+  if (extras.length !== 2 || extras.some((x) => x.env.length || x.redirects.length || x.hasSubstitution || x.hasBrace || x.subs.length)) return false;
+  const tmp = path.join(ctx.worktree, ".apm", "tmp");
+  const tmpFile = (f) => !!f && !/[$`\\*?[\]{}~]/.test(f) && !f.split("/").includes("..") && inside(path.resolve(ctx.worktree, f), tmp) && path.resolve(ctx.worktree, f) !== tmp;
+  // A word the shell leaves as it is: single-quoted, or free of anything that expands.
+  const literal = (i) => !!tree.single?.[i] || !/[$`\\*?[\]{}~]/.test(tree.words[i]);
+  const w = tree.words;
+  let url = 0, checksum = 0, file = null;
+  for (let i = 1; i < w.length; i++) {
+    const word = w[i];
+    if (FIGMA_FLAGS.test(word)) continue;
+    if (word === "--retry") { if (!/^\d{1,2}$/.test(w[++i] ?? "")) return false; continue; }
+    if (word === "-X") { if (w[++i] !== "POST") return false; continue; }
+    if (word === "--form-string") {
+      i++;
+      if (w[i] == null || !literal(i) || !/^[\w.-]+=/.test(w[i])) return false;
+      continue;
+    }
+    if (word === "-F") {
+      i++;
+      const v = w[i];
+      if (v == null) return false;
+      // The parser stands the one substitution for a marker word; the field is that marker and nothing else.
+      if (/^x-amz-checksum-sha256=\$\([^()]*\)$/.test(v)) { if (!tree.subs[0].quoted || tree.single?.[i]) return false; checksum++; continue; }
+      // A plain form field (`-F 'Content-Type=application/octet-stream'`): curl reads a file only for a value that starts with
+      // `@` or `<`, and takes `;headers=@file` and quoting from `;` and `"`, so none of those may appear.
+      if (FIGMA_FIELD.test(v) && literal(i)) continue;
+      const m = FIGMA_FILE.exec(v);
+      if (!m ||!literal(i) || file !== null || !tmpFile(m[1] ?? m[2])) return false;
+      file = path.resolve(ctx.worktree, m[1] ?? m[2]);
+      continue;
+    }
+    if (word.startsWith("-") || url++ || !literal(i) || !FIGMA_URL.test(word)) return false;
+  }
+  if (url !== 1 || checksum !== 1 || file === null) return false;
+  const m = FIGMA_CHECKSUM.exec(tree.subs[0].text);
+  const [dgst, b64] = extras.map((x) => x.words.join(" "));
+  const read = m && (m[1] ?? m[2] ?? m[3]);
+  return !!m && tmpFile(read) && path.resolve(ctx.worktree, read) === file && dgst === `openssl dgst -sha256 -binary ${read}` && b64 === "openssl base64 -A";
+}
+
 export function unitsOf(req, ctx) {
   const dirs = { worktree: ctx.worktree, scratch: ctx.worktree ? path.join(ctx.worktree, ".apm") : null };
   if (req.kind === "command") {
     const prep = prepare(req.command, ctx);
     if (!prep) return [{ kind: "command", words: req.command.split(/\s+/), cmd: req.command, c: null, unsafe: true, unparsed: true, escapes: true }];
     const parts = [...prep.parts, ...prep.extras];
+    const figma = figmaUpload(prep.tree, prep.extras, ctx);
     // A `cd` out of the worktree (to home, `-`, a path outside, one that expands) makes every relative word of the line
     // name something else: no part of it is local or stays inside.
     const leaves = parts.some((p) => {
@@ -785,7 +837,10 @@ export function unitsOf(req, ctx) {
       // The whole-line text scans below read the raw line, which does not show the words a brace word expands to.
       const local = !c && !media && !part.braced && !opts.length && ((!!part.xargsOk && !!ctx.worktree && !ctx.leaves) || isLocal(part, withoutWrappers(part.words), ctx));
       const outside = !bad && !!git && !c && !local && !media && !opts.length && outsideRead(withoutWrappers(words), ctx);
-      return { kind: "command", escapes: !ctx.worktree || escapes(part, ctx), words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), envCmds: optionCommands([], part.env), rawScan: opts.includes(UNREADABLE_COMMAND), unsafe: (bad || !git || opts.length > 0) && !local };
+      // The recognized upload: the curl part and its two openssl parts are one unit each, marked for the rule `figma-upload`
+      // only. cap, unsafe and escapes stay as computed, so no other rule (a configured `command curl *`) and no other role
+      // gets more than today's decision; decide() lets `figma-upload` alone past `unsafe`.
+      return { kind: "command", escapes: !ctx.worktree || escapes(part, ctx), words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), envCmds: optionCommands([], part.env), rawScan: opts.includes(UNREADABLE_COMMAND), unsafe: (bad || !git || opts.length > 0) && !local, figma };
     });
   }
   if (req.kind === "read") {
@@ -839,9 +894,11 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
   const ds = units.map((u) => {
     // A unit the broker could not read safely takes no allowance from a rule, but a deny still holds.
     let r = firstRule(rules, u);
-    if (u.unsafe && r?.decision !== "deny") r = null;
+    // The recognized Figma upload is the one exception, and only for its own rule (it needs the policy's `write` below).
+    const figma = !!u.figma && r?.match === "figma-upload";
+    if (u.unsafe && r?.decision !== "deny" && !figma) r = null;
     // A kit default never allows more than the role's policy (pinning the PR head is the one step a read-only role takes beyond it): a profile that narrows `permissions.policies` still narrows.
-    if (r?.tier === 2 && r.decision === "allow" && u.cap && !u.pin && !r.beyondPolicy && !policy.caps.includes(u.cap)) r = null;
+    if (r?.tier === 2 && r.decision === "allow" && (u.cap || figma) && !u.pin && !r.beyondPolicy && !policy.caps.includes(figma ? "write" : u.cap)) r = null;
     if (r) return { decision: r.decision === "ask" ? "pending" : r.decision === "allow" ? "approve" : "deny", rule: `rule:${r.match}`, cap: u.cap || null, tier: r.tier };
     return { ...judge(u.c, run, policy), tier: 3 };
   });
