@@ -137,7 +137,7 @@ export function setWait(dir, issue, wait, now = Date.now()) {
   const b = editBinding(dir, issue, (b, cur) => {
     if (!cur) return null;
     b.wait = { signal: sub.signal, target: sub.target, since: new Date(now).toISOString(), by: wait.by ?? "engine", why: wait.why ?? "" };
-    remember(b, "wait", now, { signal: sub.signal, target: sub.target, by: b.wait.by });
+    remember(b, "wait", now, { signal: sub.signal, target: sub.target, by: b.wait.by, ...(wait.decision ? { decision: wait.decision } : {}) });
     return b;
   }, now);
   if (b?.wait) appendEvent(dir, { kind: "implementer.wait", issue, signal: sub.signal, target: sub.target, by: b.wait.by }, now);

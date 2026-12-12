@@ -5,7 +5,7 @@ import test from "node:test";
 import { decide } from "../workflow/hooks/overseer-guard.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { hasGuard, withGuard, withoutGuard } from "../workflow/lib/hooks.mjs";
-import { isReportComment, extractReport, formatLine, HEAD_PLACEHOLDER, latestReport, needsHead, NEXTS, reportComment, reportSchema, reportTemplate, ROUTES, routeOf, routingTable } from "../workflow/lib/report.mjs";
+import { completeReport, isReportComment, extractReport, formatLine, HEAD_PLACEHOLDER, latestReport, needsHead, NEXTS, reportComment, reportSchema, reportTemplate, ROUTES, routeOf, routingTable } from "../workflow/lib/report.mjs";
 
 const PKG = path.join(KIT_ROOT, "..");
 const base = { v: 1, role: "implementer", issue: 12, pr: 34, status: "awaiting-approval", next: "verify", needs: null, summary: "Added the export button" };
@@ -54,6 +54,20 @@ test("report: options and recommend are valid on needs-user of implementer, plan
   }
   assert.deepEqual(extractReport(msg(ask("implementer", { options: opts }))).errors, []);
   assert.deepEqual(extractReport(msg(ask("implementer", {}))).errors, []);
+});
+
+test("report: an implementer's option may carry subscribe; nobody else's, and only well-formed (#639)", () => {
+  const withSub = (subscribe, role = "implementer") => ask(role, { options: [{ ...opts[0], subscribe }, opts[1]] });
+  for (const s of [{ signal: "main-green", target: null }, { signal: "main-green" }, { signal: "issue-closed", target: 5 }, { signal: "pr-merged", target: 6 }, { signal: "pr-closed", target: 6 }, { signal: "pr-ci-finished", target: 7 }]) {
+    assert.deepEqual(extractReport(msg(withSub(s))).errors, [], JSON.stringify(s));
+  }
+  for (const s of [{ signal: "nope" }, { signal: "pr-merged" }, { signal: "pr-merged", target: 1.5 }, { signal: "main-green", target: 3 }, { signal: "issue-closed", target: 0 }, "main-green", { signal: "main-green", x: 1 }]) {
+    assert.match(extractReport(msg(withSub(s))).errors.join("; "), /subscribe/, JSON.stringify(s));
+  }
+  for (const role of ["planner", "verifier"]) assert.match(extractReport(msg(withSub({ signal: "main-green" }, role))).errors.join("; "), /options\[0\]/, role);
+  const done = completeReport({ ...ask("implementer"), options: [{ ...opts[0], subscribe: null }, { ...opts[1], subscribe: { signal: "main-green", target: null } }] });
+  assert.equal("subscribe" in done.options[0], false);
+  assert.deepEqual(done.options[1].subscribe, { signal: "main-green", target: null });
 });
 
 test("report: options and recommend are rejected elsewhere and when malformed", () => {
