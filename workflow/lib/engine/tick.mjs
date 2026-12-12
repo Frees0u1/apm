@@ -39,7 +39,8 @@ import { confineWorktree, launchChanged } from "./confine.mjs";
 import { evidenceText } from "./evidence.mjs";
 import { collect, excludeOutbox, heldRun, pendingReviewJobs, startHold, stopRedVerifiers, verifierTimeouts } from "./delivery.mjs";
 import { answeredDecisions } from "./decisions.mjs";
-import { mergeStep, recordMergeQueue, retireBinding, trackerSweep } from "./merge.mjs";
+import { mergeStep, retireBinding, trackerSweep } from "./merge.mjs";
+import { recordMergeQueue } from "./merge-queue.mjs";
 import { cleanClosedIssues, readIssue } from "./cleanup.mjs";
 import { planJobs, sizeFromPlans } from "./planning.mjs";
 import { reviewStep } from "./reviews.mjs";
@@ -1145,8 +1146,7 @@ async function tickOnce(engine) {
   result.trackersClosed = rateLimited ? [] : await step("trackers", () => trackerSweep(engine, snap), []); // merge.mjs
   // The merge queue record, on every path (paused, a finished cleanup and rate limited included); a dry run writes nothing.
   if (!engine.dryRun) {
-    const queue = await step("merge-queue", () => recordMergeQueue(engine, snap, { outcomes: result.merged, items: mergeItems, paused: rateLimited ? `GitHub rate limited until ${rateLimitBackoff?.until}` : null, now: engine.now() }), null);
-    result.mergeQueue = queue ? queue.prs.length : null;
+    result.mergeQueue = (await step("merge-queue", () => recordMergeQueue(engine, snap, { outcomes: result.merged, items: mergeItems, paused: rateLimited ? `GitHub rate limited until ${rateLimitBackoff?.until}` : null, now: engine.now() }), null))?.prs.length ?? null;
   }
   // Work the maintainer gave up (a `drop` answer, drop.mjs): runs cancelled, agents archived, PR closed, issue to Triage.
   result.givenUp = rateLimited ? [] : await step("drop", () => dropStep(engine, snap), []);
