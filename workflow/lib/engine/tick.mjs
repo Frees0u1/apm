@@ -46,7 +46,7 @@ import { planJobs, sizeFromPlans } from "./planning.mjs";
 import { reviewStep } from "./reviews.mjs";
 import { applyDecision, openStallDecisions } from "./stalled.mjs";
 import { recordStall } from "./stalls.mjs";
-import { stallRecheck, stallReplies, waitStep } from "./stall-lift.mjs";
+import { holdReleaseStep, stallRecheck, stallReplies, waitStep } from "./stall-lift.mjs";
 import { isSplit, planState } from "../plan.mjs";
 import { briefOverseer, brokerOverseer, findOverseer } from "./overseer.mjs";
 import { updateWatch } from "./watch.mjs";
@@ -1137,9 +1137,9 @@ async function tickOnce(engine) {
   result.conflicts = await step("conflict", () => conflictEvents(engine, snap), []);
   // A maintainer's reply on a stalled issue or its PR: the maintainer's event that lifts the stall.
   result.stallReplies = await step("stall-replies", () => stallReplies(engine, snap), []);
-  // A stall whose cause is gone lifts itself (the waiting turn goes to the same session); a wait that holds resumes its implementer.
+  // A stall whose cause is gone lifts itself (the waiting turn goes to the same session); a wait that holds resumes its implementer; a stall hold with --on is released and its stall retried.
   result.stallsResolved = await step("stall-recheck", () => stallRecheck(engine), []);
-  result.waitsResumed = rateLimited ? [] : await step("waits", () => waitStep(engine, snap), []);
+  result.waitsResumed = rateLimited ? [] : await step("waits", async () => { const r = await holdReleaseStep(engine, snap); enqueueJobs(engine.dir, r.jobs, engine.now()); return [...(await waitStep(engine, snap)), ...r.released]; }, []);
   result.routed = routed.routed;
   // The engine merge (merge.mjs): an approved, verified, green head merges; a refusal goes to its implementer. Not while rate limited.
   const mergeItems = new Map();
