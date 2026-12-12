@@ -83,6 +83,13 @@ test("an unexplained Blocked issue gets exactly one ask card; Unblock moves it t
   assert.deepEqual(blockedStep(engine, snap(["PendingPick"])), []);
 });
 
+test("the tick's stall-decisions step opens the unexplained-Blocked card", (t) => {
+  const { dir, engine } = setup(t);
+  assert.equal(openStallDecisions(engine, snap(), NOW).length, 1);
+  assert.equal(cards(dir).length, 1);
+  assert.deepEqual(openStallDecisions(engine, snap(), NOW), []);
+});
+
 test("an answer by a login outside the maintainers lifts nothing (AC-2)", async (t) => {
   const { dir, wrote, engine } = setup(t);
   blockedStep(engine, snap());
