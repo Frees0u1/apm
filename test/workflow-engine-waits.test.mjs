@@ -1,0 +1,119 @@
+// Waits (engine/waits.mjs): a binding that records a wait gets no turn until it holds, then exactly one resume event.
+// Everything is fake: a snapshot object, a fake gh REST reader, a temp state dir. No network.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import * as impl from "../workflow/lib/engine/implementers.mjs";
+import * as snap from "../workflow/lib/engine/snapshot.mjs";
+import { waitStep } from "../workflow/lib/engine/waits.mjs";
+import { formatSummary, summarize } from "../workflow/lib/status.mjs";
+
+const T0 = Date.parse("2026-12-12T10:00:00Z");
+const SHA = "abc1234" + "0".repeat(33);
+
+function setup(t, { wait, pr = null, issues = [], prs = [], main = { oid: SHA, ci: "green", failed: [] }, rest = {} } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-waits-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  impl.editBinding(dir, 7, (b) => Object.assign(b, { pr }), T0);
+  impl.setWait(dir, 7, { by: "engine", why: "test", ...wait }, T0);
+  const state = { issues, prs, main };
+  const engine = {
+    dir, repo: "acme/widgets", now: () => T0 + 60_000, dryRun: false,
+    gh: { json: async (_api, url) => { if (!(url in rest)) throw new Error("no such read"); return rest[url]; } },
+  };
+  return { dir, engine, state, run: () => waitStep(engine, state) };
+}
+const issueRest = (n, state) => ({ number: n, state, repository_url: "https://api.github.com/repos/acme/widgets", labels: [] });
+const resumes = (dir) => impl.readBinding(dir, 7).inbox.filter((e) => e.key.startsWith("wait:"));
+
+test("issue-closed: no resume while open, exactly one after it closes, the wait is cleared", async (t) => {
+  const s = setup(t, { wait: { on: "issue-closed", issue: 5 }, issues: [{ number: 5 }], rest: { "repos/{owner}/{repo}/issues/5": issueRest(5, "closed") } });
+  assert.deepEqual(await s.run(), []);
+  assert.equal(resumes(s.dir).length, 0);
+  assert.ok(impl.readBinding(s.dir, 7).wait);
+  s.state.issues = [];
+  assert.equal((await s.run()).length, 1);
+  assert.equal((await s.run()).length, 0);
+  const [e] = resumes(s.dir);
+  assert.equal(resumes(s.dir).length, 1);
+  assert.match(e.text, /#5 is closed/);
+  assert.equal(e.kind, "implement");
+  assert.equal(impl.readBinding(s.dir, 7).wait, null);
+});
+
+test("issue-closed: a failed or open REST read keeps the wait", async (t) => {
+  const s = setup(t, { wait: { on: "issue-closed", issue: 5 }, rest: {} });
+  assert.deepEqual(await s.run(), []);
+  assert.ok(impl.readBinding(s.dir, 7).wait);
+});
+
+test("main-green: resumes only when main is green, the text names the sha, a PR makes it a revise", async (t) => {
+  const s = setup(t, { wait: { on: "main-green" }, pr: 40, main: { oid: SHA, ci: "red", failed: ["test"] } });
+  assert.deepEqual(await s.run(), []);
+  s.state.main = { oid: SHA, ci: "pending", failed: [] };
+  assert.deepEqual(await s.run(), []);
+  s.state.main = null;
+  assert.deepEqual(await s.run(), []);
+  assert.equal(resumes(s.dir).length, 0);
+  s.state.main = { oid: SHA, ci: "green", failed: [] };
+  assert.equal((await s.run()).length, 1);
+  const [e] = resumes(s.dir);
+  assert.match(e.text, /main is green at abc1234/);
+  assert.equal(e.kind, "revise");
+});
+
+test("pr-merged: resumes after the merge, not when the PR closed unmerged", async (t) => {
+  const url = "repos/{owner}/{repo}/pulls/9";
+  const s = setup(t, { wait: { on: "pr-merged", pr: 9 }, prs: [{ number: 9 }], rest: { [url]: { number: 9, state: "closed", merged_at: null } } });
+  assert.deepEqual(await s.run(), []);
+  s.state.prs = [];
+  assert.deepEqual(await s.run(), []);
+  assert.ok(impl.readBinding(s.dir, 7).wait);
+  s.engine.gh.json = async () => ({ number: 9, state: "closed", merged_at: "2026-12-12T09:00:00Z" });
+  assert.equal((await s.run()).length, 1);
+  assert.match(resumes(s.dir)[0].text, /#9 merged/);
+});
+
+test("a dry run writes nothing", async (t) => {
+  const s = setup(t, { wait: { on: "main-green" } });
+  s.engine.dryRun = true;
+  assert.equal((await s.run()).length, 1);
+  assert.ok(impl.readBinding(s.dir, 7).wait);
+  assert.equal(resumes(s.dir).length, 0);
+});
+
+test("bindingWaits is true for a waiting binding, and a maintainer event clears the wait", (t) => {
+  const s = setup(t, { wait: { on: "main-green" } });
+  let b = impl.readBinding(s.dir, 7);
+  impl.postEvent(s.dir, 7, { key: "x", kind: "implement", source: "engine", text: "hi" }, T0);
+  b = impl.readBinding(s.dir, 7);
+  assert.equal(impl.bindingWaits(b), true);
+  impl.postEvent(s.dir, 7, { key: "m", kind: "implement", source: "maintainer", text: "go" }, T0 + 1);
+  b = impl.readBinding(s.dir, 7);
+  assert.equal(b.wait, null);
+  assert.equal(impl.bindingWaits(b), false);
+  assert.equal(impl.clearWait(s.dir, 7, "x"), null);
+});
+
+test("snapshot: main { oid, ci, failed } comes from the default branch's newest commit", () => {
+  const target = (state, nodes) => ({ oid: SHA, statusCheckRollup: { state, contexts: { nodes } } });
+  assert.deepEqual(snap.mainChecks(target("SUCCESS", [{ __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }])), { oid: SHA, ci: "green", failed: [] });
+  assert.deepEqual(snap.mainChecks(target("FAILURE", [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE" }])), { oid: SHA, ci: "red", failed: ["test"] });
+  assert.equal(snap.mainChecks({ oid: SHA }).ci, "none");
+  const graphql = () => ({ data: { repository: { defaultBranchRef: { name: "main", target: target("PENDING", [{ __typename: "CheckRun", name: "ci", status: "IN_PROGRESS" }]) } } } });
+  const s = snap.fetchSnapshot({ graphql, repo: "acme/widgets", now: () => T0 });
+  assert.deepEqual(s.main, { oid: SHA, ci: "pending", failed: [] });
+  assert.match(snap.snapshotQuery(), /defaultBranchRef\{name target\{oid ... on Commit\{statusCheckRollup/);
+});
+
+test("status: a Waiting on line, and a waiting issue is not Blocked", () => {
+  const s = { prs: [], blocked: [{ number: 607, title: "t" }, { number: 8, title: "u" }], unanswered: [], ready: [], waiting: [] };
+  const waits = [{ issue: 607, wait: { on: "main-green" } }, { issue: 255, wait: { on: "pr-merged", pr: 623 } }];
+  const sum = summarize(s, { waits });
+  assert.deepEqual(sum.blocked.map((b) => b.number), [8]);
+  const text = formatSummary(sum);
+  assert.match(text, /Waiting on {3}issue #607 \(main CI\), issue #255 \(#623\)/);
+  assert.doesNotMatch(text, /Decisions/);
+});
