@@ -18,6 +18,14 @@ The screenshots show the Tasks and Reviews views. The Reviews screenshots show t
   <img alt="Reviews board with columns for work in progress and pull requests waiting for review or merge" src="assets/board-reviews-light.png">
 </picture>
 
+## Feature map
+
+Every view and control of the client has one shared name, written `View › Name` (for example `Review sheet › Approve`). Skills, issues, PRs and the Before/After screenshots use these names, so a change says which feature it touches without screenshots of coordinates. The full list is [board-feature-map.md](board-feature-map.md), generated from `scripts/feature-map/map.mjs`.
+
+An entry names one site found by `scripts/feature-map/scan.mjs`: the opening tag of a `Btn`, `IconButton`, `Press`, `Pressable`, `Switch`, `TextInput`, `SettingInput`, `PickRow`, `Tabs`, `Segmented`, `AnchoredMenu` or `Sheet` in `client/*.tsx` (not `kit.tsx`), identified by its file, its component and its accessible name (`a11y`, `accessibilityLabel`, `label`, `title` or `placeholder`; a template literal by its text before the first `${`). `test/board-feature-map.test.mjs` fails, printing the `file component: name` pairs, when the client has a site the map lacks, the map has an entry no site matches, two entries share a name, or `docs/board-feature-map.md` differs from the map.
+
+To add a feature: give the new control an accessible name, add an entry to its component's group in `scripts/feature-map/map.mjs`, run `node scripts/feature-map/render.mjs` and commit the map and the doc together.
+
 ## Using the board
 
 **The engine on the board.** Both boards show one lane per repository (in Board settings order, collapsible, a card dragged only within its own lane; on a phone, one section per repository). Each lane header has the **engine chip**: the engine's state for this host's checkout (**Running**, **No new work**, **Draining (N left)**, **Paused**, **Paused (quota)**, **Off**, **Error**, **Overseer missing** or **Not set up**), the active profile, the live runs and how many items wait on you. Press it, or the toolbar's **APM** segment, for the APM panel ([design.md section 9](design.md#9-the-apm-panel-architecture-v2)).

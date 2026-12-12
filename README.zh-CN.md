@@ -86,6 +86,7 @@ paseo plugin update apm --ref v<version>
 | 权限（角色策略、权限代理、预检：`apm-flow doctor`、`apm-flow identity check`）与机器人身份 | [权限](docs/headless-permissions.md) · [规范](workflow/spec/permissions.md)、[GitHub App](docs/bot-identity.md) |
 | MCP 服务器盘点与认证状态（`apm-flow mcp list`） | [MCP 认证](docs/mcp-auth.md) · [规范](workflow/spec/mcp.md) |
 | 设计评审与 Figma | [设计评审](docs/figma-design-review.md) |
+| 看板各视图和控件的统一名称 | [看板功能地图](docs/board-feature-map.md) |
 | 反馈、开发和版本发布 | [开发指南](docs/development.md) |
 
 见 [贡献指南](CONTRIBUTING.md)、[仓库规则](AGENTS.md)和 [安全说明](SECURITY.md)。

@@ -797,7 +797,7 @@ function BlockedSheet({ issue, onClose, setState }: {
             <View style={{ gap: 4 }}>
               <View style={{ maxHeight: long && !more ? 120 : undefined, overflow: "hidden" }}><Markdown>{issue.context}</Markdown></View>
               {long ? (
-                <Pressable accessibilityRole="button" aria-expanded={more} onPress={() => setMore(!more)} hitSlop={10} style={{ alignSelf: "flex-start", minHeight: 24, justifyContent: "center" }}>
+                <Pressable accessibilityRole="button" accessibilityLabel={more ? "Show less" : "Show more"} aria-expanded={more} onPress={() => setMore(!more)} hitSlop={10} style={{ alignSelf: "flex-start", minHeight: 24, justifyContent: "center" }}>
                   <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>{more ? "Show less" : "Show more"}</Text>
                 </Pressable>
               ) : null}
@@ -811,7 +811,7 @@ function BlockedSheet({ issue, onClose, setState }: {
               </>
             ) : <Text style={{ fontSize: 13, color: c.foregroundMuted }}>No reason given</Text>}
           </View>
-          <Pressable accessibilityRole="link" onPress={() => open(b?.url ?? issue.url)} hitSlop={8}
+          <Pressable accessibilityRole="link" accessibilityLabel="Open on GitHub" onPress={() => open(b?.url ?? issue.url)} hitSlop={8}
             style={{ flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", minHeight: 24 }}>
             <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>Open on GitHub</Text>
             <Icon name="ExternalLink" size={12} color={c.foregroundMuted} />
