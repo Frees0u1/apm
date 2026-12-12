@@ -22,7 +22,7 @@ import { activeOverseer, editOverseer, readOverseer } from "../overseer.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
 import { runtimeGates } from "./admit.mjs";
-import { describeDecision, markBriefed, openDecisions } from "./decisions.mjs";
+import { describeDecision, markBriefed, openDecisions, overseerModeOf } from "./decisions.mjs";
 import { readWatch } from "./watch.mjs";
 import { NO_ISSUE_KEY, workspaceTitle } from "./backend.mjs";
 import { confineWorktree } from "./confine.mjs";
@@ -107,7 +107,7 @@ export function pauseNotice(pause, liveRuns = 0) {
 }
 
 // The brief: engine off/draining notice (if any), rules in force, then each decision on its own paragraph.
-export function overseerBrief({ repo, rules = [], decisions = [], pause = null, liveRuns = 0, facts = null, fresh = [] }) {
+export function overseerBrief({ repo, rules = [], decisions = [], pause = null, liveRuns = 0, facts = null, fresh = [], mode = "on" }) {
   const notice = pauseNotice(pause, liveRuns);
   const isNew = new Set(fresh);
   return [
@@ -119,16 +119,18 @@ export function overseerBrief({ repo, rules = [], decisions = [], pause = null, 
       ? `What the engine sees now (new since your last brief marked *):\n${facts.map((f) => `- ${isNew.has(f.key) ? "* " : ""}${f.text}`).join("\n")}`
       : "The engine sees nothing stuck."] : []),
     ...(facts ? ["Tell the maintainer where things stand: `apm-flow overseer say --now <what runs> --stuck <what is stuck and why> --needs <what they need to do, with the command or button>`, in plain words, no jargon."] : []),
-    "Answer a stalled decision (retry or hold) with its apm-flow decide line in the repository's checkout; the engine applies it. A maintainer-only decision (a model change, or a worker's question, kind ask) you cannot answer: recommend an option with `apm-flow decide recommend <id> <option> --why <text>` and tell the maintainer. When the rules and the facts do not settle one, ask the maintainer and answer with what they say.",
+    mode === "recommend"
+      ? "The maintainer set the overseer to recommend only (overseer.mode): never answer a decision, the engine refuses it. Recommend an option for each with `apm-flow decide recommend <id> <option> --why <text>` and tell the maintainer."
+      : "Answer a stalled decision (retry or hold) with its apm-flow decide line in the repository's checkout; the engine applies it. A maintainer-only decision (a model change, or a worker's question, kind ask) you cannot answer: recommend an option with `apm-flow decide recommend <id> <option> --why <text>` and tell the maintainer. When the rules and the facts do not settle one, ask the maintainer and answer with what they say.",
   ].join("\n\n");
 }
 
 // The first prompt of a new overseer agent: its role, then the brief.
-export function overseerPrompt({ repo, root, rules, decisions, pause = null, liveRuns = 0, facts = null, fresh = [] }) {
+export function overseerPrompt({ repo, root, rules, decisions, pause = null, liveRuns = 0, facts = null, fresh = [], mode = "on" }) {
   return [
     `You are the APM overseer for ${repo}, working in ${root}. Use the apm-overseer skill.`,
     "The APM engine runs the delivery loop: it starts every worker, collects and publishes their reports, routes them and fills capacity. You start no worker and post no report. You answer the engine's decision requests with `apm-flow decide` (or recommend one with `apm-flow decide recommend`), talk with the maintainer, and record their standing instructions with `apm-flow rules add`. Run each command as its own shell call.",
-    overseerBrief({ repo, rules, decisions, pause, liveRuns, facts, fresh }),
+    overseerBrief({ repo, rules, decisions, pause, liveRuns, facts, fresh, mode }),
   ].join("\n\n");
 }
 
@@ -234,6 +236,17 @@ export async function answerOverseerPermission(engine, requestId, answer, { by, 
   return { request: requestId, answer, grant };
 }
 
+// overseer.mode off: no brief, no new agent. The agent the engine created is archived once; the maintainer's claiming
+// session (paseoAgentId) is their chat and is never archived. A busy lock is retried next tick.
+async function switchOff(engine, backend, lock, now) {
+  const agent = lock?.agent;
+  if (!agent?.agentId) return { off: true };
+  await backend.archive(agent); // a failure keeps the record, so the next tick archives again
+  if (editOverseer(engine.dir, (cur) => ({ ...(cur || {}), agent: null, briefIntent: null }), now)?.ok === false) return { off: true, waiting: agent.agentId };
+  appendEvent(engine.dir, { kind: "overseer.off", agentId: agent.agentId }, now);
+  return { off: true, archived: agent.agentId };
+}
+
 // Deliver open decisions to the existing overseer. A provider wait keeps the same owner and pending decisions.
 
 export async function briefOverseer(engine) {
@@ -241,6 +254,8 @@ export async function briefOverseer(engine) {
   if (!backend) return null;
   const now = engine.now();
   const lock = readOverseer(engine.dir);
+  const mode = overseerModeOf(engine.config);
+  if (mode === "off") return switchOff(engine, backend, lock, now);
   // editOverseer() returns { ok: false, busy: true } when another writer holds the lock: the write did not happen,
   // so the caller returns early and retries next tick instead of assuming the state was stored.
   const stored = (fn) => editOverseer(engine.dir, fn, now)?.ok !== false;
@@ -304,7 +319,7 @@ export async function briefOverseer(engine) {
       return { waiting: agentId };
     }
     try {
-      await deliverMessage(backend, found.handle, overseerBrief({ repo: engine.repo, rules, decisions: pending, pause, liveRuns, facts, fresh }), message.id, Boolean(intent));
+      await deliverMessage(backend, found.handle, overseerBrief({ repo: engine.repo, rules, decisions: pending, pause, liveRuns, facts, fresh, mode }), message.id, Boolean(intent));
     } catch (error) {
       const rejected = currentProvider && quotaRejection(currentProvider, error, now, now, quota?.failures);
       if (!rejected) throw error;
@@ -340,7 +355,7 @@ export async function briefOverseer(engine) {
     };
     const handle = await backend.create({
       run: null, title: `Overseer · ${engine.repo}`, workspaceTitle: workspaceTitle(), cwd: engine.config.root, worktree: null, worktreeKey: NO_ISSUE_KEY,
-      prompt: overseerPrompt({ repo: engine.repo, root: engine.config.root, rules, decisions: pending, pause, liveRuns, facts, fresh }),
+      prompt: overseerPrompt({ repo: engine.repo, root: engine.config.root, rules, decisions: pending, pause, liveRuns, facts, fresh, mode }),
       ...(attachments ? { attachments } : {}),
       outputSchema: null,
       provider: choice.paseo.provider, model: choice.paseo.model, thinking: choice.paseo.thinking, mode: choice.mode,
