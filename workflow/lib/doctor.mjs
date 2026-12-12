@@ -19,6 +19,7 @@ import { installed, readableProblem, VERSION } from "./skills.mjs";
 import { quotaSettingsFor, readUsage, usageFor } from "./engine/quota.mjs";
 import { ConfigStore } from "./config/store.mjs";
 import { ACTIVE_STATES, listRuns } from "./engine/runs.mjs";
+import { unexplainedBlocked } from "./engine/blocked.mjs";
 import { patternFor } from "./broker.mjs";
 import { explain } from "./explain.mjs";
 import { FORBIDDEN, MANDATED } from "./named-commands.mjs";
@@ -182,6 +183,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
       const live = p.run("gh", ["api", "repos/{owner}/{repo}/labels?per_page=100", "--paginate", "--slurp"]);
       const drift = live.ok ? labelDrift(JSON.parse(live.out).flat(), config.labels) : ["cannot list labels"];
       add(check("labels", !drift.length, drift.length ? drift.slice(0, 3).join("; ") : `${config.labels.length} labels in sync`, "apm-flow labels sync"));
+      add(blockedCheck(config, p, { dir: dir || stateDir(root), root, slug, now }));
     }
   }
 
@@ -343,6 +345,23 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
   for (const r of pre.results) if (r.id !== "preflight.identity") add(r);
   add(providerCapabilitiesCheck(config));
   return results;
+}
+
+// Open Blocked issues the engine has no record for (engine/blocked.mjs): the engine opens a card for each; until it is
+// answered they wait for nobody. A warning, never a failure.
+export function blockedCheck(config, p, { dir, root, slug, now = Date.now(), store = new ConfigStore({ root, slug }) }) {
+  const id = "blocked.unexplained";
+  const fix = "answer its card (apm-flow decide list) or comment on the issue";
+  try {
+    const issues = p.run("gh", ["api", "repos/{owner}/{repo}/issues?state=open&per_page=100", "--paginate", "--slurp"]);
+    if (!issues.ok) return check(id, true, "not checked: cannot list the open issues");
+    const open = JSON.parse(issues.out).flat().filter((i) => !i.pull_request);
+    const prs = p.run("gh", ["pr", "list", "--state", "open", "--limit", "200", "--json", "number,headRefName"]);
+    const found = unexplainedBlocked({ config, issues: open, prs: prs.ok ? JSON.parse(prs.out || "[]") : [], dir, store, now });
+    return check(id, !found.length, found.length ? `${found.map((i) => `#${i.number}`).join(", ")} Blocked with no record in the engine` : "every Blocked issue has a reason on record", fix, "warn");
+  } catch (e) {
+    return check(id, true, `not checked: ${String(e.message).split("\n")[0]}`);
+  }
 }
 
 // Who agents write to GitHub as: the identity setting, the gh wrappers, the App's keys and installation, and

@@ -241,8 +241,8 @@ test("tick: a worker that ends without a report is re-asked twice, then no_repor
   const r = runs.readRun(dir, run);
   assert.equal(r.state, "no_report");
   assert.deepEqual(r.delivery.checked, ["last message", path.join("/tmp/wt", ".apm", "outbox", run, "report.md")]);
-  assert.match(r.note, /outbox: no file/);
-  assert.match(r.note, /no ```apm-report block/);
+  // The stall now names the run, so the run's note only points at the stall's decision (the reason sits on the stall).
+  assert.match(r.note, /^stalled: decision d-\d+$/);
   // An implementer without a report never gets a new agent or a decision: its issue stalls, its session stays bound.
   assert.equal(r.routed.next, "stall");
   const b = implementers.readBinding(dir, 12);

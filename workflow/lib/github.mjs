@@ -28,7 +28,7 @@ export function makeGh(root, { env } = {}) {
   const json = (...args) => JSON.parse(gh(...args) || "null");
   // REST lists across pages; --slurp wraps each page in an outer array.
   const list = (path) => (json("api", path, "--paginate", "--slurp") || []).flat();
-  const item = (c, at = c.created_at) => ({ body: c.body || "", at, login: c.user?.login || "", bot: c.user?.type === "Bot" });
+  const item = (c, at = c.created_at) => ({ body: c.body || "", at, login: c.user?.login || "", bot: c.user?.type === "Bot", ...(c.html_url ? { url: c.html_url } : {}) });
   const issueItems = (n) => list(`repos/{owner}/{repo}/issues/${n}/comments?per_page=100`).map((c) => item(c));
   const prItems = (n) => [
     ...issueItems(n),

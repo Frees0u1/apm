@@ -119,7 +119,8 @@ const apmEvents = {
       ],
       recommendation: { option: "alias", why: "the two outside callers keep working", by: "implementer", at: ago(6 * minute) },
     }, {
-      id: "d-8", kind: "stalled", question: "The implementer on #71 stopped without a report.", facts: null, ref: { issue: 71, pr: null }, run: "r3", agentId: null, at: ago(20 * minute), maintainerOnly: false,
+      id: "d-8", kind: "stalled", question: "The implementer on #71 stopped without a report.",
+      facts: { original: "claude/sonnet", proposed: "claude/sonnet", quota: "claude available", failure: { summary: "tests would not start", error: "Process exited with code 1", run: "r3", report: "https://github.com/acme/widgets/issues/71#issuecomment-1" } }, ref: { issue: 71, pr: null }, run: "r3", agentId: null, at: ago(20 * minute), maintainerOnly: false,
       options: [{ id: "retry", label: "Retry", effect: "starts the work again" }, { id: "hold", label: "Hold", effect: "leaves it until you resume it" }], recommendation: null,
     }],
     noVerdict: [{ pr: 66, issue: 660, title: "Change 66", since: ago(10 * minute) }],

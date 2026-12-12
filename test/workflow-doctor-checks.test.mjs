@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { checksCheck, runDoctor } from "../workflow/lib/doctor.mjs";
+import { blockedCheck, checksCheck, runDoctor } from "../workflow/lib/doctor.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
 
@@ -70,4 +70,24 @@ test("runDoctor includes the checks results, using the injected probe", () => {
   assert.equal(byId(r, "checks.ci")?.ok, true);
   const none = runDoctor({ cwd: repo, offline: true, probe: { ...probe, listWorkflows: () => [] } });
   assert.equal(byId(none, "checks.ci")?.ok, false);
+});
+
+test("blockedCheck lists a Blocked issue the engine has no record for, and passes when there is none (#572 AC-4)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-doctor-blocked-"));
+  try {
+    const config = { branchPrefix: "agent/issue-" };
+    const issues = (...items) => ({ ok: true, out: JSON.stringify([items.map(([number, ...labels]) => ({ number, labels: labels.map((name) => ({ name })) }))]) });
+    const probe = (list) => ({ run: (cmd, args) => (args[0] === "api" ? list : { ok: true, out: "[]" }) });
+    const store = { runtime: () => [] };
+    const found = blockedCheck(config, probe(issues([7, "Blocked"], [8, "Working"], [9, "Blocked", "Manual"])), { dir, root: "/repo", slug: "acme/widgets", store });
+    assert.equal(found.ok, false);
+    assert.equal(found.level, "warn");
+    assert.match(found.detail, /^#7 Blocked with no record/);
+    assert.doesNotMatch(found.detail, /#8|#9/);
+    assert.match(found.fix, /apm-flow decide list/);
+    assert.equal(blockedCheck(config, probe(issues([8, "Working"])), { dir, root: "/repo", slug: "acme/widgets", store }).ok, true);
+    assert.equal(blockedCheck(config, probe({ ok: false, out: "" }), { dir, root: "/repo", slug: "acme/widgets", store }).ok, true, "not checked offline or without access");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

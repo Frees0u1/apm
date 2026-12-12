@@ -4,6 +4,8 @@
 //                    engine set Blocked (publisher.mjs) is kept on the card.
 //                    A verifier's needs-user opens its card on the PR (`pr-<n>`); merge.mjs opens one for a refused merge
 //                    of a PR outside APM (context.role "merge"). A PR card lives while the PR is open at its head.
+//   (blocked.mjs     opens a card, context.unexplained, for a Blocked issue the engine has no record for: its Unblock and
+//                    Reply answers lift that Blocked although the engine did not set it)
 //   askStep          a tick step, after the drop step. For every answered card: post the `<!-- apm:decision -->`
 //                    comment, give the work up on `drop`, else lift the Blocked label the engine set (back to the prior
 //                    state) and wake the worker once. Each sub-step is recorded on the decision (markStep) when done,
@@ -86,7 +88,7 @@ export function settleAsks(engine, run, res, now = engine.now()) {
 const askedAt = (engine, d) => {
   const b = d.ref?.issue ? readBinding(engine.dir, d.ref.issue) : null;
   const turn = [...(b?.history ?? [])].reverse().find((h) => h.what === "turn" && h.run === d.run);
-  return turn?.at ?? readRun(engine.dir, d.run)?.times?.started ?? d.at;
+  return turn?.at ?? (d.run ? readRun(engine.dir, d.run)?.times?.started : null) ?? d.at;
 };
 
 // Dismisses the open cards whose issue is closed, or on which a maintainer has spoken since the asking turn started
@@ -176,7 +178,8 @@ export async function askStep(engine, snap) {
         const i = gh.json("api", `repos/{owner}/{repo}/issues/${where}`);
         const blocked = (i?.labels || []).some((l) => (l.name ?? l) === "Blocked");
         const paused = pausedWork(engine.store ?? null).some((p) => p.issue === issue);
-        if (i?.state === "open" && blocked && !paused && engineBlocked(d, gh.issueItems(where))) {
+        // A card for a Blocked nobody recorded (blocked.mjs) lifts it on any answer: the maintainer chose to.
+        if (i?.state === "open" && blocked && !paused && (ctx.unexplained === true || engineBlocked(d, gh.issueItems(where)))) {
           const prior = STATES.includes(ctx.priorState) && ctx.priorState !== "Blocked" ? ctx.priorState : null;
           gh.setState(where, STATES, prior ?? (onPr ? "PendingReview" : engine.config?.board?.unblockTo ?? "PendingPick"));
         }

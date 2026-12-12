@@ -40,7 +40,9 @@ function fakeGh({ login = "alice", bot = false, prs = {} } = {}) {
     issueItems: (n) => [...(items.get(n) || [])],
     comment(n, body) {
       calls.push(["comment", n]);
-      items.set(n, [...(items.get(n) || []), { body, at: new Date((clock += 1000)).toISOString(), login, bot }]);
+      const url = `https://github.com/acme/widgets/issues/${n}#issuecomment-${calls.length}`;
+      items.set(n, [...(items.get(n) || []), { body, at: new Date((clock += 1000)).toISOString(), login, bot, url }]);
+      return JSON.stringify({ html_url: url });
     },
     json(...args) {
       if (args[0] === "pr" && args[1] === "view") return prs[Number(args[2])] ?? null;
@@ -203,8 +205,12 @@ test("publisher: a re-run never posts twice; a failure is recorded and retried n
   const gh = fakeGh({ prs: { 30: ghPr() } });
   const pub = makePublisher({ config, gh, backends: {} });
   const run = { run: "v9", role: "verifier", ref: { issue: 12, pr: 30 }, result: extractReport(block({ role: "verifier", pr: 30, issue: null, status: "fail", next: "implementer", head: HEAD })).report, delivery: { text: block({ role: "verifier", pr: 30, issue: null, status: "fail", next: "implementer", head: HEAD }) } };
-  assert.equal((await pub(run)).comment, "posted");
-  assert.equal((await pub(run)).comment, "already posted");
+  const first = await pub(run);
+  assert.equal(first.comment, "posted");
+  assert.match(first.commentUrl, /^https:\/\/github\.com\/acme\/widgets\/issues\/30#issuecomment-/, "the posted comment's own link");
+  const again = await pub(run);
+  assert.equal(again.comment, "already posted");
+  assert.equal(again.commentUrl, first.commentUrl, "the link of the comment already there");
   assert.equal(gh.calls.filter((c) => c[0] === "comment").length, 1);
   await assert.rejects(pub({ ...run, result: { ...run.result, status: "nope" } }), /invalid report/);
 
