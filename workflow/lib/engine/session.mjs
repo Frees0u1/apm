@@ -8,7 +8,7 @@ import { formatSummary, scan, summarize } from "../status.mjs";
 import { attentionRuns, formatEngineStatus, formatRun } from "./cli.mjs";
 import { describeDecision, openDecisions } from "./decisions.mjs";
 import { activeRules } from "./overseer.mjs";
-import { readMergeQueue } from "./merge.mjs";
+import { readMergeQueue } from "./merge-queue.mjs";
 import { formatQuota, readUsage } from "./quota.mjs";
 import { ACTIVE_STATES, listRuns } from "./runs.mjs";
 import { readSnapshot, snapshotAge, snapshotGh } from "./snapshot.mjs";
