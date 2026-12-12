@@ -12,9 +12,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ignore } from "../../shared/ignore.mjs";
-import { checkoutDir, checkoutsDir } from "./engine/checkouts.mjs";
+import { checkoutDir, checkoutsDir, holdsCheckout } from "./engine/checkouts.mjs";
 import { readKept, safeToRemove } from "./engine/cleanup.mjs";
-import { isTerminal, listRuns } from "./engine/runs.mjs";
+import { listRuns } from "./engine/runs.mjs";
+import { fileKey } from "./engine/store.mjs";
 import { readSnapshot, snapshotAge } from "./engine/snapshot.mjs";
 import { issueFromBranch } from "./protocol.mjs";
 import { repoSlug } from "./state.mjs";
@@ -59,17 +60,23 @@ const busy = (a) => Boolean(a.activeTurn) || ["running", "initializing"].include
 const issueOf = (prefix, branch) => (prefix ? issueFromBranch(prefix, branch) : null) ?? (LEGACY.test(branch) ? Number(LEGACY.exec(branch)[1]) : null);
 
 // What owns things right now, read from the engine's files: { issues, branches, runs, agentIds, workspaceIds, paths }.
-export function readClaims(dir, snap) {
-  const live = listRuns(dir).filter((r) => !isTerminal(r));
+// A run that holds its checkout (the engine's own rule, `holdsCheckout`) claims its agent, workspace, checkout and issue; a
+// run that ended less than the grace ago still claims its checkout, workspace and run, which date from before it ended.
+export function readClaims(dir, snap, now = Date.now()) {
+  const all = listRuns(dir);
+  const live = all.filter((r) => holdsCheckout(r, now));
+  // `ended` is written once, so a run that ended, ran again and ended again keeps its first end: the latest stamp counts.
+  const endedAt = (r) => Math.max(...["recorded", "ended", "updated"].map((k) => Date.parse(r.times?.[k] ?? "")).filter(Number.isFinite), -Infinity);
+  const recent = all.filter((r) => !live.includes(r) && now - endedAt(r) < ORPHAN_GRACE_MS);
   const claims = {
     issues: new Set([...(snap?.issues || []).map((i) => i.number), ...live.map((r) => r.ref?.issue)].filter(Boolean)),
     branches: new Set((snap?.prs || []).map((p) => p.headRefName).filter(Boolean)),
-    runs: new Set(live.map((r) => r.run)),
+    runs: new Set([...live, ...recent].map((r) => r.run)),
     agentIds: new Set(live.map((r) => r.backend?.agentId).filter(Boolean)),
-    workspaceIds: new Set(live.map((r) => r.backend?.workspaceId).filter(Boolean)),
-    paths: new Set(live.map((r) => r.backend?.cwd).filter(Boolean).map(real)),
+    workspaceIds: new Set([...live, ...recent].map((r) => r.backend?.workspaceId).filter(Boolean)),
+    paths: new Set([...live, ...recent].map((r) => r.backend?.cwd).filter(Boolean).map(real)),
   };
-  for (const r of live) claims.paths.add(real(checkoutDir(dir, r.run)));
+  for (const r of [...live, ...recent]) claims.paths.add(real(checkoutDir(dir, r.run)));
   return claims;
 }
 
@@ -106,8 +113,14 @@ export function findOrphans({ config, dir, run, now = Date.now(), repo = repoSlu
   const snap = readSnapshot(dir);
   const root = real(config.root);
   const prefix = config.branchPrefix || "";
-  const claims = readClaims(dir, snap);
+  const claims = readClaims(dir, snap, now);
   const checkouts = real(checkoutsDir(dir));
+  // A run checkout belongs to its run's issue: an open issue claims it, as pruneCheckouts leaves it to the issue's cleanup.
+  const runByKey = new Map(listRuns(dir).map((r) => [fileKey(r.run), r]));
+  const ofRun = (p) => {
+    const r = runByKey.get(path.basename(p));
+    return r ? { run: r.run, issue: r.ref?.issue ?? null } : {};
+  };
   const reqRoot = real(requests);
   const unavailable = [];
   const orphans = [];
@@ -131,7 +144,8 @@ export function findOrphans({ config, dir, run, now = Date.now(), repo = repoSlu
     const branch = /^branch refs\/heads\/(.+)$/m.exec(block)?.[1] ?? null;
     if (branch) held.add(branch);
     const p = real(wt);
-    const issue = branch ? issueOf(prefix, branch) : null;
+    const owner = inside(p, checkouts) ? ofRun(p) : {};
+    const issue = (branch ? issueOf(prefix, branch) : null) ?? owner.issue ?? null;
     const gone = /^prunable/m.test(block) || !fs.existsSync(wt);
     if (issue == null && !inside(p, checkouts)) {
       notApm.push({ kind: "worktree", path: wt, branch, why: "not on an APM branch and not a run checkout" });
@@ -139,8 +153,8 @@ export function findOrphans({ config, dir, run, now = Date.now(), repo = repoSlu
     }
     // A maintainer's worktree next to the checkout must not make the shared parent folder APM's.
     if (issue != null && !inside(root, path.dirname(p))) apmParents.add(path.dirname(p));
-    const item = { kind: "worktree", path: wt, branch, issue, prunable: gone, ...(gone ? {} : { sizeKb: sizeKb(run, wt) }) };
-    const claimed = isClaimed({ issue, branch, path: wt }, claims);
+    const item = { kind: "worktree", path: wt, branch, issue, ...(owner.run ? { run: owner.run } : {}), prunable: gone, ...(gone ? {} : { sizeKb: sizeKb(run, wt) }) };
+    const claimed = isClaimed({ issue, branch, path: wt, run: owner.run }, claims);
     known.set(p, !claimed);
     add(item, claimed, gone ? 0 : mtime(wt) ?? 0);
   }
@@ -170,9 +184,10 @@ export function findOrphans({ config, dir, run, now = Date.now(), repo = repoSlu
   let everyone = null;
   for (const f of folders(checkouts, "folder")) {
     if (known.has(real(f.path))) continue; // git lists it: the worktree item covers it
-    const claimed = isClaimed({ path: f.path }, claims);
+    const owner = ofRun(f.path);
+    const claimed = isClaimed({ path: f.path, ...owner }, claims);
     known.set(real(f.path), !claimed);
-    add({ ...f, sizeKb: sizeKb(run, f.path) }, claimed, mtime(f.path));
+    add({ ...f, ...owner, sizeKb: sizeKb(run, f.path) }, claimed, mtime(f.path));
   }
   for (const f of folders(reqRoot, "request")) {
     const here = real(f.path);
@@ -245,7 +260,7 @@ export function cleanupOrphans({ config, dir, run, force = false, json = false, 
   const problem = snapshotProblem(dir, rest.now);
   if (problem) return { code: 2, text: `apm-flow cleanup --orphans: ${problem}` };
   const found = findOrphans({ config, dir, run, ...rest });
-  const out = removeOrphans(found, { run, config, dir, force, claims: () => readClaims(dir, readSnapshot(dir)), requests: found.requests });
+  const out = removeOrphans(found, { run, config, dir, force, claims: () => readClaims(dir, readSnapshot(dir), rest.now), requests: found.requests });
   const code = out.kept.length ? 1 : 0;
   if (json) return { code, text: JSON.stringify({ removed: out.removed, kept: out.kept, notApm: found.notApm, unavailable: found.unavailable }, null, 2) };
   const lines = [

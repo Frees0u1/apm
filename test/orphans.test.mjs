@@ -7,10 +7,10 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
-import { checkoutsDir } from "../workflow/lib/engine/checkouts.mjs";
+import { checkoutDir, checkoutsDir } from "../workflow/lib/engine/checkouts.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { SNAPSHOT_VERSION, writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
-import { cleanupOrphans, describeOrphan, findOrphans, readClaims, removeOrphans } from "../workflow/lib/orphans.mjs";
+import { cleanupOrphans, describeOrphan, findOrphans, ORPHAN_GRACE_MS, readClaims, removeOrphans } from "../workflow/lib/orphans.mjs";
 import { orphansCheck } from "../workflow/lib/preflight.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -292,4 +292,63 @@ test("cleanupOrphans reports what it removed and kept, and exits 1 when it kept 
   const out = cleanupOrphans({ config: w.config, dir: w.dir, run: w.run, now: NOW, repo: REPO, requests: w.requests });
   assert.equal(out.code, 1);
   assert.match(out.text, /kept .*issue-8.*uncommitted/);
+});
+
+// A finished run (on issue `issue`, else on a PR) that ended `agoMs` before NOW, with its checkout folder.
+function endedRun(w, { state = "recorded", agoMs, issue = null, backend = { kind: "memory", agentId: "ag-v", workspaceId: "ws-v" } }) {
+  const r = runs.newRun({ repo: REPO, issue, pr: issue ? null : 5, role: "verifier", startedBy: { kind: "engine" } }, NOW - agoMs - 1_000_000);
+  r.state = state;
+  r.backend = backend;
+  const at = new Date(NOW - agoMs).toISOString();
+  r.times = { ...r.times, ended: at, recorded: state === "recorded" ? at : null, updated: at };
+  runs.createRun(w.dir, r, NOW);
+  const target = checkoutDir(w.dir, r.run);
+  fs.mkdirSync(target, { recursive: true });
+  return target;
+}
+// The scan at a later time, with a snapshot taken then (an older one is not trusted).
+const later = (w, now) => {
+  writeSnapshot(w.dir, { v: SNAPSHOT_VERSION, at: new Date(now).toISOString(), issues: [], prs: [] });
+  return findOrphans({ config: w.config, dir: w.dir, run: w.run, now, repo: REPO, requests: w.requests });
+};
+
+test("a run recorded a minute ago keeps its old checkout folder and workspace out of the list; later they show (AC-1, AC-2)", (t) => {
+  const w = world(t);
+  const target = endedRun(w, { agoMs: 60_000 });
+  w.lists.workspaces = [{ workspaceId: "ws-v", directory: target, createdAt: new Date(NOW - 86_400_000).toISOString() }];
+  w.snapshot();
+  assert.deepEqual(kinds(w.find()), []);
+  // The same record seen long after the run ended: the folder and its workspace are orphans.
+  const name = path.basename(target);
+  assert.deepEqual(kinds(later(w, NOW + 2 * ORPHAN_GRACE_MS)), [`folder:${name}`, "workspace:ws-v"]);
+  // A checkout whose run record is gone is listed at once.
+  fs.mkdirSync(path.join(checkoutsDir(w.dir), "no-record"));
+  assert.ok(kinds(w.find()).includes("folder:no-record"));
+});
+
+test("a run that ended, ran on and was cancelled keeps its grace from its last change, not its first end (review finding 1)", (t) => {
+  const w = world(t);
+  const target = endedRun(w, { state: "cancelled", agoMs: 60_000 });
+  const rec = runs.listRuns(w.dir)[0];
+  runs.transition(w.dir, rec.run, "cancelled", { times: { ended: new Date(NOW - 3_600_000).toISOString() } }, NOW - 60_000);
+  w.snapshot();
+  assert.deepEqual(kinds(w.find()), []);
+  assert.deepEqual(kinds(later(w, NOW + 2 * ORPHAN_GRACE_MS)), [`folder:${path.basename(target)}`]);
+});
+
+test("a failed run the engine keeps as revivable does not leave its checkout an orphan; an expired one does (AC-3)", (t) => {
+  const w = world(t);
+  const target = endedRun(w, { state: "failed", agoMs: 2 * 3_600_000 });
+  w.snapshot();
+  assert.deepEqual(kinds(w.find()), []);
+  assert.deepEqual(kinds(later(w, NOW + 25 * 3_600_000)), [`folder:${path.basename(target)}`]);
+});
+
+test("a run checkout of an open issue is claimed by that issue; once the issue is closed it is an orphan (AC-4)", (t) => {
+  const w = world(t);
+  const target = endedRun(w, { agoMs: 3 * 3_600_000, issue: 40, backend: null });
+  w.snapshot([40]);
+  assert.deepEqual(kinds(w.find()), []);
+  w.snapshot([]);
+  assert.deepEqual(kinds(w.find()), [`folder:${path.basename(target)}`]);
 });
