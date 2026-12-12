@@ -12,7 +12,7 @@ import { marker } from "../workflow/lib/protocol.mjs";
 import { expandCommand, resolveProvider } from "../workflow/lib/providers.mjs";
 import { jobPath, renderCron, renderLaunchd, renderSystemd, unitName } from "../workflow/lib/schedule.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
-import { isBuried, isUnanswered, prSignal, summarize } from "../workflow/lib/status.mjs";
+import { formatSummary, isBuried, isUnanswered, needsUser, prSignal, summarize } from "../workflow/lib/status.mjs";
 
 const template = fs.readFileSync(path.join(skills.PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8");
 const config = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -141,6 +141,30 @@ test("a PR still labeled Working (CI gate running) is not awaiting the maintaine
   assert.deepEqual(sum.awaitingReview.map((p) => p.number), [31]);
   // A maintainer signal on it still counts.
   assert.deepEqual(sum.toAct.map((a) => a.number), [32]);
+});
+
+test("status: an issue that waits on an open decision is listed under it, not as revise, Blocked or Unanswered (#573)", () => {
+  const blocked = [{ number: 12, title: "t", signal: { action: "revise", at: "t" }, reply: null, buried: true }, { number: 13, title: "u", signal: null, reply: null, buried: false }];
+  const s = scanOf({ blocked, unanswered: [{ number: 12, title: "t", at: "2026-01-01T00:00:00Z" }, { number: 14, title: "v", at: "2026-01-01T00:00:00Z" }] });
+  const before = summarize(s);
+  assert.deepEqual(before.toAct.map((a) => a.number), [12]);
+  assert.deepEqual(before.blocked.map((b) => b.number), [13]);
+  assert.ok(needsUser(before));
+  const ask = { id: "d-7", kind: "ask", question: "Rename or\nkeep an alias?", maintainerOnly: true, ref: { issue: 12, pr: null }, context: { role: "implementer" } };
+  const sum = summarize(s, { decisions: [ask] });
+  assert.deepEqual(sum.toAct, []);
+  assert.deepEqual(sum.blocked.map((b) => b.number), [13]);
+  assert.deepEqual(sum.unanswered.map((u) => u.number), [14]);
+  assert.deepEqual(sum.decisions, [{ id: "d-7", kind: "ask", issue: 12, pr: null, question: "Rename or\nkeep an alias?", role: "implementer", maintainerOnly: true }]);
+  // One line, right after To act (the notification preview takes the first lines).
+  assert.deepEqual(formatSummary(sum).split("\n").slice(0, 2).map((l) => l.split(" ")[0]), ["To", "Decisions"]);
+  assert.match(formatSummary(sum), /Decisions {4}issue #12 d-7 \(ask, implementer\): Rename or keep an alias\?/);
+  // Only a maintainer-only decision waits: needsUser is true for it alone; a stalled card (the overseer's) is not.
+  const only = summarize(scanOf({ blocked: [blocked[0]] }), { decisions: [ask] });
+  assert.ok(needsUser(only));
+  assert.ok(!needsUser(summarize(scanOf(), { decisions: [{ ...ask, kind: "stalled", maintainerOnly: false }] })));
+  assert.deepEqual(summarize(s).decisions, []);
+  assert.doesNotMatch(formatSummary(summarize(s)), /Decisions/);
 });
 
 test("Your review follows the merge queue: only entries waiting on the maintainer; no entry or no record keeps the old rule", () => {
