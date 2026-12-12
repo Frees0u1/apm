@@ -15,6 +15,7 @@ import { handoverRange, readBinding, turnText } from "./implementers.mjs";
 import { readReview, reviewSummary } from "./reviews.mjs";
 import { readSnapshot } from "./snapshot.mjs";
 import { enqueueJobs, readQueue } from "./tick.mjs";
+import { agentProject } from "./agent-projects.mjs";
 import { ensureCheckout } from "./checkouts.mjs";
 
 // The roles `apm-flow start` can ask for, and what its <n> names for each. Only roles with a report envelope (ROUTES):
@@ -219,7 +220,7 @@ export function createLauncher(config, dir, { backend = "paseo", branchExists = 
       if (job.role !== "implementer") {
         const head = job.role === "reviewer" ? job.review?.head ?? item?.headRefOid ?? null : item?.headRefOid ?? null;
         const cwd = checkout(config.root, dir, run.run, job.pr ? { pr: job.pr, head, base: snap?.defaultBranch || "main" } : { branch: snap?.defaultBranch || "main" });
-        return { ...common, cwd, worktree: null, worktreeKey: null };
+        return { ...common, cwd, worktree: null, worktreeKey: null, project: agentProject(dir, snap?.repo ?? run.repo, job.role) };
       }
       const wt = worktreeFor(job, config, { branchExists });
       return { ...common, cwd: config.root, worktree: wt.spec, worktreeKey: wt.key };

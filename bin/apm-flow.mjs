@@ -60,6 +60,7 @@ import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { answerPermission } from "../workflow/lib/engine/permissions.mjs";
 import { readRun } from "../workflow/lib/engine/runs.mjs";
 import { workCommand } from "../workflow/lib/engine/work.mjs";
+import { ensureAgentProjects } from "../workflow/lib/engine/agent-projects.mjs";
 import { connectEngine, paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
 import { describeJob, queueStart, START_ROLES, startJob } from "../workflow/lib/engine/launcher.mjs";
 import { backlogBudget, formatQuota, profileProviders, quotaCheck, quotaSettingsFor, readUsage } from "../workflow/lib/engine/quota.mjs";
@@ -276,6 +277,8 @@ const byLogin = (root) => {
   }
   return actor({ by: given, maintainers });
 };
+// The engine's own Paseo connection, or the command ends with why there is none.
+const paseoOrFail = () => connectEngine().catch((e) => fail(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`));
 function emit(cmd, run) {
   let r;
   try {
@@ -397,6 +400,10 @@ async function setupCommand() {
   }
   if (dryRun) return console.log("\nDry run: nothing was written. The checks and \"What is left\" come with the real run: apm-flow setup.");
   repos.tryRegisterRepo(root);
+
+  // 6b. The Paseo projects of the engine's role checkouts; without a daemon the engine makes them on its first run.
+  const projects = self(["engine", "projects"]);
+  ok("Paseo projects for the agents' checkouts", projects.status === 0 ? projects.stdout.trim() : `not made now (${(projects.stderr || projects.stdout).trim().split("\n")[0]}); the engine makes them on its first run`);
 
   // 7. Doctor.
   const results = runDoctor({ cwd: root });
@@ -1232,15 +1239,7 @@ async function main() {
       if (!/^\d+$/.test(sub || "")) fail("merge <pr> [--paseo] [--json]");
       const { config, gh } = ctx();
       const dir = stateDir(primaryRoot(config.root));
-      let paseo = null;
-      if (flag("--paseo")) {
-        try {
-          paseo = await connectEngine();
-        } catch (e) {
-          console.error(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`);
-          return process.exit(1);
-        }
-      }
+      const paseo = flag("--paseo") ? await paseoOrFail() : null;
       let r;
       try {
         const engine = cliEngine(config, gh, dir, { store: configStore(config.root), refresh: false, backend: paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null });
@@ -1450,19 +1449,13 @@ async function main() {
       }
     }
     case "engine": {
-      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | status [--json] | panel [--json] | runs [--all] [--state <s,...>] [--json] | asks [--json] | run <id> [--json] | signals [--all] [--json] | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | permission <run|overseer> <request> deny|once|always [--by <who>]";
+      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | status [--json] | panel [--json] | runs [--all] [--state <s,...>] [--json] | asks [--json] | run <id> [--json] | signals [--all] [--json] | projects | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | permission <run|overseer> <request> deny|once|always [--by <who>]";
       if (sub === "broker") {
         // The fast path: answer pending permission requests from local state, no GitHub call (design 7.3).
         if (!flag("--paseo")) fail("engine broker --paseo [--agent <id>] [--json]");
         const { config } = ctx();
         const dir = stateDir(primaryRoot(config.root));
-        let paseo;
-        try {
-          paseo = await connectEngine();
-        } catch (e) {
-          console.error(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`);
-          return process.exit(1);
-        }
+        const paseo = await paseoOrFail();
         try {
           const engine = cliEngine(config, null, dir, { store: configStore(config.root), refresh: false, backend: paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) });
           const r = await brokerPass(engine, { agent: option("--agent", null) });
@@ -1548,12 +1541,7 @@ async function main() {
         const [id, request, answer] = positional(2);
         if (!id || (sub === "permission" && (!request || !answer))) fail(usageLine);
         if (sub === "permission" && id === "overseer") {
-          let paseo;
-          try {
-            paseo = await connectEngine();
-          } catch (e) {
-            fail(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`);
-          }
+          const paseo = await paseoOrFail();
           try {
             const engine = { dir, config: loadConfig(root), store: configStore(root), now: () => Date.now() };
             const res = await answerOverseerPermission(engine, request, answer, { by, backend: paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) });
@@ -1596,6 +1584,16 @@ async function main() {
           throw e;
         } finally {
           await paseo?.close();
+        }
+      }
+      if (sub === "projects") {
+        // The Paseo projects of the engine's role checkouts (`<repo> · reviewer`, ...), made if missing; setup runs this.
+        const paseo = await paseoOrFail();
+        try {
+          const names = await ensureAgentProjects(paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }), dir, repoSlug(repoRoot()));
+          return console.log(`Paseo projects ready: ${names.join(", ")}`);
+        } finally {
+          await paseo.close();
         }
       }
       if (sub === "ack") {
