@@ -305,6 +305,33 @@ test("Tier 0: no agent role may merge, by gh, the merge API or apm-flow merge", 
   }
 });
 
+test("apm-flow merge: an approved PR outside the branch scheme that closes an open issue needs a verdict, as in the engine", async (t) => {
+  const gh = fakeGh();
+  const { engine } = engineFor(t, gh);
+  const read = (verdict) => ({
+    json: (...args) => (args[0] === "pr"
+      ? { number: 523, state: "OPEN", isDraft: false, headRefName: "fix/relay-say", headRefOid: H, baseRefName: "main", isCrossRepository: false, author: { login: "bot" }, labels: [], commits: [{ committedDate: "2026-12-06T09:00:00Z" }], statusCheckRollup: green, closingIssuesReferences: [{ number: 518 }] }
+      : { state: "open", labels: [] }),
+    prItems: () => [approve()],
+    issueItems: () => (verdict ? [report("pass")] : []),
+    defaultBranch: () => "main",
+  });
+  const held = await mergeNow(engine, 523, { gh, read: read(false) });
+  assert.deepEqual([held.state, /no verifier verdict/.test(held.why)], ["not-ready", true]);
+  assert.deepEqual(gh.calls.filter((c) => c.startsWith("pr merge")), []);
+});
+
+test("merge gate: another PR (even a draft) naming the issue never lifts the verdict a closing-reference PR needs", () => {
+  const NOW = Date.parse("2026-12-06T10:05:00Z");
+  const a = outsidePr();
+  const draft = prOf({ number: 600, headRefName: "agent/issue-518", isDraft: true });
+  for (const prs of [[a, draft], [a, outsidePr({ number: 524, headRefName: "fix/other" })]]) {
+    const gate = mergeGate(a, { config, snap: snapOf(prs, issues518), items: a.comments, now: NOW });
+    assert.deepEqual([gate.ok, gate.code], [false, "no-verdict"]);
+  }
+  assert.deepEqual(prLink(a, { issues: issues518, prs: [a, draft] }, config), { issue: 518, via: "closes" }, "a draft does not take the link");
+});
+
 test("apm-flow merge without an agent backend leaves the binding for the engine host to retire", async (t) => {
   const gh = fakeGh();
   const { dir, engine, archived } = engineFor(t, gh, { backends: {} });

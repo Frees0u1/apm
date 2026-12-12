@@ -445,7 +445,7 @@ test("PendingReview rule: what counts as covered", (t) => {
   const outside = (extra = {}) => openPr([], { number: 523, headRefName: "fix/relay-say", closes: [518], reviewItems: [], ...extra });
   const issues = [{ number: 518, labels: names([]), parent: null }];
   assert.deepEqual(pendingReviewJobs(e, snap([outside()], issues), []), [], "no approval, no PendingReview");
-  assert.deepEqual(pendingReviewJobs(e, snap([outside({ reviewItems: [approved] })], issues), []), [{ role: "verifier", issue: 518, pr: 523, cause: "pending-review" }]);
+  assert.deepEqual(pendingReviewJobs(e, snap([outside({ reviewItems: [approved] })], issues), []), [{ role: "verifier", issue: null, pr: 523, cause: "pending-review" }]);
   assert.equal(pendingReviewJobs(e, snap([outside()], [{ number: 518, labels: names(["PendingReview"]) }]), []).length, 1);
   assert.deepEqual(pendingReviewJobs(e, snap([outside({ reviewItems: [approved] }), outside({ number: 524, headRefName: "fix/other" })], issues), []), [], "another open PR closes the issue too");
   assert.deepEqual(pendingReviewJobs(e, snap([outside({ reviewItems: [approved], closes: [] })], issues), []), [], "no closing reference: not linked");

@@ -30,7 +30,7 @@ import { signalOpts } from "../status.mjs";
 import { verifiedFor } from "../verdict.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { postEvent, readBinding, unbind } from "./implementers.mjs";
-import { duplicateOf, prLink } from "./link.mjs";
+import { closesOpenIssue, duplicateOf, prLink } from "./link.mjs";
 import { filedChildren } from "./publisher.mjs";
 import { ACTIVE_STATES, listRuns, ownsTarget, updateRun } from "./runs.mjs";
 import { enqueue } from "./signals.mjs";
@@ -125,7 +125,7 @@ export function mergeGate(pr, { config, snap = null, items = pr?.comments || [],
   if (verdict === "fail") return no("verifier-fail", `the verifier failed head ${short(pr.headRefOid)}`);
   if (verdict === "needs-user") return no("verifier-needs-user", "the verifier asked the maintainer");
   // A PR linked only by a closing reference (link.mjs) never merges on an approval alone: it needs a verdict on its head.
-  if (!verdict && snap && prLink(pr, snap, config).via === "closes") return no("no-verdict", `no verifier verdict on head ${short(pr.headRefOid)} yet (outside APM, linked by its closing reference)`, true);
+  if (!verdict && snap && closesOpenIssue(pr, snap, config)) return no("no-verdict", `no verifier verdict on head ${short(pr.headRefOid)} yet (outside APM, closes an open issue)`, true);
   const ci = ciState(pr);
   if (ci === "red") return no("checks-red", `checks failed on head ${short(pr.headRefOid)}`);
   if (ci === "pending") return no("checks-pending", "checks pending", true);
@@ -695,10 +695,11 @@ export async function mergeNow(engine, prNumber, { gh, read = gh }) {
   if (!pr) return { pr: prNumber, state: "not-ready", why: "not an open PR" };
   const snap = { defaultBranch: read.defaultBranch?.() ?? null, issues: [] };
   const n = issueNumberOf(pr, engine.config);
-  if (n) {
+  // The branch's issue, and the open issues the PR closes: the gate sees the same links as the engine's snapshot.
+  for (const k of new Set([n, ...(pr.closes || [])].filter(Boolean))) {
     try {
-      const i = read.json("api", `repos/{owner}/{repo}/issues/${n}`);
-      if (i?.state === "open") snap.issues.push({ number: n, labels: i.labels || [] });
+      const i = read.json("api", `repos/{owner}/{repo}/issues/${k}`);
+      if (i?.state === "open") snap.issues.push({ number: k, labels: i.labels || [] });
     } catch (e) {
       ignore("the linked issue cannot be read: the gate runs without it", e);
     }
@@ -713,12 +714,13 @@ export async function mergeNow(engine, prNumber, { gh, read = gh }) {
 // One open PR from gh in the snapshot's shape (snapshot.mjs normalizePr), or null. headSeenAt comes from the engine's
 // snapshot when it shows the same head (null otherwise: the approve command and a head without checks wait for it).
 export function readPr(gh, n, snap = null) {
-  const p = gh.json("pr", "view", String(n), "--json", "number,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,mergeable,author,labels,commits,statusCheckRollup");
+  const p = gh.json("pr", "view", String(n), "--json", "number,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,mergeable,author,labels,commits,statusCheckRollup,closingIssuesReferences");
   if (!p || p.state !== "OPEN") return null;
   const items = gh.prItems(n);
   return {
     number: p.number, isDraft: p.isDraft, headRefName: p.headRefName, headRefOid: p.headRefOid, baseRefName: p.baseRefName,
     isCrossRepository: p.isCrossRepository, mergeable: p.mergeable ?? "UNKNOWN", author: { login: p.author?.login ?? "" }, labels: p.labels || [],
+    closes: (p.closingIssuesReferences || []).map((c) => c.number),
     headAt: (p.commits || []).at(-1)?.committedDate ?? null,
     headSeenAt: snap?.prs?.find((x) => x.number === p.number && x.headRefOid === p.headRefOid)?.headSeenAt ?? null,
     statusCheckRollup: (p.statusCheckRollup || []).map((c) => ({ __typename: c.__typename, name: c.name, context: c.context, status: c.status, conclusion: c.conclusion || null, state: c.state })),

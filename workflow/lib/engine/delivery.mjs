@@ -348,7 +348,7 @@ export function pendingReviewJobs(engine, snap, runs, pending = []) {
     const items = pr.complete === false && engine.gh?.issueItems ? engine.gh.issueItems(pr.number) : pr.comments || [];
     if (verifiedFor(items, pr.headRefOid, engine.config)) continue;
     if (startHold(engine, snap, { role: "verifier", pr: pr.number })) continue;
-    jobs.push({ role: "verifier", issue: n ?? linked?.number ?? null, pr: pr.number, cause: "pending-review" });
+    jobs.push({ role: "verifier", issue: n, pr: pr.number, cause: "pending-review" });
   }
   return jobs;
 }

@@ -16,9 +16,17 @@ export function prLink(pr, snap, config) {
   const closes = [...new Set(pr?.closes || [])].filter((c) => open.has(c));
   if (closes.length !== 1) return { issue: null, via: null };
   const [issue] = closes;
-  const taken = (snap?.prs || []).some((o) => o.number !== pr.number && (
+  const taken = (snap?.prs || []).some((o) => o.number !== pr.number && !o.isDraft && (
     (config?.branchPrefix && issueFromBranch(config.branchPrefix, o.headRefName) === issue) || (o.closes || []).includes(issue)));
   return taken ? { issue: null, via: null } : { issue, via: "closes" };
+}
+
+// Whether the PR's branch maps to no issue and it closes an open issue, whoever else names that issue. The merge gate
+// uses this, not prLink: another PR appearing on the issue later must never lift the verdict requirement.
+export function closesOpenIssue(pr, snap, config) {
+  if (config?.branchPrefix && issueFromBranch(config.branchPrefix, pr?.headRefName)) return false;
+  const open = new Set((snap?.issues || []).map((i) => i.number));
+  return (pr?.closes || []).some((c) => open.has(c));
 }
 
 // Open, non-draft PRs that work on the same issue family: Map(pr number -> the other PRs' numbers, ascending). A PR's
