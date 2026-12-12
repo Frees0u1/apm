@@ -1,0 +1,41 @@
+// The engine run trace (scripts/trace): deterministic, and equal to its saved copy.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { runScenarios } from "../scripts/trace/scenarios.mjs";
+import { newId, setIdSource } from "../workflow/lib/engine/store.mjs";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const SAVED = path.join(root, "test/fixtures/engine-trace.jsonl");
+const tmpBase = path.join(root, ".apm/tmp");
+
+test("trace: two runs of the scenarios give the same bytes, and they equal the saved copy", async () => {
+  fs.mkdirSync(tmpBase, { recursive: true });
+  const first = await runScenarios(root, { tmpBase });
+  const second = await runScenarios(root, { tmpBase });
+  assert.equal(first, second, "the trace differs between two runs of the same code");
+  const saved = fs.readFileSync(SAVED, "utf8");
+  if (first !== saved) {
+    const a = first.split("\n");
+    const b = saved.split("\n");
+    const at = a.findIndex((line, i) => line !== b[i]);
+    assert.fail(`the engine trace differs from test/fixtures/engine-trace.jsonl at line ${at + 1} (scenario ${JSON.parse(a[at] || "{}").scenario ?? "?"}); run \`npm run trace -- --update\` and review the diff`);
+  }
+});
+
+test("newId: random hex unless an id source is set, and the source is cleared again", () => {
+  const a = newId();
+  const b = newId();
+  assert.match(a, /^[0-9a-f]{12}$/);
+  assert.notEqual(a, b);
+  assert.match(newId(2), /^[0-9a-f]{4}$/);
+  setIdSource((bytes) => "x".repeat(bytes));
+  try {
+    assert.equal(newId(3), "xxx");
+  } finally {
+    setIdSource(null);
+  }
+  assert.notEqual(newId(), newId());
+});
