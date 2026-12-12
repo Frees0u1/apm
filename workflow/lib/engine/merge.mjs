@@ -24,7 +24,7 @@ import { ignore } from "../../../shared/ignore.mjs";
 import path from "node:path";
 import { isTracked, memoryFile } from "../config.mjs";
 import { collectProposals } from "../memory.mjs";
-import { hasManualLabel, isMaintainer, isSignalItem, issueFromBranch, marker, STATES } from "../protocol.mjs";
+import { isMaintainer, isSignalItem, issueFromBranch, marker, STATES } from "../protocol.mjs";
 import { latestReport } from "../report.mjs";
 import { signalOpts } from "../status.mjs";
 import { verifiedFor } from "../verdict.mjs";
@@ -587,7 +587,6 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     if (pr.isDraft) continue;
     const n = issueNumberOf(pr, config);
     const issue = n ? (snap.issues || []).find((i) => i.number === n) ?? null : null;
-    const manual = hasManualLabel(pr) || hasManualLabel(issue);
     const outside = !n;
     const link = outside ? prLink(pr, snap, config) : null;
     const linkedBy = link?.via === "closes" ? "closes" : null;
@@ -648,10 +647,11 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     } else {
       const hold = implementerHoldOf(engine, pr);
       const verifier = !gate.verdict || gate.verdict === "approved without a verdict" ? runningVerifier(engine, pr) : null;
-      if (held.has(pr.number) || held.has(n)) [stage, code, why] = ["held", "runtime-hold", "a runtime hold on the PR or its issue"];
-      else if (pause) [stage, code, why] = ["held", "paused", pause];
-      else if (hold) [stage, code, why] = ["waiting", hold.code, hold.why];
+      // What the implementer or a running verifier still owes comes first: such a PR cannot merge when a pause or hold lifts.
+      if (hold) [stage, code, why] = ["waiting", hold.code, hold.why];
       else if (verifier) [stage, code, why] = ["waiting", "verifier-running", `the verifier is still checking head ${short(pr.headRefOid)}`];
+      else if (held.has(pr.number) || held.has(n)) [stage, code, why] = ["held", "runtime-hold", "a runtime hold on the PR or its issue"];
+      else if (pause) [stage, code, why] = ["held", "paused", pause];
       else [stage, why] = ["next", "ready: merges when its turn comes"];
     }
     const info = code ? HOLDS[code] : null;
@@ -664,7 +664,7 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     const queued = stage === "merging"
       || (pr.mergeable !== "CONFLICTING" && (["next", "backing-off"].includes(stage) || (stage === "held" && approvedHead === pr.headRefOid && (gate.ok || (code === "blocked" && blockedOnlyByLabel(pr, gate, { config, snap, items: items.get(pr.number) ?? pr.comments ?? [], now }))))));
     if (queued) entries.push(entry);
-    else if (!manual) holds.push({ ...entry, code });
+    else holds.push({ ...entry, code });
   }
   return { v: 2, at: new Date(now).toISOString(), snapshotAt: snap?.at ?? null, paused: pause, prs: entries, holds };
 }
@@ -699,8 +699,11 @@ const QUEUE_STAGES = ["merging", "next", "backing-off", "held"];
 export function recordMergeQueue(engine, snap, opts = {}) {
   const queue = mergeQueue(engine, snap, opts);
   if (engine.dryRun) return queue;
-  // A v1 record listed every PR in prs: only the stages of a queued PR count as having been in the queue.
-  const before = (readMergeQueue(engine.dir)?.prs || []).filter((e) => QUEUE_STAGES.includes(e.stage));
+  // A v1 record listed every PR in prs, and gave `held` to every hard gate failure: from a v1 record only the stages that
+  // were always queued count as having been in the queue.
+  const prev = readMergeQueue(engine.dir);
+  const counted = prev?.v >= 2 ? QUEUE_STAGES : QUEUE_STAGES.filter((s) => s !== "held");
+  const before = (prev?.prs || []).filter((e) => counted.includes(e.stage));
   const now = opts.now ?? engine.now();
   for (const was of before) {
     if (queue.prs.some((e) => e.pr === was.pr)) continue;
