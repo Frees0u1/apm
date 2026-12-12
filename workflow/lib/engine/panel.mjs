@@ -5,6 +5,7 @@
 // no GitHub call, no Paseo connection, so the board can ask often.
 import path from "node:path";
 import { activeOverseer, readOverseer } from "../overseer.mjs";
+import { pausedWork } from "../config/runtime.mjs";
 import { PREFLIGHT } from "../preflight.mjs";
 import { VERDICT_LABELS } from "../protocol.mjs";
 import { allParticipatingTargets, parseTarget } from "../providers.mjs";
@@ -169,6 +170,8 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
     profile: { name: store?.active() ?? null, overrides: live.filter((e) => e.kind === "override").length },
     runtime: runtime.entries,
     runtimeError: runtime.error,
+    // Work a maintainer or the overseer paused (engine/work.mjs): apart from blocked work, with who, when and why.
+    paused: pausedWork(store),
     // The standby overseer's last status for the maintainer (apm-flow overseer say), the engine's watch facts and the
     // per role x provider x model report rates (watch.mjs).
     narrative: readNarrative(dir),

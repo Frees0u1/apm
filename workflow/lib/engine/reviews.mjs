@@ -55,6 +55,29 @@ export function retryReviewers(dir, pr, by, now = Date.now()) {
 }
 const causeOf = (pr, slot) => `review:pr-${pr}:${slot.i}:${slot.attempts}`;
 
+// A reviewer job dropped from the queue before it started (a pause): its slot was already `running` and reviewStep waits
+// for the job's run, so the slot goes back to pending and the job is made again once the work resumes.
+export function rewindQueuedReviewer(dir, pr, cause) {
+  const rec = readReview(dir, pr);
+  const slot = rec?.slots.find((s) => s.status === "running" && causeOf(pr, s) === cause);
+  if (!slot) return false;
+  Object.assign(slot, { status: "pending", run: null });
+  writeReview(dir, rec);
+  return true;
+}
+
+// A reviewer run the maintainer stopped (a pause, work.mjs) did not fail: its slot goes back to pending on a new attempt
+// (a new cause, and the budget grows with it), so the stop is neither a missing reviewer nor a stall.
+export function rewindReviewer(dir, pr, run) {
+  const rec = readReview(dir, pr);
+  const slot = rec?.slots.find((s) => s.status === "running" && causeOf(pr, s) === run.startedBy?.cause);
+  if (!slot) return false;
+  slot.attempts += 1;
+  Object.assign(slot, { status: "pending", budget: slot.attempts + REVIEWER_ATTEMPTS, run: null });
+  writeReview(dir, rec);
+  return true;
+}
+
 // The plan's reviewers for the issue: the newest trusted plan, valid by its own rules. A plan made stale by a later
 // comment still names them: once the implementer is bound the plan is frozen.
 export function plannedReviewers(issue, config) {

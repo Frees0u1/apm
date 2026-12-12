@@ -9,6 +9,7 @@ import * as agy from "../workflow/lib/agysettings.mjs";
 import * as ci from "../workflow/lib/ci.mjs";
 import { activeProfile, CONFIG_PATH, configStore, NO_PROFILE, ensureIgnored, EXAMPLE_PATH, identitySettings, isTracked, KIT_ROOT, loadConfig, memoryFile, primaryRoot, repoCheckNames, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
 import * as v2 from "../workflow/lib/config/commands.mjs";
+import { pausedWork } from "../workflow/lib/config/runtime.mjs";
 import { actor } from "../workflow/lib/config/store.mjs";
 import YAML from "yaml";
 import { defaultProbe, failures, formatDoctor, identityChecks, runDoctor } from "../workflow/lib/doctor.mjs";
@@ -39,7 +40,7 @@ import { readJson, repoSlug, stateDir } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
 import { report } from "../workflow/lib/notify.mjs";
 import { admit, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflow/lib/engine/admit.mjs";
-import { attentionRuns, cliEngine, formatDecisions, formatPromotion, formatRun, recentPromotions } from "../workflow/lib/engine/cli.mjs";
+import { attentionRuns, cliEngine, dispatchStatus, formatDecisions, formatPromotion, formatRun, recentPromotions } from "../workflow/lib/engine/cli.mjs";
 import { ENGINE_READS, engineRead, showDecision } from "../workflow/lib/engine/reads.mjs";
 import { botGh } from "../workflow/lib/engine/publisher.mjs";
 import { sayCommand } from "../workflow/lib/engine/relay.mjs";
@@ -58,6 +59,7 @@ import { cancelRun, handOffRun, requeueStoppedRuns, retryRun, stopRunsForHardOff
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { answerPermission } from "../workflow/lib/engine/permissions.mjs";
 import { readRun } from "../workflow/lib/engine/runs.mjs";
+import { workCommand } from "../workflow/lib/engine/work.mjs";
 import { connectEngine, paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
 import { describeJob, queueStart, START_ROLES, startJob } from "../workflow/lib/engine/launcher.mjs";
 import { backlogBudget, formatQuota, profileProviders, quotaCheck, quotaSettingsFor, readUsage } from "../workflow/lib/engine/quota.mjs";
@@ -151,6 +153,8 @@ const FLAGS = {
   promote: { "--provider": true },
   hold: { "--reason": true, "--for": true, "--until": true, "--by": true },
   "hold release": { "--by": true },
+  "work pause": { "--reason": true, "--by": true },
+  "work resume": { "--by": true },
   "hold ls": { "--json": false },
   "hold list": { "--json": false },
   overseer: { "--force": false, "--id": true },
@@ -1308,7 +1312,7 @@ async function main() {
       // The engine's snapshot while it is fresh (engine/snapshot.mjs): one GraphQL read instead of a scan per item.
       const snap = freshSnapshot(dir, { repo: repoSlug(config.root) });
       const gh = snap ? snapshotGh(liveGh, snap) : liveGh;
-      const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(dir) });
+      const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(dir), paused: pausedWork(configStore(config.root)) });
       // Runs come from the run registry only (engine/runs.mjs): live runs, and runs lost, failed or ended without a
       // report. Pauses and holds come from the runtime layer; decisions from the engine.
       const runs = listEngineRuns(dir);
@@ -1316,34 +1320,7 @@ async function main() {
       const attention = attentionRuns(runs);
       const store = configStore(config.root);
       const gates = runtimeGates(store);
-      let dispatchPause = null;
-      try {
-        dispatchPause = store.runtime({ kind: "pause" }).find((e) => !e.provider) ?? null;
-      } catch (e) {
-        ignore("runtime records unreadable: dispatch is shown as not paused", e);
-      }
-      const off = dispatchPause
-        ? {
-            state: dispatchPause.noNew ? "no-new" : !dispatchPause.hard && live.length > 0 ? "draining" : "off",
-            since: dispatchPause.at,
-            by: dispatchPause.by,
-            reason: dispatchPause.reason ?? null,
-            hard: Boolean(dispatchPause.hard),
-            noNew: Boolean(dispatchPause.noNew),
-            until: dispatchPause.until ?? null,
-            drainingRuns: !dispatchPause.hard ? live.length : 0,
-            stopped: Array.isArray(dispatchPause.stopped) ? dispatchPause.stopped : [],
-          }
-        : { state: "on", stopped: [] };
-      const dispatchLine = dispatchPause
-        ? off.state === "no-new"
-          ? `dispatch: no new work (finishing in-flight${live.length ? `, ${live.length} ${live.length === 1 ? "run" : "runs"} active` : ""}, since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""})`
-          : off.state === "draining"
-            ? `dispatch: draining (${live.length} ${live.length === 1 ? "run" : "runs"} left, since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""})`
-            : `dispatch: off since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.hard ? " (hard off)" : ""}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""}`
-        : gates.paused.all
-          ? `dispatch: ${gates.paused.all}`
-          : null;
+      const { off, dispatchLine } = dispatchStatus(store, gates, live);
       const pauses = [...(dispatchLine ? [dispatchLine] : []), ...Object.entries(gates.paused.providers).map(([p, why]) => `${p}: ${why}`)];
       const openDecisions = engineDecisions.openDecisions(dir);
       const promotions = recentPromotions(dir);
@@ -1354,7 +1331,7 @@ async function main() {
       const stoppedText = stoppedRuns.length
         ? `\n\nStopped by hard off (requeued on resume):\n${stoppedRuns.map((s) => `  ${s.run}  ${s.role}${s.phase ? ` (${s.phase})` : ""}  ${s.pr ? `PR #${s.pr}` : `#${s.issue}`}`).join("\n")}`
         : "";
-      const heldText = gates.held.length ? `\n\nHeld:\n${gates.held.map((h) => `  ${h.pr ? `PR #${h.pr}` : `#${h.issue}`}: ${h.reason}`).join("\n")}` : "";
+      const heldText = gates.held.some((h) => !h.paused) ? `\n\nHeld:\n${gates.held.filter((h) => !h.paused).map((h) => `  ${h.pr ? `PR #${h.pr}` : `#${h.issue}`}: ${h.reason}`).join("\n")}` : "";
       const decisionsText = openDecisions.length ? `\n\nOpen decisions:\n${openDecisions.map((d) => `  ${engineDecisions.describeDecision(d)}`).join("\n")}` : "";
       const promotedText = promotions.length ? `\n\nPromoted from Backlog (24 h):\n${promotions.map((p) => `  ${formatPromotion(p)}`).join("\n")}` : "";
       const queue = readMergeQueue(dir);
@@ -1384,6 +1361,11 @@ async function main() {
       const by = byLogin(root);
       if (sub === "release") return emit(cmd, () => v2.unhold(store, argv[2], { by }));
       return emit(cmd, () => v2.hold(store, sub, { ...timing(), reason: option("--reason"), by }));
+    }
+    case "work": {
+      // Pause or resume one issue and its PR: recorded here, carried out by the engine's next tick (engine/work.mjs).
+      const { store, root } = v2ctx();
+      return emit(cmd, () => workCommand(store, stateDir(primaryRoot(root)), { sub, issue: argv[2], by: byLogin(root), reason: option("--reason") }));
     }
     case "verdict": {
       const { gh, config } = ctx();

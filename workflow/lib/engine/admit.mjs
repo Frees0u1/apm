@@ -197,7 +197,7 @@ export function runtimeGates(store, { issue = null } = {}) {
       out.paused.clears.providers[e.provider] = (p[e.provider] === undefined || out.paused.clears.providers[e.provider]) && clears(e);
       p[e.provider] = p[e.provider] === undefined ? why(e) : `${p[e.provider]}; ${why(e)}`;
     }
-    else if (e.kind === "hold") out.held.push({ issue: e.issue ?? null, pr: e.pr ?? null, reason: why(e) });
+    else if (e.kind === "hold") out.held.push({ issue: e.issue ?? null, pr: e.pr ?? null, reason: why(e), ...(e.paused ? { paused: true } : {}) });
     else if (e.kind === "defer") {
       const labels = issue?.number === e.issue ? (issue.labels || []).map((l) => (typeof l === "string" ? l : l?.name)) : [];
       if (!conditionMet(e.until, labels)) out.deferred.set(e.issue, why(e));
