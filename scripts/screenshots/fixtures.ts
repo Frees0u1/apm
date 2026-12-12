@@ -131,7 +131,8 @@ const apmEvents = {
     repo: REPO, error: null,
     queued: [
       { role: "implementer", phase: "revise", issue: 43, pr: null, attempt: 1, at: ago(4 * minute), reasons: ["capacity: 2 of 2 implementer slots busy"], selfClearing: false },
-      { role: "verifier", phase: null, issue: 670, pr: 67, attempt: 1, at: ago(2 * minute), reasons: ["verifier not started: claude paused (quota)"], selfClearing: true },
+      { role: "verifier", phase: null, issue: null, pr: 51, attempt: 1, at: ago(2 * minute), reasons: ["verifier not started: claude paused (quota)"], selfClearing: true },
+      { role: "implementer", phase: "revise", issue: 530, pr: 53, attempt: 1, at: ago(3 * minute), reasons: ["capacity: 2 of 2 implementer slots busy"], selfClearing: false },
     ],
     runs: [{
       run: "r1", role: "implementer", phase: "implement", ref: { issue: 70, pr: null }, state: "running", attempt: 1, provider: "claude", model: "sonnet", startedBy: { kind: "engine" },
