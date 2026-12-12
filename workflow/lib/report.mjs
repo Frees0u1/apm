@@ -57,6 +57,7 @@ const KEYS = ["v", "role", "issue", "pr", "status", "next", "needs", "summary"];
 const OPTIONAL = ["head", "run", "focus", "findings", "options", "recommend"];
 const REVIEWER_KEYS = ["focus", "findings"];
 export const OPTION_ROLES = ["implementer", "planner", "verifier"];
+export const OPTION_IDS = ["A", "B", "C", "D", "E", "F"];
 export const OPTION_ID = /^[A-F]$/;
 export const OPTIONS_MIN = 2;
 export const OPTIONS_MAX = 6;
@@ -146,8 +147,9 @@ export function completeReport(r) {
   if (!r || typeof r !== "object" || Array.isArray(r)) return r;
   const route = ROUTES[r.role]?.[r.status];
   const { head, focus, findings, options, recommend, ...rest } = r;
-  // A null head, focus, findings, options or recommend (Codex's strict schema makes every key required) is none.
-  const set = (k, v) => (v === null || v === undefined ? {} : { [k]: v });
+  // A null head, focus, findings, options or recommend (Codex's strict schema makes every key required) is none, and so
+  // is an empty options list or recommend string, which Codex may send instead of null.
+  const set = (k, v) => (v === null || v === undefined || (k === "options" && Array.isArray(v) && !v.length) || (k === "recommend" && v === "") ? {} : { [k]: v });
   return { v: 1, ...(route ? { next: route.next } : {}), ...rest, ...set("head", head), ...set("focus", focus), ...set("findings", findings), ...set("options", options), ...set("recommend", recommend) };
 }
 
@@ -311,6 +313,7 @@ export function reportSchema() {
     type: "object",
     additionalProperties: false,
     required: KEYS,
+    dependentRequired: { recommend: ["options"] },
     properties: {
       v: { const: 1 },
       role: { enum: ROLES },

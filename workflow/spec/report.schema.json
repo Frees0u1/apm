@@ -13,6 +13,11 @@
     "needs",
     "summary"
   ],
+  "dependentRequired": {
+    "recommend": [
+      "options"
+    ]
+  },
   "properties": {
     "v": {
       "const": 1

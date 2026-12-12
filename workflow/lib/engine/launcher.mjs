@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { KIT_ROOT } from "../config.mjs";
 import { branchFor } from "../protocol.mjs";
-import { reportSchema, ROUTES } from "../report.mjs";
+import { OPTION_IDS, reportSchema, ROUTES } from "../report.mjs";
 import { jobProblems } from "./admit.mjs";
 import { workspaceTitle } from "./backend.mjs";
 import { outboxRel } from "./delivery.mjs";
@@ -183,8 +183,8 @@ export function codexOutputSchema(job, run) {
     run: job.role === "implementer" ? { type: "string" } : { type: "string", enum: [run] },
     ...(["verifier", "implementer", "reviewer"].includes(job.role) ? { head: nullable("string") } : {}),
     ...(["verifier", "implementer", "planner"].includes(job.role) ? {
-      options: { type: ["array", "null"], items: { type: "object", additionalProperties: false, required: ["id", "label", "does"], properties: { id: { type: "string" }, label: { type: "string" }, does: { type: "string" } } } },
-      recommend: nullable("string"),
+      options: { type: ["array", "null"], items: { type: "object", additionalProperties: false, required: ["id", "label", "does"], properties: { id: { type: "string", enum: OPTION_IDS }, label: { type: "string" }, does: { type: "string" } } } },
+      recommend: { type: ["string", "null"], enum: [...OPTION_IDS, null] },
     } : {}),
     ...(job.role === "reviewer" ? {
       focus: nullable("string"),

@@ -85,6 +85,8 @@ test("launcher: Codex's schema is the role's flat envelope; a bare JSON answer i
     const p = codexOutputSchema({ role, issue: 1 }, "r").properties;
     assert.deepEqual(p.options.type, ["array", "null"], role);
     assert.deepEqual(p.recommend.type, ["string", "null"], role);
+    assert.deepEqual(p.recommend.enum, ["A", "B", "C", "D", "E", "F", null], role);
+    assert.deepEqual(p.options.items.properties.id.enum, ["A", "B", "C", "D", "E", "F"], role);
   }
   for (const role of ["reviewer"]) assert.equal(codexOutputSchema({ role, issue: 1 }, "r").properties.options, undefined);
   const bare = JSON.stringify({ v: 1, role: "verifier", issue: 12, pr: 30, status: "needs-user", next: "maintainer", needs: "Which?", summary: "s", run: "run-2", head: null, options: null, recommend: null });

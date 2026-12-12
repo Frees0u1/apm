@@ -88,6 +88,14 @@ test("report: a lenient read drops null options and recommend", () => {
   assert.deepEqual(errors, []);
   assert.equal("options" in report, false);
   assert.equal("recommend" in report, false);
+  const empty = JSON.stringify({ ...base, head: null, options: [], recommend: "" });
+  const r2 = extractReport(empty, { lenient: true });
+  assert.deepEqual(r2.errors, []);
+  assert.equal("options" in r2.report || "recommend" in r2.report, false);
+});
+
+test("report: the JSON Schema links recommend to options", () => {
+  assert.deepEqual(reportSchema().dependentRequired, { recommend: ["options"] });
 });
 
 test("report: the committed JSON Schema is generated from the routing table", () => {
