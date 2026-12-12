@@ -32,7 +32,7 @@ import { formatLine, pidAlive, routeOf } from "../report.mjs";
 import { scan, signalKeys, summarize } from "../status.mjs";
 import { admit, capacityFor, gatherAdmitContext, maxOpenIssuesFor, runtimeGates } from "./admit.mjs";
 import { runLabels, runTitle, stateFromAgent } from "./backend.mjs";
-import { requeueStoppedRuns, stopRunsForHardOff } from "./control.mjs";
+import { enforceHardOff } from "./control.mjs";
 import { preapprovedTools } from "../rules.mjs";
 import { askTimeouts } from "./asktimeout.mjs";
 import { confineWorktree, launchChanged } from "./confine.mjs";
@@ -50,6 +50,7 @@ import { briefOverseer, brokerOverseer, findOverseer } from "./overseer.mjs";
 import { updateWatch } from "./watch.mjs";
 import { upgradeState } from "./upgrade.mjs";
 import { dropStep } from "./drop.mjs";
+import { workStep } from "./work.mjs";
 import { reconcileQuotaBlockedIssues } from "../ops.mjs";
 import { brokerRequests } from "./permissions.mjs";
 import { backlogBudget, readUsage, refreshQuota } from "./quota.mjs";
@@ -60,7 +61,7 @@ import { activeBindings, beginTurn, bindAgent, dropStale, editBinding, endTurn, 
 import { enqueue, pruneSignals } from "./signals.mjs";
 import { failedChecks, isRateLimitError, readSnapshot, snapshotGh } from "./snapshot.mjs";
 import { ciRedEvents, conflictEvents } from "./snapshot-events.mjs";
-import { appendEvent, ENGINE, locked, QUEUE, readEvents, readJson, writeJson } from "./store.mjs";
+import { appendEvent, ENGINE, locked, QUEUE, readEvents, readJson, readQueue, writeJson } from "./store.mjs";
 
 export const DEFAULT_INTERVAL_SECONDS = 30;
 // The key of a `ready` signal: a PR's job by its PR, an issue's by its issue, so neither collides with the other.
@@ -242,34 +243,13 @@ export function adoptOrphans(engine, snap, runsList) {
 }
 
 // Active dispatch-wide pause entry (no provider), or null.
-function activeDispatchPause(store) {
+export function activeDispatchPause(store) {
   if (!store) return null;
   try {
     return store.runtime({ kind: "pause" }).find((e) => !e.provider) ?? null;
   } catch {
     return null;
   }
-}
-
-// Hard off (`pause --now`): while a dispatch-wide hard-off pause is active, every still-live run is archived and
-// cancelled ("stopped by <who>: hard off") and recorded on the pause entry so `resume` can queue it again.
-// If an expired dispatch-wide pause had stopped runs (e.g. from `runtime extend`), requeue them before dropping it so
-// stopped work is never silently lost.
-export async function enforceHardOff(engine) {
-  if (typeof engine.store?.pruneRuntime === "function") {
-    const expired = engine.store.pruneRuntime();
-    const expiredStopped = expired
-      .filter((e) => e.kind === "pause" && !e.provider && Array.isArray(e.stopped) && e.stopped.length)
-      .flatMap((e) => e.stopped);
-    if (expiredStopped.length) requeueStoppedRuns(engine.dir, expiredStopped, { by: "engine", now: engine.now() });
-  }
-  const pause = activeDispatchPause(engine.store);
-  if (!pause?.hard) return [];
-  const { stopped } = await stopRunsForHardOff(engine, pause, {
-    backendFor: (r) => engine.backends?.[r.backend?.kind] ?? null,
-    store: engine.store,
-  });
-  return stopped;
 }
 
 // Whether GitHub itself says issue or PR `n` is closed, read once for a target the snapshot shows gone: true (closed,
@@ -725,7 +705,7 @@ const PR_ROLES = ["verifier", "reviewer"];
 // it is a migrated v1 run of closed work. Until then it waits, so a snapshot that lags behind GitHub drops nothing.
 export const GONE_GRACE_MS = 2 * 60_000;
 const jobKey = (j) => `${j.role}:${j.issue ?? "-"}:${j.pr ?? "-"}:${j.phase ?? "-"}:${j.attempt ?? 1}${j.review ? `:slot-${j.review.slot}` : ""}`;
-export const readQueue = (dir) => readJson(path.join(dir, QUEUE), { v: 1, jobs: [] }).jobs || [];
+export { readQueue };
 export function editQueue(dir, edit) {
   return locked(dir, "queue.lock", () => {
     const jobs = edit(readQueue(dir));
@@ -814,7 +794,7 @@ export async function fill(engine, jobs, snap) {
         if (Date.parse(snap.at) - Date.parse(entry.at ?? snap.at) >= GONE_GRACE_MS) {
           done.add(key);
           out.dropped.push({ job, reason: t.gone });
-        } else why.set(key, [`${t.gone} (dropped unless the snapshot shows it by ${new Date(Date.parse(entry.at ?? snap.at) + GONE_GRACE_MS).toISOString()})`]);
+        } else why.set(key, { reasons: [`${t.gone} (dropped unless the snapshot shows it by ${new Date(Date.parse(entry.at ?? snap.at) + GONE_GRACE_MS).toISOString()})`] });
         continue;
       }
       job = t.job;
@@ -826,7 +806,7 @@ export async function fill(engine, jobs, snap) {
       if (key && hold.red) {
         done.add(key);
         out.dropped.push({ job, reason: hold.why });
-      } else if (key) why.set(key, [hold.why]);
+      } else if (key) why.set(key, { reasons: [hold.why] });
       continue;
     }
     const pr = snap
@@ -841,10 +821,10 @@ export async function fill(engine, jobs, snap) {
     const ctx = gatherAdmitContext(engine.config, engine.dir, { store: engine.store ?? null, job, now: engine.now(), issue, pr, openIssues: open, providerStatus });
     for (const [role, n] of Object.entries(extra)) ctx.active[role] = (ctx.active[role] || 0) + n;
     const d = admit(job, ctx);
+    if (key) why.set(key, { reasons: d.reasons, selfClearing: d.selfClearing }); // an admitted job that stays queued (no launcher) keeps no stale refusal
     if (!d.ok) {
       out.refused.push({ job, reasons: d.reasons });
       if (key && d.reasons.some((r) => r.startsWith("already running") || r.startsWith("manual:"))) done.add(key);
-      else if (key) why.set(key, d.reasons);
       continue;
     }
     if (engine.launcher && !engine.dryRun) {
@@ -856,7 +836,7 @@ export async function fill(engine, jobs, snap) {
       out.admitted.push({ job, decision: d });
     }
   }
-  if (!engine.dryRun) editQueue(engine.dir, (q) => q.filter((x) => !done.has(x.key)).map((x) => (why.has(x.key) ? { ...x, reasons: why.get(x.key) } : x)));
+  if (!engine.dryRun) editQueue(engine.dir, (q) => q.filter((x) => !done.has(x.key)).map((x) => (why.has(x.key) ? { ...x, reasons: why.get(x.key).reasons, selfClearing: Boolean(why.get(x.key).selfClearing) } : x)));
   return out;
 }
 
@@ -875,7 +855,7 @@ async function dispatchTurns(engine, snap, out, extra, open) {
       if (!turnOver(r)) continue;
       b = endTurn(engine.dir, b.issue, b.turn.run, r?.result?.status ?? r?.state ?? "missing", now) ?? b;
     }
-    if (b.stall || !b.inbox.length) continue;
+    if (b.stall || b.paused || !b.inbox.length) continue;
     if (snap && !snap.issues.some((i) => i.number === b.issue)) continue; // closed: stopClosedWork unbinds it
     const prObj = snap ? snap.prs.find((p) => (b.pr && p.number === b.pr) || (prefix && issueFromBranch(prefix, p.headRefName) === b.issue)) ?? null : undefined;
     const head = prObj?.headRefOid ?? null;
@@ -1128,6 +1108,8 @@ async function tickOnce(engine) {
   }
   result.snapshot = snap ? { at: snap.at, issues: snap.issues.length, prs: snap.prs.length } : null;
   if (rateLimited) result.rateLimited = rateLimitBackoff;
+  // A pause or resume of one piece of work (work.mjs): first, so the hold is up before anything below starts work.
+  result.worked = await step("work", () => workStep(engine, snap, { rateLimited }), []);
   // 2. Reconcile and collect.
   result.reconciled = await step("reconcile", () => reconcile(engine, listRuns(engine.dir), snap), []);
   result.hardStopped = await step("hard-off", () => enforceHardOff(engine), []);

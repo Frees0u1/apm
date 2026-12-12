@@ -4,7 +4,7 @@ import { ignore } from "../../../shared/ignore.mjs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { parseTarget } from "../providers.mjs";
-import { BYPASS_MODES } from "../providers/index.mjs";
+import { BYPASS_MODES, providerFor } from "../providers/index.mjs";
 import { admit, gatherAdmitContext } from "./admit.mjs";
 import { heldRun } from "./delivery.mjs";
 import { requeueStoppedRuns, stoppedSnapshot } from "./control.mjs";
@@ -14,7 +14,6 @@ import { requeueTurn } from "./implementers.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
 import { appendEvent, locked, readJson, writeJson } from "./store.mjs";
 
-const AGY_LIMIT = /(?:Individual|Third-party) quota reached\. Please (?:switch to Gemini models or )?upgrade your subscription to increase your limits\.(?: Resets in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?\.)?/i;
 const EXPLICIT_QUOTA = [
   /\b(?:insufficient_quota|exceeded_current_quota_error|billing_hard_limit_reached)\b/i,
   /\bRESOURCE_EXHAUSTED\b[\s\S]{0,500}\bquota\b/i,
@@ -53,9 +52,10 @@ export function quotaRejection(target, signal, at, now, failures = 0) {
     structuredCategory ||
     /\b(?:insufficient_quota|exceeded_current_quota_error|billing_hard_limit_reached)\b/i.test(String(signal?.code ?? ""));
   const diagnostic = `${raw}\n${typeof details === "string" ? details : JSON.stringify(details ?? {})}`;
-  const agy = provider === "agy" ? AGY_LIMIT.exec(diagnostic) : null;
+  const quota = providerFor(provider)?.quota;
+  const agy = quota ? quota.banner.exec(diagnostic) : null;
   if (!structuredQuota && !agy && !EXPLICIT_QUOTA.some((pattern) => pattern.test(diagnostic))) return null;
-  const pool = agy?.[0].startsWith("Individual") ? "agy:gemini" : agy?.[0].startsWith("Third-party") ? "agy:claude-gpt" : target || provider;
+  const pool = (agy && quota.pool(agy[0])) || target || provider;
   const duration = (+agy?.[1] || 0) * 60 * MINUTE + (+agy?.[2] || 0) * MINUTE + (+agy?.[3] || 0) * 1_000;
   const observed = typeof at === "number" ? at : Date.parse(at);
   const reset = duration && duration <= MAX_RESET_MS && Number.isFinite(observed) ? observed + duration : 0;
@@ -140,9 +140,10 @@ export function recoveryProviderStatus(engine, now = engine.now?.() ?? Date.now(
   );
   return (target, opts) => {
     const provider = parseTarget(target).provider;
-    const names = provider === "agy" && target === "agy"
-      ? Object.keys(rejections).filter((name) => parseTarget(name).provider === "agy")
-      : [target, ...(provider === "agy" ? ["agy"] : [])];
+    const pooled = providerFor(provider)?.quota?.pooled;
+    const names = pooled && target === provider
+      ? Object.keys(rejections).filter((name) => parseTarget(name).provider === provider)
+      : [target, ...(pooled ? [provider] : [])];
     const poolEntry = [...new Set(names)].map((name) => ({ name, entry: rejections[name] })).filter((x) => x.entry?.retryAt > now).sort((a, b) => a.entry.retryAt - b.entry.retryAt)[0] ?? null;
     if (poolEntry?.entry?.retryAt > now) {
       // Fresh means a usage report arrived after the rejection was observed. The report's own write time is

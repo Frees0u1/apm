@@ -7,7 +7,7 @@ import { approveReplacement, moveImplementer, readBinding } from "./implementers
 import { recoveryProviderStatus } from "./recovery.mjs";
 import { ACTIVE_STATES, hasHandle, listRuns, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
 import { appendEvent } from "./store.mjs";
-import { editQueue, enqueueJobs } from "./tick.mjs";
+import { activeDispatchPause, editQueue, enqueueJobs } from "./tick.mjs";
 
 // The states a retry starts again from: the run ended without a result the engine could route.
 export const RETRYABLE = ["failed", "lost", "no_report", "cancelled"];
@@ -96,6 +96,27 @@ export async function stopRunsForHardOff(engine, pauseEntry, { backendFor = () =
     }
   }
   return { stopped, deferred };
+}
+
+// Hard off (`pause --now`): while a dispatch-wide hard-off pause is active, every still-live run is archived and
+// cancelled ("stopped by <who>: hard off") and recorded on the pause entry so `resume` can queue it again.
+// If an expired dispatch-wide pause had stopped runs (e.g. from `runtime extend`), requeue them before dropping it so
+// stopped work is never silently lost.
+export async function enforceHardOff(engine) {
+  if (typeof engine.store?.pruneRuntime === "function") {
+    const expired = engine.store.pruneRuntime();
+    const expiredStopped = expired
+      .filter((e) => e.kind === "pause" && !e.provider && Array.isArray(e.stopped) && e.stopped.length)
+      .flatMap((e) => e.stopped);
+    if (expiredStopped.length) requeueStoppedRuns(engine.dir, expiredStopped, { by: "engine", now: engine.now() });
+  }
+  const pause = activeDispatchPause(engine.store);
+  if (!pause?.hard) return [];
+  const { stopped } = await stopRunsForHardOff(engine, pause, {
+    backendFor: (r) => engine.backends?.[r.backend?.kind] ?? null,
+    store: engine.store,
+  });
+  return stopped;
 }
 
 // Requeues runs stopped by a hard off as continuations (minus any run ids in `drop`). Continuations replace any
