@@ -39,6 +39,12 @@ export function queuedRefusal(dir, { role, pr, slot = null }) {
   return entry?.reasons?.length ? { reasons: entry.reasons, selfClearing: Boolean(entry.selfClearing) } : null;
 }
 
+// The words for a queued verifier's refusal, or null: `verifier not started: <admit's reasons>[; resumes by itself]`.
+export function verifierRefusalText(dir, pr) {
+  const r = queuedRefusal(dir, { role: "verifier", pr });
+  return r ? `verifier not started: ${r.reasons.join("; ")}${r.selfClearing ? "; resumes by itself" : ""}` : null;
+}
+
 export const ensureDir = (dir, sub) => {
   const p = path.join(dir, sub);
   fs.mkdirSync(p, { recursive: true });

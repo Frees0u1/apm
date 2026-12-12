@@ -19,7 +19,7 @@ import { recoveryProviderStatus } from "./recovery.mjs";
 import { activeByRole, isActive, listRuns, ownsTarget } from "./runs.mjs";
 import { pendingSignals } from "./signals.mjs";
 import { readSnapshot } from "./snapshot.mjs";
-import { queuedRefusal, readJson } from "./store.mjs";
+import { queuedRefusal, readJson, verifierRefusalText } from "./store.mjs";
 import { reviewHold } from "./reviews.mjs";
 import { engineStale, readHealth, readQueue } from "./tick.mjs";
 import { attentionRuns, recentPromotions } from "./cli.mjs";
@@ -135,8 +135,7 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
     // pause or a pause with an end time holds it, so it is no card for the maintainer.
     const gate = reviewHold(dir, j.pr, j.issue ?? null);
     const refusal = gate ? null : queuedRefusal(dir, { role: "verifier", pr: j.pr });
-    const waiting = gate ? gate.why : refusal ? `verifier not started: ${refusal.reasons.join("; ")}${refusal.selfClearing ? "; resumes by itself" : ""}` : null;
-    return { pr: j.pr, issue: j.issue ?? null, title: pr?.title ?? null, since: pr?.updated_at ?? null, waiting, selfClearing: Boolean(gate ? gate.selfClearing : refusal?.selfClearing) };
+    return { pr: j.pr, issue: j.issue ?? null, title: pr?.title ?? null, since: pr?.updated_at ?? null, waiting: gate ? gate.why : verifierRefusalText(dir, j.pr), selfClearing: Boolean(gate ? gate.selfClearing : refusal?.selfClearing) };
   });
   const queue = readMergeQueue(dir);
   // The PRs only the maintainer's approval holds back (the merge queue's own stage); without a record, the passed ones.
