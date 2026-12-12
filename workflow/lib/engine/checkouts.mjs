@@ -51,6 +51,7 @@ export function ensureCheckout(root, dir, run, { pr = null, head = null, branch 
     fs.rmSync(target, { recursive: true, force: true });
     git(root, "worktree", "prune");
     git(root, "worktree", "add", "--detach", target, sha);
+    fs.writeFileSync(startFile(target), `${git(target, "rev-parse", "HEAD")}\n`);
   } catch (e) {
     const detail = String(e?.stderr || e?.message || e).trim().split("\n")[0];
     throw new Error(`cannot make the detached checkout for ${run}: ${detail}`);
@@ -71,14 +72,23 @@ export function removeCheckout(root, target) {
   }
 }
 
+// The commit a checkout was made at is recorded in the worktree's own git admin folder (it goes with the worktree and
+// is no part of its status), not read back from the HEAD reflog, which git may not keep or may expire.
+const START = "apm-start";
+const startFile = (target) => path.join(git(target, "rev-parse", "--absolute-git-dir"), START);
+
 // What the run did in its checkout: { dirty, moved }. `dirty`: tracked or untracked-not-ignored changes (`.apm/` and the
-// provider settings are excluded through info/exclude). `moved`: HEAD is no longer the commit the checkout was made at
-// (the first entry of its own HEAD reflog). Throws when git cannot say.
+// provider settings are excluded through info/exclude). `moved`: HEAD is no longer the recorded start commit; a checkout
+// with no record (made before it was kept) counts as moved. Throws when git cannot say.
 export function checkoutState(target) {
   const dirty = Boolean(git(target, "status", "--porcelain"));
-  const entries = git(target, "reflog", "show", "--format=%H", "HEAD").split("\n").filter(Boolean);
-  if (!entries.length) throw new Error("no start commit in the HEAD reflog");
-  return { dirty, moved: git(target, "rev-parse", "HEAD") !== entries.at(-1) };
+  let start = null;
+  try {
+    start = fs.readFileSync(startFile(target), "utf8").trim();
+  } catch (e) {
+    ignore("no start record: the checkout counts as moved", e);
+  }
+  return { dirty, moved: !start || git(target, "rev-parse", "HEAD") !== start };
 }
 
 // A failed or no_report run whose agent is still there can be revived as suspended by the quota recovery
