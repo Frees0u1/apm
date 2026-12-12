@@ -136,10 +136,10 @@ export default function contribute(server: PluginServerContext) {
   });
   const webhook = createWebhook({
     settings: readSettings,
-    onChange: (repo, events) => {
+    onChange: (repo, events, opts) => {
       version++;
       void notices.onChange(repo).catch((e) => console.warn(`notices ${repo}: ${(e as Error).message}`));
-      engines.nudge(repo, { refreshGithub: true });
+      engines.nudge(repo, { refreshGithub: true, signal: opts?.signal });
       // Read live at fire time: the listener may have stopped inside the coalescing window, and a stuck live flag
       // would slow the board to 10-minute polling with no deliveries coming.
       for (const fn of watchers) fn({ version, live: webhook.status().listening, repo, events });

@@ -13,7 +13,7 @@ import { locateCli } from "./stats.ts";
 
 export type HostTick = { skipped?: string; errors: { step: string; error: string }[]; health?: { intervalSeconds?: number } | null };
 export type TickOptions = { snapshotMaxAgeSec?: number };
-export type NudgeOptions = { refreshGithub?: boolean };
+export type NudgeOptions = { refreshGithub?: boolean; signal?: boolean };
 
 export type EngineHostDeps = {
   // The repositories selected in the board's settings (owner/name).
@@ -38,6 +38,8 @@ export type EngineHostDeps = {
   syncMs?: number;
   // The least time between two forced snapshot refreshes (default FORCED_REFRESH_MIN_MS).
   refreshMinMs?: number;
+  // The same for a signal delivery's refresh (default SIGNAL_REFRESH_MIN_MS).
+  signalRefreshMinMs?: number;
 };
 
 export type RepoState = { repo: string; checkout: string | null; running: boolean; lastTick: number | null; error: string | null; nextAt: number | null };
@@ -51,6 +53,9 @@ export const LIVE_SNAPSHOT_MAX_AGE_SEC = 2 * 60;
 // sends many deliveries a minute (CI check runs above all), and a fresh snapshot costs ~30 GraphQL points, so one per
 // delivery spent the App's 5,000 an hour. Deliveries inside the window share the next refresh; none is lost.
 export const FORCED_REFRESH_MIN_MS = 60_000;
+// A signal delivery (an issue or PR closed, a CI run completed on main or a PR head) can clear a recorded wait, so its
+// refresh has this shorter limit. Only those deliveries are signals, which keeps the GraphQL spend bounded.
+export const SIGNAL_REFRESH_MIN_MS = 10_000;
 
 export function createEngineHost(deps: EngineHostDeps) {
   const nudgeMs = deps.nudgeMs ?? 2_000;
@@ -58,7 +63,10 @@ export function createEngineHost(deps: EngineHostDeps) {
   const brokerMs = deps.brokerMs ?? 50;
   const brokering = new Map<string, { timer: unknown; again: boolean; running: boolean }>();
   const refreshMinMs = deps.refreshMinMs ?? FORCED_REFRESH_MIN_MS;
-  const repos = new Map<string, RepoState & { timer: unknown; again: boolean; refresh: boolean; recheckAt: number | null; lastForced: number | null; lastLoggedError: string | null; repeatCount: number }>();
+  const repos = new Map<string, RepoState & { timer: unknown; again: boolean; refresh: boolean; urgent: boolean; recheckAt: number | null; lastForced: number | null; lastLoggedError: string | null; repeatCount: number }>();
+  const signalRefreshMinMs = deps.signalRefreshMinMs ?? SIGNAL_REFRESH_MIN_MS;
+  // The least time since the last forced refresh before the next one: a signal delivery (urgent) has the shorter limit.
+  const limitOf = (r: { urgent: boolean }) => (r.urgent ? Math.min(signalRefreshMinMs, refreshMinMs) : refreshMinMs);
   let syncTimer: unknown = null;
   let stopped = true;
 
@@ -82,9 +90,10 @@ export function createEngineHost(deps: EngineHostDeps) {
     // tick comes next: a turn-end nudge seconds after the delivery must not use it up). A forced refresh inside the
     // rate-limit window stays pending: this tick uses the cache, and the tick at the window's end refreshes.
     const recheckDue = r.recheckAt !== null && deps.now() >= r.recheckAt;
-    const forceRefresh = (r.refresh || recheckDue) && (r.lastForced === null || deps.now() - r.lastForced >= refreshMinMs);
+    const forceRefresh = (r.refresh || recheckDue) && (r.lastForced === null || deps.now() - r.lastForced >= limitOf(r));
     if (forceRefresh) {
       r.refresh = false;
+      r.urgent = false;
       if (recheckDue) r.recheckAt = null;
       r.lastForced = deps.now();
     }
@@ -123,7 +132,7 @@ export function createEngineHost(deps: EngineHostDeps) {
     if (!repos.has(repo)) return;
     // A pending forced refresh (or promised re-read) wakes the engine when it is due and the rate-limit window is over.
     const dueIn = r.refresh ? 0 : r.recheckAt !== null ? Math.max(0, r.recheckAt - deps.now()) : null;
-    const pending = dueIn === null ? Infinity : Math.max(dueIn, r.lastForced !== null ? Math.max(0, r.lastForced + refreshMinMs - deps.now()) : 0);
+    const pending = dueIn === null ? Infinity : Math.max(dueIn, r.lastForced !== null ? Math.max(0, r.lastForced + limitOf(r) - deps.now()) : 0);
     schedule(r, Math.min(r.again ? nudgeMs : interval, pending));
     r.again = false;
   }
@@ -146,7 +155,7 @@ export function createEngineHost(deps: EngineHostDeps) {
     }
     for (const repo of list) {
       if (repos.has(repo)) continue;
-      const r = { repo, checkout: null, running: false, lastTick: null, error: null, nextAt: null, timer: null, again: false, refresh: true, recheckAt: null, lastForced: null as number | null, lastLoggedError: null as string | null, repeatCount: 0 };
+      const r = { repo, checkout: null, running: false, lastTick: null, error: null, nextAt: null, timer: null, again: false, refresh: true, urgent: false, recheckAt: null, lastForced: null as number | null, lastLoggedError: null as string | null, repeatCount: 0 };
       repos.set(repo, r);
       schedule(r, 0);
     }
@@ -175,6 +184,7 @@ export function createEngineHost(deps: EngineHostDeps) {
         if (opts?.refreshGithub) {
           r.refresh = true;
           r.recheckAt = deps.now() + RECHECK_MS;
+          if (opts.signal) r.urgent = true;
         }
         if (r.running) r.again = true;
         else if (r.nextAt === null || r.nextAt - deps.now() > nudgeMs) schedule(r, nudgeMs);
