@@ -1,0 +1,117 @@
+// Read-only roles run in their own detached checkout (workflow/lib/engine/checkouts.mjs), never in the issue worktree.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { checkoutDir, ensureCheckout, pruneCheckouts } from "../workflow/lib/engine/checkouts.mjs";
+import { createLauncher } from "../workflow/lib/engine/launcher.mjs";
+import { createRun, newRun } from "../workflow/lib/engine/runs.mjs";
+
+const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+
+// A primary checkout with a local bare origin: main, and a PR head published as refs/pull/30/head. No network.
+function repo(t) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-checkout-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const origin = path.join(tmp, "origin.git");
+  const root = path.join(tmp, "root");
+  const dir = path.join(tmp, "state");
+  fs.mkdirSync(dir);
+  git(tmp, "init", "--quiet", "--bare", "-b", "main", origin);
+  git(tmp, "clone", "--quiet", origin, root);
+  git(root, "config", "user.email", "t@example.com");
+  git(root, "config", "user.name", "t");
+  fs.writeFileSync(path.join(root, "a.txt"), "one\n");
+  git(root, "add", "a.txt");
+  git(root, "commit", "--quiet", "-m", "one");
+  git(root, "push", "--quiet", "origin", "main");
+  const main = git(root, "rev-parse", "HEAD");
+  fs.writeFileSync(path.join(root, "a.txt"), "two\n");
+  git(root, "commit", "--quiet", "-am", "two");
+  const prHead = git(root, "rev-parse", "HEAD");
+  git(root, "push", "--quiet", "origin", `${prHead}:refs/pull/30/head`);
+  git(root, "reset", "--quiet", "--hard", main);
+  return { root, dir, main, prHead };
+}
+
+test("checkout: a PR run is detached at the PR head, a planner at the default branch; a restart reuses it", (t) => {
+  const { root, dir, main, prHead } = repo(t);
+  const pr = ensureCheckout(root, dir, "v1", { pr: 30, head: prHead });
+  assert.equal(pr, checkoutDir(dir, "v1"));
+  assert.equal(git(pr, "rev-parse", "HEAD"), prHead);
+  assert.equal(git(pr, "rev-parse", "--abbrev-ref", "HEAD"), "HEAD", "detached");
+  fs.writeFileSync(path.join(pr, "marker"), "x");
+  assert.equal(ensureCheckout(root, dir, "v1", { pr: 30, head: prHead }), pr);
+  assert.ok(fs.existsSync(path.join(pr, "marker")), "reused, not rebuilt");
+  const plan = ensureCheckout(root, dir, "p1", { branch: "main" });
+  assert.equal(git(plan, "rev-parse", "HEAD"), main);
+  assert.equal(git(root, "rev-parse", "HEAD"), main, "the primary checkout did not move");
+  assert.throws(() => ensureCheckout(root, dir, "v2", { pr: 99 }), /cannot make the detached checkout for v2/);
+});
+
+test("checkout: a reviewer, verifier or planner leaves the implementer's worktree untouched and runs in its own checkout", (t) => {
+  const { root, dir, main, prHead } = repo(t);
+  // The issue's worktree, with the implementer's provider settings.
+  const wt = path.join(path.dirname(dir), "issue-12");
+  git(root, "worktree", "add", "--quiet", "-b", "agent/issue-12", wt, main);
+  fs.mkdirSync(path.join(wt, ".claude"));
+  fs.writeFileSync(path.join(wt, ".claude", "settings.local.json"), '{"implementer":true}');
+  const before = [fs.readFileSync(path.join(wt, ".claude", "settings.local.json"), "utf8"), git(wt, "rev-parse", "HEAD")];
+  const snap = { defaultBranch: "main", issues: [{ number: 12, title: "T" }], prs: [{ number: 30, title: "T", headRefName: "agent/issue-12", headRefOid: prHead }] };
+  const l = createLauncher({ branchPrefix: "agent/issue-", root, dispatch: {} }, dir, { branchExists: () => true, snapshot: () => snap });
+  for (const job of [{ role: "verifier", issue: 12, pr: 30 }, { role: "reviewer", issue: 12, pr: 30, review: { head: prHead } }, { role: "planner", issue: 12 }]) {
+    const built = l.build(job, { job: {} }, { run: `r-${job.role}` });
+    assert.equal(built.cwd, checkoutDir(dir, `r-${job.role}`));
+    assert.notEqual(built.cwd, wt);
+    assert.deepEqual([built.worktree, built.worktreeKey], [null, null]);
+    assert.equal(git(built.cwd, "rev-parse", "HEAD"), job.role === "planner" ? main : prHead);
+  }
+  assert.deepEqual([fs.readFileSync(path.join(wt, ".claude", "settings.local.json"), "utf8"), git(wt, "rev-parse", "HEAD")], before);
+});
+
+// Each run gets a checkout; `fields` set its state, backend handle and timing.
+function runsWithCheckouts(root, dir, now, specs) {
+  for (const [run, fields] of Object.entries(specs)) {
+    createRun(dir, { ...newRun({ run, role: "verifier", issue: 12, pr: 30 }, now), ...fields }, now);
+    ensureCheckout(root, dir, run, { branch: "main" });
+  }
+}
+
+test("checkout: pruned once the run is over or no run names it; kept while it can still report or be revived", async (t) => {
+  const { root, dir } = repo(t);
+  const now = Date.now();
+  const handle = { kind: "memory", agentId: "a1" };
+  const ended = { ended: new Date(now - 60_000).toISOString() };
+  runsWithCheckouts(root, dir, now, {
+    running: { state: "running" }, reported: { state: "reported" }, published: { state: "published" },
+    recorded: { state: "recorded" }, cancelled: { state: "cancelled" }, lost: { state: "lost" },
+    failed: { state: "failed", times: ended }, // no agent: nothing to revive
+    revivable: { state: "no_report", backend: handle, times: ended }, // a quota recovery may suspend and resume it here
+    stale: { state: "no_report", backend: handle, times: { ended: new Date(now - 25 * 3_600_000).toISOString() } },
+    checked: { state: "failed", backend: handle, quotaChecks: 2, times: ended },
+  });
+  ensureCheckout(root, dir, "orphan", { branch: "main" });
+  const engine = { dir, config: { root }, backends: {}, now: () => now };
+  const removed = (await pruneCheckouts(engine)).sort();
+  assert.deepEqual(removed, ["cancelled", "checked", "failed", "lost", "orphan", "recorded", "stale"]);
+  for (const kept of ["running", "reported", "published", "revivable"]) assert.ok(fs.existsSync(checkoutDir(dir, kept)), `${kept} keeps its checkout`);
+  for (const gone of removed) assert.ok(!fs.existsSync(checkoutDir(dir, gone)));
+  assert.deepEqual(await pruneCheckouts(engine), []);
+});
+
+test("checkout: removing a run's checkout archives its Paseo workspace unless a run that owns work shares it", async (t) => {
+  const { root, dir } = repo(t);
+  const now = Date.now();
+  const backend = { kind: "paseo", archived: [], archiveWorkspace(id) { this.archived.push(id); } };
+  const on = (workspaceId) => ({ backend: { kind: "paseo", agentId: "a", workspaceId } });
+  runsWithCheckouts(root, dir, now, {
+    done: { state: "recorded", ...on("ws-1") },
+    sharedDone: { state: "recorded", ...on("ws-2") },
+    sharer: { state: "running", ...on("ws-2") },
+  });
+  await pruneCheckouts({ dir, config: { root }, backends: { paseo: backend }, now: () => now });
+  assert.deepEqual(backend.archived, ["ws-1"]);
+});
+

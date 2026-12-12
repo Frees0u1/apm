@@ -969,8 +969,8 @@ function MergeQueuePanel({ repo, inbox: box }: { repo: string; inbox: Inbox | nu
             return (
               <Row key={e.pr} first={i === 0} icon={s.icon} iconColor={c[s.color]} onPress={() => open(gh(repo, e.pr, true))} label={`Open PR #${e.pr} on GitHub`}
                 title={<><Text style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c[s.color] }}>{s.word}</Text><Text style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>{`PR #${e.pr}: ${e.why}`}</Text></>}
-                tag={e.needsYou ? "needs you" : undefined} tagColor={c.statusWarning}
-                meta={[e.clears ? `clears when ${e.clears}` : null, mergeMeta(e, now)].filter(Boolean).join(" · ")} metaColor={stale ? c.statusWarning : undefined} />
+                tag={e.needsYou ? "needs you" : e.outside ? "outside APM" : undefined} tagColor={c.statusWarning}
+                meta={[e.clears ? `clears when ${e.clears}` : null, e.duplicateOf?.length ? `duplicate of ${e.duplicateOf.map((p) => `PR #${p}`).join(", ")}` : null, mergeMeta(e, now)].filter(Boolean).join(" · ")} metaColor={stale ? c.statusWarning : undefined} />
             );
           })}
           {queue.merged.map((m, i) => (

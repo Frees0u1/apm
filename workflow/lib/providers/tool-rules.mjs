@@ -6,7 +6,7 @@
 // every file read (Grep, Glob, LS) against Read(path) rules only; a path rule on another tool never matches and warns at
 // every start. So the tables below name Edit and Read only for a path.
 import path from "node:path";
-import { bash, checkCommands } from "./common.mjs";
+import { bash, checkCommands, hasOption, ruleLists } from "./common.mjs";
 
 const TOOL_RULES = {
   read: ["Read", "Grep", "Glob", "LS", ...bash("git status", "git diff", "git log", "git show", "git rev-parse", "git merge-base", "git ls-files", "git ls-remote", "git diff-tree")],
@@ -129,6 +129,17 @@ export function toolRuleGaps(localProfile, read, root, local = {}, env = {}) {
     ...(has(/^Bash\(gh\b/) ? [] : ["`gh` is not allowed (permissions.allow: \"Bash(gh:*)\")"]),
   ];
 }
+
+// The local profile members of Claude Code and CodeBuddy Code: { permissions: { allow, deny, ask } }, loaded with --settings.
+// `example(compileImplementer)` keeps only the command rules of the compiled implement policy (path rules need a worktree).
+export const toolRuleProfile = {
+  initial: { permissions: { allow: [] } },
+  expected: "permissions with allow, deny or ask lists of strings",
+  validate: (settings) => Object.keys(settings).length === 1 && ruleLists(settings.permissions, ["allow", "deny", "ask"]),
+  example: (compileImplementer) => ({ permissions: { allow: compileImplementer().permissions.allow.filter((r) => r.startsWith("Bash(")) } }),
+  supports: (options) => !hasOption(options, ["--settings"]),
+  apply: (command, profile) => Object.values(profile.settings.permissions).some((rules) => rules.length) ? [command[0], "--settings", profile.file, ...command.slice(1)] : command,
+};
 
 // What the shared tool names of Claude Code and CodeBuddy Code mean to the broker (see each adapter's `tools`).
 export const TOOL_NAMES = {

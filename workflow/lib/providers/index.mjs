@@ -17,7 +17,13 @@
 //   modes.bypass  this provider's mode ids that skip every permission request
 //   localProfile  init: `apm-flow permissions init` applies; binary: the command a local profile can be loaded into (null:
 //                 none); worktreeFile: the compiled settings file in a run's worktree;
-//                 settingsDir: the directory of its user and repository settings.json
+//                 settingsDir: the directory of its user and repository settings.json; initial: the empty profile
+//                 `permissions init` writes; validate(settings) and expected: the shape check and the text of its error;
+//                 example(compileImplementer): the `--example` profile (the function returns the compiled implement
+//                 settings, which policy.mjs supplies); runCwd(args)?: the folder `permissions run` starts in;
+//                 supports(options): whether a command takes the profile (after the binary, sandbox and plan checks
+//                 permissions.mjs shares); apply(command, profile): the command with the profile loaded;
+//                 runHint?: why `permissions run` refuses the provider
 //   capabilities  what APM can do at the provider: "supported", "broker-only" (only the broker enforces it) or "none"
 import agy from "./agy.mjs";
 import claude from "./claude.mjs";

@@ -256,3 +256,57 @@ test("broker.mjs, policy.mjs and the provider adapters do no IO: no fs, child_pr
   }
   assert.deepEqual(restricted(await messages('import os from "node:os";\nexport const h = os.homedir();\n', "workflow/lib/engine/permissions.mjs")), []);
 });
+
+const branch = (ms) => ms.filter((m) => m.ruleId === "apm/no-provider-branch");
+const BRANCH_SHAPES = {
+  "strict, literal right": 'export const f = (p) => p === "codex";\n',
+  "strict, literal left": 'export const f = (p) => "codex" === p;\n',
+  "negated strict": 'export const f = (p) => p !== "claude";\n',
+  loose: 'export const f = (p) => p == "agy";\n',
+  "loose negated": 'export const f = (p) => p != "agy";\n',
+  case: 'export const f = (p) => { switch (p) { case "codex": return 1; default: return 0; } };\n',
+  "computed member": 'export const f = (t) => t["claude"];\n',
+  includes: 'export const f = (l) => l.includes("codex");\n',
+  has: 'export const f = (s) => s.has("codex");\n',
+  indexOf: 'export const f = (l) => l.indexOf("codex");\n',
+  "table of two ids": "export const t = { claude: 1, codex: 2 };\n",
+  "dot access": "export const f = (c) => c.agy;\n",
+  "optional dot access": "export const f = (c) => c.providers?.agy?.dir;\n",
+  "in operator": 'export const f = (t) => "codex" in t;\n',
+  "array of two ids": 'export const l = ["claude", "codex"];\n',
+  "map of id pairs": 'export const m = new Map([["claude", 1], ["codex", 2]]);\n',
+};
+
+test("apm/no-provider-branch fires on every shape in workflow/lib and bin, and names the adapter", async () => {
+  for (const file of ["workflow/lib/x.mjs", "bin/x.mjs"]) {
+    for (const [name, code] of Object.entries(BRANCH_SHAPES)) {
+      const ms = branch(await messages(code, file));
+      assert.ok(ms.length >= 1, `${file}: ${name}`);
+      assert.match(ms[0].message, /workflow\/lib\/providers\/.*providerFor\(id\)/);
+    }
+  }
+});
+
+test("apm/no-provider-branch is silent in the adapters, the registry table, client and test", async () => {
+  for (const file of ["workflow/lib/providers/x.mjs", "workflow/lib/providers.mjs", "client/x.mjs", "test/x.mjs"]) {
+    for (const [name, code] of Object.entries(BRANCH_SHAPES)) {
+      assert.deepEqual(branch(await messages(code, file)), [], `${file}: ${name}`);
+    }
+  }
+});
+
+test("apm/no-provider-branch is silent on a non-provider literal and a single provider-id key", async () => {
+  const file = "workflow/lib/x.mjs";
+  assert.deepEqual(branch(await messages('export const f = (p) => p === "other";\n', file)), []);
+  assert.deepEqual(branch(await messages("export const t = { claude: 1, other: 2 };\n", file)), []);
+  assert.deepEqual(branch(await messages('export const f = (l) => l.includes("other");\n', file)), []);
+  assert.deepEqual(branch(await messages("export const f = (c) => c.other;\n", file)), []);
+  assert.deepEqual(branch(await messages('export const l = ["claude", "other"];\n', file)), []);
+  assert.deepEqual(branch(await messages('export const f = (t) => "other" in t;\n', file)), []);
+});
+
+test("eslint-suppressions.json suppresses only apm/no-provider-branch", () => {
+  const recorded = JSON.parse(fs.readFileSync(path.join(repo, "eslint-suppressions.json"), "utf8"));
+  const rules = new Set(Object.values(recorded).flatMap((r) => Object.keys(r)));
+  assert.deepEqual([...rules], ["apm/no-provider-branch"]);
+});

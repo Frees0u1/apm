@@ -11,6 +11,8 @@ npm test                       # board and kit tests
 npm run lint                   # ESLint over every source directory (eslint.config.mjs)
                                # no empty catch: handle or rethrow, or ignore("why", e) from shared/ignore.mjs (APM_DEBUG logs it);
                                # old sites are in eslint-suppressions.json, which only shrinks (docs/development.md)
+                               # no branch on a literal provider name outside workflow/lib/providers/ (`apm/no-provider-branch`):
+                               # add the fact to the adapter and read it through providerFor(id); today's sites are suppressed and only shrink
                                # no source file over 1000 lines (`apm/max-lines`; split by responsibility; pins in eslint.config.mjs only shrink)
 node bin/apm-flow.mjs lint     # skills and agents, not ESLint; `npm run lint:skills` runs the same check
 # Comments carry no issue numbers (`apm/no-issue-refs`, in every source file) and every eslint-disable
