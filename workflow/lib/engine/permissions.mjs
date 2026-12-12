@@ -14,7 +14,7 @@ import { waitMsOf } from "./asktimeout.mjs";
 import { rolePolicy } from "../policy.mjs";
 import { globalNpmRoot, kitReadPaths, readableDirs } from "../skills.mjs";
 import { listRuns, readRun, transition, updateRun } from "./runs.mjs";
-import { enqueue } from "./signals.mjs";
+import { enqueue, permissionKey } from "./signals.mjs";
 import { appendEvent } from "./store.mjs";
 
 const defaultBranches = new Map();
@@ -94,7 +94,7 @@ export function onPermission(engine, target, request, ctx = {}) {
   appendEvent(engine.dir, { kind: "permission", run: r.run, role: r.role, provider: r.provider ?? null, request: request.id ?? null, decision: d.decision, rule: d.rule, subject: d.subject }, now);
   if (d.decision === "pending") {
     if (r.state === "running") transition(engine.dir, r.run, "waiting", { note: `permission: ${d.subject}` }, now);
-    enqueue(engine.dir, { key: `permission:${r.run}:${String(request.id ?? "request").replace(/[^\w#@.:+-]/g, "_")}`.slice(0, 200), kind: "permission", text: `${label(r)} asks to run \`${d.subject}\` (${d.rule}); approve once or always`, ref: r.ref }, now);
+    enqueue(engine.dir, { key: permissionKey(r.run, request.id), kind: "permission", text: `${label(r)} asks to run \`${d.subject}\` (${d.rule}); approve once or always`, ref: r.ref }, now);
   }
   return d;
 }
@@ -137,6 +137,8 @@ export async function brokerRequests(engine, r, agent, backend) {
         }
       }
       left++;
+      // Dedupe keeps an existing signal; one the expiry dropped meanwhile comes back.
+      enqueue(engine.dir, { key: permissionKey(r.run, q.id), kind: "permission", text: `${label(r)} asks to run \`${again.subject}\` (${again.rule}); approve once or always`, ref: r.ref }, engine.now());
       continue;
     }
     if (prior) continue; // answered on an earlier tick; the agent has not dropped it yet
