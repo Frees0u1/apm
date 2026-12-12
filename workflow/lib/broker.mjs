@@ -6,6 +6,7 @@
 //   pending  anything else: left for the maintainer to allow once or always
 // The engine's hook (engine/permissions.mjs) applies it; nothing here reads files or talks to Paseo.
 import path from "node:path";
+import { npmRunScript } from "./broker-npm.mjs";
 import { grantCovers } from "./config/store.mjs";
 import { allows, lookup } from "./manifest.mjs";
 import { fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
@@ -600,6 +601,10 @@ function classifyWords(cmd, ctx, words = null, literal = null) {
   const configured = [ctx.commands?.test, ctx.commands?.setup, ...(ctx.checks && typeof ctx.checks === "object" && !Array.isArray(ctx.checks) ? Object.values(ctx.checks) : [])];
   for (const c of configured) if (typeof c === "string" && c && (cmd === c || cmd.startsWith(`${c} `))) return { cap: "test" };
   for (const v of Array.isArray(ctx.verification) ? ctx.verification : []) if (typeof v?.command === "string" && v.command && verificationRe(v.command).test(cmd)) return { cap: "test" };
+  const npmRun = npmRunScript(words, ctx);
+  if (npmRun) return npmRun;
+  // A fetch or pull with a refspec (`x:refs/remotes/origin/main`) writes a local ref, maybe `origin/<default>` that npmRunScript trusts.
+  if (words && /^(?:fetch|pull)$/.test(words[1] ?? "") && words[0] === "git" && words.some((w, i) => i > 1 && w.includes(":"))) return null;
   if (sedPrint(words || cmd.split(/\s+/))) return pathWords(cmd, words).every((w) => readable(w, ctx)) ? { cap: "read" } : null;
   // `cd`, `cd -`, `cd -P`, `cd --`: home or the previous directory, not a readable directory.
   if (/^cd(?: |$)/.test(cmd) && !cdTarget(words || cmd.split(/\s+/))) return null;
