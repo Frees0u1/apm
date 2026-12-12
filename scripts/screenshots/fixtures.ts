@@ -93,7 +93,18 @@ const mergeQueue = {
   merged: [{ pr: 58, issue: 580, sha: "5b7c129aa", at: ago(3 * minute) }],
 };
 const providers = [{ name: "claude", allowed: true, running: [], pause: null, quota: { error: null, windows: [{ name: "5h", usedPercent: 41, resetsAt: null }] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } }];
+// Plain rows, not parsed: the Before run renders the base's client, which has no `leftover` field.
+const requestRow = (id: string, status: string, o: Record<string, unknown>) => ({
+  id, repo: REPO, text: "", status, startedAt: at, agentId: null, archived: true, number: null, url: null, title: null, state: null, draft: null,
+  issueType: null, githubState: null, similar: [], error: null, retry: null, leftover: null, updatedAt: at, ...o,
+});
 const apmEvents = {
+  "apm.requests": {
+    requests: [
+      requestRow("req-1", "closed", { title: "Show the stats window in the header", number: 241, githubState: "closed", leftover: "Paseo project /Users/mira/.cache/apm/requests/req-1 not deleted: daemon refused" }),
+      requestRow("req-2", "filed", { title: "Keep the card moved after Approve", number: 240, githubState: "open", state: "Triage", issueType: "Bug", archived: false, agentId: "a-req-2" }),
+    ],
+  },
   "apm.engine.status": engineStatusSchema.parse({
     repo: REPO, at: ago(0), host: { checkout: "/src/widgets", running: true, lastTick: Date.now() - 12_000, error: null }, error: null,
     panel: {
