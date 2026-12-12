@@ -497,6 +497,39 @@ test("closeFinishedTracker stops at the depth limit and on a Part of cycle (#601
   assert.ok(closeFinishedTracker(g, 3).length <= 2, "a cycle ends");
 });
 
+test("trackerSweep retries a tracker with every box ticked, survives an unreadable child, and the cascade stops at a Manual tracker (#601)", async () => {
+  const { trackerSweep, closeFinishedTracker } = await import("../workflow/lib/engine/merge.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-sweep-"));
+  const issues = {
+    // All boxes ticked and all children closed, but the tracker is still open (a close that failed halfway).
+    10: { number: 10, state: "open", labels: [], body: `Done.\n\n## Children\n\n${box(11, "a", true)}${box(12, "b", true)}` },
+    11: { state: "closed", body: "" },
+    12: { state: "closed", body: "" },
+    // A deleted child (the read throws) does not stop the closed child's box from being ticked, and the tracker stays open.
+    20: { number: 20, state: "open", labels: [], body: `Gone.\n\n## Children\n\n${box(21, "c")}${box(22, "d")}` },
+    21: { state: "closed", body: "" },
+  };
+  const gh = trackerGh(issues);
+  const read = gh.json;
+  gh.json = (...a) => {
+    if (a[1] !== "-X" && !issues[Number(a[1].split("/").pop())]) throw new Error("HTTP 404");
+    return read(...a);
+  };
+  const snap = { issues: [issues[10], issues[20]] };
+  assert.deepEqual(trackerSweep({ gh, dir, now: () => Date.now() }, snap), [10]);
+  assert.equal(issues[10].state, "closed");
+  assert.equal(issues[20].state, "open");
+  assert.match(issues[20].body, /\[x\] #21 .*\[ \] #22 /s);
+  // A Manual grandparent is not closed by the cascade.
+  const tree = {
+    1: { state: "open", labels: [{ name: "Manual" }], body: `Top.\n\n${box(2, "t")}` },
+    2: { state: "open", labels: [], body: `Mid.\n\nPart of #1.\n\n${box(3, "u")}` },
+    3: { state: "closed", labels: [], body: "Part of #2." },
+  };
+  assert.deepEqual(closeFinishedTracker(trackerGh(tree), 3), [2]);
+  assert.equal(tree[1].state, "open");
+});
+
 test("trackerSweep closes a tracker whose children closed outside a merge, cascades, and leaves the rest (#601)", async () => {
   const { trackerSweep } = await import("../workflow/lib/engine/merge.mjs");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-sweep-"));

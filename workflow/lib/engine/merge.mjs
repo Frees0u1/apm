@@ -319,6 +319,7 @@ const partOf = (body) => Number(/^Part of #(\d+)\.?\s*$/m.exec(body || "")?.[1])
 // every filed child is closed, comments, closes it and clears its state. Returns { closed, ticked }. A tracker that is
 // not open, lists no engine-filed child, or does not list `known` is left alone.
 export function finishTracker(gh, parent, { known = null, isClosed = (n) => issueRead(gh, n)?.state === "closed", p = null } = {}) {
+  // (the default read throws for a deleted child: the merge path's step catches it, the sweep passes its own isClosed)
   p ??= issueRead(gh, parent);
   const kids = Object.values(filedChildren(p?.body));
   if (p?.state !== "open" || !kids.length || (known != null && !kids.includes(known))) return { closed: false, ticked: false };
@@ -345,7 +346,7 @@ export function closeFinishedTracker(gh, issue, opts = {}) {
     if (!parent || seen.has(parent)) break;
     seen.add(parent);
     const p = issueRead(gh, parent);
-    if (!finishTracker(gh, parent, { known: current, isClosed: opts.isClosed, p }).closed) break;
+    if (hasManualLabel(p) || !finishTracker(gh, parent, { known: current, isClosed: opts.isClosed, p }).closed) break;
     out.push(parent);
     current = parent;
     body = p.body;
@@ -363,21 +364,35 @@ export function trackerSweep(engine, snap) {
   if (!snap || !gh || engine.dryRun) return [];
   const open = new Set((snap.issues || []).map((i) => i.number));
   const live = new Map();
+  // A trackers this sweep closed counts closed at once (the snapshot still lists it); a child that cannot be read
+  // (deleted, no access) is not closed, so it never stops the other children's boxes from being ticked.
   const isClosed = (n) => {
+    if (live.has(n)) return live.get(n);
     if (open.has(n)) return false;
-    if (!live.has(n)) live.set(n, issueRead(gh, n)?.state === "closed");
-    return live.get(n);
+    let closed = false;
+    try {
+      closed = issueRead(gh, n)?.state === "closed";
+    } catch (e) {
+      ignore("a child that cannot be read is not closed", e);
+    }
+    live.set(n, closed);
+    return closed;
   };
   const out = [];
   for (const t of snap.issues || []) {
-    if (hasManualLabel(t) || !open.has(t.number)) continue;
+    if (hasManualLabel(t) || !open.has(t.number) || live.get(t.number)) continue;
     const kids = Object.values(filedChildren(t.body));
-    if (!kids.length) continue;
+    const gone = kids.filter((n) => !open.has(n));
+    if (!gone.length) continue;
+    // Something to do: a box to tick, or every child is gone so the tracker can close (a close that failed halfway, or
+    // boxes ticked by hand, is retried here).
     const unticked = new Set([...String(t.body).matchAll(/^\s*[-*] \[ \] #(\d+)\b.*<!-- apm:child \S+ -->/gm)].map((m) => Number(m[1])));
-    if (!kids.some((n) => unticked.has(n) && !open.has(n))) continue;
+    if (gone.length < kids.length && !gone.some((n) => unticked.has(n))) continue;
     try {
-      if (!finishTracker(gh, t.number, { isClosed }).closed) continue;
+      // The children are confirmed before the tracker is read: one that never reads closed costs no tracker read.
+      if (!gone.some(isClosed) || !finishTracker(gh, t.number, { isClosed }).closed) continue;
       for (const n of [t.number, ...closeFinishedTracker(gh, t.number, { body: t.body, isClosed })]) {
+        live.set(n, true);
         out.push(n);
         appendEvent(engine.dir, { kind: "tracker.closed", issue: n }, engine.now());
       }
