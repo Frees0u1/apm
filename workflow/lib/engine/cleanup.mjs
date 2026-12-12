@@ -13,7 +13,7 @@ import path from "node:path";
 import { ignore } from "../../../shared/ignore.mjs";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { runtimeGates } from "./admit.mjs";
-import { checkoutDir } from "./checkouts.mjs";
+import { checkoutDir, checkoutsDir } from "./checkouts.mjs";
 import { archiveAgents } from "./merge.mjs";
 import { listRuns, ownsTarget } from "./runs.mjs";
 import { listBindings } from "./implementers.mjs";
@@ -101,10 +101,27 @@ const inside = (p, root) => {
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 };
 
-// The resolved paths of every worktree git lists (detached ones too), or null when git cannot say.
+// The absolute path with symlinks resolved, also when the folder is gone (the nearest existing parent is resolved): git,
+// Paseo and the engine dir may spell one folder differently (macOS /var and /private/var).
+function real(p) {
+  const abs = path.resolve(p);
+  const rest = [];
+  for (let cur = abs; ; cur = path.dirname(cur)) {
+    try {
+      return path.join(fs.realpathSync.native(cur), ...rest);
+    } catch {
+      if (path.dirname(cur) === cur) return abs;
+      rest.unshift(path.basename(cur));
+    }
+  }
+}
+
+// The real paths of every worktree git lists (detached ones too) except the primary checkout at `root`, or null when git
+// cannot say.
 function worktreePaths(git, root) {
   try {
-    return new Set(git(root, "worktree", "list", "--porcelain").split("\n").map((l) => /^worktree (.+)$/.exec(l)?.[1]).filter(Boolean).map((p) => path.resolve(p)));
+    const primary = real(root);
+    return [...new Set(git(root, "worktree", "list", "--porcelain").split("\n").map((l) => /^worktree (.+)$/.exec(l)?.[1]).filter(Boolean).map(real))].filter((p) => p !== primary);
   } catch (e) {
     ignore("no worktree list: no project is deleted", e);
     return null;
@@ -114,17 +131,17 @@ function worktreePaths(git, root) {
 // The paths that belong to issue N: its worktrees, the working directory of each agent found by label or record, and the
 // detached checkout of each of its runs. Never the repository root or a folder that holds it.
 function issueRoots(engine, { mine, runsOf, found }) {
-  const root = path.resolve(engine.config.root);
+  const root = real(engine.config.root);
   const all = [...mine.map((t) => t.path), ...found.cwds, ...runsOf.map((r) => r.backend?.cwd), ...[...found.runs, ...runsOf.map((r) => r.run)].map((run) => checkoutDir(engine.dir, run))];
-  return [...new Set(all.filter((p) => typeof p === "string" && path.isAbsolute(p)).map((p) => path.resolve(p)).filter((p) => !inside(root, p)))];
+  return [...new Set(all.filter((p) => typeof p === "string" && path.isAbsolute(p)).map(real).filter((p) => !inside(root, p)))];
 }
 
 // The root of `roots` that holds the project at `p`, or null: never the repository root, a folder that holds it, or
 // anything outside the roots.
 function projectRoot(p, roots, repoRoot) {
   if (typeof p !== "string" || !path.isAbsolute(p)) return null;
-  const at = path.resolve(p);
-  if (inside(path.resolve(repoRoot), at)) return null;
+  const at = real(p);
+  if (inside(real(repoRoot), at)) return null;
   return roots.find((r) => inside(at, r)) ?? null;
 }
 
@@ -136,7 +153,7 @@ async function archiveWorkspacesIn(engine, roots) {
   for (const backend of Object.values(engine.backends ?? {})) {
     if (typeof backend?.listWorkspaces !== "function" || typeof backend.archiveWorkspace !== "function") continue;
     for (const w of await backend.listWorkspaces()) {
-      if (!w.directory || held.has(w.id) || !path.isAbsolute(w.directory) || !roots.some((r) => inside(path.resolve(w.directory), r))) continue;
+      if (!w.directory || held.has(w.id) || !path.isAbsolute(w.directory) || !roots.some((r) => inside(real(w.directory), r))) continue;
       try {
         await backend.archiveWorkspace(w.id);
         out.push(w.id);
@@ -272,8 +289,9 @@ export async function cleanIssue(engine, n, { state, trees = null, closed = fals
   // 4. The Paseo projects inside the issue's paths, once git removed the worktree at their path (or it was gone).
   const rec = state.archived[key];
   if (rec) {
-    const roots = [...new Set([...mine.map((t) => path.resolve(t.path)), ...(rec.roots ?? [])])];
+    const roots = [...new Set([...mine.map((t) => real(t.path)), ...(rec.roots ?? [])])];
     const registered = worktreePaths(git, config.root);
+    const checkouts = real(checkoutsDir(dir));
     for (const backend of Object.values(engine.backends ?? {})) {
       if (typeof backend?.listProjects !== "function" || typeof backend.deleteProject !== "function") continue;
       let projects;
@@ -287,11 +305,17 @@ export async function cleanIssue(engine, n, { state, trees = null, closed = fals
       for (const p of projects) {
         const at = projectRoot(p.path, roots, config.root);
         if (!at) continue;
-        // A project over a worktree git still lists stays: a kept worktree is a leftover, a checkout is removed by its own
-        // cleanup (the next tick looks again).
-        if (!registered || registered.has(at) || registered.has(path.resolve(p.path))) {
-          if (registered && mine.some((t) => path.resolve(t.path) === at)) keep(`project ${p.path}`, "its worktree is kept");
-          else waiting = true;
+        // A project over (or holding) a worktree git still lists stays. A run checkout is removed by its own cleanup, so
+        // the next tick looks again; any other worktree is a leftover the maintainer sees.
+        if (!registered) {
+          waiting = true;
+          continue;
+        }
+        const pp = real(p.path);
+        const over = registered.filter((w) => inside(pp, w) || inside(w, pp));
+        if (over.length) {
+          if (over.every((w) => inside(w, checkouts))) waiting = true;
+          else keep(`project ${p.path}`, "its worktree is still registered in git");
           continue;
         }
         if (!(await closedOk())) {

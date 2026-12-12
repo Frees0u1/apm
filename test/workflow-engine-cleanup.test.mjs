@@ -436,6 +436,48 @@ test("a project over a worktree kept as dirty is kept and listed as a leftover; 
   assert.deepEqual(out[0].projects, ["p-62"]);
 });
 
+test("the label search skips a run that owns work and runs only for the cleanup of a finished issue", async (t) => {
+  const w = world(t);
+  const mem = memoryBackend();
+  w.engine.backends = { memory: mem };
+  // A live run whose record has no agent handle yet, and a labelled agent no record owns.
+  const live = runs.newRun({ repo: "acme/widgets", issue: 70, pr: null, role: "implementer", phase: runs.ROLE_PHASE.implementer, startedBy: { kind: "engine" } }, NOW);
+  live.state = "running";
+  runs.createRun(w.dir, live, NOW);
+  const young = mem.plantAgent({ labels: LABELS(70, "implementer", live.run), status: "running", cwd: "/x/young", workspaceId: "ws-young" });
+  const stray = mem.plantAgent({ labels: LABELS(70, "planner", "stray"), status: "running", cwd: "/x/stray" });
+  await archiveAgents(w.engine, { issue: 70 });
+  assert.deepEqual(mem.calls, [], "a retire of a binding never searches by label");
+  const found = {};
+  await archiveAgents(w.engine, { issue: 70, found });
+  assert.equal(mem.agents.get(young.agentId).archived, false);
+  assert.equal(mem.agents.get(stray.agentId).archived, true);
+  assert.deepEqual([...found.cwds], ["/x/stray"], "a live run's folder is not the issue's to clean");
+});
+
+test("a project is kept over a worktree git still lists: through a symlink, nested, or a worktree that is not the issue's", async (t) => {
+  const w = world(t, { gh: { closed: [64] } });
+  const mem = memoryBackend();
+  w.engine.backends = { memory: mem };
+  const wt = w.tree(64);
+  fs.writeFileSync(path.join(wt, "wip.txt"), "wip");
+  const link = path.join(path.dirname(w.root), "link");
+  fs.symlinkSync(path.join(w.root, ".worktrees"), link);
+  // A detached worktree of the issue's agent, not on an issue branch, with a project nested inside it.
+  const extra = path.join(path.dirname(w.root), "extra");
+  git(w.root, "worktree", "add", "-q", "--detach", extra, "main");
+  fs.mkdirSync(path.join(extra, "sub"));
+  mem.plantAgent({ labels: LABELS(64, "planner", "x"), cwd: extra });
+  mem.plantProject({ id: "p-link", path: path.join(link, "issue-64") });
+  mem.plantProject({ id: "p-sub", path: path.join(extra, "sub") });
+  mem.plantProject({ id: "p-nested", path: path.join(wt, "node_modules") });
+  assert.deepEqual(await cleanClosedIssues(w.engine, w.snap()), []);
+  assert.deepEqual(mem.deletedProjects, []);
+  const text = allSignals(w.dir).find((s) => s.key === "cleanup:issue-64").text;
+  assert.match(text, /project .*sub \(its worktree is still registered/);
+  assert.match(text, /project .*link\/issue-64/);
+});
+
 test("a failing label search is not counted as clean and is tried again by the next tick", async (t) => {
   const w = world(t, { gh: { closed: [63] } });
   w.tree(63);
