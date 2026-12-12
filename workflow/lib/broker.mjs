@@ -522,7 +522,7 @@ function classifyPart(part, ctx) {
   if (unsafePart(part, ctx, { treeWrites: true })) return null;
   const git = stripGitGlobals(withoutWrappers(part.words));
   if (!git || (git.dir && !readable(git.dir, ctx))) return null;
-  const c = classifyWords(git.words.join(" "), ctx, git.words, git.words.length === part.words.length ? part.single : null);
+  const c = classifyWords(git.words.join(" "), ctx, git.words, git.words.length === part.words.length ? part.single?.map((s, i) => s || !!part.plain?.[i]) ?? null : null);
   // git run on a repository outside the worktree (`-C <dir>`, or after a `cd` out of it) may only read there: a reset,
   // commit or push would change a directory the worktree's rules never covered (a `permissions.readable` entry).
   if (c && ["git", "push"].includes(c.cap) && (ctx.leaves || (git.dir && !(ctx.worktree && inTree(git.dir, ctx))))) return null;
@@ -571,28 +571,29 @@ function testRead(words, ctx) {
   return { cap: "read" };
 }
 
-// `awk [-F<sep>] '<program>' [files]`: one single-quoted program that only prints. The only option is -F; a program
+// `awk [-F<sep>] '<program>' [files]`: one program that only prints, single-quoted or double-quoted with nothing the
+// shell expands (`awk "{print \$2}"`; `literal` marks both, see `plain` in parse-cmd.mjs). The only option is -F; a program
 // that can run a command, write, read a command's output or reach the environment (`system`, `getline`, `>`, `|`,
 // `close`, `fflush`, `ENVIRON`) is not a read, and neither is -f, -v or any other option. Every file word must be readable.
 // `ARGV`/`ARGC` (`BEGIN{ARGV[1]="/etc/hosts"}` makes awk read a file no word names), gawk's `SYMTAB`/`PROCINFO` (reach
 // ENVIRON and ARGV through a built string) and `@` (indirect calls, `@include`) are out for the same reason.
 const AWK_UNSAFE = /\bsystem\b|\bgetline\b|>|\||\bclose\b|\bfflush\b|\bENVIRON\b|\bARGV\b|\bARGC\b|\bSYMTAB\b|\bPROCINFO\b|@/;
-function awkRead(words, single, ctx) {
-  if (!/^(?:awk|gawk|mawk)$/.test(words[0] ?? "") || !single) return false;
+function awkRead(words, literal, ctx) {
+  if (!/^(?:awk|gawk|mawk)$/.test(words[0] ?? "") || !literal) return false;
   let i = 1;
   if (words[i] === "-F") i += 2;
   else if (/^-F./.test(words[i] ?? "")) i += 1;
   const program = words[i];
   // A quoted word that starts with `-` is still an option (`awk '-f' x.awk`, `gawk '--exec=x'`, `'--load=x.so'`): refused.
-  if (program == null || !single[i] || program.startsWith("-") || AWK_UNSAFE.test(program)) return false;
+  if (program == null || !literal[i] || program.startsWith("-") || AWK_UNSAFE.test(program)) return false;
   const files = words.slice(i + 1);
   return files.every((f) => !f.startsWith("-") && readable(f, ctx));
 }
 
-function classifyWords(cmd, ctx, words = null, single = null) {
+function classifyWords(cmd, ctx, words = null, literal = null) {
   const apm = apmFlowCommand(cmd);
   if (apm) return { apm: lookup(apm[0], apm[1]), name: apm.filter(Boolean).join(" ") };
-  if (words && /^(?:awk|gawk|mawk)$/.test(words[0])) return awkRead(words, single, ctx) ? { cap: "read" } : null;
+  if (words && /^(?:awk|gawk|mawk)$/.test(words[0])) return awkRead(words, literal, ctx) ?{ cap: "read" } : null;
   if (words && (words[0] === "[" || words[0] === "test")) return testRead(words, ctx);
   // commands.test, commands.setup and every configured check (config `checks`): the command itself or with arguments.
   const configured = [ctx.commands?.test, ctx.commands?.setup, ...(ctx.checks && typeof ctx.checks === "object" && !Array.isArray(ctx.checks) ? Object.values(ctx.checks) : [])];
@@ -733,7 +734,7 @@ const GLOBAL_FLAG = /^(?:-g|--global|--system)$/;
 // that could match it (`.gi?`).
 const inTree = (w, ctx) => {
   if (w === "/dev/null") return true;
-  if (w.includes("~") || expands(w) || dotGlob(w)) return false;
+  if (!ctx.worktree || w.includes("~") || expands(w) || dotGlob(w)) return false;
   const file = path.resolve(ctx.worktree, w);
   return inside(file, ctx.worktree) && !inGitDir(file, ctx);
 };
@@ -747,13 +748,18 @@ const inTree = (w, ctx) => {
 function escapes(part, ctx) {
   if (part.hasBrace || part.hasSubstitution || ctx.leaves) return true;
   if (fileWrites(part).some((r) => !inTree(r.target, ctx)) || fileReads(part).some((r) => !readable(r.target, ctx))) return true;
+  // A `NAME=value` that is not plain data (a path outside the tree, an expansion), alone or in front of a command: a later
+  // part of the line may read it back (`D=/etc/x; cat $D`).
+  if (part.env.some((e) => !dataEnv(e, ctx))) return true;
   const words = withoutWrappers(part.words);
   if (!words.length) return false;
   // A shell's `-c` string, also behind a wrapper (`xargs sh -c '…'`), is code this check does not read.
   if (/^(?:sh|bash|zsh)$/.test(words[0]) && words.slice(1).some((w) => /^-[a-z]*c$/.test(w))) return true;
   const cmd = words.join(" ");
   // `sed -i`, `sort -o` and the like write: they are not plain reads here.
-  if (PLAIN_READS.test(words[0]) && !READ_UNSAFE.test(cmd) && !SORT_WRITE.test(cmd) && (words[0] !== "sed" || sedPrint(words))) return outsideRead(words, ctx);
+  if (PLAIN_READS.test(words[0]) && !READ_UNSAFE.test(cmd) && !SORT_WRITE.test(cmd) && (words[0] !== "sed" || sedPrint(words))) return ctx.worktree ? outsideRead(words, ctx) : pathWords(cmd, words).some((w) => w !== "/dev/null" && !expands(w) && !(w.startsWith("~") && w !== "~" && !w.startsWith("~/")) && !readable(w, ctx));
+  // A run with no worktree (the overseer) settles plain reads only: anything else has no tree to stay inside.
+  if (!ctx.worktree) return true;
   if (/^(?:cd|pushd|popd)$/.test(words[0]) && !cdTarget(words)) return true;
   const prog = path.basename(words[0]);
   if (SYSTEM_PROGRAM.test(prog) || (GLOBAL_PROGRAM.test(prog) && words.some((w) => GLOBAL_FLAG.test(w)))) return true;
@@ -859,7 +865,7 @@ export function unitsOf(req, ctx) {
       // The recognized upload: the curl part and its two openssl parts are one unit each, marked for the rule `figma-upload`
       // only. cap, unsafe and escapes stay as computed, so no other rule (a configured `command curl *`) and no other role
       // gets more than today's decision; decide() lets `figma-upload` alone past `unsafe`.
-      return { kind: "command", escapes: !ctx.worktree || escapes(part, ctx), words, cmd: words.join(" "), c, cap: c?.cap ?? (local || files ? "write" : undefined), pin: !!c?.pin, scratch: !!media, treeFiles: files, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), envCmds: optionCommands([], part.env), rawScan: opts.includes(UNREADABLE_COMMAND), unsafe: (bad || !git || opts.length > 0) && !local, figma };
+      return { kind: "command", escapes: escapes(part, ctx), words, cmd: words.join(" "), c, cap: c?.cap ?? (local || files ? "write" : undefined), pin: !!c?.pin, scratch: !!media, treeFiles: files, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), envCmds: optionCommands([], part.env), rawScan: opts.includes(UNREADABLE_COMMAND), unsafe: (bad || !git || opts.length > 0) && !local, figma };
     });
   }
   if (req.kind === "read") {
