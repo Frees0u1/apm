@@ -397,6 +397,10 @@ Moving from v2 to v3 needs no upgrade command: upgrading APM and restarting the 
 
   Issues with a PR but no binding get one from the next event, as usual. History, events, labels and comments are left as they are. What changed, the profile cleanup included, goes to the overseer's watch as an `upgraded` fact for a day, and the overseer reports it.
 
+## Run trace
+
+The engine is observable without a provider: `npm run trace` (`scripts/trace/`) drives fixed scenarios through `tick` on the memory backend and writes a JSONL trace, one line per tick, holding the events in (the step and the snapshot's issues), the state read from the engine directory (runs, bindings, queue, decisions, signals, stalls; keys sorted) and the events out (the tick's started runs and signals, the new `events.jsonl` lines, the backend's `sent` and `calls`, its agents and the confinement file written). Everything that varies is fixed: the clock (`engine.now`), the host (`engine.host`), the run ids (`setIdSource(fn | null)` in `store.mjs`: `newId` uses it when set and `crypto.randomBytes` otherwise; only the trace and its test set it) and the temp folder and process ids (normalised). The scenarios: implementer start and handover, verifier pass, verifier fail, the broker's allow, deny and escalation, and worktree confinement (`run.confine`). `test/fixtures/engine-trace.jsonl` is the saved copy: `test/workflow-engine-trace.test.mjs` requires two runs to give equal bytes and to equal it, and `npm run trace -- --update` rewrites it. `--ref <ref>` traces the ref's code as well and writes the diff. The repository's `verification` entry asks engine and broker PRs to carry that diff.
+
 ## Left for later
 
 - `/reject` on a PR (close it, delete the branch, the issue to `Triage`, an `apm:rejected` comment) is done by the maintainer or the overseer; the engine does not act on it yet.

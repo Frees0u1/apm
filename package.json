@@ -25,6 +25,7 @@
     "lint:skills": "node bin/apm-flow.mjs lint",
     "lint": "eslint .",
     "screenshots": "node scripts/screenshots/run.mjs",
+    "trace": "node --experimental-strip-types scripts/trace/run.mjs",
     "state-chart": "node scripts/state-chart.mjs"
   },
   "devDependencies": {

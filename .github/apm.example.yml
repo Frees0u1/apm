@@ -73,6 +73,13 @@ verification:
       (`npm run screenshots -- --out .apm/tmp/after`; it renders the real client in Chrome on fixture data, wide and
       phone, light and dark; `--views tasks,reviews,apm,stats`, `--sizes`, `--themes` narrow it)
     command: npm run screenshots
+  - paths: ["workflow/lib/engine/**", "workflow/lib/broker.mjs"]
+    artifact: >-
+      the engine run trace of the tree and its diff against the base, in the PR body. Run
+      `npm run trace -- --ref origin/main --out .apm/tmp/trace`: `trace.diff` is the diff (quote the lines that change,
+      or say it is empty), and `npm run trace -- --update` refreshes the saved copy `test/fixtures/engine-trace.jsonl`
+      that a change in behavior must also commit. A base that predates the trace says so and has no diff
+    command: npm run trace -- --ref origin/main --out .apm/tmp/trace
   - paths: ["workflow/spec/states.md", "shared/contracts.ts", "workflow/lib/lifecycle.mjs"]
     artifact: >-
       the regenerated lifecycle chart (`npm run state-chart`), pasted in a mermaid block in the PR body: every edge
