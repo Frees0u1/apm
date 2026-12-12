@@ -149,12 +149,12 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
   const entries = new Map([...(queue?.prs || []), ...(queue?.holds || [])].map((e) => [e.pr, e]));
   const toApprove = (snap?.prs || [])
     .filter((p) => {
-      if (p.isDraft) return false;
+      if (p.isDraft || names(p).includes("Working")) return false;
       const e = entries.get(p.number);
       if (e && e.stage !== "unknown" && e.head === p.headRefOid) return ["awaiting-approval", "stale-approval"].includes(e.stage);
       // Cut comments hide the verdict: the label stands in for it then.
       const verdict = p.complete === false ? (names(p).includes(VERDICT_LABELS.pass) ? "pass" : null) : verifiedFor(p.comments || [], p.headRefOid, config);
-      return awaitsMaintainer({ isDraft: false, verdict, ci: ciState(p), conflicting: p.mergeable === "CONFLICTING", approved: p.reviewDecision === "APPROVED" });
+      return awaitsMaintainer({ isDraft: false, verdict, ci: ciState(p), conflicting: p.mergeable === "CONFLICTING", approved: (p.reviewItems || []).some((r) => r.approved && r.commit === p.headRefOid) });
     })
     .map((p) => ({ pr: p.number, title: p.title ?? null, head: p.headRefOid ? p.headRefOid.slice(0, 7) : null }));
 

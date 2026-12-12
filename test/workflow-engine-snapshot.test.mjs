@@ -104,6 +104,10 @@ test("scan: a PR carries its CI state, conflict and phase for the Your review ru
   const gh = { openIssues: () => [], openPrs: () => [pr(1, { statusCheckRollup: [{ __typename: "CheckRun", name: "t", status: "COMPLETED", conclusion: "FAILURE" }] }), pr(2, { mergeable: "CONFLICTING", checkState: "SUCCESS" }), pr(3, { isDraft: true })], prItems: (n) => (n === 3 ? [{ body: "<!-- apm:design-review -->", at: "2026-12-05T00:00:00Z", login: "bot", bot: true }] : []), headAt: () => null, defaultBranch: () => "main" };
   const prs = scan({ ...config, maintainers: ["alice"] }, gh).prs;
   assert.deepEqual(prs.map((p) => [p.ci, p.conflicting, p.phase, p.verdict]), [["red", false, null, null], ["green", true, null, null], ["none", false, "design-review", null]]);
+  const approval = (commit) => ({ body: "", at: "2026-12-05T00:00:00Z", login: "alice", bot: false, approved: true, commit });
+  gh.prItems = (n) => (n === 1 ? [approval("a".repeat(40))] : n === 2 ? [approval("b".repeat(40))] : []);
+  assert.deepEqual(scan({ ...config, maintainers: ["alice"] }, gh).prs.map((p) => p.approved), [true, false, false], "an approval counts for its own head only");
+  gh.prItems = (n) => (n === 3 ? [{ body: "<!-- apm:design-review -->", at: "2026-12-05T00:00:00Z", login: "bot", bot: true }] : []);
   assert.deepEqual(summarize(scan({ ...config, maintainers: ["alice"] }, gh)).awaitingReview.map((p) => p.number), [3]);
 });
 

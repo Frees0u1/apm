@@ -187,10 +187,10 @@ test("Your review with no usable entry: only a PR that really waits on the maint
   const ok = { verdict: "pass", ci: "green", conflicting: false, isDraft: false };
   const prs = [
     [40, ok], [41, { ...ok, ci: "red" }], [42, { ...ok, ci: "pending" }], [43, { ...ok, conflicting: true }], [44, { ...ok, verdict: null }],
-    [45, { ...ok, verdict: "fail" }], [46, { ...ok, verdict: "needs-user", ci: "red" }], [47, { ...ok, reviewDecision: "APPROVED" }],
-    [48, { isDraft: true, phase: "design-review" }], [49, { isDraft: true, phase: "awaiting-approval", verdict: "pass", ci: "green" }],
+    [45, { ...ok, verdict: "fail" }], [46, { ...ok, verdict: "needs-user", ci: "red" }], [47, { ...ok, approved: true }],
+    [48, { isDraft: true, phase: "design-review" }], [50, { ...ok, approved: false, reviewDecision: "APPROVED" }], [49, { isDraft: true, phase: "awaiting-approval", verdict: "pass", ci: "green" }],
   ].map(([n, o]) => ({ number: n, issue: n - 20, signal: null, headSha: "h", ...o }));
-  assert.deepEqual(summarize(scanOf({ prs })).awaitingReview.map((p) => p.number), [40, 46, 48]);
+  assert.deepEqual(summarize(scanOf({ prs })).awaitingReview.map((p) => p.number), [40, 46, 48, 50]);
 });
 
 test("native Status from labels and agent PRs", () => {

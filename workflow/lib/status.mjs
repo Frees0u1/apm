@@ -72,7 +72,7 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
       const headAt = isMaintainer(pr.author, config.maintainers) ? gh.headAt(pr.number) : null;
       const phased = byTime(items).filter((i) => phaseOf(i.body));
       const { checks, ...rest } = pr;
-      return { ...rest, signal: prSignal(items, { ...pr, headAt }, opts), phase: phased.length ? phaseOf(phased.at(-1).body) : null, verdict: verifiedFor(items, pr.headSha, config), ci: ciState(checks) };
+      return { ...rest, signal: prSignal(items, { ...pr, headAt }, opts), phase: phased.length ? phaseOf(phased.at(-1).body) : null, verdict: verifiedFor(items, pr.headSha, config), approved: items.some((i) => i.approved && i.commit === pr.headSha), ci: ciState(checks) };
     })
     .filter((pr) => pr.issue || pr.signal?.action === "approve");
   const prByIssue = new Map(prs.filter((p) => p.issue).map((p) => [p.issue, p]));
@@ -111,7 +111,7 @@ export function summarize(s, { queue = null, paused = [], decisions = [], waits 
   const yours = (p) => {
     // An entry judges only the head it was written for, and an `unknown` one (cut comments) judged nothing.
     const e = entries.get(p.number);
-    if (!e || e.stage === "unknown" || e.head !== p.headSha) return awaitsMaintainer({ ...p, approved: p.reviewDecision === "APPROVED" });
+    if (!e || e.stage === "unknown" || e.head !== p.headSha) return awaitsMaintainer(p);
     return ["awaiting-approval", "stale-approval"].includes(e.stage) || Boolean(e.needsYou);
   };
   const toAct = [
