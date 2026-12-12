@@ -209,7 +209,8 @@ Work
   engine runs [--all] [--state <s,...>] [--json]
                                             the run registry: live runs and those needing attention (--all: every
                                             run; --state: only runs in those states; --rows [--since <ISO|24h>]
-                                            [--before <run>] [--limit <n>]: one page of the runs the panel leaves out)
+                                            [--before <run>] [--limit <n>]: one page of the runs the panel leaves out;
+                                            ignores --all and --state)
   engine asks [--json]                      pending permission requests of every run and of the overseer
   engine signals [--all] [--json]           pending signals in the durable queue (--all: acked ones too)
   engine panel                              the board's status panel as JSON: health, overseer, preflight, profile,

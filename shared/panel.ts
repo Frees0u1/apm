@@ -199,7 +199,9 @@ export const engineStatusSchema = z.object({
 export type EngineStatus = z.infer<typeof engineStatusSchema>;
 export const inboxSchema = z.object({ repo: z.string(), decisions: z.array(decisionSchema), permissions: z.array(askSchema), noVerdict: panelSchema.shape.noVerdict, toApprove: panelSchema.shape.toApprove, mergeQueue: mergeQueueSchema.nullable().default(null), error: z.string().nullable() });
 export type Inbox = z.infer<typeof inboxSchema>;
-export const runsFeedSchema = z.object({ repo: z.string(), runs: z.array(runRowSchema), runsMore: z.number().default(0), runsCursor: z.string().nullable().default(null), queued: z.array(queuedJobSchema).default([]), error: z.string().nullable() });
+export const runsFeedSchema = z.object({ repo: z.string(), runs: z.array(runRowSchema), runsTotal: z.number().default(0), runsMore: z.number().default(0), runsCursor: z.string().nullable().default(null), queued: z.array(queuedJobSchema).default([]), error: z.string().nullable() });
+// How many older runs one `apm.runs.page` reads.
+export const RUNS_PAGE = 50;
 // One page of older runs (`engine runs --rows`): `more` runs remain after it, `cursor` is where the next page starts.
 export const runsPageSchema = z.object({ runs: z.array(runRowSchema), more: z.number(), cursor: z.string().nullable() });
 export type RunsPage = z.infer<typeof runsPageSchema>;

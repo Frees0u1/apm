@@ -48,8 +48,9 @@ export function engineRead(sub, dir, { flag, option, positional }, usageLine) {
     const states = option("--state", null)?.split(",").map((s) => s.trim()).filter(Boolean) ?? null;
     const bad = states?.filter((s) => !RUN_STATES.includes(s)) ?? [];
     if (bad.length || (states && !states.length)) throw fail(`unknown run state ${bad.join(", ") || "(none given)"}; valid: ${RUN_STATES.join(", ")}`);
+    // --rows pages the whole registry: it ignores --all and --state.
+    if (flag("--rows")) return { out: json(runRows(listRuns(dir), { since: option("--since", null), before: option("--before", null), limit: option("--limit", null), now: Date.now() })) };
     const runs = listRuns(dir).filter((r) => states ? states.includes(r.state) : flag("--all") || !ENDED.includes(r.state) || attentionRuns([r]).length);
-    if (flag("--rows")) return { out: json(runRows(runs, { since: option("--since", null), before: option("--before", null), limit: option("--limit", null), now: Date.now() })) };
     return { out: flag("--json") ? json(runs) : runs.length ? runs.map((r) => formatRun(r)).join("\n") : "no runs" };
   }
   if (sub === "asks") {

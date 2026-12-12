@@ -323,7 +323,7 @@ test("queued jobs: the schema keeps them and defaults to none for an older CLI; 
   const { queued: _drop, ...older } = panel();
   assert.deepEqual(panelSchema.parse(older).queued, []);
   assert.deepEqual(runsFeedSchema.parse({ repo: "acme/widgets", runs: [], error: null }).queued, []);
-  assert.deepEqual(partOf("acme/widgets", "runs", { panel: panel({ queued }), error: null } as never, null, NOW), { repo: "acme/widgets", runs: [run()], runsMore: 0, runsCursor: null, queued, error: null });
+  assert.deepEqual(partOf("acme/widgets", "runs", { panel: panel({ queued }), error: null } as never, null, NOW), { repo: "acme/widgets", runs: [run()], runsTotal: 1, runsMore: 0, runsCursor: null, queued, error: null });
 
   assert.deepEqual(queuedJobsFor(queued, { issue: 246 }).map((j) => j.pr), [246]);
   assert.deepEqual(queuedJobsFor(queued, { pr: 144 }).map((j) => j.role), ["verifier"]);

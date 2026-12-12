@@ -6,12 +6,15 @@ import { rowOfRecord, runGet, runsPage, type RunDetail, type RunRow } from "../s
 import { msg } from "./kit";
 
 type Feed = { runs: RunRow[]; runsMore: number; runsCursor: string | null; error: string | null };
-type Older = { runs: RunRow[]; more: number; cursor: string | null; loading: boolean; error: string | null };
+// base: the feed's runsCursor the pages were read against. When the feed's cursor moves (a run ended and took a place in
+// the newest 50), the pages no longer join the feed without a gap, so they are dropped and read again on demand.
+type Older = { base: string | null; runs: RunRow[]; more: number; cursor: string | null; loading: boolean; error: string | null };
 
 export function useRunsPaging(repo: string, feed: Feed | null, openRun: { run: string; nonce: number } | null | undefined, onRow: (r: RunRow) => void) {
   const page = useRpc(runsPage);
   const get = useRpc(runGet);
-  const [older, setOlder] = useState<Older | null>(null);
+  const [olderRaw, setOlder] = useState<Older | null>(null);
+  const older = olderRaw && olderRaw.base === (feed?.runsCursor ?? null) ? olderRaw : null;
   const [openedNonce, setOpenedNonce] = useState(0);
   const runs = useMemo(() => {
     if (!feed) return null;
@@ -22,12 +25,14 @@ export function useRunsPaging(repo: string, feed: Feed | null, openRun: { run: s
   const showMore = async () => {
     const before = older ? older.cursor : feed?.runsCursor;
     if (!before || older?.loading) return;
-    setOlder((o) => ({ runs: o?.runs ?? [], more: o?.more ?? feed?.runsMore ?? 0, cursor: o?.cursor ?? before, loading: true, error: null }));
+    const base = feed?.runsCursor ?? null;
+    const same = (o: Older | null) => (o && o.base === base ? o : null);
+    setOlder((o) => ({ base, runs: same(o)?.runs ?? [], more: same(o)?.more ?? feed?.runsMore ?? 0, cursor: same(o)?.cursor ?? before, loading: true, error: null }));
     try {
       const r = await page({ repo, before });
-      setOlder((o) => ({ runs: [...(o?.runs ?? []), ...(r.runs as RunRow[])], more: r.more, cursor: r.cursor, loading: false, error: null }));
+      setOlder((o) => (o && o.base !== base ? o : { base, runs: [...(o?.runs ?? []), ...(r.runs as RunRow[])], more: r.more, cursor: r.cursor, loading: false, error: null }));
     } catch (e) {
-      setOlder((o) => (o ? { ...o, loading: false, error: msg(e) } : null));
+      setOlder((o) => (o && o.base === base ? { ...o, loading: false, error: msg(e) } : o));
     }
   };
   // An open-run request (a nonce) opens its run's sheet once the run is in the list; a run outside it is read with runGet.
