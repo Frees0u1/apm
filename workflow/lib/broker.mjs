@@ -9,6 +9,9 @@ import path from "node:path";
 import { grantCovers } from "./config/store.mjs";
 import { allows, lookup } from "./manifest.mjs";
 import { fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
+import { dotGlob, expandLoop, inDoubleQuotes, inside } from "./shell-loop.mjs";
+
+export { expandLoop };
 import { FORBIDDEN_UNLESS_GRANTED } from "./policy.mjs";
 import { toolsFor } from "./providers/index.mjs";
 import { DENY_HINTS, HARMLESS_EDITOR, KIT_RULES, PROGRAM_ENV, UNREADABLE_COMMAND, firstRule, invariant, optionCommands, runs, withoutWrappers } from "./rules.mjs";
@@ -139,11 +142,6 @@ const EXPANDS = /`|\$[A-Za-z_0-9{(@*#?!$-]/;
 const ARITH = /\$\(\([\w\s+\-*/%()<>=!&|^~?:,]*\)\)/g;
 const expands = (w) => EXPANDS.test(w.replace(ARITH, "0"));
 
-const inside = (file, dir) => {
-  if (!dir) return false;
-  const rel = path.relative(dir, file);
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
-};
 
 // `apm-flow <cmd> [<sub>]` (also `node bin/apm-flow.mjs`, `npx apm-flow`): [cmd, sub] or null.
 export function apmFlowCommand(cmd) {
@@ -293,7 +291,6 @@ const isReadOrGhPart = (p, ctx) => {
 };
 const optionless = (words, re) => words.every((w) => re.test(w));
 // A glob component that starts with `.` can match `..` (bash before 5.2: `.?`, `.*`).
-const dotGlob = (w) => w.split("/").some((c) => c.startsWith(".") && /[*?[]/.test(c));
 const treePath = (w, ctx) => inTree(w, ctx) && !w.split("/").includes("..") && !dotGlob(w);
 // The programs a substituted worktree path may be an argument of (it is taken as a path, never as a branch, a ref or an
 // API route); `git`, `gh` and the like keep a substitution unsafe.
@@ -488,8 +485,12 @@ const dataEnv = (e, ctx) => {
 const unsafePart = (part, ctx, { treeWrites = false } = {}) =>
   part.hasSubstitution || part.hasBrace || (!part.assignOnly && part.env.some((e) => !dataEnv(e, ctx))) ||
   (treeWrites ? !writesIntoTree(part, ctx) : fileWrites(part).length > 0) || fileReads(part).some((r) => !readable(r.target, ctx));
-// Whether every file the part writes (its redirects) lies in the run's worktree.
-const writesIntoTree = (part, ctx) => fileWrites(part).length === 0 || (!!ctx.worktree && fileWrites(part).every((r) => !r.target.includes("~") && !expands(r.target) && inside(path.resolve(ctx.worktree, r.target), ctx.worktree)));
+// Whether a path (absolute, inside the worktree) lies in the worktree's `.git`. The first component is compared without
+// case: the file systems macOS and Windows use by default treat `.GIT` as `.git`.
+const inGitDir = (file, ctx) => path.relative(ctx.worktree, file).split(path.sep)[0].toLowerCase() === ".git";
+// Whether every file the part writes (its redirects) lies in the run's worktree, outside its `.git`. After a `cd` out of
+// the worktree (ctx.leaves) a relative target names another place.
+const writesIntoTree = (part, ctx) => fileWrites(part).length === 0 || (!!ctx.worktree && !ctx.leaves && fileWrites(part).every((r) => inTree(r.target, ctx)));
 
 // One simple command: its words as the shell runs them (git's safe global options removed) and what it is, or null.
 // A read whose output goes to a file in the worktree (`gh pr view 1 --json body --jq .body > .apm/tmp/body.md`) is a
@@ -682,63 +683,31 @@ function isLocal(part, all, ctx) {
   if (!words) return false;
   // `cd`, `cd -`, `cd -P` and `popd` leave for a directory the broker cannot see (home, the previous one).
   if (/^(?:cd|pushd|popd)$/.test(words[0]) && !cdTarget(words)) return false;
+  // A word that is exactly one single-quoted segment is text the shell leaves as it is (a sed script, a message): neither
+  // `$PWD` nor a backtick or `$(` in it expands. `part.single` lines up with `part.words`; `words` is a suffix of them.
+  const first = (part.single?.length ?? 0) - words.length;
+  const literal = words.map((_, i) => first >= 0 && !!part.single[first + i]);
   // `$PWD` is the worktree while no part of the line changes directory (ctx.staysPut, from unitsOf).
-  if (ctx.staysPut) words = words.map((w) => w.replace(/\$\{PWD\}|\$PWD(?![A-Za-z0-9_])/g, ctx.worktree));
-  const inTree = (w) => w === "/dev/null" || (!w.includes("~") && !expands(w) && inside(path.resolve(ctx.worktree, w), ctx.worktree));
+  if (ctx.staysPut) words = words.map((w, i) => (literal[i] ? w : w.replace(/\$\{PWD\}|\$PWD(?![A-Za-z0-9_])/g, ctx.worktree)));
+  // The worktree's `.git` is not part of the tree here: a write into it changes the repository, not the work. A
+  // single-quoted word is not globbed either, so a `.*` in a sed script is text.
+  const tree = (w, lit = false) => (lit ? w === "/dev/null" || (!w.includes("~") && inside(path.resolve(ctx.worktree, w), ctx.worktree) && !inGitDir(path.resolve(ctx.worktree, w), ctx)) : inTree(w, ctx));
   const script = INTERPRETER.test(path.basename(words[0])) ? words.slice(1).findIndex((w) => !w.startsWith("-")) + 1 : 0;
   for (const [i, w] of words.entries()) {
     if (i === 0) continue;
     if (inlineCode(words, i)) continue; // inline code (`-c "..."`, `-e '...'`): the text scan reads it
     if (i === script && kitScript(w, ctx)) continue;
-    if (w.includes("~") || expands(w)) return false;
-    if ((w.includes("/") || w.startsWith(".")) && !w.startsWith("-") && !inTree(w)) return false;
+    if (w.includes("~") || (!literal[i] && expands(w))) return false;
+    if ((w.includes("/") || w.startsWith(".")) && !w.startsWith("-") && !tree(w, literal[i])) return false;
     // The value of `key=value` or `--opt=value` is a path too (`of=/etc/hosts`, `DESTDIR=/`).
     const eq = w.indexOf("=");
-    if (eq > 0 && /^[/.]/.test(w.slice(eq + 1)) && !inTree(w.slice(eq + 1))) return false;
+    if (eq > 0 && /^[/.]/.test(w.slice(eq + 1)) && !tree(w.slice(eq + 1), literal[i])) return false;
   }
-  return fileWrites(part).every((r) => inTree(r.target)) && fileReads(part).every((r) => inTree(r.target) || readable(r.target, ctx));
+  return fileWrites(part).every((r) => tree(r.target)) && fileReads(part).every((r) => tree(r.target) || readable(r.target, ctx));
 }
 
 // The units a request is judged as: one per simple command of a shell line, else the request itself. A unit carries
 // what the rules and the invariants read (rules.mjs) and `c`, the broker's own classification (null: not known).
-// A `for NAME in <literal words>; do <body>; done` line, written out once per word: the body with `$NAME` replaced by the
-// word, so each command is judged as the shell will run it. Null for anything else (a word that expands, a variable left
-// over, more than 40 words), which is then judged as before.
-// The loop may follow a prefix of commands (`mkdir -p d && for ...`, `a; for ...`) that parses on its own and holds no
-// loop. A list word may be a glob (`*`, `?`) that lies inside the worktree (ctx.worktree, no `..`, not absolute): `$NAME`
-// then stands for the glob itself, the representative of every file it matches.
-// Whether the character at `at` of a shell text lies inside double quotes (single quotes and escapes respected; the text of
-// a `$(..)` starts unquoted again, even inside double quotes).
-function inDoubleQuotes(text, at) {
-  let dq = false;
-  const subs = []; // one entry per open `$(`: the enclosing quote state and the paren depth
-  for (let i = 0; i < at; i++) {
-    const c = text[i];
-    if (c === "\\") i++;
-    else if (!dq && c === "'") { i = text.indexOf("'", i + 1); if (i < 0) return false; }
-    else if (c === "$" && text[i + 1] === "(") { subs.push({ dq, depth: 0 }); dq = false; i++; }
-    else if (c === '"') dq = !dq;
-    else if (subs.length && !dq && c === "(") subs.at(-1).depth++;
-    else if (subs.length && !dq && c === ")") { if (subs.at(-1).depth === 0) dq = subs.pop().dq; else subs.at(-1).depth--; }
-  }
-  return dq;
-}
-const LOOP =/^(?:([\s\S]*?) *(?:&&|;) +)?for (\w+) in ((?:[\w./:@=+%,*?-]+|"[^"$`\\]*"|'[^']*')(?: +(?:[\w./:@=+%,*?-]+|"[^"$`\\]*"|'[^']*'))*) *; *do\b *([\s\S]*?) *; *done *$/;
-export function expandLoop(command, ctx = {}) {
-  const m = LOOP.exec(String(command ?? "").trim());
-  if (!m) return null;
-  const [, prefix, name, list, body] = m;
-  if (prefix && (/\b(?:for|do|done)\b/.test(prefix) || !parseCommand(prefix))) return null;
-  const globOk = (w) => !/[*?]/.test(w) || (!!ctx.worktree && !path.isAbsolute(w) && !w.split("/").includes("..") && !dotGlob(w) && inside(path.resolve(ctx.worktree, w), ctx.worktree));
-  const words = (list.match(/"[^"]*"|'[^']*'|\S+/g) || []).map((w) => w.replace(/^["']|["']$/g, ""));
-  if (!words.length || words.length > 40 || /\bfor\b.*\bdo\b/.test(body) || !words.every(globOk)) return null;
-  const ref = new RegExp(`\\$\\{${name}\\}|\\$${name}(?![A-Za-z0-9_])`, "g");
-  // A glob stands for a file name that may hold spaces: every reference to it must sit inside double quotes.
-  if (words.some((w) => /[*?]/.test(w)) && [...body.matchAll(ref)].some((m) => !inDoubleQuotes(body, m.index))) return null;
-  const lines = words.map((w) => body.replace(ref, () => w));
-  return lines.some((l) => new RegExp(`\\$\\{?${name}\\b`).test(l)) ? null : [prefix, ...lines].filter(Boolean).join("\n");
-}
-
 // A path the broker knows lies outside every readable directory: nothing in it expands (`$VAR`, `~user`).
 const knownOutside = (p, ctx) => !!ctx.worktree && p !== "/dev/null" && !expands(p) && !(p.startsWith("~") && p !== "~" && !p.startsWith("~/")) && !readable(p, ctx);
 const PLAIN_READS = /^(cat|head|tail|wc|ls|grep|rg|stat|file|diff|sort|cut|sed)$/;
@@ -761,7 +730,14 @@ const SYSTEM_PROGRAM = /^(?:sudo|su|doas|osascript|launchctl|systemctl|kill|pkil
 const GLOBAL_PROGRAM = /^(?:npm|pnpm|yarn|bun|git|cargo|go)$/;
 const GLOBAL_FLAG = /^(?:-g|--global|--system)$/;
 // A path word the run may name when a command writes: inside the worktree (or /dev/null), nothing that expands.
-const inTree = (w, ctx) => w === "/dev/null" || (!!ctx.worktree && !w.includes("~") && !expands(w) && inside(path.resolve(ctx.worktree, w), ctx.worktree));
+// Never the worktree's `.git` (a `cd` into it would make every later relative word name a repository file), and no glob
+// that could match it (`.gi?`).
+const inTree = (w, ctx) => {
+  if (w === "/dev/null") return true;
+  if (!ctx.worktree || w.includes("~") || expands(w) || dotGlob(w)) return false;
+  const file = path.resolve(ctx.worktree, w);
+  return inside(file, ctx.worktree) && !inGitDir(file, ctx);
+};
 // Whether a simple command names something the broker cannot place inside the run's worktree, so that unattended-allow
 // does not settle it: a brace word or a substitution it cannot read, a write redirect outside the worktree, a read
 // redirect that is not readable, a line that changed directory out of the worktree (ctx.leaves), a `cd` with no known
@@ -841,6 +817,20 @@ function figmaUpload(tree, extras, ctx) {
   return !!m && tmpFile(read) && path.resolve(ctx.worktree, read) === file && dgst === `openssl dgst -sha256 -binary ${read}` && b64 === "openssl base64 -A";
 }
 
+// What `local-command` refuses and the rule `tree-files` adds: a plain `cp` of readable files to a last word in the
+// worktree, never the worktree itself, its `.git` or a glob that could match it, and nothing that expands. Options are
+// `-f -p -v -n` only: `-t` names its target first, and `-R`/`-r`/`-a` copy symlinks as symlinks, bringing a link to a
+// directory outside the worktree in. Not `ln -s` either, for the same reason: an edit through such a link would pass as
+// an edit inside the worktree.
+function treeFiles(words, ctx) {
+  if (words[0] !== "cp" || !ctx.worktree) return false;
+  const opts = words.slice(1).filter((w) => w.startsWith("-"));
+  const args = words.slice(1).filter((w) => !w.startsWith("-"));
+  if (args.length < 2 || !opts.every((o) => /^-[fpvn]+$/.test(o))) return false;
+  const target = args.at(-1);
+  return inTree(target, ctx) && target !== "/dev/null" && path.resolve(ctx.worktree, target) !== ctx.worktree && args.slice(0, -1).every((w) => readable(w, ctx));
+}
+
 export function unitsOf(req, ctx) {
   const dirs = { worktree: ctx.worktree, scratch: ctx.worktree ? path.join(ctx.worktree, ".apm") : null };
   if (req.kind === "command") {
@@ -866,12 +856,13 @@ export function unitsOf(req, ctx) {
       const media = !bad && !!dirs.scratch && args.length > 0 && (["mkdir", "rm"].includes(words[0]) ? args.every(inScratch) : ["cp", "mv"].includes(words[0]) && inScratch(args.at(-1)) && args.slice(0, -1).every((w) => (words[0] === "mv" ? inTree(w, ctx) : readable(w, ctx))));
       const opts = optionCommands(withoutWrappers(part.words), part.env);
       // The whole-line text scans below read the raw line, which does not show the words a brace word expands to.
+      const files = !bad && !ctx.leaves && !c && !media && !opts.length && treeFiles(words, ctx);
       const local = !c && !media && !part.braced && !opts.length && ((!!part.xargsOk && !!ctx.worktree && !ctx.leaves) || isLocal(part, withoutWrappers(part.words), ctx));
       const outside = !bad && !!git && !c && !local && !media && !opts.length && outsideRead(withoutWrappers(words), ctx);
       // The recognized upload: the curl part and its two openssl parts are one unit each, marked for the rule `figma-upload`
       // only. cap, unsafe and escapes stay as computed, so no other rule (a configured `command curl *`) and no other role
       // gets more than today's decision; decide() lets `figma-upload` alone past `unsafe`.
-      return { kind: "command", escapes: escapes(part, ctx), words, cmd: words.join(" "), c, cap: c?.cap ?? (local ? "write" : undefined), pin: !!c?.pin, scratch: !!media, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), envCmds: optionCommands([], part.env), rawScan: opts.includes(UNREADABLE_COMMAND), unsafe: (bad || !git || opts.length > 0) && !local, figma };
+      return { kind: "command", escapes: escapes(part, ctx), words, cmd: words.join(" "), c, cap: c?.cap ?? (local || files ? "write" : undefined), pin: !!c?.pin, scratch: !!media, treeFiles: files, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), envCmds: optionCommands([], part.env), rawScan: opts.includes(UNREADABLE_COMMAND), unsafe: (bad || !git || opts.length > 0) && !local, figma };
     });
   }
   if (req.kind === "read") {

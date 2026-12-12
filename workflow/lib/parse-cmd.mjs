@@ -25,7 +25,7 @@ function arithEnd(src, i) {
 
 // The end index (of the closing `)`) of a command substitution `$(` starting at i, or -1 when the broker cannot read
 // it: backticks, a `#` comment or a heredoc inside could hide the real end, and an unterminated quote or paren has none.
-function subEnd(src, i) {
+export function subEnd(src, i) {
   if (!src.startsWith("$(", i) || src.startsWith("$((", i)) return -1;
   let depth = 1;
   for (let j = i + 2; j < src.length; j++) {
