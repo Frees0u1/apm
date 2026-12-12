@@ -30,7 +30,7 @@ import { toPaseo } from "./models.mjs";
 import { profileProviders } from "./quota.mjs";
 import { assistantQuotaRejection, deliverMessage, messageId, quotaRejection, readyToSend, recordQuotaRejection, recoveryProviderStatus } from "./recovery.mjs";
 import { ACTIVE_STATES, listRuns } from "./runs.mjs";
-import { enqueue } from "./signals.mjs";
+import { enqueue, permissionKey } from "./signals.mjs";
 import { appendEvent } from "./store.mjs";
 
 export const overseerLabels = (repo) => ({ "apm.repo": repo, "apm.role": "overseer" });
@@ -197,7 +197,7 @@ export async function brokerOverseer(engine, found, backend) {
       seen[q.id] = "pending";
       left++;
       asks[q.id] = { subject: d.subject, rule: d.rule, pattern: patternFor(q, running), at: new Date(now).toISOString() };
-      enqueue(engine.dir, { key: `permission:overseer:${String(q.id).replace(/[^\w#@.:+-]/g, "_")}`.slice(0, 200), kind: "permission", text: `the overseer asks to run \`${d.subject}\` (${d.rule}); approve once or always`, ref: null }, now);
+      enqueue(engine.dir, { key: permissionKey("overseer", q.id), kind: "permission", text: `the overseer asks to run \`${d.subject}\` (${d.rule}); approve once or always`, ref: null }, now);
     }
   }
   editOverseer(engine.dir, (cur) => ({ ...(cur || {}), permissions: { agentId, seen, asks: { ...(lock?.permissions?.agentId === agentId ? lock.permissions.asks : {}), ...asks } } }), now);

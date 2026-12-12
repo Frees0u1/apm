@@ -14,6 +14,24 @@ const tmp = (t) => {
 };
 const T0 = Date.parse("2026-12-06T10:00:00Z");
 
+test("signals: expiry drops settled or old unacked kinds, never a signal queued at or after `before`, never github or ready", (t) => {
+  const dir = tmp(t);
+  const DAY = 24 * 60 * 60 * 1000;
+  signals.enqueue(dir, { key: "run:a:recorded", kind: "run" }, T0);
+  signals.enqueue(dir, { key: "merged:1", kind: "merged" }, T0 - 2 * DAY);
+  signals.enqueue(dir, { key: "merged:2", kind: "merged" }, T0);
+  signals.enqueue(dir, { key: "permission:a:r", kind: "permission" }, T0 - 2 * DAY);
+  signals.enqueue(dir, { key: "engine:pause:x", kind: "engine" }, T0 - 2 * DAY);
+  signals.enqueue(dir, { key: "1:land", kind: "github" }, T0 - 2 * DAY);
+  signals.enqueue(dir, { key: "ready:implementer", kind: "ready" }, T0 - 2 * DAY);
+  signals.enqueue(dir, { key: "run:b:lost", kind: "run" }, T0 + 5000);
+  const gone = signals.expireSignals(dir, { live: new Set(["engine:pause:x"]), before: T0 + 1000, now: T0 + 1000, settled: (s) => s.key === "run:a:recorded" });
+  // A permission is kept unless settled, however old; the live pause stays; run:b was queued after `before`.
+  assert.deepEqual(gone.sort(), ["merged:1", "run:a:recorded"]);
+  assert.deepEqual(signals.allSignals(dir).map((s) => s.key).sort(), ["1:land", "engine:pause:x", "merged:2", "permission:a:r", "ready:implementer", "run:b:lost"]);
+  assert.equal(signals.permissionKey("run1", "a b/c"), "permission:run1:a_b_c");
+});
+
 test("signals: dedupe by key, ack once, re-open only on a newer `at`, prune acked ones that are gone", (t) => {
   const dir = tmp(t);
   assert.equal(signals.enqueue(dir, { key: "137:land", kind: "github", text: "PR #137 land" }, T0).added, true);
