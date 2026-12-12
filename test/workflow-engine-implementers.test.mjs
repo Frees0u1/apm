@@ -178,6 +178,37 @@ test("ci red: red only on checks main also fails parks the binding on main-green
   assert.deepEqual(await waitStep(engine, green), []);
 });
 
+test("ci red: a parked PR that fails on its own check leaves the park and gets its ci-fix; a queued resume suppresses the ci-fix; an agent's own main-green wait stays", async (t) => {
+  const main = { oid: "a".repeat(40), ci: "red", failed: ["test"] };
+  const at = new Date(T0 + 1000).toISOString();
+  const dir = tmp(t);
+  idleBinding(dir);
+  const engine = { dir, config, now: () => T0 + 1000 };
+  const inherited = { at, issues: [], prs: [pr(30, 12, H1, { statusCheckRollup: [{ name: "test", conclusion: "FAILURE" }, { name: "lint", status: "IN_PROGRESS", __typename: "CheckRun" }] })], main };
+  assert.equal(ciRedEvents(engine, inherited)[0].parked, true);
+  const own = { at, issues: [], prs: [pr(30, 12, H1, { statusCheckRollup: [{ name: "test", conclusion: "FAILURE" }, { name: "lint", conclusion: "FAILURE" }] })], main };
+  assert.deepEqual(ciRedEvents(engine, own), [{ issue: 12, pr: 30, head: H1, failed: ["test", "lint"] }]);
+  assert.equal(impl.readBinding(dir, 12).wait, null);
+  // A resume still in the inbox: main is green again but the head is red; no ci-fix beside the resume.
+  const dir2 = tmp(t);
+  idleBinding(dir2);
+  const engine2 = { dir: dir2, config, now: () => T0 + 1000 };
+  impl.postEvent(dir2, 12, { key: `wait:12:${at}`, kind: "revise", source: "engine", text: "resume" }, T0 + 1000);
+  const green = { ...inherited, main: { ...main, ci: "green", failed: [] } };
+  assert.deepEqual(ciRedEvents(engine2, green), []);
+  assert.deepEqual(impl.readBinding(dir2, 12).inbox.map((e) => e.kind), ["revise"]);
+  // An implementer's own main-green wait is left alone and its resume carries no merge-main instruction.
+  const dir3 = tmp(t);
+  idleBinding(dir3);
+  const engine3 = { dir: dir3, config, now: () => T0 + 1000 };
+  impl.setWait(dir3, 12, { on: "main-green", by: "implementer", why: "main is red" }, T0 + 500);
+  assert.deepEqual(ciRedEvents(engine3, own), []);
+  assert.equal(impl.readBinding(dir3, 12).wait.by, "implementer");
+  const { waitStep } = await import("../workflow/lib/engine/waits.mjs");
+  await waitStep(engine3, green);
+  assert.doesNotMatch(impl.readBinding(dir3, 12).inbox[0].text, /Merge main/);
+});
+
 test("ci red: a check main passes, a mixed set or a rollup naming no check still gets its ci-fix", (t) => {
   const main = { oid: "a".repeat(40), ci: "red", failed: ["test"] };
   const cases = [

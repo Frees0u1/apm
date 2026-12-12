@@ -268,8 +268,7 @@ export function startHold(engine, snap, job) {
   const b = issue && engine.dir ? readBinding(engine.dir, issue) : null;
   if (b?.turn) return { why: `the implementer of #${issue} is in a ${b.turn.kind} turn` };
   if (b?.inbox?.length) return { why: `the implementer of #${issue} has ${b.inbox.length} event${b.inbox.length === 1 ? "" : "s"} waiting` };
-  if (b?.wait?.on === "main-green") return { why: `CI is red only because main is red; waiting on main CI` };
-  if (ci === "red") return { why: `CI is red on head ${head}; the implementer is sent to fix it` };
+  if (ci === "red") return { why: b?.wait?.on === "main-green" ? `CI is red only because main is red; waiting on main CI` : `CI is red on head ${head}; the implementer is sent to fix it` };
   if (pr.mergeable === "CONFLICTING") return { why: `PR #${pr.number} conflicts with the default branch; ${issue ? "the implementer is sent to sync it" : "outside APM, so nobody syncs it"}` };
   const gate = verifier && engine.dir ? reviewGate(engine.dir, job.pr, issue) : null;
   if (gate) return { why: `reviewer gate: ${gate}` };

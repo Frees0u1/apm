@@ -1,7 +1,7 @@
 // Implementer events the engine derives from the snapshot of a bound issue's PR: a red CI (ci-fix) and a conflict with
 // the default branch (sync-main). Both go through postEvent, whose keys keep each from being sent twice.
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
-import { postEvent, listBindings, stallBinding, setWait } from "./implementers.mjs";
+import { postEvent, listBindings, stallBinding, setWait, clearWait } from "./implementers.mjs";
 import { ciState, failedChecks, redChecks } from "./snapshot.mjs";
 
 // One failure of a check: a CheckRun by its id (a re-run is a new one), a commit status by its name and time.
@@ -34,8 +34,17 @@ export function ciRedEvents(engine, snap) {
     // Red only on checks main also fails (matched by name): a ci-fix could not fix it. Park the binding on main-green
     // (no card, no stall); the waits step resumes it once main is green. A binding already parked stays so, even in
     // the tick main turns green (the waits step then sends its one resume).
-    if (b.wait?.on === "main-green") continue;
-    if (snap.main?.ci === "red" && listed.length && listed.every((n) => (snap.main.failed || []).includes(n)) && !b.turn && !b.stall && !b.paused && !b.wait && !b.inbox.length) {
+    const inherited = snap.main?.ci === "red" && listed.length > 0 && listed.every((n) => (snap.main.failed || []).includes(n));
+    if (b.wait?.on === "main-green" && b.wait.by === "engine") {
+      // While main stays red the PR may have failed on its own since: that ends the park, and its ci-fix goes out.
+      if (snap.main?.ci !== "red" || inherited) continue;
+      clearWait(engine.dir, b.issue, "engine", engine.now());
+    } else if (b.wait?.on === "main-green") continue;
+    // A resume (wait:<issue>:…) still queued or in the running turn already tells the implementer to merge main and
+    // fix what is red: a ci-fix beside it would spend the CI-fix budget on the same failure.
+    const resumeKey = `wait:${b.issue}:`;
+    if ([...(b.inbox || []), ...(b.turn?.events || [])].some((e) => String(e.key).startsWith(resumeKey))) continue;
+    if (inherited && !b.turn && !b.stall && !b.paused && !b.wait && !b.inbox.length) {
       setWait(engine.dir, b.issue, { on: "main-green", by: "engine", why: `CI is red only on checks main also fails (${listed.join(", ")})` }, engine.now());
       out.push({ issue: b.issue, pr: pr.number, head: pr.headRefOid, failed, parked: true });
       continue;
