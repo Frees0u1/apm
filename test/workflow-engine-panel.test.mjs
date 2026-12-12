@@ -478,6 +478,9 @@ test("runs: --rows pages the window's other runs, newest first, from a cursor (#
   const all = runRows(listRuns(dir), { since: null, before: null, limit: null, now: T0 });
   assert.equal(all.runs.length, 50);
   assert.ok(!all.runs.some((r) => r.run === "live1"), "a live run is the panel's, not a page row");
+  // A cursor that went live since the last page still pages on from its place.
+  startedRun(dir, "f60x", T0 - 60_500, "running");
+  assert.equal(runRows(listRuns(dir), { since: "24h", before: "f60x", limit: "50", now: T0 + 1000 }).runs[0].run, "f61");
   assert.throws(() => runRows(listRuns(dir), { since: "yesterday", before: null, limit: null, now: T0 }), /--since/);
   assert.throws(() => runRows(listRuns(dir), { since: null, before: "nope", limit: null, now: T0 }), /--before/);
   assert.throws(() => runRows(listRuns(dir), { since: null, before: null, limit: "0", now: T0 }), /--limit/);

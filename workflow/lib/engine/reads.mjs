@@ -33,12 +33,11 @@ export function runRows(runs, { since, before, limit, now }) {
   if (lower !== null && Number.isNaN(lower)) throw fail(`--since: not an ISO time or <n>h: ${since}`);
   const size = limit === null ? DEFAULT_PAGE : Number(limit);
   if (!Number.isInteger(size) || size < 1) throw fail(`--limit: not a positive integer: ${limit}`);
-  let list = runs.filter((r) => !isPinned(r) && (lower === null || Date.parse(r.times?.updated || r.times?.admitted) >= lower)).sort(newestFirst);
-  if (before !== null) {
-    const at = list.findIndex((r) => r.run === before);
-    if (at < 0) throw fail(`--before: no run ${before} in this list`);
-    list = list.slice(at + 1);
-  }
+  // The cursor is found among all runs: it may have become live or left the window since the previous page.
+  const sorted = [...runs].sort(newestFirst);
+  const from = before === null ? 0 : sorted.findIndex((r) => r.run === before) + 1;
+  if (before !== null && from === 0) throw fail(`--before: no run ${before}`);
+  const list = sorted.slice(from).filter((r) => !isPinned(r) && (lower === null || Date.parse(r.times?.updated || r.times?.admitted) >= lower));
   const page = list.slice(0, size);
   return { runs: page.map((r) => slimRun(r, null)), more: list.length - page.length, cursor: page.at(-1)?.run ?? null };
 }
