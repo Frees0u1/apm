@@ -326,6 +326,16 @@ test("a run recorded a minute ago keeps its old checkout folder and workspace ou
   assert.ok(kinds(w.find()).includes("folder:no-record"));
 });
 
+test("a run that ended, ran on and was cancelled keeps its grace from its last change, not its first end (review finding 1)", (t) => {
+  const w = world(t);
+  const target = endedRun(w, { state: "cancelled", agoMs: 60_000 });
+  const rec = runs.listRuns(w.dir)[0];
+  runs.transition(w.dir, rec.run, "cancelled", { times: { ended: new Date(NOW - 3_600_000).toISOString() } }, NOW - 60_000);
+  w.snapshot();
+  assert.deepEqual(kinds(w.find()), []);
+  assert.deepEqual(kinds(later(w, NOW + 2 * ORPHAN_GRACE_MS)), [`folder:${path.basename(target)}`]);
+});
+
 test("a failed run the engine keeps as revivable does not leave its checkout an orphan; an expired one does (AC-3)", (t) => {
   const w = world(t);
   const target = endedRun(w, { state: "failed", agoMs: 2 * 3_600_000 });

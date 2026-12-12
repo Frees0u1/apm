@@ -65,7 +65,9 @@ const issueOf = (prefix, branch) => (prefix ? issueFromBranch(prefix, branch) : 
 export function readClaims(dir, snap, now = Date.now()) {
   const all = listRuns(dir);
   const live = all.filter((r) => holdsCheckout(r, now));
-  const recent = all.filter((r) => !live.includes(r) && now - Date.parse(r.times?.recorded ?? r.times?.ended ?? r.times?.updated ?? "") < ORPHAN_GRACE_MS);
+  // `ended` is written once, so a run that ended, ran again and ended again keeps its first end: the latest stamp counts.
+  const endedAt = (r) => Math.max(...["recorded", "ended", "updated"].map((k) => Date.parse(r.times?.[k] ?? "")).filter(Number.isFinite), -Infinity);
+  const recent = all.filter((r) => !live.includes(r) && now - endedAt(r) < ORPHAN_GRACE_MS);
   const claims = {
     issues: new Set([...(snap?.issues || []).map((i) => i.number), ...live.map((r) => r.ref?.issue)].filter(Boolean)),
     branches: new Set((snap?.prs || []).map((p) => p.headRefName).filter(Boolean)),
