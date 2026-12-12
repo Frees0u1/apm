@@ -34,5 +34,7 @@ export default {
     credentialAuth: null,
     probe: null,
     unknownDetail: "CodeBuddy keeps live OAuth state in-session; not readable without an agent",
+    login: null,
+    loginHint: (name) => `open CodeBuddy and click Connect on "${name}" (no headless login)`,
   },
 };
