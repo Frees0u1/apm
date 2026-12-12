@@ -160,7 +160,7 @@ export function findingsText(rec) {
   const rows = findings(rec);
   const skipped = rec.slots.filter((s) => s.status === "skipped");
   return [
-    `The reviewers of PR #${rec.pr} reported on head ${String(rec.h0).slice(0, 12)} (${rec.slots.filter((s) => s.status === "returned").length} of ${rec.planned}${skipped.length ? `; ${skipped.length} skipped by ${skipped[0].by}` : ""}). Address every finding: fix it, or, only when its scenario is factually wrong, say why with evidence in the PR body. Their full reports are on the PR.`,
+    `The reviewers of PR #${rec.pr} reported on head ${[...new Set(rec.slots.filter((s) => s.status === "returned").map((s) => s.reviewed || rec.h0))].map((h) => String(h).slice(0, 12)).join(", ") || String(rec.h0).slice(0, 12)} (${rec.slots.filter((s) => s.status === "returned").length} of ${rec.planned}${skipped.length ? `; ${skipped.length} skipped by ${skipped[0].by}` : ""}). Address every finding: fix it, or, only when its scenario is factually wrong, say why with evidence in the PR body. Their full reports are on the PR.`,
     ...rows.map((f, k) => `${k + 1}. [${f.focus}] ${f.file}${f.line ? `:${f.line}` : ""}: ${f.scenario} Suggestion: ${f.suggestion}`),
   ].join("\n");
 }
@@ -222,7 +222,7 @@ export async function reviewStep(engine, snap, runs = listRuns(engine.dir)) {
         slot.run = run.run;
         const res = run.result;
         if (res && ["reported", "published", "recorded"].includes(run.state) && res.status === "reviewed") {
-          Object.assign(slot, { status: "returned", findings: res.findings || [], summary: res.summary });
+          Object.assign(slot, { status: "returned", findings: res.findings || [], summary: res.summary, reviewed: res.head ?? null });
           changed = true;
         } else if ((res && res.status === "failed" && ["reported", "published", "recorded"].includes(run.state)) || GONE.includes(run.state)) {
           slot.attempts += 1;

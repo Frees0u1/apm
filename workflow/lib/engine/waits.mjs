@@ -1,3 +1,5 @@
+// A planner, reviewer or verifier run may carry the same wait on the run record (runWaitStep): when it holds, that role
+// starts once more (a reviewer's slot goes back to pending) instead of the binding getting an event.
 // Waits (docs/workflow.md): an implementer binding that records a subscription `wait: { signal, target, since, by, why }`
 // gets no turn until it holds. Each tick checks every subscription against the snapshot; one that holds is cleared and the
 // bound session gets one resume event naming the signal and its target. A maintainer's event clears a subscription too
