@@ -2,6 +2,8 @@
 //   openAsk          route() calls it for a routed needs-user report of an implementer or planner: one maintainer-only
 //                    card per run, with the report's options (else Reply / Give up). The state the issue had before the
 //                    engine set Blocked (publisher.mjs) is kept on the card.
+//                    A verifier's needs-user opens its card on the PR (`pr-<n>`); merge.mjs opens one for a refused merge
+//                    of a PR outside APM (context.role "merge"). A PR card lives while the PR is open at its head.
 //   askStep          a tick step, after the drop step. For every answered card: post the `<!-- apm:decision -->`
 //                    comment, give the work up on `drop`, else lift the Blocked label the engine set (back to the prior
 //                    state) and wake the worker once. Each sub-step is recorded on the decision (markStep) when done,
@@ -13,14 +15,16 @@ import { pausedWork } from "../config/runtime.mjs";
 import { signalOpts } from "../status.mjs";
 import { allDecisions, dismissDecisions, markApplied, markStep, openDecisions, recommend, requestDecision } from "./decisions.mjs";
 import { requestDrop } from "./drop.mjs";
-import { mergerOf } from "./merge.mjs";
+import { enqueueJobs } from "./tick.mjs";
+import { editMerge, mergerOf } from "./merge.mjs";
 import { postEvent, readBinding } from "./implementers.mjs";
 import { readRun } from "./runs.mjs";
 import { appendEvent } from "./store.mjs";
 
 const REPLY = "reply";
 const DROP = "drop";
-const ASKERS = ["implementer", "planner"];
+const ASKERS = ["implementer", "planner", "verifier"];
+const RETRY = "retry";
 const ENGINE_BLOCKED = /<!--\s*apm:engine-blocked\s*-->/;
 const MANUAL_BLOCKED = /<!--\s*apm:blocked\s*-->/;
 const isAsk = (d) => d.kind === "ask";
@@ -37,22 +41,24 @@ export function openAsk(engine, run, res, now = engine.now()) {
   if (res.status !== "needs-user" || !ASKERS.includes(res.role)) return null;
   const issue = run.ref?.issue ?? res.issue ?? null;
   const pr = run.ref?.pr ?? res.pr ?? null;
-  if (!issue) return null;
+  // A verifier's card is on its PR (an outside-APM PR has no issue); the others' is on the issue.
+  const target = res.role === "verifier" ? (pr ? `pr-${pr}` : null) : issue ? `issue-${issue}` : null;
+  if (!target) return null;
   const options = res.options?.length
     ? res.options.map((o) => ({ id: o.id, label: o.label, effect: o.does }))
     : [
-      { id: REPLY, label: "Reply", needsNote: true, effect: "your answer (the note) is posted on the issue and the worker goes on with it" },
-      { id: DROP, label: "Give up", effect: "the work is given up: its runs stop, its PR closes and the issue goes back to Triage" },
+      { id: REPLY, label: "Reply", needsNote: true, effect: res.role === "verifier" ? "your answer (the note) is posted on the PR and the verifier runs again" : "your answer (the note) is posted on the issue and the worker goes on with it" },
+      { id: DROP, label: "Give up", effect: res.role === "verifier" ? "the PR is given up: its runs stop and it closes" : "the work is given up: its runs stop, its PR closes and the issue goes back to Triage" },
     ];
   // What the publisher recorded when it set Blocked for this report. When Blocked was already there (an earlier,
   // unanswered card is open for the issue), this card carries on that card's record: it supersedes it.
   const published = run.delivery?.published ?? {};
-  const earlier = openDecisions(engine.dir).find((d) => isAsk(d) && d.target === `issue-${issue}`)?.context ?? {};
+  const earlier = openDecisions(engine.dir).find((d) => isAsk(d) && d.target === target)?.context ?? {};
   const priorState = published.priorState ?? earlier.priorState ?? null;
   const engineBlocked = published.engineBlocked === true || earlier.engineBlocked === true;
   const { decision, created } = requestDecision(engine.dir, {
-    kind: "ask", key: `ask:${run.run}`, target: `issue-${issue}`, ref: { issue, pr }, run: run.run, maintainerOnly: true,
-    question: res.needs, options, context: { role: res.role, run: run.run, issue, pr, priorState, engineBlocked },
+    kind: "ask", key: `ask:${run.run}`, target, ref: { issue, pr }, run: run.run, maintainerOnly: true,
+    question: res.needs, options, context: { role: res.role, run: run.run, issue, pr, priorState, engineBlocked, head: res.head ?? null },
   }, now);
   if (created && res.recommend) recommend(engine.dir, decision.id, res.recommend, { why: `the ${res.role} recommends it`, by: res.role, now });
   return decision;
@@ -64,8 +70,14 @@ export function openAsk(engine, run, res, now = engine.now()) {
 export function settleAsks(engine, run, res, now = engine.now()) {
   if (res.status === "needs-user") return openAsk(engine, run, res, now);
   const issue = run.ref?.issue ?? res.issue ?? null;
-  if (!issue || !ASKERS.includes(res.role)) return null;
-  dismissDecisions(engine.dir, (d) => isAsk(d) && d.target === `issue-${issue}` && d.run !== run.run, "a newer report came on the issue", now);
+  const pr = run.ref?.pr ?? res.pr ?? null;
+  if (!ASKERS.includes(res.role)) return null;
+  // A verifier's new verdict settles the card on its PR (and only that: a verdict says nothing about an implementer's question).
+  const target = res.role === "verifier" ? (pr ? `pr-${pr}` : null) : issue ? `issue-${issue}` : null;
+  if (!target) return null;
+  // Only a pass or fail replaces a verifier's hold (a `failed` report is no verdict), and only its own cards (not a merge card).
+  if (res.role === "verifier" && !["pass", "fail"].includes(res.status)) return null;
+  dismissDecisions(engine.dir, (d) => isAsk(d) && d.target === target && d.run !== run.run && (res.role !== "verifier" || d.context?.role === "verifier"), "a newer report came on the issue", now);
   return null;
 }
 
@@ -89,9 +101,17 @@ export function dismissAsks(engine, snap, now = engine.now()) {
     const since = Date.parse(askedAt(engine, d));
     return items.some((i) => isSignalItem(i, opts) && Date.parse(i.at) > since);
   };
-  const closed = dismissDecisions(engine.dir, (d) => isAsk(d) && !snap.issues.some((i) => i.number === d.ref?.issue), "the issue closed", now);
-  const spoke = dismissDecisions(engine.dir, (d) => isAsk(d) && replied(d), "the maintainer replied on GitHub", now);
-  return [...closed, ...spoke];
+  const onPr = (d) => String(d.target).startsWith("pr-");
+  const closed = dismissDecisions(engine.dir, (d) => isAsk(d) && !onPr(d) && !snap.issues.some((i) => i.number === d.ref?.issue), "the issue closed", now);
+  // A card on a PR lives while the PR is open at the head it asked about. A plain comment does not answer it:
+  // nothing else would run the verifier again or retry the merge.
+  const prGone = dismissDecisions(engine.dir, (d) => {
+    if (!isAsk(d) || !onPr(d)) return false;
+    const pr = snap.prs.find((p) => p.number === d.ref?.pr);
+    return !pr || Boolean(d.context?.head && pr.headRefOid && pr.headRefOid !== d.context.head);
+  }, "the PR closed or its head moved", now);
+  const spoke = dismissDecisions(engine.dir, (d) => isAsk(d) && !onPr(d) && replied(d), "the maintainer replied on GitHub", now);
+  return [...closed, ...prGone, ...spoke];
 }
 
 const wording = (d, o) => {
@@ -129,34 +149,43 @@ export async function askStep(engine, snap) {
     const ctx = d.context ?? {};
     const issue = ctx.issue ?? d.ref?.issue ?? null;
     const pr = ctx.pr ?? d.ref?.pr ?? null;
+    const onPr = String(d.target).startsWith("pr-");
+    const where = onPr ? pr : issue;
     try {
       const gh = await mergerOf(engine);
       if (!done.has("comment")) {
         // A comment posted before a crash is found again, never posted twice.
-        const posted = gh.issueItems(issue).some((c) => (c.body || "").includes(`Maintainer decision ${d.id} `) && /^\s*<!--\s*apm:decision\s*-->/.test(c.body || ""));
-        if (!posted) gh.comment(issue, wording(d, o));
+        const posted = gh.issueItems(where).some((c) => (c.body || "").includes(`Maintainer decision ${d.id} `) && /^\s*<!--\s*apm:decision\s*-->/.test(c.body || ""));
+        if (!posted) gh.comment(where, wording(d, o));
         markStep(engine.dir, d.id, "comment", now);
       }
       if (o.id === DROP) {
         if (!done.has("drop")) {
-          requestDrop(engine.dir, { issue, pr, by: d.answer.by || "maintainer", decision: d.id, reason: d.answer.note || d.question }, now);
+          requestDrop(engine.dir, { issue: ctx.role === "verifier" ? null : issue, pr, by: d.answer.by || "maintainer", decision: d.id, reason: d.answer.note || d.question }, now);
           markStep(engine.dir, d.id, "drop", now);
         }
         markApplied(engine.dir, d.id, DROP, now);
         continue;
       }
+      if ((o.id === RETRY || o.id === REPLY) && ctx.role === "merge" && !done.has("retry")) {
+        // The refused record of this head goes: the next tick tries the merge again (a head that moved already cleared it).
+        editMerge(engine.dir, pr, (r) => (r?.state === "refused" && r.head === ctx.head ? null : r));
+        markStep(engine.dir, d.id, "retry", now);
+      }
       if (!done.has("unblock")) {
-        const i = gh.json("api", `repos/{owner}/{repo}/issues/${issue}`);
+        const i = gh.json("api", `repos/{owner}/{repo}/issues/${where}`);
         const blocked = (i?.labels || []).some((l) => (l.name ?? l) === "Blocked");
         const paused = pausedWork(engine.store ?? null).some((p) => p.issue === issue);
-        if (i?.state === "open" && blocked && !paused && engineBlocked(d, gh.issueItems(issue))) {
+        if (i?.state === "open" && blocked && !paused && engineBlocked(d, gh.issueItems(where))) {
           const prior = STATES.includes(ctx.priorState) && ctx.priorState !== "Blocked" ? ctx.priorState : null;
-          gh.setState(issue, STATES, prior ?? engine.config?.board?.unblockTo ?? "PendingPick");
+          gh.setState(where, STATES, prior ?? (onPr ? "PendingReview" : engine.config?.board?.unblockTo ?? "PendingPick"));
         }
         markStep(engine.dir, d.id, "unblock", now);
       }
       if (!done.has("wake")) {
-        if (readBinding(engine.dir, issue)) {
+        // Queued here, not returned: the job is on disk before the step is marked done (the queue keys it, so fill adds none twice).
+        if (ctx.role === "verifier") enqueueJobs(engine.dir, [{ role: "verifier", issue, pr, cause: `decision:${d.id}` }], now);
+        else if (ctx.role === "merge") { /* the answer is on the PR; nothing is woken */ } else if (readBinding(engine.dir, issue)) {
           postEvent(engine.dir, issue, { key: `decision:${d.id}`, kind: pr ? "revise" : "implement", source: "maintainer", pr, text: answerText(d, o) }, now);
         } else if (ctx.role === "planner") jobs.push({ role: "planner", issue, phase: "plan", cause: `decision:${d.id}` });
         markStep(engine.dir, d.id, "wake", now);
