@@ -152,6 +152,7 @@ export const panelSchema = z.object({
     rateLimitBackoff: z.object({ attempts: z.number(), until: z.string(), at: z.string().optional() }).nullable().optional(),
   }).passthrough().nullable(),
   stale: z.boolean().nullable(),
+  overseerMode: z.enum(["on", "recommend", "off"]).optional(),
   overseer: z.object({ id: z.string().nullable(), host: z.string().nullable(), since: z.string().nullable(), seen: z.string().nullable(), agentId: z.string().nullable(), online: z.boolean() }).nullable(),
   preflight: z.object({ at: z.string().nullable(), failed: z.array(z.object({ id: z.string(), level: z.string(), detail: z.string(), fix: z.string().nullable() })) }).nullable(),
   profile: z.object({ name: z.string().nullable(), overrides: z.number() }),
@@ -186,7 +187,7 @@ export type HostState = z.infer<typeof hostSchema>;
 // apm.engine.status: the header, providers and capacity. error: the panel could not be read (the CLI failed).
 export const engineStatusSchema = z.object({
   repo: z.string(), at: z.string(), host: hostSchema.nullable(), error: z.string().nullable(),
-  panel: panelSchema.pick({ health: true, stale: true, overseer: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, promotions: true, relays: true, narrative: true, watch: true, models: true }).nullable(),
+  panel: panelSchema.pick({ health: true, stale: true, overseerMode: true, overseer: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, promotions: true, relays: true, narrative: true, watch: true, models: true }).nullable(),
   pauses: z.array(runtimeEntrySchema),
   overrides: z.array(runtimeEntrySchema),
   openDecisions: z.number(),
@@ -253,7 +254,8 @@ export const untilText = (u: RuntimeEntry["until"], now: number) => (u == null ?
 export function engineHeader(s: EngineStatus, now: number): { state: EngineState; line: string } {
   const p = s.panel;
   const tick = p?.health?.lastTick ? `tick ${ago(p.health.lastTick, now)}` : null;
-  const overseer = p?.overseer ? (p.overseer.online ? "overseer idle" : `overseer seen ${ago(p.overseer.seen, now)}`) : "no overseer";
+  const mode = p?.overseerMode ?? "on";
+  const overseer = mode === "off" ? "overseer off" : p?.overseer ? (p.overseer.online ? "overseer idle" : `overseer seen ${ago(p.overseer.seen, now)}`) : "no overseer";
   if (!s.host?.checkout && !p?.health) return { state: "unset", line: s.error ?? "no APM engine for this repository on this host" };
   const failed = s.host?.error || p?.health?.error || s.error;
   if (!p?.health && !failed) return { state: "unset", line: "the engine has not ticked in this repository yet" };
@@ -290,7 +292,7 @@ export function engineHeader(s: EngineStatus, now: number): { state: EngineState
     const resumes = out.map((x) => (x.pause && typeof x.pause.until === "string" ? x.pause.until : x.status?.resetsAt)).filter((t): t is string => !!t).sort()[0];
     return { state: "quota", line: `quota: ${out.map(quotaText).join(", ")}${resumes ? ` · resumes ${clock(resumes, now)}` : ""}` };
   }
-  if (!p?.overseer?.online && s.openDecisions > 0) return { state: "overseer-missing", line: `no overseer agent · ${s.openDecisions} decision${s.openDecisions === 1 ? "" : "s"} wait` };
+  if (mode !== "off" && !p?.overseer?.online && s.openDecisions > 0) return { state: "overseer-missing", line: `no overseer agent · ${s.openDecisions} decision${s.openDecisions === 1 ? "" : "s"} wait` };
   return { state: "running", line: [tick, overseer, `${p?.attention ?? 0} need attention`].filter(Boolean).join(" · ") };
 }
 

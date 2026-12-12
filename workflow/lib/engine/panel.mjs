@@ -11,7 +11,7 @@ import { VERDICT_LABELS } from "../protocol.mjs";
 import { allParticipatingTargets, parseTarget } from "../providers.mjs";
 import { capacityFor } from "./admit.mjs";
 import { handoffTargets } from "./control.mjs";
-import { openDecisions } from "./decisions.mjs";
+import { openDecisions, overseerModeOf, showDecisions } from "./decisions.mjs";
 import { readMerges } from "./merge.mjs";
 import { readMergeQueue, recentMerges } from "./merge-queue.mjs";
 import { readStalls } from "./stalls.mjs";
@@ -125,7 +125,8 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
   const snap = readSnapshot(dir);
   const queued = readQueue(dir);
 
-  const decisions = openDecisions(dir).map((d) => ({
+  const overseerMode = overseerModeOf(config);
+  const decisions = showDecisions(openDecisions(dir), overseerMode).map((d) => ({
     id: d.id, kind: d.kind, question: d.question, facts: d.facts ?? null, options: d.options, ref: d.ref, run: d.run, at: d.at,
     agentId: d.run ? runs.find((r) => r.run === d.run)?.backend?.agentId ?? null : null,
     maintainerOnly: Boolean(d.maintainerOnly), recommendation: d.recommendation ?? null,
@@ -169,6 +170,7 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
     stale: health ? engineStale(health, now) : null,
     // The overseer the engine briefs (engine/overseer.mjs): the claiming session while its claim is fresh, else the
     // agent the engine created. online: either is there.
+    overseerMode,
     overseer: lock ? {
       id: lock.id ?? null, host: lock.host ?? null, since: lock.since ?? null, seen: lock.seen ?? null,
       agentId: (online ? online.paseoAgentId : null) || lock.agent?.agentId || null, online: Boolean(online || lock.agent?.agentId),

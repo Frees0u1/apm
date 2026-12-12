@@ -125,7 +125,7 @@ export const SCHEMA = obj({
   notify: list(str(), { scope: "policy", default: [] }),
   engine: obj({ intervalSeconds: int({ default: 30, min: 5 }) }, { scope: "policy" }),
   verifier: obj({ timeoutMinutes: num({ default: 20, min: 0, exclusiveMin: true }) }, { scope: "policy" }),
-  overseer: obj({ provider: str(), model: str(), effort: oneOf(EFFORT_LEVELS) }, { scope: "policy" }),
+  overseer: obj({ provider: str(), model: str(), effort: oneOf(EFFORT_LEVELS), mode: oneOf(["on", "recommend", "off"], { default: "on", doc: "on: the overseer answers; recommend: it may only recommend; off: no overseer agent is started or briefed and every decision is the maintainer's" }) }, { scope: "policy" }),
   permissions: obj(
     {
       rules: map(list(obj({ match: str({ min: 1 }), decision: oneOf(RULE_DECISIONS) }, { required: ["match", "decision"] }), { prepend: true }), { keys: RULE_ROLES, default: {}, doc: "ordered rules per role, first match wins; a later layer's rules come first and the kit's defaults last (workflow/spec/permissions.md)" }),

@@ -1313,7 +1313,7 @@ async function main() {
       // The engine's snapshot while it is fresh (engine/snapshot.mjs): one GraphQL read instead of a scan per item.
       const snap = freshSnapshot(dir, { repo: repoSlug(config.root) });
       const gh = snap ? snapshotGh(liveGh, snap) : liveGh;
-      const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(dir), paused: pausedWork(configStore(config.root)), decisions: engineDecisions.openDecisions(dir), waits: waitingBindings(dir) });
+      const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(dir), paused: pausedWork(configStore(config.root)), decisions: engineDecisions.showDecisions(engineDecisions.openDecisions(dir), engineDecisions.overseerModeOf(config)), waits: waitingBindings(dir), overseerMode: engineDecisions.overseerModeOf(config) });
       // Runs come from the run registry only (engine/runs.mjs): live runs, and runs lost, failed or ended without a
       // report. Pauses and holds come from the runtime layer; decisions from the engine.
       const runs = listEngineRuns(dir);
@@ -1323,7 +1323,7 @@ async function main() {
       const gates = runtimeGates(store);
       const { off, dispatchLine } = dispatchStatus(store, gates, live);
       const pauses = [...(dispatchLine ? [dispatchLine] : []), ...Object.entries(gates.paused.providers).map(([p, why]) => `${p}: ${why}`)];
-      const openDecisions = engineDecisions.openDecisions(dir);
+      const openDecisions = engineDecisions.showDecisions(engineDecisions.openDecisions(dir), engineDecisions.overseerModeOf(config));
       const promotions = recentPromotions(dir);
       const liveText = live.length ? `\n\nRuns:\n${live.map((r) => `  ${formatRun(r)}`).join("\n")}` : "";
       const runsText = attention.length ? `\n\nRuns needing attention:\n${attention.map((r) => `  ${formatRun(r)}`).join("\n")}` : "";
@@ -1418,10 +1418,10 @@ async function main() {
         const why = option("--why", null);
         if (!id || !choice || !why) fail("decide recommend <id> <option> --why <text>");
         try {
-          const d = engineDecisions.recommend(dir, id, choice, { why, by });
+          const d = engineDecisions.recommend(dir, id, choice, { why, by, overseerMode: fromAgent ? engineDecisions.configuredOverseerMode(() => ctx().config) : "on" });
           return console.log(`${d.id}: recommended ${d.recommendation.option}; ${d.maintainerOnly ? "the maintainer confirms it" : "answer it with apm-flow decide"}`);
         } catch (e) {
-          if (["NO_DECISION", "ANSWERED", "BAD_OPTION", "NO_WHY"].includes(e.code)) fail(e.message);
+          if (["NO_DECISION", "ANSWERED", "BAD_OPTION", "NO_WHY", "OVERSEER_OFF"].includes(e.code)) fail(e.message);
           throw e;
         }
       }
@@ -1442,10 +1442,10 @@ async function main() {
         }
       }
       try {
-        const d = engineDecisions.decide(dir, id, choice, { note, by, fromAgent, on: option("--on", null) });
+        const d = engineDecisions.decide(dir, id, choice, { note, by, fromAgent, on: option("--on", null), overseerMode: engineDecisions.configuredOverseerMode(() => ctx().config) });
         return console.log(`${d.id}: ${d.answer.option}${d.answer.on ? ` until ${d.answer.on.signal}${d.answer.on.target ? ` #${d.answer.on.target}` : ""}` : ""}${d.answer.note ? ` (${d.answer.note})` : ""}; the engine applies it on its next tick`);
       } catch (e) {
-        if (["NO_DECISION", "ANSWERED", "BAD_OPTION", "MAINTAINER_ONLY", "BAD_ON"].includes(e.code)) fail(e.message);
+        if (["NO_DECISION", "ANSWERED", "BAD_OPTION", "MAINTAINER_ONLY", "BAD_ON", "OVERSEER_OFF"].includes(e.code)) fail(e.message);
         throw e;
       }
     }
