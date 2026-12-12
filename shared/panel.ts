@@ -136,6 +136,13 @@ export const mergeQueueSchema = z.object({
 });
 export type MergeQueue = z.infer<typeof mergeQueueSchema>;
 
+// A job waiting in the engine's queue.json (panel `queued`): `reasons` is admission's refusal, empty until its first try.
+export const queuedJobSchema = z.object({
+  role: z.string().nullable(), phase: z.string().nullable().default(null), issue: z.number().nullable().default(null), pr: z.number().nullable().default(null),
+  attempt: z.number().default(1), at: z.string().nullable().default(null), reasons: z.array(z.string()).default([]), selfClearing: z.boolean().default(false),
+});
+export type QueuedJob = z.infer<typeof queuedJobSchema>;
+
 // `engine panel --json` (workflow/lib/engine/panel.mjs).
 export const panelSchema = z.object({
   at: z.string(),
@@ -160,6 +167,7 @@ export const panelSchema = z.object({
   capacity: z.array(z.object({ role: z.string(), active: z.number(), max: z.number() })),
   providers: z.array(providerSchema),
   queue: z.number(),
+  queued: z.array(queuedJobSchema).default([]),
   signals: z.number(),
   promotions: z.array(promotionSchema).default([]),
   relays: z.array(relaySchema).default([]),
@@ -187,7 +195,7 @@ export const engineStatusSchema = z.object({
 export type EngineStatus = z.infer<typeof engineStatusSchema>;
 export const inboxSchema = z.object({ repo: z.string(), decisions: z.array(decisionSchema), permissions: z.array(askSchema), noVerdict: panelSchema.shape.noVerdict, toApprove: panelSchema.shape.toApprove, mergeQueue: mergeQueueSchema.nullable().default(null), error: z.string().nullable() });
 export type Inbox = z.infer<typeof inboxSchema>;
-export const runsFeedSchema = z.object({ repo: z.string(), runs: z.array(runRowSchema), error: z.string().nullable() });
+export const runsFeedSchema = z.object({ repo: z.string(), runs: z.array(runRowSchema), queued: z.array(queuedJobSchema).default([]), error: z.string().nullable() });
 export const runtimeFeedSchema = z.object({ repo: z.string(), entries: z.array(runtimeEntrySchema), error: z.string().nullable() });
 
 // One link of a value's chain (`config --sources`, `config explain`): the layer and what qualifies it.

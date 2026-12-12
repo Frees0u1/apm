@@ -27,6 +27,16 @@ export { TABULAR };
 export const msg = (e: unknown) => errorText(e instanceof Error ? e.message : String(e));
 export const signedOut = (e: unknown) => msg(e).includes(GH_SIGNED_OUT);
 export const open = (url: string) => void openExternalUrl(url).catch(() => {});
+
+// A truncated list's "+n more" link to the full list on GitHub.
+export function MoreLink({ n, url }: { n: number; url: string }) {
+  const { c } = useUi();
+  return (
+    <Pressable accessibilityRole="link" onPress={() => open(url)} style={{ alignSelf: "flex-start" }}>
+      <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>+{n} more</Text>
+    </Pressable>
+  );
+}
 // react-native-web passes `hovered` to Pressable style functions; RN's types only declare `pressed`.
 export type PressState = { pressed: boolean; hovered?: boolean; focused?: boolean };
 

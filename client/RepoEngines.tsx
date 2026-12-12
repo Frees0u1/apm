@@ -14,7 +14,7 @@ function RepoEngineSub({ repo, onUpdate }: { repo: string; onUpdate(repo: string
   const snap = useRepoEngineSnapshot(repo);
   useEffect(() => {
     onUpdate(repo, snap);
-  }, [repo, snap.status, snap.inbox, snap.inboxError, snap.runs, snap.runtime, onUpdate]); // eslint-disable-line react-hooks/exhaustive-deps -- snap is a new object each render; its fields are listed
+  }, [repo, snap.status, snap.inbox, snap.inboxError, snap.runs, snap.queued, snap.runtime, onUpdate]); // eslint-disable-line react-hooks/exhaustive-deps -- snap is a new object each render; its fields are listed
   return null;
 }
 
