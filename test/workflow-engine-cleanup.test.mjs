@@ -9,7 +9,7 @@ import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { leftoversCheck } from "../workflow/lib/doctor.mjs";
 import { cleanClosedIssues, leftovers, safeToRemove } from "../workflow/lib/engine/cleanup.mjs";
-import { archiveAgents } from "../workflow/lib/engine/merge.mjs";
+import { archiveAgents, mergePr } from "../workflow/lib/engine/merge.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { allSignals } from "../workflow/lib/engine/signals.mjs";
 import { SNAPSHOT_VERSION, writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
@@ -189,7 +189,6 @@ test("a reopened issue starts over: its earlier clean-up record is dropped and t
   w.run(13, "implementer", { agentId: "i13", workspaceId: "ws-13" });
   assert.equal((await cleanClosedIssues(w.engine, w.snap())).length, 1);
   await cleanClosedIssues(w.engine, w.snap([13])); // reopened
-  git(w.root, "branch", "-q", "-D", `${PREFIX}13`);
   const wt2 = w.tree(13);
   assert.equal(wt2, wt);
   w.run(13, "implementer", { agentId: "i13b", workspaceId: "ws-13b" });
@@ -279,4 +278,73 @@ test("doctor leftovers: worktrees and unarchived agents of closed issues are lis
   assert.match(bad.detail, /i40/);
   writeSnapshot(w.dir, { v: SNAPSHOT_VERSION, at: new Date(NOW).toISOString(), issues: [{ number: 40 }], prs: [] });
   assert.equal(leftoversCheck(w.engine.config, w.dir, probe).ok, true, "an open issue is not a leftover");
+});
+
+// A gh layer for the engine's merge: it records nothing, GitHub says the PR is merged.
+const mergeGh = () => ({
+  gh: () => "",
+  json: (...args) => (args[0] === "api" ? { state: "open", body: "" } : null),
+  comment: () => {},
+  setState: () => {},
+  issueItems: () => [],
+});
+
+test("the merge pass cleans the issue in the same pass: agents, workspaces, worktree, local branch, one event", async (t) => {
+  const w = world(t);
+  const wt = w.tree(21);
+  fs.writeFileSync(path.join(wt, "f.txt"), "f");
+  git(wt, "add", ".");
+  git(wt, "commit", "-q", "-m", "work");
+  git(wt, "push", "-q", "origin", `${PREFIX}21`);
+  const head = git(wt, "rev-parse", "HEAD").trim();
+  // The squash merge deletes the remote branch: only the merged head makes the commit safe.
+  git(wt, "push", "-q", "origin", "--delete", `${PREFIX}21`);
+  git(w.root, "fetch", "-q", "--prune");
+  w.run(21, "implementer", { agentId: "i21", workspaceId: "ws-21" });
+  w.run(21, "verifier", { agentId: "v21", workspaceId: "ws-v21", archivedAt: "2026-12-12T09:00:00Z" });
+  w.engine.gh = null;
+  w.engine.mergedFacts = () => ({ merged: true, sha: "c".repeat(40), base: "main", files: [] });
+  await mergePr(w.engine, { number: 210, headRefName: `${PREFIX}21`, headRefOid: head, baseRefName: "main", isCrossRepository: false }, { gh: mergeGh() });
+  assert.equal(fs.existsSync(wt), false);
+  assert.doesNotMatch(git(w.root, "branch", "--list", `${PREFIX}21`), /issue-21/);
+  assert.deepEqual(w.archived, ["i21"]);
+  assert.deepEqual([...new Set(w.spaces)].sort(), ["ws-21", "ws-v21"]);
+  const events = readEvents(w.dir, { kind: "issue.cleaned" });
+  assert.equal(events.length, 1);
+  assert.deepEqual([events[0].issue, events[0].worktrees, events[0].branches], [21, [wt], [`${PREFIX}21`]]);
+  assert.equal(readEvents(w.dir, { kind: "merge.done" })[0].cleaned, true);
+  assert.deepEqual(await cleanClosedIssues(w.engine, w.snap()), [], "the sweep has nothing left to do");
+});
+
+test("the merge pass keeps what it cannot remove, names it on the board and in the merge leftovers; the sweep finishes it later", async (t) => {
+  const w = world(t, { gh: { closed: [22] } });
+  const wt = w.tree(22);
+  fs.writeFileSync(path.join(wt, "wip.txt"), "wip");
+  w.run(22, "implementer", { agentId: "i22", workspaceId: "ws-22" });
+  const head = git(wt, "rev-parse", "HEAD").trim();
+  const engine = { ...w.engine, gh: null, mergedFacts: () => ({ merged: true, sha: "c".repeat(40), base: "main", files: [] }) };
+  await mergePr(engine, { number: 220, headRefName: `${PREFIX}22`, headRefOid: head, baseRefName: "main", isCrossRepository: false }, { gh: mergeGh() });
+  assert.ok(fs.existsSync(wt));
+  assert.equal(readEvents(w.dir, { kind: "issue.cleaned" }).length, 0, "not done while something is left");
+  assert.match(readEvents(w.dir, { kind: "merge.done" })[0].leftovers.join(";"), /uncommitted changes/);
+  const sig = allSignals(w.dir).find((s) => s.key === "cleanup:issue-22");
+  assert.match(sig.text, /uncommitted changes/);
+  fs.rmSync(path.join(wt, "wip.txt"));
+  const out = await cleanClosedIssues(w.engine, w.snap());
+  assert.deepEqual(out.map((x) => x.issue), [22]);
+  assert.equal(fs.existsSync(wt), false);
+  assert.doesNotMatch(git(w.root, "branch", "--list", `${PREFIX}22`), /issue-22/);
+});
+
+test("a local branch with unpushed commits and no worktree is kept and named", async (t) => {
+  const w = world(t, { gh: { closed: [23] } });
+  const wt = w.tree(23);
+  fs.writeFileSync(path.join(wt, "a.txt"), "a");
+  git(wt, "add", ".");
+  git(wt, "commit", "-q", "-m", "local only");
+  git(w.root, "worktree", "remove", "--force", wt);
+  const out = await cleanClosedIssues(w.engine, w.snap());
+  assert.deepEqual(out, []);
+  assert.match(git(w.root, "branch", "--list", `${PREFIX}23`), /issue-23/);
+  assert.match(allSignals(w.dir).find((s) => s.key === "cleanup:issue-23").text, /branch agent\/issue-23/);
 });

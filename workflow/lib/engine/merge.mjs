@@ -34,6 +34,7 @@ import { closesOpenIssue, duplicateOf, prLink } from "./link.mjs";
 import { filedChildren } from "./publisher.mjs";
 import { ACTIVE_STATES, listRuns, ownsTarget, updateRun } from "./runs.mjs";
 import { enqueue } from "./signals.mjs";
+import { cleanMerged } from "./cleanup.mjs";
 import { CHECKS_GRACE_MS, ciState, isRateLimitError, readSnapshot } from "./snapshot.mjs";
 import { reviewGate } from "./reviews.mjs";
 import { clearStall, recordStall } from "./stalls.mjs";
@@ -310,13 +311,23 @@ async function cleanUp(engine, gh, rec, facts) {
     memory = collectMemory(engine, gh.issueItems(rec.pr));
   });
   let archived = [];
+  let retired = false;
   await step("archive agents", async () => {
     if (!rec.issue) return void (archived = await archiveAgents(engine, { pr: rec.pr }));
     const r = await retireBinding(engine, rec.issue, rec.pr, `PR #${rec.pr} merged`);
     archived = r.archived;
+    retired = r.retired;
     if (!r.retired && readBinding(engine.dir, rec.issue)) leftovers.push(`the implementer of #${rec.issue} is left for the engine host to archive (no agent backend here)`);
   });
-  return { leftovers, memory, archived };
+  // The rest of the issue's cleanup, in the same pass: its worktree and local branches (cleanup.mjs). What it cannot
+  // remove is a leftover here and a board signal there; the issue is not clean until it is resolved.
+  let cleaned = null;
+  await step("clean up the issue", async () => {
+    const r = await cleanMerged(engine, rec.issue, { head: rec.head, binding: retired });
+    cleaned = r.done;
+    for (const l of r.left) leftovers.push(`${l.what}: ${l.why}`);
+  });
+  return { leftovers, memory, archived, cleaned };
 }
 
 // Finishes a merge GitHub reports done (or may: the outcome of `merging` is checked): the cleanup, the event, the
@@ -340,9 +351,9 @@ async function finish(engine, gh, rec) {
     }
     editMerge(engine.dir, rec.pr, (r) => ({ ...(r ?? rec), state: "merged", facts }));
   }
-  const { leftovers, memory, archived } = await cleanUp(engine, gh, rec, facts);
+  const { leftovers, memory, archived, cleaned } = await cleanUp(engine, gh, rec, facts);
   recordMerged(engine, { pr: rec.pr, issue: rec.issue ?? null, facts });
-  appendEvent(engine.dir, { kind: "merge.done", pr: rec.pr, issue: rec.issue ?? null, sha: facts.sha, leftovers, memory, archived }, now);
+  appendEvent(engine.dir, { kind: "merge.done", pr: rec.pr, issue: rec.issue ?? null, sha: facts.sha, leftovers, memory, archived, cleaned: Boolean(cleaned) }, now);
   if (leftovers.length) enqueue(engine.dir, { key: `merge:pr-${rec.pr}:leftovers`, kind: "engine", text: `PR #${rec.pr} merged; cleanup left: ${leftovers.join("; ")}`, ref: { issue: rec.issue ?? null, pr: rec.pr } }, now);
   editMerge(engine.dir, rec.pr, () => null);
   return { pr: rec.pr, issue: rec.issue ?? null, state: "merged", sha: facts.sha, leftovers, archived };

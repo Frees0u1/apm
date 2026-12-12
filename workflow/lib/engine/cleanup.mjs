@@ -1,6 +1,10 @@
-// After close: the leftovers of a closed issue are cleaned. Its run agents and Paseo workspaces are archived and its
-// worktree folder is removed, but only when nothing would be lost. Archiving a workspace in Paseo does not delete the
-// git worktree, and planner, verifier and reviewer runs are archived when they report, so nothing else collects them.
+// The cleanup of a finished issue, a required step of finishing it. It runs in the merge pass, right after the engine
+// merged the issue's last PR (`cleanIssue` from merge.mjs), and as a sweep for an issue closed without a merge
+// (`cleanClosedIssues`, after the grace). It archives the issue's run agents and Paseo workspaces, removes its worktree
+// folder and deletes its local branches, but only when nothing would be lost. Archiving a workspace in Paseo does not
+// delete the git worktree, and planner, verifier and reviewer runs are archived when they report, so nothing else
+// collects them. What it cannot remove (local changes, unpushed commits, a failed archive) is a leftover: it is recorded
+// in `cleanup.json` and queued once as a board signal, and the issue is not done until it is resolved.
 // State lives in `cleanup.json` in the engine dir: { cleaned, goneAt, archived, kept } keyed by issue number.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -19,6 +23,7 @@ const MAX_READS = 10;
 const LEGACY_BRANCH = /^agent-issue-(\d+)$/;
 
 const defaultGit = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+const firstLine = (e) => String(e?.message || e).split("\n")[0];
 
 // GitHub's answer about issue `n`: { state: "open"|"closed", labels } or null (no number, no gh client, a read that
 // failed, or an answer about another repository: a transferred issue redirects to its new one).
@@ -34,8 +39,8 @@ export async function readIssue(engine, n) {
   }
 }
 
-// The issue worktrees of the repository (never the primary checkout): [{ path, branch, issue }], found by the branch
-// name `<branchPrefix><n>` or the legacy `agent-issue-<n>`.
+// The issue worktrees of the repository (never the primary checkout): [{ path, branch, issue, prunable }], found by the
+// branch name `<branchPrefix><n>` or the legacy `agent-issue-<n>`. `prunable`: git lists it as such, or its folder is gone.
 export function issueWorktrees(git, root, prefix) {
   let text = "";
   try {
@@ -56,29 +61,178 @@ export function issueWorktrees(git, root, prefix) {
   return out;
 }
 
-// Whether removing worktree `wt` loses nothing: no change in tracked or untracked-not-ignored files, and HEAD on a
-// remote ref or inside the head of a merged PR (a squash merge deletes the branch). `mergedHeads()` is read lazily.
-// Returns { ok, reason }.
-export function safeToRemove(git, wt, mergedHeads = () => []) {
+// The issue numbers of the local branches `<branchPrefix><n>` and `agent-issue-<n>`: a branch outlives its worktree.
+export function localBranchIssues(git, root, prefix) {
   try {
-    if (git(wt, "status", "--porcelain").trim()) return { ok: false, reason: "it has uncommitted changes" };
-    if (!git(wt, "rev-list", "HEAD", "--not", "--remotes").trim()) return { ok: true, reason: null };
+    return git(root, "for-each-ref", "--format=%(refname:short)", "refs/heads/").split("\n").map((b) => b.trim())
+      .map((b) => (prefix ? issueFromBranch(prefix, b) : null) ?? (LEGACY_BRANCH.test(b) ? Number(LEGACY_BRANCH.exec(b)[1]) : null)).filter(Boolean);
+  } catch (e) {
+    ignore("no branch list: nothing to clean", e);
+    return [];
+  }
+}
+
+// Whether removing what is at `cwd` loses nothing: (a worktree only: `worktree`) no change in tracked or
+// untracked-not-ignored files, and `rev` on a remote ref or inside the head of a merged PR (a squash merge deletes the
+// branch). `mergedHeads()` is read lazily. Returns { ok, reason }.
+export function safeToRemove(git, cwd, mergedHeads = () => [], { rev = "HEAD", worktree = true } = {}) {
+  try {
+    if (worktree && git(cwd, "status", "--porcelain").trim()) return { ok: false, reason: "it has uncommitted changes" };
+    if (!git(cwd, "rev-list", rev, "--not", "--remotes").trim()) return { ok: true, reason: null };
     for (const head of mergedHeads()) {
       try {
-        git(wt, "merge-base", "--is-ancestor", "HEAD", head);
+        git(cwd, "merge-base", "--is-ancestor", rev, head);
         return { ok: true, reason: null };
       } catch (e) {
-        ignore("HEAD is not inside this merged head", e);
+        ignore("rev is not inside this merged head", e);
       }
     }
     return { ok: false, reason: "it has commits on no remote branch and in no merged PR" };
   } catch (e) {
-    return { ok: false, reason: `its state could not be read (${String(e?.message || e).split("\n")[0]})` };
+    return { ok: false, reason: `its state could not be read (${firstLine(e)})` };
   }
 }
 
-// The closed-issue sweep, after `stopClosedWork` (which retires live runs and bindings first). Returns the issues
-// cleaned this tick: [{ issue, agents, workspaces, worktrees }].
+const readState = (dir) => ({ cleaned: {}, goneAt: {}, archived: {}, kept: {}, ...readJson(path.join(dir, FILE), {}) });
+
+// Cleans issue `n`: archives its agents and workspaces, removes its worktrees, deletes its local branches. `closed`:
+// the caller knows it is closed (the merge pass); otherwise a fresh read of GitHub must say closed and not Manual before
+// a worktree or branch goes. `heads`: merged PR heads already known (the merge pass). `binding`: the implementer
+// binding the caller just retired. `state`: the cleanup.json record, changed in place (the caller saves it).
+// Returns { done: the issue.cleaned record } or { done: null, left: [what remains] }; `left` is empty while the
+// cleanup only waits for GitHub's answer (the next tick asks again).
+export async function cleanIssue(engine, n, { state, trees = null, closed = false, heads = [], binding = false, confirm = null } = {}) {
+  const { config, dir } = engine;
+  const now = engine.now();
+  const git = engine.git ?? defaultGit;
+  const prefix = config?.branchPrefix || "";
+  const key = String(n);
+  const mine = (trees ?? issueWorktrees(git, config.root, prefix)).filter((t) => t.issue === n);
+  const left = [];
+  let waiting = false;
+
+  // 1. The agents not archived yet, and every workspace recorded on any of the issue's runs.
+  if (!state.archived[key]) {
+    const agents = await archiveAgents(engine, { issue: n });
+    const runsOf = listRuns(dir).filter((r) => r.ref?.issue === n);
+    for (const r of runsOf.filter((x) => !x.archived && !ownsTarget(x) && x.backend?.agentId)) left.push({ what: `agent ${r.backend.agentId} (run ${r.run})`, why: "it could not be archived" });
+    if (!left.length) state.archived[key] = { agents, workspaces: [...new Set(runsOf.map((r) => r.backend?.workspaceId).filter(Boolean))] };
+  }
+
+  // GitHub's word that the issue is closed and not Manual, read at most once per call; a known close needs none.
+  let said;
+  const closedOk = async () => {
+    if (closed) return true;
+    said ??= await (confirm ? confirm() : readIssue(engine, n));
+    return said?.state === "closed" && !hasManualLabel({ labels: said.labels });
+  };
+  const merged = new Map();
+  const mergedHeads = (branch) => () => {
+    if (!merged.has(branch)) {
+      let got = [];
+      try {
+        got = (engine.gh.json("pr", "list", "--state", "merged", "--head", branch, "--json", "headRefOid") || []).map((p) => p.headRefOid).filter(Boolean);
+      } catch (e) {
+        ignore("no merged PR heads: only a remote ref makes it safe", e);
+      }
+      merged.set(branch, [...heads, ...got]);
+    }
+    return merged.get(branch);
+  };
+  const keep = (what, why) => left.push({ what, why });
+
+  // 2. The worktrees.
+  const removedTrees = [];
+  for (const t of mine) {
+    // A folder deleted by hand has nothing to lose: only git's record of it is pruned.
+    if (t.prunable) {
+      try {
+        git(config.root, "worktree", "prune");
+        removedTrees.push(t.path);
+      } catch (e) {
+        ignore("a record that cannot be pruned stays listed; the next tick tries again", e);
+        waiting = true;
+      }
+      continue;
+    }
+    const verdict = safeToRemove(git, t.path, mergedHeads(t.branch));
+    if (!verdict.ok) {
+      keep(`worktree ${t.path}`, verdict.reason);
+      continue;
+    }
+    // A worktree goes only after a fresh answer that the issue is closed (and not Manual): it may have been reopened or
+    // taken over by the maintainer since it was kept. Without one the next tick asks again.
+    if (!(await closedOk())) {
+      waiting = true;
+      continue;
+    }
+    try {
+      git(config.root, "worktree", "remove", t.path);
+      git(config.root, "worktree", "prune");
+      removedTrees.push(t.path);
+    } catch (e) {
+      keep(`worktree ${t.path}`, `git could not remove it (${firstLine(e)})`);
+    }
+  }
+
+  // 3. The local branches, once no worktree holds them: `<branchPrefix><n>` and the dashed v2 name.
+  const removedBranches = [];
+  if (!waiting && !left.some((l) => l.what.startsWith("worktree"))) {
+    for (const branch of [...new Set([`${prefix}${n}`, `agent-issue-${n}`])]) {
+      try {
+        git(config.root, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`);
+      } catch {
+        continue; // no such branch
+      }
+      const verdict = safeToRemove(git, config.root, mergedHeads(branch), { rev: `refs/heads/${branch}`, worktree: false });
+      if (!verdict.ok) {
+        keep(`branch ${branch}`, verdict.reason);
+        continue;
+      }
+      if (!(await closedOk())) {
+        waiting = true;
+        continue;
+      }
+      try {
+        git(config.root, "branch", "-D", branch);
+        removedBranches.push(branch);
+      } catch (e) {
+        keep(`branch ${branch}`, `git could not delete it (${firstLine(e)})`);
+      }
+    }
+  }
+
+  // What is left stays on the board: one signal per distinct list, until the issue is clean.
+  const was = JSON.stringify(state.kept[key] ?? []);
+  if (left.length) {
+    state.kept[key] = left;
+    if (JSON.stringify(left) !== was) {
+      enqueue(dir, { key: `cleanup:issue-${n}`, kind: "engine", text: `#${n} is finished but its cleanup left: ${left.map((l) => `${l.what} (${l.why})`).join("; ")}. Resolve it by hand; the engine retries.`, ref: { issue: n } }, now);
+    }
+  } else if (!waiting) delete state.kept[key];
+  if (left.length || waiting || !state.archived[key]) return { done: null, left };
+
+  const done = { issue: n, agents: state.archived[key].agents, workspaces: state.archived[key].workspaces, worktrees: removedTrees, branches: removedBranches, binding };
+  delete state.goneAt[key];
+  state.cleaned[key] = new Date(now).toISOString();
+  appendEvent(dir, { kind: "issue.cleaned", ...done }, now);
+  return { done, left };
+}
+
+// The cleanup of an issue the engine just merged and closed, in the same pass (merge.mjs): known closed, with the
+// merged head. A fresh close starts a fresh record. Returns { done, left } as cleanIssue; a leftover is also in the
+// merge's own leftovers. Only on the engine host (`engine.cleanup`).
+export async function cleanMerged(engine, n, { head, binding = false } = {}) {
+  if (!engine.cleanup || !n) return { done: null, left: [] };
+  const state = readState(engine.dir);
+  for (const k of ["cleaned", "archived", "kept", "goneAt"]) delete state[k][String(n)];
+  const out = await cleanIssue(engine, n, { state, closed: true, heads: head ? [head] : [], binding });
+  writeJson(path.join(engine.dir, FILE), state);
+  return out;
+}
+
+// The sweep for an issue closed without a merge (by the maintainer, or `drop`), after `stopClosedWork` (which retires
+// live runs and bindings first). Returns the issues cleaned this tick.
 export async function cleanClosedIssues(engine, snap) {
   if (!snap) return [];
   const { config, dir } = engine;
@@ -86,10 +240,10 @@ export async function cleanClosedIssues(engine, snap) {
   const git = engine.git ?? defaultGit;
   const prefix = config?.branchPrefix || "";
   const file = path.join(dir, FILE);
-  const state = { cleaned: {}, goneAt: {}, archived: {}, kept: {}, ...readJson(file, {}) };
+  const state = readState(dir);
   const runsList = listRuns(dir);
   const trees = issueWorktrees(git, config.root, prefix);
-  const candidates = new Set([...runsList.map((r) => r.ref?.issue), ...listBindings(dir).map((b) => b.issue), ...trees.map((t) => t.issue)].filter(Boolean));
+  const candidates = new Set([...runsList.map((r) => r.ref?.issue), ...listBindings(dir).map((b) => b.issue), ...trees.map((t) => t.issue), ...localBranchIssues(git, config.root, prefix)].filter(Boolean));
   const open = new Set((snap.issues || []).map((i) => i.number));
   const gates = runtimeGates(engine.store ?? null);
   // A dispatch-wide pause, or runtime state that cannot be read, stops the sweep as it stops the merge step.
@@ -97,7 +251,6 @@ export async function cleanClosedIssues(engine, snap) {
   const out = [];
   let dirty = false;
   let reads = 0;
-  const save = () => dirty && writeJson(file, state);
 
   for (const n of [...candidates].sort((a, b) => a - b)) {
     const key = String(n);
@@ -122,10 +275,6 @@ export async function cleanClosedIssues(engine, snap) {
       reads += 1;
       return (facts = await readIssue(engine, n));
     };
-    const closedByGitHub = async () => {
-      const f = await confirm();
-      return f?.state === "closed" && !hasManualLabel({ labels: f.labels });
-    };
 
     // Closure before anything is archived: GitHub says closed, or the issue stayed gone from the snapshot for the grace.
     if (!state.archived[key]) {
@@ -142,84 +291,21 @@ export async function cleanClosedIssues(engine, snap) {
         if (at - Date.parse(state.goneAt[key]) < 2 * 60_000) continue;
       }
     }
-
-    // 1. Archive the issue's agents and every workspace recorded on its runs (also those of runs archived earlier).
-    if (!state.archived[key]) {
-      const agents = await archiveAgents(engine, { issue: n });
-      const workspaces = [...new Set(runsList.filter((r) => r.ref?.issue === n).map((r) => r.backend?.workspaceId).filter(Boolean))];
-      state.archived[key] = { agents, workspaces };
-      dirty = true;
-    }
-    // 2. Remove the worktree when nothing would be lost.
-    const removed = [];
-    let waiting = false;
-    for (const t of trees.filter((x) => x.issue === n)) {
-      // A folder deleted by hand has nothing to lose: only git's record of it is pruned.
-      if (t.prunable) {
-        try {
-          git(config.root, "worktree", "prune");
-          removed.push(t.path);
-        } catch (e) {
-          ignore("a record that cannot be pruned stays listed; the next tick tries again", e);
-          waiting = true;
-        }
-        continue;
-      }
-      let merged = null;
-      const mergedHeads = () => {
-        if (merged) return merged;
-        try {
-          merged = (engine.gh.json("pr", "list", "--state", "merged", "--head", t.branch, "--json", "headRefOid") || []).map((p) => p.headRefOid).filter(Boolean);
-        } catch (e) {
-          ignore("no merged PR heads: only a remote ref makes the worktree safe", e);
-          merged = [];
-        }
-        return merged;
-      };
-      const verdict = safeToRemove(git, t.path, mergedHeads);
-      if (!verdict.ok) {
-        if (state.kept[key]?.reason !== verdict.reason) {
-          state.kept[key] = { path: t.path, reason: verdict.reason };
-          dirty = true;
-          enqueue(dir, { key: `cleanup:issue-${n}`, kind: "engine", text: `#${n} is closed but its worktree ${t.path} is kept: ${verdict.reason}. Review it by hand, then remove it.`, ref: { issue: n } }, now);
-        }
-        continue;
-      }
-      // Only a fresh answer that the issue is closed (and not Manual) lets a worktree go: it may have been reopened
-      // or taken over by the maintainer since it was kept. Without one the next tick asks again.
-      if (!(await closedByGitHub())) {
-        waiting = true;
-        continue;
-      }
-      try {
-        git(config.root, "worktree", "remove", t.path);
-        git(config.root, "worktree", "prune");
-        removed.push(t.path);
-      } catch (e) {
-        const reason = `git could not remove it (${String(e?.message || e).split("\n")[0]})`;
-        if (state.kept[key]?.reason !== reason) {
-          state.kept[key] = { path: t.path, reason };
-          dirty = true;
-          enqueue(dir, { key: `cleanup:issue-${n}`, kind: "engine", text: `#${n} is closed but its worktree ${t.path} is kept: ${reason}.`, ref: { issue: n } }, now);
-        }
-      }
-    }
-    if (waiting || trees.some((t) => t.issue === n && !removed.includes(t.path))) continue;
-    const done = { issue: n, agents: state.archived[key].agents, workspaces: state.archived[key].workspaces, worktrees: removed };
-    delete state.kept[key];
-    delete state.goneAt[key];
-    state.cleaned[key] = new Date(now).toISOString();
+    const r = await cleanIssue(engine, n, { state, trees, confirm });
     dirty = true;
-    appendEvent(dir, { kind: "issue.cleaned", ...done }, now);
-    out.push(done);
+    if (r.done) out.push(r.done);
   }
-  save();
+  if (dirty) writeJson(file, state);
   return out;
 }
 
-// What doctor lists: worktrees and unarchived run agents of issues that are no longer open (per the cached snapshot).
-export function leftovers({ worktrees = [], runs = [], openIssues = new Set() }) {
+// What doctor lists: worktrees and unarchived run agents of issues that are no longer open (per the cached snapshot),
+// and what a finished issue's cleanup left (`kept` of cleanup.json).
+export function leftovers({ worktrees = [], runs = [], openIssues = new Set(), kept = {} }) {
   const trees = worktrees.filter((t) => !openIssues.has(t.issue));
   const agents = runs.filter((r) => r.ref?.issue && !openIssues.has(r.ref.issue) && !r.archived && r.backend?.agentId);
-  return { trees, agents };
+  const left = Object.entries(kept).filter(([n]) => !openIssues.has(Number(n))).flatMap(([n, items]) => (Array.isArray(items) ? items : []).map((l) => ({ issue: Number(n), ...l })));
+  return { trees, agents, left };
 }
+
+export const readKept = (dir) => readState(dir).kept;

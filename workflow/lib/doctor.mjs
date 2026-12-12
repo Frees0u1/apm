@@ -19,7 +19,7 @@ import { installed, readableProblem, VERSION } from "./skills.mjs";
 import { quotaSettingsFor, readUsage, usageFor } from "./engine/quota.mjs";
 import { ConfigStore } from "./config/store.mjs";
 import { ACTIVE_STATES, listRuns } from "./engine/runs.mjs";
-import { issueWorktrees, leftovers } from "./engine/cleanup.mjs";
+import { issueWorktrees, leftovers, readKept } from "./engine/cleanup.mjs";
 import { readSnapshot } from "./engine/snapshot.mjs";
 import { patternFor } from "./broker.mjs";
 import { explain } from "./explain.mjs";
@@ -359,14 +359,16 @@ export function leftoversCheck(config, dir, p) {
     if (!r.ok) throw new Error(r.out);
     return r.out;
   };
-  const { trees, agents } = leftovers({
+  const { trees, agents, left } = leftovers({
     worktrees: issueWorktrees(git, config.root, config.branchPrefix),
     runs: listRuns(dir),
     openIssues: new Set((snap.issues || []).map((i) => i.number)),
+    kept: readKept(dir),
   });
-  if (!trees.length && !agents.length) return check("leftovers", true, "no worktree or agent of a closed issue is left");
+  if (!trees.length && !agents.length && !left.length) return check("leftovers", true, "no worktree, branch or agent of a closed issue is left");
   const detail = [
-    ...trees.map((t) => `worktree ${t.path} (#${t.issue})`),
+    ...left.map((l) => `#${l.issue}: ${l.what} (${l.why})`),
+    ...trees.filter((t) => !left.some((l) => l.what === `worktree ${t.path}`)).map((t) => `worktree ${t.path} (#${t.issue})`),
     ...agents.map((r) => `agent ${r.backend.agentId} (#${r.ref.issue}, run ${r.run})`),
   ].slice(0, 6).join("; ");
   return check("leftovers", false, detail, "the engine host removes clean ones after the issue closed; review a dirty or unpushed worktree by hand, then `git worktree remove` it", "warn");
