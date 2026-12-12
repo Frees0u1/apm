@@ -178,31 +178,87 @@ test("orphan workspaces are archived, a project whose folder is gone is deleted,
   const w = world(t);
   const dirty = w.tree(8);
   w.dirty(dirty);
+  const clean = w.tree(9);
   const gone = path.join(checkoutsDir(w.dir), "gone-run");
   const stranger = path.join(w.root, ".worktrees", "hand-made");
   fs.mkdirSync(stranger, { recursive: true });
   const old = new Date(NOW - 86_400_000).toISOString();
+  // Paseo names the id `workspaceId` / `projectId` in its listings.
   w.lists.workspaces = [
-    { id: "ws-dead", directory: gone, createdAt: old },
-    { id: "ws-dirty", directory: dirty, createdAt: old },
+    { workspaceId: "ws-dead", directory: gone, createdAt: old },
+    { workspaceId: "ws-dirty", directory: dirty, createdAt: old },
+    { workspaceId: "ws-clean", directory: clean, createdAt: old },
     { id: "ws-elsewhere", directory: path.join(w.tmp, "not-apm"), createdAt: old },
     { id: "ws-hand", directory: stranger, createdAt: old },
   ];
   w.lists.projects = [
-    { id: "p-dead", path: gone, createdAt: old },
-    { id: "p-dirty", path: dirty, createdAt: old },
-    { id: "p-root", path: w.root, createdAt: old },
+    { projectId: "p-dead", path: gone, createdAt: old },
+    { projectId: "p-dirty", path: dirty, createdAt: old },
+    { projectId: "p-root", path: w.root, createdAt: old },
   ];
   w.snapshot();
   const found = w.find();
-  assert.ok(kinds(found).includes("workspace:ws-dead") && kinds(found).includes("workspace:ws-dirty") && kinds(found).includes("project:p-dead"));
-  assert.ok(!kinds(found).some((k) => k.includes("ws-elsewhere") || k.includes("p-root")));
+  assert.ok(["workspace:ws-dead", "workspace:ws-dirty", "workspace:ws-clean", "project:p-dead"].every((k) => kinds(found).includes(k)));
+  assert.ok(!kinds(found).some((k) => k.includes("ws-elsewhere") || k.includes("p-root") || k.includes("undefined")));
   assert.deepEqual(found.notApm.map((n) => n.path), [stranger]);
   const out = w.remove(found);
-  assert.ok(w.calls.includes("workspace archive ws-dead") && w.calls.includes("workspace archive ws-dirty"));
+  // A workspace is archived only once its folder is gone: over a kept worktree it stays.
+  assert.ok(w.calls.includes("workspace archive ws-dead") && w.calls.includes("workspace archive ws-clean"));
+  assert.ok(!w.calls.includes("workspace archive ws-dirty"));
+  assert.match(out.kept.find((k) => k.item.workspaceId === "ws-dirty").why, /folder still exists/);
   assert.ok(w.calls.includes("project delete p-dead"));
   assert.ok(!w.calls.includes("project delete p-dirty"));
   assert.match(out.kept.find((k) => k.item.projectId === "p-dirty").why, /folder still exists/);
+});
+
+test("a request folder is claimed by an agent whose cwd is printed as ~/..., and a busy agent is never archived without --force", (t) => {
+  const w = world(t, { reqAgents: [{ id: "req1", labels: { "apm.request": REPO }, cwd: "" }] });
+  const req = path.join(w.requests, "drafting");
+  fs.mkdirSync(req);
+  w.lists.reqAgents[0].cwd = `~/${path.relative(os.homedir(), req)}`;
+  const old = new Date(NOW - 86_400_000).toISOString();
+  w.lists.agents = ["initializing", "idle"].map((status) => ({ id: `a-${status}`, status, labels: { "apm.run": `r-${status}`, "apm.issue": "7" }, createdAt: old, ...(status === "idle" ? { activeTurn: { id: 1 } } : {}) }));
+  w.snapshot();
+  const found = w.find();
+  assert.deepEqual(kinds(found), ["agent:a-idle", "agent:a-initializing"]);
+  const out = w.remove(found);
+  assert.equal(out.removed.length, 0);
+  assert.ok(!w.calls.some((c) => c.startsWith("archive")));
+  assert.ok(fs.existsSync(req));
+});
+
+test("a maintainer's worktree beside the checkout does not make the shared parent APM's; removing a gone worktree prunes nothing else", (t) => {
+  const w = world(t);
+  const sibling = path.join(w.tmp, "apm-580");
+  git(w.root, "worktree", "add", "-q", "-b", `${PREFIX}580`, sibling, "main");
+  const otherRepoDir = path.join(w.tmp, "other-repo");
+  const old = new Date(NOW - 86_400_000).toISOString();
+  w.lists.projects = [{ projectId: "p-other", path: otherRepoDir, createdAt: old }];
+  // A not-APM worktree whose folder is gone must keep its admin entry.
+  const away = path.join(w.tmp, "away");
+  git(w.root, "worktree", "add", "-q", "-b", "feature/away", away, "main");
+  fs.rmSync(away, { recursive: true });
+  w.snapshot();
+  const found = w.find();
+  assert.ok(!kinds(found).some((k) => k.includes("p-other")));
+  const wtGone = w.tree(14);
+  fs.rmSync(wtGone, { recursive: true });
+  w.remove(w.find());
+  assert.match(git(w.root, "worktree", "list", "--porcelain"), /feature\/away/);
+  assert.doesNotMatch(git(w.root, "worktree", "list", "--porcelain"), /issue-14/);
+});
+
+test("a snapshot older than the bound is not trusted: nothing is listed or removed", (t) => {
+  const w = world(t);
+  const wt = w.tree(7);
+  w.snapshot();
+  const late = NOW + 11 * 60_000;
+  assert.equal(findOrphans({ config: w.config, dir: w.dir, run: w.run, now: late, repo: REPO, requests: w.requests }), null);
+  const out = cleanupOrphans({ config: w.config, dir: w.dir, run: w.run, now: late, repo: REPO, requests: w.requests });
+  assert.equal(out.code, 2);
+  assert.match(out.text, /too old/);
+  assert.ok(fs.existsSync(wt));
+  assert.match(orphansCheck(w.config, w.dir, w.run, { now: late, repo: REPO, requests: w.requests }).detail, /not checked: .*too old/);
 });
 
 test("the check runs in the preflight, so its warning reaches the panel's failed list (AC-6)", async (t) => {
@@ -230,7 +286,7 @@ test("an item that became claimed between listing and removal is skipped (AC-7)"
 
 test("cleanupOrphans reports what it removed and kept, and exits 1 when it kept something; null without a snapshot", (t) => {
   const w = world(t);
-  assert.equal(cleanupOrphans({ config: w.config, dir: w.dir, run: w.run, now: NOW, repo: REPO, requests: w.requests }), null);
+  assert.equal(cleanupOrphans({ config: w.config, dir: w.dir, run: w.run, now: NOW, repo: REPO, requests: w.requests }).code, 2);
   w.dirty(w.tree(8));
   w.snapshot();
   const out = cleanupOrphans({ config: w.config, dir: w.dir, run: w.run, now: NOW, repo: REPO, requests: w.requests });

@@ -15,11 +15,12 @@ import { ignore } from "../../shared/ignore.mjs";
 import { checkoutDir, checkoutsDir } from "./engine/checkouts.mjs";
 import { readKept, safeToRemove } from "./engine/cleanup.mjs";
 import { isTerminal, listRuns } from "./engine/runs.mjs";
-import { readSnapshot } from "./engine/snapshot.mjs";
+import { readSnapshot, snapshotAge } from "./engine/snapshot.mjs";
 import { issueFromBranch } from "./protocol.mjs";
 import { repoSlug } from "./state.mjs";
 
 export const ORPHAN_GRACE_MS = 10 * 60_000;
+const SNAPSHOT_MAX_AGE_MS = 10 * 60_000;
 const LEGACY = /^agent-issue-(\d+)$/;
 const inside = (p, root) => p === root || p.startsWith(root + path.sep);
 const firstLine = (e) => String(e?.message || e).split("\n")[0];
@@ -40,15 +41,21 @@ function listing(run, args, keys) {
 }
 
 // The real path, also for a path that is gone: its nearest existing parent is resolved (macOS /var -> /private/var).
+// The Paseo CLI prints folders under the home as `~/...`.
+const expand = (p) => (p === "~" || p.startsWith("~/") ? path.join(os.homedir(), p.slice(1)) : p);
 const real = (p) => {
+  const abs = path.resolve(expand(p));
   try {
-    return fs.realpathSync(p);
+    return fs.realpathSync(abs);
   } catch {
-    const abs = path.resolve(p);
     return abs === path.dirname(abs) ? abs : path.join(real(path.dirname(abs)), path.basename(abs));
   }
 };
-const dirOf = (o) => o?.workspaceDirectory ?? o?.directory ?? o?.path ?? o?.cwd ?? o?.rootPath ?? o?.root ?? null;
+const dirOf = (o) => {
+  const d = o?.workspaceDirectory ?? o?.directory ?? o?.path ?? o?.cwd ?? o?.rootPath ?? o?.root ?? null;
+  return d && expand(d);
+};
+const busy = (a) => Boolean(a.activeTurn) || ["running", "initializing"].includes(a.status) || a.pendingPermissions > 0;
 const issueOf = (prefix, branch) => (prefix ? issueFromBranch(prefix, branch) : null) ?? (LEGACY.test(branch) ? Number(LEGACY.exec(branch)[1]) : null);
 
 // What owns things right now, read from the engine's files: { issues, branches, runs, agentIds, workspaceIds, paths }.
@@ -84,10 +91,19 @@ const mtime = (p) => {
   }
 };
 
-// { orphans, notApm, kept, claims, unavailable }, or null without an engine snapshot (nothing is known about open issues).
-export function findOrphans({ config, dir, run, now = Date.now(), repo = repoSlug(config.root), requests = requestsDir() }) {
+// Why the engine's snapshot cannot say which issues are open (none, or too old: an issue opened since would look closed),
+// or null when it can.
+export function snapshotProblem(dir, now = Date.now()) {
   const snap = readSnapshot(dir);
-  if (!snap) return null;
+  if (!snap) return "no engine snapshot to tell which issues are open; start the engine first";
+  const age = snapshotAge(snap, now);
+  return age > SNAPSHOT_MAX_AGE_MS ? `the engine snapshot is ${Math.floor(age / 60_000)} minutes old, too old to tell which issues are open; start the engine (or its host) and try again` : null;
+}
+
+// { orphans, notApm, kept, claims, unavailable }, or null without a usable engine snapshot (see snapshotProblem).
+export function findOrphans({ config, dir, run, now = Date.now(), repo = repoSlug(config.root), requests = requestsDir() }) {
+  if (snapshotProblem(dir, now)) return null;
+  const snap = readSnapshot(dir);
   const root = real(config.root);
   const prefix = config.branchPrefix || "";
   const claims = readClaims(dir, snap);
@@ -121,7 +137,8 @@ export function findOrphans({ config, dir, run, now = Date.now(), repo = repoSlu
       notApm.push({ kind: "worktree", path: wt, branch, why: "not on an APM branch and not a run checkout" });
       continue;
     }
-    if (issue != null) apmParents.add(path.dirname(p));
+    // A maintainer's worktree next to the checkout must not make the shared parent folder APM's.
+    if (issue != null && !inside(root, path.dirname(p))) apmParents.add(path.dirname(p));
     const item = { kind: "worktree", path: wt, branch, issue, prunable: gone, ...(gone ? {} : { sizeKb: sizeKb(run, wt) }) };
     const claimed = isClaimed({ issue, branch, path: wt }, claims);
     known.set(p, !claimed);
@@ -175,7 +192,7 @@ export function findOrphans({ config, dir, run, now = Date.now(), repo = repoSlu
     const l = a.labels ?? {};
     if (!l["apm.run"] && !l["apm.issue"]) continue;
     const issue = l["apm.issue"] ? Number(l["apm.issue"]) : null;
-    const item = { kind: "agent", agentId: a.id, run: l["apm.run"] ?? null, issue, path: null, title: a.title ?? null, running: a.status === "running" };
+    const item = { kind: "agent", agentId: a.id, run: l["apm.run"] ?? null, issue, path: null, title: a.title ?? null, running: busy(a) };
     const claimed = isClaimed(item, claims);
     add(item, claimed, Date.parse(a.createdAt) || null);
   }
@@ -193,13 +210,14 @@ export function findOrphans({ config, dir, run, now = Date.now(), repo = repoSlu
       const p = real(wp);
       if (!scoped(p)) continue;
       const exists = fs.existsSync(wp);
-      const item = { kind, [`${kind}Id`]: w.id, path: wp, ...(kind === "workspace" ? { workspaceId: w.id } : {}), title: w.name ?? w.title ?? null, exists };
+      const id = w[`${kind}Id`] ?? w.id;
+      const item = { kind, [`${kind}Id`]: id, path: wp, title: w.name ?? w.title ?? null, exists };
       if (!known.has(p) && exists) {
         notApm.push({ ...item, why: "its folder is under APM's roots but no APM item" });
         continue;
       }
       // A workspace of a live run is claimed by id; over an orphaned folder or a gone folder it is an orphan.
-      const claimed = isClaimed({ workspaceId: kind === "workspace" ? w.id : null, path: wp }, claims) || (exists && known.get(p) === false);
+      const claimed = isClaimed({ workspaceId: kind === "workspace" ? id : null, path: wp }, claims) || (exists && known.get(p) === false);
       add(item, claimed, (Date.parse(w.createdAt) || mtime(wp)) ?? 0);
     }
   };
@@ -221,11 +239,12 @@ export function describeOrphan(o) {
   return `${what}${path_}${bits.length ? ` (${bits.join(", ")})` : ""}`;
 }
 
-// `apm-flow cleanup --orphans`: find, remove, report. { text, code } (code 1 when something was kept), or null without
-// an engine snapshot.
+// `apm-flow cleanup --orphans`: find, remove, report. { text, code }: code 1 when something was kept, 2 when there is no
+// usable engine snapshot (nothing is removed then).
 export function cleanupOrphans({ config, dir, run, force = false, json = false, ...rest }) {
+  const problem = snapshotProblem(dir, rest.now);
+  if (problem) return { code: 2, text: `apm-flow cleanup --orphans: ${problem}` };
   const found = findOrphans({ config, dir, run, ...rest });
-  if (!found) return null;
   const out = removeOrphans(found, { run, config, dir, force, claims: () => readClaims(dir, readSnapshot(dir)), requests: found.requests });
   const code = out.kept.length ? 1 : 0;
   if (json) return { code, text: JSON.stringify({ removed: out.removed, kept: out.kept, notApm: found.notApm, unavailable: found.unavailable }, null, 2) };
@@ -238,7 +257,7 @@ export function cleanupOrphans({ config, dir, run, force = false, json = false, 
   return { code, text: out.removed.length || out.kept.length ? lines.join("\n") : ["nothing to clean", ...lines].join("\n") };
 }
 
-const ORDER =["agent", "workspace", "worktree", "branch", "folder", "request", "project"];
+const ORDER = ["agent", "worktree", "branch", "folder", "request", "workspace", "project"];
 
 // Removes what `findOrphans` found. `claims()` re-reads the engine's files; an item that became claimed is skipped.
 // Returns { removed, kept: [{ item, why }] }. Never touches `notApm`.
@@ -268,20 +287,22 @@ export function removeOrphans(found, { run, claims, config, dir, force = false }
         const r = run("paseo", ["archive", item.agentId]);
         if (!r.ok) throw new Error(r.out);
       } else if (item.kind === "workspace") {
+        // After the worktrees: Paseo may delete the folder with the workspace, so archive only once git or we removed it.
+        if (fs.existsSync(item.path)) {
+          keep(item, "its folder still exists");
+          continue;
+        }
         const r = run("paseo", ["workspace", "archive", item.workspaceId]);
         if (!r.ok) throw new Error(r.out);
       } else if (item.kind === "worktree") {
-        if (item.prunable) {
-          git(config.root, "worktree", "prune");
-        } else {
-          const v = safeToRemove(git, item.path);
-          if (!v.ok && !force) {
-            keep(item, v.reason);
-            continue;
-          }
-          git(config.root, "worktree", "remove", ...(force ? ["--force"] : []), item.path);
-          git(config.root, "worktree", "prune");
+        // A worktree whose folder is gone has nothing to lose. Never `git worktree prune`: it drops every prunable
+        // entry of the repository, the not-APM ones too.
+        const v = item.prunable ? { ok: true } : safeToRemove(git, item.path);
+        if (!v.ok && !force) {
+          keep(item, v.reason);
+          continue;
         }
+        git(config.root, "worktree", "remove", ...(force ? ["--force"] : []), item.path);
       } else if (item.kind === "branch") {
         const v = safeToRemove(git, config.root, () => [], { rev: `refs/heads/${item.branch}`, worktree: false });
         if (!v.ok && !force) {

@@ -1133,7 +1133,6 @@ async function main() {
       if (!flag("--orphans")) fail(`apm-flow cleanup: say what to clean\n${usage("cleanup")}`);
       const config = loadRepoConfig();
       const out = cleanupOrphans({ config, dir: stateDir(primaryRoot(config.root)), run: defaultProbe().run, force: flag("--force"), json: flag("--json") });
-      if (!out) fail("apm-flow cleanup --orphans: no engine snapshot to tell which issues are open; start the engine first");
       console.log(out.text);
       return process.exit(out.code);
     }

@@ -17,7 +17,7 @@ import { engineStale, readHealth } from "./engine/tick.mjs";
 import { COMPILED_PROVIDERS, policyProblems } from "./policy.mjs";
 import { allParticipatingProviders, settingsFiles } from "./providers.mjs";
 import { capabilityGaps, providerFor, SETTINGS_PROVIDERS } from "./providers/index.mjs";
-import { describeOrphan, findOrphans } from "./orphans.mjs";
+import { describeOrphan, findOrphans, snapshotProblem } from "./orphans.mjs";
 import { readJson, writeJson } from "./state.mjs";
 
 export const PREFLIGHT = "preflight.json";
@@ -140,7 +140,7 @@ export function orphansCheck(config, dir, run, opts = {}) {
   } catch (e) {
     return check("orphans", false, `could not look for orphans: ${String(e.message).split("\n")[0]}`, "apm-flow cleanup --orphans after fixing the error", "warn");
   }
-  if (!found) return check("orphans", true, "no engine snapshot to compare with");
+  if (!found) return check("orphans", true, `not checked: ${snapshotProblem(dir, opts.now)}`);
   const { orphans, notApm, kept, unavailable } = found;
   const note = [notApm.length ? `${notApm.length} not APM's, left alone` : null, unavailable.length ? `${unavailable.join(", ")} could not be listed` : null].filter(Boolean).join("; ");
   if (!orphans.length && !kept.length) return check("orphans", true, `nothing APM made is unclaimed${note ? ` (${note})` : ""}`);
