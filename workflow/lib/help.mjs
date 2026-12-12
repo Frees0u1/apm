@@ -265,6 +265,10 @@ Work
   corrections --body-file <f> [--base <ref>]  a check (lint, type, test, doctor, api) or \`none: <reason>\`; exit 1
                                             with the problems listed. The second form reads a draft body from <f>
                                             and the changed files from the local diff against <ref>
+  artifacts <pr>                            list each \`verification\` entry of the base config whose paths match the
+  artifacts --body-file <f> [--base <ref>]  diff and whose \`Verification: <name>\` PR body section is missing or
+                                            empty; exit 1 with the list, \`ok\` otherwise. The second form reads a
+                                            draft body from <f> and the diff against <ref>
   review plan [--base <ref>] [--json]       split the change into review slices, each with a provider and tool
   agy-settings --role <role> [--cwd <dir>]  write the agy permission rules for a role's headless run in <dir>
                                             (default: here): the kit's rules plus .github/apm/agy-settings.json's

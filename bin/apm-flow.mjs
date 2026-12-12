@@ -27,6 +27,8 @@ import { discoverableProviders, parseTarget, providerNames, resolveProvider, rol
 import { addEntry, checkMemory, collectProposals, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import * as envelope from "../workflow/lib/report.mjs";
 import * as corrections from "../workflow/lib/corrections.mjs";
+import * as artifacts from "../workflow/lib/artifacts.mjs";
+import { baseVerification, readPrInputs } from "../workflow/lib/prbody.mjs";
 import * as mcp from "../workflow/lib/mcp.mjs";
 import * as mcpAuth from "../workflow/lib/mcp-auth.mjs";
 import * as repos from "../workflow/lib/repos.mjs";
@@ -206,6 +208,7 @@ const FLAGS = {
   quota: { "--json": false },
   "quota set": { "--enabled": true, "--pause": true, "--backlog": true, "--provider": true, "--json": false },
   corrections: { "--body-file": true, "--base": true },
+  artifacts: { "--body-file": true, "--base": true },
   review: { "--base": true, "--json": false },
   "agy-settings": { "--role": true, "--cwd": true },
   stats: { "--since": true, "--by": true, "--json": false, "--quality": false, "--limit": true },
@@ -1727,25 +1730,16 @@ async function main() {
       console.log(usageReport ? `Paseo usage read ${usageReport.at}` : "no Paseo usage report yet: the engine writes it on every tick (open the APM board in Paseo)");
       return console.log(formatQuota(config, usageReport, pauses, Date.now(), status).join("\n"));
     }
-    case "corrections": {
-      const bodyFile = option("--body-file", "");
+    case "corrections":
+    case "artifacts": {
       const root = repoRoot();
-      let body;
-      let files;
+      let problems;
       try {
-        if (bodyFile) {
-          body = fs.readFileSync(path.resolve(bodyFile), "utf8");
-          files = review.changedFiles(root, option("--base", review.defaultBase(root)));
-        } else {
-          if (!/^\d+$/.test(sub || "")) fail("corrections <pr> | corrections --body-file <f> [--base <ref>]");
-          const pr = makeGh(root).json("pr", "view", sub, "--json", "body,files");
-          body = pr.body || "";
-          files = (pr.files || []).map((f) => f.path);
-        }
+        const { body, files, base } = readPrInputs({ root, gh: makeGh(root), sub, bodyFile: option("--body-file", ""), base: option("--base", ""), usage: `${cmd} <pr> | ${cmd} --body-file <f> [--base <ref>]` });
+        problems = cmd === "artifacts" ? artifacts.missingArtifacts(baseVerification(root, base), files, body) : corrections.checkCorrections(corrections.parseCorrections(body), files, repoCheckNames(root));
       } catch (e) {
         fail(e.message);
       }
-      const problems = corrections.checkCorrections(corrections.parseCorrections(body), files, repoCheckNames(root));
       console.log(problems.length ? problems.join("\n") : "ok");
       process.exitCode = problems.length ? 1 : 0;
       return;
