@@ -62,9 +62,9 @@ function world(t, { agents = [], reqAgents = [], workspaces = [], projects = [] 
     return wt;
   };
   const dirty = (wt) => fs.writeFileSync(path.join(wt, "new.txt"), "work");
-  const snapshot = (issues = [], prs = []) => writeSnapshot(dir, { v: SNAPSHOT_VERSION, at: new Date(NOW).toISOString(), defaultBranch: "main", issues: issues.map((number) => ({ number, labels: [] })), prs });
+  const snapshot = (issues = [], prs = []) => writeSnapshot(dir, { v: SNAPSHOT_VERSION, at: new Date(NOW).toISOString(), issues: issues.map((number) => ({ number, labels: [] })), prs });
   const find = () => findOrphans({ config, dir, run, now: NOW, repo: REPO, requests });
-  const remove = (found, force = false) => removeOrphans(found, { run, config, dir, force, defaultBranch: "main", claims: () => readClaims(dir, { issues: [], prs: [], ...JSON.parse(fs.readFileSync(path.join(dir, "snapshot.json"), "utf8")) }) });
+  const remove = (found, force = false) => removeOrphans(found, { run, config, dir, force, claims: () => readClaims(dir, { issues: [], prs: [], ...JSON.parse(fs.readFileSync(path.join(dir, "snapshot.json"), "utf8")) }) });
   const liveRun = (n, agentId, workspaceId) => {
     const r = runs.newRun({ repo: REPO, issue: n, pr: null, role: "implementer", phase: runs.ROLE_PHASE.implementer, startedBy: { kind: "engine" } }, NOW);
     r.state = "running";
@@ -369,63 +369,52 @@ function localCommit(w, n, text) {
   return head;
 }
 
-test("a branch whose changes were squash-merged is removed without force; an unmerged one is kept with both reasons (#612 AC-1, AC-2, AC-5)", (t) => {
+test("a branch whose PR was squash-merged is removed without force; an unmerged one is kept (#612 AC-1, AC-2, AC-5)", (t) => {
   const w = world(t);
-  localCommit(w, 20, "squashed");
+  const tip = localCommit(w, 20, "squashed");
   localCommit(w, 21, "unmerged");
+  // The squash merge lands on main as a new commit and the remote branch is gone: only the PR head names the tip.
   git(w.root, "merge", "--squash", `${PREFIX}20`);
   git(w.root, "commit", "-q", "-m", "squash 20");
   git(w.root, "push", "-q", "origin", "HEAD:main");
   git(w.root, "fetch", "-q", "origin");
   w.snapshot();
-  // A merged PR of each branch exists, but its head is not the tip (a squash merge): the initial commit stands in.
-  const init = git(w.root, "rev-list", "--max-parents=0", "main").trim();
-  w.lists.merged = { [`${PREFIX}20`]: [init], [`${PREFIX}21`]: [init] };
+  w.lists.merged[`${PREFIX}20`] = [tip];
   const out = w.remove(w.find());
   assert.deepEqual(out.removed.map((o) => o.branch), [`${PREFIX}20`]);
   assert.equal(git(w.root, "branch", "--list", `${PREFIX}20`).trim(), "");
-  const why = out.kept.find((k) => k.item.branch === `${PREFIX}21`).why;
-  assert.match(why, /commits are on no remote branch and in no merged PR/);
-  assert.match(why, /changes are not on origin\/main/);
+  assert.match(out.kept.find((k) => k.item.branch === `${PREFIX}21`).why, /no remote branch and in no merged PR/);
 });
 
-test("a branch inside a merged PR head is removed though main changed the same lines; a failed lookup keeps it (#612 AC-3)", (t) => {
+test("a failed merged-PR lookup keeps the branch (#612 AC-3)", (t) => {
   const w = world(t);
-  const head = localCommit(w, 22, "mine");
-  localCommit(w, 23, "mine too");
-  fs.writeFileSync(path.join(w.root, "a.txt"), "other");
-  git(w.root, "add", ".");
-  git(w.root, "commit", "-q", "-m", "main edits a.txt");
-  git(w.root, "push", "-q", "origin", "HEAD:main");
-  git(w.root, "fetch", "-q", "origin");
+  const tip = localCommit(w, 22, "mine");
   w.snapshot();
-  w.lists.merged[`${PREFIX}22`] = [head];
-  w.lists.merged[`${PREFIX}23`] = [head];
+  w.lists.merged[`${PREFIX}22`] = [tip];
   w.lists.ghFails = true;
-  const failed = w.remove(w.find());
-  assert.deepEqual(failed.removed, []);
-  assert.equal(failed.kept.length, 2);
+  assert.deepEqual(w.remove(w.find()).removed, []);
   w.lists.ghFails = false;
-  const out = w.remove(w.find());
-  assert.deepEqual(out.removed.map((o) => o.branch), [`${PREFIX}22`]);
-  assert.deepEqual(out.kept.map((k) => k.item.branch), [`${PREFIX}23`]);
-  assert.match(out.kept[0].why, /changes are not on origin\/main/);
+  assert.deepEqual(w.remove(w.find()).removed.map((o) => o.branch), [`${PREFIX}22`]);
 });
 
-test("a change and its revert never published: equal trees do not remove the branch without a merged PR, nor when the lookup fails (#612 review)", (t) => {
+test("an old merged PR of the branch name does not cover newer unpublished commits, even with an empty net diff (#612 review)", (t) => {
   const w = world(t);
   const wt = w.tree(24, { push: false });
-  fs.writeFileSync(path.join(wt, "a.txt"), "change");
+  fs.writeFileSync(path.join(wt, "a.txt"), "merged");
+  git(wt, "add", ".");
+  git(wt, "commit", "-q", "-m", "merged work");
+  const old = git(wt, "rev-parse", "HEAD").trim();
+  // After the merge: a local-only change and its revert, whose tree equals the first commit's.
+  fs.writeFileSync(path.join(wt, "b.txt"), "change");
   git(wt, "add", ".");
   git(wt, "commit", "-q", "-m", "change");
-  git(wt, "rm", "-q", "a.txt");
+  git(wt, "rm", "-q", "b.txt");
   git(wt, "commit", "-q", "-m", "revert");
   git(w.root, "worktree", "remove", "--force", wt);
   w.snapshot();
-  const none = w.remove(w.find());
-  assert.deepEqual(none.removed, []);
-  assert.match(none.kept[0].why, /no merged PR/);
-  w.lists.ghFails = true;
-  assert.deepEqual(w.remove(w.find()).removed, []);
+  w.lists.merged[`${PREFIX}24`] = [old];
+  const out = w.remove(w.find());
+  assert.deepEqual(out.removed, []);
+  assert.match(out.kept[0].why, /no remote branch and in no merged PR/);
   assert.notEqual(git(w.root, "branch", "--list", `${PREFIX}24`).trim(), "");
 });

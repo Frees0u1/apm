@@ -9,7 +9,7 @@ import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { checkoutDir, ensureCheckout } from "../workflow/lib/engine/checkouts.mjs";
-import { cleanClosedIssues, defaultBase, safeToRemove } from "../workflow/lib/engine/cleanup.mjs";
+import { cleanClosedIssues, safeToRemove } from "../workflow/lib/engine/cleanup.mjs";
 import { archiveAgents, mergePr } from "../workflow/lib/engine/merge.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { allSignals } from "../workflow/lib/engine/signals.mjs";
@@ -70,7 +70,7 @@ function world(t, { gh = {}, store = null } = {}) {
     runs.createRun(dir, r, NOW);
     return r.run;
   };
-  const snap = (issues = [], prs = []) => ({ at: new Date(NOW).toISOString(), defaultBranch: "main", issues: issues.map((number) => ({ number, labels: [] })), prs });
+  const snap = (issues = [], prs = []) => ({ at: new Date(NOW).toISOString(), issues: issues.map((number) => ({ number, labels: [] })), prs });
   return { engine, dir, root, archived, spaces, tree, run, snap, closedIssues };
 }
 
@@ -616,86 +616,4 @@ test("a real archive failure stays a leftover: the agent exists, the list fails,
   const none = goneWorld(t, 86, "memory", "y", { archive: missing });
   none.w.engine.backends = {};
   assert.deepEqual(await archiveAgents(none.w.engine, { issue: 86 }), []);
-});
-
-// A branch of `n` with one local commit (a.txt = `text`), the worktree removed, nothing pushed.
-function localBranch(w, n, text) {
-  const wt = w.tree(n, { push: false });
-  fs.writeFileSync(path.join(wt, "a.txt"), text);
-  git(wt, "add", "a.txt");
-  git(wt, "commit", "-q", "-m", `work ${n}`);
-  git(w.root, "worktree", "remove", "--force", wt);
-}
-
-function squashMerge(w, n) {
-  git(w.root, "merge", "--squash", `${PREFIX}${n}`);
-  git(w.root, "commit", "-q", "-m", `squash ${n}`);
-  git(w.root, "push", "-q", "origin", "HEAD:main");
-  git(w.root, "fetch", "-q", "origin");
-}
-
-test("safeToRemove with a base: a squash-merged rev is safe, an unmerged one is not; without a base as before (#612 AC-4)", (t) => {
-  const w = world(t);
-  localBranch(w, 40, "squashed");
-  localBranch(w, 41, "unmerged");
-  squashMerge(w, 40);
-  const opts = (n, base) => ({ rev: `refs/heads/${PREFIX}${n}`, worktree: false, base });
-  const BASE = "refs/remotes/origin/main";
-  // A merged PR of the branch exists but its head is not the tip (a squash merge): the initial commit stands in.
-  const merged = () => [git(w.root, "rev-list", "--max-parents=0", "main").trim()];
-  assert.equal(safeToRemove(git, w.root, merged, opts(40, BASE)).ok, true);
-  const no = safeToRemove(git, w.root, merged, opts(41, BASE));
-  assert.equal(no.ok, false);
-  assert.match(no.reason, /changes are not on origin\/main/);
-  assert.equal(safeToRemove(git, w.root, merged, opts(40, null)).ok, false);
-  assert.equal(safeToRemove(git, w.root, merged, opts(40, "refs/remotes/origin/nope")).ok, false, "a base that cannot be read keeps it");
-  assert.equal(safeToRemove(() => { throw new Error("boom"); }, w.root, merged, opts(40, BASE)).ok, false);
-  // Without a merged PR (none, or a failed lookup) equal trees prove nothing: the content check does not run.
-  assert.equal(safeToRemove(git, w.root, () => [], opts(40, BASE)).ok, false);
-  const wt = w.tree(46, { push: false });
-  fs.writeFileSync(path.join(wt, "r.txt"), "x");
-  git(wt, "add", "r.txt");
-  git(wt, "commit", "-q", "-m", "add");
-  git(wt, "rm", "-q", "r.txt");
-  git(wt, "commit", "-q", "-m", "revert");
-  git(w.root, "worktree", "remove", "--force", wt);
-  assert.equal(safeToRemove(git, w.root, () => [], opts(46, BASE)).ok, false, "a change and its revert, no merged PR");
-  assert.equal(safeToRemove(git, w.root, merged, opts(46, BASE)).ok, true, "with a merged PR the equal tree is on the default branch");
-});
-
-test("the cleanup of a closed issue removes a squash-merged branch and keeps an unmerged one (#612 AC-4)", async (t) => {
-  const merged = {};
-  const w = world(t, { gh: { closed: [42, 43], merged } });
-  localBranch(w, 42, "squashed");
-  localBranch(w, 43, "unmerged");
-  squashMerge(w, 42);
-  // A merged PR exists for each branch; its head is not the tip (a squash merge).
-  const init = git(w.root, "rev-list", "--max-parents=0", "main").trim();
-  merged[`${PREFIX}42`] = [init];
-  merged[`${PREFIX}43`] = [init];
-  w.run(42, "implementer", { agentId: "i42", workspaceId: "ws-42" });
-  w.run(43, "implementer", { agentId: "i43", workspaceId: "ws-43" });
-  await cleanClosedIssues(w.engine, w.snap());
-  assert.equal(git(w.root, "branch", "--list", `${PREFIX}42`).trim(), "");
-  assert.match(git(w.root, "branch", "--list", `${PREFIX}43`), /issue-43/);
-});
-
-test("without the default branch's name, or with origin/HEAD on another branch, a squash-merged branch is kept (#612 review)", async (t) => {
-  const merged = {};
-  const w = world(t, { gh: { closed: [44], merged } });
-  localBranch(w, 44, "squashed");
-  merged[`${PREFIX}44`] = [git(w.root, "rev-list", "--max-parents=0", "main").trim()];
-  // The squash merge reaches an integration branch only; origin/HEAD points at it.
-  git(w.root, "checkout", "-q", "-b", "integration");
-  git(w.root, "merge", "--squash", `${PREFIX}44`);
-  git(w.root, "commit", "-q", "-m", "squash 44");
-  git(w.root, "push", "-q", "origin", "HEAD:integration");
-  git(w.root, "fetch", "-q", "origin");
-  git(w.root, "checkout", "-q", "main");
-  git(w.root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/integration");
-  w.run(44, "implementer", { agentId: "i44", workspaceId: "ws-44" });
-  await cleanClosedIssues(w.engine, w.snap());
-  assert.match(git(w.root, "branch", "--list", `${PREFIX}44`), /issue-44/, "main lacks the changes");
-  assert.equal(defaultBase(git, w.root, null), null);
-  assert.equal(defaultBase(git, w.root, "main"), "refs/remotes/origin/main");
 });

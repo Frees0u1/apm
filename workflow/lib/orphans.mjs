@@ -13,7 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { ignore } from "../../shared/ignore.mjs";
 import { checkoutDir, checkoutsDir, holdsCheckout } from "./engine/checkouts.mjs";
-import { defaultBase, readKept, safeToRemove } from "./engine/cleanup.mjs";
+import { readKept, safeToRemove } from "./engine/cleanup.mjs";
 import { listRuns } from "./engine/runs.mjs";
 import { fileKey } from "./engine/store.mjs";
 import { readSnapshot, snapshotAge } from "./engine/snapshot.mjs";
@@ -260,7 +260,7 @@ export function cleanupOrphans({ config, dir, run, force = false, json = false, 
   const problem = snapshotProblem(dir, rest.now);
   if (problem) return { code: 2, text: `apm-flow cleanup --orphans: ${problem}` };
   const found = findOrphans({ config, dir, run, ...rest });
-  const out = removeOrphans(found, { run, config, dir, force, claims: () => readClaims(dir, readSnapshot(dir), rest.now), requests: found.requests, defaultBranch: readSnapshot(dir)?.defaultBranch });
+  const out = removeOrphans(found, { run, config, dir, force, claims: () => readClaims(dir, readSnapshot(dir), rest.now), requests: found.requests });
   const code = out.kept.length ? 1 : 0;
   if (json) return { code, text: JSON.stringify({ removed: out.removed, kept: out.kept, notApm: found.notApm, unavailable: found.unavailable }, null, 2) };
   const lines = [
@@ -276,7 +276,7 @@ const ORDER = ["agent", "worktree", "branch", "folder", "request", "workspace", 
 
 // Removes what `findOrphans` found. `claims()` re-reads the engine's files; an item that became claimed is skipped.
 // Returns { removed, kept: [{ item, why }] }. Never touches `notApm`.
-export function removeOrphans(found, { run, claims, config, dir, force = false, defaultBranch = null }) {
+export function removeOrphans(found, { run, claims, config, dir, force = false }) {
   const git = (cwd, ...args) => {
     const r = run("git", ["-C", cwd, ...args]);
     if (!r.ok) throw new Error(r.out);
@@ -298,7 +298,6 @@ export function removeOrphans(found, { run, claims, config, dir, force = false, 
     }
     return merged.get(branch);
   };
-  const base = defaultBase(git, config.root, defaultBranch);
   const removed = [];
   const kept = [];
   const keep = (item, why) => kept.push({ item, why });
@@ -329,14 +328,14 @@ export function removeOrphans(found, { run, claims, config, dir, force = false, 
       } else if (item.kind === "worktree") {
         // A worktree whose folder is gone has nothing to lose. Never `git worktree prune`: it drops every prunable
         // entry of the repository, the not-APM ones too.
-        const v = item.prunable ? { ok: true } : safeToRemove(git, item.path, mergedHeads(item.branch), { base });
+        const v = item.prunable ? { ok: true } : safeToRemove(git, item.path, mergedHeads(item.branch));
         if (!v.ok && !force) {
           keep(item, v.reason);
           continue;
         }
         git(config.root, "worktree", "remove", ...(force ? ["--force"] : []), item.path);
       } else if (item.kind === "branch") {
-        const v = safeToRemove(git, config.root, mergedHeads(item.branch), { rev: `refs/heads/${item.branch}`, worktree: false, base });
+        const v = safeToRemove(git, config.root, mergedHeads(item.branch), { rev: `refs/heads/${item.branch}`, worktree: false });
         if (!v.ok && !force) {
           keep(item, v.reason);
           continue;
