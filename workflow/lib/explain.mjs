@@ -18,7 +18,7 @@ export const requestFor = ({ command, tool, input }) => (command != null ? { id:
 // { decision, tier, rule, subject, parsed[], capability, hint } for one request.
 export function explain({ config, grants = [], role, provider = "claude", command, tool, input, cwd, state }) {
   const request = requestFor({ command, tool, input });
-  const ctx = brokerContext(config, { role, provider, cwd, state });
+  const ctx = brokerContext(config, { role, provider, cwd, state, request });
   const policy = rolePolicy(config, role);
   const d = decide({ run: { role, provider }, policy, grants, request, ctx });
   const req = normalize(request, provider);
@@ -71,7 +71,7 @@ export function replay({ config, grants = [], dir, since = null, cwd }) {
   const groups = { allowed: new Map(), denied: new Map(), granted: new Map(), asks: [] };
   const bump = (m, k) => m.set(k, (m.get(k) || 0) + 1);
   for (const r of was) {
-    const d = decide({ run: { role: r.role, provider: r.provider }, policy: rolePolicy(config, r.role), grants, request: r.request, ctx: brokerContext(config, { role: r.role, provider: r.provider, cwd, state: dir }) });
+    const d = decide({ run: { role: r.role, provider: r.provider }, policy: rolePolicy(config, r.role), grants, request: r.request, ctx: brokerContext(config, { role: r.role, provider: r.provider, cwd, state: dir, request: r.request }) });
     if (d.decision === "approve") bump(d.grant ? groups.granted : groups.allowed, d.grant ? d.rule : d.rule);
     else if (d.decision === "deny") bump(groups.denied, d.rule);
     else groups.asks.push({ role: r.role, subject: d.subject, waitMs: r.ev.waitMs ?? null });
