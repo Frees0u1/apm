@@ -636,8 +636,15 @@ export async function mergeStep(engine, snap, { items: seen = null } = {}) {
   await confirmSyncs(engine, snap, merger);
   const held = new Set(gates.held.flatMap((h) => [h.issue, h.pr]).filter(Boolean));
   // FIFO: the PRs of the queue record in its order first (the head first), then the others in snapshot order.
-  const place = new Map((engine.state.doc("merge-queue").get(null)?.prs || []).map((e) => [e.pr, e.position ?? 1e9]));
-  const ordered = [...snap.prs].sort((a, b) => (place.get(a.number) ?? 1e9) - (place.get(b.number) ?? 1e9));
+  // The same key as the record's enqueuedAt (merge-queue.mjs enqueuedAtOf), read from the previous record.
+  const prev = engine.state.doc("merge-queue").get(null);
+  const listed = new Map((prev?.prs || []).map((e) => [e.pr, e.enqueuedAt]));
+  const keyOf = (pr) => {
+    const at = listed.get(pr.number) ?? (listed.has(pr.number) || !(prev?.v >= 2) ? approvalOf(pr, engine.config)?.at : null);
+    const t = Date.parse(at ?? "");
+    return Number.isNaN(t) ? Infinity : t;
+  };
+  const ordered = snap.prs.map((pr) => [pr, keyOf(pr)]).sort(([a, x], [b, y]) => (x === y ? a.number - b.number : x < y ? -1 : 1)).map(([pr]) => pr);
   for (const pr of ordered) {
     if (held.has(pr.number) || held.has(issueNumberOf(pr, engine.config))) continue;
     const items = pr.complete === false && engine.gh?.issueItems ? engine.gh.issueItems(pr.number) : pr.comments || [];
@@ -646,6 +653,8 @@ export async function mergeStep(engine, snap, { items: seen = null } = {}) {
     const gate = mergeGate(pr, { config: engine.config, snap, items, now, sync: syncOf(rec, pr) });
     if (!gate.ok) {
       if (gate.wait) out.push({ pr: pr.number, state: "waiting", why: gate.why });
+      // The engine's own sync landed and CI runs on the synced head: the PR keeps its turn, so no later PR moves main under it.
+      if (gate.wait && syncOf(rec, pr)) break;
       continue;
     }
     if (rec?.state === "refused" && rec.head === pr.headRefOid) continue;
@@ -670,7 +679,9 @@ export async function mergeStep(engine, snap, { items: seen = null } = {}) {
     }
     const fresh = await freshness(engine, await merger(), await merger(), pr, gate, rec);
     if (fresh) {
-      // A sync does not move the default branch: the PRs after this one are still judged this tick.
+      // A sync does not move the default branch: the PRs after this one are still judged this tick, so a sync GitHub
+      // never acts on cannot block the queue (it stalls after SYNC_ATTEMPTS requests). Once the sync landed, the PR
+      // holds its turn while CI runs on the synced head (the gate.wait break above).
       out.push(fresh);
       continue;
     }

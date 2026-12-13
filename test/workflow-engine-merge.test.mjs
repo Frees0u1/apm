@@ -1272,6 +1272,23 @@ test("merge queue (#694): a PR dropped by Blocked has removal reason blocked", (
   assert.deepEqual(readEvents(dir, { kind: "merge.queue.removed" }).map((e) => e.reason), ["blocked"]);
 });
 
+test("merge queue (#535): a PR back after a removal joins at the tail, and the merge step uses the same order", async (t) => {
+  const { engine, advance } = engineFor(t, fakeGh());
+  const manual = [{ name: "Manual" }, { name: "PendingReview" }];
+  const red = [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE" }];
+  const a = (extra = {}) => prOf({ number: 30, labels: manual, comments: [], reviewItems: [approve(H, "alice", "2026-12-06T08:00:00Z")], ...extra });
+  const b = prOf({ number: 31, headRefName: "agent/issue-13", labels: manual, comments: [], reviewItems: [approve(H, "alice", "2026-12-06T09:00:00Z")] });
+  const issues = [{ number: 12, labels: [{ name: "PendingReview" }] }, { number: 13, labels: [{ name: "PendingReview" }] }];
+  recordMergeQueue(engine, snapOf([a()], issues));
+  advance(60_000);
+  recordMergeQueue(engine, snapOf([a({ statusCheckRollup: red }), b], issues));
+  advance(60_000);
+  const snap = snapOf([a(), b], issues);
+  assert.deepEqual(recordMergeQueue(engine, snap).prs.map((e) => e.pr), [31, 30], "A re-enters behind B, not at its old approval time");
+  const out = await mergeStep(engine, snap);
+  assert.equal(out.at(-1).pr, 31, "the merge step takes B first, as the record shows");
+});
+
 test("merge queue (#535): FIFO by enqueuedAt with positions, one added event per entry, order kept, the merge takes the head", async (t) => {
   const { dir, engine } = engineFor(t, fakeGh());
   const manual = [{ name: "Manual" }, { name: "PendingReview" }];
