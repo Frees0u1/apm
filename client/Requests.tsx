@@ -508,7 +508,7 @@ function PreviewBody(p: {
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingTop: 4 }}>
         <Btn kind="quiet" label={discarding ? "Discarding…" : "Discard"} a11y="Discard draft without filing" disabled={locked} onPress={() => void p.onDiscard(r)} />
         <Btn kind="accent" icon="Check" state={p.done ? "done" : filing ? "busy" : undefined} label={p.done ? "Filed" : filing ? "Filing…" : "Confirm & file"}
-          a11y="Confirm and file issue on GitHub" disabled={!canConfirm && !p.done} onPress={() => { if (!p.done) void p.onConfirm(r); }} />
+          a11y={p.done ? "Issue filed" : filing ? "Filing issue on GitHub" : "Confirm and file issue on GitHub"} disabled={!canConfirm && !p.done} onPress={() => { if (!p.done) void p.onConfirm(r); }} />
       </View>
     </View>
   );

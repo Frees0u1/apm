@@ -82,7 +82,7 @@ export const GROUPS = [
   { view: "Request preview sheet", file: "Requests.tsx", component: "PreviewSheet", sheets: [["Request preview sheet", "Preview request"]] },
   {
     view: "Request preview", file: "Requests.tsx", component: "PreviewBody",
-    controls: [["Draft feedback", "Feedback for the draft"], ["Regenerate draft", "Regenerate draft from feedback"], ["Discard draft", "Discard draft without filing"], ["File issue", "Confirm and file issue on GitHub"]],
+    controls: [["Draft feedback", "Feedback for the draft"], ["Regenerate draft", "Regenerate draft from feedback"], ["Discard draft", "Discard draft without filing"], ["File issue", '{p.done ? "Issue filed" : filing ? "Filing issue on GitHub" : "Confirm and file issue on GitHub"}']],
   },
   { view: "Request toast", file: "Requests.tsx", component: "RequestToast", controls: [["Toast", "{a11y}"], ["Dismiss", "Dismiss"]] },
   { view: "Requests indicator", file: "Requests.tsx", component: "RequestsIndicator", controls: [["Indicator", "{label}"], ["Open requests", "Requests: "]] },

@@ -124,18 +124,18 @@ export function Thumbnails(p: { images: readonly RequestImage[]; onRemove(index:
     setLeaving((s) => new Set(s).add(key));
     setTimeout(() => {
       setLeaving((s) => { const n = new Set(s); n.delete(key); return n; });
-      const at = latest.current.images.findIndex((img, j) => thumbKey(img, j) === key);
+      const at = latest.current.images.findIndex((img) => thumbKey(img) === key);
       if (at >= 0) latest.current.onRemove(at);
     }, exitMs("glide"));
   };
   return (
     <View accessibilityLabel={`${p.images.length} of ${MAX_IMAGES} images`} style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
-      {p.images.map((img, i) => <Thumb key={thumbKey(img, i)} img={img} index={i} leaving={leaving.has(thumbKey(img, i))} onRemove={() => remove(thumbKey(img, i))} />)}
+      {p.images.map((img, i) => <Thumb key={thumbKey(img)} img={img} index={i} leaving={leaving.has(thumbKey(img))} onRemove={() => remove(thumbKey(img))} />)}
     </View>
   );
 }
 
-const thumbKey = (img: RequestImage, i: number) => img.data.slice(-24) + i;
+const thumbKey = (img: RequestImage) => `${img.data.length}:${img.data.slice(-32)}`;
 
 function Thumb(p: { img: RequestImage; index: number; leaving: boolean; onRemove(): void }) {
   const { c, compact, reduceMotion } = useUi();
