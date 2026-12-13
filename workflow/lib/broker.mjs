@@ -347,7 +347,7 @@ function resolve(part, ctx, scope, extras, depth, vars, free) {
     // program that takes paths, a worktree path inside double quotes (unquoted, the output is split into words).
     const inWords = new Set(part.words.flatMap((w) => [...w.matchAll(MARK)].map((m) => at(m[1]))));
     const textOnly = /^(?:echo|printf)$/.test(part.words[0] ?? "");
-    const safe = part.subsReadable && part.subs.every((sub, i) => values[i] && (!inWords.has(i) || textOnly || (takesPaths(part) && values[i].path && (sub.quoted || sub.proc))));
+    const safe = part.subsReadable && part.subs.every((sub, i) => values[i] && (!inWords.has(i) || textOnly || (takesPaths(part) && values[i].path && (sub.quoted || (sub.proc && !/^(?:node|python3?)$/.test(path.basename(part.words[0])))))));
     if (safe) {
       const fill = (s) => s.replace(MARK, (m, n) => values[at(n)]?.path ?? m);
       p = { ...part, hasSubstitution: false, words: part.words.map(fill), env: part.env.map((e) => ({ ...e, value: fill(e.value) })) };

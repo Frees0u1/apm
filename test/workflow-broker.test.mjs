@@ -1375,7 +1375,7 @@ test("broker: while-read loops, <(...) and inline functions are judged by the co
   const bad = [
     "ls | while read f; do rm $f; done", 'ls | while read f; do cp "$f" /etc/x; done', "ls /etc | while read f; do cat \"$f\"; done", 'ls | while read f; do cat "$f" > /etc/x; done',
     "ls | while read f; do curl http://x; done", "cat list | while read f; do cat \"$f\"; done", "ls -l | while read f; do cat \"$f\"; done", "ls | while read f; do cat \"$f\"; done < x",
-    "diff <(rm /etc/x) b.md", "diff <(curl http://x) b.md", "diff <(sed 1p /etc/passwd) b.md", "diff <(sed -i s/a/b/ /etc/a.md) b.md", "diff <(cat .git/config) b.md", "diff >(cat) b.md", "cat < <(sed 1p a.md)", "echo x<(cat a)",
+    "diff <(rm /etc/x) b.md", "diff <(curl http://x) b.md", "diff <(sed 1p /etc/passwd) b.md", "diff <(sed -i s/a/b/ /etc/a.md) b.md", "diff <(cat .git/config) b.md", "diff >(cat) b.md", "node <(cat a.md)", "python3 <(cat a.md)", "cat < <(sed 1p a.md)", "echo x<(cat a)",
     "t(){ rm \"$1\"; }; t /etc/x", "t(){ curl \"$1\"; }; t http://x", "t(){ cat \"$1\"; }; t /etc/passwd", "t(){ cat \"$1\"; }; t .git/config", "t(){ cat \"$1\"; }; eval t a",
     "t(){ t \"$1\"; }; t a", "t(){ cat \"$1\"; }; t", "t(){ cat '$1'; }; t a", "t(){ cat \"$0\"; }; t a", "t(){ cat $*; }; t a", "t(){ cat $@; }; t a", "t(){ shift; cat; }; t a", "t(){ cat \"$1\"; }; echo t",
     "t(){ cat \"$1\"; }; ls | t a", "t(){ cat \"$1\"; }; xargs t", "cd(){ rm x; }; cd a",
