@@ -10,6 +10,7 @@ import { npmRunScript } from "./broker-npm.mjs";
 import { grantCovers } from "./config/store.mjs";
 import { allows, lookup } from "./manifest.mjs";
 import { fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
+import { sedPrint as sedPrintOf } from "./broker-sed.mjs";
 import { dotGlob, expandLoop, inDoubleQuotes, inside } from "./shell-loop.mjs";
 
 export { expandLoop };
@@ -133,9 +134,9 @@ const GH_WEB = /\s(-w\S*|--web\b)/;
 const GH_TEMPLATE = /\s(-[qt]\S*|--jq\b|--template\b)/;
 const GH_ENV = /\benv\b|\$ENV|getenv/i;
 // sort writes with -o / --output.
-const SORT_WRITE = /^sort\b.*\s-o\S*/;
+const SORT_WRITE = /^sort\b.*\s-o\S*|^file\b.*\s(?:-[A-Za-z]*f\b|--files-from)/;
 // Read commands that write or run something: git's --output / --no-index (reads any file), rg --pre (runs a program).
-const READ_UNSAFE = /\s(--output\b|--no-index\b|--pre\b|--pre-glob\b|--ext-diff\b|--textconv\b)/;
+const READ_UNSAFE = /\s(--output\b|--files0-from\b|--files-from\b|--no-index\b|--pre\b|--pre-glob\b|--ext-diff\b|--textconv\b)/;
 
 // Whether a word (quotes removed) holds something the shell expands: a backtick, or a `$` before a name, a digit, a
 // special parameter, `{` or `(`. A `$` before anything else stays literal (`grep "^$"`, `sed 's/x$//'`).
@@ -299,6 +300,7 @@ const treePath = (w, ctx) => inTree(w, ctx) && !w.split("/").includes("..") && !
 const PATH_PROGRAM = /^(?:echo|printf|cat|head|tail|wc|ls|grep|rg|stat|file|diff|sort|cut|sed|basename|dirname|cp|mv|mkdir|rm|node|python3?|touch)$/;
 const takesPaths = (p) => PATH_PROGRAM.test(path.basename(p.words[0] ?? ""));
 const REF = /\$\{(\w+)\}|\$(\w+)(?![A-Za-z0-9_])/g;
+const PROC_ITEM = "proc-sub";
 // What an all-read substitution stands for: { path } or {} (opaque).
 function subValue(inner, ctx) {
   const [first] = inner.parts;
@@ -327,24 +329,27 @@ function subValue(inner, ctx) {
 function resolve(part, ctx, scope, extras, depth, vars, free) {
   let p = part;
   if (part.subs.length) {
-    const values = part.subs.map(({ text }) => {
+    const values = part.subs.map(({ text, proc }) => {
       const inner = depth < 3 ? prepare(text, ctx, scope, depth + 1) : null;
       if (!inner) { extras.push({ kind: "simple", words: text.split(/\s+/), env: [], redirects: [], hasSubstitution: true, hasBrace: false, subs: [], subsReadable: false, qrefs: {} }); return null; }
       extras.push(...inner.parts, ...inner.extras);
       const all = [...inner.parts, ...inner.extras];
+      // A `<(..)` stands for a file in the worktree whatever it runs: the outer command reads a file there. Every inner
+      // command is a unit of its own (extras), so a write, a network call or an outside path in it is judged as such.
+      if (proc) return ctx.worktree ? { path: path.join(ctx.worktree, PROC_ITEM) } : null;
       if (all.every((x) => isReadPart(x, ctx))) return subValue(inner, ctx);
       // With gh reads inside: an opaque value, never a path (subValue is not asked), so it settles only an echo word or an assignment value.
       return all.every((x) => isReadOrGhPart(x, ctx)) ? {} : null;
     });
     const at = (n) => part.subs.findIndex((x) => x.n === Number(n));
     // A part that stays unsafe shows the substitution's text again, as the shell line wrote it.
-    const text = (s) => s.replace(MARK, (m, n) => `$(${part.subs[at(n)]?.text ?? ""})`);
+    const text = (s) => s.replace(MARK, (m, n) => `${part.subs[at(n)]?.proc ? "<" : "$"}(${part.subs[at(n)]?.text ?? ""})`);
     // The part is settled by what the substitutions stand for only when that is safe in the place they stand: in an
     // assignment value (never word-split) any read; in a word of `echo`/`printf` (text only) any read; in a word of a
     // program that takes paths, a worktree path inside double quotes (unquoted, the output is split into words).
     const inWords = new Set(part.words.flatMap((w) => [...w.matchAll(MARK)].map((m) => at(m[1]))));
     const textOnly = /^(?:echo|printf)$/.test(part.words[0] ?? "");
-    const safe = part.subsReadable && part.subs.every((sub, i) => values[i] && (!inWords.has(i) || textOnly || (takesPaths(part) && values[i].path && sub.quoted)));
+    const safe = part.subsReadable && part.subs.every((sub, i) => values[i] && (!inWords.has(i) || textOnly || (takesPaths(part) && values[i].path && (sub.quoted || (sub.proc && !/^(?:node|python3?)$/.test(path.basename(part.words[0])))))));
     if (safe) {
       const fill = (s) => s.replace(MARK, (m, n) => values[at(n)]?.path ?? m);
       p = { ...part, hasSubstitution: false, words: part.words.map(fill), env: part.env.map((e) => ({ ...e, value: fill(e.value) })) };
@@ -533,28 +538,7 @@ function classifyPart(part, ctx) {
   return c && ["read", "gh-read"].includes(c.cap) ? { cap: "write", redirect: true } : null;
 }
 
-// `sed -n` that only prints: options -n (required), -E, -r, -e, and a script of line or pattern ranges ending in `p`
-// (`1,80p`, `/re/p`, `/a/,/b/p`, several joined by `;`). Any other script command (`w`, `e`, `r`, `s`) or option (-i,
-// -f) is not a read.
-const SED_ADDR = String.raw`(?:\d+|/(?:[^/\\]|\\.)*/)`;
-const SED_PRINT = new RegExp(String.raw`^(?:\s*(?:${SED_ADDR}(?:\s*,\s*${SED_ADDR})?)?\s*p\s*)(?:;(?:\s*(?:${SED_ADDR}(?:\s*,\s*${SED_ADDR})?)?\s*p\s*))*;?$`);
-function sedPrint(words) {
-  if (words[0] !== "sed") return false;
-  let quiet = false;
-  let script = null;
-  const rest = [];
-  for (let i = 1; i < words.length; i++) {
-    const w = words[i];
-    if (script === null && (w === "-e" || w === "--expression")) { script = words[++i] ?? ""; continue; }
-    if (/^-[nEr]+$/.test(w)) { if (w.includes("n")) quiet = true; continue; }
-    if (w === "--quiet" || w === "--silent") { quiet = true; continue; }
-    if (w.startsWith("-")) return false;
-    if (script === null) script = w;
-    else rest.push(w);
-  }
-  return quiet && script !== null && !expands(script.replace(ARITH, "0")) && SED_PRINT.test(script.replace(ARITH, "0"));
-}
-
+const sedPrint = (words) => sedPrintOf(words, (s) => expands(s.replace(ARITH, "0")));
 // `[ … ]` and `test …` only compare text or look at a file: a read. A string operand may expand (`"$n" != 0`); the operand
 // of a file test (`-f`, `-d`, …) is a path and must be readable. The file-comparing forms (-nt, -ot, -ef) are not here.
 const FILE_TESTS = /^-[bcdefghLkpOGrsSuwxN]$/;
@@ -686,6 +670,10 @@ function isLocal(part, all, ctx) {
   if (part.env.some((e) => !dataEnv(e, ctx))) return false;
   let words = localProgram(all, ctx);
   if (!words) return false;
+  // A program word that expands or globs (`${x:-t}`, `?`) names a program the broker cannot see.
+  if ([all[0], words[0]].some((w) => expands(w) || /[*?[]/.test(w))) return false;
+  // A file that lists the files to read (`sort --files0-from`, `wc --files0-from`, `file -f`) reads files the words do not name.
+  if (/\s--files0?-from\b|^file\b.*\s-[A-Za-z]*f\b/.test(all.join(" "))) return false;
   // `cd`, `cd -`, `cd -P` and `popd` leave for a directory the broker cannot see (home, the previous one).
   if (/^(?:cd|pushd|popd)$/.test(words[0]) && !cdTarget(words)) return false;
   // A word that is exactly one single-quoted segment is text the shell leaves as it is (a sed script, a message): neither
