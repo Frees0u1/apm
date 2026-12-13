@@ -37,7 +37,9 @@ Exactly one local profile is active, and it is complete on its own (no `extends`
 ```sh
 apm-flow profile ls                         # local profiles (* active) and the repository's templates
 apm-flow profile new claude-only --from repo:claude-only   # copy a template into a local profile
-apm-flow profile use claude-only            # switch in one step
+apm-flow profile use claude-only            # switch in one step; providers it drops are turned off
+apm-flow profile use claude-only --drain    # ... or let them finish their remaining work (no new work)
+apm-flow profile drain codex --yes          # later: let one finish (without --yes it only explains)
 apm-flow profile set claude-only dispatch.maxImplementers 3
 apm-flow profile diff claude-only repo:frugal
 apm-flow override add dispatch.maxImplementers 1 --for 2h --reason "one issue at a time"

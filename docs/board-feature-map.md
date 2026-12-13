@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-78 views, 246 sites.
+78 views, 247 sites.
 
 ## Board
 
@@ -560,6 +560,7 @@ Component `Profiles` in `client/ApmSettings.tsx`.
 | Profiles › Suggest as template | control |
 | Profiles › Cancel switch | control |
 | Profiles › Switch | control |
+| Profiles › Let dropped providers finish | control |
 
 ## Profile diff
 
