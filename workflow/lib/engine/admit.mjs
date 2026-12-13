@@ -12,7 +12,7 @@ import { stateOf } from "./state/index.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { hasManualLabel, issueDependencies, issueFromBranch, modelChoice, modelForRole, effortForRole } from "../protocol.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
-import { resolveProvider, roleProviders, parseTarget } from "../providers.mjs";
+import { allParticipatingProviders, resolveProvider, roleProviders, parseTarget } from "../providers.mjs";
 import { conditionMet } from "../config/runtime.mjs";
 import { toPaseo } from "./models.mjs";
 import { activeByRole, listRuns, ownsTarget, refOf, ROLE_PHASE, RUN_ROLES } from "./runs.mjs";
@@ -108,8 +108,10 @@ export function admit(job, ctx) {
 
   // 5. Provider policy and availability: a provider pause (a rate-limit cooldown is one), and quota when the caller
   // passes providerStatus. A named provider must be one the role allows (unless forced, or pinned: a bound implementer
-  // keeps the model it started with, so a profile change affects new issues only) and is never swapped; without one,
-  // the first available in the role's list wins. --force ignores quota, never a pause.
+  // or a suspended run keeps the model it started with, as long as the active profile still uses its provider for some
+  // role, or a drain entry lets that provider finish its remaining work; otherwise the pinned work waits in place until
+  // the profile uses the provider again, a drain entry names it, or the maintainer hands it off) and is never swapped; without one, the first available in the role's list wins. --force
+  // ignores quota, never a pause.
   const allowed = roleProviders(config, role);
   // Every pause that applies to a target: its own and its base provider's. All of them show in the reason, and the
   // target clears by itself only when every one of them does (a maintainer's untimed pause beside a quota pause holds it).
@@ -126,6 +128,7 @@ export function admit(job, ctx) {
   let provider = null;
   if (job.provider) {
     if (!allowed.includes(job.provider) && !force && !job.pinned) reasons.push(`provider policy: ${job.provider} is not among ${role}'s providers (${allowed.join(", ")})`);
+    else if (job.pinned && !force && !providerEnabled(config, ctx, job.provider)) reasons.push(`provider policy: ${parseTarget(job.provider).provider} is not in the active profile; its remaining work waits until it is, or until the maintainer lets it finish (apm-flow profile drain ${parseTarget(job.provider).provider}) or hands it off`);
     if (pauseOf(job.provider)) refuse(`paused: ${job.provider} (${pauseOf(job.provider)})`, pauseClears(job.provider));
     const st = statusOf(job.provider);
     if (!st.available) refuse(`quota: ${job.provider} unavailable (${st.detail})`, true);
@@ -170,12 +173,19 @@ export function admit(job, ctx) {
   return { ok: reasons.length === 0, provider, model: model || null, thinking: thinking || null, permission, reasons, selfClearing: reasons.length > 0 && clearing.length === reasons.length, notes, paseo, job: { ...job, phase: job.phase ?? ROLE_PHASE[role] } };
 }
 
+// Whether pinned work (a bound implementer's turn, a suspended run) may run on target: the active profile uses its
+// provider for some role, or a drain entry lets that provider finish its remaining work (it never takes new work).
+export const providerEnabled = (config, ctx, target) => {
+  const base = parseTarget(target).provider;
+  return allParticipatingProviders(config).includes(base) || Boolean(ctx?.draining?.has(base));
+};
+
 // The runtime layer as admit() reads it: { paused: {all, providers}, held: [{issue, pr, reason}], deferred: Map issue ->
-// reason }. store is a ConfigStore (null: no runtime entries). A deferral whose label condition is met no longer counts.
+// reason, draining: Set of providers outside the profile whose pinned work may finish }. store is a ConfigStore (null: no runtime entries). A deferral whose label condition is met no longer counts.
 // An unreadable runtime.json refuses everything: a pause written there must never be skipped.
 export function runtimeGates(store, { issue = null } = {}) {
   // paused.clears: for each pause, whether it clears by itself (the engine's quota pause, or one with an end time).
-  const out = { paused: { all: null, noNew: null, providers: {}, clears: { all: false, noNew: false, providers: {} } }, held: [], deferred: new Map() };
+  const out = { paused: { all: null, noNew: null, providers: {}, clears: { all: false, noNew: false, providers: {} } }, held: [], deferred: new Map(), draining: new Set() };
   if (!store) return out;
   let entries;
   try {
@@ -198,6 +208,7 @@ export function runtimeGates(store, { issue = null } = {}) {
       out.paused.clears.providers[e.provider] = (p[e.provider] === undefined || out.paused.clears.providers[e.provider]) && clears(e);
       p[e.provider] = p[e.provider] === undefined ? why(e) : `${p[e.provider]}; ${why(e)}`;
     }
+    else if (e.kind === "drain") out.draining.add(e.provider);
     else if (e.kind === "hold") out.held.push({ issue: e.issue ?? null, pr: e.pr ?? null, reason: why(e), ...(e.paused ? { paused: true } : {}) });
     else if (e.kind === "defer") {
       const labels = issue?.number === e.issue ? (issue.labels || []).map((l) => (typeof l === "string" ? l : l?.name)) : [];
