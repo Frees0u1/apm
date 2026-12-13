@@ -343,7 +343,7 @@ function lose(engine, run, reason, now) {
 }
 
 // Resume with the same backend handle once the pool has quota. A persisted id lets the backend deduplicate a resend
-// after a lost response. The run waits on its own provider and model (a profile change affects new runs only); its
+// after a lost response. The run waits on its own provider and model (while the profile uses it or a drain entry names it: admit.mjs providerEnabled); its
 // permission mode is switched when the policy changed (never to a bypass mode); a session that is gone hands an
 // implementer's turn back to its inbox, and loses another role's run.
 export async function resumeSuspended(engine, snap, resumeCreate) {

@@ -155,6 +155,7 @@ export const GROUPS = [
     controls: [
       ["Compare", "Compare the active profile with another"], ["New profile", "New profile"], ["Profile", "Profile: "], ["Profile choice", "{p.name}"],
       ["Create from template", "Create from template "], ["Suggest as template", "Suggest the active profile as a template"], ["Cancel switch", "Cancel"], ["Switch", "Switch to "],
+      ["Let dropped providers finish", "Let dropped providers finish current work"],
     ],
   },
   { view: "Profile diff", file: "ApmSettings.tsx", component: "DiffSheet", sheets: [["Profile diff sheet", "Diff "]], controls: [["Compare with", "(no label)"]] },

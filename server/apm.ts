@@ -228,7 +228,7 @@ export function createApm(deps: ApmDeps) {
     },
     release: (repo: string, id: string) => write(repo, ["runtime", "rm", id]),
     extend: (repo: string, id: string, forWhat: string) => write(repo, ["runtime", "extend", id, "--for", forWhat]),
-    use: (repo: string, name: string) => write(repo, ["profile", "use", name]),
+    use: (repo: string, name: string, drain?: boolean) => write(repo, ["profile", "use", name, ...(drain ? ["--drain"] : [])]),
     newProfile: (repo: string, name: string, from?: string) => write(repo, ["profile", "new", name, ...(from ? ["--from", from] : [])]),
     async save(repo: string, name: string, changes: Record<string, unknown>) {
       if (!Object.keys(changes).length) throw new Error("Nothing to save.");

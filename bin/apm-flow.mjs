@@ -131,6 +131,8 @@ const FLAGS = {
   "profile new": { "--from": true, "--force": false, "--by": true },
   "profile save": { "--force": false, "--by": true },
   "profile edit": { "--changes": true, "--by": true },
+  "profile use": { "--drain": false, "--by": true },
+  "profile drain": { "--yes": false, "--by": true },
   override: { "--for": true, "--until": true, "--reason": true, "--by": true, "--json": false },
   pause: { "--now": false, "--no-new": false, "--auto-resume": false, "--no-auto-resume": false, "--provider": true, "--for": true, "--until": true, "--reason": true, "--by": true },
   resume: { "--provider": true, "--all": false, "--restart-stopped": false, "--drop-stopped": false, "--drop": true, "--by": true },
@@ -868,38 +870,8 @@ async function main() {
 
     case "profile": {
       const { store, primary, root } = v2ctx();
-      const json = flag("--json");
-      const force = flag("--force");
-      const from = option("--from");
-      const by = byLogin(root);
-      const [a, b, c] = argv.slice(2);
-      return emit(cmd, () => {
-        switch (sub) {
-          case "ls":
-          case "list":
-            return v2.profileList(store, { json });
-          case "show":
-            return v2.profileShow(store, a, { json, primary });
-          case "use":
-            return v2.profileUse(store, a, { by });
-          case "new":
-            return v2.profileNew(store, a, { from, force, by });
-          case "set":
-            return v2.profileSet(store, a, b, c, { by });
-          case "unset":
-            return v2.profileUnset(store, a, b, { by });
-          case "edit":
-            return v2.profileEdit(store, a, option("--changes"), { by });
-          case "diff":
-            return v2.profileDiff(store, a, b, { json, primary });
-          case "save":
-            return v2.profileSave(store, a, { force, by, primary });
-          case "export":
-            return v2.profileExport(store, a, { primary });
-          default:
-            throw Object.assign(new Error("ls|show|use|new|set|unset|edit|diff|save|export"), { usage: true });
-        }
-      });
+      const opts = { json: flag("--json"), force: flag("--force"), from: option("--from"), changes: option("--changes"), drain: flag("--drain"), yes: flag("--yes"), by: byLogin(root), primary };
+      return emit(cmd, () => v2.profileCommand(store, sub, argv.slice(2), opts));
     }
 
     case "override": {

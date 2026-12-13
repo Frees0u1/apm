@@ -18,7 +18,7 @@ export const stoppedRunSchema = z.object({
 export type StoppedRun = z.infer<typeof stoppedRunSchema>;
 
 export const runtimeEntrySchema = z.object({
-  id: z.string(), kind: z.enum(["override", "pause", "hold", "defer", "rule", "unattended-allow"]), at: z.string(), by: z.string(),
+  id: z.string(), kind: z.enum(["override", "pause", "hold", "defer", "rule", "unattended-allow", "drain"]), at: z.string(), by: z.string(),
   reason: z.string().optional(), until: untilSchema, scope: z.unknown().optional(), key: z.string().optional(), value: z.unknown().optional(),
   provider: z.string().optional(), drain: z.boolean().optional(), noNew: z.boolean().optional(), autoResumeOnQuota: z.boolean().optional(), quotaArmed: z.boolean().optional(), quotaTargets: z.array(z.string()).optional(), hard: z.boolean().optional(), stopped: z.array(stoppedRunSchema).optional(),
   issue: z.number().optional(), pr: z.number().optional(), text: z.string().optional(), expired: z.boolean().optional(),
@@ -517,6 +517,7 @@ export function runtimeWhat(e: RuntimeEntry): string {
     case "defer": return `#${e.issue}`;
     case "hold": return e.pr ? `PR #${e.pr}` : `#${e.issue}`;
     case "rule": return e.text ?? "";
+    case "drain": return `${e.provider} draining`;
     case "unattended-allow": return e.run ? `unattended-allow · run ${e.run}` : e.role ? `unattended-allow · ${e.role}` : "unattended-allow";
   }
 }
