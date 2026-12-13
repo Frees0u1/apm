@@ -7,8 +7,9 @@ import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { admit } from "../workflow/lib/engine/admit.mjs";
 import { commentBody } from "../workflow/lib/engine/publisher.mjs";
-import { planJobs } from "../workflow/lib/engine/planning.mjs";
+import { planJobs, readySplit } from "../workflow/lib/engine/planning.mjs";
 import { launch } from "../workflow/lib/engine/tick.mjs";
+import { decide, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { readRun } from "../workflow/lib/engine/runs.mjs";
 import { bindAgent } from "../workflow/lib/engine/implementers.mjs";
 import { criticalHits, extractPlan, isSplit, pathsOverlap, planBlock, planOptions, planState, validatePlan } from "../workflow/lib/plan.mjs";
@@ -92,6 +93,34 @@ test("planning: unplanned and stale issues get a planner, valid and bound ones d
   assert.deepEqual(covered.map((j) => j.issue), [2]);
   // Queued planner jobs take slots: capacity 2 is full.
   assert.deepEqual(planJobs(engine, snap, [], [{ role: "planner", issue: 7 }, { role: "planner", issue: 8 }]), []);
+});
+
+test("planning: a planner that asked is replanned once after the maintainer answered, not again after a second ask or a restart", (t) => {
+  const { dir, engine, snap } = engineFor(t, [issue(1)]);
+  const asked = { role: "planner", ref: { issue: 1 }, state: "ended", times: { admitted: "2026-01-10T00:00:00Z" } };
+  // The ask alone covers the issue: no planner while the maintainer has not answered.
+  assert.deepEqual(planJobs(engine, snap, [asked]), []);
+  const st = filesState(dir);
+  const { decision } = requestDecision(st, { kind: "ask", key: "ask:r1", ref: { issue: 1, pr: null }, question: "Which?", options: [{ id: "A", label: "a", effect: "a" }, { id: "B", label: "b", effect: "b" }] }, Date.parse("2026-01-11T00:00:00Z"));
+  decide(st, decision.id, "A", { by: "alice", now: Date.parse("2026-01-12T00:00:00Z") });
+  assert.deepEqual(planJobs(engine, snap, [asked]).map((j) => j.issue), [1]);
+  // A restart (a fresh engine over the same state dir) sees the same: still one.
+  const again = { ...engine, state: filesState(dir) };
+  assert.deepEqual(planJobs(again, snap, [asked]).map((j) => j.issue), [1]);
+  // The replanner ran (admitted after the answer) and asked again: no loop.
+  const second = { role: "planner", ref: { issue: 1 }, state: "ended", times: { admitted: "2026-01-13T00:00:00Z" } };
+  assert.deepEqual(planJobs(again, snap, [asked, second]), []);
+});
+
+test("readySplit: held and asked-and-waiting issues are skipped with a reason, the rest is actionable", () => {
+  const ready = planned(issue(1));
+  const held = planned(issue(2));
+  const waiting = issue(3);
+  const asked = { role: "planner", ref: { issue: 3 }, state: "ended", times: { admitted: "2026-01-10T00:00:00Z" } };
+  const { actionable, skipped } = readySplit([ready, held, waiting], config, [asked], { held: new Set([2]) });
+  assert.deepEqual(actionable.map((i) => i.number), [1]);
+  assert.deepEqual(skipped.map((s) => s.issue), [2, 3]);
+  assert.match(skipped[1].reason, /waiting for the maintainer/);
 });
 
 test("publisher: a planned report is posted as the issue's plan comment with both markers, the plan block kept whole when trimmed", () => {

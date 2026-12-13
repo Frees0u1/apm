@@ -40,7 +40,7 @@ import { answeredDecisions } from "./decisions.mjs";
 import { mergeStep, retireBinding, trackerSweep } from "./merge.mjs";
 import { recordMergeQueue } from "./merge-queue.mjs";
 import { cleanClosedIssues, readIssue } from "./cleanup.mjs";
-import { planJobs, sizeFromPlans } from "./planning.mjs";
+import { answeredAt, planJobs, readySkipped, readySplit, sizeFromPlans } from "./planning.mjs";
 import { reviewStep } from "./reviews.mjs";
 import { applyDecision, openStallDecisions } from "./stalled.mjs";
 import { recordStall } from "./stalls.mjs";
@@ -920,7 +920,7 @@ export async function promoteBacklog(engine, snap, filled = null) {
 
   // Ready PendingPick work still waiting for a slot keeps Backlog out; dependent, deferred or held issues do not.
   const admittedIssues = new Set((filled?.admitted || []).filter((a) => a.job?.role === "implementer" && a.job.issue).map((a) => a.job.issue));
-  const remainingReady = readyFromSnapshot(snap, engine.config, runs).filter((i) => !skip.has(i.number) && !admittedIssues.has(i.number));
+  const remainingReady = readySplit(readyFromSnapshot(snap, engine.config, runs), engine.config, runs, { held, deferred, answered: (n) => answeredAt(engine, n) }).actionable.filter((i) => !skip.has(i.number) && !admittedIssues.has(i.number));
   const maxPerRun = engine.config.dispatch.backlog.maxPerRun ?? cap;
   const room = Math.min(maxPerRun, free - remainingReady.length - justPromoted.size);
   if (room <= 0) return [];
@@ -1162,7 +1162,7 @@ async function tickOnce(engine) {
   // Planning: PendingPick and Backlog issues without a current plan get a planner (planning.mjs); a valid plan gives
   // its issue the Size label it lacks.
   const planned = await step("planning", () => planJobs(engine, snap, listRuns(engineState(engine)), [...readQueue(engineState(engine)).map((q) => q.job), ...routed.jobs, ...signalled]), []);
-  result.planJobs = planned.map((j) => j.issue);
+  Object.assign(result, { planJobs: planned.map((j) => j.issue), readySkipped: readySkipped(engine, readyFromSnapshot(snap, engine.config, listRuns(engineState(engine)))) });
   result.sized = rateLimited ? [] : await step("plan-sizes", () => sizeFromPlans(engine, snap), []);
   // 4. Fill (when GitHub is rate-limited, still persist routed/signalled jobs to queue.json so none are lost,
   //    but start nothing until the backoff expires).

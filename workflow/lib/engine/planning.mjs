@@ -17,8 +17,38 @@ import { issueSize, planState, sizeLabel, sizesOf } from "../plan.mjs";
 import { capacityFor, dependenciesOf, runtimeGates } from "./admit.mjs";
 import { listBindings } from "./implementers.mjs";
 import { activeByRole, listRuns } from "./runs.mjs";
+import { allDecisions } from "./decisions.mjs";
 
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
+
+// When a maintainer last answered a decision about the issue (the engine's own record): from then on the issue asks
+// for a plan again, so the planner run that asked (admitted before the answer) no longer covers it. -Infinity when none.
+export const answeredAt = (engine, issue) => allDecisions(engineState(engine))
+  .filter((d) => d.ref?.issue === issue && d.answer?.at && d.status !== "superseded")
+  .reduce((m, d) => Math.max(m, Date.parse(d.answer.at) || -Infinity), -Infinity);
+
+// A Ready list (readyFromSnapshot) split into work that can start and work that cannot, each skipped issue with its
+// reason: held, deferred, or waiting for a plan whose planner already asked (it needs the maintainer, not a slot).
+// held/deferred: Sets of issue numbers. Returns { actionable: [issue], skipped: [{ issue, reason }] }.
+export function readySplit(ready, config, runsList = [], { held = new Set(), deferred = new Set(), answered = () => -Infinity } = {}) {
+  const actionable = [];
+  const skipped = [];
+  for (const i of ready) {
+    const st = planState(i, config);
+    const since = Math.max(st.since ? Date.parse(st.since) : -Infinity, answered(i.number));
+    const asked = !st.ok && runsList.some((r) => r.role === "planner" && r.ref?.issue === i.number && Date.parse(r.times?.admitted) >= since);
+    const reason = held.has(i.number) ? "held" : deferred.has(i.number) ? "deferred" : asked ? "planner asked, waiting for the maintainer" : null;
+    if (reason) skipped.push({ issue: i.number, reason });
+    else actionable.push(i);
+  }
+  return { actionable, skipped };
+}
+
+// The tick result's list of Ready issues that cannot start, [{ issue, reason }].
+export const readySkipped = (engine, ready) => {
+  const held = new Set(runtimeGates(engine.store ?? null).held.flatMap((h) => [h.issue, h.pr]).filter(Boolean));
+  return readySplit(ready, engine.config, listRuns(engineState(engine)), { held, answered: (n) => answeredAt(engine, n) }).skipped;
+};
 
 // The planner jobs for this tick: [{ role: "planner", issue, phase: "plan", cause }].
 export function planJobs(engine, snap, runsList = listRuns(engineState(engine)), queued = []) {
@@ -57,7 +87,7 @@ export function planJobs(engine, snap, runsList = listRuns(engineState(engine)),
     if (room <= 0) break;
     const st = planState(i, config);
     if (st.ok) continue;
-    const since = st.since ? Date.parse(st.since) : -Infinity;
+    const since = Math.max(st.since ? Date.parse(st.since) : -Infinity, answeredAt(engine, i.number));
     if (runsList.some((r) => r.role === "planner" && r.ref?.issue === i.number && ((r.wait && !(Date.parse(r.wait.since) < since)) || !(Date.parse(r.times?.admitted) < since)))) continue;
     jobs.push({ role: "planner", issue: i.number, phase: "plan", issueType: typeOf(i), cause: `plan:${st.state}@${st.since ?? "-"}` });
     room--;
