@@ -101,7 +101,7 @@ export const GROUPS = [
     controls: [["Submitted requests", "Submitted requests, "], ["Refresh", "Refresh submitted statuses"], ["Previous page", "Previous submitted requests page"], ["Next page", "Next submitted requests page"]],
   },
   { view: "Request status card", file: "Requests.tsx", component: "IssueCardItem", controls: [["Open", "(no label)"]] },
-  { view: "Image thumbnails", file: "images.tsx", component: "Thumbnails", controls: [["Remove image", "Remove image "]] },
+  { view: "Image thumbnails", file: "images.tsx", component: "Thumb", controls: [["Remove image", "Remove image "]] },
 
   // ── APM ──────────────────────────────────────────────────────
   { view: "Engine chip", file: "Apm.tsx", component: "EngineChip", controls: [["APM status", "APM status of "], ["APM engine", "APM engine of "]] },

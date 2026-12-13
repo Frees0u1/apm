@@ -331,7 +331,7 @@ Component `IssueCardItem` in `client/Requests.tsx`.
 
 ## Image thumbnails
 
-Component `Thumbnails` in `client/images.tsx`.
+Component `Thumb` in `client/images.tsx`.
 
 | Name | Kind |
 |---|---|
