@@ -41,6 +41,9 @@ const latestPhase = (items) => latestAt(items, (b) => phaseOf(b) !== null);
 // opts: { maintainers, agents, approveCommand?, prAuthor?, headAt?, headSha? } — prAuthor and headAt enable the
 // approve command (default /approve) on a maintainer's own PR. With headSha, an Approve review counts only on that
 // commit: an approval covers the commit it was given on (states.md §3.1), so a push after it needs a new one.
+// Whether a comment body carries the `/reject` command.
+export const isRejectText = (body) => /(^|\s)\/reject\b/.test(body || "");
+
 export function userSignal(items, opts) {
   const since = latestPhase(items);
   const fresh = sorted(items).filter((i) => i.at > since && isSignalItem(i, opts));
@@ -48,7 +51,7 @@ export function userSignal(items, opts) {
   const selfPr = isMaintainer(opts.prAuthor, opts.maintainers);
   const command = (opts.approveCommand || "/approve").toLowerCase();
   const approveComment = (i) => text(i).toLowerCase() === command;
-  if (fresh.some((i) => /(^|\s)\/reject\b/.test(i.body || ""))) return { action: "reject", at: fresh.at(-1).at };
+  if (fresh.some((i) => isRejectText(i.body))) return { action: "reject", at: fresh.at(-1).at };
   // An item without a commit key (older callers) counts as before; GitHub's null commit (unknown) is stale.
   const current = (i) => !opts.headSha || i.commit === undefined || i.commit === opts.headSha;
   const approved = fresh.filter((i) => (i.approved && current(i)) || (selfPr && approveComment(i) && opts.headAt && i.at > opts.headAt));
