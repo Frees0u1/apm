@@ -156,7 +156,8 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
           ? "conflicts with main: outside APM, so nobody syncs it; update the branch yourself or close it"
           : `GitHub refused the merge: ${why}; outside APM, so nobody updates it`;
       }
-    } else if (onHead?.awaiting) {
+    } else if (onHead?.awaiting && (gate.ok || ["checks-pending", "no-checks"].includes(gate.code))) {
+      // Queued only while the gate still holds: a maintainer's later words or red checks since the request fall through to their own hold.
       [stage, code, why] = ["syncing", "syncing", `the engine asked GitHub to merge ${pr.baseRefName ?? "the default branch"} into the branch (${onHead.behind ?? "?"} commit(s) behind)`];
       step = { n: 1, of: MERGE_STEPS, doing: "syncing with main" };
     } else if (sync && ["checks-pending", "no-checks"].includes(gate.code)) {

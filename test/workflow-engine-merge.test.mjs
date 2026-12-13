@@ -1155,6 +1155,9 @@ test("merge queue (#678): a PR stays queued with a step while it syncs and while
   assert.deepEqual([e.stage, e.step, e.head], ["syncing", { n: 2, of: 3, doing: `waiting for CI on ${Y.slice(0, 7)}` }, Y]);
   assert.equal(mergeQueue(engine, snapOf([onY])).holds.length, 0);
   assert.equal(removed(), 0);
+  // Red checks on the head since the request: its own hold, not a queued sync.
+  const red = [{ name: "test", status: "COMPLETED", conclusion: "FAILURE" }];
+  assert.equal(mergeQueue(engine, snapOf([prOf({ statusCheckRollup: red })])).prs.length, 0);
   // A conflicting synced head leaves the queue.
   assert.equal(mergeQueue(engine, snapOf([{ ...onY, mergeable: "CONFLICTING" }])).prs.length, 0);
   // Other stages carry no step; a merge in flight is step 3.
