@@ -135,7 +135,7 @@ export function Thumbnails(p: { images: readonly RequestImage[]; onRemove(index:
   );
 }
 
-const thumbKey = (img: RequestImage) => `${img.data.length}:${img.data.slice(-32)}`;
+const thumbKey = (img: RequestImage) => `${img.data.length}:${img.data.slice(0, 64)}:${img.data.slice(-64)}`;
 
 function Thumb(p: { img: RequestImage; index: number; leaving: boolean; onRemove(): void }) {
   const { c, compact, reduceMotion } = useUi();
