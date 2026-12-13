@@ -57,7 +57,7 @@ function fakeGh({ fail = null, merged = true } = {}) {
     json: (...args) => {
       if (args[0] === "api" && /issues\/\d+$/.test(args[1])) return issue;
       if (args[0] === "api" && /compare\/main\.\.\.\w+$/.test(args[1])) return { behind_by: 0 };
-      if (args[0] === "pr" && args[1] === "view") return { state: !fail && merged ? "MERGED" : "OPEN", mergeCommit: { oid: "c".repeat(40) }, baseRefName: "main", files: [{ path: "a.js" }], changedFiles: 1 };
+      if (args[0] === "pr" && args[1] === "view") return { state: !fail && merged ? "MERGED" : "OPEN", title: "Add export", mergeCommit: { oid: "c".repeat(40) }, baseRefName: "main", files: [{ path: "a.js" }], changedFiles: 1 };
       return null;
     },
     comment: (n, body) => comments.push([n, body]),
@@ -610,7 +610,7 @@ test("merge queue: one entry per reviewable PR with the gate's hold code, what c
   const queue = (prs, snap = snapOf(prs), opts = {}) => judge(engine, snap, opts);
   const only = (pr, opts) => queue([pr], undefined, opts).prs[0];
   // Passes the gate and nothing holds it: next. Drafts and Manual PRs have no entry; an unapproved PendingReview PR does.
-  assert.deepEqual(only(prOf()), { pr: 30, issue: 12, title: "Add export", head: H, approvedHead: H, approvedBy: "alice", decision: null, stage: "next", why: "ready: merges when its turn comes", clears: null, needsYou: false, attempts: null, until: null, outside: false, linkedBy: null, linkedIssue: null, duplicateOf: [] });
+  assert.deepEqual(only(prOf()), { pr: 30, issue: 12, title: "Add export", head: H, approvedHead: H, approvedBy: "alice", decision: null, stage: "next", why: "ready: merges when its turn comes", clears: null, needsYou: false, step: null, attempts: null, until: null, outside: false, linkedBy: null, linkedIssue: null, duplicateOf: [] });
   assert.deepEqual(queue([prOf({ isDraft: true })]).prs, []);
   assert.equal(only(prOf({ number: 31, labels: [{ name: "Manual" }], reviewItems: [] })).stage, "awaiting-approval");
   assert.equal(only(prOf({ number: 31, labels: [{ name: "Manual" }] })).stage, "next", "an approved Manual PR is queued like any other");
@@ -990,9 +990,9 @@ test("freshness (#624): an approved green head that is behind main is not merged
   const again = await mergeStep(engine, snapOf([prOf()]));
   assert.equal(again[0].state, "syncing");
   assert.equal(gh.calls.filter((c) => c.includes("update-branch")).length, 1);
-  // The queue shows it: stage waiting, hold code syncing.
+  // The queue shows it: it stays queued at step 1 of 3, and a syncing PR is in no hold.
   const q = mergeQueue(engine, snapOf([prOf()]));
-  assert.deepEqual([q.holds[0].stage, q.holds[0].code], ["waiting", "syncing"]);
+  assert.deepEqual([q.prs[0].stage, q.prs[0].step, q.holds.length], ["syncing", { n: 1, of: 3, doing: "syncing with main" }, 0]);
   assert.ok(HOLDS.syncing.clears);
   // GitHub never acted: after SYNC_WAIT_MS the request is dropped and asked again.
   advance(11 * 60_000);
@@ -1134,11 +1134,70 @@ test("freshness: a synced head keeps its carried approval through a failed or un
   await mergeStep(engine, snapOf([onY()]));
   await mergeStep(engine, snapOf([onY()]));
   assert.equal(readMerge(engine.state, 30).awaiting, true);
-  assert.equal(mergeQueue(engine, snapOf([onY()])).holds[0].code, "syncing", "awaiting: the approval still shows on the head");
+  assert.equal(mergeQueue(engine, snapOf([onY()])).prs[0].stage, "syncing", "awaiting: the approval still shows on the head");
   advance(11 * 60_000);
   await mergeStep(engine, snapOf([onY()]));
   assert.equal(gh2.calls.filter((c) => c.includes("update-branch")).length, 3, "asked again with the same approval");
   assert.equal(readMerge(engine.state, 30).syncedHead, Y);
+});
+
+test("merge queue (#678): a PR stays queued with a step while it syncs and while CI runs on the synced head; no removal event", async (t) => {
+  const gh = syncGh({ behind: 1, commits: { [Y]: webflow() } });
+  const { dir, engine } = engineFor(t, gh);
+  const removed = () => readEvents(dir, { kind: "merge.queue.removed" }).length;
+  recordMergeQueue(engine, snapOf([prOf()]));
+  await mergeStep(engine, snapOf([prOf()]));
+  const step = (snap) => recordMergeQueue(engine, snap).prs[0];
+  assert.deepEqual(step(snapOf([prOf()])).step, { n: 1, of: 3, doing: "syncing with main" });
+  // GitHub made the synced head and its CI is pending: step 2, still queued, still no removal.
+  const pending = [{ name: "test", status: "IN_PROGRESS", conclusion: null }];
+  const onY = prOf({ headRefOid: Y, reviewItems: [approve(H)], comments: [report("pass", H)], statusCheckRollup: pending });
+  await mergeStep(engine, snapOf([onY]));
+  const e = step(snapOf([onY]));
+  assert.deepEqual([e.stage, e.step, e.head], ["syncing", { n: 2, of: 3, doing: `waiting for CI on ${Y.slice(0, 7)}` }, Y]);
+  assert.equal(mergeQueue(engine, snapOf([onY])).holds.length, 0);
+  assert.equal(removed(), 0);
+  // Red checks on the head since the request: its own hold, not a queued sync.
+  const red = [{ name: "test", status: "COMPLETED", conclusion: "FAILURE" }];
+  assert.equal(mergeQueue(engine, snapOf([prOf({ statusCheckRollup: red })])).prs.length, 0);
+  // A conflicting synced head leaves the queue.
+  assert.equal(mergeQueue(engine, snapOf([{ ...onY, mergeable: "CONFLICTING" }])).prs.length, 0);
+  // Other stages carry no step; a merge in flight is step 3.
+  assert.equal(judge(engine, snapOf([prOf()])).prs[0].step, null);
+  assert.deepEqual(judge(engine, snapOf([prOf()]), { outcomes: [{ pr: 30, state: "merged" }] }).prs[0].step, { n: 3, of: 3, doing: "merging" });
+  assert.match(formatMergeQueue(mergeQueue(engine, snapOf([onY]))), /syncing \[step 2\/3: waiting for CI on/);
+});
+
+test("merge queue (#678 review): GitHub's new head before the merge step confirms it keeps the place; a synced head with red checks is checks-red, not new-head", async (t) => {
+  const gh = syncGh({ behind: 1, commits: { [Y]: webflow() } });
+  const { dir, engine } = engineFor(t, gh);
+  const removed = () => readEvents(dir, { kind: "merge.queue.removed" }).map((e) => e.reason);
+  await mergeStep(engine, snapOf([prOf()]));
+  recordMergeQueue(engine, snapOf([prOf()]));
+  // The head moved to Y but no merge step has confirmed it (paused, rate limited): still queued, no event, not awaiting approval.
+  const onY = (extra = {}) => prOf({ headRefOid: Y, reviewItems: [approve(H)], comments: [report("pass", H)], ...extra });
+  const q = recordMergeQueue(engine, snapOf([onY()]));
+  assert.deepEqual([q.prs[0].stage, q.prs[0].approvedHead, q.holds.length], ["syncing", Y, 0]);
+  assert.deepEqual(removed(), []);
+  // Confirmed, then red checks on the synced head: the reason is the checks, not a foreign push.
+  const pending = { statusCheckRollup: [{ name: "test", status: "IN_PROGRESS", conclusion: null }] };
+  await mergeStep(engine, snapOf([onY(pending)]));
+  assert.equal(recordMergeQueue(engine, snapOf([onY(pending)])).prs[0].step.n, 2);
+  recordMergeQueue(engine, snapOf([onY({ statusCheckRollup: [{ name: "test", status: "COMPLETED", conclusion: "FAILURE" }] })]));
+  assert.deepEqual(removed(), ["checks-red"]);
+});
+
+test("merge queue (#678): a foreign push on a queued PR still leaves with new-head; the merged event and recentMerges carry the title", async (t) => {
+  const { dir, engine } = engineFor(t, fakeGh());
+  recordMergeQueue(engine, snapOf([prOf()]));
+  recordMergeQueue(engine, snapOf([prOf({ headRefOid: H2 })]));
+  assert.deepEqual(readEvents(dir, { kind: "merge.queue.removed" }).map((e) => e.reason), ["new-head"]);
+  const out = await mergeStep(engine, snapOf([prOf()]));
+  assert.equal(out.at(-1).state, "merged");
+  assert.equal(readEvents(dir, { kind: "merged" })[0].title, "Add export");
+  assert.equal(recentMerges(engine.state, engine.now())[0].title, "Add export");
+  appendEvent(dir, { kind: "merged", pr: 9, issue: null, sha: "c".repeat(40) }, engine.now());
+  assert.equal(recentMerges(engine.state, engine.now()).find((m) => m.pr === 9).title, null);
 });
 
 test("freshness: no verifier is started for GitHub's head before the merge step confirms it; an unreadable compare never merges", async (t) => {

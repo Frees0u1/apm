@@ -8,7 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Animated, Pressable, Text, View } from "react-native";
 import {
   ago, apmView, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, needsAttention,
-  MERGE_STAGE, mergeMeta, shortSha, overseerStart, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
+  MERGE_STAGE, mergeMeta, mergeStepText, mergeTitle, shortSha, overseerStart, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
   eventText, type RunDetail,
   runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type Narrative, type ProviderBlock, type QueuedJob, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry, type WatchFact,
 } from "../shared/contracts";
@@ -938,13 +938,13 @@ function Runtime({ repo, entries, error, a }: { repo: string; entries: RuntimeEn
   );
 }
 
-// The merge queue (workflow/spec/merge.md section 3a): one row per PR with its stage, the gate's reason, what clears it,
-// the head next to the approved head and the retry count; then the merges of the last 15 minutes. Left out without a record.
+// The merge queue (workflow/spec/merge.md section 3a): a row per PR with its title, stage icon and step, then the merges of the last 15 minutes. Left out without a record.
 function MergeQueuePanel({ repo, inbox: box }: { repo: string; inbox: Inbox | null }) {
   const { c } = useUi();
   const read = useRpc(webhookStatus);
   const q = useQuery({ queryKey: ["apm", "webhook-status"], queryFn: () => read({}), refetchInterval: 30_000 });
   const now = useNow(1000);
+  const name = (e: { pr: number; title?: string | null }) => <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>{mergeTitle(e)}</Text>;
   // Loading and a failed read show; only a successful read without a record leaves the section out.
   if (!box) return <View style={{ gap: space[2] }}><Title text="Merge queue" /><Skeleton h={88} r={radius.panel} /></View>;
   const queue = box.mergeQueue;
@@ -961,14 +961,14 @@ function MergeQueuePanel({ repo, inbox: box }: { repo: string; inbox: Inbox | nu
             const s = MERGE_STAGE[e.stage as keyof typeof MERGE_STAGE] ?? MERGE_STAGE.held;
             const stale = !!e.approvedHead && e.approvedHead !== e.head;
             return (
-              <Row key={e.pr} first={i === 0} icon={s.icon} iconColor={c[s.color]} onPress={() => open(gh(repo, e.pr, true))} label={`Open PR #${e.pr} on GitHub`}
-                title={<><Text style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c[s.color] }}>{s.word}</Text><Text style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>{`PR #${e.pr}: ${e.why}`}</Text></>}
+              <Row key={e.pr} first={i === 0} icon={s.icon} iconColor={c[s.color]} onPress={() => open(gh(repo, e.pr, true))} label={`Open PR #${e.pr} on GitHub, ${s.word}`}
+                title={name(e)}
                 tag={e.needsYou ? "needs you" : e.outside ? "outside APM" : undefined} tagColor={c.statusWarning}
-                meta={[e.clears ? `clears when ${e.clears}` : null, e.duplicateOf?.length ? `duplicate of ${e.duplicateOf.map((p) => `PR #${p}`).join(", ")}` : null, mergeMeta(e, now)].filter(Boolean).join(" · ")} metaColor={stale ? c.statusWarning : undefined} />
+                meta={[mergeStepText(e, now), e.clears ? `clears when ${e.clears}` : null, e.duplicateOf?.length ? `duplicate of ${e.duplicateOf.map((p) => `PR #${p}`).join(", ")}` : null, mergeMeta(e, now)].filter(Boolean).join(" · ")} metaColor={stale ? c.statusWarning : undefined} />
             );
           })}
           {queue.merged.map((m, i) => (
-            <Row key={`m${m.pr}-${m.sha ?? i}`} first={!queue.prs.length && i === 0} icon="Check" iconColor={c.statusSuccess} title={`PR #${m.pr} merged`} meta={`${shortSha(m.sha)} · ${ago(m.at, now)}`} />
+            <Row key={`m${m.pr}-${m.sha ?? i}`} first={!queue.prs.length && i === 0} icon="Check" iconColor={c.statusSuccess} title={name(m)} meta={`merged ${shortSha(m.sha)} · ${ago(m.at, now)}`} />
           ))}
         </Group>
       )}

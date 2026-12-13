@@ -6,7 +6,7 @@ import { createApm, inboxCount, partOf, type ApmDeps } from "../server/apm.ts";
 import { configExplain, profileDiff, queuedJobsFor, queuedLine, startWork, workClose, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, capacityOverride, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeWhat, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
-  decisionSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, mergeMeta, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
+  decisionSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, mergeMeta, mergeStepText, mergeTitle, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
 const NOW = Date.parse("2026-12-06T10:00:00Z");
@@ -374,7 +374,13 @@ test("merge queue: the schemas accept every stage, partial and merged, and a pan
 });
 
 test("merge queue: the row meta shows head against approved head, a stale approval, attempts out of 5 and partial", () => {
-  assert.equal(mergeMeta(entry(), NOW), "Fix it · head aaaaaaa · approved aaaaaaa by maint");
+  assert.equal(mergeMeta(entry(), NOW), "head aaaaaaa · approved aaaaaaa by maint");
+  assert.equal(mergeTitle(entry()), "#7 Fix it");
+  assert.equal(mergeTitle(entry({ title: null })), "#7");
+  assert.equal(mergeStepText(entry({ stage: "syncing", step: { n: 1, of: 3, doing: "syncing with main" } }), NOW), "1/3 syncing with main");
+  assert.equal(mergeStepText(entry({ stage: "next" }), NOW), "next in line");
+  assert.equal(mergeStepText(entry({ stage: "backing-off", until: iso(-(4 * 60_000 - 1000)) }), NOW), "backing off, retry in 4 m");
+  assert.equal(mergeStepText(entry({ stage: "held", why: "a runtime hold" }), NOW), "held: a runtime hold");
   assert.match(mergeMeta(entry({ approvedHead: "bbbbbbb2222" }), NOW), /approved bbbbbbb by maint \(stale\)/);
   assert.match(mergeMeta(entry({ approvedHead: null, stage: "awaiting-approval" }), NOW), /not approved/);
   assert.match(mergeMeta(entry({ stage: "backing-off", attempts: 2, until: iso(-60_000) }), NOW), /attempt 2 of 5 · until \d\d:\d\d/);
