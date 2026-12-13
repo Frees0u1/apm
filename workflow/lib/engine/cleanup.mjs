@@ -81,7 +81,8 @@ export function safeToRemove(git, cwd, mergedHeads = () => [], { rev = "HEAD", w
   try {
     if (worktree && git(cwd, "status", "--porcelain").trim()) return { ok: false, reason: "it has uncommitted changes" };
     if (!git(cwd, "rev-list", rev, "--not", "--remotes").trim()) return { ok: true, reason: null };
-    for (const head of mergedHeads()) {
+    const heads = mergedHeads();
+    for (const head of heads) {
       try {
         git(cwd, "merge-base", "--is-ancestor", rev, head);
         return { ok: true, reason: null };
@@ -89,10 +90,13 @@ export function safeToRemove(git, cwd, mergedHeads = () => [], { rev = "HEAD", w
         ignore("rev is not inside this merged head", e);
       }
     }
-    const commits = "its commits are on no remote branch and in no merged PR";
-    if (!base) return { ok: false, reason: "it has commits on no remote branch and in no merged PR" };
-    // A squash merge writes a new commit, so the checks above never match: the changes are on the default branch when
-    // merging `rev` into it leaves its tree unchanged. A conflict, an error or a git without --write-tree keeps it.
+    // Without a merged PR (or when the lookup failed) the commits may be unpublished work: equal trees prove nothing
+    // (a change and its revert), so the content check never runs.
+    if (!base || !heads.length) return { ok: false, reason: "it has commits on no remote branch and in no merged PR" };
+    const commits = "its commits are on no remote branch and in no merged PR head";
+    // A PR of this branch was merged but its head is not the tip (a squash merge writes a new commit): the changes are
+    // on the default branch when merging `rev` into it leaves its tree unchanged. A conflict, an error or a git
+    // without --write-tree keeps it.
     const shown = base.replace(/^refs\/remotes\//, "");
     try {
       const tree = git(cwd, "merge-tree", "--write-tree", base, rev).trim().split("\n")[0];

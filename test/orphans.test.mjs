@@ -169,7 +169,7 @@ test("cleanup removes the clean orphans and keeps dirty, unpushed and running on
   assert.deepEqual(out.removed.map((o) => o.agentId ?? o.branch ?? path.basename(o.path)).sort(), [`${PREFIX}10`, `${PREFIX}9`, "a-idle", `${PREFIX}7`].sort());
   assert.deepEqual(out.kept.map((k) => k.item.agentId ?? k.item.branch ?? path.basename(k.item.path)).sort(), [`${PREFIX}13`, "a-busy", `${PREFIX}8`].sort());
   assert.match(out.kept.find((k) => k.item.kind === "worktree").why, /uncommitted/);
-  assert.match(out.kept.find((k) => k.item.branch === `${PREFIX}13`).why, /on no remote branch and in no merged PR, and its changes are not on origin\/main/);
+  assert.match(out.kept.find((k) => k.item.branch === `${PREFIX}13`).why, /on no remote branch and in no merged PR/);
   assert.ok(!fs.existsSync(clean) && fs.existsSync(dirty));
   assert.ok(w.calls.includes("archive a-idle") && !w.calls.includes("archive a-busy"));
   const forced = w.remove(w.find(), true);
@@ -378,6 +378,9 @@ test("a branch whose changes were squash-merged is removed without force; an unm
   git(w.root, "push", "-q", "origin", "HEAD:main");
   git(w.root, "fetch", "-q", "origin");
   w.snapshot();
+  // A merged PR of each branch exists, but its head is not the tip (a squash merge): the initial commit stands in.
+  const init = git(w.root, "rev-list", "--max-parents=0", "main").trim();
+  w.lists.merged = { [`${PREFIX}20`]: [init], [`${PREFIX}21`]: [init] };
   const out = w.remove(w.find());
   assert.deepEqual(out.removed.map((o) => o.branch), [`${PREFIX}20`]);
   assert.equal(git(w.root, "branch", "--list", `${PREFIX}20`).trim(), "");
@@ -397,6 +400,7 @@ test("a branch inside a merged PR head is removed though main changed the same l
   git(w.root, "fetch", "-q", "origin");
   w.snapshot();
   w.lists.merged[`${PREFIX}22`] = [head];
+  w.lists.merged[`${PREFIX}23`] = [head];
   w.lists.ghFails = true;
   const failed = w.remove(w.find());
   assert.deepEqual(failed.removed, []);
@@ -406,4 +410,22 @@ test("a branch inside a merged PR head is removed though main changed the same l
   assert.deepEqual(out.removed.map((o) => o.branch), [`${PREFIX}22`]);
   assert.deepEqual(out.kept.map((k) => k.item.branch), [`${PREFIX}23`]);
   assert.match(out.kept[0].why, /changes are not on origin\/main/);
+});
+
+test("a change and its revert never published: equal trees do not remove the branch without a merged PR, nor when the lookup fails (#612 review)", (t) => {
+  const w = world(t);
+  const wt = w.tree(24, { push: false });
+  fs.writeFileSync(path.join(wt, "a.txt"), "change");
+  git(wt, "add", ".");
+  git(wt, "commit", "-q", "-m", "change");
+  git(wt, "rm", "-q", "a.txt");
+  git(wt, "commit", "-q", "-m", "revert");
+  git(w.root, "worktree", "remove", "--force", wt);
+  w.snapshot();
+  const none = w.remove(w.find());
+  assert.deepEqual(none.removed, []);
+  assert.match(none.kept[0].why, /no merged PR/);
+  w.lists.ghFails = true;
+  assert.deepEqual(w.remove(w.find()).removed, []);
+  assert.notEqual(git(w.root, "branch", "--list", `${PREFIX}24`).trim(), "");
 });
