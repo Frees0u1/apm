@@ -76,7 +76,7 @@ export async function sayCommand(state, { config, target, text, label = null, cl
   return { ok: true, message: r.added ? `relayed to the implementer of #${r.issue}; the engine sends it as the next turn` : `already relayed (${r.key})` };
 }
 
-// Relays of the last 24 h from events.jsonl (newest first), for the APM panel.
+// Relays of the last 24 h from the event log (newest first), for the APM panel.
 export function recentRelays(dir, now = Date.now(), windowMs = 24 * 3600_000) {
   return stateOf(dir).events.read({ kind: "implementer.event", since: new Date(now - windowMs).toISOString() })
     .filter((e) => e.relayed && e.issue)

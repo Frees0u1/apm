@@ -8,7 +8,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { filesState } from "../../workflow/lib/engine/state/index.mjs";
 
 const START = Date.parse("2026-12-06T10:00:00Z");
 const STEP_MS = 30_000;
@@ -75,9 +74,9 @@ const SCENARIOS = [
 // when that code has no id seam to fix its run ids.
 export async function runScenarios(root, { tmpBase = os.tmpdir() } = {}) {
   const load = (rel) => import(pathToFileURL(path.join(root, rel)).href);
-  const [{ parseConfig, KIT_ROOT }, store, runs, { memoryBackend }, { writeSnapshot }, { tick }, { planBlock }] = await Promise.all([
+  const [{ parseConfig, KIT_ROOT }, store, runs, { memoryBackend }, { writeSnapshot }, { tick }, { planBlock }, { filesState }] = await Promise.all([
     load("workflow/lib/config.mjs"), load("workflow/lib/engine/store.mjs"), load("workflow/lib/engine/runs.mjs"),
-    load("workflow/lib/engine/backends/memory.mjs"), load("workflow/lib/engine/snapshot.mjs"), load("workflow/lib/engine/tick.mjs"), load("workflow/lib/plan.mjs"),
+    load("workflow/lib/engine/backends/memory.mjs"), load("workflow/lib/engine/snapshot.mjs"), load("workflow/lib/engine/tick.mjs"), load("workflow/lib/plan.mjs"), load("workflow/lib/engine/state/index.mjs"),
   ]);
   if (typeof store.setIdSource !== "function") throw new Error("this code has no id source (setIdSource): it cannot produce a trace");
   const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -150,7 +149,7 @@ export async function runScenarios(root, { tmpBase = os.tmpdir() } = {}) {
         if (step.issues) issues = step.issues.map(issueOf);
         step.act?.(ctx);
         const result = await tick(engine);
-        const events = fs.existsSync(path.join(dir, "events.jsonl")) ? fs.readFileSync(path.join(dir, "events.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+        const events = store.readEvents(dir);
         const confined = events.slice(eventsSeen).filter((e) => e.kind === "run.confine" && e.file);
         const line = {
           scenario: scenario.name,

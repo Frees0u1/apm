@@ -171,7 +171,8 @@ test("cli v2: pause stops admission, resume lifts it; hold, defer, rules, runtim
   ok(cli(root, "profile", "use", "frugal"));
   assert.equal(JSON.parse(ok(cli(root, "permissions", "ls", "--json"))).length, 1);
   assert.match(ok(cli(root, "permissions", "revoke", grants[0].id)), /revoked/);
-  const events = fs.readFileSync(path.join(HOMES.XDG_STATE_HOME, "apm", "acme-runtime", "events.jsonl"), "utf8");
+  const eventsDir = path.join(HOMES.XDG_STATE_HOME, "apm", "acme-runtime", "events");
+  const events = fs.readdirSync(eventsDir).map((f) => fs.readFileSync(path.join(eventsDir, f), "utf8")).join("");
   assert.match(events, /"type":"runtime.add"/);
   assert.match(events, /"type":"grant.revoke"/);
   assert.match(events, /"type":"profile.use"/);

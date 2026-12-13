@@ -2,7 +2,7 @@
 // repository, not to an overseer session: `overseer claim` never moves these files.
 //
 //   runs/<run>.json   one record per run (runs.mjs), rewritten atomically under a per-run mutex
-//   events.jsonl      append-only log of every transition, decision and signal
+//   events/<day>.jsonl  append-only log of every transition, decision and signal, one file per UTC day
 //   signals/          durable signal queue with acks (signals.mjs)
 //   decisions/        open and answered decision requests (decisions.mjs)
 //   snapshot.json     the last GitHub snapshot (snapshot.mjs)
@@ -20,7 +20,7 @@ import { readJson, writeJson } from "../state.mjs";
 import { stateOf } from "./state/index.mjs";
 
 export const RUNS = "runs";
-export const EVENTS = "events.jsonl";
+export const EVENTS = "events";
 export const SIGNALS = "signals";
 export const DECISIONS = "decisions";
 export const SNAPSHOT = "snapshot.json";
@@ -82,48 +82,237 @@ export function readRecords(dir, sub) {
     .filter((r) => r && typeof r === "object" && !Array.isArray(r));
 }
 
-// Appends one event line with a single write(2) on an O_APPEND descriptor. On a local file system each such write lands
-// at the end in one piece; this is what local file systems do, not a POSIX promise for regular files (PIPE_BUF is a
-// pipe guarantee), and readEvents() skips a line that does not parse. The log is bounded: past EVENTS_MAX_BYTES it is
-// renamed to events.1.jsonl (the one previous generation kept) and a new log starts.
-export const EVENTS_MAX_BYTES = 8 * 1024 * 1024;
-export function appendEvent(dir, event, now = Date.now(), { maxBytes = EVENTS_MAX_BYTES } = {}) {
-  const line = JSON.stringify({ at: new Date(now).toISOString(), ...event });
-  fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, EVENTS);
-  try {
-    if (fs.statSync(file).size > maxBytes) fs.renameSync(file, path.join(dir, "events.1.jsonl"));
-  } catch (e) {
-    ignore("no event log yet: nothing to rotate", e);
-  }
-  fs.appendFileSync(file, `${line}\n`);
-  return line;
-}
+// The event log is one file per UTC day, events/<YYYY-MM-DD>.jsonl (the day of the event's `at`). The pre-day layout
+// (events.jsonl, events.1.jsonl) is folded into day files by migrateEvents().
+const LEGACY_EVENTS = ["events.1.jsonl", "events.jsonl"];
+const DAY_FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
+export const eventDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 
-// Events, oldest first; filter by `since` (ISO or ms), `run` or `kind`. A torn last line is skipped.
-export function readEvents(dir, { since = null, run = null, kind = null } = {}) {
-  let text;
+// The day files in dir/events, oldest first; with `since` (ms) only those of its UTC day or later.
+export function eventDayFiles(dir, since = null) {
+  let names;
   try {
-    text = fs.readFileSync(path.join(dir, EVENTS), "utf8");
+    names = fs.readdirSync(path.join(dir, EVENTS));
   } catch {
     return [];
   }
-  const from = since == null ? null : typeof since === "number" ? since : Date.parse(since);
-  const out = [];
-  for (const l of text.split("\n")) {
-    if (!l.trim()) continue;
-    let e;
+  const first = since == null || !Number.isFinite(since) ? null : eventDay(since);
+  return names.filter((n) => DAY_FILE.test(n) && (first == null || n.slice(0, 10) >= first)).sort();
+}
+
+// A migrated old file is moved (never deleted) into ARCHIVE_DIR: an old-layout writer that still holds it open (it takes
+// no lock) keeps appending there, and those lines are folded into the day files too, once each, until the file has been
+// still for ARCHIVE_KEEP_MS and goes. `folded` remembers the size this process last folded (the size read, not the size at
+// the end), so a read costs a stat per archived file, not a read of it.
+const ARCHIVE_DIR = "events-migrated";
+const ARCHIVE_KEEP_MS = 24 * 3600_000;
+const folded = new Map();
+const archives = (dir) => {
+  try {
+    return fs.readdirSync(path.join(dir, ARCHIVE_DIR)).sort().map((n) => path.join(ARCHIVE_DIR, n));
+  } catch {
+    return [];
+  }
+};
+const signature = (dir, rel) => {
+  const s = fs.statSync(path.join(dir, rel), { throwIfNoEntry: false });
+  return s ? s.size : null;
+};
+const hasLegacy = (dir) => LEGACY_EVENTS.some((f) => fs.existsSync(path.join(dir, f)))
+  || archives(dir).some((rel) => folded.get(path.join(dir, rel)) !== signature(dir, rel));
+
+// Appends one event line with a single write(2) on an O_APPEND descriptor. On a local file system each such write lands
+// at the end in one piece; this is what local file systems do, not a POSIX promise for regular files (PIPE_BUF is a
+// pipe guarantee), and readEvents() skips a line that does not parse. `line` is the JSON text; `now` picks the day file.
+export function appendEventLine(dir, line, now = Date.now()) {
+  migrateQuietly(dir);
+  const sub = path.join(dir, EVENTS);
+  fs.mkdirSync(sub, { recursive: true });
+  fs.appendFileSync(path.join(sub, `${eventDay(now)}.jsonl`), `${line}\n`);
+  return line;
+}
+
+export function appendEvent(dir, event, now = Date.now()) {
+  return appendEventLine(dir, JSON.stringify({ at: new Date(now).toISOString(), ...event }), now);
+}
+
+// Folds events.1.jsonl (older) and events.jsonl into the day files by each line's `at`; a line without a usable `at`
+// (a torn line) goes to the day of the line before it, or the earliest day when it comes first. A day file is only
+// appended to, never replaced, so an event appended meanwhile is kept; the appended lines are fsynced before the legacy
+// files are moved into events-migrated/ (renamed; deleted only a day after the last write), and a crash re-runs to the same result (a line already in its day file is not added twice). Returns the
+// number of lines moved.
+export function migrateEvents(dir) {
+  if (!hasLegacy(dir)) return 0;
+  return locked(dir, "events.lock", () => {
+    let total = 0;
+    // Another pass when a writer of the old layout appended while this one ran; a repeat adds nothing already moved.
+    for (let pass = 0; pass < 5; pass++) {
+      const { moved, stable } = foldLegacy(dir);
+      total += moved;
+      if (stable) break;
+    }
+    return total;
+  });
+}
+
+function foldLegacy(dir) {
+  const sub = path.join(dir, EVENTS);
+  const byDay = new Map();
+  const sizes = new Map();
+  let moved = 0;
+  let lastDay = null;
+  const pending = [];
+  const put = (day, l) => {
+    if (!byDay.has(day)) byDay.set(day, []);
+    byDay.get(day).push(l);
+    moved += 1;
+  };
+  const sources = [...archives(dir), ...LEGACY_EVENTS];
+  for (const f of sources) {
+    let text;
     try {
-      e = JSON.parse(l);
+      const raw = fs.readFileSync(path.join(dir, f));
+      sizes.set(f, raw.length);
+      text = raw.toString("utf8");
     } catch {
       continue;
     }
-    if (from != null && !(Date.parse(e.at) >= from)) continue;
-    if (run && e.run !== run) continue;
-    if (kind && e.kind !== kind) continue;
-    out.push(e);
+    for (const l of text.split("\n")) {
+      if (!l.trim()) continue;
+      let at = NaN;
+      try {
+        at = Date.parse(JSON.parse(l).at);
+      } catch {
+        at = NaN;
+      }
+      if (Number.isFinite(at)) {
+        lastDay = eventDay(at);
+        put(lastDay, l);
+      } else if (lastDay) put(lastDay, l);
+      else pending.push({ l });
+    }
   }
-  return out;
+  if (pending.length) {
+    const earliest = [...byDay.keys()].sort()[0] ?? eventDay(Date.now());
+    for (const p of pending) put(earliest, p.l);
+  }
+  fs.mkdirSync(sub, { recursive: true });
+  // A day file is only ever appended to (never replaced), so an append racing the migration is kept. A legacy line
+  // already in the day file (a crash after the append, before the removal) is not added twice; a line that really
+  // repeats is, as many times as it repeats.
+  for (const [day, lines] of byDay) {
+    const file = path.join(sub, `${day}.jsonl`);
+    const have = new Map();
+    try {
+      for (const l of fs.readFileSync(file, "utf8").split("\n")) if (l.trim()) have.set(l, (have.get(l) ?? 0) + 1);
+    } catch (e) {
+      ignore("no day file yet: nothing to keep", e);
+    }
+    const add = lines.filter((l) => {
+      const n = have.get(l) ?? 0;
+      if (n > 0) have.set(l, n - 1);
+      return n === 0;
+    });
+    if (!add.length) continue;
+    const fd = fs.openSync(file, "a");
+    try {
+      fs.writeSync(fd, `${add.join("\n")}\n`);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+  syncDir(sub);
+  for (const f of sources) {
+    // A writer of the old layout may still have appended since the read: finish only when each file is as read.
+    if (fs.statSync(path.join(dir, f), { throwIfNoEntry: false })?.size !== sizes.get(f)) return { moved, stable: false };
+  }
+  // A live old file is moved into ARCHIVE_DIR, not deleted: a writer that appends after the check above still writes
+  // into the moved file, and the next fold (a tick, or any read or append that sees it change) takes the line. What is
+  // remembered as folded is the size that was read, never the size at the time of the rename.
+  for (const f of LEGACY_EVENTS) {
+    if (!sizes.has(f)) continue;
+    try {
+      fs.mkdirSync(path.join(dir, ARCHIVE_DIR), { recursive: true });
+      const rel = path.join(ARCHIVE_DIR, `${f}.${Date.now()}`);
+      fs.renameSync(path.join(dir, f), path.join(dir, rel));
+      folded.set(path.join(dir, rel), sizes.get(f));
+    } catch (e) {
+      ignore("an old file that is already gone needs no archive", e);
+    }
+  }
+  const now = Date.now();
+  for (const rel of sources) {
+    if (!rel.startsWith(ARCHIVE_DIR)) continue;
+    const file = path.join(dir, rel);
+    // Kept ARCHIVE_KEEP_MS after the later of its move (the number ending its name) and its last write.
+    const movedAt = Number(rel.match(/\.(\d+)$/)?.[1] ?? now);
+    const age = now - Math.max(movedAt, fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? now);
+    if (age > ARCHIVE_KEEP_MS && sizes.get(rel) === fs.statSync(file).size) {
+      fs.rmSync(file, { force: true });
+      folded.delete(file);
+    } else folded.set(file, sizes.get(rel));
+  }
+  try {
+    fs.rmdirSync(path.join(dir, ARCHIVE_DIR));
+  } catch (e) {
+    ignore("the archive directory is not empty or not there", e);
+  }
+  return { moved, stable: true };
+}
+
+function syncDir(p) {
+  try {
+    const fd = fs.openSync(p, "r");
+    try {
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch (e) {
+    ignore("a directory that cannot be synced (some platforms) is only a weaker guarantee", e);
+  }
+}
+
+// The read and append paths migrate when they find an old file, but never fail on it: another process migrating (BUSY)
+// or an error leaves the old file for the tick's migration, and the event or read goes on.
+function migrateQuietly(dir) {
+  if (!hasLegacy(dir)) return;
+  try {
+    migrateEvents(dir);
+  } catch (e) {
+    ignore("a migration that cannot run now is retried by the tick; the caller goes on", e);
+  }
+}
+
+// Events, oldest first; filter by `since` (ISO or ms), `run` or `kind`. With `since` only the day files of its UTC day
+// and later are opened. A torn last line is skipped.
+export function readEvents(dir, { since = null, run = null, kind = null } = {}) {
+  migrateQuietly(dir);
+  const from = since == null ? null : typeof since === "number" ? since : Date.parse(since);
+  const out = [];
+  for (const name of eventDayFiles(dir, from)) {
+    let text;
+    try {
+      text = fs.readFileSync(path.join(dir, EVENTS, name), "utf8");
+    } catch {
+      continue;
+    }
+    for (const l of text.split("\n")) {
+      if (!l.trim()) continue;
+      let e;
+      try {
+        e = JSON.parse(l);
+      } catch {
+        continue;
+      }
+      if (from != null && !(Date.parse(e.at) >= from)) continue;
+      if (run && e.run !== run) continue;
+      if (kind && e.kind !== kind) continue;
+      out.push(e);
+    }
+  }
+  return out.sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0));
 }
 
 // Runs fn under a named mutex in dir, retrying briefly while another writer holds it. Throws when it stays busy, so a

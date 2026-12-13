@@ -1,6 +1,6 @@
 // ConfigStore: every read and write of the personal config layers goes through here. Each write validates
 // the result first, writes atomically (temp file and rename, under a per-directory lock), keeps YAML comments, and
-// appends an event to the state directory's events.jsonl.
+// appends an event to the state directory's events/<day>.jsonl.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -11,6 +11,7 @@ import { KIT_TEMPLATES_DIR, PROFILE_NAME, TEMPLATES_DIR, repoConfigDir, stateDir
 // A cycle with resolve.mjs, used only at call time: a profile write is checked against the effective config.
 import { resolveConfig } from "./resolve.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
+import { appendEventLine } from "../engine/store.mjs";
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
@@ -116,15 +117,14 @@ export class ConfigStore {
     this.activeFile = path.join(this.dir, "active");
     this.runtimeFile = path.join(this.dir, "runtime.json");
     this.permissionsFile = path.join(this.dir, "permissions.yml");
-    this.eventsFile = path.join(stateDirOf(slug, env), "events.jsonl");
+    this.stateDir = stateDirOf(slug, env);
   }
 
   // --- events
   event(type, fields = {}) {
     const line = JSON.stringify({ at: new Date(this.now()).toISOString(), type, ...fields });
     try {
-      fs.mkdirSync(path.dirname(this.eventsFile), { recursive: true });
-      fs.appendFileSync(this.eventsFile, `${line}\n`);
+      appendEventLine(this.stateDir, line, this.now());
     } catch (e) {
       ignore("an event that cannot be appended is only logged; the caller still gets the line", e);
     }
@@ -292,7 +292,7 @@ export class ConfigStore {
   #writeRuntime(entries) {
     atomicWrite(this.runtimeFile, `${JSON.stringify({ version: 1, entries }, null, 2)}\n`);
   }
-  // Read-modify-write of runtime.json under the lock. A corrupt file is recorded in events.jsonl and left as it is.
+  // Read-modify-write of runtime.json under the lock. A corrupt file is recorded in the event log and left as it is.
   #updateRuntime(fn) {
     return withLock(this.dir, () => {
       let entries;

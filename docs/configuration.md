@@ -56,7 +56,7 @@ apm-flow runtime ls
 apm-flow permissions ls                     # "always allow" grants, applied under every profile
 ```
 
-Every write is validated before it is written (a repository fact in a profile, or a role on a provider the profile does not allow, is refused with the reason), written atomically under a lock, and recorded in the state directory's `events.jsonl`. A damaged `runtime.json` is never overwritten: writes stop with the reason, commands that only read go on without the runtime entries and warn, and the engine starts nothing until it is fixed; fix the file or move it aside. Details: [workflow/spec/config.md](../workflow/spec/config.md#layers-profiles-and-the-runtime-layer-config-v2).
+Every write is validated before it is written (a repository fact in a profile, or a role on a provider the profile does not allow, is refused with the reason), written atomically under a lock, and recorded in the state directory's event log. A damaged `runtime.json` is never overwritten: writes stop with the reason, commands that only read go on without the runtime entries and warn, and the engine starts nothing until it is fixed; fix the file or move it aside. Details: [workflow/spec/config.md](../workflow/spec/config.md#layers-profiles-and-the-runtime-layer-config-v2).
 
 ## Single Claude subscription
 

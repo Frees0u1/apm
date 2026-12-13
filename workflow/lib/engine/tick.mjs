@@ -1059,8 +1059,8 @@ async function tickOnce(engine) {
     }
   };
   const result = { at: new Date(started).toISOString(), hints: (engine.hints || []).length };
-  // Upgrade on restart (docs/architecture-v3 section 18): the first v3 tick upgrades the state directory once.
-  if (!engine.dryRun) result.upgraded = await step("upgrade", () => upgradeState(engine.dir, { now: started }), null);
+  // Every tick folds an event log of the pre-day layout into day files; the first v3 tick upgrades the state directory once (docs/architecture-v3 section 18).
+  if (!engine.dryRun) { await step("migrate-events", () => engineState(engine).events.migrate(), 0); result.upgraded = await step("upgrade", () => upgradeState(engine.dir, { now: started }), null); }
   // Grants past their `until` go like expired runtime entries; so do the detached checkouts of runs that are over (and any no run names, left by a crash).
   await step("prune", async () => [...(engine.store?.pruneGrants?.() ?? []), ...(engine.dryRun || !engine.config?.root ? [] : await pruneCheckouts(engine))], []);
   // 0. Permission requests first: a slow or failing GitHub call never holds a tool call.

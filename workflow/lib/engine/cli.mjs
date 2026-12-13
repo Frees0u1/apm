@@ -74,7 +74,7 @@ export function formatRun(r, now = Date.now()) {
 // The runs that need someone: lost, no_report and failed runs not yet retried or answered, and waiting ones.
 export const attentionRuns = (runs) => runs.filter((r) => (["lost", "no_report", "failed"].includes(r.state) && !r.routed) || r.state === "waiting");
 
-// Recent Backlog promotions from events.jsonl (newest first), for `apm-flow status` and the APM panel.
+// Recent Backlog promotions from the event log (newest first), for `apm-flow status` and the APM panel.
 export function recentPromotions(dir, now = Date.now(), windowMs = 24 * 3600_000) {
   return stateOf(dir).events.read({ kind: "backlog.promote", since: new Date(now - windowMs).toISOString() })
     .filter((e) => e.issue)
