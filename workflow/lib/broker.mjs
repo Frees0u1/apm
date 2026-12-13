@@ -10,6 +10,7 @@ import { npmRunScript } from "./broker-npm.mjs";
 import { grantCovers } from "./config/store.mjs";
 import { allows, lookup } from "./manifest.mjs";
 import { fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
+import { sedPrint as sedPrintOf } from "./broker-sed.mjs";
 import { dotGlob, expandLoop, inDoubleQuotes, inside } from "./shell-loop.mjs";
 
 export { expandLoop };
@@ -537,28 +538,7 @@ function classifyPart(part, ctx) {
   return c && ["read", "gh-read"].includes(c.cap) ? { cap: "write", redirect: true } : null;
 }
 
-// `sed -n` that only prints: options -n (required), -E, -r, -e, and a script of line or pattern ranges ending in `p`
-// (`1,80p`, `/re/p`, `/a/,/b/p`, several joined by `;`). Any other script command (`w`, `e`, `r`, `s`) or option (-i,
-// -f) is not a read.
-const SED_ADDR = String.raw`(?:\d+|/(?:[^/\\]|\\.)*/)`;
-const SED_PRINT = new RegExp(String.raw`^(?:\s*(?:${SED_ADDR}(?:\s*,\s*${SED_ADDR})?)?\s*p\s*)(?:;(?:\s*(?:${SED_ADDR}(?:\s*,\s*${SED_ADDR})?)?\s*p\s*))*;?$`);
-function sedPrint(words) {
-  if (words[0] !== "sed") return false;
-  let quiet = false;
-  let script = null;
-  const rest = [];
-  for (let i = 1; i < words.length; i++) {
-    const w = words[i];
-    if (script === null && (w === "-e" || w === "--expression")) { script = words[++i] ?? ""; continue; }
-    if (/^-[nEr]+$/.test(w)) { if (w.includes("n")) quiet = true; continue; }
-    if (w === "--quiet" || w === "--silent") { quiet = true; continue; }
-    if (w.startsWith("-")) return false;
-    if (script === null) script = w;
-    else rest.push(w);
-  }
-  return quiet && script !== null && !expands(script.replace(ARITH, "0")) && SED_PRINT.test(script.replace(ARITH, "0"));
-}
-
+const sedPrint = (words) => sedPrintOf(words, (s) => expands(s.replace(ARITH, "0")));
 // `[ … ]` and `test …` only compare text or look at a file: a read. A string operand may expand (`"$n" != 0`); the operand
 // of a file test (`-f`, `-d`, …) is a path and must be readable. The file-comparing forms (-nt, -ot, -ef) are not here.
 const FILE_TESTS = /^-[bcdefghLkpOGrsSuwxN]$/;
