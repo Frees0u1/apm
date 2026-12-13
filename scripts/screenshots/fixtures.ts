@@ -86,7 +86,7 @@ const out = {
     prs: [
       pr(51, "Board: keep the card moved after Approve", "review", { agents: [{ id: "a1", role: "implementer", status: "idle", since: at, provider: "claude" }, { id: "a2", role: "reviewer", status: "running", since: at, provider: "claude" }, { id: "a3", role: "verifier", status: "idle", since: at, provider: "claude" }] }), pr(52, "Design: Reviews board layout", "review", { draft: true, verdict: "none", state: "PendingDesign" }),
       pr(53, "Engine: coalesce webhook refreshes", "revise", { verdict: "fail", checks: "fail" }), pr(54, "Client: settings sheet", "working", { state: "Working", verdict: "none", checks: "pending" }),
-      pr(55, "Broker: allow arithmetic expansion", "merge"),
+      pr(63, "Broker: retry a refused merge", "merge"), pr(61, "Broker: allow arithmetic expansion", "merge"), pr(62, "Docs: describe the merge queue", "merge"),
       pr(66, "Tests: cover queued verification", "review", { verdict: "none" }),
       pr(67, "Docs: clarify reviewer access", "review", { author: "maintainer", mine: true }),
       pr(70, "Engine: retry a failed dispatch", "working", { state: "Blocked", blocked: true, verdict: "fail", blocker: "**Needed**\n\nChoose how to handle retries before rework resumes." }),
@@ -107,13 +107,13 @@ const entry = (pr: number, stage: string, why: string, over: object = {}) =>
 const mergeQueue = {
   v: 2, at: ago(5_000), snapshotAt: ago(40_000), paused: null,
   prs: [
-    entry(71, "waiting", "no verifier verdict yet (outside APM)", { issue: null, outside: true, linkedBy: "closes", linkedIssue: 710, duplicateOf: [70], clears: "the verifier is started and reports on this head" }),
-    entry(61, "merging", "merging now"),
-    entry(62, "next", "every gate passes; merges when its turn comes", { clears: "its turn comes (one merge per tick)" }),
-    entry(63, "backing-off", "the last merge attempt failed: base branch moved", { clears: "the back-off ends", attempts: 2, until: new Date(Date.now() + 3 * minute).toISOString() }),
-    entry(67, "held", "a runtime hold on the PR or its issue", { clears: "the maintainer lifts the hold" }),
+    entry(61, "merging", "merging now", { position: 1, enqueuedAt: ago(12 * minute), step: { n: 3, of: 3, doing: "merging" } }),
+    entry(62, "next", "every gate passes; merges when its turn comes", { position: 2, enqueuedAt: ago(8 * minute), clears: "its turn comes (one merge per tick)" }),
+    entry(63, "backing-off", "the last merge attempt failed: base branch moved", { position: 3, enqueuedAt: ago(5 * minute), clears: "the back-off ends", attempts: 2, until: new Date(Date.now() + 3 * minute).toISOString() }),
   ],
   holds: [
+    entry(71, "waiting", "no verifier verdict yet (outside APM)", { issue: null, outside: true, linkedBy: "closes", linkedIssue: 710, duplicateOf: [70], clears: "the verifier is started and reports on this head" }),
+    entry(67, "held", "a runtime hold on the PR or its issue", { clears: "the maintainer lifts the hold" }),
     entry(70, "waiting", "rework is blocked on a maintainer decision", { approvedHead: null, approvedBy: null, needsYou: true, clears: "the maintainer answers the blocker" }),
     entry(64, "stale-approval", "approved an older commit", { approvedHead: "0f9e8d7c6b5a4", clears: "a maintainer approves this head" }),
     entry(65, "awaiting-approval", "no maintainer approval yet", { approvedHead: null, approvedBy: null, clears: "a maintainer approves this head" }),

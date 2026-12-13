@@ -394,6 +394,32 @@ export function mergeMeta(e: MergeEntry, now: number): string {
     e.partial ? "partial: comments not read this tick" : null,
   ].filter(Boolean).join(" · ");
 }
+// The queue in FIFO order: `position`, else `enqueuedAt`, then the PR number. A v1 record has neither, so it keeps PR
+// order. Only the queue's own stages are listed: an old record may also hold the hold-only stages (refused,
+// awaiting-approval, ...) in `prs`, and those are not queued.
+export function queueOrder(q: Pick<MergeQueue, "prs"> | null | undefined): MergeEntry[] {
+  const at = (e: MergeEntry) => (e.enqueuedAt ? Date.parse(e.enqueuedAt) : NaN);
+  return (q?.prs ?? []).filter((e) => (MERGE_STAGES as readonly string[]).includes(e.stage)).sort((a, b) =>
+    (a.position ?? Infinity) - (b.position ?? Infinity) || (Number.isFinite(at(a)) && Number.isFinite(at(b)) ? at(a) - at(b) : 0) || a.pr - b.pr);
+}
+// The Merging header: the PR being merged (merging or syncing), and how many others wait to merge (a `held` PR does not).
+export function queueSummary(q: Pick<MergeQueue, "prs"> | null | undefined): { merging: number | null; waiting: number } {
+  const live = queueOrder(q).filter((e) => e.stage !== "held");
+  const head = live.find((e) => e.stage === "merging" || e.stage === "syncing");
+  return { merging: head?.pr ?? null, waiting: live.length - (head ? 1 : 0) };
+}
+export const queueSummaryText = (s: { merging: number | null; waiting: number }) => `${s.merging ? `merging #${s.merging}` : "none merging"} · ${s.waiting} waiting`;
+// A Merging row's queue line: `#<position> · <state>`, the state in words; the position only when the record has one.
+// Null for a PR that is not waiting to merge (not in the queue, or held).
+export function queueRowLine(q: Pick<MergeQueue, "prs"> | null | undefined, pr: number, now: number): string | null {
+  const e = queueOrder(q).find((x) => x.pr === pr);
+  if (!e || e.stage === "held") return null;
+  const state = e.stage === "merging" ? "merging"
+    : e.stage === "syncing" ? (e.step?.doing.startsWith("waiting for CI") ? "waiting for CI" : "syncing")
+    : e.stage === "backing-off" ? ["backing off", e.attempts ? `attempt ${e.attempts} of ${MERGE_ATTEMPTS}` : null, e.until ? `until ${clock(e.until, now)}` : null].filter(Boolean).join(" · ")
+    : "next";
+  return e.position ? `#${e.position} · ${state}` : state;
+}
 export const refText = (r: z.infer<typeof ref> | undefined, role?: string) =>
   r?.pr && role !== "implementer" ? `PR #${r.pr}` : r?.issue ? `#${r.issue}` : r?.pr ? `PR #${r.pr}` : role ?? "";
 
