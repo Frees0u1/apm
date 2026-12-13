@@ -189,6 +189,35 @@
       "type": "string",
       "pattern": "^[A-F]$"
     },
+    "subscribe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "signal"
+      ],
+      "properties": {
+        "signal": {
+          "enum": [
+            "main-green",
+            "issue-closed",
+            "pr-merged",
+            "pr-closed",
+            "pr-ci-finished"
+          ]
+        },
+        "target": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
     "run": {
       "type": "string",
       "pattern": "^[\\w.:-]{1,64}$"
@@ -242,6 +271,11 @@
                   "required": [
                     "recommend"
                   ]
+                },
+                {
+                  "required": [
+                    "subscribe"
+                  ]
                 }
               ]
             }
@@ -268,6 +302,11 @@
                 {
                   "required": [
                     "recommend"
+                  ]
+                },
+                {
+                  "required": [
+                    "subscribe"
                   ]
                 }
               ]
@@ -296,6 +335,11 @@
                   "required": [
                     "recommend"
                   ]
+                },
+                {
+                  "required": [
+                    "subscribe"
+                  ]
                 }
               ]
             }
@@ -312,6 +356,15 @@
                 "type": "string",
                 "minLength": 1
               }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "subscribe"
+                  ]
+                }
+              ]
             }
           },
           {
@@ -337,6 +390,11 @@
                   "required": [
                     "recommend"
                   ]
+                },
+                {
+                  "required": [
+                    "subscribe"
+                  ]
                 }
               ]
             }
@@ -353,17 +411,6 @@
         }
       },
       "then": {
-        "properties": {
-          "options": {
-            "items": {
-              "not": {
-                "required": [
-                  "subscribe"
-                ]
-              }
-            }
-          }
-        },
         "not": {
           "anyOf": [
             {
@@ -405,6 +452,11 @@
                   "required": [
                     "recommend"
                   ]
+                },
+                {
+                  "required": [
+                    "subscribe"
+                  ]
                 }
               ]
             }
@@ -435,6 +487,11 @@
                   "required": [
                     "recommend"
                   ]
+                },
+                {
+                  "required": [
+                    "subscribe"
+                  ]
                 }
               ]
             }
@@ -451,6 +508,15 @@
                 "type": "string",
                 "minLength": 1
               }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "subscribe"
+                  ]
+                }
+              ]
             }
           },
           {
@@ -492,17 +558,6 @@
         }
       },
       "then": {
-        "properties": {
-          "options": {
-            "items": {
-              "not": {
-                "required": [
-                  "subscribe"
-                ]
-              }
-            }
-          }
-        },
         "not": {
           "anyOf": [
             {
@@ -546,6 +601,11 @@
                   "required": [
                     "recommend"
                   ]
+                },
+                {
+                  "required": [
+                    "subscribe"
+                  ]
                 }
               ]
             }
@@ -562,6 +622,15 @@
                 "type": "string",
                 "minLength": 1
               }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "subscribe"
+                  ]
+                }
+              ]
             }
           },
           {
@@ -641,6 +710,11 @@
                 {
                   "required": [
                     "recommend"
+                  ]
+                },
+                {
+                  "required": [
+                    "subscribe"
                   ]
                 }
               ]
@@ -739,6 +813,11 @@
                   "required": [
                     "recommend"
                   ]
+                },
+                {
+                  "required": [
+                    "subscribe"
+                  ]
                 }
               ]
             }
@@ -767,6 +846,11 @@
                   "required": [
                     "recommend"
                   ]
+                },
+                {
+                  "required": [
+                    "subscribe"
+                  ]
                 }
               ]
             }
@@ -793,6 +877,11 @@
                 {
                   "required": [
                     "recommend"
+                  ]
+                },
+                {
+                  "required": [
+                    "subscribe"
                   ]
                 }
               ]
