@@ -13,6 +13,7 @@ import { formatQuota, readUsage } from "./quota.mjs";
 import { ACTIVE_STATES, listRuns } from "./runs.mjs";
 import { filesState } from "./state/index.mjs";
 import { readSnapshot, snapshotAge, snapshotGh } from "./snapshot.mjs";
+import { listWaits } from "./waits.mjs";
 
 const section = (title, lines, empty) => (lines.length ? `${title}\n${lines.map((l) => `  ${l}`).join("\n")}` : `${title}  ${empty}`);
 
@@ -48,7 +49,7 @@ export function overseerStart({ config, dir, state = filesState(dir), store, cla
   if (attention.length) out.push(section("Runs needing attention", attention.map((r) => formatRun(r, now)), ""));
   const snap = readSnapshot(dir);
   if (snap && gh) {
-    const sum = summarize(scan(config, snapshotGh(gh, snap), { withUnanswered: true }), { queue: readMergeQueue(state), decisions: openDecisions(dir) });
+    const sum = summarize(scan(config, snapshotGh(gh, snap), { withUnanswered: true }), { queue: readMergeQueue(state), decisions: openDecisions(dir), waits: listWaits(dir, state) });
     out.push(`Summary      from the snapshot ${Math.round(snapshotAge(snap, now) / 1000)}s old\n${formatSummary(sum)}`);
   } else out.push("Summary      no snapshot yet: the engine has not ticked (open the APM board in Paseo; apm-flow status scans GitHub)");
   return out.join("\n\n");

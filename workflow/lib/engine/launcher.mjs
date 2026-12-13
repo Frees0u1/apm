@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { KIT_ROOT } from "../config.mjs";
 import { branchFor } from "../protocol.mjs";
-import { OPTION_IDS, OPTION_ROLES, reportSchema, ROUTES } from "../report.mjs";
+import { OPTION_IDS, OPTION_ROLES, reportSchema, ROUTES, SUBSCRIBE_ROLES } from "../report.mjs";
 import { jobProblems } from "./admit.mjs";
 import { workspaceTitle } from "./backend.mjs";
 import { outboxRel } from "./delivery.mjs";
@@ -101,6 +101,12 @@ export function verifierRules(file = path.join(KIT_ROOT, "..", "agents", "apm-ve
 
 // What the job's role does, in the prompt's first lines.
 function task(job, config) {
+  const lines = taskLines(job, config);
+  // A resumed run (a subscription that held, engine/waits.mjs) is told why, and when it may subscribe again.
+  return SUBSCRIBE_ROLES.includes(job.role) ? [...lines, "", ...(job.note ? [`Resumed: ${job.note}`] : []), "If you cannot finish until something else happens (a PR merges, an issue closes, main turns green, a PR's checks finish), report `failed` with a top-level `subscribe` { signal, target }: the engine runs this role again when it holds."] : lines;
+}
+
+function taskLines(job, config) {
   const branch = job.issue ? branchFor(config.branchPrefix, job.issue) : null;
   switch (job.role) {
     case "implementer":
@@ -175,6 +181,7 @@ export function reportContract(job, run) {
 export function codexOutputSchema(job, run) {
   const routes = ROUTES[job.role];
   const nullable = (type) => ({ type: [type, "null"] });
+  const subscribe = { type: ["object", "null"], additionalProperties: false, required: ["signal", "target"], properties: { signal: { type: "string", enum: SIGNALS }, target: nullable("integer") } };
   const properties = {
     v: { type: "integer", enum: [1] },
     role: { type: "string", enum: [job.role] },
@@ -186,13 +193,13 @@ export function codexOutputSchema(job, run) {
     summary: { type: "string" },
     run: job.role === "implementer" ? { type: "string" } : { type: "string", enum: [run] },
     ...(["verifier", "implementer", "reviewer"].includes(job.role) ? { head: nullable("string") } : {}),
-    ...(["verifier", "implementer", "planner"].includes(job.role) ? {
-      options: { type: ["array", "null"], items: { type: "object", additionalProperties: false, required: ["id", "label", "does", ...(job.role === "implementer" ? ["subscribe"] : [])], properties: {
-        id: { type: "string", enum: OPTION_IDS }, label: { type: "string" }, does: { type: "string" },
-        ...(job.role === "implementer" ? { subscribe: { type: ["object", "null"], additionalProperties: false, required: ["signal", "target"], properties: { signal: { type: "string", enum: SIGNALS }, target: nullable("integer") } } } : {}),
+    ...(OPTION_ROLES.includes(job.role) ? {
+      options: { type: ["array", "null"], items: { type: "object", additionalProperties: false, required: ["id", "label", "does", "subscribe"], properties: {
+        id: { type: "string", enum: OPTION_IDS }, label: { type: "string" }, does: { type: "string" }, subscribe,
       } } },
       recommend: { type: ["string", "null"], enum: [...OPTION_IDS, null] },
     } : {}),
+    ...(SUBSCRIBE_ROLES.includes(job.role) ? { subscribe } : {}),
     ...(job.role === "reviewer" ? {
       focus: nullable("string"),
       findings: { type: ["array", "null"], items: { type: "object", additionalProperties: false, required: ["file", "line", "scenario", "suggestion"], properties: { file: { type: "string" }, line: nullable("integer"), scenario: { type: "string" }, suggestion: { type: "string" } } } },

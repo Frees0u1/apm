@@ -1,4 +1,6 @@
+import { LIVE_RUN_STATES, type RepoEngineSnapshot } from "../shared/cards.ts";
 import type { Pr } from "../shared/contracts";
+import { inboxItems, type Inbox } from "../shared/panel.ts";
 
 // Compact relative age for card metadata: 12m, 5h, 6d, 2w.
 export function age(iso: string, now = Date.now()): string {
@@ -52,10 +54,11 @@ export function errorText(message: string): string {
 // engine merges an approved head (the progress line says where it stands).
 // In Working the chip says what an agent is doing, so only for a PR in the workflow, and an unlabeled PR is only
 // marked when it is a draft. A blocked PR waits on the maintainer, not on an agent.
-export const stageOf = (pr: Pick<Pr, "column" | "draft" | "state" | "blocked">): string | null =>
+export const stageOf = (pr: Pick<Pr, "column" | "draft" | "state" | "blocked"> & { verifying?: boolean }): string | null =>
   pr.column === "review" ? (pr.draft ? "Design review" : "Code review")
   : pr.column !== "working" ? null
   : pr.blocked ? "Waiting on maintainer"
+  : pr.verifying ? "Verification"
   : !pr.state ? (pr.draft ? "Draft" : null)
   : pr.draft ? "Designing" : "Coding";
 
@@ -73,12 +76,22 @@ export function reviewSections<T extends Pick<Pr, "column">>(prs: readonly T[]):
     .filter((s) => s.items.length > 0);
 }
 
-// The Reviews tab badge: the PRs to review plus the Needs you cards. A "PR to approve" card for a PR already in the
-// To review count adds nothing, whatever its kind; the repository name compares without case.
-export function reviewBadge(toReview: readonly { repo: string; number: number }[], cards: readonly { repo: string; pr?: number }[]): number {
-  const key = (repo: string, n: number) => `${repo.toLowerCase()}#${n}`;
-  const listed = new Set(toReview.map((p) => key(p.repo, p.number)));
-  return listed.size + cards.filter((x) => !(x.pr !== undefined && listed.has(key(x.repo, x.pr)))).length;
+export function reviewBadge(inboxes: readonly (Inbox | null | undefined)[]): number {
+  return inboxes.reduce((count, inbox) => count + (inbox ? inboxItems(inbox).length : 0), 0);
+}
+
+// The engine feeds are independent of the PR list. A verdict on the row wins over an older verifier update.
+export function reviewsWhileVerifying<T extends Pick<Pr, "repo" | "number" | "column" | "draft" | "verdict" | "manual">>(
+  prs: readonly T[], engines: ReadonlyMap<string, Pick<RepoEngineSnapshot, "inbox" | "runs" | "queued">>,
+): (T & { verifying?: boolean })[] {
+  return prs.map((pr) => {
+    if (pr.column !== "review" || pr.draft || pr.manual || pr.verdict !== "none") return pr;
+    const engine = engines.get(pr.repo.toLowerCase());
+    const verifying = engine?.inbox?.noVerdict.some((x) => x.pr === pr.number)
+      || engine?.queued?.some((x) => x.role === "verifier" && x.pr === pr.number)
+      || engine?.runs?.some((x) => x.role === "verifier" && x.ref?.pr === pr.number && (LIVE_RUN_STATES as readonly string[]).includes(x.state));
+    return verifying ? { ...pr, column: "working", verifying: true } : pr;
+  });
 }
 
 export type ApprovalConfirm = {

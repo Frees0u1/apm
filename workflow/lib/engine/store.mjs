@@ -17,6 +17,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { withMutex } from "../mutex.mjs";
 import { readJson, writeJson } from "../state.mjs";
+import { stateOf } from "./state/index.mjs";
 
 export const RUNS = "runs";
 export const EVENTS = "events.jsonl";
@@ -30,21 +31,24 @@ export const ENGINE_FILES = [RUNS, EVENTS, SIGNALS, DECISIONS, SNAPSHOT, ENGINE,
 
 export { readJson, writeJson };
 
-export const readQueue = (dir) => readJson(path.join(dir, QUEUE), { v: 1, jobs: [] }).jobs || [];
+// `where` is the engine's state object, or the state directory (callers outside the state interface still pass it).
+export const readQueue = (where) => stateOf(where).queue.get({ v: 1, jobs: [] }).jobs || [];
 
 // Why a queued job has not started: { reasons, selfClearing } as admit() refused it on the last tick, or null when no
 // such job waits or none was refused yet. slot narrows a reviewer to its slot.
-export function queuedRefusalIn(jobs, { role, pr, slot = null }) {
-  const entry = jobs.find((e) => e.job?.role === role && e.job?.pr === pr && (slot == null || e.job?.review?.slot === slot));
+export function queuedRefusal(where, { role, pr, slot = null }) {
+  const entry = readQueue(where).find((e) => e.job?.role === role && e.job?.pr === pr && (slot == null || e.job?.review?.slot === slot));
   return entry?.reasons?.length ? { reasons: entry.reasons, selfClearing: Boolean(entry.selfClearing) } : null;
 }
-export const queuedRefusal = (dir, query) => queuedRefusalIn(readQueue(dir), query);
 
 // The words for a queued verifier's refusal, or null: `verifier not started: <admit's reasons>[; resumes by itself]`.
-export function verifierRefusalText(dir, pr) {
-  const r = queuedRefusal(dir, { role: "verifier", pr });
+export function verifierRefusalText(where, pr) {
+  const r = queuedRefusal(where, { role: "verifier", pr });
   return r ? `verifier not started: ${r.reasons.join("; ")}${r.selfClearing ? "; resumes by itself" : ""}` : null;
 }
+
+// Whether two paths name the same place (a worktree against `git worktree list`'s entry).
+export const samePath = (a, b) => path.resolve(a) === path.resolve(b);
 
 export const ensureDir = (dir, sub) => {
   const p = path.join(dir, sub);

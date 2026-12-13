@@ -11,7 +11,7 @@ import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { cancelRun, retryRun } from "../workflow/lib/engine/control.mjs";
 import { recommend, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
-import { USAGE, usageProviderStatus } from "../workflow/lib/engine/quota.mjs";
+import { usageProviderStatus } from "../workflow/lib/engine/quota.mjs";
 import { answerPermission, brokerRequests } from "../workflow/lib/engine/permissions.mjs";
 import { allSignals, permissionKey } from "../workflow/lib/engine/signals.mjs";
 import { createRun, listRuns, newRun, readRun, transition, updateRun } from "../workflow/lib/engine/runs.mjs";
@@ -181,14 +181,14 @@ test("panel: a provider over its quota gate reports what admission sees, from Pa
   const cfg = { ...config, quota: { ...config.quota, enabled: true, pausePercent: 90 } };
   const resetsAt = new Date(T0 + 3600_000).toISOString();
   const usage = (usedPct) => ({ v: 1, at: new Date(T0).toISOString(), providers: { "codebuddy-code": { status: "ok", fetchedAt: new Date(T0).toISOString(), windows: [{ id: "5h", label: "5h", usedPct, resetsAt }], error: null } } });
-  writeJson(path.join(dir, USAGE), usage(92));
+  writeJson(path.join(dir, "usage.json"), usage(92));
   const p = panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy");
   assert.deepEqual([p.status.available, p.status.kind, p.status.pausePercent, p.status.resetsAt], [false, "threshold", 90, resetsAt]);
   assert.deepEqual(p.quota, { error: null, windows: [{ name: "5h", usedPercent: 92, resetsAt }] });
   // The engine gates admission on the same report.
   assert.equal(usageProviderStatus(cfg, usage(92), T0)("codebuddy").available, false);
   // Under the threshold (or with the guard off, the kit default) it is available.
-  writeJson(path.join(dir, USAGE), usage(41));
+  writeJson(path.join(dir, "usage.json"), usage(41));
   assert.equal(panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy").status.available, true);
   assert.equal(panelState({ config, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy").status.detail, "guard off");
 });

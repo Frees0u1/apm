@@ -43,7 +43,7 @@ import { readJson, repoSlug, stateDir } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
 import { report } from "../workflow/lib/notify.mjs";
 import { admit, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflow/lib/engine/admit.mjs";
-import { attentionRuns, cliEngine, filesState, waitingBindings, dispatchStatus, formatDecisions, formatPromotion, formatRun, recentPromotions } from "../workflow/lib/engine/cli.mjs";
+import { attentionRuns, cliEngine, filesState, listWaits, dispatchStatus, formatDecisions, formatPromotion, formatRun, recentPromotions } from "../workflow/lib/engine/cli.mjs";
 import { ENGINE_READS, engineRead, showDecision } from "../workflow/lib/engine/reads.mjs";
 import { botGh } from "../workflow/lib/engine/publisher.mjs";
 import { sayCommand } from "../workflow/lib/engine/relay.mjs";
@@ -53,8 +53,7 @@ import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";import {
 import * as engineSignals from "../workflow/lib/engine/signals.mjs";
 import { freshSnapshot, readSnapshot, snapshotAge, snapshotGh } from "../workflow/lib/engine/snapshot.mjs";
 import { answerOverseerPermission, overseerChoice } from "../workflow/lib/engine/overseer.mjs";
-import { askStats, formatAskStats } from "../workflow/lib/engine/asktimeout.mjs";
-import * as permExplain from "../workflow/lib/explain.mjs";
+import { askStats, formatAskStats } from "../workflow/lib/engine/asktimeout.mjs";import * as permExplain from "../workflow/lib/explain.mjs";
 import { pushPrAssets } from "../workflow/lib/prassets.mjs";
 import * as webhook from "../workflow/lib/webhook.mjs";
 import { brokerPass, tick as engineTick } from "../workflow/lib/engine/tick.mjs";
@@ -1316,7 +1315,7 @@ async function main() {
       // The engine's snapshot while it is fresh (engine/snapshot.mjs): one GraphQL read instead of a scan per item.
       const snap = freshSnapshot(dir, { repo: repoSlug(config.root) });
       const gh = snap ? snapshotGh(liveGh, snap) : liveGh;
-      const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(filesState(dir)), paused: pausedWork(configStore(config.root)), decisions: engineDecisions.showDecisions(engineDecisions.openDecisions(dir), engineDecisions.overseerModeOf(config)), waits: waitingBindings(filesState(dir)), overseerMode: engineDecisions.overseerModeOf(config) });
+      const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(filesState(dir)), paused: pausedWork(configStore(config.root)), decisions: engineDecisions.showDecisions(engineDecisions.openDecisions(dir), engineDecisions.overseerModeOf(config)), waits: listWaits(dir), overseerMode: engineDecisions.overseerModeOf(config) });
       // Runs come from the run registry only (engine/runs.mjs): live runs, and runs lost, failed or ended without a
       // report. Pauses and holds come from the runtime layer; decisions from the engine.
       const runs = listEngineRuns(dir);
@@ -1784,7 +1783,8 @@ async function main() {
         fail(`apm-flow stats: ${e.message}`);
       }
       const runs = stats.collect(config, { root: primaryRoot(config.root), since });
-      const rows = stats.group(runs, by);
+      const rows = stats.group(runs, by),
+        permissions = stats.readPermissionStats(stateDir(primaryRoot(config.root)), since || null);
       const asks = askStats(stateDir(primaryRoot(config.root)), { since: since || null });
       // GitHub is read only with --quality: the board's Stats view runs plain `stats --json` and stays offline.
       let quality = null;
@@ -1797,8 +1797,8 @@ async function main() {
           fail(`apm-flow stats --quality: ${e.message}`);
         }
       }
-      if (flag("--json")) return console.log(JSON.stringify({ since: since ? new Date(since).toISOString() : null, by, groups: rows, runs, asks, ...(quality ? { quality } : {}) }, null, 2));
-      return console.log(stats.format(rows, by, { runs, since }) + formatAskStats(asks) + (quality ? formatQuality(quality) : ""));
+      if (flag("--json")) return console.log(JSON.stringify({ since: since ? new Date(since).toISOString() : null, by, groups: rows, runs, asks, permissions, ...(quality ? { quality } : {}) }, null, 2));
+      return console.log(stats.format(rows, by, { runs, since }) + formatAskStats(asks) + stats.formatPermissionStats(permissions) + (quality ? formatQuality(quality) : ""));
     }
 
     case "schedule": {

@@ -20,10 +20,8 @@
 //   startGraceMs (default 120 s), reasks (default 2), now()
 // Delivery (collect, the verifier timeout, the PendingReview rule) lives in delivery.mjs.
 // }
-import fs from "node:fs";
 import { ignore } from "../../../shared/ignore.mjs";
 import os from "node:os";
-import path from "node:path";
 import { conditionMet } from "../config/runtime.mjs";
 import { backlogCandidates, hasManualLabel, issueFromBranch, marker, pickIssue, STATES, typeOf } from "../protocol.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
@@ -46,7 +44,7 @@ import { planJobs, sizeFromPlans } from "./planning.mjs";
 import { reviewStep } from "./reviews.mjs";
 import { applyDecision, openStallDecisions } from "./stalled.mjs";
 import { recordStall } from "./stalls.mjs";
-import { holdReleaseStep, stallRecheck, stallReplies, waitStep } from "./stall-lift.mjs";
+import { holdReleaseStep, waitPatch, stallRecheck, stallReplies, waitStep } from "./stall-lift.mjs";
 import { isSplit, planState } from "../plan.mjs";
 import { briefOverseer, brokerOverseer, findOverseer } from "./overseer.mjs";
 import { updateWatch } from "./watch.mjs";
@@ -65,7 +63,8 @@ import { enqueue } from "./signals.mjs";
 import { settleSignals } from "./signal-expiry.mjs";
 import { failedChecks, isRateLimitError, readSnapshot, snapshotGh } from "./snapshot.mjs";
 import { ciRedEvents, conflictEvents } from "./snapshot-events.mjs";
-import { appendEvent, ENGINE, locked, QUEUE, readEvents, readJson, readQueue, writeJson } from "./store.mjs";
+import { appendEvent, readEvents, readQueue } from "./store.mjs";
+import { engineState, stateOf } from "./state/index.mjs";
 
 export const DEFAULT_INTERVAL_SECONDS = 30;
 // The key of a `ready` signal: a PR's job by its PR, an issue's by its issue, so neither collides with the other.
@@ -429,10 +428,10 @@ export function route(engine, runs) {
         stallBinding(engine.state, bound, `the implementer reported failed (run ${r.run}): ${res.summary || "no summary"}`, now, { run: r.run });
         next = "stall";
       } else if (rt.next === "retry" && r.role !== "reviewer") {
-        next = retryOrStall(engine, r, `reported failed: ${res.summary || "no summary"}`, jobs, now);
+        next = res.subscribe ? "wait" : retryOrStall(engine, r, `reported failed: ${res.summary || "no summary"}`, jobs, now);
       }
-      if (r.state === "published") transition(engine.dir, r.run, "recorded", { routed: { at: new Date(now).toISOString(), next } }, now);
-      else updateRun(engine.dir, r.run, { routed: { at: new Date(now).toISOString(), next } }, now);
+      const done = { routed: { at: new Date(now).toISOString(), next }, ...waitPatch(r, res, now) };
+      if (r.state === "published") transition(engine.dir, r.run, "recorded", done, now); else updateRun(engine.dir, r.run, done, now);
       routed.push({ run: r.run, next });
     } else if (["lost", "no_report", "failed"].includes(r.state)) {
       const what = r.state === "lost" ? `was lost (${r.note || "its agent is gone and no end was seen"})` : r.state === "failed" ? `failed to start (${r.note || "no detail"})` : `ended without a report (${r.note || "checked the last turn"})`;
@@ -698,16 +697,11 @@ const PR_ROLES = ["verifier", "reviewer"];
 export const GONE_GRACE_MS = 2 * 60_000;
 const jobKey = (j) => `${j.role}:${j.issue ?? "-"}:${j.pr ?? "-"}:${j.phase ?? "-"}:${j.attempt ?? 1}${j.review ? `:slot-${j.review.slot}` : ""}`;
 export { readQueue };
-export function editQueue(dir, edit) {
-  return locked(dir, "queue.lock", () => {
-    const jobs = edit(readQueue(dir));
-    writeJson(path.join(dir, QUEUE), { v: 1, jobs });
-    return jobs;
-  });
-}
-export function enqueueJobs(dir, jobs, now = Date.now()) {
-  if (!jobs.length) return readQueue(dir);
-  return editQueue(dir, (q) => {
+// `where`: the engine's state object, or the state directory (callers outside the state interface still pass it).
+export const editQueue = (where, edit) => stateOf(where).queue.update((cur) => ({ v: 1, jobs: edit(cur?.jobs || []) })).jobs;
+export function enqueueJobs(where, jobs, now = Date.now()) {
+  if (!jobs.length) return readQueue(where);
+  return editQueue(where, (q) => {
     const next = [...q];
     for (const job of jobs) {
       const key = jobKey(job);
@@ -749,11 +743,11 @@ export async function fill(engine, jobs, snap) {
       else rest.push(j);
     }
     jobs = rest;
-    enqueueJobs(engine.dir, jobs, now);
+    enqueueJobs(engineState(engine), jobs, now);
   }
   const done = new Set();
   // Queued implementer follow-ups (`apm-flow start`, a resumed hard off) go to their inbox too, unless their work closed.
-  const queued = (engine.dryRun ? jobs.map((j) => ({ key: jobKey(j), job: j })) : readQueue(engine.dir)).filter((entry) => {
+  const queued = (engine.dryRun ? jobs.map((j) => ({ key: jobKey(j), job: j })) : readQueue(engineState(engine))).filter((entry) => {
     if (!toInbox(entry.job) || (snap && openTarget(entry.job, snap, engine.config).gone)) return true;
     postEvent(engine.state, entry.job.issue, eventFromJob(entry.job), now);
     done.add(entry.key);
@@ -828,7 +822,7 @@ export async function fill(engine, jobs, snap) {
       out.admitted.push({ job, decision: d });
     }
   }
-  if (!engine.dryRun) editQueue(engine.dir, (q) => q.filter((x) => !done.has(x.key)).map((x) => (why.has(x.key) ? { ...x, reasons: why.get(x.key).reasons, selfClearing: Boolean(why.get(x.key).selfClearing) } : x)));
+  if (!engine.dryRun) editQueue(engineState(engine), (q) => q.filter((x) => !done.has(x.key)).map((x) => (why.has(x.key) ? { ...x, reasons: why.get(x.key).reasons, selfClearing: Boolean(why.get(x.key).selfClearing) } : x)));
   return out;
 }
 
@@ -1015,39 +1009,41 @@ export function githubSignals(engine, snap) {
   return signalKeys(sum).map((s) => ({ key: s.key, kind: "github", text: s.text }));
 }
 
-export const readHealth = (dir) => readJson(path.join(dir, ENGINE), null);
+export const readHealth = (where) => stateOf(where).health.get();
 
 // The single-engine lease (engine.lease): one tick at a time per repository, so two `engine tick`s never both admit
 // and launch the same job. A lease whose holder is gone (same host, dead pid) or older than LEASE_MS is taken over.
 export const LEASE = "engine.lease";
 export const LEASE_MS = 10 * 60_000;
-export function acquireLease(dir, { now = Date.now(), host = os.hostname(), pid = process.pid, alive = pidAlive } = {}) {
-  return locked(dir, "engine.lease.lock", () => {
-    const file = path.join(dir, LEASE);
-    const cur = readJson(file, null);
+export function acquireLease(where, { now = Date.now(), host = os.hostname(), pid = process.pid, alive = pidAlive } = {}) {
+  let out = null;
+  // The decision runs inside the document's lock (`engine.lease`, the file engine.lease.lock): returning undefined writes nothing.
+  stateOf(where).doc(LEASE).update((cur) => {
     const held = cur && !(cur.host === host && cur.pid === pid) && now - Date.parse(cur.at) < LEASE_MS && !(cur.host === host && !alive(cur.pid));
-    if (held) return { ok: false, holder: cur };
+    if (held) {
+      out = { ok: false, holder: cur };
+      return undefined;
+    }
     const lease = { v: 1, host, pid, at: new Date(now).toISOString(), token: `${host}:${pid}:${now}` };
-    writeJson(file, lease);
-    return { ok: true, lease };
+    out = { ok: true, lease };
+    return lease;
   });
+  return out;
 }
-export function releaseLease(dir, lease) {
-  return locked(dir, "engine.lease.lock", () => {
-    const file = path.join(dir, LEASE);
-    if (readJson(file, null)?.token === lease?.token) fs.rmSync(file, { force: true });
-  });
+export function releaseLease(where, lease) {
+  const state = stateOf(where);
+  state.lock(LEASE, () => state.doc(LEASE).get()?.token === lease?.token && state.doc(LEASE).delete());
 }
 
 // One tick under the engine lease. Returns the summary also written (without the detail lists) to engine.json, or
 // { skipped: "lease", holder } when another engine is ticking.
 export async function tick(engine) {
-  const got = acquireLease(engine.dir, { now: engine.now(), host: engine.host ?? os.hostname() });
+  const got = acquireLease(engineState(engine), { now: engine.now(), host: engine.host ?? os.hostname() });
   if (!got.ok) return { skipped: "lease", holder: got.holder, errors: [] };
   try {
     return await tickOnce(engine);
   } finally {
-    releaseLease(engine.dir, got.lease);
+    releaseLease(engineState(engine), got.lease);
   }
 }
 
@@ -1064,14 +1060,14 @@ async function tickOnce(engine) {
   };
   const result = { at: new Date(started).toISOString(), hints: (engine.hints || []).length };
   // Upgrade on restart (docs/architecture-v3 section 18): the first v3 tick upgrades the state directory once.
-  if (!engine.dryRun) result.upgraded = await step("upgrade", () => upgradeState(engine.dir, { now: started, state: engine.state }), null);
+  if (!engine.dryRun) result.upgraded = await step("upgrade", () => upgradeState(engine.dir, { now: started }), null);
   // Grants past their `until` go like expired runtime entries; so do the detached checkouts of runs that are over (and any no run names, left by a crash).
   await step("prune", async () => [...(engine.store?.pruneGrants?.() ?? []), ...(engine.dryRun || !engine.config?.root ? [] : await pruneCheckouts(engine))], []);
   // 0. Permission requests first: a slow or failing GitHub call never holds a tool call.
   result.brokered = await step("broker", () => brokerPass(engine), null);
   result.asked = await step("ask-timeout", () => askTimeouts(engine), null);
   // 1. Snapshot (with exponential back-off on GitHub rate-limit errors).
-  const prevHealth = readHealth(engine.dir);
+  const prevHealth = readHealth(engineState(engine));
   const prevBackoff = prevHealth?.rateLimitBackoff ?? null;
   let rateLimitBackoff = null;
   let rateLimited = false;
@@ -1080,10 +1076,10 @@ async function tickOnce(engine) {
     rateLimited = true;
     rateLimitBackoff = prevBackoff;
     errors.push({ step: "snapshot", error: `rate limited until ${prevBackoff.until}` });
-    snap = readSnapshot(engine.dir);
+    snap = readSnapshot(engineState(engine));
   } else {
     try {
-      snap = engine.github ? await engine.github.refresh() : readSnapshot(engine.dir);
+      snap = engine.github ? await engine.github.refresh() : readSnapshot(engineState(engine));
     } catch (e) {
       if (isRateLimitError(e)) {
         rateLimited = true;
@@ -1092,7 +1088,7 @@ async function tickOnce(engine) {
         const until = new Date(started + delayMs).toISOString();
         rateLimitBackoff = { attempts, until, at: new Date(started).toISOString() };
         errors.push({ step: "snapshot", error: `rate limited until ${until}` });
-        snap = readSnapshot(engine.dir);
+        snap = readSnapshot(engineState(engine));
       } else {
         errors.push({ step: "snapshot", error: String(e?.message || e).split("\n")[0] });
       }
@@ -1139,7 +1135,7 @@ async function tickOnce(engine) {
   result.stallReplies = await step("stall-replies", () => stallReplies(engine, snap), []);
   // A stall whose cause is gone lifts itself (the waiting turn goes to the same session); a wait that holds resumes its implementer; a stall hold with --on is released and its stall retried.
   result.stallsResolved = await step("stall-recheck", () => stallRecheck(engine), []);
-  result.waitsResumed = rateLimited ? [] : await step("waits", async () => { const r = await holdReleaseStep(engine, snap, (jobs) => enqueueJobs(engine.dir, jobs, engine.now())); return [...(await waitStep(engine, snap)), ...r.released]; }, []);
+  result.waitsResumed = rateLimited ? [] : await step("waits", async () => { const r = await holdReleaseStep(engine, snap, (jobs) => enqueueJobs(engineState(engine), jobs, engine.now())); return [...(await waitStep(engine, snap)), ...r.released]; }, []);
   result.routed = routed.routed;
   // The engine merge (merge.mjs): an approved, verified, green head merges; a refusal goes to its implementer. Not while rate limited.
   const mergeItems = new Map();
@@ -1161,18 +1157,18 @@ async function tickOnce(engine) {
   const reviewers = await step("reviewers", () => reviewStep(engine, snap, listRuns(engine.dir)), { jobs: [], sent: [], stalled: [], released: [] });
   result.reviewers = { jobs: reviewers.jobs.map((j) => `${j.pr}/${j.review.slot}`), sent: reviewers.sent, stalled: reviewers.stalled, released: reviewers.released };
   // Every PendingReview PR has a verdict for its head or a live verifier; otherwise a verifier job (admit decides).
-  const review = await step("pending-review", () => pendingReviewJobs(engine, snap, listRuns(engine.dir), [...readQueue(engine.dir).map((q) => q.job), ...routed.jobs]), []);
+  const review = await step("pending-review", () => pendingReviewJobs(engine, snap, listRuns(engine.dir), [...readQueue(engineState(engine)).map((q) => q.job), ...routed.jobs]), []);
   result.reviewJobs = review.map((j) => j.pr);
   // Planning: PendingPick and Backlog issues without a current plan get a planner (planning.mjs); a valid plan gives
   // its issue the Size label it lacks.
-  const planned = await step("planning", () => planJobs(engine, snap, listRuns(engine.dir), [...readQueue(engine.dir).map((q) => q.job), ...routed.jobs, ...signalled]), []);
+  const planned = await step("planning", () => planJobs(engine, snap, listRuns(engine.dir), [...readQueue(engineState(engine)).map((q) => q.job), ...routed.jobs, ...signalled]), []);
   result.planJobs = planned.map((j) => j.issue);
   result.sized = rateLimited ? [] : await step("plan-sizes", () => sizeFromPlans(engine, snap), []);
   // 4. Fill (when GitHub is rate-limited, still persist routed/signalled jobs to queue.json so none are lost,
   //    but start nothing until the backoff expires).
   const incomingJobs = [...routed.jobs, ...answered, ...signalled, ...reviewers.jobs, ...review, ...planned];
   const filled = rateLimited
-    ? (await step("fill", () => { if (incomingJobs.length) enqueueJobs(engine.dir, incomingJobs, engine.now()); }, null), { started: [], admitted: [], refused: [] })
+    ? (await step("fill", () => { if (incomingJobs.length) enqueueJobs(engineState(engine), incomingJobs, engine.now()); }, null), { started: [], admitted: [], refused: [] })
     : await step("fill", () => fill(engine, incomingJobs, snap), { started: [], admitted: [], refused: [] });
   result.started = filled.started;
   result.admitted = filled.admitted.map((a) => ({ job: a.job, provider: a.decision.provider }));
@@ -1221,7 +1217,7 @@ async function tickOnce(engine) {
     ...(rateLimitBackoff ? { rateLimitBackoff } : {}),
   };
   try {
-    writeJson(path.join(engine.dir, ENGINE), health);
+    engineState(engine).health.set(health);
   } catch (e) {
     errors.push({ step: "health", error: e.message });
   }
