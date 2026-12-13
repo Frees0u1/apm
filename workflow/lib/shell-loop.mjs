@@ -82,12 +82,15 @@ function inlineFunctions(segs, fail) {
     const end = out.findIndex((s, i) => i > at && s.text === "}");
     if (end < 0) fail();
     const body = [{ text: first.trim(), sep: out[at].sep }, ...out.slice(at + 1, end)].filter((s) => s.text);
-    const nameRe = new RegExp(`(?<![\\w$-])${name}(?![\\w-])`, "g");
+    const nameRe = new RegExp(`(?<!\\w)${name}(?!\\w)`, "g");
     const bodyText = body.map((s) => s.text).join("\n");
-    if (!body.length || nameRe.test(bodyText) || /(?:^|\s)[{}](?:\s|$)/.test(bodyText) || /\b(?:shift|local|return)\b/.test(bodyText)) fail();
+    if (!body.length || [...bodyText.matchAll(nameRe)].length || /(?:^|\s)[{}](?:\s|$)/.test(bodyText) || /\b(?:shift|local|return)\b/.test(bodyText)) fail();
     if (/\$(?:0|#|\*|\{[0#*])/.test(bodyText) || [...bodyText.matchAll(/\$@|\$\{@/g)].some((m) => bodyText.slice(m.index - 1, m.index + m[0].length + 1) !== '"$@"')) fail();
     const rest = out.slice(end + 1).flatMap((s) => {
       const occ = [...s.text.matchAll(nameRe)];
+      // The command word of every stage must be plain text: `${x:-t}`, `$t`, `?` or `[t]` could run the function's name
+      // (or a program a glob finds) without the call being seen.
+      if (!FN_HEAD.test(s.text) && s.text.split("|").some((stage) => !/^(?:[\w./+=-]*|\})$/.test(stage.trim().split(/\s+/)[0]))) fail();
       if (!occ.length) return [s];
       const words = s.text.split(/\s+/);
       if (occ.length !== 1 || words[0] !== name || !words.slice(1).every((w) => FN_ARG.test(w)) || ++calls > MAX_LOOP_WORDS) fail();

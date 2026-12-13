@@ -132,9 +132,9 @@ const GH_WEB = /\s(-w\S*|--web\b)/;
 const GH_TEMPLATE = /\s(-[qt]\S*|--jq\b|--template\b)/;
 const GH_ENV = /\benv\b|\$ENV|getenv/i;
 // sort writes with -o / --output.
-const SORT_WRITE = /^sort\b.*\s-o\S*/;
+const SORT_WRITE = /^sort\b.*\s-o\S*|^file\b.*\s(?:-[A-Za-z]*f\b|--files-from)/;
 // Read commands that write or run something: git's --output / --no-index (reads any file), rg --pre (runs a program).
-const READ_UNSAFE = /\s(--output\b|--no-index\b|--pre\b|--pre-glob\b|--ext-diff\b|--textconv\b)/;
+const READ_UNSAFE = /\s(--output\b|--files0-from\b|--files-from\b|--no-index\b|--pre\b|--pre-glob\b|--ext-diff\b|--textconv\b)/;
 
 // Whether a word (quotes removed) holds something the shell expands: a backtick, or a `$` before a name, a digit, a
 // special parameter, `{` or `(`. A `$` before anything else stays literal (`grep "^$"`, `sed 's/x$//'`).
@@ -686,6 +686,10 @@ function isLocal(part, all, ctx) {
   if (part.env.some((e) => !dataEnv(e, ctx))) return false;
   let words = localProgram(all, ctx);
   if (!words) return false;
+  // A program word that expands or globs (`${x:-t}`, `?`) names a program the broker cannot see.
+  if ([all[0], words[0]].some((w) => expands(w) || /[*?[]/.test(w))) return false;
+  // A file that lists the files to read (`sort --files0-from`, `wc --files0-from`, `file -f`) reads files the words do not name.
+  if (/\s--files0?-from\b|^file\b.*\s-[A-Za-z]*f\b/.test(all.join(" "))) return false;
   // `cd`, `cd -`, `cd -P` and `popd` leave for a directory the broker cannot see (home, the previous one).
   if (/^(?:cd|pushd|popd)$/.test(words[0]) && !cdTarget(words)) return false;
   // A word that is exactly one single-quoted segment is text the shell leaves as it is (a sed script, a message): neither

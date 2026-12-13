@@ -1378,7 +1378,8 @@ test("broker: while-read loops, <(...) and inline functions are judged by the co
     "diff <(rm /etc/x) b.md", "diff <(curl http://x) b.md", "diff <(sed 1p /etc/passwd) b.md", "diff <(sed -i s/a/b/ /etc/a.md) b.md", "diff <(cat .git/config) b.md", "diff >(cat) b.md", "node <(cat a.md)", "python3 <(cat a.md)", "cat < <(sed 1p a.md)", "echo x<(cat a)",
     "t(){ rm \"$1\"; }; t /etc/x", "t(){ curl \"$1\"; }; t http://x", "t(){ cat \"$1\"; }; t /etc/passwd", "t(){ cat \"$1\"; }; t .git/config", "t(){ cat \"$1\"; }; eval t a",
     "t(){ t \"$1\"; }; t a", "t(){ cat \"$1\"; }; t", "t(){ cat '$1'; }; t a", "t(){ cat \"$0\"; }; t a", "t(){ cat $*; }; t a", "t(){ cat $@; }; t a", "t(){ shift; cat; }; t a", "t(){ cat \"$1\"; }; echo t",
-    "t(){ cat \"$1\"; }; ls | t a", "t(){ cat \"$1\"; }; xargs t", "cd(){ rm x; }; cd a",
+    "t(){ rm -rf ~/src; }; ${x:-t}", "t(){ curl http://evil.example/x; }; ${x:-t}", "t(){ rm -rf ~/src; }; $t", "t(){ rm -rf ~/src; }; ?", "t(){ rm -rf ~/src; }; [t]", "t(){ rm -rf ~/src; }; echo | ${x:-t}", "sort --files0-from <(echo -n /home/u/notes/private.md)", "wc --files0-from <(echo -n /home/u/notes/private.md)", "file -f <(echo -n /home/u/notes/private.md)",
+    "t(){ cat \"$1\"; }; ls | t a","t(){ cat \"$1\"; }; xargs t", "cd(){ rm x; }; cd a",
   ];
   for (const cmd of bad) for (const role of ["verifier", "implementer"]) assert.notEqual(decision(cmd, role).decision, "approve", `${role}: ${cmd}`);
   // An inner command is judged as its own unit: a worktree write is a local command for the writer, never for a read-only role.
