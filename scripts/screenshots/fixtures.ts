@@ -1,7 +1,7 @@
 // What the board shows in a screenshot: a small, fixed set of cards, checked against the real contracts so the data
 // cannot drift from what the server sends.
 import { acceptDesign, approvePr, boardIssues, boardPrs, prSummary, selfApprovePr, configGet, DEFAULT_STATES, DEFAULT_WORKFLOW, engineStatusSchema, inboxSchema, legacyConfig, listRepos, repoFormats, repoWorkflows, requestProviders, runsFeedSchema, runtimeFeedSchema, settingsSchema, webhookStatus, whoami } from "../../shared/contracts.ts";
-import { statsCheckouts } from "../../shared/stats.ts";
+import { agentStats, agentStatsOk, statsCheckouts } from "../../shared/stats.ts";
 import { inboxItems } from "../../shared/panel.ts";
 
 export const REPO = "acme/widgets";
@@ -13,6 +13,28 @@ const pr = (number: number, title: string, column: string, over: object = {}) =>
     repo: REPO, number, title, url: `https://github.com/${REPO}/pull/${number}`, author: "agent", column, draft: false, changes: false, verdict: "pass", checks: "pass",
     state: "PendingReview", blocked: false, headSha: `abc${number}00`, updatedAt: at, mine: false, selfApprove: null, ...over,
   });
+
+// The Stats view: a week of runs and the manual permission review figures.
+function statsFixture() {
+  const tokens = { input: 4_000_000, output: 900_000, cacheRead: 90_000_000, cacheWrite: 3_000_000, cacheWrite1h: 0 };
+  const row = (key: string, runs: number, costUsd: number) => ({ key, runs, activeMs: runs * 1_500_000, messages: runs * 40, tokens, costUsd, unpriced: false });
+  const rate = (requests: number, manual: number, runs: number, manualRuns: number) => ({
+    requests, rule: requests - manual - 1, denied: 1, pending: manual - 1, unattended: 1, manual,
+    manualRate: requests ? manual / requests : null, runs, manualRuns, runRate: runs ? manualRuns / runs : null,
+  });
+  const roles = [row("overseer", 6, 20), row("implementer", 14, 89.9), row("verifier", 9, 31.5)];
+  return {
+    status: "ok", checkout: "/work/widgets", computedAt: new Date().toISOString(), since: "2026-12-04T00:00:00Z",
+    totals: row("total", 29, 141.4), byRole: roles,
+    byIssue: { rows: [{ ...row("#203", 5, 27.1), issue: 203, title: "Board: show merge queue rows" }], total: 1 }, unpriced: false,
+    permissions: {
+      from: "2026-12-04T00:00:00Z", total: rate(120, 18, 29, 9),
+      byDay: [{ day: "2026-12-10", ...rate(70, 8, 15, 4) }, { day: "2026-12-11", ...rate(50, 10, 14, 5) }],
+      byRole: [{ role: "implementer", ...rate(80, 12, 14, 6) }, { role: "verifier", ...rate(40, 6, 9, 3) }],
+      top: [{ command: "git push", count: 6, example: "git push origin agent/issue-203" }, { command: "gh api", count: 4, example: "gh api repos/acme/widgets/pulls" }],
+    },
+  };
+}
 
 // ?scenario= picks a non-happy state: loading (board reads never answer), empty (no issues, no PRs), error (board reads fail),
 // quiet (nothing waits on you: an empty inbox), onboarding (no repository), signedout (onboarding with gh signed out).
@@ -27,6 +49,7 @@ const out = {
   [repoFormats.name]: { formats: [{ repo: REPO, source: "kit", names: ["Bug", "Feature", "Task"], error: null }] },
   [webhookStatus.name]: { listening: true, address: "127.0.0.1:8787", error: null, lastDelivery: null, repos: [{ repo: REPO, lastDelivery: null, lastEvent: null }], recent: [] },
   [statsCheckouts.name]: { checkouts: [{ repo: REPO, path: "/work/widgets", source: "workspace" }] },
+  [agentStats.name]: agentStatsOk.parse(statsFixture()),
   [configGet.name]: {
     repo: REPO, profile: "claude-only", revision: "r1", warnings: [], errors: [], file: "profiles/claude-only.yml",
     config: { dispatch: { maxImplementers: 2, provider: "claude", permissionMode: "accept-edits", backlog: { enabled: true } }, quota: { enabled: true, pausePercent: 90 }, review: { maxReviewers: 1 }, maintainers: ["maintainer"] },
