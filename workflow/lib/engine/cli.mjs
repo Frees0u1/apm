@@ -11,8 +11,8 @@ import { pendingSignals } from "./signals.mjs";
 import { ghMergedFacts } from "./merge.mjs";
 import { createLauncher } from "./launcher.mjs";
 import { freshSnapshot, refreshSnapshot } from "./snapshot.mjs";
-import { readEvents } from "./store.mjs";
-import { filesState } from "./state/index.mjs";
+
+import { stateOf } from "./state/index.mjs";
 import { DEFAULT_INTERVAL_SECONDS, engineStale, readHealth, readQueue } from "./tick.mjs";
 
 // The engine `apm-flow engine tick` runs. Without a backend it starts nothing: admitted work becomes a `ready` signal.
@@ -27,7 +27,7 @@ export function cliEngine(config, gh, dir, { store = null, refresh = true, snaps
   return {
     dir, config, store, repo, now, gh,
     // The storage interface (state/): the engine's queue, tick lease, health, snapshot, quota rejections and cleanup record go through it.
-    state: filesState(dir, { store, now }),
+    state: stateOf(dir, { store, now }),
     backends,
     launcher: backend ? createLauncher(config, dir, { backend: backend.kind, ...launcherDeps }) : null,
     publisher: makePublisher({ config, gh: publishGh ?? (() => botGh(config)), backends, store }),
@@ -71,7 +71,7 @@ export const attentionRuns = (runs) => runs.filter((r) => (["lost", "no_report",
 
 // Recent Backlog promotions from events.jsonl (newest first), for `apm-flow status` and the APM panel.
 export function recentPromotions(dir, now = Date.now(), windowMs = 24 * 3600_000) {
-  return readEvents(dir, { kind: "backlog.promote", since: new Date(now - windowMs).toISOString() })
+  return stateOf(dir).events.read({ kind: "backlog.promote", since: new Date(now - windowMs).toISOString() })
     .filter((e) => e.issue)
     .map((e) => ({ at: e.at, issue: e.issue, title: e.title ?? null, why: e.why ?? "", quota: e.quota ?? "" }))
     .reverse();
@@ -103,8 +103,8 @@ export function formatEngineStatus(dir, runs, now = Date.now()) {
     ...(ghLine ? [ghLine] : []),
     `Runs         ${Object.keys(counts).length ? Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(", ") : "none"}`,
     `Queue        ${readQueue(dir).length} job(s) waiting to start`,
-    `Signals      ${pendingSignals(dir).length} pending`,
-    `Decisions    ${openDecisions(dir).length} open`,
+    `Signals      ${pendingSignals(stateOf(dir)).length} pending`,
+    `Decisions    ${openDecisions(stateOf(dir)).length} open`,
   ];
   return lines.join("\n");
 }
@@ -153,7 +153,7 @@ export function formatDecision(d) {
 }
 
 export function formatDecisions(dir, { all = false } = {}) {
-  const ds = all ? allDecisions(dir) : openDecisions(dir);
+  const ds = all ? allDecisions(stateOf(dir)) : openDecisions(stateOf(dir));
   if (!ds.length) return all ? "no decision requests" : "no open decision requests";
   return ds.map(formatDecision).join("\n");
 }

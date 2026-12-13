@@ -130,3 +130,16 @@ test("decisions: maintainer-only decisions refuse agents; any open decision take
   assert.equal(done.recommendation.option, "model-1", "the recommendation stays on the record");
   assert.throws(() => decisions.recommend(dir, d.id, "wait", { why: "x" }), (e) => e.code === "ANSWERED");
 });
+
+test("settleSignals expires through the engine's own state, not the directory's", async (t) => {
+  const { settleSignals } = await import("../workflow/lib/engine/signal-expiry.mjs");
+  const { memoryState } = await import("../workflow/lib/engine/state/index.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-settle-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const state = memoryState();
+  const T = Date.parse("2026-12-06T10:00:00Z");
+  signals.enqueue(state, { key: "run:gone:ended", kind: "run" }, T);
+  const gone = settleSignals({ dir, state, now: () => T + 1000 }, null, [], T + 500);
+  assert.deepEqual(gone, ["run:gone:ended"]);
+  assert.deepEqual(signals.allSignals(state), []);
+});

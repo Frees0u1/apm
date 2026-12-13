@@ -1,5 +1,6 @@
 // The merge queue record (merge-queue.json, spec: workflow/spec/merge.md): where each open PR stands and why it has not
 // merged. Split from merge.mjs, which holds the merge itself; this module reads from it and is never imported by it.
+import { engineState, stateOf } from "./state/index.mjs";
 import path from "node:path";
 import { isMaintainer } from "../protocol.mjs";
 import { verifiedFor } from "../verdict.mjs";
@@ -9,7 +10,7 @@ import { duplicateOf, prLink } from "./link.mjs";
 import { reviewGate } from "./reviews.mjs";
 import { CHECKS_GRACE_MS, ciState } from "./snapshot.mjs";
 import { openDecisions } from "./decisions.mjs";
-import { appendEvent, readEvents, readJson, verifierRefusalText, writeJson } from "./store.mjs";
+import { readJson, verifierRefusalText, writeJson } from "./store.mjs";
 import { approvalOf, implementerHoldOf, issueNumberOf, MERGE_ATTEMPTS, mergeGate, readMerges, runningVerifier, syncOf } from "./merge.mjs";
 
 const names = (x) => (x?.labels || []).map((l) => (typeof l === "string" ? l : l.name));
@@ -211,7 +212,7 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     const entry = {
       pr: pr.number, issue: n, title: pr.title ?? null, head: pr.headRefOid ?? null, approvedHead, approvedBy: approval?.by ?? null,
       outside, linkedBy, linkedIssue: linkedBy ? link.issue : null, duplicateOf: dups.get(pr.number) ?? [],
-      decision: (["verifier-needs-user", "refused"].includes(code) ? openDecisions(engine.dir).find((d) => d.kind === "ask" && d.target === `pr-${pr.number}`)?.id : null) ?? null,
+      decision: (["verifier-needs-user", "refused"].includes(code) ? openDecisions(engineState(engine)).find((d) => d.kind === "ask" && d.target === `pr-${pr.number}`)?.id : null) ?? null,
       stage, why, clears: info?.clears ?? null, needsYou: Boolean(info?.needsYou || (code === "refused" && !n)), step, attempts, until, ...(stage === "unknown" ? { partial: true } : {}),
     };
     // A held entry is queued only when its hold is one the maintainer answers and nothing else stands in the way.
@@ -270,16 +271,16 @@ export function recordMergeQueue(engine, snap, opts = {}) {
       queue.holds = queue.holds.filter((e) => e !== hold);
       continue;
     }
-    const merged = (opts.outcomes || []).some((o) => o.pr === was.pr && o.state === "merged") || readEvents(engine.dir, { kind: "merged", since: now - RECENT_MERGES_MS }).some((e) => e.pr === was.pr);
+    const merged = (opts.outcomes || []).some((o) => o.pr === was.pr && o.state === "merged") || engineState(engine).events.read({ kind: "merged", since: now - RECENT_MERGES_MS }).some((e) => e.pr === was.pr);
     if (merged) continue;
     const pr = (snap?.prs || []).find((p) => p.number === was.pr);
-    appendEvent(engine.dir, { kind: "merge.queue.removed", pr: was.pr, issue: was.issue ?? null, head: was.head ?? null, reason: removalReason(was, hold, pr, readMerges(engine.dir)[String(was.pr)]) }, now);
+    engineState(engine).events.append({ kind: "merge.queue.removed", pr: was.pr, issue: was.issue ?? null, head: was.head ?? null, reason: removalReason(was, hold, pr, readMerges(engine.dir)[String(was.pr)]) }, now);
   }
   writeJson(path.join(engine.dir, MERGE_QUEUE), queue);
   return queue;
 }
 export const recentMerges = (dir, now = Date.now()) =>
-  readEvents(dir, { kind: "merged", since: now - RECENT_MERGES_MS }).map((e) => ({ pr: e.pr, issue: e.issue ?? null, title: e.title ?? null, sha: e.sha ?? null, at: e.at }));
+  stateOf(dir).events.read({ kind: "merged", since: now - RECENT_MERGES_MS }).map((e) => ({ pr: e.pr, issue: e.issue ?? null, title: e.title ?? null, sha: e.sha ?? null, at: e.at }));
 
 // The status text of the record (+ its `merged` tail): the section `apm-flow status` prints.
 export function formatMergeQueue(q, now = Date.now()) {

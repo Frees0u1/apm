@@ -25,6 +25,7 @@
 //   transient error), refused (GitHub refused this head; not tried again on it), syncing (the engine asked GitHub to merge
 //   the default branch into `from`, the head it was approved at; carries that approval and verdict, and `syncedHead` once the
 //   new head is confirmed as GitHub's clean merge)
+import { engineState } from "./state/index.mjs";
 import fs from "node:fs";
 import { ignore } from "../../../shared/ignore.mjs";
 import path from "node:path";
@@ -45,7 +46,7 @@ import { cleanMerged } from "./cleanup.mjs";
 import { CHECKS_GRACE_MS, ciState, isRateLimitError, readSnapshot } from "./snapshot.mjs";
 import { clearStall, recordStall } from "./stalls.mjs";
 import { requestDecision } from "./decisions.mjs";
-import { appendEvent, locked, readEvents, readJson, writeJson } from "./store.mjs";
+import { locked, readJson, writeJson } from "./store.mjs";
 
 export const MERGES = "merges.json";
 // Transient failures in a row before the merge is recorded as a stall (it keeps backing off).
@@ -219,7 +220,7 @@ export async function archiveAgents(engine, { issue = null, pr = null, found = n
   const out = [];
   const spaces = new Map();
   const live = new Set();
-  const runs = listRuns(engine.dir);
+  const runs = listRuns(engineState(engine));
   // The backend's agents (archived ones included) for the gone-agent check, listed once per call and backend: the
   // repository's own (labelled apm.repo) for a full id, every agent only for a v1 short id, which has no labels. Returns the
   // agents named by `id` (a prefix for v1), or null when the list is unavailable (unknown, never "gone").
@@ -297,7 +298,7 @@ export async function archiveAgents(engine, { issue = null, pr = null, found = n
     if (r.archived || !r.backend?.agentId || ownedAgents.has(r.backend.agentId)) continue;
     const mark = (note) => {
       archivedAgents.add(r.backend.agentId);
-      updateRun(engine.dir, r.run, { archived: new Date(engine.now()).toISOString(), ...(note ? { archiveNote: note } : {}) }, engine.now());
+      updateRun(engineState(engine), r.run, { archived: new Date(engine.now()).toISOString(), ...(note ? { archiveNote: note } : {}) }, engine.now());
       out.push(r.run);
       if (r.backend.workspaceId) spaces.set(r.backend.workspaceId, backend);
     };
@@ -361,9 +362,9 @@ export async function retireBinding(engine, issue, pr, why) {
 // for anything that follows a merge (a deploy); nothing in the kit consumes it.
 export function recordMerged(engine, { pr, issue, facts }) {
   const now = engine.now();
-  if (readEvents(engine.dir, { kind: "merged" }).some((e) => e.pr === pr && e.sha === facts.sha)) return false;
-  appendEvent(engine.dir, { kind: "merged", repo: engine.repo ?? null, pr, issue, title: facts.title ?? null, base: facts.base, sha: facts.sha, files: facts.files || [] }, now);
-  enqueue(engine.dir, { key: `merged:pr-${pr}`, kind: "merged", text: `PR #${pr}${issue ? ` (#${issue})` : ""} merged into ${facts.base} at ${short(facts.sha)}`, ref: { issue, pr } }, now);
+  if (engineState(engine).events.read({ kind: "merged" }).some((e) => e.pr === pr && e.sha === facts.sha)) return false;
+  engineState(engine).events.append({ kind: "merged", repo: engine.repo ?? null, pr, issue, title: facts.title ?? null, base: facts.base, sha: facts.sha, files: facts.files || [] }, now);
+  enqueue(engineState(engine), { key: `merged:pr-${pr}`, kind: "merged", text: `PR #${pr}${issue ? ` (#${issue})` : ""} merged into ${facts.base} at ${short(facts.sha)}`, ref: { issue, pr } }, now);
   return true;
 }
 
@@ -453,15 +454,15 @@ async function finish(engine, gh, rec) {
         return { pr: rec.pr, state: "checking" };
       }
       editMerge(engine.dir, rec.pr, () => null);
-      appendEvent(engine.dir, { kind: "merge.unknown", pr: rec.pr, head: rec.head }, now);
+      engineState(engine).events.append({ kind: "merge.unknown", pr: rec.pr, head: rec.head }, now);
       return { pr: rec.pr, state: "not-merged" };
     }
     editMerge(engine.dir, rec.pr, (r) => ({ ...(r ?? rec), state: "merged", facts }));
   }
   const { leftovers, memory, archived, cleaned } = await cleanUp(engine, gh, rec, facts);
   recordMerged(engine, { pr: rec.pr, issue: rec.issue ?? null, facts });
-  appendEvent(engine.dir, { kind: "merge.done", pr: rec.pr, issue: rec.issue ?? null, sha: facts.sha, leftovers, memory, archived, cleaned: Boolean(cleaned) }, now);
-  if (leftovers.length) enqueue(engine.dir, { key: `merge:pr-${rec.pr}:leftovers`, kind: "engine", text: `PR #${rec.pr} merged; cleanup left: ${leftovers.join("; ")}`, ref: { issue: rec.issue ?? null, pr: rec.pr } }, now);
+  engineState(engine).events.append({ kind: "merge.done", pr: rec.pr, issue: rec.issue ?? null, sha: facts.sha, leftovers, memory, archived, cleaned: Boolean(cleaned) }, now);
+  if (leftovers.length) enqueue(engineState(engine), { key: `merge:pr-${rec.pr}:leftovers`, kind: "engine", text: `PR #${rec.pr} merged; cleanup left: ${leftovers.join("; ")}`, ref: { issue: rec.issue ?? null, pr: rec.pr } }, now);
   editMerge(engine.dir, rec.pr, () => null);
   return { pr: rec.pr, issue: rec.issue ?? null, state: "merged", sha: facts.sha, leftovers, archived };
 }
@@ -472,7 +473,7 @@ async function failed(engine, gh, rec, error) {
   const now = engine.now();
   const raw = String(error?.stderr || error?.message || error).trim();
   const kind = mergeFailure(error);
-  appendEvent(engine.dir, { kind: "merge.failed", pr: rec.pr, head: rec.head, failure: kind, error: firstLine(raw) }, now);
+  engineState(engine).events.append({ kind: "merge.failed", pr: rec.pr, head: rec.head, failure: kind, error: firstLine(raw) }, now);
   if (kind === "moved") {
     editMerge(engine.dir, rec.pr, () => null);
     return { pr: rec.pr, state: "moved", error: firstLine(raw) };
@@ -499,7 +500,7 @@ async function failed(engine, gh, rec, error) {
     ignore("the Blocked label or comment failed: the signal below still tells the maintainer", e);
   }
   try {
-    requestDecision(engine.dir, {
+    requestDecision(engineState(engine), {
       kind: "ask", key: `ask:merge:pr-${rec.pr}@${short(rec.head)}`, target: `pr-${rec.pr}`, ref: { issue: null, pr: rec.pr }, maintainerOnly: true,
       question: `GitHub refused the merge of PR #${rec.pr} (outside APM, so nobody updates it): ${firstLine(raw)}`,
       options: [
@@ -512,7 +513,7 @@ async function failed(engine, gh, rec, error) {
   } catch (e) {
     ignore("the decision card failed: the signal below still tells the maintainer", e);
   }
-  enqueue(engine.dir, { key: `merge:pr-${rec.pr}:refused@${short(rec.head)}`, kind: "engine", text: `PR #${rec.pr} could not be merged and is Blocked: ${firstLine(raw)}`, ref: { issue: null, pr: rec.pr } }, now);
+  enqueue(engineState(engine), { key: `merge:pr-${rec.pr}:refused@${short(rec.head)}`, kind: "engine", text: `PR #${rec.pr} could not be merged and is Blocked: ${firstLine(raw)}`, ref: { issue: null, pr: rec.pr } }, now);
   return { pr: rec.pr, state: "refused", routed: "blocked", error: firstLine(raw) };
 }
 
@@ -532,7 +533,7 @@ async function syncBranch(engine, gh, pr, gate, behind, old) {
   const requests = (old?.from === pr.headRefOid ? old.requests ?? 0 : 0) + 1;
   const syncedHead = syncOf(old, pr) ? pr.headRefOid : null;
   editMerge(engine.dir, pr.number, () => ({ ...rec, state: "syncing", awaiting: true, from: pr.headRefOid, syncedHead, approval: gate.approval, verdict: gate.verdict, behind, requests, at: new Date(now).toISOString() }));
-  appendEvent(engine.dir, { kind: "merge.synced", pr: pr.number, issue: rec.issue, from: pr.headRefOid, behind, requests }, now);
+  engineState(engine).events.append({ kind: "merge.synced", pr: pr.number, issue: rec.issue, from: pr.headRefOid, behind, requests }, now);
   if (requests === SYNC_ATTEMPTS) recordStall(engine.dir, { key: mergeStallKey(pr.number), kind: "merge", issue: rec.issue, pr: pr.number, reason: `GitHub did not act on ${requests} update-branch requests for PR #${pr.number} in a row` }, now);
   return { pr: pr.number, issue: rec.issue, state: "syncing", why: `syncing: ${behind} commit(s) behind ${rec.base ?? "the default branch"}; the engine asked GitHub to merge it in` };
 }
@@ -575,7 +576,7 @@ async function confirmSyncs(engine, snap, merger) {
         ignore("the new head cannot be read: it is read again next tick, and holds without an approval meanwhile", e);
         continue;
       }
-      appendEvent(engine.dir, { kind: "merge.sync-confirmed", pr: rec.pr, from: rec.from, head: pr.headRefOid, confirmed: ok }, now);
+      engineState(engine).events.append({ kind: "merge.sync-confirmed", pr: rec.pr, from: rec.from, head: pr.headRefOid, confirmed: ok }, now);
       if (!ok) drop();
       else {
         editMerge(engine.dir, rec.pr, (r) => (r ? { ...r, awaiting: false, head: pr.headRefOid, syncedHead: pr.headRefOid, requests: 0 } : null));
@@ -594,7 +595,7 @@ export async function mergePr(engine, pr, { gh = null } = {}) {
     pr: pr.number, issue: issueNumberOf(pr, engine.config), head: pr.headRefOid, branch: pr.headRefName ?? null, base: pr.baseRefName ?? null,
     crossRepository: Boolean(pr.isCrossRepository), state: "merging", ...(syncOf(r, pr) ? { from: r.from, syncedHead: r.syncedHead, approval: r.approval, verdict: r.verdict } : {}), attempts: r?.head === pr.headRefOid ? r.attempts ?? 0 : 0, at: new Date(now).toISOString(),
   }));
-  appendEvent(engine.dir, { kind: "merge.start", pr: rec.pr, issue: rec.issue, head: rec.head }, now);
+  engineState(engine).events.append({ kind: "merge.start", pr: rec.pr, issue: rec.issue, head: rec.head }, now);
   try {
     gh.gh("pr", "merge", String(rec.pr), "--squash", "--match-head-commit", rec.head);
   } catch (error) {
@@ -624,7 +625,7 @@ export function implementerHoldOf(engine, pr) {
 const implementerHold = (engine, pr) => implementerHoldOf(engine, pr)?.why ?? null;
 
 // The verifier run still checking this head, or undefined.
-export const runningVerifier = (engine, pr) => listRuns(engine.dir).find((r) => r.role === "verifier" && ACTIVE_STATES.includes(r.state) && (r.ref?.pr === pr.number) && (!r.targetHead || r.targetHead === pr.headRefOid));
+export const runningVerifier = (engine, pr) => listRuns(engineState(engine)).find((r) => r.role === "verifier" && ACTIVE_STATES.includes(r.state) && (r.ref?.pr === pr.number) && (!r.targetHead || r.targetHead === pr.headRefOid));
 
 // The tick's merge step. First the merges a tick left unfinished (an intent whose outcome is unknown, a cleanup cut
 // short), then at most one PR whose gate passes: GitHub settles one merge before the next PR is judged against the new
