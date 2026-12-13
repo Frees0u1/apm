@@ -6,14 +6,14 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { ignore } from "../../../shared/ignore.mjs";
-import { writeRepoBase } from "../config/repo-base.mjs";
 import { hasHandle, listRuns, ownsTarget, TERMINAL_STATES } from "./runs.mjs";
+import { stateOf } from "./state/index.mjs";
 import { fileKey, unfileKey } from "./store.mjs";
 
-const CHECKOUTS = "checkouts";
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
-export const checkoutsDir = (dir) => path.join(dir, CHECKOUTS);
+// `dir`: the state directory or a state (here and in ensureCheckout).
+export const checkoutsDir = (dir) => stateOf(dir).place("checkouts");
 export const checkoutDir = (dir, run) => path.join(checkoutsDir(dir), fileKey(run));
 
 // The detached checkout of `ref` for `run`, made from the repository at `root`: { pr } fetches the PR's head
@@ -27,7 +27,7 @@ export function ensureCheckout(root, dir, run, { pr = null, head = null, branch 
   try {
     // The default branch's commit is recorded in the state directory: the primary checkout reads the repository config
     // from it (config/repo-base.mjs). A PR run fetches the base too; a base that cannot be fetched keeps the last record.
-    const recordBase = () => writeRepoBase(dir, { branch: base, sha: git(root, "rev-parse", "FETCH_HEAD^{commit}") });
+    const recordBase = () => stateOf(dir).doc("repo-base").set({ branch: base, sha: git(root, "rev-parse", "FETCH_HEAD^{commit}"), at: new Date().toISOString() });
     if (pr) {
       try {
         git(root, "fetch", "--quiet", "origin", base);
