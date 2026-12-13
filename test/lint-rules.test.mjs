@@ -343,3 +343,39 @@ test("apm/no-settings-path is silent in the owners, the adapters and test, and o
 test("eslint-suppressions.json holds no apm/no-settings-path entry", () => {
   assert.doesNotMatch(fs.readFileSync(path.join(repo, "eslint-suppressions.json"), "utf8"), /no-settings-path/);
 });
+
+const stateFs = (ms) => ms.filter((m) => m.ruleId === "apm/no-state-fs");
+const STATE_FS_BAD = {
+  "stateDir join": 'import fs from "node:fs";\nexport const f = (root) => fs.readFileSync(path.join(stateDir(root), "x"), "utf8");\n',
+  "stateDir binding": 'import fs from "node:fs";\nexport const f = (stateDir) => fs.existsSync(stateDir);\n',
+  "state file name": 'import fs from "node:fs";\nexport const f = (d) => fs.readFileSync(path.join(d, "quota-rejections.json"), "utf8");\n',
+  "readJson": 'export const f = (stateDir) => readJson(path.join(stateDir, "usage.json"), {});\n',
+  "named import": 'import { readFileSync } from "node:fs";\nexport const f = (root) => readFileSync(path.join(stateDir(root), "x"), "utf8");\n',
+  "events log under dir": 'import fs from "node:fs";\nexport const f = (d) => fs.readFileSync(path.join(d, "events.jsonl"), "utf8");\n',
+  "layout dir under dir": 'import fs from "node:fs";\nexport const f = (dir) => fs.readdirSync(path.join(dir, "runs"));\n',
+  "layout file under dir": 'import fs from "node:fs";\nexport const f = (dir) => fs.readFileSync(path.join(dir, "watch.json"), "utf8");\n',
+};
+const STATE_FS_OK = {
+  "worktree": 'import fs from "node:fs";\nexport const f = (wt) => fs.readFileSync(path.join(wt, "package.json"), "utf8");\n',
+  "outbox": 'import fs from "node:fs";\nexport const f = (cwd, run) => fs.readFileSync(path.join(cwd, ".apm", "outbox", run, "report.md"), "utf8");\n',
+  "generic name in a worktree": 'import fs from "node:fs";\nexport const f = (wt) => fs.readFileSync(path.join(wt, "queue.json"), "utf8");\n',
+  "generic name, other root": 'import fs from "node:fs";\nexport const f = (fixture) => fs.readFileSync(path.join(fixture, "usage.json"), "utf8");\n',
+  "git dir":'import fs from "node:fs";\nexport const f = (g) => fs.existsSync(path.join(g, ".git", "HEAD"));\n',
+};
+
+test("apm/no-state-fs fires on an fs call that builds a path from the state directory", async () => {
+  for (const file of ["workflow/lib/x.mjs", "bin/x.mjs"]) {
+    for (const [name, code] of Object.entries(STATE_FS_BAD)) assert.ok(stateFs(await messages(code, file)).length >= 1, `${file}: ${name}`);
+  }
+});
+
+test("apm/no-state-fs is silent on worktree, outbox and .git paths and inside the files backend", async () => {
+  for (const [name, code] of Object.entries(STATE_FS_OK)) assert.deepEqual(stateFs(await messages(code, "workflow/lib/x.mjs")), [], name);
+  for (const file of ["workflow/lib/engine/state/files.mjs", "workflow/lib/engine/store.mjs", "workflow/lib/state.mjs"]) {
+    for (const [name, code] of Object.entries(STATE_FS_BAD)) assert.deepEqual(stateFs(await messages(code, file)), [], `${file}: ${name}`);
+  }
+});
+
+test("eslint-suppressions.json holds no apm/no-state-fs entry", () => {
+  assert.doesNotMatch(fs.readFileSync(path.join(repo, "eslint-suppressions.json"), "utf8"), /no-state-fs/);
+});
