@@ -37,7 +37,7 @@ function world(t, { agents = [], reqAgents = [], workspaces = [], projects = [] 
   git(root, "push", "-q", "origin", "HEAD:main");
   const config = { ...base, root, branchPrefix: PREFIX, worktreeDir: ".worktrees" };
   const calls = [];
-  const lists = { agents, reqAgents, workspaces, projects };
+  const lists = { agents, reqAgents, workspaces, projects, merged: {}, ghFails: false };
   const run = (cmd, args) => {
     if (cmd === "paseo") {
       calls.push(args.join(" "));
@@ -46,6 +46,11 @@ function world(t, { agents = [], reqAgents = [], workspaces = [], projects = [] 
       if (args[0] === "workspace" && args[1] === "ls") return j(lists.workspaces);
       if (args[0] === "project" && args[1] === "ls") return j(lists.projects);
       return { ok: true, out: "" };
+    }
+    if (cmd === "gh") {
+      if (lists.ghFails) return { ok: false, out: "gh down" };
+      const branch = args[args.indexOf("--head") + 1];
+      return { ok: true, out: JSON.stringify((lists.merged[branch] ?? []).map((headRefOid) => ({ headRefOid }))) };
     }
     const r = spawnSync(cmd, args, { encoding: "utf8" });
     return { ok: r.status === 0, out: `${r.stdout || ""}${r.stderr || ""}`.trim() };
@@ -164,7 +169,7 @@ test("cleanup removes the clean orphans and keeps dirty, unpushed and running on
   assert.deepEqual(out.removed.map((o) => o.agentId ?? o.branch ?? path.basename(o.path)).sort(), [`${PREFIX}10`, `${PREFIX}9`, "a-idle", `${PREFIX}7`].sort());
   assert.deepEqual(out.kept.map((k) => k.item.agentId ?? k.item.branch ?? path.basename(k.item.path)).sort(), [`${PREFIX}13`, "a-busy", `${PREFIX}8`].sort());
   assert.match(out.kept.find((k) => k.item.kind === "worktree").why, /uncommitted/);
-  assert.match(out.kept.find((k) => k.item.branch === `${PREFIX}13`).why, /no remote branch/);
+  assert.match(out.kept.find((k) => k.item.branch === `${PREFIX}13`).why, /on no remote branch and in no merged PR/);
   assert.ok(!fs.existsSync(clean) && fs.existsSync(dirty));
   assert.ok(w.calls.includes("archive a-idle") && !w.calls.includes("archive a-busy"));
   const forced = w.remove(w.find(), true);
@@ -351,4 +356,65 @@ test("a run checkout of an open issue is claimed by that issue; once the issue i
   assert.deepEqual(kinds(w.find()), []);
   w.snapshot([]);
   assert.deepEqual(kinds(w.find()), [`folder:${path.basename(target)}`]);
+});
+
+// A closed issue's branch with one local commit (a.txt = `text`), the worktree gone, the remote branch never pushed.
+function localCommit(w, n, text) {
+  const wt = w.tree(n, { push: false });
+  fs.writeFileSync(path.join(wt, "a.txt"), text);
+  git(wt, "add", ".");
+  git(wt, "commit", "-q", "-m", `work ${n}`);
+  const head = git(wt, "rev-parse", "HEAD").trim();
+  git(w.root, "worktree", "remove", "--force", wt);
+  return head;
+}
+
+test("a branch whose PR was squash-merged is removed without force; an unmerged one is kept (#612 AC-1, AC-2, AC-5)", (t) => {
+  const w = world(t);
+  const tip = localCommit(w, 20, "squashed");
+  localCommit(w, 21, "unmerged");
+  // The squash merge lands on main as a new commit and the remote branch is gone: only the PR head names the tip.
+  git(w.root, "merge", "--squash", `${PREFIX}20`);
+  git(w.root, "commit", "-q", "-m", "squash 20");
+  git(w.root, "push", "-q", "origin", "HEAD:main");
+  git(w.root, "fetch", "-q", "origin");
+  w.snapshot();
+  w.lists.merged[`${PREFIX}20`] = [tip];
+  const out = w.remove(w.find());
+  assert.deepEqual(out.removed.map((o) => o.branch), [`${PREFIX}20`]);
+  assert.equal(git(w.root, "branch", "--list", `${PREFIX}20`).trim(), "");
+  assert.match(out.kept.find((k) => k.item.branch === `${PREFIX}21`).why, /no remote branch and in no merged PR/);
+});
+
+test("a failed merged-PR lookup keeps the branch (#612 AC-3)", (t) => {
+  const w = world(t);
+  const tip = localCommit(w, 22, "mine");
+  w.snapshot();
+  w.lists.merged[`${PREFIX}22`] = [tip];
+  w.lists.ghFails = true;
+  assert.deepEqual(w.remove(w.find()).removed, []);
+  w.lists.ghFails = false;
+  assert.deepEqual(w.remove(w.find()).removed.map((o) => o.branch), [`${PREFIX}22`]);
+});
+
+test("an old merged PR of the branch name does not cover newer unpublished commits, even with an empty net diff (#612 review)", (t) => {
+  const w = world(t);
+  const wt = w.tree(24, { push: false });
+  fs.writeFileSync(path.join(wt, "a.txt"), "merged");
+  git(wt, "add", ".");
+  git(wt, "commit", "-q", "-m", "merged work");
+  const old = git(wt, "rev-parse", "HEAD").trim();
+  // After the merge: a local-only change and its revert, whose tree equals the first commit's.
+  fs.writeFileSync(path.join(wt, "b.txt"), "change");
+  git(wt, "add", ".");
+  git(wt, "commit", "-q", "-m", "change");
+  git(wt, "rm", "-q", "b.txt");
+  git(wt, "commit", "-q", "-m", "revert");
+  git(w.root, "worktree", "remove", "--force", wt);
+  w.snapshot();
+  w.lists.merged[`${PREFIX}24`] = [old];
+  const out = w.remove(w.find());
+  assert.deepEqual(out.removed, []);
+  assert.match(out.kept[0].why, /no remote branch and in no merged PR/);
+  assert.notEqual(git(w.root, "branch", "--list", `${PREFIX}24`).trim(), "");
 });
