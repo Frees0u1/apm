@@ -1154,7 +1154,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   }, [confirming, confirm.warning, pending]);
   const stale = failed && isStale(failed.error);
   // The message of the newest Revise, shown once in the footer while it is sent and after (not on a refusal: the error shows).
-  const sent = last?.variables?.kind === "revise" && last.status !== "error" ? last.variables.body ?? null : null;
+  const sent = last?.variables?.kind === "revise" && last.variables.headSha === pr.headSha && last.status !== "error" ?last.variables.body ?? null : null;
   const verb = design ? "Accept" : "Approve";
   // The state pill is left out where the section already says it: PendingReview or PendingDesign in To review, and
   // Merging. A PR in To review on a passing verdict while still labeled Working shows that label, and a PR in
