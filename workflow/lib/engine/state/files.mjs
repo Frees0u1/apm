@@ -2,15 +2,18 @@
 // one directory. This is the only code in state/ that knows a path, a file name or a lock name.
 import fs from "node:fs";
 import path from "node:path";
-import { appendEvent, DECISIONS, ENGINE, fileKey, locked, QUEUE, readEvents, readJson, readRecords, RUNS, SIGNALS, SNAPSHOT, writeJson } from "../store.mjs";
+import { appendEvent, fileKey, locked, readEvents, readJson, readRecords, writeJson } from "../store.mjs";
 import { buildState } from "./common.mjs";
 
+// The file names are literals (the same as store.mjs's constants) so store.mjs can import state/ without an import cycle
+// reading a constant before it is defined.
 const SINGLE_FILES = {
   stalls: "stalls.json",
   merges: "merges.json",
-  queue: QUEUE,
-  snapshot: SNAPSHOT,
-  health: ENGINE,
+  queue: "queue.json",
+  snapshot: "snapshot.json",
+  health: "engine.json",
+  "engine.lease": "engine.lease",
   drops: "drops.json",
   works: "works.json",
   watch: "watch.json",
@@ -26,7 +29,7 @@ const KEYED_FILES = {
   implementers: { dir: "implementers", file: (key) => `${fileKey(key)}.json` },
   reviews: { dir: "reviews", file: (key) => `pr-${fileKey(key)}.json` },
 };
-const FILE_KEYED = { [RUNS]: true, [SIGNALS]: true, [DECISIONS]: true };
+const FILE_KEYED = { runs: true, signals: true, decisions: true };
 
 export function filesState(dir, { store = null, now = () => Date.now(), eventsMaxBytes, lockTries = 40 } = {}) {
   const fileOf = (space, key) => {

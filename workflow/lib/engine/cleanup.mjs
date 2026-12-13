@@ -18,9 +18,9 @@ import { archiveAgents } from "./merge.mjs";
 import { listRuns, ownsTarget, TERMINAL_STATES } from "./runs.mjs";
 import { listBindings } from "./implementers.mjs";
 import { enqueue } from "./signals.mjs";
-import { appendEvent, readJson, writeJson } from "./store.mjs";
+import { appendEvent } from "./store.mjs";
+import { engineState, stateOf } from "./state/index.mjs";
 
-const FILE = "cleanup.json";
 const MAX_READS = 10;
 const LEGACY_BRANCH = /^agent-issue-(\d+)$/;
 
@@ -165,7 +165,7 @@ async function archiveWorkspacesIn(engine, roots) {
   return out;
 }
 
-const readState = (dir) => ({ cleaned: {}, goneAt: {}, archived: {}, kept: {}, ...readJson(path.join(dir, FILE), {}) });
+const readState = (where) => ({ cleaned: {}, goneAt: {}, archived: {}, kept: {}, ...stateOf(where).doc("cleanup").get({}) });
 
 // Cleans issue `n`: archives its agents and workspaces, removes its worktrees, deletes its local branches. `closed`:
 // the caller knows it is closed (the merge pass); otherwise a fresh read of GitHub must say closed and not Manual before
@@ -402,10 +402,10 @@ export async function cleanIssue(engine, n, { state, trees = null, closed = fals
 // merge's own leftovers. Only on the engine host (`engine.cleanup`).
 export async function cleanMerged(engine, n, { head, binding = false } = {}) {
   if (!engine.cleanup || !n) return { done: null, left: [] };
-  const state = readState(engine.dir);
+  const state = readState(engineState(engine));
   for (const k of ["cleaned", "archived", "kept", "goneAt"]) delete state[k][String(n)];
   const out = await cleanIssue(engine, n, { state, closed: true, heads: head ? [head] : [], binding });
-  writeJson(path.join(engine.dir, FILE), state);
+  engineState(engine).doc("cleanup").set(state);
   return out;
 }
 
@@ -417,8 +417,7 @@ export async function cleanClosedIssues(engine, snap) {
   const now = engine.now();
   const git = engine.git ?? defaultGit;
   const prefix = config?.branchPrefix || "";
-  const file = path.join(dir, FILE);
-  const state = readState(dir);
+  const state = readState(engineState(engine));
   const runsList = listRuns(dir);
   const trees = issueWorktrees(git, config.root, prefix);
   const candidates = new Set([...runsList.map((r) => r.ref?.issue), ...listBindings(dir).map((b) => b.issue), ...trees.map((t) => t.issue), ...localBranchIssues(git, config.root, prefix)].filter(Boolean));
@@ -473,8 +472,8 @@ export async function cleanClosedIssues(engine, snap) {
     dirty = true;
     if (r.done) out.push(r.done);
   }
-  if (dirty) writeJson(file, state);
+  if (dirty) engineState(engine).doc("cleanup").set(state);
   return out;
 }
 
-export const readKept = (dir) => readState(dir).kept;
+export const readKept = (where) => readState(where).kept;

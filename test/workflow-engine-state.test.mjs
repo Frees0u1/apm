@@ -7,8 +7,11 @@ import { cliEngine } from "../workflow/lib/engine/cli.mjs";
 import { listRuns, newRun, readRun, RUN_MUTEX } from "../workflow/lib/engine/runs.mjs";
 import { decide, readDecision, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { pendingSignals } from "../workflow/lib/engine/signals.mjs";
-import { locked, readEvents } from "../workflow/lib/engine/store.mjs";
+import { locked, queuedRefusal, readEvents, verifierRefusalText } from "../workflow/lib/engine/store.mjs";
 import { filesState, memoryState } from "../workflow/lib/engine/state/index.mjs";
+import { clearQuotaRejection, recordQuotaRejection } from "../workflow/lib/engine/recovery.mjs";
+import { readSnapshot, SNAPSHOT_VERSION, writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
+import { acquireLease, editQueue, enqueueJobs, LEASE_MS, readHealth, readQueue, releaseLease } from "../workflow/lib/engine/tick.mjs";
 
 const T0 = Date.parse("2026-12-06T10:00:00Z");
 const tmp = (t) => {
@@ -241,4 +244,68 @@ test("state: engine.state is on the object cliEngine returns", (t) => {
   assert.equal(typeof engine.state.runs.get, "function");
   engine.state.runs.create(newRun({ issue: 1, role: "planner", run: "e1" }, T0));
   assert.equal(readRun(dir, "e1").run, "e1");
+});
+
+// The lease, queue, health, snapshot and quota rejections through the interface, on both backends.
+for (const [kind, make] of Object.entries(backends)) {
+  test(`state/${kind}: the tick lease is exclusive, a dead or expired holder is taken over, release removes only its own token`, (t) => {
+    const s = make(t);
+    const held = acquireLease(s, { now: T0, host: "h1", pid: 111, alive: () => true });
+    assert.equal(held.ok, true);
+    assert.equal(acquireLease(s, { now: T0, host: "h1", pid: 222, alive: () => true }).ok, false);
+    releaseLease(s, { token: "someone else" });
+    assert.equal(acquireLease(s, { now: T0, host: "h2", pid: 1, alive: () => true }).ok, false, "a foreign token releases nothing");
+    assert.equal(acquireLease(s, { now: T0, host: "h1", pid: 222, alive: () => false }).ok, true, "a dead holder");
+    assert.equal(acquireLease(s, { now: T0 + LEASE_MS + 1, host: "h3", pid: 1, alive: () => true }).ok, true, "an expired lease");
+    const mine = acquireLease(s, { now: T0 + LEASE_MS + 2, host: "h3", pid: 9, alive: () => true });
+    assert.equal(mine.ok, false, "a live holder");
+    const own = acquireLease(s, { now: T0 + LEASE_MS + 2, host: "h3", pid: 1, alive: () => true });
+    releaseLease(s, own.lease);
+    assert.equal(s.doc("engine.lease").get(), null);
+  });
+
+  test(`state/${kind}: the queue, its refusal text, the health record and the snapshot`, (t) => {
+    const s = make(t);
+    assert.deepEqual(readQueue(s), []);
+    enqueueJobs(s, [{ role: "verifier", issue: 1, pr: 30 }], T0);
+    assert.equal(readQueue(s).length, 1);
+    assert.equal(queuedRefusal(s, { role: "verifier", pr: 30 }), null);
+    editQueue(s, (q) => q.map((e) => ({ ...e, reasons: ["busy"], selfClearing: true })));
+    assert.deepEqual(queuedRefusal(s, { role: "verifier", pr: 30 }), { reasons: ["busy"], selfClearing: true });
+    assert.equal(verifierRefusalText(s, 30), "verifier not started: busy; resumes by itself");
+    assert.equal(readHealth(s), null);
+    s.health.set({ v: 1, host: "h" });
+    assert.equal(readHealth(s).host, "h");
+    assert.equal(readSnapshot(s), null);
+    writeSnapshot(s, { v: SNAPSHOT_VERSION, at: new Date(T0).toISOString(), issues: [], prs: [] });
+    assert.deepEqual(readSnapshot(s).issues, []);
+    writeSnapshot(s, { v: 0, issues: [], prs: [] });
+    assert.equal(readSnapshot(s), null, "another version is not read");
+  });
+
+  test(`state/${kind}: quota rejections keep the later retry and clear`, (t) => {
+    const s = make(t);
+    recordQuotaRejection(s, { pool: "claude", retryAt: T0 + 1000 }, T0);
+    recordQuotaRejection(s, { pool: "claude", retryAt: T0 + 500 }, T0);
+    assert.equal(s.doc("quota-rejections").get().claude.retryAt, T0 + 1000);
+    assert.equal(clearQuotaRejection(s, "codex", T0), false);
+    assert.equal(clearQuotaRejection(s, "claude", T0), true);
+    assert.deepEqual(s.doc("quota-rejections").get(), {});
+    assert.deepEqual(s.events.read({}).map((e) => e.kind), ["quota.rejected", "quota.cleared"]);
+  });
+}
+
+test("state/files: the lease, queue and quota rejections keep today's file and lock names; two state objects on one directory exclude each other", (t) => {
+  const dir = tmp(t);
+  const a = filesState(dir, { lockTries: 1 });
+  const b = filesState(dir, { lockTries: 1 });
+  assert.equal(acquireLease(a, { now: T0, host: "h1", pid: 111, alive: () => true }).ok, true);
+  assert.equal(acquireLease(b, { now: T0, host: "h1", pid: 222, alive: () => true }).ok, false);
+  assert.ok(fs.existsSync(path.join(dir, "engine.lease")));
+  const busy = (e) => e.code === "BUSY";
+  locked(dir, "engine.lease.lock", () => assert.throws(() => acquireLease(b, { now: T0, host: "h1", pid: 222 }), busy), { tries: 1 });
+  locked(dir, "queue.lock", () => assert.throws(() => enqueueJobs(b, [{ role: "verifier", issue: 1, pr: 30 }], T0), busy), { tries: 1 });
+  locked(dir, "quota-rejections.lock", () => assert.throws(() => recordQuotaRejection(b, { pool: "p", retryAt: T0 }, T0), busy), { tries: 1 });
+  enqueueJobs(a, [{ role: "verifier", issue: 1, pr: 30 }], T0);
+  assert.equal(readQueue(dir).length, 1, "a directory reads what the state wrote");
 });
