@@ -12,7 +12,7 @@ import { readDrops } from "./drop.mjs";
 import { readBinding } from "./implementers.mjs";
 import { listRuns, OPEN_STATES, OWNING_STATES } from "./runs.mjs";
 import { readStalls } from "./stalls.mjs";
-import { engineState } from "./state/index.mjs";
+import { engineState , stateOf } from "./state/index.mjs";
 import { readQueue } from "./store.mjs";
 
 // The issues the last tick found unexplained: the snapshot is taken at the start of a tick, so what the engine itself
@@ -29,11 +29,11 @@ const ENGINE_NOTE = /<!--\s*apm:engine-blocked\s*-->/;
 // `since`: when the issues were read. A decision answered, applied or dismissed since then changed the issue after the
 // read (an unblock, a drop), so the read is stale for it and it explains the issue.
 export function unexplainedBlocked({ config, issues, prs = [], dir, store = null, now = Date.now(), since = NaN }) {
-  const runs = listRuns(dir);
+  const runs = listRuns(stateOf(dir));
   const stalls = readStalls(dir);
   const queue = [...readQueue(dir).map((q) => q.job ?? {}), ...readDrops(dir)];
   const closedAt = (d) => Math.max(...[d.answer?.at, d.answer?.applied?.at, d.dismissed?.at].map((t) => Date.parse(t ?? "")).filter((t) => t >= 0), -1);
-  const decisions = allDecisions(dir).filter((d) => (["open", "answered"].includes(d.status) && !OWN(d)) || closedAt(d) >= since);
+  const decisions = allDecisions(stateOf(dir)).filter((d) => (["open", "answered"].includes(d.status) && !OWN(d)) || closedAt(d) >= since);
   const paused = store ? pausedWork(store) : [];
   return issues.filter((i) => {
     const labels = names(i);
@@ -73,8 +73,8 @@ export function blockedStep(engine, snap, now = engine.now()) {
   const unblockTo = engine.config?.board?.unblockTo ?? "PendingPick";
   const unexplained = unexplainedBlocked({ config: engine.config, issues: snap.issues || [], prs: snap.prs || [], dir: engine.dir, store: engine.store ?? null, now, since: Date.parse(snap.at ?? "") });
   const live = new Set(unexplained.map((i) => KEY(i.number)));
-  dismissDecisions(engine.dir, (d) => OWN(d) && !live.has(d.key), "the Blocked issue is no longer unexplained", now);
-  const had = new Set(allDecisions(engine.dir).filter((d) => OWN(d) && ["open", "answered"].includes(d.status)).map((d) => d.key));
+  dismissDecisions(engineState(engine), (d) => OWN(d) && !live.has(d.key), "the Blocked issue is no longer unexplained", now);
+  const had = new Set(allDecisions(engineState(engine)).filter((d) => OWN(d) && ["open", "answered"].includes(d.status)).map((d) => d.key));
   const seenDoc = engineState(engine).doc("seen");
   const seen = new Set(seenDoc.get({ v: 1, issues: [] }).issues);
   seenDoc.set({ v: 1, issues: unexplained.map((i) => i.number) });
@@ -82,7 +82,7 @@ export function blockedStep(engine, snap, now = engine.now()) {
   for (const i of unexplained) {
     if (had.has(KEY(i.number)) || !seen.has(i.number)) continue;
     const pr = (snap.prs || []).find((p) => issueFromBranch(engine.config.branchPrefix, p.headRefName) === i.number)?.number ?? null;
-    const { decision, created } = requestDecision(engine.dir, {
+    const { decision, created } = requestDecision(engineState(engine), {
       kind: "ask", key: KEY(i.number), target: `issue-${i.number}`, ref: { issue: i.number, pr }, maintainerOnly: true,
       question: `#${i.number} is Blocked, but the engine has no record of why (${known(engine.config, i, snap.prs || [])}).`,
       options: [

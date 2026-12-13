@@ -1,5 +1,6 @@
 // The tick's signal clean-up: prune acked github/ready signals whose situation is gone, and expire the signals nobody
 // acks (spec/engine.md, Signal queue, Expire).
+import { engineState } from "./state/index.mjs";
 import { readOverseer } from "../overseer.mjs";
 import { pendingPermissions } from "./panel.mjs";
 import { isTerminal, listRuns } from "./runs.mjs";
@@ -9,8 +10,8 @@ import { expireSignals, permissionKey, pruneSignals } from "./signals.mjs";
 // Returns the dropped keys.
 export function settleSignals(engine, snap, current, started) {
   const live = new Set(current.map((s) => s.key));
-  const pruned = snap ? pruneSignals(engine.dir, { live, before: started, kinds: engine.gh ? ["github", "ready"] : ["ready"] }) : [];
-  const runs = listRuns(engine.dir);
+  const pruned = snap ? pruneSignals(engineState(engine), { live, before: started, kinds: engine.gh ? ["github", "ready"] : ["ready"] }) : [];
+  const runs = listRuns(engineState(engine));
   const waiting = new Set(pendingPermissions(runs, readOverseer(engine.dir)).map((p) => permissionKey(p.run, p.request)));
   const settled = (s) => {
     if (s.kind === "permission") return !waiting.has(s.key);
@@ -18,5 +19,5 @@ export function settleSignals(engine, snap, current, started) {
     const r = runs.find((x) => x.run === s.key.split(":")[1]);
     return !r || isTerminal(r);
   };
-  return [...pruned, ...expireSignals(engine.dir, { live, before: started, now: engine.now(), settled })];
+  return [...pruned, ...expireSignals(engineState(engine), { live, before: started, now: engine.now(), settled })];
 }

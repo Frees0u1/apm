@@ -11,7 +11,7 @@ import { readUsage, usageProviderStatus } from "./quota.mjs";
 import { hasHandle, isActive, listRuns, ownsTarget, transition, updateRun } from "./runs.mjs";
 import { requeueTurn } from "./implementers.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
-import { appendEvent, readQueue, samePath } from "./store.mjs";
+import { readQueue, samePath } from "./store.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
 
 const EXPLICIT_QUOTA = [
@@ -123,12 +123,12 @@ export const PROBE_TIMEOUT_MINUTES = 20;
 export function expireQuotaProbes(engine, now = engine.now()) {
   const timeout = engine.probeTimeoutMs ?? PROBE_TIMEOUT_MINUTES * 60_000;
   const out = [];
-  for (const run of listRuns(engine.dir)) {
+  for (const run of listRuns(engineState(engine))) {
     if (!run.quotaProbe || (!isActive(run) && run.state !== "ended")) continue;
     const since = Date.parse(run.times?.started ?? run.delivery?.dispatchedAt ?? run.times?.updated ?? "");
     if (!Number.isFinite(since) || now - since < timeout) continue;
-    updateRun(engine.dir, run.run, { quotaProbe: null }, now);
-    appendEvent(engine.dir, { kind: "run.quota_probe_expired", run: run.run, pool: run.quotaProbe }, now);
+    updateRun(engineState(engine), run.run, { quotaProbe: null }, now);
+    engineState(engine).events.append({ kind: "run.quota_probe_expired", run: run.run, pool: run.quotaProbe }, now);
     out.push({ run: run.run, pool: run.quotaProbe });
   }
   return out;
@@ -138,7 +138,7 @@ export function recoveryProviderStatus(engine, now = engine.now?.() ?? Date.now(
   const usageData = readUsage(engineState(engine));
   const usage = engine.providerStatus ?? usageProviderStatus(engine.config, usageData, now);
   const rejections = engineState(engine).doc(FILE).get({});
-  const probes = listRuns(engine.dir).filter((run) =>
+  const probes = listRuns(engineState(engine)).filter((run) =>
     ((isActive(run) || run.state === "ended") && run.quotaProbe) ||
     (run.state === "suspended" && run.suspension?.intent),
   );
@@ -218,7 +218,7 @@ export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.no
   // Without a snapshot the still-open check cannot run: reviving a run whose issue or PR has since closed would
   // resume work on closed work, so a failed snapshot means no reconciliation this tick.
   if (!snap) return [];
-  const all = listRuns(engine.dir);
+  const all = listRuns(engineState(engine));
   // A run is looked at once, and only while it could still be inside a quota window (a provider reset is at most a day).
   const HISTORY_MS = 24 * 60 * 60_000;
   const endedAt = (r) => Date.parse(r.times?.ended ?? r.times?.updated ?? "");
@@ -250,7 +250,7 @@ export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.no
       }
     }
     // The probe is the expensive part (a timeline read, sometimes a status): at most two looks per historical run.
-    const checked = () => updateRun(engine.dir, r.run, { quotaChecks: (r.quotaChecks ?? 0) + 1 }, now);
+    const checked = () => updateRun(engineState(engine), r.run, { quotaChecks: (r.quotaChecks ?? 0) + 1 }, now);
     if (!quota) {
       checked();
       continue;
@@ -258,10 +258,10 @@ export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.no
     // A quota-failed report that already reached reported/published is terminal, so it cannot be suspended: cancel
     // it and requeue the work as a continuation, instead of only fixing its Blocked label.
     if (r.state === "reported" || r.state === "published") {
-      transition(engine.dir, r.run, "cancelled", { note: `cancelled: quota-failed report on ${quota.pool} (reconciled); work requeued` }, now);
+      transition(engineState(engine), r.run, "cancelled", { note: `cancelled: quota-failed report on ${quota.pool} (reconciled); work requeued` }, now);
       requeueStoppedRuns(engine.dir, [stoppedSnapshot(r)], { by: "engine", now });
       liftRunStalls(engine.dir, r, now);
-      appendEvent(engine.dir, { kind: "run.quota_reconciled", run: r.run, pool: quota.pool, requeued: true }, now);
+      engineState(engine).events.append({ kind: "run.quota_reconciled", run: r.run, pool: quota.pool, requeued: true }, now);
       out.push({ run: r.run, pool: quota.pool });
       continue;
     }
@@ -281,14 +281,14 @@ export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.no
     }
     const atIso = new Date(now).toISOString();
     recordQuotaRejection(engine.dir, quota, now);
-    transition(engine.dir, r.run, "suspended", {
+    transition(engineState(engine), r.run, "suspended", {
       note: `queued: quota on ${quota.pool} (reconciled)`,
       quotaReconciledAt: atIso,
       providerSessionKey: r.providerSessionKey ?? agent.sessionKey ?? null,
       suspension: { ...quota, failedTurn: turn?.id ?? turn?.at ?? null, intent: null },
     }, now);
     liftRunStalls(engine.dir, r, now);
-    appendEvent(engine.dir, { kind: "run.quota_reconciled", run: r.run, pool: quota.pool }, now);
+    engineState(engine).events.append({ kind: "run.quota_reconciled", run: r.run, pool: quota.pool }, now);
     out.push({ run: r.run, pool: quota.pool });
   }
   return out;
@@ -322,15 +322,15 @@ export function suspendRun(engine, run, rejection, turn) {
   recordQuotaRejection(engine.dir, rejection, now);
   const suspension = { ...rejection, observedAt: new Date(now).toISOString(), failedTurn: turn?.id ?? turn?.at ?? null, intent: null };
   const queueReason = queueReasonOf({ state: "suspended", provider: run.provider, times: run.times, suspension });
-  const next = transition(engine.dir, run.run, "suspended", { note: `queued: quota on ${rejection.pool}`, suspension, queueReason }, now);
-  appendEvent(engine.dir, { kind: "run.suspended", run: run.run, pool: rejection.pool }, now);
+  const next = transition(engineState(engine), run.run, "suspended", { note: `queued: quota on ${rejection.pool}`, suspension, queueReason }, now);
+  engineState(engine).events.append({ kind: "run.suspended", run: run.run, pool: rejection.pool }, now);
   return next;
 }
 
 // A suspended implementer turn whose session cannot resume goes back to the issue's inbox: the next turn takes the
 // recovery order (a replacement on the same model), with no decision (section 5).
 function handBack(engine, run, reason, now) {
-  transition(engine.dir, run.run, "cancelled", { note: `quota resume: ${reason} The turn goes back to the issue's implementer inbox.`, routed: { at: new Date(now).toISOString(), next: "retry", by: "engine" } }, now);
+  transition(engineState(engine), run.run, "cancelled", { note: `quota resume: ${reason} The turn goes back to the issue's implementer inbox.`, routed: { at: new Date(now).toISOString(), next: "retry", by: "engine" } }, now);
   requeueTurn(engine.dir, run, reason, now);
   return { run: run.run, to: "cancelled", requeued: true };
 }
@@ -338,7 +338,7 @@ function handBack(engine, run, reason, now) {
 // Another role's suspended run whose session cannot resume is lost: routing starts a fresh run of the role once, then
 // stalls (tick.mjs route).
 function lose(engine, run, reason, now) {
-  transition(engine.dir, run.run, "lost", { note: `quota resume: ${reason}` }, now);
+  transition(engineState(engine), run.run, "lost", { note: `quota resume: ${reason}` }, now);
   return { run: run.run, to: "lost" };
 }
 
@@ -350,7 +350,7 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
   if (engine.dryRun) return [];
   const out = [];
   const now = engine.now();
-  for (const run of listRuns(engine.dir, { state: "suspended" })) {
+  for (const run of listRuns(engineState(engine), { state: "suspended" })) {
     const hold = run.suspension;
     if (!hold || run.goneAt) continue;
     const impl = run.role === "implementer" && Boolean(run.ref?.issue);
@@ -378,7 +378,7 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
         if (resumeCreate && run.startIntent && engine.launcher?.backend === backend.kind) {
           // A verifier or reviewer stays suspended while the start hold applies (a red head is the verifier's own business).
           if (heldRun(engine, snap, run, now)) continue;
-          const starting = transition(engine.dir, run.run, "starting", { quotaRecoveries: hold.failures, quotaProbe: hold.pool }, now);
+          const starting = transition(engineState(engine), run.run, "starting", { quotaRecoveries: hold.failures, quotaProbe: hold.pool }, now);
           const created = await resumeCreate(starting, backend);
           out.push({ run: run.run, to: created.state });
         } else giveUp("This run has no recoverable agent session.");
@@ -411,7 +411,7 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
           }
           continue;
         }
-        updateRun(engine.dir, run.run, { providerSessionKey: run.providerSessionKey ?? agent.sessionKey ?? null, suspension: { ...hold, intent } }, now);
+        updateRun(engineState(engine), run.run, { providerSessionKey: run.providerSessionKey ?? agent.sessionKey ?? null, suspension: { ...hold, intent } }, now);
       } else if (run.providerSessionKey && agent.sessionKey && agent.sessionKey !== run.providerSessionKey) {
         giveUp("The provider conversation changed and cannot be safely resumed.");
         continue;
@@ -434,7 +434,7 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
             ignore("the delivery probe failed: the message counts as not delivered", probeError);
           }
           if (!delivered) {
-            updateRun(engine.dir, run.run, { note: `resume send failed: ${error.message}`, suspension: { ...hold, intent: null } }, now);
+            updateRun(engineState(engine), run.run, { note: `resume send failed: ${error.message}`, suspension: { ...hold, intent: null } }, now);
           }
           throw error;
         }
@@ -442,17 +442,17 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
         out.push({ run: run.run, to: "suspended" });
         continue;
       }
-      transition(engine.dir, run.run, "running", {
+      transition(engineState(engine), run.run, "running", {
         note: null, suspension: null, queueReason: null, quotaRecoveries: hold.failures, quotaProbe: hold.pool,
         delivery: { ...(run.delivery ?? {}), previousTurn: hold.failedTurn, dispatchedAt: intent.at, idleObservedAt: null },
         times: { started: new Date(now).toISOString(), ended: null },
       }, now);
-      appendEvent(engine.dir, { kind: "run.resumed", run: run.run, pool: hold.pool, messageId: intent.id }, now);
+      engineState(engine).events.append({ kind: "run.resumed", run: run.run, pool: hold.pool, messageId: intent.id }, now);
       out.push({ run: run.run, to: "running" });
     } catch (e) {
       // One run's backend error must not stall every later suspended run this tick. The intent is left alone
       // here: it is only cleared by the send path, which knows whether the probe was delivered.
-      appendEvent(engine.dir, { kind: "resume.error", run: run.run, error: e.message }, now);
+      engineState(engine).events.append({ kind: "resume.error", run: run.run, error: e.message }, now);
       continue;
     }
   }
@@ -492,7 +492,7 @@ function reattach(engine, b, want) {
     });
     if (taken) return null;
     git(b.worktree, ["switch", branch]);
-    appendEvent(engine.dir, { kind: "worktree.reattached", issue: b.issue, worktree: b.worktree, branch, head }, engine.now());
+    engineState(engine).events.append({ kind: "worktree.reattached", issue: b.issue, worktree: b.worktree, branch, head }, engine.now());
     return branch;
   } catch (e) {
     ignore("the worktree could not be reattached: reported as not on a branch", e);
@@ -536,7 +536,7 @@ export async function alignMode(engine, backend, run) {
   if (!expected || BYPASS_MODES.has(expected) || typeof backend.setMode !== "function") return null;
   const view = await Promise.resolve(backend.setMode(run.backend, expected)).catch(() => null);
   if (!view || !await sessionModeMatches(backend, run, view)) return null;
-  appendEvent(engine.dir, { kind: "run.mode", run: run.run, agentId: run.backend?.agentId ?? null, mode: expected }, engine.now());
+  engineState(engine).events.append({ kind: "run.mode", run: run.run, agentId: run.backend?.agentId ?? null, mode: expected }, engine.now());
   return view;
 }
 // Sends a turn to the bound implementer session: waits while the agent is busy or its provider out of quota, switches
@@ -546,10 +546,10 @@ export async function dispatchContinuation(engine, run, backend) {
   const session = run.session;
   const agent = await backend.status(run.backend);
   if (!agent || agent.archived) {
-    return transition(engine.dir, run.run, "lost", { note: "continuation: original agent no longer exists" }, now);
+    return transition(engineState(engine), run.run, "lost", { note: "continuation: original agent no longer exists" }, now);
   }
   if (!await sessionModeMatches(backend, run, agent) && !await alignMode(engine, backend, run)) {
-    return transition(engine.dir, run.run, "lost", { note: "continuation: the agent's permission mode could not be switched" }, now);
+    return transition(engineState(engine), run.run, "lost", { note: "continuation: the agent's permission mode could not be switched" }, now);
   }
   const available = recoveryProviderStatus(engine, now);
   if (!available(run.provider, { startWork: false }).available) return run;
@@ -565,7 +565,7 @@ export async function dispatchContinuation(engine, run, backend) {
     if (!await readyToSend(backend, run.backend, agent, run.providerSessionKey)) return run;
     const last = await backend.lastTurn(run.backend);
     Object.assign(session, { previousTurn: last?.id ?? last?.at ?? null, dispatchedAt: new Date(now).toISOString() });
-    run = updateRun(engine.dir, run.run, { providerSessionKey: run.providerSessionKey ?? agent.sessionKey ?? null, session }, now);
+    run = updateRun(engineState(engine), run.run, { providerSessionKey: run.providerSessionKey ?? agent.sessionKey ?? null, session }, now);
   } else if (run.providerSessionKey && agent.sessionKey && agent.sessionKey !== run.providerSessionKey) {
     return run;
   }
@@ -577,10 +577,10 @@ export async function dispatchContinuation(engine, run, backend) {
     if (!rejection) throw error;
     return suspendRun(engine, run, rejection, { id: session.previousTurn });
   }
-  const next = transition(engine.dir, run.run, "running", {
+  const next = transition(engineState(engine), run.run, "running", {
     session: { ...session, job: null },
     delivery: { previousTurn: session.previousTurn, dispatchedAt: session.dispatchedAt },
   }, now);
-  appendEvent(engine.dir, { kind: "run.reused", run: run.run, from: session.previousRun, role: run.role, provider: run.provider, model: run.model, messageId: session.messageId }, now);
+  engineState(engine).events.append({ kind: "run.reused", run: run.run, from: session.previousRun, role: run.role, provider: run.provider, model: run.model, messageId: session.messageId }, now);
   return next;
 }

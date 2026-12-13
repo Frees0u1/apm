@@ -18,7 +18,7 @@ import { archiveAgents } from "./merge.mjs";
 import { listRuns, ownsTarget, TERMINAL_STATES } from "./runs.mjs";
 import { listBindings } from "./implementers.mjs";
 import { enqueue } from "./signals.mjs";
-import { appendEvent } from "./store.mjs";
+
 import { engineState, stateOf } from "./state/index.mjs";
 
 const MAX_READS = 10;
@@ -148,7 +148,7 @@ function projectRoot(p, roots, repoRoot) {
 // Archives every workspace (of any backend that lists them) whose directory is inside `roots`, except one a run that
 // owns work still holds. Returns the archived ids; a list that fails throws.
 async function archiveWorkspacesIn(engine, roots) {
-  const held = new Set(listRuns(engine.dir).filter(ownsTarget).map((r) => r.backend?.workspaceId).filter(Boolean));
+  const held = new Set(listRuns(engineState(engine)).filter(ownsTarget).map((r) => r.backend?.workspaceId).filter(Boolean));
   const out = [];
   for (const backend of Object.values(engine.backends ?? {})) {
     if (typeof backend?.listWorkspaces !== "function" || typeof backend.archiveWorkspace !== "function") continue;
@@ -188,7 +188,7 @@ export async function cleanIssue(engine, n, { state, trees = null, closed = fals
   if (!state.archived[key]) {
     const found = {};
     const agents = await archiveAgents(engine, { issue: n, found });
-    const runsOf = listRuns(dir).filter((r) => r.ref?.issue === n);
+    const runsOf = listRuns(stateOf(dir)).filter((r) => r.ref?.issue === n);
     for (const r of runsOf.filter((x) => !x.archived && !ownsTarget(x) && x.backend?.agentId)) left.push({ what: `agent ${r.backend.agentId} (run ${r.run})`, why: "it could not be archived" });
     for (const id of found.failed.filter((id) => !runsOf.some((r) => r.backend?.agentId === id))) left.push({ what: `agent ${id}`, why: "it could not be archived" });
     const roots = issueRoots(engine, { mine, runsOf, found });
@@ -264,7 +264,7 @@ export async function cleanIssue(engine, n, { state, trees = null, closed = fals
   // goes when it holds nothing of its own: no changes, and HEAD on the commit it was made at (a PR head of a PR closed
   // without a merge is on no remote branch) or on a remote branch or in a merged head. Never forced.
   const removedCheckouts = [];
-  for (const r of listRuns(dir).filter((x) => x.ref?.issue === n)) {
+  for (const r of listRuns(stateOf(dir)).filter((x) => x.ref?.issue === n)) {
     const target = checkoutDir(dir, r.run);
     if (!fs.existsSync(target)) continue;
     if (!TERMINAL_STATES.includes(r.state)) {
@@ -385,7 +385,7 @@ export async function cleanIssue(engine, n, { state, trees = null, closed = fals
   if (left.length) {
     state.kept[key] = left;
     if (JSON.stringify(left) !== was) {
-      enqueue(dir, { key: `cleanup:issue-${n}`, kind: "engine", text: `#${n} is finished but its cleanup left: ${left.map((l) => `${l.what} (${l.why})`).join("; ")}. Resolve it by hand; the engine retries.`, ref: { issue: n } }, now);
+      enqueue(stateOf(dir), { key: `cleanup:issue-${n}`, kind: "engine", text: `#${n} is finished but its cleanup left: ${left.map((l) => `${l.what} (${l.why})`).join("; ")}. Resolve it by hand; the engine retries.`, ref: { issue: n } }, now);
     }
   } else if (!waiting) delete state.kept[key];
   if (left.length || waiting || !state.archived[key]) return { done: null, left };
@@ -393,7 +393,7 @@ export async function cleanIssue(engine, n, { state, trees = null, closed = fals
   const done = { issue: n, agents: state.archived[key].agents, workspaces: state.archived[key].workspaces, projects: state.archived[key].projects ?? [], worktrees: removedTrees, checkouts: removedCheckouts, branches: removedBranches, binding };
   delete state.goneAt[key];
   state.cleaned[key] = new Date(now).toISOString();
-  appendEvent(dir, { kind: "issue.cleaned", ...done }, now);
+  stateOf(dir).events.append({ kind: "issue.cleaned", ...done }, now);
   return { done, left };
 }
 
@@ -418,7 +418,7 @@ export async function cleanClosedIssues(engine, snap) {
   const git = engine.git ?? defaultGit;
   const prefix = config?.branchPrefix || "";
   const state = readState(engineState(engine));
-  const runsList = listRuns(dir);
+  const runsList = listRuns(stateOf(dir));
   const trees = issueWorktrees(git, config.root, prefix);
   const candidates = new Set([...runsList.map((r) => r.ref?.issue), ...listBindings(dir).map((b) => b.issue), ...trees.map((t) => t.issue), ...localBranchIssues(git, config.root, prefix)].filter(Boolean));
   const open = new Set((snap.issues || []).map((i) => i.number));
