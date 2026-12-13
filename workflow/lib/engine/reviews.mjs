@@ -132,6 +132,17 @@ export function reviewHold(state, pr, issue = null) {
   return null;
 }
 
+// True while PR `pr`'s started reviewers are certain to produce one review-fix turn: the findings are not sent yet and
+// every open slot is `running` and its run has really started (or none is open). A slot that is pending, queued, missing or
+// waiting is not out, and neither is a `running` slot whose run is still queued, starting or suspended: startHold
+// (delivery.mjs) holds such a reviewer while the PR conflicts, so holding the sync-main for it would deadlock.
+// conflictEvents holds its sync-main while this is true, so the sync joins the review-fix turn.
+export function reviewersOut(dir, pr, runs = listRuns(dir)) {
+  const rec = readReview(dir, pr);
+  if (!rec?.planned || rec.sent) return false;
+  return rec.slots.filter((s) => !DONE_SLOT.includes(s.status)).every((s) => s.status === "running" && ["running", "ended"].includes(runs.find((r) => r.run === s.run)?.state));
+}
+
 // Why the reviewer gate holds a verifier on PR `pr`, or null.
 export const reviewGate = (state, pr, issue = null) => reviewHold(state, pr, issue)?.why ?? null;
 
