@@ -1166,6 +1166,25 @@ test("merge queue (#678): a PR stays queued with a step while it syncs and while
   assert.match(formatMergeQueue(mergeQueue(engine, snapOf([onY]))), /syncing \[step 2\/3: waiting for CI on/);
 });
 
+test("merge queue (#678 review): GitHub's new head before the merge step confirms it keeps the place; a synced head with red checks is checks-red, not new-head", async (t) => {
+  const gh = syncGh({ behind: 1, commits: { [Y]: webflow() } });
+  const { dir, engine } = engineFor(t, gh);
+  const removed = () => readEvents(dir, { kind: "merge.queue.removed" }).map((e) => e.reason);
+  await mergeStep(engine, snapOf([prOf()]));
+  recordMergeQueue(engine, snapOf([prOf()]));
+  // The head moved to Y but no merge step has confirmed it (paused, rate limited): still queued, no event, not awaiting approval.
+  const onY = (extra = {}) => prOf({ headRefOid: Y, reviewItems: [approve(H)], comments: [report("pass", H)], ...extra });
+  const q = recordMergeQueue(engine, snapOf([onY()]));
+  assert.deepEqual([q.prs[0].stage, q.prs[0].approvedHead, q.holds.length], ["syncing", Y, 0]);
+  assert.deepEqual(removed(), []);
+  // Confirmed, then red checks on the synced head: the reason is the checks, not a foreign push.
+  const pending = { statusCheckRollup: [{ name: "test", status: "IN_PROGRESS", conclusion: null }] };
+  await mergeStep(engine, snapOf([onY(pending)]));
+  assert.equal(recordMergeQueue(engine, snapOf([onY(pending)])).prs[0].step.n, 2);
+  recordMergeQueue(engine, snapOf([onY({ statusCheckRollup: [{ name: "test", status: "COMPLETED", conclusion: "FAILURE" }] })]));
+  assert.deepEqual(removed(), ["checks-red"]);
+});
+
 test("merge queue (#678): a foreign push on a queued PR still leaves with new-head; the merged event and recentMerges carry the title", async (t) => {
   const { dir, engine } = engineFor(t, fakeGh());
   recordMergeQueue(engine, snapOf([prOf()]));
