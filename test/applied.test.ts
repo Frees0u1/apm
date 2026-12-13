@@ -21,6 +21,21 @@ const T = 1_000_000;
 const ref = { repo: "o/r", number: 1 };
 const approve = { kind: "approve", headSha: "abc" } as const;
 
+test("revise: shows under Agents revising at once, settles when the server moves on, and a refusal puts the row back", () => {
+  const revise = { kind: "revise", headSha: "abc", body: "Rename the flag" } as const;
+  assert.equal(optimisticPr(mkPr(1), "revise").column, "revise");
+  const a = createApplied();
+  const id = a.prAct(mkPr(1), revise, T);
+  assert.equal(col(a.overlayPrs(list(mkPr(1)), T + 10), 1), "revise"); // the server still shows To review
+  a.settlePrs(list(mkPr(1, { column: "working" })), T + 20); // the engine moved the label: the server's own section
+  assert.equal(col(a.overlayPrs(list(mkPr(1, { column: "working" })), T + 30), 1), "working");
+  const b = createApplied();
+  const rid = b.prAct(mkPr(1), revise, T);
+  assert.equal(b.drop(rid), true);
+  assert.equal(col(b.overlayPrs(list(mkPr(1)), T + 10), 1), "review");
+  assert.ok(id > 0);
+});
+
 test("optimisticPr: approve and own go to Pending merge, accept readies the draft in Working", () => {
   const d = mkPr(1, { draft: true });
   assert.equal(optimisticPr(d, "approve").column, "merge");

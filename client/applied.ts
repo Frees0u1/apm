@@ -9,8 +9,9 @@
 // each other; several on one field are kept in order, the newest shown, and a refusal removes only its own.
 import type { Issue, Pr } from "../shared/contracts.ts";
 
-export type PrActKind = "accept" | "own" | "approve";
-export type PrAct = { kind: PrActKind; headSha: string };
+export type PrActKind = "accept" | "own" | "approve" | "revise";
+// `body` is the message of a revise (Request changes): Retry resends it.
+export type PrAct = { kind: PrActKind; headSha: string; body?: string };
 export type PrList = { prs: Pr[]; errors: { repo: string; message: string }[]; overseers: { repo: string; agentId: string }[] };
 export type IssueList = { issues: Issue[] };
 
@@ -18,9 +19,11 @@ export type IssueList = { issues: Issue[] };
 export const prActKey = (repo: string, number: number) => ["apm", "pr-act", repo, number] as const;
 
 // What the board shows once the action has landed: Approve and the own comment put the PR in Pending merge; Accept
-// makes the design ready and its label Working, which prColumn puts in Working.
+// makes the design ready and its label Working, which prColumn puts in Working; Revise puts it under Agents revising
+// (the server's `revise` or `working` after the engine moved the label are both that section, and `resolve` settles
+// the record once the column left its start).
 export function optimisticPr(pr: Pr, kind: PrActKind): Pr {
-  return kind === "accept" ? { ...pr, draft: false, column: "working" } : { ...pr, column: "merge" };
+  return kind === "accept" ? { ...pr, draft: false, column: "working" } : kind === "revise" ? { ...pr, column: "revise" } : { ...pr, column: "merge" };
 }
 
 // The server data is behind for as long as the engine's cached snapshot can be (server/agents.ts: 15 minutes).

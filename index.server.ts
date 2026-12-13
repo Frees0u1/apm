@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
-  acceptDesign, agentStats, apmSettings, apmView, approvePr, boardChanges, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
+  acceptDesign, agentStats, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
   configExplain, configGet, decideRpc, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, overseerStart, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
   profileUse, providerPause, runCancel, runGet, runHandoff, runRetry, runsFeed, runsPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workPause, workResume, webhookNewSecret, webhookStatus,
@@ -299,6 +299,10 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(approvePr, async ({ repo, number, headSha }) => {
     await board.approvePr(repo, number, headSha);
+    return { ok: true as const };
+  });
+  server.handle(requestChangesPr, async ({ repo, number, headSha, body }) => {
+    await board.requestChangesPr(repo, number, headSha, body);
     return { ok: true as const };
   });
   server.handle(selfApprovePr, async ({ repo, number, headSha }) => {

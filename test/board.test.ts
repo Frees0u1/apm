@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { acceptRefusal, newestPhase, blockerOf, bodyExcerpt, changesRequested, checksOf, cardVerdict, trustedLogins, verdictComment, verdictOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
-import { BLOCKED_TEMPLATE, activeImplementerRun, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, ISSUE_CARD_ACTIONS_ORDER, issuePrimaryAction, issueStage, linkedPrForIssue, moveRefusal, importLegacy, closingWorkFor, pausedLine, pausedWorkFor, runWorkControls, workControls, markerRegex, settingsSchema, STALE_DESIGN, startWorkRefusal, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema, workingRunForIssue, type EngineStatus, type Inbox, type Pr, type RepoEngineSnapshot, type RunRow, type RuntimeEntry } from "../shared/contracts.ts";
+import { acceptRefusal, requestChangesPayload, requestChangesRefusal, newestPhase, blockerOf, bodyExcerpt, changesRequested, checksOf, cardVerdict, trustedLogins, verdictComment, verdictOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
+import { BLOCKED_TEMPLATE, activeImplementerRun, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, requestChangesPr, STALE_HEAD, ISSUE_CARD_ACTIONS_ORDER, issuePrimaryAction, issueStage, linkedPrForIssue, moveRefusal, importLegacy, closingWorkFor, pausedLine, pausedWorkFor, runWorkControls, workControls, markerRegex, settingsSchema, STALE_DESIGN, startWorkRefusal, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema, workingRunForIssue, type EngineStatus, type Inbox, type Pr, type RepoEngineSnapshot, type RunRow, type RuntimeEntry } from "../shared/contracts.ts";
 import { alreadyRunningDescription, waitForRunAgent } from "../client/startWorkFlow.ts";
 import { parseLegacy } from "../server/config.ts";
 import { resolveWorkflow } from "../server/workflow.ts";
@@ -345,6 +345,7 @@ test("gh errors: GitHub's specific reason beats the HTTP summary", () => {
     ['{"message":"Unprocessable Entity","errors":["Can not approve your own pull request"]}', "Can not approve your own pull request"],
     ['{"message":"Validation Failed","errors":[{"resource":"Issue","code":"custom","message":"Label does not exist"},{"code":"missing"}]}', "Label does not exist"],
     ['{"message":"Not Found","documentation_url":"https://docs.github.com/rest"}', "Not Found"],
+    ['{"message":"Unprocessable Entity","errors":["Pull request is not open"]}', "Pull request is not open"], // a review on a merged PR
     ["not json at all", "gh: Unprocessable Entity (HTTP 422)"],
     ["", "gh: Unprocessable Entity (HTTP 422)"],
   ];
@@ -363,6 +364,18 @@ test("own PR self-approve: my newest exact command comment must be newer than th
   assert.equal(selfApproved([c("Me", "  /APPROVE \n", "2026-12-04T11:00:00Z")], "me", "/approve", head), true); // case, whitespace
   assert.equal(selfApproved([c("me", "/approve please", "2026-12-04T11:00:00Z")], "me", "/approve", head), false); // not exact
   assert.equal(selfApproved([c("me", "/approve", "2026-12-04T11:00:00Z")], "me", "", head), false); // feature off
+});
+
+test("Revise: a Request changes review on the head seen; blank text, your own PR and a moved head are refused", () => {
+  const pr = { number: 7, state: "open", author: "Dev", me: "me", head: "abc" };
+  assert.equal(requestChangesRefusal({ ...pr, state: "closed" }, "abc", "x"), "#7 is no longer open."); // merged or closed
+  assert.equal(requestChangesRefusal(pr, "abc", "Rename the flag"), null);
+  assert.equal(requestChangesRefusal(pr, "abc", "  \n "), "Write what to change.");
+  assert.equal(requestChangesRefusal({ ...pr, author: "ME" }, "abc", "x"), "You can't request changes on your own pull request.");
+  assert.equal(requestChangesRefusal(pr, "def", "x"), STALE_HEAD);
+  assert.deepEqual(JSON.parse(requestChangesPayload("abc", " Rename the flag\n")), { commit_id: "abc", event: "REQUEST_CHANGES", body: "Rename the flag" });
+  assert.equal(requestChangesPr.input.safeParse({ repo: "o/r", number: 1, headSha: "abc", body: "   " }).success, false);
+  assert.equal(requestChangesPr.input.safeParse({ repo: "o/r", number: 1, headSha: "abc", body: " fix " }).success, true);
 });
 
 test("Accept: only a design draft, or an accepted design whose label move failed; never an ordinary code review", () => {

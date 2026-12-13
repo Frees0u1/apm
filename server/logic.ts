@@ -1,6 +1,6 @@
 import { ignore } from "../shared/ignore.mjs";
 import { hasMarker, phaseOf, reportBlockOf } from "../shared/markers.mjs";
-import { type Pr, type Repo, STALE_DESIGN, VERDICT_LABELS } from "../shared/contracts.ts";
+import { type Pr, type Repo, STALE_DESIGN, STALE_HEAD, VERDICT_LABELS } from "../shared/contracts.ts";
 
 // Pure functions with no gh dependency, so they are testable.
 
@@ -259,6 +259,18 @@ export function acceptRefusal(
   if (!designed) return `#${n} has no design draft posted for review (its newest agent marker is not apm:design-review), so accepting would not start the implementation.`;
   return null;
 }
+
+// Request changes is pinned to the head the user saw, like Approve: refuse a blank message, your own PR and a moved head.
+// A merged or closed PR is refused here too, so a review never lands on it and reads as revise feedback; a refusal
+// by GitHub itself still reaches the user through ghErrorText.
+export function requestChangesRefusal(pr: { number: number; state: string; author: string; me: string; head: string }, headSha: string, body: string): string | null {
+  if (!body.trim()) return "Write what to change.";
+  if (pr.state.toLowerCase() !== "open") return `#${pr.number} is no longer open.`;
+  if (pr.author.toLowerCase() === pr.me.toLowerCase()) return "You can't request changes on your own pull request.";
+  if (pr.head !== headSha) return STALE_HEAD;
+  return null;
+}
+export const requestChangesPayload = (head: string, body: string) => JSON.stringify({ commit_id: head, event: "REQUEST_CHANGES", body: body.trim() });
 
 // owner/name from a GitHub remote URL (https or ssh); null for any other host.
 export function remoteRepo(url: string): string | null {

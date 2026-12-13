@@ -33,7 +33,8 @@ if (agentStates.length && args.ref) { console.error("--views agents renders this
 const LABEL = { tasks: "Tasks", reviews: "Reviews", apm: "APM", stats: "Stats" };
 // settings opens the gear (the Board pane); settings-apm then picks the APM pane.
 // review-sheet: the sheet of the first PR to review; -confirm: after one press of Approve; -approved: right after confirming.
-const SHEETS = ["review-sheet", "review-sheet-confirm", "review-sheet-approved"];
+// -revise: the Revise message box with a message typed.
+const SHEETS = ["review-sheet", "review-sheet-confirm", "review-sheet-approved", "review-sheet-revise"];
 const SETTINGS = { settings: "Board", "settings-apm": "APM" };
 
 // The code to render: this checkout, or the client and shared code of a ref extracted next to a copy of this script.
@@ -96,7 +97,11 @@ try {
         await page.waitForTimeout(400);
         await page.getByRole("button", { name: /^Review PR/ }).first().click({ timeout: 3000 }).catch(() => {});
         await page.waitForTimeout(600);
-        if (view !== "review-sheet") {
+        if (view === "review-sheet-revise") {
+          await page.getByRole("button", { name: /^Request changes on PR #\d+$/ }).first().click({ timeout: 3000 }).catch(() => {});
+          await page.getByLabel("Message", { exact: true }).first().fill("Rename the flag and keep the old name as an alias.").catch(() => {});
+          await page.waitForTimeout(300);
+        } else if (view !== "review-sheet") {
           await page.getByRole("button", { name: /^Approve PR #\d+$/ }).first().click({ timeout: 3000 }).catch(() => {});
           await page.waitForTimeout(300);
         }

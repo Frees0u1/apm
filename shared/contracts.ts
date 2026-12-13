@@ -430,6 +430,12 @@ export const approvePr = defineRpc({
   input: z.object({ ...ref, headSha: z.string() }),
   output: z.object({ ok: z.literal(true) }),
 });
+// Sends the PR back: a GitHub Request changes review with the message, pinned to the head the user saw like approvePr.
+export const requestChangesPr = defineRpc({
+  name: "apm.pr.request-changes",
+  input: z.object({ ...ref, headSha: z.string(), body: z.string().trim().min(1) }),
+  output: z.object({ ok: z.literal(true) }),
+});
 // Posts the repository's approve comment on the user's own open PR, pinned to the head they saw like approvePr.
 export const selfApprovePr = defineRpc({
   name: "apm.pr.self-approve",
