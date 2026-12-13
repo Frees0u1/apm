@@ -219,7 +219,7 @@ export const workClose = defineRpc({ name: "apm.work.close", input: repoIn.exten
 export const overseerStart = defineRpc({ name: "apm.overseer.start", input: repoIn, output: ok });
 export const runtimeRelease = defineRpc({ name: "apm.runtime.release", input: repoIn.extend({ id: z.string() }), output: ok });
 export const runtimeExtend = defineRpc({ name: "apm.runtime.extend", input: repoIn.extend({ id: z.string(), for: z.string().min(1) }), output: ok });
-export const profileUse = defineRpc({ name: "apm.profile.use", input: repoIn.extend({ name: z.string().min(1) }), output: ok });
+export const profileUse = defineRpc({ name: "apm.profile.use", input: repoIn.extend({ name: z.string().min(1), drain: z.boolean().optional() }), output: ok });
 export const profileNew = defineRpc({ name: "apm.profile.new", input: repoIn.extend({ name: z.string().min(1), from: z.string().optional() }), output: ok });
 // changes: key -> new value, null removes the key from the profile ("Reset to base").
 export const profileSave = defineRpc({ name: "apm.profile.save", input: repoIn.extend({ name: z.string().min(1), changes: z.record(z.string(), z.unknown()) }), output: ok });

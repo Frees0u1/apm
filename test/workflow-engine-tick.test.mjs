@@ -1092,16 +1092,24 @@ test("quota rejection on AGY suspends without publishing, releases capacity, and
   assert.equal(published, 1);
 });
 
-test("a quota-suspended implementer resumes on its pinned model after a profile change, with no decision (v3 section 5)", async (t) => {
+test("a quota-suspended implementer stays suspended while the profile drops its provider, and resumes on its pinned model once the profile uses it again", async (t) => {
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
-  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
+  const agy = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
+  engine.config = agy;
   const originalRun = (await tick(engine)).started[0].run;
   mem.fail(originalRun, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.");
   await tick(engine);
   assert.equal(runs.readRun(dir, originalRun).state, "suspended");
 
-  // The profile no longer lists agy; the issue keeps the model it started with.
+  // The profile no longer uses agy: the quota resets, but the run waits in place.
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "claude", providers: ["claude"], roles: {} } };
+  advance(61_000);
+  const held = await tick(engine);
+  assert.deepEqual(held.resumed, []);
+  assert.equal(runs.readRun(dir, originalRun).state, "suspended");
+
+  // The profile uses agy again (for any role): the run resumes on the model it started with, with no decision.
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "claude", providers: ["claude", "agy:gemini"], roles: {} } };
   advance(61_000);
   const resumed = await tick(engine);
   assert.deepEqual(resumed.resumed, [{ run: originalRun, to: "running" }]);
@@ -1182,10 +1190,17 @@ async function suspendedVerifier(t, banner = "⚠ Individual quota reached. Plea
 const toClaude = (engine) => (engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "claude", providers: ["claude"], roles: {} } });
 const LONG = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 5h0m0s.";
 
-test("a suspended verifier resumes on its own session after a profile change: no profile-mismatch decision", async (t) => {
+test("a suspended verifier on a provider the profile dropped waits; a drain entry lets it resume on its own session, with no decision", async (t) => {
   const { dir, mem, engine, advance, verifier } = await suspendedVerifier(t);
   const agents = mem.agents.size;
   toClaude(engine);
+  advance(61_000);
+  assert.deepEqual((await tick(engine)).resumed, [], "the profile no longer uses agy: the run waits in place");
+  assert.equal(runs.readRun(dir, verifier).state, "suspended");
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-tick-home-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  engine.store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
+  engine.store.addRuntime({ kind: "drain", provider: "agy", reason: "finish", by: "alice" });
   advance(61_000);
   const resumed = await tick(engine);
   assert.deepEqual(resumed.resumed, [{ run: verifier, to: "running" }]);
@@ -2012,6 +2027,49 @@ test("tick: a CONFLICTING PR gets one sync-main per (PR head, default-branch hea
   assert.deepEqual(conflictEvents(engine, snapOf([prOf()], "e".repeat(40))), []);
   implementers.editBinding(dir, 12, (b) => ({ ...b, turn: null, stall: { reason: "x", at: new Date(engine.now()).toISOString() } }));
   assert.deepEqual(conflictEvents(engine, snapOf([prOf()], "e".repeat(40))), []);
+});
+
+test("tick: a conflict's sync-main is held while the reviewers are out and joins the review-fix turn (#586)", async (t) => {
+  const prOf = () => ({ ...bare(30, 12), mergeable: "CONFLICTING" });
+  const { dir, engine } = setup(t, { issues: [issue(12, ["PendingReview"])], prs: [prOf()] });
+  implementers.bindAgent(dir, 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
+  const snap = { v: 1, repo: "acme/widgets", at: new Date(engine.now()).toISOString(), defaultBranch: "main", defaultBranchOid: "b".repeat(40), issues: [issue(12, ["PendingReview"])], prs: [prOf()] };
+  // A reviewer slot's run: `runState` for a `running` slot (default running, a started run).
+  const writeReview = (statuses, sent = false, runState = "running") => {
+    fs.mkdirSync(path.join(dir, "reviews"), { recursive: true });
+    fs.rmSync(path.join(dir, "runs"), { recursive: true, force: true });
+    statuses.forEach((status, i) => { if (status === "running") runs.createRun(dir, { ...runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "reviewer", run: `rv${i}` }, engine.now()), state: runState }, engine.now()); });
+    fs.writeFileSync(path.join(dir, "reviews", "pr-30.json"), JSON.stringify({ v: 1, pr: 30, issue: 12, h0: "f".repeat(40), at: new Date(engine.now()).toISOString(), planned: statuses.length, why: "x", sent, released: null, slots: statuses.map((status, i) => ({ i, focus: "f", paths: [], status, attempts: 0, providers: [], run: status === "running" ? `rv${i}` : null, findings: status === "returned" ? [{ file: "a.mjs", scenario: "s", suggestion: "x" }] : [], summary: null, by: null })) }));
+  };
+  const kinds = () => implementers.readBinding(dir, 12).inbox.map((e) => e.kind);
+  // AC-1: every open slot running, or none open and the findings not sent: held.
+  writeReview(["running"]);
+  assert.deepEqual(conflictEvents(engine, snap), []);
+  writeReview(["returned", "running"]);
+  assert.deepEqual(conflictEvents(engine, snap), []);
+  assert.deepEqual(kinds(), []);
+  // AC-2: a slot pending, queued, missing or waiting, or no review record, does not hold it.
+  for (const status of ["pending", "queued", "missing", "waiting"]) {
+    writeReview(["running", status]);
+    const out = conflictEvents(engine, { ...snap, defaultBranchOid: status.padEnd(40, "0") });
+    assert.equal(out.length, 1, `${status} slot: the sync goes`);
+  }
+  // A `running` slot whose run is still queued, starting or suspended (held by startHold on this conflict) is not out: the sync goes.
+  for (const runState of ["queued", "starting", "suspended"]) {
+    writeReview(["running"], false, runState);
+    assert.equal(conflictEvents(engine, { ...snap, defaultBranchOid: runState.padEnd(40, "1") }).length, 1, `${runState} reviewer run: the sync goes`);
+  }
+  implementers.editBinding(dir, 12, (b) => ({ ...b, inbox: [], seen: [] }));
+  fs.rmSync(path.join(dir, "reviews"), { recursive: true, force: true });
+  assert.equal(conflictEvents(engine, snap).length, 1, "no review record");
+  // AC-3: the tick sends the findings first, then the conflict step: one inbox with both events.
+  implementers.editBinding(dir, 12, (b) => ({ ...b, inbox: [], seen: [] }));
+  writeReview(["returned"]);
+  const { reviewStep } = await import("../workflow/lib/engine/reviews.mjs");
+  const sent = await reviewStep(engine, snap, []);
+  assert.deepEqual(sent.sent, [30]);
+  assert.equal(conflictEvents(engine, snap).length, 1);
+  assert.deepEqual(kinds().sort(), ["review-fix", "sync-main"]);
 });
 
 // One start hold for a verifier and a reviewer on every start path.

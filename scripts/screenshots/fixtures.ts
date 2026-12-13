@@ -2,6 +2,7 @@
 // cannot drift from what the server sends.
 import { acceptDesign, approvePr, boardIssues, boardPrs, prSummary, selfApprovePr, configGet, DEFAULT_STATES, DEFAULT_WORKFLOW, engineStatusSchema, inboxSchema, legacyConfig, listRepos, repoFormats, repoWorkflows, requestProviders, runsFeedSchema, runtimeFeedSchema, settingsSchema, webhookStatus, whoami } from "../../shared/contracts.ts";
 import { statsCheckouts } from "../../shared/stats.ts";
+import { inboxItems } from "../../shared/panel.ts";
 
 export const REPO = "acme/widgets";
 const at = "2026-12-11T01:00:00Z";
@@ -62,6 +63,9 @@ const out = {
       pr(51, "Board: keep the card moved after Approve", "review", { agents: [{ id: "a1", role: "implementer", status: "idle", since: at, provider: "claude" }, { id: "a2", role: "reviewer", status: "running", since: at, provider: "claude" }, { id: "a3", role: "verifier", status: "idle", since: at, provider: "claude" }] }), pr(52, "Design: Reviews board layout", "review", { draft: true, verdict: "none", state: "PendingDesign" }),
       pr(53, "Engine: coalesce webhook refreshes", "revise", { verdict: "fail", checks: "fail" }), pr(54, "Client: settings sheet", "working", { state: "Working", verdict: "none", checks: "pending" }),
       pr(55, "Broker: allow arithmetic expansion", "merge"),
+      pr(66, "Tests: cover queued verification", "review", { verdict: "none" }),
+      pr(67, "Docs: clarify reviewer access", "review", { author: "maintainer", mine: true }),
+      pr(70, "Engine: retry a failed dispatch", "working", { state: "Blocked", blocked: true, verdict: "fail", blocker: "**Needed**\n\nChoose how to handle retries before rework resumes." }),
     ],
     errors: [], overseers: [],
   },
@@ -79,7 +83,6 @@ const entry = (pr: number, stage: string, why: string, over: object = {}) =>
 const mergeQueue = {
   v: 2, at: ago(5_000), snapshotAt: ago(40_000), paused: null,
   prs: [
-    entry(70, "refused", "conflicts with main: outside APM, so nobody syncs it; update the branch yourself or close it", { issue: null, outside: true, needsYou: true, duplicateOf: [71], clears: "the branch is updated and the new head approved" }),
     entry(71, "waiting", "no verifier verdict yet (outside APM)", { issue: null, outside: true, linkedBy: "closes", linkedIssue: 710, duplicateOf: [70], clears: "the verifier is started and reports on this head" }),
     entry(61, "merging", "merging now"),
     entry(62, "next", "every gate passes; merges when its turn comes", { clears: "its turn comes (one merge per tick)" }),
@@ -87,6 +90,7 @@ const mergeQueue = {
     entry(67, "held", "a runtime hold on the PR or its issue", { clears: "the maintainer lifts the hold" }),
   ],
   holds: [
+    entry(70, "waiting", "rework is blocked on a maintainer decision", { approvedHead: null, approvedBy: null, needsYou: true, clears: "the maintainer answers the blocker" }),
     entry(64, "stale-approval", "approved an older commit", { approvedHead: "0f9e8d7c6b5a4", clears: "a maintainer approves this head" }),
     entry(65, "awaiting-approval", "no maintainer approval yet", { approvedHead: null, approvedBy: null, clears: "a maintainer approves this head" }),
     entry(66, "waiting", "checks are pending", { clears: "the checks finish or register" }),
@@ -96,6 +100,29 @@ const mergeQueue = {
   merged: [{ pr: 58, issue: 580, sha: "5b7c129aa", at: ago(3 * minute) }],
 };
 const providers = [{ name: "claude", allowed: true, running: [], pause: null, quota: { error: null, windows: [{ name: "5h", usedPercent: 41, resetsAt: null }] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } }];
+const inbox = inboxSchema.parse(scenario === "quiet" ? {
+  repo: REPO, permissions: [], error: null, decisions: [], noVerdict: [], toApprove: [], mergeQueue: null,
+} : {
+  repo: REPO, permissions: [], error: null,
+  decisions: [{
+    id: "d-7", kind: "ask", question: "The plan says to rename the export, but two callers outside the repo import it. Rename anyway or keep an alias?",
+    facts: null, ref: { issue: 72, pr: 51 }, run: "r1", agentId: "a1", at: ago(6 * minute), maintainerOnly: true, context: { role: "implementer" },
+    options: [
+      { id: "alias", label: "Keep an alias", effect: "the old name stays as an alias and the worker goes on" },
+      { id: "reply", label: "Reply", needsNote: true, effect: "your answer (the note) is posted on the issue and the worker goes on with it" },
+      { id: "drop", label: "Give up", effect: "the work is given up: its runs stop, its PR closes and the issue goes back to Triage" },
+    ],
+    recommendation: { option: "alias", why: "the two outside callers keep working", by: "implementer", at: ago(6 * minute) },
+  }, {
+    id: "d-8", kind: "stalled", question: "The implementer on #71 stopped without a report.",
+    facts: { original: "claude/sonnet", proposed: "claude/sonnet", quota: "claude available", failure: { summary: "tests would not start", error: "Process exited with code 1", run: "r3", report: "https://github.com/acme/widgets/issues/71#issuecomment-1" } }, ref: { issue: 71, pr: null }, run: "r3", agentId: null, at: ago(20 * minute), maintainerOnly: false,
+    options: [{ id: "retry", label: "Retry", effect: "starts the work again" }, { id: "hold", label: "Hold", effect: "leaves it until you resume it" }], recommendation: null,
+  }],
+  noVerdict: [{ pr: 66, issue: 660, title: "Change 66", since: ago(10 * minute) }],
+  // The base client still reads this field when the screenshot runner uses --ref.
+  toApprove: [{ pr: 51, title: "Board: keep the card moved after Approve", head: "abc5100" }, { pr: 67, title: "Docs: clarify reviewer access", head: "abc6700" }],
+  mergeQueue,
+});
 const apmEvents = {
   "apm.engine.status": engineStatusSchema.parse({
     repo: REPO, at: ago(0), host: { checkout: "/src/widgets", running: true, lastTick: Date.now() - 12_000, error: null }, error: null,
@@ -105,33 +132,14 @@ const apmEvents = {
       preflight: { at: ago(minute), failed: [] }, profile: { name: "claude-only", overrides: 0 }, providers,
       capacity: [{ role: "implementer", active: 1, max: 2 }, { role: "verifier", active: 0, max: 1 }], attention: 1, queue: 0, promotions: [], relays: [{ at: ago(8 * minute), issue: 98, relayedBy: "maintainer:ann", origin: "maintainer", text: "Use the shared helper instead of a new parser" }], narrative: null, watch: { at: null, digest: null, facts: [] }, models: [],
     },
-    pauses: [], overrides: [], openDecisions: 0, counts: { runs: 1, waits: 3 },
+    pauses: [], overrides: [], openDecisions: 0, counts: { runs: 1, waits: inboxItems(inbox).length },
   }),
-  "apm.inbox": inboxSchema.parse({
-    repo: REPO, permissions: [], error: null,
-    decisions: [{
-      id: "d-7", kind: "ask", question: "The plan says to rename the export, but two callers outside the repo import it. Rename anyway or keep an alias?",
-      facts: null, ref: { issue: 72, pr: null }, run: "r1", agentId: "a1", at: ago(6 * minute), maintainerOnly: true, context: { role: "implementer" },
-      options: [
-        { id: "alias", label: "Keep an alias", effect: "the old name stays as an alias and the worker goes on" },
-        { id: "reply", label: "Reply", needsNote: true, effect: "your answer (the note) is posted on the issue and the worker goes on with it" },
-        { id: "drop", label: "Give up", effect: "the work is given up: its runs stop, its PR closes and the issue goes back to Triage" },
-      ],
-      recommendation: { option: "alias", why: "the two outside callers keep working", by: "implementer", at: ago(6 * minute) },
-    }, {
-      id: "d-8", kind: "stalled", question: "The implementer on #71 stopped without a report.",
-      facts: { original: "claude/sonnet", proposed: "claude/sonnet", quota: "claude available", failure: { summary: "tests would not start", error: "Process exited with code 1", run: "r3", report: "https://github.com/acme/widgets/issues/71#issuecomment-1" } }, ref: { issue: 71, pr: null }, run: "r3", agentId: null, at: ago(20 * minute), maintainerOnly: false,
-      options: [{ id: "retry", label: "Retry", effect: "starts the work again" }, { id: "hold", label: "Hold", effect: "leaves it until you resume it" }], recommendation: null,
-    }],
-    noVerdict: [{ pr: 66, issue: 660, title: "Change 66", since: ago(10 * minute) }],
-    toApprove: [{ pr: 65, title: "Change 65", head: "65a1b2c3d4e5f" }, { pr: 67, title: "Change 67", head: "67a1b2c3d4e5f" }],
-    mergeQueue,
-  }),
+  "apm.inbox": inbox,
   "apm.runs": runsFeedSchema.parse({
     repo: REPO, error: null, runsMore: 12, runsCursor: "r3",
     queued: [
       { role: "implementer", phase: "revise", issue: 43, pr: null, attempt: 1, at: ago(4 * minute), reasons: ["capacity: 2 of 2 implementer slots busy"], selfClearing: false },
-      { role: "verifier", phase: null, issue: null, pr: 51, attempt: 1, at: ago(2 * minute), reasons: ["verifier not started: claude paused (quota)"], selfClearing: true },
+      { role: "verifier", phase: null, issue: null, pr: 66, attempt: 1, at: ago(2 * minute), reasons: ["verifier not started: claude paused (quota)"], selfClearing: true },
       { role: "implementer", phase: "revise", issue: 530, pr: 53, attempt: 1, at: ago(3 * minute), reasons: ["capacity: 2 of 2 implementer slots busy"], selfClearing: false },
     ],
     runs: [{
@@ -172,4 +180,4 @@ export const fixtureFor = (method: string): unknown => {
   return out[method];
 };
 // What a subscription pushes once on subscribing; undefined for the ones the screenshots leave quiet.
-export const eventFor = (name: string): unknown => (scenario === "quiet" && name === "apm.inbox" ? { ...(apmEvents[name] as object), noVerdict: [], toApprove: [], mergeQueue: null } : apmEvents[name]);
+export const eventFor = (name: string): unknown => apmEvents[name];

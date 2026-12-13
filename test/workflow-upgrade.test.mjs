@@ -12,7 +12,7 @@ import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import { readBinding } from "../workflow/lib/engine/implementers.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { appendEvent, readJson, writeJson } from "../workflow/lib/engine/store.mjs";
-import { STATE_FILE, upgradeState } from "../workflow/lib/engine/upgrade.mjs";
+import { upgradeState } from "../workflow/lib/engine/upgrade.mjs";
 import { computeWatch } from "../workflow/lib/engine/watch.mjs";
 
 const T0 = Date.parse("2026-12-10T10:00:00Z");
@@ -114,7 +114,7 @@ test("the first v3 tick binds a suspended implementer run, cancels unrouted land
   assert.equal(runs.readRun(dir, "land3").routed.by, "upgrade");
   assert.equal(decisions.readDecision(dir, "d-88").status, "dismissed");
   assert.equal(fs.existsSync(path.join(dir, "merge-lock.json")), false);
-  assert.equal(readJson(path.join(dir, STATE_FILE)).v, 3);
+  assert.equal(readJson(path.join(dir, "state.json")).v, 3);
   assert.ok(changes.some((c) => c.includes("muse-only.yml: removed dispatch.roles.lander")));
 
   // The overseer's watch carries the report for a day.
