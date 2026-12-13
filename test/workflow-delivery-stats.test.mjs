@@ -1,0 +1,61 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { deliveryStats, formatDelivery } from "../workflow/lib/delivery-stats.mjs";
+
+const DAY = 864e5;
+const T0 = Date.parse("2026-12-01T00:00:00Z");
+const win = { since: T0, until: T0 + 10 * DAY };
+const iso = (t) => new Date(t).toISOString();
+const impl = (pr, start, extra = {}) => ({ role: "implementer", profile: "claude", phase: "implement", ref: { pr, issue: pr }, times: { started: iso(start) }, ...extra });
+const merged = (pr, t) => ({ kind: "merged", pr, issue: pr, at: iso(t) });
+
+test("an empty window gives zero merged and null rates", () => {
+  const d = deliveryStats([], [], win);
+  assert.equal(d.merged, 0);
+  assert.equal(d.cycleMedianMs, null);
+  assert.equal(d.firstPassRate, null);
+  assert.equal(d.findingsPerPr, null);
+  assert.equal(d.series.length, 10);
+  assert.equal(d.change.merged, 0);
+  assert.equal(d.change.cycleMedianMs, null);
+  assert.ok(formatDelivery(d).includes("Delivery"));
+});
+
+test("a single PR: cycle time, first pass, findings, by-agent row", () => {
+  const runs = [
+    impl(1, T0 + DAY),
+    impl(1, T0 + 2 * DAY, { phase: "revise" }),
+    { role: "verifier", ref: { pr: 1 }, result: { status: "pass" } },
+    { role: "reviewer", ref: { pr: 1 }, result: { findings: [{}, {}] } },
+  ];
+  const d = deliveryStats(runs, [merged(1, T0 + 3 * DAY)], win);
+  assert.equal(d.merged, 1);
+  assert.equal(d.cycleMedianMs, 2 * DAY);
+  assert.equal(d.firstPassRate, 1);
+  assert.equal(d.findingsPerPr, 2);
+  assert.deepEqual(d.byAgent, [{ agent: "claude", merged: 1, reviseRounds: 1, prs: 1, medianMs: 2 * DAY }]);
+  assert.equal(d.series.find((s) => s.day === "2026-12-04").merged, 1);
+  assert.equal(d.series[0].merged, 0);
+  assert.equal(d.change.merged, 1);
+});
+
+test("a verifier fail makes the PR not first-pass", () => {
+  const runs = [impl(1, T0), impl(2, T0), { role: "verifier", ref: { pr: 1 }, result: { status: "fail" } }];
+  const d = deliveryStats(runs, [merged(1, T0 + DAY), merged(2, T0 + DAY)], win);
+  assert.equal(d.firstPassRate, 0.5);
+});
+
+test("a merge at the previous-window start is in the previous window; at the window start in the current one only", () => {
+  const prevStart = win.since - (win.until - win.since);
+  const d = deliveryStats([impl(1, prevStart), impl(2, T0)], [merged(1, prevStart), merged(2, T0), merged(3, win.until)], win);
+  assert.equal(d.previous.merged, 1);
+  assert.equal(d.merged, 1);
+  assert.equal(d.change.merged, 0);
+});
+
+test("a PR with no implementer start has no cycle time and is not counted in its n", () => {
+  const d = deliveryStats([], [merged(9, T0 + DAY)], win);
+  assert.equal(d.merged, 1);
+  assert.equal(d.cycleMedianMs, null);
+  assert.equal(d.cycleN, 0);
+});
