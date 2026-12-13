@@ -137,80 +137,78 @@ export function migrateEvents(dir) {
 }
 
 function foldLegacy(dir) {
-  {
-    const sub = path.join(dir, EVENTS);
-    const byDay = new Map();
-    const sizes = new Map();
-    let moved = 0;
-    let lastDay = null;
-    const pending = [];
-    const put = (day, l) => {
-      if (!byDay.has(day)) byDay.set(day, []);
-      byDay.get(day).push(l);
-      moved += 1;
-    };
-    for (const f of LEGACY_EVENTS) {
-      let text;
+  const sub = path.join(dir, EVENTS);
+  const byDay = new Map();
+  const sizes = new Map();
+  let moved = 0;
+  let lastDay = null;
+  const pending = [];
+  const put = (day, l) => {
+    if (!byDay.has(day)) byDay.set(day, []);
+    byDay.get(day).push(l);
+    moved += 1;
+  };
+  for (const f of LEGACY_EVENTS) {
+    let text;
+    try {
+      const raw = fs.readFileSync(path.join(dir, f));
+      sizes.set(f, raw.length);
+      text = raw.toString("utf8");
+    } catch {
+      continue;
+    }
+    for (const l of text.split("\n")) {
+      if (!l.trim()) continue;
+      let at = NaN;
       try {
-        const raw = fs.readFileSync(path.join(dir, f));
-        sizes.set(f, raw.length);
-        text = raw.toString("utf8");
+        at = Date.parse(JSON.parse(l).at);
       } catch {
-        continue;
+        at = NaN;
       }
-      for (const l of text.split("\n")) {
-        if (!l.trim()) continue;
-        let at = NaN;
-        try {
-          at = Date.parse(JSON.parse(l).at);
-        } catch {
-          at = NaN;
-        }
-        if (Number.isFinite(at)) {
-          lastDay = eventDay(at);
-          put(lastDay, l);
-        } else if (lastDay) put(lastDay, l);
-        else pending.push({ l });
-      }
+      if (Number.isFinite(at)) {
+        lastDay = eventDay(at);
+        put(lastDay, l);
+      } else if (lastDay) put(lastDay, l);
+      else pending.push({ l });
     }
-    if (pending.length) {
-      const earliest = [...byDay.keys()].sort()[0] ?? eventDay(Date.now());
-      for (const p of pending) put(earliest, p.l);
-    }
-    fs.mkdirSync(sub, { recursive: true });
-    // A day file is only ever appended to (never replaced), so an append racing the migration is kept. A legacy line
-    // already in the day file (a crash after the append, before the removal) is not added twice; a line that really
-    // repeats is, as many times as it repeats.
-    for (const [day, lines] of byDay) {
-      const file = path.join(sub, `${day}.jsonl`);
-      const have = new Map();
-      try {
-        for (const l of fs.readFileSync(file, "utf8").split("\n")) if (l.trim()) have.set(l, (have.get(l) ?? 0) + 1);
-      } catch (e) {
-        ignore("no day file yet: nothing to keep", e);
-      }
-      const add = lines.filter((l) => {
-        const n = have.get(l) ?? 0;
-        if (n > 0) have.set(l, n - 1);
-        return n === 0;
-      });
-      if (!add.length) continue;
-      const fd = fs.openSync(file, "a");
-      try {
-        fs.writeSync(fd, `${add.join("\n")}\n`);
-        fs.fsyncSync(fd);
-      } finally {
-        fs.closeSync(fd);
-      }
-    }
-    syncDir(sub);
-    for (const f of LEGACY_EVENTS) {
-      // A writer of the old layout may still have appended since the read: take the file away only when it is as read.
-      if (fs.statSync(path.join(dir, f), { throwIfNoEntry: false })?.size !== sizes.get(f)) return { moved, stable: false };
-    }
-    for (const f of LEGACY_EVENTS) fs.rmSync(path.join(dir, f), { force: true });
-    return { moved, stable: true };
   }
+  if (pending.length) {
+    const earliest = [...byDay.keys()].sort()[0] ?? eventDay(Date.now());
+    for (const p of pending) put(earliest, p.l);
+  }
+  fs.mkdirSync(sub, { recursive: true });
+  // A day file is only ever appended to (never replaced), so an append racing the migration is kept. A legacy line
+  // already in the day file (a crash after the append, before the removal) is not added twice; a line that really
+  // repeats is, as many times as it repeats.
+  for (const [day, lines] of byDay) {
+    const file = path.join(sub, `${day}.jsonl`);
+    const have = new Map();
+    try {
+      for (const l of fs.readFileSync(file, "utf8").split("\n")) if (l.trim()) have.set(l, (have.get(l) ?? 0) + 1);
+    } catch (e) {
+      ignore("no day file yet: nothing to keep", e);
+    }
+    const add = lines.filter((l) => {
+      const n = have.get(l) ?? 0;
+      if (n > 0) have.set(l, n - 1);
+      return n === 0;
+    });
+    if (!add.length) continue;
+    const fd = fs.openSync(file, "a");
+    try {
+      fs.writeSync(fd, `${add.join("\n")}\n`);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+  syncDir(sub);
+  for (const f of LEGACY_EVENTS) {
+    // A writer of the old layout may still have appended since the read: take the file away only when it is as read.
+    if (fs.statSync(path.join(dir, f), { throwIfNoEntry: false })?.size !== sizes.get(f)) return { moved, stable: false };
+  }
+  for (const f of LEGACY_EVENTS) fs.rmSync(path.join(dir, f), { force: true });
+  return { moved, stable: true };
 }
 
 function syncDir(p) {
