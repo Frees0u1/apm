@@ -366,6 +366,28 @@ test("state/files: a day file written during the migration is not replaced by th
   assert.ok(!fs.existsSync(path.join(dir, "runs", "x.json")));
 });
 
+test("state/files: an old-layout writer that replaces the flat record during the migration is not lost", (t) => {
+  const dir = tmp(t);
+  fs.mkdirSync(path.join(dir, "runs"));
+  const flat = path.join(dir, "runs", "x.json");
+  const rec = (state, ms) => ({ ...runAt("x", state, T0), times: { admitted: new Date(T0).toISOString(), updated: new Date(ms).toISOString() } });
+  fs.writeFileSync(flat, JSON.stringify(rec("queued", T0)));
+  const real = fs.renameSync;
+  let claims = 0;
+  t.mock.method(fs, "renameSync", (from, to) => {
+    // The old writer (atomic temp + rename, the run lock only) lands just before the migration claims the file.
+    if (from === flat && claims++ === 0) fs.writeFileSync(flat, JSON.stringify(rec("running", T0 + 1000)));
+    return real(from, to);
+  });
+  const s = filesState(dir);
+  assert.equal(s.runs.get("x").state, "running");
+  // A write after the claim makes a new flat file; the next read migrates it and the newer record wins.
+  fs.writeFileSync(flat, JSON.stringify(rec("recorded", T0 + 2000)));
+  assert.equal(s.runs.get("x").state, "recorded");
+  assert.ok(!fs.existsSync(flat));
+  assert.deepEqual(s.runs.list().map((r) => r.state), ["recorded"]);
+});
+
 test("state/memory: events do not rotate", () => {
   const s = memoryState();
   for (let i = 0; i < 12; i++) s.events.append({ kind: "run", run: `r${i}`, pad: "x".repeat(40) }, T0 + i * 1000);

@@ -41,6 +41,7 @@ const FILE_KEYED = { runs: true, signals: true, decisions: true };
 const INDEX = "active.json";
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const UNMIGRATED = "_unmigrated";
+const MIGRATING = "_migrating";
 
 export function runsStore(dir, { now = () => Date.now(), lockTries = 40 } = {}) {
   const root = path.join(dir, "runs");
@@ -53,6 +54,8 @@ export function runsStore(dir, { now = () => Date.now(), lockTries = 40 } = {}) 
   };
   const days = () => list(root).filter((n) => DAY.test(n)).sort().reverse();
   const legacy = () => list(root).filter((n) => n.endsWith(".json") && n !== INDEX);
+  // Top-level files a migration has claimed and not finished (a crash): still records, read until moved.
+  const claimed = () => list(path.join(root, MIGRATING)).filter((n) => n.endsWith(".json"));
   const index = () => readJson(path.join(root, INDEX), {}) ?? {};
   const withIndex = (fn) => locked(dir, "runs-index.lock", () => {
     const idx = index();
@@ -70,8 +73,7 @@ export function runsStore(dir, { now = () => Date.now(), lockTries = 40 } = {}) 
     const day = index()[id];
     if (day && fs.existsSync(dayFile(day, id))) return dayFile(day, id);
     for (const d of days()) if (fs.existsSync(dayFile(d, id))) return dayFile(d, id);
-    const old = path.join(root, name(id));
-    return fs.existsSync(old) ? old : null;
+    return [path.join(root, name(id)), path.join(root, MIGRATING, name(id))].find((f) => fs.existsSync(f)) ?? null;
   };
   const recordsIn = (files) => files.map((f) => readJson(f, null)).filter((r) => r && typeof r === "object" && !Array.isArray(r));
   // A record appears once; a copy in a day folder and an unmigrated copy keep the newer by times.updated.
@@ -84,9 +86,9 @@ export function runsStore(dir, { now = () => Date.now(), lockTries = 40 } = {}) 
     return [...by.values()];
   };
   const dayRecords = (d) => list(path.join(root, d)).filter((n) => n.endsWith(".json")).map((n) => path.join(root, d, n));
-  const legacyRecords = () => recordsIn(legacy().map((n) => path.join(root, n)));
+  const legacyRecords = () => recordsIn([...legacy().map((n) => path.join(root, n)), ...claimed().map((n) => path.join(root, MIGRATING, n))]);
   // A top-level file, or a missing or unreadable index next to run records, is for the migration to settle.
-  const unsettled = () => legacy().length > 0 || (list(root).length > 0 && !readJson(path.join(root, INDEX), null));
+  const unsettled = () => legacy().length > 0 || claimed().length > 0 || (list(root).length > 0 && !readJson(path.join(root, INDEX), null));
   const quietly = () => {
     if (!unsettled()) return;
     try {
@@ -100,14 +102,18 @@ export function runsStore(dir, { now = () => Date.now(), lockTries = 40 } = {}) 
     if (!unsettled()) return 0;
     return locked(dir, "runs-index.lock", () => {
       let moved = 0;
-      for (const n of legacy()) {
-        const file = path.join(root, n);
+      // Claim each top-level file with one rename, then read the claimed copy: an old-layout process that replaces the flat
+      // file (it takes the run lock, not this one) either did so before the rename, and its newer record is what is read,
+      // or after it, and writes a new flat file the next pass migrates. Nothing is read and then deleted unread.
+      fs.mkdirSync(path.join(root, MIGRATING), { recursive: true });
+      for (const n of legacy()) fs.renameSync(path.join(root, n), path.join(root, MIGRATING, n));
+      for (const n of claimed()) {
+        const file = path.join(root, MIGRATING, n);
         const rec = readJson(file, null);
         if (!rec || typeof rec !== "object" || !rec.run) {
           // Not a run record: set it aside so a pass ends with no top-level file (and every read is not a migration).
           fs.mkdirSync(path.join(root, UNMIGRATED), { recursive: true });
-          fs.renameSync(file, path.join(root, UNMIGRATED, n));
-          continue;
+          fs.renameSync(file, path.join(root, UNMIGRATED, n));          continue;
         }
         const day = runDay(rec) ?? new Date(fs.statSync(file).mtimeMs).toISOString().slice(0, 10);
         const target = dayFile(day, rec.run);
@@ -128,6 +134,11 @@ export function runsStore(dir, { now = () => Date.now(), lockTries = 40 } = {}) 
         fs.rmSync(file, { force: true });
         moved += 1;
       }
+      try {
+        fs.rmdirSync(path.join(root, MIGRATING));
+      } catch (e) {
+        ignore("the claim folder is gone or not empty", e);
+      }
       const idx = {};
       for (const d of days()) {
         for (const r of recordsIn(dayRecords(d))) if (r.run && indexed(r)) idx[r.run] = d;
@@ -147,7 +158,8 @@ export function runsStore(dir, { now = () => Date.now(), lockTries = 40 } = {}) 
     put: (id, rec) => {
       quietly();
       const old = find(id);
-      const day = old && path.basename(path.dirname(old)) !== "runs" ? path.basename(path.dirname(old)) : runDay(rec) ?? new Date(now()).toISOString().slice(0, 10);
+      const oldDay = old ? path.basename(path.dirname(old)) : null;
+      const day = DAY.test(oldDay ?? "") ? oldDay : runDay(rec) ?? new Date(now()).toISOString().slice(0, 10);
       const file = dayFile(day, id);
       // Record and index change together under the index lock (a rebuild never sees one without the other). A run that
       // becomes indexed is indexed first, one that leaves it is removed last, so a crash never hides a live run.
