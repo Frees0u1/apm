@@ -6,7 +6,8 @@ import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { askStep } from "../workflow/lib/engine/asks.mjs";
-import { blockedStep, unexplainedBlocked } from "../workflow/lib/engine/blocked.mjs";
+import { readWorks } from "../workflow/lib/engine/work.mjs";
+import { blockedStep, handBlockedStep, unexplainedBlocked } from "../workflow/lib/engine/blocked.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import * as implementers from "../workflow/lib/engine/implementers.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
@@ -111,6 +112,27 @@ test("an issue the engine is about to work on is not unexplained: a waiting even
   assert.equal(unexplainedBlocked({ config, issues: snap().issues, prs: [], dir, now: NOW }).length, 1);
   enqueueJobs(dir, [{ role: "planner", issue: 12, phase: "plan" }], NOW);
   assert.equal(unexplainedBlocked({ config, issues: snap().issues, prs: [], dir, now: NOW }).length, 0, "a queued job");
+});
+
+test("a Blocked a person set on an issue with live work is paused, in the second tick (AC-1, AC-2)", (t) => {
+  const { dir, engine } = setup(t);
+  const pending = () => readWorks(dir).filter((w) => w.action === "pause" && w.issue === 12).length;
+  assert.deepEqual(handBlockedStep(engine, snap()), [], "no live work: nothing to pause");
+  assert.deepEqual(handBlockedStep(engine, snap()), []);
+  implementers.bindAgent(filesState(dir), 12, { agent: { kind: "paseo", agentId: "a1" }, provider: "claude", model: "sonnet", worktree: null, pr: null }, "start", NOW);
+  implementers.postEvent(filesState(dir), 12, { key: "reply:12", kind: "implement", source: "maintainer", text: "go" }, NOW);
+  assert.deepEqual(handBlockedStep(engine, snap()), [], "first tick only notes it");
+  assert.equal(pending(), 0);
+  assert.deepEqual(handBlockedStep(engine, snap()), [12]);
+  assert.equal(pending(), 1);
+  // the engine's own marker and a Manual label are not a person's
+  for (const s of [snap(["Blocked"], [{ body: "<!-- apm:blocked -->\n<!-- apm:engine-blocked -->\nx" }]), snap(["Blocked", "Manual"])]) {
+    handBlockedStep(engine, s);
+    assert.deepEqual(handBlockedStep(engine, s), []);
+  }
+  recordStall(filesState(dir), { key: "run:implementer:issue-12", kind: "implementer", role: "implementer", issue: 12, reason: "x" }, NOW);
+  handBlockedStep(engine, snap());
+  assert.deepEqual(handBlockedStep(engine, snap()), []);
 });
 
 test("a card closed or a drop recorded after the snapshot was read still explains the issue (AC-3)", (t) => {

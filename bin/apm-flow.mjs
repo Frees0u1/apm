@@ -61,7 +61,7 @@ import { brokerPass, tick as engineTick } from "../workflow/lib/engine/tick.mjs"
 import { cancelRun, handOffRun, requeueStoppedRuns, retryRun, stopRunsForHardOff } from "../workflow/lib/engine/control.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { answerPermission } from "../workflow/lib/engine/permissions.mjs";
-import { readRun } from "../workflow/lib/engine/runs.mjs";import { workCommand } from "../workflow/lib/engine/work.mjs";
+import { readRun } from "../workflow/lib/engine/runs.mjs";import { heldReason, workCommand } from "../workflow/lib/engine/work.mjs";
 import { agentProject } from "../workflow/lib/engine/agent-projects.mjs";
 import { connectEngine, paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
 import { describeJob, queueStart, START_ROLES, startJob } from "../workflow/lib/engine/launcher.mjs";
@@ -1617,9 +1617,9 @@ async function main() {
       return console.log(`PR #${sub}: ${prLabel(gh, Number(sub), rest[0], config)}`);
     }
     case "issue-state": {
-      const { gh } = ctx();
+      const { config, gh } = ctx();
       if (!/^\d+$/.test(sub || "") || !rest[0]) fail("issue-state <issue> <state>");
-      return console.log(`#${sub}: ${issueState(gh, Number(sub), rest[0])}`);
+      return console.log(`#${sub}: ${issueState(gh, Number(sub), rest[0], { held: rest[0] === "Working" ? heldReason(configStore(repoRoot()), gh, config, Number(sub)) : null })}`); // a hold or pause refuses the claim
     }
     case "ci": {
       const timeout = Number(option("--timeout", "30"));

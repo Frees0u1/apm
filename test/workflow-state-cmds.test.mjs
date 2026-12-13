@@ -23,6 +23,21 @@ test("issueState leaves exactly one state label and keeps the others", () => {
   assert.throws(() => issueState(fake([]), 70, "Nope"), /Use one of/);
 });
 
+test("issueState Working refuses held work and a person's Blocked, and leaves the labels", () => {
+  const person = { ...fake(["Blocked", "Size:M"]), issueItems: () => [{ body: "<!-- apm:blocked -->\nwait" }] };
+  assert.throws(() => issueState(person, 70, "Working"), /Blocked by a person/);
+  assert.equal(person.json().labels.map((l) => l.name).join(), "Blocked,Size:M");
+  const held = fake(["PendingPick"]);
+  assert.throws(() => issueState(held, 70, "Working", { held: "paused: stop" }), /held \(paused: stop\)/);
+  assert.equal(held.json().labels.map((l) => l.name).join(), "PendingPick");
+});
+
+test("issueState Working still works for an engine's Blocked and an unblocked issue", () => {
+  const engine = { ...fake(["Blocked"]), issueItems: () => [{ body: "<!-- apm:blocked -->\n<!-- apm:engine-blocked -->\nx" }] };
+  assert.equal(issueState(engine, 70, "Working"), "Working");
+  assert.equal(issueState(fake(["PendingPick"]), 70, "Working"), "Working");
+});
+
 test("a PR can be labeled Blocked", () => {
   assert.equal(prLabel(fake(["PendingReview"]), 87, "Blocked", { labels: [] }), "Blocked");
 });
