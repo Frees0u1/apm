@@ -130,7 +130,15 @@ test("a Blocked a person set on an issue with live work is paused, in the second
     handBlockedStep(engine, s);
     assert.deepEqual(handBlockedStep(engine, s), []);
   }
-  const bare = { issues: [{ ...issue(), items: undefined }], prs: [] };
+  // an old engine marker answered or followed by a person's blocker comment is stale: a person's Blocked is paused
+  const stale = snap(["Blocked"], [{ body: "<!-- apm:blocked -->\n<!-- apm:engine-blocked -->\nx" }, { body: "<!-- apm:decision -->\nUnblock" }]);
+  handBlockedStep(engine, stale);
+  assert.deepEqual(handBlockedStep(engine, stale), [12]);
+  // comments cut off by the snapshot's page limit: cannot tell, no pause
+  const cut = { issues: [{ ...issue(), complete: false }], prs: [] };
+  handBlockedStep(engine, cut);
+  assert.deepEqual(handBlockedStep(engine, cut), []);
+  const bare ={ issues: [{ ...issue(), items: undefined }], prs: [] };
   handBlockedStep(engine, bare);
   assert.deepEqual(handBlockedStep(engine, bare), [], "no comments in the snapshot: cannot tell, no pause");
   recordStall(filesState(dir), { key: "run:implementer:issue-12", kind: "implementer", role: "implementer", issue: 12, reason: "x" }, NOW);

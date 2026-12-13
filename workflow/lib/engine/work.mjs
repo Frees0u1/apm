@@ -239,7 +239,11 @@ async function close(engine, snap, req, { rateLimited }) {
 export async function workStep(engine, snap, { rateLimited = false } = {}) {
   if (engine.dryRun) return [];
   const out = [];
-  handBlockedStep(engine, snap); // a person's Blocked on live work becomes a pause request, carried out below
+  try {
+    handBlockedStep(engine, snap); // a person's Blocked on live work becomes a pause request, carried out below
+  } catch (e) {
+    out.push({ action: "hand-blocked", done: false, error: String(e?.message || e).split("\n")[0] }); // never stops the requests
+  }
   for (const req of readWorks(engineState(engine))) {
     try {
       const act = { pause, resume, close }[req.action];

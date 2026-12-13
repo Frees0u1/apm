@@ -6,7 +6,7 @@
 // queued job; a pause; or a quota cause (ops.mjs restores it).
 import { issueFromBranch, STATES } from "../protocol.mjs";
 import { pausedWork } from "../config/runtime.mjs";
-import { quotaBlocked } from "../ops.mjs";
+import { engineBlockedNow, quotaBlocked } from "../ops.mjs";
 import { allDecisions, dismissDecisions, requestDecision } from "./decisions.mjs";
 import { readDrops } from "./drop.mjs";
 import { readBinding } from "./implementers.mjs";
@@ -34,11 +34,9 @@ export function unexplainedBlocked(opts) {
   return blockedFacts(opts).filter((f) => !f.engine && !f.live).map((f) => f.issue);
 }
 
-// The engine's own Blocked carries an `apm:engine-blocked` marker comment (publisher.mjs); a person's does not.
-export const hasEngineMarker = (items) => (items || []).some((c) => ENGINE_NOTE.test(c.body || ""));
-
-// Per open Blocked issue (not Manual, not paused): `engine` is true when a stall, a decision, a quota cause or the
-// engine's marker comment explains it; `live` is true when work is about to start or end on it (an owning or open run, a
+// Per open Blocked issue (not Manual, not paused): `engine` is true when a stall, a decision or a quota cause explains
+// it; `marker` when the engine's own blocker comment is the newest one, or the comments are unknown (ops.mjs
+// `engineBlockedNow`); `live` is true when work is about to start or end on it (an owning or open run, a
 // turn or event in its bound session, a queued job, a drop to carry out).
 export function blockedFacts({ config, issues, prs = [], dir, state = filesState(dir), store = null, now = Date.now(), since = NaN }) {
   const runs = listRuns(dir);
@@ -57,9 +55,9 @@ export function blockedFacts({ config, issues, prs = [], dir, state = filesState
     const b = readBinding(state, i.number);
     const issueRuns = runs.filter((r) => mine(r.ref ?? {}));
     const live = Boolean(b?.turn || b?.inbox?.length || queue.some((j) => mine({ issue: j.issue ?? null, pr: j.pr ?? null })) || issueRuns.some((r) => [...OWNING_STATES, ...OPEN_STATES].includes(r.state)));
-    const engine = stalls.some(mine) || decisions.some((d) => mine(d.ref ?? {})) || hasEngineMarker(i.items) || quotaBlocked(issueRuns.filter((r) => r.ref?.issue === i.number), now);
+    const engine = stalls.some(mine) || decisions.some((d) => mine(d.ref ?? {})) || quotaBlocked(issueRuns.filter((r) => r.ref?.issue === i.number), now);
     // A snapshot read back without comments cannot tell the engine's Blocked from a person's: no marker means "engine's".
-    out.push({ issue: i, engine: Boolean(engine), marker: !i.items || hasEngineMarker(i.items), live, paused: Boolean(b?.paused) });
+    out.push({ issue: i, engine: Boolean(engine), marker: !i.items || i.complete === false || engineBlockedNow(i.items), live, paused: Boolean(b?.paused) });
   }
   return out;
 }
