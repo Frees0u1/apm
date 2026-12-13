@@ -31,7 +31,7 @@ const apm = {
 export const MAX_LINES = 1000;
 export const MAX_LINES_PINS = {
   "client/Screen.tsx": 2213,
-  "bin/apm-flow.mjs": 1982,
+  "bin/apm-flow.mjs": 1981,
   "workflow/lib/mcp.mjs": 1159,
   "workflow/lib/engine/tick.mjs": 1231,
   "client/Apm.tsx": 1026,
