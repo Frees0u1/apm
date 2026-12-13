@@ -114,10 +114,12 @@ function Profiles({ view, toast, onChanged }: { view: ConfigView; toast: ToastAp
   const [diffing, setDiffing] = useState(false);
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [drain, setDrain] = useState(false);
   const locals = view.profiles.filter((p) => p.kind === "local");
   const templates = view.profiles.filter((p) => p.kind === "template");
   const ask = (name: string) => {
     setSwitching(name);
+    setDrain(false);
     setPreview(null);
     if (view.profile) diff({ repo: view.repo, a: view.profile, b: name }).then((d) => setPreview({ diff: d.diff }), (e) => setPreview({ error: msg(e) }));
     else setPreview({ diff: [] });
@@ -126,7 +128,7 @@ function Profiles({ view, toast, onChanged }: { view: ConfigView; toast: ToastAp
     if (!switching) return;
     setBusy(true);
     try {
-      await switchProfile({ repo: view.repo, name: switching });
+      await switchProfile({ repo: view.repo, name: switching, drain });
       toast.show(`Switched to ${switching} · takes effect within 30 s`, { variant: "success" });
       setSwitching(null);
       onChanged();
@@ -165,7 +167,11 @@ function Profiles({ view, toast, onChanged }: { view: ConfigView; toast: ToastAp
         <PickRow label="Suggest the active profile as a template" current={false} disabled={!view.profile} onPress={() => { setPicking(false); void suggest(); }} />
       </Sheet>
       <Sheet title={switching ? `Switch to ${switching}?` : "Switch profile"} open={!!switching} onOpenChange={(o) => { if (!o) setSwitching(null); }} contentContainerStyle={{ gap: 12 }}>
-        <Text style={{ fontSize: 13, color: c.foregroundMuted }}>It takes effect at the engine's next tick (within 30 s). Running agents keep their current settings.</Text>
+        <Text style={{ fontSize: 13, color: c.foregroundMuted }}>Takes effect within 30 s. Providers {switching ?? "it"} drops stop{drain ? " taking new work" : ""}.</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <Text style={{ fontSize: 13, color: c.foreground }}>Let them finish current work</Text>
+          <Switch label="Let dropped providers finish current work" value={drain} onValueChange={setDrain} />
+        </View>
         {!preview ? <Skeleton h={56} /> : "error" in preview ? <InlineError text={`Couldn't compare: ${preview.error}`} /> : <DiffList diff={preview.diff} a={view.profile ?? "now"} b={switching ?? ""} />}
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
           <Btn kind="secondary" label="Cancel" a11y="Cancel" onPress={() => setSwitching(null)} />

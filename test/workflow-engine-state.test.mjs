@@ -8,7 +8,8 @@ import { listRuns, newRun, readRun, RUN_MUTEX } from "../workflow/lib/engine/run
 import { decide, readDecision, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { pendingSignals } from "../workflow/lib/engine/signals.mjs";
 import { locked, queuedRefusal, readEvents, verifierRefusalText } from "../workflow/lib/engine/store.mjs";
-import { filesState, memoryState } from "../workflow/lib/engine/state/index.mjs";
+import { readRepoBase, writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
+import { engineState, filesState, memoryState, stateOf } from "../workflow/lib/engine/state/index.mjs";
 import { clearQuotaRejection, recordQuotaRejection } from "../workflow/lib/engine/recovery.mjs";
 import { readSnapshot, SNAPSHOT_VERSION, writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { acquireLease, editQueue, enqueueJobs, LEASE_MS, readHealth, readQueue, releaseLease } from "../workflow/lib/engine/tick.mjs";
@@ -236,6 +237,40 @@ test("state/memory: events do not rotate", () => {
   const s = memoryState();
   for (let i = 0; i < 12; i++) s.events.append({ kind: "run", run: `r${i}`, pad: "x".repeat(40) }, T0 + i * 1000);
   assert.equal(s.events.since(0).length, 12);
+});
+
+test("state: version and repo-base documents keep the old files, readable by the old readers", (t) => {
+  const dir = tmp(t);
+  const s = filesState(dir);
+  s.doc("version").set({ v: 3, at: "x", changes: [] });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "state.json"), "utf8")).v, 3);
+  const sha = "a".repeat(40);
+  s.doc("repo-base").set({ branch: "main", sha, at: "2026-12-06T10:00:00Z" });
+  assert.deepEqual(readRepoBase(dir), { branch: "main", sha });
+  writeRepoBase(dir, { branch: "dev", sha });
+  assert.equal(s.doc("repo-base").get().branch, "dev");
+  const m = memoryState();
+  m.doc("version").set({ v: 3 });
+  assert.equal(m.doc("version").get().v, 3);
+});
+
+test("state: place gives the checkout and agent-project directories; the memory backend needs a root", (t) => {
+  const dir = tmp(t);
+  const s = filesState(dir);
+  assert.equal(s.place("checkouts"), path.join(dir, "checkouts"));
+  assert.equal(s.place("projects/agents"), path.join(dir, "projects", "agents"));
+  assert.throws(() => s.place("runs"), /no state place/);
+  assert.throws(() => memoryState().place("checkouts"), /pass \{ root \}/);
+  assert.equal(memoryState({ root: "/r" }).place("checkouts"), "/r/checkouts");
+});
+
+test("state: stateOf takes a directory or a state; engineState prefers the engine's own", (t) => {
+  const dir = tmp(t);
+  const s = memoryState();
+  assert.equal(stateOf(s), s);
+  assert.equal(engineState({ state: s, dir }), s);
+  stateOf(dir).doc("works").set({ v: 1, works: [] });
+  assert.ok(fs.existsSync(path.join(dir, "works.json")));
 });
 
 test("state: engine.state is on the object cliEngine returns", (t) => {

@@ -37,6 +37,7 @@ import * as schedule from "../workflow/lib/schedule.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
 import { formatProposal, proposeBaseline } from "../workflow/lib/stack.mjs";
 import * as stats from "../workflow/lib/stats.mjs";
+import { flowReport } from "../workflow/lib/flow-stats.mjs";
 import { formatQuality, qualityStats, readQualityInputs } from "../workflow/lib/quality.mjs";
 import { describeVerdict, sweepVerdicts, syncVerdict } from "../workflow/lib/verdict.mjs";
 import { readJson, repoSlug, stateDir } from "../workflow/lib/state.mjs";
@@ -53,8 +54,7 @@ import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";import {
 import * as engineSignals from "../workflow/lib/engine/signals.mjs";
 import { freshSnapshot, readSnapshot, snapshotAge, snapshotGh } from "../workflow/lib/engine/snapshot.mjs";
 import { answerOverseerPermission, overseerChoice } from "../workflow/lib/engine/overseer.mjs";
-import { askStats, formatAskStats } from "../workflow/lib/engine/asktimeout.mjs";
-import * as permExplain from "../workflow/lib/explain.mjs";
+import { askStats, formatAskStats } from "../workflow/lib/engine/asktimeout.mjs";import * as permExplain from "../workflow/lib/explain.mjs";
 import { pushPrAssets } from "../workflow/lib/prassets.mjs";
 import * as webhook from "../workflow/lib/webhook.mjs";
 import { brokerPass, tick as engineTick } from "../workflow/lib/engine/tick.mjs";
@@ -131,6 +131,8 @@ const FLAGS = {
   "profile new": { "--from": true, "--force": false, "--by": true },
   "profile save": { "--force": false, "--by": true },
   "profile edit": { "--changes": true, "--by": true },
+  "profile use": { "--drain": false, "--by": true },
+  "profile drain": { "--yes": false, "--by": true },
   override: { "--for": true, "--until": true, "--reason": true, "--by": true, "--json": false },
   pause: { "--now": false, "--no-new": false, "--auto-resume": false, "--no-auto-resume": false, "--provider": true, "--for": true, "--until": true, "--reason": true, "--by": true },
   resume: { "--provider": true, "--all": false, "--restart-stopped": false, "--drop-stopped": false, "--drop": true, "--by": true },
@@ -210,7 +212,7 @@ const FLAGS = {
   artifacts: { "--body-file": true, "--base": true },
   review: { "--base": true, "--json": false },
   "agy-settings": { "--role": true, "--cwd": true },
-  stats: { "--since": true, "--by": true, "--json": false, "--quality": false, "--limit": true },
+  stats: { "--since": true, "--by": true, "--json": false, "--quality": false, "--flow": false, "--limit": true },
   schedule: { "--format": true },
   hooks: { "--provider": true, "--scope": true },
   memory: { "--section": true, "--pr": true, "--issue": true },
@@ -868,38 +870,8 @@ async function main() {
 
     case "profile": {
       const { store, primary, root } = v2ctx();
-      const json = flag("--json");
-      const force = flag("--force");
-      const from = option("--from");
-      const by = byLogin(root);
-      const [a, b, c] = argv.slice(2);
-      return emit(cmd, () => {
-        switch (sub) {
-          case "ls":
-          case "list":
-            return v2.profileList(store, { json });
-          case "show":
-            return v2.profileShow(store, a, { json, primary });
-          case "use":
-            return v2.profileUse(store, a, { by });
-          case "new":
-            return v2.profileNew(store, a, { from, force, by });
-          case "set":
-            return v2.profileSet(store, a, b, c, { by });
-          case "unset":
-            return v2.profileUnset(store, a, b, { by });
-          case "edit":
-            return v2.profileEdit(store, a, option("--changes"), { by });
-          case "diff":
-            return v2.profileDiff(store, a, b, { json, primary });
-          case "save":
-            return v2.profileSave(store, a, { force, by, primary });
-          case "export":
-            return v2.profileExport(store, a, { primary });
-          default:
-            throw Object.assign(new Error("ls|show|use|new|set|unset|edit|diff|save|export"), { usage: true });
-        }
-      });
+      const opts = { json: flag("--json"), force: flag("--force"), from: option("--from"), changes: option("--changes"), drain: flag("--drain"), yes: flag("--yes"), by: byLogin(root), primary };
+      return emit(cmd, () => v2.profileCommand(store, sub, argv.slice(2), opts));
     }
 
     case "override": {
@@ -1778,13 +1750,12 @@ async function main() {
       const by = option("--by", "role");
       if (!stats.GROUP_BY.includes(by)) fail(`apm-flow stats: --by is one of ${stats.GROUP_BY.join(", ")}`);
       let since;
-      try {
-        since = stats.parseSince(option("--since", "30d"));
-      } catch (e) {
-        fail(`apm-flow stats: ${e.message}`);
-      }
+      try { since = stats.parseSince(option("--since", "30d")); } catch (e) { fail(`apm-flow stats: ${e.message}`); }
+      // --flow reads only the engine's run registry: turns per PR, handover to verifier, handovers no verifier ran on.
+      if (flag("--flow")) return console.log(flowReport(listEngineRuns(stateDir(primaryRoot(config.root))), { since: since || 0, json: flag("--json") }));
       const runs = stats.collect(config, { root: primaryRoot(config.root), since });
-      const rows = stats.group(runs, by);
+      const rows = stats.group(runs, by),
+        permissions = stats.readPermissionStats(stateDir(primaryRoot(config.root)), since || null);
       const asks = askStats(stateDir(primaryRoot(config.root)), { since: since || null });
       // GitHub is read only with --quality: the board's Stats view runs plain `stats --json` and stays offline.
       let quality = null;
@@ -1797,8 +1768,8 @@ async function main() {
           fail(`apm-flow stats --quality: ${e.message}`);
         }
       }
-      if (flag("--json")) return console.log(JSON.stringify({ since: since ? new Date(since).toISOString() : null, by, groups: rows, runs, asks, ...(quality ? { quality } : {}) }, null, 2));
-      return console.log(stats.format(rows, by, { runs, since }) + formatAskStats(asks) + (quality ? formatQuality(quality) : ""));
+      if (flag("--json")) return console.log(JSON.stringify({ since: since ? new Date(since).toISOString() : null, by, groups: rows, runs, asks, permissions, ...(quality ? { quality } : {}) }, null, 2));
+      return console.log(stats.format(rows, by, { runs, since }) + formatAskStats(asks) + stats.formatPermissionStats(permissions) + (quality ? formatQuality(quality) : ""));
     }
 
     case "schedule": {

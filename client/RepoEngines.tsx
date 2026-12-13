@@ -34,7 +34,7 @@ export function RepoEnginesProvider({ repos, children }: { repos: string[]; chil
     const k = repo.toLowerCase();
     setMap((prev) => {
       const cur = prev.get(k);
-      if (cur && cur.status === snap.status && cur.inbox === snap.inbox && cur.inboxError === snap.inboxError && cur.runs === snap.runs && cur.runtime === snap.runtime) return prev;
+      if (cur && cur.status === snap.status && cur.inbox === snap.inbox && cur.inboxError === snap.inboxError && cur.runs === snap.runs && cur.queued === snap.queued && cur.runtime === snap.runtime) return prev;
       const next = new Map(prev);
       next.set(k, snap);
       return next;
