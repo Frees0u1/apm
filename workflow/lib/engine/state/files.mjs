@@ -2,7 +2,7 @@
 // one directory. This is the only code in state/ that knows a path, a file name or a lock name.
 import fs from "node:fs";
 import path from "node:path";
-import { appendEvent, fileKey, locked, migrateEvents, readEvents, readJson, readRecords, writeJson } from "../store.mjs";
+import { appendEvent, eventDayFiles, fileKey, locked, migrateEvents, readEvents, readJson, readRecords, writeJson } from "../store.mjs";
 import { ignore } from "../../../../shared/ignore.mjs";
 import { buildState, indexed, runDay } from "./common.mjs";
 
@@ -28,6 +28,8 @@ const SINGLE_FILES = {
   "merge-queue": "merge-queue.json",
   version: "state.json",
   "repo-base": "repo-base.json",
+  "decision-seq": "decision-seq.json",
+  retention: "retention.json",
 };
 const KEYED_FILES = {
   implementers: { dir: "implementers", file: (key) => `${fileKey(key)}.json` },
@@ -200,7 +202,42 @@ export function runsStore(dir, { now = () => Date.now(), lockTries = 40 } = {}) 
       return dedupe([...recordsIn(Object.entries(index()).map(([id, d]) => dayFile(d, id))), ...legacyRecords()]);
     },
     migrate,
+    // Removes the day folders left empty by a prune.
+    sweep: () => {
+      for (const d of days()) {
+        try {
+          fs.rmdirSync(path.join(root, d));
+        } catch (e) {
+          ignore("a day folder that still holds records stays", e);
+        }
+      }
+    },
   };
+}
+
+// Deletes the files in dir/logs not written since `ms`; a file that cannot be read is left.
+function pruneLogs(dir, ms) {
+  let n = 0;
+  const walk = (sub) => {
+    for (const e of fs.readdirSync(sub, { withFileTypes: true })) {
+      const f = path.join(sub, e.name);
+      try {
+        if (e.isDirectory()) walk(f);
+        else if (fs.statSync(f).mtimeMs < ms) {
+          fs.rmSync(f, { force: true });
+          n += 1;
+        }
+      } catch (err) {
+        ignore("a log that cannot be read or removed stays", err);
+      }
+    }
+  };
+  try {
+    walk(path.join(dir, "logs"));
+  } catch (e) {
+    ignore("no logs folder", e);
+  }
+  return n;
 }
 
 export function filesState(dir, { store = null, now = () => Date.now(), lockTries = 40 } = {}) {
@@ -230,6 +267,13 @@ export function filesState(dir, { store = null, now = () => Date.now(), lockTrie
     append: (e, at) => JSON.parse(appendEvent(dir, e, at)),
     read: (filter) => readEvents(dir, filter),
     migrate: () => migrateEvents(dir) + runs.migrate(),
+    eventDays: () => eventDayFiles(dir).map((n) => n.slice(0, 10)),
+    prune: ({ first, ms }) => locked(dir, "events.lock", () => {
+      const old = eventDayFiles(dir).filter((n) => n.slice(0, 10) < first);
+      for (const n of old) fs.rmSync(path.join(dir, "events", n), { force: true });
+      runs.sweep();
+      return { events: old.length, logs: pruneLogs(dir, ms) };
+    }, { tries: lockTries }),
   };
   return buildState(prims, { store, now });
 }

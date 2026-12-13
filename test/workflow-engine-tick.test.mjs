@@ -17,6 +17,7 @@ import { archiveAgents } from "../workflow/lib/engine/merge.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import * as signals from "../workflow/lib/engine/signals.mjs";
+import { stateOf } from "../workflow/lib/engine/state/index.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { attentionRuns } from "../workflow/lib/engine/cli.mjs";
@@ -2688,4 +2689,21 @@ test("a Codex decision resumes the same session despite an old bare approval of 
   assert.deepEqual(mem.sent.filter((s) => s.permission).map((s) => [s.permission, s.response.behavior]), [["q", "deny"]]);
   assert.deepEqual(mem.sent.filter((s) => s.text).map((s) => s.agentId), [agent.handle.agentId]);
   assert.match(built.at(-1).job.turn.events[0].text, /Use the combined behavior/);
+});
+
+test("tick: the daily prune runs once per UTC day; a failing prune is recorded, retried next tick, and the tick goes on", async (t) => {
+  const { dir, engine } = setup(t, { issues: [issue(13, ["PendingPick"])] });
+  const real = stateOf(dir);
+  let fail = true;
+  let calls = 0;
+  engine.state = { ...real, prune: (o) => { calls += 1; if (fail) throw new Error("disk full"); return real.prune(o); } };
+  const t1 = await tick(engine);
+  assert.deepEqual(t1.errors.map((e) => e.step), ["retention"]);
+  assert.equal(real.doc("retention").get(null), null, "a failed prune leaves the day unrecorded");
+  fail = false;
+  const t2 = await tick(engine);
+  assert.deepEqual(t2.errors, []);
+  assert.equal(real.doc("retention").get(null).day, new Date(engine.now()).toISOString().slice(0, 10));
+  await tick(engine);
+  assert.equal(calls, 2, "no third prune the same UTC day");
 });

@@ -105,6 +105,7 @@ Every key is optional except `maintainers` and `labels`.
 | `dispatch.backlog.quotaPercent` | `70` | Promote only while every quota window is below this (1–100); keep it under `quota.pausePercent` so work in flight keeps headroom. With `quota.enabled: false` or an unreadable quota, only the cap applies. |
 | `dispatch.backlog.maxPerRun` | `null` | At most this many promotions per `apm-flow pool` round; `null` means `dispatch.maxImplementers`. |
 | `dispatch.backlog.exclude` | `[]` | Label names (from `labels`) whose issues are never auto-picked, e.g. `[Area:Design]`. |
+| `state.keepDays` | `30` | UTC days of events, runs, closed decisions and logs the state directory keeps; the engine prunes older ones once a day ([engine.md](engine.md), Retention). Minimum 1. |
 | `verifier.timeoutMinutes` | `20` | The engine archives a verifier run still live after this long since it started and marks it `lost` ("timed out"), so it is retried within the budget or put to the overseer ([engine.md](engine.md#delivery)). |
 | `schedule.jobs` | `[]` | Any of `dispatch`, `report`, `audit`. `apm-flow schedule install` sets them up, and doctor checks they are installed. |
 | `schedule.intervalMinutes` | `10` | How often scheduled jobs run. With cron it must divide an hour (e.g. 10, 15) or be whole hours dividing a day. |

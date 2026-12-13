@@ -64,7 +64,7 @@ import { settleSignals } from "./signal-expiry.mjs";
 import { failedChecks, isRateLimitError, readSnapshot, snapshotGh } from "./snapshot.mjs";
 import { ciRedEvents, conflictEvents } from "./snapshot-events.mjs";
 import { readQueue } from "./store.mjs";
-import { engineState, stateOf } from "./state/index.mjs";
+import { engineState, retention, stateOf } from "./state/index.mjs";
 
 export const DEFAULT_INTERVAL_SECONDS = 30;
 // The key of a `ready` signal: a PR's job by its PR, an issue's by its issue, so neither collides with the other.
@@ -1060,7 +1060,7 @@ async function tickOnce(engine) {
   };
   const result = { at: new Date(started).toISOString(), hints: (engine.hints || []).length };
   // Every tick folds an event log of the pre-day layout into day files; the first v3 tick upgrades the state directory once (docs/architecture-v3 section 18).
-  if (!engine.dryRun) { await step("migrate-events", () => engineState(engine).events.migrate(), 0); result.upgraded = await step("upgrade", () => upgradeState(engine.dir, { now: started }), null); }
+  if (!engine.dryRun) { await step("migrate-events", () => engineState(engine).events.migrate(), 0); await step("retention", () => retention(engine, started), null); result.upgraded = await step("upgrade", () => upgradeState(engine.dir, { now: started }), null); }
   // Grants past their `until` go like expired runtime entries; so do the detached checkouts of runs that are over (and any no run names, left by a crash).
   await step("prune", async () => [...(engine.store?.pruneGrants?.() ?? []), ...(engine.dryRun || !engine.config?.root ? [] : await pruneCheckouts(engine))], []);
   // 0. Permission requests first: a slow or failing GitHub call never holds a tool call.
