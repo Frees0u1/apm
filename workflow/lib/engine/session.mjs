@@ -1,6 +1,7 @@
 // What `apm-flow overseer start` prints after the claim: everything an overseer session needs on one
 // screen, from files the engine keeps (no GitHub scan when the snapshot covers it), so it returns in seconds.
 // `overseer checkpoint` closes a turn: it fails while a decision request is unanswered.
+import { stateOf } from "./state/index.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { describeEntry } from "../config/runtime.mjs";
 import { describe as describeClaim, readOverseer } from "../overseer.mjs";
@@ -23,7 +24,7 @@ export function overseerStart({ config, dir, store, claim, gh = null, preflight 
   out.push(`overseer ${claim.lock.id} online${claim.resumed ? " (claim refreshed)" : ""}${claim.other ? `; took over from ${describeClaim(claim.other, now)}` : ""}. Refresh with apm-flow overseer claim --id ${claim.lock.id}; release with apm-flow overseer release ${claim.lock.id}.`);
   const v2 = config.v2 || {};
   out.push(`Profile      ${v2.profile?.name ?? "(none)"}${v2.revision ? `, revision ${v2.revision}` : ""} (apm-flow profile ls; switch with apm-flow profile use <name>)`);
-  const runs = listRuns(dir);
+  const runs = listRuns(stateOf(dir));
   out.push(formatEngineStatus(dir, runs, now));
   const lock = readOverseer(dir);
   out.push(`Briefs       ${lock?.paseoAgentId ? `to this session's agent ${String(lock.paseoAgentId).slice(0, 8)}` : lock?.agent ? `to the engine's overseer agent ${String(lock.agent.agentId).slice(0, 8)}` : "to an overseer agent the engine starts at the first decision"}`);
@@ -41,14 +42,14 @@ export function overseerStart({ config, dir, store, claim, gh = null, preflight 
   out.push(section("Rules", activeRules(store).map(describeEntry), "none (apm-flow rules add <text> records one)"));
   const others = entries.filter((e) => ["pause", "hold", "defer", "override"].includes(e.kind));
   if (others.length) out.push(section("Runtime", others.map(describeEntry), ""));
-  out.push(section("Open decisions", openDecisions(dir).map(describeDecision), "none"));
+  out.push(section("Open decisions", openDecisions(stateOf(dir)).map(describeDecision), "none"));
   const live = runs.filter((r) => ACTIVE_STATES.includes(r.state));
   out.push(section("Runs", live.map((r) => formatRun(r, now)), "none running"));
   const attention = attentionRuns(runs);
   if (attention.length) out.push(section("Runs needing attention", attention.map((r) => formatRun(r, now)), ""));
   const snap = readSnapshot(dir);
   if (snap && gh) {
-    const sum = summarize(scan(config, snapshotGh(gh, snap), { withUnanswered: true }), { queue: readMergeQueue(dir), decisions: openDecisions(dir), waits: listWaits(dir) });
+    const sum = summarize(scan(config, snapshotGh(gh, snap), { withUnanswered: true }), { queue: readMergeQueue(dir), decisions: openDecisions(stateOf(dir)), waits: listWaits(dir) });
     out.push(`Summary      from the snapshot ${Math.round(snapshotAge(snap, now) / 1000)}s old\n${formatSummary(sum)}`);
   } else out.push("Summary      no snapshot yet: the engine has not ticked (open the APM board in Paseo; apm-flow status scans GitHub)");
   return out.join("\n\n");
@@ -67,7 +68,7 @@ function providerPauses(store) {
 
 // `apm-flow overseer checkpoint`: { ok, out }. Not ok while a decision request is open.
 export function checkpoint(dir) {
-  const open = openDecisions(dir);
+  const open = openDecisions(stateOf(dir));
   if (!open.length) return { ok: true, out: "checkpoint: no open decision; the engine runs the rest" };
   return { ok: false, out: `checkpoint: ${open.length} decision(s) unanswered; answer each before ending the turn:\n${open.map(describeDecision).join("\n")}` };
 }

@@ -10,6 +10,7 @@
 // (a verifier starts on a head whose checks are green and whose implementer is not mid-turn; a red head stops a live
 // one), and "every PendingReview PR has a verdict for its head or a live verifier run; otherwise the engine queues one"
 // (subject to admit(), like every job).
+import { engineState } from "./state/index.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { pausedWork } from "../config/runtime.mjs";
 import { reviewGate } from "./reviews.mjs";
@@ -29,7 +30,7 @@ import { subscriptionOf } from "./subscription.mjs";
 import { prLink } from "./link.mjs";
 import { readMerges, syncOf } from "./merge.mjs";
 import { latestApproval } from "./merge-queue.mjs";
-import { appendEvent } from "./store.mjs";
+
 import { withEvidence } from "./evidence.mjs";
 
 export const OUTBOX = path.join(".apm", "outbox");
@@ -181,7 +182,7 @@ export async function collect(engine, runs) {
         continue;
       }
       if (r.quotaProbe) clearQuotaRejection(engine.dir, r.quotaProbe, now);
-      transition(engine.dir, r.run, "reported", { result: found.report, quotaProbe: null, delivery: { ...(r.delivery || {}), source, path: source === "outbox" ? outboxReport(r.cwd, r.run) : null, at: at ?? new Date(now).toISOString(), text: found.text, checked } }, now);
+      transition(engineState(engine), r.run, "reported", { result: found.report, quotaProbe: null, delivery: { ...(r.delivery || {}), source, path: source === "outbox" ? outboxReport(r.cwd, r.run) : null, at: at ?? new Date(now).toISOString(), text: found.text, checked } }, now);
       out.push({ run: r.run, to: "reported", source });
       continue;
     }
@@ -195,7 +196,7 @@ export async function collect(engine, runs) {
     }
     if (r.quotaProbe) {
       clearQuotaRejection(engine.dir, r.quotaProbe, now);
-      updateRun(engine.dir, r.run, { quotaProbe: null }, now);
+      updateRun(engineState(engine), r.run, { quotaProbe: null }, now);
     }
     const grace = engine.reportGraceMs ?? (backend.kind === "paseo" ? 30_000 : 0);
     const idleSince = r.delivery?.idleObservedAt ?? r.times?.ended;
@@ -205,7 +206,7 @@ export async function collect(engine, runs) {
     const planProblem = found.plan ?? null;
     if (asks < (engine.reasks ?? 2)) {
       const intent = r.delivery?.askIntent ?? { id: messageId(r.run, `report:${asks + 1}`), at: new Date(now).toISOString(), previousTurn: turn ? turnKey(turn) : null };
-      if (!r.delivery?.askIntent) updateRun(engine.dir, r.run, { delivery: { ...(r.delivery || {}), askIntent: intent } }, now);
+      if (!r.delivery?.askIntent) updateRun(engineState(engine), r.run, { delivery: { ...(r.delivery || {}), askIntent: intent } }, now);
       try {
         await deliverMessage(backend, r.backend, reask(r.run, planProblem, rejected), intent.id, Boolean(r.delivery?.askIntent));
       } catch (error) {
@@ -215,10 +216,10 @@ export async function collect(engine, runs) {
         out.push({ run: r.run, to: "suspended", pool: rejection.pool });
         continue;
       }
-      transition(engine.dir, r.run, "running", { delivery: { ...(r.delivery || {}), asks: asks + 1, lastError, checked, evidence: withEvidence(r, stale ? null : turn, now), askedAt: intent.at, failedTurn: intent.previousTurn, askIntent: null, idleObservedAt: null } }, now);
+      transition(engineState(engine), r.run, "running", { delivery: { ...(r.delivery || {}), asks: asks + 1, lastError, checked, evidence: withEvidence(r, stale ? null : turn, now), askedAt: intent.at, failedTurn: intent.previousTurn, askIntent: null, idleObservedAt: null } }, now);
       out.push({ run: r.run, to: "running", reask: asks + 1 });
     } else {
-      transition(engine.dir, r.run, "no_report", { note: `no report: ${lastError}`, delivery: { ...(r.delivery || {}), checked, lastError, evidence: withEvidence(r, stale ? null : turn, now) } }, now);
+      transition(engineState(engine), r.run, "no_report", { note: `no report: ${lastError}`, delivery: { ...(r.delivery || {}), checked, lastError, evidence: withEvidence(r, stale ? null : turn, now) } }, now);
       out.push({ run: r.run, to: "no_report", checked });
     }
   }
@@ -243,7 +244,7 @@ export async function verifierTimeouts(engine, runs) {
     } catch (e) {
       note += ` (archive failed: ${String(e?.message || e).split("\n")[0]})`;
     }
-    transition(engine.dir, r.run, "lost", { note }, now);
+    transition(engineState(engine), r.run, "lost", { note }, now);
     out.push({ run: r.run, to: "lost", note });
   }
   return out;
@@ -285,14 +286,14 @@ export function heldRun(engine, snap, run, now) {
   if (run.role !== "verifier" && run.role !== "reviewer") return null;
   const held = snap ? startHold(engine, snap, { role: run.role, pr: run.ref?.pr }) : { why: "no GitHub snapshot this tick" };
   if (held && !held.red) {
-    if (run.note !== `waiting: ${held.why}`) updateRun(engine.dir, run.run, { note: `waiting: ${held.why}` }, now);
+    if (run.note !== `waiting: ${held.why}`) updateRun(engineState(engine), run.run, { note: `waiting: ${held.why}` }, now);
     return held;
   }
   const pr = snap?.prs?.find((p) => p.number === run.ref?.pr);
   if (run.role !== "verifier" || !run.targetHead || !pr || pr.headRefOid === run.targetHead) return null;
   const reason = `the PR head moved to ${String(pr.headRefOid).slice(0, 12)} while it waited to start`;
-  transition(engine.dir, run.run, "cancelled", { note: `stopped by the engine: ${reason}`, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
-  appendEvent(engine.dir, { kind: "run.cancel", run: run.run, by: "engine", reason }, now);
+  transition(engineState(engine), run.run, "cancelled", { note: `stopped by the engine: ${reason}`, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
+  engineState(engine).events.append({ kind: "run.cancel", run: run.run, by: "engine", reason }, now);
   return { why: reason, stale: true };
 }
 
@@ -315,8 +316,8 @@ export async function stopRedVerifiers(engine, snap, runs) {
         note += ` (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`;
       }
     }
-    transition(engine.dir, r.run, "cancelled", { note, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
-    appendEvent(engine.dir, { kind: "run.cancel", run: r.run, by: "engine", reason }, now);
+    transition(engineState(engine), r.run, "cancelled", { note, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
+    engineState(engine).events.append({ kind: "run.cancel", run: r.run, by: "engine", reason }, now);
     out.push({ run: r.run, pr: r.ref.pr, reason });
   }
   return out;

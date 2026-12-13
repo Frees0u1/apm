@@ -23,7 +23,7 @@ import { rewindQueuedReviewer, rewindReviewer } from "./reviews.mjs";
 import { listRuns, ownsTarget } from "./runs.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
-import { appendEvent } from "./store.mjs";
+
 import { editQueue } from "./tick.mjs";
 
 // `dir`: the state directory or a state.
@@ -44,7 +44,7 @@ export const pausedEntry = (store, issue) => store?.runtime({ kind: "hold" }).fi
 // the state directory (the event log still takes one).
 export function requestWork(dir, req, now = Date.now()) {
   edit(dir, (all) => [...all.filter((x) => x.issue !== req.issue), { ...req, at: new Date(now).toISOString(), error: null }]);
-  appendEvent(dir, { kind: `work.${req.action}.request`, issue: req.issue, by: req.by, ...(req.reason ? { reason: req.reason } : {}) }, now);
+  stateOf(dir).events.append({ kind: `work.${req.action}.request`, issue: req.issue, by: req.by, ...(req.reason ? { reason: req.reason } : {}) }, now);
 }
 
 // `apm-flow work pause|resume <issue>`: records the request (the engine carries it out) and returns { out }.
@@ -90,7 +90,7 @@ async function holdAndStop(engine, snap, req) {
   const dropped = [];
   editQueue(dir, (q) => q.filter((x) => (mine(x.job) ? !dropped.push(x.job) : true)));
   for (const j of dropped.filter((x) => x.role === "reviewer" && x.pr)) rewindQueuedReviewer(dir, j.pr, j.cause);
-  const runs = listRuns(dir).filter((x) => ownsTarget(x) && mine({ issue: x.ref?.issue, pr: x.ref?.pr }));
+  const runs = listRuns(stateOf(dir)).filter((x) => ownsTarget(x) && mine({ issue: x.ref?.issue, pr: x.ref?.pr }));
   // Marked before the stopped turn is requeued (an issue whose implementer has no binding yet gets one here), so that
   // requeue counts no recovery and the binding takes no slot.
   if (binding || runs.some((x) => x.role === "implementer")) editBinding(dir, req.issue, (b) => Object.assign(b, { paused: { by: req.by, at: entry.at, reason: req.reason } }), now);
@@ -209,7 +209,7 @@ async function close(engine, snap, req, { rateLimited }) {
       if (!/Reference does not exist|Not Found|HTTP 404|HTTP 422/i.test(firstLine(e))) throw e;
     }
   }
-  const spaces = listRuns(dir).filter((x) => x.role === "implementer" && x.ref?.issue === req.issue).map((x) => x.backend?.cwd ?? x.cwd);
+  const spaces = listRuns(stateOf(dir)).filter((x) => x.role === "implementer" && x.ref?.issue === req.issue).map((x) => x.backend?.cwd ?? x.cwd);
   // The worktree goes before the binding that names it: a removal that fails leaves the path for the retry.
   removeWorktree(config.root, [binding?.worktree, ...spaces]);
   try {
@@ -237,7 +237,7 @@ export async function workStep(engine, snap, { rateLimited = false } = {}) {
       const done = await act(engine, snap, req, { rateLimited });
       if (done) {
         edit(engineState(engine), (all) => all.filter((x) => x.issue !== req.issue || x.at !== req.at));
-        appendEvent(engine.dir, { kind: `work.${req.action}`, issue: req.issue, by: req.by }, engine.now());
+        engineState(engine).events.append({ kind: `work.${req.action}`, issue: req.issue, by: req.by }, engine.now());
       }
       out.push({ issue: req.issue, action: req.action, done });
     } catch (e) {

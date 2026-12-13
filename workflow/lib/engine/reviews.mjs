@@ -12,6 +12,7 @@
 // State: reviews/pr-<n>.json
 //   { v: 1, pr, issue, h0, at, planned, why, sent, released: { by, at } | null,
 //     slots: [{ i, focus, paths, status: pending|queued|running|returned|missing|skipped, attempts, budget?, providers: [], run, findings, summary, by }] }
+import { engineState, stateOf } from "./state/index.mjs";
 import fs from "node:fs";
 import { ignore } from "../../../shared/ignore.mjs";
 import path from "node:path";
@@ -23,7 +24,7 @@ import { approvalOf } from "./merge.mjs";
 import { hasHandle, listRuns, transition } from "./runs.mjs";
 import { evidenceText } from "./evidence.mjs";
 import { clearStall, recordStall } from "./stalls.mjs";
-import { appendEvent, queuedRefusal, readJson, readRecords, writeJson } from "./store.mjs";
+import { queuedRefusal, readJson, readRecords, writeJson } from "./store.mjs";
 
 export const REVIEWS = "reviews";
 // One attempt: a reviewer that fails is missing at once (a stall); another attempt is the maintainer's `retry`.
@@ -186,17 +187,17 @@ async function cancelRun(engine, run, why) {
     }
   }
   try {
-    transition(engine.dir, run.run, "cancelled", { note: `stopped by the engine: ${why}`, routed: { at: new Date(engine.now()).toISOString(), next: "none", by: "engine" } }, engine.now());
+    transition(engineState(engine), run.run, "cancelled", { note: `stopped by the engine: ${why}`, routed: { at: new Date(engine.now()).toISOString(), next: "none", by: "engine" } }, engine.now());
   } catch {
     return; // already ended meanwhile
   }
-  appendEvent(engine.dir, { kind: "run.cancel", run: run.run, by: "engine", reason: why }, engine.now());
+  engineState(engine).events.append({ kind: "run.cancel", run: run.run, by: "engine", reason: why }, engine.now());
 }
 
 // One pass over the open agent PRs: start the planned reviewers on a new PR, follow their runs, retry or give up on a
 // failed one, release the gate on a maintainer approval, and send the findings once all are in. Returns
 // { jobs, sent: [pr], stalled: [pr], released: [pr] }.
-export async function reviewStep(engine, snap, runs = listRuns(engine.dir)) {
+export async function reviewStep(engine, snap, runs = listRuns(engineState(engine))) {
   const out = { jobs: [], sent: [], stalled: [], released: [] };
   if (!snap || engine.dryRun) return out;
   const { config, dir } = engine;
@@ -213,7 +214,7 @@ export async function reviewStep(engine, snap, runs = listRuns(engine.dir)) {
         v: 1, pr: pr.number, issue, h0: pr.headRefOid, at: new Date(now).toISOString(), planned: planned.reviewers.length, why: planned.why, sent: planned.reviewers.length === 0, released: null,
         slots: planned.reviewers.map((r, i) => ({ i, focus: r.focus, paths: r.paths, status: "pending", attempts: 0, providers: [], run: null, findings: [], summary: null, by: null })),
       });
-      appendEvent(dir, { kind: "review.planned", pr: pr.number, issue, head: rec.h0, reviewers: rec.planned }, now);
+      stateOf(dir).events.append({ kind: "review.planned", pr: pr.number, issue, head: rec.h0, reviewers: rec.planned }, now);
     }
     if (!rec.planned) continue;
     let changed = false;
@@ -275,7 +276,7 @@ export async function reviewStep(engine, snap, runs = listRuns(engine.dir)) {
       out.jobs = out.jobs.filter((j) => j.pr !== rec.pr);
       rec.released = { by: approval.by, at: approval.at, head: approval.sha };
       clearStall(dir, stallKeyOf(rec.pr), now, `skipped by ${approval.by}`);
-      appendEvent(dir, { kind: "review.released", pr: rec.pr, by: approval.by, skipped: open.length }, now);
+      stateOf(dir).events.append({ kind: "review.released", pr: rec.pr, by: approval.by, skipped: open.length }, now);
       out.released.push(rec.pr);
       changed = true;
     }
@@ -284,7 +285,7 @@ export async function reviewStep(engine, snap, runs = listRuns(engine.dir)) {
       if (findings(rec).length) postEvent(dir, rec.issue, { key: `review:pr-${rec.pr}`, kind: "review-fix", head: null, source: "reviewer", pr: rec.pr, text: findingsText(rec) }, now);
       rec.sent = true;
       changed = true;
-      appendEvent(dir, { kind: "review.sent", pr: rec.pr, findings: findings(rec).length }, now);
+      stateOf(dir).events.append({ kind: "review.sent", pr: rec.pr, findings: findings(rec).length }, now);
       out.sent.push(rec.pr);
     }
     if (changed) writeReview(dir, rec);

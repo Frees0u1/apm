@@ -8,7 +8,7 @@ import { isPinned, newestFirst, pendingPermissions, slimRun } from "./panel.mjs"
 import { listRuns, readRun, RUN_STATES } from "./runs.mjs";
 import * as signals from "./signals.mjs";
 import { stateOf } from "./state/index.mjs";
-import { readEvents } from "./store.mjs";
+
 
 export const ENGINE_READS = ["status", "runs", "asks", "run", "signals"];
 const ENDED = ["recorded", "cancelled", "failed"];
@@ -18,7 +18,7 @@ const fail = (message, usage = false) => Object.assign(new Error(message), { usa
 // `decide show <id>`: one decision, open or answered.
 export function showDecision(dir, id, asJson) {
   if (!id) throw fail("<id> is required", true);
-  const d = decisions.readDecision(dir, id);
+  const d = decisions.readDecision(stateOf(dir), id);
   if (!d) throw fail(`no decision ${id}`);
   return { out: asJson ? json(d) : formatDecision(d) };
 }
@@ -48,26 +48,26 @@ export function engineRead(sub, dir, { flag, option, positional }, usageLine) {
     const bad = states?.filter((s) => !RUN_STATES.includes(s)) ?? [];
     if (bad.length || (states && !states.length)) throw fail(`unknown run state ${bad.join(", ") || "(none given)"}; valid: ${RUN_STATES.join(", ")}`);
     // --rows pages the whole registry: it ignores --all and --state.
-    if (flag("--rows")) return { out: json(runRows(listRuns(dir), { since: option("--since", null), before: option("--before", null), limit: option("--limit", null), now: Date.now() })) };
-    const runs = listRuns(dir).filter((r) => states ? states.includes(r.state) : flag("--all") || !ENDED.includes(r.state) || attentionRuns([r]).length);
+    if (flag("--rows")) return { out: json(runRows(listRuns(stateOf(dir)), { since: option("--since", null), before: option("--before", null), limit: option("--limit", null), now: Date.now() })) };
+    const runs = listRuns(stateOf(dir)).filter((r) => states ? states.includes(r.state) : flag("--all") || !ENDED.includes(r.state) || attentionRuns([r]).length);
     return { out: flag("--json") ? json(runs) : runs.length ? runs.map((r) => formatRun(r)).join("\n") : "no runs" };
   }
   if (sub === "asks") {
-    const asks = pendingPermissions(listRuns(dir), readOverseer(dir)).sort((a, b) => String(b.at ?? "").localeCompare(String(a.at ?? "")));
+    const asks = pendingPermissions(listRuns(stateOf(dir)), readOverseer(dir)).sort((a, b) => String(b.at ?? "").localeCompare(String(a.at ?? "")));
     return { out: flag("--json") ? json(asks) : formatAsks(asks) };
   }
   if (sub === "run") {
     const id = positional(2)[0];
-    const r = id ? readRun(dir, id) : null;
+    const r = id ? readRun(stateOf(dir), id) : null;
     if (!r) throw fail(id ? `no run ${id}` : usageLine, !id);
-    const events = readEvents(dir, { run: id });
+    const events = stateOf(dir).events.read({ run: id });
     if (flag("--json")) return { out: json({ run: r, events }) };
     return { out: `${formatRun(r)}\n${events.map((e) => `  ${e.at} ${e.kind}${e.to ? ` ${e.from ?? "-"} -> ${e.to}` : ""}${e.note ? ` (${e.note})` : ""}${e.by ? ` by ${e.by}` : ""}`).join("\n")}` };
   }
   if (sub === "signals") {
-    const sigs = flag("--all") ? signals.allSignals(dir) : signals.pendingSignals(dir);
+    const sigs = flag("--all") ? signals.allSignals(stateOf(dir)) : signals.pendingSignals(stateOf(dir));
     return { out: flag("--json") ? json(sigs) : sigs.length ? sigs.map((x) => `${x.key}  ${x.text}${x.ack ? ` (acked by ${x.ack.by ?? "-"})` : ""}`).join("\n") : "no pending signals" };
   }
-  const runs = listRuns(dir);
-  return { out: flag("--json") ? json({ health: stateOf(dir).health.get(), runs: runs.length, attention: attentionRuns(runs), signals: signals.pendingSignals(dir).length, decisions: decisions.openDecisions(dir) }) : formatEngineStatus(dir, runs) };
+  const runs = listRuns(stateOf(dir));
+  return { out: flag("--json") ? json({ health: stateOf(dir).health.get(), runs: runs.length, attention: attentionRuns(runs), signals: signals.pendingSignals(stateOf(dir)).length, decisions: decisions.openDecisions(stateOf(dir)) }) : formatEngineStatus(dir, runs) };
 }

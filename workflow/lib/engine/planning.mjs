@@ -10,6 +10,7 @@
 // jobs as there are free planner slots are added per tick, so the queue never fills with the whole Backlog. A planner
 // run admitted after the issue's last relevant change covers it: its report (or its failure, which routing turns into
 // a decision) is awaited instead of starting another planner.
+import { engineState } from "./state/index.mjs";
 import { conditionMet } from "../config/runtime.mjs";
 import { backlogCandidates, hasManualLabel, issueFromBranch, pickIssue, STATES, typeOf } from "../protocol.mjs";
 import { issueSize, planState, sizeLabel, sizesOf } from "../plan.mjs";
@@ -20,7 +21,7 @@ import { activeByRole, listRuns } from "./runs.mjs";
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
 // The planner jobs for this tick: [{ role: "planner", issue, phase: "plan", cause }].
-export function planJobs(engine, snap, runsList = listRuns(engine.dir), queued = []) {
+export function planJobs(engine, snap, runsList = listRuns(engineState(engine)), queued = []) {
   if (!snap || engine.dryRun) return [];
   const config = engine.config;
   const gates = runtimeGates(engine.store ?? null);

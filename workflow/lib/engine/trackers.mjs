@@ -1,8 +1,9 @@
 // The trackers of a merged or closed child (spec: workflow/spec/merge.md section 3; engine.md, the trackers step).
+import { engineState } from "./state/index.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { hasManualLabel, marker, STATES } from "../protocol.mjs";
 import { filedChildren } from "./publisher.mjs";
-import { appendEvent } from "./store.mjs";
+
 
 // The tracker a merged child belongs to (its `Part of #<parent>` line), closed once every child the engine filed in
 // its `## Children` list is closed: the boxes ticked, a comment, the state cleared. GitHub does not close a parent
@@ -93,7 +94,7 @@ export function trackerSweep(engine, snap) {
       for (const n of [t.number, ...closeFinishedTracker(gh, t.number, { body: t.body, isClosed })]) {
         live.set(n, true);
         out.push(n);
-        appendEvent(engine.dir, { kind: "tracker.closed", issue: n }, engine.now());
+        engineState(engine).events.append({ kind: "tracker.closed", issue: n }, engine.now());
       }
     } catch (e) {
       ignore("a tracker that cannot be finished is tried again by the next tick", e);

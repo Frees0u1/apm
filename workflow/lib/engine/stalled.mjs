@@ -11,6 +11,7 @@
 // One decision per stall (its key names the stall and when it was recorded); a stall that is lifted or whose work closed
 // dismisses its open decision. Each decision states the original model, the proposed one, quota now and what every
 // option does. A run that stalled gets a note pointing at the decision, nothing more.
+import { engineState, stateOf } from "./state/index.mjs";
 import { roleProviders } from "../providers.mjs";
 import { blockedStep } from "./blocked.mjs";
 import { allDecisions, dismissDecisions, markApplied, overseerModeOf, reopenDecision, requestDecision } from "./decisions.mjs";
@@ -70,8 +71,8 @@ export function openStallDecisions(engine, snap = null, now = engine.now()) {
   }
   const stalls = readStalls(dir);
   const live = new Set(stalls.map(stallDecisionKey));
-  dismissDecisions(dir, (d) => d.key?.startsWith("stall:") && !live.has(d.key), "the stall was lifted", now);
-  const known = new Set(allDecisions(dir).map((d) => d.key));
+  dismissDecisions(stateOf(dir), (d) => d.key?.startsWith("stall:") && !live.has(d.key), "the stall was lifted", now);
+  const known = new Set(allDecisions(stateOf(dir)).map((d) => d.key));
   const opened = [];
   for (const s of stalls) {
     const key = stallDecisionKey(s);
@@ -79,7 +80,7 @@ export function openStallDecisions(engine, snap = null, now = engine.now()) {
     const d = s.ask === "implementer-handoff" ? handoffDecision(engine, s, now) : stalledDecision(engine, s, now);
     if (!d) continue;
     opened.push(d.id);
-    if (s.run && readRun(dir, s.run)) updateRun(dir, s.run, { note: `stalled: decision ${d.id}` }, now);
+    if (s.run && readRun(stateOf(dir), s.run)) updateRun(stateOf(dir), s.run, { note: `stalled: decision ${d.id}` }, now);
   }
   // Last, so a stall, a run or a decision opened this tick already explains its issue's Blocked.
   opened.push(...blockedStep(engine, snap, now));
@@ -109,7 +110,7 @@ function stallOptions(engine, s, original) {
 // What the stall's run left behind: its report summary, the last error it hit, its id and the report's comment.
 // Null when the stall names no run, or the run is gone.
 function failureOf(engine, s) {
-  const r = s.run ? readRun(engine.dir, s.run) : null;
+  const r = s.run ? readRun(engineState(engine), s.run) : null;
   if (!r) return null;
   const d = r.delivery ?? {};
   const error = [...(d.evidence ?? [])].reverse().find((e) => e?.error)?.error ?? d.backendError ?? null;
@@ -119,7 +120,7 @@ function failureOf(engine, s) {
 function stalledDecision(engine, s, now) {
   const original = modelOf(s.provider, s.model);
   const proposed = s.kind === "merge" ? null : s.kind === "implementer" ? original : "the profile's choice when the run starts";
-  return requestDecision(engine.dir, {
+  return requestDecision(engineState(engine), {
     kind: "stalled", key: stallDecisionKey(s), target: targetOf(s), ref: refOf(s), run: s.run ?? null,
     question: `${where(s)} stalled: ${s.reason}.`,
     facts: { original, proposed, quota: s.provider ? quotaNow(engine, [s.provider], now) : "not involved", failure: failureOf(engine, s) },
@@ -139,7 +140,7 @@ export function handoffDecision(engine, s, now = engine.now()) {
     id: `model-${n + 1}`, label: `Move #${s.issue} to ${t}`,
     effect: `#${s.issue} is pinned to ${t}; its next turn goes to a session on ${t} that carries the old conversation where the backend can fork it, else reads the issue's state on GitHub`,
   }));
-  return requestDecision(engine.dir, {
+  return requestDecision(engineState(engine), {
     kind: "implementer-handoff", key: stallDecisionKey(s), target: `issue-${s.issue}`, ref: { issue: s.issue, pr: s.pr ?? b?.pr ?? null }, run: s.run ?? null,
     maintainerOnly: true,
     question: `#${s.issue} is pinned to ${original ?? pinned}, and ${s.reason}.`,
@@ -157,14 +158,14 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
   const dir = engine.dir;
   // An agent's answer recorded before the overseer was switched to recommend or off is void: the maintainer decides.
   if (d.answer.fromAgent === true && overseerModeOf(engine.config) !== "on") {
-    reopenDecision(dir, d.id, `overseer.mode is ${overseerModeOf(engine.config)}`, now);
+    reopenDecision(stateOf(dir), d.id, `overseer.mode is ${overseerModeOf(engine.config)}`, now);
     return [];
   }
   const opt = d.answer.option.toLowerCase();
   const by = d.answer.by || "maintainer";
   const stall = readStalls(dir).find((s) => s.key === d.context?.stall && s.at === d.context?.at) ?? null;
   const done = (what, jobs = []) => {
-    markApplied(dir, d.id, what, now);
+    markApplied(stateOf(dir), d.id, what, now);
     return jobs;
   };
   if (d.kind === "implementer-handoff") {
