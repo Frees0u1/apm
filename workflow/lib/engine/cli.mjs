@@ -27,7 +27,7 @@ export function cliEngine(config, gh, dir, { store = null, refresh = true, snaps
   const identity = readIdentity ?? (config.identity === "app" ? "app" : "user");
   return {
     dir, config, store, repo, now, gh,
-    // The storage interface (state/): nothing on the engine path calls it yet.
+    // The storage interface (state/): the engine's queue, tick lease, health, snapshot, quota rejections and cleanup record go through it.
     state: filesState(dir, { store, now }),
     backends,
     launcher: backend ? createLauncher(config, dir, { backend: backend.kind, ...launcherDeps }) : null,
