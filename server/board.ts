@@ -302,10 +302,10 @@ export async function approvePr(repo: string, number: number, headSha: string): 
 export async function requestChangesPr(repo: string, number: number, headSha: string, body: string): Promise<void> {
   await checkRepo(repo);
   const [pr, me] = await Promise.all([
-    ghJson<{ head: { sha: string }; user: { login: string } }>(["api", `repos/${repo}/pulls/${number}`]),
+    ghJson<{ head: { sha: string }; user: { login: string }; state: string }>(["api", `repos/${repo}/pulls/${number}`]),
     whoami(),
   ]);
-  const refused = requestChangesRefusal({ author: pr.user.login, me, head: pr.head.sha }, headSha, body);
+  const refused = requestChangesRefusal({ number, state: pr.state, author: pr.user.login, me, head: pr.head.sha }, headSha, body);
   if (refused) throw new Error(refused);
   await gh(["api", "-X", "POST", `repos/${repo}/pulls/${number}/reviews`, "--input", "-"], requestChangesPayload(pr.head.sha, body));
 }

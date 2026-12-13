@@ -14,7 +14,7 @@ import {
   repoFormats, repoWorkflows, requestProviders, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, workPause, workResume, webhookDirty, webhookNewSecret, webhookScopes, webhookSetupCommand, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type Settings, type StatsWindow,
 } from "../shared/contracts";
 import { APPLIED_TTL_MS, applied, prActKey, type IssueList, type PrAct, type PrList } from "./applied";
-import { isStale, usePrAct } from "./usePrAct";
+import { clearActErrors, isStale, usePrAct } from "./usePrAct";
 import { type AlreadyRunningTarget } from "./startWorkFlow";
 import { AlreadyRunningDialog } from "./AlreadyRunningDialog";
 import { Draggable, DropZone } from "./dnd";
@@ -1120,7 +1120,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
     // The sheet closed on the click, so these run on the mutation after this component is gone: the toast is the result.
     // A revise keeps its sheet open and shows the sent message and a refusal in the footer instead.
     onSuccess: (_, { kind }) => {
-      if (kind === "revise") return;
+      if (kind === "revise") { setText(""); return; } // the text stays until it is sent: a refused Send reopens the box with it
       const text =kind === "accept" ? `Accepted #${pr.number}, now ready for review` : kind === "own" ? `Commented ${selfApprove} on #${pr.number}` : `Approved #${pr.number}`;
       toast.show(text, { variant: "success" });
     },
@@ -1154,7 +1154,9 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   }, [confirming, confirm.warning, pending]);
   const stale = failed && isStale(failed.error);
   // The message of the newest Revise, shown once in the footer while it is sent and after (not on a refusal: the error shows).
-  const sent = last?.variables?.kind === "revise" && last.variables.headSha === pr.headSha && last.status !== "error" ?last.variables.body ?? null : null;
+  // The message box shows only where Revise is offered: a PR that left To review while it was open closes it.
+  const boxOpen = writing && canAct && !pending;
+  const sent =last?.variables?.kind === "revise" && last.variables.headSha === pr.headSha && last.status !== "error" ?last.variables.body ?? null : null;
   const verb = design ? "Accept" : "Approve";
   // The state pill is left out where the section already says it: PendingReview or PendingDesign in To review, and
   // Merging. A PR in To review on a passing verdict while still labeled Working shows that label, and a PR in
@@ -1178,7 +1180,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
     <>
       {failed ? <InlineError text={stale ? (failed.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(failed.error)} onRetry={stale ? undefined : () => { mut.mutate(failed.variables); if (failed.variables.kind !== "revise") onClose(); }} /> : null}
       {sent ? <Text accessibilityLabel="Sent message" style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{sent}</Text> : null}
-      {writing && !pending ? <Multiline label="Message" hideLabel autoFocus onChange={setText} /> : null}
+      {boxOpen ? <Multiline label="Message" hideLabel autoFocus initial={text} onChange={setText} /> : null}
       {notice.mounted && confirm.warning ? (
         <Animated.View accessibilityRole="alert" style={[notice.style, { backgroundColor: c.surface2, borderWidth: 1, borderColor: c.statusWarning, borderRadius: radius.control, paddingHorizontal: 10, paddingVertical: 8, gap: 4 }]}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -1192,26 +1194,26 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
         </Animated.View>
       ) : null}
       <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: space[2] }}>
-        {writing && !pending ? (
+        {boxOpen ? (
           <>
             <Btn kind="quiet" label="Cancel" a11y="Cancel revise" onPress={() => { setWriting(false); setText(""); }} />
             <Btn kind="primary" label="Send" a11y={`Send changes requested on PR #${pr.number}`} disabled={!text.trim()}
               onPress={() => { setWriting(false); mut.mutate({ kind: "revise", headSha: sha, body: text.trim() }); }} />
           </>
         ) : null}
-        {writing && !pending ? null : pending || confirming ? null : (
+        {boxOpen ? null : pending || confirming ? null : (
           <Btn kind="quiet" icon="Hand" disabled={manualMut.isPending}
             label={manualMut.isPending ? "Saving…" : pr.manual ? "Hand back to APM" : "Take over manually"}
             a11y={pr.manual ? `Hand PR #${pr.number} back to APM` : `Take over PR #${pr.number} manually`}
             onPress={() => manualMut.mutate(!pr.manual)} />
         )}
-        {writing && !pending ? null : pending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirmSha(null)} />
+        {boxOpen ? null : pending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirmSha(null)} />
           : <Btn kind="secondary" icon="ExternalLink" label="Open on GitHub" a11y={`Open PR #${pr.number} on GitHub`} onPress={() => open(pr.url)} />}
-        {canAct && !confirming && !writing && !own ? (
+        {canAct && !pending && !confirming && !writing && !own ? (
           <Btn kind="secondary" icon="MessageSquare" label="Revise" a11y={`Request changes on PR #${pr.number}`}
-            onPress={() => { clearActErrors(qc, actKey); setText(""); setWriting(true); }} />
+            onPress={() => { clearActErrors(qc, actKey); setWriting(true); }} />
         ) : null}
-        {canAct && !(writing && !pending) ? (
+        {canAct && !boxOpen ? (
           <Btn kind={confirming || pending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || pending ? undefined : "Check"} disabled={pending}
             a11y={confirming ? confirm.confirmA11y : design ? `Accept design PR #${pr.number}` : `Approve PR #${pr.number}`}
             label={pending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…", revise: "Sending…" }[last!.variables!.kind]
@@ -1261,12 +1263,6 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
     </Sheet>
   );
 }
-
-// A new confirmation starts clean: drop the earlier failed action of this PR from the mutation cache.
-const clearActErrors = (qc: QueryClient, key: readonly unknown[]) => {
-  const cache = qc.getMutationCache();
-  for (const m of cache.findAll({ mutationKey: key })) if (m.state.status === "error") cache.remove(m);
-};
 
 const CHECKS: Record<Pr["checks"], { icon: string; color: "statusSuccess" | "statusDanger" | "statusWarning"; text: string } | null> = {
   pass: { icon: "CircleCheck", color: "statusSuccess", text: "Checks passed" },

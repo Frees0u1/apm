@@ -1,7 +1,13 @@
-import { useMutationState } from "@tanstack/react-query";
+import { type QueryClient, useMutationState } from "@tanstack/react-query";
 import { STALE_DESIGN, STALE_HEAD, type Pr } from "../shared/contracts";
 import { prActKey, type PrAct } from "./applied";
 import { msg } from "./kit";
+
+// A new confirmation starts clean: drop the earlier failed action of this PR from the mutation cache.
+export const clearActErrors = (qc: QueryClient, key: readonly unknown[]) => {
+  const cache = qc.getMutationCache();
+  for (const m of cache.findAll({ mutationKey: key })) if (m.state.status === "error") cache.remove(m);
+};
 
 export const isStale = (e: unknown) => msg(e).includes(STALE_HEAD) || msg(e).includes(STALE_DESIGN);
 

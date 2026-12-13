@@ -261,9 +261,11 @@ export function acceptRefusal(
 }
 
 // Request changes is pinned to the head the user saw, like Approve: refuse a blank message, your own PR and a moved head.
-// A merged or closed PR is left to GitHub, whose message reaches the user (ghErrorText).
-export function requestChangesRefusal(pr: { author: string; me: string; head: string }, headSha: string, body: string): string | null {
+// A merged or closed PR is refused here too, so a review never lands on it and reads as revise feedback; a refusal
+// by GitHub itself still reaches the user through ghErrorText.
+export function requestChangesRefusal(pr: { number: number; state: string; author: string; me: string; head: string }, headSha: string, body: string): string | null {
   if (!body.trim()) return "Write what to change.";
+  if (pr.state.toLowerCase() !== "open") return `#${pr.number} is no longer open.`;
   if (pr.author.toLowerCase() === pr.me.toLowerCase()) return "You can't request changes on your own pull request.";
   if (pr.head !== headSha) return STALE_HEAD;
   return null;

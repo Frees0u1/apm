@@ -367,7 +367,8 @@ test("own PR self-approve: my newest exact command comment must be newer than th
 });
 
 test("Revise: a Request changes review on the head seen; blank text, your own PR and a moved head are refused", () => {
-  const pr = { author: "Dev", me: "me", head: "abc" };
+  const pr = { number: 7, state: "open", author: "Dev", me: "me", head: "abc" };
+  assert.equal(requestChangesRefusal({ ...pr, state: "closed" }, "abc", "x"), "#7 is no longer open."); // merged or closed
   assert.equal(requestChangesRefusal(pr, "abc", "Rename the flag"), null);
   assert.equal(requestChangesRefusal(pr, "abc", "  \n "), "Write what to change.");
   assert.equal(requestChangesRefusal({ ...pr, author: "ME" }, "abc", "x"), "You can't request changes on your own pull request.");
