@@ -11,6 +11,7 @@ import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import { briefOverseer, overseerBrief } from "../workflow/lib/engine/overseer.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { applyDecision } from "../workflow/lib/engine/stalled.mjs";
+import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { engineHeader } from "../shared/panel.ts";
 import { editOverseer, readOverseer } from "../workflow/lib/overseer.mjs";
 import { needsUser, summarize } from "../workflow/lib/status.mjs";
@@ -59,7 +60,7 @@ test("off: the engine's agent is archived once; a claim's agent never", async (t
   assert.equal(mem.calls.filter((c) => c[0] === "archive").length, 1);
   assert.deepEqual(await briefOverseer(engine), { off: true });
   assert.equal(mem.calls.filter((c) => c[0] === "archive").length, 1, "archived once");
-  const events = fs.readFileSync(path.join(dir, "events.jsonl"), "utf8");
+  const events = JSON.stringify(readEvents(dir));
   assert.match(events, /overseer\.off/);
 
   // A claiming session's agent is the maintainer's chat.

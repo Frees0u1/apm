@@ -259,14 +259,13 @@ test("state/files: a decision the existing module opened is the one open() retur
   assert.equal(s.decisions.get(decision.id).answer.option, "A");
 });
 
-test("state/files: the event log rotates once it is past its size, and since() reads the newest generation", (t) => {
+test("state/files: events land in a file per UTC day and nothing rotates", (t) => {
   const dir = tmp(t);
-  const s = filesState(dir, { eventsMaxBytes: 200 });
-  for (let i = 0; i < 12; i++) s.events.append({ kind: "run", run: `r${i}`, pad: "x".repeat(40) }, T0 + i * 1000);
-  assert.ok(fs.existsSync(path.join(dir, "events.1.jsonl")));
-  const seen = s.events.since(0).map((e) => e.run);
-  assert.equal(seen.at(-1), "r11");
-  assert.ok(seen.length < 12 && seen.length > 0);
+  const s = filesState(dir);
+  for (let i = 0; i < 12; i++) s.events.append({ kind: "run", run: `r${i}`, pad: "x".repeat(40) }, T0 + i * 86_400_000);
+  assert.equal(fs.readdirSync(path.join(dir, "events")).length, 12);
+  assert.ok(!fs.existsSync(path.join(dir, "events.jsonl")) && !fs.existsSync(path.join(dir, "events.1.jsonl")));
+  assert.equal(s.events.since(0).length, 12);
 });
 
 test("state/memory: events do not rotate", () => {

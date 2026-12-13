@@ -25,7 +25,7 @@ export function repoConfigDir(slug, env = process.env) {
   return path.join(configHome(env), "repos", owner, name);
 }
 
-// The state directory (operational data, events.jsonl), as workflow/lib/state.mjs computes it.
+// The state directory (operational data, the event log), as workflow/lib/state.mjs computes it.
 export function stateDirOf(slug, env = process.env) {
   const base = env.XDG_STATE_HOME || path.join(env.HOME || os.homedir(), ".local", "state");
   return path.join(base, "apm", String(slug).replace("/", "-"));

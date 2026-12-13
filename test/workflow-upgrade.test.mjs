@@ -11,7 +11,7 @@ import { upgradeProfiles } from "../workflow/lib/config/upgrade.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import { readBinding } from "../workflow/lib/engine/implementers.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
-import { appendEvent, readJson, writeJson } from "../workflow/lib/engine/store.mjs";
+import { appendEvent, readEvents, readJson, writeJson } from "../workflow/lib/engine/store.mjs";
 import { upgradeState } from "../workflow/lib/engine/upgrade.mjs";
 import { computeWatch } from "../workflow/lib/engine/watch.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
@@ -68,7 +68,7 @@ test("loading the config removes the keys v3 dropped from the local profiles, wi
   ]);
   assert.deepEqual(store.grants({ includeExpired: true }).map((g) => g.id), ["grant-b"]);
   assert.ok(fs.readdirSync(store.profilesDir).some((f) => f.startsWith("old.yml.bak-")), "a backup stays next to the profile");
-  const events = fs.readFileSync(store.eventsFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  const events = readEvents(store.stateDir);
   assert.equal(events.filter((e) => e.type === "profile.upgrade").length, 2);
 
   // Idempotent: a clean profile is left alone.

@@ -2,7 +2,7 @@
 // one directory. This is the only code in state/ that knows a path, a file name or a lock name.
 import fs from "node:fs";
 import path from "node:path";
-import { appendEvent, fileKey, locked, readEvents, readJson, readRecords, writeJson } from "../store.mjs";
+import { appendEvent, fileKey, locked, migrateEvents, readEvents, readJson, readRecords, writeJson } from "../store.mjs";
 import { buildState } from "./common.mjs";
 
 // The file names are literals (the same as store.mjs's constants) so store.mjs can import state/ without an import cycle
@@ -34,7 +34,7 @@ const KEYED_FILES = {
 };
 const FILE_KEYED = { runs: true, signals: true, decisions: true };
 
-export function filesState(dir, { store = null, now = () => Date.now(), eventsMaxBytes, lockTries = 40 } = {}) {
+export function filesState(dir, { store = null, now = () => Date.now(), lockTries = 40 } = {}) {
   const fileOf = (space, key) => {
     if (SINGLE_FILES[space]) return path.join(dir, SINGLE_FILES[space]);
     if (KEYED_FILES[space]) return path.join(dir, KEYED_FILES[space].dir, KEYED_FILES[space].file(key));
@@ -54,8 +54,9 @@ export function filesState(dir, { store = null, now = () => Date.now(), eventsMa
     all: (space) => readRecords(dir, subdir(space)),
     place: (name) => path.join(dir, name),
     named: (name, fn) => locked(dir, `${name}.lock`, fn, { tries: lockTries }),
-    append: (e, at) => JSON.parse(appendEvent(dir, e, at, eventsMaxBytes ? { maxBytes: eventsMaxBytes } : undefined)),
+    append: (e, at) => JSON.parse(appendEvent(dir, e, at)),
     read: (filter) => readEvents(dir, filter),
+    migrate: () => migrateEvents(dir),
   };
   return buildState(prims, { store, now });
 }
