@@ -3,13 +3,14 @@
 // or PR is cancelled and its agent archived, the issue's implementer binding is retired, an open PR is closed with a
 // comment (its branch is kept, so the work can be read or reopened later), and an open issue goes back to Triage with a
 // comment saying who gave it up and why. A step that fails stays pending and is tried again next tick.
+import { engineState, stateOf } from "./state/index.mjs";
 import path from "node:path";
 import { issueFromBranch, marker, STATES } from "../protocol.mjs";
 import { cancelRun } from "./control.mjs";
 import { mergerOf, retireBinding } from "./merge.mjs";
 import { listRuns, ownsTarget } from "./runs.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
-import { appendEvent, locked, readJson, writeJson } from "./store.mjs";
+import { locked, readJson, writeJson } from "./store.mjs";
 
 export const DROPS = "drops.json";
 const MUTEX = "drops.lock";
@@ -26,7 +27,7 @@ const edit = (dir, fn) => locked(dir, MUTEX, () => {
 export function requestDrop(dir, drop, now = Date.now()) {
   const same = (x) => (x.issue ?? null) === (drop.issue ?? null) && (x.pr ?? null) === (drop.pr ?? null);
   edit(dir, (all) => [...all.filter((x) => !same(x)), { ...drop, issue: drop.issue ?? null, pr: drop.pr ?? null, at: new Date(now).toISOString(), error: null }]);
-  appendEvent(dir, { kind: "drop.request", issue: drop.issue ?? null, pr: drop.pr ?? null, by: drop.by, decision: drop.decision ?? null }, now);
+  stateOf(dir).events.append({ kind: "drop.request", issue: drop.issue ?? null, pr: drop.pr ?? null, by: drop.by, decision: drop.decision ?? null }, now);
 }
 
 const why = (d) => `${d.by} gave this up${d.decision ? ` (APM decision ${d.decision})` : ""}${d.reason ? `: ${d.reason}` : ""}.`;
@@ -40,7 +41,7 @@ export async function dropStep(engine, snap) {
     // An issue's open PR, when the decision did not name one: the PR on the issue's branch.
     const d = { ...pending, pr: pending.pr ?? (pending.issue && snap?.prs.find((p) => engine.config?.branchPrefix && issueFromBranch(engine.config.branchPrefix, p.headRefName ?? "") === pending.issue)?.number) ?? null };
     try {
-      for (const r of listRuns(engine.dir).filter((x) => ownsTarget(x) && ((d.issue && x.ref?.issue === d.issue) || (d.pr && x.ref?.pr === d.pr)))) {
+      for (const r of listRuns(engineState(engine)).filter((x) => ownsTarget(x) && ((d.issue && x.ref?.issue === d.issue) || (d.pr && x.ref?.pr === d.pr)))) {
         await cancelRun(engine, r.run, { by: d.by, backend: engine.backends?.[r.backend?.kind] ?? null, note: `given up by ${d.by}` });
       }
       if (d.issue) await retireBinding(engine, d.issue, d.pr, `given up by ${d.by}`);
@@ -59,7 +60,7 @@ export async function dropStep(engine, snap) {
       }
       for (const s of readStalls(engine.dir).filter((x) => (d.issue && x.issue === d.issue) || (d.pr && x.pr === d.pr))) clearStall(engine.dir, s.key, now, `given up by ${d.by}`);
       edit(engine.dir, (all) => all.filter((x) => !(x.issue === pending.issue && x.pr === pending.pr)));
-      appendEvent(engine.dir, { kind: "drop", issue: d.issue, pr: d.pr, by: d.by, decision: d.decision ?? null }, now);
+      engineState(engine).events.append({ kind: "drop", issue: d.issue, pr: d.pr, by: d.by, decision: d.decision ?? null }, now);
       out.push({ issue: d.issue, pr: d.pr, done: true });
     } catch (e) {
       const error = String(e?.message || e).split("\n")[0];

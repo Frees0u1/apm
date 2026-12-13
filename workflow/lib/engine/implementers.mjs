@@ -22,9 +22,10 @@
 // event about a head that is no longer the PR's head is dropped; the model is pinned (a profile change affects new
 // issues only); every loop is bounded (LIMITS): past a budget the binding stalls, a recorded fact (stalls.mjs) that
 // the maintainer's next comment lifts.
+import { stateOf } from "./state/index.mjs";
 import fs from "node:fs";
 import path from "node:path";
-import { appendEvent, locked, readJson, readRecords, writeJson } from "./store.mjs";
+import { locked, readJson, readRecords, writeJson } from "./store.mjs";
 import { clearStall, recordStall } from "./stalls.mjs";
 import { readRun, transition } from "./runs.mjs";
 import { SIGNALS, checkedSubscription, subscriptionOf } from "./subscription.mjs";
@@ -122,7 +123,7 @@ export function postEvent(dir, issue, event, now = Date.now()) {
   }, now);
   // A relayed instruction also leaves a short preview in the log: the inbox entry is gone once its turn starts.
   const relayed = event.relayed ? { relayed: true, relayedBy: event.relayedBy ?? null, origin: event.origin ?? null, preview: previewOf(event.text) } : {};
-  if (added) appendEvent(dir, { kind: "implementer.event", issue, event: event.kind, key: binding.inbox.at(-1)?.key ?? null, source: event.source ?? "engine", head: event.head ?? null, ...relayed }, now);
+  if (added) stateOf(dir).events.append({ kind: "implementer.event", issue, event: event.kind, key: binding.inbox.at(-1)?.key ?? null, source: event.source ?? "engine", head: event.head ?? null, ...relayed }, now);
   return { added, binding };
 }
 
@@ -140,7 +141,7 @@ export function setWait(dir, issue, wait, now = Date.now()) {
     remember(b, "wait", now, { signal: sub.signal, target: sub.target, by: b.wait.by, ...(wait.decision ? { decision: wait.decision } : {}) });
     return b;
   }, now);
-  if (b?.wait) appendEvent(dir, { kind: "implementer.wait", issue, signal: sub.signal, target: sub.target, by: b.wait.by }, now);
+  if (b?.wait) stateOf(dir).events.append({ kind: "implementer.wait", issue, signal: sub.signal, target: sub.target, by: b.wait.by }, now);
   return b;
 }
 
@@ -159,7 +160,7 @@ export function resumeWait(dir, issue, since, event, now = Date.now()) {
     if (event.pr && !b.pr) b.pr = event.pr;
     return b;
   }, now);
-  if (resumed) appendEvent(dir, { kind: "implementer.wait.cleared", issue, signal: sub?.signal ?? null, target: sub?.target ?? null, by: "engine", key: event.key }, now);
+  if (resumed) stateOf(dir).events.append({ kind: "implementer.wait.cleared", issue, signal: sub?.signal ?? null, target: sub?.target ?? null, by: "engine", key: event.key }, now);
   return resumed;
 }
 
@@ -173,7 +174,7 @@ export function clearWait(dir, issue, by, now = Date.now()) {
     remember(b, "wait.cleared", now, { by, signal: subscriptionOf(cleared)?.signal ?? null });
     return b;
   }, now);
-  if (cleared) appendEvent(dir, { kind: "implementer.wait.cleared", issue, signal: subscriptionOf(cleared)?.signal ?? null, by }, now);
+  if (cleared) stateOf(dir).events.append({ kind: "implementer.wait.cleared", issue, signal: subscriptionOf(cleared)?.signal ?? null, by }, now);
   return cleared;
 }
 
@@ -217,7 +218,7 @@ export function overBudget(b, { events, head }) {
 // Drops stale events from the inbox (they are remembered as seen, so a repeated signal does not bring them back).
 export function dropStale(dir, issue, keys, now = Date.now()) {
   if (!keys.length) return null;
-  appendEvent(dir, { kind: "implementer.drop", issue, keys }, now);
+  stateOf(dir).events.append({ kind: "implementer.drop", issue, keys }, now);
   return editBinding(dir, issue, (b) => {
     b.inbox = b.inbox.filter((e) => !keys.includes(e.key));
     b.seen = [...(b.seen || []), ...keys].slice(-SEEN_MAX);
@@ -358,7 +359,7 @@ export function repinBinding(dir, issue, { provider, model = null, thinking = nu
     remember(b, "repin", now, { by, from: { provider: b.provider, model: b.model }, to: { provider, model } });
     return Object.assign(b, { provider, model, thinking });
   }, now);
-  if (b) appendEvent(dir, { kind: "implementer.repin", issue, by, provider, model }, now);
+  if (b) stateOf(dir).events.append({ kind: "implementer.repin", issue, by, provider, model }, now);
   return b;
 }
 
@@ -383,9 +384,9 @@ export function freshSession(dir, issue, by, now = Date.now()) {
 export function moveImplementer(dir, issue, target, { by, why, pr = null }, now = Date.now()) {
   const b = readBinding(dir, issue);
   if (!b) return null;
-  const turn = b.turn ? readRun(dir, b.turn.run) : null;
+  const turn = b.turn ? readRun(stateOf(dir), b.turn.run) : null;
   if (turn?.state === "suspended") {
-    transition(dir, turn.run, "cancelled", { note: `moved to ${target}: ${why}`, routed: { at: new Date(now).toISOString(), next: "retry", by } }, now);
+    transition(stateOf(dir), turn.run, "cancelled", { note: `moved to ${target}: ${why}`, routed: { at: new Date(now).toISOString(), next: "retry", by } }, now);
     requeueTurn(dir, turn, `moved to ${target} by ${by}`, now);
   }
   repinBinding(dir, issue, { provider: target }, by, now);
@@ -451,7 +452,7 @@ export function unstallBinding(dir, issue, by, now = Date.now(), { keepCounts = 
 export function unbind(dir, issue, now = Date.now(), why = null) {
   locked(dir, mutex(issue), () => fs.rmSync(fileOf(dir, issue), { force: true }));
   clearStall(dir, stallKey(issue), now, why);
-  appendEvent(dir, { kind: "implementer.unbind", issue, ...(why ? { why } : {}) }, now);
+  stateOf(dir).events.append({ kind: "implementer.unbind", issue, ...(why ? { why } : {}) }, now);
 }
 
 const short = (sha) => (sha ? String(sha).slice(0, 12) : null);

@@ -13,9 +13,8 @@
 //   published the report is on GitHub and its labels are synced
 //   recorded  routing was applied
 //   terminal: failed (start error), lost (backend gone, no end), no_report (none after every fallback), cancelled
-import path from "node:path";
-import fs from "node:fs";
-import { appendEvent, fileKey, locked, newId, readJson, readRecords, RUNS, writeJson } from "./store.mjs";
+import { newId } from "./store.mjs";
+import { stateOf } from "./state/index.mjs";
 
 export const RUN_STATES = ["queued", "starting", "running", "waiting", "suspended", "ended", "reported", "published", "recorded", "failed", "lost", "no_report", "cancelled"];
 export const ACTIVE_STATES = ["queued", "starting", "running", "waiting"];
@@ -47,13 +46,10 @@ export const ROLE_PHASE = { implementer: "implement", verifier: "verify", planne
 export const RUN_ROLES = Object.keys(ROLE_PHASE);
 const TIME_OF = { queued: "admitted", starting: "starting", running: "started", ended: "ended", reported: "reported", published: "published", recorded: "recorded", failed: "ended", lost: "ended", no_report: "ended", cancelled: "ended" };
 const RUN_ID = /^[\w.:-]{1,64}$/;
-export const RUN_MUTEX = (run) => `runs.${fileKey(run)}.lock`;
 
 export const canTransition = (from, to) => Boolean(TRANSITIONS[from]?.includes(to));
 export const isActive = (r) => ACTIVE_STATES.includes(r?.state);
 export const isTerminal = (r) => TERMINAL_STATES.includes(r?.state);
-
-const runFile = (dir, run) => path.join(dir, RUNS, `${fileKey(run)}.json`);
 
 // A run's target as people read it: `#<issue>`, else `PR #<pr>`, else the role's own (setup).
 export const refOf = (r) => (r.ref?.issue ? `#${r.ref.issue}` : r.ref?.pr ? `PR #${r.ref.pr}` : "setup");
@@ -90,35 +86,24 @@ export function newRun(fields, now = Date.now()) {
   };
 }
 
-export const readRun = (dir, run) => readJson(runFile(dir, run), null);
+// The first argument is the engine state (or a directory, through the temporary stateOf seam).
+export const readRun = (st, run) => stateOf(st).runs.get(run);
 
 // Every run, oldest first. filter: { state, states, role, issue, pr, active }.
-export function listRuns(dir, filter = {}) {
-  return readRecords(dir, RUNS)
-    .filter((r) => r.v === 2 && r.run)
-    .filter((r) => (filter.state ? r.state === filter.state : true))
-    .filter((r) => (filter.states ? filter.states.includes(r.state) : true))
-    .filter((r) => (filter.role ? r.role === filter.role : true))
-    .filter((r) => (filter.issue ? r.ref?.issue === filter.issue : true))
-    .filter((r) => (filter.pr ? r.ref?.pr === filter.pr : true))
-    .filter((r) => (filter.active ? isActive(r) : true))
-    .sort((a, b) => String(a.times?.admitted).localeCompare(String(b.times?.admitted)) || a.run.localeCompare(b.run));
-}
+export const listRuns = (st, filter = {}) => stateOf(st).runs.list(filter);
 
 // The newest run of a role on an issue or PR (by attempt, then admission time): routing looks at this one only.
-export function latestRun(dir, { role, issue = null, pr = null }) {
-  const all = listRuns(dir, { role }).filter((r) => (issue ? r.ref?.issue === issue : r.ref?.pr === pr));
+export function latestRun(st, { role, issue = null, pr = null }) {
+  const all = listRuns(st, { role }).filter((r) => (issue ? r.ref?.issue === issue : r.ref?.pr === pr));
   return all.sort((a, b) => (a.attempt ?? 1) - (b.attempt ?? 1) || String(a.times?.admitted).localeCompare(String(b.times?.admitted))).at(-1) ?? null;
 }
 
 // Writes a new run (refuses an existing id) and logs it.
-export function createRun(dir, record, now = Date.now()) {
-  return locked(dir, RUN_MUTEX(record.run), () => {
-    const file = runFile(dir, record.run);
-    if (fs.existsSync(file)) throw Object.assign(new Error(`run ${record.run} already exists`), { code: "EXISTS" });
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    writeJson(file, record);
-    appendEvent(dir, { kind: "run", run: record.run, from: null, to: record.state, role: record.role, ref: record.ref }, now);
+export function createRun(st, record, now = Date.now()) {
+  const state = stateOf(st);
+  return state.runLock(record.run, () => {
+    state.runs.create(record);
+    state.events.append({ kind: "run", run: record.run, from: null, to: record.state, role: record.role, ref: record.ref }, now);
     return record;
   });
 }
@@ -126,20 +111,23 @@ export function createRun(dir, record, now = Date.now()) {
 // Moves a run to `to`, merging `patch` (shallow; times merge by key). Throws on an unknown run or a transition the state
 // machine does not allow. A transition to the state the run is already in only applies the patch.
 // A run with no backend handle cannot become running or waiting (this fixes pid-less verifiers).
-export function transition(dir, run, to, patch = {}, now = Date.now()) {
+export function transition(st, run, to, patch = {}, now = Date.now()) {
   if (!RUN_STATES.includes(to)) throw new Error(`unknown run state ${to}`);
-  return locked(dir, RUN_MUTEX(run), () => {
-    const cur = readRun(dir, run);
-    if (!cur) throw Object.assign(new Error(`no run ${run}`), { code: "NO_RUN" });
-    if (cur.state !== to && !canTransition(cur.state, to)) throw Object.assign(new Error(`run ${run}: ${cur.state} -> ${to} is not allowed`), { code: "BAD_TRANSITION" });
-    const next = { ...cur, ...patch, times: { ...cur.times, ...(patch.times || {}) } };
-    next.state = to;
-    if (["running", "waiting"].includes(to) && !hasHandle(next.backend)) throw Object.assign(new Error(`run ${run}: no backend handle, cannot be ${to}`), { code: "NO_HANDLE" });
-    const at = new Date(now).toISOString();
-    if (cur.state !== to && TIME_OF[to] && !next.times[TIME_OF[to]]) next.times[TIME_OF[to]] = at;
-    next.times.updated = at;
-    writeJson(runFile(dir, run), next);
-    if (cur.state !== to) appendEvent(dir, { kind: "run", run, from: cur.state, to, role: cur.role, ref: cur.ref, ...(patch.note ? { note: patch.note } : {}) }, now);
+  const state = stateOf(st);
+  return state.runLock(run, () => {
+    let cur = null;
+    const next = state.runs.update(run, (r) => {
+      cur = r;
+      if (r.state !== to && !canTransition(r.state, to)) throw Object.assign(new Error(`run ${run}: ${r.state} -> ${to} is not allowed`), { code: "BAD_TRANSITION" });
+      const out = { ...r, ...patch, times: { ...r.times, ...(patch.times || {}) } };
+      out.state = to;
+      if (["running", "waiting"].includes(to) && !hasHandle(out.backend)) throw Object.assign(new Error(`run ${run}: no backend handle, cannot be ${to}`), { code: "NO_HANDLE" });
+      const at = new Date(now).toISOString();
+      if (r.state !== to && TIME_OF[to] && !out.times[TIME_OF[to]]) out.times[TIME_OF[to]] = at;
+      out.times.updated = at;
+      return out;
+    });
+    if (cur.state !== to) state.events.append({ kind: "run", run, from: cur.state, to, role: cur.role, ref: cur.ref, ...(patch.note ? { note: patch.note } : {}) }, now);
     return next;
   });
 }
@@ -147,15 +135,15 @@ export function transition(dir, run, to, patch = {}, now = Date.now()) {
 // Changes fields without a state change (e.g. the backend handle once known). Logged as kind "run.update".
 // patch may be a function of the run as read inside the run's mutex (for a merge that must not lose a concurrent
 // writer's change); it returns the patch, or null to write nothing.
-export function updateRun(dir, run, patchOrFn, now = Date.now()) {
-  return locked(dir, RUN_MUTEX(run), () => {
-    const cur = readRun(dir, run);
-    if (!cur) throw Object.assign(new Error(`no run ${run}`), { code: "NO_RUN" });
-    const patch = typeof patchOrFn === "function" ? patchOrFn(cur) : patchOrFn;
-    if (!patch) return cur;
-    const next = { ...cur, ...patch, times: { ...cur.times, ...(patch.times || {}), updated: new Date(now).toISOString() } };
-    writeJson(runFile(dir, run), next);
-    appendEvent(dir, { kind: "run.update", run, fields: Object.keys(patch) }, now);
+export function updateRun(st, run, patchOrFn, now = Date.now()) {
+  const state = stateOf(st);
+  return state.runLock(run, () => {
+    let patch = null;
+    const next = state.runs.update(run, (cur) => {
+      patch = typeof patchOrFn === "function" ? patchOrFn(cur) : patchOrFn;
+      return patch ? { ...cur, ...patch, times: { ...cur.times, ...(patch.times || {}), updated: new Date(now).toISOString() } } : null;
+    });
+    if (patch) state.events.append({ kind: "run.update", run, fields: Object.keys(patch) }, now);
     return next;
   });
 }

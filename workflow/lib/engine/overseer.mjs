@@ -32,7 +32,7 @@ import { profileProviders } from "./quota.mjs";
 import { assistantQuotaRejection, deliverMessage, messageId, quotaRejection, readyToSend, recordQuotaRejection, recoveryProviderStatus } from "./recovery.mjs";
 import { ACTIVE_STATES, listRuns } from "./runs.mjs";
 import { enqueue, permissionKey } from "./signals.mjs";
-import { appendEvent } from "./store.mjs";
+
 
 export const overseerLabels = (repo) => ({ "apm.repo": repo, "apm.role": "overseer" });
 const usable = (a) => a && !a.archived && a.status !== "closed";
@@ -190,11 +190,11 @@ export async function brokerOverseer(engine, found, backend) {
     if (seen[q.id] && seen[q.id] !== "pending") continue;
     const again = seen[q.id] === "pending";
     const d = decide({ run: { role: "overseer", provider: running }, policy: rolePolicy(engine.config, "overseer"), grants, request: q, ctx: { ...brokerContext(engine.config, { role: "overseer", provider, cwd: null, state: engine.dir }), unattended: unattendedFor(engine, { role: "overseer", run: null }) } });
-    if (!again || d.response) appendEvent(engine.dir, { kind: "permission", run: null, role: "overseer", provider, agentId, request: q.id, decision: d.decision, rule: d.rule, subject: d.subject, ...(again ? { again: true } : {}) }, now);
+    if (!again || d.response) engineState(engine).events.append({ kind: "permission", run: null, role: "overseer", provider, agentId, request: q.id, decision: d.decision, rule: d.rule, subject: d.subject, ...(again ? { again: true } : {}) }, now);
     if (again && !d.response) {
       left++;
       // Dedupe keeps an existing signal; one the expiry dropped meanwhile comes back.
-      enqueue(engine.dir, { key: permissionKey("overseer", q.id), kind: "permission", text: `the overseer asks to run \`${d.subject}\` (${d.rule}); approve once or always`, ref: null }, now);
+      enqueue(engineState(engine), { key: permissionKey("overseer", q.id), kind: "permission", text: `the overseer asks to run \`${d.subject}\` (${d.rule}); approve once or always`, ref: null }, now);
       continue;
     }
     if (d.response) {
@@ -208,7 +208,7 @@ export async function brokerOverseer(engine, found, backend) {
       seen[q.id] = "pending";
       left++;
       asks[q.id] = { subject: d.subject, rule: d.rule, pattern: patternFor(q, running), at: new Date(now).toISOString() };
-      enqueue(engine.dir, { key: permissionKey("overseer", q.id), kind: "permission", text: `the overseer asks to run \`${d.subject}\` (${d.rule}); approve once or always`, ref: null }, now);
+      enqueue(engineState(engine), { key: permissionKey("overseer", q.id), kind: "permission", text: `the overseer asks to run \`${d.subject}\` (${d.rule}); approve once or always`, ref: null }, now);
     }
   }
   const kept = lock?.permissions?.agentId === agentId ? { ...lock.permissions.asks } : {};
@@ -233,7 +233,7 @@ export async function answerOverseerPermission(engine, requestId, answer, { by, 
     const { [requestId]: _gone, ...asks } = cur.permissions?.asks || {};
     return { ...cur, permissions: { ...cur.permissions, seen: { ...cur.permissions.seen, [requestId]: answer === "deny" ? "deny" : "approve" }, asks } };
   }, engine.now());
-  appendEvent(engine.dir, { kind: "permission.answer", run: null, role: "overseer", request: requestId, answer, by, subject: ask?.subject ?? null, ...(grant ? { grant: grant.id } : {}) }, engine.now());
+  engineState(engine).events.append({ kind: "permission.answer", run: null, role: "overseer", request: requestId, answer, by, subject: ask?.subject ?? null, ...(grant ? { grant: grant.id } : {}) }, engine.now());
   return { request: requestId, answer, grant };
 }
 
@@ -251,7 +251,7 @@ async function switchOff(engine, backend, lock, now) {
   }
   // previousAgent is the archived agent: its id keeps a later replacement's idempotency key unique and its conversation can be forked.
   if (editOverseer(engine.dir, (cur) => ({ ...(cur || {}), agent: null, previousAgent: agent, briefIntent: null }), now)?.ok === false) return { off: true, waiting: agent.agentId };
-  appendEvent(engine.dir, { kind: "overseer.off", agentId: agent.agentId }, now);
+  engineState(engine).events.append({ kind: "overseer.off", agentId: agent.agentId }, now);
   return { off: true, archived: agent.agentId };
 }
 
@@ -267,7 +267,7 @@ export async function briefOverseer(engine) {
   // editOverseer() returns { ok: false, busy: true } when another writer holds the lock: the write did not happen,
   // so the caller returns early and retries next tick instead of assuming the state was stored.
   const stored = (fn) => editOverseer(engine.dir, fn, now)?.ok !== false;
-  const open = openDecisions(engine.dir).filter((decision) => decision.notifyOverseer !== false);
+  const open = openDecisions(engineState(engine)).filter((decision) => decision.notifyOverseer !== false);
   const watch = readWatch(engineState(engine));
   const seen = new Set(lock?.watch?.keys || []);
   const fresh = watch.facts.filter((f) => !seen.has(f.key)).map((f) => f.key);
@@ -312,7 +312,7 @@ export async function briefOverseer(engine) {
   if (!found && !available(choice.provider)) return { waiting: null };
   const rules = activeRules(engine.store);
   const pause = activePause(engine.store);
-  const liveRuns = pause ? listRuns(engine.dir).filter((r) => ACTIVE_STATES.includes(r.state)).length : 0;
+  const liveRuns = pause ? listRuns(engineState(engine)).filter((r) => ACTIVE_STATES.includes(r.state)).length : 0;
   let agentId;
   let created = false;
   let handoff = null;
@@ -359,7 +359,7 @@ export async function briefOverseer(engine) {
       if (!targetDir) return null;
       const confined = confineWorktree(engine.config, { role: "overseer", provider: parseTarget(choice.provider).provider }, targetDir);
       if (confined?.problems?.length) throw new Error(`overseer worktree confinement failed: ${confined.problems.join("; ")}`);
-      if (confined) appendEvent(engine.dir, { kind: "overseer.confine", file: confined.file, problems: confined.problems }, now);
+      if (confined) engineState(engine).events.append({ kind: "overseer.confine", file: confined.file, problems: confined.problems }, now);
       return confined?.launch ?? null;
     };
     const handle = await backend.create({
@@ -378,10 +378,10 @@ export async function briefOverseer(engine) {
     if (previous !== "none") {
       const fromProvider = prior.provider ?? null;
       handoff = { from: previous, fromProvider, toProvider: choice.provider, hasContext: Boolean(attachments) };
-      appendEvent(engine.dir, { kind: "overseer.handoff", fromAgentId: previous, toAgentId: agentId, fromProvider, toProvider: choice.provider, hasContext: Boolean(attachments), reason: "original gone" }, now);
+      engineState(engine).events.append({ kind: "overseer.handoff", fromAgentId: previous, toAgentId: agentId, fromProvider, toProvider: choice.provider, hasContext: Boolean(attachments), reason: "original gone" }, now);
     }
   }
-  const briefed = markBriefed(engine.dir, pending.map((d) => d.id), agentId, now);
+  const briefed = markBriefed(engineState(engine), pending.map((d) => d.id), agentId, now);
   if ((found || watchMark) && !stored((cur) => ({ ...cur, ...(found ? { briefIntent: null } : {}), ...(watchMark ? { watch: watchMark } : {}) }))) return { waiting: agentId };
   return { agentId, briefed, created, ...(watchMark ? { watch: watchMark.digest } : {}), ...(handoff ? { handoff } : {}) };
 }

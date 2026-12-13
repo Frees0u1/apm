@@ -102,7 +102,7 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
   const events = {
     append: (e, at = now()) => p.append(e, at),
     since: (t, kinds = null) => p.read({ since: t }).filter((e) => !kinds || kinds.includes(e.kind)),
-    read: ({ run = null, kind = null } = {}) => p.read({ run, kind }),
+    read: ({ since = null, run = null, kind = null } = {}) => p.read({ since, run, kind }),
   };
 
   const signals = {
@@ -180,6 +180,8 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
       return single(name);
     },
     lock: (name, fn) => lock(name, fn),
+    // The lock of one run's record, for a caller that updates the record and logs its event as one step.
+    runLock: (id, fn) => guard("runs", id, fn),
     // The directory of a place (PLACES): the only source of a state-directory path outside the backends.
     place: (name) => {
       if (!PLACES.includes(name)) throw new Error(`no state place "${name}"; one of ${PLACES.join(", ")}`);

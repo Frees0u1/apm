@@ -1,12 +1,13 @@
 // `apm-flow say`: the maintainer's instruction, relayed to the implementer bound to an issue through the engine's own
 // state (the binding's inbox). No GitHub comment is ever read as a relay: only a caller that is the overseer, or the
 // maintainer at their own terminal, can write the event, and the record comment it posts is never a signal.
+import { stateOf } from "./state/index.mjs";
 import { isAgentSession } from "../identity.mjs";
 import { STALE_MS } from "../overseer.mjs";
 import { isMaintainer } from "../protocol.mjs";
 import { issueOfPr } from "./launcher.mjs";
 import { postEvent, readBinding } from "./implementers.mjs";
-import { readEvents } from "./store.mjs";
+
 
 export const RELAY_MARKER = "<!-- apm:relay -->";
 const MAX_TEXT = 4000;
@@ -77,7 +78,7 @@ export async function sayCommand(dir, { config, target, text, label = null, clai
 
 // Relays of the last 24 h from events.jsonl (newest first), for the APM panel.
 export function recentRelays(dir, now = Date.now(), windowMs = 24 * 3600_000) {
-  return readEvents(dir, { kind: "implementer.event", since: new Date(now - windowMs).toISOString() })
+  return stateOf(dir).events.read({ kind: "implementer.event", since: new Date(now - windowMs).toISOString() })
     .filter((e) => e.relayed && e.issue)
     .map((e) => ({ at: e.at, issue: e.issue, relayedBy: e.relayedBy ?? null, origin: e.origin ?? null, text: e.preview ?? "" }))
     .reverse();

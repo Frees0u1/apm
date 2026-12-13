@@ -5,6 +5,7 @@
 // run is marked `waiting` and a `permission` signal is queued, so the board and the overseer see it; once the
 // maintainer answers in Paseo the agent lists no request and reconcile moves the run back to `running`. The maintainer's "Always allow" calls
 // alwaysAllow(), which writes a grant into permissions.yml (applied under every profile).
+import { engineState, stateOf } from "./state/index.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { decide, normalize, patternFor, reportQuestion } from "../broker.mjs";
 import { spawnSync } from "node:child_process";
@@ -16,7 +17,7 @@ import { globalNpmRoot, kitReadPaths, readableDirs } from "../skills.mjs";
 import { npmScriptsContext } from "./npm-scripts.mjs";
 import { listRuns, readRun, transition, updateRun } from "./runs.mjs";
 import { enqueue, permissionKey } from "./signals.mjs";
-import { appendEvent } from "./store.mjs";
+
 
 const defaultBranches = new Map();
 // The repository's default branch (origin/HEAD), read once per checkout; null when it cannot be told.
@@ -62,8 +63,8 @@ export function brokerContext(config, { role, provider, cwd, state, request = nu
 
 // The run a request belongs to: by run id, else by the agent id of its backend handle.
 export function runFor(dir, { run = null, agentId = null } = {}) {
-  if (run) return readRun(dir, run);
-  if (agentId) return listRuns(dir).find((r) => r.backend?.agentId === agentId) ?? null;
+  if (run) return readRun(stateOf(dir), run);
+  if (agentId) return listRuns(stateOf(dir)).find((r) => r.backend?.agentId === agentId) ?? null;
   return null;
 }
 
@@ -98,10 +99,10 @@ export function onPermission(engine, target, request, ctx = {}) {
   const r = runFor(engine.dir, target);
   if (!r) return { decision: "pending", rule: "no-run", subject: normalize(request, null).subject, response: null };
   const d = decideFor(engine, r, request, ctx);
-  appendEvent(engine.dir, { kind: "permission", run: r.run, role: r.role, provider: r.provider ?? null, request: request.id ?? null, decision: d.decision, rule: d.rule, subject: d.subject }, now);
+  engineState(engine).events.append({ kind: "permission", run: r.run, role: r.role, provider: r.provider ?? null, request: request.id ?? null, decision: d.decision, rule: d.rule, subject: d.subject }, now);
   if (d.decision === "pending") {
-    if (r.state === "running") transition(engine.dir, r.run, "waiting", { note: `permission: ${d.subject}` }, now);
-    enqueue(engine.dir, { key: permissionKey(r.run, request.id), kind: "permission", text: `${label(r)} asks to run \`${d.subject}\` (${d.rule}); approve once or always`, ref: r.ref }, now);
+    if (r.state === "running") transition(engineState(engine), r.run, "waiting", { note: `permission: ${d.subject}` }, now);
+    enqueue(engineState(engine), { key: permissionKey(r.run, request.id), kind: "permission", text: `${label(r)} asks to run \`${d.subject}\` (${d.rule}); approve once or always`, ref: r.ref }, now);
   }
   return d;
 }
@@ -130,7 +131,7 @@ export async function brokerRequests(engine, r, agent, backend) {
   const staleApprovals = new Set();
   let left = 0;
   for (const q of requests) {
-    const prior = (readRun(engine.dir, r.run) ?? r).permissions?.[q.id];
+    const prior = (readRun(engineState(engine), r.run) ?? r).permissions?.[q.id];
     // Older brokers sent a bare allow for a question. Paseo can still list it on the next turn.
     if (prior === "approve" && reportQuestion(r, q)) staleApprovals.add(q.id);
     if (prior === "pending" || staleApprovals.has(q.id)) {
@@ -140,7 +141,7 @@ export async function brokerRequests(engine, r, agent, backend) {
         try {
           await backend.respondToPermission(r.backend, q.id, again.response);
           decided[q.id] = again.decision;
-          appendEvent(engine.dir, { kind: "permission", run: r.run, role: r.role, provider: r.provider ?? null, request: q.id, decision: again.decision, rule: again.rule, subject: again.subject, again: true, waitMs: waitMsOf(r.asks?.[q.id], engine.now()), resolution: "broker" }, engine.now());
+          engineState(engine).events.append({ kind: "permission", run: r.run, role: r.role, provider: r.provider ?? null, request: q.id, decision: again.decision, rule: again.rule, subject: again.subject, again: true, waitMs: waitMsOf(r.asks?.[q.id], engine.now()), resolution: "broker" }, engine.now());
           continue;
         } catch (e) {
           ignore("the repeated answer could not be sent: the request stays open for the maintainer", e);
@@ -149,7 +150,7 @@ export async function brokerRequests(engine, r, agent, backend) {
       left++;
       if (staleApprovals.has(q.id)) continue; // retry transport next tick, never offer an allow button for this question
       // Dedupe keeps an existing signal; one the expiry dropped meanwhile comes back.
-      enqueue(engine.dir, { key: permissionKey(r.run, q.id), kind: "permission", text: `${label(r)} asks to run \`${again.subject}\` (${again.rule}); approve once or always`, ref: r.ref }, engine.now());
+      enqueue(engineState(engine), { key: permissionKey(r.run, q.id), kind: "permission", text: `${label(r)} asks to run \`${again.subject}\` (${again.rule}); approve once or always`, ref: r.ref }, engine.now());
       continue;
     }
     if (prior) continue; // answered on an earlier tick; the agent has not dropped it yet
@@ -171,9 +172,9 @@ export async function brokerRequests(engine, r, agent, backend) {
   // Without a request list (a backend that only counts them) nothing is known to be gone.
   const gone = (perms) => (listed ? Object.keys(perms || {}).filter((id) => perms[id] === "pending" && !ids.has(id)) : []);
   // A pending request the agent no longer lists was answered in Paseo itself (or its turn was cancelled).
-  for (const id of gone(r.permissions)) appendEvent(engine.dir, { kind: "permission.resolved", run: r.run, request: id, subject: r.asks?.[id]?.subject ?? null, waitMs: waitMsOf(r.asks?.[id], engine.now()), resolution: "paseo" }, engine.now());
+  for (const id of gone(r.permissions)) engineState(engine).events.append({ kind: "permission.resolved", run: r.run, request: id, subject: r.asks?.[id]?.subject ?? null, waitMs: waitMsOf(r.asks?.[id], engine.now()), resolution: "paseo" }, engine.now());
   if (Object.keys(decided).length || gone(r.permissions).length) {
-    updateRun(engine.dir, r.run, (cur) => {
+    updateRun(engineState(engine), r.run, (cur) => {
       const permissions = { ...(cur.permissions || {}) };
       const asks = { ...(cur.asks || {}) };
       for (const [id, v] of Object.entries(decided)) {
@@ -200,7 +201,7 @@ export const PERMISSION_ANSWERS = ["deny", "once", "always"];
 // answered on the backend, recorded on the run and logged with who answered. Throws when the request is not pending.
 export async function answerPermission(engine, run, requestId, answer, { by, backend }) {
   if (!PERMISSION_ANSWERS.includes(answer)) throw new Error(`answer is one of ${PERMISSION_ANSWERS.join(", ")}`);
-  const r = readRun(engine.dir, run);
+  const r = readRun(engineState(engine), run);
   if (!r) throw Object.assign(new Error(`no run ${run}`), { code: "NO_RUN" });
   if (r.permissions?.[requestId] !== "pending") throw Object.assign(new Error(`run ${run} has no pending request ${requestId}`), { code: "NOT_PENDING" });
   const ask = r.asks?.[requestId] ?? null;
@@ -209,10 +210,10 @@ export async function answerPermission(engine, run, requestId, answer, { by, bac
   const response = answer === "deny" ? { behavior: "deny", message: `The maintainer (${by}) denied this. Say so in your report instead of working around it.` } : { behavior: "allow" };
   await backend.respondToPermission(r.backend, requestId, response);
   // Merged inside the run's mutex: a broker tick writing other requests meanwhile keeps them, and this answer.
-  updateRun(engine.dir, run, (cur) => {
+  updateRun(engineState(engine), run, (cur) => {
     const { [requestId]: _answered, ...asks } = cur.asks || {};
     return { permissions: { ...(cur.permissions || {}), [requestId]: answer === "deny" ? "deny" : "approve" }, asks };
   }, engine.now());
-  appendEvent(engine.dir, { kind: "permission.answer", run, request: requestId, answer, by, subject: ask?.subject ?? null, waitMs: waitMsOf(ask, engine.now()), resolution: `maintainer:${answer}`, ...(grant ? { grant: grant.id } : {}) }, engine.now());
+  engineState(engine).events.append({ kind: "permission.answer", run, request: requestId, answer, by, subject: ask?.subject ?? null, waitMs: waitMsOf(ask, engine.now()), resolution: `maintainer:${answer}`, ...(grant ? { grant: grant.id } : {}) }, engine.now());
   return { run, request: requestId, answer, grant };
 }

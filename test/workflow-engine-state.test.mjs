@@ -4,10 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { cliEngine } from "../workflow/lib/engine/cli.mjs";
-import { listRuns, newRun, readRun, RUN_MUTEX } from "../workflow/lib/engine/runs.mjs";
+import { listRuns, newRun, readRun } from "../workflow/lib/engine/runs.mjs";
 import { decide, readDecision, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { pendingSignals } from "../workflow/lib/engine/signals.mjs";
-import { locked, queuedRefusal, readEvents, verifierRefusalText } from "../workflow/lib/engine/store.mjs";
+import { fileKey, locked, queuedRefusal, readEvents, verifierRefusalText } from "../workflow/lib/engine/store.mjs";
 import { readRepoBase, writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
 import { engineState, filesState, memoryState, stateOf } from "../workflow/lib/engine/state/index.mjs";
 import { clearQuotaRejection, recordQuotaRejection } from "../workflow/lib/engine/recovery.mjs";
@@ -166,6 +166,30 @@ for (const [kind, make] of Object.entries(backends)) {
     assert.deepEqual(s.signals.all().map((x) => x.key), ["b"]);
   });
 
+  test(`state/${kind}: events.read honours since together with kind and run`, (t) => {
+    const s = make(t);
+    s.events.append({ kind: "run", run: "r1" }, T0);
+    s.events.append({ kind: "signal", key: "k" }, T0 + 1000);
+    s.events.append({ kind: "run", run: "r2" }, T0 + 2000);
+    assert.deepEqual(s.events.read({ since: T0 + 1000 }).map((e) => e.kind), ["signal", "run"]);
+    assert.deepEqual(s.events.read({ kind: "run", since: new Date(T0 + 1000).toISOString() }).map((e) => e.run), ["r2"]);
+    assert.deepEqual(s.events.read({ run: "r1", since: T0 + 1000 }), []);
+  });
+
+  test(`state/${kind}: holding a record's lock while using its accessor does not fail with BUSY`, (t) => {
+    const s = make(t);
+    s.runs.create(newRun({ issue: 1, role: "planner", run: "r1" }, T0));
+    s.runLock("r1", () => {
+      s.runs.update("r1", (r) => ({ ...r, note: "inside" }));
+      s.events.append({ kind: "run.update", run: "r1" }, T0);
+      s.runLock("r1", () => s.runs.update("r1", (r) => ({ ...r, note: "nested" })));
+    });
+    assert.equal(s.runs.get("r1").note, "nested");
+    s.lock("signals", () => s.signals.put({ key: "ready:planner", kind: "ready" }, T0));
+    s.lock("decisions", () => s.decisions.put({ id: "d-1", seq: 1, status: "open" }));
+    assert.equal(s.decisions.open().length, 1);
+  });
+
   test(`state/${kind}: runtime is the engine store`, (t) => {
     const store = { runtime: () => [] };
     assert.equal(make(t, { store }).runtime, store);
@@ -180,7 +204,7 @@ test("state/files: it shares its files and locks with the existing modules", (t)
   assert.equal(readRun(dir, "R.1").run, "R.1");
   assert.equal(listRuns(dir).length, 1);
   // The run's mutex is the one transition() takes.
-  locked(dir, RUN_MUTEX("R.1"), () => assert.throws(() => s.runs.update("R.1", (r) => r), (e) => e.code === "BUSY"), { tries: 1 });
+  locked(dir, `runs.${fileKey("R.1")}.lock`, () => assert.throws(() => s.runs.update("R.1", (r) => r), (e) => e.code === "BUSY"), { tries: 1 });
   s.signals.put({ key: "ready:planner", kind: "ready" }, T0);
   assert.deepEqual(pendingSignals(dir).map((x) => x.key), ["ready:planner"]);
   s.events.append({ kind: "run", run: "R.1" }, T0);

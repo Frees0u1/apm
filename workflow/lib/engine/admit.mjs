@@ -8,6 +8,7 @@
 // where reasons[] lists every gate that refused (all of them, not just the first), selfClearing says every one of them
 // clears by itself (a quota refusal, a pause that is the engine's quota pause or has an end time) and notes[] what the
 // caller should know without refusing (a fallback provider, a thinking level mapped down).
+import { stateOf } from "./state/index.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { hasManualLabel, issueDependencies, issueFromBranch, modelChoice, modelForRole, effortForRole } from "../protocol.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
@@ -211,7 +212,7 @@ export function runtimeGates(store, { issue = null } = {}) {
 // openIssues, providerStatus }. ctx.plan is the plan gate's input (plan.mjs planState, plus `split`) for a new
 // implementer, null otherwise.
 export function gatherAdmitContext(config, dir, { store = null, gh = null, job = {}, now = Date.now(), issue = undefined, pr = undefined, openIssues = undefined, providerStatus = null } = {}) {
-  const runs = listRuns(dir);
+  const runs = listRuns(stateOf(dir));
   const activeRuns = runs.filter(ownsTarget).map((r) => ({ role: r.role, ref: refOf(r), run: r.run, slot: r.review?.slot ?? null }));
   const active = activeByRole(runs);
   let prObj = pr;
