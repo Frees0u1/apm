@@ -1,6 +1,6 @@
 // What the board shows in a screenshot: a small, fixed set of cards, checked against the real contracts so the data
 // cannot drift from what the server sends.
-import { acceptDesign, approvePr, boardIssues, boardPrs, prSummary, selfApprovePr, configGet, DEFAULT_STATES, DEFAULT_WORKFLOW, engineStatusSchema, inboxSchema, legacyConfig, listRepos, repoFormats, repoWorkflows, requestProviders, runsFeedSchema, runtimeFeedSchema, settingsSchema, webhookStatus, whoami } from "../../shared/contracts.ts";
+import { acceptDesign, approvePr, requestChangesPr, boardIssues, boardPrs, prSummary, selfApprovePr, configGet, DEFAULT_STATES, DEFAULT_WORKFLOW, engineStatusSchema, inboxSchema, legacyConfig, listRepos, repoFormats, repoWorkflows, requestProviders, runsFeedSchema, runtimeFeedSchema, settingsSchema, webhookStatus, whoami } from "../../shared/contracts.ts";
 import { agentStats, agentStatsOk, statsCheckouts } from "../../shared/stats.ts";
 import { inboxItems } from "../../shared/panel.ts";
 
@@ -70,6 +70,7 @@ const out = {
   [legacyConfig.name]: { found: null, path: "", error: null },
   [approvePr.name]: { ok: true },
   [selfApprovePr.name]: { ok: true },
+  [requestChangesPr.name]: { ok: true },
   [acceptDesign.name]: { ok: true },
   [boardIssues.name]: {
     issues: [

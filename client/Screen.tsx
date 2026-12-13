@@ -10,7 +10,7 @@ import {
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  acceptDesign, apmSettings, approvePr, boardChanges, boardSettingsDirty, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_STATES, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, closingWorkFor, pausedLine, pausedWorkFor, workControls, moveIssue, prSummary, repoName,
+  acceptDesign, apmSettings, approvePr, requestChangesPr, boardChanges, boardSettingsDirty, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_STATES, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, closingWorkFor, pausedLine, pausedWorkFor, workControls, moveIssue, prSummary, repoName,
   repoFormats, repoWorkflows, requestProviders, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, workPause, workResume, webhookDirty, webhookNewSecret, webhookScopes, webhookSetupCommand, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type Settings, type StatsWindow,
 } from "../shared/contracts";
 import { APPLIED_TTL_MS, applied, prActKey, type IssueList, type PrAct, type PrList } from "./applied";
@@ -20,6 +20,7 @@ import { AlreadyRunningDialog } from "./AlreadyRunningDialog";
 import { Draggable, DropZone } from "./dnd";
 import { moveDirection, recordTravel, reduced, springTo, useAnimatedValue, useCardMotion, useEnter, useFlowScroll, usePresence, useReduceMotion, useViewEnter, type Entry } from "./motion";
 import { Banner, Btn, Chip, GhBanner, IconButton, InlineError, MONO, MoreLink, msg, open, PickRow, Segmented, SettingGroup, SettingInput, SettingRow, Sheet, signedOut, Switch, Tabs, TABULAR, UiContext, useUi, type Ui, Press, Card, Skeleton, Empty, Slot } from "./kit";
+import { DropGlow, Meta, StateMark } from "./Marks";
 import { ApmSettingsTab } from "./ApmSettings";
 import { ApmView, EngineChip, useCollapsed } from "./Apm";
 import { NeedsYou } from "./NeedsYou";
@@ -34,8 +35,8 @@ import { NewRequestButton, RequestFab, RequestsIndicator, RequestsProvider, useR
 import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededPreview, reviewBadge, reviewSections, reviewsWhileVerifying, stageOf } from "./format";
 import { progressDetail, progressParts } from "../shared/progress";
 import { ApmBrandMark, ApmLockup } from "./brand";
-import { boardFamilies, cachedTone, hoverStep, isDarkSurface, MANUAL_FAMILY, mutedOn, parse, stateFamily, type Family, type Tone } from "./tint";
-import { columnTitle, stateIcon, stateShape, type StateShape } from "./state-icon";
+import { boardFamilies, cachedTone, hoverStep, MANUAL_FAMILY, mutedOn, stateFamily, type Family, type Tone } from "./tint";
+import { columnTitle, stateShape, type StateShape } from "./state-icon";
 import { boardSurfaces, radius, space, type } from "./tokens";
 
 type BoardView = "tasks" | "reviews" | "stats" | "apm";
@@ -1079,6 +1080,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   const approve = useRpc(approvePr);
   const approveOwn = useRpc(selfApprovePr);
   const accept = useRpc(acceptDesign);
+  const requestChanges = useRpc(requestChangesPr);
   const manualToggle = useRpc(toggleManual);
   const manualMut = useMutation({
     mutationFn: (manual: boolean) => manualToggle({ repo: pr.repo, kind: "pr", number: pr.number, manual }),
@@ -1096,6 +1098,9 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   const own = pr.mine;
   const design = pr.draft;
   const [confirmSha, setConfirmSha] = useState<string | null>(null);
+  // The Revise message box: open while writing; `text` is what Send submits.
+  const [writing, setWriting] = useState(false);
+  const [text, setText] = useState("");
   // A PR that dropped out of the list is shown as last seen, without an action: its head may have moved or it may be merged.
   const sum = useQuery({ queryKey: ["apm", "summary", pr.repo, pr.number, pr.headSha], queryFn: () => summarize({ repo: pr.repo, number: pr.number }), staleTime: SUMMARY_STALE_MS });
   const agents = usePrAgents(pr.repo, pr.number, true);
@@ -1107,16 +1112,24 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   const mut = useMutation({
     mutationKey: actKey,
     gcTime: APPLIED_TTL_MS, // the sheet closes on the click: keep the result (and a refusal's error) for as long as the overlay lives
-    mutationFn: ({ kind, headSha }: PrAct) => ({ accept, own: approveOwn, approve })[kind]({ repo: pr.repo, number: pr.number, headSha }),
+    mutationFn: ({ kind, headSha, body }: PrAct) => kind === "revise"
+      ? requestChanges({ repo: pr.repo, number: pr.number, headSha, body: body ?? "" })
+      : ({ accept, own: approveOwn, approve })[kind]({ repo: pr.repo, number: pr.number, headSha }),
     // The list shows the result at once and keeps showing it until the server does; a refusal drops it (client/applied.ts).
     onMutate: ({ kind, headSha }: PrAct) => applied.prAct(pr, { kind, headSha }),
     // The sheet closed on the click, so these run on the mutation after this component is gone: the toast is the result.
+    // A revise keeps its sheet open and shows the sent message and a refusal in the footer instead.
     onSuccess: (_, { kind }) => {
-      const text = kind === "accept" ? `Accepted #${pr.number}, now ready for review` : kind === "own" ? `Commented ${selfApprove} on #${pr.number}` : `Approved #${pr.number}`;
+      if (kind === "revise") return;
+      const text =kind === "accept" ? `Accepted #${pr.number}, now ready for review` : kind === "own" ? `Commented ${selfApprove} on #${pr.number}` : `Approved #${pr.number}`;
       toast.show(text, { variant: "success" });
     },
     onError: (e, { kind }, id) => {
       applied.drop(id);
+      if (kind === "revise") {
+        if (isStale(e)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.repo, pr.number] });
+        return;
+      }
       toast.error(`Couldn't ${kind === "accept" ? "accept" : kind === "own" ? "comment on" : "approve"} #${pr.number}. ${isStale(e) ? (kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(e)} Open it in To review to retry.`);
       if (isStale(e)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.repo, pr.number] });
     },
@@ -1140,6 +1153,8 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
     return () => clearTimeout(t);
   }, [confirming, confirm.warning, pending]);
   const stale = failed && isStale(failed.error);
+  // The message of the newest Revise, shown once in the footer while it is sent and after (not on a refusal: the error shows).
+  const sent = last?.variables?.kind === "revise" && last.status !== "error" ? last.variables.body ?? null : null;
   const verb = design ? "Accept" : "Approve";
   // The state pill is left out where the section already says it: PendingReview or PendingDesign in To review, and
   // Merging. A PR in To review on a passing verdict while still labeled Working shows that label, and a PR in
@@ -1161,7 +1176,9 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   // and retrying never need a scroll.
   const footer = (
     <>
-      {failed ? <InlineError text={stale ? (failed.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(failed.error)} onRetry={stale ? undefined : () => { mut.mutate(failed.variables); onClose(); }} /> : null}
+      {failed ? <InlineError text={stale ? (failed.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(failed.error)} onRetry={stale ? undefined : () => { mut.mutate(failed.variables); if (failed.variables.kind !== "revise") onClose(); }} /> : null}
+      {sent ? <Text accessibilityLabel="Sent message" style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{sent}</Text> : null}
+      {writing && !pending ? <Multiline label="Message" hideLabel autoFocus onChange={setText} /> : null}
       {notice.mounted && confirm.warning ? (
         <Animated.View accessibilityRole="alert" style={[notice.style, { backgroundColor: c.surface2, borderWidth: 1, borderColor: c.statusWarning, borderRadius: radius.control, paddingHorizontal: 10, paddingVertical: 8, gap: 4 }]}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -1175,18 +1192,29 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
         </Animated.View>
       ) : null}
       <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: space[2] }}>
-        {pending || confirming ? null : (
+        {writing && !pending ? (
+          <>
+            <Btn kind="quiet" label="Cancel" a11y="Cancel revise" onPress={() => { setWriting(false); setText(""); }} />
+            <Btn kind="primary" label="Send" a11y={`Send changes requested on PR #${pr.number}`} disabled={!text.trim()}
+              onPress={() => { setWriting(false); mut.mutate({ kind: "revise", headSha: sha, body: text.trim() }); }} />
+          </>
+        ) : null}
+        {writing && !pending ? null : pending || confirming ? null : (
           <Btn kind="quiet" icon="Hand" disabled={manualMut.isPending}
             label={manualMut.isPending ? "Saving…" : pr.manual ? "Hand back to APM" : "Take over manually"}
             a11y={pr.manual ? `Hand PR #${pr.number} back to APM` : `Take over PR #${pr.number} manually`}
             onPress={() => manualMut.mutate(!pr.manual)} />
         )}
-        {pending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirmSha(null)} />
+        {writing && !pending ? null : pending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirmSha(null)} />
           : <Btn kind="secondary" icon="ExternalLink" label="Open on GitHub" a11y={`Open PR #${pr.number} on GitHub`} onPress={() => open(pr.url)} />}
-        {canAct ? (
+        {canAct && !confirming && !writing && !own ? (
+          <Btn kind="secondary" icon="MessageSquare" label="Revise" a11y={`Request changes on PR #${pr.number}`}
+            onPress={() => { clearActErrors(qc, actKey); setText(""); setWriting(true); }} />
+        ) : null}
+        {canAct && !(writing && !pending) ? (
           <Btn kind={confirming || pending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || pending ? undefined : "Check"} disabled={pending}
             a11y={confirming ? confirm.confirmA11y : design ? `Accept design PR #${pr.number}` : `Approve PR #${pr.number}`}
-            label={pending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…" }[last!.variables!.kind]
+            label={pending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…", revise: "Sending…" }[last!.variables!.kind]
               : confirming ? (confirm.warning ? confirm.confirmLabel
                 : confirm.comment ? <>Comment <Text style={{ fontFamily: MONO }}>{confirm.comment}</Text></>
                 : <>{verb} <Text style={{ fontFamily: MONO }}>{confirm.sha7}</Text></>)
@@ -2123,19 +2151,6 @@ function StageChip({ label }: { label: string }) {
   return <Chip label={label} />;
 }
 
-// The state icon (client/state-icon.ts): its shape tells the state, the family's hue adds to it. `label` names the state for
-// screen readers; without one the mark is decorative (a pill whose text already names it). `color` overrides the hue, for a
-// mark on an inverted fill. A host theme whose surface cannot be read gets a neutral gray.
-function StateMark({ shape, family, label, size = 16, color }: { shape: StateShape; family: Family | null; label?: string; size?: number; color?: string }) {
-  const { base } = useUi();
-  const known = !!parse(base.surface0);
-  return (
-    <View accessible={!!label} accessibilityRole={label ? "image" : undefined} accessibilityLabel={label} style={{ width: size, height: size }}>
-      <Icon icon={stateIcon(shape, family, isDarkSurface(base.surface0), color ?? (known ? undefined : "#8a8a8a"))} size={size} />
-    </View>
-  );
-}
-
 function ManualBadge() {
   const { c } = useUi();
   const tone = useTone()(MANUAL_FAMILY);
@@ -2145,17 +2160,6 @@ function ManualBadge() {
       <Icon name="Hand" size={11} color={tone?.dot ?? c.foreground} />
       <Text style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: tone?.muted ?? c.foreground }}>Manual</Text>
     </View>
-  );
-}
-
-// shrink: one line that gives way before the controls beside it (a long owner/name tag next to agent avatars).
-function Meta({ children, label, shrink }: { children: ReactNode; label?: string; shrink?: boolean }) {
-  const { c } = useUi();
-  return (
-    <Text accessibilityLabel={label} numberOfLines={shrink ? 1 : undefined}
-      style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR, flexShrink: shrink ? 1 : undefined }}>
-      {children}
-    </Text>
   );
 }
 
@@ -2196,16 +2200,6 @@ function MotionCard<T extends { repo: string; number: number }>(p: { entry: Entr
     <Animated.View ref={bind as never} onLayout={onLayout} style={style} pointerEvents={e.leaving ? "none" : "auto"}>
       {p.render(e.item)}
     </Animated.View>
-  );
-}
-
-// The drop highlight of a cell: a layer behind the cards (fill and outline) whose opacity springs on `snap`.
-function DropGlow({ on, fill, border }: { on: boolean; fill: string; border: string }) {
-  const o = useAnimatedValue(0);
-  useEffect(() => { springTo(o, on ? 1 : 0, "snap"); }, [on, o]);
-  return (
-    <Animated.View pointerEvents="none"
-      style={{ position: "absolute", top: -1, left: -1, right: -1, bottom: -1, borderRadius: radius.panel, borderWidth: 1, borderColor: border, backgroundColor: fill, opacity: o }} />
   );
 }
 

@@ -1,7 +1,7 @@
 import type { Snapshot } from "./notices";
 import { blockedLabel, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts";
 import { MANUAL_LABEL_DEF } from "../shared/config-schema.mjs";
-import { BLOCKED_STATE, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, columnWhileTurn, enginePreparing, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic";
+import { BLOCKED_STATE, requestChangesPayload, requestChangesRefusal, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, columnWhileTurn, enginePreparing, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic";
 import { checkRepo, gh, ghJson, reposOf, whoami } from "./gh";
 import { repoWorkflow } from "./workflow";
 import { issueChips } from "../shared/chips";
@@ -296,6 +296,18 @@ export async function approvePr(repo: string, number: number, headSha: string): 
   const head = pr.head.sha;
   if (head !== headSha) throw new Error(STALE_HEAD);
   await gh(["api", "-X", "POST", `repos/${repo}/pulls/${number}/reviews`, "--input", "-"], JSON.stringify({ commit_id: head, event: "APPROVE" }));
+}
+
+// Sends a PR back as a Request changes review on the head the user saw; the engine reads it as feedback and starts a revise turn.
+export async function requestChangesPr(repo: string, number: number, headSha: string, body: string): Promise<void> {
+  await checkRepo(repo);
+  const [pr, me] = await Promise.all([
+    ghJson<{ head: { sha: string }; user: { login: string } }>(["api", `repos/${repo}/pulls/${number}`]),
+    whoami(),
+  ]);
+  const refused = requestChangesRefusal({ author: pr.user.login, me, head: pr.head.sha }, headSha, body);
+  if (refused) throw new Error(refused);
+  await gh(["api", "-X", "POST", `repos/${repo}/pulls/${number}/reviews`, "--input", "-"], requestChangesPayload(pr.head.sha, body));
 }
 
 // Accepting a design is marking its draft PR Ready for review (workflow/spec/states.md: the maintainer converts it;

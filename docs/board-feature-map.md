@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-79 views, 247 sites.
+79 views, 250 sites.
 
 ## Board
 
@@ -141,6 +141,9 @@ Component `ReviewSheet` in `client/Screen.tsx`.
 | Review sheet › Cancel approval | control |
 | Review sheet › Open PR | control |
 | Review sheet › Approve | control |
+| Review sheet › Revise | control |
+| Review sheet › Send | control |
+| Review sheet › Cancel revise | control |
 
 ## More link
 
