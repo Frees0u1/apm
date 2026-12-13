@@ -4,7 +4,11 @@
 
 const DAY = 864e5;
 const ms = (iso) => (iso ? Date.parse(iso) : NaN);
-const median = (xs) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor((xs.length - 1) / 2)] : null);
+const median = (xs) => {
+  if (!xs.length) return null;
+  const v = [...xs].sort((a, b) => a - b), m = v.length >> 1;
+  return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+};
 const ratio = (a, b) => (b ? Number((a / b).toFixed(3)) : null);
 const dayOf = (t) => new Date(t).toISOString().slice(0, 10);
 

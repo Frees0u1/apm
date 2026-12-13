@@ -72,3 +72,12 @@ test("by agent: a PR whose implement run has no PR yet and whose revise run has 
 test("a since after until is an empty window: null", () => {
   assert.equal(deliveryStats([], [], { since: T0 + DAY, until: T0 }), null);
 });
+
+test("an even count's median is the mean of the two middle values: window, day and agent", () => {
+  const H = 36e5;
+  const runs = [impl(1, T0 + DAY), impl(2, T0 + DAY)];
+  const d = deliveryStats(runs, [merged(1, T0 + DAY + H), merged(2, T0 + DAY + 9 * H)], win);
+  assert.equal(d.cycleMedianMs, 5 * H);
+  assert.equal(d.series.find((s) => s.day === "2026-12-02").cycleMedianMs, 5 * H);
+  assert.equal(d.byAgent[0].medianMs, 5 * H);
+});

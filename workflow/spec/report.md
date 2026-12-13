@@ -88,7 +88,7 @@ Baseline before the conflict hold (this engine, PRs first handed over on or afte
 `apm-flow stats --json` has a `delivery` block (null with `--since all`; the text output gains a "Delivery" section), computed by `workflow/lib/delivery-stats.mjs` from the run registry and the `merged` events alone (no GitHub). The window is `--since` (default 30d) up to now; the previous window is the same length immediately before it. Both are half-open `[start, end)`, so a merge exactly on a boundary counts in one window only. A PR belongs to the window of its `merged` event; its runs are matched by `ref.pr`, or by `ref.issue` for a run with no PR yet.
 
 - **Merged PRs**: `merged` events in the window.
-- **Median cycle time**: from the PR's first implementer start (`times.started`, else `times.admitted`) to the `merged` event; merged PRs only. A PR with no start has no cycle time and is left out (`cycleN` counts those in the median).
+- **Median cycle time** (the mean of the two middle values for an even count): from the PR's first implementer start (`times.started`, else `times.admitted`) to the `merged` event; merged PRs only. A PR with no start has no cycle time and is left out (`cycleN` counts those in the median).
 - **First-pass verifier rate**: merged PRs with no verifier run whose `result.status` is `fail`, over merged PRs.
 - **Reviewer findings per PR**: `result.findings` summed over the PR's reviewer runs, over merged PRs.
 - Each has a daily series (UTC days, zero or null days kept) and `change`, the absolute difference to the previous window. An empty denominator gives null, never 0 or NaN.
