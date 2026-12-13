@@ -18,7 +18,7 @@ export const stoppedRunSchema = z.object({
 export type StoppedRun = z.infer<typeof stoppedRunSchema>;
 
 export const runtimeEntrySchema = z.object({
-  id: z.string(), kind: z.enum(["override", "pause", "hold", "defer", "rule", "unattended-allow"]), at: z.string(), by: z.string(),
+  id: z.string(), kind: z.enum(["override", "pause", "hold", "defer", "rule", "unattended-allow", "drain"]), at: z.string(), by: z.string(),
   reason: z.string().optional(), until: untilSchema, scope: z.unknown().optional(), key: z.string().optional(), value: z.unknown().optional(),
   provider: z.string().optional(), drain: z.boolean().optional(), noNew: z.boolean().optional(), autoResumeOnQuota: z.boolean().optional(), quotaArmed: z.boolean().optional(), quotaTargets: z.array(z.string()).optional(), hard: z.boolean().optional(), stopped: z.array(stoppedRunSchema).optional(),
   issue: z.number().optional(), pr: z.number().optional(), text: z.string().optional(), expired: z.boolean().optional(),
@@ -198,7 +198,7 @@ export const engineStatusSchema = z.object({
   counts: z.object({ runs: z.number(), waits: z.number() }),
 });
 export type EngineStatus = z.infer<typeof engineStatusSchema>;
-export const inboxSchema = z.object({ repo: z.string(), decisions: z.array(decisionSchema), permissions: z.array(askSchema), noVerdict: panelSchema.shape.noVerdict, toApprove: panelSchema.shape.toApprove, mergeQueue: mergeQueueSchema.nullable().default(null), error: z.string().nullable() });
+export const inboxSchema = z.object({ repo: z.string(), decisions: z.array(decisionSchema), permissions: z.array(askSchema), noVerdict: panelSchema.shape.noVerdict, mergeQueue: mergeQueueSchema.nullable().default(null), error: z.string().nullable() });
 export type Inbox = z.infer<typeof inboxSchema>;
 export const runsFeedSchema = z.object({ repo: z.string(), runs: z.array(runRowSchema), runsTotal: z.number().default(0), runsMore: z.number().default(0), runsCursor: z.string().nullable().default(null), queued: z.array(queuedJobSchema).default([]), error: z.string().nullable() });
 // How many older runs one `apm.runs.page` reads.
@@ -339,22 +339,16 @@ export function capacityOverride(role: string, overrides: RuntimeEntry[], now: n
 export type InboxItem =
   | { kind: "permission"; key: string; ask: Ask }
   | { kind: "decision"; key: string; decision: Decision }
-  | { kind: "noVerdict"; key: string; pr: number; title: string | null; since: string | null; waiting: string | null; selfClearing?: boolean }
-  | { kind: "review"; key: string; pr: number; title: string | null; head: string | null }
   | { kind: "mergeHold"; key: string; entry: MergeEntry };
 
-// Newest-urgent first: permissions block a running agent, then decisions, held approved PRs, PRs without a verdict,
-// PRs to approve. A held PR (a merge queue entry that needs you) is one card: it replaces that PR's other items.
-export function inboxItems(i: Pick<Inbox, "decisions" | "permissions" | "noVerdict" | "toApprove"> & { mergeQueue?: MergeQueue | null }): InboxItem[] {
+// Permissions and decisions are independent of a PR's verification or merge state.
+export function inboxItems(i: Pick<Inbox, "decisions" | "permissions"> & { mergeQueue?: MergeQueue | null }): InboxItem[] {
   const newest = <T extends { at?: string | null }>(xs: T[]) => [...xs].sort((a, b) => String(b.at ?? "").localeCompare(String(a.at ?? "")));
   const holds = [...(i.mergeQueue?.prs ?? []), ...(i.mergeQueue?.holds ?? [])].filter((e) => e.needsYou);
-  const held = new Set(holds.map((e) => e.pr));
   return [
     ...newest(i.permissions).map((ask) => ({ kind: "permission" as const, key: `p:${ask.run}:${ask.request}`, ask })),
     ...newest(i.decisions).map((decision) => ({ kind: "decision" as const, key: `d:${decision.id}`, decision })),
     ...holds.map((entry) => ({ kind: "mergeHold" as const, key: `m:${entry.pr}`, entry })),
-    ...i.noVerdict.filter((x) => !held.has(x.pr) && !x.selfClearing).map((x) => ({ kind: "noVerdict" as const, key: `n:${x.pr}`, ...x })),
-    ...i.toApprove.filter((x) => !held.has(x.pr)).map((x) => ({ kind: "review" as const, key: `r:${x.pr}`, ...x })),
   ];
 }
 
@@ -517,6 +511,7 @@ export function runtimeWhat(e: RuntimeEntry): string {
     case "defer": return `#${e.issue}`;
     case "hold": return e.pr ? `PR #${e.pr}` : `#${e.issue}`;
     case "rule": return e.text ?? "";
+    case "drain": return `${e.provider} draining`;
     case "unattended-allow": return e.run ? `unattended-allow · run ${e.run}` : e.role ? `unattended-allow · ${e.role}` : "unattended-allow";
   }
 }

@@ -23,6 +23,7 @@ import { modeFor, rolePolicy } from "../policy.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { describeDecision, markBriefed, openDecisions, overseerModeOf } from "./decisions.mjs";
+import { engineState } from "./state/index.mjs";
 import { readWatch } from "./watch.mjs";
 import { NO_ISSUE_KEY, workspaceTitle } from "./backend.mjs";
 import { confineWorktree } from "./confine.mjs";
@@ -267,7 +268,7 @@ export async function briefOverseer(engine) {
   // so the caller returns early and retries next tick instead of assuming the state was stored.
   const stored = (fn) => editOverseer(engine.dir, fn, now)?.ok !== false;
   const open = openDecisions(engine.dir).filter((decision) => decision.notifyOverseer !== false);
-  const watch = readWatch(engine.dir);
+  const watch = readWatch(engineState(engine));
   const seen = new Set(lock?.watch?.keys || []);
   const fresh = watch.facts.filter((f) => !seen.has(f.key)).map((f) => f.key);
   const watchDue = Boolean(watch.at) && watch.digest !== (lock?.watch?.digest ?? null)

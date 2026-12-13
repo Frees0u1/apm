@@ -64,7 +64,6 @@ export const GROUPS = [
       ["Always allow", "{always ? `Confirm: always allow ${q.pattern} for the ${q.role} in all profiles` : `Always allow: ${q.pattern}`}"],
       ["Cancel", "Cancel"], ["Answer", "Answer ", 3], ["Other actions", "Other actions for "], ["Open chat", "Open chat for "], ["Confirm", "Confirm "],
       ["Note", "Note for "], ["Send note", "Send "], ["Cancel note", "Cancel the note for "],
-      ["Start verifier", "{full ? \"Every verifier slot is busy; the engine starts it at the next free slot\" : `Start a verifier for PR #${it.pr} now`}"],
     ],
   },
 
@@ -155,6 +154,7 @@ export const GROUPS = [
     controls: [
       ["Compare", "Compare the active profile with another"], ["New profile", "New profile"], ["Profile", "Profile: "], ["Profile choice", "{p.name}"],
       ["Create from template", "Create from template "], ["Suggest as template", "Suggest the active profile as a template"], ["Cancel switch", "Cancel"], ["Switch", "Switch to "],
+      ["Let dropped providers finish", "Let dropped providers finish current work"],
     ],
   },
   { view: "Profile diff", file: "ApmSettings.tsx", component: "DiffSheet", sheets: [["Profile diff sheet", "Diff "]], controls: [["Compare with", "(no label)"]] },

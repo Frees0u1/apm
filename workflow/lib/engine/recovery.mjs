@@ -1,7 +1,6 @@
 // Recovery state is separate from a worker's report: infrastructure must never publish a verdict or Blocked label.
 import { createHash } from "node:crypto";
 import { ignore } from "../../../shared/ignore.mjs";
-import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { parseTarget } from "../providers.mjs";
 import { BYPASS_MODES, providerFor } from "../providers/index.mjs";
@@ -12,7 +11,8 @@ import { readUsage, usageProviderStatus } from "./quota.mjs";
 import { hasHandle, isActive, listRuns, ownsTarget, transition, updateRun } from "./runs.mjs";
 import { requeueTurn } from "./implementers.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
-import { appendEvent, locked, readJson, writeJson } from "./store.mjs";
+import { appendEvent, readQueue, samePath } from "./store.mjs";
+import { engineState, stateOf } from "./state/index.mjs";
 
 const EXPLICIT_QUOTA = [
   /\b(?:insufficient_quota|exceeded_current_quota_error|billing_hard_limit_reached)\b/i,
@@ -33,7 +33,7 @@ const ASSISTANT_QUOTA_BANNERS = [
 const SPECIFIC_BANNERS = ASSISTANT_QUOTA_BANNERS.slice(0, 2);
 const MINUTE = 60_000;
 const MAX_RESET_MS = 24 * 60 * MINUTE;
-const FILE = "quota-rejections.json";
+const FILE = "quota-rejections";
 
 // A report's one-line summary may quote a provider banner, but it may also quote a test that mentions quota. Only an
 // anchored banner (the shape a provider shows) counts, never the broad EXPLICIT_QUOTA phrases anywhere in prose.
@@ -90,30 +90,30 @@ export function assistantQuotaRejection(target, turn, run, now = Date.now()) {
   return quotaRejection(target, candidate, turn.at ?? now, now, run?.quotaRecoveries ?? 0);
 }
 
-export function recordQuotaRejection(dir, rejection, now) {
-  locked(dir, "quota-rejections.lock", () => {
-    const file = path.join(dir, FILE);
-    const rejections = readJson(file, {});
+// `where` is the engine's state object, or the state directory (callers outside the state interface still pass it).
+export function recordQuotaRejection(where, rejection, now) {
+  const state = stateOf(where);
+  state.doc(FILE).update((cur) => {
+    const rejections = cur ?? {};
     const current = rejections[rejection.pool];
-    if (!current || current.retryAt < rejection.retryAt) {
-      rejections[rejection.pool] = { retryAt: rejection.retryAt, observedAt: new Date(now).toISOString(), resetsAt: rejection.resetsAt ?? null, detail: rejection.detail ?? null, failures: rejection.failures ?? 1 };
-      writeJson(file, rejections);
-      appendEvent(dir, { kind: "quota.rejected", pool: rejection.pool, retryAt: new Date(rejection.retryAt).toISOString() }, now);
-    }
+    if (current && current.retryAt >= rejection.retryAt) return undefined;
+    state.events.append({ kind: "quota.rejected", pool: rejection.pool, retryAt: new Date(rejection.retryAt).toISOString() }, now);
+    return { ...rejections, [rejection.pool]: { retryAt: rejection.retryAt, observedAt: new Date(now).toISOString(), resetsAt: rejection.resetsAt ?? null, detail: rejection.detail ?? null, failures: rejection.failures ?? 1 } };
   });
 }
 
-export function clearQuotaRejection(dir, pool, now = Date.now()) {
+export function clearQuotaRejection(where, pool, now = Date.now()) {
   if (!pool) return false;
-  return locked(dir, "quota-rejections.lock", () => {
-    const file = path.join(dir, FILE);
-    const rejections = readJson(file, {});
-    if (!rejections[pool]) return false;
-    delete rejections[pool];
-    writeJson(file, rejections);
-    appendEvent(dir, { kind: "quota.cleared", pool }, now);
-    return true;
+  const state = stateOf(where);
+  let cleared = false;
+  state.doc(FILE).update((cur) => {
+    if (!cur?.[pool]) return undefined;
+    const { [pool]: _gone, ...rest } = cur;
+    state.events.append({ kind: "quota.cleared", pool }, now);
+    cleared = true;
+    return rest;
   });
+  return cleared;
 }
 
 // The quota recovery probe: one resumed run per provider proves the quota is usable before the rest go. A probe that
@@ -135,9 +135,9 @@ export function expireQuotaProbes(engine, now = engine.now()) {
 }
 
 export function recoveryProviderStatus(engine, now = engine.now?.() ?? Date.now()) {
-  const usageData = readUsage(engine.dir);
+  const usageData = readUsage(engineState(engine));
   const usage = engine.providerStatus ?? usageProviderStatus(engine.config, usageData, now);
-  const rejections = readJson(path.join(engine.dir, FILE), {});
+  const rejections = engineState(engine).doc(FILE).get({});
   const probes = listRuns(engine.dir).filter((run) =>
     ((isActive(run) || run.state === "ended") && run.quotaProbe) ||
     (run.state === "suspended" && run.suspension?.intent),
@@ -229,9 +229,7 @@ export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.no
       (r.ref?.issue ? other.ref?.issue === r.ref.issue : other.ref?.pr === r.ref?.pr) &&
       (ownsTarget(other) || (String(other.times?.admitted || "") > String(r.times?.admitted || ""))));
     if (ownedByNewer) continue;
-    // queue.json is { v: 1, jobs: [...] }, not a bare array: read it in that shape, or a queued job written by an
-    // earlier candidate in this same loop would crash the next candidate's check.
-    const queued = (readJson(path.join(engine.dir, "queue.json"), { jobs: [] }).jobs || []).some((q) => q.job?.role === r.role && (r.ref?.issue ? q.job?.issue === r.ref.issue : q.job?.pr === r.ref?.pr));
+    const queued = readQueue(engineState(engine)).some((q) => q.job?.role === r.role && (r.ref?.issue ? q.job?.issue === r.ref.issue : q.job?.pr === r.ref?.pr));
     if (queued) continue;
     const open = r.ref?.pr ? snap.prs?.some((p) => p.number === r.ref.pr) : r.ref?.issue ? snap.issues?.some((i) => i.number === r.ref.issue) : true;
     if (!open) continue;
@@ -345,7 +343,7 @@ function lose(engine, run, reason, now) {
 }
 
 // Resume with the same backend handle once the pool has quota. A persisted id lets the backend deduplicate a resend
-// after a lost response. The run waits on its own provider and model (a profile change affects new runs only); its
+// after a lost response. The run waits on its own provider and model (while the profile uses it or a drain entry names it: admit.mjs providerEnabled); its
 // permission mode is switched when the policy changed (never to a bypass mode); a session that is gone hands an
 // implementer's turn back to its inbox, and loses another role's run.
 export async function resumeSuspended(engine, snap, resumeCreate) {
@@ -485,12 +483,12 @@ function reattach(engine, b, want) {
     });
     if (!branch) return null;
     if (git(b.worktree, ["status", "--porcelain"]) !== "") return null;
-    const here = path.resolve(b.worktree);
+    const here = b.worktree;
     const listing = git(b.worktree, ["worktree", "list", "--porcelain"]);
     const taken = listing.split("\n\n").some((block) => {
       const lines = block.split("\n");
       const dir = lines.find((l) => l.startsWith("worktree "))?.slice(9);
-      return dir && path.resolve(dir) !== here && lines.includes(`branch refs/heads/${branch}`);
+      return dir && !samePath(dir, here) && lines.includes(`branch refs/heads/${branch}`);
     });
     if (taken) return null;
     git(b.worktree, ["switch", branch]);

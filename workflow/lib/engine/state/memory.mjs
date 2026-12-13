@@ -2,7 +2,8 @@
 // write. Locks need nothing here: nothing else shares the process, and re-entry is handled by the interface.
 import { buildState, clone } from "./common.mjs";
 
-export function memoryState({ store = null, now = () => Date.now() } = {}) {
+// `root`: the directory `place` gives out (a test that starts checkouts passes a temporary one).
+export function memoryState({ store = null, now = () => Date.now(), root = null } = {}) {
   const spaces = new Map();
   const space = (name) => spaces.get(name) ?? spaces.set(name, new Map()).get(name);
   const log = [];
@@ -12,6 +13,10 @@ export function memoryState({ store = null, now = () => Date.now() } = {}) {
     put: (name, key, value) => void space(name).set(String(key), clone(value)),
     del: (name, key) => void space(name).delete(String(key)),
     all: (name) => [...space(name).values()].map(clone),
+    place: (name) => {
+      if (!root) throw new Error(`the in-memory state has no directory for "${name}"; pass { root }`);
+      return `${root}/${name}`;
+    },
     named: (name, fn) => fn(),
     append: (e, at) => {
       const event = { at: new Date(at).toISOString(), ...clone(e) };

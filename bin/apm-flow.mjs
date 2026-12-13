@@ -43,7 +43,7 @@ import { readJson, repoSlug, stateDir } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
 import { report } from "../workflow/lib/notify.mjs";
 import { admit, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflow/lib/engine/admit.mjs";
-import { attentionRuns, cliEngine, waitingBindings, dispatchStatus, formatDecisions, formatPromotion, formatRun, recentPromotions } from "../workflow/lib/engine/cli.mjs";
+import { attentionRuns, cliEngine, listWaits, dispatchStatus, formatDecisions, formatPromotion, formatRun, recentPromotions } from "../workflow/lib/engine/cli.mjs";
 import { ENGINE_READS, engineRead, showDecision } from "../workflow/lib/engine/reads.mjs";
 import { botGh } from "../workflow/lib/engine/publisher.mjs";
 import { sayCommand } from "../workflow/lib/engine/relay.mjs";
@@ -53,8 +53,7 @@ import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";import {
 import * as engineSignals from "../workflow/lib/engine/signals.mjs";
 import { freshSnapshot, readSnapshot, snapshotAge, snapshotGh } from "../workflow/lib/engine/snapshot.mjs";
 import { answerOverseerPermission, overseerChoice } from "../workflow/lib/engine/overseer.mjs";
-import { askStats, formatAskStats } from "../workflow/lib/engine/asktimeout.mjs";
-import * as permExplain from "../workflow/lib/explain.mjs";
+import { askStats, formatAskStats } from "../workflow/lib/engine/asktimeout.mjs";import * as permExplain from "../workflow/lib/explain.mjs";
 import { pushPrAssets } from "../workflow/lib/prassets.mjs";
 import * as webhook from "../workflow/lib/webhook.mjs";
 import { brokerPass, tick as engineTick } from "../workflow/lib/engine/tick.mjs";
@@ -131,6 +130,8 @@ const FLAGS = {
   "profile new": { "--from": true, "--force": false, "--by": true },
   "profile save": { "--force": false, "--by": true },
   "profile edit": { "--changes": true, "--by": true },
+  "profile use": { "--drain": false, "--by": true },
+  "profile drain": { "--yes": false, "--by": true },
   override: { "--for": true, "--until": true, "--reason": true, "--by": true, "--json": false },
   pause: { "--now": false, "--no-new": false, "--auto-resume": false, "--no-auto-resume": false, "--provider": true, "--for": true, "--until": true, "--reason": true, "--by": true },
   resume: { "--provider": true, "--all": false, "--restart-stopped": false, "--drop-stopped": false, "--drop": true, "--by": true },
@@ -868,38 +869,8 @@ async function main() {
 
     case "profile": {
       const { store, primary, root } = v2ctx();
-      const json = flag("--json");
-      const force = flag("--force");
-      const from = option("--from");
-      const by = byLogin(root);
-      const [a, b, c] = argv.slice(2);
-      return emit(cmd, () => {
-        switch (sub) {
-          case "ls":
-          case "list":
-            return v2.profileList(store, { json });
-          case "show":
-            return v2.profileShow(store, a, { json, primary });
-          case "use":
-            return v2.profileUse(store, a, { by });
-          case "new":
-            return v2.profileNew(store, a, { from, force, by });
-          case "set":
-            return v2.profileSet(store, a, b, c, { by });
-          case "unset":
-            return v2.profileUnset(store, a, b, { by });
-          case "edit":
-            return v2.profileEdit(store, a, option("--changes"), { by });
-          case "diff":
-            return v2.profileDiff(store, a, b, { json, primary });
-          case "save":
-            return v2.profileSave(store, a, { force, by, primary });
-          case "export":
-            return v2.profileExport(store, a, { primary });
-          default:
-            throw Object.assign(new Error("ls|show|use|new|set|unset|edit|diff|save|export"), { usage: true });
-        }
-      });
+      const opts = { json: flag("--json"), force: flag("--force"), from: option("--from"), changes: option("--changes"), drain: flag("--drain"), yes: flag("--yes"), by: byLogin(root), primary };
+      return emit(cmd, () => v2.profileCommand(store, sub, argv.slice(2), opts));
     }
 
     case "override": {
@@ -1316,7 +1287,7 @@ async function main() {
       // The engine's snapshot while it is fresh (engine/snapshot.mjs): one GraphQL read instead of a scan per item.
       const snap = freshSnapshot(dir, { repo: repoSlug(config.root) });
       const gh = snap ? snapshotGh(liveGh, snap) : liveGh;
-      const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(dir), paused: pausedWork(configStore(config.root)), decisions: engineDecisions.showDecisions(engineDecisions.openDecisions(dir), engineDecisions.overseerModeOf(config)), waits: waitingBindings(dir), overseerMode: engineDecisions.overseerModeOf(config) });
+      const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(dir), paused: pausedWork(configStore(config.root)), decisions: engineDecisions.showDecisions(engineDecisions.openDecisions(dir), engineDecisions.overseerModeOf(config)), waits: listWaits(dir), overseerMode: engineDecisions.overseerModeOf(config) });
       // Runs come from the run registry only (engine/runs.mjs): live runs, and runs lost, failed or ended without a
       // report. Pauses and holds come from the runtime layer; decisions from the engine.
       const runs = listEngineRuns(dir);
@@ -1784,7 +1755,8 @@ async function main() {
         fail(`apm-flow stats: ${e.message}`);
       }
       const runs = stats.collect(config, { root: primaryRoot(config.root), since });
-      const rows = stats.group(runs, by);
+      const rows = stats.group(runs, by),
+        permissions = stats.readPermissionStats(stateDir(primaryRoot(config.root)), since || null);
       const asks = askStats(stateDir(primaryRoot(config.root)), { since: since || null });
       // GitHub is read only with --quality: the board's Stats view runs plain `stats --json` and stays offline.
       let quality = null;
@@ -1797,8 +1769,8 @@ async function main() {
           fail(`apm-flow stats --quality: ${e.message}`);
         }
       }
-      if (flag("--json")) return console.log(JSON.stringify({ since: since ? new Date(since).toISOString() : null, by, groups: rows, runs, asks, ...(quality ? { quality } : {}) }, null, 2));
-      return console.log(stats.format(rows, by, { runs, since }) + formatAskStats(asks) + (quality ? formatQuality(quality) : ""));
+      if (flag("--json")) return console.log(JSON.stringify({ since: since ? new Date(since).toISOString() : null, by, groups: rows, runs, asks, permissions, ...(quality ? { quality } : {}) }, null, 2));
+      return console.log(stats.format(rows, by, { runs, since }) + formatAskStats(asks) + stats.formatPermissionStats(permissions) + (quality ? formatQuality(quality) : ""));
     }
 
     case "schedule": {
