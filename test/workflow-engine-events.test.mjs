@@ -7,7 +7,7 @@ import test from "node:test";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { filesState } from "../workflow/lib/engine/state/files.mjs";
 import { memoryState } from "../workflow/lib/engine/state/memory.mjs";
-import { appendEvent, eventDayFiles, migrateEvents, readEvents } from "../workflow/lib/engine/store.mjs";
+import { appendEvent, eventDayFiles, locked, migrateEvents, readEvents } from "../workflow/lib/engine/store.mjs";
 
 const tmp = (t) => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), "apm-events-"));
@@ -87,4 +87,16 @@ test("events: state.events.migrate() folds a legacy log on the files backend and
   assert.equal(s.events.migrate(), 0);
   assert.deepEqual(fs.readdirSync(path.join(dir, "events")), ["2026-12-08.jsonl"]);
   assert.equal(memoryState().events.migrate(), 0);
+});
+
+test("events: an append while another process holds the migration lock is still written, and a repeated legacy line stays repeated", (t) => {
+  const dir = tmp(t);
+  const l = line("2026-12-08T10:00:00Z", { n: 1 });
+  fs.writeFileSync(path.join(dir, "events.jsonl"), `${l}\n${l}\n`);
+  locked(dir, "events.lock", () => {
+    appendEvent(dir, { kind: "x", n: 2 }, at("2026-12-08T11:00:00Z"));
+  });
+  assert.ok(fs.existsSync(path.join(dir, "events.jsonl")), "the old file waits for the next migration");
+  assert.equal(migrateEvents(dir), 2);
+  assert.deepEqual(readEvents(dir).map((e) => e.n), [1, 1, 2]);
 });

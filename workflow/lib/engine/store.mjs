@@ -106,7 +106,7 @@ const hasLegacy = (dir) => LEGACY_EVENTS.some((f) => fs.existsSync(path.join(dir
 // at the end in one piece; this is what local file systems do, not a POSIX promise for regular files (PIPE_BUF is a
 // pipe guarantee), and readEvents() skips a line that does not parse. `line` is the JSON text; `now` picks the day file.
 export function appendEventLine(dir, line, now = Date.now()) {
-  if (hasLegacy(dir)) migrateEvents(dir);
+  migrateQuietly(dir);
   const sub = path.join(dir, EVENTS);
   fs.mkdirSync(sub, { recursive: true });
   fs.appendFileSync(path.join(sub, `${eventDay(now)}.jsonl`), `${line}\n`);
@@ -118,14 +118,29 @@ export function appendEvent(dir, event, now = Date.now()) {
 }
 
 // Folds events.1.jsonl (older) and events.jsonl into the day files by each line's `at`; a line without a usable `at`
-// (a torn line) goes to the day of the line before it, or the earliest day when it comes first. Each day file is
-// rewritten through a temp file and a rename with the legacy lines first, then its own lines not among them; the legacy
-// files go only after every day is written, so a crash re-runs to the same result. Returns the number of lines moved.
+// (a torn line) goes to the day of the line before it, or the earliest day when it comes first. A day file is only
+// appended to, never replaced, so an event appended meanwhile is kept; the appended lines are fsynced before the legacy
+// files go, and a crash re-runs to the same result (a line already in its day file is not added twice). Returns the
+// number of lines moved.
 export function migrateEvents(dir) {
   if (!hasLegacy(dir)) return 0;
   return locked(dir, "events.lock", () => {
+    let total = 0;
+    // Another pass when a writer of the old layout appended while this one ran; a repeat adds nothing already moved.
+    for (let pass = 0; pass < 5; pass++) {
+      const { moved, stable } = foldLegacy(dir);
+      total += moved;
+      if (stable) break;
+    }
+    return total;
+  });
+}
+
+function foldLegacy(dir) {
+  {
     const sub = path.join(dir, EVENTS);
     const byDay = new Map();
+    const sizes = new Map();
     let moved = 0;
     let lastDay = null;
     const pending = [];
@@ -138,6 +153,7 @@ export function migrateEvents(dir) {
       let text;
       try {
         text = fs.readFileSync(path.join(dir, f), "utf8");
+        sizes.set(f, Buffer.byteLength(text));
       } catch {
         continue;
       }
@@ -161,29 +177,69 @@ export function migrateEvents(dir) {
       for (const p of pending) put(earliest, p.l);
     }
     fs.mkdirSync(sub, { recursive: true });
+    // A day file is only ever appended to (never replaced), so an append racing the migration is kept. A legacy line
+    // already in the day file (a crash after the append, before the removal) is not added twice; a line that really
+    // repeats is, as many times as it repeats.
     for (const [day, lines] of byDay) {
       const file = path.join(sub, `${day}.jsonl`);
-      let existing = [];
+      const have = new Map();
       try {
-        existing = fs.readFileSync(file, "utf8").split("\n").filter((l) => l.trim());
+        for (const l of fs.readFileSync(file, "utf8").split("\n")) if (l.trim()) have.set(l, (have.get(l) ?? 0) + 1);
       } catch (e) {
         ignore("no day file yet: nothing to keep", e);
       }
-      const seen = new Set(lines);
-      const out = [...lines, ...existing.filter((l) => !seen.has(l))];
-      const tmp = `${file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, `${out.join("\n")}\n`);
-      fs.renameSync(tmp, file);
+      const add = lines.filter((l) => {
+        const n = have.get(l) ?? 0;
+        if (n > 0) have.set(l, n - 1);
+        return n === 0;
+      });
+      if (!add.length) continue;
+      const fd = fs.openSync(file, "a");
+      try {
+        fs.writeSync(fd, `${add.join("\n")}\n`);
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
+    }
+    syncDir(sub);
+    for (const f of LEGACY_EVENTS) {
+      // A writer of the old layout may still have appended since the read: take the file away only when it is as read.
+      if (fs.statSync(path.join(dir, f), { throwIfNoEntry: false })?.size !== sizes.get(f)) return { moved, stable: false };
     }
     for (const f of LEGACY_EVENTS) fs.rmSync(path.join(dir, f), { force: true });
-    return moved;
-  });
+    return { moved, stable: true };
+  }
+}
+
+function syncDir(p) {
+  try {
+    const fd = fs.openSync(p, "r");
+    try {
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch (e) {
+    ignore("a directory that cannot be synced (some platforms) is only a weaker guarantee", e);
+  }
+}
+
+// The read and append paths migrate when they find an old file, but never fail on it: another process migrating (BUSY)
+// or an error leaves the old file for the tick's migration, and the event or read goes on.
+function migrateQuietly(dir) {
+  if (!hasLegacy(dir)) return;
+  try {
+    migrateEvents(dir);
+  } catch (e) {
+    ignore("a migration that cannot run now is retried by the tick; the caller goes on", e);
+  }
 }
 
 // Events, oldest first; filter by `since` (ISO or ms), `run` or `kind`. With `since` only the day files of its UTC day
 // and later are opened. A torn last line is skipped.
 export function readEvents(dir, { since = null, run = null, kind = null } = {}) {
-  if (hasLegacy(dir)) migrateEvents(dir);
+  migrateQuietly(dir);
   const from = since == null ? null : typeof since === "number" ? since : Date.parse(since);
   const out = [];
   for (const name of eventDayFiles(dir, from)) {
