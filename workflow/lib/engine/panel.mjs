@@ -3,10 +3,8 @@
 // what waits on the maintainer (decisions, pending permission requests, PRs without a verdict, PRs to approve), runs,
 // recent relayed instructions (relays), capacity and providers (with the usage Paseo reported, usage.json, and the quota gate admission applies). Files only:
 // no GitHub call, no Paseo connection, so the board can ask often.
-import path from "node:path";
 import { activeOverseer, readOverseer } from "../overseer.mjs";
 import { pausedWork } from "../config/runtime.mjs";
-import { PREFLIGHT } from "../preflight.mjs";
 import { VERDICT_LABELS } from "../protocol.mjs";
 import { allParticipatingTargets, parseTarget } from "../providers.mjs";
 import { capacityFor } from "./admit.mjs";
@@ -23,7 +21,8 @@ import { pendingSignals } from "./signals.mjs";
 import { ciState, readSnapshot } from "./snapshot.mjs";
 import { awaitsMaintainer } from "../status.mjs";
 import { verifiedFor } from "../verdict.mjs";
-import { queuedRefusal, readJson, verifierRefusalText } from "./store.mjs";
+import { stateOf } from "./state/index.mjs";
+import { queuedRefusal, verifierRefusalText } from "./store.mjs";
 import { reviewHold } from "./reviews.mjs";
 import { engineStale, readHealth, readQueue } from "./tick.mjs";
 import { attentionRuns, recentPromotions } from "./cli.mjs";
@@ -127,7 +126,7 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
   const health = readHealth(dir);
   const lock = readOverseer(dir);
   const online = activeOverseer(dir, now);
-  const preflight = readJson(path.join(dir, PREFLIGHT), null);
+  const preflight = stateOf(dir).doc("preflight").get();
   const runtime = runtimeEntries(store, now);
   const live = runtime.entries.filter((e) => !e.expired);
   const runs = listRuns(dir);

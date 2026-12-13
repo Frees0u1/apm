@@ -19,7 +19,7 @@
 // event = { key, kind (TURN_KINDS), head (the PR head it is about, or null: never stale), source, text, at }
 //
 // Rules: one turn at a time (an event arriving while a turn runs waits for the next turn, merged with the others); an
-// event about a head that is no longer the PR's head is dropped; the model is pinned (a profile change affects new
+// event about a head that is no longer the PR's head is dropped; the model is pinned (work on a provider the profile drops waits: admit.mjs providerEnabled; other profile changes affect new
 // issues only); every loop is bounded (LIMITS): past a budget the binding stalls, a recorded fact (stalls.mjs) that
 // the maintainer's next comment lifts.
 import fs from "node:fs";

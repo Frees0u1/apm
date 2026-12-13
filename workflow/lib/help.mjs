@@ -26,7 +26,11 @@ Setup
   profile ls|list [--json]                  local profiles (* active) and the repository's templates
   profile show [<name>|repo:<name>] [--json]
                                             a profile's or template's file (default: the active profile)
-  profile use <name> [--by <login>]         switch the active profile in one step (recorded)
+  profile use <name> [--drain] [--by <login>]
+                                            switch the active profile in one step (recorded); only its providers run:
+                                            pinned work on a dropped provider waits, unless --drain lets it finish
+  profile drain <provider> [--yes]          let a provider outside the profile finish its remaining work (no new
+                                            work); without --yes it only says what it would do
   profile new <name> [--from repo:<template>|<local>] [--force]
                                             create a local profile: empty, or a copy of a template or another profile
   profile set <name> <key> <value> | unset <name> <key>

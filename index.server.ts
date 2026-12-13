@@ -192,7 +192,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(overseerStart, ({ repo }) => apm.startOverseer(repo));
   server.handle(runtimeRelease, ({ repo, id }) => apm.release(repo, id));
   server.handle(runtimeExtend, ({ repo, id, for: f }) => apm.extend(repo, id, f));
-  server.handle(profileUse, ({ repo, name }) => apm.use(repo, name));
+  server.handle(profileUse, ({ repo, name, drain }) => apm.use(repo, name, drain));
   server.handle(profileNew, ({ repo, name, from }) => apm.newProfile(repo, name, from));
   server.handle(profileSave, ({ repo, name, changes }) => apm.save(repo, name, changes));
   server.handle(overrideAdd, ({ repo, key, value, for: f, reason }) => apm.override(repo, key, value, f, reason));

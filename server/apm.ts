@@ -65,15 +65,15 @@ async function cliJson(deps: ApmDeps, checkout: string, args: string[]): Promise
   }
 }
 
-// The chip's badge counts what Waits on you lists: one card per PR, held approved PRs included.
-export function inboxCount(p: Pick<Panel, "decisions" | "permissions" | "noVerdict" | "toApprove" | "mergeQueue">) {
+// The chip counts the intervention cards shown in Needs you.
+export function inboxCount(p: Pick<Panel, "decisions" | "permissions" | "mergeQueue">) {
   return inboxItems(p).length;
 }
 
 // The part of a read each subscription pushes.
 export function partOf(repo: string, part: Part, r: Read, host: HostState | null, now: number) {
   const p = r.panel;
-  if (part === "inbox") return { repo, decisions: p?.decisions ?? [], permissions: p?.permissions ?? [], noVerdict: p?.noVerdict ?? [], toApprove: p?.toApprove ?? [], mergeQueue: p?.mergeQueue ?? null, error: r.error } satisfies Inbox;
+  if (part === "inbox") return { repo, decisions: p?.decisions ?? [], permissions: p?.permissions ?? [], noVerdict: p?.noVerdict ?? [], mergeQueue: p?.mergeQueue ?? null, error: r.error } satisfies Inbox;
   if (part === "runs") return { repo, runs: p?.runs ?? [], runsTotal: p?.runsTotal ?? 0, runsMore: p?.runsMore ?? 0, runsCursor: p?.runsCursor ?? null, queued: p?.queued ?? [], error: r.error };
   if (part === "runtime") return { repo, entries: p?.runtime ?? [], error: r.error ?? p?.runtimeError ?? null };
   const status: EngineStatus = {
@@ -228,7 +228,7 @@ export function createApm(deps: ApmDeps) {
     },
     release: (repo: string, id: string) => write(repo, ["runtime", "rm", id]),
     extend: (repo: string, id: string, forWhat: string) => write(repo, ["runtime", "extend", id, "--for", forWhat]),
-    use: (repo: string, name: string) => write(repo, ["profile", "use", name]),
+    use: (repo: string, name: string, drain?: boolean) => write(repo, ["profile", "use", name, ...(drain ? ["--drain"] : [])]),
     newProfile: (repo: string, name: string, from?: string) => write(repo, ["profile", "new", name, ...(from ? ["--from", from] : [])]),
     async save(repo: string, name: string, changes: Record<string, unknown>) {
       if (!Object.keys(changes).length) throw new Error("Nothing to save.");

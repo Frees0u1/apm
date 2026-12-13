@@ -1092,16 +1092,24 @@ test("quota rejection on AGY suspends without publishing, releases capacity, and
   assert.equal(published, 1);
 });
 
-test("a quota-suspended implementer resumes on its pinned model after a profile change, with no decision (v3 section 5)", async (t) => {
+test("a quota-suspended implementer stays suspended while the profile drops its provider, and resumes on its pinned model once the profile uses it again", async (t) => {
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
-  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
+  const agy = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
+  engine.config = agy;
   const originalRun = (await tick(engine)).started[0].run;
   mem.fail(originalRun, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.");
   await tick(engine);
   assert.equal(runs.readRun(dir, originalRun).state, "suspended");
 
-  // The profile no longer lists agy; the issue keeps the model it started with.
+  // The profile no longer uses agy: the quota resets, but the run waits in place.
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "claude", providers: ["claude"], roles: {} } };
+  advance(61_000);
+  const held = await tick(engine);
+  assert.deepEqual(held.resumed, []);
+  assert.equal(runs.readRun(dir, originalRun).state, "suspended");
+
+  // The profile uses agy again (for any role): the run resumes on the model it started with, with no decision.
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "claude", providers: ["claude", "agy:gemini"], roles: {} } };
   advance(61_000);
   const resumed = await tick(engine);
   assert.deepEqual(resumed.resumed, [{ run: originalRun, to: "running" }]);
@@ -1182,10 +1190,17 @@ async function suspendedVerifier(t, banner = "⚠ Individual quota reached. Plea
 const toClaude = (engine) => (engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "claude", providers: ["claude"], roles: {} } });
 const LONG = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 5h0m0s.";
 
-test("a suspended verifier resumes on its own session after a profile change: no profile-mismatch decision", async (t) => {
+test("a suspended verifier on a provider the profile dropped waits; a drain entry lets it resume on its own session, with no decision", async (t) => {
   const { dir, mem, engine, advance, verifier } = await suspendedVerifier(t);
   const agents = mem.agents.size;
   toClaude(engine);
+  advance(61_000);
+  assert.deepEqual((await tick(engine)).resumed, [], "the profile no longer uses agy: the run waits in place");
+  assert.equal(runs.readRun(dir, verifier).state, "suspended");
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-tick-home-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  engine.store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
+  engine.store.addRuntime({ kind: "drain", provider: "agy", reason: "finish", by: "alice" });
   advance(61_000);
   const resumed = await tick(engine);
   assert.deepEqual(resumed.resumed, [{ run: verifier, to: "running" }]);
