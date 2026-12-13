@@ -610,7 +610,7 @@ test("merge queue: one entry per reviewable PR with the gate's hold code, what c
   const queue = (prs, snap = snapOf(prs), opts = {}) => judge(engine, snap, opts);
   const only = (pr, opts) => queue([pr], undefined, opts).prs[0];
   // Passes the gate and nothing holds it: next. Drafts and Manual PRs have no entry; an unapproved PendingReview PR does.
-  assert.deepEqual(only(prOf()), { pr: 30, issue: 12, title: "Add export", head: H, approvedHead: H, approvedBy: "alice", decision: null, stage: "next", why: "ready: merges when its turn comes", clears: null, needsYou: false, step: null, attempts: null, until: null, outside: false, linkedBy: null, linkedIssue: null, duplicateOf: [] });
+  assert.deepEqual(only(prOf()), { pr: 30, issue: 12, title: "Add export", head: H, approvedHead: H, approvedBy: "alice", decision: null, stage: "next", why: "ready: merges when its turn comes", clears: null, needsYou: false, step: null, attempts: null, until: null, outside: false, linkedBy: null, linkedIssue: null, duplicateOf: [], enqueuedAt: "2026-12-06T10:00:00.000Z", position: 1 });
   assert.deepEqual(queue([prOf({ isDraft: true })]).prs, []);
   assert.equal(only(prOf({ number: 31, labels: [{ name: "Manual" }], reviewItems: [] })).stage, "awaiting-approval");
   assert.equal(only(prOf({ number: 31, labels: [{ name: "Manual" }] })).stage, "next", "an approved Manual PR is queued like any other");
@@ -1270,4 +1270,39 @@ test("merge queue (#694): a PR dropped by Blocked has removal reason blocked", (
   recordMergeQueue(engine, snapOf([prOf()]));
   recordMergeQueue(engine, snapOf([prOf({ labels: [{ name: "Blocked" }], statusCheckRollup: red })]));
   assert.deepEqual(readEvents(dir, { kind: "merge.queue.removed" }).map((e) => e.reason), ["blocked"]);
+});
+
+test("merge queue (#535): a PR back after a removal joins at the tail, and the merge step uses the same order", async (t) => {
+  const { engine, advance } = engineFor(t, fakeGh());
+  const manual = [{ name: "Manual" }, { name: "PendingReview" }];
+  const red = [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE" }];
+  const a = (extra = {}) => prOf({ number: 30, labels: manual, comments: [], reviewItems: [approve(H, "alice", "2026-12-06T08:00:00Z")], ...extra });
+  const b = prOf({ number: 31, headRefName: "agent/issue-13", labels: manual, comments: [], reviewItems: [approve(H, "alice", "2026-12-06T09:00:00Z")] });
+  const issues = [{ number: 12, labels: [{ name: "PendingReview" }] }, { number: 13, labels: [{ name: "PendingReview" }] }];
+  recordMergeQueue(engine, snapOf([a()], issues));
+  advance(60_000);
+  recordMergeQueue(engine, snapOf([a({ statusCheckRollup: red }), b], issues));
+  advance(60_000);
+  const snap = snapOf([a(), b], issues);
+  assert.deepEqual(recordMergeQueue(engine, snap).prs.map((e) => e.pr), [31, 30], "A re-enters behind B, not at its old approval time");
+  const out = await mergeStep(engine, snap);
+  assert.equal(out.at(-1).pr, 31, "the merge step takes B first, as the record shows");
+});
+
+test("merge queue (#535): FIFO by enqueuedAt with positions, one added event per entry, order kept, the merge takes the head", async (t) => {
+  const { dir, engine } = engineFor(t, fakeGh());
+  const manual = [{ name: "Manual" }, { name: "PendingReview" }];
+  const early = prOf({ number: 31, headRefName: "agent/issue-13", labels: manual, comments: [], reviewItems: [approve(H, "alice", "2026-12-06T08:00:00Z")] });
+  const late = prOf({ number: 30, labels: manual, comments: [], reviewItems: [approve(H, "alice", "2026-12-06T09:00:00Z")] });
+  const snap = snapOf([late, early], [{ number: 12, labels: [{ name: "PendingReview" }] }, { number: 13, labels: [{ name: "PendingReview" }] }]);
+  const q = recordMergeQueue(engine, snap);
+  assert.deepEqual(q.prs.map((e) => [e.pr, e.position, e.enqueuedAt]), [[31, 1, "2026-12-06T08:00:00.000Z"], [30, 2, "2026-12-06T09:00:00.000Z"]]);
+  const added = () => readEvents(dir, { kind: "merge.queue.added" }).map((e) => e.pr);
+  assert.deepEqual(added(), [31, 30]);
+  recordMergeQueue(engine, snap);
+  assert.equal(added().length, 2, "a reconcile that changes nothing adds no event");
+  assert.deepEqual(readMergeQueue(engine.state).prs.map((e) => e.pr), [31, 30], "the order is kept");
+  assert.match(formatMergeQueue(readMergeQueue(engine.state)), /1\. PR #31[\s\S]*2\. PR #30/);
+  const out = await mergeStep(engine, snap);
+  assert.equal(out.at(-1).pr, 31, "the head merges first, though it is second in the snapshot");
 });
