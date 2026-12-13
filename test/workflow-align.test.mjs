@@ -192,5 +192,11 @@ test("design review: docs, spec, skills and verifier state the same requirements
   for (const rel of ["docs/workflow.md", "skills/apm-work-issue/SKILL.md"]) assert.ok(read(rel).includes("--attach") && read(rel).includes("GitHub App"), `${rel} says --attach refuses GitHub App tokens`);
   for (const form of ["blob/pr-assets/", "github.com/user-attachments/"]) assert.ok(read("agents/apm-verifier.md").includes(form), `verifier accepts ${form}`);
   const spec = read("workflow/spec/design-review.md");
-  for (const term of ["every revision", "pr-assets", "?raw=true", "installation tokens", "no screenshot files", "Screenshots at <short sha>", "AI credits", "rate limits", "generate_figma_design", "Copy link to selection"]) assert.ok(spec.includes(term), `design-review.md covers ${term}`);
+  for (const term of ["every revision", "pr-assets", "?raw=true", "installation tokens", "no screenshot files", "Screenshots at <short sha>", "AI credits", "rate limits", "generate_figma_design", "Copy link to selection", "send_code_to_figma", "APM_KEEP_BUILD", "Capture: none", "get_design_context", "get_screenshot", "get_metadata", "generate_image", "send_prompt"]) assert.ok(spec.includes(term), `design-review.md covers ${term}`);
+  // The free HTML path and its forbidden tools are named wherever the agent or the maintainer reads about Figma.
+  for (const rel of ["skills/apm-work-issue/SKILL.md", "docs/figma-design-review.md"]) {
+    const text = read(rel);
+    for (const term of ["send_code_to_figma", "APM_KEEP_BUILD", "get_design_context", "get_screenshot", "get_metadata", "generate_image", "send_prompt"]) assert.ok(text.includes(term), `${rel} names ${term}`);
+  }
+  for (const rel of ["skills/apm-work-issue/SKILL.md", "agents/apm-verifier.md", "docs/workflow.md"]) assert.match(read(rel), /Capture: none|HTML path|HTML import/, `${rel} gates the no-Figma fallback on the HTML path`);
 });

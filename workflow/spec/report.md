@@ -73,6 +73,16 @@ The `Check` cell names what now catches that kind of mistake: `<kind>: <path or 
 
 - **Verification: `<name>`**: one heading (or bold line) per `verification` entry the PR must show, holding that entry's artifact. `apm-flow artifacts <pr>` (or `--body-file <f> [--base <ref>]` for a draft body) takes the entries from the base branch's `.github/apm.example.yml` as GitHub serves it (never the PR's own copy, never a local `origin/*` ref an agent could move) and the changed files from the PR's full paged file list, matches their `paths` against the changed files and lists each matching entry whose section is missing or empty (the command's own failure output, quoted, counts as content), and each matching entry without a `name`. It exits 1 with the list and prints `ok` otherwise. The verifier runs it and counts every line as blocking, and still opens each artifact.
 
+## Flow metrics
+
+`apm-flow stats --flow [--since <d>] [--json]` measures how fast a handed-over head reaches a verifier, from the engine's run registry alone (`workflow/lib/flow-stats.mjs`; no GitHub, no transcripts). It counts PRs whose first handover (an implementer run that reported `awaiting-approval`) is inside the window:
+
+- **Implementer turns** per PR, by kind (`implement`, `revise`, `review-fix`, `sync-main`, `ci-fix`), and the mean per PR.
+- **First handover to first verifier start**: minutes from the PR's first handover to the first verifier run started after it (p50 and p90 over the PRs that have one).
+- **Handovers no verifier ran on**: a handover counts as verified when a verifier run for the PR started after it and before the next handover; the share of handovers with none.
+
+Baseline before the conflict hold (this engine, PRs first handed over on or after 2026-12-11 UTC): 120 PRs, 3.33 implementer turns per PR (121 implement, 98 revise, 91 review-fix, 60 sync-main, 30 ci-fix), first handover to first verifier p50 7.4 min and p90 29.0 min, 139 of 360 handovers (39%) with no verifier. Re-measure a week after the change with `apm-flow stats --flow --since <date of the change>`.
+
 ## Quality metrics
 
 `apm-flow stats --quality` measures the inner loop from GitHub alone (`workflow/lib/quality.mjs`); it reads merged PRs in the window (`--since`, at most `--limit`) and the issues that name a regression, and nothing about the repository's language, layout or toolchain. Without `--quality`, `stats` calls no GitHub. Definitions:
