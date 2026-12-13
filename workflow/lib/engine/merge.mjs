@@ -635,7 +635,10 @@ export async function mergeStep(engine, snap, { items: seen = null } = {}) {
   if (out.some((o) => o.state === "merged")) return out;
   await confirmSyncs(engine, snap, merger);
   const held = new Set(gates.held.flatMap((h) => [h.issue, h.pr]).filter(Boolean));
-  for (const pr of snap.prs) {
+  // FIFO: the PRs of the queue record in its order first (the head first), then the others in snapshot order.
+  const place = new Map((engine.state.doc("merge-queue").get(null)?.prs || []).map((e) => [e.pr, e.position ?? 1e9]));
+  const ordered = [...snap.prs].sort((a, b) => (place.get(a.number) ?? 1e9) - (place.get(b.number) ?? 1e9));
+  for (const pr of ordered) {
     if (held.has(pr.number) || held.has(issueNumberOf(pr, engine.config))) continue;
     const items = pr.complete === false && engine.gh?.issueItems ? engine.gh.issueItems(pr.number) : pr.comments || [];
     seen?.set(pr.number, items);

@@ -117,6 +117,7 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
   const dups = duplicateOf(snap, config);
   const entries = [];
   const holds = [];
+  const prevQueue = engine.state ? readMergeQueue(engine.state) : null;
   for (const pr of snap?.prs || []) {
     if (pr.isDraft) continue;
     const n = issueNumberOf(pr, config);
@@ -216,11 +217,29 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     // A held entry is queued only when its hold is one the maintainer answers and nothing else stands in the way.
     const queued = stage === "merging"
       || (pr.mergeable !== "CONFLICTING" && (["next", "backing-off", "syncing"].includes(stage) || (stage === "held" && approvedHead === pr.headRefOid && (gate.ok || (code === "blocked" && blockedOnlyByLabel(pr, gate, { config, snap, items: items.get(pr.number) ?? pr.comments ?? [], now }))))));
-    if (queued) entries.push(entry);
+    if (queued) entries.push({ ...entry, enqueuedAt: enqueuedAtOf(prevQueue, entry.pr, approval, now) });
     else holds.push({ ...entry, code });
   }
-  return { v: 2, at: new Date(now).toISOString(), snapshotAt: snap?.at ?? null, paused: pause, prs: entries, holds };
+  return { v: 2, at: new Date(now).toISOString(), snapshotAt: snap?.at ?? null, paused: pause, prs: fifo(entries), holds, recent: recentRemovals(engine.state, now) };
 }
+
+// When a PR joined the queue: the time it had in the previous record while it stays queued; else (first sight, restart,
+// a missing or v1 record) the time of its newest maintainer approval, so a rebuild orders by approval time.
+function enqueuedAtOf(prev, pr, approval, now) {
+  const was = (prev?.prs || []).find((e) => e.pr === pr)?.enqueuedAt;
+  if (was) return was;
+  const at = Date.parse(approval?.at ?? "");
+  return new Date(Number.isNaN(at) ? now : at).toISOString();
+}
+// The queue's order: by enqueuedAt, the PR number breaking ties; each entry gets its 1-based position.
+export function fifo(entries) {
+  return entries
+    .sort((a, b) => String(a.enqueuedAt).localeCompare(String(b.enqueuedAt)) || a.pr - b.pr)
+    .map((e, i) => ({ ...e, position: i + 1 }));
+}
+// The PRs that left the queue in the last RECENT_MERGES_MS, with the reason (the `merge.queue.removed` events).
+const recentRemovals = (state, now) =>
+  state.events.since(now - RECENT_MERGES_MS, ["merge.queue.removed"]).map((e) => ({ pr: e.pr, issue: e.issue ?? null, reason: e.reason, at: e.at }));
 
 // Whether a Blocked PR would be queued if the label did not stand in the way: approved head, green checks, no verdict against it.
 function blockedOnlyByLabel(pr, gate, { config, snap, items, now }) {
@@ -263,12 +282,14 @@ export function recordMergeQueue(engine, snap, opts = {}) {
   const counted = prev?.v >= 2 ? QUEUE_STAGES : QUEUE_STAGES.filter((s) => s !== "held");
   const before = (prev?.prs || []).filter((e) => counted.includes(e.stage));
   const now = opts.now ?? engine.now();
+  let keptPartial = false;
   for (const was of before) {
     if (queue.prs.some((e) => e.pr === was.pr)) continue;
     const hold = queue.holds.find((e) => e.pr === was.pr);
     if (hold?.stage === "unknown") {
       queue.prs.push(was);
       queue.holds = queue.holds.filter((e) => e !== hold);
+      keptPartial = true;
       continue;
     }
     const merged = (opts.outcomes || []).some((o) => o.pr === was.pr && o.state === "merged") || recentMerges(state, now).some((e) => e.pr === was.pr);
@@ -276,6 +297,11 @@ export function recordMergeQueue(engine, snap, opts = {}) {
     const pr = (snap?.prs || []).find((p) => p.number === was.pr);
     state.events.append({ kind: "merge.queue.removed", pr: was.pr, issue: was.issue ?? null, head: was.head ?? null, reason: removalReason(was, hold, pr, readMerge(state, was.pr)) }, now);
   }
+  // One `merge.queue.added` per PR that was not queued in the previous record (a new entry, or one back after a removal).
+  for (const e of queue.prs) {
+    if (!before.some((w) => w.pr === e.pr)) state.events.append({ kind: "merge.queue.added", pr: e.pr, issue: e.issue ?? null, head: e.head ?? null }, now);
+  }
+  if (keptPartial) queue.prs = fifo(queue.prs);
   state.doc("merge-queue").set(queue);
   return queue;
 }
@@ -294,7 +320,7 @@ export function formatMergeQueue(q, now = Date.now()) {
     const outside = e.outside ? ` [outside APM: ${e.linkedBy === "closes" ? `verifier via #${e.linkedIssue}` : "no implementer, no verifier"}]` : "";
     const dup = e.duplicateOf?.length ? ` [duplicate of ${e.duplicateOf.map((p) => `PR #${p}`).join(", ")}]` : "";
     const step = e.step ? ` [step ${e.step.n}/${e.step.of}: ${e.step.doing}]` : "";
-    lines.push(`  PR #${e.pr}  ${e.stage}${e.needsYou ? " (needs you)" : ""}${step}: ${e.why}${e.clears ? `; clears when ${e.clears}` : ""} [head ${short(e.head)}${approved}]${retry}${outside}${dup}`);
+    lines.push(`  ${e.position ? `${e.position}. ` : ""}PR #${e.pr}  ${e.stage}${e.needsYou ? " (needs you)" : ""}${step}: ${e.why}${e.clears ? `; clears when ${e.clears}` : ""} [head ${short(e.head)}${approved}]${retry}${outside}${dup}`);
   }
   if (!q.prs?.length) lines.push("  (none)");
   if (q.merged?.length) lines.push("Merged (15 min):", ...q.merged.map((m) => `  PR #${m.pr}${m.issue ? ` (#${m.issue})` : ""} at ${short(m.sha)}, ${m.at}`));

@@ -127,12 +127,16 @@ export const mergeEntrySchema = z.object({
   // for it), and the open PRs on the same issue family.
   outside: z.boolean().optional(), linkedBy: z.string().nullable().optional(), linkedIssue: z.number().nullable().optional(),
   duplicateOf: z.array(z.number()).optional(),
+  // FIFO place of a queued PR: 1-based `position`, ordered by `enqueuedAt` (ISO time).
+  position: z.number().optional(), enqueuedAt: z.string().optional(),
 });
 export type MergeEntry = z.infer<typeof mergeEntrySchema>;
 export const mergeQueueSchema = z.object({
   v: z.number().optional(), at: z.string().nullable().optional(), snapshotAt: z.string().nullable(), paused: z.string().nullable().optional(),
   prs: z.array(mergeEntrySchema),
   holds: z.array(mergeEntrySchema).default([]),
+  // The PRs that left the queue in the last 15 minutes, with the reason.
+  recent: z.array(z.object({ pr: z.number(), issue: z.number().nullable().optional(), reason: z.string(), at: z.union([z.string(), z.number()]) })).optional(),
   merged: z.array(z.object({ pr: z.number(), issue: z.number().nullable().optional(), title: z.string().nullable().optional(), sha: z.string().nullable().optional(), at: z.union([z.string(), z.number()]) })).default([]),
 });
 export type MergeQueue = z.infer<typeof mergeQueueSchema>;
