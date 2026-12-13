@@ -223,8 +223,9 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
   return { v: 2, at: new Date(now).toISOString(), snapshotAt: snap?.at ?? null, paused: pause, prs: fifo(entries), holds, recent: recentRemovals(engine.state, now) };
 }
 
-// When a PR joined the queue: the time it had in the previous record while it stays queued; else (first sight, restart,
-// a missing or v1 record) the time of its newest maintainer approval, so a rebuild orders by approval time.
+// When a PR joined the queue: the time it had in the previous record while it stays queued; a PR new to a v2 record
+// (first sight, or back after a removal) joins now, at the tail; without a v2 record (restart, missing, unreadable or
+// v1) the time of its newest maintainer approval, so a rebuild orders by approval time.
 function enqueuedAtOf(prev, pr, approval, now) {
   const entry = (prev?.prs || []).find((e) => e.pr === pr);
   if (entry?.enqueuedAt) return entry.enqueuedAt;
