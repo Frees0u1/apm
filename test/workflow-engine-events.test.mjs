@@ -89,6 +89,14 @@ test("events: state.events.migrate() folds a legacy log on the files backend and
   assert.equal(memoryState().events.migrate(), 0);
 });
 
+test("events: a legacy file with a torn multi-byte character is still removed after the migration", (t) => {
+  const dir = tmp(t);
+  fs.writeFileSync(path.join(dir, "events.jsonl"), Buffer.concat([Buffer.from(`${line("2026-12-08T10:00:00Z", { n: 1 })}\n`), Buffer.from([0xe2, 0x82])]));
+  assert.equal(migrateEvents(dir), 2);
+  assert.ok(!fs.existsSync(path.join(dir, "events.jsonl")));
+  assert.equal(migrateEvents(dir), 0);
+});
+
 test("events: an append while another process holds the migration lock is still written, and a repeated legacy line stays repeated", (t) => {
   const dir = tmp(t);
   const l = line("2026-12-08T10:00:00Z", { n: 1 });

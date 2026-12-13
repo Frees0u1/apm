@@ -152,8 +152,9 @@ function foldLegacy(dir) {
     for (const f of LEGACY_EVENTS) {
       let text;
       try {
-        text = fs.readFileSync(path.join(dir, f), "utf8");
-        sizes.set(f, Buffer.byteLength(text));
+        const raw = fs.readFileSync(path.join(dir, f));
+        sizes.set(f, raw.length);
+        text = raw.toString("utf8");
       } catch {
         continue;
       }
