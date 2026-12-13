@@ -49,7 +49,8 @@ export function engineRead(sub, dir, { flag, option, positional }, usageLine) {
     if (bad.length || (states && !states.length)) throw fail(`unknown run state ${bad.join(", ") || "(none given)"}; valid: ${RUN_STATES.join(", ")}`);
     // --rows pages the whole registry: it ignores --all and --state.
     if (flag("--rows")) return { out: json(runRows(listRuns(stateOf(dir)), { since: option("--since", null), before: option("--before", null), limit: option("--limit", null), now: Date.now() })) };
-    const runs = listRuns(stateOf(dir)).filter((r) => states ? states.includes(r.state) : flag("--all") || !ENDED.includes(r.state) || attentionRuns([r]).length);
+    // Without --all or --state only live, unrouted and today's runs are read (the index plus the last day folder).
+    const runs = listRuns(stateOf(dir), states || flag("--all") ? {} : { since: Date.now() - 24 * 3600_000 }).filter((r) => states ? states.includes(r.state) : flag("--all") || !ENDED.includes(r.state) || attentionRuns([r]).length);
     return { out: flag("--json") ? json(runs) : runs.length ? runs.map((r) => formatRun(r)).join("\n") : "no runs" };
   }
   if (sub === "asks") {

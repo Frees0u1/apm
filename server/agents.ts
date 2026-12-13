@@ -1,5 +1,5 @@
 // The engine's records for a repository, read from the kit's state directory on this host
-// (${XDG_STATE_HOME:-~/.local/state}/apm/<owner>-<name>/, workflow/lib/state.mjs): runs/*.json and overseer.json.
+// (${XDG_STATE_HOME:-~/.local/state}/apm/<owner>-<name>/, workflow/lib/state.mjs): runs/ (active.json and the day folders) and overseer.json.
 // Read-only. A missing or unreadable file means no agents, never an error on the board.
 import fs from "node:fs";
 import os from "node:os";
@@ -50,13 +50,32 @@ const json = (file: string): unknown => {
 export function repoAgents(repo: string, base = stateBase()): RepoAgents {
   const dir = stateDirOf(repo, base);
   if (!dir) return { ledger: [], overseer: null };
+  return { ledger: runsLedger(runRecords(dir)), overseer: overseerAgent(json(path.join(dir, "overseer.json"))) };
+}
+
+// The run records the board needs: runs/active.json (the live and unrouted runs, id -> day), the last two UTC day folders
+// (runs/<YYYY-MM-DD>/<run>.json) and the top-level files an unmigrated state still has.
+function runRecords(dir: string): unknown[] {
+  const root = path.join(dir, "runs");
   let names: string[] = [];
   try {
-    names = fs.readdirSync(path.join(dir, "runs")).filter((n) => n.endsWith(".json"));
+    names = fs.readdirSync(root);
   } catch (e) {
     ignore("no runs directory: no runs", e);
   }
-  return { ledger: runsLedger(names.map((n) => json(path.join(dir, "runs", n)))), overseer: overseerAgent(json(path.join(dir, "overseer.json"))) };
+  const files = new Set<string>(names.filter((n) => n.endsWith(".json") && n !== "active.json").map((n) => path.join(root, n)));
+  const index = json(path.join(root, "active.json")) as Record<string, string> | null;
+  // A day folder holding an indexed run is read whole (the id's file name is the engine's own encoding).
+  const dayRe = /^\d{4}-\d{2}-\d{2}$/;
+  const days = new Set([...names.filter((n) => dayRe.test(n)).sort().slice(-2), ...Object.values(index ?? {}).filter((d) => dayRe.test(d))]);
+  for (const day of days) {
+    try {
+      for (const n of fs.readdirSync(path.join(root, day))) if (n.endsWith(".json")) files.add(path.join(root, day, n));
+    } catch (e) {
+      ignore("a day folder that vanished holds no runs", e);
+    }
+  }
+  return [...files].map((f) => json(f));
 }
 
 // The engine's v3 records for this repository on this host, for the cards' progress line: the implementer bindings

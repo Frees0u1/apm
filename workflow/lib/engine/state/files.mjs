@@ -3,7 +3,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { appendEvent, fileKey, locked, migrateEvents, readEvents, readJson, readRecords, writeJson } from "../store.mjs";
-import { buildState } from "./common.mjs";
+import { ignore } from "../../../../shared/ignore.mjs";
+import { buildState, indexed, runDay } from "./common.mjs";
 
 // The file names are literals (the same as store.mjs's constants) so store.mjs can import state/ without an import cycle
 // reading a constant before it is defined.
@@ -34,7 +35,136 @@ const KEYED_FILES = {
 };
 const FILE_KEYED = { runs: true, signals: true, decisions: true };
 
+// Run records: runs/<YYYY-MM-DD>/<run>.json by the UTC day of times.admitted (a record never changes day), and
+// runs/active.json ({run: day}) for the runs that are live or not yet routed (common.mjs `indexed`). The record is
+// written before the index, so a crash leaves a record the index misses, and a reader then finds it by its day.
+const INDEX = "active.json";
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+export function runsStore(dir, { now = () => Date.now(), lockTries = 40 } = {}) {
+  const root = path.join(dir, "runs");
+  const list = (sub) => {
+    try {
+      return fs.readdirSync(sub);
+    } catch {
+      return [];
+    }
+  };
+  const days = () => list(root).filter((n) => DAY.test(n)).sort().reverse();
+  const legacy = () => list(root).filter((n) => n.endsWith(".json") && n !== INDEX);
+  const index = () => readJson(path.join(root, INDEX), {}) ?? {};
+  const withIndex = (fn) => locked(dir, "runs-index.lock", () => {
+    const idx = index();
+    fn(idx);
+    fs.mkdirSync(root, { recursive: true });
+    writeJson(path.join(root, INDEX), idx);
+  }, { tries: lockTries });
+  const name = (id) => `${fileKey(id)}.json`;
+  const dayFile = (day, id) => path.join(root, day, name(id));
+  // Where a record is now: the index's day, else the newest day folder holding it, else an unmigrated top-level file.
+  const find = (id) => {
+    const day = index()[id];
+    if (day && fs.existsSync(dayFile(day, id))) return dayFile(day, id);
+    for (const d of days()) if (fs.existsSync(dayFile(d, id))) return dayFile(d, id);
+    const old = path.join(root, name(id));
+    return fs.existsSync(old) ? old : null;
+  };
+  const recordsIn = (files) => files.map((f) => readJson(f, null)).filter((r) => r && typeof r === "object" && !Array.isArray(r));
+  // A record appears once; a copy in a day folder and an unmigrated copy keep the newer by times.updated.
+  const dedupe = (recs) => {
+    const by = new Map();
+    for (const r of recs) {
+      const old = by.get(r.run);
+      if (!old || String(r.times?.updated ?? "") > String(old.times?.updated ?? "")) by.set(r.run, r);
+    }
+    return [...by.values()];
+  };
+  const dayRecords = (d) => list(path.join(root, d)).filter((n) => n.endsWith(".json")).map((n) => path.join(root, d, n));
+  const legacyRecords = () => recordsIn(legacy().map((n) => path.join(root, n)));
+  const quietly = () => {
+    if (!legacy().length) return;
+    try {
+      migrate();
+    } catch (e) {
+      ignore("a migration that cannot run now is retried by the tick; the caller goes on", e);
+    }
+  };
+
+  const migrate = () => {
+    if (!legacy().length && fs.existsSync(path.join(root, INDEX))) return 0;
+    return locked(dir, "runs-index.lock", () => {
+      let moved = 0;
+      for (const n of legacy()) {
+        const file = path.join(root, n);
+        const rec = readJson(file, null);
+        if (!rec || typeof rec !== "object" || !rec.run) continue;
+        const day = runDay(rec) ?? new Date(fs.statSync(file).mtimeMs).toISOString().slice(0, 10);
+        const target = dayFile(day, rec.run);
+        const there = readJson(target, null);
+        if (!there || String(rec.times?.updated ?? "") > String(there.times?.updated ?? "")) {
+          fs.mkdirSync(path.dirname(target), { recursive: true });
+          writeJson(target, rec);
+        }
+        fs.rmSync(file, { force: true });
+        moved += 1;
+      }
+      const idx = {};
+      for (const d of days()) {
+        for (const r of recordsIn(dayRecords(d))) if (r.run && indexed(r)) idx[r.run] = d;
+      }
+      fs.mkdirSync(root, { recursive: true });
+      writeJson(path.join(root, INDEX), idx);
+      return moved;
+    }, { tries: lockTries });
+  };
+
+  return {
+    get: (id) => {
+      quietly();
+      const f = find(id);
+      return f ? readJson(f, null) : null;
+    },
+    put: (id, rec) => {
+      quietly();
+      const old = find(id);
+      const day = old && path.basename(path.dirname(old)) !== "runs" ? path.basename(path.dirname(old)) : runDay(rec) ?? new Date(now()).toISOString().slice(0, 10);
+      const file = dayFile(day, id);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      writeJson(file, rec);
+      if (old && old !== file) fs.rmSync(old, { force: true });
+      withIndex((idx) => {
+        if (indexed(rec)) idx[id] = day;
+        else delete idx[id];
+      });
+    },
+    del: (id) => {
+      quietly();
+      const f = find(id);
+      if (f) fs.rmSync(f, { force: true });
+      withIndex((idx) => void delete idx[id]);
+    },
+    all: () => {
+      quietly();
+      return dedupe([...days().flatMap((d) => recordsIn(dayRecords(d))), ...legacyRecords()]);
+    },
+    // The index plus the day folders from the UTC day of `ms` on.
+    from: (ms) => {
+      quietly();
+      const first = new Date(ms).toISOString().slice(0, 10);
+      const files = new Set(days().filter((d) => d >= first).flatMap(dayRecords));
+      for (const [id, d] of Object.entries(index())) if (d < first) files.add(dayFile(d, id));
+      return dedupe([...recordsIn([...files]), ...legacyRecords()]);
+    },
+    live: () => {
+      quietly();
+      return dedupe([...recordsIn(Object.entries(index()).map(([id, d]) => dayFile(d, id))), ...legacyRecords()]);
+    },
+    migrate,
+  };
+}
+
 export function filesState(dir, { store = null, now = () => Date.now(), lockTries = 40 } = {}) {
+  const runs = runsStore(dir, { now, lockTries });
   const fileOf = (space, key) => {
     if (SINGLE_FILES[space]) return path.join(dir, SINGLE_FILES[space]);
     if (KEYED_FILES[space]) return path.join(dir, KEYED_FILES[space].dir, KEYED_FILES[space].file(key));
@@ -44,19 +174,22 @@ export function filesState(dir, { store = null, now = () => Date.now(), lockTrie
   const subdir = (space) => KEYED_FILES[space]?.dir ?? space;
 
   const prims = {
-    get: (space, key) => readJson(fileOf(space, key), null),
+    get: (space, key) => (space === "runs" ? runs.get(key) : readJson(fileOf(space, key), null)),
     put: (space, key, value) => {
+      if (space === "runs") return runs.put(key, value);
       const file = fileOf(space, key);
       fs.mkdirSync(path.dirname(file), { recursive: true });
       writeJson(file, value);
     },
-    del: (space, key) => fs.rmSync(fileOf(space, key), { force: true }),
-    all: (space) => readRecords(dir, subdir(space)),
+    del: (space, key) => (space === "runs" ? runs.del(key) : fs.rmSync(fileOf(space, key), { force: true })),
+    all: (space) => (space === "runs" ? runs.all() : readRecords(dir, subdir(space))),
+    runsFrom: runs.from,
+    live: runs.live,
     place: (name) => path.join(dir, name),
     named: (name, fn) => locked(dir, `${name}.lock`, fn, { tries: lockTries }),
     append: (e, at) => JSON.parse(appendEvent(dir, e, at)),
     read: (filter) => readEvents(dir, filter),
-    migrate: () => migrateEvents(dir),
+    migrate: () => migrateEvents(dir) + runs.migrate(),
   };
   return buildState(prims, { store, now });
 }

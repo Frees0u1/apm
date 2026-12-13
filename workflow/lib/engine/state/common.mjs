@@ -8,7 +8,7 @@
 //   named(name, fn)                        runs fn under a named lock (throws BUSY when another process holds it)
 //   append(event, now) -> event            read({ since, run, kind }) -> [event]   (events, oldest first)   migrate() (optional)
 // Spaces: "runs", "signals", "decisions", the keyed documents (KEYED) and the single documents (SINGLE, key null).
-import { ACTIVE_STATES, OWNING_STATES } from "../runs.mjs";
+import { ACTIVE_STATES, OWNING_STATES, TERMINAL_STATES } from "../runs.mjs";
 import { SIGNAL_KINDS, validKey } from "../signals.mjs";
 import { fileKey } from "../store.mjs";
 
@@ -27,6 +27,13 @@ const matchRun = (r, f) => (f.state ? r.state === f.state : true)
   && (f.issue ? r.ref?.issue === f.issue : true)
   && (f.pr ? r.ref?.pr === f.pr : true)
   && (f.active ? ACTIVE_STATES.includes(r.state) : true);
+// A run is in the files backend's runs/active.json index while it is live or not yet routed (that covers every run that
+// attentionRuns lists); every other run is found by the UTC day of `times.admitted`.
+export const indexed = (r) => !TERMINAL_STATES.includes(r.state) || !r.routed;
+export const runDay = (r) => {
+  const t = Date.parse(r?.times?.admitted ?? "");
+  return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : null;
+};
 const byAdmitted = (a, b) => String(a.times?.admitted).localeCompare(String(b.times?.admitted)) || a.run.localeCompare(b.run);
 
 function planSignal(old, sig, now) {
@@ -78,6 +85,12 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
     }
   };
   const guard = (space, key, fn) => lock(lockName(space, key), fn);
+  const runsFrom = (since) => {
+    if (since == null) return p.all("runs");
+    if (p.runsFrom) return p.runsFrom(toMs(since));
+    const first = new Date(toMs(since)).toISOString().slice(0, 10);
+    return p.all("runs").filter((r) => indexed(r) || (runDay(r) ?? "") >= first);
+  };
   const runs = {
     get: (id) => clone(p.get("runs", id)),
     create: (record) => guard("runs", record.run, () => {
@@ -94,9 +107,10 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
       p.put("runs", id, clone(next));
       return next;
     }),
-    list: (filter = {}) => p.all("runs").filter((r) => r.v === 2 && r.run && matchRun(r, filter)).sort(byAdmitted).map(clone),
-    live: () => runs.list().filter((r) => OWNING_STATES.includes(r.state)),
-    since: (t) => runs.list().filter((r) => Date.parse(r.times?.updated ?? r.times?.admitted ?? "") >= toMs(t)),
+    // filter.since (ms or ISO) narrows where to look: the index plus the day folders from its UTC day on; without it, every run.
+    list: ({ since = null, ...filter } = {}) => runsFrom(since).filter((r) => r.v === 2 && r.run && matchRun(r, filter)).sort(byAdmitted).map(clone),
+    live: () => (p.live ? p.live() : p.all("runs")).filter((r) => r.v === 2 && r.run && OWNING_STATES.includes(r.state)).sort(byAdmitted).map(clone),
+    since: (t) => runs.list({ since: t }).filter((r) => Date.parse(r.times?.updated ?? r.times?.admitted ?? "") >= toMs(t)),
   };
 
   const events = {

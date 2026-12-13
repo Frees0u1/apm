@@ -130,7 +130,8 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
   const preflight = stateOf(dir).doc("preflight").get();
   const runtime = runtimeEntries(store, now);
   const live = runtime.entries.filter((e) => !e.expired);
-  const runs = listRuns(stateOf(dir));
+  // The index (live and unrouted runs) and the last day folders; older finished runs are not read.
+  const runs = listRuns(stateOf(dir), { since: now - 24 * 3600_000 });
   const snap = readSnapshot(dir);
   const queued = readQueue(dir);
 
