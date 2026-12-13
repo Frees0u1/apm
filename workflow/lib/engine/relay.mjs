@@ -45,28 +45,28 @@ export function resolveTarget(snapshot, n, branchPrefix = "agent/issue-") {
 
 // Posts the instruction into the bound implementer's inbox. The caller is authorized first (authorizeRelay).
 // { issue, pr, text, by, origin, snapshot, branchPrefix, now } -> { ok: true, issue, pr, key, added } | { ok: false, reason }
-export function relay(dir, { target, text, by, origin, snapshot, branchPrefix, now = Date.now() }) {
+export function relay(state, { target, text, by, origin, snapshot, branchPrefix, now = Date.now() }) {
   const body = String(text ?? "").trim();
   if (!body) return { ok: false, reason: "nothing to say: give the instruction as text" };
   if (body.length > MAX_TEXT) return { ok: false, reason: `the instruction is ${body.length} characters; the limit is ${MAX_TEXT}` };
   const t = resolveTarget(snapshot, target, branchPrefix);
   if (t.error) return { ok: false, reason: t.error };
-  const binding = readBinding(dir, t.issue);
+  const binding = readBinding(state, t.issue);
   if (!binding) return { ok: false, reason: `issue #${t.issue} has no bound implementer; start one first (apm-flow start implementer ${t.issue})` };
   const pr = t.pr ?? binding.pr ?? null;
   const key = `relay:${t.issue}@${new Date(now).toISOString()}`;
-  const { added } = postEvent(dir, t.issue, { key, kind: pr ? "revise" : "implement", source: "maintainer", relayed: true, relayedBy: by, origin, text: body, pr }, now);
+  const { added } = postEvent(state, t.issue, { key, kind: pr ? "revise" : "implement", source: "maintainer", relayed: true, relayedBy: by, origin, text: body, pr }, now);
   return { ok: true, issue: t.issue, pr, key, added };
 }
 
 // The whole `apm-flow say`: authorize the caller, relay, then post the record comment (a failed comment only warns: the
 // relay already stands in the engine's state). loginOf() reads the gh login, and only when no agent session is set.
 // -> { ok, message }
-export async function sayCommand(dir, { config, target, text, label = null, claim, snapshot, loginOf, botGh, env = process.env, now = Date.now() }) {
+export async function sayCommand(state, { config, target, text, label = null, claim, snapshot, loginOf, botGh, env = process.env, now = Date.now() }) {
   const auth = authorizeRelay({ env, claim, ghLogin: isAgentSession(env) ? null : loginOf(), maintainers: config.maintainers, now });
   if (!auth.ok) return { ok: false, message: `say refused: ${auth.reason}` };
   const origin = label || auth.origin;
-  const r = relay(dir, { target, text, by: auth.by, origin, snapshot, branchPrefix: config.branchPrefix, now });
+  const r = relay(state, { target, text, by: auth.by, origin, snapshot, branchPrefix: config.branchPrefix, now });
   if (!r.ok) return { ok: false, message: `say: ${r.reason}` };
   try {
     (await botGh(config)).comment(r.pr ?? r.issue, recordComment({ by: auth.by, origin, text }));

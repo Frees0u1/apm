@@ -24,6 +24,7 @@ const SINGLE_FILES = {
   seen: "blocked-seen.json",
   cleanup: "cleanup.json",
   "merge-lock": "merge-lock.json",
+  "merge-queue": "merge-queue.json",
   version: "state.json",
   "repo-base": "repo-base.json",
 };

@@ -14,6 +14,7 @@ import { bindAgent } from "../workflow/lib/engine/implementers.mjs";
 import { criticalHits, extractPlan, isSplit, pathsOverlap, planBlock, planOptions, planState, validatePlan } from "../workflow/lib/plan.mjs";
 import { reportIn } from "../workflow/lib/engine/delivery.mjs";
 import { PLAN, planItem, planned } from "./plan-helper.mjs";
+import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -72,7 +73,7 @@ test("plan gate: a new implementer needs a valid plan and never starts on a trac
 function engineFor(t, issues) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-plan-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  return { dir, engine: { dir, config, store: null, now: () => Date.parse("2026-03-01T00:00:00Z") }, snap: { issues, prs: [] } };
+  return { dir, engine: { dir, state: filesState(dir), config, store: null, now: () => Date.parse("2026-03-01T00:00:00Z") }, snap: { issues, prs: [] } };
 }
 
 test("planning: unplanned and stale issues get a planner, valid and bound ones do not; at most the free planner slots", (t) => {
@@ -82,7 +83,7 @@ test("planning: unplanned and stale issues get a planner, valid and bound ones d
   const bound = issue(4);
   const manual = issue(5, ["PendingPick", "Manual"]);
   const { dir, engine, snap } = engineFor(t, [fresh, stale, ok, bound, manual]);
-  bindAgent(dir, 4, { agent: { kind: "memory", agentId: "a4" }, provider: "claude", model: "opus" }, "new", Date.parse("2026-02-01T00:00:00Z"));
+  bindAgent(filesState(dir), 4, { agent: { kind: "memory", agentId: "a4" }, provider: "claude", model: "opus" }, "new", Date.parse("2026-02-01T00:00:00Z"));
   const jobs = planJobs(engine, snap, []);
   assert.deepEqual(jobs.map((j) => [j.role, j.issue, j.phase]), [["planner", 1, "plan"], ["planner", 2, "plan"]]);
   assert.match(jobs[1].cause, /^plan:stale@/);
@@ -146,7 +147,7 @@ test("plan check: launch() records the issue type on a planner run, also for a j
   const { dir, snap } = engineFor(t, [issue(7, ["PendingPick"], { type: { name: "Bug" } }), issue(8)]);
   const built = [];
   const engine = {
-    dir, config, repo: "o/r", now: () => Date.parse("2026-03-01T00:00:00Z"), store: null, backends: { fake: { kind: "fake" } },
+    dir, state: filesState(dir), config, repo: "o/r", now: () => Date.parse("2026-03-01T00:00:00Z"), store: null, backends: { fake: { kind: "fake" } },
     launcher: { backend: "fake", build: async (job) => { built.push(job); throw new Error("stop after the record is written"); } },
   };
   const decision = { provider: "claude", model: "m", thinking: null, permission: "accept-edits", job: { phase: "plan" } };

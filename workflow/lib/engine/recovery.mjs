@@ -258,9 +258,9 @@ export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.no
     // A quota-failed report that already reached reported/published is terminal, so it cannot be suspended: cancel
     // it and requeue the work as a continuation, instead of only fixing its Blocked label.
     if (r.state === "reported" || r.state === "published") {
-      transition(engineState(engine), r.run, "cancelled", { note: `cancelled: quota-failed report on ${quota.pool} (reconciled); work requeued` }, now);
-      requeueStoppedRuns(engine.dir, [stoppedSnapshot(r)], { by: "engine", now });
-      liftRunStalls(engine.dir, r, now);
+      transition(engine.dir, r.run, "cancelled", { note: `cancelled: quota-failed report on ${quota.pool} (reconciled); work requeued` }, now);
+      requeueStoppedRuns(engine.dir, [stoppedSnapshot(r)], { state: engine.state, by: "engine", now });
+      liftRunStalls(engine.state, r, now);
       engineState(engine).events.append({ kind: "run.quota_reconciled", run: r.run, pool: quota.pool, requeued: true }, now);
       out.push({ run: r.run, pool: quota.pool });
       continue;
@@ -287,7 +287,7 @@ export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.no
       providerSessionKey: r.providerSessionKey ?? agent.sessionKey ?? null,
       suspension: { ...quota, failedTurn: turn?.id ?? turn?.at ?? null, intent: null },
     }, now);
-    liftRunStalls(engine.dir, r, now);
+    liftRunStalls(engine.state, r, now);
     engineState(engine).events.append({ kind: "run.quota_reconciled", run: r.run, pool: quota.pool }, now);
     out.push({ run: r.run, pool: quota.pool });
   }
@@ -311,8 +311,8 @@ export function queueReasonOf(run) {
 }
 
 // A run that turns out to have been a quota rejection waits in place again: the stall its end recorded is lifted.
-function liftRunStalls(dir, r, now) {
-  for (const st of readStalls(dir).filter((x) => x.run === r.run)) clearStall(dir, st.key, now, "a quota wait, not a failure");
+function liftRunStalls(state, r, now) {
+  for (const st of readStalls(state).filter((x) => x.run === r.run)) clearStall(state, st.key, now, "a quota wait, not a failure");
 }
 
 // Quota is a wait in place (docs/architecture-v3 section 9): the run is suspended and resumes by itself once the pool
@@ -330,8 +330,8 @@ export function suspendRun(engine, run, rejection, turn) {
 // A suspended implementer turn whose session cannot resume goes back to the issue's inbox: the next turn takes the
 // recovery order (a replacement on the same model), with no decision (section 5).
 function handBack(engine, run, reason, now) {
-  transition(engineState(engine), run.run, "cancelled", { note: `quota resume: ${reason} The turn goes back to the issue's implementer inbox.`, routed: { at: new Date(now).toISOString(), next: "retry", by: "engine" } }, now);
-  requeueTurn(engine.dir, run, reason, now);
+  transition(engine.dir, run.run, "cancelled", { note: `quota resume: ${reason} The turn goes back to the issue's implementer inbox.`, routed: { at: new Date(now).toISOString(), next: "retry", by: "engine" } }, now);
+  requeueTurn(engine.state, run, reason, now);
   return { run: run.run, to: "cancelled", requeued: true };
 }
 
@@ -364,7 +364,7 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
         continue;
       }
       const job = { ...run.ref, role: run.role, phase: run.phase, provider: run.provider, model: run.model, effort: run.thinking, continuation: true, resumeRun: run.run, pinned: true };
-      const ctx = gatherAdmitContext(engine.config, engine.dir, {
+      const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state,
         store: engine.store, job, now,
         issue: snap?.issues.find((i) => i.number === job.issue),
         openIssues: snap ? new Set(snap.issues.map((i) => i.number)) : undefined,
@@ -553,7 +553,7 @@ export async function dispatchContinuation(engine, run, backend) {
   }
   const available = recoveryProviderStatus(engine, now);
   if (!available(run.provider, { startWork: false }).available) return run;
-  const ctx = gatherAdmitContext(engine.config, engine.dir, {
+  const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state,
     store: engine.store, job: session.job, now,
     providerStatus: available,
   });

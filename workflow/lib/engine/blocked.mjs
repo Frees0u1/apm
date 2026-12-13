@@ -11,6 +11,7 @@ import { allDecisions, dismissDecisions, requestDecision } from "./decisions.mjs
 import { readDrops } from "./drop.mjs";
 import { readBinding } from "./implementers.mjs";
 import { listRuns, OPEN_STATES, OWNING_STATES } from "./runs.mjs";
+import { filesState } from "./state/index.mjs";
 import { readStalls } from "./stalls.mjs";
 import { engineState , stateOf } from "./state/index.mjs";
 import { readQueue } from "./store.mjs";
@@ -28,10 +29,10 @@ const ENGINE_NOTE = /<!--\s*apm:engine-blocked\s*-->/;
 // The open issues (REST or snapshot shape) that are Blocked with nothing on the engine's side explaining it.
 // `since`: when the issues were read. A decision answered, applied or dismissed since then changed the issue after the
 // read (an unblock, a drop), so the read is stale for it and it explains the issue.
-export function unexplainedBlocked({ config, issues, prs = [], dir, store = null, now = Date.now(), since = NaN }) {
-  const runs = listRuns(stateOf(dir));
-  const stalls = readStalls(dir);
-  const queue = [...readQueue(dir).map((q) => q.job ?? {}), ...readDrops(dir)];
+export function unexplainedBlocked({ config, issues, prs = [], dir, state = filesState(dir), store = null, now = Date.now(), since = NaN }) {
+  const runs = listRuns(dir);
+  const stalls = readStalls(state);
+  const queue = [...readQueue(dir).map((q) => q.job ?? {}), ...readDrops(state)];
   const closedAt = (d) => Math.max(...[d.answer?.at, d.answer?.applied?.at, d.dismissed?.at].map((t) => Date.parse(t ?? "")).filter((t) => t >= 0), -1);
   const decisions = allDecisions(stateOf(dir)).filter((d) => (["open", "answered"].includes(d.status) && !OWN(d)) || closedAt(d) >= since);
   const paused = store ? pausedWork(store) : [];
@@ -44,7 +45,7 @@ export function unexplainedBlocked({ config, issues, prs = [], dir, store = null
     if (stalls.some(mine)) return false;
     if (decisions.some((d) => mine(d.ref ?? {}))) return false;
     // Work about to start or end: a turn or an event waiting in the bound session, a queued job, a drop to carry out.
-    const b = readBinding(dir, i.number);
+    const b = readBinding(state, i.number);
     if (b?.turn || b?.inbox?.length || queue.some((j) => mine({ issue: j.issue ?? null, pr: j.pr ?? null }))) return false;
     const issueRuns = runs.filter((r) => mine(r.ref ?? {}));
     if (issueRuns.some((r) => [...OWNING_STATES, ...OPEN_STATES].includes(r.state))) return false;
@@ -71,7 +72,7 @@ function known(config, i, prs) {
 export function blockedStep(engine, snap, now = engine.now()) {
   if (engine.dryRun || !snap) return [];
   const unblockTo = engine.config?.board?.unblockTo ?? "PendingPick";
-  const unexplained = unexplainedBlocked({ config: engine.config, issues: snap.issues || [], prs: snap.prs || [], dir: engine.dir, store: engine.store ?? null, now, since: Date.parse(snap.at ?? "") });
+  const unexplained = unexplainedBlocked({ config: engine.config, issues: snap.issues || [], prs: snap.prs || [], dir: engine.dir, state: engine.state, store: engine.store ?? null, now, since: Date.parse(snap.at ?? "") });
   const live = new Set(unexplained.map((i) => KEY(i.number)));
   dismissDecisions(engineState(engine), (d) => OWN(d) && !live.has(d.key), "the Blocked issue is no longer unexplained", now);
   const had = new Set(allDecisions(engineState(engine)).filter((d) => OWN(d) && ["open", "answered"].includes(d.status)).map((d) => d.key));

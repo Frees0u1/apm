@@ -18,6 +18,7 @@ import { readSnapshot } from "./snapshot.mjs";
 import { enqueueJobs, readQueue } from "./tick.mjs";
 import { agentProject } from "./agent-projects.mjs";
 import { ensureCheckout } from "./checkouts.mjs";
+import { filesState } from "./state/index.mjs";
 
 // The roles `apm-flow start` can ask for, and what its <n> names for each. Only roles with a report envelope (ROUTES):
 // the engine could not collect any other role's report.
@@ -214,13 +215,13 @@ export function rolePrompt(job, run, config) {
 
 // The launcher the engine host plugs into the engine: { backend, build(job, decision, run) }. deps: branchExists
 // (default: git in config.root), snapshot() (default: the engine's cached snapshot, for the title).
-export function createLauncher(config, dir, { backend = "paseo", branchExists = gitBranchExists(config.root), snapshot = () => readSnapshot(dir), checkout = ensureCheckout } = {}) {
+export function createLauncher(config, dir, { state = filesState(dir), backend = "paseo", branchExists = gitBranchExists(config.root), snapshot = () => readSnapshot(dir), checkout = ensureCheckout } = {}) {
   return {
     backend,
     build(job, decision, run) {
       const snap = snapshot();
       const item = (job.pr && snap?.prs?.find((p) => p.number === job.pr)) || (job.issue && snap?.issues?.find((i) => i.number === job.issue)) || null;
-      const verify = job.role === "verifier" && job.pr ? { range: handoverRange(readBinding(dir, job.issue)), reviews: reviewSummary(readReview(dir, job.pr)) } : null;
+      const verify = job.role === "verifier" && job.pr ? { range: handoverRange(readBinding(state, job.issue)), reviews: reviewSummary(readReview(state, job.pr)) } : null;
       const common = {
         prompt: rolePrompt({ ...job, phase: decision.job?.phase ?? job.phase, ...(verify ? { verify } : {}) }, run.run, config),
         title: item?.title ?? "",

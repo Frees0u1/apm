@@ -99,6 +99,14 @@ for (const [kind, make] of Object.entries(backends)) {
     assert.equal(s.decisions.get("nope"), null);
   });
 
+  test(`state/${kind}: the merge queue is a document of its own, apart from the tick queue`, (t) => {
+    const s = make(t);
+    assert.equal(s.doc("merge-queue").get(), null);
+    s.doc("merge-queue").set({ v: 2, prs: [{ pr: 5 }], holds: [] });
+    assert.deepEqual(s.doc("merge-queue").get().prs, [{ pr: 5 }]);
+    assert.deepEqual(s.queue.get({ v: 1, jobs: [] }), { v: 1, jobs: [] });
+  });
+
   test(`state/${kind}: a document is read with a fallback, updated, replaced and deleted`, (t) => {
     const s = make(t);
     const works = s.doc("works");
@@ -233,6 +241,10 @@ test("state/files: each accessor takes the lock file today's modules take", (t) 
   held("signals.lock", () => s.signals.put({ key: "ready:planner", kind: "ready" }, T0));
   held("decisions.lock", () => s.decisions.put({ id: "d-1", seq: 1, status: "open" }));
   held("implementers.7.lock", () => s.bindings.set(7, { v: 1, issue: 7 }));
+  held("drops.lock", () => s.doc("drops").set({ v: 1, drops: [] }));
+  assert.equal(fs.existsSync(path.join(dir, "merge-queue.json")), false);
+  s.doc("merge-queue").set({ v: 2, prs: [], holds: [] });
+  assert.equal(fs.existsSync(path.join(dir, "merge-queue.json")), true, "the files backend keeps the merge queue in merge-queue.json");
   // A caller holding the same name through state.lock is not refused by its own accessor.
   s.lock("queue", () => s.queue.set({ v: 1, jobs: [] }));
 });

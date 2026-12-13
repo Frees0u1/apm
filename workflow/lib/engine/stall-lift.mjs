@@ -1,13 +1,11 @@
 // How a waiting implementer binding goes on: the maintainer's reply lifts a stall or answers a needs-user turn, and a stall raised because the bound
 // session could not take a turn lifts itself once it can.
-import { engineState } from "./state/index.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { isSignalItem, issueFromBranch } from "../protocol.mjs";
 import { signalOpts } from "../status.mjs";
 import { listBindings, postEvent, unstallBinding } from "./implementers.mjs";
 import { liveSession } from "./recovery.mjs";
 import { readStalls } from "./stalls.mjs";
-
 
 // The tick rechecks what keeps a binding from its turn: a stall whose cause is gone, and a wait that holds (waits.mjs).
 export { holdReleaseStep, waitPatch, waitStep } from "./waits.mjs";
@@ -35,7 +33,7 @@ export function stallReplies(engine, snap) {
   const prefix = engine.config?.branchPrefix || "";
   const opts = signalOpts(engine.config);
   const out = [];
-  for (const b of listBindings(engine.dir)) {
+  for (const b of listBindings(engine.state)) {
     const wait = waitingSince(b);
     if (!wait) continue;
     const issue = snap.issues.find((i) => i.number === b.issue);
@@ -44,7 +42,7 @@ export function stallReplies(engine, snap) {
     const reply = items.filter((i) => isSignalItem(i, opts) && Date.parse(i.at) > Date.parse(wait.at)).sort((x, y) => String(x.at).localeCompare(String(y.at))).at(-1);
     if (!reply) continue;
     const where = pr ? `PR #${pr.number}` : `issue #${b.issue}`;
-    const { added } = postEvent(engine.dir, b.issue, {
+    const { added } = postEvent(engine.state, b.issue, {
       key: `reply:${b.issue}@${reply.at}`, kind: pr ? "revise" : "implement", source: "maintainer", pr: pr?.number ?? null,
       text: `The maintainer replied on ${where} after ${wait.why}: read the reply and continue from it.`,
     }, engine.now());
@@ -62,9 +60,9 @@ const NOT_LIVE_SESSION = /permission mode|create options|did not answer/;
 // a session still unusable, leaves the stall in place.
 export async function stallRecheck(engine) {
   if (engine.dryRun) return [];
-  const gone = new Set(readStalls(engine.dir).filter((s) => s.sessionGone && s.kind === "implementer" && !NOT_LIVE_SESSION.test(s.reason)).map((s) => s.issue));
+  const gone = new Set(readStalls(engine.state).filter((s) => s.sessionGone && s.kind === "implementer" && !NOT_LIVE_SESSION.test(s.reason)).map((s) => s.issue));
   const out = [];
-  for (const b of listBindings(engine.dir)) {
+  for (const b of listBindings(engine.state)) {
     if (!b.stall || !gone.has(b.issue) || b.replaceApproved || b.freshSession || !b.agent?.kind) continue;
     const backend = engine.backends?.[b.agent.kind];
     if (!backend) continue;
@@ -77,8 +75,8 @@ export async function stallRecheck(engine) {
     }
     if (!live.agent) continue;
     const reason = b.stall.reason;
-    unstallBinding(engine.dir, b.issue, "engine", engine.now(), { keepCounts: true });
-    engineState(engine).events.append({ kind: "stall.resolved", issue: b.issue, reason, why: "the session can take turns again" }, engine.now());
+    unstallBinding(engine.state, b.issue, "engine", engine.now(), { keepCounts: true });
+    engine.state.events.append({ kind: "stall.resolved", issue: b.issue, reason, why: "the session can take turns again" }, engine.now());
     out.push({ issue: b.issue, reason });
   }
   return out;

@@ -44,7 +44,7 @@ import { readJson, repoSlug, stateDir } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
 import { report } from "../workflow/lib/notify.mjs";
 import { admit, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflow/lib/engine/admit.mjs";
-import { attentionRuns, cliEngine, listWaits, dispatchStatus, formatDecisions, formatPromotion, formatRun, recentPromotions } from "../workflow/lib/engine/cli.mjs";
+import { attentionRuns, cliEngine, filesState, listWaits, dispatchStatus, formatDecisions, formatPromotion, formatRun, recentPromotions } from "../workflow/lib/engine/cli.mjs";
 import { ENGINE_READS, engineRead, showDecision } from "../workflow/lib/engine/reads.mjs";
 import { botGh } from "../workflow/lib/engine/publisher.mjs";
 import { sayCommand } from "../workflow/lib/engine/relay.mjs";
@@ -1277,7 +1277,7 @@ async function main() {
         const who = spawnSync("gh", ["api", "user", "--jq", ".login"], { encoding: "utf8" });
         return who.status === 0 ? who.stdout.trim() : null;
       };
-      const r = await sayCommand(dir, { config, target: Number(sub.replace("#", "")), text: words.join(" "), label, claim: overseer.readOverseer(dir), snapshot: readSnapshot(dir), loginOf, botGh });
+      const r = await sayCommand(filesState(dir), { config, target: Number(sub.replace("#", "")), text: words.join(" "), label, claim: overseer.readOverseer(dir), snapshot: readSnapshot(dir), loginOf, botGh });
       if (!r.ok) fail(r.message);
       return console.log(r.message);
     }
@@ -1288,7 +1288,7 @@ async function main() {
       // The engine's snapshot while it is fresh (engine/snapshot.mjs): one GraphQL read instead of a scan per item.
       const snap = freshSnapshot(dir, { repo: repoSlug(config.root) });
       const gh = snap ? snapshotGh(liveGh, snap) : liveGh;
-      const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(dir), paused: pausedWork(configStore(config.root)), decisions: engineDecisions.showDecisions(engineDecisions.openDecisions(dir), engineDecisions.overseerModeOf(config)), waits: listWaits(dir), overseerMode: engineDecisions.overseerModeOf(config) });
+      const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(filesState(dir)), paused: pausedWork(configStore(config.root)), decisions: engineDecisions.showDecisions(engineDecisions.openDecisions(dir), engineDecisions.overseerModeOf(config)), waits: listWaits(dir), overseerMode: engineDecisions.overseerModeOf(config) });
       // Runs come from the run registry only (engine/runs.mjs): live runs, and runs lost, failed or ended without a
       // report. Pauses and holds come from the runtime layer; decisions from the engine.
       const runs = listEngineRuns(dir);
@@ -1309,8 +1309,8 @@ async function main() {
         : "";
       const heldText = gates.held.some((h) => !h.paused) ? `\n\nHeld:\n${gates.held.filter((h) => !h.paused).map((h) => `  ${h.pr ? `PR #${h.pr}` : `#${h.issue}`}: ${h.reason}`).join("\n")}` : "";
       const promotedText = promotions.length ? `\n\nPromoted from Backlog (24 h):\n${promotions.map((p) => `  ${formatPromotion(p)}`).join("\n")}` : "";
-      const queue = readMergeQueue(dir);
-      const mergeQueue = queue ? { ...queue, merged: recentMerges(dir) } : null;
+      const queue = readMergeQueue(filesState(dir));
+      const mergeQueue = queue ? { ...queue, merged: recentMerges(filesState(dir)) } : null;
       const snapText = snap ? `\nSnapshot     ${Math.round(snapshotAge(snap) / 1000)}s old (apm-flow engine tick refreshes it)` : "";
       // `decisions` in --json is the full open records on purpose, over the summary's short cards.
       console.log(flag("--json") ? JSON.stringify({ ...sum, runs: live, attention, off, paused: gates.paused, held: gates.held, decisions: openDecisions, promotions, snapshot: snap ? { at: snap.at } : null, mergeQueue, needsUser: needsUser(sum) }, null, 2) : `${formatSummary(sum)}${snapText}${liveText}${runsText}${pausedText}${stoppedText}${heldText}${mergeQueue ? `\n\n${formatMergeQueue(mergeQueue)}` : ""}${promotedText}`);

@@ -37,7 +37,7 @@ export function planJobs(engine, snap, runsList = listRuns(engineState(engine)),
   }
   const open = new Set(snap.issues.map((i) => i.number));
   const linked = new Set(snap.prs.map((p) => issueFromBranch(config.branchPrefix, p.headRefName)).filter(Boolean));
-  const bound = new Set(listBindings(engine.dir).map((b) => b.issue));
+  const bound = new Set(listBindings(engine.state).map((b) => b.issue));
   const waiting = new Set(queued.filter((j) => j.role === "planner").map((j) => j.issue));
   let room = capacityFor(config, "planner") - (activeByRole(runsList).planner || 0) - waiting.size;
   if (room <= 0) return [];

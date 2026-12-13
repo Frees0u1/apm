@@ -20,6 +20,7 @@ import { listWaits, waitStep } from "../workflow/lib/engine/waits.mjs";
 import { rolePrompt } from "../workflow/lib/engine/launcher.mjs";
 import { formatSummary, summarize } from "../workflow/lib/status.mjs";
 import { planItem, PLAN } from "./plan-helper.mjs";
+import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -34,7 +35,7 @@ function setup(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-runwaits-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   let clock = T0;
-  const engine = { dir, config, repo: "acme/widgets", now: () => clock, dryRun: false, backends: {}, gh: { json: async () => { throw new Error("no REST in this test"); } } };
+  const engine = { dir, state: filesState(dir), config, repo: "acme/widgets", now: () => clock, dryRun: false, backends: {}, gh: { json: async () => { throw new Error("no REST in this test"); } } };
   return { dir, engine, advance: (ms) => (clock += ms) };
 }
 const issue = (n = 12, plan = null) => ({ number: n, title: "x", body: "", labels: [{ name: "PendingReview" }], items: plan ? [planItem({ plan })] : [], complete: true, updated_at: "2026-12-12T09:00:00Z" });
@@ -56,7 +57,7 @@ for (const role of ["planner", "verifier"]) {
     failedRun(dir, role, { signal: "main-green", target: null });
     const routed = route(engine, listRuns(dir));
     assert.equal(routed.routed[0].next, "wait");
-    assert.deepEqual(readStalls(dir), [], "no stall");
+    assert.deepEqual(readStalls(filesState(dir)), [], "no stall");
     const run = readRun(dir, `${role}-1`);
     assert.deepEqual([run.wait.signal, run.wait.target, run.wait.by], ["main-green", null, role]);
     advance(60_000);
@@ -81,12 +82,12 @@ test("a failed report without subscribe still stalls (#635)", (t) => {
   const { dir, engine } = setup(t);
   failedRun(dir, "verifier", null);
   assert.equal(route(engine, listRuns(dir)).routed[0].next, "stall");
-  assert.equal(readStalls(dir).length, 1);
+  assert.equal(readStalls(filesState(dir)).length, 1);
 });
 
 test("reviewer: a subscribed failure parks its slot (no missing slot, no stall, the gate stays closed); the slot reviews the current head with the note once the signal holds (#635 AC-2, AC-5)", async (t) => {
   const { dir, engine, advance } = setup(t);
-  bindAgent(dir, 12, { agent: { kind: "memory", agentId: "impl" }, provider: "claude", model: "opus", pr: 30 }, "new", T0);
+  bindAgent(filesState(dir), 12, { agent: { kind: "memory", agentId: "impl" }, provider: "claude", model: "opus", pr: 30 }, "new", T0);
   const snap = (at, p = pr(), extra = {}) => ({ ...snapOf(at, extra), issues: [issue(12, ONE)], prs: [p] });
   const { jobs } = await reviewStep(engine, snap(T0), []);
   assert.equal(jobs.length, 1);
@@ -94,10 +95,10 @@ test("reviewer: a subscribed failure parks its slot (no missing slot, no stall, 
   assert.equal(route(engine, listRuns(dir)).routed[0].next, "review");
   assert.equal(readRun(dir, "rv-1").wait.signal, "pr-merged");
   await reviewStep(engine, snap(T0), listRuns(dir));
-  const slot = readReview(dir, 30).slots[0];
+  const slot = readReview(filesState(dir), 30).slots[0];
   assert.deepEqual([slot.status, slot.wait, slot.attempts], ["waiting", { signal: "pr-merged", target: 99 }, 1]);
-  assert.deepEqual(readStalls(dir), [], "no stall");
-  assert.match(reviewGate(dir, 30, 12), /waiting for 1 of 1 reviewer \(waiting\)/);
+  assert.deepEqual(readStalls(filesState(dir)), [], "no stall");
+  assert.match(reviewGate(filesState(dir), 30, 12), /waiting for 1 of 1 reviewer \(waiting\)/);
   // Another tick starts nothing and does not mark it missing.
   assert.deepEqual((await reviewStep(engine, snap(T0 + 1000), listRuns(dir))).jobs, []);
   // The signal holds (PR 99 merged, read over REST); the PR head moved meanwhile.
@@ -105,7 +106,7 @@ test("reviewer: a subscribed failure parks its slot (no missing slot, no stall, 
   engine.gh.json = async () => ({ number: 99, state: "closed", merged_at: "2026-12-12T10:01:00Z" });
   const later = snap(T0 + 120_000, pr(30, H1));
   assert.equal((await waitStep(engine, later)).length, 1);
-  assert.equal(readReview(dir, 30).slots[0].status, "pending");
+  assert.equal(readReview(filesState(dir), 30).slots[0].status, "pending");
   const again = await reviewStep(engine, later, listRuns(dir));
   assert.equal(again.jobs.length, 1);
   assert.deepEqual([again.jobs[0].review.head, again.jobs[0].attempt], [H1, 2]);
@@ -116,7 +117,7 @@ test("reviewer: a subscribed failure parks its slot (no missing slot, no stall, 
 
 test("a maintainer's approval of the head skips a waiting reviewer slot and drops its wait (#635 AC-4)", async (t) => {
   const { dir, engine } = setup(t);
-  bindAgent(dir, 12, { agent: { kind: "memory", agentId: "impl" }, provider: "claude", model: "opus", pr: 30 }, "new", T0);
+  bindAgent(filesState(dir), 12, { agent: { kind: "memory", agentId: "impl" }, provider: "claude", model: "opus", pr: 30 }, "new", T0);
   const snap = (p = pr()) => ({ ...snapOf(T0), issues: [issue(12, ONE)], prs: [p] });
   const { jobs } = await reviewStep(engine, snap(), []);
   failedRun(dir, "reviewer", { signal: "pr-merged", target: 99 }, { id: "rv-1", cause: jobs[0].cause });
@@ -125,7 +126,7 @@ test("a maintainer's approval of the head skips a waiting reviewer slot and drop
   const approved = pr(30, H0, { reviewItems: [{ at: "2026-12-12T10:05:00Z", body: "", login: "alice", bot: false, approved: true, commit: H0 }] });
   const out = await reviewStep(engine, snap(approved), listRuns(dir));
   assert.deepEqual(out.released, [30]);
-  assert.equal(readReview(dir, 30).slots[0].status, "skipped");
+  assert.equal(readReview(filesState(dir), 30).slots[0].status, "skipped");
   await waitStep(engine, snap(approved));
   assert.equal(readRun(dir, "rv-1").wait, null);
   assert.equal(readEvents(dir).filter((e) => e.kind === "run.wait.dropped").length, 1);
@@ -262,7 +263,7 @@ test("a verifier's wait holds back other verifiers only while the PR is at the h
 test("a resumed reviewer slot keeps its head and note when its job is dropped before it starts", async (t) => {
   const { rewindReviewer } = await import("../workflow/lib/engine/reviews.mjs");
   const { dir, engine, advance } = setup(t);
-  bindAgent(dir, 12, { agent: { kind: "memory", agentId: "impl" }, provider: "claude", model: "opus", pr: 30 }, "new", T0);
+  bindAgent(filesState(dir), 12, { agent: { kind: "memory", agentId: "impl" }, provider: "claude", model: "opus", pr: 30 }, "new", T0);
   const snap = (at, p = pr(), extra = {}) => ({ ...snapOf(at, extra), issues: [issue(12, ONE)], prs: [p] });
   const { jobs } = await reviewStep(engine, snap(T0), []);
   failedRun(dir, "reviewer", { signal: "main-green" }, { id: "rv-1", cause: jobs[0].cause });
@@ -276,7 +277,7 @@ test("a resumed reviewer slot keeps its head and note when its job is dropped be
   // Its run starts, then the maintainer stops it: the slot goes back to pending.
   const started = { run: "rv-2", role: "reviewer", ref: { issue: 12, pr: 30 }, state: "starting", startedBy: { kind: "engine", cause: first.cause } };
   await reviewStep(engine, later, [...listRuns(dir), started]);
-  assert.equal(rewindReviewer(dir, 30, started), true);
+  assert.equal(rewindReviewer(filesState(dir), 30, started), true);
   const again = (await reviewStep(engine, later, listRuns(dir))).jobs[0];
   assert.deepEqual([again.review.head, again.note], [H1, first.note]);
 });

@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { filesState } from "../../workflow/lib/engine/state/index.mjs";
 
 const START = Date.parse("2026-12-06T10:00:00Z");
 const STEP_MS = 30_000;
@@ -110,7 +111,7 @@ export async function runScenarios(root, { tmpBase = os.tmpdir() } = {}) {
       const snapshot = () => ({ v: 1, repo: "acme/widgets", at: new Date(clock).toISOString(), defaultBranch: "main", issues, prs: [] });
       writeSnapshot(dir, snapshot());
       const engine = {
-        dir, config, repo: "acme/widgets", now: () => clock, host: "trace-host", backends: { memory: mem },
+        dir, state: filesState(dir), config, repo: "acme/widgets", now: () => clock, host: "trace-host", backends: { memory: mem },
         launcher: { backend: "memory", build: (job) => ({ prompt: `work on ${job.issue}`, cwd: scenario.worktree ? worktree : "/nonexistent/worktree", title: "Fix it" }) },
         github: { refresh: () => snapshot() },
       };

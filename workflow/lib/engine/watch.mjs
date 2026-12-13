@@ -62,7 +62,7 @@ export function computeWatch(engine, snap, now = engine.now()) {
   const facts = [];
   const add = (f) => facts.push({ issue: null, pr: null, ...f });
 
-  for (const s of readStalls(dir)) add({ key: `stall:${s.key}`, kind: "stall", issue: s.issue, pr: s.pr, text: `${target(s)} stalled: ${s.reason}`, since: s.at });
+  for (const s of readStalls(engine.state)) add({ key: `stall:${s.key}`, kind: "stall", issue: s.issue, pr: s.pr, text: `${target(s)} stalled: ${s.reason}`, since: s.at });
 
   for (const r of live) {
     const since = Date.parse(r.times?.started ?? r.times?.admitted ?? "");
@@ -87,7 +87,7 @@ export function computeWatch(engine, snap, now = engine.now()) {
 
   if (snap) {
     const covered = (issue, pr) => live.some((r) => (issue && r.ref?.issue === issue) || (pr && r.ref?.pr === pr));
-    const bindings = listBindings(dir);
+    const bindings = listBindings(engine.state);
     const prOf = (issue) => snap.prs.find((p) => bindings.find((b) => b.issue === issue)?.pr === p.number) ?? null;
     for (const item of [...snap.issues.map((i) => ({ i, pr: prOf(i.number) })), ...snap.prs.map((p) => ({ p }))]) {
       const x = item.i ?? item.p;

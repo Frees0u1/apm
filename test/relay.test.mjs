@@ -10,6 +10,7 @@ import { authorizeRelay, recordComment, relay, resolveTarget, sayCommand } from 
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { isAgentItem, isSignalItem } from "../workflow/lib/protocol.mjs";
 import { MANIFEST } from "../workflow/lib/manifest.mjs";
+import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const T0 = Date.parse("2026-12-12T10:00:00Z");
 const snapshot = {
@@ -24,7 +25,7 @@ function tmp(t) {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
-const say = (dir, over = {}) => relay(dir, { target: 7, text: "use the shared helper", by: "overseer:overseer", origin: "maintainer", snapshot, branchPrefix: "agent/issue-", now: T0, ...over });
+const say = (dir, over = {}) => relay(filesState(dir), { target: 7, text: "use the shared helper", by: "overseer:overseer", origin: "maintainer", snapshot, branchPrefix: "agent/issue-", now: T0, ...over });
 
 test("authorize: the overseer session or the engine's overseer agent", () => {
   assert.equal(authorize({ env: { PASEO_AGENT_ID: "overseer-session-1" }, claim, maintainers: ["alice"] }).ok, true);
@@ -73,7 +74,7 @@ test("target: a PR maps to its issue; other numbers and non-agent PRs are refuse
 
 test("relay: the event log keeps a bounded preview; other events keep their shape (#499)", (t) => {
   const dir = tmp(t);
-  impl.postEvent(dir, 7, { key: "seed", kind: "implement", source: "engine", text: "go" }, T0 - 1000);
+  impl.postEvent(filesState(dir), 7, { key: "seed", kind: "implement", source: "engine", text: "go" }, T0 - 1000);
   const long = `a\nb ${"x".repeat(300)}`;
   assert.equal(say(dir, { target: 20, text: long }).ok, true);
   const [seed, rel] = readEvents(dir, { kind: "implementer.event" });
@@ -88,13 +89,13 @@ test("relay: the event log keeps a bounded preview; other events keep their shap
 
 test("relay: the event lands in the bound implementer's inbox and turnText marks it", (t) => {
   const dir = tmp(t);
-  impl.postEvent(dir, 7, { key: "seed", kind: "implement", source: "engine", text: "go" }, T0 - 1000);
-  impl.planTurn(impl.readBinding(dir, 7), null);
+  impl.postEvent(filesState(dir), 7, { key: "seed", kind: "implement", source: "engine", text: "go" }, T0 - 1000);
+  impl.planTurn(impl.readBinding(filesState(dir), 7), null);
   const r = say(dir, { target: 20 });
   assert.equal(r.ok, true);
   assert.equal(r.added, true);
   assert.equal(r.issue, 7);
-  const e = impl.readBinding(dir, 7).inbox.find((x) => x.key === r.key);
+  const e = impl.readBinding(filesState(dir), 7).inbox.find((x) => x.key === r.key);
   assert.deepEqual({ source: e.source, relayed: e.relayed, relayedBy: e.relayedBy, origin: e.origin, kind: e.kind, text: e.text }, { source: "maintainer", relayed: true, relayedBy: "overseer:overseer", origin: "maintainer", kind: "revise", text: "use the shared helper" });
   assert.ok(e.at);
   const lines = impl.turnText({ kind: "revise", head: null, events: [e] });
@@ -103,18 +104,18 @@ test("relay: the event lands in the bound implementer's inbox and turnText marks
 
 test("relay: a stalled binding is lifted and wakes", (t) => {
   const dir = tmp(t);
-  impl.postEvent(dir, 7, { key: "seed", kind: "implement", source: "engine", text: "go" }, T0 - 1000);
-  impl.editBinding(dir, 7, (b) => ({ ...b, inbox: [], stall: { reason: "needs the maintainer", since: new Date(T0).toISOString() } }), T0);
-  assert.ok(impl.readBinding(dir, 7).stall);
+  impl.postEvent(filesState(dir), 7, { key: "seed", kind: "implement", source: "engine", text: "go" }, T0 - 1000);
+  impl.editBinding(filesState(dir), 7, (b) => ({ ...b, inbox: [], stall: { reason: "needs the maintainer", since: new Date(T0).toISOString() } }), T0);
+  assert.ok(impl.readBinding(filesState(dir), 7).stall);
   assert.equal(say(dir).ok, true);
-  const b = impl.readBinding(dir, 7);
+  const b = impl.readBinding(filesState(dir), 7);
   assert.equal(b.stall, null);
   assert.equal(b.inbox.length, 1);
 });
 
 test("relay: a repeat at another time is a new event", (t) => {
   const dir = tmp(t);
-  impl.postEvent(dir, 7, { key: "seed", kind: "implement", source: "engine" }, T0 - 1000);
+  impl.postEvent(filesState(dir), 7, { key: "seed", kind: "implement", source: "engine" }, T0 - 1000);
   assert.equal(say(dir).added, true);
   assert.equal(say(dir, { now: T0 + 1000 }).added, true);
   assert.equal(say(dir, { now: T0 + 1000 }).added, false, "the same instant is the same event");
@@ -123,15 +124,15 @@ test("relay: a repeat at another time is a new event", (t) => {
 test("relay: refusals write nothing", (t) => {
   const dir = tmp(t);
   assert.match(say(dir).reason, /no bound implementer/, "no binding for 7");
-  impl.postEvent(dir, 7, { key: "seed", kind: "implement", source: "engine" }, T0 - 1000);
-  const before = JSON.stringify(impl.readBinding(dir, 7));
+  impl.postEvent(filesState(dir), 7, { key: "seed", kind: "implement", source: "engine" }, T0 - 1000);
+  const before = JSON.stringify(impl.readBinding(filesState(dir), 7));
   assert.match(say(dir, { target: 99 }).reason, /not an issue or PR/);
   assert.match(say(dir, { target: 21 }).reason, /not an agent PR/);
   assert.match(say(dir, { text: "   " }).reason, /nothing to say/);
   assert.match(say(dir, { text: "x".repeat(4001) }).reason, /limit/);
   assert.match(say(dir, { target: 8 }).reason, /no bound implementer/, "issue 8 has no binding and none is created");
-  assert.equal(impl.readBinding(dir, 8), null);
-  assert.equal(JSON.stringify(impl.readBinding(dir, 7)), before);
+  assert.equal(impl.readBinding(filesState(dir), 8), null);
+  assert.equal(JSON.stringify(impl.readBinding(filesState(dir), 7)), before);
 });
 
 test("a comment that looks like a relay is no relay and no signal", () => {
@@ -154,29 +155,29 @@ test("the record comment is an agent item, never a maintainer signal", () => {
 
 test("sayCommand: refuses an implementer session before anything is written or posted", async (t) => {
   const dir = tmp(t);
-  impl.postEvent(dir, 7, { key: "seed", kind: "implement", source: "engine" }, T0 - 1000);
+  impl.postEvent(filesState(dir), 7, { key: "seed", kind: "implement", source: "engine" }, T0 - 1000);
   const posted = [];
   const botGh = async () => ({ comment: (...a) => posted.push(a) });
   const common = { config: { maintainers: ["alice"], branchPrefix: "agent/issue-" }, target: 7, text: "do X", claim, snapshot, loginOf: () => "alice", botGh, now: T0 };
-  const refused = await sayCommand(dir, { ...common, env: { PASEO_AGENT_ID: "implementer-3" } });
+  const refused = await sayCommand(filesState(dir), { ...common, env: { PASEO_AGENT_ID: "implementer-3" } });
   assert.equal(refused.ok, false);
   assert.match(refused.message, /refused/);
-  assert.equal(impl.readBinding(dir, 7).inbox.length, 1, "only the seed");
+  assert.equal(impl.readBinding(filesState(dir), 7).inbox.length, 1, "only the seed");
   assert.equal(posted.length, 0);
-  const ok = await sayCommand(dir, { ...common, env: {} });
+  const ok = await sayCommand(filesState(dir), { ...common, env: {} });
   assert.equal(ok.ok, true);
-  assert.equal(impl.readBinding(dir, 7).inbox.length, 2);
+  assert.equal(impl.readBinding(filesState(dir), 7).inbox.length, 2);
   assert.equal(posted.length, 1);
   assert.ok(posted[0][1].startsWith("<!-- apm:relay -->"));
 });
 
 test("sayCommand: a failed record comment does not undo the relay", async (t) => {
   const dir = tmp(t);
-  impl.postEvent(dir, 7, { key: "seed", kind: "implement", source: "engine" }, T0 - 1000);
+  impl.postEvent(filesState(dir), 7, { key: "seed", kind: "implement", source: "engine" }, T0 - 1000);
   const warn = t.mock.method(console, "error", () => {});
-  const r = await sayCommand(dir, { config: { maintainers: ["alice"], branchPrefix: "agent/issue-" }, target: 7, text: "do X", claim, snapshot, loginOf: () => "alice", botGh: async () => { throw new Error("offline"); }, env: {}, now: T0 });
+  const r = await sayCommand(filesState(dir), { config: { maintainers: ["alice"], branchPrefix: "agent/issue-" }, target: 7, text: "do X", claim, snapshot, loginOf: () => "alice", botGh: async () => { throw new Error("offline"); }, env: {}, now: T0 });
   assert.equal(r.ok, true);
-  assert.equal(impl.readBinding(dir, 7).inbox.length, 2);
+  assert.equal(impl.readBinding(filesState(dir), 7).inbox.length, 2);
   assert.match(warn.mock.calls[0].arguments[0], /offline/);
 });
 

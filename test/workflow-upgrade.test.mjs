@@ -14,6 +14,7 @@ import * as runs from "../workflow/lib/engine/runs.mjs";
 import { appendEvent, readJson, writeJson } from "../workflow/lib/engine/store.mjs";
 import { upgradeState } from "../workflow/lib/engine/upgrade.mjs";
 import { computeWatch } from "../workflow/lib/engine/watch.mjs";
+import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const T0 = Date.parse("2026-12-10T10:00:00Z");
 
@@ -98,7 +99,7 @@ test("the first v3 tick binds a suspended implementer run, cancels unrouted land
   appendEvent(dir, { type: "profile.upgrade", file: "/p/muse-only.yml", removed: ["dispatch.roles.lander"] }, T0);
 
   const changes = upgradeState(dir, { now: T0 });
-  const b = readBinding(dir, 154);
+  const b = readBinding(filesState(dir), 154);
   assert.equal(b.agent.agentId, "ag-154");
   assert.equal(b.provider, "claude");
   assert.equal(b.worktree, "/wt/agent-issue-154");
@@ -118,7 +119,7 @@ test("the first v3 tick binds a suspended implementer run, cancels unrouted land
   assert.ok(changes.some((c) => c.includes("muse-only.yml: removed dispatch.roles.lander")));
 
   // The overseer's watch carries the report for a day.
-  const facts = computeWatch({ dir, config: { dispatch: {} }, now: () => T0 }, null, T0).filter((f) => f.kind === "upgraded");
+  const facts = computeWatch({ dir, state: filesState(dir), config: { dispatch: {} }, now: () => T0 }, null, T0).filter((f) => f.kind === "upgraded");
   assert.equal(facts.length, 1);
   assert.match(facts[0].text, /bound #154 to run impl1/);
 
@@ -129,5 +130,5 @@ test("the first v3 tick binds a suspended implementer run, cancels unrouted land
 test("a fresh state directory upgrades silently", (t) => {
   const dir = tmp(t);
   assert.deepEqual(upgradeState(dir, { now: T0 }), []);
-  assert.deepEqual(computeWatch({ dir, config: { dispatch: {} }, now: () => T0 }, null, T0).filter((f) => f.kind === "upgraded"), []);
+  assert.deepEqual(computeWatch({ dir, state: filesState(dir), config: { dispatch: {} }, now: () => T0 }, null, T0).filter((f) => f.kind === "upgraded"), []);
 });

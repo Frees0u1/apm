@@ -11,8 +11,8 @@ import { pendingSignals } from "./signals.mjs";
 import { ghMergedFacts } from "./merge.mjs";
 import { createLauncher } from "./launcher.mjs";
 import { freshSnapshot, refreshSnapshot } from "./snapshot.mjs";
-
-import { stateOf } from "./state/index.mjs";
+import { filesState, stateOf } from "./state/index.mjs";
+export { filesState };
 import { DEFAULT_INTERVAL_SECONDS, engineStale, readHealth, readQueue } from "./tick.mjs";
 
 // The engine `apm-flow engine tick` runs. Without a backend it starts nothing: admitted work becomes a `ready` signal.
@@ -24,12 +24,13 @@ export function cliEngine(config, gh, dir, { store = null, refresh = true, snaps
   const backends = backend ? { [backend.kind]: backend } : {};
   const repo = repoSlug(config.root);
   const identity = readIdentity ?? (config.identity === "app" ? "app" : "user");
+  // The storage interface (state/): the engine's records are read and written through it.
+  const state = filesState(dir, { store, now });
   return {
     dir, config, store, repo, now, gh,
-    // The storage interface (state/): the engine's queue, tick lease, health, snapshot, quota rejections and cleanup record go through it.
-    state: stateOf(dir, { store, now }),
+    state,
     backends,
-    launcher: backend ? createLauncher(config, dir, { backend: backend.kind, ...launcherDeps }) : null,
+    launcher: backend ? createLauncher(config, dir, { state, backend: backend.kind, ...launcherDeps }) : null,
     publisher: makePublisher({ config, gh: publishGh ?? (() => botGh(config)), backends, store }),
     // The gh layer the engine uses for the quota Blocked restore; resolved lazily, only after a run resumes.
     quotaGh: publishGh ?? (() => botGh(config)),

@@ -25,14 +25,9 @@
 //   transient error), refused (GitHub refused this head; not tried again on it), syncing (the engine asked GitHub to merge
 //   the default branch into `from`, the head it was approved at; carries that approval and verdict, and `syncedHead` once the
 //   new head is confirmed as GitHub's clean merge)
-import { engineState } from "./state/index.mjs";
-import fs from "node:fs";
 import { ignore } from "../../../shared/ignore.mjs";
-import path from "node:path";
-import { isTracked, memoryFile } from "../config.mjs";
-import { collectProposals } from "../memory.mjs";
+import { collectMemoryFile } from "../memory.mjs";
 import { isMaintainer, isSignalItem, issueFromBranch, marker, STATES } from "../protocol.mjs";
-import { latestReport } from "../report.mjs";
 import { signalOpts } from "../status.mjs";
 import { verifiedFor } from "../verdict.mjs";
 import { runtimeGates } from "./admit.mjs";
@@ -41,14 +36,13 @@ import { closesOpenIssue } from "./link.mjs";
 import { closeFinishedTracker } from "./trackers.mjs";
 export { closeFinishedTracker, finishTracker, trackerSweep, TRACKER_DEPTH } from "./trackers.mjs";
 import { ACTIVE_STATES, listRuns, ownsTarget, updateRun } from "./runs.mjs";
+import { engineState } from "./state/index.mjs";
 import { enqueue } from "./signals.mjs";
 import { cleanMerged } from "./cleanup.mjs";
 import { CHECKS_GRACE_MS, ciState, isRateLimitError, readSnapshot } from "./snapshot.mjs";
 import { clearStall, recordStall } from "./stalls.mjs";
 import { requestDecision } from "./decisions.mjs";
-import { locked, readJson, writeJson } from "./store.mjs";
 
-export const MERGES = "merges.json";
 // Transient failures in a row before the merge is recorded as a stall (it keeps backing off).
 export const MERGE_ATTEMPTS = 5;
 // Ticks a merge whose outcome GitHub does not show yet is looked at again before it counts as not merged.
@@ -58,30 +52,29 @@ export const SYNC_WAIT_MS = 10 * 60_000;
 // Update-branch requests in a row that GitHub never acted on before the merge is recorded as a stall.
 export const SYNC_ATTEMPTS = 3;
 const BACKOFF_MAX_MS = 15 * 60_000;
-const MUTEX = "merges.lock";
 const names = (x) => (x?.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 const short = (sha) => String(sha ?? "").slice(0, 12);
 const firstLine = (e) => String(e?.message || e).split("\n")[0];
 
-const file = (dir) => path.join(dir, MERGES);
-export const readMerges = (dir) => readJson(file(dir), { v: 1, prs: {} }).prs || {};
-export const readMerge = (dir, pr) => readMerges(dir)[String(pr)] ?? null;
+export const readMerges = (state) => state.merges.get({ v: 1, prs: {} }).prs || {};
+export const readMerge = (state, pr) => readMerges(state)[String(pr)] ?? null;
 export const mergeStallKey = (pr) => `merge:${pr}`;
 // A `retry` answer to a merge stall (stalled.mjs): the back-off starts over and the next tick may merge again.
-export function retryMerge(dir, pr, by, now = Date.now()) {
-  editMerge(dir, pr, (r) => (r ? { ...r, attempts: 0, until: null, requests: 0 } : null));
-  return clearStall(dir, mergeStallKey(pr), now, `retry by ${by}`);
+export function retryMerge(state, pr, by, now = Date.now()) {
+  editMerge(state, pr, (r) => (r ? { ...r, attempts: 0, until: null, requests: 0 } : null));
+  return clearStall(state, mergeStallKey(pr), now, `retry by ${by}`);
 }
-// Edits one PR's record under the mutex: fn(record | null) returns the next record, or null to remove it.
-export function editMerge(dir, pr, fn) {
-  return locked(dir, MUTEX, () => {
-    const prs = readMerges(dir);
-    const next = fn(prs[String(pr)] ? structuredClone(prs[String(pr)]) : null);
+// Edits one PR's record under the merges lock: fn(record | null) returns the next record, or null to remove it.
+export function editMerge(state, pr, fn) {
+  let next = null;
+  state.merges.update((doc) => {
+    const prs = { ...(doc?.prs || {}) };
+    next = fn(prs[String(pr)] ? structuredClone(prs[String(pr)]) : null);
     if (next) prs[String(pr)] = next;
     else delete prs[String(pr)];
-    writeJson(file(dir), { v: 1, prs });
-    return next;
+    return { v: 1, prs };
   });
+  return next;
 }
 
 // The maintainer's approval of the PR's current head: { by, sha, at } or null. An Approve review counts on the commit it
@@ -343,7 +336,7 @@ export async function archiveAgents(engine, { issue = null, pr = null, found = n
 // binding stays: the engine host's closed-work sweep retires it once the issue is closed, so nothing is left running
 // with no record of it. Returns { archived: run ids, retired }.
 export async function retireBinding(engine, issue, pr, why) {
-  const b = readBinding(engine.dir, issue);
+  const b = readBinding(engine.state, issue);
   const backend = engine.backends?.[b?.agent?.kind];
   if (b?.agent?.agentId && !backend) return { archived: [], retired: false };
   const archived = await archiveAgents(engine, { issue, pr: pr ?? b?.pr ?? null });
@@ -354,7 +347,7 @@ export async function retireBinding(engine, issue, pr, why) {
       ignore("the bound agent cannot be archived: the binding is retired anyway", e);
     }
   }
-  if (b) unbind(engine.dir, issue, engine.now(), why);
+  if (b) unbind(engine.state, issue, engine.now(), why);
   return { archived, retired: Boolean(b) };
 }
 
@@ -362,25 +355,13 @@ export async function retireBinding(engine, issue, pr, why) {
 // for anything that follows a merge (a deploy); nothing in the kit consumes it.
 export function recordMerged(engine, { pr, issue, facts }) {
   const now = engine.now();
-  if (engineState(engine).events.read({ kind: "merged" }).some((e) => e.pr === pr && e.sha === facts.sha)) return false;
-  engineState(engine).events.append({ kind: "merged", repo: engine.repo ?? null, pr, issue, title: facts.title ?? null, base: facts.base, sha: facts.sha, files: facts.files || [] }, now);
-  enqueue(engineState(engine), { key: `merged:pr-${pr}`, kind: "merged", text: `PR #${pr}${issue ? ` (#${issue})` : ""} merged into ${facts.base} at ${short(facts.sha)}`, ref: { issue, pr } }, now);
+  if (engine.state.events.read({ kind: "merged" }).some((e) => e.pr === pr && e.sha === facts.sha)) return false;
+  engine.state.events.append({ kind: "merged", repo: engine.repo ?? null, pr, issue, title: facts.title ?? null, base: facts.base, sha: facts.sha, files: facts.files || [] }, now);
+  enqueue(engine.state, { key: `merged:pr-${pr}`, kind: "merged", text: `PR #${pr}${issue ? ` (#${issue})` : ""} merged into ${facts.base} at ${short(facts.sha)}`, ref: { issue, pr } }, now);
   return true;
 }
 
-// The verifier's lessons from its latest report on the PR, into a local (untracked) verifier memory that exists. A
-// tracked memory changes only through a PR, so the engine leaves it alone.
-export function collectMemory(engine, items) {
-  const rel = engine.config?.verifierMemory;
-  const root = engine.config?.root;
-  if (!rel || !root) return { added: 0, skipped: "no verifier memory configured" };
-  const target = memoryFile(root, rel);
-  if (!fs.existsSync(target)) return { added: 0, skipped: "no verifier memory file" };
-  if (target === path.join(root, rel) && isTracked(root, rel)) return { added: 0, skipped: "the memory is tracked: it changes through a PR" };
-  const { text, added } = collectProposals(fs.readFileSync(target, "utf8"), latestReport(items, engine.config));
-  if (added.length) fs.writeFileSync(target, text);
-  return { added: added.length };
-}
+export const collectMemory = (engine, items) => collectMemoryFile(engine.config, items);
 
 // The cleanup after GitHub merged the PR; every step is tried once, a failure is a leftover named in the event and the
 // signal, never a reason to undo or retry the merge.
@@ -425,7 +406,7 @@ async function cleanUp(engine, gh, rec, facts) {
     const r = await retireBinding(engine, rec.issue, rec.pr, `PR #${rec.pr} merged`);
     archived = r.archived;
     retired = r.retired;
-    if (!r.retired && readBinding(engine.dir, rec.issue)) leftovers.push(`the implementer of #${rec.issue} is left for the engine host to archive (no agent backend here)`);
+    if (!r.retired && readBinding(engine.state, rec.issue)) leftovers.push(`the implementer of #${rec.issue} is left for the engine host to archive (no agent backend here)`);
   });
   // The rest of the issue's cleanup, in the same pass: its worktree and local branches (cleanup.mjs). What it cannot
   // remove is a leftover here and a board signal there; the issue is not clean until it is resolved.
@@ -450,20 +431,20 @@ async function finish(engine, gh, rec) {
       // decides again.
       const checks = (rec.checks ?? 0) + 1;
       if (checks < MERGE_CHECKS) {
-        editMerge(engine.dir, rec.pr, (r) => (r ? { ...r, checks } : null));
+        editMerge(engine.state, rec.pr, (r) => (r ? { ...r, checks } : null));
         return { pr: rec.pr, state: "checking" };
       }
-      editMerge(engine.dir, rec.pr, () => null);
-      engineState(engine).events.append({ kind: "merge.unknown", pr: rec.pr, head: rec.head }, now);
+      editMerge(engine.state, rec.pr, () => null);
+      engine.state.events.append({ kind: "merge.unknown", pr: rec.pr, head: rec.head }, now);
       return { pr: rec.pr, state: "not-merged" };
     }
-    editMerge(engine.dir, rec.pr, (r) => ({ ...(r ?? rec), state: "merged", facts }));
+    editMerge(engine.state, rec.pr, (r) => ({ ...(r ?? rec), state: "merged", facts }));
   }
   const { leftovers, memory, archived, cleaned } = await cleanUp(engine, gh, rec, facts);
   recordMerged(engine, { pr: rec.pr, issue: rec.issue ?? null, facts });
-  engineState(engine).events.append({ kind: "merge.done", pr: rec.pr, issue: rec.issue ?? null, sha: facts.sha, leftovers, memory, archived, cleaned: Boolean(cleaned) }, now);
-  if (leftovers.length) enqueue(engineState(engine), { key: `merge:pr-${rec.pr}:leftovers`, kind: "engine", text: `PR #${rec.pr} merged; cleanup left: ${leftovers.join("; ")}`, ref: { issue: rec.issue ?? null, pr: rec.pr } }, now);
-  editMerge(engine.dir, rec.pr, () => null);
+  engine.state.events.append({ kind: "merge.done", pr: rec.pr, issue: rec.issue ?? null, sha: facts.sha, leftovers, memory, archived, cleaned: Boolean(cleaned) }, now);
+  if (leftovers.length) enqueue(engine.dir, { key: `merge:pr-${rec.pr}:leftovers`, kind: "engine", text: `PR #${rec.pr} merged; cleanup left: ${leftovers.join("; ")}`, ref: { issue: rec.issue ?? null, pr: rec.pr } }, now);
+  editMerge(engine.state, rec.pr, () => null);
   return { pr: rec.pr, issue: rec.issue ?? null, state: "merged", sha: facts.sha, leftovers, archived };
 }
 
@@ -473,21 +454,21 @@ async function failed(engine, gh, rec, error) {
   const now = engine.now();
   const raw = String(error?.stderr || error?.message || error).trim();
   const kind = mergeFailure(error);
-  engineState(engine).events.append({ kind: "merge.failed", pr: rec.pr, head: rec.head, failure: kind, error: firstLine(raw) }, now);
+  engine.state.events.append({ kind: "merge.failed", pr: rec.pr, head: rec.head, failure: kind, error: firstLine(raw) }, now);
   if (kind === "moved") {
-    editMerge(engine.dir, rec.pr, () => null);
+    editMerge(engine.state, rec.pr, () => null);
     return { pr: rec.pr, state: "moved", error: firstLine(raw) };
   }
   if (kind === "transient") {
     const attempts = (rec.attempts ?? 0) + 1;
     const until = new Date(now + Math.min(BACKOFF_MAX_MS, 60_000 * 2 ** (attempts - 1))).toISOString();
-    editMerge(engine.dir, rec.pr, (r) => ({ ...r, ...rec, state: "waiting", attempts, until, error: firstLine(raw) }));
-    if (attempts === MERGE_ATTEMPTS) recordStall(engine.dir, { key: mergeStallKey(rec.pr), kind: "merge", issue: rec.issue ?? null, pr: rec.pr, reason: `the merge of PR #${rec.pr} failed ${attempts} times in a row: ${firstLine(raw)}` }, now);
+    editMerge(engine.state, rec.pr, (r) => ({ ...r, ...rec, state: "waiting", attempts, until, error: firstLine(raw) }));
+    if (attempts === MERGE_ATTEMPTS) recordStall(engine.state, { key: mergeStallKey(rec.pr), kind: "merge", issue: rec.issue ?? null, pr: rec.pr, reason: `the merge of PR #${rec.pr} failed ${attempts} times in a row: ${firstLine(raw)}` }, now);
     return { pr: rec.pr, state: "waiting", attempts, until, error: firstLine(raw) };
   }
-  editMerge(engine.dir, rec.pr, (r) => ({ ...r, ...rec, state: "refused", error: raw, at: new Date(now).toISOString() }));
+  editMerge(engine.state, rec.pr, (r) => ({ ...r, ...rec, state: "refused", error: raw, at: new Date(now).toISOString() }));
   if (rec.issue) {
-    postEvent(engine.dir, rec.issue, {
+    postEvent(engine.state, rec.issue, {
       key: `sync-main:${rec.head}`, kind: "sync-main", head: rec.head, source: "engine", pr: rec.pr,
       text: `The engine could not merge PR #${rec.pr} at head ${short(rec.head)}. GitHub said:\n\n${raw}\n\nBring the branch up to date with ${rec.base ?? "the default branch"} (merge it in and resolve any conflict; never rebase or force-push), run the tests, push, and hand back awaiting-approval: the new head is verified and approved anew.`,
     }, now);
@@ -532,9 +513,9 @@ async function syncBranch(engine, gh, pr, gate, behind, old) {
   }
   const requests = (old?.from === pr.headRefOid ? old.requests ?? 0 : 0) + 1;
   const syncedHead = syncOf(old, pr) ? pr.headRefOid : null;
-  editMerge(engine.dir, pr.number, () => ({ ...rec, state: "syncing", awaiting: true, from: pr.headRefOid, syncedHead, approval: gate.approval, verdict: gate.verdict, behind, requests, at: new Date(now).toISOString() }));
-  engineState(engine).events.append({ kind: "merge.synced", pr: pr.number, issue: rec.issue, from: pr.headRefOid, behind, requests }, now);
-  if (requests === SYNC_ATTEMPTS) recordStall(engine.dir, { key: mergeStallKey(pr.number), kind: "merge", issue: rec.issue, pr: pr.number, reason: `GitHub did not act on ${requests} update-branch requests for PR #${pr.number} in a row` }, now);
+  editMerge(engine.state, pr.number, () => ({ ...rec, state: "syncing", awaiting: true, from: pr.headRefOid, syncedHead, approval: gate.approval, verdict: gate.verdict, behind, requests, at: new Date(now).toISOString() }));
+  engine.state.events.append({ kind: "merge.synced", pr: pr.number, issue: rec.issue, from: pr.headRefOid, behind, requests }, now);
+  if (requests === SYNC_ATTEMPTS) recordStall(engine.state, { key: mergeStallKey(pr.number), kind: "merge", issue: rec.issue, pr: pr.number, reason: `GitHub did not act on ${requests} update-branch requests for PR #${pr.number} in a row` }, now);
   return { pr: pr.number, issue: rec.issue, state: "syncing", why: `syncing: ${behind} commit(s) behind ${rec.base ?? "the default branch"}; the engine asked GitHub to merge it in` };
 }
 
@@ -560,14 +541,14 @@ async function freshness(engine, gh, read, pr, gate, rec) {
 // else the record is dropped and the head needs its own approval.
 async function confirmSyncs(engine, snap, merger) {
   const now = engine.now();
-  for (const rec of Object.values(readMerges(engine.dir))) {
+  for (const rec of Object.values(readMerges(engine.state))) {
     if (!rec.from) continue;
     const pr = snap.prs.find((p) => p.number === rec.pr);
-    const drop = () => editMerge(engine.dir, rec.pr, () => null);
+    const drop = () => editMerge(engine.state, rec.pr, () => null);
     if (!pr || (!rec.awaiting && pr.headRefOid !== rec.head)) drop();
     else if (!rec.awaiting) continue;
     else if (pr.headRefOid === rec.from) {
-      if (now - Date.parse(rec.at) >= SYNC_WAIT_MS) editMerge(engine.dir, rec.pr, (r) => (r ? { ...r, awaiting: false } : null));
+      if (now - Date.parse(rec.at) >= SYNC_WAIT_MS) editMerge(engine.state, rec.pr, (r) => (r ? { ...r, awaiting: false } : null));
     } else {
       let ok;
       try {
@@ -576,11 +557,11 @@ async function confirmSyncs(engine, snap, merger) {
         ignore("the new head cannot be read: it is read again next tick, and holds without an approval meanwhile", e);
         continue;
       }
-      engineState(engine).events.append({ kind: "merge.sync-confirmed", pr: rec.pr, from: rec.from, head: pr.headRefOid, confirmed: ok }, now);
+      engine.state.events.append({ kind: "merge.sync-confirmed", pr: rec.pr, from: rec.from, head: pr.headRefOid, confirmed: ok }, now);
       if (!ok) drop();
       else {
-        editMerge(engine.dir, rec.pr, (r) => (r ? { ...r, awaiting: false, head: pr.headRefOid, syncedHead: pr.headRefOid, requests: 0 } : null));
-        clearStall(engine.dir, mergeStallKey(rec.pr), now, "GitHub acted on the update-branch request");
+        editMerge(engine.state, rec.pr, (r) => (r ? { ...r, awaiting: false, head: pr.headRefOid, syncedHead: pr.headRefOid, requests: 0 } : null));
+        clearStall(engine.state, mergeStallKey(rec.pr), now, "GitHub acted on the update-branch request");
       }
     }
   }
@@ -591,11 +572,11 @@ async function confirmSyncs(engine, snap, merger) {
 export async function mergePr(engine, pr, { gh = null } = {}) {
   gh ??= await mergerOf(engine);
   const now = engine.now();
-  const rec = editMerge(engine.dir, pr.number, (r) => ({
+  const rec = editMerge(engine.state, pr.number, (r) => ({
     pr: pr.number, issue: issueNumberOf(pr, engine.config), head: pr.headRefOid, branch: pr.headRefName ?? null, base: pr.baseRefName ?? null,
     crossRepository: Boolean(pr.isCrossRepository), state: "merging", ...(syncOf(r, pr) ? { from: r.from, syncedHead: r.syncedHead, approval: r.approval, verdict: r.verdict } : {}), attempts: r?.head === pr.headRefOid ? r.attempts ?? 0 : 0, at: new Date(now).toISOString(),
   }));
-  engineState(engine).events.append({ kind: "merge.start", pr: rec.pr, issue: rec.issue, head: rec.head }, now);
+  engine.state.events.append({ kind: "merge.start", pr: rec.pr, issue: rec.issue, head: rec.head }, now);
   try {
     gh.gh("pr", "merge", String(rec.pr), "--squash", "--match-head-commit", rec.head);
   } catch (error) {
@@ -607,7 +588,7 @@ export async function mergePr(engine, pr, { gh = null } = {}) {
       ignore("the PR's facts cannot be read: treat the merge as not done", e);
     }
     if (merged?.merged) {
-      editMerge(engine.dir, rec.pr, (r) => ({ ...(r ?? rec), state: "merged", facts: merged }));
+      editMerge(engine.state, rec.pr, (r) => ({ ...(r ?? rec), state: "merged", facts: merged }));
       return finish(engine, gh, { ...rec, facts: merged });
     }
     return failed(engine, gh, rec, error);
@@ -617,7 +598,7 @@ export async function mergePr(engine, pr, { gh = null } = {}) {
 
 // Why the issue's bound implementer holds the merge, or null.
 export function implementerHoldOf(engine, pr) {
-  const b = readBinding(engine.dir, issueNumberOf(pr, engine.config));
+  const b = readBinding(engine.state, issueNumberOf(pr, engine.config));
   if (b?.turn) return { code: "implementer-turn", why: `the implementer is in a ${b.turn.kind} turn` };
   if (b?.inbox?.length) return { code: "implementer-inbox", why: `the implementer has ${b.inbox.length} event(s) waiting (${[...new Set(b.inbox.map((e) => e.kind))].join(", ")})` };
   return null;
@@ -639,14 +620,14 @@ export async function mergeStep(engine, snap, { items: seen = null } = {}) {
   const out = [];
   let gh = null;
   const merger = async () => (gh ??= await mergerOf(engine));
-  for (const rec of Object.values(readMerges(engine.dir))) {
+  for (const rec of Object.values(readMerges(engine.state))) {
     if (rec.state === "merging" || rec.state === "merged") out.push(await finish(engine, await merger(), rec));
   }
   const open = new Set(snap.prs.map((p) => p.number));
   // A refused or waiting record of a PR that is gone, or whose head moved, has nothing left to say.
-  for (const rec of Object.values(readMerges(engine.dir))) {
+  for (const rec of Object.values(readMerges(engine.state))) {
     const pr = snap.prs.find((p) => p.number === rec.pr);
-    if (["refused", "waiting"].includes(rec.state) && (!open.has(rec.pr) || pr?.headRefOid !== rec.head)) editMerge(engine.dir, rec.pr, () => null);
+    if (["refused", "waiting"].includes(rec.state) && (!open.has(rec.pr) || pr?.headRefOid !== rec.head)) editMerge(engine.state, rec.pr, () => null);
   }
   if (out.some((o) => o.state === "merged")) return out;
   await confirmSyncs(engine, snap, merger);
@@ -655,7 +636,7 @@ export async function mergeStep(engine, snap, { items: seen = null } = {}) {
     if (held.has(pr.number) || held.has(issueNumberOf(pr, engine.config))) continue;
     const items = pr.complete === false && engine.gh?.issueItems ? engine.gh.issueItems(pr.number) : pr.comments || [];
     seen?.set(pr.number, items);
-    const rec = readMerge(engine.dir, pr.number);
+    const rec = readMerge(engine.state, pr.number);
     const gate = mergeGate(pr, { config: engine.config, snap, items, now, sync: syncOf(rec, pr) });
     if (!gate.ok) {
       if (gate.wait) out.push({ pr: pr.number, state: "waiting", why: gate.why });
@@ -710,7 +691,7 @@ export async function mergeNow(engine, prNumber, { gh, read = gh }) {
       ignore("the linked issue cannot be read: the gate runs without it", e);
     }
   }
-  const rec = readMerge(engine.dir, prNumber);
+  const rec = readMerge(engine.state, prNumber);
   const gate = mergeGate(pr, { config: engine.config, snap, items: read.issueItems(prNumber), now: engine.now(), sync: syncOf(rec, pr) });
   if (!gate.ok) return { pr: prNumber, state: "not-ready", why: gate.why };
   const hold = implementerHold(engine, pr);

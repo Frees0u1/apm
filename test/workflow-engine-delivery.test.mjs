@@ -20,6 +20,7 @@ import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { PUBLISH_SIGNAL_AFTER, readQueue, tick } from "../workflow/lib/engine/tick.mjs";
 import { extractReport, reportSchema } from "../workflow/lib/report.mjs";
 import { planItem, planText } from "./plan-helper.mjs";
+import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -69,7 +70,7 @@ function setup(t, { prs = [], issues = [], publisher = false, gh = null } = {}) 
   const snapshot = { v: 1, repo: "acme/widgets", at: new Date(clock).toISOString(), defaultBranch: "main", issues, prs };
   writeSnapshot(dir, snapshot);
   const engine = {
-    dir, config, repo: "acme/widgets", now: () => clock, backends: { memory: mem }, gh: null,
+    dir, state: filesState(dir), config, repo: "acme/widgets", now: () => clock, backends: { memory: mem }, gh: null,
     launcher: { backend: "memory", build: () => ({ prompt: "verify it", cwd: wt, title: "Check" }) },
     github: { refresh: () => ({ ...snapshot, at: new Date(clock).toISOString() }) },
   };
@@ -495,7 +496,7 @@ test("pending review: a verifier starts only on a green head whose implementer h
   const prOf = (checks) => ({ number: 9, headRefName: "agent/issue-5", headRefOid: "a".repeat(40), labels: [{ name: "PendingReview" }], comments: [], statusCheckRollup: checks });
   const snapOf = (checks) => ({ issues: [{ number: 5, labels: [{ name: "PendingReview" }] }], prs: [prOf(checks)] });
   const archived = [];
-  const engine = { dir, config: { branchPrefix: "agent/issue-" }, now: () => Date.parse("2026-12-06T10:00:00Z"), backends: { memory: { archive: async (h) => archived.push(h.agentId) } } };
+  const engine = { dir, state: filesState(dir), config: { branchPrefix: "agent/issue-" }, now: () => Date.parse("2026-12-06T10:00:00Z"), backends: { memory: { archive: async (h) => archived.push(h.agentId) } } };
   // Green (or no checks at all): a verifier job.
   assert.equal(pendingReviewJobs(engine, snapOf([check("SUCCESS")]), []).length, 1);
   assert.equal(pendingReviewJobs(engine, snapOf([]), []).length, 1);
@@ -505,8 +506,8 @@ test("pending review: a verifier starts only on a green head whose implementer h
   assert.deepEqual(pendingReviewJobs(engine, snapOf([check("FAILURE")]), []), []);
   assert.equal(startHold(engine, snapOf([check("FAILURE")]), { role: "verifier", pr: 9 }).red, true);
   // The issue's implementer is mid-turn: its handover is not final, no verifier yet.
-  impl.bindAgent(dir, 5, { agent: { kind: "memory", agentId: "i5" } }, "test", engine.now());
-  impl.beginTurn(dir, 5, { run: "t1", kind: "revise", head: null, events: [] }, engine.now());
+  impl.bindAgent(filesState(dir), 5, { agent: { kind: "memory", agentId: "i5" } }, "test", engine.now());
+  impl.beginTurn(filesState(dir), 5, { run: "t1", kind: "revise", head: null, events: [] }, engine.now());
   assert.match(startHold(engine, snapOf([check("SUCCESS")]), { role: "verifier", pr: 9 }).why, /in a revise turn/);
   assert.deepEqual(pendingReviewJobs(engine, snapOf([check("SUCCESS")]), []), []);
   // A live verifier on a head that turned red is cancelled and its agent archived; one on a green head is left alone.

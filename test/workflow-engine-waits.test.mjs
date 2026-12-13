@@ -10,6 +10,7 @@ import * as snap from "../workflow/lib/engine/snapshot.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { waitStep } from "../workflow/lib/engine/waits.mjs";
 import { formatSummary, summarize } from "../workflow/lib/status.mjs";
+import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const T0 = Date.parse("2026-12-12T10:00:00Z");
 const SHA = "abc1234" + "0".repeat(33);
@@ -17,23 +18,23 @@ const SHA = "abc1234" + "0".repeat(33);
 function setup(t, { wait, pr = null, issues = [], prs = [], main = { oid: SHA, ci: "green", failed: [] }, rest = {} } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-waits-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  impl.editBinding(dir, 7, (b) => Object.assign(b, { pr }), T0);
-  impl.setWait(dir, 7, { by: "engine", why: "test", ...wait }, T0);
+  impl.editBinding(filesState(dir), 7, (b) => Object.assign(b, { pr }), T0);
+  impl.setWait(filesState(dir), 7, { by: "engine", why: "test", ...wait }, T0);
   const state = { issues, prs, main };
   const engine = {
-    dir, repo: "acme/widgets", now: () => T0 + 60_000, dryRun: false,
+    dir, state: filesState(dir), repo: "acme/widgets", now: () => T0 + 60_000, dryRun: false,
     gh: { json: async (_api, url) => { if (!(url in rest)) throw new Error("no such read"); return rest[url]; } },
   };
   return { dir, engine, state, run: () => waitStep(engine, state) };
 }
 const issueRest = (n, state) => ({ number: n, state, repository_url: "https://api.github.com/repos/acme/widgets", labels: [] });
-const resumes = (dir) => impl.readBinding(dir, 7).inbox.filter((e) => e.key.startsWith("wait:"));
+const resumes = (dir) => impl.readBinding(filesState(dir), 7).inbox.filter((e) => e.key.startsWith("wait:"));
 
 test("issue-closed: no resume while open, exactly one after it closes, the wait is cleared", async (t) => {
   const s = setup(t, { wait: { on: "issue-closed", issue: 5 }, issues: [{ number: 5 }], rest: { "repos/{owner}/{repo}/issues/5": issueRest(5, "closed") } });
   assert.deepEqual(await s.run(), []);
   assert.equal(resumes(s.dir).length, 0);
-  assert.ok(impl.readBinding(s.dir, 7).wait);
+  assert.ok(impl.readBinding(filesState(s.dir), 7).wait);
   s.state.issues = [];
   assert.equal((await s.run()).length, 1);
   assert.equal((await s.run()).length, 0);
@@ -41,13 +42,13 @@ test("issue-closed: no resume while open, exactly one after it closes, the wait 
   assert.equal(resumes(s.dir).length, 1);
   assert.match(e.text, /#5 is closed/);
   assert.equal(e.kind, "implement");
-  assert.equal(impl.readBinding(s.dir, 7).wait, null);
+  assert.equal(impl.readBinding(filesState(s.dir), 7).wait, null);
 });
 
 test("issue-closed: a failed or open REST read keeps the wait", async (t) => {
   const s = setup(t, { wait: { on: "issue-closed", issue: 5 }, rest: {} });
   assert.deepEqual(await s.run(), []);
-  assert.ok(impl.readBinding(s.dir, 7).wait);
+  assert.ok(impl.readBinding(filesState(s.dir), 7).wait);
 });
 
 test("main-green: resumes only when main is green, the text names the sha, a PR makes it a revise", async (t) => {
@@ -71,7 +72,7 @@ test("pr-merged: resumes after the merge, not when the PR closed unmerged", asyn
   assert.deepEqual(await s.run(), []);
   s.state.prs = [];
   assert.deepEqual(await s.run(), []);
-  assert.ok(impl.readBinding(s.dir, 7).wait);
+  assert.ok(impl.readBinding(filesState(s.dir), 7).wait);
   s.engine.gh.json = async () => ({ number: 9, state: "closed", merged_at: "2026-12-12T09:00:00Z" });
   assert.equal((await s.run()).length, 1);
   assert.match(resumes(s.dir)[0].text, /#9 merged/);
@@ -80,47 +81,47 @@ test("pr-merged: resumes after the merge, not when the PR closed unmerged", asyn
 test("issue-closed: a PR number closed unmerged is not a closed issue", async (t) => {
   const s = setup(t, { wait: { on: "issue-closed", issue: 5 }, rest: { "repos/{owner}/{repo}/issues/5": { ...issueRest(5, "closed"), pull_request: {} } } });
   assert.deepEqual(await s.run(), []);
-  assert.ok(impl.readBinding(s.dir, 7).wait);
+  assert.ok(impl.readBinding(filesState(s.dir), 7).wait);
 });
 
 test("a wait changed during the REST read is left alone: no stale resume", async (t) => {
   const s = setup(t, { wait: { on: "issue-closed", issue: 5 } });
   s.engine.gh.json = async () => {
-    impl.clearWait(s.dir, 7, "maintainer", T0 + 1000);
-    impl.setWait(s.dir, 7, { on: "main-green", by: "engine" }, T0 + 2000);
+    impl.clearWait(filesState(s.dir), 7, "maintainer", T0 + 1000);
+    impl.setWait(filesState(s.dir), 7, { on: "main-green", by: "engine" }, T0 + 2000);
     return issueRest(5, "closed");
   };
   await s.run();
   assert.equal(resumes(s.dir).length, 0);
-  assert.equal(impl.readBinding(s.dir, 7).wait.signal, "main-green");
+  assert.equal(impl.readBinding(filesState(s.dir), 7).wait.signal, "main-green");
 });
 
 test("setWait refuses an issue-closed wait without an issue and a pr-merged wait without a pr", (t) => {
   const s = setup(t, { wait: { on: "main-green" } });
-  assert.throws(() => impl.setWait(s.dir, 7, { on: "issue-closed" }), /issue as a positive integer/);
-  assert.throws(() => impl.setWait(s.dir, 7, { on: "pr-merged", issue: 3 }), /pr as a positive integer/);
-  assert.throws(() => impl.setWait(s.dir, 7, { on: "pr-merged", pr: "9" }), /positive integer/);
+  assert.throws(() => impl.setWait(filesState(s.dir), 7, { on: "issue-closed" }), /issue as a positive integer/);
+  assert.throws(() => impl.setWait(filesState(s.dir), 7, { on: "pr-merged", issue: 3 }), /pr as a positive integer/);
+  assert.throws(() => impl.setWait(filesState(s.dir), 7, { on: "pr-merged", pr: "9" }), /positive integer/);
 });
 
 test("a dry run writes nothing", async (t) => {
   const s = setup(t, { wait: { on: "main-green" } });
   s.engine.dryRun = true;
   assert.equal((await s.run()).length, 1);
-  assert.ok(impl.readBinding(s.dir, 7).wait);
+  assert.ok(impl.readBinding(filesState(s.dir), 7).wait);
   assert.equal(resumes(s.dir).length, 0);
 });
 
 test("bindingWaits is true for a waiting binding, and a maintainer event clears the wait", (t) => {
   const s = setup(t, { wait: { on: "main-green" } });
-  let b = impl.readBinding(s.dir, 7);
-  impl.postEvent(s.dir, 7, { key: "x", kind: "implement", source: "engine", text: "hi" }, T0);
-  b = impl.readBinding(s.dir, 7);
+  let b = impl.readBinding(filesState(s.dir), 7);
+  impl.postEvent(filesState(s.dir), 7, { key: "x", kind: "implement", source: "engine", text: "hi" }, T0);
+  b = impl.readBinding(filesState(s.dir), 7);
   assert.equal(impl.bindingWaits(b), true);
-  impl.postEvent(s.dir, 7, { key: "m", kind: "implement", source: "maintainer", text: "go" }, T0 + 1);
-  b = impl.readBinding(s.dir, 7);
+  impl.postEvent(filesState(s.dir), 7, { key: "m", kind: "implement", source: "maintainer", text: "go" }, T0 + 1);
+  b = impl.readBinding(filesState(s.dir), 7);
   assert.equal(b.wait, null);
   assert.equal(impl.bindingWaits(b), false);
-  assert.equal(impl.clearWait(s.dir, 7, "x"), null);
+  assert.equal(impl.clearWait(filesState(s.dir), 7, "x"), null);
 });
 
 test("snapshot: main { oid, ci, failed } comes from the default branch's newest commit", () => {
@@ -154,15 +155,15 @@ test("subscriptionOf reads the new and the old shape; setWait stores the new one
   assert.equal(impl.subscriptionOf(null), null);
   assert.deepEqual(impl.WAIT_KINDS, ["main-green", "issue-closed", "pr-merged", "pr-closed", "pr-ci-finished"]);
   const s = setup(t, { wait: { signal: "pr-ci-finished", target: 9 } });
-  const w = impl.readBinding(s.dir, 7).wait;
+  const w = impl.readBinding(filesState(s.dir), 7).wait;
   assert.deepEqual([w.signal, w.target, "on" in w], ["pr-ci-finished", 9, false]);
-  assert.throws(() => impl.setWait(s.dir, 7, { signal: "pr-closed" }), /pr as a positive integer/);
-  assert.throws(() => impl.setWait(s.dir, 7, { signal: "bogus", target: 1 }), /a wait is on one of/);
+  assert.throws(() => impl.setWait(filesState(s.dir), 7, { signal: "pr-closed" }), /pr as a positive integer/);
+  assert.throws(() => impl.setWait(filesState(s.dir), 7, { signal: "bogus", target: 1 }), /a wait is on one of/);
 });
 
 test("an old-shape wait already stored on a binding still resumes", async (t) => {
   const s = setup(t, { wait: { on: "main-green" } });
-  impl.editBinding(s.dir, 7, (b) => { b.wait = { on: "pr-merged", pr: 9, since: "2026-12-12T09:00:00.000Z", by: "engine", why: "old" }; return b; }, T0);
+  impl.editBinding(filesState(s.dir), 7, (b) => { b.wait = { on: "pr-merged", pr: 9, since: "2026-12-12T09:00:00.000Z", by: "engine", why: "old" }; return b; }, T0);
   assert.deepEqual(await s.run(), []);
   s.engine.gh.json = async () => ({ number: 9, state: "closed", merged_at: "2026-12-12T09:00:00Z" });
   const [r] = await s.run();
@@ -175,7 +176,7 @@ test("a snapshot taken before the subscription was set cannot fire it; one taken
   s.state.at = new Date(T0 - 1000).toISOString();
   assert.deepEqual(await s.run(), []);
   assert.equal(resumes(s.dir).length, 0);
-  assert.ok(impl.readBinding(s.dir, 7).wait);
+  assert.ok(impl.readBinding(filesState(s.dir), 7).wait);
   s.state.at = new Date(T0 + 1000).toISOString();
   assert.equal((await s.run()).length, 1);
 });
@@ -229,5 +230,5 @@ test("pr-ci-finished: a PR missing from the snapshot reads its head's check runs
   assert.deepEqual(await s.run(), []);
   rest[`repos/{owner}/{repo}/commits/${SHA}/check-runs?per_page=100`] = { check_runs: [{ name: "ci", status: "completed", conclusion: "success" }] };
   assert.equal((await s.run()).length, 1);
-  assert.equal(impl.readBinding(s.dir, 7).wait, null);
+  assert.equal(impl.readBinding(filesState(s.dir), 7).wait, null);
 });

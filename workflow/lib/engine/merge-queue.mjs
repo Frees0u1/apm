@@ -1,7 +1,5 @@
 // The merge queue record (merge-queue.json, spec: workflow/spec/merge.md): where each open PR stands and why it has not
 // merged. Split from merge.mjs, which holds the merge itself; this module reads from it and is never imported by it.
-import { engineState, stateOf } from "./state/index.mjs";
-import path from "node:path";
 import { isMaintainer } from "../protocol.mjs";
 import { verifiedFor } from "../verdict.mjs";
 import { runtimeGates } from "./admit.mjs";
@@ -10,8 +8,9 @@ import { duplicateOf, prLink } from "./link.mjs";
 import { reviewGate } from "./reviews.mjs";
 import { CHECKS_GRACE_MS, ciState } from "./snapshot.mjs";
 import { openDecisions } from "./decisions.mjs";
-import { readJson, verifierRefusalText, writeJson } from "./store.mjs";
-import { approvalOf, implementerHoldOf, issueNumberOf, MERGE_ATTEMPTS, mergeGate, readMerges, runningVerifier, syncOf } from "./merge.mjs";
+import { engineState } from "./state/index.mjs";
+import { verifierRefusalText } from "./store.mjs";
+import { approvalOf, implementerHoldOf, issueNumberOf, MERGE_ATTEMPTS, mergeGate, readMerge, readMerges, runningVerifier, syncOf } from "./merge.mjs";
 
 const names = (x) => (x?.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 const short = (sha) => String(sha ?? "").slice(0, 12);
@@ -46,7 +45,6 @@ export const HOLDS = {
   refused: { clears: "the branch is updated and the new head approved", needsYou: false },
   syncing: { clears: "GitHub merges the default branch into the branch and the checks pass on the new head", needsYou: false },
 };
-export const MERGE_QUEUE = "merge-queue.json";
 // The PRs merged in the last 15 minutes (the `merged` events), for the queue's tail.
 export const RECENT_MERGES_MS = 15 * 60_000;
 
@@ -72,7 +70,7 @@ export function latestApproval(pr, config) {
 function conflictHold(engine, pr, gateCode) {
   const n = issueNumberOf(pr, engine.config);
   if (pr.mergeable !== "CONFLICTING" || CONFLICT_KEEPS.includes(gateCode)) return null;
-  const b = n ? readBinding(engine.dir, n) : null;
+  const b = n ? readBinding(engine.state, n) : null;
   if (b?.stall) return null;
   const sent = [...(b?.inbox || []), ...(b?.turn?.events || [])].some((e) => e.kind === "sync-main" && e.head === pr.headRefOid)
     || (b?.seen || []).some((k) => k.startsWith(`sync-main:conflict:${pr.headRefOid}:`) || k === `sync-main:${pr.headRefOid}`);
@@ -91,7 +89,7 @@ function unapprovedHold(engine, pr, { gate, items, now }) {
   if (verdict === "needs-user") return { code: "verifier-needs-user", why: "the verifier asked the maintainer" };
   const implementer = implementerHoldOf(engine, pr);
   if (implementer) return implementer;
-  const reviewers = reviewGate(engine.dir, pr.number, n);
+  const reviewers = reviewGate(engine.state, pr.number, n);
   if (reviewers) return { code: "reviewers", why: reviewers };
   if (verdict === "fail") return { code: "verifier-fail", why: `the verifier failed head ${short(pr.headRefOid)}` };
   const verifier = verdict ? null : runningVerifier(engine, pr);
@@ -115,7 +113,7 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
   const gates = runtimeGates(engine.store ?? null);
   const pause = paused ?? gates.paused.all ?? null;
   const held = new Set(gates.held.flatMap((h) => [h.issue, h.pr]).filter(Boolean));
-  const records = readMerges(engine.dir);
+  const records = readMerges(engine.state);
   const dups = duplicateOf(snap, config);
   const entries = [];
   const holds = [];
@@ -233,7 +231,7 @@ function blockedOnlyByLabel(pr, gate, { config, snap, items, now }) {
   return mergeGate(strip(pr), { config, snap: open, items, now }).ok;
 }
 
-export const readMergeQueue = (dir) => readJson(path.join(dir, MERGE_QUEUE), null);
+export const readMergeQueue = (state) => state.doc("merge-queue").get(null);
 // Why a PR that was queued is not any more: conflict, new-head, checks-red, verifier-fail, approval-withdrawn, refused,
 // closed or other. `hold` is its entry in holds (undefined: none), `pr` the open PR in the snapshot (undefined: closed).
 // `rec` is the PR's merges.json record: a head it pinned as GitHub's own sync is no foreign push, so the hold's own reason counts.
@@ -259,7 +257,8 @@ export function recordMergeQueue(engine, snap, opts = {}) {
   if (engine.dryRun) return queue;
   // A v1 record listed every PR in prs, and gave `held` to every hard gate failure: from a v1 record only the stages that
   // were always queued count as having been in the queue.
-  const prev = readMergeQueue(engine.dir);
+  const { state } = engine;
+  const prev = readMergeQueue(state);
   const counted = prev?.v >= 2 ? QUEUE_STAGES : QUEUE_STAGES.filter((s) => s !== "held");
   const before = (prev?.prs || []).filter((e) => counted.includes(e.stage));
   const now = opts.now ?? engine.now();
@@ -271,16 +270,18 @@ export function recordMergeQueue(engine, snap, opts = {}) {
       queue.holds = queue.holds.filter((e) => e !== hold);
       continue;
     }
-    const merged = (opts.outcomes || []).some((o) => o.pr === was.pr && o.state === "merged") || engineState(engine).events.read({ kind: "merged", since: now - RECENT_MERGES_MS }).some((e) => e.pr === was.pr);
+    const merged = (opts.outcomes || []).some((o) => o.pr === was.pr && o.state === "merged") || recentMerges(state, now).some((e) => e.pr === was.pr);
     if (merged) continue;
     const pr = (snap?.prs || []).find((p) => p.number === was.pr);
-    engineState(engine).events.append({ kind: "merge.queue.removed", pr: was.pr, issue: was.issue ?? null, head: was.head ?? null, reason: removalReason(was, hold, pr, readMerges(engine.dir)[String(was.pr)]) }, now);
+    state.events.append({ kind: "merge.queue.removed", pr: was.pr, issue: was.issue ?? null, head: was.head ?? null, reason: removalReason(was, hold, pr, readMerge(state, was.pr)) }, now);
   }
-  writeJson(path.join(engine.dir, MERGE_QUEUE), queue);
+  state.doc("merge-queue").set(queue);
   return queue;
 }
-export const recentMerges = (dir, now = Date.now()) =>
-  stateOf(dir).events.read({ kind: "merged", since: now - RECENT_MERGES_MS }).map((e) => ({ pr: e.pr, issue: e.issue ?? null, title: e.title ?? null, sha: e.sha ?? null, at: e.at }));
+// The `merged` events of the last RECENT_MERGES_MS, oldest first.
+const mergedSince = (state, now) => state.events.since(now - RECENT_MERGES_MS, ["merged"]);
+export const recentMerges = (state, now = Date.now()) =>
+  mergedSince(state, now).map((e) => ({ pr: e.pr, issue: e.issue ?? null, title: e.title ?? null, sha: e.sha ?? null, at: e.at }));
 
 // The status text of the record (+ its `merged` tail): the section `apm-flow status` prints.
 export function formatMergeQueue(q, now = Date.now()) {

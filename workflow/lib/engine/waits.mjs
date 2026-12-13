@@ -15,6 +15,7 @@
 import { engineState } from "./state/index.mjs";
 import { readIssue } from "./cleanup.mjs";
 import { listBindings, resumeWait } from "./implementers.mjs";
+import { stateOf } from "./state/index.mjs";
 import { ciState } from "./snapshot.mjs";
 import { SUBSCRIBE_ROLES } from "../report.mjs";
 import { resumeSlot, waitingSlot } from "./reviews.mjs";
@@ -107,9 +108,9 @@ export function waitPatch(run, res, now) {
 
 // Everything that waits on a subscription now, for `apm-flow status`: [{ role, issue, pr, wait }] of the implementer
 // bindings and of the planner, reviewer and verifier runs.
-export function listWaits(dir) {
+export function listWaits(dir, state = stateOf(dir)) {
   return [
-    ...listBindings(dir).filter((b) => b.wait).map((b) => ({ role: "implementer", issue: b.issue, pr: b.pr ?? null, wait: b.wait })),
+    ...listBindings(state).filter((b) => b.wait).map((b) => ({ role: "implementer", issue: b.issue, pr: b.pr ?? null, wait: b.wait })),
     ...listRuns(dir).filter((r) => r.wait && SUBSCRIBE_ROLES.includes(r.role)).map((r) => ({ role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, wait: r.wait })),
   ];
 }
@@ -121,7 +122,7 @@ function dropReason(engine, snap, r, runs) {
   const { issue, pr } = r.ref ?? {};
   if (r.role === "planner" ? !snap.issues.some((i) => i.number === issue) : !snap.prs.some((p) => p.number === pr)) return `its ${r.role === "planner" ? "issue" : "PR"} is closed`;
   if (r.role === "reviewer") {
-    const slot = waitingSlot(engine.dir, pr, r.run);
+    const slot = waitingSlot(engine.state, pr, r.run);
     if (!slot || slot.state === "parking") return null;
     return slot.state === "gone" ? "its reviewer slot was settled" : null;
   }
@@ -145,7 +146,7 @@ async function runWaitStep(engine, snap, out) {
       if (mine) engineState(engine).events.append({ kind: "run.wait.dropped", run: r.run, role: r.role, signal: sub.signal, target: sub.target, reason: dropped }, engine.now());
       continue;
     }
-    if (r.role === "reviewer" && waitingSlot(engine.dir, pr, r.run)?.state !== "waiting") continue;
+    if (r.role === "reviewer" && waitingSlot(engine.state, pr, r.run)?.state !== "waiting") continue;
     if (snap.at && sub.since && Date.parse(sub.since) > Date.parse(snap.at)) continue;
     const text = await holds(engine, snap, sub);
     if (!text) continue;
@@ -156,7 +157,7 @@ async function runWaitStep(engine, snap, out) {
     // cleared after it, so a failure in between leaves the wait for the next tick, never a lost resume.
     if (readRun(engineState(engine), r.run)?.wait?.since !== r.wait.since) continue;
     const note = `${text} Your wait on ${subscriptionText(sub)}${sub.why ? ` (${sub.why})` : ""} is over: continue from the current GitHub state.`;
-    if (r.role === "reviewer") resumeSlot(engine.dir, pr, r.run, { head: snap.prs.find((p) => p.number === pr)?.headRefOid ?? null, note });
+    if (r.role === "reviewer") resumeSlot(engine.state, pr, r.run, { head: snap.prs.find((p) => p.number === pr)?.headRefOid ?? null, note });
     else enqueueJobs(engine.dir, [{ role: r.role, issue, pr, phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: `wait:${r.run}:${sub.since}`, note }], engine.now());
     let mine = false;
     updateRun(engineState(engine), r.run, (cur) => (cur.wait?.since === r.wait.since ? ((mine = true), { wait: null }) : null), engine.now());
@@ -170,7 +171,7 @@ export async function waitStep(engine, snap) {
   if (!snap) return [];
   const out = [];
   await runWaitStep(engine, snap, out);
-  for (const b of listBindings(engine.dir)) {
+  for (const b of listBindings(engine.state)) {
     const sub = subscriptionOf(b.wait);
     if (!sub) continue;
     // A snapshot taken before the subscription was set may show a state from before it (a head's earlier CI, a main
@@ -182,7 +183,7 @@ export async function waitStep(engine, snap) {
     if (engine.dryRun) continue;
     // One edit ends the wait and queues the resume, and only for the wait this check read (a maintainer may have
     // cleared it, or it was set again, during the REST read).
-    resumeWait(engine.dir, b.issue, sub.since, {
+    resumeWait(engine.state, b.issue, sub.since, {
       key: `wait:${b.issue}:${sub.since}`, kind: b.pr ? "revise" : "implement", pr: b.pr ?? null,
       text: `${text} Your wait on ${subscriptionText(sub)}${sub.why ? ` (${sub.why})` : ""} is over: continue the work from its current GitHub state.${sub.signal === "main-green" && sub.by === "engine" ? ` Merge ${snap.defaultBranch || "the default branch"} into the branch (never rebase or force-push), run the tests, push, and hand back awaiting-approval.` : ""}`,
     }, engine.now());
@@ -212,7 +213,7 @@ export async function holdReleaseStep(engine, snap, enqueue = null) {
     try {
       removed = engine.store.removeRuntime((e) => e.id === hold.id, { by: "engine", reason: `${subscriptionText(sub)} holds` });
       if (!removed.length) continue;
-      const stall = readStalls(engine.dir).find((s) => s.key === hold.stall?.key && s.at === hold.stall?.at);
+      const stall = readStalls(engine.state).find((s) => s.key === hold.stall?.key && s.at === hold.stall?.at);
       if (!stall) continue;
       const jobs = retryStall(engine, stall, {
         by: "engine", key: `hold-release:${hold.id}`, cause: hold.decision, now: engine.now(),

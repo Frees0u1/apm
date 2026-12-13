@@ -15,6 +15,7 @@ import { clearStall, recordStall } from "../workflow/lib/engine/stalls.mjs";
 import { requestDrop } from "../workflow/lib/engine/drop.mjs";
 import { enqueueJobs } from "../workflow/lib/engine/tick.mjs";
 import { planItem } from "./plan-helper.mjs";
+import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const config = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -31,7 +32,7 @@ function setup(t) {
     comment: (n, body) => wrote.comments.push([n, body]),
     setState: (n, _states, label) => wrote.states.push([n, label]),
   };
-  return { dir, wrote, engine: { dir, config, now: () => NOW, mergeGh, store: null } };
+  return { dir, wrote, engine: { dir, state: filesState(dir), config, now: () => NOW, mergeGh, store: null } };
 }
 const issue = (labels = ["Blocked"], items = []) => ({ number: 12, title: "Issue 12", body: "", labels: labels.map((name) => ({ name })), items: [planItem(), ...items], complete: true });
 const snap = (...args) => ({ issues: [issue(...args)], prs: [] });
@@ -48,9 +49,9 @@ test("a stalled card for a failed implementer or planner report carries what fai
     const { dir, engine } = setup(t);
     const run = failedRun(dir, role);
     if (role === "implementer") {
-      implementers.bindAgent(dir, 12, { agent: { kind: "paseo", agentId: "a1" }, provider: "claude", model: "sonnet", worktree: null, pr: null }, "start", NOW);
-      implementers.stallBinding(dir, 12, `the implementer reported failed (run ${run}): tests would not start`, NOW, { run });
-    } else recordStall(dir, { key: "run:planner:issue-12", kind: "planner", role: "planner", issue: 12, run, reason: "the planner reported failed" }, NOW);
+      implementers.bindAgent(filesState(dir), 12, { agent: { kind: "paseo", agentId: "a1" }, provider: "claude", model: "sonnet", worktree: null, pr: null }, "start", NOW);
+      implementers.stallBinding(filesState(dir), 12, `the implementer reported failed (run ${run}): tests would not start`, NOW, { run });
+    } else recordStall(filesState(dir), { key: "run:planner:issue-12", kind: "planner", role: "planner", issue: 12, run, reason: "the planner reported failed" }, NOW);
     openStallDecisions(engine, null, NOW);
     const [d] = decisions.openDecisions(dir);
     assert.deepEqual(d.facts.failure, { summary: "tests would not start", error: "quota wall hit", run, report: URL }, role);
@@ -60,7 +61,7 @@ test("a stalled card for a failed implementer or planner report carries what fai
 
 test("a stall whose run is gone has no failure facts, and an older decision file stays valid (AC-1)", (t) => {
   const { dir, engine } = setup(t);
-  recordStall(dir, { key: "run:planner:issue-12", kind: "planner", role: "planner", issue: 12, run: "gone", reason: "lost" }, NOW);
+  recordStall(filesState(dir), { key: "run:planner:issue-12", kind: "planner", role: "planner", issue: 12, run: "gone", reason: "lost" }, NOW);
   openStallDecisions(engine, null, NOW);
   const [d] = decisions.openDecisions(dir);
   assert.equal("failure" in d.facts, false);
@@ -102,11 +103,11 @@ test("the tick's stall-decisions step opens the unexplained-Blocked card on the 
 
 test("an issue the engine is about to work on is not unexplained: a waiting event or turn, or a queued job (AC-3)", (t) => {
   const { dir } = setup(t);
-  implementers.bindAgent(dir, 12, { agent: { kind: "paseo", agentId: "a1" }, provider: "claude", model: "sonnet", worktree: null, pr: null }, "start", NOW);
+  implementers.bindAgent(filesState(dir), 12, { agent: { kind: "paseo", agentId: "a1" }, provider: "claude", model: "sonnet", worktree: null, pr: null }, "start", NOW);
   assert.equal(unexplainedBlocked({ config, issues: snap().issues, prs: [], dir, now: NOW }).length, 1);
-  implementers.postEvent(dir, 12, { key: "reply:12", kind: "implement", source: "maintainer", text: "go" }, NOW);
+  implementers.postEvent(filesState(dir), 12, { key: "reply:12", kind: "implement", source: "maintainer", text: "go" }, NOW);
   assert.equal(unexplainedBlocked({ config, issues: snap().issues, prs: [], dir, now: NOW }).length, 0, "an inbox event");
-  implementers.editBinding(dir, 12, (b) => ({ ...b, inbox: [] }));
+  implementers.editBinding(filesState(dir), 12, (b) => ({ ...b, inbox: [] }));
   assert.equal(unexplainedBlocked({ config, issues: snap().issues, prs: [], dir, now: NOW }).length, 1);
   enqueueJobs(dir, [{ role: "planner", issue: 12, phase: "plan" }], NOW);
   assert.equal(unexplainedBlocked({ config, issues: snap().issues, prs: [], dir, now: NOW }).length, 0, "a queued job");
@@ -119,7 +120,7 @@ test("a card closed or a drop recorded after the snapshot was read still explain
   decisions.dismissDecisions(dir, (d) => d.id === ask.id, "the maintainer replied on GitHub", NOW);
   assert.equal(read(new Date(NOW - 1000).toISOString()).length, 0, "dismissed after the read");
   assert.equal(read(new Date(NOW + 1000).toISOString()).length, 1, "dismissed before the read: the read is fresh");
-  requestDrop(dir, { issue: 12, pr: null, by: "alice" }, NOW);
+  requestDrop(filesState(dir), { issue: 12, pr: null, by: "alice" }, NOW);
   assert.equal(read(new Date(NOW + 1000).toISOString()).length, 0, "a drop waiting to be carried out");
 });
 
@@ -142,9 +143,9 @@ test("no card for a Blocked issue that is Manual, paused, stalled, running, quot
   engine.store = { runtime: () => [{ kind: "hold", paused: true, issue: 12 }] };
   assert.deepEqual(ask(), [], "paused");
   engine.store = null;
-  recordStall(dir, { key: "orphan:12", kind: "orphan", issue: 12, reason: "x" }, NOW);
+  recordStall(filesState(dir), { key: "orphan:12", kind: "orphan", issue: 12, reason: "x" }, NOW);
   assert.deepEqual(ask(), [], "a stall");
-  clearStall(dir, "orphan:12", NOW);
+  clearStall(filesState(dir), "orphan:12", NOW);
   const live = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, role: "implementer", run: "live1" }, NOW), NOW);
   assert.deepEqual(ask(), [], "a live run");
   const at = new Date(NOW).toISOString();
