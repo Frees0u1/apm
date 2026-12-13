@@ -24,6 +24,8 @@ const SINGLE_FILES = {
   seen: "blocked-seen.json",
   cleanup: "cleanup.json",
   "merge-lock": "merge-lock.json",
+  version: "state.json",
+  "repo-base": "repo-base.json",
 };
 const KEYED_FILES = {
   implementers: { dir: "implementers", file: (key) => `${fileKey(key)}.json` },
@@ -49,6 +51,7 @@ export function filesState(dir, { store = null, now = () => Date.now(), eventsMa
     },
     del: (space, key) => fs.rmSync(fileOf(space, key), { force: true }),
     all: (space) => readRecords(dir, subdir(space)),
+    place: (name) => path.join(dir, name),
     named: (name, fn) => locked(dir, `${name}.lock`, fn, { tries: lockTries }),
     append: (e, at) => JSON.parse(appendEvent(dir, e, at, eventsMaxBytes ? { maxBytes: eventsMaxBytes } : undefined)),
     read: (filter) => readEvents(dir, filter),

@@ -93,8 +93,15 @@ test("launcher: Codex's schema is the role's flat envelope; a bare JSON answer i
   assert.ok(sub.required.includes("subscribe"), "required for strict mode");
   assert.deepEqual(sub.properties.subscribe.type, ["object", "null"]);
   assert.deepEqual(sub.properties.subscribe.properties.signal.enum, ["main-green", "issue-closed", "pr-merged", "pr-closed", "pr-ci-finished"]);
-  for (const role of ["planner", "verifier"]) assert.equal(codexOutputSchema({ role, issue: 1 }, "r").properties.options.items.properties.subscribe, undefined, role);
+  for (const role of ["planner", "verifier"]) assert.deepEqual(codexOutputSchema({ role, issue: 1 }, "r").properties.options.items.properties.subscribe.type, ["object", "null"], role);
   for (const role of ["reviewer"]) assert.equal(codexOutputSchema({ role, issue: 1 }, "r").properties.options, undefined);
+  // A planner, reviewer or verifier's failed report may subscribe (object or null, required for strict mode); an implementer's cannot.
+  for (const role of ["planner", "reviewer", "verifier"]) {
+    const o = codexOutputSchema({ role, issue: 1 }, "r");
+    assert.deepEqual(o.properties.subscribe.type, ["object", "null"], role);
+    assert.ok(o.required.includes("subscribe"), role);
+  }
+  assert.equal(codexOutputSchema({ role: "implementer", issue: 1 }, "r").properties.subscribe, undefined);
   const bare = JSON.stringify({ v: 1, role: "verifier", issue: 12, pr: 30, status: "needs-user", next: "maintainer", needs: "Which?", summary: "s", run: "run-2", head: null, options: null, recommend: null });
   assert.equal(extractReport(bare, { lenient: true }).report.status, "needs-user");
   assert.equal(extractReport(bare).report, null); // strict readers still want the block
