@@ -916,20 +916,14 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
     const inv = invariant(u, run.role, ctx);
     if (inv) return out("deny", `invariant:${inv}`, { tier: 0 });
   }
-  // A local command is judged with its whole line, heredoc bodies included: Tier 0 reads only the words of each part.
-  // A heredoc `cat > f` is a classified write, not local, but its body is written to a file a later `node f` runs: scan it too.
+  // A local command, or a heredoc write (its body lands in a file a later `node f` runs), is judged with its whole line.
   if (req.kind === "command" && units.some((u) => u.local || u.heredoc)) {
     const whole = { kind: "command", words: req.command.split(/\s+/), cmd: req.command, unparsed: true };
     // Credentials named anywhere in the line are denied; any other invariant the text mentions (a note that says
     // "gh pr merge") only keeps the line from passing as local, so it waits for the maintainer as before.
     const inv = invariant(whole, run.role, ctx);
     if (inv === "credentials") return out("deny", "invariant:credentials", { tier: 0 });
-    if (inv || spawnText(req.command, units)) {
-      for (const u of units) {
-        if (u.local) Object.assign(u, { local: false, cap: u.c?.cap, unsafe: true });
-        else if (u.heredoc) Object.assign(u, { cap: undefined, unsafe: true }); // no classified write: the heredoc rule denies it
-      }
-    }
+    if (inv || spawnText(req.command, units)) for (const u of units) if (u.local || u.heredoc) Object.assign(u, { local: false, cap: u.local ? u.c?.cap : undefined, unsafe: true });
   }
   // Leaving plan mode only hands the plan back to the user: no side effect, allowed for every role.
   if (req.kind === "other" && req.subject === "plan: ExitPlanMode") return out("approve", "kit:exit-plan-mode");
