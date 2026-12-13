@@ -20,6 +20,22 @@ export const statsRowSchema = z.object({
 export const issueRowSchema = statsRowSchema.extend({ issue: z.number().nullable(), title: z.string().nullable() });
 export type IssueRow = z.infer<typeof issueRowSchema>;
 
+// The manual review figures of `apm-flow stats --json` (permissionStats in workflow/lib/stats.mjs). Rates are null
+// when nothing was asked.
+const permissionRate = z.object({
+  requests: z.number(), rule: z.number(), denied: z.number(), pending: z.number(), unattended: z.number(), manual: z.number(),
+  manualRate: z.number().nullable(), runs: z.number(), manualRuns: z.number(), runRate: z.number().nullable(),
+});
+export const permissionStatsSchema = z.object({
+  from: z.string().nullable(),
+  total: permissionRate,
+  byDay: z.array(permissionRate.extend({ day: z.string() })),
+  byRole: z.array(permissionRate.extend({ role: z.string() })),
+  top: z.array(z.object({ command: z.string(), count: z.number(), example: z.string() })),
+});
+export type PermissionStats = z.infer<typeof permissionStatsSchema>;
+export type PermissionRate = z.infer<typeof permissionRate>;
+
 export const agentStatsOk = z.object({
   status: z.literal("ok"),
   checkout: z.string(),
@@ -30,6 +46,8 @@ export const agentStatsOk = z.object({
   // rows: the numbered issues asked for, by cost, then "No issue" last when it has runs; total: every numbered issue.
   byIssue: z.object({ rows: z.array(issueRowSchema), total: z.number() }),
   unpriced: z.boolean(),
+  // null: the CLI printed none (an older one), and always for a PR's view.
+  permissions: permissionStatsSchema.nullable(),
 });
 export type AgentStats = z.infer<typeof agentStatsOk>;
 

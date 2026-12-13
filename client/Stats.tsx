@@ -7,7 +7,7 @@ import { useState, type ReactNode } from "react";
 import { Pressable, RefreshControl, Text, View } from "react-native";
 import {
   agentStats, longerWindow, STATS_FIRST, STATS_PAGE, STATS_WINDOWS, statsCheckouts, tokenTotal, WINDOW_TEXT,
-  type AgentStats, type IssueRow, type StatsRow, type StatsWindow,
+  type AgentStats, type IssueRow, type PermissionStats, type StatsRow, type StatsWindow,
 } from "../shared/contracts";
 import { useUserRefresh } from "./refresh";
 import { human, minutes, money } from "../shared/stats-view.mjs";
@@ -93,6 +93,7 @@ export function StatsView(p: { repos: string[]; window: StatsWindow; onWindow(w:
             <Table title="By issue" head="Issue" count={shown ? `${shown.byIssue.total} issue${shown.byIssue.total === 1 ? "" : "s"}` : undefined} width={width}
               rows={shown?.byIssue.rows.map((r) => issueCell(repo, r))}
               more={shown && shown.byIssue.total > limit ? { n: Math.min(STATS_PAGE, shown.byIssue.total - limit), onPress: () => setLimit(limit + STATS_PAGE) } : undefined} />
+            <Permissions data={shown} />
             {shown ? <Note unpriced={shown.unpriced} /> : null}
           </View>
         )}
@@ -270,6 +271,103 @@ function Table({ title, head, count, rows, width, more }: { title: string; head:
         <Pressable accessibilityRole="button" accessibilityLabel={`Show ${more.n} more issues`} onPress={more.onPress} style={{ alignSelf: "flex-start", minHeight: 32, justifyContent: "center" }}>
           <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>Show {more.n} more</Text>
         </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+/* ---------- Permission reviews (8.5) ---------- */
+
+// null rate (nothing asked) reads "–", never NaN.
+const pct = (x: number | null) => (x === null ? "–" : `${Math.round(x * 100)}%`);
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+// Manual = the agent's request waited for the maintainer, or only the unattended-allow answered it.
+function Permissions({ data }: { data: AgentStats | null }) {
+  const { c, compact } = useUi();
+  const p = data?.permissions;
+  if (!data) return null;
+  const head = (
+    <Text accessibilityRole="header" style={{ fontSize: 13, fontWeight: "600", color: c.foregroundMuted }}>Permission reviews</Text>
+  );
+  if (!p || !p.total.requests) {
+    return (
+      <View style={{ gap: 8 }}>
+        {head}
+        <Text style={{ fontSize: 13, color: c.foregroundMuted }}>No permission requests recorded in this window.</Text>
+      </View>
+    );
+  }
+  const line = (name: string, r: PermissionStats["total"], key: string) => {
+    const text = `${plural(r.requests, "request")} · manual ${plural(r.manual, "request")} (${pct(r.manualRate)}) · ${r.manualRuns}/${plural(r.runs, "run")} (${pct(r.runRate)})`;
+    return (
+      <View key={key} accessible accessibilityLabel={`${name}: ${text}`}
+        style={{ minHeight: compact ? 56 : 44, paddingHorizontal: 12, justifyContent: "center", borderTopWidth: 1, borderColor: c.border }}>
+        {compact ? (
+          <>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <Text numberOfLines={1} style={{ flex: 1, fontSize: 13, fontWeight: "500", color: c.foreground }}>{name}</Text>
+              <Text style={{ fontSize: 14, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{pct(r.manualRate)}</Text>
+            </View>
+            <Text numberOfLines={1} style={{ fontSize: 12, color: c.foregroundMuted, fontVariant: TABULAR }}>{`${plural(r.requests, "request")} · ${r.manual} manual · runs ${r.manualRuns}/${r.runs} (${pct(r.runRate)})`}</Text>
+          </>
+        ) : (
+          <View style={{ flexDirection: "row", alignItems: "center" }}>
+            <Text numberOfLines={1} style={{ flex: 1, minWidth: 160, fontSize: 13, fontWeight: "500", color: c.foreground }}>{name}</Text>
+            {[String(r.requests), String(r.manual), pct(r.manualRate), `${r.manualRuns}/${r.runs}`, pct(r.runRate)].map((t, i) => (
+              <Text key={i} numberOfLines={1} style={{ width: 72, textAlign: "right", fontSize: 13, fontWeight: i === 2 ? "600" : "400", color: c.foreground, fontVariant: TABULAR }}>{t}</Text>
+            ))}
+          </View>
+        )}
+      </View>
+    );
+  };
+  const heads = ["Requests", "Manual", "Manual %", "Runs", "Run %"];
+  const box = (title: string, first: string, rows: ReactNode) => (
+    <View style={{ gap: 8 }}>
+      <Text accessibilityRole="header" style={{ fontSize: 13, fontWeight: "600", color: c.foregroundMuted }}>{title}</Text>
+      <View style={{ backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border, borderRadius: 12, overflow: "hidden" }}>
+        {compact ? null : (
+          <View style={{ height: 32, paddingHorizontal: 12, flexDirection: "row", alignItems: "center" }}>
+            <Text numberOfLines={1} style={{ flex: 1, minWidth: 160, fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{first}</Text>
+            {heads.map((h) => <Text key={h} numberOfLines={1} style={{ width: 72, textAlign: "right", fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{h}</Text>)}
+          </View>
+        )}
+        {rows}
+      </View>
+    </View>
+  );
+  return (
+    <View style={{ gap: 24 }}>
+      <View style={{ gap: 8 }}>
+        {head}
+        <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: compact ? 0 : 40, rowGap: 12 }}>
+          {([["Manual per request", pct(p.total.manualRate)], ["Manual per run", pct(p.total.runRate)], ["Requests", String(p.total.requests)], ["Runs asked", `${p.total.manualRuns}/${p.total.runs}`]] as const).map(([label, value]) => (
+            <View key={label} accessible accessibilityLabel={`${label} ${value}`} style={{ width: compact ? "50%" : undefined, gap: 2 }}>
+              <Text style={{ fontSize: 20, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{value}</Text>
+              <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{label}</Text>
+            </View>
+          ))}
+        </View>
+      </View>
+      {box("Reviews by day", "Day", p.byDay.map((r) => line(r.day, r, r.day)))}
+      {box("Reviews by role", "Role", p.byRole.map((r) => line(roleName(r.role), r, r.role)))}
+      {p.top.length ? (
+        <View style={{ gap: 8 }}>
+          <Text accessibilityRole="header" style={{ fontSize: 13, fontWeight: "600", color: c.foregroundMuted }}>Top asking commands</Text>
+          <View style={{ backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border, borderRadius: 12, overflow: "hidden" }}>
+            {p.top.map((t, i) => (
+              <View key={t.command} accessible accessibilityLabel={`${t.command}: asked ${plural(t.count, "time")}, for example ${t.example}`}
+                style={{ minHeight: 44, paddingHorizontal: 12, paddingVertical: 6, justifyContent: "center", borderTopWidth: i ? 1 : 0, borderColor: c.border }}>
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  <Text numberOfLines={1} style={{ flex: 1, fontSize: 13, fontWeight: "500", color: c.foreground, fontFamily: MONO }}>{t.command}</Text>
+                  <Text style={{ fontSize: 13, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{t.count}</Text>
+                </View>
+                {t.example && t.example !== t.command ? <Text numberOfLines={1} style={{ fontSize: 12, color: c.foregroundMuted, fontFamily: MONO }}>{t.example}</Text> : null}
+              </View>
+            ))}
+          </View>
+        </View>
       ) : null}
     </View>
   );
