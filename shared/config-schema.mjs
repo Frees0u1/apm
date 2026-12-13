@@ -19,7 +19,7 @@ export const SCHEDULE_JOBS = ["report", "audit"];
 export const LABEL_GROUPS = ["state", "priority", "size", "mode", "source", "verdict", "area", "custom"];
 export const MANUAL_LABEL = "Manual";
 export const MANUAL_LABEL_DEF = { name: MANUAL_LABEL, group: "mode", color: "5319E7", description: "Maintainer-managed lifecycle; APM engine starts no workers" };
-export const RUNTIME_KINDS = ["override", "pause", "hold", "defer", "rule", "unattended-allow"];
+export const RUNTIME_KINDS = ["override", "pause", "hold", "defer", "rule", "unattended-allow", "drain"];
 // Permission policies and capabilities (the kit's lists and the compiler: workflow/lib/policy.mjs).
 export const RULE_DECISIONS = ["allow", "ask", "deny"];
 export const RULE_ROLES = ["implementer", "setup", "verifier", "reviewer", "planner", "overseer"];
@@ -442,7 +442,7 @@ export const RUNTIME_ENTRY = obj({
 });
 
 // Per-kind required fields, beyond id, kind, at and by.
-export const RUNTIME_REQUIRED = { override: ["key", "value"], pause: [], hold: [], defer: ["issue"], rule: ["text"], "unattended-allow": ["until", "reason"] };
+export const RUNTIME_REQUIRED = { override: ["key", "value"], pause: [], hold: [], defer: ["issue"], rule: ["text"], "unattended-allow": ["until", "reason"], drain: ["provider"] };
 
 export function validateRuntimeEntry(e) {
   const { errors } = validateValue(e, RUNTIME_ENTRY, ["runtime"]);

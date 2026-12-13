@@ -5,6 +5,7 @@
 // Antigravity keeps binary conversations (docs/reports/agent-stats.md), so its runs are not counted.
 import fs from "node:fs";
 import { ignore } from "../../shared/ignore.mjs";
+import { readEvents } from "./engine/store.mjs";
 import os from "node:os";
 import path from "node:path";
 import { addTokens, GROUP_BY, group, human, minutes, money, ROLES, TOKEN_KEYS, zeroTokens as zero } from "../../shared/stats-view.mjs";
@@ -366,4 +367,68 @@ export function format(rows, by, { runs = [], since = 0 } = {}) {
     ...(rows.some((r) => r.unpriced) ? ["*: some tokens are for a model without a price; add it under stats.prices in .github/apm.yml."] : []),
   ];
   return rows.length ? [line(head), ...body.map(line), "", ...notes].join("\n") : `No agent runs found for this repository. ${notes[1]}`;
+}
+
+// How permission requests were settled, from the engine's `permission` events. One request is one (run, request id)
+// pair, or (overseer, agent, request id) for the overseer; an event without a request id counts alone. A re-decision
+// (`again: true`) never adds a request. Outcome: `unattended` when any event of the request was an unattended-allow,
+// else the first event's decision (approve = rule, deny = denied, pending = pending). Manual = pending + unattended.
+const rate = (n, d) => (d ? Number((n / d).toFixed(3)) : null);
+
+export function permissionStats(events, { top = 10 } = {}) {
+  const reqs = new Map();
+  let from = null;
+  let n = 0;
+  for (const e of events) {
+    if (!from || String(e.at) < from) from = String(e.at);
+    const owner = e.run ?? `overseer:${e.agentId ?? ""}`;
+    const key = e.request == null ? `#${n++}` : `${owner}\u0000${e.request}`;
+    const r = reqs.get(key);
+    if (r) {
+      if (e.rule === "unattended-allow") r.unattended = true;
+    } else if (!e.again) {
+      reqs.set(key, { owner, day: String(e.at).slice(0, 10), role: e.role ?? "other", first: e.decision, unattended: e.rule === "unattended-allow", subject: e.subject ?? "" });
+    }
+  }
+  const sum = (items) => {
+    const t = { requests: 0, rule: 0, denied: 0, pending: 0, unattended: 0 };
+    const runs = new Map();
+    for (const r of items) {
+      t.requests++;
+      const outcome = r.unattended ? "unattended" : r.first === "approve" ? "rule" : r.first === "deny" ? "denied" : "pending";
+      t[outcome]++;
+      runs.set(r.owner, runs.get(r.owner) || outcome === "pending" || outcome === "unattended");
+    }
+    const manual = t.pending + t.unattended;
+    const manualRuns = [...runs.values()].filter(Boolean).length;
+    return { ...t, manual, manualRate: rate(manual, t.requests), runs: runs.size, manualRuns, runRate: rate(manualRuns, runs.size) };
+  };
+  const all = [...reqs.values()];
+  const by = (field) => [...new Set(all.map((r) => r[field]))].sort().map((v) => ({ [field]: v, ...sum(all.filter((r) => r[field] === v)) }));
+  const cmds = new Map();
+  for (const r of all.filter((r) => r.unattended || r.first === "pending")) {
+    const c = r.subject.split(/\s+/).filter(Boolean).slice(0, 2).join(" ") || "(none)";
+    const x = cmds.get(c) || { command: c, count: 0, example: r.subject };
+    x.count++;
+    cmds.set(c, x);
+  }
+  const topList = [...cmds.values()].sort((a, b) => b.count - a.count || a.command.localeCompare(b.command)).slice(0, top);
+  return { from, total: sum(all), byDay: by("day"), byRole: by("role"), top: topList };
+}
+
+// The permission events of the engine's state directory since `since` (epoch ms or null), as permissionStats.
+export const readPermissionStats = (dir, since = null) => permissionStats(readEvents(dir, { kind: "permission", since }));
+
+export function formatPermissionStats(s) {
+  if (!s.total.requests) return "";
+  const pct = (x) => (x == null ? "-" : `${Math.round(x * 100)}%`);
+  const row = (label, t) => `  ${label.padEnd(12)} ${String(t.requests).padStart(5)} req · ${t.rule} rule · ${t.denied} denied · ${t.pending} asked · ${t.unattended} unattended · manual ${pct(t.manualRate)} · runs ${t.manualRuns}/${t.runs} (${pct(t.runRate)})`;
+  return [
+    "",
+    `Permission requests (manual = asked you, or approved by unattended-allow; oldest event read ${s.from})`,
+    row("total", s.total),
+    ...s.byRole.map((r) => row(r.role, r)),
+    ...s.byDay.map((r) => row(r.day, r)),
+    ...(s.top.length ? ["  Most asked:", ...s.top.map((c) => `    ${String(c.count).padStart(4)}  ${c.command}  (e.g. ${c.example})`)] : []),
+  ].join("\n");
 }

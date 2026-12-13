@@ -44,7 +44,7 @@ import { planJobs, sizeFromPlans } from "./planning.mjs";
 import { reviewStep } from "./reviews.mjs";
 import { applyDecision, openStallDecisions } from "./stalled.mjs";
 import { recordStall } from "./stalls.mjs";
-import { holdReleaseStep, stallRecheck, stallReplies, waitStep } from "./stall-lift.mjs";
+import { holdReleaseStep, waitPatch, stallRecheck, stallReplies, waitStep } from "./stall-lift.mjs";
 import { isSplit, planState } from "../plan.mjs";
 import { briefOverseer, brokerOverseer, findOverseer } from "./overseer.mjs";
 import { updateWatch } from "./watch.mjs";
@@ -428,10 +428,10 @@ export function route(engine, runs) {
         stallBinding(engine.dir, bound, `the implementer reported failed (run ${r.run}): ${res.summary || "no summary"}`, now, { run: r.run });
         next = "stall";
       } else if (rt.next === "retry" && r.role !== "reviewer") {
-        next = retryOrStall(engine, r, `reported failed: ${res.summary || "no summary"}`, jobs, now);
+        next = res.subscribe ? "wait" : retryOrStall(engine, r, `reported failed: ${res.summary || "no summary"}`, jobs, now);
       }
-      if (r.state === "published") transition(engine.dir, r.run, "recorded", { routed: { at: new Date(now).toISOString(), next } }, now);
-      else updateRun(engine.dir, r.run, { routed: { at: new Date(now).toISOString(), next } }, now);
+      const done = { routed: { at: new Date(now).toISOString(), next }, ...waitPatch(r, res, now) };
+      if (r.state === "published") transition(engine.dir, r.run, "recorded", done, now); else updateRun(engine.dir, r.run, done, now);
       routed.push({ run: r.run, next });
     } else if (["lost", "no_report", "failed"].includes(r.state)) {
       const what = r.state === "lost" ? `was lost (${r.note || "its agent is gone and no end was seen"})` : r.state === "failed" ? `failed to start (${r.note || "no detail"})` : `ended without a report (${r.note || "checked the last turn"})`;
@@ -1130,7 +1130,6 @@ async function tickOnce(engine) {
   const routed = await step("route", () => route(engine, listRuns(engine.dir)), { routed: [], jobs: [], signals: [] });
   // A bound PR's red CI is a ci-fix event for its implementer; one that conflicts with the default branch (it gets no CI) is a sync-main event.
   result.ciRed = await step("ci-red", () => ciRedEvents(engine, snap), []);
-  result.conflicts = await step("conflict", () => conflictEvents(engine, snap), []);
   // A maintainer's reply on a stalled issue or its PR: the maintainer's event that lifts the stall.
   result.stallReplies = await step("stall-replies", () => stallReplies(engine, snap), []);
   // A stall whose cause is gone lifts itself (the waiting turn goes to the same session); a wait that holds resumes its implementer; a stall hold with --on is released and its stall retried.
@@ -1156,6 +1155,7 @@ async function tickOnce(engine) {
   // implementer in one review-fix turn once all are in. Until then the reviewer gate holds the verifier.
   const reviewers = await step("reviewers", () => reviewStep(engine, snap, listRuns(engine.dir)), { jobs: [], sent: [], stalled: [], released: [] });
   result.reviewers = { jobs: reviewers.jobs.map((j) => `${j.pr}/${j.review.slot}`), sent: reviewers.sent, stalled: reviewers.stalled, released: reviewers.released };
+  result.conflicts = await step("conflict", () => conflictEvents(engine, snap), []); // after the reviewers: held while they are out, then joins their review-fix turn
   // Every PendingReview PR has a verdict for its head or a live verifier; otherwise a verifier job (admit decides).
   const review = await step("pending-review", () => pendingReviewJobs(engine, snap, listRuns(engine.dir), [...readQueue(engineState(engine)).map((q) => q.job), ...routed.jobs]), []);
   result.reviewJobs = review.map((j) => j.pr);

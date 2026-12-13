@@ -3,6 +3,7 @@
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { postEvent, listBindings, stallBinding, setWait, clearWait } from "./implementers.mjs";
 import { ciState, failedChecks, redChecks } from "./snapshot.mjs";
+import { reviewersOut } from "./reviews.mjs";
 import { subscriptionOf } from "./subscription.mjs";
 
 // One failure of a check: a CheckRun by its id (a re-run is a new one), a commit status by its name and time.
@@ -80,6 +81,8 @@ export function conflictEvents(engine, snap) {
     if (b.turn || b.stall) continue;
     const pr = prOfBinding(engine, snap, b);
     if (!pr?.headRefOid || pr.isDraft || pr.mergeable !== "CONFLICTING" || hasManualLabel(pr)) continue;
+    // The PR's started reviewers are still out: their review-fix turn is certain, and the sync joins it (reviews.mjs reviewersOut).
+    if (reviewersOut(engine.dir, pr.number)) continue;
     // The snapshot predates the end of the last turn (the implementer may have synced since), or the refused merge
     // already sent this head's sync-main: nothing new to say.
     const end = [...(b.history || [])].reverse().find((h) => h.what === "turn.end");

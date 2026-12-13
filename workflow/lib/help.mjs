@@ -26,7 +26,11 @@ Setup
   profile ls|list [--json]                  local profiles (* active) and the repository's templates
   profile show [<name>|repo:<name>] [--json]
                                             a profile's or template's file (default: the active profile)
-  profile use <name> [--by <login>]         switch the active profile in one step (recorded)
+  profile use <name> [--drain] [--by <login>]
+                                            switch the active profile in one step (recorded); only its providers run:
+                                            pinned work on a dropped provider waits, unless --drain lets it finish
+  profile drain <provider> [--yes]          let a provider outside the profile finish its remaining work (no new
+                                            work); without --yes it only says what it would do
   profile new <name> [--from repo:<template>|<local>] [--force]
                                             create a local profile: empty, or a copy of a template or another profile
   profile set <name> <key> <value> | unset <name> <key>
@@ -276,12 +280,15 @@ Work
                                             (default: here): the kit's rules plus .github/apm/agy-settings.json's
                                             additions; print the file to pass as agy --settings <file>
   state                                     print this repository's state directory
-  stats [--since <7d|12h|date|all>] [--by role|issue|provider|model|run] [--quality [--limit <n>]] [--json]
+  stats [--since <7d|12h|date|all>] [--by role|issue|provider|model|run] [--quality [--limit <n>]] [--flow] [--json]
                                             runs, active time, tokens and an API-equivalent cost per agent role
                                             (default --since 30d --by role), read from the Claude Code and Codex
                                             transcripts on this machine; nothing is recorded. --json lists every run.
                                             --quality adds the inner-loop metrics read from GitHub (reverts, hotfixes,
                                             escaped bugs, corrections and their checks, verifier fail reasons)
+                                            --flow instead reports, from the run registry only, implementer turns
+                                            per PR by kind, first handover to first verifier start (p50, p90) and the
+                                            share of handovers no verifier ran on
 
 Maintenance
   feedback <bug|feature|feedback> --title <title> [--body-file <path|->] [--no-env] [--dry-run] [--] [<text>...]

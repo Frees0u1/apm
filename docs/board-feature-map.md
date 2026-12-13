@@ -202,7 +202,6 @@ Component `NeedsYou` in `client/NeedsYou.tsx`.
 | Needs you › Note | control |
 | Needs you › Send note | control |
 | Needs you › Cancel note | control |
-| Needs you › Start verifier | control |
 
 ## New request sheet
 
@@ -568,6 +567,7 @@ Component `Profiles` in `client/ApmSettings.tsx`.
 | Profiles › Suggest as template | control |
 | Profiles › Cancel switch | control |
 | Profiles › Switch | control |
+| Profiles › Let dropped providers finish | control |
 
 ## Profile diff
 
