@@ -89,6 +89,21 @@ test("events: state.events.migrate() folds a legacy log on the files backend and
   assert.equal(memoryState().events.migrate(), 0);
 });
 
+test("events: the migrated legacy file is kept aside, so a late write by an old-layout writer is not lost", (t) => {
+  const dir = tmp(t);
+  const l = line("2026-12-08T10:00:00Z", { n: 1 });
+  fs.writeFileSync(path.join(dir, "events.jsonl"), `${l}\n`);
+  const fd = fs.openSync(path.join(dir, "events.jsonl"), "a");
+  t.after(() => fs.closeSync(fd));
+  migrateEvents(dir);
+  fs.writeSync(fd, `${line("2026-12-08T11:00:00Z", { n: 2 })}\n`); // the old writer's descriptor, after the last check
+  assert.ok(!fs.existsSync(path.join(dir, "events.jsonl")));
+  const kept = fs.readdirSync(dir).filter((f) => f.startsWith("events.jsonl.migrated-"));
+  assert.equal(kept.length, 1);
+  assert.match(fs.readFileSync(path.join(dir, kept[0]), "utf8"), /"n":1\}\n.*"n":2\}\n$/s);
+  assert.deepEqual(readEvents(dir).map((e) => e.n), [1], "the moved file is not read again");
+});
+
 test("events: a legacy file with a torn multi-byte character is still removed after the migration", (t) => {
   const dir = tmp(t);
   fs.writeFileSync(path.join(dir, "events.jsonl"), Buffer.concat([Buffer.from(`${line("2026-12-08T10:00:00Z", { n: 1 })}\n`), Buffer.from([0xe2, 0x82])]));

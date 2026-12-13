@@ -120,7 +120,7 @@ export function appendEvent(dir, event, now = Date.now()) {
 // Folds events.1.jsonl (older) and events.jsonl into the day files by each line's `at`; a line without a usable `at`
 // (a torn line) goes to the day of the line before it, or the earliest day when it comes first. A day file is only
 // appended to, never replaced, so an event appended meanwhile is kept; the appended lines are fsynced before the legacy
-// files go, and a crash re-runs to the same result (a line already in its day file is not added twice). Returns the
+// files are moved aside (renamed, never deleted), and a crash re-runs to the same result (a line already in its day file is not added twice). Returns the
 // number of lines moved.
 export function migrateEvents(dir) {
   if (!hasLegacy(dir)) return 0;
@@ -207,7 +207,15 @@ function foldLegacy(dir) {
     // A writer of the old layout may still have appended since the read: take the file away only when it is as read.
     if (fs.statSync(path.join(dir, f), { throwIfNoEntry: false })?.size !== sizes.get(f)) return { moved, stable: false };
   }
-  for (const f of LEGACY_EVENTS) fs.rmSync(path.join(dir, f), { force: true });
+  // The old file is renamed, never deleted: an old-layout writer (it takes no lock) that appends after the check above
+  // still writes into the renamed file, so the line stays on disk. `events.jsonl.migrated-<ms>` is not read again.
+  for (const f of LEGACY_EVENTS) {
+    try {
+      fs.renameSync(path.join(dir, f), path.join(dir, `${f}.migrated-${Date.now()}`));
+    } catch (e) {
+      ignore("an old file that is already gone needs no archive", e);
+    }
+  }
   return { moved, stable: true };
 }
 
