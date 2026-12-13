@@ -100,7 +100,26 @@ export function eventDayFiles(dir, since = null) {
   return names.filter((n) => DAY_FILE.test(n) && (first == null || n.slice(0, 10) >= first)).sort();
 }
 
-const hasLegacy = (dir) => LEGACY_EVENTS.some((f) => fs.existsSync(path.join(dir, f)));
+// A migrated old file is moved (never deleted) into ARCHIVE_DIR: an old-layout writer that still holds it open (it takes
+// no lock) keeps appending there, and those lines are folded into the day files too, once each, until the file has been
+// still for ARCHIVE_KEEP_MS and goes. `folded` remembers the size and mtime this process last folded, so a read costs a
+// stat per archived file, not a read of it.
+const ARCHIVE_DIR = "events-migrated";
+const ARCHIVE_KEEP_MS = 24 * 3600_000;
+const folded = new Map();
+const archives = (dir) => {
+  try {
+    return fs.readdirSync(path.join(dir, ARCHIVE_DIR)).sort().map((n) => path.join(ARCHIVE_DIR, n));
+  } catch {
+    return [];
+  }
+};
+const signature = (dir, rel) => {
+  const s = fs.statSync(path.join(dir, rel), { throwIfNoEntry: false });
+  return s ? `${s.size}:${s.mtimeMs}` : null;
+};
+const hasLegacy = (dir) => LEGACY_EVENTS.some((f) => fs.existsSync(path.join(dir, f)))
+  || archives(dir).some((rel) => folded.get(path.join(dir, rel)) !== signature(dir, rel));
 
 // Appends one event line with a single write(2) on an O_APPEND descriptor. On a local file system each such write lands
 // at the end in one piece; this is what local file systems do, not a POSIX promise for regular files (PIPE_BUF is a
@@ -120,7 +139,7 @@ export function appendEvent(dir, event, now = Date.now()) {
 // Folds events.1.jsonl (older) and events.jsonl into the day files by each line's `at`; a line without a usable `at`
 // (a torn line) goes to the day of the line before it, or the earliest day when it comes first. A day file is only
 // appended to, never replaced, so an event appended meanwhile is kept; the appended lines are fsynced before the legacy
-// files are moved aside (renamed, never deleted), and a crash re-runs to the same result (a line already in its day file is not added twice). Returns the
+// files are moved into events-migrated/ (renamed; deleted only a day after the last write), and a crash re-runs to the same result (a line already in its day file is not added twice). Returns the
 // number of lines moved.
 export function migrateEvents(dir) {
   if (!hasLegacy(dir)) return 0;
@@ -148,7 +167,8 @@ function foldLegacy(dir) {
     byDay.get(day).push(l);
     moved += 1;
   };
-  for (const f of LEGACY_EVENTS) {
+  const sources = [...archives(dir), ...LEGACY_EVENTS];
+  for (const f of sources) {
     let text;
     try {
       const raw = fs.readFileSync(path.join(dir, f));
@@ -203,18 +223,36 @@ function foldLegacy(dir) {
     }
   }
   syncDir(sub);
-  for (const f of LEGACY_EVENTS) {
-    // A writer of the old layout may still have appended since the read: take the file away only when it is as read.
+  for (const f of sources) {
+    // A writer of the old layout may still have appended since the read: finish only when each file is as read.
     if (fs.statSync(path.join(dir, f), { throwIfNoEntry: false })?.size !== sizes.get(f)) return { moved, stable: false };
   }
-  // The old file is renamed, never deleted: an old-layout writer (it takes no lock) that appends after the check above
-  // still writes into the renamed file, so the line stays on disk. `events.jsonl.migrated-<ms>` is not read again.
+  // A live old file is moved into ARCHIVE_DIR, not deleted: a writer that appends after the check above still writes
+  // into the moved file, and the next fold (a tick, or any read or append that sees it change) takes the line.
   for (const f of LEGACY_EVENTS) {
+    if (!sizes.has(f)) continue;
     try {
-      fs.renameSync(path.join(dir, f), path.join(dir, `${f}.migrated-${Date.now()}`));
+      fs.mkdirSync(path.join(dir, ARCHIVE_DIR), { recursive: true });
+      fs.renameSync(path.join(dir, f), path.join(dir, ARCHIVE_DIR, `${f}.${Date.now()}`));
     } catch (e) {
       ignore("an old file that is already gone needs no archive", e);
     }
+  }
+  const now = Date.now();
+  for (const rel of archives(dir)) {
+    const file = path.join(dir, rel);
+    // Kept ARCHIVE_KEEP_MS after the later of its move (the number ending its name) and its last write.
+    const movedAt = Number(rel.match(/\.(\d+)$/)?.[1] ?? now);
+    const age = now - Math.max(movedAt, fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? now);
+    if (age > ARCHIVE_KEEP_MS && sizes.get(rel) === fs.statSync(file).size) {
+      fs.rmSync(file, { force: true });
+      folded.delete(file);
+    } else folded.set(file, signature(dir, rel));
+  }
+  try {
+    fs.rmdirSync(path.join(dir, ARCHIVE_DIR));
+  } catch (e) {
+    ignore("the archive directory is not empty or not there", e);
   }
   return { moved, stable: true };
 }

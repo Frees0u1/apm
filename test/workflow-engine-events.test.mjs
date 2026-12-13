@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { filesState } from "../workflow/lib/engine/state/files.mjs";
+const state = filesState;
 import { memoryState } from "../workflow/lib/engine/state/memory.mjs";
 import { appendEvent, eventDayFiles, locked, migrateEvents, readEvents } from "../workflow/lib/engine/store.mjs";
 
@@ -62,9 +63,13 @@ test("events: the migration splits the legacy files by day, keeps every line and
 test("events: a crash after the day files were written, before the legacy files went, adds no duplicates", (t) => {
   const dir = tmp(t);
   const l = [line("2026-12-08T10:00:00Z", { n: 1 }), line("2026-12-09T10:00:00Z", { n: 2 })];
+  // The state a crash leaves: the day files hold the lines, the old file is still there.
+  fs.mkdirSync(path.join(dir, "events"));
+  fs.writeFileSync(path.join(dir, "events", "2026-12-08.jsonl"), `${l[0]}\n`);
+  fs.writeFileSync(path.join(dir, "events", "2026-12-09.jsonl"), `${l[1]}\n`);
   fs.writeFileSync(path.join(dir, "events.jsonl"), `${l.join("\n")}\n`);
   migrateEvents(dir);
-  fs.writeFileSync(path.join(dir, "events.jsonl"), `${l.join("\n")}\n`);
+  assert.deepEqual(readEvents(dir).map((e) => e.n), [1, 2]);
   migrateEvents(dir);
   assert.deepEqual(readEvents(dir).map((e) => e.n), [1, 2]);
 });
@@ -89,19 +94,34 @@ test("events: state.events.migrate() folds a legacy log on the files backend and
   assert.equal(memoryState().events.migrate(), 0);
 });
 
-test("events: the migrated legacy file is kept aside, so a late write by an old-layout writer is not lost", (t) => {
+test("events: a late write by an old-layout writer, after the last check, becomes visible exactly once", (t) => {
   const dir = tmp(t);
-  const l = line("2026-12-08T10:00:00Z", { n: 1 });
-  fs.writeFileSync(path.join(dir, "events.jsonl"), `${l}\n`);
+  fs.writeFileSync(path.join(dir, "events.jsonl"), `${line("2026-12-08T10:00:00Z", { n: 1 })}\n`);
   const fd = fs.openSync(path.join(dir, "events.jsonl"), "a");
   t.after(() => fs.closeSync(fd));
   migrateEvents(dir);
-  fs.writeSync(fd, `${line("2026-12-08T11:00:00Z", { n: 2 })}\n`); // the old writer's descriptor, after the last check
   assert.ok(!fs.existsSync(path.join(dir, "events.jsonl")));
-  const kept = fs.readdirSync(dir).filter((f) => f.startsWith("events.jsonl.migrated-"));
-  assert.equal(kept.length, 1);
-  assert.match(fs.readFileSync(path.join(dir, kept[0]), "utf8"), /"n":1\}\n.*"n":2\}\n$/s);
-  assert.deepEqual(readEvents(dir).map((e) => e.n), [1], "the moved file is not read again");
+  assert.equal(fs.readdirSync(path.join(dir, "events-migrated")).length, 1);
+  assert.deepEqual(readEvents(dir).map((e) => e.n), [1]);
+  fs.writeSync(fd, `${line("2026-12-08T11:00:00Z", { n: 2 })}\n`); // the old writer's descriptor, after the last check
+  assert.deepEqual(readEvents(dir).map((e) => e.n), [1, 2], "the next read folds the archived file");
+  assert.deepEqual(readEvents(dir).map((e) => e.n), [1, 2], "a repeated read adds nothing");
+  assert.equal(state(dir).events.migrate(), 0);
+  assert.deepEqual(readEvents(dir).map((e) => e.n), [1, 2]);
+});
+
+test("events: an archived old file is removed a day after its last write, and its directory with it", (t) => {
+  const dir = tmp(t);
+  fs.writeFileSync(path.join(dir, "events.jsonl"), `${line("2026-12-08T10:00:00Z", { n: 1 })}\n`);
+  migrateEvents(dir);
+  const arch = path.join(dir, "events-migrated");
+  const file = path.join(arch, fs.readdirSync(arch)[0]);
+  const old = new Date(Date.now() - 2 * 86_400_000);
+  fs.utimesSync(file, old, old);
+  fs.renameSync(file, `${file.replace(/\.\d+$/, "")}.${old.getTime()}`);
+  assert.equal(migrateEvents(dir), 1, "the changed file is folded once more, then removed");
+  assert.ok(!fs.existsSync(arch));
+  assert.deepEqual(readEvents(dir).map((e) => e.n), [1]);
 });
 
 test("events: a legacy file with a torn multi-byte character is still removed after the migration", (t) => {
