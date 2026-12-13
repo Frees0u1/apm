@@ -8,7 +8,7 @@ import {
   acceptDesign, agentStats, apmSettings, apmView, approvePr, boardChanges, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
   configExplain, configGet, decideRpc, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, overseerStart, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
-  profileUse, providerPause, runCancel, runGet, runHandoff, runRetry, runsFeed, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workPause, workResume, webhookNewSecret, webhookStatus,
+  profileUse, providerPause, runCancel, runGet, runHandoff, runRetry, runsFeed, runsPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workPause, workResume, webhookNewSecret, webhookStatus,
 } from "./shared/contracts";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
@@ -136,10 +136,10 @@ export default function contribute(server: PluginServerContext) {
   });
   const webhook = createWebhook({
     settings: readSettings,
-    onChange: (repo, events) => {
+    onChange: (repo, events, opts) => {
       version++;
       void notices.onChange(repo).catch((e) => console.warn(`notices ${repo}: ${(e as Error).message}`));
-      engines.nudge(repo, { refreshGithub: true });
+      engines.nudge(repo, { refreshGithub: true, signal: opts?.signal });
       // Read live at fire time: the listener may have stopped inside the coalescing window, and a stuck live flag
       // would slow the board to 10-minute polling with no deliveries coming.
       for (const fn of watchers) fn({ version, live: webhook.status().listening, repo, events });
@@ -175,6 +175,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(configGet, ({ repo }) => apm.config(repo));
   server.handle(configExplain, ({ repo, key }) => apm.explain(repo, key));
   server.handle(runGet, ({ repo, run }) => apm.run(repo, run));
+  server.handle(runsPage, ({ repo, before }) => apm.runsPage(repo, before));
   server.handle(profileDiff, ({ repo, a, b }) => apm.diff(repo, a, b));
   server.handle(profileExport, ({ repo, name }) => apm.exportProfile(repo, name));
   server.handle(decideRpc, ({ repo, id, option, note }) => apm.decide(repo, id, option, note));

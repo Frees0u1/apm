@@ -62,7 +62,7 @@ export function describeEntry(e) {
     : e.kind === "pause" ? (e.provider ? `dispatch on ${e.provider} paused` : e.hard ? `dispatch off (hard off${e.stopped?.length ? `, ${e.stopped.length} stopped` : ""})` : e.noNew ? "dispatch finishing in-flight (no new work)" : e.drain ? "dispatch draining" : "dispatch paused")
     : e.kind === "defer" ? `#${e.issue} deferred`
     : e.kind === "hold" && e.paused ? `#${e.issue}${e.pr ? ` and PR #${e.pr}` : ""} paused${e.stopped?.length ? ` (${e.stopped.length} run${e.stopped.length === 1 ? "" : "s"} stopped)` : ""}`
-    : e.kind === "hold" ? `${e.pr ? `PR #${e.pr}` : `#${e.issue}`} held`
+    : e.kind === "hold" ? `${e.pr ? `PR #${e.pr}` : `#${e.issue}`} held${e.release ? ` until ${e.release.signal}${e.release.target ? ` #${e.release.target}` : ""}` : ""}`
     : e.kind === "rule" ? `rule: ${e.text}`
     : e.kind === "unattended-allow" ? `unattended-allow for ${e.run ? `run ${e.run}` : `every ${e.role}`} (the broker approves what is not denied)`
     : e.kind;

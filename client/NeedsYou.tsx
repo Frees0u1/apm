@@ -11,7 +11,7 @@ import { radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
 
 // Card titles per decision kind (an ask is titled by its worker in the card); the question stays as the body sentence.
-const KIND_TITLES: Record<string, string> = { "implementer-handoff": "Move to another model", stalled: "Stalled" };
+const KIND_TITLES: Record<string, string> = { "implementer-handoff": "Move to another model", stalled: "Stalled", quota: "Weekly quota" };
 
 export type NeedsSource = { repo: string; inbox: Inbox | null; error?: string | null };
 type NeedsCard = { src: NeedsSource; it: InboxItem };

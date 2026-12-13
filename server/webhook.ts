@@ -39,7 +39,8 @@ export type WebhookDeps = {
   settings(): Promise<Pick<Settings, "repos" | "webhook">>;
   // Deliveries for one of the board's repositories that may change what the board shows, coalesced per repository
   // over the window below. events holds the distinct event names in arrival order.
-  onChange(repo: string, events: string[]): void;
+  // opts.signal is true when any delivery in the burst can clear an engine wait (isSignal).
+  onChange(repo: string, events: string[], opts?: { signal: boolean }): void;
   now(): number;
   log(message: string): void;
   // How long one repository's deliveries coalesce (default COALESCE_MS), with injectable timers for tests.
@@ -78,6 +79,22 @@ function targetOf(payload: unknown): number | null {
   return null;
 }
 
+// A delivery that can clear an engine wait (workflow/spec/engine.md "Waits"): an issue or pull request closed, or a
+// check suite or workflow run completed on the default branch or on a pull request's head. The engine refreshes on it
+// within seconds instead of the per-minute limit. The payload is only a hint: the tick re-reads GitHub.
+export function isSignal(event: string, payload: unknown): boolean {
+  if (!payload || typeof payload !== "object") return false;
+  const p = payload as { action?: unknown; repository?: { default_branch?: unknown } } & Record<string, unknown>;
+  if (event === "issues" || event === "pull_request") return p.action === "closed";
+  if (event !== "check_suite" && event !== "workflow_run") return false;
+  if (p.action !== "completed") return false;
+  const run = p[event] as { head_branch?: unknown; pull_requests?: unknown } | undefined;
+  if (!run) return false;
+  const onPr = Array.isArray(run.pull_requests) && run.pull_requests.length > 0;
+  const def = p.repository?.default_branch;
+  return onPr || (typeof def === "string" && def !== "" && run.head_branch === def);
+}
+
 const same = (a: WebhookConfig, b: WebhookConfig) => a.enabled === b.enabled && a.host === b.host && a.port === b.port && a.path === b.path && a.secret === b.secret;
 
 export function createWebhook(deps: WebhookDeps) {
@@ -95,7 +112,7 @@ export function createWebhook(deps: WebhookDeps) {
   // Newest verified board-repository delivery first, capped at RECENT_MAX.
   const recent: ActivityEntry[] = [];
   // One pending coalesced change per repository that had a delivery inside the window.
-  const pending = new Map<string, { timer: unknown; events: string[] }>();
+  const pending = new Map<string, { timer: unknown; events: string[]; signal: boolean }>();
   const coalesceMs = deps.coalesceMs ?? COALESCE_MS;
   const setTimer = deps.setTimer ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
   const clearTimer = deps.clearTimer ?? ((h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>));
@@ -162,15 +179,16 @@ export function createWebhook(deps: WebhookDeps) {
     if (recent.length > RECENT_MAX) recent.length = RECENT_MAX;
     let entry = pending.get(known);
     if (!entry) {
-      const fresh = { timer: null as unknown, events: [] as string[] };
+      const fresh = { timer: null as unknown, events: [] as string[], signal: false };
       pending.set(known, fresh);
       fresh.timer = setTimer(() => {
         pending.delete(known);
-        deps.onChange(known, fresh.events);
+        deps.onChange(known, fresh.events, { signal: fresh.signal });
       }, coalesceMs);
       entry = fresh;
     }
     // The burst names each distinct `event.action` (the bare event when the payload has no action): the board maps it to lists.
+    if (isSignal(event, payload)) entry.signal = true;
     const action = (payload as { action?: unknown }).action;
     const key = typeof action === "string" && action ? `${event}.${action}` : event;
     if (!entry.events.includes(key)) entry.events.push(key);

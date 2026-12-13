@@ -11,7 +11,7 @@ commands:
   test: npm test
   setup: npm ci
 checks:                           # your own check commands, one plain command each; pre-allowed for the implementer
-verification:                     # paths that need an artifact in the PR body: [{paths, artifact, command}]
+verification:                     # paths that need an artifact in the PR body: [{name, paths, artifact, command}]
   typecheck: npm run typecheck    # a Go repository: go vet ./...
   lint: npm run lint
 labels:                           # apm-flow init writes the full default list
@@ -80,7 +80,7 @@ providers:
 
 Under the built-in Claude tiers, S runs on Sonnet with low effort. M and unsized work run on Sonnet with medium effort. The reviewer and verifier also use Sonnet. Check `apm-flow config` for any inherited `dispatch.roles` entries that send work to other providers, and use `apm-flow model <issue|role> --provider claude --json` to check the model and effort.
 
-At 75% in any quota window, that provider stops taking new implementations, including PendingPick work. Existing work can continue under the usual quota rules. `apm-flow admit --role implementer --issue <n>` shows whether a new implementation can start. Automatic Backlog promotion must also meet its own quota threshold. If you omit `startWorkPercent`, or set it to `null`, new work uses the general quota threshold.
+At 75% in any session quota window, that provider stops taking new implementations, including PendingPick work. Weekly windows do not stop work: when one reaches `quota.weeklyAskPercent` (default 98), the board shows a **Weekly quota** decision that pauses the provider until the weekly reset or keeps it running. Existing work can continue under the usual quota rules. `apm-flow admit --role implementer --issue <n>` shows whether a new implementation can start. Automatic Backlog promotion must also meet its own quota threshold. If you omit `startWorkPercent`, or set it to `null`, new work uses the general quota threshold.
 
 The overseer only answers the engine's decisions, so a small model is enough: set `overseer.provider`, `overseer.model` and `overseer.effort` in the profile for the agent the engine starts, or choose it in your own Paseo session. Haiku with low effort is a starting point.
 

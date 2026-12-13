@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-77 views, 245 sites.
+78 views, 246 sites.
 
 ## Board
 
@@ -403,6 +403,14 @@ Component `RunSheet` in `client/Apm.tsx`.
 | Run sheet › Open agent | control |
 | Run sheet › Confirm cancel | control |
 | Run sheet › Cancel | control |
+
+## Runs
+
+Component `RunsMore` in `client/RunsMore.tsx`.
+
+| Name | Kind |
+|---|---|
+| Runs › Show more | control |
 
 ## Providers
 

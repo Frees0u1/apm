@@ -27,6 +27,8 @@ import { discoverableProviders, parseTarget, providerNames, resolveProvider, rol
 import { addEntry, checkMemory, collectProposals, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import * as envelope from "../workflow/lib/report.mjs";
 import * as corrections from "../workflow/lib/corrections.mjs";
+import * as artifacts from "../workflow/lib/artifacts.mjs";
+import { readPrInputs } from "../workflow/lib/prbody.mjs";
 import * as mcp from "../workflow/lib/mcp.mjs";
 import * as mcpAuth from "../workflow/lib/mcp-auth.mjs";
 import * as repos from "../workflow/lib/repos.mjs";
@@ -47,8 +49,7 @@ import { botGh } from "../workflow/lib/engine/publisher.mjs";
 import { sayCommand } from "../workflow/lib/engine/relay.mjs";
 import { describeMerge, mergeNow } from "../workflow/lib/engine/merge.mjs";
 import { formatMergeQueue, readMergeQueue, recentMerges } from "../workflow/lib/engine/merge-queue.mjs";
-import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";
-import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES } from "../workflow/lib/engine/runs.mjs";
+import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES } from "../workflow/lib/engine/runs.mjs";
 import * as engineSignals from "../workflow/lib/engine/signals.mjs";
 import { freshSnapshot, readSnapshot, snapshotAge, snapshotGh } from "../workflow/lib/engine/snapshot.mjs";
 import { answerOverseerPermission, overseerChoice } from "../workflow/lib/engine/overseer.mjs";
@@ -166,7 +167,7 @@ const FLAGS = {
   "overseer watch": { "--json": false },
   merge: { "--paseo": false, "--json": false },
   admit: { "--role": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--force": false, "--continue": false, "--json": false, "--dry-run": false },
-  decide: { "--note": true, "--by": true },
+  decide: { "--note": true, "--by": true, "--on": true },
   "decide list": { "--all": false, "--json": false },
   "decide show": { "--json": false },
   "decide recommend": { "--why": true, "--by": true },
@@ -177,7 +178,7 @@ const FLAGS = {
   "engine broker": { "--paseo": false, "--agent": true, "--json": false },
   "engine tick": { "--no-refresh": false, "--snapshot-max-age": true, "--paseo": false, "--json": false },
   "engine status": { "--json": false },
-  "engine runs": { "--all": false, "--state": true, "--json": false },
+  "engine runs": { "--all": false, "--state": true, "--json": false, "--rows": false, "--since": true, "--before": true, "--limit": true },
   "engine asks": { "--json": false },
   "engine signals": { "--all": false, "--json": false },
   "engine ack": { "--by": true },
@@ -206,6 +207,7 @@ const FLAGS = {
   quota: { "--json": false },
   "quota set": { "--enabled": true, "--pause": true, "--backlog": true, "--provider": true, "--json": false },
   corrections: { "--body-file": true, "--base": true },
+  artifacts: { "--body-file": true, "--base": true },
   review: { "--base": true, "--json": false },
   "agy-settings": { "--role": true, "--cwd": true },
   stats: { "--since": true, "--by": true, "--json": false, "--quality": false, "--limit": true },
@@ -1314,7 +1316,7 @@ async function main() {
       // The engine's snapshot while it is fresh (engine/snapshot.mjs): one GraphQL read instead of a scan per item.
       const snap = freshSnapshot(dir, { repo: repoSlug(config.root) });
       const gh = snap ? snapshotGh(liveGh, snap) : liveGh;
-      const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(dir), paused: pausedWork(configStore(config.root)), decisions: engineDecisions.openDecisions(dir), waits: waitingBindings(dir) });
+      const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(dir), paused: pausedWork(configStore(config.root)), decisions: engineDecisions.showDecisions(engineDecisions.openDecisions(dir), engineDecisions.overseerModeOf(config)), waits: waitingBindings(dir), overseerMode: engineDecisions.overseerModeOf(config) });
       // Runs come from the run registry only (engine/runs.mjs): live runs, and runs lost, failed or ended without a
       // report. Pauses and holds come from the runtime layer; decisions from the engine.
       const runs = listEngineRuns(dir);
@@ -1324,7 +1326,7 @@ async function main() {
       const gates = runtimeGates(store);
       const { off, dispatchLine } = dispatchStatus(store, gates, live);
       const pauses = [...(dispatchLine ? [dispatchLine] : []), ...Object.entries(gates.paused.providers).map(([p, why]) => `${p}: ${why}`)];
-      const openDecisions = engineDecisions.openDecisions(dir);
+      const openDecisions = engineDecisions.showDecisions(engineDecisions.openDecisions(dir), engineDecisions.overseerModeOf(config));
       const promotions = recentPromotions(dir);
       const liveText = live.length ? `\n\nRuns:\n${live.map((r) => `  ${formatRun(r)}`).join("\n")}` : "";
       const runsText = attention.length ? `\n\nRuns needing attention:\n${attention.map((r) => `  ${formatRun(r)}`).join("\n")}` : "";
@@ -1419,16 +1421,16 @@ async function main() {
         const why = option("--why", null);
         if (!id || !choice || !why) fail("decide recommend <id> <option> --why <text>");
         try {
-          const d = engineDecisions.recommend(dir, id, choice, { why, by });
+          const d = engineDecisions.recommend(dir, id, choice, { why, by, overseerMode: fromAgent ? engineDecisions.configuredOverseerMode(() => ctx().config) : "on" });
           return console.log(`${d.id}: recommended ${d.recommendation.option}; ${d.maintainerOnly ? "the maintainer confirms it" : "answer it with apm-flow decide"}`);
         } catch (e) {
-          if (["NO_DECISION", "ANSWERED", "BAD_OPTION", "NO_WHY"].includes(e.code)) fail(e.message);
+          if (["NO_DECISION", "ANSWERED", "BAD_OPTION", "NO_WHY", "OVERSEER_OFF"].includes(e.code)) fail(e.message);
           throw e;
         }
       }
       const note = option("--note", null);
       const [id, choice] = positional(1);
-      if (!id || !choice) fail("decide <id> <option> [--note <text>] | decide recommend <id> <option> --why <text> | decide list [--all] [--json]");
+      if (!id || !choice) fail("decide <id> <option> [--note <text>] [--on <signal>[:<number>]] | decide recommend <id> <option> --why <text> | decide list [--all] [--json]");
       const existing = engineDecisions.readDecision(dir, id);
       if (existing?.maintainerOnly) {
         if (fromAgent) fail(`decision ${id} is maintainer-only and cannot be answered from an agent session`);
@@ -1443,15 +1445,15 @@ async function main() {
         }
       }
       try {
-        const d = engineDecisions.decide(dir, id, choice, { note, by, fromAgent });
-        return console.log(`${d.id}: ${d.answer.option}${d.answer.note ? ` (${d.answer.note})` : ""}; the engine applies it on its next tick`);
+        const d = engineDecisions.decide(dir, id, choice, { note, by, fromAgent, on: option("--on", null), overseerMode: engineDecisions.configuredOverseerMode(() => ctx().config) });
+        return console.log(`${d.id}: ${d.answer.option}${d.answer.on ? ` until ${d.answer.on.signal}${d.answer.on.target ? ` #${d.answer.on.target}` : ""}` : ""}${d.answer.note ? ` (${d.answer.note})` : ""}; the engine applies it on its next tick`);
       } catch (e) {
-        if (["NO_DECISION", "ANSWERED", "BAD_OPTION", "MAINTAINER_ONLY"].includes(e.code)) fail(e.message);
+        if (["NO_DECISION", "ANSWERED", "BAD_OPTION", "MAINTAINER_ONLY", "BAD_ON", "OVERSEER_OFF"].includes(e.code)) fail(e.message);
         throw e;
       }
     }
     case "engine": {
-      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | status [--json] | panel [--json] | runs [--all] [--state <s,...>] [--json] | asks [--json] | run <id> [--json] | signals [--all] [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | permission <run|overseer> <request> deny|once|always [--by <who>]";
+      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | status [--json] | panel [--json] | runs [--all] [--state <s,...>] [--json] [--rows [--since <ISO|24h>] [--before <run>] [--limit <n>]] | asks [--json] | run <id> [--json] | signals [--all] [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | permission <run|overseer> <request> deny|once|always [--by <who>]";
       if (sub === "broker") {
         // The fast path: answer pending permission requests from local state, no GitHub call (design 7.3).
         if (!flag("--paseo")) fail("engine broker --paseo [--agent <id>] [--json]");
@@ -1514,7 +1516,7 @@ async function main() {
         // The board's APM status panel (docs/architecture-v2/06): files only, no GitHub call, no probe.
         const root = repoRoot();
         const config = loadConfig(root);
-        return console.log(JSON.stringify(panelState({ config, dir: stateDir(primaryRoot(root)), store: configStore(root) }), null, 2));
+        return console.log(JSON.stringify(panelState({ config, dir: stateDir(primaryRoot(root)), store: configStore(root) })));
       }
       if (sub === "retry") {
         const by = byLogin(repoRoot());
@@ -1727,25 +1729,16 @@ async function main() {
       console.log(usageReport ? `Paseo usage read ${usageReport.at}` : "no Paseo usage report yet: the engine writes it on every tick (open the APM board in Paseo)");
       return console.log(formatQuota(config, usageReport, pauses, Date.now(), status).join("\n"));
     }
-    case "corrections": {
-      const bodyFile = option("--body-file", "");
+    case "corrections":
+    case "artifacts": {
       const root = repoRoot();
-      let body;
-      let files;
+      let problems;
       try {
-        if (bodyFile) {
-          body = fs.readFileSync(path.resolve(bodyFile), "utf8");
-          files = review.changedFiles(root, option("--base", review.defaultBase(root)));
-        } else {
-          if (!/^\d+$/.test(sub || "")) fail("corrections <pr> | corrections --body-file <f> [--base <ref>]");
-          const pr = makeGh(root).json("pr", "view", sub, "--json", "body,files");
-          body = pr.body || "";
-          files = (pr.files || []).map((f) => f.path);
-        }
+        const { body, files, verification } = readPrInputs({ root, gh: makeGh(root), sub, bodyFile: option("--body-file", ""), base: option("--base", ""), usage: `${cmd} <pr> | ${cmd} --body-file <f> [--base <ref>]`, withEntries: cmd === "artifacts" });
+        problems = cmd === "artifacts" ? artifacts.missingArtifacts(verification, files, body) : corrections.checkCorrections(corrections.parseCorrections(body), files, repoCheckNames(root));
       } catch (e) {
         fail(e.message);
       }
-      const problems = corrections.checkCorrections(corrections.parseCorrections(body), files, repoCheckNames(root));
       console.log(problems.length ? problems.join("\n") : "ok");
       process.exitCode = problems.length ? 1 : 0;
       return;

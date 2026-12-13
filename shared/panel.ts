@@ -152,6 +152,7 @@ export const panelSchema = z.object({
     rateLimitBackoff: z.object({ attempts: z.number(), until: z.string(), at: z.string().optional() }).nullable().optional(),
   }).passthrough().nullable(),
   stale: z.boolean().nullable(),
+  overseerMode: z.enum(["on", "recommend", "off"]).optional(),
   overseer: z.object({ id: z.string().nullable(), host: z.string().nullable(), since: z.string().nullable(), seen: z.string().nullable(), agentId: z.string().nullable(), online: z.boolean() }).nullable(),
   preflight: z.object({ at: z.string().nullable(), failed: z.array(z.object({ id: z.string(), level: z.string(), detail: z.string(), fix: z.string().nullable() })) }).nullable(),
   profile: z.object({ name: z.string().nullable(), overrides: z.number() }),
@@ -163,6 +164,10 @@ export const panelSchema = z.object({
   toApprove: z.array(z.object({ pr: z.number(), title: z.string().nullable(), head: z.string().nullable() })),
   mergeQueue: mergeQueueSchema.nullable().default(null),
   runs: z.array(runRowSchema),
+  // The 24 h window's size, how many of its runs `runs` leaves out and the cursor to read them from (`apm.runs.page`).
+  runsTotal: z.number().default(0),
+  runsMore: z.number().default(0),
+  runsCursor: z.string().nullable().default(null),
   attention: z.number(),
   capacity: z.array(z.object({ role: z.string(), active: z.number(), max: z.number() })),
   providers: z.array(providerSchema),
@@ -186,7 +191,7 @@ export type HostState = z.infer<typeof hostSchema>;
 // apm.engine.status: the header, providers and capacity. error: the panel could not be read (the CLI failed).
 export const engineStatusSchema = z.object({
   repo: z.string(), at: z.string(), host: hostSchema.nullable(), error: z.string().nullable(),
-  panel: panelSchema.pick({ health: true, stale: true, overseer: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, promotions: true, relays: true, narrative: true, watch: true, models: true }).nullable(),
+  panel: panelSchema.pick({ health: true, stale: true, overseerMode: true, overseer: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, promotions: true, relays: true, narrative: true, watch: true, models: true }).nullable(),
   pauses: z.array(runtimeEntrySchema),
   overrides: z.array(runtimeEntrySchema),
   openDecisions: z.number(),
@@ -195,7 +200,12 @@ export const engineStatusSchema = z.object({
 export type EngineStatus = z.infer<typeof engineStatusSchema>;
 export const inboxSchema = z.object({ repo: z.string(), decisions: z.array(decisionSchema), permissions: z.array(askSchema), noVerdict: panelSchema.shape.noVerdict, mergeQueue: mergeQueueSchema.nullable().default(null), error: z.string().nullable() });
 export type Inbox = z.infer<typeof inboxSchema>;
-export const runsFeedSchema = z.object({ repo: z.string(), runs: z.array(runRowSchema), queued: z.array(queuedJobSchema).default([]), error: z.string().nullable() });
+export const runsFeedSchema = z.object({ repo: z.string(), runs: z.array(runRowSchema), runsTotal: z.number().default(0), runsMore: z.number().default(0), runsCursor: z.string().nullable().default(null), queued: z.array(queuedJobSchema).default([]), error: z.string().nullable() });
+// How many older runs one `apm.runs.page` reads.
+export const RUNS_PAGE = 50;
+// One page of older runs (`engine runs --rows`): `more` runs remain after it, `cursor` is where the next page starts.
+export const runsPageSchema = z.object({ runs: z.array(runRowSchema), more: z.number(), cursor: z.string().nullable() });
+export type RunsPage = z.infer<typeof runsPageSchema>;
 export const runtimeFeedSchema = z.object({ repo: z.string(), entries: z.array(runtimeEntrySchema), error: z.string().nullable() });
 
 // One link of a value's chain (`config --sources`, `config explain`): the layer and what qualifies it.
@@ -253,7 +263,8 @@ export const untilText = (u: RuntimeEntry["until"], now: number) => (u == null ?
 export function engineHeader(s: EngineStatus, now: number): { state: EngineState; line: string } {
   const p = s.panel;
   const tick = p?.health?.lastTick ? `tick ${ago(p.health.lastTick, now)}` : null;
-  const overseer = p?.overseer ? (p.overseer.online ? "overseer idle" : `overseer seen ${ago(p.overseer.seen, now)}`) : "no overseer";
+  const mode = p?.overseerMode ?? "on";
+  const overseer = mode === "off" ? "overseer off" : p?.overseer ? (p.overseer.online ? "overseer idle" : `overseer seen ${ago(p.overseer.seen, now)}`) : "no overseer";
   if (!s.host?.checkout && !p?.health) return { state: "unset", line: s.error ?? "no APM engine for this repository on this host" };
   const failed = s.host?.error || p?.health?.error || s.error;
   if (!p?.health && !failed) return { state: "unset", line: "the engine has not ticked in this repository yet" };
@@ -290,7 +301,7 @@ export function engineHeader(s: EngineStatus, now: number): { state: EngineState
     const resumes = out.map((x) => (x.pause && typeof x.pause.until === "string" ? x.pause.until : x.status?.resetsAt)).filter((t): t is string => !!t).sort()[0];
     return { state: "quota", line: `quota: ${out.map(quotaText).join(", ")}${resumes ? ` · resumes ${clock(resumes, now)}` : ""}` };
   }
-  if (!p?.overseer?.online && s.openDecisions > 0) return { state: "overseer-missing", line: `no overseer agent · ${s.openDecisions} decision${s.openDecisions === 1 ? "" : "s"} wait` };
+  if (mode !== "off" && !p?.overseer?.online && s.openDecisions > 0) return { state: "overseer-missing", line: `no overseer agent · ${s.openDecisions} decision${s.openDecisions === 1 ? "" : "s"} wait` };
   return { state: "running", line: [tick, overseer, `${p?.attention ?? 0} need attention`].filter(Boolean).join(" · ") };
 }
 
@@ -504,7 +515,19 @@ export function runtimeWhat(e: RuntimeEntry): string {
   }
 }
 // One run's read (`engine run --json`) and the words of one event on its timeline.
-export type RunDetail = { run: Record<string, unknown>; events: { at?: string; kind?: string; from?: string | null; to?: string; note?: string; by?: string; decision?: string; subject?: string; answer?: string }[] };
+// A run's registry record (apm.run.get) as a Runs list row, for a run the feed does not carry; null when it does not fit.
+export function rowOfRecord(r: Record<string, unknown>): RunRow | null {
+  const backend = r.backend as { agentId?: string | null } | null | undefined;
+  const result = r.result as Record<string, unknown> | null | undefined;
+  const d = r.delivery as Record<string, unknown> | null | undefined;
+  const parsed = runRowSchema.safeParse({
+    ...r, attempt: r.attempt ?? 1, startedBy: r.startedBy ?? null, note: r.note ?? null, routed: r.routed ?? null, agentId: backend?.agentId ?? null, provider: r.provider ?? null, model: r.model ?? null,
+    result: result ? { status: result.status ?? null, summary: result.summary ?? null } : null,
+    delivery: d ? { source: d.source ?? null, checked: d.checked ?? null, lastError: d.lastError ?? null, publishError: d.publishError ?? null, evidence: d.evidence ?? null } : null,
+  });
+  return parsed.success ? parsed.data : null;
+}
+export type RunDetail ={ run: Record<string, unknown>; events: { at?: string; kind?: string; from?: string | null; to?: string; note?: string; by?: string; decision?: string; subject?: string; answer?: string }[] };
 export const eventText = (e: RunDetail["events"][number]) =>
   e.kind === "run" ? `${e.from ? `${e.from} → ` : ""}${e.to}${e.note ? ` · ${e.note}` : ""}`
   : e.kind === "permission" ? `permission ${e.decision}: ${e.subject}`

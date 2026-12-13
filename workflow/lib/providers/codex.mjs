@@ -117,6 +117,8 @@ export default {
   protectedPaths: () => [RULES_DIR],
   // Paseo create takes an outputSchema and Codex enforces it (Antigravity fails on one, the others ignore it).
   outputSchema: true,
+  // Paseo dismisses this non-blocking widget on deny. Allow requires structured answers and can start a second turn.
+  asyncQuestion: (request) => request.kind === "question" && request.name === "request_user_input_async",
   compile,
   validateRules: validateRulesText,
   launchOptions: (compiled) => compiled.launch ?? null,

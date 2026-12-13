@@ -24,11 +24,13 @@ const EXPLICIT_QUOTA = [
   /额度已用尽/,
 ];
 const ASSISTANT_QUOTA_BANNERS = [
-  /^(?:⚠\s*)?(?:Individual|Third-party) quota reached\. Please (?:switch to Gemini models or )?upgrade your subscription to increase your limits\./im,
-  /^(?:⚠\s*)?You(?:'|’)ve hit your (?:\d+[- ]hour |session |weekly |monthly |daily |opus |sonnet )?(?:quota|limit|usage limit)\b/im,
-  /^(?:⚠\s*)?(?:You have reached your|Usage limit reached|Spend limit reached|You(?:'|’)ve reached your usage limit)\b/im,
-  /^(?:⚠\s*)?(?:额度已用尽|Quota exceeded|Insufficient quota|Billing hard limit reached)\b/im,
+  /^(?:⚠\s*)?(?:Individual|Third-party) quota reached\. Please (?:switch to Gemini models or )?upgrade your subscription to increase your limits\./i,
+  /^(?:⚠\s*)?You(?:'|’)ve hit your (?:\d+[- ]hour |session |weekly |monthly |daily |opus |sonnet )?(?:quota|limit|usage limit)\b/i,
+  /^(?:⚠\s*)?(?:You have reached your|Usage limit reached|Spend limit reached|You(?:'|’)ve reached your usage limit)\b/i,
+  /^(?:⚠\s*)?(?:额度已用尽|Quota exceeded|Insufficient quota|Billing hard limit reached)\b/i,
 ];
+// The generic openings (`Quota exceeded`, `You have reached your`) are ordinary prose as a last line of a long turn: only these two count there.
+const SPECIFIC_BANNERS = ASSISTANT_QUOTA_BANNERS.slice(0, 2);
 const MINUTE = 60_000;
 const MAX_RESET_MS = 24 * 60 * MINUTE;
 const FILE = "quota-rejections.json";
@@ -78,11 +80,13 @@ export function assistantQuotaRejection(target, turn, run, now = Date.now()) {
     .replace(/^\s*>.*$/gm, "")
     .trim();
   if (!stripped) return null;
+  // A provider prints its banner as the whole short message or the end of the turn: it starts the final paragraph or is the final line.
   const lastPara = stripped.split(/\n{2,}/).at(-1)?.trim() ?? "";
-  const candidate = stripped.length <= 600 ? stripped : (lastPara.length <= 600 ? lastPara : "");
+  const lastLine = stripped.split("\n").at(-1)?.trim() ?? "";
+  const candidate = [[stripped, ASSISTANT_QUOTA_BANNERS], [lastPara, ASSISTANT_QUOTA_BANNERS], [lastLine, SPECIFIC_BANNERS]]
+    .find(([c, patterns]) => c && c.length <= 600 && patterns.some((pattern) => pattern.test(c)))?.[0];
   if (!candidate) return null;
   if (/^(?:diff --git|@@\s|\+\+\+\s|---\s|(?:const|let|var|function|import|export|class)\s|(?:assert|expect|test|it)\()/m.test(candidate)) return null;
-  if (!ASSISTANT_QUOTA_BANNERS.some((pattern) => pattern.test(candidate))) return null;
   return quotaRejection(target, candidate, turn.at ?? now, now, run?.quotaRecoveries ?? 0);
 }
 
@@ -235,14 +239,14 @@ export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.no
     if (!backend) continue;
     let quota = quotaRejection(r.provider, r.delivery?.backendFailure, r.delivery?.idleObservedAt ?? r.times?.ended, now, r.quotaRecoveries) ??
       quotaRejection(r.provider, r.delivery?.backendError, r.delivery?.idleObservedAt ?? r.times?.ended, now, r.quotaRecoveries) ??
-      quotaRejection(r.provider, r.result?.failure, r.times?.ended, now, r.quotaRecoveries) ??
+      strictQuotaRejection(r.provider, r.result?.failure, r.times?.ended, now, r.quotaRecoveries) ??
       // A published quota-failed report carries the provider banner as its one-line summary, not as a failure field.
       strictQuotaRejection(r.provider, r.result?.summary, r.times?.ended, now, r.quotaRecoveries);
     let turn = null;
     if (!quota && typeof backend.lastTurn === "function") {
       try {
         turn = await backend.lastTurn(r.backend);
-        quota = assistantQuotaRejection(r.provider, turn, r, now) ?? quotaRejection(r.provider, turn?.text, turn?.at ?? now, now, r.quotaRecoveries);
+        quota = assistantQuotaRejection(r.provider, turn, r, now);
       } catch (e) {
         ignore("the last turn cannot be read: no quota rejection is found for this run", e);
       }

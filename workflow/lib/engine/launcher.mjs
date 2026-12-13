@@ -7,12 +7,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { KIT_ROOT } from "../config.mjs";
 import { branchFor } from "../protocol.mjs";
-import { OPTION_IDS, reportSchema, ROUTES } from "../report.mjs";
+import { OPTION_IDS, OPTION_ROLES, reportSchema, ROUTES } from "../report.mjs";
 import { jobProblems } from "./admit.mjs";
 import { workspaceTitle } from "./backend.mjs";
 import { outboxRel } from "./delivery.mjs";
 import { handoverRange, readBinding, turnText } from "./implementers.mjs";
 import { readReview, reviewSummary } from "./reviews.mjs";
+import { SIGNALS } from "./subscription.mjs";
 import { readSnapshot } from "./snapshot.mjs";
 import { enqueueJobs, readQueue } from "./tick.mjs";
 import { agentProject } from "./agent-projects.mjs";
@@ -156,6 +157,7 @@ export function reportContract(job, run) {
     "",
     "Do not post your report on GitHub and do not set verdict labels: the engine collects your report and publishes it with the bot identity.",
     `Your final message ends with exactly one \`\`\`apm-report fenced JSON block, nothing after it (workflow/spec/report.md). Set "run": "${run}", "role": "${job.role}", "issue": ${job.issue ?? "null"}, "pr": ${job.pr ?? "null"}; status is one of ${Object.keys(ROUTES[job.role]).join(", ")}. Text above the block is the details for the GitHub trail.`,
+    ...(OPTION_ROLES.includes(job.role) ? ["For a maintainer decision, end with a needs-user report containing the question and any options. Do not also open a native question widget. The engine delivers the answer in a later turn."] : []),
     "The block follows this JSON Schema:",
     "",
     "```json",
@@ -184,7 +186,10 @@ export function codexOutputSchema(job, run) {
     run: job.role === "implementer" ? { type: "string" } : { type: "string", enum: [run] },
     ...(["verifier", "implementer", "reviewer"].includes(job.role) ? { head: nullable("string") } : {}),
     ...(["verifier", "implementer", "planner"].includes(job.role) ? {
-      options: { type: ["array", "null"], items: { type: "object", additionalProperties: false, required: ["id", "label", "does"], properties: { id: { type: "string", enum: OPTION_IDS }, label: { type: "string" }, does: { type: "string" } } } },
+      options: { type: ["array", "null"], items: { type: "object", additionalProperties: false, required: ["id", "label", "does", ...(job.role === "implementer" ? ["subscribe"] : [])], properties: {
+        id: { type: "string", enum: OPTION_IDS }, label: { type: "string" }, does: { type: "string" },
+        ...(job.role === "implementer" ? { subscribe: { type: ["object", "null"], additionalProperties: false, required: ["signal", "target"], properties: { signal: { type: "string", enum: SIGNALS }, target: nullable("integer") } } } : {}),
+      } } },
       recommend: { type: ["string", "null"], enum: [...OPTION_IDS, null] },
     } : {}),
     ...(job.role === "reviewer" ? {

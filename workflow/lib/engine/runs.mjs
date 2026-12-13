@@ -47,7 +47,7 @@ export const ROLE_PHASE = { implementer: "implement", verifier: "verify", planne
 export const RUN_ROLES = Object.keys(ROLE_PHASE);
 const TIME_OF = { queued: "admitted", starting: "starting", running: "started", ended: "ended", reported: "reported", published: "published", recorded: "recorded", failed: "ended", lost: "ended", no_report: "ended", cancelled: "ended" };
 const RUN_ID = /^[\w.:-]{1,64}$/;
-const RUN_MUTEX = (run) => `runs.${fileKey(run)}.lock`;
+export const RUN_MUTEX = (run) => `runs.${fileKey(run)}.lock`;
 
 export const canTransition = (from, to) => Boolean(TRANSITIONS[from]?.includes(to));
 export const isActive = (r) => ACTIVE_STATES.includes(r?.state);

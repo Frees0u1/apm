@@ -77,7 +77,7 @@ export const SCHEMA = obj({
   nativeStatus: bool({ scope: "repo", default: false }),
   commands: obj({ test: str({ default: "npm test" }), setup: str({ default: "" }), deploy: str({ default: "" }) }, { scope: "repo" }),
   checks: map(str({ min: 1 }), { scope: "repo", default: {}, keyPattern: "^[a-z][a-z0-9-]*$", doc: "the repository's own checks, name to one plain command (for example typecheck: go vet ./...); the implementer runs them and its policy pre-allows them" }),
-  verification: list(obj({ paths: list(str({ min: 1 }), { min: 1 }), artifact: str({ min: 1 }), command: str({ min: 1 }) }, { required: ["paths", "artifact", "command"] }), { scope: "repo", default: [], doc: "what a change under some paths must show: the artifact the PR body carries and the one plain command that makes it (for example paths client/** and artifact Before/After screenshots from npm run screenshots); the verifier reads it, the implementer runs the command, and the broker treats it as a test" }),
+  verification: list(obj({ name: str({ min: 1, pattern: "^[a-z0-9][a-z0-9-]*$" }), paths: list(str({ min: 1 }), { min: 1 }), artifact: str({ min: 1 }), command: str({ min: 1 }) }, { required: ["name", "paths", "artifact", "command"] }), { scope: "repo", default: [], doc: "what a change under some paths must show: a unique name (the PR body's `Verification: <name>` section), the artifact the PR body carries and the one plain command that makes it (for example paths client/** and artifact Before/After screenshots from npm run screenshots); the verifier reads it, the implementer runs the command, and the broker treats it as a test" }),
   designSkills: obj({ primary: str({ default: "" }), secondary: list(str(), { default: [], max: 2 }) }, { scope: "any" }),
   schedule: obj({ jobs: list(oneOf(SCHEDULE_JOBS), { default: [] }), intervalMinutes: int({ default: 10, min: 1 }) }, { scope: "policy" }),
   review: obj(
@@ -116,6 +116,7 @@ export const SCHEMA = obj({
       enabled: bool({ default: false }),
       pausePercent: num({ default: 90, min: 0, exclusiveMin: true, max: 100 }),
       startWorkPercent: union([num({ min: 1, max: 100 }), node("null")], { default: null }),
+      weeklyAskPercent: num({ default: 98, min: 0, exclusiveMin: true, max: 100 }),
       providers: map(obj({ enabled: bool(), pausePercent: num({ min: 0, exclusiveMin: true, max: 100 }) }), { default: {} }),
     },
     { scope: "policy" },
@@ -125,7 +126,7 @@ export const SCHEMA = obj({
   notify: list(str(), { scope: "policy", default: [] }),
   engine: obj({ intervalSeconds: int({ default: 30, min: 5 }) }, { scope: "policy" }),
   verifier: obj({ timeoutMinutes: num({ default: 20, min: 0, exclusiveMin: true }) }, { scope: "policy" }),
-  overseer: obj({ provider: str(), model: str(), effort: oneOf(EFFORT_LEVELS) }, { scope: "policy" }),
+  overseer: obj({ provider: str(), model: str(), effort: oneOf(EFFORT_LEVELS), mode: oneOf(["on", "recommend", "off"], { default: "on", doc: "on: the overseer answers; recommend: it may only recommend; off: no overseer agent is started or briefed and every decision is the maintainer's" }) }, { scope: "policy" }),
   permissions: obj(
     {
       rules: map(list(obj({ match: str({ min: 1 }), decision: oneOf(RULE_DECISIONS) }, { required: ["match", "decision"] }), { prepend: true }), { keys: RULE_ROLES, default: {}, doc: "ordered rules per role, first match wins; a later layer's rules come first and the kit's defaults last (workflow/spec/permissions.md)" }),
@@ -327,11 +328,19 @@ export function coherence(config) {
       if (typeof cmd !== "string" || !cmd.trim()) errors.push(`checks.${name}: must be a non-empty command`);
       else if (/[&;|`<>()\n]|\$\(/.test(cmd)) errors.push(`checks.${name}: "${cmd}" must be one plain command (no &, ;, |, backticks, redirects, parentheses or $( )`);
   // A verification command is classified as a test by the broker: one plain command, like a check.
-  if (Array.isArray(config?.verification))
+  if (Array.isArray(config?.verification)) {
+    const seen = new Set();
+    config.verification.forEach((v, i) => {
+      if (typeof v?.name === "string") {
+        if (seen.has(v.name)) errors.push(`verification[${i}].name: "${v.name}" is already used by another entry`);
+        seen.add(v.name);
+      }
+    });
     config.verification.forEach((v, i) => {
       const cmd = v?.command;
       if (typeof cmd === "string" && /[&;|`<>()\n]|\$\(/.test(cmd)) errors.push(`verification[${i}].command: "${cmd}" must be one plain command (no &, ;, |, backticks, redirects, parentheses or $( )`);
     });
+  }
   const rp = config?.review?.providers;
   if (Array.isArray(rp))
     for (const t of rp) {
@@ -425,6 +434,11 @@ export const RUNTIME_ENTRY = obj({
   text: str(),
   run: str({ min: 1 }),
   role: str({ min: 1 }),
+  // A stall hold that lifts itself (decide <id> hold --on <signal>): the signal it waits for, the decision that set it
+  // and the stall it retries when it fires.
+  release: obj({ signal: str({ min: 1 }), target: union([int({ min: 1 }), node("null")]), since: str({ min: 1 }) }),
+  decision: str({ min: 1 }),
+  stall: obj({ key: str({ min: 1 }), at: any() }),
 });
 
 // Per-kind required fields, beyond id, kind, at and by.

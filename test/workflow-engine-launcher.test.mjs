@@ -57,6 +57,7 @@ test("launcher: the prompt names the role's work and carries the report contract
   assert.match(p, /"run": "run-1", "role": "implementer", "issue": 12, "pr": null/);
   assert.match(p, /Do not post your report on GitHub/);
   assert.ok(p.includes(JSON.stringify(reportSchema())));
+  assert.match(p, /needs-user report.*Do not also open a native question/);
   const v = rolePrompt({ role: "verifier", issue: 12, pr: 30 }, "run-2", config);
   assert.ok(v.startsWith(verifierRules().split("\n")[0]));
   assert.match(v, /Verify PR #30 \(issue #12\)/);
@@ -88,6 +89,11 @@ test("launcher: Codex's schema is the role's flat envelope; a bare JSON answer i
     assert.deepEqual(p.recommend.enum, ["A", "B", "C", "D", "E", "F", null], role);
     assert.deepEqual(p.options.items.properties.id.enum, ["A", "B", "C", "D", "E", "F"], role);
   }
+  const sub = codexOutputSchema({ role: "implementer", issue: 1 }, "r").properties.options.items;
+  assert.ok(sub.required.includes("subscribe"), "required for strict mode");
+  assert.deepEqual(sub.properties.subscribe.type, ["object", "null"]);
+  assert.deepEqual(sub.properties.subscribe.properties.signal.enum, ["main-green", "issue-closed", "pr-merged", "pr-closed", "pr-ci-finished"]);
+  for (const role of ["planner", "verifier"]) assert.equal(codexOutputSchema({ role, issue: 1 }, "r").properties.options.items.properties.subscribe, undefined, role);
   for (const role of ["reviewer"]) assert.equal(codexOutputSchema({ role, issue: 1 }, "r").properties.options, undefined);
   const bare = JSON.stringify({ v: 1, role: "verifier", issue: 12, pr: 30, status: "needs-user", next: "maintainer", needs: "Which?", summary: "s", run: "run-2", head: null, options: null, recommend: null });
   assert.equal(extractReport(bare, { lenient: true }).report.status, "needs-user");

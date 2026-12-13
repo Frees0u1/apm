@@ -82,9 +82,13 @@ test("config schema: runtime entries are typed by kind", () => {
 });
 
 test("config schema: verification entries need paths, an artifact and one plain command (#420)", () => {
-  const entry = { paths: ["client/**"], artifact: "screenshots", command: "npm run screenshots" };
+  const entry = { name: "screenshots", paths: ["client/**"], artifact: "screenshots", command: "npm run screenshots" };
   assert.deepEqual(validateValue({ verification: [entry] }), { errors: [], warnings: [] });
   assert.deepEqual(coherence({ verification: [entry] }), []);
+  assert.ok(validateValue({ verification: [{ paths: ["x"], artifact: "x", command: "x" }] }).errors.length, "a name is required (#611)");
+  assert.ok(validateValue({ verification: [{ ...entry, name: "Bad Name" }] }).errors.length, "a name is lowercase words and dashes");
+  assert.equal(coherence({ verification: [entry, { ...entry, paths: ["y/**"] }] }).length, 1, "a duplicate name is refused");
+  assert.deepEqual(coherence({ verification: [entry, { ...entry, name: "other" }] }), []);
   assert.ok(validateValue({ verification: [{ artifact: "x", command: "x" }] }).errors.length, "paths are required");
   assert.ok(validateValue({ verification: [{ ...entry, paths: [] }] }).errors.length, "paths need an entry");
   for (const command of ["npm run a && rm -rf /", "x; y", "x | y", "x $(id)", "x > f"]) assert.equal(coherence({ verification: [{ ...entry, command }] }).length, 1, command);

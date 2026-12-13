@@ -166,7 +166,7 @@ The engine reads the signals above from its snapshot every tick (`maintainerJobs
 
 **Paused work.** `apm-flow work pause <issue>` also sets the issue to `Blocked`, with an `<!-- apm:paused -->` comment `paused by <who>: <reason>`, but the issue waits for `work resume`, not for an answer: a maintainer's comment does not start it (the engine's hold refuses it until the resume, which sends it with the work) and `status` lists it under Paused work, not Blocked. Resume sets it to `PendingReview` (where it was) or `PendingPick`, with an `<!-- apm:resumed -->` comment ([engine.md](engine.md), Pausing work).
 
-**Waiting work.** An implementer binding may record a wait as a subscription `{signal, target}` (`main-green`, `issue-closed`, `pr-merged`, `pr-closed`, `pr-ci-finished`; [engine.md](engine.md), Subscriptions). The issue keeps its state label (it is not `Blocked`, and no decision card is opened): the engine sends no turn until the wait holds, then resumes the implementer with one event; a maintainer's comment ends the wait too.
+**Waiting work.** An implementer binding may record a wait as a subscription `{signal, target}` (`main-green`, `issue-closed`, `pr-merged`, `pr-closed`, `pr-ci-finished`; [engine.md](engine.md), Subscriptions). The issue keeps its state label (it is not `Blocked`, and no decision card is opened): the engine sends no turn until the wait holds, then resumes the implementer with one event; a maintainer's comment ends the wait too. A stall's `hold` answer may carry a signal (`decide <id> hold --on <signal>[:<n>]`): the engine then removes the hold itself when the signal holds and retries the stall once (engine.md, Conditional stall hold); the stall's state does not change until then.
 
 ### 3.3 Read by the board
 

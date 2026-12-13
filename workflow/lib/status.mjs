@@ -2,6 +2,8 @@
 // signals. Zero LLM tokens.
 import { backlogCandidates, blockedReply, hasManualLabel, isMaintainer, isSignalItem, issueFromBranch, phaseOf, pickIssue, resumeSignal, userSignal } from "./protocol.mjs";
 import { providerNames } from "./providers.mjs";
+import { ciState } from "./engine/snapshot.mjs";
+import { verifiedFor } from "./verdict.mjs";
 import { deferredIssues } from "./config/runtime.mjs";
 import { subscriptionOf, subscriptionText } from "./engine/subscription.mjs";
 
@@ -31,6 +33,15 @@ export const isUnanswered = (items, opts) => {
   return Boolean(last && isSignalItem(last, opts));
 };
 
+// Whether a PR with no usable merge queue entry really waits on the maintainer: a draft only while it waits for design
+// acceptance; else a verifier question (needs-user); else a verifier pass on this head with green CI, no conflict and
+// no approval yet. The summary and the panel's approve list share it.
+export function awaitsMaintainer({ isDraft, phase, verdict, ci, conflicting, approved }) {
+  if (isDraft) return phase === "design-review";
+  if (verdict === "needs-user") return true;
+  return verdict === "pass" && ci === "green" && !conflicting && !approved;
+}
+
 // Backlog candidates (backlogCandidates) for these open issues; linked: issue numbers an open PR works on.
 export function backlogOf(config, gh, issues, linked) {
   const skip = new Set(deferredIssues(config.root, { issues }));
@@ -50,7 +61,7 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
   let defaultBranch;
   const prs = rawPrs
     // A PR still labeled Working is the agent's (e.g. being revised), not yet the maintainer's to review.
-    .map((pr) => ({ number: pr.number, title: pr.title, isDraft: pr.isDraft, author: pr.author?.login || "", headSha: pr.headRefOid || null, headBranch: pr.headRefName, baseBranch: pr.baseRefName, crossRepository: pr.isCrossRepository, reviewDecision: pr.reviewDecision, issue: issueFromBranch(config.branchPrefix, pr.headRefName), working: (pr.labels || []).some((l) => l.name === "Working"), manual: hasManualLabel(pr) }))
+    .map((pr) => ({ number: pr.number, title: pr.title, isDraft: pr.isDraft, author: pr.author?.login || "", headSha: pr.headRefOid || null, headBranch: pr.headRefName, baseBranch: pr.baseRefName, crossRepository: pr.isCrossRepository, reviewDecision: pr.reviewDecision, issue: issueFromBranch(config.branchPrefix, pr.headRefName), working: (pr.labels || []).some((l) => l.name === "Working"), manual: hasManualLabel(pr), checks: { statusCheckRollup: pr.statusCheckRollup || [], checkState: pr.checkState ?? null }, conflicting: pr.mergeable === "CONFLICTING" }))
     .filter((pr) => !pr.manual && !(pr.issue != null && manualIssues.has(pr.issue)))
     .filter((pr) => pr.issue || (pr.crossRepository === false && !pr.isDraft && !pr.working &&
       pr.reviewDecision !== "CHANGES_REQUESTED" && pr.headSha && pr.headBranch && pr.headBranch !== "main" &&
@@ -59,7 +70,9 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
       const items = gh.prItems(pr.number);
       // The head commit time matters only where `/approve` can apply: PRs a maintainer authored.
       const headAt = isMaintainer(pr.author, config.maintainers) ? gh.headAt(pr.number) : null;
-      return { ...pr, signal: prSignal(items, { ...pr, headAt }, opts) };
+      const phased = byTime(items).filter((i) => phaseOf(i.body));
+      const { checks, ...rest } = pr;
+      return { ...rest, signal: prSignal(items, { ...pr, headAt }, opts), phase: phased.length ? phaseOf(phased.at(-1).body) : null, verdict: verifiedFor(items, pr.headSha, config), approved: items.some((i) => i.approved && i.commit === pr.headSha), ci: ciState(checks) };
     })
     .filter((pr) => pr.issue || pr.signal?.action === "approve");
   const prByIssue = new Map(prs.filter((p) => p.issue).map((p) => [p.issue, p]));
@@ -85,12 +98,12 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
 
 // The overseer's summary: what needs whom. queue: the merge queue record (engine/merge-queue.mjs); with it, a PR is under
 // "Your review" only when its entry waits on the maintainer (approval, or an answer), not on the verifier, CI or the
-// implementer. A PR without an entry (a draft design, no record yet) keeps the rule without a record.
+// implementer. A PR without a usable entry (none, another head, unknown) is judged by awaitsMaintainer.
 // decisions: the open decision cards (engine/decisions.mjs). An issue that waits on one is listed under it, not as a
 // revise signal, Blocked or Unanswered: the card is the question, and answering it moves the work on. Left out (the
 // engine's own signal scan), the output is what it was before.
 // waits: the bindings that carry a wait (engine/waits.mjs): like paused work, listed apart, never Blocked.
-export function summarize(s, { queue = null, paused = [], decisions = [], waits = [] } = {}) {
+export function summarize(s, { queue = null, paused = [], decisions = [], waits = [], overseerMode = "on" } = {}) {
   const pausedIssues = new Set([...paused, ...waits].map((p) => p.issue));
   const waiting = new Set(decisions.map((d) => d.ref?.issue).filter(Boolean));
   const cards = decisions.map((d) => ({ id: d.id, kind: d.kind, issue: d.ref?.issue ?? null, pr: d.ref?.pr ?? null, question: d.question, role: d.context?.role ?? null, maintainerOnly: Boolean(d.maintainerOnly) }));
@@ -98,7 +111,7 @@ export function summarize(s, { queue = null, paused = [], decisions = [], waits 
   const yours = (p) => {
     // An entry judges only the head it was written for, and an `unknown` one (cut comments) judged nothing.
     const e = entries.get(p.number);
-    if (!e || e.stage === "unknown" || e.head !== p.headSha) return true;
+    if (!e || e.stage === "unknown" || e.head !== p.headSha) return awaitsMaintainer(p);
     return ["awaiting-approval", "stale-approval"].includes(e.stage) || Boolean(e.needsYou);
   };
   const toAct = [
@@ -114,6 +127,7 @@ export function summarize(s, { queue = null, paused = [], decisions = [], waits 
     waitingOn: waits.flatMap((w) => { const sub = subscriptionOf(w.wait); return sub ? [{ issue: w.issue, signal: sub.signal, target: sub.target, why: sub.why ?? "" }] : []; }),
     unanswered: s.unanswered.filter((u) => !waiting.has(u.number)),
     decisions: cards,
+    overseerMode,
     readyQueue: s.ready.length,
     nextUp: s.ready.slice(0, 5).map((i) => ({ number: i.number, title: i.title, labels: names(i) })),
     dependencyWait: s.waiting,
@@ -132,6 +146,8 @@ export function formatSummary(sum) {
   // Right after To act, so the first lines (the notification preview) name what waits on a decision. One line each:
   // a report's question may span lines.
   if (sum.decisions?.length) lines.splice(1, 0, `Decisions    ${list(sum.decisions, (d) => `${d.issue ? `issue #${d.issue}` : d.pr ? `PR #${d.pr}` : "-"} ${d.id} (${[d.kind, d.role].filter(Boolean).join(", ")}): ${String(d.question).replace(/\s+/g, " ").trim()}`)}`);
+  if (sum.overseerMode === "off") lines.push("Overseer     off: decisions wait for you");
+  else if (sum.overseerMode === "recommend") lines.push("Overseer     recommend only");
   if (sum.pausedWork?.length) lines.push(`Paused work  ${list(sum.pausedWork, (p) => `issue #${p.issue}${p.pr ? ` (PR #${p.pr})` : ""} by ${p.by} at ${String(p.at).slice(0, 16)}: ${p.reason}`)}`);
   if (sum.waitingOn?.length) lines.push(`Waiting on   ${list(sum.waitingOn, (w) => `issue #${w.issue} (waiting on ${subscriptionText(w)})`)}`);
   if (sum.unanswered.length) lines.push(`Unanswered  ${list(sum.unanswered, (u) => `issue #${u.number} (${u.at.slice(0, 16)})`)}`);

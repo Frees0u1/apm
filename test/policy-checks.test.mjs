@@ -66,7 +66,8 @@ test("checks: the main branch's allow and deny lists hold for this repository's 
   // npm scripts the old built-in list allowed that package.json does not define: their rules are gone on purpose.
   const dropped = new Set(["npm run test", "npm run check", "npm run build"]);
   const droppedRule = (r) => [...dropped].some((c) => r === `Bash(${c}:*)` || r.startsWith(`command(regex:npm (test|run (test|typecheck|lint|check|build)`));
-  const isCheckRule = (r) => Object.values(config.checks).some((c) => r === `Bash(${c}:*)` || r.startsWith(`command(regex:${c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(`));
+  // `apm-flow artifacts` is a read command added to every role since main's lists were recorded.
+  const isCheckRule = (r) => /apm-flow artifacts/.test(r) || Object.values(config.checks).some((c) => r === `Bash(${c}:*)` || r.startsWith(`command(regex:${c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(`));
   for (const provider of COMPILED_PROVIDERS) {
     if (provider === "codex" || provider === "muse") continue;
     for (const role of POLICY_ROLES) {
