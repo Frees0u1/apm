@@ -2,10 +2,12 @@
 // picker, paste and drop. The plugin SDK has no image picker or clipboard images on iOS/Android, so nothing shows there.
 // The images go only to the drafting agent; nothing is uploaded to GitHub.
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { createElement, useRef, useState, type ComponentType, type ReactNode } from "react";
-import { Platform, View } from "react-native";
+import { createElement, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { Animated, Platform, View } from "react-native";
 import { IMAGE_TYPES, imageProblem, imageTypeOf, MAX_IMAGES, type RequestImage } from "../shared/contracts";
 import { useUi, Press } from "./kit";
+import { exitMs, useEnter } from "./motion";
+import { radius, space } from "./tokens";
 
 export const canAttach = Platform.OS === "web";
 
@@ -53,14 +55,18 @@ export async function readImages(files: FileListLike, held: readonly RequestImag
 // Files pasted into the field or dropped anywhere on the composer. A paste that also holds rich text (copied from a page
 // or a document) pastes the text only, so the field behaves as usual.
 export function ImageTarget(p: { onFiles(files: FileListLike): void; children: ReactNode }) {
-  const { c } = useUi();
+  const { c, reduceMotion } = useUi();
   const [over, setOver] = useState(false);
   const depth = useRef(0);
   if (!canAttach) return <>{p.children}</>;
   const hasFiles = (e: DragEvt) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
   return (
     <Div
-      style={{ display: "flex", flexDirection: "column", borderRadius: 12, outline: over ? `2px dashed ${c.foregroundMuted}` : "none", outlineOffset: 2 }}
+      style={{
+        display: "flex", flexDirection: "column", borderRadius: radius.panel, outline: `2px dashed ${over ? c.accent : "transparent"}`, outlineOffset: 2,
+        // The highlight fades with the web's own transition (none under reduce motion).
+        transition: reduceMotion ? "none" : "outline-color 150ms ease-out",
+      }}
       onPaste={(e: PasteEvt) => {
         const data = e.clipboardData;
         // Copied from a page or a document (rich text): paste the text. A file copied in Finder or Explorer also
@@ -109,24 +115,43 @@ export function pickImages(onFiles: (files: FileListLike) => void) {
 
 // Thumbnails of the images with the request, each with a remove button.
 export function Thumbnails(p: { images: readonly RequestImage[]; onRemove(index: number): void }) {
-  const { c, compact } = useUi();
+  const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
+  const latest = useRef(p);
+  useEffect(() => { latest.current = p; });
   if (!canAttach || !p.images.length) return null;
+  // A removed thumbnail fades out first; the image leaves the draft when the fade ends.
+  const remove = (key: string) => {
+    setLeaving((s) => new Set(s).add(key));
+    setTimeout(() => {
+      setLeaving((s) => { const n = new Set(s); n.delete(key); return n; });
+      const at = latest.current.images.findIndex((img, j) => thumbKey(img, j) === key);
+      if (at >= 0) latest.current.onRemove(at);
+    }, exitMs("glide"));
+  };
+  return (
+    <View accessibilityLabel={`${p.images.length} of ${MAX_IMAGES} images`} style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
+      {p.images.map((img, i) => <Thumb key={thumbKey(img, i)} img={img} index={i} leaving={leaving.has(thumbKey(img, i))} onRemove={() => remove(thumbKey(img, i))} />)}
+    </View>
+  );
+}
+
+const thumbKey = (img: RequestImage, i: number) => img.data.slice(-24) + i;
+
+function Thumb(p: { img: RequestImage; index: number; leaving: boolean; onRemove(): void }) {
+  const { c, compact, reduceMotion } = useUi();
+  const enter = useEnter(!p.leaving, { appear: true, distance: 4, reduceMotion });
   const size = compact ? 64 : 56;
   return (
-    <View accessibilityLabel={`${p.images.length} of ${MAX_IMAGES} images`} style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-      {p.images.map((img, i) => (
-        <View key={img.data.slice(-24) + i} style={{ width: size, height: size, borderRadius: 8, overflow: "hidden", borderWidth: 1, borderColor: c.border }}>
-          {createElement("img", { src: `data:${img.mimeType};base64,${img.data}`, alt: `Image ${i + 1}`, style: { width: "100%", height: "100%", objectFit: "cover", display: "block" } })}
-          <Press accessibilityRole="button" accessibilityLabel={`Remove image ${i + 1}`} onPress={() => p.onRemove(i)}
-            hitSlop={6}
-            style={{
-              position: "absolute", top: 2, right: 2, width: 20, height: 20, borderRadius: 10, alignItems: "center", justifyContent: "center",
-              backgroundColor: c.surface0, opacity: 0.9,
-            }}>
-            <Icon name="X" size={12} color={c.foreground} />
-          </Press>
-        </View>
-      ))}
-    </View>
+    <Animated.View style={[enter.style, { width: size, height: size, borderRadius: radius.card, overflow: "hidden", borderWidth: 1, borderColor: c.border }]}>
+      {createElement("img", { src: `data:${p.img.mimeType};base64,${p.img.data}`, alt: `Image ${p.index + 1}`, style: { width: "100%", height: "100%", objectFit: "cover", display: "block" } })}
+      <Press accessibilityRole="button" accessibilityLabel={`Remove image ${p.index + 1}`} disabled={p.leaving} dim={false} onPress={p.onRemove}
+        hitSlop={6}
+        style={{
+          position: "absolute", top: 2, right: 2, width: 20, height: 20, borderRadius: 10, alignItems: "center", justifyContent: "center",
+          backgroundColor: c.surface0, opacity: 0.9,
+        }}>
+        <Icon name="X" size={12} color={c.foreground} />
+      </Press>
+    </Animated.View>
   );
 }
