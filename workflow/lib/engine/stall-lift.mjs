@@ -6,7 +6,6 @@ import { signalOpts } from "../status.mjs";
 import { listBindings, postEvent, unstallBinding } from "./implementers.mjs";
 import { liveSession } from "./recovery.mjs";
 import { readStalls } from "./stalls.mjs";
-import { appendEvent } from "./store.mjs";
 
 // The tick rechecks what keeps a binding from its turn: a stall whose cause is gone, and a wait that holds (waits.mjs).
 export { holdReleaseStep, waitPatch, waitStep } from "./waits.mjs";
@@ -77,7 +76,7 @@ export async function stallRecheck(engine) {
     if (!live.agent) continue;
     const reason = b.stall.reason;
     unstallBinding(engine.state, b.issue, "engine", engine.now(), { keepCounts: true });
-    appendEvent(engine.dir, { kind: "stall.resolved", issue: b.issue, reason, why: "the session can take turns again" }, engine.now());
+    engine.state.events.append({ kind: "stall.resolved", issue: b.issue, reason, why: "the session can take turns again" }, engine.now());
     out.push({ issue: b.issue, reason });
   }
   return out;

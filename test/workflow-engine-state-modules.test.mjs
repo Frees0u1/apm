@@ -62,6 +62,19 @@ test("stalls: a stall is recorded, refreshed under its key and cleared; a bindin
   assert.deepEqual(readStalls(state), []);
 });
 
+test("stalls: the stall and its event are written under one lock, so the log order matches the document", () => {
+  const state = memoryState();
+  const real = state.lock;
+  let depth = 0;
+  state.lock = (name, fn) => real(name, () => { depth += 1; try { return fn(); } finally { depth -= 1; } });
+  const inLock = [];
+  const append = state.events.append;
+  state.events.append = (e, at) => { inLock.push([e.kind, depth > 0]); return append(e, at); };
+  recordStall(state, { key: "k", kind: "merge", pr: 1, reason: "r" }, T0);
+  clearStall(state, "k", T0, "why");
+  assert.deepEqual(inLock, [["stall", true], ["stall.cleared", true]]);
+});
+
 test("merges: a record is made, edited, retried and removed; the merge queue and the merged tail are read from the state", () => {
   const state = memoryState();
   assert.deepEqual(readMerges(state), {});

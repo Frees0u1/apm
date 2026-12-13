@@ -13,20 +13,25 @@ export const readStalls = (state) => state.stalls.get({ v: 1, stalls: [] }).stal
 // Records (or refreshes) the stall under `key`. Returns the entry.
 export function recordStall(state, { key, kind, issue = null, pr = null, run = null, provider = null, model = null, reason, retry = null, role = null, ask = null, sessionGone = false }, now = Date.now()) {
   const entry = { key, kind, issue, pr, run, role, provider, model, reason, retry, ask, ...(sessionGone ? { sessionGone: true } : {}), at: new Date(now).toISOString() };
-  state.stalls.update((doc) => ({ v: 1, stalls: [...(doc?.stalls || []).filter((s) => s.key !== key), entry] }));
-  state.events.append({ kind: "stall", key, issue, pr, reason }, now);
+  // The record and its event are written under one lock, as before: the log order matches the document's.
+  state.lock("stalls", () => {
+    state.stalls.update((doc) => ({ v: 1, stalls: [...(doc?.stalls || []).filter((s) => s.key !== key), entry] }));
+    state.events.append({ kind: "stall", key, issue, pr, reason }, now);
+  });
   return entry;
 }
 
 // Drops the stall under `key`; returns whether there was one.
 export function clearStall(state, key, now = Date.now(), why = null) {
-  let cleared = false;
-  state.stalls.update((doc) => {
-    const stalls = doc?.stalls || [];
-    if (!stalls.some((s) => s.key === key)) return undefined;
-    cleared = true;
-    return { v: 1, stalls: stalls.filter((s) => s.key !== key) };
+  return state.lock("stalls", () => {
+    let cleared = false;
+    state.stalls.update((doc) => {
+      const stalls = doc?.stalls || [];
+      if (!stalls.some((s) => s.key === key)) return undefined;
+      cleared = true;
+      return { v: 1, stalls: stalls.filter((s) => s.key !== key) };
+    });
+    if (cleared) state.events.append({ kind: "stall.cleared", key, ...(why ? { why } : {}) }, now);
+    return cleared;
   });
-  if (cleared) state.events.append({ kind: "stall.cleared", key, ...(why ? { why } : {}) }, now);
-  return cleared;
 }
