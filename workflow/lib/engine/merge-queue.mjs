@@ -128,7 +128,11 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     const linkedBy = link?.via === "closes" ? "closes" : null;
     const rec = records[String(pr.number)];
     const sync = syncOf(rec, pr);
-    const approval = sync && !approvalOf(pr, config) ? { ...sync.approval, sha: pr.headRefOid } : latestApproval(pr, config);
+    // A head that appeared after the sync request, before the merge step confirmed it as GitHub's own: still the sync, so
+    // it keeps its place and the approval it carries instead of looking like a foreign push.
+    const unconfirmed = rec?.awaiting && rec.from && rec.approval && pr.headRefOid !== rec.from ? rec : null;
+    const carried = sync ?? unconfirmed;
+    const approval = carried && !approvalOf(pr, config) ? { ...carried.approval, sha: pr.headRefOid } : latestApproval(pr, config);
     if (!approval && !names(pr).includes("PendingReview") && !names(issue).includes("PendingReview")) continue;
     const gate = mergeGate(pr, { config, snap, items: items.get(pr.number) ?? pr.comments ?? [], now, sync });
     const partial = pr.complete === false && !items.has(pr.number);
@@ -141,9 +145,11 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     let conflict;
     let attempts = null;
     let until = null;
+    let step = null;
     if (done || ["merging", "merged"].includes(onHead?.state)) {
       stage = "merging";
       why = "the merge is under way";
+      step = { n: 3, of: MERGE_STEPS, doing: "merging" };
     } else if (onHead?.state === "refused") {
       stage = "refused";
       code = "refused";
@@ -155,8 +161,17 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
           ? "conflicts with main: outside APM, so nobody syncs it; update the branch yourself or close it"
           : `GitHub refused the merge: ${why}; outside APM, so nobody updates it`;
       }
-    } else if (onHead?.awaiting) {
-      [stage, code, why] = ["waiting", "syncing", `the engine asked GitHub to merge ${pr.baseRefName ?? "the default branch"} into the branch (${onHead.behind ?? "?"} commit(s) behind)`];
+    } else if (unconfirmed) {
+      [stage, code, why] = ["syncing", "syncing", `GitHub made a new head ${short(pr.headRefOid)}; the engine confirms it is the sync`];
+      step = { n: 1, of: MERGE_STEPS, doing: "syncing with main" };
+    } else if (onHead?.awaiting && (gate.ok || ["checks-pending", "no-checks"].includes(gate.code))) {
+      // Queued only while the gate still holds: a maintainer's later words or red checks since the request fall through to their own hold.
+      [stage, code, why] = ["syncing", "syncing", `the engine asked GitHub to merge ${pr.baseRefName ?? "the default branch"} into the branch (${onHead.behind ?? "?"} commit(s) behind)`];
+      step = { n: 1, of: MERGE_STEPS, doing: "syncing with main" };
+    } else if (sync && ["checks-pending", "no-checks"].includes(gate.code)) {
+      // The engine's own sync landed and CI runs on the synced head: still the engine's merge, so it stays queued.
+      [stage, code, why] = ["syncing", "syncing", `waiting for the checks on the synced head ${short(pr.headRefOid)}`];
+      step = { n: 2, of: MERGE_STEPS, doing: `waiting for CI on ${pr.headRefOid.slice(0, 7)}` };
     } else if (onHead?.state === "waiting" && Date.parse(onHead.until) > now) {
       stage = "backing-off";
       code = "backoff";
@@ -198,11 +213,11 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
       pr: pr.number, issue: n, title: pr.title ?? null, head: pr.headRefOid ?? null, approvedHead, approvedBy: approval?.by ?? null,
       outside, linkedBy, linkedIssue: linkedBy ? link.issue : null, duplicateOf: dups.get(pr.number) ?? [],
       decision: (["verifier-needs-user", "refused"].includes(code) ? openDecisions(engineState(engine)).find((d) => d.kind === "ask" && d.target === `pr-${pr.number}`)?.id : null) ?? null,
-      stage, why, clears: info?.clears ?? null, needsYou: Boolean(info?.needsYou || (code === "refused" && !n)), attempts, until, ...(stage === "unknown" ? { partial: true } : {}),
+      stage, why, clears: info?.clears ?? null, needsYou: Boolean(info?.needsYou || (code === "refused" && !n)), step, attempts, until, ...(stage === "unknown" ? { partial: true } : {}),
     };
     // A held entry is queued only when its hold is one the maintainer answers and nothing else stands in the way.
     const queued = stage === "merging"
-      || (pr.mergeable !== "CONFLICTING" && (["next", "backing-off"].includes(stage) || (stage === "held" && approvedHead === pr.headRefOid && (gate.ok || (code === "blocked" && blockedOnlyByLabel(pr, gate, { config, snap, items: items.get(pr.number) ?? pr.comments ?? [], now }))))));
+      || (pr.mergeable !== "CONFLICTING" && (["next", "backing-off", "syncing"].includes(stage) || (stage === "held" && approvedHead === pr.headRefOid && (gate.ok || (code === "blocked" && blockedOnlyByLabel(pr, gate, { config, snap, items: items.get(pr.number) ?? pr.comments ?? [], now }))))));
     if (queued) entries.push(entry);
     else holds.push({ ...entry, code });
   }
@@ -221,18 +236,20 @@ function blockedOnlyByLabel(pr, gate, { config, snap, items, now }) {
 export const readMergeQueue = (dir) => readJson(path.join(dir, MERGE_QUEUE), null);
 // Why a PR that was queued is not any more: conflict, new-head, checks-red, verifier-fail, approval-withdrawn, refused,
 // closed or other. `hold` is its entry in holds (undefined: none), `pr` the open PR in the snapshot (undefined: closed).
-function removalReason(was, hold, pr) {
+// `rec` is the PR's merges.json record: a head it pinned as GitHub's own sync is no foreign push, so the hold's own reason counts.
+function removalReason(was, hold, pr, rec) {
   if (!pr) return "closed";
   if (pr.mergeable === "CONFLICTING" || hold?.code === "conflicting") return "conflict";
-  if (was.head && pr.headRefOid && was.head !== pr.headRefOid) return "new-head";
+  if (was.head && pr.headRefOid && was.head !== pr.headRefOid && !syncOf(rec, pr)) return "new-head";
   if (hold?.code === "checks-red") return "checks-red";
   if (hold?.code === "verifier-fail") return "verifier-fail";
   if (hold?.code === "refused") return "refused";
-  if (hold?.code === "syncing") return "new-head";
   if (["no-approval", "later-words"].includes(hold?.code)) return "approval-withdrawn";
   return "other";
 }
-const QUEUE_STAGES = ["merging", "next", "backing-off", "held"];
+const QUEUE_STAGES = ["merging", "syncing", "next", "backing-off", "held"];
+// The steps of the engine's own merge of an approved PR: sync with main, wait for CI on the synced head, merge.
+const MERGE_STEPS = 3;
 
 // Writes the record. A PR that was queued in the previous record and is not any more gets one `merge.queue.removed` event
 // with its reason, unless it merged. A PR whose comments were cut this tick keeps the place it had: partial data adds
@@ -257,13 +274,13 @@ export function recordMergeQueue(engine, snap, opts = {}) {
     const merged = (opts.outcomes || []).some((o) => o.pr === was.pr && o.state === "merged") || engineState(engine).events.read({ kind: "merged", since: now - RECENT_MERGES_MS }).some((e) => e.pr === was.pr);
     if (merged) continue;
     const pr = (snap?.prs || []).find((p) => p.number === was.pr);
-    engineState(engine).events.append({ kind: "merge.queue.removed", pr: was.pr, issue: was.issue ?? null, head: was.head ?? null, reason: removalReason(was, hold, pr) }, now);
+    engineState(engine).events.append({ kind: "merge.queue.removed", pr: was.pr, issue: was.issue ?? null, head: was.head ?? null, reason: removalReason(was, hold, pr, readMerges(engine.dir)[String(was.pr)]) }, now);
   }
   writeJson(path.join(engine.dir, MERGE_QUEUE), queue);
   return queue;
 }
 export const recentMerges = (dir, now = Date.now()) =>
-  stateOf(dir).events.read({ kind: "merged", since: now - RECENT_MERGES_MS }).map((e) => ({ pr: e.pr, issue: e.issue ?? null, sha: e.sha ?? null, at: e.at }));
+  stateOf(dir).events.read({ kind: "merged", since: now - RECENT_MERGES_MS }).map((e) => ({ pr: e.pr, issue: e.issue ?? null, title: e.title ?? null, sha: e.sha ?? null, at: e.at }));
 
 // The status text of the record (+ its `merged` tail): the section `apm-flow status` prints.
 export function formatMergeQueue(q, now = Date.now()) {
@@ -274,7 +291,8 @@ export function formatMergeQueue(q, now = Date.now()) {
     const retry = e.attempts ? ` attempt ${e.attempts}/${MERGE_ATTEMPTS}${e.until ? ` until ${e.until}` : ""}` : "";
     const outside = e.outside ? ` [outside APM: ${e.linkedBy === "closes" ? `verifier via #${e.linkedIssue}` : "no implementer, no verifier"}]` : "";
     const dup = e.duplicateOf?.length ? ` [duplicate of ${e.duplicateOf.map((p) => `PR #${p}`).join(", ")}]` : "";
-    lines.push(`  PR #${e.pr}  ${e.stage}${e.needsYou ? " (needs you)" : ""}: ${e.why}${e.clears ? `; clears when ${e.clears}` : ""} [head ${short(e.head)}${approved}]${retry}${outside}${dup}`);
+    const step = e.step ? ` [step ${e.step.n}/${e.step.of}: ${e.step.doing}]` : "";
+    lines.push(`  PR #${e.pr}  ${e.stage}${e.needsYou ? " (needs you)" : ""}${step}: ${e.why}${e.clears ? `; clears when ${e.clears}` : ""} [head ${short(e.head)}${approved}]${retry}${outside}${dup}`);
   }
   if (!q.prs?.length) lines.push("  (none)");
   if (q.merged?.length) lines.push("Merged (15 min):", ...q.merged.map((m) => `  PR #${m.pr}${m.issue ? ` (#${m.issue})` : ""} at ${short(m.sha)}, ${m.at}`));
