@@ -135,7 +135,7 @@ export function expireQuotaProbes(engine, now = engine.now()) {
 }
 
 export function recoveryProviderStatus(engine, now = engine.now?.() ?? Date.now()) {
-  const usageData = readUsage(engine.dir);
+  const usageData = readUsage(engineState(engine));
   const usage = engine.providerStatus ?? usageProviderStatus(engine.config, usageData, now);
   const rejections = engineState(engine).doc(FILE).get({});
   const probes = listRuns(engine.dir).filter((run) =>
