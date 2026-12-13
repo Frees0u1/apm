@@ -7,8 +7,9 @@ import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { admit } from "../workflow/lib/engine/admit.mjs";
 import { commentBody } from "../workflow/lib/engine/publisher.mjs";
-import { planJobs } from "../workflow/lib/engine/planning.mjs";
+import { planJobs, readySkipped, readySplit } from "../workflow/lib/engine/planning.mjs";
 import { launch } from "../workflow/lib/engine/tick.mjs";
+import { decide, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { readRun } from "../workflow/lib/engine/runs.mjs";
 import { bindAgent } from "../workflow/lib/engine/implementers.mjs";
 import { criticalHits, extractPlan, isSplit, pathsOverlap, planBlock, planOptions, planState, validatePlan } from "../workflow/lib/plan.mjs";
@@ -92,6 +93,65 @@ test("planning: unplanned and stale issues get a planner, valid and bound ones d
   assert.deepEqual(covered.map((j) => j.issue), [2]);
   // Queued planner jobs take slots: capacity 2 is full.
   assert.deepEqual(planJobs(engine, snap, [], [{ role: "planner", issue: 7 }, { role: "planner", issue: 8 }]), []);
+});
+
+test("planning: a planner that asked is replanned once after the maintainer answered, not again after a second ask or a restart", (t) => {
+  const { dir, engine, snap } = engineFor(t, [issue(1)]);
+  const asked = { role: "planner", ref: { issue: 1 }, state: "ended", times: { admitted: "2026-01-10T00:00:00Z" } };
+  // The ask alone covers the issue: no planner while the maintainer has not answered.
+  assert.deepEqual(planJobs(engine, snap, [asked]), []);
+  const st = filesState(dir);
+  const { decision } = requestDecision(st, { kind: "ask", key: "ask:r1", ref: { issue: 1, pr: null }, context: { role: "planner" }, question: "Which?", options: [{ id: "A", label: "a", effect: "a" }, { id: "B", label: "b", effect: "b" }] }, Date.parse("2026-01-11T00:00:00Z"));
+  decide(st, decision.id, "A", { by: "alice", now: Date.parse("2026-01-12T00:00:00Z") });
+  assert.deepEqual(planJobs(engine, snap, [asked]).map((j) => j.issue), [1]);
+  // A restart (a fresh engine over the same state dir) sees the same: still one.
+  const again = { ...engine, state: filesState(dir) };
+  assert.deepEqual(planJobs(again, snap, [asked]).map((j) => j.issue), [1]);
+  // The replanner ran (admitted after the answer) and asked again: no loop.
+  const second = { role: "planner", ref: { issue: 1 }, state: "ended", times: { admitted: "2026-01-13T00:00:00Z" } };
+  assert.deepEqual(planJobs(again, snap, [asked, second]), []);
+});
+
+test("planning: an unrelated decision answer or a live planner never causes a second planner", (t) => {
+  const { dir, engine, snap } = engineFor(t, [issue(1)]);
+  const st = filesState(dir);
+  const opts = [{ id: "A", label: "a", effect: "a" }, { id: "B", label: "b", effect: "b" }];
+  const { decision } = requestDecision(st, { kind: "ask", key: "ask:merge", ref: { issue: 1, pr: 9 }, context: { role: "merge" }, question: "Retry?", options: opts }, Date.parse("2026-01-11T00:00:00Z"));
+  decide(st, decision.id, "A", { by: "alice", now: Date.parse("2026-01-12T00:00:00Z") });
+  const running = { role: "planner", ref: { issue: 1 }, state: "running", times: { admitted: "2026-01-10T00:00:00Z" } };
+  assert.deepEqual(planJobs(engine, snap, [running]), []);
+  // Even a planner admitted before a planner's own answer stops the replan while it is live.
+  const { decision: own } = requestDecision(st, { kind: "ask", key: "ask:r2", ref: { issue: 1, pr: null }, context: { role: "planner" }, question: "Which?", options: opts }, Date.parse("2026-01-13T00:00:00Z"));
+  decide(st, own.id, "A", { by: "alice", now: Date.parse("2026-01-14T00:00:00Z") });
+  assert.deepEqual(planJobs(engine, snap, [running]), []);
+});
+
+test("readySplit: one rule with planJobs, reasons from the run's state; readySkipped adds what Ready drops", (t) => {
+  const waitingRun = { role: "planner", ref: { issue: 1 }, state: "waiting", wait: { signal: "pr-merged", since: "2026-02-01T00:00:00Z" }, times: { admitted: "2026-01-01T00:00:00Z" } };
+  const failedRun = { role: "planner", ref: { issue: 2 }, state: "failed", times: { admitted: "2026-02-01T00:00:00Z" } };
+  const { engine } = engineFor(t, []);
+  const split = readySplit([issue(1), issue(2), issue(3)], config, [waitingRun, failedRun], { queued: new Set([3]) });
+  assert.deepEqual(split.skipped.map((s) => s.reason), ["planner running", "planner run failed, stalled", "planner queued"]);
+  const snap = { issues: [issue(5, ["PendingPick", "Manual"]), issue(6, ["PendingPick"], { body: "Depends on #5" })], prs: [] };
+  assert.deepEqual(readySkipped(engine, snap, [], []).map((s) => [s.issue, s.reason]), [[5, "Manual"], [6, "waiting on #5"]]);
+});
+
+test("planning: an issue with an open dependency gets no planner until the dependency closes", (t) => {
+  const dependent = issue(2, ["PendingPick"], { body: "Depends on #1" });
+  const { engine } = engineFor(t, []);
+  assert.deepEqual(planJobs(engine, { issues: [issue(1, ["Working"]), dependent], prs: [] }, []).map((j) => j.issue), []);
+  assert.deepEqual(planJobs(engine, { issues: [dependent], prs: [] }, []).map((j) => j.issue), [2]);
+});
+
+test("readySplit: held and asked-and-waiting issues are skipped with a reason, the rest is actionable", () => {
+  const ready = planned(issue(1));
+  const held = planned(issue(2));
+  const waiting = issue(3);
+  const asked = { role: "planner", ref: { issue: 3 }, state: "ended", times: { admitted: "2026-01-10T00:00:00Z" } };
+  const { actionable, skipped } = readySplit([ready, held, waiting], config, [asked], { held: new Set([2]) });
+  assert.deepEqual(actionable.map((i) => i.number), [1]);
+  assert.deepEqual(skipped.map((s) => s.issue), [2, 3]);
+  assert.match(skipped[1].reason, /waiting for the maintainer/);
 });
 
 test("publisher: a planned report is posted as the issue's plan comment with both markers, the plan block kept whole when trimmed", () => {
