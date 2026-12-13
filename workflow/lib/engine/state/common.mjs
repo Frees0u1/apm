@@ -110,7 +110,8 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
     // filter.since (ms or ISO) narrows where to look: the index plus the day folders from its UTC day on; without it, every run.
     list: ({ since = null, ...filter } = {}) => runsFrom(since).filter((r) => r.v === 2 && r.run && matchRun(r, filter)).sort(byAdmitted).map(clone),
     live: () => (p.live ? p.live() : p.all("runs")).filter((r) => r.v === 2 && r.run && OWNING_STATES.includes(r.state)).sort(byAdmitted).map(clone),
-    since: (t) => runs.list({ since: t }).filter((r) => Date.parse(r.times?.updated ?? r.times?.admitted ?? "") >= toMs(t)),
+    // By times.updated, so a run admitted on an earlier day and updated since is returned: it reads every run.
+    since: (t) => runs.list().filter((r) => Date.parse(r.times?.updated ?? r.times?.admitted ?? "") >= toMs(t)),
   };
 
   const events = {

@@ -338,6 +338,34 @@ test("state/files: the runs migration moves top-level records into day folders, 
   assert.ok(!fs.existsSync(path.join(dir, "runs", "again.json")));
 });
 
+test("state/files: a file that is not a run is set aside, a lost index is rebuilt, and since follows times.updated", (t) => {
+  const dir = tmp(t);
+  const s = filesState(dir);
+  s.runs.create(runAt("live", "running", T0 - 9 * DAY));
+  s.runs.create(runAt("old", "recorded", T0 - 9 * DAY, { routed: { at: "x", next: "none" } }));
+  s.runs.update("old", (r) => ({ ...r, times: { ...r.times, updated: new Date(T0).toISOString() } }));
+  assert.deepEqual(s.runs.since(T0 - 1000).map((r) => r.run), ["old"]);
+  fs.writeFileSync(path.join(dir, "runs", "junk.json"), "{ not json");
+  fs.rmSync(path.join(dir, "runs", "active.json"));
+  assert.deepEqual(s.runs.live().map((r) => r.run), ["live"]);
+  assert.ok(fs.existsSync(path.join(dir, "runs", "_unmigrated", "junk.json")));
+  assert.ok(!fs.existsSync(path.join(dir, "runs", "junk.json")));
+  fs.writeFileSync(path.join(dir, "runs", "active.json"), "oops");
+  assert.deepEqual(s.runs.live().map((r) => r.run), ["live"]);
+});
+
+test("state/files: a day file written during the migration is not replaced by the older top-level record", (t) => {
+  const dir = tmp(t);
+  const day = path.join(dir, "runs", "2026-12-06");
+  fs.mkdirSync(day, { recursive: true });
+  const newer = runAt("x", "running", T0);
+  newer.times.updated = new Date(T0 + 5000).toISOString();
+  fs.writeFileSync(path.join(day, "x.json"), JSON.stringify(newer));
+  fs.writeFileSync(path.join(dir, "runs", "x.json"), JSON.stringify(runAt("x", "queued", T0)));
+  assert.equal(filesState(dir).runs.get("x").state, "running");
+  assert.ok(!fs.existsSync(path.join(dir, "runs", "x.json")));
+});
+
 test("state/memory: events do not rotate", () => {
   const s = memoryState();
   for (let i = 0; i < 12; i++) s.events.append({ kind: "run", run: `r${i}`, pad: "x".repeat(40) }, T0 + i * 1000);

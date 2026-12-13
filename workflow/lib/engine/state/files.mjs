@@ -40,6 +40,7 @@ const FILE_KEYED = { runs: true, signals: true, decisions: true };
 // written before the index, so a crash leaves a record the index misses, and a reader then finds it by its day.
 const INDEX = "active.json";
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const UNMIGRATED = "_unmigrated";
 
 export function runsStore(dir, { now = () => Date.now(), lockTries = 40 } = {}) {
   const root = path.join(dir, "runs");
@@ -55,9 +56,12 @@ export function runsStore(dir, { now = () => Date.now(), lockTries = 40 } = {}) 
   const index = () => readJson(path.join(root, INDEX), {}) ?? {};
   const withIndex = (fn) => locked(dir, "runs-index.lock", () => {
     const idx = index();
-    fn(idx);
-    fs.mkdirSync(root, { recursive: true });
-    writeJson(path.join(root, INDEX), idx);
+    const save = () => {
+      fs.mkdirSync(root, { recursive: true });
+      writeJson(path.join(root, INDEX), idx);
+    };
+    fn(idx, save);
+    save();
   }, { tries: lockTries });
   const name = (id) => `${fileKey(id)}.json`;
   const dayFile = (day, id) => path.join(root, day, name(id));
@@ -81,8 +85,10 @@ export function runsStore(dir, { now = () => Date.now(), lockTries = 40 } = {}) 
   };
   const dayRecords = (d) => list(path.join(root, d)).filter((n) => n.endsWith(".json")).map((n) => path.join(root, d, n));
   const legacyRecords = () => recordsIn(legacy().map((n) => path.join(root, n)));
+  // A top-level file, or a missing or unreadable index next to run records, is for the migration to settle.
+  const unsettled = () => legacy().length > 0 || (list(root).length > 0 && !readJson(path.join(root, INDEX), null));
   const quietly = () => {
-    if (!legacy().length) return;
+    if (!unsettled()) return;
     try {
       migrate();
     } catch (e) {
@@ -91,19 +97,33 @@ export function runsStore(dir, { now = () => Date.now(), lockTries = 40 } = {}) 
   };
 
   const migrate = () => {
-    if (!legacy().length && fs.existsSync(path.join(root, INDEX))) return 0;
+    if (!unsettled()) return 0;
     return locked(dir, "runs-index.lock", () => {
       let moved = 0;
       for (const n of legacy()) {
         const file = path.join(root, n);
         const rec = readJson(file, null);
-        if (!rec || typeof rec !== "object" || !rec.run) continue;
+        if (!rec || typeof rec !== "object" || !rec.run) {
+          // Not a run record: set it aside so a pass ends with no top-level file (and every read is not a migration).
+          fs.mkdirSync(path.join(root, UNMIGRATED), { recursive: true });
+          fs.renameSync(file, path.join(root, UNMIGRATED, n));
+          continue;
+        }
         const day = runDay(rec) ?? new Date(fs.statSync(file).mtimeMs).toISOString().slice(0, 10);
         const target = dayFile(day, rec.run);
-        const there = readJson(target, null);
-        if (!there || String(rec.times?.updated ?? "") > String(there.times?.updated ?? "")) {
-          fs.mkdirSync(path.dirname(target), { recursive: true });
-          writeJson(target, rec);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        // A day file written meanwhile by a run update is newer than this record: create it only when absent (a hard link
+        // fails with EEXIST), and replace an existing one only by a newer times.updated.
+        const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+        fs.writeFileSync(tmp, `${JSON.stringify(rec, null, 2)}\n`);
+        try {
+          fs.linkSync(tmp, target);
+        } catch (e) {
+          if (e.code !== "EEXIST") throw e;
+          const there = readJson(target, null);
+          if (!there || String(rec.times?.updated ?? "") > String(there.times?.updated ?? "")) fs.renameSync(tmp, target);
+        } finally {
+          fs.rmSync(tmp, { force: true });
         }
         fs.rmSync(file, { force: true });
         moved += 1;
@@ -129,12 +149,20 @@ export function runsStore(dir, { now = () => Date.now(), lockTries = 40 } = {}) 
       const old = find(id);
       const day = old && path.basename(path.dirname(old)) !== "runs" ? path.basename(path.dirname(old)) : runDay(rec) ?? new Date(now()).toISOString().slice(0, 10);
       const file = dayFile(day, id);
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      writeJson(file, rec);
-      if (old && old !== file) fs.rmSync(old, { force: true });
-      withIndex((idx) => {
-        if (indexed(rec)) idx[id] = day;
-        else delete idx[id];
+      // Record and index change together under the index lock (a rebuild never sees one without the other). A run that
+      // becomes indexed is indexed first, one that leaves it is removed last, so a crash never hides a live run.
+      withIndex((idx, save) => {
+        if (indexed(rec)) {
+          idx[id] = day;
+          save();
+        }
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        writeJson(file, rec);
+        if (old && old !== file) fs.rmSync(old, { force: true });
+        if (!indexed(rec)) {
+          delete idx[id];
+          save();
+        }
       });
     },
     del: (id) => {
