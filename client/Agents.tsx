@@ -12,8 +12,9 @@ import {
 } from "../shared/agents";
 import type { LedgerAgentView } from "../shared/contracts";
 import { age } from "./format";
-import { Btn, Sheet, TABULAR, useUi, Press } from "./kit";
+import { Btn, PickRow, Sheet, TABULAR, useUi, Press } from "./kit";
 import { useAnimatedValue } from "./motion";
+import { avatar } from "./tokens";
 
 type AgentsCtx = { snapshots: Map<string, PaseoAgentInfo>; overseers: Map<string, string>; openAgent?: (agentId: string) => void };
 const AgentsContext = createContext<AgentsCtx | null>(null);
@@ -168,8 +169,9 @@ function Face({ provider, size: s, fill }: { provider: AgentProvider; size: numb
   }
 }
 
-// One half of a breath. Issue #94: the first version (0.4-1 opacity, 1.04 scale) was too faint to notice at a glance.
-const BREATH_MS = 1000;
+// One half of a breath. Issue #94: the first version (0.4-1 opacity, 1.04 scale) was too faint to notice at a glance,
+// so the ring keeps a visible floor and a clear swing; this period is calmer than #94's 1 s half (issue #296).
+const BREATH_MS = 1600;
 
 // Breathing glow around an active (running) avatar, matched to its color scheme.
 // Respects reduceMotion (the shared useReduceMotion of ./motion, through useUi) by rendering a static solid ring.
@@ -198,11 +200,11 @@ function RunningRing({ size, radius, color }: { size: number; radius: ReturnType
       <View pointerEvents="none" style={{ position: "absolute", left: -4, top: -4, width: size + 8, height: size + 8, borderWidth: 2, borderStyle: "solid", borderColor: color, ...grow(radius, 4) }} />
     );
   }
-  const ringOpacity = breath.interpolate({ inputRange: [0, 1], outputRange: [0.2, 1] });
-  const ringScale = breath.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1.14] });
-  const glowOpacity = breath.interpolate({ inputRange: [0, 1], outputRange: [0, 0.75] });
-  const haloOpacity = breath.interpolate({ inputRange: [0, 1], outputRange: [0, 0.22] });
-  const glowScale = breath.interpolate({ inputRange: [0, 1], outputRange: [0.9, 1.3] });
+  const ringOpacity = breath.interpolate({ inputRange: [0, 1], outputRange: [0.35, 1] });
+  const ringScale = breath.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1.1] });
+  const glowOpacity = breath.interpolate({ inputRange: [0, 1], outputRange: [0, 0.5] });
+  const haloOpacity = breath.interpolate({ inputRange: [0, 1], outputRange: [0, 0.15] });
+  const glowScale = breath.interpolate({ inputRange: [0, 1], outputRange: [0.95, 1.2] });
   return (
     <>
       <Animated.View pointerEvents="none" style={{ position: "absolute", left: -6, top: -6, width: size + 12, height: size + 12, backgroundColor: color,
@@ -251,7 +253,7 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
   const profile = profileId ? list.find((a) => a.id === profileId) ?? null : null;
   if (!list.length) return null;
   const { shown, hidden } = visibleAgents(list);
-  const size = touch ? 28 : 24;
+  const size = touch ? avatar.md : avatar.sm;
   const more = hidden.length ? (
     <View style={{ height: size, minWidth: size, paddingHorizontal: 6, borderRadius: size / 2, backgroundColor: c.surface2, alignItems: "center", justifyContent: "center" }}>
       {hidden.some((a) => a.status === "attention") ? (
@@ -322,7 +324,7 @@ function AgentProfile(p: { agent: CardAgent; refText: string; onOpen: (() => voi
   return (
     <Sheet title="Agent profile" open onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: 16, gap: 16 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
-        <View style={{ padding: 8 }}><AgentAvatar agent={a} size={40} cut={c.surface0} /></View>
+        <View style={{ padding: 8 }}><AgentAvatar agent={a} size={avatar.lg} cut={c.surface0} /></View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={1} style={{ fontSize: 16, fontWeight: "600", color: c.foreground }}>{a.name}</Text>
           <Text style={{ fontSize: 13, color: c.foregroundMuted }}>{ROLE_LABEL[a.role]}</Text>
@@ -368,19 +370,14 @@ const STATE_TEXT = (a: CardAgent) => {
 function AgentListRow({ agent: a, refText, onPress }: { agent: CardAgent; refText: string; onPress(): void }) {
   const { c } = useUi();
   const detail = [a.provider === "other" ? null : a.provider, a.model, STATE_TEXT(a), a.since ? age(a.since) : null, a.open ? null : "no Paseo conversation"].filter(Boolean).join(" · ");
+  // The name truncates; the role after it and the chevron stay whole.
   return (
-    <Press accessibilityRole="button" accessibilityLabel={profileLabel(a, refText)} onPress={onPress}
-      style={{ minHeight: 56, paddingHorizontal: 16, paddingVertical: 8, flexDirection: "row", alignItems: "center", gap: 12 }}>
-      <AgentAvatar agent={a} size={28} cut={c.surface0} />
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <View style={{ flexDirection: "row", gap: 6, minWidth: 0 }}>
-          <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 14, fontWeight: "500", color: c.foreground }}>{a.name}</Text>
-          <Text style={{ fontSize: 14, color: c.foregroundMuted }}>· {ROLE_LABEL[a.role]}</Text>
-        </View>
-        <Text numberOfLines={2} style={{ fontSize: 12, lineHeight: 16, color: c.foregroundMuted }}>{detail}</Text>
-      </View>
-      <Icon name="ChevronRight" size={16} color={c.foregroundMuted} />
-    </Press>
+    <PickRow label={a.name} current={false} onPress={onPress} a11y={profileLabel(a, refText)} sub={detail}
+      leading={<AgentAvatar agent={a} size={avatar.md} cut={c.surface0} />}
+      detail={<>
+        <Text style={{ fontSize: 14, color: c.foregroundMuted }}>· {ROLE_LABEL[a.role]}</Text>
+        <Icon name="ChevronRight" size={16} color={c.foregroundMuted} />
+      </>} />
   );
 }
 
