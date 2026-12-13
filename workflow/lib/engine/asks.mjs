@@ -18,7 +18,7 @@ import { engineState } from "./state/index.mjs";
 import { isMaintainer, isSignalItem, marker, STATES } from "../protocol.mjs";
 import { pausedWork } from "../config/runtime.mjs";
 import { signalOpts } from "../status.mjs";
-import { allDecisions, dismissDecisions, markApplied, markStep, openDecisions, recommend, requestDecision } from "./decisions.mjs";
+import { allDecisions, dismissDecisions, markApplied, markLifted, markStep, openDecisions, recommend, requestDecision } from "./decisions.mjs";
 import { requestDrop } from "./drop.mjs";
 import { enqueueJobs } from "./tick.mjs";
 import { approvalOf, editMerge, issueNumberOf, mergerOf } from "./merge.mjs";
@@ -141,7 +141,14 @@ const engineBlocked = (d, items) =>
 // person set stays. Idempotent (it acts only while the label stands); a failure waits for the next tick.
 async function liftStaleBlocked(engine, snap) {
   if (!snap) return;
-  for (const d of allDecisions(engineState(engine)).filter((x) => isAsk(x) && x.status === "dismissed" && String(x.target).startsWith("pr-") && x.context?.role === "merge" && x.context?.engineBlocked === true)) {
+  // Only the newest merge card of each PR counts: an open one (a refusal of the new head) or one already lifted ends it.
+  const newest = new Map();
+  for (const x of allDecisions(engineState(engine)).filter((y) => isAsk(y) && String(y.target).startsWith("pr-") && y.context?.role === "merge" && y.context?.engineBlocked === true)) {
+    const cur = newest.get(x.ref?.pr);
+    if (!cur || String(x.at) > String(cur.at)) newest.set(x.ref?.pr, x);
+  }
+  for (const d of newest.values()) {
+    if (d.status !== "dismissed" || d.context.lifted === true) continue;
     const pr = snap.prs.find((p) => p.number === d.ref?.pr);
     if (!pr || !d.context.head || !pr.headRefOid || pr.headRefOid === d.context.head) continue;
     if (!(pr.labels || []).some((l) => (l.name ?? l) === "Blocked")) continue;
@@ -150,6 +157,7 @@ async function liftStaleBlocked(engine, snap) {
       const gh = await mergerOf(engine);
       if (!engineBlocked(d, gh.issueItems(pr.number))) continue;
       gh.setState(pr.number, STATES, "PendingReview"); // lifecycle: ask-restore
+      markLifted(engineState(engine), d.id);
     } catch (e) {
       ignore("a label lift that failed is tried again by the next tick", e);
     }

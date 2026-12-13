@@ -1224,6 +1224,7 @@ test("stand-alone PR (#694): a maintainer's plain comment after the approval doe
   };
   assert.equal(say({ body: "one more thing" }, "fix-typo").ok, true);
   assert.equal(say({ body: "/reject" }, "fix-typo").ok, false);
+  assert.equal(say({ body: "changed my mind, /reject" }, "fix-typo").ok, false);
   assert.equal(say({ body: "", changes: true }, "fix-typo").ok, false);
   assert.equal(say({ body: "one more thing" }, "agent/issue-12").code, "later-words");
 });
@@ -1244,6 +1245,13 @@ test("stand-alone PR (#694): the engine lifts its own Blocked once a maintainer 
   const a = await refuse();
   await askStep(a.engine, updated());
   assert.deepEqual(a.gh.states, [[44, "PendingReview"]], "the engine's own label goes");
+  await askStep(a.engine, updated());
+  assert.equal(a.gh.states.length, 1, "one-shot: a label a person adds later is not lifted again");
+  // The new head is refused again: the newest card is open, so the label it set stays.
+  await mergeStep(a.engine, updated());
+  a.gh.states.length = 0;
+  await askStep(a.engine, updated());
+  assert.deepEqual(a.gh.states, [], "an open card for the current head keeps Blocked");
   const b = await refuse(false);
   await askStep(b.engine, updated());
   assert.deepEqual(b.gh.states, [], "a person's blocker note keeps it");

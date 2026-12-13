@@ -27,7 +27,7 @@
 //   new head is confirmed as GitHub's clean merge)
 import { ignore } from "../../../shared/ignore.mjs";
 import { collectMemoryFile } from "../memory.mjs";
-import { isMaintainer, isSignalItem, issueFromBranch, marker, STATES } from "../protocol.mjs";
+import { isMaintainer, isRejectText, isSignalItem, issueFromBranch, marker, STATES } from "../protocol.mjs";
 import { signalOpts } from "../status.mjs";
 import { verifiedFor } from "../verdict.mjs";
 import { runtimeGates } from "./admit.mjs";
@@ -128,7 +128,7 @@ export function mergeGate(pr, { config, snap = null, items = pr?.comments || [],
   // A stand-alone PR (its branch maps to no issue) has no implementer to answer a plain comment: only a change request
   // or `/reject` after the approval holds it.
   const said = laterWords(approval, [...items, ...(pr.reviewItems || []), ...(issue?.items || [])], config)
-    .filter((i) => n || i.changes || /^\/reject\b/i.test(String(i.body || "").trim()));
+    .filter((i) => n || i.changes || isRejectText(i.body));
   if (said.length) return no("later-words", `${said[0].login} wrote after approving head ${short(pr.headRefOid)}: the implementer answers first`);
   const verdict = verifiedFor(items, pr.headRefOid, config) ?? sync?.verdict ?? null;
   if (verdict === "fail") return no("verifier-fail", `the verifier failed head ${short(pr.headRefOid)}`);

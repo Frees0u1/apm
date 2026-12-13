@@ -213,6 +213,15 @@ export function markStep(st, id, step, now = Date.now()) {
   });
 }
 
+// Records on a decision's context that the engine lifted the Blocked it had set for it, so it never lifts twice.
+export function markLifted(st, id) {
+  const state = stateOf(st);
+  return state.lock("decisions", () => {
+    const d = state.decisions.get(id);
+    if (d) state.decisions.put({ ...d, context: { ...d.context, lifted: true } });
+  });
+}
+
 // Closes the open decisions `pick` selects without an answer (their situation is gone: a stall lifted, the work
 // closed). Returns the ids closed.
 export function dismissDecisions(st, pick, reason, now = Date.now()) {
