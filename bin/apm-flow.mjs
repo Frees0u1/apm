@@ -40,11 +40,11 @@ import * as stats from "../workflow/lib/stats.mjs";
 import { flowReport } from "../workflow/lib/flow-stats.mjs";
 import { formatQuality, qualityStats, readQualityInputs } from "../workflow/lib/quality.mjs";
 import { describeVerdict, sweepVerdicts, syncVerdict } from "../workflow/lib/verdict.mjs";
-import { readJson, repoSlug, stateDir } from "../workflow/lib/state.mjs";
+import { repoSlug, stateDir } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
 import { report } from "../workflow/lib/notify.mjs";
 import { admit, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflow/lib/engine/admit.mjs";
-import { attentionRuns, cliEngine, filesState, listWaits, dispatchStatus, formatDecisions, formatPromotion, formatRun, recentPromotions } from "../workflow/lib/engine/cli.mjs";
+import { attentionRuns, cliEngine, exportState, filesState, stateOf, listWaits, dispatchStatus, formatDecisions, formatPromotion, formatRun, recentPromotions } from "../workflow/lib/engine/cli.mjs";
 import { ENGINE_READS, engineRead, showDecision } from "../workflow/lib/engine/reads.mjs";
 import { botGh } from "../workflow/lib/engine/publisher.mjs";
 import { sayCommand } from "../workflow/lib/engine/relay.mjs";
@@ -212,6 +212,7 @@ const FLAGS = {
   artifacts: { "--body-file": true, "--base": true },
   review: { "--base": true, "--json": false },
   "agy-settings": { "--role": true, "--cwd": true },
+  "state export": { "--json": false },
   stats: { "--since": true, "--by": true, "--json": false, "--quality": false, "--flow": false, "--limit": true },
   schedule: { "--format": true },
   hooks: { "--provider": true, "--scope": true },
@@ -935,7 +936,7 @@ async function main() {
           const s = quotaSettingsFor(ctx().config, t);
           if (s.enabled && quotaCheck(ctx().config, usage, t, s.pausePercent, Date.now()).over) quotaTargets.push(t);
         }
-        const rejections = readJson(path.join(dir, "quota-rejections.json"), {});
+        const rejections = stateOf(dir).doc("quota-rejections").get({});
         for (const [k, v] of Object.entries(rejections)) if (v?.retryAt > Date.now()) quotaTargets.push(k);
         for (const r of listEngineRuns(dir).filter((x) => x.state === "suspended" && x.suspension?.pool)) quotaTargets.push(r.suspension.pool);
         for (const e of store.runtime({ kind: "pause" }).filter((x) => x.by === "engine" && String(x.reason || "").startsWith("quota:") && x.provider)) quotaTargets.push(e.provider);
@@ -1743,8 +1744,7 @@ async function main() {
         return fail(e.message);
       }
     }
-    case "state":
-      return console.log(stateDir(repoRoot()));
+    case "state": return console.log(sub === "export" ? exportState(stateDir(primaryRoot(repoRoot()))) : stateDir(repoRoot()));
     case "stats": {
       const config = loadRepoConfig();
       const by = option("--by", "role");

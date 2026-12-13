@@ -189,3 +189,18 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
     },
   };
 }
+
+// Every record kind of a state, as one plain object (`apm-flow state export`): the kinds are read from the interface's own
+// lists (SINGLE, KEYED), so the export cannot drift from it.
+export function exportAll(state) {
+  const out = {
+    runs: state.runs.list(),
+    events: state.events.read(),
+    signals: state.signals.all(),
+    decisions: state.decisions.all(),
+  };
+  out.bindings = state.bindings.list();
+  out.reviews = state.reviews.list();
+  for (const name of SINGLE) out[name] = state.doc(name).get(null);
+  return out;
+}

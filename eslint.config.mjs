@@ -12,6 +12,7 @@ import noSilentCatch from "./eslint/rules/no-silent-catch.mjs";
 import noProviderBranch from "./eslint/rules/no-provider-branch.mjs";
 import maxLines from "./eslint/rules/max-lines.mjs";
 import noSettingsPath from "./eslint/rules/no-settings-path.mjs";
+import noStateFs from "./eslint/rules/no-state-fs.mjs";
 
 // The repository's own rules (eslint/rules/), registered as plugin `apm`.
 const apm = {
@@ -22,6 +23,7 @@ const apm = {
     "no-provider-branch": noProviderBranch,
     "max-lines": maxLines,
     "no-settings-path": noSettingsPath,
+    "no-state-fs": noStateFs,
   },
 };
 
@@ -349,6 +351,14 @@ for (const block of [
     ignores: ["workflow/lib/providers/**", "workflow/lib/providers.mjs", "workflow/lib/engine/confine.mjs", "workflow/lib/hooks.mjs"],
     plugins: { apm },
     rules: { "apm/no-settings-path": "error" },
+  },
+  {
+    // Its own block: the files backend and its helpers are the one place that builds a path under the state directory.
+    name: "apm: no state fs",
+    files: ["workflow/**/*.mjs", "bin/**/*.mjs"],
+    ignores: ["workflow/lib/engine/state/**", "workflow/lib/engine/store.mjs", "workflow/lib/state.mjs"],
+    plugins: { apm },
+    rules: { "apm/no-state-fs": "error" },
   },
   {
     // Every linted source file except tests; the pins below come after and override the limit per file.
