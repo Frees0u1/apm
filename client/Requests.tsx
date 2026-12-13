@@ -78,17 +78,19 @@ export function RequestsProvider(p: {
   // The request whose Confirm & file succeeded: its button shows the check for a moment before the sheet closes.
   const [doneId, setDoneId] = useState<string | null>(null);
   const doneRef = useRef<string | null>(null);
+  const doneTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const confirming = useRef(new Set<string>());
   const finishPreview = (id: string) => {
     if (doneRef.current === id) return;
     doneRef.current = id;
     setDoneId(id);
-    setTimeout(() => {
+    doneTimer.current = setTimeout(() => {
       doneRef.current = null;
       setDoneId(null);
       setPreviewId((cur) => (cur === id ? null : cur));
     }, DONE_MS);
   };
+  useEffect(() => () => clearTimeout(doneTimer.current), []);
   const [refreshing, setRefreshing] = useState(false);
   const refreshSeq = useRef(0);
   const [toast, setToast] = useState<Toast | null>(null);
