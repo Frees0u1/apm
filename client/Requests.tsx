@@ -11,10 +11,11 @@ import {
   type IssueCard, type RequestChip, type RequestImage, type RequestRow,
 } from "../shared/contracts";
 import { canAttach, ImageTarget, pickImages, readImages, Thumbnails } from "./images";
+import { useNow } from "./useNow";
+import { lift, radius, space, type } from "./tokens";
 import { Banner, Btn, GhBanner, IconButton, InlineError, msg, open, PickRow, Sheet, TABULAR, useUi, type C, Press } from "./kit";
 import { useEnter } from "./motion";
 import { cachedTone, stateFamily } from "./tint";
-import { lift, radius, space, type } from "./tokens";
 
 // The words typed and the images added (web only), kept until they are sent, so closing the sheet by accident or changing
 // the repository loses nothing. The repository is not kept: every new form starts with none selected (6.3).
@@ -259,18 +260,18 @@ export function RequestsProvider(p: {
     }
   };
 
-  // Sync submitted issues' live type, GitHub status and APM state whenever the Requests list opens.
-  useEffect(() => {
-    if (!listOpen) return;
+  // Opening the Requests list syncs submitted issues' live type, GitHub status and APM state.
+  const openList = () => {
+    setListOpen(true);
     void runRefresh(true);
-  }, [listOpen]); // eslint-disable-line react-hooks/exhaustive-deps -- sync on open
+  };
 
   const doRefresh = () => {
     if (!refreshing) void runRefresh(false);
   };
 
   const noProvider = sheet.open && providers.data && !providers.data.current ? NO_PROVIDER : null;
-  const ctl: Ctl = { rows, compose, openList: () => setListOpen(true), openPreview };
+  const ctl: Ctl = { rows, compose, openList, openPreview };
   return (
     <RequestsContext.Provider value={ctl}>
       {p.children}
@@ -278,7 +279,7 @@ export function RequestsProvider(p: {
         <RequestToast toast={shownToast} visible={!!toast} busy={busy} canChange={!!p.openAgent} onDismiss={() => setToast(null)}
           onPreview={(r) => openPreview(r.id)} onDiscard={doDiscard}
           onChange={change} onUndo={doUndo} onReopen={doReopen}
-          onEdit={(w) => { setToast(null); compose(w.repo, w.text, w.images); }} onOpenList={() => { setToast(null); setListOpen(true); }} />
+          onEdit={(w) => { setToast(null); compose(w.repo, w.text, w.images); }} onOpenList={() => { setToast(null); openList(); }} />
       ) : null}
       <ComposeSheet open={sheet.open} repo={sheet.repo} opened={sheet.opened} repos={p.repos} compact={compact} toast={toastApi}
         blocked={noProvider} signedIn={p.signedIn} loading={providers.isLoading}
@@ -416,7 +417,7 @@ function ComposeBody(p: {
   );
 }
 
-/* ---------- Preview before filing (issue #70) ---------- */
+/* ---------- Preview before filing ---------- */
 
 function PreviewSheet(p: {
   open: boolean; row: RequestRow | null; busy: string | null; done: boolean; signedIn: boolean; toast: ToastApi;
@@ -664,22 +665,20 @@ function RequestsList(p: {
   onPreview(r: RequestRow): void; onDiscard(r: RequestRow): void;
   onChange(r: RequestRow): void; onCloseIssue(r: RequestRow): void; onRetry(r: RequestRow): void; onEdit(r: RequestRow): void;
 }) {
-  const [now, setNow] = useState(Date.now());
   const [submittedOpen, setSubmittedOpen] = useState(false);
   const [page, setPage] = useState(1);
   // Every time the sheet opens, unfinished items (drafting, preview, filing, failed) show first and submitted items start collapsed on page 1.
-  useEffect(() => {
+  // Adjusted during render when `open` turns true (React's "adjust state when a prop changes").
+  const [wasOpen, setWasOpen] = useState(p.open);
+  if (p.open !== wasOpen) {
+    setWasOpen(p.open);
     if (p.open) {
       setSubmittedOpen(false);
       setPage(1);
     }
-  }, [p.open]);
+  }
   const ticking = p.open && p.rows.some((r) => r.status === "drafting" || r.status === "filing");
-  useEffect(() => {
-    if (!ticking) return;
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [ticking]);
+  const now = useNow(ticking ? 1000 : null);
   return (
     <Sheet title="Requests" open={p.open} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: space[4], gap: space[3] }}>
       <RequestsListBody {...p} now={now} submittedOpen={submittedOpen} onToggleSubmitted={() => setSubmittedOpen((v) => !v)} page={page} onPage={setPage} />
@@ -850,17 +849,17 @@ export function IssueCardItem({ item, theme }: PluginTimelineItemProps<IssueCard
   const tags = [d.type, d.state, ...d.labels.filter((l) => l !== d.state)].filter((x): x is string => !!x);
   return (
     <Press accessibilityRole={d.url ? "link" : undefined} disabled={!d.url} dim={false} onPress={() => d.url && open(d.url)}
-      style={{ borderWidth: 1, borderColor: c.border, borderRadius: radius.card, padding: 12, gap: 6, backgroundColor: c.surface1 }}>
+      style={{ borderWidth: 1, borderColor: c.border, borderRadius: radius.card, paddingVertical: space[3], paddingHorizontal: 14, gap: space[2], backgroundColor: c.surface1 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         <Icon name={d.verb === "drafted" ? "FileText" : "CircleCheck"} size={14} color={d.verb === "drafted" ? c.accent : d.verb === "closed" ? c.foregroundMuted : c.statusSuccess} />
         <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{verbLine(d)}</Text>
       </View>
-      {d.title ? <Text style={{ fontSize: type.title.fontSize, fontWeight: "600", color: c.foreground }}>{d.title}</Text> : null}
+      {d.title ? <Text style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: type.title.fontWeight, color: c.foreground }}>{d.title}</Text> : null}
       {tags.length ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
           {tags.map((t) => (
-            <View key={t} style={{ borderRadius: radius.control, paddingHorizontal: 6, paddingVertical: 2, backgroundColor: c.surface2 }}>
-              <Text style={{ fontSize: type.caption.fontSize, fontWeight: "500", color: c.foreground }}>{t}</Text>
+            <View key={t} style={{ height: 20, justifyContent: "center", borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, paddingHorizontal: space[2], backgroundColor: c.surface2 }}>
+              <Text style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: c.foreground }}>{t}</Text>
             </View>
           ))}
         </View>

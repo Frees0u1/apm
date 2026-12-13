@@ -2,11 +2,11 @@
 // the bundled apm-flow (server/apm.ts, with fakes), and the pure view steps the client draws from (shared/panel.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createApm, partOf, type ApmDeps } from "../server/apm.ts";
-import { configExplain, profileDiff, startWork } from "../shared/contracts.ts";
+import { createApm, inboxCount, partOf, type ApmDeps } from "../server/apm.ts";
+import { configExplain, profileDiff, queuedJobsFor, queuedLine, startWork, workClose, workPause, workResume } from "../shared/contracts.ts";
 import {
-  canCancel, capacityOverride, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, runtimeFeedSchema, runtimeWhat, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
-  type EngineStatus, type Panel, type RunRow,
+  canCancel, capacityOverride, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeWhat, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
+  decisionSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, mergeMeta, mergeQueueSchema, mergeStepText, mergeTitle, queueOrder, queueRowLine, queueSummary, queueSummaryText, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
 const NOW = Date.parse("2026-12-06T10:00:00Z");
@@ -21,8 +21,8 @@ const panel = (over: Partial<Panel> = {}): Panel => ({
   at: iso(0), health: { host: "mira", lastTick: iso(12_000), durationMs: 900, error: null, intervalSeconds: 30 }, stale: false,
   overseer: { id: "o1", host: "mira", since: iso(3600_000), seen: iso(60_000), agentId: "agent-o", online: true },
   preflight: { at: iso(0), failed: [] }, profile: { name: "codebuddy-only", overrides: 2 }, runtime: [], runtimeError: null,
-  decisions: [], permissions: [], noVerdict: [], toApprove: [], runs: [run()], attention: 0,
-  capacity: [{ role: "implementer", active: 1, max: 3 }], providers: [{ name: "codebuddy", allowed: true, running: [], pause: null, quota: null }], queue: 0, signals: 0, promotions: [], narrative: null, watch: { at: null, digest: null, facts: [] }, models: [], ...over,
+  decisions: [], permissions: [], noVerdict: [], toApprove: [], mergeQueue: null, runs: [run()], runsTotal: 1, runsMore: 0, runsCursor: null, attention: 0,
+  capacity: [{ role: "implementer", active: 1, max: 3 }], providers: [{ name: "codebuddy", allowed: true, running: [], pause: null, quota: null }], queue: 0, queued: [], signals: 0, promotions: [], relays: [], narrative: null, watch: { at: null, digest: null, facts: [] }, models: [], ...over,
 });
 
 function fakes(over: Partial<ApmDeps> = {}) {
@@ -73,6 +73,29 @@ test("apm server: every write checks the repository, runs the CLI in the checkou
   await assert.rejects(apm.cancel("acme/empty", "r1"), /No checkout of acme\/empty/);
 });
 
+test("apm server: pause, resume and close run `apm-flow work` with --by; close needs a reason", async () => {
+  const f = fakes();
+  const apm = createApm(f.deps);
+  await assert.rejects(apm.closeWork("acme/widgets", 7, "  "), /needs a reason/);
+  assert.equal(f.calls.length, 0);
+  await apm.pauseWork("acme/widgets", 7);
+  await apm.pauseWork("acme/widgets", 7, " release freeze ");
+  await apm.resumeWork("acme/widgets", 7);
+  await apm.closeWork("acme/widgets", 7, " superseded by #9 ");
+  assert.deepEqual(f.calls.map((c) => c.args.join(" ")), [
+    "work pause 7 --by alice",
+    "work pause 7 --reason release freeze --by alice",
+    "work resume 7 --by alice",
+    "work close 7 --reason superseded by #9 --by alice",
+  ]);
+  assert.equal(f.nudges(), 4);
+  assert.equal(workClose.input.safeParse({ repo: "acme/widgets", issue: 7, reason: "  " }).success, false);
+  assert.equal(workClose.input.safeParse({ repo: "acme/widgets", issue: 7, reason: "done" }).success, true);
+  assert.equal(workClose.name, "apm.work.close");
+  assert.equal(workPause.name, "apm.work.pause");
+  assert.equal(workResume.name, "apm.work.resume");
+});
+
 test("apm server: config writes are validated with the shared schema before the CLI runs", async () => {
   const f = fakes();
   const apm = createApm(f.deps);
@@ -110,6 +133,34 @@ test("apm server: a subscription pushes its part now, after a write, and stops w
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(inboxPushed.length, 2, "nothing after abort");
   await assert.rejects(apm.watch("evil/repo", "status", () => {}, new AbortController().signal), /not one of/);
+});
+
+test("apm server: a panel whose output only differs in its read time is not parsed again; a changed one is (#656)", async () => {
+  const f = fakes();
+  const apm = createApm(f.deps);
+  const first = await apm.read("acme/widgets", true);
+  f.outputs["engine panel --json"] = panel({ at: iso(-5000) });
+  const same = await apm.read("acme/widgets", true);
+  assert.equal(same.panel, first.panel, "the parsed panel is reused");
+  f.outputs["engine panel --json"] = panel({ at: iso(-9000), queue: 3 });
+  const changed = await apm.read("acme/widgets", true);
+  assert.notEqual(changed.panel, first.panel);
+  assert.equal(changed.panel?.queue, 3);
+});
+
+test("a run's registry record opens the run sheet as a row, for a run the feed does not carry (#656)", () => {
+  const record = { v: 2, run: "old1", role: "verifier", phase: "verify", ref: { issue: 4, pr: 9 }, state: "recorded", attempt: 2, provider: "codex", model: null, startedBy: { kind: "engine" }, backend: { kind: "paseo", agentId: "agent-9" }, times: { admitted: iso(5000), updated: iso(1000) }, result: { status: "pass" }, delivery: { source: "comment" } };
+  const row = rowOfRecord(record);
+  assert.deepEqual([row?.run, row?.agentId, row?.result, row?.delivery?.source], ["old1", "agent-9", { status: "pass", summary: null }, "comment"]);
+  assert.equal(rowOfRecord({ run: 5 }), null);
+});
+
+test("apm server: runsPage reads the next page of the window through engine runs --rows (#656)", async () => {
+  const f = fakes();
+  f.outputs["engine runs --all --since 24h --before f49 --limit 50 --json --rows"] = { runs: [run({ run: "f50" })], more: 3, cursor: "f50" };
+  const page = await createApm(f.deps).runsPage("acme/widgets", "f49");
+  assert.deepEqual([page.runs.map((r) => r.run), page.more, page.cursor], [["f50"], 3, "f50"]);
+  await assert.rejects(createApm(f.deps).runsPage("evil/repo", "f49"), /not one of/);
 });
 
 test("apm server: an unreadable panel is an error the header shows; no checkout means not set up", async () => {
@@ -205,15 +256,188 @@ test("panel view: started by you, the capacity override marker, and only a worki
   assert.deepEqual(["queued", "running", "waiting", "ended", "reported", "published", "lost"].map((state) => canCancel(run({ state }))), [true, true, true, false, false, false, false]);
 });
 
-test("panel view: inbox order, run filters and pills", () => {
+test("panel view: Pass and routine verification leave Needs you and the chip count, with independent decisions preserved", () => {
   const ask = { run: "r1", request: "q1", role: "implementer", provider: "codebuddy", model: null, ref: { issue: 98 }, agentId: "a1", subject: "npm view x", rule: "unclassified", pattern: "npm view *", at: iso(0) };
-  const items = inboxItems({ decisions: [{ id: "d-1", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }], permissions: [ask], noVerdict: [{ pr: 144, issue: null, title: null, since: null }], toApprove: [{ pr: 166, title: "x", head: "a3f9c1e" }] });
-  assert.deepEqual(items.map((i) => i.kind), ["permission", "decision", "noVerdict", "review"]);
+  const p = panel({
+    decisions: [{ id: "d-1", kind: "stalled", question: "q", facts: null, options: [], ref: { pr: 166 }, run: null, at: iso(0), maintainerOnly: false, recommendation: null }],
+    permissions: [ask],
+    noVerdict: [{ pr: 144, issue: null, title: null, since: null, waiting: null, selfClearing: false }],
+    toApprove: [{ pr: 166, title: "x", head: "a3f9c1e" }],
+    mergeQueue: queue([], { holds: [entry({ pr: 155, stage: "held", needsYou: true })] }),
+  });
+  const inbox = inboxSchema.parse({
+    repo: "acme/widgets", error: null, decisions: p.decisions, permissions: p.permissions,
+    noVerdict: p.noVerdict, mergeQueue: p.mergeQueue, toApprove: p.toApprove,
+  });
+  assert.equal("toApprove" in inbox, false);
+  assert.deepEqual(inboxItems(inbox).map((i) => i.key), ["p:r1:q1", "d:d-1", "m:155"]);
+  assert.equal(inboxCount(p), 3);
+});
+
+test("panel view: run filters and pills", () => {
   const runs = [run(), run({ run: "r2", state: "lost" }), run({ run: "r3", state: "recorded" }), run({ run: "r4", state: "lost", routed: { next: "retry" } })];
   assert.deepEqual(filterRuns(runs, "active").map((r) => r.run), ["r1", "r2"]);
   assert.deepEqual(filterRuns(runs, "attention").map((r) => r.run), ["r2"]);
   assert.equal(filterRuns(runs, "all").length, 4);
   assert.deepEqual([runPill("waiting").family, runPill("running").family, runPill("lost").outline, runPill("no_report").word], ["blocked", "working", "statusDanger", "no report"]);
+});
+
+test("panel view: every open decision kind is a Needs-you card; an ask keeps its worker and each option's needsNote (#573)", () => {
+  const d = (id: string, kind: string, extra = {}) => ({ id, kind, question: "q", facts: null, options: [{ id: "reply", label: "Reply", effect: "e", needsNote: true }], ref: { issue: 12, pr: null }, run: null, at: iso(0), maintainerOnly: kind !== "stalled", recommendation: null, ...extra });
+  const decisions = ["ask", "stalled", "implementer-handoff"].map((k, i) => d(`d-${i}`, k, k === "ask" ? { context: { role: "implementer" } } : {}));
+  const parsed = decisions.map((x) => decisionSchema.parse(x));
+  assert.deepEqual(inboxItems({ decisions: parsed, permissions: [] }).map((i) => i.kind), ["decision", "decision", "decision"]);
+  assert.equal(parsed[0].context?.role, "implementer");
+  assert.equal(parsed[0].options[0].needsNote, true);
+  // An older engine's JSON (no context, no needsNote) still parses.
+  assert.doesNotThrow(() => decisionSchema.parse({ ...d("d-9", "ask"), options: [{ id: "a", label: "A", effect: "e" }] }));
+});
+
+test("panel view: routine verification waits belong to the work list regardless of selfClearing", () => {
+  const waiting = "reviewer not started: no reviewer provider available (claude paused (quota: …)); resumes by itself";
+  const nv = (pr: number, selfClearing: boolean) => ({ pr, issue: null, title: null, since: null, waiting, selfClearing });
+  const p = panel({ noVerdict: [nv(1, true), nv(2, false)] });
+  assert.deepEqual(inboxItems(p), []);
+  assert.equal(inboxCount(p), 0);
+  // Old panel data without the field reads as not clearing by itself.
+  assert.equal(panelSchema.shape.noVerdict.parse([{ pr: 3, issue: null, title: null, since: null }])[0].selfClearing, false);
+});
+
+const entry = (over: Partial<MergeEntry> = {}): MergeEntry => ({
+  pr: 7, issue: 70, title: "Fix it", head: "aaaaaaa1111", approvedHead: "aaaaaaa1111", approvedBy: "maint", stage: "next", why: "ready", clears: null, needsYou: false, attempts: null, until: null, ...over,
+});
+const queue = (prs: MergeEntry[], over: Partial<MergeQueue> = {}): MergeQueue => ({ v: 1, at: iso(0), snapshotAt: iso(40_000), paused: null, prs, holds: [], merged: [], ...over });
+
+test("merge queue: a blocked rework needs a card, while normal rework does not", () => {
+  const held = entry({ pr: 9, stage: "held", why: "the verifier needs you", clears: "the maintainer answers the verifier", needsYou: true });
+  const mergeQueue = queue([held, entry({ pr: 10, stage: "waiting", why: "checks pending" })], {
+    holds: [entry({ pr: 11, stage: "waiting", why: "the verifier failed" })],
+  });
+  const base = { decisions: [], permissions: [], noVerdict: [{ pr: 9, issue: 90, title: null, since: null, waiting: null, selfClearing: false }, { pr: 11, issue: null, title: null, since: null, waiting: null, selfClearing: false }], mergeQueue };
+  const items = inboxItems(base);
+  assert.deepEqual(items.map((i) => i.key), ["m:9"]);
+  assert.equal(inboxCount(base), 1);
+  const p = panel({ ...base, toApprove: [{ pr: 12, title: "x", head: "a" }] });
+  const inboxPart = partOf("acme/widgets", "inbox", { checkout: "/src/widgets", panel: p, error: null }, null, NOW) as Inbox;
+  assert.equal(inboxPart.mergeQueue?.prs.length, 2);
+  assert.equal("toApprove" in inboxPart, false);
+  assert.equal(status(p).counts.waits, 1);
+  assert.deepEqual(inboxItems({ ...base, mergeQueue: null }), []);
+});
+
+test("relays: the panel schema keeps them and defaults to none for an older CLI (#499)", () => {
+  const relays = [{ at: iso(60_000), issue: 7, relayedBy: "maintainer:ann", origin: "maintainer", text: "use the shared helper" }];
+  assert.deepEqual(panelSchema.parse(panel({ relays })).relays, relays);
+  const { relays: _drop, ...older } = panel();
+  assert.deepEqual(panelSchema.parse(older).relays, []);
+});
+
+test("queued jobs: the schema keeps them and defaults to none for an older CLI; cards match by issue or PR and word the line (#251)", () => {
+  const queued = [
+    { role: "implementer", phase: "revise", issue: 246, pr: 246, attempt: 1, at: iso(60_000), reasons: ["capacity: 1 of 1 implementer slots busy"], selfClearing: false },
+    { role: "verifier", phase: null, issue: null, pr: 144, attempt: 1, at: iso(1000), reasons: ["claude paused (quota)"], selfClearing: true },
+    { role: "implementer", phase: "implement", issue: 7, pr: null, attempt: 1, at: null, reasons: [], selfClearing: false },
+  ];
+  assert.deepEqual(panelSchema.parse(panel({ queued })).queued, queued);
+  const { queued: _drop, ...older } = panel();
+  assert.deepEqual(panelSchema.parse(older).queued, []);
+  assert.deepEqual(runsFeedSchema.parse({ repo: "acme/widgets", runs: [], error: null }).queued, []);
+  assert.deepEqual(partOf("acme/widgets", "runs", { panel: panel({ queued }), error: null } as never, null, NOW), { repo: "acme/widgets", runs: [run()], runsTotal: 1, runsMore: 0, runsCursor: null, queued, error: null });
+
+  assert.deepEqual(queuedJobsFor(queued, { issue: 246 }).map((j) => j.pr), [246]);
+  assert.deepEqual(queuedJobsFor(queued, { pr: 144 }).map((j) => j.role), ["verifier"]);
+  assert.deepEqual(queuedJobsFor(queued, { issue: 999, pr: 999 }), []);
+  assert.deepEqual(queuedJobsFor(null, { issue: 1 }), []);
+  assert.equal(queuedLine([]), null);
+  assert.deepEqual(queuedLine(queuedJobsFor(queued, { issue: 246 })), { text: "Queued revise · capacity: 1 of 1 implementer slots busy", detail: "Queued revise · capacity: 1 of 1 implementer slots busy" });
+  assert.deepEqual(queuedLine(queuedJobsFor(queued, { pr: 144 })), { text: "Queued verifier · claude paused (quota)", detail: "Queued verifier · claude paused (quota); resumes by itself" });
+  assert.equal(queuedLine(queuedJobsFor(queued, { issue: 7 }))?.text, "Queued implement · waiting for a tick");
+  const two = queuedLine([queued[0], queued[1]]);
+  assert.equal(two?.text, "Queued revise · capacity: 1 of 1 implementer slots busy (+1 more)");
+  assert.equal(two?.detail.split("\n").length, 2);
+});
+
+test("merge queue: the schemas accept every stage, partial and merged, and a panel without the key", () => {
+  const prs = HOLD_STAGES.map((stage, i) => entry({ pr: 100 + i, stage, partial: stage === "unknown" ? true : undefined, attempts: stage === "backing-off" ? 2 : null, until: stage === "backing-off" ? iso(-60_000) : null }));
+  const raw = { ...panel(), mergeQueue: { v: 1, at: iso(0), snapshotAt: null, paused: "GitHub rate limited until 10:05", prs, merged: [{ pr: 5, issue: null, sha: "abc1234", at: iso(120_000) }] } };
+  assert.equal(panelSchema.parse(raw).mergeQueue?.prs.length, HOLD_STAGES.length);
+  assert.deepEqual(panelSchema.parse(raw).mergeQueue?.holds, [], "an older record without holds parses");
+  const withHolds = { ...raw, mergeQueue: { ...raw.mergeQueue, v: 2, prs: [], holds: prs } };
+  assert.equal(panelSchema.parse(withHolds).mergeQueue?.holds.length, HOLD_STAGES.length);
+  const needs = entry({ pr: 12, stage: "waiting", why: "the verifier asked", needsYou: true });
+  assert.deepEqual(inboxItems({ decisions: [], permissions: [], mergeQueue: queue([], { holds: [needs] }) }).map((i) => i.key), ["m:12"], "a hold that needs you is still a card");
+  assert.equal(inboxSchema.parse({ repo: "acme/widgets", decisions: [], permissions: [], noVerdict: [], mergeQueue: raw.mergeQueue, error: null }).mergeQueue?.merged.length, 1);
+  const { mergeQueue: _drop, ...older } = panel();
+  assert.equal(panelSchema.parse(older).mergeQueue, null);
+  assert.equal(inboxSchema.parse({ repo: "acme/widgets", decisions: [], permissions: [], noVerdict: [], error: null }).mergeQueue, null);
+  assert.equal(panelSchema.parse({ ...older, mergeQueue: { snapshotAt: null, prs: [] } }).mergeQueue?.merged.length, 0);
+});
+
+test("merge queue: order, header summary and row line", () => {
+  const prs = [
+    entry({ pr: 3, stage: "backing-off", position: 3, enqueuedAt: iso(300_000), attempts: 2, until: iso(-60_000) }),
+    entry({ pr: 1, stage: "merging", position: 1, enqueuedAt: iso(900_000) }),
+    entry({ pr: 2, stage: "next", position: 2, enqueuedAt: iso(600_000) }),
+  ];
+  const q = queue(prs, { v: 2 });
+  assert.deepEqual(queueOrder(q).map((e) => e.pr), [1, 2, 3]);
+  // No position (a v1 record): the PR number.
+  assert.deepEqual(queueOrder(queue([entry({ pr: 9 }), entry({ pr: 4 })])).map((e) => e.pr), [4, 9]);
+  assert.deepEqual(queueSummary(q), { merging: 1, waiting: 2 });
+  assert.equal(queueSummaryText(queueSummary(q)), "merging #1 · 2 waiting");
+  assert.equal(queueSummaryText(queueSummary(queue([entry({ stage: "next" })]))), "none merging · 1 waiting");
+  assert.equal(queueSummaryText(queueSummary(queue([]))), "none merging · 0 waiting");
+  assert.equal(queueRowLine(q, 1, NOW), "#1 · merging");
+  assert.equal(queueRowLine(q, 2, NOW), "#2 · next");
+  assert.match(queueRowLine(q, 3, NOW) ?? "", /^#3 · backing off · attempt 2 of 5 · until \d\d:\d\d$/);
+  assert.equal(queueRowLine(queue([entry({ pr: 5, stage: "syncing", position: 1, step: { n: 2, of: 3, doing: "waiting for CI on abc1234" } })]), 5, NOW), "#1 · waiting for CI");
+  assert.equal(queueRowLine(q, 99, NOW), null, "a PR not in the queue shows no state");
+  assert.equal(queueRowLine(null, 1, NOW), null);
+});
+
+test("merge queue: hold stages in an old record's prs are not queued; no position is not invented", () => {
+  const q = queue([
+    entry({ pr: 1, stage: "merging" }), entry({ pr: 2, stage: "refused" }), entry({ pr: 3, stage: "awaiting-approval" }),
+    entry({ pr: 4, stage: "stale-approval" }), entry({ pr: 5, stage: "held" }), entry({ pr: 6, stage: "next" }),
+  ]);
+  assert.deepEqual(queueOrder(q).map((e) => e.pr), [1, 5, 6], "only the queue's own stages are listed");
+  assert.deepEqual(queueSummary(q), { merging: 1, waiting: 1 }, "a held or hold-only PR is not waiting to merge");
+  assert.equal(queueRowLine(q, 6, NOW), "next", "no position in the record: the state alone");
+  for (const pr of [2, 3, 4, 5]) assert.equal(queueRowLine(q, pr, NOW), null);
+});
+
+test("merge queue: the schema reads v2 entries and older payloads", () => {
+  const v2 = mergeQueueSchema.parse({ v: 2, snapshotAt: null, prs: [{ ...entry(), position: 1, enqueuedAt: iso(0) }], holds: [], recent: [{ pr: 3, reason: "conflict", at: iso(0) }], merged: [] });
+  assert.equal(v2.prs[0]?.position, 1);
+  const v1 = mergeQueueSchema.parse({ snapshotAt: null, prs: [entry()] });
+  assert.equal(v1.prs[0]?.position, undefined);
+  assert.deepEqual(queueSummary(v1), { merging: null, waiting: 1 });
+});
+
+test("merge queue: the row meta shows head against approved head, a stale approval, attempts out of 5 and partial", () => {
+  assert.equal(mergeMeta(entry(), NOW), "head aaaaaaa · approved aaaaaaa by maint");
+  assert.equal(mergeTitle(entry()), "#7 Fix it");
+  assert.equal(mergeTitle(entry({ title: null })), "#7");
+  assert.equal(mergeStepText(entry({ stage: "syncing", step: { n: 1, of: 3, doing: "syncing with main" } }), NOW), "1/3 syncing with main");
+  assert.equal(mergeStepText(entry({ stage: "next" }), NOW), "next in line");
+  assert.equal(mergeStepText(entry({ stage: "backing-off", until: iso(-(4 * 60_000 - 1000)) }), NOW), "backing off, retry in 4 m");
+  assert.equal(mergeStepText(entry({ stage: "held", why: "a runtime hold" }), NOW), "held: a runtime hold");
+  assert.match(mergeMeta(entry({ approvedHead: "bbbbbbb2222" }), NOW), /approved bbbbbbb by maint \(stale\)/);
+  assert.match(mergeMeta(entry({ approvedHead: null, stage: "awaiting-approval" }), NOW), /not approved/);
+  assert.match(mergeMeta(entry({ stage: "backing-off", attempts: 2, until: iso(-60_000) }), NOW), /attempt 2 of 5 · until \d\d:\d\d/);
+  assert.match(mergeMeta(entry({ stage: "unknown", partial: true }), NOW), /partial/);
+  assert.deepEqual(Object.keys(MERGE_STAGE).sort(), [...MERGE_STAGES].sort());
+});
+
+test("merge queue: the hold card says approved only when the approval covers the current head", () => {
+  const e = entry({ stage: "held", why: "blocked", needsYou: true });
+  assert.equal(holdTitle(e), "PR #7 approved, held: blocked");
+  const stale = entry({ stage: "held", why: "blocked", needsYou: true, approvedHead: "bbbbbbb2222" });
+  assert.equal(holdTitle(stale), "PR #7 held: blocked");
+  assert.match(holdMeta(stale), /approved bbbbbbb \(stale\)/);
+  const none = entry({ stage: "held", why: "blocked", needsYou: true, approvedHead: null, approvedBy: null });
+  assert.equal(holdTitle(none), "PR #7 held: blocked");
+  assert.match(holdMeta(none), /not approved/);
 });
 
 test("panel view: config rows are grouped, badges name their source, values parse and validate by the schema", () => {

@@ -10,7 +10,7 @@
 // or `prepend` (the later layer's items come first, for ordered rules where the first match wins).
 
 export const LAYERS = ["kit", "repo", "profile", "runtime"];
-export const KNOWN_PROVIDERS = ["claude", "codex", "agy", "codebuddy", "opencode", "gemini", "muse"];
+export const KNOWN_PROVIDERS = ["claude", "codex", "agy", "codebuddy", "opencode", "muse"];
 export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer", "setup"];
 export const MODEL_ROLES = ["verifier", "reviewer", "planner", "setup"];
 export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
@@ -19,7 +19,7 @@ export const SCHEDULE_JOBS = ["report", "audit"];
 export const LABEL_GROUPS = ["state", "priority", "size", "mode", "source", "verdict", "area", "custom"];
 export const MANUAL_LABEL = "Manual";
 export const MANUAL_LABEL_DEF = { name: MANUAL_LABEL, group: "mode", color: "5319E7", description: "Maintainer-managed lifecycle; APM engine starts no workers" };
-export const RUNTIME_KINDS = ["override", "pause", "hold", "defer", "rule", "unattended-allow"];
+export const RUNTIME_KINDS = ["override", "pause", "hold", "defer", "rule", "unattended-allow", "drain"];
 // Permission policies and capabilities (the kit's lists and the compiler: workflow/lib/policy.mjs).
 export const RULE_DECISIONS = ["allow", "ask", "deny"];
 export const RULE_ROLES = ["implementer", "setup", "verifier", "reviewer", "planner", "overseer"];
@@ -76,6 +76,8 @@ export const SCHEMA = obj({
   intake: obj({ state: str({ default: "Triage" }), language: str({ default: "" }), guidance: str({ default: "" }) }, { scope: "repo" }),
   nativeStatus: bool({ scope: "repo", default: false }),
   commands: obj({ test: str({ default: "npm test" }), setup: str({ default: "" }), deploy: str({ default: "" }) }, { scope: "repo" }),
+  checks: map(str({ min: 1 }), { scope: "repo", default: {}, keyPattern: "^[a-z][a-z0-9-]*$", doc: "the repository's own checks, name to one plain command (for example typecheck: go vet ./...); the implementer runs them and its policy pre-allows them" }),
+  verification: list(obj({ name: str({ min: 1, pattern: "^[a-z0-9][a-z0-9-]*$" }), paths: list(str({ min: 1 }), { min: 1 }), artifact: str({ min: 1 }), command: str({ min: 1 }) }, { required: ["name", "paths", "artifact", "command"] }), { scope: "repo", default: [], doc: "what a change under some paths must show: a unique name (the PR body's `Verification: <name>` section), the artifact the PR body carries and the one plain command that makes it (for example paths client/** and artifact Before/After screenshots from npm run screenshots); the verifier reads it, the implementer runs the command, and the broker treats it as a test" }),
   designSkills: obj({ primary: str({ default: "" }), secondary: list(str(), { default: [], max: 2 }) }, { scope: "any" }),
   schedule: obj({ jobs: list(oneOf(SCHEDULE_JOBS), { default: [] }), intervalMinutes: int({ default: 10, min: 1 }) }, { scope: "policy" }),
   review: obj(
@@ -114,6 +116,7 @@ export const SCHEMA = obj({
       enabled: bool({ default: false }),
       pausePercent: num({ default: 90, min: 0, exclusiveMin: true, max: 100 }),
       startWorkPercent: union([num({ min: 1, max: 100 }), node("null")], { default: null }),
+      weeklyAskPercent: num({ default: 98, min: 0, exclusiveMin: true, max: 100 }),
       providers: map(obj({ enabled: bool(), pausePercent: num({ min: 0, exclusiveMin: true, max: 100 }) }), { default: {} }),
     },
     { scope: "policy" },
@@ -123,12 +126,13 @@ export const SCHEMA = obj({
   notify: list(str(), { scope: "policy", default: [] }),
   engine: obj({ intervalSeconds: int({ default: 30, min: 5 }) }, { scope: "policy" }),
   verifier: obj({ timeoutMinutes: num({ default: 20, min: 0, exclusiveMin: true }) }, { scope: "policy" }),
-  overseer: obj({ provider: str(), model: str(), effort: oneOf(EFFORT_LEVELS) }, { scope: "policy" }),
+  overseer: obj({ provider: str(), model: str(), effort: oneOf(EFFORT_LEVELS), mode: oneOf(["on", "recommend", "off"], { default: "on", doc: "on: the overseer answers; recommend: it may only recommend; off: no overseer agent is started or briefed and every decision is the maintainer's" }) }, { scope: "policy" }),
   permissions: obj(
     {
       rules: map(list(obj({ match: str({ min: 1 }), decision: oneOf(RULE_DECISIONS) }, { required: ["match", "decision"] }), { prepend: true }), { keys: RULE_ROLES, default: {}, doc: "ordered rules per role, first match wins; a later layer's rules come first and the kit's defaults last (workflow/spec/permissions.md)" }),
       askTimeout: union([str({ pattern: "^\\d+(\\.\\d+)?(s|m|h|d)$" }), node("null")], { default: "5m", doc: "notify once when a permission request has waited this long for the maintainer (30s, 5m, 1h; null = never)" }),
-      askTimeoutFatal: union([str({ pattern: "^\\d+(\\.\\d+)?(s|m|h|d)$" }), node("null")], { default: "60m", doc: "fail a run whose permission request waited this long, so a stalled run does not hold its slot overnight (null = wait for ever)" }),
+      askTimeoutFatal: union([str({ pattern: "^\\d+(\\.\\d+)?(s|m|h|d)$" }), node("null")], { default: "60m", doc: "notify a second time about a permission request that waited this long; the run keeps waiting (null = no second notification)" }),
+      readable: list(str({ min: 1 }), { additive: true, default: [], doc: "absolute directories (or ~/…) every role may read, as it reads its worktree; never written or run from; credential directories stay denied (workflow/spec/permissions.md)" }),
       policies: map(list(oneOf(CAPABILITY_NAMES)), { keys: POLICY_NAMES, default: {}, doc: "replace a role policy's capability list (workflow/spec/permissions.md)" }),
     },
     { scope: "policy" },
@@ -257,6 +261,7 @@ export function validateValue(value, n = SCHEMA, at = []) {
             const s = suggest(k, n.keys);
             errors.push(`${joinKey([...at, k])}: "${k}" is not one of ${n.keys.join(", ")}${s ? ` (did you mean ${s}?)` : ""}`);
           }
+          if (n.keyPattern && !new RegExp(n.keyPattern).test(k)) errors.push(`${joinKey([...at, k])}: the name "${k}" must match ${n.keyPattern}`);
           check(v, n.values, [...at, k]);
         }
       break;
@@ -316,6 +321,26 @@ export function coherence(config) {
         if (parseOnly.has(base(t))) errors.push(`dispatch.roles.${role}: "${t}" is parseOnly and never receives work`);
         else if (Array.isArray(d.providers) && d.providers.length && !inAllowed(t)) errors.push(`dispatch.roles.${role}: "${t}" is not in dispatch.providers (${d.providers.join(", ")})`);
       }
+  // A check becomes a pre-allowed command prefix: it must be one plain command (the pattern of agysettings.mjs commandValueWarnings).
+  if (config?.checks !== undefined && !isObj(config.checks)) errors.push("checks: must be a mapping of name to command");
+  else if (isObj(config?.checks))
+    for (const [name, cmd] of Object.entries(config.checks))
+      if (typeof cmd !== "string" || !cmd.trim()) errors.push(`checks.${name}: must be a non-empty command`);
+      else if (/[&;|`<>()\n]|\$\(/.test(cmd)) errors.push(`checks.${name}: "${cmd}" must be one plain command (no &, ;, |, backticks, redirects, parentheses or $( )`);
+  // A verification command is classified as a test by the broker: one plain command, like a check.
+  if (Array.isArray(config?.verification)) {
+    const seen = new Set();
+    config.verification.forEach((v, i) => {
+      if (typeof v?.name === "string") {
+        if (seen.has(v.name)) errors.push(`verification[${i}].name: "${v.name}" is already used by another entry`);
+        seen.add(v.name);
+      }
+    });
+    config.verification.forEach((v, i) => {
+      const cmd = v?.command;
+      if (typeof cmd === "string" && /[&;|`<>()\n]|\$\(/.test(cmd)) errors.push(`verification[${i}].command: "${cmd}" must be one plain command (no &, ;, |, backticks, redirects, parentheses or $( )`);
+    });
+  }
   const rp = config?.review?.providers;
   if (Array.isArray(rp))
     for (const t of rp) {
@@ -358,7 +383,7 @@ export function toJsonSchema(n = SCHEMA, top = true) {
       out = { type: "object", properties: Object.fromEntries(Object.entries(n.fields).map(([k, f]) => [k, toJsonSchema(f, false)])), ...(n.required ? { required: n.required } : {}) };
       break;
     case "map":
-      out = { type: "object", additionalProperties: toJsonSchema(n.values, false), ...(n.keys ? { propertyNames: { enum: n.keys } } : {}) };
+      out = { type: "object", additionalProperties: toJsonSchema(n.values, false), ...(n.keys ? { propertyNames: { enum: n.keys } } : n.keyPattern ? { propertyNames: { pattern: n.keyPattern } } : {}) };
       break;
     case "union":
       out = { anyOf: n.variants.map((v) => toJsonSchema(v, false)) };
@@ -401,15 +426,23 @@ export const RUNTIME_ENTRY = obj({
   quotaTargets: list(str()),
   hard: bool(),
   stopped: list(STOPPED_RUN),
+  paused: bool(),
+  closing: bool(),
+  state: str(),
   issue: int({ min: 1 }),
   pr: int({ min: 1 }),
   text: str(),
   run: str({ min: 1 }),
   role: str({ min: 1 }),
+  // A stall hold that lifts itself (decide <id> hold --on <signal>): the signal it waits for, the decision that set it
+  // and the stall it retries when it fires.
+  release: obj({ signal: str({ min: 1 }), target: union([int({ min: 1 }), node("null")]), since: str({ min: 1 }) }),
+  decision: str({ min: 1 }),
+  stall: obj({ key: str({ min: 1 }), at: any() }),
 });
 
 // Per-kind required fields, beyond id, kind, at and by.
-export const RUNTIME_REQUIRED = { override: ["key", "value"], pause: [], hold: [], defer: ["issue"], rule: ["text"], "unattended-allow": ["until", "reason"] };
+export const RUNTIME_REQUIRED = { override: ["key", "value"], pause: [], hold: [], defer: ["issue"], rule: ["text"], "unattended-allow": ["until", "reason"], drain: ["provider"] };
 
 export function validateRuntimeEntry(e) {
   const { errors } = validateValue(e, RUNTIME_ENTRY, ["runtime"]);

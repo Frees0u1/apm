@@ -20,9 +20,11 @@
 //   4. archives the agent when the role's policy says so (ARCHIVE), and then removes its outbox folder.
 // The engine then records `published`. Every GitHub write goes through the injected gh layer (github.mjs shape:
 // issueItems, comment, json, gh, list); tests pass a fake.
+import { ignore } from "../../../shared/ignore.mjs";
+import { pausedWork } from "../config/runtime.mjs";
 import { makeGh } from "../github.mjs";
 import { token as appToken } from "../identity.mjs";
-import { extractReport, replaceBlock, reportComment, trustedReport, validateReport } from "../report.mjs";
+import { extractReport, replaceBlock, reportComment, stripReportLinks, trustedReport, validateReport } from "../report.mjs";
 import { repoSlug } from "../state.mjs";
 import { STATES } from "../protocol.mjs";
 import { syncVerdict } from "../verdict.mjs";
@@ -77,7 +79,9 @@ function fileChildren(g, config, parent, number, children, state) {
     if (c.type) {
       try {
         g.gh("api", "-X", "PATCH", `repos/{owner}/{repo}/issues/${made.number}`, "-f", `type=${c.type}`);
-      } catch {} // a repository without issue types
+      } catch (e) {
+        ignore("a repository without issue types", e);
+      }
     }
     if (!/^#{1,6} Children\s*$/m.test(body)) body += "\n\n## Children\n";
     body += `\n- [ ] #${made.number} ${c.title} <!-- apm:child ${c.key} -->`;
@@ -115,7 +119,8 @@ export const archiveAfterPublish = (role, status) => (ARCHIVE[role] === "always"
 // ```apm-plan block is kept whole when the details are trimmed.
 export function commentBody(text, report) {
   const isPlan = report.role === "planner" && report.status === "planned";
-  const body = isPlan ? withPlanMarker(reportComment(replaceBlock(String(text).replace(/^\s*<!-- apm:plan -->[ \t]*\n/, ""), report))) : reportComment(replaceBlock(text, report));
+  const clean = stripReportLinks(report);
+  const body = isPlan ? withPlanMarker(reportComment(replaceBlock(String(text).replace(/^\s*<!-- apm:plan -->[ \t]*\n/, ""), clean))) : reportComment(replaceBlock(text, clean));
   if (body.length <= COMMENT_MAX) return body;
   let i = body.lastIndexOf("```apm-report");
   const plan = isPlan ? body.lastIndexOf("```" + PLAN_FENCE) : -1;
@@ -135,9 +140,18 @@ export async function botGh(config, root = config.root, { token = appToken, make
   return make(root, { env: { ...env, GH_TOKEN: await token(repoSlug(root)) } });
 }
 
+// The html_url in what `gh api -X POST .../comments` printed; null when it printed something else.
+function commentUrl(out) {
+  try {
+    return JSON.parse(out)?.html_url ?? null;
+  } catch {
+    return null;
+  }
+}
+
 // publisher({ config, gh, backends }) -> async (run) -> { published: true, target, comment, verdict, archived }.
 // gh: the gh layer, or an async function returning it (resolved once, on the first report).
-export function makePublisher({ config, gh, backends = {} }) {
+export function makePublisher({ config, gh, backends = {}, store = null }) {
   let ghP = null;
   const ghOf = () => (ghP ??= Promise.resolve(typeof gh === "function" ? gh() : gh));
   return async function publish(run) {
@@ -147,14 +161,15 @@ export function makePublisher({ config, gh, backends = {} }) {
     const body = commentBody(run.delivery?.text || "", { ...report, run: run.run });
     const strict = extractReport(body);
     if (strict.errors.length) throw new Error(`run ${run.run}: the comment would not parse: ${strict.errors.join("; ")}`);
-    const planned = run.role === "planner" && report.status === "planned" ? extractPlan(body, planOptions(config)) : null;
+    const planned = run.role === "planner" && report.status === "planned" ? extractPlan(body, planOptions(config, { issueType: run.issueType })) : null;
     if (planned && !planned.plan) throw new Error(`run ${run.run}: invalid plan: ${planned.errors.join("; ")}`);
     const target = targetOf(run);
     const out = { published: true, target, comment: null, verdict: null, archived: false };
     if (target) {
       const g = await ghOf();
-      const posted = g.issueItems(target).some((i) => trustedReport(i, config) && extractReport(i.body, { lenient: true }).report?.run === run.run);
-      if (!posted) g.comment(target, body);
+      const posted = g.issueItems(target).find((i) => trustedReport(i, config) && extractReport(i.body, { lenient: true }).report?.run === run.run);
+      // The link a stalled card points at: the comment already there, or the one just posted.
+      out.commentUrl = posted ? posted.url ?? null : commentUrl(g.comment(target, body));
       out.comment = posted ? "already posted" : "posted";
       const issue = run.ref?.issue ?? report.issue;
       if (planned && issue) {
@@ -165,8 +180,9 @@ export function makePublisher({ config, gh, backends = {} }) {
             g.setState(issue, sizesOf(config), label);
             out.size = label;
           }
-          if (i?.state === "open" && (i.labels || []).some((l) => (l.name ?? l) === "Blocked")) {
-            g.setState(issue, STATES, "PendingPick");
+          // A paused issue stays Blocked until `work resume` (work.mjs).
+          if (i?.state === "open" && (i.labels || []).some((l) => (l.name ?? l) === "Blocked") && !pausedWork(store).some((p) => p.issue === issue)) {
+            g.setState(issue, STATES, "PendingPick"); // lifecycle: planner-unblock
             out.state = "PendingPick";
           }
           if (i?.state === "open" && isSplit(planned.plan, config)) {
@@ -181,7 +197,10 @@ export function makePublisher({ config, gh, backends = {} }) {
         try {
           const i = g.json("api", `repos/{owner}/{repo}/issues/${issue}`);
           if (i?.state === "open" && !(i.labels || []).some((l) => (l.name ?? l) === "Blocked")) {
-            g.setState(issue, STATES, "Blocked");
+            // The state it had before: answering the report's ask card restores it (asks.mjs).
+            out.priorState = STATES.find((s) => labelsOf(i).includes(s)) ?? null;
+            out.engineBlocked = true;
+            g.setState(issue, STATES, "Blocked"); // lifecycle: report-block
             out.state = "Blocked";
             // Mark the Blocked period the engine opened, so the audit's quota restore can tell it from a
             // maintainer's block and does not treat its own marker as a reason to keep the label.

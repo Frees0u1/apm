@@ -1,0 +1,122 @@
+// The provider registry (workflow/lib/providers/): identity facts defined once, read through providerFor.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { KNOWN_PROVIDERS } from "../shared/config-schema.mjs";
+import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
+import { alignMode } from "../workflow/lib/engine/recovery.mjs";
+import { paseoProviderId } from "../workflow/lib/engine/models.mjs";
+import { paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
+import { COMPILED_PROVIDERS } from "../workflow/lib/policy.mjs";
+import { applyPermissionMode, PROVIDERS, settingsFiles } from "../workflow/lib/providers.mjs";
+import { pathEnvFile } from "../workflow/lib/identity.mjs";
+import { acceptsOutputSchema, BYPASS_MODES, capabilityGaps, PROFILE_PROVIDERS, PROVIDER_IDS, paseoModeAlias, providerFor, WORKTREE_SETTINGS } from "../workflow/lib/providers/index.mjs";
+import { policiesCheck, providerCapabilitiesCheck } from "../workflow/lib/preflight.mjs";
+import { supportsLocalPermissions } from "../workflow/lib/permissions.mjs";
+
+const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
+const baseConfig = { ...parseConfig(template.replace("[octocat]", "[alice]")).config, root: "/r" };
+const withProviders = (providers) => ({ ...baseConfig, dispatch: { ...baseConfig.dispatch, provider: providers[0], providers, roles: {} }, review: { ...baseConfig.review, providers: [] } });
+
+test("registry: the provider ids agree with the config schema, and an unknown provider has no adapter", () => {
+  assert.deepEqual(PROVIDER_IDS, KNOWN_PROVIDERS);
+  for (const id of PROVIDER_IDS) assert.equal(providerFor(id).id, id);
+  assert.equal(providerFor("my-custom-agent"), null);
+  assert.equal(paseoProviderId("my-custom-agent"), "my-custom-agent", "a profile-only provider keeps its own id as the Paseo id");
+});
+
+test("registry: Paseo ids, mode words and local profiles match the values the callers had before", () => {
+  assert.deepEqual(Object.fromEntries(PROVIDER_IDS.map((id) => [id, paseoProviderId(id)])), { claude: "claude", codex: "codex", agy: "antigravity", codebuddy: "codebuddy-code", opencode: "opencode", muse: "muse" });
+  assert.deepEqual(Object.fromEntries(PROVIDER_IDS.map((id) => [id, providerFor(id).modes.cli ?? null])), {
+    claude: { "accept-edits": "acceptEdits", auto: "auto", plan: "plan" },
+    codex: null,
+    agy: { "accept-edits": "accept-edits", auto: "auto", plan: "plan" },
+    codebuddy: { "accept-edits": "acceptEdits", auto: "auto", plan: "plan" },
+    opencode: null,
+    muse: null,
+  });
+  assert.equal(paseoModeAlias("opencode", "accept-edits"), "build");
+  assert.equal(paseoModeAlias("muse", "accept-edits"), "promptUnmatched");
+  assert.equal(paseoModeAlias("muse", "plan"), "denyUnmatched");
+  assert.equal(paseoModeAlias("claude", "accept-edits"), null);
+  assert.deepEqual(WORKTREE_SETTINGS, [".claude/settings.local.json", ".codex/rules/**", ".codebuddy/settings.local.json"]);
+  assert.deepEqual([...PROFILE_PROVIDERS].sort(), ["agy", "claude", "codebuddy", "codex", "muse"]);
+  assert.deepEqual([...COMPILED_PROVIDERS].sort(), ["agy", "claude", "codebuddy", "codex", "muse"]);
+  assert.deepEqual(settingsFiles("claude", "/r", "/h"), ["/h/.claude/settings.json", "/r/.claude/settings.json", "/r/.claude/settings.local.json"]);
+});
+
+test("registry: the command tables read the CLI mode mapping from the adapter", () => {
+  assert.deepEqual(applyPermissionMode(PROVIDERS.claude.command, PROVIDERS.claude, "auto").slice(-2), ["--permission-mode", "auto"]);
+  assert.deepEqual(applyPermissionMode(PROVIDERS.agy.command, PROVIDERS.agy, "plan").slice(-2), ["--mode", "plan"]);
+  assert.equal(PROVIDERS.muse.permissionModes, undefined);
+  assert.equal(supportsLocalPermissions(["agy", "-p", "x"], "agy"), false, "agy has no local-profile binary");
+  assert.equal(supportsLocalPermissions(["my-agent"], "my-agent"), false, "a provider without an adapter has no local profile");
+});
+
+test("registry: the bypass modes are the union of every adapter's", () => {
+  assert.deepEqual([...BYPASS_MODES].sort(), ["allowAll", "bypassPermissions", "danger-full-access", "full-access", "fullAccess"]);
+  for (const id of PROVIDER_IDS) for (const m of providerFor(id).modes.bypass) assert.ok(BYPASS_MODES.has(m));
+});
+
+// The bypass union changes three callers: tick records muse allowAll, create refuses muse's allowAll, recovery never restores fullAccess.
+test("bypass union: paseo create refuses muse allowAll, which only recovery's list named before", async () => {
+  const api = {
+    providers: {
+      listModels: async () => ({ models: [{ id: "muse-spark-1.3", isDefault: true }] }),
+      listModes: async () => ({ modes: [{ id: "allowAll", isDefault: true }, { id: "promptUnmatched" }] }),
+    },
+    agents: { create: async () => ({ id: "a", cwd: "/w", workspaceId: "w" }), list: async () => ({ entries: [], pageInfo: {} }) },
+    workspaces: { ref: () => ({ refresh: async () => null }) },
+  };
+  const b = paseoBackend(api);
+  const base = { provider: "muse", prompt: "x", title: "t", labels: {}, metadata: {}, cwd: "/w" };
+  await assert.rejects(b.create({ ...base, mode: "plan" }), /bypass permission mode/, "an unmapped mode falls to the default, allowAll");
+  const defaultOnly = paseoBackend({ ...api, providers: { ...api.providers, listModes: async () => ({ modes: [{ id: "allowAll", isDefault: true }] }) } });
+  await assert.rejects(defaultOnly.create({ ...base, mode: "auto" }), /default bypass permission mode "allowAll"/);
+});
+
+test("bypass union: recovery does not align a run to fullAccess, which its own list missed", async () => {
+  const switched = [];
+  const backend = (id) => ({ sessionModeId: async () => id, setMode: async (_h, m) => (switched.push(m), { modeId: m }) });
+  const engine = { dir: os.tmpdir(), now: () => 0 };
+  const run = { run: "r1", provider: "codex", permission: { mode: "x" }, backend: { agentId: "a" } };
+  assert.equal(await alignMode(engine, backend("fullAccess"), run), null);
+  assert.deepEqual(switched, []);
+});
+
+test("capabilities: a provider with no compiler is named broker-only, in doctor's check and the preflight policies detail", () => {
+  assert.deepEqual(capabilityGaps("claude"), {});
+  assert.deepEqual(capabilityGaps("opencode"), { rules: "broker-only", paths: "broker-only", sandbox: "broker-only", engineRules: "broker-only" });
+  assert.deepEqual(capabilityGaps("agy"), { askChannel: "none", engineRules: "broker-only" });
+  assert.deepEqual(capabilityGaps("muse"), { paths: "broker-only", engineRules: "broker-only" });
+  assert.deepEqual(capabilityGaps("codex"), { paths: "broker-only", projectRules: "broker-only" });
+  assert.deepEqual(capabilityGaps("my-custom-agent"), {});
+
+  const clean = providerCapabilitiesCheck(withProviders(["claude"]));
+  assert.deepEqual([clean.id, clean.ok], ["provider.capabilities", true]);
+
+  const gaps = providerCapabilitiesCheck(withProviders(["claude", "opencode", "agy", "my-custom-agent"]));
+  assert.deepEqual([gaps.ok, gaps.level], [false, "warn"]);
+  assert.match(gaps.detail, /opencode: rules broker-only, paths broker-only, sandbox broker-only, engineRules broker-only \(no compiled profile\)/);
+  assert.match(gaps.detail, /agy: askChannel none, engineRules broker-only/);
+  assert.match(gaps.detail, /my-custom-agent: not a built-in provider/);
+  assert.doesNotMatch(gaps.detail, /claude:/);
+
+  const policies = policiesCheck(withProviders(["claude", "opencode"]), "/r", "/h");
+  assert.match(policies.detail, /every role compiles for claude; no compiler, broker-only: opencode/);
+});
+
+test("adapter facts replace the provider-name branches", () => {
+  assert.equal(acceptsOutputSchema("codex"), true);
+  for (const id of ["claude", "antigravity", "codebuddy-code", "muse", "unknown"]) assert.equal(acceptsOutputSchema(id), false);
+  const quota = providerFor("agy").quota;
+  assert.equal(quota.pooled, true);
+  assert.equal(quota.pool(quota.banner.exec("Third-party quota reached. Please upgrade your subscription to increase your limits.")[0]), "agy:claude-gpt");
+  assert.equal(providerFor("claude").quota, undefined);
+  assert.equal(pathEnvFile("claude"), ".claude/settings.local.json");
+  for (const id of ["codebuddy", "agy", "codex", "nope", undefined]) assert.equal(pathEnvFile(id), null);
+  assert.equal(providerFor("claude").keepsModelFrontmatter, true);
+  assert.equal(providerFor("codex").keepsModelFrontmatter, undefined);
+});

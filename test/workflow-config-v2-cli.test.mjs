@@ -97,7 +97,7 @@ test("cli v2: profile new --from a template copies it once; use, set, diff again
   const schema = JSON.parse(ok(cli(root, "config", "schema")));
   assert.equal(schema.$schema, "https://json-schema.org/draft/2020-12/schema");
   assert.equal(schema.properties.postMerge, undefined);
-  assert.deepEqual(Object.keys(schema.properties.permissions.properties), ["rules", "askTimeout", "askTimeoutFatal", "policies"]);
+  assert.deepEqual(Object.keys(schema.properties.permissions.properties), ["rules", "askTimeout", "askTimeoutFatal", "readable", "policies"]);
 });
 
 test("cli v2: every template makes a valid profile, and codebuddy-only routes no role to another provider (A8)", () => {
@@ -171,7 +171,8 @@ test("cli v2: pause stops admission, resume lifts it; hold, defer, rules, runtim
   ok(cli(root, "profile", "use", "frugal"));
   assert.equal(JSON.parse(ok(cli(root, "permissions", "ls", "--json"))).length, 1);
   assert.match(ok(cli(root, "permissions", "revoke", grants[0].id)), /revoked/);
-  const events = fs.readFileSync(path.join(HOMES.XDG_STATE_HOME, "apm", "acme-runtime", "events.jsonl"), "utf8");
+  const eventsDir = path.join(HOMES.XDG_STATE_HOME, "apm", "acme-runtime", "events");
+  const events = fs.readdirSync(eventsDir).map((f) => fs.readFileSync(path.join(eventsDir, f), "utf8")).join("");
   assert.match(events, /"type":"runtime.add"/);
   assert.match(events, /"type":"grant.revoke"/);
   assert.match(events, /"type":"profile.use"/);
@@ -217,4 +218,26 @@ test("cli v2: a broken runtime.json leaves the config readable without its overr
   assert.match(r.stderr, /Nothing was changed/);
   assert.equal(fs.readFileSync(path.join(HOMES.APM_CONFIG_HOME, "repos", "acme", "brokenruntime", "runtime.json"), "utf8"), "{broken");
 
+});
+
+test("cli v2: profile use turns off the providers it drops; --drain and profile drain --yes let one finish its remaining work", () => {
+  const root = repo("drain");
+  ok(cli(root, "profile", "new", "codex-only", "--from", "repo:codebuddy-only"));
+  ok(cli(root, "profile", "edit", "codex-only", "--changes", JSON.stringify({ "dispatch.provider": "codex", "dispatch.providers": ["codex"], "review.providers": ["codex"] })));
+  ok(cli(root, "profile", "new", "claude-only", "--from", "repo:claude-only"));
+  ok(cli(root, "profile", "use", "codex-only"));
+  assert.match(ok(cli(root, "profile", "use", "claude-only")), /codex turned off: its remaining work waits/);
+  const store = storeFor(root);
+  assert.equal(runtimeGates(store).draining.size, 0, "off by default");
+  assert.match(ok(cli(root, "profile", "drain", "codex")), /codex only finishes its remaining work[\s\S]*--yes to confirm/);
+  assert.equal(runtimeGates(storeFor(root)).draining.size, 0, "the first step only says what it would do");
+  assert.match(ok(cli(root, "profile", "drain", "codex", "--yes")), /codex only finishes its remaining work/);
+  assert.deepEqual([...runtimeGates(storeFor(root)).draining], ["codex"]);
+  assert.match(ok(cli(root, "profile", "drain", "claude", "--yes")), /claude is in the active profile/);
+  // Switching to a profile that uses codex again ends its drain; --drain on the way out starts one.
+  ok(cli(root, "profile", "use", "codex-only"));
+  assert.equal(runtimeGates(storeFor(root)).draining.size, 0);
+  assert.match(ok(cli(root, "profile", "use", "claude-only", "--drain")), /codex finishes the remaining work and takes no new work/);
+  assert.deepEqual([...runtimeGates(storeFor(root)).draining], ["codex"]);
+  assert.match(ok(cli(root, "runtime")), /codex draining/);
 });

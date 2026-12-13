@@ -10,17 +10,18 @@
 //      again, the engine removes its own quota pause. A pause the maintainer wrote is never touched.
 // Admission reads the same cache (providerStatus): a provider over the threshold, or over `quota.startWorkPercent` for
 // new work, is skipped for the next one in the role's list. A report older than USAGE_MAX_AGE_MS, a provider Paseo
-// has no usage source for (CodeBuddy, OpenCode, Gemini CLI), or a failed fetch (status error, or no measured window) counts as unknown:
+// has no usage source for (CodeBuddy, OpenCode), or a failed fetch (status error, or no measured window) counts as unknown:
 // available, and never clears a quota pause.
-import path from "node:path";
+import { ignore } from "../../../shared/ignore.mjs";
 import { parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
 import { DISPATCH_ROLES } from "../protocol.mjs";
 import { requeueStoppedRuns } from "./control.mjs";
-import { PASEO_PROVIDER } from "./models.mjs";
+import { paseoProviderId } from "./models.mjs";
 import { listRuns } from "./runs.mjs";
-import { appendEvent, readJson, writeJson } from "./store.mjs";
+import { allDecisions, requestDecision } from "./decisions.mjs";
+import { engineState, stateOf } from "./state/index.mjs";
 
-export const USAGE = "usage.json";
+
 export const USAGE_MAX_AGE_MS = 60 * 60_000;
 export const QUOTA_REASON = "quota:";
 
@@ -52,15 +53,16 @@ export function normalizeUsage(payload, now = Date.now()) {
   return { v: 1, at: new Date(now).toISOString(), providers };
 }
 
-export const readUsage = (dir) => readJson(path.join(dir, USAGE), null);
-export const writeUsage = (dir, usage) => writeJson(path.join(dir, USAGE), usage);
+// `dir`: the state directory or a state.
+export const readUsage = (dir) => stateOf(dir).doc("usage").get();
+export const writeUsage = (dir, usage) => stateOf(dir).doc("usage").set(usage);
 
 // The windows that apply to one APM target ("claude", "agy:gemini"): its Paseo provider's, narrowed for a pool with a
 // quotaGroup to the windows naming it. null when unknown (no report, no source, a failed fetch, no measured window, or
 // too old).
 export function usageFor(config, usage, target, now = Date.now()) {
   const base = parseTarget(target).provider;
-  const u = usage?.providers?.[PASEO_PROVIDER[base] ?? base];
+  const u = usage?.providers?.[paseoProviderId(base)];
   if (!u || u.status === "unavailable" || u.status === "error") return null;
   const at = Date.parse(u.fetchedAt || usage.at);
   if (!(now - at < USAGE_MAX_AGE_MS)) return null;
@@ -70,7 +72,9 @@ export function usageFor(config, usage, target, now = Date.now()) {
   let group = null;
   try {
     group = resolveProvider(config, target).quotaGroup ?? null;
-  } catch {}
+  } catch (e) {
+    ignore("an unknown provider has no quota group: all measured windows apply", e);
+  }
   if (group) {
     const words = String(group).toLowerCase().split("-");
     const mine = windows.filter((w) => words.some((g) => `${w.id} ${w.label}`.toLowerCase().includes(g)));
@@ -79,13 +83,18 @@ export function usageFor(config, usage, target, now = Date.now()) {
   return { windows, fetchedAt: u.fetchedAt || usage.at, error: u.error };
 }
 
-// { over, used, pct, resetsAt, detail } for a target against a threshold (percent used).
+// A weekly window (Paseo labels it "Weekly", "7d" or seven_day). It never pauses a provider or holds back new work;
+// only the session windows do. At quota.weeklyAskPercent it opens a maintainer decision instead (weeklyQuotaAsks).
+export const isLongWindow = (w) => /week|\b7d\b|seven.?day/i.test(`${w.id} ${w.label}`);
+
+// { over, used, pct, resetsAt, detail } for a target against a threshold (percent used), over its session windows;
+// detail still names every window.
 export function quotaCheck(config, usage, target, pct, now = Date.now()) {
   const u = usageFor(config, usage, target, now);
   if (!u) return { over: false, used: null, pct, resetsAt: null, detail: "usage unknown" };
-  const over = u.windows.filter((w) => w.usedPct >= pct);
+  const over = u.windows.filter((w) => !isLongWindow(w) && w.usedPct >= pct);
   const shown = u.windows.map((w) => `${w.label} ${Math.round(w.usedPct)}%`).join(", ") || "no windows";
-  if (!over.length) return { over: false, used: Math.max(0, ...u.windows.map((w) => w.usedPct)), pct, resetsAt: null, detail: shown };
+  if (!over.length) return { over: false, used: Math.max(0, ...u.windows.filter((w) => !isLongWindow(w)).map((w) => w.usedPct)), pct, resetsAt: null, detail: shown };
   const resets = over.map((w) => Date.parse(w.resetsAt)).filter(Number.isFinite);
   const resetsAt = resets.length === over.length ? Math.max(...resets) : null;
   return { over: true, used: Math.max(...over.map((w) => w.usedPct)), pct, resetsAt, detail: `${over.map((w) => `${w.label} ${Math.round(w.usedPct)}%`).join(", ")} >= ${pct}%${resetsAt ? `, resets ${iso(resetsAt)}` : ""}` };
@@ -142,8 +151,8 @@ export function syncManualQuotaPauses(engine, usage, now = engine.now?.() ?? Dat
   const entries = engine.store.runtime({ kind: "pause" });
   const manual = entries.filter((e) => e.by !== "engine" && e.autoResumeOnQuota === true);
   if (!manual.length) return [];
-  const rejections = readJson(path.join(engine.dir, "quota-rejections.json"), {});
-  const suspendedPools = new Set(listRuns(engine.dir, { state: "suspended" }).map((r) => r.suspension?.pool).filter(Boolean));
+  const rejections = engineState(engine).doc("quota-rejections").get({});
+  const suspendedPools = new Set(listRuns(engineState(engine), { state: "suspended" }).map((r) => r.suspension?.pool).filter(Boolean));
   const engineQuotaPools = new Set(entries.filter((e) => e.by === "engine" && String(e.reason || "").startsWith(QUOTA_REASON)).map((e) => e.provider).filter(Boolean));
   const activeRejected = new Set(Object.entries(rejections).filter(([, v]) => v?.retryAt > now).map(([k]) => k));
   const overInUsage = new Set();
@@ -170,9 +179,9 @@ export function syncManualQuotaPauses(engine, usage, now = engine.now?.() ?? Dat
     });
     if (!allRecovered) continue;
     engine.store.removeRuntime((x) => x.id === entry.id, { by: "engine", reason: "quota recovered" });
-    appendEvent(engine.dir, { kind: "engine.auto_resume", pauseId: entry.id, quotaTargets: nextTargets }, now);
+    engineState(engine).events.append({ kind: "engine.auto_resume", pauseId: entry.id, quotaTargets: nextTargets }, now);
     if (Array.isArray(entry.stopped) && entry.stopped.length) {
-      requeueStoppedRuns(engine.dir, entry.stopped, { by: "engine", now });
+      requeueStoppedRuns(engine.dir, entry.stopped, { state: engine.state, by: "engine", now });
     }
     out.push({ pauseId: entry.id, quotaTargets: nextTargets });
   }
@@ -186,12 +195,43 @@ export async function refreshQuota(engine) {
   const now = engine.now();
   const backend = Object.values(engine.backends || {}).find((b) => typeof b.usage === "function");
   const report = backend ? await backend.usage() : null;
-  const usage = report ? normalizeUsage(report, now) : readUsage(engine.dir);
-  if (report) writeUsage(engine.dir, usage);
+  const usage = report ? normalizeUsage(report, now) : readUsage(engineState(engine));
+  if (report) writeUsage(engineState(engine), usage);
   const pauses = usage ? syncQuotaPauses(engine.config, engine.store, usage, now) : [];
   const autoResumed = syncManualQuotaPauses(engine, usage, now);
+  const asks = usage && !engine.dryRun ? weeklyQuotaAsks(engine, usage, now) : [];
   if (!report && !autoResumed.length) return null;
-  return { providers: usage ? Object.keys(usage.providers) : [], pauses, ...(autoResumed.length ? { autoResumed } : {}) };
+  return { providers: usage ? Object.keys(usage.providers) : [], pauses, ...(autoResumed.length ? { autoResumed } : {}), ...(asks.length ? { asks } : {}) };
+}
+
+// A guarded provider whose weekly window reached quota.weeklyAskPercent (default 98): one maintainer decision per
+// provider and reset, `pause` (until the reset) or `continue`. Asked once: an answered one is not asked again before
+// the reset. Returns [{ provider, decision }] for the decisions it opened.
+export function weeklyQuotaAsks(engine, usage, now = Date.now()) {
+  const pct = engine.config.quota?.weeklyAskPercent ?? 98;
+  const out = [];
+  for (const target of profileProviders(engine.config)) {
+    if (!quotaSettingsFor(engine.config, target).enabled) continue;
+    const over = (usageFor(engine.config, usage, target, now)?.windows || []).filter((w) => isLongWindow(w) && w.usedPct >= pct);
+    if (!over.length) continue;
+    const resets = over.map((w) => Date.parse(w.resetsAt)).filter(Number.isFinite);
+    const until = resets.length === over.length ? iso(Math.max(...resets)) : null;
+    const key = `quota:${target}@${until ?? "no-reset"}`;
+    if (allDecisions(engineState(engine)).some((d) => d.key === key)) continue;
+    const shown = over.map((w) => `${w.label} ${Math.round(w.usedPct)}%`).join(", ");
+    const { created, decision } = requestDecision(engineState(engine), {
+      kind: "quota", key, target: `provider-${target}`, ref: null, maintainerOnly: true, notifyOverseer: false,
+      question: `${target} is at ${shown} of its weekly quota${until ? `, reset ${until}` : ""}. Pause it until the reset?`,
+      facts: { quota: shown },
+      options: [
+        { id: "pause", label: `Pause ${target}`, effect: `${target} starts no new runs until ${until ?? "you resume it"}; running work finishes`, maintainerOnly: true },
+        { id: "continue", label: "Keep using it", effect: `nothing changes; asked again only after the weekly reset`, maintainerOnly: true },
+      ],
+      context: { provider: target, until },
+    }, now);
+    if (created) out.push({ provider: target, decision: decision.id });
+  }
+  return out;
 }
 
 // One line per provider of the profile, for `apm-flow quota` and `overseer start`.

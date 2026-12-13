@@ -10,6 +10,13 @@ export const CLI_COMMANDS = COMMANDS;
 const PORTABLE_KEYS = ["name", "description", "license", "compatibility", "metadata", "allowed-tools"];
 const NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const MAX_LINES = 500;
+// Ratchet: lines of every SKILL.md plus every agent file. A new line needs a reason no check can do its job; lower the pin in the change that shrinks the text, never raise it.
+export const TOTAL_LINES_LIMIT = 565;
+// Shipped skills and agents run in every repository: they must not name this repository's own paths or commands.
+export const REPO_ONLY = [
+  { re: /(?<![\w./-])client\/[\w.-]*/g, label: "path" },
+  { re: /\bnpm run screenshots\b/g, label: "command" },
+];
 
 // kind: "skill" (SKILL.md in a folder named like the skill) or "agent" (agents/<name>.md).
 export function lintText(text, { kind, dirName, exists = () => true, commands = [] }) {
@@ -41,16 +48,22 @@ export function lintText(text, { kind, dirName, exists = () => true, commands = 
   }
   const used = new Set([...body.matchAll(/\bapm-flow ([a-z][a-z-]*)/g)].map((m) => m[1]));
   for (const c of used) if (commands.length && !commands.includes(c)) problems.push(`mentions unknown command: apm-flow ${c}`);
+  for (const { re, label } of REPO_ONLY) for (const m of body.matchAll(re)) problems.push(`names an APM-repository ${label}: ${m[0].trim()}; repository rules belong in the config (checks, verification)`);
+  // The engine owns the Blocked label (it sets it from a needs-user report and opens an ask card): the implementer's skill never sets it.
+  if (kind === "skill" && dirName === "apm-work-issue" && /issue-state\s+\S+\s+Blocked/.test(body)) problems.push("sets Blocked itself (apm-flow issue-state <n> Blocked): the engine owns the label; hand back needs-user");
   return problems;
 }
 
 // Lints every skill folder and agent file; returns ["path: problem"].
-export function lintAll(skillsDir, agentsDir, commands) {
+export function lintAll(skillsDir, agentsDir, commands, limit = TOTAL_LINES_LIMIT) {
   const out = [];
+  let total = 0;
   const lintFile = (file, kind, dirName) => {
     const base = path.dirname(file);
     const exists = (rel) => fs.existsSync(path.resolve(base, rel));
-    for (const p of lintText(fs.readFileSync(file, "utf8"), { kind, dirName, exists, commands })) out.push(`${path.relative(path.dirname(skillsDir), file)}: ${p}`);
+    const text = fs.readFileSync(file, "utf8");
+    total += text.split("\n").length;
+    for (const p of lintText(text, { kind, dirName, exists, commands })) out.push(`${path.relative(path.dirname(skillsDir), file)}: ${p}`);
   };
   for (const d of fs.readdirSync(skillsDir)) {
     const file = path.join(skillsDir, d, "SKILL.md");
@@ -63,5 +76,6 @@ export function lintAll(skillsDir, agentsDir, commands) {
     if (fs.existsSync(scripts)) for (const s of fs.readdirSync(scripts)) if (!(fs.statSync(path.join(scripts, s)).mode & 0o111)) out.push(`skills/${d}/scripts/${s}: not executable`);
   }
   if (fs.existsSync(agentsDir)) for (const f of fs.readdirSync(agentsDir).filter((f) => f.endsWith(".md"))) lintFile(path.join(agentsDir, f), "agent", f.replace(/\.md$/, ""));
+  if (total > limit) out.push(`skills and agents total ${total} lines; the pinned limit is ${limit} (TOTAL_LINES_LIMIT in workflow/lib/lint.mjs). Cut lines instead of raising it: a rule a check enforces, or one already said elsewhere, does not belong in a skill`);
   return out;
 }

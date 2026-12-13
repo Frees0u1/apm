@@ -8,16 +8,19 @@ import test from "node:test";
 import { placeholderValues } from "../workflow/lib/agysettings.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { compile } from "../workflow/lib/policy.mjs";
+import { unattendedAllow } from "../workflow/lib/config/commands.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
-import { briefOverseer, overseerBrief, overseerChoice } from "../workflow/lib/engine/overseer.mjs";
-import { formatQuota, normalizeUsage, readUsage, syncManualQuotaPauses, syncQuotaPauses, usageFor, usageProviderStatus } from "../workflow/lib/engine/quota.mjs";
-import { pendingSignals } from "../workflow/lib/engine/signals.mjs";
+import { briefOverseer, brokerOverseer, overseerBrief, overseerChoice } from "../workflow/lib/engine/overseer.mjs";
+import { formatQuota, normalizeUsage, readUsage, syncManualQuotaPauses, syncQuotaPauses, usageFor, usageProviderStatus, weeklyQuotaAsks } from "../workflow/lib/engine/quota.mjs";
+import { applyDecision } from "../workflow/lib/engine/stalled.mjs";
+import { allSignals, pendingSignals, permissionKey } from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
-import { claimOverseer, readOverseer } from "../workflow/lib/overseer.mjs";
+import { claimOverseer, editOverseer, readOverseer } from "../workflow/lib/overseer.mjs";
+import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -39,7 +42,7 @@ function setup(t, { quota = {}, issues = [] } = {}) {
   const snapshot = { v: 1, repo: "acme/widgets", at: new Date(clock).toISOString(), defaultBranch: "main", issues, prs: [] };
   writeSnapshot(dir, snapshot);
   const engine = {
-    dir, config, store, repo: "acme/widgets", now: () => clock, backends: { memory: mem },
+    dir, state: filesState(dir), config, store, repo: "acme/widgets", now: () => clock, backends: { memory: mem },
     launcher: { backend: "memory", build: (job) => ({ prompt: `work on ${job.issue}`, cwd: "/tmp/wt", title: "Fix it" }) },
     github: { refresh: () => ({ ...snapshot, at: new Date(clock).toISOString() }) },
   };
@@ -259,6 +262,40 @@ test("quota: admission's provider status, start-work threshold, pools and unknow
   assert.deepEqual(lines, ["PAUSED claude         5h 80%, 7d 20% (limit 90%) · paused: quota: 5h, by engine"]);
 });
 
+test("quota: a weekly window never pauses or holds back work; at weeklyAskPercent it asks the maintainer once", (t) => {
+  const { dir, engine, store } = setup(t, { quota: { enabled: true, pausePercent: 98, startWorkPercent: 90 } });
+  const weekly = (week, session = 60) => normalizeUsage({
+    fetchedAt: new Date(T0).toISOString(),
+    providers: [{ providerId: "claude", status: "available", fetchedAt: new Date(T0).toISOString(), error: null, windows: [
+      { id: "session", label: "Session", usedPct: session, resetsAt: "2026-12-06T15:00:00Z" },
+      { id: "weekly", label: "Weekly", usedPct: week, resetsAt: "2026-12-10T10:00:00Z" },
+    ] }],
+  }, T0);
+  // Weekly 99%, session 60%: no pause, new work may start, the detail still names both windows.
+  assert.deepEqual(syncQuotaPauses(engine.config, store, weekly(99), T0), []);
+  assert.deepEqual(usageProviderStatus(engine.config, weekly(99), T0)("claude", { startWork: true }), { available: true, detail: "Session 60%, Weekly 99%" });
+  // The session window still pauses.
+  assert.deepEqual(syncQuotaPauses(engine.config, store, weekly(50, 99), T0).map((p) => p.action), ["pause"]);
+  store.removeRuntime((e) => e.kind === "pause", { by: "test", reason: "reset" });
+  // Under 98% weekly: no ask. At 98%: one maintainer-only decision, not asked again for the same reset.
+  assert.deepEqual(weeklyQuotaAsks(engine, weekly(97), T0), []);
+  const [ask] = weeklyQuotaAsks(engine, weekly(98), T0);
+  assert.equal(ask.provider, "claude");
+  const d = decisions.readDecision(dir, ask.decision);
+  assert.equal(d.kind, "quota");
+  assert.equal(d.maintainerOnly, true);
+  assert.deepEqual(d.options.map((o) => o.id), ["pause", "continue"]);
+  assert.deepEqual(weeklyQuotaAsks(engine, weekly(99), T0), []);
+  // `pause` writes a maintainer's pause until the weekly reset; an agent's answer is refused.
+  applyDecision(engine, { ...d, answer: { option: "pause", by: "overseer", fromAgent: true } }, { authorized: false, now: T0 });
+  assert.equal(store.runtime({ kind: "pause" }).length, 0);
+  applyDecision(engine, { ...d, answer: { option: "pause", by: "maint" } }, { authorized: true, now: T0 });
+  const [pause] = store.runtime({ kind: "pause" });
+  assert.equal(pause.provider, "claude");
+  assert.equal(pause.until, "2026-12-10T10:00:00Z");
+  assert.equal(pause.by, "maint");
+});
+
 test("overseer: waits out quota and transient status errors, then replaces only a closed agent", async (t) => {
   const { dir, mem, engine, store } = setup(t, { quota: { enabled: true, pausePercent: 90 } });
   engine.config.dispatch = { ...engine.config.dispatch, provider: "claude", providers: ["claude", "codex"] };
@@ -352,4 +389,60 @@ test("overseer: a busy overseer lock defers creating the overseer instead of cre
   const created = await briefOverseer(engine);
   assert.equal(created.created, true);
   assert.equal(overseers(mem).length, 1);
+});
+
+test("overseer: an unattended-allow entry for the role settles its pending requests, within the usual limits (#575)", async (t) => {
+  const { dir, engine, store } = setup(t);
+  claimOverseer(dir, { now: T0, paseoAgentId: "ag1" });
+  let n = 0;
+  const run = async (name, input) => {
+    const answers = [];
+    const backend = { respondToPermission: async (h, id, response) => answers.push(response.behavior) };
+    const left = await brokerOverseer(engine, { handle: { agentId: "ag1" }, view: { labels: { "apm.role": "overseer" }, requests: [{ id: `q${n++}`, name, kind: "tool", input }] } }, backend);
+    return { left, answers };
+  };
+  const unknown = ["Bash", { command: "cat $F" }]; // a plain read that waits: its path is a variable
+  // An entry for another role does not cover the overseer.
+  unattendedAllow(store, { role: "planner", for: "1h", reason: "test", by: "alice" });
+  assert.equal((await run(...unknown)).left, 1);
+  // AC-3: the entry for role overseer is accepted and listed.
+  const e = unattendedAllow(store, { role: "overseer", for: "1h", reason: "test", by: "alice" });
+  assert.match(e.out, /overseer/);
+  // AC-1: it settles what would wait.
+  assert.deepEqual((await run(...unknown)).answers, ["allow"]);
+  // AC-2: an edit outside the state directory is not settled by it.
+  assert.notDeepEqual((await run("Edit", { file_path: "/etc/hosts" })).answers, ["allow"]);
+  // Neither is a command that is not a plain read, a write, or a read outside every readable directory.
+  for (const command of ["make build", "touch x", "cat $F > out.txt", "cat /etc/hosts", "cat ~/.npmrc", "grep -r token ~", "D=/etc/master.passwd; cat $D", "D=/etc/master.passwd cat $D"])assert.notDeepEqual((await run("Bash", { command })).answers, ["allow"], command);
+});
+
+test("overseer: a pending request the agent no longer lists is dropped, and a pending one's expired signal is queued again (#637)", async (t) => {
+  const { dir, engine } = setup(t);
+  claimOverseer(dir, { now: T0, paseoAgentId: "ag1" });
+  const backend = { respondToPermission: async () => {} };
+  const view = (requests) => ({ handle: { agentId: "ag1" }, view: { labels: { "apm.role": "overseer" }, requests } });
+  const q = { id: "q1", name: "Bash", kind: "tool", input: { command: "cat $F" } };
+  assert.equal(await brokerOverseer(engine, view([q]), backend), 1);
+  const key = permissionKey("overseer", "q1");
+  assert.ok(allSignals(dir).some((s) => s.key === key));
+  fs.rmSync(path.join(dir, "signals"), { recursive: true, force: true });
+  assert.equal(await brokerOverseer(engine, view([q]), backend), 1);
+  assert.ok(allSignals(dir).some((s) => s.key === key));
+  // Answered in Paseo itself: the agent lists nothing, so the pending entry goes.
+  assert.equal(await brokerOverseer(engine, view([]), backend), 0);
+  assert.deepEqual(readOverseer(dir).permissions.seen, {});
+  assert.deepEqual(readOverseer(dir).permissions.asks, {});
+});
+
+test("overseer: its requests are read by the provider it runs on after a fallback, not the configured one", async (t) => {
+  const { dir, engine } = setup(t);
+  engine.config.overseer = { provider: "codex" };
+  claimOverseer(dir, { now: T0, paseoAgentId: "ag1" });
+  editOverseer(dir, (cur) => ({ ...cur, agent: { kind: "memory", agentId: "ag1", provider: "claude" } }), T0);
+  const answers = [];
+  const backend = { respondToPermission: async (h, id, response) => answers.push([id, response.behavior]) };
+  const request = { id: "q1", name: "Read", kind: "tool", input: { file_path: path.join(dir, "README.md") } };
+  const left = await brokerOverseer(engine, { handle: { agentId: "ag1" }, view: { labels: { "apm.role": "overseer" }, requests: [request] } }, backend);
+  assert.equal(left, 0);
+  assert.deepEqual(answers, [["q1", "allow"]]);
 });

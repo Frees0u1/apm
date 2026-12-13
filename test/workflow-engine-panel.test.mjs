@@ -11,12 +11,16 @@ import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { cancelRun, retryRun } from "../workflow/lib/engine/control.mjs";
 import { recommend, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
-import { USAGE, usageProviderStatus } from "../workflow/lib/engine/quota.mjs";
+import { usageProviderStatus } from "../workflow/lib/engine/quota.mjs";
 import { answerPermission, brokerRequests } from "../workflow/lib/engine/permissions.mjs";
-import { createRun, newRun, readRun, transition, updateRun } from "../workflow/lib/engine/runs.mjs";
+import { allSignals, permissionKey } from "../workflow/lib/engine/signals.mjs";
+import { createRun, listRuns, newRun, readRun, transition, updateRun } from "../workflow/lib/engine/runs.mjs";
+import { runRows } from "../workflow/lib/engine/reads.mjs";
 import { formatPromotion, recentPromotions } from "../workflow/lib/engine/cli.mjs";
 import { appendEvent, readEvents, writeJson } from "../workflow/lib/engine/store.mjs";
 import { readQueue } from "../workflow/lib/engine/tick.mjs";
+import { postEvent } from "../workflow/lib/engine/implementers.mjs";
+import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const T0 = Date.parse("2026-12-06T10:00:00Z");
 const bash = (command, id) => ({ id, provider: "codebuddy", name: "Bash", kind: "tool", input: { command } });
@@ -29,7 +33,7 @@ function setup(t) {
   const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: home, HOME: "/nonexistent" }, now: () => clock });
   const config = { ...kitDefaults(), root: dir, dispatch: { ...kitDefaults().dispatch, provider: "codebuddy", capacity: { implementer: 3 } } };
   const backend = memoryBackend();
-  const engine = { dir, config, store, now: () => clock, repo: "acme/widgets" };
+  const engine = { dir, state: filesState(dir), config, store, now: () => clock, repo: "acme/widgets" };
   const start = (fields) => {
     const r = createRun(dir, newRun({ repo: "acme/widgets", provider: "codebuddy", backend: { kind: "memory" }, ...fields }, clock), clock);
     transition(dir, r.run, "starting", {}, clock);
@@ -64,6 +68,33 @@ test("panel: a pending request is a Waits-on-you item; Always allow writes a gra
   await answerPermission(engine, r.run, "req-2", "deny", { by: "alice", backend });
   assert.equal(backend.sent.at(-1).response.behavior, "deny");
   assert.match(backend.sent.at(-1).response.message, /alice/);
+});
+
+test("panel: a pending request whose permission signal expired is queued again on the next broker pass (#637)", async (t) => {
+  const { dir, backend, engine, start } = setup(t);
+  const r = start({ issue: 98, role: "implementer" });
+  backend.ask(r.run, bash("npm view puppeteer version", "req-1"));
+  const pass = () => brokerRequests(engine, readRun(dir, r.run), backend.status(readRun(dir, r.run).backend), backend);
+  await pass();
+  const key = permissionKey(r.run, "req-1");
+  assert.ok(allSignals(dir).some((s) => s.key === key));
+  fs.rmSync(path.join(dir, "signals"), { recursive: true, force: true });
+  await pass();
+  assert.ok(allSignals(dir).some((s) => s.key === key));
+});
+
+test("panel: Always allow on a script-like command answers once and writes no grant (#356)", async (t) => {
+  const { dir, store, backend, engine, start } = setup(t);
+  const r = start({ issue: 98, role: "implementer" });
+  const script = "curl -s example.com | sort <<'EOF'\nline one\nline two\nEOF";
+  backend.ask(r.run, bash(script, "req-9"));
+  await brokerRequests(engine, readRun(dir, r.run), backend.status(readRun(dir, r.run).backend), backend);
+  assert.equal(readRun(dir, r.run).asks["req-9"].pattern, null);
+  const res = await answerPermission(engine, r.run, "req-9", "always", { by: "alice", backend });
+  assert.equal(res.grant, null);
+  assert.equal(store.grants().length, 0);
+  assert.deepEqual(backend.sent.at(-1).response, { behavior: "allow" });
+  assert.equal(readRun(dir, r.run).permissions["req-9"], "approve");
 });
 
 test("permissions: a pending request the agent no longer lists leaves Waits on you, also when the list is empty", async (t) => {
@@ -130,9 +161,15 @@ test("panel: header facts, decisions, runtime with recently expired entries, cap
   assert.deepEqual(p.decisions, [{
     id: "d-1", kind: "stalled", question: "PR #137 stalled.", facts: { original: "codex", proposed: null, quota: "codex available" },
     options: [{ id: "retry", label: "Retry the merge", effect: "the back-off starts over" }, { id: "hold", label: "Hold PR #137", effect: "a runtime hold" }],
-    ref: { pr: 137 }, run: null, at: new Date(T0).toISOString(), agentId: null, maintainerOnly: false,
+    ref: { pr: 137 }, run: null, at: new Date(T0).toISOString(), agentId: null, maintainerOnly: false, context: { role: null },
     recommendation: { option: "retry", why: "GitHub is back", by: "overseer:1", at: p.decisions[0].recommendation.at },
   }]);
+  // A worker's ask carries its role and each option's needsNote.
+  requestDecision(dir, { kind: "ask", key: "ask:r9", target: "issue-5", ref: { issue: 5, pr: null }, maintainerOnly: true, question: "Which way?", options: [{ id: "reply", label: "Reply", needsNote: true, effect: "your note is posted" }, { id: "drop", label: "Give up", effect: "the work is given up" }], context: { role: "implementer", issue: 5 } }, T0);
+  const ask = panelState({ config, dir, store, now: T0 + 1000 }).decisions.find((d) => d.kind === "ask");
+  assert.equal(ask.context.role, "implementer");
+  assert.equal(ask.options[0].needsNote, true);
+  assert.equal(ask.maintainerOnly, true);
   assert.equal(p.attention, 1);
   assert.deepEqual(p.capacity.find((c) => c.role === "implementer"), { role: "implementer", active: 1, max: 3 });
   assert.deepEqual(p.runs.map((r) => r.state).sort(), ["lost", "running"]);
@@ -144,14 +181,14 @@ test("panel: a provider over its quota gate reports what admission sees, from Pa
   const cfg = { ...config, quota: { ...config.quota, enabled: true, pausePercent: 90 } };
   const resetsAt = new Date(T0 + 3600_000).toISOString();
   const usage = (usedPct) => ({ v: 1, at: new Date(T0).toISOString(), providers: { "codebuddy-code": { status: "ok", fetchedAt: new Date(T0).toISOString(), windows: [{ id: "5h", label: "5h", usedPct, resetsAt }], error: null } } });
-  writeJson(path.join(dir, USAGE), usage(92));
+  writeJson(path.join(dir, "usage.json"), usage(92));
   const p = panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy");
   assert.deepEqual([p.status.available, p.status.kind, p.status.pausePercent, p.status.resetsAt], [false, "threshold", 90, resetsAt]);
   assert.deepEqual(p.quota, { error: null, windows: [{ name: "5h", usedPercent: 92, resetsAt }] });
   // The engine gates admission on the same report.
   assert.equal(usageProviderStatus(cfg, usage(92), T0)("codebuddy").available, false);
   // Under the threshold (or with the guard off, the kit default) it is available.
-  writeJson(path.join(dir, USAGE), usage(41));
+  writeJson(path.join(dir, "usage.json"), usage(41));
   assert.equal(panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy").status.available, true);
   assert.equal(panelState({ config, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy").status.detail, "guard off");
 });
@@ -176,13 +213,106 @@ test("panel: a PR with a pass verdict waits for approval; a PendingReview PR wit
   writeJson(path.join(dir, "snapshot.json"), {
     v: 1, at: new Date(T0).toISOString(), issues: [],
     prs: [
-      { number: 166, title: "Split deploy", isDraft: false, headRefName: "agent/issue-1", headRefOid: "a3f9c1e00", labels: [{ name: "Verdict:Pass" }], reviewDecision: "", comments: [] },
+      { number: 166, title: "Split deploy", isDraft: false, headRefName: "agent/issue-1", headRefOid: "a3f9c1e00", labels: [{ name: "Verdict:Pass" }], reviewDecision: "", comments: [], complete: false, checkState: "SUCCESS" },
       { number: 144, title: "Lanes", isDraft: false, headRefName: "x", headRefOid: "b".repeat(40), labels: [{ name: "PendingReview" }], reviewDecision: "", comments: [], updated_at: new Date(T0).toISOString() },
     ],
   });
   const p = panelState({ config, dir, store, now: T0 });
   assert.deepEqual(p.toApprove, [{ pr: 166, title: "Split deploy", head: "a3f9c1e" }]);
   assert.deepEqual(p.noVerdict.map((x) => x.pr), [144]);
+});
+
+test("panel: with a merge queue record, toApprove lists only the PRs the maintainer's approval holds back", (t) => {
+  const { dir, store, config } = setup(t);
+  const pr = (number, labels) => ({ number, title: `P${number}`, isDraft: false, headRefName: "x", headRefOid: "c".repeat(40), labels: labels.map((name) => ({ name })), reviewDecision: "", comments: [], complete: false, checkState: "SUCCESS" });
+  const approved = { ...pr(3, ["PendingReview"]), reviewDecision: "APPROVED" };
+  writeJson(path.join(dir, "snapshot.json"), { v: 1, at: new Date(T0).toISOString(), issues: [], prs: [pr(1, ["Verdict:Pass"]), pr(2, ["Verdict:Pass"]), approved, pr(4, ["Verdict:Pass"]), pr(5, ["Verdict:Pass"])] });
+  const h = "c".repeat(40);
+  // The v2 record lists the PRs outside the queue in `holds`; a v1 record listed them in `prs`: both are read.
+  writeJson(path.join(dir, "merge-queue.json"), { v: 2, at: new Date(T0).toISOString(), prs: [], holds: [
+    { pr: 1, head: h, stage: "awaiting-approval" }, { pr: 2, head: h, stage: "waiting" }, { pr: 3, head: h, stage: "stale-approval" },
+    { pr: 4, head: "d".repeat(40), stage: "waiting" }, { pr: 5, head: h, stage: "unknown" },
+  ] });
+  // 3: GitHub's APPROVED (a stale approval) does not hide it; 4: an entry for another head and 5: an unknown one fall back to the verdict label.
+  assert.deepEqual(panelState({ config, dir, store, now: T0 }).toApprove.map((x) => x.pr), [1, 3, 4, 5]);
+  writeJson(path.join(dir, "merge-queue.json"), { v: 1, at: new Date(T0).toISOString(), prs: [{ pr: 1, head: h, stage: "awaiting-approval" }, { pr: 2, head: h, stage: "waiting" }] });
+  assert.deepEqual(panelState({ config, dir, store, now: T0 }).toApprove.map((x) => x.pr), [1, 4, 5], "a v1 record still reads");
+});
+
+test("panel: with no usable entry, a Verdict:Pass PR with red CI, a conflict or pending CI is not in toApprove", (t) => {
+  const { dir, store, config } = setup(t);
+  const pr = (number, extra) => ({ number, title: `P${number}`, isDraft: false, headRefName: "x", headRefOid: "c".repeat(40), labels: [{ name: "Verdict:Pass" }], reviewDecision: "", comments: [], complete: false, checkState: "SUCCESS", ...extra });
+  writeJson(path.join(dir, "snapshot.json"), { v: 1, at: new Date(T0).toISOString(), issues: [], prs: [pr(1), pr(2, { checkState: "FAILURE" }), pr(3, { mergeable: "CONFLICTING" }), pr(4, { checkState: "PENDING" }), pr(5, { labels: [] })] });
+  assert.deepEqual(panelState({ config, dir, store, now: T0 }).toApprove.map((x) => x.pr), [1]);
+  // An approval counts only for the current head; a PR still labeled Working is the agent's.
+  const approval = (commit) => [{ approved: true, commit, at: "2026-12-05T00:00:00Z", body: "" }];
+  writeJson(path.join(dir, "snapshot.json"), { v: 1, at: new Date(T0).toISOString(), issues: [], prs: [pr(6, { reviewItems: approval("c".repeat(40)) }), pr(7, { reviewDecision: "APPROVED", reviewItems: approval("d".repeat(40)) }), pr(8, { labels: [{ name: "Verdict:Pass" }, { name: "Working" }] })] });
+  assert.deepEqual(panelState({ config, dir, store, now: T0 }).toApprove.map((x) => x.pr), [7]);
+});
+
+test("panel: reviewers running, findings not sent or a review fix pending clear by themselves: no Needs you card", (t) => {
+  const { dir, store, config } = setup(t);
+  writeJson(path.join(dir, "snapshot.json"), {
+    v: 1, at: new Date(T0).toISOString(), issues: [],
+    prs: [{ number: 144, title: "Lanes", isDraft: false, headRefName: "x", headRefOid: "b".repeat(40), labels: [{ name: "PendingReview" }], reviewDecision: "", comments: [] }],
+  });
+  fs.mkdirSync(path.join(dir, "reviews"));
+  const review = (sent, status) => writeJson(path.join(dir, "reviews", "pr-144.json"), { v: 1, pr: 144, issue: 12, h0: "b".repeat(40), planned: 1, sent, released: null, slots: [{ i: 0, status, run: "r1" }] });
+  for (const [sent, status] of [[false, "running"], [false, "returned"]]) {
+    review(sent, status);
+    const [held] = panelState({ config, dir, store, now: T0 }).noVerdict;
+    assert.equal(held.selfClearing, true, `${status} sent=${sent}`);
+  }
+});
+
+test("panel: queued lists every queue.json job with its refusal reasons, or none before the first try (#251)", (t) => {
+  const { dir, store, config } = setup(t);
+  const at = new Date(T0).toISOString();
+  writeJson(path.join(dir, "queue.json"), { v: 1, jobs: [
+    { key: "a", job: { role: "implementer", issue: 246, pr: 246, phase: "revise", attempt: 2 }, at, reasons: ["capacity: 1 of 1 implementer slots busy"], selfClearing: false },
+    { key: "b", job: { role: "verifier", issue: null, pr: 144 }, at },
+  ] });
+  const p = panelState({ config, dir, store, now: T0 });
+  assert.equal(p.queue, 2);
+  assert.deepEqual(p.queued, [
+    { role: "implementer", phase: "revise", issue: 246, pr: 246, attempt: 2, at, reasons: ["capacity: 1 of 1 implementer slots busy"], selfClearing: false },
+    { role: "verifier", phase: null, issue: null, pr: 144, attempt: 1, at, reasons: [], selfClearing: false },
+  ]);
+  // A job a maintainer start replaced keeps its old selfClearing but has no reasons yet: not self-clearing until admission refuses it again.
+  writeJson(path.join(dir, "queue.json"), { v: 1, jobs: [{ key: "a", job: { role: "implementer", issue: 246, phase: "revise" }, at, reasons: [], selfClearing: true }] });
+  assert.equal(panelState({ config, dir, store, now: T0 }).queued[0].selfClearing, false);
+});
+
+test("panel: a PR whose verifier job is queued stays listed with the queue reason", (t) => {
+  const { dir, store, config } = setup(t);
+  writeJson(path.join(dir, "snapshot.json"), {
+    v: 1, at: new Date(T0).toISOString(), issues: [],
+    prs: [{ number: 144, title: "Lanes", isDraft: false, headRefName: "x", headRefOid: "b".repeat(40), labels: [{ name: "PendingReview" }], reviewDecision: "", comments: [] }],
+  });
+  writeJson(path.join(dir, "queue.json"), { v: 1, jobs: [{ key: "verifier:-:144:-:1", job: { role: "verifier", issue: null, pr: 144 }, at: new Date(T0).toISOString(), reasons: ["claude paused (quota)"] }] });
+  const p = panelState({ config, dir, store, now: T0 });
+  assert.deepEqual(p.noVerdict.map((x) => [x.pr, x.waiting, x.selfClearing]), [[144, "verifier not started: claude paused (quota)", false]]);
+  writeJson(path.join(dir, "queue.json"), { v: 1, jobs: [{ key: "verifier:-:144:-:1", job: { role: "verifier", issue: null, pr: 144 }, at: new Date(T0).toISOString(), reasons: ["no verifier provider available (claude paused (quota: 95% until 09:30))"], selfClearing: true }] });
+  assert.deepEqual(panelState({ config, dir, store, now: T0 }).noVerdict.map((x) => [x.waiting, x.selfClearing]), [["verifier not started: no verifier provider available (claude paused (quota: 95% until 09:30)); resumes by itself", true]]);
+});
+
+test("panel: a PR whose reviewer waits on a quota pause carries admit's reason, no approval hint and selfClearing; another refusal keeps the hint (#543)", (t) => {
+  const { dir, store, config } = setup(t);
+  writeJson(path.join(dir, "snapshot.json"), {
+    v: 1, at: new Date(T0).toISOString(), issues: [],
+    prs: [{ number: 144, title: "Lanes", isDraft: false, headRefName: "x", headRefOid: "b".repeat(40), labels: [{ name: "PendingReview" }], reviewDecision: "", comments: [] }],
+  });
+  fs.mkdirSync(path.join(dir, "reviews"));
+  writeJson(path.join(dir, "reviews", "pr-144.json"), { v: 1, pr: 144, issue: 12, h0: "b".repeat(40), planned: 1, sent: false, released: null, slots: [{ i: 0, status: "queued", run: null }] });
+  const refusal = (reasons, selfClearing) => writeJson(path.join(dir, "queue.json"), { v: 1, jobs: [{ key: "reviewer:12:144:-:1:slot-0", job: { role: "reviewer", issue: 12, pr: 144, review: { slot: 0 } }, at: new Date(T0).toISOString(), reasons, selfClearing }] });
+  const quota = "no reviewer provider available (claude paused (quota: Session 95% >= 90% until 2026-12-12T01:29:59Z, by engine))";
+  refusal([quota], true);
+  const [held] = panelState({ config, dir, store, now: T0 }).noVerdict;
+  assert.deepEqual([held.waiting, held.selfClearing], [`reviewer not started: ${quota}; resumes by itself`, true]);
+  assert.doesNotMatch(held.waiting, /approval/);
+  refusal(["capacity: 4 of 4 reviewer slots busy"], false);
+  const [busy] = panelState({ config, dir, store, now: T0 }).noVerdict;
+  assert.deepEqual([busy.waiting, busy.selfClearing], ["reviewer not started: capacity: 4 of 4 reviewer slots busy; a maintainer approval of the current head skips them", false]);
 });
 
 test("control: cancel archives the agent and ends the run; retry queues the next attempt once", async (t) => {
@@ -256,4 +386,103 @@ test("panel: recent Backlog promotions appear in panelState and formatPromotion 
   const recent = recentPromotions(dir, T0);
   assert.equal(recent.length, 1);
   assert.match(formatPromotion(recent[0], T0), /#152 Add export · Priority:P1, Bug, Size:S · claude: 5h 42%/);
+});
+
+test("panel: relays are the relayed implementer events of the last 24 h, newest first (#499)", (t) => {
+  const { dir, store, config } = setup(t);
+  const relayed = (issue, text, at) => postEvent(filesState(dir), issue, { key: `relay:${issue}@${at}`, kind: "revise", source: "maintainer", relayed: true, relayedBy: "maintainer:ann", origin: "maintainer", text }, at);
+  postEvent(filesState(dir), 7, { key: "seed", kind: "implement", source: "engine", text: "go" }, T0 - 3600_000);
+  relayed(8, "too old", T0 - 25 * 3600_000);
+  relayed(7, "first", T0 - 120_000);
+  relayed(9, "line one\nline two", T0 - 60_000);
+  const p = panelState({ config, dir, store, now: T0 });
+  assert.deepEqual(p.relays.map((r) => r.issue), [9, 7]);
+  assert.deepEqual(p.relays[0], { at: new Date(T0 - 60_000).toISOString(), issue: 9, relayedBy: "maintainer:ann", origin: "maintainer", text: "line one line two" });
+});
+
+test("panel: mergeQueue is the record plus the PRs merged in the last 15 minutes; null without a record (#409)", (t) => {
+  const { dir, store, config } = setup(t);
+  assert.equal(panelState({ config, dir, store, now: T0 }).mergeQueue, null);
+  writeJson(path.join(dir, "merge-queue.json"), { v: 1, at: new Date(T0).toISOString(), snapshotAt: new Date(T0 - 5000).toISOString(), paused: null, prs: [{ pr: 30, stage: "next" }] });
+  appendEvent(dir, { kind: "merged", pr: 28, issue: 10, sha: "d".repeat(40) }, T0 - 60_000);
+  appendEvent(dir, { kind: "merged", pr: 27, issue: 9, sha: "e".repeat(40) }, T0 - 30 * 60_000);
+  const q = panelState({ config, dir, store, now: T0 }).mergeQueue;
+  assert.equal(q.snapshotAt, new Date(T0 - 5000).toISOString());
+  assert.deepEqual(q.prs.map((e) => e.pr), [30]);
+  assert.deepEqual(q.merged.map((m) => [m.pr, m.issue]), [[28, 10]]);
+});
+
+// Finished runs (cancelled) admitted i seconds before T0: f0 is the newest.
+function finishedRuns(dir, n) {
+  for (let i = 0; i < n; i++) {
+    const at = T0 - i * 1000;
+    createRun(dir, newRun({ repo: "acme/widgets", role: "verifier", pr: 1000 + i, run: `f${i}` }, at), at);
+    transition(dir, `f${i}`, "cancelled", {}, at);
+  }
+}
+// A run that is lost (needs attention) or live, admitted at `at`.
+function startedRun(dir, run, at, to) {
+  createRun(dir, newRun({ repo: "acme/widgets", role: "implementer", issue: Number(run.replace(/\D/g, "")) || 1, run }, at), at);
+  transition(dir, run, "starting", {}, at);
+  if (to) transition(dir, run, to, to === "running" ? { backend: { kind: "memory", agentId: `agent-${run}` } } : {}, at);
+}
+
+test("panel: the runs list holds the live and attention runs and the newest 50 others, with the window's size and the rest (#656)", (t) => {
+  const { dir, store, config } = setup(t);
+  finishedRuns(dir, 500);
+  for (let i = 1; i <= 3; i++) startedRun(dir, `live${i}`, T0 - 400_000, "running");
+  for (let i = 1; i <= 2; i++) startedRun(dir, `lost${i}`, T0 - 400_000, "lost");
+  const p = panelState({ config, dir, store, now: T0 + 1000 });
+  assert.deepEqual(p.runs.filter((r) => r.run.startsWith("f")).map((r) => r.run), Array.from({ length: 50 }, (_, i) => `f${i}`));
+  assert.equal(p.runs.length, 55);
+  assert.equal(p.runs.filter((r) => r.state === "running").length, 3);
+  assert.equal(p.runs.filter((r) => r.state === "lost").length, 2);
+  assert.equal(p.runsTotal, 505);
+  assert.equal(p.runsMore, 450);
+  assert.equal(p.runsCursor, "f49");
+});
+
+test("panel: a live run and an attention run older than every finished run stay in the runs list (#656)", (t) => {
+  const { dir, store, config } = setup(t);
+  finishedRuns(dir, 80);
+  startedRun(dir, "oldlive", T0 - 20 * 3600_000, "running");
+  startedRun(dir, "oldlost", T0 - 20 * 3600_000, "lost");
+  const p = panelState({ config, dir, store, now: T0 + 1000 });
+  assert.ok(p.runs.some((r) => r.run === "oldlive"));
+  assert.ok(p.runs.some((r) => r.run === "oldlost"));
+  assert.equal(p.runsMore, 30);
+});
+
+test("panel: a finished run older than 24 h is outside the window and not counted (#656)", (t) => {
+  const { dir, store, config } = setup(t);
+  finishedRuns(dir, 3);
+  const old = T0 - 30 * 3600_000;
+  createRun(dir, newRun({ repo: "acme/widgets", role: "verifier", pr: 5, run: "ancient" }, old), old);
+  transition(dir, "ancient", "cancelled", {}, old);
+  const p = panelState({ config, dir, store, now: T0 + 1000 });
+  assert.equal(p.runsTotal, 3);
+  assert.equal(p.runsMore, 0);
+  assert.equal(p.runsCursor, null);
+});
+
+test("runs: --rows pages the window's other runs, newest first, from a cursor (#656)", (t) => {
+  const { dir } = setup(t);
+  finishedRuns(dir, 120);
+  startedRun(dir, "live1", T0 - 400_000, "running");
+  const first = runRows(listRuns(dir), { since: "24h", before: "f49", limit: "50", now: T0 + 1000 });
+  assert.deepEqual(first.runs.map((r) => r.run), Array.from({ length: 50 }, (_, i) => `f${50 + i}`));
+  assert.equal(first.more, 20);
+  assert.equal(first.cursor, "f99");
+  const next = runRows(listRuns(dir), { since: "24h", before: first.cursor, limit: "50", now: T0 + 1000 });
+  assert.equal(next.runs.length, 20);
+  assert.equal(next.more, 0);
+  const all = runRows(listRuns(dir), { since: null, before: null, limit: null, now: T0 });
+  assert.equal(all.runs.length, 50);
+  assert.ok(!all.runs.some((r) => r.run === "live1"), "a live run is the panel's, not a page row");
+  // A cursor that went live since the last page still pages on from its place.
+  startedRun(dir, "f60x", T0 - 60_500, "running");
+  assert.equal(runRows(listRuns(dir), { since: "24h", before: "f60x", limit: "50", now: T0 + 1000 }).runs[0].run, "f61");
+  assert.throws(() => runRows(listRuns(dir), { since: "yesterday", before: null, limit: null, now: T0 }), /--since/);
+  assert.throws(() => runRows(listRuns(dir), { since: null, before: "nope", limit: null, now: T0 }), /--before/);
+  assert.throws(() => runRows(listRuns(dir), { since: null, before: null, limit: "0", now: T0 }), /--limit/);
 });

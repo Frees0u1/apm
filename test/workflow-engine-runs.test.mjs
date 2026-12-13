@@ -22,7 +22,7 @@ test("runs: a run walks the state machine, every change is an event, and bad mov
   assert.throws(() => runs.createRun(dir, runs.newRun({ issue: 12, role: "verifier", run: "r1" }, T0)), /already exists/);
   assert.throws(() => runs.transition(dir, "r1", "running", {}, T0), /queued -> running is not allowed/);
   runs.transition(dir, "r1", "starting", {}, T0 + 1);
-  // No backend handle: it cannot be running (pid-less verifiers, #162).
+  // No backend handle: it cannot be running (pid-less verifiers).
   assert.throws(() => runs.transition(dir, "r1", "running", {}, T0 + 2), /no backend handle/);
   runs.transition(dir, "r1", "running", { backend: { kind: "paseo", agentId: "8b68bc6f-aaaa" } }, T0 + 2);
   runs.transition(dir, "r1", "waiting", {}, T0 + 3);

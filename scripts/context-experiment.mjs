@@ -1,0 +1,207 @@
+// Offline comparison of Claude Code implementer turns. No agent, network or engine writes.
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import { parseArgs } from "node:util";
+import { createInterface } from "node:readline";
+import { pathToFileURL } from "node:url";
+import { statePath, writeJson } from "../workflow/lib/state.mjs";
+
+const model = "claude-sonnet-5-5";
+const total = (rows, key) => rows.reduce((n, r) => n + r[key], 0);
+const mean = (rows, key) => rows.length ? total(rows, key) / rows.length : null;
+const read = file => JSON.parse(fs.readFileSync(file, "utf8"));
+
+// Standard Sonnet 5.5 USD per million tokens. Never use this as subscription usage.
+export function usage(u) {
+  const input = u.input_tokens, output = u.output_tokens;
+  const write = u.cache_creation_input_tokens, hit = u.cache_read_input_tokens;
+  const hour = u.cache_creation?.ephemeral_1h_input_tokens ?? 0;
+  const short = u.cache_creation?.ephemeral_5m_input_tokens ?? 0;
+  if (![input, output, write, hit, hour, short].every(n => Number.isSafeInteger(n) && n >= 0)
+      || hour + short !== write) throw Error("Incomplete token counts or unknown cache lifetime");
+  return { input, output, write, hit, hour, usd: (2*input + 10*output + 4*hour + 2.5*short + 0.1*hit)/1e6 };
+}
+
+async function scan(file, turns, seen, errors) {
+  let current, previous;
+  const lines = createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity });
+  for await (const line of lines) {
+    if (!line.trim()) continue;
+    let r;
+    try { r = JSON.parse(line); } catch { errors.invalidLines++; continue; }
+    if (r.type === "user") {
+      const c = r.message?.content;
+      const text = typeof c === "string" ? c : (c ?? []).filter(x => x.type === "text").map(x => x.text).join("\n");
+      if (text.includes("## This turn:")) {
+        current = turns.get(text.match(/"run":\s*"([a-f0-9]{12})"/)?.[1]);
+        if (current && current.cwd !== r.cwd) current = undefined;
+      }
+    }
+    if (r.type !== "assistant" || !r.message?.usage || r.message.model === "<synthetic>") continue;
+    const at = Date.parse(r.timestamp);
+    const gap = previous == null ? null : Math.round((at - previous) / 1000);
+    previous = at;
+    if (!current || current.excluded || at < current.start || at >= current.end || current.cwd !== r.cwd) continue;
+    if (!r.requestId || r.message.model !== model || !Number.isFinite(at)) {
+      current.excluded = "unsupported or unidentified request";
+      continue;
+    }
+    if (seen.has(r.requestId)) continue;
+    seen.add(r.requestId);
+    const counts = usage(r.message.usage);
+    if (!current.requests) {
+      current.gapSeconds = gap;
+      current.firstWrite = counts.write;
+      current.firstRead = counts.hit;
+    }
+    current.requests++;
+    for (const [key, value] of Object.entries(counts)) current[key] = (current[key] ?? 0) + value;
+  }
+}
+
+export async function collect(dir, projects, profile, from, to) {
+  if (!(Date.parse(from) < Date.parse(to))) throw Error("Expected an increasing time window");
+  const runs = fs.readdirSync(dir).filter(f => f.endsWith(".json")).map(f => read(path.join(dir, f)))
+    .filter(r => r.profile === profile && r.provider === "claude" &&
+      Date.parse(r.times.admitted) >= Date.parse(from) && Date.parse(r.times.admitted) < Date.parse(to))
+    .sort((a,b) => a.times.admitted.localeCompare(b.times.admitted));
+  const turns = new Map(), files = new Set(), checks = [];
+  for (const r of runs) {
+    const base = { run: r.run, issue: r.ref.issue, pr: r.ref.pr, phase: r.phase, at: r.times.admitted,
+      model: r.model, effort: r.thinking, status: r.result?.status ?? r.state };
+    if (r.role === "verifier") checks.push(base);
+    if (r.role !== "implementer") continue;
+    const turn = { ...base, cwd: r.cwd, start: Date.parse(base.at), end: Date.parse(r.times.ended), requests: 0 };
+    turns.set(r.run, turn);
+    if (!r.cwd || !Number.isFinite(turn.end) || turn.end > Date.parse(to)) {
+      turn.excluded = "unfinished or missing workspace";
+      continue;
+    }
+    const folder = path.join(projects, r.cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+    if (!fs.existsSync(folder)) continue;
+    for (const name of fs.readdirSync(folder)) {
+      const file = path.join(folder, name);
+      if (name.endsWith(".jsonl") && fs.statSync(file).mtimeMs >= turn.start) files.add(file);
+    }
+  }
+  const seen = new Set(), errors = { invalidLines: 0 };
+  for (const file of files) await scan(file, turns, seen, errors);
+  const rows = [...turns.values()].map(turn => {
+    const row = { ...turn };
+    delete row.cwd;
+    delete row.start;
+    delete row.end;
+    if (!row.requests) row.excluded ??= "no matching usage";
+    return row;
+  });
+  return { profile, from, to, rows, checks, errors };
+}
+
+export function summarize(sample) {
+  const valid = sample.rows.filter(r => !r.excluded);
+  const first = new Map();
+  for (const check of sample.checks) if (!first.has(check.issue)) first.set(check.issue, check.status);
+  const verdicts = [...first.values()].filter(v => v === "pass" || v === "fail");
+  const stats = rows => ({
+    turns: rows.length, requests: total(rows, "requests"), usd: total(rows,"usd"),
+    usdPerTurn: mean(rows,"usd"), firstWrite: mean(rows,"firstWrite"), firstRead: mean(rows,"firstRead"),
+    write: total(rows,"write"), read: total(rows,"hit"), output: total(rows,"output"),
+  });
+  return {
+    ...stats(valid), excluded: sample.rows.length - valid.length, invalidLines: sample.errors.invalidLines,
+    shortGap: stats(valid.filter(r => r.gapSeconds != null && r.gapSeconds >= 0 && r.gapSeconds < 3600)),
+    longGap: stats(valid.filter(r => r.gapSeconds >= 3600)),
+    unknownGap: valid.filter(r => r.gapSeconds == null || r.gapSeconds < 0).length,
+    firstPass: verdicts.filter(v => v === "pass").length, firstVerdicts: verdicts.length,
+    firstUnresolved: first.size - verdicts.length, verifierFails: sample.checks.filter(c => c.status === "fail").length,
+    followups: sample.rows.filter(r => ["revise","ci-fix","review-fix"].includes(r.phase)).length,
+  };
+}
+
+// Balance the historical sample to the observed mix without replaying any turn.
+function groups(rows) {
+  const issues = new Set(), result = new Map();
+  for (const r of rows) {
+    const position = issues.has(r.issue) ? "later" : "first";
+    issues.add(r.issue);
+    if (r.excluded || r.gapSeconds == null || r.gapSeconds < 0) continue;
+    const key = [r.phase, r.model, r.effort, position, r.gapSeconds < 3600 ? "<1h" : ">=1h"].join("/");
+    if (!result.has(key)) result.set(key, []);
+    result.get(key).push(r);
+  }
+  return result;
+}
+
+export function compare(before, after) {
+  const reference = groups(before.rows), matches = [];
+  for (const [key, rows] of groups(after.rows)) {
+    const base = reference.get(key);
+    if (!base) continue;
+    matches.push({ key, baselineTurns: base.length, turns: rows.length,
+      baseWrite: mean(base, "firstWrite"), observedWrite: mean(rows, "firstWrite"),
+      baseCost: mean(base, "usd"), observedCost: mean(rows, "usd") });
+  }
+  const matched = total(matches, "turns");
+  const weighted = key => matched ? matches.reduce((n, m) => n + m.turns * m[key], 0) / matched : null;
+  const delta = (a, b) => weighted(a) ? 100 * (weighted(b) / weighted(a) - 1) : null;
+  return { matched, unmatched: after.rows.length - matched, matches,
+    firstWriteChangePercent: delta("baseWrite", "observedWrite"),
+    costPerTurnChangePercent: delta("baseCost", "observedCost") };
+}
+
+function display(name, s) {
+  const fmt = n => n == null ? "—" : n.toFixed(3);
+  console.log(name, s.turns, "turns,", s.requests, "requests,", fmt(s.usd), "USD equivalent,", fmt(s.usdPerTurn), "USD/turn");
+  for (const [label, group] of [["<1h", s.shortGap], [">=1h", s.longGap]]) {
+    console.log(" ", label, group.turns, "turns, mean initial cache write/read", fmt(group.firstWrite), fmt(group.firstRead));
+  }
+  console.log("  first verifier passes", s.firstPass, "/", s.firstVerdicts, "unresolved", s.firstUnresolved,
+    "fail verdicts", s.verifierFails, "follow-ups", s.followups);
+  console.log("  excluded", s.excluded, "unknown gaps", s.unknownGap, "invalid lines", s.invalidLines);
+}
+
+export function experimentFolder(root, name) {
+  const base = path.join(root, ".apm", "context-experiment");
+  if (name === undefined) return base;
+  if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(name)) throw Error("Expected a short lowercase experiment name");
+  return path.join(base, "studies", name);
+}
+
+async function main(args) {
+  const { positionals, values } = parseArgs({ args, allowPositionals: true, options: { name: { type: "string" } } });
+  const [action, profile, from, to, since] = positionals;
+  if (positionals.length !== (action === "init" ? 5 : 1)) throw Error("Expected init PROFILE FROM TO SINCE or report, optionally with --name NAME");
+  const root = process.cwd(), folder = experimentFolder(root, values.name);
+  const baseline = path.join(folder, "baseline.json");
+  const get = (p, a, b) => collect(path.join(statePath(root), "runs"),
+    path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), "projects"), p, a, b);
+  if (action === "init") {
+    if (!profile || !(Date.parse(to) <= Date.parse(since))) throw Error("Expected profile, baseline start, end and next start");
+    const sample = await get(profile, from, to);
+    const stats = summarize(sample);
+    if (!stats.turns || stats.excluded || stats.invalidLines) throw Error("Incomplete baseline, check dates and local transcripts");
+    fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(baseline, JSON.stringify({ sample, stats, since }, null, 2), { flag: "wx", mode: 0o600 });
+    display("Baseline", stats);
+  } else if (action === "report") {
+    if (!fs.existsSync(baseline)) throw Error("No baseline here. Run init first with the same experiment name.");
+    const saved = read(baseline);
+    display("Baseline", saved.stats);
+    const now = new Date().toISOString();
+    if (Date.parse(now) <= Date.parse(saved.since)) return console.log("Waiting until", saved.since);
+    const sample = await get(saved.sample.profile, saved.since, now);
+    const stats = summarize(sample);
+    const comparison = compare(saved.sample, sample);
+    writeJson(path.join(folder, "comparison.json"), { sample, stats, baseline: saved.stats, comparison });
+    display("Observation", stats);
+    if (!stats.turns) return console.log("Waiting for completed implementer turns.");
+    const percent = n => n == null ? "—" : n.toFixed(1) + "%";
+    console.log("Matched", comparison.matched, "unmatched", comparison.unmatched,
+      "initial write change", percent(comparison.firstWriteChangePercent),
+      "cost/turn change", percent(comparison.costPerTurnChangePercent));
+    console.table(comparison.matches);
+  } else throw Error("Use init PROFILE FROM TO SINCE or report (see docs/development.md#measuring-claude-implementer-context-costs)");
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main(process.argv.slice(2));

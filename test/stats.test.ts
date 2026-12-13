@@ -154,6 +154,26 @@ test("stats server: output without runs is an error", async () => {
   assert.deepEqual(await stats.agentStats(api, { repo: "acme/widgets", window: "7d" }), { status: "error", message: "apm-flow stats printed no runs" });
 });
 
+const rate = { requests: 4, rule: 2, denied: 0, pending: 1, unattended: 1, manual: 2, manualRate: 0.5, runs: 2, manualRuns: 1, runRate: 0.5 };
+const perms = {
+  from: "2026-12-01T00:00:00Z", total: rate, byDay: [{ day: "2026-12-01", ...rate }], byRole: [{ role: "implementer", ...rate }],
+  top: [{ command: "git push", count: 2, example: "git push origin x" }],
+};
+
+test("stats server: permissions pass through; none, or a shape the schema refuses, is null; a PR view has none", async () => {
+  const withP = fake({ run: async () => JSON.stringify({ runs: [run({ issue: 1, pr: 8 })], permissions: perms }) });
+  const a = await withP.stats.agentStats(withP.api, { repo: "acme/widgets", window: "7d" });
+  assert.deepEqual(a.status === "ok" && a.permissions, perms);
+  const pr = await withP.stats.agentStats(withP.api, { repo: "acme/widgets", window: "7d", pr: 8 });
+  assert.equal(pr.status === "ok" && pr.permissions, null);
+  const old = fake({ run: async () => JSON.stringify({ runs: [run({ issue: 1 })] }) });
+  const b = await old.stats.agentStats(old.api, { repo: "acme/widgets", window: "7d" });
+  assert.equal(b.status === "ok" && b.permissions, null);
+  const bad = fake({ run: async () => JSON.stringify({ runs: [run({ issue: 1 })], permissions: { total: 1 } }) });
+  const c = await bad.stats.agentStats(bad.api, { repo: "acme/widgets", window: "7d" });
+  assert.equal(c.status === "ok" && c.permissions, null);
+});
+
 test("stats server: a PR whose closing issues cannot be read is an error, not a partial figure", async () => {
   const { stats, api } = fake({ closingIssues: async () => { throw new Error("gh: HTTP 502"); } });
   assert.deepEqual(await stats.agentStats(api, { repo: "acme/widgets", window: "all", pr: 8 }), { status: "error", message: "Couldn't read the issues PR #8 closes: gh: HTTP 502" });

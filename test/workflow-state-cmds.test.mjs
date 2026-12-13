@@ -125,3 +125,15 @@ test("audit: a quota-only Blocked issue reports the restore without --fix and ap
   assert.deepEqual(audit(config, fixed, { dir, fix: true }), ["issue #70: quota-only Blocked (restored to Working)"]);
   assert.deepEqual(fixed.labelsOf(), ["Working"]);
 });
+
+test("state export dumps every record kind of the state in one JSON document", async (t) => {
+  const { exportState } = await import("../workflow/lib/engine/cli.mjs");
+  const { SINGLE } = await import("../workflow/lib/engine/state/common.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-export-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  runs.createRun(dir, runs.newRun({ issue: 5, role: "planner", run: "e1" }, 1_000), 1_000);
+  const out = JSON.parse(exportState(dir));
+  for (const kind of ["runs", "events", "signals", "decisions", "bindings", "reviews", ...SINGLE]) assert.ok(kind in out, kind);
+  assert.deepEqual(out.runs.map((r) => r.run), ["e1"]);
+  assert.equal(out.events.length, 1);
+});

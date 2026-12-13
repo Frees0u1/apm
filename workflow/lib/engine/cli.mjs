@@ -1,13 +1,22 @@
 // What bin/apm-flow.mjs needs from the engine: the engine as the CLI runs it and the text the commands print.
+import { ignore } from "../../../shared/ignore.mjs";
 import { repoSlug } from "../state.mjs";
 import { allDecisions, describeDecision, openDecisions } from "./decisions.mjs";
 import { ACTIVE_STATES } from "./runs.mjs";
+
+// Everything that waits on a subscription (waits.mjs: implementer bindings and planner, reviewer and verifier runs), for `apm-flow status`.
+export { listWaits } from "./waits.mjs";
 import { botGh, makePublisher } from "./publisher.mjs";
 import { pendingSignals } from "./signals.mjs";
 import { ghMergedFacts } from "./merge.mjs";
 import { createLauncher } from "./launcher.mjs";
 import { freshSnapshot, refreshSnapshot } from "./snapshot.mjs";
-import { readEvents } from "./store.mjs";
+import { filesState, stateOf } from "./state/index.mjs";
+export { filesState, stateOf };
+import { exportAll } from "./state/common.mjs";
+
+// `apm-flow state export`: every record kind of the state in `dir`, as one JSON document.
+export const exportState = (dir, store = null) => JSON.stringify(exportAll(stateOf(dir), store), null, 2);
 import { DEFAULT_INTERVAL_SECONDS, engineStale, readHealth, readQueue } from "./tick.mjs";
 
 // The engine `apm-flow engine tick` runs. Without a backend it starts nothing: admitted work becomes a `ready` signal.
@@ -19,16 +28,21 @@ export function cliEngine(config, gh, dir, { store = null, refresh = true, snaps
   const backends = backend ? { [backend.kind]: backend } : {};
   const repo = repoSlug(config.root);
   const identity = readIdentity ?? (config.identity === "app" ? "app" : "user");
+  // The storage interface (state/): the engine's records are read and written through it.
+  const state = filesState(dir, { store, now });
   return {
     dir, config, store, repo, now, gh,
+    state,
     backends,
-    launcher: backend ? createLauncher(config, dir, { backend: backend.kind, ...launcherDeps }) : null,
-    publisher: makePublisher({ config, gh: publishGh ?? (() => botGh(config)), backends }),
+    launcher: backend ? createLauncher(config, dir, { state, backend: backend.kind, ...launcherDeps }) : null,
+    publisher: makePublisher({ config, gh: publishGh ?? (() => botGh(config)), backends, store }),
     // The gh layer the engine uses for the quota Blocked restore; resolved lazily, only after a run resumes.
     quotaGh: publishGh ?? (() => botGh(config)),
     promoteGh: backend ? (publishGh ?? (() => botGh(config))) : null,
     // The engine merges only when it runs work (the engine host's ticks): a bare `engine tick` changes no PR.
     mergeGh: backend ? (publishGh ?? (() => botGh(config))) : null,
+    // Likewise only the engine host removes the worktrees of closed issues (cleanup.mjs).
+    cleanup: Boolean(backend),
     github: refresh ? {
       refresh: () => (snapshotMaxAgeMs > 0 ? freshSnapshot(dir, { repo, maxAgeMs: snapshotMaxAgeMs, now: now() }) : null) ?? refreshSnapshot(dir, gh, config.root, { now, identity }),
     } : null,
@@ -60,9 +74,9 @@ export function formatRun(r, now = Date.now()) {
 // The runs that need someone: lost, no_report and failed runs not yet retried or answered, and waiting ones.
 export const attentionRuns = (runs) => runs.filter((r) => (["lost", "no_report", "failed"].includes(r.state) && !r.routed) || r.state === "waiting");
 
-// Recent Backlog promotions from events.jsonl (newest first), for `apm-flow status` and the APM panel.
+// Recent Backlog promotions from the event log (newest first), for `apm-flow status` and the APM panel.
 export function recentPromotions(dir, now = Date.now(), windowMs = 24 * 3600_000) {
-  return readEvents(dir, { kind: "backlog.promote", since: new Date(now - windowMs).toISOString() })
+  return stateOf(dir).events.read({ kind: "backlog.promote", since: new Date(now - windowMs).toISOString() })
     .filter((e) => e.issue)
     .map((e) => ({ at: e.at, issue: e.issue, title: e.title ?? null, why: e.why ?? "", quota: e.quota ?? "" }))
     .reverse();
@@ -94,20 +108,65 @@ export function formatEngineStatus(dir, runs, now = Date.now()) {
     ...(ghLine ? [ghLine] : []),
     `Runs         ${Object.keys(counts).length ? Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(", ") : "none"}`,
     `Queue        ${readQueue(dir).length} job(s) waiting to start`,
-    `Signals      ${pendingSignals(dir).length} pending`,
-    `Decisions    ${openDecisions(dir).length} open`,
+    `Signals      ${pendingSignals(stateOf(dir)).length} pending`,
+    `Decisions    ${openDecisions(stateOf(dir)).length} open`,
   ];
   return lines.join("\n");
 }
 
-export function formatDecisions(dir, { all = false } = {}) {
-  const ds = all ? allDecisions(dir) : openDecisions(dir);
-  if (!ds.length) return all ? "no decision requests" : "no open decision requests";
-  return ds.map((d) => (d.status === "open" ? describeDecision(d) : d.status === "dismissed"
+// The dispatch-wide pause as `status` shows it: { off, dispatchLine }. `off` is the structured state (on, no-new, draining,
+// off), `dispatchLine` the one-line text (null when dispatch is on). store: the runtime layer; gates: runtimeGates(store);
+// live: the live runs. Unreadable runtime records show dispatch as not paused.
+export function dispatchStatus(store, gates, live) {
+  let dispatchPause = null;
+  try {
+    dispatchPause = store.runtime({ kind: "pause" }).find((e) => !e.provider) ?? null;
+  } catch (e) {
+    ignore("runtime records unreadable: dispatch is shown as not paused", e);
+  }
+  const off = dispatchPause
+    ? {
+        state: dispatchPause.noNew ? "no-new" : !dispatchPause.hard && live.length > 0 ? "draining" : "off",
+        since: dispatchPause.at,
+        by: dispatchPause.by,
+        reason: dispatchPause.reason ?? null,
+        hard: Boolean(dispatchPause.hard),
+        noNew: Boolean(dispatchPause.noNew),
+        until: dispatchPause.until ?? null,
+        drainingRuns: !dispatchPause.hard ? live.length : 0,
+        stopped: Array.isArray(dispatchPause.stopped) ? dispatchPause.stopped : [],
+      }
+    : { state: "on", stopped: [] };
+  const dispatchLine = dispatchPause
+    ? off.state === "no-new"
+      ? `dispatch: no new work (finishing in-flight${live.length ? `, ${live.length} ${live.length === 1 ? "run" : "runs"} active` : ""}, since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""})`
+      : off.state === "draining"
+        ? `dispatch: draining (${live.length} ${live.length === 1 ? "run" : "runs"} left, since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""})`
+        : `dispatch: off since ${dispatchPause.at} by ${dispatchPause.by}${dispatchPause.hard ? " (hard off)" : ""}${dispatchPause.reason ? `: ${dispatchPause.reason}` : ""}`
+    : gates.paused.all
+      ? `dispatch: ${gates.paused.all}`
+      : null;
+  return { off, dispatchLine };
+}
+
+export function formatDecision(d) {
+  return d.status === "open" ? describeDecision(d) : d.status === "dismissed"
     ? `${d.id} dismissed: ${d.dismissed?.reason ?? "resolved"} · ${d.question}`
     : d.status === "superseded"
     ? `${d.id} superseded by ${d.supersededBy} · ${d.question}`
-    : `${d.id} ${d.status}: ${d.answer?.option}${d.answer?.note ? ` (${d.answer.note})` : ""} by ${d.answer?.by ?? "-"} · ${d.question}`)).join("\n");
+    : `${d.id} ${d.status}: ${d.answer?.option}${d.answer?.note ? ` (${d.answer.note})` : ""} by ${d.answer?.by ?? "-"} · ${d.question}`;
+}
+
+export function formatDecisions(dir, { all = false } = {}) {
+  const ds = all ? allDecisions(stateOf(dir)) : openDecisions(stateOf(dir));
+  if (!ds.length) return all ? "no decision requests" : "no open decision requests";
+  return ds.map(formatDecision).join("\n");
+}
+
+// One line per pending permission request, newest first.
+export function formatAsks(asks) {
+  if (!asks.length) return "no pending permission requests";
+  return asks.map((a) => `${a.run} ${a.request} ${a.role} · ${a.subject ?? "-"} · rule ${a.rule ?? "-"} · since ${a.at ?? "-"}`).join("\n");
 }
 
 export { ACTIVE_STATES };

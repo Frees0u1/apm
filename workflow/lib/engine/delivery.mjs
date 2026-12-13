@@ -10,19 +10,27 @@
 // (a verifier starts on a head whose checks are green and whose implementer is not mid-turn; a red head stops a live
 // one), and "every PendingReview PR has a verdict for its head or a live verifier run; otherwise the engine queues one"
 // (subject to admit(), like every job).
+import { engineState } from "./state/index.mjs";
+import { ignore } from "../../../shared/ignore.mjs";
+import { pausedWork } from "../config/runtime.mjs";
 import { reviewGate } from "./reviews.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
+import { WORKTREE_SETTINGS } from "../providers/index.mjs";
 import { extractReport, FENCE, reportText } from "../report.mjs";
 import { extractPlan, PLAN_FENCE, planOptions } from "../plan.mjs";
 import { verifiedFor, COMPLETED } from "../verdict.mjs";
-import { assistantQuotaRejection, clearQuotaRejection, deliverMessage, messageId, quotaRejection, suspendRun } from "./recovery.mjs";
+import { assistantQuotaRejection, clearQuotaRejection, deliverMessage, messageId, quotaRejection, strictQuotaRejection, suspendRun } from "./recovery.mjs";
 import { readBinding } from "./implementers.mjs";
 import { ACTIVE_STATES, hasHandle, OPEN_STATES, transition, updateRun } from "./runs.mjs";
 import { ciState } from "./snapshot.mjs";
-import { appendEvent } from "./store.mjs";
+import { subscriptionOf } from "./subscription.mjs";
+import { prLink } from "./link.mjs";
+import { readMerges, syncOf } from "./merge.mjs";
+import { latestApproval } from "./merge-queue.mjs";
+
 import { withEvidence } from "./evidence.mjs";
 
 export const OUTBOX = path.join(".apm", "outbox");
@@ -60,7 +68,7 @@ export function reportIn(text, r, config = null) {
   if (text == null) return { report: null, text: null, why: "nothing to read" };
   const { report, errors } = extractReport(text, { lenient: true });
   if (reportMatches(report, r) && r.role === "planner" && report.status === "planned") {
-    const p = extractPlan(reportText(text), planOptions(config));
+    const p = extractPlan(reportText(text), planOptions(config, { issueType: r.issueType }));
     if (!p.plan) return { report: null, text: null, why: `plan: ${p.errors.join("; ")}`, plan: p.errors.join("; ") };
   }
   if (reportMatches(report, r)) return { report, text: reportText(text), why: null };
@@ -91,7 +99,9 @@ export function removeOutbox(r) {
   if (!r?.cwd || !r.run) return;
   try {
     fs.rmSync(outboxDir(r.cwd, r.run), { recursive: true, force: true });
-  } catch {}
+  } catch (e) {
+    ignore("an outbox that cannot be removed only stays on disk", e);
+  }
 }
 
 // Also creates the run's scratch directory `<cwd>/.apm/tmp/`: screenshots, a PR body and other temporary files go there
@@ -108,7 +118,7 @@ export function excludeOutbox(cwd) {
     const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
     const have = text.split("\n").map((l) => l.trim());
     // `.apm/` (outbox, scratch) and the compiled provider settings confine.mjs writes into the worktree.
-    const missing = [["/.apm/", ["/.apm/", ".apm/", "/.apm", ".apm"]], ["/.claude/settings.local.json", ["/.claude/settings.local.json", ".claude/settings.local.json"]], ["/.codebuddy/settings.local.json", ["/.codebuddy/settings.local.json", ".codebuddy/settings.local.json"]]]
+    const missing = [["/.apm/", ["/.apm/", ".apm/", "/.apm", ".apm"]], ...WORKTREE_SETTINGS.map((f) => [`/${f}`, [`/${f}`, f]])]
       .filter(([, names]) => !names.some((n) => have.includes(n))).map(([line]) => line);
     if (!missing.length) return false;
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -127,7 +137,9 @@ const turnKey = (turn) => String(turn.id ?? turn.at ?? "");
 export async function collect(engine, runs) {
   const now = engine.now();
   const out = [];
-  for (const r of runs.filter((x) => x.state === "ended")) {
+  // A run on paused work (work.mjs) is left as it is: no re-ask wakes its agent until `work resume`.
+  const paused = pausedWork(engine.store);
+  for (const r of runs.filter((x) => x.state === "ended" && !paused.some((p) => p.issue === x.ref?.issue || (p.pr && p.pr === x.ref?.pr)))) {
     const backend = engine.backends?.[r.backend?.kind];
     if (!backend) continue;
     const checked = [];
@@ -162,7 +174,7 @@ export async function collect(engine, runs) {
     }
     if (found.report) {
       const reportQuota = found.report.status === "failed"
-        ? quotaRejection(r.provider, found.report.failure || found.report.summary, at ?? now, now, r.quotaRecoveries)
+        ? strictQuotaRejection(r.provider, found.report.failure || found.report.summary, at ?? now, now, r.quotaRecoveries)
         : null;
       if (reportQuota) {
         suspendRun(engine, r, reportQuota, turn);
@@ -170,7 +182,7 @@ export async function collect(engine, runs) {
         continue;
       }
       if (r.quotaProbe) clearQuotaRejection(engine.dir, r.quotaProbe, now);
-      transition(engine.dir, r.run, "reported", { result: found.report, quotaProbe: null, delivery: { ...(r.delivery || {}), source, path: source === "outbox" ? outboxReport(r.cwd, r.run) : null, at: at ?? new Date(now).toISOString(), text: found.text, checked } }, now);
+      transition(engineState(engine), r.run, "reported", { result: found.report, quotaProbe: null, delivery: { ...(r.delivery || {}), source, path: source === "outbox" ? outboxReport(r.cwd, r.run) : null, at: at ?? new Date(now).toISOString(), text: found.text, checked } }, now);
       out.push({ run: r.run, to: "reported", source });
       continue;
     }
@@ -184,7 +196,7 @@ export async function collect(engine, runs) {
     }
     if (r.quotaProbe) {
       clearQuotaRejection(engine.dir, r.quotaProbe, now);
-      updateRun(engine.dir, r.run, { quotaProbe: null }, now);
+      updateRun(engineState(engine), r.run, { quotaProbe: null }, now);
     }
     const grace = engine.reportGraceMs ?? (backend.kind === "paseo" ? 30_000 : 0);
     const idleSince = r.delivery?.idleObservedAt ?? r.times?.ended;
@@ -194,7 +206,7 @@ export async function collect(engine, runs) {
     const planProblem = found.plan ?? null;
     if (asks < (engine.reasks ?? 2)) {
       const intent = r.delivery?.askIntent ?? { id: messageId(r.run, `report:${asks + 1}`), at: new Date(now).toISOString(), previousTurn: turn ? turnKey(turn) : null };
-      if (!r.delivery?.askIntent) updateRun(engine.dir, r.run, { delivery: { ...(r.delivery || {}), askIntent: intent } }, now);
+      if (!r.delivery?.askIntent) updateRun(engineState(engine), r.run, { delivery: { ...(r.delivery || {}), askIntent: intent } }, now);
       try {
         await deliverMessage(backend, r.backend, reask(r.run, planProblem, rejected), intent.id, Boolean(r.delivery?.askIntent));
       } catch (error) {
@@ -204,10 +216,10 @@ export async function collect(engine, runs) {
         out.push({ run: r.run, to: "suspended", pool: rejection.pool });
         continue;
       }
-      transition(engine.dir, r.run, "running", { delivery: { ...(r.delivery || {}), asks: asks + 1, lastError, checked, evidence: withEvidence(r, stale ? null : turn, now), askedAt: intent.at, failedTurn: intent.previousTurn, askIntent: null, idleObservedAt: null } }, now);
+      transition(engineState(engine), r.run, "running", { delivery: { ...(r.delivery || {}), asks: asks + 1, lastError, checked, evidence: withEvidence(r, stale ? null : turn, now), askedAt: intent.at, failedTurn: intent.previousTurn, askIntent: null, idleObservedAt: null } }, now);
       out.push({ run: r.run, to: "running", reask: asks + 1 });
     } else {
-      transition(engine.dir, r.run, "no_report", { note: `no report: ${lastError}`, delivery: { ...(r.delivery || {}), checked, lastError, evidence: withEvidence(r, stale ? null : turn, now) } }, now);
+      transition(engineState(engine), r.run, "no_report", { note: `no report: ${lastError}`, delivery: { ...(r.delivery || {}), checked, lastError, evidence: withEvidence(r, stale ? null : turn, now) } }, now);
       out.push({ run: r.run, to: "no_report", checked });
     }
   }
@@ -221,6 +233,8 @@ export async function verifierTimeouts(engine, runs) {
   const now = engine.now();
   const out = [];
   for (const r of runs.filter((x) => x.role === "verifier" && ["starting", "running", "waiting"].includes(x.state))) {
+    // A verifier waiting on the start hold has not started: its wait is not verifier time.
+    if (r.state === "starting" && r.startIntent && String(r.note ?? "").startsWith("waiting: ")) continue;
     const since = Date.parse(r.times?.started || r.times?.starting || r.times?.admitted);
     if (!(now - since >= minutes * 60_000)) continue;
     let note = `timed out after ${minutes} min`;
@@ -230,7 +244,7 @@ export async function verifierTimeouts(engine, runs) {
     } catch (e) {
       note += ` (archive failed: ${String(e?.message || e).split("\n")[0]})`;
     }
-    transition(engine.dir, r.run, "lost", { note }, now);
+    transition(engineState(engine), r.run, "lost", { note }, now);
     out.push({ run: r.run, to: "lost", note });
   }
   return out;
@@ -238,22 +252,49 @@ export async function verifierTimeouts(engine, runs) {
 
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
-// Why a verifier may not start on PR `prNumber` now (docs/architecture-v3 section 3), or null: { red: true, why } when
-// the head's checks failed (the implementer fixes them first; no verifier on that head), { why } while they run or while
-// the issue's implementer is in a turn (its handover is not final). A PR the snapshot does not show is left to admit().
-export function verifierHold(engine, snap, prNumber) {
-  const pr = snap?.prs?.find((p) => p.number === prNumber);
+// Why a verifier or reviewer may not start for `job` ({ role, pr }) now (docs/architecture-v3 section 3), or null. One hold
+// for every start path (fill, the reconcile re-create, resume). Both roles wait while the PR's implementer is in a turn
+// or has events waiting (its handover is not final, and a start would share its worktree), and while the snapshot shows
+// the PR red or CONFLICTING (the ci-red and conflict steps post the implementer's event later in the tick than reconcile
+// and resume run). A verifier also waits for pending checks and for the reviewer gate; on a red head it gets
+// { red: true, why }: the job is dropped (the implementer fixes the checks, and the next handover makes a new one).
+// A PR the snapshot does not show is left to admit().
+export function startHold(engine, snap, job) {
+  const pr = snap?.prs?.find((p) => p.number === job.pr);
   if (!pr) return null;
+  const verifier = job.role === "verifier";
   const head = String(pr.headRefOid ?? "").slice(0, 12);
   const ci = ciState(pr);
-  if (ci === "red") return { red: true, why: `CI is red on head ${head}` };
-  if (ci === "pending") return { why: `CI is still running on head ${head}` };
+  if (verifier && ci === "red") return { red: true, why: `CI is red on head ${head}` };
+  if (verifier && ci === "pending") return { why: `CI is still running on head ${head}` };
   const issue = engine.config?.branchPrefix ? issueFromBranch(engine.config.branchPrefix, pr.headRefName) : null;
-  const turn = issue && engine.dir ? readBinding(engine.dir, issue)?.turn : null;
-  if (turn) return { why: `the implementer of #${issue} is in a ${turn.kind} turn` };
-  const gate = engine.dir ? reviewGate(engine.dir, prNumber, issue) : null;
+  const b = issue && engine.dir ? readBinding(engine.state, issue) : null;
+  if (b?.turn) return { why: `the implementer of #${issue} is in a ${b.turn.kind} turn` };
+  if (b?.inbox?.length) return { why: `the implementer of #${issue} has ${b.inbox.length} event${b.inbox.length === 1 ? "" : "s"} waiting` };
+  if (ci === "red") return { why: subscriptionOf(b?.wait)?.signal === "main-green" ? `CI is red only because main is red; waiting on main CI` : `CI is red on head ${head}; the implementer is sent to fix it` };
+  if (pr.mergeable === "CONFLICTING") return { why: `PR #${pr.number} conflicts with the default branch; ${issue ? "the implementer is sent to sync it" : "outside APM, so nobody syncs it"}` };
+  const gate = verifier && engine.dir ? reviewGate(engine.state, job.pr, issue) : null;
   if (gate) return { why: `reviewer gate: ${gate}` };
   return null;
+}
+
+// Whether a verifier or reviewer run waiting to be created (reconcile's re-create, resume) is held: the hold's reason is
+// then its note (`waiting: <why>`). Without a snapshot it waits too (the hold reads the PR from it). A red head is the
+// verifier's own business (stopRedVerifiers), not a wait. A verifier whose hold lifted on a PR head other than the one it
+// was made for is cancelled (and counts as held): pendingReviewJobs makes a fresh one for the current head.
+export function heldRun(engine, snap, run, now) {
+  if (run.role !== "verifier" && run.role !== "reviewer") return null;
+  const held = snap ? startHold(engine, snap, { role: run.role, pr: run.ref?.pr }) : { why: "no GitHub snapshot this tick" };
+  if (held && !held.red) {
+    if (run.note !== `waiting: ${held.why}`) updateRun(engineState(engine), run.run, { note: `waiting: ${held.why}` }, now);
+    return held;
+  }
+  const pr = snap?.prs?.find((p) => p.number === run.ref?.pr);
+  if (run.role !== "verifier" || !run.targetHead || !pr || pr.headRefOid === run.targetHead) return null;
+  const reason = `the PR head moved to ${String(pr.headRefOid).slice(0, 12)} while it waited to start`;
+  transition(engineState(engine), run.run, "cancelled", { note: `stopped by the engine: ${reason}`, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
+  engineState(engine).events.append({ kind: "run.cancel", run: run.run, by: "engine", reason }, now);
+  return { why: reason, stale: true };
 }
 
 // A live verifier on a head whose checks turned red is stopped: its verdict could not merge that head, and the
@@ -275,8 +316,8 @@ export async function stopRedVerifiers(engine, snap, runs) {
         note += ` (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`;
       }
     }
-    transition(engine.dir, r.run, "cancelled", { note, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
-    appendEvent(engine.dir, { kind: "run.cancel", run: r.run, by: "engine", reason }, now);
+    transition(engineState(engine), r.run, "cancelled", { note, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
+    engineState(engine).events.append({ kind: "run.cancel", run: r.run, by: "engine", reason }, now);
     out.push({ run: r.run, pr: r.ref.pr, reason });
   }
   return out;
@@ -296,18 +337,29 @@ export function pendingReviewJobs(engine, snap, runs, pending = []) {
   for (const pr of snap.prs || []) {
     if (pr.isDraft || !pr.headRefOid) continue;
     const n = prefix && pr.headRefName?.startsWith(prefix) ? Number(pr.headRefName.slice(prefix.length)) || null : null;
+    // A PR outside the branch scheme that closes exactly one open issue is linked to it (link.mjs): it gets a verifier once
+    // it is in PendingReview or approved, so an approval is never merge-eligible without a verdict.
+    const link = n ? null : prLink(pr, snap, engine.config);
     const issue = n ? (snap.issues || []).find((i) => i.number === n) : null;
-    if (hasManualLabel(pr) || (issue && hasManualLabel(issue))) continue;
-    if (!names(pr).includes("PendingReview") && !(issue && names(issue).includes("PendingReview"))) continue;
+    const linked = link?.via === "closes" ? (snap.issues || []).find((i) => i.number === link.issue) : null;
+    if (hasManualLabel(pr) || (issue && hasManualLabel(issue)) || (linked && hasManualLabel(linked))) continue;
+    const inReview = names(pr).includes("PendingReview") || (issue && names(issue).includes("PendingReview")) || (linked && names(linked).includes("PendingReview"));
+    if (!inReview && !(linked && latestApproval(pr, engine.config))) continue;
     const mine = runs.filter((r) => r.role === "verifier" && r.ref?.pr === pr.number);
+    // A verifier subscribed (waits.mjs): it starts again when its signal holds. A new head gets its own verifier, which ends the wait.
+    if (mine.some((r) => r.wait && (!r.wait.head || r.wait.head === pr.headRefOid))) continue;
     if (mine.some((r) => [...ACTIVE_STATES, ...OPEN_STATES].includes(r.state))) continue;
     if (mine.some((r) => r.result?.head === pr.headRefOid && COMPLETED.includes(r.result.status))) continue;
     if (pending.some((j) => j.role === "verifier" && j.pr === pr.number)) continue;
+    // The engine's own sync of the approved head (GitHub's clean merge with the default branch) inherits its verdict.
+    // Also while GitHub's new head is not yet confirmed (the merge step reads it next): a non-sync head then gets its verifier.
+    const sync = (engine.merges ?? (engine.dir ? readMerges(engine.state) : {}))[String(pr.number)];
+    if (syncOf(sync, pr) || (sync?.awaiting && sync.from !== pr.headRefOid)) continue;
     const latest = [...mine].sort((a, b) => String(a.times?.admitted).localeCompare(String(b.times?.admitted))).at(-1);
     if (latest?.routed?.next === "decision" && (!pr.headAt || String(latest.times?.admitted) > pr.headAt)) continue;
     const items = pr.complete === false && engine.gh?.issueItems ? engine.gh.issueItems(pr.number) : pr.comments || [];
     if (verifiedFor(items, pr.headRefOid, engine.config)) continue;
-    if (verifierHold(engine, snap, pr.number)) continue;
+    if (startHold(engine, snap, { role: "verifier", pr: pr.number })) continue;
     jobs.push({ role: "verifier", issue: n, pr: pr.number, cause: "pending-review" });
   }
   return jobs;

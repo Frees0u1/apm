@@ -1,0 +1,67 @@
+// Stands in for "@getpaseo/plugin/client/ui" in the screenshot build: plain react-native-web pieces that keep the layout.
+import { icons } from "lucide-react";
+import type { ComponentType, ReactNode } from "react";
+import { Pressable, ScrollView as RNScrollView, Text, TextInput as RNTextInput, View } from "react-native";
+
+export const ScrollView = RNScrollView;
+export const TextInput = RNTextInput;
+export const FlatList = ({ data, renderItem }: { data: readonly unknown[]; renderItem: (i: { item: unknown; index: number }) => ReactNode }) => (
+  <View>{data.map((item, index) => <View key={index}>{renderItem({ item, index })}</View>)}</View>
+);
+export const copyText = async () => {};
+// The host draws a toast at the bottom of the window for a few seconds; the shim does the same so a result shows in a screenshot.
+function toast(text: string, error = false) {
+  const el = document.createElement("div");
+  el.setAttribute("role", "status");
+  el.textContent = text;
+  el.style.cssText = `position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:20;max-width:90%;padding:10px 16px;border-radius:8px;font:14px sans-serif;color:#fff;background:${error ? "#b91c1c" : "#27272a"}`;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 4000);
+}
+export const useToast = () => ({ show: (text: string) => toast(text), error: (text: string) => toast(text, true) });
+export const Loading = () => <Text>Loading…</Text>;
+export const Markdown = ({ children }: { children?: string }) => <Text>{children}</Text>;
+export const StreamedText = ({ children, ...p }: { children?: string }) => <Text {...p}>{children}</Text>;
+export const ExternalLink = ({ children }: { children?: ReactNode }) => <Text>{children}</Text>;
+
+// The host draws a Lucide icon by `name`, inline SVG by `icon.svg` (the brand marks) and a component by `icon`.
+type IconIn = { name?: string; icon?: string | { svg: string } | ((p: { size: number; color: string }) => ReactNode); size?: number; color?: string };
+export function Icon({ name, icon, size = 16, color = "#888" }: IconIn) {
+  const spec = icon ?? name;
+  if (typeof spec === "function") return <>{spec({ size, color })}</>;
+  if (spec && typeof spec === "object" && "svg" in spec) {
+    return <img alt="" width={size} height={size} src={`data:image/svg+xml;utf8,${encodeURIComponent(spec.svg)}`} style={{ display: "block" }} />;
+  }
+  const Lucide = typeof spec === "string" ? (icons as Record<string, ComponentType<{ size: number; color: string }>>)[spec] : undefined;
+  return Lucide ? <Lucide size={size} color={color} /> : null;
+}
+
+// An open Modal is a centered panel over a dimmed page, as the host draws a sheet; a closed one draws nothing.
+function ModalImpl({ open, title, children }: { open?: boolean; title?: string; children?: ReactNode }) {
+  if (!open) return null;
+  return (
+    <View style={{ position: "fixed" as "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.45)", alignItems: "center", justifyContent: "center", zIndex: 10 }}>
+      <View style={{ width: "92%", maxWidth: 560, maxHeight: "86%", backgroundColor: "#fff", borderRadius: 12, overflow: "hidden" }}>
+        <Text style={{ padding: 16, fontWeight: "600" }}>{title}</Text>
+        {children}
+      </View>
+    </View>
+  );
+}
+// Content scrolls by default; with scrollable={false} it is a bounded body that holds its own ScrollView and footer.
+const ModalContent = ({ children, scrollable = true, contentContainerStyle }: { children?: ReactNode; scrollable?: boolean; contentContainerStyle?: object }) =>
+  scrollable ? <RNScrollView contentContainerStyle={{ padding: 24, gap: 16, ...contentContainerStyle }}>{children}</RNScrollView>
+    // As the host draws it: the default 24px padding and 16px gap (contentContainerStyle overrides them) and a bounded body of 85% of the window.
+    : <View style={{ padding: 24, gap: 16, ...contentContainerStyle, height: "85vh" as unknown as number, flexShrink: 1, minHeight: 0 }}>{children}</View>;
+export const Modal = Object.assign(ModalImpl, { Content: ModalContent });
+
+const box = ({ children }: { children?: ReactNode; title?: string }) => <View style={{ padding: 8 }}>{children}</View>;
+export const SettingsGroup = box, SettingsSection = box, SettingsCard = box, SettingsRow = box;
+export const SettingsSwitch = box, SettingsInput = box, SettingsAction = box;
+export const SettingsSelect = (p: { children?: ReactNode }) => <View>{p.children}</View>;
+export const SidebarRow = ({ onPress }: { onPress?: () => void }) => <Pressable onPress={onPress}><View /></Pressable>;
+export const SidebarSeparator = () => <View />;
+export const WorkspaceRowBadge = () => <View />;
+export const DocumentFrame = box;
+export const Toggle = box, Action = box, Combobox = box;
+export const Select = (p: { children?: ReactNode }) => <View>{p.children}</View>;

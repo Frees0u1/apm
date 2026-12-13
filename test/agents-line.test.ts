@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { arrivals, bandTop, crateTop, eventAt, handBacks, laneOrder, lanes, lineGeometry, queueCounts, stampAt, trackStops, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
+import type { AgentStatus, CardAgent } from "../shared/agents.ts";
+
+const agent = (id: string, status: AgentStatus = "running"): CardAgent =>
+  ({ id, name: id, role: "implementer", provider: "claude", model: null, status, since: null, open: "self" });
+const crate = (issue: number, station: Crate["station"], since: number, agents: CardAgent[] = [], trail: Stamp[] = [], waitsOnYou = false): Crate =>
+  ({ issue, title: `t${issue}`, prs: [], station, agents, since, trail, waitsOnYou });
+const ok = (station: Stamp["station"], pr: number | null = null): Stamp => ({ station, outcome: "done", at: 0, pr });
+const fail = (station: Stamp["station"], pr: number | null = null): Stamp => ({ station, outcome: "fail", at: 0, pr });
+const line = (crates: Crate[]): LineData => ({ crates, stations: [], engine: { word: "Running", tone: "ok", facts: [], running: true }, shipped: 0, repo: [] });
+
+test("the line is five station rows under the lane heads and above the Shipped row; it fits a phone", () => {
+  const g = lineGeometry(true, 390);
+  assert.deepEqual([bandTop(g, 0), bandTop(g, 4), bandTop(g, 5), g.height], [40, 424, 520, 564]);
+  assert.equal(g.fit, 3); // (390 - 100) / 76
+  assert.equal(lineGeometry(false, 964).fit, 8); // (964 - 152) / 100
+});
+
+test("a crate stands low in its station's row, so its robots stand above it in the same row; shipped, in the bin", () => {
+  const g = lineGeometry(true, 390);
+  assert.equal(crateTop(g, "plan"), 40 + 96 - 32 - 6);
+  assert.equal(crateTop(g, "verify"), 232 + 96 - 32 - 6);
+  assert.equal(crateTop(g, "shipped"), 520 + 6);
+});
+
+test("lanes: needs you first, then the furthest along, then the longest waiting there", () => {
+  const order = laneOrder([
+    crate(1, "plan", 10, [agent("a")]), crate(2, "review", 50, [agent("b")]), crate(3, "implement", 90, [agent("c", "attention")]),
+    crate(4, "merge", 70, [], [], true), crate(5, "review", 20, [agent("d")]),
+  ]).map((c) => c.issue);
+  assert.deepEqual(order, [4, 3, 5, 2, 1]);
+});
+
+test("when the lanes do not fit, the quiet crates fold into the queue; opened, every crate has a lane; shipped ones never do", () => {
+  const g = lineGeometry(true, 390); // 3 lanes fit
+  const crates = [crate(1, "plan", 0, [agent("a")]), crate(2, "plan", 1), crate(3, "implement", 2), crate(4, "verify", 3, [], [], true), crate(5, "shipped", 4)];
+  const folded = lanes(g, crates, false);
+  assert.deepEqual([folded.lanes.map((c) => c.issue), folded.queue.map((c) => c.issue)], [[4, 1], [3, 2]]);
+  assert.deepEqual(queueCounts(folded.queue), [1, 1, 0, 0, 0]);
+  assert.deepEqual(lanes(g, crates, true).lanes.map((c) => c.issue), [4, 3, 1, 2]);
+  assert.deepEqual(lanes(g, crates.slice(0, 3), false), { lanes: laneOrder(crates.slice(0, 3)), queue: [] });
+});
+
+test("a lane's stamps: the last one at each station and how often the crate passed it; the crate counts its own visit", () => {
+  const c = crate(212, "verify", 0, [], [ok("plan"), ok("implement", 230), fail("verify", 230), ok("implement", 236)]);
+  assert.deepEqual(stampAt(c, "implement"), { stamp: ok("implement", 236), index: 3, visits: 2 });
+  assert.equal(stampAt(c, "review"), null);
+  assert.equal(visitsNow(c), 2);
+});
+
+test("a failed verdict followed by an earlier station is a hand-back up the lane; a failure still at its station is not yet", () => {
+  assert.deepEqual(handBacks(crate(1, "verify", 0, [], [ok("plan"), ok("implement"), fail("verify"), ok("implement")])), [{ from: "verify", to: "implement" }]);
+  assert.deepEqual(handBacks(crate(1, "implement", 0, [], [ok("plan"), ok("implement"), ok("verify"), fail("review")])), [{ from: "review", to: "implement" }]);
+  assert.deepEqual(handBacks(crate(1, "review", 0, [], [ok("plan"), ok("implement"), ok("verify")])), []);
+});
+
+test("new crates, robots and stamps and the crates that just shipped count only against an earlier frame", () => {
+  const before = line([crate(1, "plan", 0, [agent("a")]), crate(9, "merge", 0)]);
+  const none = { crates: new Set(), robots: new Set(), stamps: new Set(), left: new Set() };
+  assert.deepEqual(arrivals(null, before), none);
+  const after = line([crate(1, "implement", 0, [agent("b")], [ok("plan")]), crate(2, "plan", 5), crate(9, "shipped", 0, [], [ok("merge")])]);
+  assert.deepEqual(arrivals(before, after), { crates: new Set([2]), robots: new Set(["1/b"]), stamps: new Set(["1/0", "9/0"]), left: new Set([9]) });
+  assert.deepEqual(arrivals(after, after), none);
+});
+
+test("the event at a time is the last one at or before it", () => {
+  const events = [10, 20, 30].map((at) => ({ at, clock: "", what: "" }));
+  assert.deepEqual([eventAt(events, 5), eventAt(events, 10), eventAt(events, 25), eventAt(events, 99)], [-1, 0, 1, 2]);
+});
+
+test("the scrubber caps a long quiet gap and marks it broken; now sits at the right end", () => {
+  const events = [0, 10, 1000].map((at) => ({ at, clock: "", what: "" }));
+  const { x, broken } = trackStops(events, 1010, 20);
+  // Spans: 10, 20 (capped from 990), 10: total 40.
+  assert.deepEqual(x, [0, 0.25, 0.75]);
+  assert.deepEqual(broken, [false, true, false]);
+  assert.deepEqual(trackStops([], 5, 20), { x: [], broken: [] });
+});

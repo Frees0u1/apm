@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
-import { admit, capacityFor, dependenciesOf, formatAdmit, gatherAdmitContext } from "../workflow/lib/engine/admit.mjs";
+import { admit, capacityFor, dependenciesOf, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflow/lib/engine/admit.mjs";
 import { toPaseo } from "../workflow/lib/engine/models.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 
@@ -164,4 +164,70 @@ test("gatherAdmitContext: a live read takes GitHub's native blocked-by before th
   const ctx = gatherAdmitContext(config, dir, { gh, job: { role: "implementer", issue: 12, phase: "implement", turn: true }, now: Date.now() });
   assert.deepEqual([...ctx.openIssues], [7], "#7 blocks it natively; the body's #8 is not read");
   assert.ok(admit({ role: "implementer", issue: 12, phase: "implement", turn: true }, ctx).reasons.some((r) => /depends on open #7/.test(r)));
+});
+
+test("admit: selfClearing is true only when every refusal clears by itself (quota, the engine's quota pause, a pause with an end time)", () => {
+  const job = { role: "reviewer", issue: 9, pr: 41 };
+  const none = { all: false, noNew: false, providers: {} };
+  const quota = (t) => ({ available: false, detail: `${t} 95% >= 90%` });
+  // A quota refusal of every provider, soft or hard.
+  assert.equal(admit(job, ctxOf({ providerStatus: quota })).selfClearing, true);
+  assert.equal(admit(job, ctxOf({ providerStatus: () => ({ available: false, hard: true, detail: "waiting for the quota recovery probe" }) })).selfClearing, true);
+  assert.equal(admit({ ...job, provider: "claude" }, ctxOf({ providerStatus: quota })).selfClearing, true);
+  // A provider pause: the engine's quota pause or one with an end time clears; one without does not.
+  const paused = (c) => ctxOf({ paused: { all: null, providers: { claude: "quota: 95% until 2026-12-12T01:30:00Z, by engine", codex: "x until y, by a" }, clears: { ...none, providers: c } } });
+  assert.equal(admit(job, paused({ claude: true, codex: true })).selfClearing, true);
+  assert.equal(admit(job, paused({ claude: true, codex: false })).selfClearing, false);
+  assert.equal(admit(job, paused({})).selfClearing, false);
+  // A dispatch-wide pause with an end time clears; without, it does not.
+  assert.equal(admit(job, ctxOf({ paused: { all: "until 10:00, by a", providers: {}, clears: { ...none, all: true } } })).selfClearing, true);
+  assert.equal(admit(job, ctxOf({ paused: { all: "release day, by a", providers: {}, clears: none } })).selfClearing, false);
+  // Any other refusal, next to a quota refusal or alone: hold, deferral, dependency, manual, plan, policy, capacity, a duplicate.
+  const impl = { role: "implementer", issue: 1 };
+  for (const [name, j, extra] of [
+    ["hold", job, { held: [{ issue: 9, pr: null, reason: "x" }] }],
+    ["capacity", job, { active: { reviewer: 4 } }],
+    ["manual", job, { issue: { labels: ["Manual"], body: "" } }],
+    ["deferral", impl, { deferred: new Map([[1, "x"]]) }],
+    ["dependency", impl, { issue: { labels: [], body: "Depends on #3" }, openIssues: new Set([3]) }],
+    ["plan", impl, { plan: { ok: false, reason: "none" } }],
+    ["policy", { ...job, provider: "gemini" }, {}],
+    ["already running", job, { activeRuns: [{ role: "reviewer", ref: "#9", run: "x", slot: null }] }],
+  ]) {
+    const alone = admit(j, ctxOf(extra));
+    const mixed = admit(j, ctxOf({ ...extra, providerStatus: quota }));
+    assert.equal(mixed.ok, false, name);
+    assert.equal(mixed.selfClearing, false, `${name} next to a quota refusal`);
+    assert.equal(alone.selfClearing, false, `${name} alone`);
+  }
+  // An admitted job refuses nothing.
+  assert.equal(admit(job, ctxOf()).selfClearing, false);
+});
+
+test("admit: a quota pause on a target beside a maintainer's untimed pause on its provider does not clear by itself (#543)", () => {
+  const job = { role: "reviewer", issue: 9, pr: 41 };
+  const entries = [
+    { kind: "pause", provider: "claude:opus", reason: "quota: 95%", by: "engine", until: "2026-12-12T09:30:00Z" },
+    { kind: "pause", provider: "claude", reason: "broken", by: "bob" },
+  ];
+  const gates = runtimeGates({ runtime: () => entries });
+  assert.equal(gates.paused.clears.providers.claude, false);
+  const d = admit({ ...job, provider: "claude:opus", pinned: true }, ctxOf({ paused: gates.paused }));
+  assert.equal(d.selfClearing, false);
+  assert.match(d.reasons.join(), /claude:opus: quota: 95%.*until 2026-12-12T09:30:00Z, by engine; claude: broken, by bob/);
+  // Two stacked pauses on one provider that both clear.
+  const both = runtimeGates({ runtime: () => [{ kind: "pause", provider: "claude", reason: "quota: 95%", by: "engine" }, { kind: "pause", provider: "claude", reason: "x", by: "bob", until: "2026-12-12T09:30:00Z" }] });
+  assert.equal(both.paused.clears.providers.claude, true);
+  assert.equal(admit(job, ctxOf({ paused: { ...both.paused, providers: { ...both.paused.providers, codex: "x until y, by a" }, clears: { ...both.paused.clears, providers: { ...both.paused.clears.providers, codex: true } } } })).selfClearing, true);
+});
+
+test("admit: runtimeGates records for each pause whether it clears by itself", () => {
+  const entries = [
+    { kind: "pause", provider: "claude", reason: "quota: 95%", by: "engine" },
+    { kind: "pause", provider: "codex", reason: "rate limited", by: "bob", until: "2026-12-12T09:30:00Z" },
+    { kind: "pause", provider: "agy", reason: "broken", by: "bob" },
+    { kind: "pause", reason: "release day", by: "bob" },
+  ];
+  assert.deepEqual(runtimeGates({ runtime: () => entries }).paused.clears, { all: false, noNew: false, providers: { claude: true, codex: true, agy: false } });
+  assert.equal(runtimeGates({ runtime: () => [{ kind: "pause", noNew: true, reason: "drain", by: "bob", until: "2026-12-12T09:30:00Z" }] }).paused.clears.noNew, true);
 });

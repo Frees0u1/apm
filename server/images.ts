@@ -1,4 +1,4 @@
-// A request's images on the host (issue #57): one file per image, named by its position, so Retry gives the next
+// A request's images on the host: one file per image, named by its position, so Retry gives the next
 // drafting agent the same images in the same order. Kept outside the agent's working directory, which stays empty.
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";

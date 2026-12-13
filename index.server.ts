@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
-  acceptDesign, agentStats, apmSettings, apmView, approvePr, boardChanges, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
+  acceptDesign, agentStats, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
   configExplain, configGet, decideRpc, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, overseerStart, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
-  profileUse, providerPause, runCancel, runGet, runHandoff, runRetry, runsFeed, runtimeExtend, runtimeFeed, runtimeRelease, startWork, webhookNewSecret, webhookStatus,
+  profileUse, providerPause, runCancel, runGet, runHandoff, runRetry, runsFeed, runsPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workPause, workResume, webhookNewSecret, webhookStatus,
 } from "./shared/contracts";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
@@ -86,15 +86,14 @@ export default function contribute(server: PluginServerContext) {
     workflow: async (repo) => (await repoWorkflow(repo)).workflow,
     formats: formatsOf,
     notify: (n) => server.notifications.send(n),
-    scratch: async (id) => {
-      const dir = join(cache, "requests", id);
+    scratch: async () => {
+      // One directory for every request agent: Paseo registers a project per directory an agent starts in, so a
+      // directory per request would add a project per request.
+      const dir = join(cache, "requests");
       await mkdir(dir, { recursive: true });
       return dir;
     },
-    discard: async (id) => {
-      await rm(join(cache, "requests", id), { recursive: true, force: true });
-      await rm(join(cache, "request-images", id), { recursive: true, force: true });
-    },
+    discard: (id) => rm(join(cache, "request-images", id), { recursive: true, force: true }),
     saveImages: (id, images) => saveImages(join(cache, "request-images", id), images),
     loadImages: (id) => loadImages(join(cache, "request-images", id)),
     dropImages: (id) => rm(join(cache, "request-images", id), { recursive: true, force: true }),
@@ -122,7 +121,7 @@ export default function contribute(server: PluginServerContext) {
   void engines.start();
   // GitHub webhooks: a burst of deliveries for a board repository nudges only that repository's engine (forcing a
   // fresh snapshot) and tells every open board to refetch the lists those events can change. While listening, a repository
-  // that has had a verified delivery gets routine 30 s ticks that reuse the cached snapshot up to 10 min.
+  // that has had a verified delivery gets routine 30 s ticks that reuse the cached snapshot up to 2 min.
   type BoardChange = { version: number; live: boolean; repo: string | null; events: string[] };
   const watchers = new Set<(event: BoardChange) => void>();
   let version = 0;
@@ -137,10 +136,10 @@ export default function contribute(server: PluginServerContext) {
   });
   const webhook = createWebhook({
     settings: readSettings,
-    onChange: (repo, events) => {
+    onChange: (repo, events, opts) => {
       version++;
       void notices.onChange(repo).catch((e) => console.warn(`notices ${repo}: ${(e as Error).message}`));
-      engines.nudge(repo, { refreshGithub: true });
+      engines.nudge(repo, { refreshGithub: true, signal: opts?.signal });
       // Read live at fire time: the listener may have stopped inside the coalescing window, and a stuck live flag
       // would slow the board to 10-minute polling with no deliveries coming.
       for (const fn of watchers) fn({ version, live: webhook.status().listening, repo, events });
@@ -176,6 +175,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(configGet, ({ repo }) => apm.config(repo));
   server.handle(configExplain, ({ repo, key }) => apm.explain(repo, key));
   server.handle(runGet, ({ repo, run }) => apm.run(repo, run));
+  server.handle(runsPage, ({ repo, before }) => apm.runsPage(repo, before));
   server.handle(profileDiff, ({ repo, a, b }) => apm.diff(repo, a, b));
   server.handle(profileExport, ({ repo, name }) => apm.exportProfile(repo, name));
   server.handle(decideRpc, ({ repo, id, option, note }) => apm.decide(repo, id, option, note));
@@ -186,10 +186,13 @@ export default function contribute(server: PluginServerContext) {
   server.handle(providerPause, ({ repo, provider, pause, now, reason, restartStopped, dropRuns }) => apm.pause(repo, { provider, pause, now, reason, restartStopped, dropRuns }));
   server.handle(engineTickNow, ({ repo }) => apm.tickNow(repo));
   server.handle(startWork, ({ repo, issue }) => apm.startWork(repo, issue));
+  server.handle(workPause, ({ repo, issue, reason }) => apm.pauseWork(repo, issue, reason));
+  server.handle(workResume, ({ repo, issue }) => apm.resumeWork(repo, issue));
+  server.handle(workClose, ({ repo, issue, reason }) => apm.closeWork(repo, issue, reason));
   server.handle(overseerStart, ({ repo }) => apm.startOverseer(repo));
   server.handle(runtimeRelease, ({ repo, id }) => apm.release(repo, id));
   server.handle(runtimeExtend, ({ repo, id, for: f }) => apm.extend(repo, id, f));
-  server.handle(profileUse, ({ repo, name }) => apm.use(repo, name));
+  server.handle(profileUse, ({ repo, name, drain }) => apm.use(repo, name, drain));
   server.handle(profileNew, ({ repo, name, from }) => apm.newProfile(repo, name, from));
   server.handle(profileSave, ({ repo, name, changes }) => apm.save(repo, name, changes));
   server.handle(overrideAdd, ({ repo, key, value, for: f, reason }) => apm.override(repo, key, value, f, reason));
@@ -296,6 +299,10 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(approvePr, async ({ repo, number, headSha }) => {
     await board.approvePr(repo, number, headSha);
+    return { ok: true as const };
+  });
+  server.handle(requestChangesPr, async ({ repo, number, headSha, body }) => {
+    await board.requestChangesPr(repo, number, headSha, body);
     return { ok: true as const };
   });
   server.handle(selfApprovePr, async ({ repo, number, headSha }) => {

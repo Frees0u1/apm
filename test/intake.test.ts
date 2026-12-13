@@ -137,7 +137,7 @@ function setup(opts: { modes?: Record<string, { id: string; colorTier?: string }
     workflow: async () => { if (flags.workflowDown) throw new Error("workflow down"); return workflow; },
     formats: async () => ({ formats: kitFormats(), source: "kit", error: null }),
     notify: async (n) => { notes.push(n); return { status: "sent" }; },
-    scratch: async (id) => `/tmp/apm-requests/${id}`,
+    scratch: async () => "/tmp/apm-requests",
     discard: async (id) => { discarded.push(id); stored.delete(id); },
     saveImages: async (id, images) => { stored.set(id, images); },
     loadImages: async (id) => stored.get(id) ?? [],
@@ -164,7 +164,7 @@ test("submit: drafts in plan mode in an empty folder; never files until confirme
   assert.equal(s.created.length, 1);
   const o = a.options as { config: { provider: string; modeId: string }; cwd: string; idempotencyKey: string; background: boolean; labels: Record<string, string>; prompt: string };
   assert.deepEqual(o.config, { provider: "claude/sonnet", modeId: "plan" });
-  assert.equal(o.cwd, `/tmp/apm-requests/${ID}`);
+  assert.equal(o.cwd, "/tmp/apm-requests");
   assert.equal(o.idempotencyKey, `${ID}:1`);
   assert.equal(o.background, true);
   assert.deepEqual(o.labels, { [META_KEY]: "acme/widgets" });
@@ -322,6 +322,17 @@ test("images go to the drafting agent, and again to a retried one; never to GitH
   const [post] = posts(s.calls);
   assert.doesNotMatch(post.input!, /iVBORw0KGgo/);
   assert.equal(s.stored.has(ID), false, "removed once filed");
+});
+
+test("every request agent, and a Retry, starts in the one shared directory, so Paseo gets one project, not one per request", async () => {
+  const s = setup({ script: (a) => { a.entries = [say("t1", "not json")]; } });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "y", requestId: "req-0002-abcd" });
+  await s.drain();
+  await s.intake.retry(s.paseo, ID);
+  await s.drain();
+  assert.equal(s.created.length, 3);
+  assert.deepEqual([...new Set(s.created.map((a) => a.options.cwd))], ["/tmp/apm-requests"]);
 });
 
 test("a request without images passes none and says nothing of them", async () => {
@@ -696,7 +707,7 @@ test("refresh skips missing/deleted GitHub issues in a GraphQL batch and still s
   await s.drain();
   await s.intake.confirm(s.paseo, "req-0001-aaaa");
   await s.intake.confirm(s.paseo, "req-0002-bbbb");
-  // Delete the first filed issue (#240) from GitHub; update the second (#241).
+  // Delete the first filed issue (240) from GitHub; update the second (241).
   s.issues.delete(240);
   s.issues.get(241)!.labels = [{ name: "Working" }];
   s.issues.get(241)!.type = { name: "Task" };

@@ -8,7 +8,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import test from "node:test";
 import { settingsSchema } from "../shared/contracts.ts";
-import { createWebhook, signatureOk, type Listener } from "../server/webhook.ts";
+import { createWebhook, isSignal, signatureOk, type Listener } from "../server/webhook.ts";
 
 const sign = (secret: string, body: string) => `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
 
@@ -87,10 +87,11 @@ async function setup(patch: Record<string, unknown> = {}, repos = ["Acme/Web"]) 
   const net = fakeNet();
   let settings = settingsSchema.parse({ repos, webhook: { enabled: true, port: 8787, secret: "s3cret", ...patch } });
   const changes: string[] = [];
+  const signals: (boolean | undefined)[] = [];
   const clock = fakeClock();
   const hook = createWebhook({
     settings: async () => settings,
-    onChange: (repo, events) => changes.push(`${repo}:${events.join("+")}`),
+    onChange: (repo, events, opts) => { changes.push(`${repo}:${events.join("+")}`); signals.push(opts?.signal); },
     now: clock.now, log: () => {},
     setTimer: clock.setTimer, clearTimer: clock.clearTimer, createServer: net.createServer,
   });
@@ -98,7 +99,7 @@ async function setup(patch: Record<string, unknown> = {}, repos = ["Acme/Web"]) 
   const address = `127.0.0.1:${settings.webhook.port}`;
   const post = (body: string, event: string, secret: string | null = "s3cret", path = "/apm/webhook") =>
     net.request(address, { method: "POST", path, body, headers: { "x-github-event": event, ...(secret === null ? {} : { "x-hub-signature-256": sign(secret, body) }) } });
-  return { hook, changes, post, net, address, clock, port: settings.webhook.port, set: (next: typeof settings) => { settings = next; } };
+  return { hook, changes, signals, post, net, address, clock, port: settings.webhook.port, set: (next: typeof settings) => { settings = next; } };
 }
 
 test("signatureOk accepts only the HMAC of the exact body under the secret", () => {
@@ -166,6 +167,38 @@ test("a burst of deliveries for one repository coalesces into one change with ev
     assert.equal((await t.post(JSON.stringify(repo), "issues")).status, 202);
     await t.clock.advance(750);
     assert.deepEqual(t.changes, ["Acme/Web:issues+check_suite+check_run", "Acme/Web:issues"]);
+  } finally { await t.hook.stop(); }
+});
+
+test("isSignal: closed issues and pull requests, and completed CI on the default branch or a PR head", () => {
+  const repository = { default_branch: "main" };
+  const suite = (action: string, head_branch: string, pull_requests: unknown[]) => ({ action, repository, check_suite: { head_branch, pull_requests } });
+  assert.equal(isSignal("issues", { action: "closed" }), true);
+  assert.equal(isSignal("pull_request", { action: "closed" }), true);
+  assert.equal(isSignal("check_suite", suite("completed", "main", [])), true);
+  assert.equal(isSignal("check_suite", suite("completed", "agent/issue-1", [{ number: 5 }])), true);
+  assert.equal(isSignal("workflow_run", { action: "completed", repository, workflow_run: { head_branch: "main", pull_requests: [] } }), true);
+  assert.equal(isSignal("issues", { action: "labeled" }), false);
+  assert.equal(isSignal("issue_comment", { action: "closed" }), false);
+  assert.equal(isSignal("pull_request_review", { action: "submitted" }), false);
+  assert.equal(isSignal("check_run", { action: "completed", repository, check_run: { head_branch: "main" } }), false);
+  assert.equal(isSignal("status", { state: "success" }), false);
+  assert.equal(isSignal("check_suite", suite("completed", "feature", [])), false);
+  assert.equal(isSignal("check_suite", suite("requested", "main", [])), false);
+  assert.equal(isSignal("check_suite", null), false);
+});
+
+test("a burst with a signal delivery reports signal true; one without reports false", async () => {
+  const t = await setup();
+  try {
+    const repo = { repository: { full_name: "Acme/Web" } };
+    await t.post(JSON.stringify({ ...repo, action: "labeled" }), "issues");
+    await t.post(JSON.stringify({ ...repo, action: "closed", issue: { number: 3 } }), "issues");
+    await t.post(JSON.stringify(repo), "check_run");
+    await t.clock.advance(750);
+    await t.post(JSON.stringify({ ...repo, action: "labeled" }), "issues");
+    await t.clock.advance(750);
+    assert.deepEqual(t.signals, [true, false]);
   } finally { await t.hook.stop(); }
 });
 
@@ -330,4 +363,20 @@ test("a delivery still being read when the listener stops queues no change after
   await clock.advance(5000);
   assert.deepEqual(changes, []);
   assert.deepEqual(hook.status().recent, []);
+});
+
+test("a burst names each distinct event.action, the bare event when the payload has no action; health stays keyed by event", async () => {
+  const t = await setup();
+  try {
+    const hit = (event: string, extra: Record<string, unknown> = {}) => t.post(JSON.stringify({ repository: { full_name: "Acme/Web" }, ...extra }), event);
+    await hit("issues", { action: "labeled" });
+    await hit("issues", { action: "labeled" });
+    await hit("issues", { action: "assigned" });
+    await hit("check_run");
+    await hit("pull_request", { action: 7 }); // not a string: treated as no action
+    await t.clock.advance(750);
+    assert.deepEqual(t.changes, ["Acme/Web:issues.labeled+issues.assigned+check_run+pull_request"]);
+    assert.equal(t.hook.status().repos[0].lastEvent, "pull_request");
+    assert.deepEqual(t.hook.status().recent.map((r) => r.event), ["pull_request", "check_run", "issues", "issues", "issues"]);
+  } finally { await t.hook.stop(); }
 });

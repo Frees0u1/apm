@@ -11,8 +11,10 @@
 // One decision per stall (its key names the stall and when it was recorded); a stall that is lifted or whose work closed
 // dismisses its open decision. Each decision states the original model, the proposed one, quota now and what every
 // option does. A run that stalled gets a note pointing at the decision, nothing more.
+import { engineState, stateOf } from "./state/index.mjs";
 import { roleProviders } from "../providers.mjs";
-import { allDecisions, dismissDecisions, markApplied, requestDecision } from "./decisions.mjs";
+import { blockedStep } from "./blocked.mjs";
+import { allDecisions, dismissDecisions, markApplied, overseerModeOf, reopenDecision, requestDecision } from "./decisions.mjs";
 import { requestDrop } from "./drop.mjs";
 import { approveReplacement, freshSession, moveImplementer, postEvent, readBinding, unstallBinding } from "./implementers.mjs";
 import { retryMerge } from "./merge.mjs";
@@ -20,6 +22,7 @@ import { recoveryProviderStatus } from "./recovery.mjs";
 import { retryReviewers } from "./reviews.mjs";
 import { readRun, updateRun } from "./runs.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
+import { subscriptionOf, subscriptionText } from "./subscription.mjs";
 
 // What a stall is about: its issue (an implementer, an orphan, a planner) or its PR (a reviewer, a merge, a verifier).
 const onIssue = (s) => Boolean(s.issue) && (["implementer", "orphan", "planner"].includes(s.kind) || s.role === "implementer" || !s.pr);
@@ -62,14 +65,15 @@ function retryOption(s, original) {
 // (snapshot) or whose quota wait ended. Returns the ids opened.
 export function openStallDecisions(engine, snap = null, now = engine.now()) {
   const dir = engine.dir;
-  for (const s of readStalls(dir)) {
+  const { state } = engine;
+  for (const s of readStalls(state)) {
     const closed = snap && s.kind !== "implementer" && (s.pr ? !snap.prs.some((p) => p.number === s.pr) : s.issue ? !snap.issues.some((i) => i.number === s.issue) : false);
-    if (closed) clearStall(dir, s.key, now, "the work closed");
+    if (closed) clearStall(state, s.key, now, "the work closed");
   }
-  const stalls = readStalls(dir);
+  const stalls = readStalls(state);
   const live = new Set(stalls.map(stallDecisionKey));
-  dismissDecisions(dir, (d) => d.key?.startsWith("stall:") && !live.has(d.key), "the stall was lifted", now);
-  const known = new Set(allDecisions(dir).map((d) => d.key));
+  dismissDecisions(stateOf(dir), (d) => d.key?.startsWith("stall:") && !live.has(d.key), "the stall was lifted", now);
+  const known = new Set(allDecisions(stateOf(dir)).map((d) => d.key));
   const opened = [];
   for (const s of stalls) {
     const key = stallDecisionKey(s);
@@ -77,8 +81,10 @@ export function openStallDecisions(engine, snap = null, now = engine.now()) {
     const d = s.ask === "implementer-handoff" ? handoffDecision(engine, s, now) : stalledDecision(engine, s, now);
     if (!d) continue;
     opened.push(d.id);
-    if (s.run && readRun(dir, s.run)) updateRun(dir, s.run, { note: `stalled: decision ${d.id}` }, now);
+    if (s.run && readRun(stateOf(dir), s.run)) updateRun(stateOf(dir), s.run, { note: `stalled: decision ${d.id}` }, now);
   }
+  // Last, so a stall, a run or a decision opened this tick already explains its issue's Blocked.
+  opened.push(...blockedStep(engine, snap, now));
   return opened;
 }
 
@@ -87,7 +93,7 @@ export function openStallDecisions(engine, snap = null, now = engine.now()) {
 function stallOptions(engine, s, original) {
   const ownSession = s.kind === "merge" || (s.kind === "implementer" && !s.sessionGone);
   const retry = { id: "retry", ...retryOption(s, original), ...(ownSession ? {} : { maintainerOnly: true }) };
-  const b = s.issue ? readBinding(engine.dir, s.issue) : null;
+  const b = s.issue ? readBinding(engine.state, s.issue) : null;
   const pr = s.pr ?? b?.pr ?? null;
   const fresh = s.kind === "implementer" && b?.agent?.agentId ? [{
     id: "fresh", label: "Start a new session on the same model", maintainerOnly: true,
@@ -97,18 +103,28 @@ function stallOptions(engine, s, original) {
   return [
     retry,
     ...fresh,
-    { id: "hold", label: `Hold ${where(s)}`, effect: `${where(s)} gets a runtime hold, so the engine starts nothing on it until the maintainer releases it (apm-flow hold release); the stall stays recorded` },
+    { id: "hold", label: `Hold ${where(s)}`, subscribable: true, effect: `${where(s)} gets a runtime hold, so the engine starts nothing on it until the maintainer releases it (apm-flow hold release); the stall stays recorded. With --on <signal>[:<number>] the engine releases the hold itself when the signal holds and retries the stall once` },
     { id: "drop", label: `Give up ${where(s)}`, maintainerOnly: true, effect: `every live run on ${where(s)} is cancelled and its agents archived${s.issue ? `, #${s.issue}'s implementer session is released` : ""}, ${gone}; the stall ends` },
   ];
+}
+
+// What the stall's run left behind: its report summary, the last error it hit, its id and the report's comment.
+// Null when the stall names no run, or the run is gone.
+function failureOf(engine, s) {
+  const r = s.run ? readRun(engineState(engine), s.run) : null;
+  if (!r) return null;
+  const d = r.delivery ?? {};
+  const error = [...(d.evidence ?? [])].reverse().find((e) => e?.error)?.error ?? d.backendError ?? null;
+  return { summary: r.result?.summary ?? null, error: error ? String(error).split("\n")[0].slice(0, 300) : null, run: r.run, report: d.published?.commentUrl ?? null };
 }
 
 function stalledDecision(engine, s, now) {
   const original = modelOf(s.provider, s.model);
   const proposed = s.kind === "merge" ? null : s.kind === "implementer" ? original : "the profile's choice when the run starts";
-  return requestDecision(engine.dir, {
+  return requestDecision(engineState(engine), {
     kind: "stalled", key: stallDecisionKey(s), target: targetOf(s), ref: refOf(s), run: s.run ?? null,
     question: `${where(s)} stalled: ${s.reason}.`,
-    facts: { original, proposed, quota: s.provider ? quotaNow(engine, [s.provider], now) : "not involved" },
+    facts: { original, proposed, quota: s.provider ? quotaNow(engine, [s.provider], now) : "not involved", failure: failureOf(engine, s) },
     options: stallOptions(engine, s, original),
     context: { stall: s.key, at: s.at, kind: s.kind },
   }, now).decision;
@@ -116,7 +132,7 @@ function stalledDecision(engine, s, now) {
 
 // A model change for the issue's implementer: one option per other implementer provider the profile allows, and wait.
 export function handoffDecision(engine, s, now = engine.now()) {
-  const b = readBinding(engine.dir, s.issue);
+  const b = readBinding(engine.state, s.issue);
   const pinned = b?.provider ?? s.provider;
   const all = roleProviders(engine.config, "implementer").filter((t) => t !== pinned).slice(0, 8);
   if (!all.length) return stalledDecision(engine, s, now);
@@ -125,11 +141,11 @@ export function handoffDecision(engine, s, now = engine.now()) {
     id: `model-${n + 1}`, label: `Move #${s.issue} to ${t}`,
     effect: `#${s.issue} is pinned to ${t}; its next turn goes to a session on ${t} that carries the old conversation where the backend can fork it, else reads the issue's state on GitHub`,
   }));
-  return requestDecision(engine.dir, {
+  return requestDecision(engineState(engine), {
     kind: "implementer-handoff", key: stallDecisionKey(s), target: `issue-${s.issue}`, ref: { issue: s.issue, pr: s.pr ?? b?.pr ?? null }, run: s.run ?? null,
     maintainerOnly: true,
     question: `#${s.issue} is pinned to ${original ?? pinned}, and ${s.reason}.`,
-    facts: { original, proposed: all.join(" or "), quota: quotaNow(engine, [pinned, ...all], now) },
+    facts: { original, proposed: all.join(" or "), quota: quotaNow(engine, [pinned, ...all], now), failure: failureOf(engine, s) },
     options: [...options, {
       id: "wait", label: `Keep ${pinned} and wait`,
       effect: `nothing changes: #${s.issue} stays on ${pinned} and stalled until the maintainer comments`,
@@ -141,11 +157,17 @@ export function handoffDecision(engine, s, now = engine.now()) {
 // Applies an answered decision (route()). Returns the jobs it queues. `authorized` says whether a maintainer answered.
 export function applyDecision(engine, d, { authorized, now = engine.now() }) {
   const dir = engine.dir;
+  const { state } = engine;
+  // An agent's answer recorded before the overseer was switched to recommend or off is void: the maintainer decides.
+  if (d.answer.fromAgent === true && overseerModeOf(engine.config) !== "on") {
+    reopenDecision(stateOf(dir), d.id, `overseer.mode is ${overseerModeOf(engine.config)}`, now);
+    return [];
+  }
   const opt = d.answer.option.toLowerCase();
   const by = d.answer.by || "maintainer";
-  const stall = readStalls(dir).find((s) => s.key === d.context?.stall && s.at === d.context?.at) ?? null;
+  const stall = readStalls(state).find((s) => s.key === d.context?.stall && s.at === d.context?.at) ?? null;
   const done = (what, jobs = []) => {
-    markApplied(dir, d.id, what, now);
+    markApplied(stateOf(dir), d.id, what, now);
     return jobs;
   };
   if (d.kind === "implementer-handoff") {
@@ -153,58 +175,82 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
     const issue = d.context?.issue ?? d.ref?.issue ?? null;
     const target = d.context?.targets?.[d.answer.option];
     if (!target) return done(opt);
-    if (!readBinding(dir, issue)) return done("ignored-unbound");
-    if (stall) clearStall(dir, stall.key, now, `moved to ${target} by ${by}`);
-    moveImplementer(dir, issue, target, { by, why: `decision ${d.id}`, pr: d.ref?.pr ?? null }, now);
+    if (!readBinding(state, issue)) return done("ignored-unbound");
+    if (stall) clearStall(state, stall.key, now, `moved to ${target} by ${by}`);
+    moveImplementer(engine, issue, target, { by, why: `decision ${d.id}`, pr: d.ref?.pr ?? null }, now);
     return done(`repin:${target}`);
   }
+  // A weekly quota ask: `pause` stops new runs on the provider until the reset (a maintainer's pause), `continue` nothing.
+  if (d.kind === "quota") {
+    if (!authorized) return done("rejected-unauthorized");
+    const provider = d.context?.provider;
+    if (opt !== "pause" || !provider) return done(opt);
+    engine.store?.addRuntime?.({ kind: "pause", provider, ...(d.context.until ? { until: d.context.until } : {}), reason: `weekly quota (decision ${d.id})`, by });
+    return done("pause");
+  }
+  // A worker's question: a maintainer's answer is carried out by the ask step (asks.mjs); any other is void.
+  if (d.kind === "ask") return authorized ? [] : done("rejected-unauthorized");
   if (d.kind !== "stalled") return done("ignored");
   if (!stall) return done("ignored-lifted");
   const chosen = d.options.find((o) => o.id.toLowerCase() === opt);
   if (chosen?.maintainerOnly && !authorized) return done("rejected-unauthorized");
   if (opt === "drop") {
-    const b = stall.issue ? readBinding(dir, stall.issue) : null;
-    requestDrop(dir, { issue: stall.issue ?? null, pr: stall.pr ?? b?.pr ?? null, by, decision: d.id, reason: d.answer.note || stall.reason }, now);
+    const b = stall.issue ? readBinding(state, stall.issue) : null;
+    requestDrop(state, { issue: stall.issue ?? null, pr: stall.pr ?? b?.pr ?? null, by, decision: d.id, reason: d.answer.note || stall.reason }, now);
     return done("drop");
   }
   if (opt === "fresh") {
-    if (!freshSession(dir, stall.issue, by, now)) return done("ignored-unbound");
-    postEvent(dir, stall.issue, {
+    if (!freshSession(state, stall.issue, by, now)) return done("ignored-unbound");
+    postEvent(state, stall.issue, {
       key: `decision:${d.id}`, kind: stall.pr ? "revise" : "implement", source: "maintainer", pr: stall.pr ?? null,
       text: `The maintainer started a new session on #${stall.issue} after the stall (${stall.reason}): read the issue and its PR on GitHub, and continue the work from their current state.`,
     }, now);
     return done("fresh");
   }
   if (opt === "hold") {
-    engine.store?.addRuntime?.({ kind: "hold", ...(onIssue(stall) ? { issue: stall.issue } : { pr: stall.pr }), by, reason: `stall hold (decision ${d.id})` });
-    return done("hold");
+    const on = d.answer.on ? subscriptionOf(d.answer.on) : null;
+    // The release retries the stall as the engine; when that retry is the maintainer's, so is a hold that ends in it.
+    if (on && !authorized && d.options.some((o) => o.id === "retry" && o.maintainerOnly)) return done("rejected-unauthorized");
+    engine.store?.addRuntime?.({
+      kind: "hold", ...(onIssue(stall) ? { issue: stall.issue } : { pr: stall.pr }), by,
+      reason: on ? `stall hold (decision ${d.id}) held until ${subscriptionText(on)}` : `stall hold (decision ${d.id})`,
+      ...(on ? { release: { signal: on.signal, target: on.target, since: new Date(now).toISOString() }, decision: d.id, stall: { key: stall.key, at: stall.at } } : {}),
+    });
+    return done(on ? `hold:${subscriptionText(on)}` : "hold");
   }
   if (opt !== "retry") return done("ignored");
+  return done("retry", retryStall(engine, stall, { by, key: `decision:${d.id}`, cause: d.id, now }));
+}
+
+// Carries a stall's retry out: lifts it and sends the work on. Returns the jobs it queues. `by` is who decided it (or
+// "engine", with `why` naming the signal that released a hold); `key` makes the event it posts unique.
+export function retryStall(engine, stall, { by, key, cause, why = null, now = engine.now() }) {
+  const { state } = engine;
+  const kind = stall.pr ? "revise" : "implement";
   switch (stall.kind) {
     case "implementer":
-      if (stall.sessionGone) approveReplacement(dir, stall.issue, by, now);
-      unstallBinding(dir, stall.issue, by, now);
-      postEvent(dir, stall.issue, {
-        key: `decision:${d.id}`, kind: stall.pr ? "revise" : "implement", source: "engine", pr: stall.pr ?? null,
-        text: `Retry after the stall (${stall.reason}), decided by ${by}: continue the work on #${stall.issue} from its current GitHub state.`,
+      if (stall.sessionGone) approveReplacement(state, stall.issue, by, now);
+      unstallBinding(state, stall.issue, by, now);
+      postEvent(state, stall.issue, {
+        key, kind, source: "engine", pr: stall.pr ?? null,
+        text: `Retry after the stall (${stall.reason}), ${why ?? `decided by ${by}`}: continue the work on #${stall.issue} from its current GitHub state.`,
       }, now);
-      return done("retry");
+      return [];
     case "reviewer":
-      retryReviewers(dir, stall.pr, by, now);
-      return done("retry");
+      retryReviewers(state, stall.pr, by, now);
+      return [];
     case "merge":
-      retryMerge(dir, stall.pr, by, now);
-      return done("retry");
+      retryMerge(state, stall.pr, by, now);
+      return [];
     case "orphan":
-      clearStall(dir, stall.key, now, `retry by ${by}`);
-      postEvent(dir, stall.issue, {
-        key: `decision:${d.id}`, kind: stall.pr ? "revise" : "implement", source: "engine", pr: stall.pr ?? null,
-        text: `Issue #${stall.issue} was Working on GitHub with no agent on it; ${by} asked to go on: continue it from its current GitHub state.`,
+      clearStall(state, stall.key, now, `retry by ${by}`);
+      postEvent(state, stall.issue, {
+        key, kind, source: "engine", pr: stall.pr ?? null,
+        text: `Issue #${stall.issue} was Working on GitHub with no agent on it; ${why ?? `${by} asked to go on`}: continue it from its current GitHub state.`,
       }, now);
-      return done("retry");
-    default: {
-      clearStall(dir, stall.key, now, `retry by ${by}`);
-      return done("retry", stall.retry?.job ? [{ ...stall.retry.job, cause: d.id }] : []);
-    }
+      return [];
+    default:
+      clearStall(state, stall.key, now, `retry by ${by}`);
+      return stall.retry?.job ? [{ ...stall.retry.job, cause }] : [];
   }
 }

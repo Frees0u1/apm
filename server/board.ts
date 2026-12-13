@@ -1,7 +1,7 @@
 import type { Snapshot } from "./notices";
 import { blockedLabel, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts";
 import { MANUAL_LABEL_DEF } from "../shared/config-schema.mjs";
-import { BLOCKED_STATE, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict } from "./logic";
+import { BLOCKED_STATE, requestChangesPayload, requestChangesRefusal, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, columnWhileTurn, enginePreparing, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic";
 import { checkRepo, gh, ghJson, reposOf, whoami } from "./gh";
 import { repoWorkflow } from "./workflow";
 import { issueChips } from "../shared/chips";
@@ -226,13 +226,16 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
     if (isBlocked && !states.includes(BLOCKED_STATE)) states.push(BLOCKED_STATE);
     const shown = cardVerdict(config.labels, p.labels.map((l) => l.name));
     const sp = snapPrs?.get(p.number);
-    const column = await placePr({ ...p, states, verdict: shown === "none" ? null : shown }, { me, mine, selfApprove: selfApprove || null },
+    const implIssue = issues.find((n) => engine.bindings.has(n)) ?? issues[0];
+    const placed = await placePr({ ...p, states, verdict: shown === "none" ? null : shown }, { me, mine, selfApprove: selfApprove || null },
       sp?.complete
         ? async () => ({
           comments: sp.comments.map((c) => ({ author: { login: c.login }, body: c.body, createdAt: c.at })),
           commits: sp.headAt ? [{ oid: sp.headRefOid, committedDate: sp.headAt }] : [],
         })
         : () => ghJson<PrDetail>(["pr", "view", String(p.number), "-R", repo, "--json", "comments,commits"]));
+    const binding = implIssue !== undefined ? engine.bindings.get(implIssue) : undefined;
+    const column = columnWhileTurn(placed, !!binding?.turn || enginePreparing(binding, engine.reviews.get(p.number)));
     // The Needed text comes from the blocking issue's newest blocker comment. A PR labeled Blocked whose issue is not
     // blocked has none (an older comment there would be stale); `apm-flow audit` flags that mismatch.
     const reasonOf = blockingIssue;
@@ -246,12 +249,13 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
       repo, number: p.number, title: p.title, url: p.url, author: p.author.login, column,
       draft: p.isDraft, changes: changesRequested(p.reviews, me), verdict: shown, blocker,
       progress: (() => {
-        const issue = issues.find((n) => engine.bindings.has(n)) ?? issues[0];
+        const issue = implIssue;
         const planItems = issue !== undefined ? snapIssues?.get(issue)?.items : undefined;
         return progressOf({
           binding: issue !== undefined ? engine.bindings.get(issue) ?? null : null,
           stall: engine.stalls.find((s) => (issue !== undefined && s.issue === issue) || s.pr === p.number) ?? null,
           review: engine.reviews.get(p.number) ?? null,
+          runWaits: engine.runWaits.get(p.number) ?? [],
           planned: planItems ? planItems.some((c) => c.body.includes("<!-- apm:plan")) : null,
         });
       })(),
@@ -292,6 +296,18 @@ export async function approvePr(repo: string, number: number, headSha: string): 
   const head = pr.head.sha;
   if (head !== headSha) throw new Error(STALE_HEAD);
   await gh(["api", "-X", "POST", `repos/${repo}/pulls/${number}/reviews`, "--input", "-"], JSON.stringify({ commit_id: head, event: "APPROVE" }));
+}
+
+// Sends a PR back as a Request changes review on the head the user saw; the engine reads it as feedback and starts a revise turn.
+export async function requestChangesPr(repo: string, number: number, headSha: string, body: string): Promise<void> {
+  await checkRepo(repo);
+  const [pr, me] = await Promise.all([
+    ghJson<{ head: { sha: string }; user: { login: string }; state: string }>(["api", `repos/${repo}/pulls/${number}`]),
+    whoami(),
+  ]);
+  const refused = requestChangesRefusal({ number, state: pr.state, author: pr.user.login, me, head: pr.head.sha }, headSha, body);
+  if (refused) throw new Error(refused);
+  await gh(["api", "-X", "POST", `repos/${repo}/pulls/${number}/reviews`, "--input", "-"], requestChangesPayload(pr.head.sha, body));
 }
 
 // Accepting a design is marking its draft PR Ready for review (workflow/spec/states.md: the maintainer converts it;
@@ -336,14 +352,16 @@ export async function acceptDesign(repo: string, number: number, headSha: string
 
 type Detail = {
   headRefOid: string; body: string; additions: number; deletions: number; changedFiles: number;
-  files: { path: string }[]; statusCheckRollup: Check[]; comments: { body: string }[];
+  files: { path: string }[]; statusCheckRollup: Check[]; comments: { body: string; author?: { login: string } | null }[]; labels: Label[];
 };
 
 // The quick summary only gathers facts already on GitHub, no model call: size, checks, files, latest verdict comment.
 export async function summarize(repo: string, number: number) {
   await checkRepo(repo);
-  const { verdictPattern } = (await repoWorkflow(repo)).workflow;
-  const d = await ghJson<Detail>(["pr", "view", String(number), "-R", repo, "--json", "headRefOid,body,additions,deletions,changedFiles,files,statusCheckRollup,comments"]);
+  const { verdictPattern, maintainers, appSlug } = (await repoWorkflow(repo)).workflow;
+  const me = await whoami();
+  const owner = repo.split("/")[0];
+  const d = await ghJson<Detail>(["pr", "view", String(number), "-R", repo, "--json", "headRefOid,body,additions,deletions,changedFiles,files,statusCheckRollup,comments,labels"]);
   let re: RegExp;
   try {
     re = new RegExp(verdictPattern, "i");
@@ -355,7 +373,7 @@ export async function summarize(repo: string, number: number) {
     stats: `+${d.additions} −${d.deletions} · ${d.changedFiles} ${d.changedFiles === 1 ? "file" : "files"}`,
     checks: d.statusCheckRollup.map((c) => `${c.name ?? c.context ?? "check"}: ${result(c).toLowerCase()}`),
     files: d.files.map((f) => f.path),
-    verdict: d.comments.filter((c) => re.test(c.body.slice(0, 80))).at(-1)?.body ?? null,
+    verdict: verdictComment(d.comments, d.headRefOid, d.labels.map((l) => l.name), re, trustedLogins([me, ...maintainers.map((m) => (m === "@owner" ? owner : m))], appSlug)),
     body: d.body.slice(0, 1500),
   };
 }

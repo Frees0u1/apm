@@ -1,7 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { age, approvalConfirmation, enterChoice, errorText, firstLine, matchesRepo, neededPreview, stageOf } from "../client/format.ts";
+import { age, approvalConfirmation, enterChoice, errorText, firstLine, matchesRepo, mergingOrder, neededPreview, reviewBadge, reviewSections, reviewsWhileVerifying, stageOf } from "../client/format.ts";
 import { bodyExcerpt } from "../server/logic.ts";
+import { inboxSchema, runsFeedSchema } from "../shared/panel.ts";
+
+test("mergingOrder: queued PRs by position per repository, the rest after in input order", () => {
+  const e = (pr: number, position: number) => ({ pr, position, head: null, approvedHead: null, stage: "next" as const, why: "", needsYou: false });
+  const pr = (repo: string, number: number) => ({ repo, number });
+  const items = [pr("a/x", 5), pr("a/x", 2), pr("b/y", 2), pr("a/x", 9), pr("b/y", 7)];
+  const queues = new Map([["a/x", { snapshotAt: null, prs: [e(2, 1), e(5, 2)], holds: [], merged: [] }], ["b/y", null]]);
+  assert.deepEqual(mergingOrder(items, queues).map((i) => `${i.repo}#${i.number}`), ["a/x#2", "a/x#5", "a/x#9", "b/y#2", "b/y#7"]);
+  assert.deepEqual(mergingOrder(items, new Map()).map((i) => `${i.repo}#${i.number}`), ["a/x#5", "a/x#2", "a/x#9", "b/y#2", "b/y#7"], "a repository's rows stay together");
+  const two = new Map([["a/x", { snapshotAt: null, prs: [e(1, 1), e(2, 2)], holds: [], merged: [] }], ["b/y", { snapshotAt: null, prs: [e(1, 1), e(2, 2)], holds: [], merged: [] }]]);
+  assert.deepEqual(mergingOrder([pr("a/x", 2), pr("b/y", 2), pr("a/x", 1), pr("b/y", 1)], two).map((i) => `${i.repo}#${i.number}`), ["a/x#1", "a/x#2", "b/y#1", "b/y#2"]);
+});
 
 test("card age is compact and rounds down", () => {
   const now = Date.parse("2026-12-04T12:00:00Z");
@@ -144,4 +156,42 @@ test("approvalConfirmation: passing verdict, verdicts disabled, and draft design
     confirmA11y: "Accept design PR #135 at commit 3f9c1e2",
     actionKind: "accept",
   });
+});
+
+test("Reviews keeps passed and failed PR rows while the badge counts independent intervention cards", () => {
+  const passed = { repo: "o/r", number: 1, column: "review" as const, draft: false, verdict: "pass" as const, mine: false };
+  const failed = { ...passed, number: 2, column: "revise" as const, verdict: "fail" as const };
+  const inbox = inboxSchema.parse({ repo: "o/r", decisions: [], permissions: [], noVerdict: [], error: null });
+  assert.deepEqual(reviewSections([passed, failed]).map((s) => s.items), [[passed], [failed]]);
+  assert.equal(reviewBadge([inbox, null]), 0);
+  const decisions = [1, 2].map((pr) => ({ id: `d-${pr}`, kind: "ask", question: "q", ref: { pr }, facts: null, options: [], run: null, at: "2026-12-12T00:00:00Z", maintainerOnly: false, recommendation: null }));
+  assert.equal(reviewBadge([inboxSchema.parse({ ...inbox, decisions })]), 2);
+});
+
+test("Reviews places routine verification in Working and keeps completed verdicts and manual reviews in place", () => {
+  const pr = (number: number) => ({ repo: "O/R", number, column: "review" as const, draft: false, verdict: "none" as const, manual: false });
+  const pending = { pr: 1, issue: null, title: null, since: null };
+  const inbox = inboxSchema.parse({ repo: "o/r", decisions: [], permissions: [], noVerdict: [pending, { ...pending, pr: 4 }, { ...pending, pr: 5 }], error: null });
+  const { runs, queued } = runsFeedSchema.parse({
+    repo: "o/r", error: null,
+    runs: [{ run: "v1", role: "verifier", ref: { pr: 3 }, state: "running", attempt: 1, provider: "codex", model: null, startedBy: { kind: "engine" }, times: {}, note: null, agentId: null, result: null, delivery: null, routed: null }],
+    queued: [{ role: "verifier", pr: 2, reasons: [], attempt: 1, at: null }],
+  });
+  const passed = { ...pr(4), verdict: "pass" as const };
+  const manual = { ...pr(5), manual: true };
+  const prs = [pr(1), pr(2), pr(3), passed, manual, pr(6)];
+  const sections = reviewSections(reviewsWhileVerifying(prs, new Map([["o/r", { inbox, runs, queued }]])));
+  assert.deepEqual(sections.map((s) => [s.title, s.items.map((p) => p.number)]), [["To review", [4, 5, 6]], ["Agents revising", [1, 2, 3]]]);
+});
+
+test("Reviews sections: To review first, revise before working, empty sections left out", () => {
+  const pr = (id: number, column: "review" | "revise" | "working" | "merge") => ({ id, column });
+  const all = [pr(1, "merge"), pr(2, "working"), pr(3, "review"), pr(4, "revise"), pr(5, "review")];
+  const sections = reviewSections(all);
+  assert.deepEqual(sections.map((s) => s.title), ["To review", "Agents revising", "Merging"]);
+  assert.deepEqual(sections[0].items.map((p) => p.id), [3, 5]);
+  assert.deepEqual(sections[1].items.map((p) => p.id), [4, 2]);
+  assert.deepEqual(sections[2].items.map((p) => p.id), [1]);
+  assert.deepEqual(reviewSections([pr(1, "working")]).map((s) => s.key), ["revising"]);
+  assert.deepEqual(reviewSections([]), []);
 });

@@ -1,4 +1,4 @@
-// The chips on a Tasks card (issue #104, docs/design.md 2.2.2): what an issue is and how urgent it is, from the data
+// The chips on a Tasks card (docs/design.md 2.2.2): what an issue is and how urgent it is, from the data
 // the board already reads (its labels and native issue type). Pure: the card draws the list this returns.
 import type { RepoLabel } from "./request.ts";
 

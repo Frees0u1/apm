@@ -3,7 +3,7 @@ import { z } from "zod";
 import { progressSchema } from "./progress.ts";
 import { AGENT_ROLES } from "./agents.ts";
 import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
-import { configViewSchema, engineStatusSchema, inboxSchema, runsFeedSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
+import { configViewSchema, engineStatusSchema, inboxSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
 import { intakeSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema } from "./request.ts";
 
 export * from "./request.ts";
@@ -44,7 +44,7 @@ export const issueStage = (state: string | null, states: string[]) =>
 // PendingReview to Triage (/reject). null is an open issue with no state, which enters the workflow like a new one.
 // Only a repository with all of the kit's states is held to it: a workflow of its own (fewer or renamed states)
 // would have cards it cannot move, so it moves freely, as do states outside the kit.
-const TRANSITIONS: Record<string, string[]> = {
+export const BOARD_TRANSITIONS: Record<string, string[]> = {
   "": ["Backlog", "Triage", "PendingPick"],
   Backlog: ["PendingPick"],
   Triage: ["PendingPick", "Backlog"],
@@ -60,7 +60,7 @@ export function canMove(from: string | null, to: string, states: string[]): bool
   if (from === to) return false;
   if (!DEFAULT_STATES.every((s) => states.includes(s))) return true;
   if (!isKit(to) || (from !== null && !isKit(from))) return true;
-  return to === "Blocked" || TRANSITIONS[from ?? ""].includes(to);
+  return to === "Blocked" || BOARD_TRANSITIONS[from ?? ""].includes(to);
 }
 // A Move onto a column: one the repository shows as a column of its own (not folded, e.g. another repository's
 // PendingDesign column), allowed from the card's state. A PendingDesign card may move to Working, its own column
@@ -180,10 +180,12 @@ export const runtimeFeed = defineSubscription({ name: "apm.runtime", input: repo
 export const configGet = defineRpc({ name: "apm.config.get", input: repoIn, output: configViewSchema });
 export const configExplain = defineRpc({ name: "apm.config.explain", input: repoIn.extend({ key: z.string().min(1) }), output: z.object({ key: z.string(), value: z.unknown().optional(), chain: z.array(sourceSchema).optional(), leaves: z.record(z.string(), z.array(sourceSchema)).optional() }) });
 export const runGet = defineRpc({ name: "apm.run.get", input: repoIn.extend({ run: z.string() }), output: z.object({ run: z.record(z.string(), z.unknown()), events: z.array(z.record(z.string(), z.unknown())) }) });
-export const profileDiff = defineRpc({ name: "apm.profile.diff", input: repoIn.extend({ a: z.string().min(1), b: z.string().optional() }), output: z.object({ a: z.string(), b: z.string(), diff: z.array(z.object({ key: z.string(), a: z.unknown().optional(), b: z.unknown().optional() })) }) });
+// The next page of the Runs list's All filter, older than `before` (the feed's runsCursor, then the last page's cursor).
+export const runsPage = defineRpc({ name: "apm.runs.page", input: repoIn.extend({ before: z.string() }), output: runsPageSchema });
+export const profileDiff =defineRpc({ name: "apm.profile.diff", input: repoIn.extend({ a: z.string().min(1), b: z.string().optional() }), output: z.object({ a: z.string(), b: z.string(), diff: z.array(z.object({ key: z.string(), a: z.unknown().optional(), b: z.unknown().optional() })) }) });
 export const profileExport = defineRpc({ name: "apm.profile.export", input: repoIn.extend({ name: z.string().min(1) }), output: z.object({ text: z.string() }) });
 // Writes: each checks the repository is selected in board settings, validates with the shared schema, and is recorded
-// in events.jsonl with the maintainer's gh login.
+// in the event log with the maintainer's gh login.
 export const decideRpc = defineRpc({ name: "apm.decide", input: repoIn.extend({ id: z.string(), option: z.string(), note: z.string().optional() }), output: ok });
 export const permissionRespond = defineRpc({ name: "apm.permission.respond", input: repoIn.extend({ run: z.string(), request: z.string(), answer: z.enum(["deny", "once", "always"]) }), output: ok });
 export const runRetry = defineRpc({ name: "apm.run.retry", input: repoIn.extend({ run: z.string() }), output: ok });
@@ -206,14 +208,18 @@ export const providerPause = defineRpc({
   output: ok,
 });
 export const engineTickNow = defineRpc({ name: "apm.engine.tick", input: repoIn, output: ok });
-// "Start now" on a PendingPick card (issue #191, #228): checks admission and queues the implementer ahead of other ready
+// "Start now" on a PendingPick card: checks admission and queues the implementer ahead of other ready
 // work, or returns alreadyRunning with the live run's metadata when the same implementer run is already active.
 export const startWork = defineRpc({ name: "apm.work.start", input: repoIn.extend({ issue: z.number().int().positive() }), output: startWorkResultSchema });
+// Pause, resume and close one piece of work (an issue and its PR) through `apm-flow work`. Close is for good, so it needs a reason.
+export const workPause = defineRpc({ name: "apm.work.pause", input: repoIn.extend({ issue: z.number().int().positive(), reason: z.string().optional() }), output: ok });
+export const workResume = defineRpc({ name: "apm.work.resume", input: repoIn.extend({ issue: z.number().int().positive() }), output: ok });
+export const workClose = defineRpc({ name: "apm.work.close", input: repoIn.extend({ issue: z.number().int().positive(), reason: z.string().trim().min(1) }), output: ok });
 // "Start overseer": ticks the engine, which creates the overseer agent while a decision is open.
 export const overseerStart = defineRpc({ name: "apm.overseer.start", input: repoIn, output: ok });
 export const runtimeRelease = defineRpc({ name: "apm.runtime.release", input: repoIn.extend({ id: z.string() }), output: ok });
 export const runtimeExtend = defineRpc({ name: "apm.runtime.extend", input: repoIn.extend({ id: z.string(), for: z.string().min(1) }), output: ok });
-export const profileUse = defineRpc({ name: "apm.profile.use", input: repoIn.extend({ name: z.string().min(1) }), output: ok });
+export const profileUse = defineRpc({ name: "apm.profile.use", input: repoIn.extend({ name: z.string().min(1), drain: z.boolean().optional() }), output: ok });
 export const profileNew = defineRpc({ name: "apm.profile.new", input: repoIn.extend({ name: z.string().min(1), from: z.string().optional() }), output: ok });
 // changes: key -> new value, null removes the key from the profile ("Reset to base").
 export const profileSave = defineRpc({ name: "apm.profile.save", input: repoIn.extend({ name: z.string().min(1), changes: z.record(z.string(), z.unknown()) }), output: ok });
@@ -237,7 +243,9 @@ export const workflowSchema = z.object({
   labels: z.array(labelSchema).default([]),
   // Whose closing keywords link a PR to its issue, with the signed-in user: maintainers ("@owner" = the repository owner).
   maintainers: z.array(z.string()).default([]),
-  // Branch prefix that maps a PR branch back to its issue (e.g. "agent/issue-72" -> #72).
+  // The App the agents write as (`identity: app`), whose reports the board shows as the latest verdict; "" otherwise.
+  appSlug: z.string().default(""),
+  // Branch prefix that maps a PR branch back to its issue (e.g. "agent/issue-72" -> `#72`).
   branchPrefix: z.string().min(1).default("agent/issue-"),
 });
 export type Workflow = z.infer<typeof workflowSchema>;
@@ -422,6 +430,12 @@ export const approvePr = defineRpc({
   input: z.object({ ...ref, headSha: z.string() }),
   output: z.object({ ok: z.literal(true) }),
 });
+// Sends the PR back: a GitHub Request changes review with the message, pinned to the head the user saw like approvePr.
+export const requestChangesPr = defineRpc({
+  name: "apm.pr.request-changes",
+  input: z.object({ ...ref, headSha: z.string(), body: z.string().trim().min(1) }),
+  output: z.object({ ok: z.literal(true) }),
+});
 // Posts the repository's approve comment on the user's own open PR, pinned to the head they saw like approvePr.
 export const selfApprovePr = defineRpc({
   name: "apm.pr.self-approve",
@@ -451,7 +465,7 @@ export const prSummary = defineRpc({
 
 const requestId = z.string().regex(requestIdPattern, "Not a request id");
 // Starts the drafting agent and returns at once. repo, or cwd: a checkout of a board repository (the /request command).
-// images: for the drafting agent only, never uploaded to GitHub (issue #57).
+// images: for the drafting agent only, never uploaded to GitHub.
 export const submitRequest = defineRpc({
   name: "apm.request.submit",
   input: z.object({
@@ -460,19 +474,19 @@ export const submitRequest = defineRpc({
   }),
   output: z.object({ repo: z.string() }),
 });
-// Confirms the current previewed draft and files it on GitHub (issue #70).
+// Confirms the current previewed draft and files it on GitHub.
 export const confirmRequest = defineRpc({
   name: "apm.request.confirm",
   input: z.object({ requestId }),
   output: z.object({ number: z.number(), url: z.string() }),
 });
-// Sends user feedback to the drafting agent so it regenerates the draft for preview again (issue #70).
+// Sends user feedback to the drafting agent so it regenerates the draft for preview again.
 export const reviseRequest = defineRpc({
   name: "apm.request.revise",
   input: z.object({ requestId, feedback: z.string().trim().min(1) }),
   output: z.object({ ok: z.literal(true) }),
 });
-// Discards an unfiled draft: archives the agent and cleans up without filing anything on GitHub (issue #70).
+// Discards an unfiled draft: archives the agent and cleans up without filing anything on GitHub.
 export const discardRequest = defineRpc({
   name: "apm.request.discard",
   input: z.object({ requestId }),
@@ -506,7 +520,8 @@ export const repoFormats = defineRpc({
 export const requestsFeed = defineSubscription({ name: "apm.requests", input: z.object({}), event: z.object({ requests: z.array(requestRowSchema) }) });
 // GitHub webhook deliveries (server/webhook.ts). One event on subscribing (version 0, no repo) and one per coalesced
 // burst for a board repository; the board refetches its lists then. live: the listener is up, so polling can slow
-// down. repo/events name the burst so the client refetches only the lists those events can change (webhookScopes).
+// down. repo/events name the burst, one `event.action` entry per distinct delivery kind (`event` alone when the payload
+// has no action), so the client refetches only the lists those can change (webhookScopes).
 export const boardChanges = defineSubscription({ name: "apm.board.changes", input: z.object({}), event: z.object({ version: z.number(), live: z.boolean(), repo: z.string().nullable(), events: z.array(z.string()) }) });
 // What the settings panel shows under the webhook fields: whether the listener is up, when GitHub last reached it,
 // each board repository's delivery health, and the newest verified deliveries (newest first).
@@ -530,6 +545,16 @@ export const WEBHOOK_EVENTS: readonly string[] = WATCHED_EVENT_LIST;
 export const webhookDirty = (saved: Settings["webhook"], draft: Settings["webhook"]): boolean =>
   saved.enabled !== draft.enabled || saved.host !== draft.host || saved.port !== draft.port || saved.path !== draft.path
   || saved.secret !== draft.secret || saved.publicUrl !== draft.publicUrl;
+// The fields the Board settings form edits.
+export type BoardDraft = Pick<Settings, "repos" | "ghUser" | "ghPath" | "requests" | "statsCheckouts" | "webhook">;
+// True when the Board settings form differs from the saved settings. Checkout paths compare trimmed with empty ones
+// dropped, as Save stores them, so typing a space does not light Save.
+export function boardSettingsDirty(saved: BoardDraft, draft: BoardDraft): boolean {
+  const paths = (m: Record<string, string>) => JSON.stringify(Object.entries(m).map(([r, p]) => [r, p.trim()] as const).filter(([, p]) => p).sort(([a], [b]) => (a < b ? -1 : 1)));
+  return saved.repos.join("\n") !== draft.repos.join("\n") || saved.ghUser !== draft.ghUser || saved.ghPath !== draft.ghPath
+    || saved.requests.provider !== draft.requests.provider || saved.requests.model !== draft.requests.model
+    || paths(saved.statsCheckouts) !== paths(draft.statsCheckouts) || saved.webhook.notify !== draft.webhook.notify || webhookDirty(saved.webhook, draft.webhook);
+}
 const shellQuote = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
 // A gh command that adds this listener as a webhook of one repository. It carries the secret: it is only copied.
 export function webhookSetupCommand(repo: string, url: string, secret: string): string {
@@ -537,13 +562,41 @@ export function webhookSetupCommand(repo: string, url: string, secret: string): 
   return `gh api -X POST repos/${repo}/hooks ${fields.map((f) => `-f ${shellQuote(f)}`).join(" ")}`;
 }
 
-// Which board lists a burst of webhook events may have changed. Check and status events only move PR cards and their
-// summaries; everything else refreshes both lists: a PR reads its linked issue's labels (Blocked, Manual), so even an
-// `issues` delivery can change a PR card, and a new event type never leaves a list stale.
+// Which board lists a burst of webhook deliveries may have changed. Each entry of `events` is `event.action` (just
+// `event` when the payload has no action). Check and status events only move PR cards and their summaries; a PR reads
+// its linked issue's labels (Blocked, Manual), so an issue's labels, title, body, state or comments move both lists.
+// Cards show GitHub's `updated_at`, which assignments, milestones, locks, review requests, auto-merge and merge-queue
+// changes and inline review comments and threads also bump, so those refetch only the list of their own item (an
+// issue's silent actions never move a PR card; a PR's never move an issue card). Only a new label definition touches
+// no card and refetches nothing. An unknown event or action, or an entry with no action, refreshes both lists, so
+// nothing new leaves a list stale.
+type Scope = { issues: boolean; prs: boolean };
+const BOTH: Scope = { issues: true, prs: true };
+const PRS: Scope = { issues: false, prs: true };
+const ISSUES: Scope = { issues: true, prs: false };
+const NONE: Scope = { issues: false, prs: false };
+const ISSUE_SILENT = new Set(["assigned", "unassigned", "milestoned", "demilestoned", "pinned", "unpinned", "locked", "unlocked"]);
 const PR_ONLY_EVENTS = new Set(["check_run", "check_suite", "status", "workflow_run"]);
-export function webhookScopes(events: string[]): { issues: boolean; prs: boolean } {
-  if (events.length > 0 && events.every((event) => PR_ONLY_EVENTS.has(event))) return { issues: false, prs: true };
-  return { issues: true, prs: true };
+function entryScope(entry: string): Scope {
+  const dot = entry.indexOf(".");
+  const event = dot < 0 ? entry : entry.slice(0, dot);
+  const action = dot < 0 ? "" : entry.slice(dot + 1);
+  if (PR_ONLY_EVENTS.has(event)) return PRS;
+  if (!action) return BOTH;
+  if (event === "issues") return ISSUE_SILENT.has(action) ? ISSUES : BOTH;
+  if (event === "label") return action === "created" ? NONE : BOTH;
+  if (event.startsWith("pull_request")) return PRS; // pull_request, _review, _review_comment, _review_thread
+  return BOTH;
+}
+export function webhookScopes(events: string[]): Scope {
+  if (events.length === 0) return { ...BOTH };
+  const out = { issues: false, prs: false };
+  for (const e of events) {
+    const s = entryScope(e);
+    out.issues ||= s.issues;
+    out.prs ||= s.prs;
+  }
+  return out;
 }
 // Merges the scopes of webhook bursts that arrive close together into one refresh (client/Screen.tsx). Scopes are
 // OR-ed, never replaced; the flush runs `quietMs` after the last push but never later than `maxMs` after the first, so

@@ -28,7 +28,7 @@ function fakeGraphql() {
   const fn = (query, vars) => {
     calls.push({ query, vars });
     if (/issueType/.test(query)) throw Object.assign(new Error("gh: Field 'issueType' doesn't exist on type 'Issue'"), { stderr: "Field 'issueType' doesn't exist" });
-    const repo = { defaultBranchRef: { name: "main" } };
+    const repo = { defaultBranchRef: { name: "main", target: { oid: "b".repeat(40) } } };
     if (vars.issues) {
       repo.issues = vars.issuesAfter
         ? { pageInfo: { hasNextPage: false, endCursor: "i2" }, nodes: [issueNode(5, ["PendingPick"], [], { issueType: undefined })] }
@@ -53,6 +53,14 @@ test("snapshot: pages one query, drops issueType when GitHub lacks it, keeps RES
   assert.equal(g.calls[2].vars.issuesAfter, "i1");
   assert.deepEqual(s.issues.map((i) => i.number), [3, 4, 5]);
   assert.equal(s.defaultBranch, "main");
+  assert.equal(s.defaultBranchOid, "b".repeat(40));
+  assert.match(snap.snapshotQuery(), /defaultBranchRef\{name target\{oid \.\.\. on Commit\{statusCheckRollup/);
+  assert.match(snap.snapshotQuery(), /isCrossRepository mergeable /);
+  assert.equal(s.prs[0].mergeable, "UNKNOWN", "a node without the field is UNKNOWN");
+  assert.equal(snap.normalizePr({ ...prNode(31, "agent/issue-4"), mergeable: "CONFLICTING" }).mergeable, "CONFLICTING");
+  assert.match(snap.snapshotQuery(), /closingIssuesReferences\(first:10\)\{nodes\{number\}\}/);
+  assert.deepEqual(snap.normalizePr({ ...prNode(32, "fix/x"), closingIssuesReferences: { nodes: [{ number: 518 }] } }).closes, [518]);
+  assert.deepEqual(snap.normalizePr(prNode(33, "fix/y")).closes, [], "a node without references closes nothing");
   assert.equal(s.issues[0].complete, true);
   assert.equal(s.issues[1].complete, false); // 80 comments, none fetched
   const pr = s.prs[0];
@@ -89,6 +97,18 @@ test("snapshot: snapshotGh answers from the snapshot and falls through for what 
   // scan() runs unchanged on the snapshot.
   const sum = summarize(scan({ ...config, maintainers: ["alice"] }, sg));
   assert.deepEqual(sum.nextUp.map((i) => i.number), [4, 5]);
+});
+
+test("scan: a PR carries its CI state, conflict and phase for the Your review rule", () => {
+  const pr = (number, extra) => ({ number, title: `P${number}`, headRefName: `agent/issue-${number}`, headRefOid: "a".repeat(40), baseRefName: "main", isCrossRepository: false, isDraft: false, reviewDecision: "", author: { login: "bot" }, labels: [], ...extra });
+  const gh = { openIssues: () => [], openPrs: () => [pr(1, { statusCheckRollup: [{ __typename: "CheckRun", name: "t", status: "COMPLETED", conclusion: "FAILURE" }] }), pr(2, { mergeable: "CONFLICTING", checkState: "SUCCESS" }), pr(3, { isDraft: true })], prItems: (n) => (n === 3 ? [{ body: "<!-- apm:design-review -->", at: "2026-12-05T00:00:00Z", login: "bot", bot: true }] : []), headAt: () => null, defaultBranch: () => "main" };
+  const prs = scan({ ...config, maintainers: ["alice"] }, gh).prs;
+  assert.deepEqual(prs.map((p) => [p.ci, p.conflicting, p.phase, p.verdict]), [["red", false, null, null], ["green", true, null, null], ["none", false, "design-review", null]]);
+  const approval = (commit) => ({ body: "", at: "2026-12-05T00:00:00Z", login: "alice", bot: false, approved: true, commit });
+  gh.prItems = (n) => (n === 1 ? [approval("a".repeat(40))] : n === 2 ? [approval("b".repeat(40))] : []);
+  assert.deepEqual(scan({ ...config, maintainers: ["alice"] }, gh).prs.map((p) => p.approved), [true, false, false], "an approval counts for its own head only");
+  gh.prItems = (n) => (n === 3 ? [{ body: "<!-- apm:design-review -->", at: "2026-12-05T00:00:00Z", login: "bot", bot: true }] : []);
+  assert.deepEqual(summarize(scan({ ...config, maintainers: ["alice"] }, gh)).awaitingReview.map((p) => p.number), [3]);
 });
 
 test("snapshot: ghGraphql passes strings with -f, booleans with -F, and leaves nulls out", () => {

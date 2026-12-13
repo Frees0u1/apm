@@ -1,6 +1,7 @@
 // Machine-level APM repository registry (${XDG_CONFIG_HOME:-~/.config}/apm/repositories.json) and read-only
 // directory scan fallback. Stores only slug, canonical primary checkout path and lastSeen timestamp — never secrets.
 import { execFileSync } from "node:child_process";
+import { ignore } from "../../shared/ignore.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -83,7 +84,9 @@ function cleanRepoSlug(root) {
     const url = gitIn(root, ["remote", "get-url", "origin"]);
     const m = /[/:]([^/:]+)\/([^/]+?)(?:\.git)?\/?$/.exec(url);
     if (m) return `${m[1]}/${m[2]}`;
-  } catch {}
+  } catch (e) {
+    ignore("no origin remote: the repository is named after its folder", e);
+  }
   return `local/${path.basename(root)}`;
 }
 
@@ -110,7 +113,9 @@ function withRegistryLock(target, fn) {
           fs.rmSync(lock, { force: true });
           continue;
         }
-      } catch {}
+      } catch (e) {
+        ignore("the lock vanished between the failed open and the stat: retry", e);
+      }
       if (Date.now() >= deadline) throw new Error(`timed out waiting for registry lock ${lock}`);
       sleepSync(15);
     }
@@ -121,7 +126,9 @@ function withRegistryLock(target, fn) {
   } finally {
     try {
       fs.closeSync(fd);
-    } catch {}
+    } catch (e) {
+      ignore("a lock descriptor that cannot be closed is released with the process; the lock file is removed next", e);
+    }
     fs.rmSync(lock, { force: true });
   }
 }

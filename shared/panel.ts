@@ -18,11 +18,12 @@ export const stoppedRunSchema = z.object({
 export type StoppedRun = z.infer<typeof stoppedRunSchema>;
 
 export const runtimeEntrySchema = z.object({
-  id: z.string(), kind: z.enum(["override", "pause", "hold", "defer", "rule", "unattended-allow"]), at: z.string(), by: z.string(),
+  id: z.string(), kind: z.enum(["override", "pause", "hold", "defer", "rule", "unattended-allow", "drain"]), at: z.string(), by: z.string(),
   reason: z.string().optional(), until: untilSchema, scope: z.unknown().optional(), key: z.string().optional(), value: z.unknown().optional(),
   provider: z.string().optional(), drain: z.boolean().optional(), noNew: z.boolean().optional(), autoResumeOnQuota: z.boolean().optional(), quotaArmed: z.boolean().optional(), quotaTargets: z.array(z.string()).optional(), hard: z.boolean().optional(), stopped: z.array(stoppedRunSchema).optional(),
   issue: z.number().optional(), pr: z.number().optional(), text: z.string().optional(), expired: z.boolean().optional(),
   role: z.string().optional(), run: z.string().optional(),
+  paused: z.boolean().optional(), closing: z.boolean().optional(),
 });
 export type RuntimeEntry = z.infer<typeof runtimeEntrySchema>;
 
@@ -57,13 +58,15 @@ export const runRowSchema = z.object({
 });
 export type RunRow = z.infer<typeof runRowSchema>;
 
-// A decision (docs/architecture-v3 section 10): implementer-handoff (a model change, maintainer-only) or stalled
-// (retry or hold). Its facts and each option's effect are shown on the card; the overseer's recommendation, when it
-// made one, is the primary button.
+// A decision (docs/architecture-v3 section 10): implementer-handoff (a model change, maintainer-only), stalled
+// (retry or hold) or ask (a worker's question, maintainer-only; context.role is the worker). Its facts and each
+// option's effect are shown on the card; the recommendation, when someone made one, is the primary button. An option
+// with needsNote is answered only with a note.
 export const decisionSchema = z.object({
   id: z.string(), kind: z.string(), question: z.string(),
-  facts: z.object({ original: z.string().nullable(), proposed: z.string().nullable(), quota: z.string().nullable() }).nullable(),
-  options: z.array(z.object({ id: z.string(), label: z.string(), effect: z.string(), maintainerOnly: z.boolean().optional() })), ref, run: z.string().nullable(), agentId: z.string().nullable().optional(), at: z.string(),
+  facts: z.object({ original: z.string().nullable(), proposed: z.string().nullable(), quota: z.string().nullable(), failure: z.object({ summary: z.string().nullable(), error: z.string().nullable(), run: z.string().nullable(), report: z.string().nullable() }).nullish() }).nullable(),
+  options: z.array(z.object({ id: z.string(), label: z.string(), effect: z.string(), maintainerOnly: z.boolean().optional(), needsNote: z.boolean().optional() })), ref, run: z.string().nullable(), agentId: z.string().nullable().optional(), at: z.string(),
+  context: z.object({ role: z.string().nullable().optional() }).nullable().optional(),
   maintainerOnly: z.boolean(), recommendation: z.object({ option: z.string(), why: z.string(), by: z.string().nullable(), at: z.string() }).nullable(),
 });
 export const askSchema = z.object({
@@ -91,12 +94,59 @@ export const promotionSchema = z.object({
 });
 export type Promotion = z.infer<typeof promotionSchema>;
 
+export const relaySchema = z.object({
+  at: z.string(),
+  issue: z.number(),
+  relayedBy: z.string().nullable(),
+  origin: z.string().nullable(),
+  text: z.string(),
+});
+export type Relay = z.infer<typeof relaySchema>;
+
 export const narrativeSchema = z.object({ at: z.string(), by: z.string().nullable(), now: z.string(), stuck: z.string(), needs: z.string(), watch: z.string().nullable() });
 export type Narrative = z.infer<typeof narrativeSchema>;
 export const watchFactSchema = z.object({ key: z.string(), kind: z.string(), issue: z.number().nullable(), pr: z.number().nullable(), text: z.string(), since: z.string().nullable() });
 export type WatchFact = z.infer<typeof watchFactSchema>;
 export const watchSchema = z.object({ at: z.string().nullable(), digest: z.string().nullable(), facts: z.array(watchFactSchema) });
 export const modelRateSchema = z.object({ role: z.string(), provider: z.string(), model: z.string().nullable(), runs: z.number(), noReport: z.number(), rate: z.number() });
+
+// The merge queue record (workflow/spec/merge.md section 3a): one entry per PR that waits to merge, plus the merges of
+// the last 15 minutes. Null: the engine has not written a record.
+export const MERGE_STAGES = ["merging", "syncing", "next", "backing-off", "held"] as const;
+export type MergeStage = (typeof MERGE_STAGES)[number];
+// The stages of a PR outside the queue (`holds`): what keeps it from being queued. An old record may also list them in `prs`.
+export const HOLD_STAGES = [...MERGE_STAGES, "refused", "stale-approval", "awaiting-approval", "waiting", "unknown"] as const;
+export const MERGE_ATTEMPTS = 5;
+export const mergeEntrySchema = z.object({
+  pr: z.number(), issue: z.number().nullable().optional(), title: z.string().nullable().optional(),
+  head: z.string().nullable(), approvedHead: z.string().nullable(), approvedBy: z.string().nullable().optional(),
+  stage: z.enum(HOLD_STAGES), why: z.string(), clears: z.string().nullable().optional(), needsYou: z.boolean(),
+  step: z.object({ n: z.number(), of: z.number(), doing: z.string() }).nullable().optional(),
+  attempts: z.number().nullable().optional(), until: z.string().nullable().optional(), partial: z.boolean().optional(),
+  // A PR whose branch maps to no issue (no implementer), the issue its closing reference links it to (a verifier runs
+  // for it), and the open PRs on the same issue family.
+  outside: z.boolean().optional(), linkedBy: z.string().nullable().optional(), linkedIssue: z.number().nullable().optional(),
+  duplicateOf: z.array(z.number()).optional(),
+  // FIFO place of a queued PR: 1-based `position`, ordered by `enqueuedAt` (ISO time).
+  position: z.number().optional(), enqueuedAt: z.string().optional(),
+});
+export type MergeEntry = z.infer<typeof mergeEntrySchema>;
+export const mergeQueueSchema = z.object({
+  v: z.number().optional(), at: z.string().nullable().optional(), snapshotAt: z.string().nullable(), paused: z.string().nullable().optional(),
+  prs: z.array(mergeEntrySchema),
+  holds: z.array(mergeEntrySchema).default([]),
+  // The PRs that left the queue in the last 15 minutes, with the reason.
+  recent: z.array(z.object({ pr: z.number(), issue: z.number().nullable().optional(), reason: z.string(), at: z.union([z.string(), z.number()]) })).optional(),
+  merged: z.array(z.object({ pr: z.number(), issue: z.number().nullable().optional(), title: z.string().nullable().optional(), sha: z.string().nullable().optional(), at: z.union([z.string(), z.number()]) })).default([]),
+});
+export type MergeQueue = z.infer<typeof mergeQueueSchema>;
+
+// A job waiting in the engine's queue.json (panel `queued`): `reasons` is admission's refusal, empty until its first try.
+export const queuedJobSchema = z.object({
+  role: z.string().nullable(), phase: z.string().nullable().default(null), issue: z.number().nullable().default(null), pr: z.number().nullable().default(null),
+  attempt: z.number().default(1), at: z.string().nullable().default(null), reasons: z.array(z.string()).default([]), selfClearing: z.boolean().default(false),
+});
+export type QueuedJob = z.infer<typeof queuedJobSchema>;
 
 // `engine panel --json` (workflow/lib/engine/panel.mjs).
 export const panelSchema = z.object({
@@ -107,6 +157,7 @@ export const panelSchema = z.object({
     rateLimitBackoff: z.object({ attempts: z.number(), until: z.string(), at: z.string().optional() }).nullable().optional(),
   }).passthrough().nullable(),
   stale: z.boolean().nullable(),
+  overseerMode: z.enum(["on", "recommend", "off"]).optional(),
   overseer: z.object({ id: z.string().nullable(), host: z.string().nullable(), since: z.string().nullable(), seen: z.string().nullable(), agentId: z.string().nullable(), online: z.boolean() }).nullable(),
   preflight: z.object({ at: z.string().nullable(), failed: z.array(z.object({ id: z.string(), level: z.string(), detail: z.string(), fix: z.string().nullable() })) }).nullable(),
   profile: z.object({ name: z.string().nullable(), overrides: z.number() }),
@@ -114,15 +165,22 @@ export const panelSchema = z.object({
   runtimeError: z.string().nullable(),
   decisions: z.array(decisionSchema),
   permissions: z.array(askSchema),
-  noVerdict: z.array(z.object({ pr: z.number(), issue: z.number().nullable(), title: z.string().nullable(), since: z.string().nullable() })),
+  noVerdict: z.array(z.object({ pr: z.number(), issue: z.number().nullable(), title: z.string().nullable(), since: z.string().nullable(), waiting: z.string().nullable().default(null), selfClearing: z.boolean().default(false) })),
   toApprove: z.array(z.object({ pr: z.number(), title: z.string().nullable(), head: z.string().nullable() })),
+  mergeQueue: mergeQueueSchema.nullable().default(null),
   runs: z.array(runRowSchema),
+  // The 24 h window's size, how many of its runs `runs` leaves out and the cursor to read them from (`apm.runs.page`).
+  runsTotal: z.number().default(0),
+  runsMore: z.number().default(0),
+  runsCursor: z.string().nullable().default(null),
   attention: z.number(),
   capacity: z.array(z.object({ role: z.string(), active: z.number(), max: z.number() })),
   providers: z.array(providerSchema),
   queue: z.number(),
+  queued: z.array(queuedJobSchema).default([]),
   signals: z.number(),
   promotions: z.array(promotionSchema).default([]),
+  relays: z.array(relaySchema).default([]),
   // The standby overseer's last status (apm-flow overseer say), the engine's watch facts and the report rates per
   // role x provider x model (workflow/lib/engine/watch.mjs).
   narrative: narrativeSchema.nullable().default(null),
@@ -138,16 +196,21 @@ export type HostState = z.infer<typeof hostSchema>;
 // apm.engine.status: the header, providers and capacity. error: the panel could not be read (the CLI failed).
 export const engineStatusSchema = z.object({
   repo: z.string(), at: z.string(), host: hostSchema.nullable(), error: z.string().nullable(),
-  panel: panelSchema.pick({ health: true, stale: true, overseer: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, promotions: true, narrative: true, watch: true, models: true }).nullable(),
+  panel: panelSchema.pick({ health: true, stale: true, overseerMode: true, overseer: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, promotions: true, relays: true, narrative: true, watch: true, models: true }).nullable(),
   pauses: z.array(runtimeEntrySchema),
   overrides: z.array(runtimeEntrySchema),
   openDecisions: z.number(),
   counts: z.object({ runs: z.number(), waits: z.number() }),
 });
 export type EngineStatus = z.infer<typeof engineStatusSchema>;
-export const inboxSchema = z.object({ repo: z.string(), decisions: z.array(decisionSchema), permissions: z.array(askSchema), noVerdict: panelSchema.shape.noVerdict, toApprove: panelSchema.shape.toApprove, error: z.string().nullable() });
+export const inboxSchema = z.object({ repo: z.string(), decisions: z.array(decisionSchema), permissions: z.array(askSchema), noVerdict: panelSchema.shape.noVerdict, mergeQueue: mergeQueueSchema.nullable().default(null), error: z.string().nullable() });
 export type Inbox = z.infer<typeof inboxSchema>;
-export const runsFeedSchema = z.object({ repo: z.string(), runs: z.array(runRowSchema), error: z.string().nullable() });
+export const runsFeedSchema = z.object({ repo: z.string(), runs: z.array(runRowSchema), runsTotal: z.number().default(0), runsMore: z.number().default(0), runsCursor: z.string().nullable().default(null), queued: z.array(queuedJobSchema).default([]), error: z.string().nullable() });
+// How many older runs one `apm.runs.page` reads.
+export const RUNS_PAGE = 50;
+// One page of older runs (`engine runs --rows`): `more` runs remain after it, `cursor` is where the next page starts.
+export const runsPageSchema = z.object({ runs: z.array(runRowSchema), more: z.number(), cursor: z.string().nullable() });
+export type RunsPage = z.infer<typeof runsPageSchema>;
 export const runtimeFeedSchema = z.object({ repo: z.string(), entries: z.array(runtimeEntrySchema), error: z.string().nullable() });
 
 // One link of a value's chain (`config --sources`, `config explain`): the layer and what qualifies it.
@@ -205,7 +268,8 @@ export const untilText = (u: RuntimeEntry["until"], now: number) => (u == null ?
 export function engineHeader(s: EngineStatus, now: number): { state: EngineState; line: string } {
   const p = s.panel;
   const tick = p?.health?.lastTick ? `tick ${ago(p.health.lastTick, now)}` : null;
-  const overseer = p?.overseer ? (p.overseer.online ? "overseer idle" : `overseer seen ${ago(p.overseer.seen, now)}`) : "no overseer";
+  const mode = p?.overseerMode ?? "on";
+  const overseer = mode === "off" ? "overseer off" : p?.overseer ? (p.overseer.online ? "overseer idle" : `overseer seen ${ago(p.overseer.seen, now)}`) : "no overseer";
   if (!s.host?.checkout && !p?.health) return { state: "unset", line: s.error ?? "no APM engine for this repository on this host" };
   const failed = s.host?.error || p?.health?.error || s.error;
   if (!p?.health && !failed) return { state: "unset", line: "the engine has not ticked in this repository yet" };
@@ -242,7 +306,7 @@ export function engineHeader(s: EngineStatus, now: number): { state: EngineState
     const resumes = out.map((x) => (x.pause && typeof x.pause.until === "string" ? x.pause.until : x.status?.resetsAt)).filter((t): t is string => !!t).sort()[0];
     return { state: "quota", line: `quota: ${out.map(quotaText).join(", ")}${resumes ? ` · resumes ${clock(resumes, now)}` : ""}` };
   }
-  if (!p?.overseer?.online && s.openDecisions > 0) return { state: "overseer-missing", line: `no overseer agent · ${s.openDecisions} decision${s.openDecisions === 1 ? "" : "s"} wait` };
+  if (mode !== "off" && !p?.overseer?.online && s.openDecisions > 0) return { state: "overseer-missing", line: `no overseer agent · ${s.openDecisions} decision${s.openDecisions === 1 ? "" : "s"} wait` };
   return { state: "running", line: [tick, overseer, `${p?.attention ?? 0} need attention`].filter(Boolean).join(" · ") };
 }
 
@@ -275,23 +339,86 @@ export function capacityOverride(role: string, overrides: RuntimeEntry[], now: n
   return e ? `override → ${showValue(e.value)}${e.until ? ` ${untilText(e.until, now)}` : ""}` : null;
 }
 
-/* ---------- Waits on you ---------- */
+/* ---------- Needs you ---------- */
 
 export type InboxItem =
   | { kind: "permission"; key: string; ask: Ask }
   | { kind: "decision"; key: string; decision: Decision }
-  | { kind: "noVerdict"; key: string; pr: number; title: string | null; since: string | null }
-  | { kind: "review"; key: string; pr: number; title: string | null; head: string | null };
+  | { kind: "mergeHold"; key: string; entry: MergeEntry };
 
-// Newest-urgent first: permissions block a running agent, then decisions, PRs without a verdict, PRs to approve.
-export function inboxItems(i: Pick<Inbox, "decisions" | "permissions" | "noVerdict" | "toApprove">): InboxItem[] {
+// Permissions and decisions are independent of a PR's verification or merge state.
+export function inboxItems(i: Pick<Inbox, "decisions" | "permissions"> & { mergeQueue?: MergeQueue | null }): InboxItem[] {
   const newest = <T extends { at?: string | null }>(xs: T[]) => [...xs].sort((a, b) => String(b.at ?? "").localeCompare(String(a.at ?? "")));
+  const holds = [...(i.mergeQueue?.prs ?? []), ...(i.mergeQueue?.holds ?? [])].filter((e) => e.needsYou);
   return [
     ...newest(i.permissions).map((ask) => ({ kind: "permission" as const, key: `p:${ask.run}:${ask.request}`, ask })),
     ...newest(i.decisions).map((decision) => ({ kind: "decision" as const, key: `d:${decision.id}`, decision })),
-    ...i.noVerdict.map((x) => ({ kind: "noVerdict" as const, key: `n:${x.pr}`, ...x })),
-    ...i.toApprove.map((x) => ({ kind: "review" as const, key: `r:${x.pr}`, ...x })),
+    ...holds.map((entry) => ({ kind: "mergeHold" as const, key: `m:${entry.pr}`, entry })),
   ];
+}
+
+/* ---------- Merge queue ---------- */
+
+export const MERGE_STAGE: Record<MergeStage, { icon: string; word: string; color: "statusSuccess" | "statusWarning" | "statusDanger" | "foregroundMuted" }> = {
+  merging: { icon: "GitMerge", word: "merging", color: "statusSuccess" },
+  syncing: { icon: "RefreshCw", word: "syncing", color: "statusSuccess" },
+  next: { icon: "ArrowRight", word: "next", color: "statusSuccess" },
+  "backing-off": { icon: "RotateCw", word: "backing off", color: "statusWarning" },
+  held: { icon: "CirclePause", word: "held", color: "statusWarning" },
+};
+export const shortSha = (s: string | null | undefined) => (s ? s.slice(0, 7) : "-");
+// The hold card's title and meta. "approved" only when the approval covers the current head: a Blocked hold is
+// checked before any approval, so the entry can carry an older approval or none.
+export const holdTitle = (e: MergeEntry) => `PR #${e.pr} ${e.approvedHead && e.approvedHead === e.head ? "approved, held" : "held"}: ${e.why}`;
+export const holdMeta = (e: MergeEntry) => [
+  e.clears ? `clears when ${e.clears}` : null, `head ${shortSha(e.head)}`,
+  e.approvedHead ? `approved ${shortSha(e.approvedHead)}${e.approvedHead !== e.head ? " (stale)" : ""}` : "not approved", e.issue ? `#${e.issue}` : null,
+].filter(Boolean).join(" · ");
+// A queue row's title: the PR number and its title on one line; a PR with no title shows the number.
+export const mergeTitle = (e: { pr: number; title?: string | null }) => `#${e.pr}${e.title ? ` ${e.title}` : ""}`;
+// What the merge is doing now: the engine's step ("1/3 syncing with main"), else the stage in words.
+export function mergeStepText(e: MergeEntry, now: number): string | null {
+  if (e.step) return `${e.step.n}/${e.step.of} ${e.step.doing}`;
+  if (e.stage === "next") return "next in line";
+  if (e.stage === "backing-off") return e.until ? `backing off, retry in ${Math.max(1, Math.ceil((Date.parse(e.until) - now) / 60_000))} m` : "backing off";
+  if (e.stage === "held") return `held: ${e.why}`;
+  return null;
+}
+// The row's second line after the step: head vs approved head (a stale approval says so), the retry count with its end, partial.
+export function mergeMeta(e: MergeEntry, now: number): string {
+  const stale = !!e.approvedHead && e.approvedHead !== e.head;
+  const approved = e.approvedHead ? `approved ${shortSha(e.approvedHead)}${e.approvedBy ? ` by ${e.approvedBy}` : ""}${stale ? " (stale)" : ""}` : "not approved";
+  return [
+    `head ${shortSha(e.head)}`, approved,
+    e.attempts ? `attempt ${e.attempts} of ${MERGE_ATTEMPTS}${e.until ? ` · until ${clock(e.until, now)}` : ""}` : null,
+    e.partial ? "partial: comments not read this tick" : null,
+  ].filter(Boolean).join(" · ");
+}
+// The queue in FIFO order: `position`, else `enqueuedAt`, then the PR number. A v1 record has neither, so it keeps PR
+// order. Only the queue's own stages are listed: an old record may also hold the hold-only stages (refused,
+// awaiting-approval, ...) in `prs`, and those are not queued.
+export function queueOrder(q: Pick<MergeQueue, "prs"> | null | undefined): MergeEntry[] {
+  const at = (e: MergeEntry) => (e.enqueuedAt ? Date.parse(e.enqueuedAt) : NaN);
+  return (q?.prs ?? []).filter((e) => (MERGE_STAGES as readonly string[]).includes(e.stage)).sort((a, b) =>
+    (a.position ?? Infinity) - (b.position ?? Infinity) || (Number.isFinite(at(a)) && Number.isFinite(at(b)) ? at(a) - at(b) : 0) || a.pr - b.pr);
+}
+// The Merging header: the PR being merged (merging or syncing), and how many others wait to merge (a `held` PR does not).
+export function queueSummary(q: Pick<MergeQueue, "prs"> | null | undefined): { merging: number | null; waiting: number } {
+  const live = queueOrder(q).filter((e) => e.stage !== "held");
+  const head = live.find((e) => e.stage === "merging" || e.stage === "syncing");
+  return { merging: head?.pr ?? null, waiting: live.length - (head ? 1 : 0) };
+}
+export const queueSummaryText = (s: { merging: number | null; waiting: number }) => `${s.merging ? `merging #${s.merging}` : "none merging"} · ${s.waiting} waiting`;
+// A Merging row's queue line: `#<position> · <state>`, the state in words; the position only when the record has one.
+// Null for a PR that is not waiting to merge (not in the queue, or held).
+export function queueRowLine(q: Pick<MergeQueue, "prs"> | null | undefined, pr: number, now: number): string | null {
+  const e = queueOrder(q).find((x) => x.pr === pr);
+  if (!e || e.stage === "held") return null;
+  const state = e.stage === "merging" ? "merging"
+    : e.stage === "syncing" ? (e.step?.doing.startsWith("waiting for CI") ? "waiting for CI" : "syncing")
+    : e.stage === "backing-off" ? ["backing off", e.attempts ? `attempt ${e.attempts} of ${MERGE_ATTEMPTS}` : null, e.until ? `until ${clock(e.until, now)}` : null].filter(Boolean).join(" · ")
+    : "next";
+  return e.position ? `#${e.position} · ${state}` : state;
 }
 export const refText = (r: z.infer<typeof ref> | undefined, role?: string) =>
   r?.pr && role !== "implementer" ? `PR #${r.pr}` : r?.issue ? `#${r.issue}` : r?.pr ? `PR #${r.pr}` : role ?? "";
@@ -426,8 +553,28 @@ export function runtimeWhat(e: RuntimeEntry): string {
     case "defer": return `#${e.issue}`;
     case "hold": return e.pr ? `PR #${e.pr}` : `#${e.issue}`;
     case "rule": return e.text ?? "";
+    case "drain": return `${e.provider} draining`;
     case "unattended-allow": return e.run ? `unattended-allow · run ${e.run}` : e.role ? `unattended-allow · ${e.role}` : "unattended-allow";
   }
 }
+// One run's read (`engine run --json`) and the words of one event on its timeline.
+// A run's registry record (apm.run.get) as a Runs list row, for a run the feed does not carry; null when it does not fit.
+export function rowOfRecord(r: Record<string, unknown>): RunRow | null {
+  const backend = r.backend as { agentId?: string | null } | null | undefined;
+  const result = r.result as Record<string, unknown> | null | undefined;
+  const d = r.delivery as Record<string, unknown> | null | undefined;
+  const parsed = runRowSchema.safeParse({
+    ...r, attempt: r.attempt ?? 1, startedBy: r.startedBy ?? null, note: r.note ?? null, routed: r.routed ?? null, agentId: backend?.agentId ?? null, provider: r.provider ?? null, model: r.model ?? null,
+    result: result ? { status: result.status ?? null, summary: result.summary ?? null } : null,
+    delivery: d ? { source: d.source ?? null, checked: d.checked ?? null, lastError: d.lastError ?? null, publishError: d.publishError ?? null, evidence: d.evidence ?? null } : null,
+  });
+  return parsed.success ? parsed.data : null;
+}
+export type RunDetail ={ run: Record<string, unknown>; events: { at?: string; kind?: string; from?: string | null; to?: string; note?: string; by?: string; decision?: string; subject?: string; answer?: string }[] };
+export const eventText = (e: RunDetail["events"][number]) =>
+  e.kind === "run" ? `${e.from ? `${e.from} → ` : ""}${e.to}${e.note ? ` · ${e.note}` : ""}`
+  : e.kind === "permission" ? `permission ${e.decision}: ${e.subject}`
+  : e.kind === "permission.answer" ? `${e.by} answered ${e.answer}: ${e.subject ?? ""}`
+  : e.kind === "run.cancel" ? `cancelled by ${e.by}` : e.kind === "run.retry" ? `retry queued by ${e.by}` : e.kind ?? "";
 // The row's action word: rules are marked done, deferrals undone, the rest released.
 export const runtimeAction = (e: RuntimeEntry) => (e.kind === "rule" ? "Done" : e.kind === "defer" ? "Undefer" : "Release");

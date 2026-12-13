@@ -5,9 +5,8 @@
 // snapshotGh(gh, snap) wraps the gh helper of github.mjs so status.mjs's scan() runs unchanged on the snapshot: the list
 // calls and per-item reads come from the snapshot, and anything the snapshot does not hold completely (an item with
 // more comments than one page) falls through to the live gh.
-import path from "node:path";
 import { repoSlug } from "../state.mjs";
-import { readJson, SNAPSHOT, writeJson } from "./store.mjs";
+import { stateOf } from "./state/index.mjs";
 
 export const SNAPSHOT_VERSION = 1;
 // A snapshot older than this is not used by `status` (the engine refreshes it every tick, 30 s by default).
@@ -25,14 +24,15 @@ export function snapshotQuery({ withType = true } = {}) {
   return `query($owner:String!,$name:String!,$issuesAfter:String,$prsAfter:String,$issues:Boolean!,$prs:Boolean!){
   rateLimit{limit remaining resetAt cost}
   repository(owner:$owner,name:$name){
-    defaultBranchRef{name}
+    defaultBranchRef{name target{oid ... on Commit{statusCheckRollup{state contexts(last:50){nodes{__typename ... on CheckRun{name status conclusion databaseId completedAt} ... on StatusContext{context state createdAt}}}}}}}
     issues(states:OPEN,first:${PAGE},after:$issuesAfter,orderBy:{field:CREATED_AT,direction:DESC}) @include(if:$issues){
       pageInfo{hasNextPage endCursor}
       nodes{number title body createdAt updatedAt lastEditedAt editor{login} ${AUTHOR}${withType ? " issueType{name}" : ""} labels(first:50){nodes{name}} blockedBy(first:20){nodes{number}} parent{number} comments(last:${COMMENTS}){${COMMENT}}}
     }
     pullRequests(states:OPEN,first:${PAGE},after:$prsAfter,orderBy:{field:CREATED_AT,direction:DESC}) @include(if:$prs){
       pageInfo{hasNextPage endCursor}
-      nodes{number title body isDraft headRefName headRefOid baseRefName isCrossRepository reviewDecision updatedAt ${AUTHOR}
+      nodes{number title body isDraft headRefName headRefOid baseRefName isCrossRepository mergeable reviewDecision updatedAt ${AUTHOR}
+        closingIssuesReferences(first:10){nodes{number}}
         labels(first:50){nodes{name}}
         comments(last:${COMMENTS}){${COMMENT}}
         reviews(last:${REVIEWS}){totalCount nodes{state submittedAt body ${AUTHOR} commit{oid} comments(last:${REVIEW_COMMENTS}){${COMMENT}}}}
@@ -68,8 +68,10 @@ export function normalizePr(n) {
   const headCommit = n.commits?.nodes?.[0]?.commit;
   return {
     number: n.number, title: n.title, body: n.body || "", isDraft: n.isDraft, headRefName: n.headRefName, headRefOid: n.headRefOid, baseRefName: n.baseRefName,
-    isCrossRepository: n.isCrossRepository, reviewDecision: n.reviewDecision || "", author: { login: login(n.author) },
+    isCrossRepository: n.isCrossRepository, mergeable: n.mergeable ?? "UNKNOWN", reviewDecision: n.reviewDecision || "", author: { login: login(n.author) },
     labels: (n.labels?.nodes || []).map((l) => ({ name: l.name })), updated_at: n.updatedAt,
+    // The issues GitHub says this PR closes: the engine's fallback link for a PR whose branch maps to no issue (link.mjs).
+    closes: (n.closingIssuesReferences?.nodes || []).map((c) => c.number),
     comments: (n.comments?.nodes || []).map((c) => item(c)).sort(byAt),
     reviewItems: [
       ...reviews.map((r) => ({ ...item(r, r.submittedAt), approved: r.state === "APPROVED", changes: r.state === "CHANGES_REQUESTED", commit: r.commit?.oid ?? null })),
@@ -114,6 +116,12 @@ export function ciState(pr) {
   return "green";
 }
 
+// The CI of the default branch's newest commit: { oid, ci, failed }, built like a PR head's (waits.mjs reads it).
+export function mainChecks(target) {
+  const pr = { statusCheckRollup: target.statusCheckRollup?.contexts?.nodes || [], checkState: target.statusCheckRollup?.state ?? null };
+  return { oid: target.oid, ci: ciState(pr), failed: failedChecks(pr) };
+}
+
 // When the engine first saw each open PR's current head: carried over from the previous snapshot while the head is the
 // same, else this snapshot's time. Both the merge gate's no-checks grace and the approve command (merge.mjs approvalOf) count
 // from it, since a commit's own date says nothing about when it was pushed.
@@ -139,6 +147,8 @@ export function fetchSnapshot({ graphql, repo, now = () => Date.now(), identity 
   const issues = [];
   const prs = [];
   let defaultBranch = null;
+  let defaultBranchOid = null;
+  let main = null;
   let rateLimit = null;
   let withType = true;
   let vars = { owner, name, issuesAfter: null, prsAfter: null, issues: true, prs: true };
@@ -169,6 +179,8 @@ export function fetchSnapshot({ graphql, repo, now = () => Date.now(), identity 
     if (!r) throw new Error(`GitHub GraphQL: no repository ${repo}`);
     pages++;
     defaultBranch ??= r.defaultBranchRef?.name ?? null;
+    defaultBranchOid ??= r.defaultBranchRef?.target?.oid ?? null;
+    if (!main && r.defaultBranchRef?.target?.oid) main = mainChecks(r.defaultBranchRef.target);
     if (vars.issues) issues.push(...(r.issues?.nodes || []).map(normalizeIssue));
     if (vars.prs) prs.push(...(r.pullRequests?.nodes || []).map(normalizePr));
     vars = {
@@ -178,7 +190,7 @@ export function fetchSnapshot({ graphql, repo, now = () => Date.now(), identity 
     };
   }
   const done = now();
-  return { v: SNAPSHOT_VERSION, repo, at: new Date(done).toISOString(), tookMs: done - started, pages, defaultBranch, ...(rateLimit ? { rateLimit } : {}), issues, prs };
+  return { v: SNAPSHOT_VERSION, repo, at: new Date(done).toISOString(), tookMs: done - started, pages, defaultBranch, defaultBranchOid, ...(main ? { main } : {}), ...(rateLimit ? { rateLimit } : {}), issues, prs };
 }
 
 // Runs a query through the gh CLI (makeGh(root).gh). Variables: strings with -f, booleans with -F; nulls are left out.
@@ -191,12 +203,11 @@ export const ghGraphql = (gh) => (query, vars) => {
   return JSON.parse(gh.gh(...args) || "null");
 };
 
-export const snapshotPath = (dir) => path.join(dir, SNAPSHOT);
-export const readSnapshot = (dir) => {
-  const s = readJson(snapshotPath(dir), null);
+export const readSnapshot = (where) => {
+  const s = stateOf(where).snapshot.get();
   return s && s.v === SNAPSHOT_VERSION && Array.isArray(s.issues) && Array.isArray(s.prs) ? s : null;
 };
-export const writeSnapshot = (dir, snap) => writeJson(snapshotPath(dir), snap);
+export const writeSnapshot = (where, snap) => stateOf(where).snapshot.set(snap);
 export const snapshotAge = (snap, now = Date.now()) => (snap ? now - Date.parse(snap.at) : Infinity);
 // The snapshot when it is for this repository and no older than maxAgeMs, else null.
 export function freshSnapshot(dir, { repo = null, maxAgeMs = SNAPSHOT_MAX_AGE_MS, now = Date.now() } = {}) {

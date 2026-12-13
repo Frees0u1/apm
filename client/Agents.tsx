@@ -11,6 +11,7 @@ import {
   type AgentProvider, type CardAgent, type PaseoAgentInfo,
 } from "../shared/agents";
 import type { LedgerAgentView } from "../shared/contracts";
+import { ignore } from "../shared/ignore.mjs";
 import { age } from "./format";
 import { Btn, Sheet, TABULAR, useUi, Press } from "./kit";
 import { useAnimatedValue } from "./motion";
@@ -38,7 +39,9 @@ function useSnapshots(wanted: Set<string>): Map<string, PaseoAgentInfo> {
       try {
         const s = JSON.parse(k) as PaseoAgentInfo;
         m.set(s.id, s);
-      } catch { /* skip a snapshot that is not valid JSON */ }
+      } catch (e) {
+        ignore("a snapshot that is not valid JSON is skipped", e);
+      }
     }
     return m;
   }, [keys]);
@@ -89,10 +92,11 @@ const SHAPES: Record<AgentProvider, Shape> = {
   agy: { radius: (s) => corners(s / 2, s * 0.18) },
   codebuddy: { radius: (s) => corners(s * 0.36, s * 0.36) },
   opencode: { radius: (s) => corners(s / 2, s * 0.1) },
-  gemini: { radius: (s) => corners(s * 0.18, s / 2) },
   muse: { radius: (s) => corners(s * 0.36, s / 2) },
   other: { radius: (s) => corners(s / 2, s / 2) },
 };
+// The provider's shape at a size, for other drawings of the same agent (the Agents tab's robots).
+export const providerRadius = (provider: AgentProvider, size: number) => SHAPES[provider].radius(size);
 const grow = (r: ReturnType<Shape["radius"]>, by: number) =>
   Object.fromEntries(Object.entries(r).map(([k, v]) => [k, (v as number) + by])) as ReturnType<Shape["radius"]>;
 
@@ -100,7 +104,7 @@ const grow = (r: ReturnType<Shape["radius"]>, by: number) =>
 const dot = (s: number, x: number, y: number, w: number, h: number, radius: number, color = "#fff"): ViewStyle =>
   ({ position: "absolute", left: x * s, top: y * s, width: w * s, height: h * s, borderRadius: radius * s, backgroundColor: color });
 
-function Face({ provider, size: s, fill }: { provider: AgentProvider; size: number; fill: string }) {
+export function Face({ provider, size: s, fill }: { provider: AgentProvider; size: number; fill: string }) {
   switch (provider) {
     case "claude": // dot eyes and a smile: the bottom half of a ring
       return (
@@ -143,13 +147,6 @@ function Face({ provider, size: s, fill }: { provider: AgentProvider; size: numb
           ))}
         </>
       );
-    case "gemini": // two diamond eyes, like the spark of its logo
-      return (
-        <>
-          <View style={{ ...dot(s, 0.26, 0.33, 0.16, 0.16, 0.02), transform: [{ rotate: "45deg" }] }} />
-          <View style={{ ...dot(s, 0.58, 0.33, 0.16, 0.16, 0.02), transform: [{ rotate: "45deg" }] }} />
-        </>
-      );
     case "muse": // dot eyes and a diamond spark: a flash of inspiration
       return (
         <>
@@ -168,12 +165,12 @@ function Face({ provider, size: s, fill }: { provider: AgentProvider; size: numb
   }
 }
 
-// One half of a breath. Issue #94: the first version (0.4-1 opacity, 1.04 scale) was too faint to notice at a glance.
+// One half of a breath. The first version (0.4-1 opacity, 1.04 scale) was too faint to notice at a glance.
 const BREATH_MS = 1000;
 
 // Breathing glow around an active (running) avatar, matched to its color scheme.
 // Respects reduceMotion (the shared useReduceMotion of ./motion, through useUi) by rendering a static solid ring.
-function RunningRing({ size, radius, color }: { size: number; radius: ReturnType<Shape["radius"]>; color: string }) {
+export function RunningRing({ size, radius, color }: { size: number; radius: ReturnType<Shape["radius"]>; color: string }) {
   const { reduceMotion } = useUi();
   const breath = useAnimatedValue(0);
   useEffect(() => {
@@ -307,7 +304,7 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
 const profileLabel = (a: CardAgent, ref: string) => `Profile of ${agentWho(a, ref)}${a.status === "idle" ? "" : `, ${stateWord(a)}`}`;
 
 // Opened by pressing an avatar. The one button opens the agent's Paseo conversation; with none, a line says why.
-function AgentProfile(p: { agent: CardAgent; refText: string; onOpen: (() => void) | null; onClose(): void }) {
+export function AgentProfile(p: { agent: CardAgent; refText: string; onOpen: (() => void) | null; onClose(): void }) {
   const { c } = useUi();
   const a = p.agent;
   const action = profileAction(a, !!p.onOpen);
@@ -349,7 +346,7 @@ function AgentProfile(p: { agent: CardAgent; refText: string; onOpen: (() => voi
 
 /* ---------- The agents list ---------- */
 
-function AgentsSheet(p: { title: string; list: CardAgent[]; refText: string; onProfile(a: CardAgent): void; open: boolean; onClose(): void }) {
+export function AgentsSheet(p: { title: string; list: CardAgent[]; refText: string; onProfile(a: CardAgent): void; open: boolean; onClose(): void }) {
   // Lifecycle order in the list (active before past within a role); the card's order (rings first) is for truncation.
   const rows = [...p.list].sort((x, y) => lifecycle(x) - lifecycle(y) || statusRank(x) - statusRank(y) || time(y.since) - time(x.since));
   return (

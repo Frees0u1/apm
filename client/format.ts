@@ -1,4 +1,6 @@
+import { LIVE_RUN_STATES, type RepoEngineSnapshot } from "../shared/cards.ts";
 import type { Pr } from "../shared/contracts";
+import { inboxItems, queueOrder, type Inbox, type MergeQueue } from "../shared/panel.ts";
 
 // Compact relative age for card metadata: 12m, 5h, 6d, 2w.
 export function age(iso: string, now = Date.now()): string {
@@ -52,12 +54,57 @@ export function errorText(message: string): string {
 // engine merges an approved head (the progress line says where it stands).
 // In Working the chip says what an agent is doing, so only for a PR in the workflow, and an unlabeled PR is only
 // marked when it is a draft. A blocked PR waits on the maintainer, not on an agent.
-export const stageOf = (pr: Pick<Pr, "column" | "draft" | "state" | "blocked">): string | null =>
+export const stageOf = (pr: Pick<Pr, "column" | "draft" | "state" | "blocked"> & { verifying?: boolean }): string | null =>
   pr.column === "review" ? (pr.draft ? "Design review" : "Code review")
   : pr.column !== "working" ? null
   : pr.blocked ? "Waiting on maintainer"
+  : pr.verifying ? "Verification"
   : !pr.state ? (pr.draft ? "Draft" : null)
   : pr.draft ? "Designing" : "Coding";
+
+// The Reviews list: sections in reading order, each holding the PR columns it shows (docs/design.md 2.3). Empty
+// sections are left out, and PRs keep their column order within a section, then their input order.
+export const REVIEW_SECTIONS = [
+  { key: "waits", title: "To review", columns: ["review"] },
+  { key: "revising", title: "Agents revising", columns: ["revise", "working"] },
+  { key: "merging", title: "Merging", columns: ["merge"] },
+] as const satisfies readonly { key: string; title: string; columns: readonly Pr["column"][] }[];
+
+export function reviewSections<T extends Pick<Pr, "column">>(prs: readonly T[]): { key: string; title: string; items: T[] }[] {
+  return REVIEW_SECTIONS
+    .map((s) => ({ key: s.key, title: s.title, items: s.columns.flatMap((col) => prs.filter((p) => p.column === col)) }))
+    .filter((s) => s.items.length > 0);
+}
+
+// The Merging section: a repository's PRs stay together (repositories in order of first appearance), and inside one
+// repository the queued PRs come first by position, then the rest (a PR the engine has not queued yet, or a
+// repository with no record) in their input order.
+export function mergingOrder<T extends Pick<Pr, "repo" | "number">>(items: readonly T[], queues: ReadonlyMap<string, MergeQueue | null | undefined>): T[] {
+  const repos = [...new Set(items.map((it) => it.repo.toLowerCase()))];
+  return repos.flatMap((repo) => {
+    const order = queueOrder(queues.get(repo));
+    const rank = (it: T) => { const i = order.findIndex((e) => e.pr === it.number); return i < 0 ? Infinity : i; };
+    return items.map((it, i) => ({ it, i })).filter((x) => x.it.repo.toLowerCase() === repo).sort((a, b) => rank(a.it) - rank(b.it) || a.i - b.i).map((x) => x.it);
+  });
+}
+
+export function reviewBadge(inboxes: readonly (Inbox | null | undefined)[]): number {
+  return inboxes.reduce((count, inbox) => count + (inbox ? inboxItems(inbox).length : 0), 0);
+}
+
+// The engine feeds are independent of the PR list. A verdict on the row wins over an older verifier update.
+export function reviewsWhileVerifying<T extends Pick<Pr, "repo" | "number" | "column" | "draft" | "verdict" | "manual">>(
+  prs: readonly T[], engines: ReadonlyMap<string, Pick<RepoEngineSnapshot, "inbox" | "runs" | "queued">>,
+): (T & { verifying?: boolean })[] {
+  return prs.map((pr) => {
+    if (pr.column !== "review" || pr.draft || pr.manual || pr.verdict !== "none") return pr;
+    const engine = engines.get(pr.repo.toLowerCase());
+    const verifying = engine?.inbox?.noVerdict.some((x) => x.pr === pr.number)
+      || engine?.queued?.some((x) => x.role === "verifier" && x.pr === pr.number)
+      || engine?.runs?.some((x) => x.role === "verifier" && x.ref?.pr === pr.number && (LIVE_RUN_STATES as readonly string[]).includes(x.state));
+    return verifying ? { ...pr, column: "working", verifying: true } : pr;
+  });
+}
 
 export type ApprovalConfirm = {
   warning: boolean;

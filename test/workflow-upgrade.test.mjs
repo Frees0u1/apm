@@ -11,9 +11,10 @@ import { upgradeProfiles } from "../workflow/lib/config/upgrade.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import { readBinding } from "../workflow/lib/engine/implementers.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
-import { appendEvent, readJson, writeJson } from "../workflow/lib/engine/store.mjs";
-import { STATE_FILE, upgradeState } from "../workflow/lib/engine/upgrade.mjs";
+import { appendEvent, readEvents, readJson, writeJson } from "../workflow/lib/engine/store.mjs";
+import { upgradeState } from "../workflow/lib/engine/upgrade.mjs";
 import { computeWatch } from "../workflow/lib/engine/watch.mjs";
+import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const T0 = Date.parse("2026-12-10T10:00:00Z");
 
@@ -67,7 +68,7 @@ test("loading the config removes the keys v3 dropped from the local profiles, wi
   ]);
   assert.deepEqual(store.grants({ includeExpired: true }).map((g) => g.id), ["grant-b"]);
   assert.ok(fs.readdirSync(store.profilesDir).some((f) => f.startsWith("old.yml.bak-")), "a backup stays next to the profile");
-  const events = fs.readFileSync(store.eventsFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  const events = readEvents(store.stateDir);
   assert.equal(events.filter((e) => e.type === "profile.upgrade").length, 2);
 
   // Idempotent: a clean profile is left alone.
@@ -98,7 +99,7 @@ test("the first v3 tick binds a suspended implementer run, cancels unrouted land
   appendEvent(dir, { type: "profile.upgrade", file: "/p/muse-only.yml", removed: ["dispatch.roles.lander"] }, T0);
 
   const changes = upgradeState(dir, { now: T0 });
-  const b = readBinding(dir, 154);
+  const b = readBinding(filesState(dir), 154);
   assert.equal(b.agent.agentId, "ag-154");
   assert.equal(b.provider, "claude");
   assert.equal(b.worktree, "/wt/agent-issue-154");
@@ -114,11 +115,11 @@ test("the first v3 tick binds a suspended implementer run, cancels unrouted land
   assert.equal(runs.readRun(dir, "land3").routed.by, "upgrade");
   assert.equal(decisions.readDecision(dir, "d-88").status, "dismissed");
   assert.equal(fs.existsSync(path.join(dir, "merge-lock.json")), false);
-  assert.equal(readJson(path.join(dir, STATE_FILE)).v, 3);
+  assert.equal(readJson(path.join(dir, "state.json")).v, 3);
   assert.ok(changes.some((c) => c.includes("muse-only.yml: removed dispatch.roles.lander")));
 
   // The overseer's watch carries the report for a day.
-  const facts = computeWatch({ dir, config: { dispatch: {} }, now: () => T0 }, null, T0).filter((f) => f.kind === "upgraded");
+  const facts = computeWatch({ dir, state: filesState(dir), config: { dispatch: {} }, now: () => T0 }, null, T0).filter((f) => f.kind === "upgraded");
   assert.equal(facts.length, 1);
   assert.match(facts[0].text, /bound #154 to run impl1/);
 
@@ -129,5 +130,5 @@ test("the first v3 tick binds a suspended implementer run, cancels unrouted land
 test("a fresh state directory upgrades silently", (t) => {
   const dir = tmp(t);
   assert.deepEqual(upgradeState(dir, { now: T0 }), []);
-  assert.deepEqual(computeWatch({ dir, config: { dispatch: {} }, now: () => T0 }, null, T0).filter((f) => f.kind === "upgraded"), []);
+  assert.deepEqual(computeWatch({ dir, state: filesState(dir), config: { dispatch: {} }, now: () => T0 }, null, T0).filter((f) => f.kind === "upgraded"), []);
 });

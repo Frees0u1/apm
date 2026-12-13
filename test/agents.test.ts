@@ -28,7 +28,7 @@ test("providers: pools are cut at the colon, anything else is other", () => {
   assert.equal(providerOf("agy:gemini"), "agy");
   assert.equal(providerOf("agy:claude-gpt"), "agy");
   assert.equal(providerOf("Codex"), "codex");
-  for (const p of ["codebuddy", "opencode", "gemini", "muse"]) assert.equal(providerOf(p), p);
+  for (const p of ["codebuddy", "opencode", "muse"]) assert.equal(providerOf(p), p);
   assert.equal(providerOf("cursor"), "other");
   assert.equal(providerOf(null), "other");
 });
@@ -196,6 +196,29 @@ test("server: the run registry supplies the agents; agentsOf combines PR and lin
 });
 
 
+test("server: the agents read the day layout: the index's days and the last two days, and an unmigrated top-level file", () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-agents-"));
+  try {
+    const dir = path.join(base, "Acme-Widgets");
+    const put = (sub: string, file: string, r: unknown) => {
+      fs.mkdirSync(path.join(dir, "runs", sub), { recursive: true });
+      fs.writeFileSync(path.join(dir, "runs", sub, file), JSON.stringify(r));
+    };
+    const mk = (n: number, agent: string) => run(n, "planner", agent, "running", "2026-12-04T09:00:00Z");
+    put("2026-11-01", "old-live.json", mk(41, "old-live"));
+    put("2026-11-02", "old-done.json", run(42, "planner", "old-done", "recorded", "2026-11-02T09:00:00Z"));
+    put("2026-12-05", "new.json", mk(43, "new"));
+    put("2026-12-06", "newer.json", mk(44, "newer"));
+    fs.writeFileSync(path.join(dir, "runs", "active.json"), JSON.stringify({ "old-live": "2026-11-01" }));
+    fs.writeFileSync(path.join(dir, "runs", "legacy.json"), JSON.stringify(mk(45, "legacy")));
+    const r = repoAgents("acme/widgets", base);
+    const has = (n: number) => agentsOf(r, n).length;
+    assert.deepEqual([41, 42, 43, 44, 45].map(has), [1, 0, 1, 1, 1]);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
 test("issue cards: lookup by #<issue>, Working shows active and past, other columns only when active", () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-agents-"));
   try {
@@ -210,7 +233,7 @@ test("issue cards: lookup by #<issue>, Working shows active and past, other colu
     const r = repoAgents("acme/widgets", base);
     const snapshots = new Map([["ov", snap("ov")]]);
 
-    // Issue #101 has a running agent and a past one.
+    // Issue 101 has a running agent and a past one.
     const activeIssue = cardAgents({ repo: "acme/widgets", number: 101, ledger: agentsOf(r, 101), snapshots, overseer: r.overseer });
     assert.deepEqual(activeIssue.map((a) => [a.id, a.status, a.provider, a.open]), [
       ["cur1", "running", "agy", "overseer"],
@@ -219,13 +242,13 @@ test("issue cards: lookup by #<issue>, Working shows active and past, other colu
     assert.deepEqual(issueCardAgents(activeIssue, true).map((a) => a.id), ["cur1", "old1"]);
     assert.deepEqual(issueCardAgents(activeIssue, false).map((a) => a.id), ["cur1", "old1"]);
 
-    // Issue #102 has only an idle (past) agent: shown in Working, hidden in other columns.
+    // Issue 102 has only an idle (past) agent: shown in Working, hidden in other columns.
     const idleIssue = cardAgents({ repo: "acme/widgets", number: 102, ledger: agentsOf(r, 102), snapshots, overseer: r.overseer });
     assert.deepEqual(idleIssue.map((a) => [a.id, a.status]), [["done1", "idle"]]);
     assert.deepEqual(issueCardAgents(idleIssue, true).map((a) => a.id), ["done1"]);
     assert.deepEqual(issueCardAgents(idleIssue, false), []);
 
-    // Issue #103 has no agents in the ledger or Paseo: hidden everywhere.
+    // Issue 103 has no agents in the ledger or Paseo: hidden everywhere.
     const emptyIssue = cardAgents({ repo: "acme/widgets", number: 103, ledger: agentsOf(r, 103), snapshots, overseer: r.overseer });
     assert.deepEqual(emptyIssue, []);
     assert.deepEqual(issueCardAgents(emptyIssue, true), []);
@@ -252,7 +275,7 @@ test("profileAction: own conversation, the overseer's, or nothing", () => {
 test("engineRecordsOf reads the implementer bindings, reviewer records and stalls from the state directory", () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-records-"));
   try {
-    assert.deepEqual(engineRecordsOf("acme/widgets", base), { bindings: new Map(), reviews: new Map(), stalls: [] });
+    assert.deepEqual(engineRecordsOf("acme/widgets", base), { bindings: new Map(), reviews: new Map(), stalls: [], runWaits: new Map() });
     const dir = path.join(base, "acme-widgets");
     fs.mkdirSync(path.join(dir, "implementers"), { recursive: true });
     fs.mkdirSync(path.join(dir, "reviews"));

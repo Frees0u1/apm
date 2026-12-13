@@ -45,7 +45,7 @@ export const withEditedWords = (draft: string, words: string) => {
   if (!d) return w;
   return d === w || d.startsWith(`${w}\n\n`) ? draft : `${w}\n\n${draft}`;
 };
-// Images with a request (issue #57): web and Electron only, given to the drafting agent and never uploaded to GitHub.
+// Images with a request: web and Electron only, given to the drafting agent and never uploaded to GitHub.
 // 3 MB each keeps the base64 the providers receive under their 5 MB per-image limit.
 export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
 export const MAX_IMAGES = 5;
@@ -261,7 +261,7 @@ export const issueCardSchema = z.object({
 });
 export type IssueCard = z.infer<typeof issueCardSchema>;
 
-// The previewable draft produced by the agent before the user confirms filing on GitHub (issue #70).
+// The previewable draft produced by the agent before the user confirms filing on GitHub.
 export const requestDraftSchema = z.object({
   type: z.string().nullable(),
   title: z.string(),

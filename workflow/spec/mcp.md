@@ -2,7 +2,7 @@
 
 This specification defines `apm-flow mcp list`, the read-only cross-repository MCP server inventory and auth-state classifier (`workflow/lib/mcp.mjs`). It builds on machine-level repository discovery (`workflow/spec/config.md`, `apm-flow repos`) and the provider authorization model (`docs/reports/mcp-authorization-model.md`).
 
-`apm-flow mcp list` never authorizes servers, never modifies provider config files, and never outputs credentials, headers, or tokens.
+`apm-flow mcp list` never authorizes servers, never modifies provider config files, and never outputs credentials, headers, or tokens. Only `apm-flow mcp auth` (below) runs provider logins.
 
 ## Command
 
@@ -11,7 +11,7 @@ apm-flow mcp list [--json] [--provider <name>] [--repo <slug|path>] [--scan <dir
 ```
 
 - Works from any working directory.
-- `--provider <name>`: restrict the inventory to one or more supported providers (`claude`, `codex`, `codebuddy`, `agy`). Repeatable or comma-separated. Unknown providers fail with exit code 1.
+- `--provider <name>`: restrict the inventory to one or more supported providers (`claude`, `codex`, `agy`, `codebuddy`). Repeatable or comma-separated. Unknown providers fail with exit code 1.
 - `--repo <slug|path>`: restrict the inventory to one repository, matched by slug (case-insensitive) or canonical path from `discoverRepos()`. If the value points to an existing local checkout not yet in the registry, it is inspected read-only (`inspectCheckout(..., { allowWorktree: true })`). Unknown repositories fail.
 - `--scan <dir>`: optional read-only scan root passed to `discoverRepos()` (repeatable).
 - `--no-probe`: skip live CLI probes (`claude mcp list`, `codex mcp list --json`, `gcloud auth application-default print-identity-token`) and classify purely from config files and environment variables. Note: with probing enabled (the default), `claude mcp list` connects to configured servers and may start project-scope stdio servers from `.mcp.json`.
@@ -62,12 +62,27 @@ If one provider is `valid` and another is `unknown`, the rollup is `unknown` so 
 
 Header values, environment variable values, `oauth.client_secret`, stdio `args` (hashed in `id`, never emitted raw), URL userinfo, URL fragments, and sensitive query parameters are never included in JSON or formatted output. Unparseable URLs emit `null`, and parse-error warnings report a fixed reason (with line number for TOML) without echoing config text. Only missing environment variable *names* (`missingEnv`) are reported. Query-parameter scrubbing is best-effort based on parameter names; tokens embedded in URL path segments cannot be detected automatically.
 
+## Batch authorization (`apm-flow mcp auth`)
+
+```sh
+apm-flow mcp auth [--expired-only] [--provider <name>] [--repo <slug|path>] [--scan <dir>]... [--no-probe] [--dry-run]
+```
+
+Implemented in `workflow/lib/mcp-auth.mjs` on top of the inventory above (the filters mean the same as for `mcp list`).
+
+1. **Targets.** Each `providerStates[provider]` with `authType` `oauth` or `adc` that is not `disabled` and whose `authState` is `missing`, `expired` or `unknown` (with `--expired-only`: `missing` or `expired`). `valid`, `none` and `env` entries are skipped, with the reason reported.
+2. **Units.** One login per `(provider, server id)`: a server shared by several repositories is authorized once, and the unit records every repository it covers. All agy `google_credentials` servers share one unit (`agy:adc`).
+3. **Login commands.** claude: `claude mcp login <name>`; codex: `codex mcp login <name>`; agy ADC: `gcloud auth application-default login`. `<name>` is the server's name in that provider's config. CodeBuddy and agy non-Google OAuth have no headless login: they are reported as left to do by hand, with an instruction.
+4. **Execution.** Units run one at a time with the terminal attached; output is the provider's own. The command never reads, stores or prints tokens.
+5. **Output.** First the plan (`will authorize:` / `would authorize:` with `--dry-run`), then `authorized`, `failed` (with reason), `left to do by hand` and `skipped` groups.
+6. **Failure.** A failed, throwing or unsupported unit never aborts the batch. Exit code 1 when any unit failed or needs a manual login; 0 otherwise. `--dry-run` runs no login and always exits 0.
+
 ## JSON schema (`--json`)
 
 ```json
 {
   "version": 1,
-  "providers": ["claude", "codex", "codebuddy", "agy"],
+  "providers": ["claude", "codex", "agy", "codebuddy"],
   "repositories": [
     {
       "slug": "owner/repo",
@@ -91,6 +106,7 @@ Header values, environment variable values, `oauth.client_secret`, stdio `args` 
       "scopes": ["user"],
       "providerStates": {
         "claude": {
+          "authType": "oauth",
           "authState": "expired",
           "scopes": ["user"],
           "detail": "claude mcp list reports expired auth"

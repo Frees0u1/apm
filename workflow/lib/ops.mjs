@@ -120,6 +120,12 @@ function quotaCaused(run, now) {
   );
 }
 
+// Whether the issue's Blocked came solely from a confirmed quota-wall run (the audit restores it; no card is due).
+export const quotaBlocked = (issueRuns, now = Date.now()) => {
+  const cause = blockCause(issueRuns, now);
+  return Boolean(cause) && quotaCaused(cause, now);
+};
+
 // Restores open Blocked issues whose Blocked transition came solely from a confirmed quota-wall run. `issues`/`prs`
 // let the engine pass its snapshot after a quota probe resumes a run, instead of listing GitHub again.
 export function reconcileQuotaBlockedIssues(config, gh, dir, { dryRun = false, fix = true, now = Date.now(), issues = null, prs = null, runs = null } = {}) {
@@ -140,7 +146,7 @@ export function reconcileQuotaBlockedIssues(config, gh, dir, { dryRun = false, f
     const linkedPr = openPrs.find((p) => issueFromBranch(config.branchPrefix, p.headRefName) === i.number);
     const targetState = linkedPr ? (linkedPr.isDraft ? "PendingDesign" : "PendingReview") : "Working";
     if (!dryRun && fix) {
-      gh.setState(i.number, STATES, targetState);
+      gh.setState(i.number, STATES, targetState); // lifecycle: quota-restore
       appendEvent(dir, { kind: "issue.quota_unblocked", issue: i.number, to: targetState }, now);
     }
     out.push({ issue: i.number, to: targetState, applied: !dryRun && fix });
@@ -228,7 +234,7 @@ export function promote(config, gh, n, prefix = "") {
   const c = backlogOf(config, gh, gh.openIssues(), linked).find((x) => x.issue.number === n);
   if (!c) throw new Error(`#${n} is not a Backlog candidate (apm-flow pool lists them; it must be open in Backlog, not deferred, handled, excluded, waiting on an open issue or linked to a PR, typed when issueTypes is set, and opened or put in Backlog by a maintainer or the trusted bot)`);
   if (c.plan) throw new Error(`#${n} is the largest size: have a planner split it instead of promoting it`);
-  gh.setState(n, STATES, "PendingPick");
+  gh.setState(n, STATES, "PendingPick"); // lifecycle: cli-promote
   gh.comment(n, `${marker("promoted")}\n${prefix}Picked from Backlog with capacity free; rank inputs: ${c.why}.`);
   return c;
 }
@@ -237,7 +243,7 @@ export function promote(config, gh, n, prefix = "") {
 // for an older head is cleared here. A failed verdict sync is named, never fatal: the state label is set.
 export function prLabel(gh, pr, want, config) {
   if (want !== "none" && !PR_STATES.includes(want)) throw new Error(`Use one of ${PR_STATES.join(", ")} or none`);
-  gh.setState(pr, STATES, want === "none" ? null : want);
+  gh.setState(pr, STATES, want === "none" ? null : want); // lifecycle: cli-pr-label
   let note = "";
   try {
     syncVerdict(gh, config, pr);
@@ -250,7 +256,7 @@ export function prLabel(gh, pr, want, config) {
 // Moves an issue to one state label and drops its other state labels (setState adds first, so it is never left without).
 export function issueState(gh, issue, to) {
   if (!STATES.includes(to)) throw new Error(`Use one of ${STATES.join(", ")}`);
-  gh.setState(issue, STATES, to);
+  gh.setState(issue, STATES, to); // lifecycle: cli-issue-state, cli-issue-state-handover, cli-issue-state-ready, cli-issue-state-reject, cli-issue-state-block
   return names(gh.json("api", `repos/{owner}/{repo}/issues/${issue}`)).join(", ");
 }
 
@@ -272,7 +278,7 @@ export function hasRequestedReviewer(requests, login) {
 
 export const firstLine = (e) => String(e.stderr || "").trim().split("\n")[0] || "gh failed";
 
-// Restores a missing review request for the eligible first maintainer on an open PR (issue #62). `view` is
+// Restores a missing review request for the eligible first maintainer on an open PR. `view` is
 // `gh pr view --json state,isDraft,author,reviewRequests`. Uses the REST endpoint, since `gh pr edit --add-reviewer`
 // fails on some gh versions (Projects classic), and checks the response. Never throws; returns
 // { status: "present" | "requested" | "ineligible" | "skipped" | "unrecorded" | "failed", reviewer, reason }.
