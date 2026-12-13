@@ -14,6 +14,7 @@ import { parseOn } from "../workflow/lib/engine/subscription.mjs";
 import { readStalls, recordStall } from "../workflow/lib/engine/stalls.mjs";
 import { holdReleaseStep } from "../workflow/lib/engine/waits.mjs";
 import { validateRuntimeEntry } from "../shared/config-schema.mjs";
+import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const T0 = Date.parse("2026-12-12T10:00:00Z");
 const SHA = "abc1234" + "0".repeat(33);
@@ -26,10 +27,10 @@ function setup(t, { stall = {}, rest = {} } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   const store = new ConfigStore({ root: home, slug: "o/r", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: () => T0 + 60_000 });
   const engine = {
-    dir, store, now: () => T0 + 60_000, dryRun: false, config: {},
+    dir, state: filesState(dir), store, now: () => T0 + 60_000, dryRun: false, config: {},
     gh: { json: async (_api, url) => { if (!(url in rest)) throw new Error("no such read"); return rest[url]; } },
   };
-  recordStall(dir, { key: "verifier:5", kind: "verifier", pr: 5, role: "verifier", reason: "no report", retry: { job: { role: "verifier", pr: 5 } }, ...stall }, T0);
+  recordStall(filesState(dir), { key: "verifier:5", kind: "verifier", pr: 5, role: "verifier", reason: "no report", retry: { job: { role: "verifier", pr: 5 } }, ...stall }, T0);
   const [d] = openStallDecisions(engine, null, T0).length ? decisions.openDecisions(dir) : [];
   assert.ok(d, "the stall opened its decision");
   const state = { at: new Date(T0 + 120_000).toISOString(), issues: [], prs: [{ number: 627 }], main: { oid: SHA, ci: "green", failed: [] } };
@@ -45,7 +46,7 @@ test("AC-1: hold --on pr-merged holds while the PR is open, then removes the hol
   assert.deepEqual(apply(s), []);
   const [hold] = s.store.runtime({ kind: "hold" });
   assert.deepEqual(hold.release, { signal: "pr-merged", target: 627, since: new Date(T0 + 1000).toISOString() });
-  assert.deepEqual(hold.stall, { key: "verifier:5", at: readStalls(s.dir)[0].at });
+  assert.deepEqual(hold.stall, { key: "verifier:5", at: readStalls(filesState(s.dir))[0].at });
   // The PR is still open in the snapshot: nothing happens.
   assert.deepEqual(await holdReleaseStep(s.engine, s.state), { released: [], jobs: [] });
   assert.equal(s.store.runtime({ kind: "hold" }).length, 1);
@@ -56,7 +57,7 @@ test("AC-1: hold --on pr-merged holds while the PR is open, then removes the hol
   assert.equal(out.jobs.length, 1);
   assert.equal(out.jobs[0].role, "verifier");
   assert.equal(s.store.runtime({ kind: "hold" }).length, 0);
-  assert.equal(readStalls(s.dir).length, 0);
+  assert.equal(readStalls(filesState(s.dir)).length, 0);
   // A later tick finds nothing to release.
   assert.deepEqual(await holdReleaseStep(s.engine, s.state), { released: [], jobs: [] });
 });
@@ -88,7 +89,7 @@ test("AC-3: a stall gone before the signal fires only loses the hold", async (t)
   answer(s, { on: parseOn("main-green") });
   apply(s);
   const { clearStall } = await import("../workflow/lib/engine/stalls.mjs");
-  clearStall(s.dir, "verifier:5", T0 + 5000, "lifted");
+  clearStall(filesState(s.dir), "verifier:5", T0 + 5000, "lifted");
   const out = await holdReleaseStep(s.engine, s.state);
   assert.equal(out.released.length, 1);
   assert.deepEqual(out.jobs, []);
@@ -115,7 +116,7 @@ test("AC-5: a snapshot older than the hold's since does not release; a dry run w
   s.engine.dryRun = true;
   assert.equal((await holdReleaseStep(s.engine, s.state)).released.length, 1);
   assert.equal(s.store.runtime({ kind: "hold" }).length, 1);
-  assert.equal(readStalls(s.dir).length, 1);
+  assert.equal(readStalls(filesState(s.dir)).length, 1);
 });
 
 test("a hold a maintainer released during the read retries nothing", async (t) => {
@@ -129,7 +130,7 @@ test("a hold a maintainer released during the read retries nothing", async (t) =
   };
   const out = await holdReleaseStep(s.engine, s.state);
   assert.deepEqual(out.jobs, []);
-  assert.equal(readStalls(s.dir).length, 1);
+  assert.equal(readStalls(filesState(s.dir)).length, 1);
 });
 
 test("review: an unauthorized --on on a maintainer-only retry stores no hold; an authorized one does", (t) => {
@@ -145,7 +146,7 @@ test("review: a failing release puts its hold back and does not stop the next ho
   answer(s, { on: parseOn("main-green") });
   apply(s);
   const [first] = s.store.runtime({ kind: "hold" });
-  const two = recordStall(s.dir, { key: "verifier:6", kind: "verifier", pr: 6, role: "verifier", reason: "no report", retry: { job: { role: "verifier", pr: 6 } } }, T0);
+  const two = recordStall(filesState(s.dir), { key: "verifier:6", kind: "verifier", pr: 6, role: "verifier", reason: "no report", retry: { job: { role: "verifier", pr: 6 } } }, T0);
   s.store.addRuntime({ kind: "hold", pr: 6, by: "x", release: first.release, decision: "d-9", stall: { key: two.key, at: two.at } });
   const queued = [];
   const enqueue = (jobs) => {

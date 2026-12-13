@@ -23,6 +23,7 @@ import { rewindQueuedReviewer, rewindReviewer } from "./reviews.mjs";
 import { listRuns, ownsTarget } from "./runs.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
 import { appendEvent, locked, readJson, writeJson } from "./store.mjs";
+import { filesState } from "./state/index.mjs";
 import { editQueue } from "./tick.mjs";
 
 export const WORKS = "works.json";
@@ -53,7 +54,7 @@ export function workCommand(store, dir, { sub, issue, by, reason = null }) {
     requestWork(dir, { action: "close", issue: n, by, reason });
     return { out: `#${n}: close recorded; the engine closes its PR, branch, worktree and issue at its next tick` };
   }
-  const paused = Boolean(pausedEntry(store, n) ?? readBinding(dir, n)?.paused);
+  const paused = Boolean(pausedEntry(store, n) ?? readBinding(filesState(dir), n)?.paused);
   if (sub === "pause") {
     if (paused) return { out: `#${n} is already paused` };
     requestWork(dir, { action: "pause", issue: n, by, reason: reason || `paused by ${by}` });
@@ -69,11 +70,11 @@ const prOf = (engine, snap, issue) => snap?.prs.find((p) => engine.config?.branc
 
 // Puts the hold up and stops everything on the issue and its PR (the first half of pause and close). Returns the entry.
 async function holdAndStop(engine, snap, req) {
-  const { dir, store } = engine;
+  const { dir, state, store } = engine;
   if (!store) throw new Error("no runtime store to hold the work with");
   const now = engine.now();
   const issueObj = snap?.issues.find((i) => i.number === req.issue) ?? null;
-  const binding = readBinding(dir, req.issue);
+  const binding = readBinding(state, req.issue);
   let entry = pausedEntry(store, req.issue);
   if (!entry) {
     const pr = prOf(engine, snap, req.issue) ?? binding?.pr ?? null;
@@ -87,18 +88,18 @@ async function holdAndStop(engine, snap, req) {
   // A reviewer job dropped before it started goes back to pending in its review record, or nothing would make it again.
   const dropped = [];
   editQueue(dir, (q) => q.filter((x) => (mine(x.job) ? !dropped.push(x.job) : true)));
-  for (const j of dropped.filter((x) => x.role === "reviewer" && x.pr)) rewindQueuedReviewer(dir, j.pr, j.cause);
+  for (const j of dropped.filter((x) => x.role === "reviewer" && x.pr)) rewindQueuedReviewer(state, j.pr, j.cause);
   const runs = listRuns(dir).filter((x) => ownsTarget(x) && mine({ issue: x.ref?.issue, pr: x.ref?.pr }));
   // Marked before the stopped turn is requeued (an issue whose implementer has no binding yet gets one here), so that
   // requeue counts no recovery and the binding takes no slot.
-  if (binding || runs.some((x) => x.role === "implementer")) editBinding(dir, req.issue, (b) => Object.assign(b, { paused: { by: req.by, at: entry.at, reason: req.reason } }), now);
+  if (binding || runs.some((x) => x.role === "implementer")) editBinding(state, req.issue, (b) => Object.assign(b, { paused: { by: req.by, at: entry.at, reason: req.reason } }), now);
   for (const r of runs) {
     await cancelRun(engine, r.run, { by: req.by, backend: engine.backends?.[r.backend?.kind] ?? null, note: `paused by ${req.by}` });
     const snapshot = stoppedSnapshot(r);
     store.updateRuntime(entry.id, (cur) => ({ ...cur, stopped: [...(cur.stopped ?? []).filter((s) => s.run !== snapshot.run), snapshot] }));
     // An implementer's stopped turn: its events go back to the inbox, so resume sends them again.
-    if (r.role === "implementer" && r.ref?.issue === req.issue) requeueTurn(dir, r, `paused by ${req.by}`, now);
-    else if (r.role === "reviewer" && r.ref?.pr) rewindReviewer(dir, r.ref.pr, r);
+    if (r.role === "implementer" && r.ref?.issue === req.issue) requeueTurn(state, r, `paused by ${req.by}`, now);
+    else if (r.role === "reviewer" && r.ref?.pr) rewindReviewer(state, r.ref.pr, r);
   }
   return entry;
 }
@@ -116,23 +117,23 @@ async function pause(engine, snap, req, { rateLimited }) {
 }
 
 async function resume(engine, snap, req, { rateLimited }) {
-  const { dir, store } = engine;
+  const { state, store } = engine;
   const now = engine.now();
-  const binding = readBinding(dir, req.issue);
+  const binding = readBinding(state, req.issue);
   // The hold entry may be gone (removed with `runtime rm`) while the binding is still paused: resume clears that too.
   const entry = pausedEntry(store, req.issue) ?? (binding?.paused ? { stopped: [] } : null);
   if (!entry) return true; // not paused (any more): nothing to do
   if (rateLimited) return false;
   const stoppedTurn = (entry.stopped ?? []).some((s) => s.role === "implementer" && s.issue === req.issue);
-  if (binding?.paused) editBinding(dir, req.issue, (b, cur) => { if (!cur) return null; delete b.paused; return b; }, now);
+  if (binding?.paused) editBinding(state, req.issue, (b, cur) => { if (!cur) return null; delete b.paused; return b; }, now);
   const issueObj = snap?.issues.find((i) => i.number === req.issue) ?? null;
   const pr = entry.pr ?? prOf(engine, snap, req.issue);
   if (binding) {
     // The stopped turn's session was archived: the next turn goes to a replacement on the same model with its conversation.
-    if (stoppedTurn) approveReplacement(dir, req.issue, req.by, now);
+    if (stoppedTurn) approveReplacement(state, req.issue, req.by, now);
     // Nothing was waiting for the implementer (a standby session, a turn that left no event): say that the work resumes.
-    else if (!entry.state && !readBinding(dir, req.issue)?.inbox.length) {
-      postEvent(dir, req.issue, {
+    else if (!entry.state && !readBinding(state, req.issue)?.inbox.length) {
+      postEvent(state, req.issue, {
         key: `resume:${req.issue}@${new Date(now).toISOString()}`, kind: pr ? "revise" : "implement", source: "maintainer", pr,
         text: `${req.by} resumed #${req.issue} after a pause: continue from the issue's and PR's current GitHub state.`,
       }, now);
@@ -180,12 +181,12 @@ function readPrFacts(gh, pr, branch) {
 }
 
 async function close(engine, snap, req, { rateLimited }) {
-  const { dir, config } = engine;
+  const { dir, state, config } = engine;
   const held = await holdAndStop(engine, snap, req);
   // Marked so the board shows "Closing" with no Resume: a resume would replace the pending close request.
   const entry = engine.store.updateRuntime(held.id, (cur) => ({ ...cur, closing: true })) ?? held;
   if (rateLimited) return false; // the hold is up and stops all work on the issue and PR
-  const binding = readBinding(dir, req.issue);
+  const binding = readBinding(state, req.issue);
   const why = `closed by ${req.by}: ${req.reason}`;
   const gh = await mergerOf(engine);
   const guess = `${config.branchPrefix}${req.issue}`;
@@ -220,7 +221,7 @@ async function close(engine, snap, req, { rateLimited }) {
   if (issue?.state === "open") closeWith("issue", req.issue, "--reason", "not planned");
   gh.setState(req.issue, STATES, null); // lifecycle: work-close
   if (pr) gh.setState(pr.number, STATES, null); // lifecycle: work-close-pr
-  for (const s of readStalls(dir).filter((x) => x.issue === req.issue || (pr && x.pr === pr.number))) clearStall(dir, s.key, engine.now(), why);
+  for (const s of readStalls(state).filter((x) => x.issue === req.issue || (pr && x.pr === pr.number))) clearStall(state, s.key, engine.now(), why);
   engine.store.removeRuntime((e) => e.id === entry.id, { by: req.by, reason: "closed" });
   return true;
 }

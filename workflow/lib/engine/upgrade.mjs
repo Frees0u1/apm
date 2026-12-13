@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DECISION_KINDS, dismissDecisions } from "./decisions.mjs";
 import { beginTurn, bindAgent, editBinding, readBinding } from "./implementers.mjs";
+import { filesState } from "./state/index.mjs";
 import { listRuns, OWNING_STATES, TERMINAL_STATES, updateRun } from "./runs.mjs";
 import { appendEvent, readEvents, readJson, writeJson } from "./store.mjs";
 
@@ -14,7 +15,7 @@ const iso = (now) => new Date(now).toISOString();
 
 // Upgrades the engine's state directory to v3. Returns null when it already is; else the list of changes, which the
 // "upgrade" event carries to the overseer's watch (an `upgraded` fact for a day).
-export function upgradeState(dir, { now = Date.now() } = {}) {
+export function upgradeState(dir, { now = Date.now(), state = filesState(dir) } = {}) {
   const file = path.join(dir, STATE_FILE);
   if ((readJson(file, null)?.v ?? 0) >= STATE_VERSION) return null;
   const changes = [];
@@ -39,11 +40,11 @@ export function upgradeState(dir, { now = Date.now() } = {}) {
   const byIssue = new Map();
   for (const r of all.filter((x) => x.role === "implementer" && x.ref?.issue && OWNING_STATES.includes(x.state))) byIssue.set(r.ref.issue, r);
   for (const [issue, r] of byIssue) {
-    if (readBinding(dir, issue)) continue;
+    if (readBinding(state, issue)) continue;
     const agent = r.backend?.agentId ? r.backend : null;
-    if (agent) bindAgent(dir, issue, { agent, provider: r.provider, model: r.model, thinking: r.thinking, worktree: r.cwd ?? r.backend?.cwd ?? null, worktreeKey: r.worktreeKey ?? null, pr: r.ref.pr ?? null }, "upgrade", now);
-    beginTurn(dir, issue, { run: r.run, kind: r.ref.pr ? "revise" : "implement", pr: r.ref.pr ?? null }, now);
-    editBinding(dir, issue, (b) => ({ ...b, since: r.times?.admitted ?? b.since }), now);
+    if (agent) bindAgent(state, issue, { agent, provider: r.provider, model: r.model, thinking: r.thinking, worktree: r.cwd ?? r.backend?.cwd ?? null, worktreeKey: r.worktreeKey ?? null, pr: r.ref.pr ?? null }, "upgrade", now);
+    beginTurn(state, issue, { run: r.run, kind: r.ref.pr ? "revise" : "implement", pr: r.ref.pr ?? null }, now);
+    editBinding(state, issue, (b) => ({ ...b, since: r.times?.admitted ?? b.since }), now);
     // The v2 profile-mismatch pause has no meaning in v3: the run waits for its own provider only.
     if (r.suspension?.profileMismatch || r.suspension?.decisionId) {
       const { profileMismatch: _p, decisionId: _d, substate: _s, ...suspension } = r.suspension;

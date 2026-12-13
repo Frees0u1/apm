@@ -16,6 +16,7 @@ import * as runs from "../workflow/lib/engine/runs.mjs";
 import { recordStall } from "../workflow/lib/engine/stalls.mjs";
 import { appendEvent } from "../workflow/lib/engine/store.mjs";
 import { computeWatch, readNarrative, readWatch, reportRates, updateWatch, writeNarrative } from "../workflow/lib/engine/watch.mjs";
+import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -29,7 +30,7 @@ function setup(t) {
   const config = { ...base, root: dir, dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, maxImplementers: 1 } };
   const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: path.join(dir, ".config"), XDG_STATE_HOME: path.join(dir, ".state") }, now: () => clock });
   const mem = memoryBackend();
-  const engine = { dir, config, store, repo: "acme/widgets", now: () => clock, backends: { memory: mem }, launcher: { backend: "memory", build: () => ({}) } };
+  const engine = { dir, state: filesState(dir), config, store, repo: "acme/widgets", now: () => clock, backends: { memory: mem }, launcher: { backend: "memory", build: () => ({}) } };
   return { dir, mem, engine, store, advance: (ms) => (clock += ms), now: () => clock };
 }
 
@@ -41,7 +42,7 @@ const run = (dir, id, { role = "implementer", issue = 12, pr = null, state = "ru
 
 test("watch: stalls, slow turns, unanswered decisions, idle work, red CI without a turn, no-report rates and merges", (t) => {
   const { dir, engine, now } = setup(t);
-  recordStall(dir, { key: "implementer:7", kind: "implementer", issue: 7, reason: "15 turns spent" }, T0 - H);
+  recordStall(filesState(dir), { key: "implementer:7", kind: "implementer", issue: 7, reason: "15 turns spent" }, T0 - H);
   run(dir, "slow", { issue: 12, at: T0 - 3 * H });
   run(dir, "fresh", { issue: 13, at: T0 - 10 * 60_000 });
   decisions.requestDecision(dir, { kind: "stalled", key: "k", target: "issue-7", ref: { issue: 7 }, question: "Q?", options: [{ id: "retry", label: "Retry", effect: "runs again" }, { id: "hold", label: "Hold", effect: "holds it" }] }, T0 - 2 * H);
@@ -70,9 +71,9 @@ test("watch: stalls, slow turns, unanswered decisions, idle work, red CI without
 
 test("watch: a PR parked on main-green raises no ci-red fact", (t) => {
   const { dir, engine, now } = setup(t);
-  postEvent(dir, 12, { key: "s", kind: "implement", source: "engine" }, T0);
-  setWait(dir, 12, { on: "main-green", by: "engine" }, T0);
-  editBinding(dir, 12, (b) => { b.pr = 50; b.inbox = []; return b; }, T0);
+  postEvent(filesState(dir), 12, { key: "s", kind: "implement", source: "engine" }, T0);
+  setWait(filesState(dir), 12, { on: "main-green", by: "engine" }, T0);
+  editBinding(filesState(dir), 12, (b) => { b.pr = 50; b.inbox = []; return b; }, T0);
   const snap = { issues: [], prs: [{ number: 50, labels: [], headRefOid: "f".repeat(40), checkState: "FAILURE", statusCheckRollup: [] }] };
   assert.deepEqual(computeWatch(engine, snap, now()).filter((f) => f.kind === "ci-red"), []);
 });
@@ -81,7 +82,7 @@ test("watch: the overseer wakes for a new fact, not for the same facts, and re-c
   const { dir, mem, engine, advance } = setup(t);
   updateWatch(engine, null);
   assert.equal(await briefOverseer(engine), null, "nothing stuck: no overseer");
-  recordStall(dir, { key: "implementer:7", kind: "implementer", issue: 7, reason: "15 turns spent" }, T0);
+  recordStall(filesState(dir), { key: "implementer:7", kind: "implementer", issue: 7, reason: "15 turns spent" }, T0);
   updateWatch(engine, null);
   const first = await briefOverseer(engine);
   assert.equal(first.created, true);

@@ -11,13 +11,14 @@ import { activeRules } from "./overseer.mjs";
 import { readMergeQueue } from "./merge-queue.mjs";
 import { formatQuota, readUsage } from "./quota.mjs";
 import { ACTIVE_STATES, listRuns } from "./runs.mjs";
+import { filesState } from "./state/index.mjs";
 import { readSnapshot, snapshotAge, snapshotGh } from "./snapshot.mjs";
 
 const section = (title, lines, empty) => (lines.length ? `${title}\n${lines.map((l) => `  ${l}`).join("\n")}` : `${title}  ${empty}`);
 
 // opts: { config (effective; config.v2 names the profile), dir, store, claim (claimOverseer's result), gh, preflight
 // ({ results } or null), now }.
-export function overseerStart({ config, dir, store, claim, gh = null, preflight = null, now = Date.now() }) {
+export function overseerStart({ config, dir, state = filesState(dir), store, claim, gh = null, preflight = null, now = Date.now() }) {
   const out = [];
   out.push(`overseer ${claim.lock.id} online${claim.resumed ? " (claim refreshed)" : ""}${claim.other ? `; took over from ${describeClaim(claim.other, now)}` : ""}. Refresh with apm-flow overseer claim --id ${claim.lock.id}; release with apm-flow overseer release ${claim.lock.id}.`);
   const v2 = config.v2 || {};
@@ -47,7 +48,7 @@ export function overseerStart({ config, dir, store, claim, gh = null, preflight 
   if (attention.length) out.push(section("Runs needing attention", attention.map((r) => formatRun(r, now)), ""));
   const snap = readSnapshot(dir);
   if (snap && gh) {
-    const sum = summarize(scan(config, snapshotGh(gh, snap), { withUnanswered: true }), { queue: readMergeQueue(dir), decisions: openDecisions(dir) });
+    const sum = summarize(scan(config, snapshotGh(gh, snap), { withUnanswered: true }), { queue: readMergeQueue(state), decisions: openDecisions(dir) });
     out.push(`Summary      from the snapshot ${Math.round(snapshotAge(snap, now) / 1000)}s old\n${formatSummary(sum)}`);
   } else out.push("Summary      no snapshot yet: the engine has not ticked (open the APM board in Paseo; apm-flow status scans GitHub)");
   return out.join("\n\n");

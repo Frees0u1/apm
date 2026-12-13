@@ -14,6 +14,7 @@ import { handoffTargets } from "./control.mjs";
 import { openDecisions, overseerModeOf, showDecisions } from "./decisions.mjs";
 import { readMerges } from "./merge.mjs";
 import { readMergeQueue, recentMerges } from "./merge-queue.mjs";
+import { filesState } from "./state/index.mjs";
 import { readStalls } from "./stalls.mjs";
 import { readNarrative, readWatch, reportRates } from "./watch.mjs";
 import { pendingReviewJobs } from "./delivery.mjs";
@@ -123,7 +124,7 @@ export function pendingPermissions(runs, lock) {
 }
 
 // The panel's read model. config: the effective config; dir: the state directory; store: the ConfigStore.
-export function panelState({ config, dir, store = null, now = Date.now() }) {
+export function panelState({ config, dir, state = filesState(dir), store = null, now = Date.now() }) {
   const health = readHealth(dir);
   const lock = readOverseer(dir);
   const online = activeOverseer(dir, now);
@@ -145,15 +146,15 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
   const permissions = pendingPermissions(runs, lock);
 
   // A PR whose verifier job waits in the queue (a quota pause, no free slot) stays listed, with why it waits.
-  const noVerdict = pendingReviewJobs({ config, gh: null, merges: readMerges(dir) }, snap, runs, []).map((j) => {
+  const noVerdict = pendingReviewJobs({ config, gh: null, merges: readMerges(state) }, snap, runs, []).map((j) => {
     const pr = snap?.prs?.find((p) => p.number === j.pr);
     // The reviewer gate holds the verifier first; else the verifier's own admission refusal. selfClearing: only a quota
     // pause or a pause with an end time holds it, so it is no card for the maintainer.
-    const gate = reviewHold(dir, j.pr, j.issue ?? null);
+    const gate = reviewHold(state, j.pr, j.issue ?? null);
     const refusal = gate ? null : queuedRefusal(dir, { role: "verifier", pr: j.pr });
     return { pr: j.pr, issue: j.issue ?? null, title: pr?.title ?? null, since: pr?.updated_at ?? null, waiting: gate ? gate.why : verifierRefusalText(dir, j.pr), selfClearing: Boolean(gate ? gate.selfClearing : refusal?.selfClearing) };
   });
-  const queue = readMergeQueue(dir);
+  const queue = readMergeQueue(state);
   // The PRs only the maintainer's approval holds back (the merge queue's own stage); without a record, the passed ones.
   // An entry for another head, or an `unknown` one (cut comments), judged nothing: the earlier rule applies to that PR.
   const entries = new Map([...(queue?.prs || []), ...(queue?.holds || [])].map((e) => [e.pr, e]));
@@ -197,13 +198,13 @@ export function panelState({ config, dir, store = null, now = Date.now() }) {
     // per role x provider x model report rates (watch.mjs).
     narrative: readNarrative(dir),
     watch: readWatch(dir),
-    stalls: readStalls(dir),
+    stalls: readStalls(state),
     models: reportRates(runs, now),
     decisions,
     permissions,
     noVerdict,
     toApprove,
-    mergeQueue: queue ? { ...queue, merged: recentMerges(dir, now) } : null,
+    mergeQueue: queue ? { ...queue, merged: recentMerges(state, now) } : null,
     runs: shownRuns.map((r) => slimRun(r, { config, dir, now: () => now })),
     // The window's size, how many of its runs `runs` leaves out and the cursor to read them from: the last run of the
     // newest 50 (`engine runs --rows --before <runsCursor>`).

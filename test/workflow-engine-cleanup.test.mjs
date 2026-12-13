@@ -14,6 +14,7 @@ import { archiveAgents, mergePr } from "../workflow/lib/engine/merge.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { allSignals } from "../workflow/lib/engine/signals.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
+import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -39,7 +40,7 @@ function world(t, { gh = {}, store = null } = {}) {
   const closedIssues = new Set(gh.closed ?? []);
   const merged = gh.merged ?? {};
   const engine = {
-    dir, root, repo: "acme/widgets", now: () => NOW, store, cleanup: true,
+    dir, state: filesState(dir), root, repo: "acme/widgets", now: () => NOW, store, cleanup: true,
     config: { ...base, root, branchPrefix: PREFIX },
     backends: { memory: { archive: async (h) => archived.push(h.agentId), archiveWorkspace: async (id) => spaces.push(id) } },
     gh: {

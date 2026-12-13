@@ -14,6 +14,7 @@ import * as runs from "../workflow/lib/engine/runs.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { adoptOrphans, enqueueJobs, fill, githubSignals, maintainerJobs, readQueue, readyFromSnapshot, tick } from "../workflow/lib/engine/tick.mjs";
+import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const repoExample = fs.readFileSync(path.join(KIT_ROOT, "..", ".github", "apm.example.yml"), "utf8");
@@ -193,7 +194,7 @@ test("stopManualWork & tick: cancels active non-forced run when Manual is added,
   enqueueJobs(dir, [{ role: "implementer", issue: 7, phase: "revise", pr: 70 }], clock);
 
   const engine = {
-    dir, config, repo: "acme/widgets", now, backends: { memory: mem },
+    dir, state: filesState(dir), config, repo: "acme/widgets", now, backends: { memory: mem },
     launcher: { backend: "memory", build: (job) => ({ prompt: `work ${job.role}`, cwd: "/tmp/wt", title: "Work" }) },
     github: { refresh: () => ({ ...snap, at: new Date(clock).toISOString() }) },
     gh: {},
@@ -228,7 +229,7 @@ test("githubSignals & fill: skips Manual items in scan() and refuses issue-only 
       { number: 50, title: "PR 50", isDraft: false, headRefName: "agent/issue-5", headRefOid: SHA, baseRefName: "main", isCrossRepository: false, reviewDecision: "APPROVED", author: { login: "bot" }, labels: [{ name: "PendingReview" }, { name: "Manual" }], comments: [], reviewItems: [{ body: "LGTM", at: "2026-12-06T09:10:00Z", login: "alice", bot: false, approved: true, commit: SHA }], headAt: "2026-12-06T09:00:00Z", complete: true },
     ],
   };
-  const engine = { dir, config, repo: "acme/widgets", now: () => clock, gh: {}, dryRun: true };
+  const engine = { dir, state: filesState(dir), config, repo: "acme/widgets", now: () => clock, gh: {}, dryRun: true };
   assert.deepEqual(githubSignals(engine, snap), []);
   const filled = await fill(engine, [{ role: "implementer", issue: 5, phase: "implement" }], snap);
   assert.equal(filled.admitted.length, 0);

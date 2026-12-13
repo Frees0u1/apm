@@ -94,7 +94,7 @@ async function holds(engine, snap, sub) {
 export async function waitStep(engine, snap) {
   if (!snap) return [];
   const out = [];
-  for (const b of listBindings(engine.dir)) {
+  for (const b of listBindings(engine.state)) {
     const sub = subscriptionOf(b.wait);
     if (!sub) continue;
     // A snapshot taken before the subscription was set may show a state from before it (a head's earlier CI, a main
@@ -106,7 +106,7 @@ export async function waitStep(engine, snap) {
     if (engine.dryRun) continue;
     // One edit ends the wait and queues the resume, and only for the wait this check read (a maintainer may have
     // cleared it, or it was set again, during the REST read).
-    resumeWait(engine.dir, b.issue, sub.since, {
+    resumeWait(engine.state, b.issue, sub.since, {
       key: `wait:${b.issue}:${sub.since}`, kind: b.pr ? "revise" : "implement", pr: b.pr ?? null,
       text: `${text} Your wait on ${subscriptionText(sub)}${sub.why ? ` (${sub.why})` : ""} is over: continue the work from its current GitHub state.${sub.signal === "main-green" && sub.by === "engine" ? ` Merge ${snap.defaultBranch || "the default branch"} into the branch (never rebase or force-push), run the tests, push, and hand back awaiting-approval.` : ""}`,
     }, engine.now());
@@ -136,7 +136,7 @@ export async function holdReleaseStep(engine, snap, enqueue = null) {
     try {
       removed = engine.store.removeRuntime((e) => e.id === hold.id, { by: "engine", reason: `${subscriptionText(sub)} holds` });
       if (!removed.length) continue;
-      const stall = readStalls(engine.dir).find((s) => s.key === hold.stall?.key && s.at === hold.stall?.at);
+      const stall = readStalls(engine.state).find((s) => s.key === hold.stall?.key && s.at === hold.stall?.at);
       if (!stall) continue;
       const jobs = retryStall(engine, stall, {
         by: "engine", key: `hold-release:${hold.id}`, cause: hold.decision, now: engine.now(),

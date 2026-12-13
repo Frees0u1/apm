@@ -20,6 +20,7 @@ import { allSignals, pendingSignals, permissionKey } from "../workflow/lib/engin
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
 import { claimOverseer, editOverseer, readOverseer } from "../workflow/lib/overseer.mjs";
+import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -41,7 +42,7 @@ function setup(t, { quota = {}, issues = [] } = {}) {
   const snapshot = { v: 1, repo: "acme/widgets", at: new Date(clock).toISOString(), defaultBranch: "main", issues, prs: [] };
   writeSnapshot(dir, snapshot);
   const engine = {
-    dir, config, store, repo: "acme/widgets", now: () => clock, backends: { memory: mem },
+    dir, state: filesState(dir), config, store, repo: "acme/widgets", now: () => clock, backends: { memory: mem },
     launcher: { backend: "memory", build: (job) => ({ prompt: `work on ${job.issue}`, cwd: "/tmp/wt", title: "Fix it" }) },
     github: { refresh: () => ({ ...snapshot, at: new Date(clock).toISOString() }) },
   };

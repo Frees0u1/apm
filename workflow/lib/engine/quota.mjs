@@ -181,7 +181,7 @@ export function syncManualQuotaPauses(engine, usage, now = engine.now?.() ?? Dat
     engine.store.removeRuntime((x) => x.id === entry.id, { by: "engine", reason: "quota recovered" });
     appendEvent(engine.dir, { kind: "engine.auto_resume", pauseId: entry.id, quotaTargets: nextTargets }, now);
     if (Array.isArray(entry.stopped) && entry.stopped.length) {
-      requeueStoppedRuns(engine.dir, entry.stopped, { by: "engine", now });
+      requeueStoppedRuns(engine.dir, entry.stopped, { state: engine.state, by: "engine", now });
     }
     out.push({ pauseId: entry.id, quotaTargets: nextTargets });
   }

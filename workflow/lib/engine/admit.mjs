@@ -16,6 +16,7 @@ import { conditionMet } from "../config/runtime.mjs";
 import { toPaseo } from "./models.mjs";
 import { activeByRole, listRuns, ownsTarget, refOf, ROLE_PHASE, RUN_ROLES } from "./runs.mjs";
 import { activeBindings, listBindings } from "./implementers.mjs";
+import { filesState } from "./state/index.mjs";
 import { isSplit, planState } from "../plan.mjs";
 
 // Concurrent runs per role: dispatch.capacity.<role> from the effective config; without it the implementer cap is
@@ -210,7 +211,7 @@ export function runtimeGates(store, { issue = null } = {}) {
 // ConfigStore (runtime layer). opts: { gh, job, now, issue,
 // openIssues, providerStatus }. ctx.plan is the plan gate's input (plan.mjs planState, plus `split`) for a new
 // implementer, null otherwise.
-export function gatherAdmitContext(config, dir, { store = null, gh = null, job = {}, now = Date.now(), issue = undefined, pr = undefined, openIssues = undefined, providerStatus = null } = {}) {
+export function gatherAdmitContext(config, dir, { state = filesState(dir), store = null, gh = null, job = {}, now = Date.now(), issue = undefined, pr = undefined, openIssues = undefined, providerStatus = null } = {}) {
   const runs = listRuns(dir);
   const activeRuns = runs.filter(ownsTarget).map((r) => ({ role: r.role, ref: refOf(r), run: r.run, slot: r.review?.slot ?? null }));
   const active = activeByRole(runs);
@@ -266,8 +267,8 @@ export function gatherAdmitContext(config, dir, { store = null, gh = null, job =
     plan = st.ok ? { ...st, split: isSplit(st.plan, config) } : st;
   }
   return {
-    config, now, runs, activeRuns, active, bound: new Set(listBindings(dir).map((b) => b.issue)),
-    activeBound: new Set(activeBindings(dir, runs).map((b) => b.issue)), plan,
+    config, now, runs, activeRuns, active, bound: new Set(listBindings(state).map((b) => b.issue)),
+    activeBound: new Set(activeBindings(state, runs).map((b) => b.issue)), plan,
     ...runtimeGates(store, { issue: iss && job.issue ? { ...iss, number: iss.number ?? job.issue } : null }),
     issue: iss ?? null, pr: prObj ?? null, openIssues: open ?? null,
     providerStatus,

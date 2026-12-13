@@ -99,14 +99,14 @@ export async function reconcile(engine, runs, snap = null) {
         const { job } = r.startIntent;
         if (heldRun(engine, snap, r, now)) continue;
         const status = recoveryProviderStatus(engine, now);
-        const gates = gatherAdmitContext(engine.config, engine.dir, { store: engine.store, job, now, providerStatus: (target, opts) => status(target, { ...opts, resumeRun: r.run }) });
+        const gates = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store, job, now, providerStatus: (target, opts) => status(target, { ...opts, resumeRun: r.run }) });
         gates.active[r.role]--;
         const impl = r.role === "implementer";
         const d = admit({ ...job, provider: r.provider, model: r.model, effort: r.thinking, continuation: true, resumeRun: r.run, ...(impl ? { pinned: true } : {}) }, gates);
         // A replacement implementer intent (it names the session it replaces): the bound session is asked again first,
         // so a session the backend could not see last tick (a disconnect) takes its turn instead of being replaced.
         if (impl && d.ok && job.handoffFrom?.agentId) {
-          const b = readBinding(engine.dir, r.ref.issue);
+          const b = readBinding(engine.state, r.ref.issue);
           const prior = b?.agent?.agentId === job.handoffFrom.agentId ? boundHandle(b, backend) : null;
           const { handoffFrom, ...turnJob } = job;
           const sent = prior ? await sendToBound(engine, r, turnJob, b, prior, backend) : null;
@@ -313,19 +313,19 @@ export async function stopClosedWork(engine, snap, runsList) {
   // or, after a split, until the tracker has no open PR: then, after the same grace, the issue's agents and workspace
   // are archived and the binding removed.
   const prefix = engine.config?.branchPrefix || "";
-  for (const b of listBindings(engine.dir)) {
+  for (const b of listBindings(engine.state)) {
     if (listRuns(engine.dir).some((r) => ownsTarget(r) && r.role === "implementer" && r.ref?.issue === b.issue)) continue;
     const openPr = snap.prs.some((p) => (b.pr && p.number === b.pr) || (prefix && issueFromBranch(prefix, p.headRefName) === b.issue));
     const target = openTarget({ role: "implementer", issue: b.issue }, snap, engine.config);
     const gone = target.gone ?? (b.split && !b.turn && !b.inbox.length && !openPr ? `#${b.issue} was split into child issues` : null);
     const verdict = target.gone ? await targetClosed(engine, target.checked) : null;
     if (!gone || verdict === false) {
-      if (b.goneAt) editBinding(engine.dir, b.issue, (x) => ({ ...x, goneAt: null }), now);
+      if (b.goneAt) editBinding(engine.state, b.issue, (x) => ({ ...x, goneAt: null }), now);
       continue;
     }
     if (verdict !== true) {
       if (!b.goneAt) {
-        editBinding(engine.dir, b.issue, (x) => ({ ...x, goneAt: new Date(at).toISOString() }), now);
+        editBinding(engine.state, b.issue, (x) => ({ ...x, goneAt: new Date(at).toISOString() }), now);
         continue;
       }
       if (at - Date.parse(b.goneAt) < GONE_GRACE_MS) continue;
@@ -372,7 +372,7 @@ export async function stopManualWork(engine, snap, runsList) {
 function retryOrStall(engine, r, what, _jobs, now) {
   const job = jobOf(r, { attempt: (r.attempt ?? 1) + 1, cause: r.run });
   const target = r.ref?.pr ? `pr-${r.ref.pr}` : `issue-${r.ref?.issue}`;
-  recordStall(engine.dir, {
+  recordStall(engine.state, {
     key: `run:${r.role}:${target}`, kind: r.role, role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, run: r.run,
     provider: r.provider ?? null, model: r.model ?? null, reason: `the ${r.role} run ${r.run} (attempt ${r.attempt ?? 1}) ${what}${evidenceText(r)}`, retry: { job },
   }, now);
@@ -406,14 +406,14 @@ export function route(engine, runs) {
       let next = rt.next;
       const bound = r.role === "implementer" ? r.ref?.issue ?? res.issue ?? null : null;
       if (bound) {
-        endTurn(engine.dir, bound, r.run, res.status, now);
+        endTurn(engine.state, bound, r.run, res.status, now);
         // The head the implementer reports handing over; without one, the verifier's checked head settles it.
-        if (res.status === "awaiting-approval") recordHandover(engine.dir, bound, res.head ?? null, now);
-        else if (res.status === "split") markSplit(engine.dir, bound, r.ref?.pr ?? res.pr ?? null, now);
+        if (res.status === "awaiting-approval") recordHandover(engine.state, bound, res.head ?? null, now);
+        else if (res.status === "split") markSplit(engine.state, bound, r.ref?.pr ?? res.pr ?? null, now);
       } else if (r.role === "verifier" && res.head) {
         const pr = r.ref?.pr ?? res.pr ?? null;
-        const issue = r.ref?.issue ?? res.issue ?? (pr ? listBindings(engine.dir).find((b) => b.pr === pr)?.issue : null);
-        if (issue) settleHandover(engine.dir, issue, res.head, now);
+        const issue = r.ref?.issue ?? res.issue ?? (pr ? listBindings(engine.state).find((b) => b.pr === pr)?.issue : null);
+        if (issue) settleHandover(engine.state, issue, res.head, now);
       }
       settleAsks(engine, r, res, now);
       if (rt.next === "verify" && r.ref?.pr) jobs.push({ role: "verifier", issue: r.ref.issue, pr: r.ref.pr, cause: r.run });
@@ -426,7 +426,7 @@ export function route(engine, runs) {
           text: `The verifier failed head ${res.head ? res.head.slice(0, 12) : "(unknown)"}: ${res.summary}. Fix every blocking item and nit in its report on the PR.`,
         });
       } else if (rt.next === "retry" && bound) {
-        stallBinding(engine.dir, bound, `the implementer reported failed (run ${r.run}): ${res.summary || "no summary"}`, now, { run: r.run });
+        stallBinding(engine.state, bound, `the implementer reported failed (run ${r.run}): ${res.summary || "no summary"}`, now, { run: r.run });
         next = "stall";
       } else if (rt.next === "retry" && r.role !== "reviewer") {
         next = retryOrStall(engine, r, `reported failed: ${res.summary || "no summary"}`, jobs, now);
@@ -439,16 +439,16 @@ export function route(engine, runs) {
       sigs.push({ key: `run:${r.run}:${r.state}`, kind: "run", text: `${r.ref?.pr && r.role !== "implementer" ? `PR #${r.ref.pr}` : `#${r.ref?.issue}`} ${r.role} ${r.state} (run ${r.run})`, ref: r.ref });
       let next;
       if (r.startedBy?.kind === "orphan") {
-        recordStall(engine.dir, { key: `orphan:${r.ref.issue}`, kind: "orphan", role: "implementer", issue: r.ref.issue, pr: r.ref?.pr ?? null, run: r.run, reason: "it is Working on GitHub, but no agent works on it" }, now);
+        recordStall(engine.state, { key: `orphan:${r.ref.issue}`, kind: "orphan", role: "implementer", issue: r.ref.issue, pr: r.ref?.pr ?? null, run: r.run, reason: "it is Working on GitHub, but no agent works on it" }, now);
         next = "stall";
       } else if (r.role === "implementer" && r.ref?.issue) {
         if (r.state === "no_report") {
           // The same session was re-asked (collect); a missing report never replaces the agent.
-          endTurn(engine.dir, r.ref.issue, r.run, r.state, now);
-          stallBinding(engine.dir, r.ref.issue, `no report from the implementer session after ${engine.reasks ?? 2} re-asks (run ${r.run})${evidenceText(r)}`, now, { run: r.run });
+          endTurn(engine.state, r.ref.issue, r.run, r.state, now);
+          stallBinding(engine.state, r.ref.issue, `no report from the implementer session after ${engine.reasks ?? 2} re-asks (run ${r.run})${evidenceText(r)}`, now, { run: r.run });
           next = "stall";
         } else {
-          requeueTurn(engine.dir, r, what, now);
+          requeueTurn(engine.state, r, what, now);
           next = "retry";
         }
       } else if (r.role === "reviewer") next = "review"; // reviews.mjs records it missing: a stall
@@ -511,7 +511,7 @@ export async function launch(engine, job, decision, snap = null) {
     if (turnOf) {
       // The turn's intent first (section 11.1): its events leave the inbox and the budgets count it, on the binding.
       const events = job.turn?.events ?? [{ key: `start:${record.run}`, kind: phase, head: null, source: sourceOf(job), text: phase === "implement" ? `Implement issue #${job.issue}.` : `${phase} for ${job.pr ? `PR #${job.pr}` : `#${job.issue}`}.` }];
-      const b = beginTurn(engine.dir, job.issue, { run: record.run, kind: phase, head: targetPr?.headRefOid ?? job.turn?.head ?? null, events, pr: job.pr }, now);
+      const b = beginTurn(engine.state, job.issue, { run: record.run, kind: phase, head: targetPr?.headRefOid ?? job.turn?.head ?? null, events, pr: job.pr }, now);
       job = { ...job, phase, turn: b.turn };
     }
     const built = await engine.launcher.build(job, decision, record);
@@ -540,7 +540,7 @@ export async function launch(engine, job, decision, snap = null) {
 // turn waits as a start intent and reconcile asks again next tick: an external failure never replaces a live session.
 async function launchTurn(engine, job, decision, record, built, backend) {
   const now = engine.now();
-  const b = readBinding(engine.dir, record.ref.issue);
+  const b = readBinding(engine.state, record.ref.issue);
   const prior = boundHandle(b, backend);
   const provenance = { worktreeKey: built.worktreeKey ?? b?.worktreeKey ?? null };
   // A fresh session (the maintainer's `fresh` answer, stalled.mjs): the bound session is replaced on the same model
@@ -558,8 +558,8 @@ async function launchTurn(engine, job, decision, record, built, backend) {
     if (!b?.replaceApproved) {
       const reason = `its implementer session cannot take the next turn: ${sent?.unusable ?? "it did not answer"}`;
       const ended = transition(engine.dir, record.run, "cancelled", { ...provenance, note: `waiting for the maintainer: ${reason}`, routed: { at: new Date(now).toISOString(), next: "stall", by: "engine" } }, now);
-      requeueTurn(engine.dir, ended, reason, now);
-      stallBinding(engine.dir, record.ref.issue, reason, now, { sessionGone: true });
+      requeueTurn(engine.state, ended, reason, now);
+      stallBinding(engine.state, record.ref.issue, reason, now, { sessionGone: true });
       return ended;
     }
   }
@@ -673,7 +673,7 @@ async function createAgent(engine, run, backend, built) {
   if (confined) appendEvent(engine.dir, { kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems, ...(confined.replaced ? { replaced: confined.replaced } : {}) }, engine.now());
   appendEvent(engine.dir, { kind: "run.created", run: run.run, role: run.role, provider: decision.provider, model: decision.model }, engine.now());
   if (run.role === "implementer" && run.ref?.issue) {
-    bindAgent(engine.dir, run.ref.issue, {
+    bindAgent(engine.state, run.ref.issue, {
       agent: { kind: backend.kind, agentId: handle.agentId, sessionKey: handle.sessionKey ?? null, ...(handle.workspaceId ? { workspaceId: handle.workspaceId } : {}), run: run.run, launch },
       provider: decision.provider, model: decision.model, thinking: decision.thinking, worktree: cwd, worktreeKey: built.worktreeKey ?? null, pr: run.ref.pr,
     }, job.freshContext ? "fresh" : job.handoffFrom?.agentId ? (attachments ? "fork" : "github") : "create", engine.now());
@@ -741,11 +741,11 @@ export async function fill(engine, jobs, snap) {
   const now = engine.now();
   // An implementer follow-up (a revise, a turn of an issue that already has a bound implementer) is an event in the
   // issue's inbox, never a queued job of its own: the bound session takes it in its next turn (implementers.mjs).
-  const toInbox = (job) => !engine.dryRun && job.role === "implementer" && job.issue && (job.pr || (job.phase && job.phase !== "implement") || readBinding(engine.dir, job.issue));
+  const toInbox = (job) => !engine.dryRun && job.role === "implementer" && job.issue && (job.pr || (job.phase && job.phase !== "implement") || readBinding(engine.state, job.issue));
   if (!engine.dryRun) {
     const rest = [];
     for (const j of jobs) {
-      if (toInbox(j)) postEvent(engine.dir, j.issue, eventFromJob(j), now);
+      if (toInbox(j)) postEvent(engine.state, j.issue, eventFromJob(j), now);
       else rest.push(j);
     }
     jobs = rest;
@@ -755,7 +755,7 @@ export async function fill(engine, jobs, snap) {
   // Queued implementer follow-ups (`apm-flow start`, a resumed hard off) go to their inbox too, unless their work closed.
   const queued = (engine.dryRun ? jobs.map((j) => ({ key: jobKey(j), job: j })) : readQueue(engine.dir)).filter((entry) => {
     if (!toInbox(entry.job) || (snap && openTarget(entry.job, snap, engine.config).gone)) return true;
-    postEvent(engine.dir, entry.job.issue, eventFromJob(entry.job), now);
+    postEvent(engine.state, entry.job.issue, eventFromJob(entry.job), now);
     done.add(entry.key);
     return false;
   });
@@ -766,9 +766,9 @@ export async function fill(engine, jobs, snap) {
   for (const i of readyFromSnapshot(snap, engine.config, listRuns(engine.dir))) {
     // A bound issue back in PendingPick: a turn for its own implementer. Who changed the issue is not known here, so the
     // event is the engine's: it never lifts a stall (a stalled binding gets none; the maintainer's reply lifts it).
-    const bound = readBinding(engine.dir, i.number);
+    const bound = readBinding(engine.state, i.number);
     if (bound) {
-      if (!engine.dryRun && !bound.stall) postEvent(engine.dir, i.number, { key: `ready:${i.number}@${i.updated_at ?? ""}`, kind: "implement", source: "engine", text: `Issue #${i.number} is PendingPick again: continue it.` }, now);
+      if (!engine.dryRun && !bound.stall) postEvent(engine.state, i.number, { key: `ready:${i.number}@${i.updated_at ?? ""}`, kind: "implement", source: "engine", text: `Issue #${i.number} is PendingPick again: continue it.` }, now);
     } else if (planState(i, engine.config).ok) ready.push({ role: "implementer", issue: i.number, phase: "implement", ready: true });
     // Without a valid plan the issue waits for its planner (planning.mjs); the plan gate would refuse it anyway.
   }
@@ -810,7 +810,7 @@ export async function fill(engine, jobs, snap) {
       : undefined;
     const issueNum = job.issue ?? (pr && engine.config?.branchPrefix ? issueFromBranch(engine.config.branchPrefix, pr.headRefName) : null);
     const issue = snap && issueNum ? snap.issues.find((i) => i.number === issueNum) ?? null : undefined;
-    const ctx = gatherAdmitContext(engine.config, engine.dir, { store: engine.store ?? null, job, now: engine.now(), issue, pr, openIssues: open, providerStatus });
+    const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store ?? null, job, now: engine.now(), issue, pr, openIssues: open, providerStatus });
     for (const [role, n] of Object.entries(extra)) ctx.active[role] = (ctx.active[role] || 0) + n;
     const d = admit(job, ctx);
     if (key) why.set(key, { reasons: d.reasons, selfClearing: d.selfClearing }); // an admitted job that stays queued (no launcher) keeps no stale refusal
@@ -841,22 +841,22 @@ const turnOver = (r) => !r || Boolean(r.routed) || ["recorded", "cancelled"].inc
 async function dispatchTurns(engine, snap, out, extra, open) {
   const now = engine.now();
   const prefix = engine.config?.branchPrefix || "";
-  for (let b of listBindings(engine.dir)) {
+  for (let b of listBindings(engine.state)) {
     if (b.turn) {
       const r = readRun(engine.dir, b.turn.run);
       if (!turnOver(r)) continue;
-      b = endTurn(engine.dir, b.issue, b.turn.run, r?.result?.status ?? r?.state ?? "missing", now) ?? b;
+      b = endTurn(engine.state, b.issue, b.turn.run, r?.result?.status ?? r?.state ?? "missing", now) ?? b;
     }
     if (b.stall || b.paused || b.wait || !b.inbox.length) continue;
     if (snap && !snap.issues.some((i) => i.number === b.issue)) continue; // closed: stopClosedWork unbinds it
     const prObj = snap ? snap.prs.find((p) => (b.pr && p.number === b.pr) || (prefix && issueFromBranch(prefix, p.headRefName) === b.issue)) ?? null : undefined;
     const head = prObj?.headRefOid ?? null;
     const plan = planTurn(b, head);
-    if (plan.stale.length) b = dropStale(engine.dir, b.issue, plan.stale.map((e) => e.key), now) ?? b;
+    if (plan.stale.length) b = dropStale(engine.state, b.issue, plan.stale.map((e) => e.key), now) ?? b;
     if (!plan.events.length) continue;
     const over = overBudget(b, { events: plan.events, head });
     if (over) {
-      stallBinding(engine.dir, b.issue, over, now);
+      stallBinding(engine.state, b.issue, over, now);
       continue;
     }
     const job = {
@@ -865,7 +865,7 @@ async function dispatchTurns(engine, snap, out, extra, open) {
       ...(b.provider ? { provider: b.provider, model: b.model, effort: b.thinking ?? null, pinned: true } : {}),
     };
     const issue = snap ? snap.issues.find((i) => i.number === b.issue) ?? null : undefined;
-    const ctx = gatherAdmitContext(engine.config, engine.dir, { store: engine.store ?? null, job, now, issue, pr: prObj, openIssues: open, providerStatus: recoveryProviderStatus(engine) });
+    const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store ?? null, job, now, issue, pr: prObj, openIssues: open, providerStatus: recoveryProviderStatus(engine) });
     for (const [role, n] of Object.entries(extra)) ctx.active[role] = (ctx.active[role] || 0) + n;
     const d = admit(job, ctx);
     if (!d.ok) {
@@ -873,7 +873,7 @@ async function dispatchTurns(engine, snap, out, extra, open) {
       // A pinned provider the config no longer defines cannot come back by waiting: a stall that only a model change
       // ends (an implementer-handoff decision, stalled.mjs). Capacity, pauses, holds and quota wait instead.
       const gone = b.provider && d.reasons.find((r) => r.startsWith("provider: "));
-      if (gone && !engine.dryRun) stallBinding(engine.dir, b.issue, `the pinned provider ${b.provider} cannot be used (${gone.slice("provider: ".length)})`, now, { ask: "implementer-handoff" });
+      if (gone && !engine.dryRun) stallBinding(engine.state, b.issue, `the pinned provider ${b.provider} cannot be used (${gone.slice("provider: ".length)})`, now, { ask: "implementer-handoff" });
       continue;
     }
     if (engine.launcher && !engine.dryRun) {
@@ -902,7 +902,7 @@ export async function promoteBacklog(engine, snap, filled = null) {
   const activeImpl = activeByRole(runs).implementer || 0;
   const admittedImpl = (filled?.admitted || []).filter((a) => a.job?.role === "implementer").length;
   // A new issue also needs room under dispatch.maxOpenIssues (bindings in the active queue; waiting ones take none).
-  const free = Math.max(0, Math.min(cap - activeImpl, maxOpenIssuesFor(engine.config) - activeBindings(engine.dir, runs).length) - admittedImpl);
+  const free = Math.max(0, Math.min(cap - activeImpl, maxOpenIssuesFor(engine.config) - activeBindings(engine.state, runs).length) - admittedImpl);
   if (free <= 0) return [];
 
   const held = new Set(gates.held.flatMap((h) => [h.issue, h.pr]).filter(Boolean));
@@ -982,7 +982,7 @@ export function maintainerJobs(engine, snap, runsList = []) {
   const add = (phase, issue, pr, at) => {
     // A reply on an issue no implementer was ever bound to (a planner's question) makes its plan stale: it is planned
     // again (planning.mjs), not implemented.
-    const plan = !pr && issue && !readBinding(engine.dir, issue);
+    const plan = !pr && issue && !readBinding(engine.state, issue);
     const job = plan ? { role: "planner", issue, phase: "plan" } : { role: "implementer", ...(issue ? { issue } : {}), ...(pr ? { pr } : {}), phase };
     const onTarget = (r) => (pr != null && r.ref?.pr === pr) || (issue != null && r.ref?.issue === issue);
     const taken = runsList.some((r) => r.role === job.role && onTarget(r) && !(Date.parse(r.times?.admitted) < Date.parse(at)));
@@ -1064,7 +1064,7 @@ async function tickOnce(engine) {
   };
   const result = { at: new Date(started).toISOString(), hints: (engine.hints || []).length };
   // Upgrade on restart (docs/architecture-v3 section 18): the first v3 tick upgrades the state directory once.
-  if (!engine.dryRun) result.upgraded = await step("upgrade", () => upgradeState(engine.dir, { now: started }), null);
+  if (!engine.dryRun) result.upgraded = await step("upgrade", () => upgradeState(engine.dir, { now: started, state: engine.state }), null);
   // Grants past their `until` go like expired runtime entries; so do the detached checkouts of runs that are over (and any no run names, left by a crash).
   await step("prune", async () => [...(engine.store?.pruneGrants?.() ?? []), ...(engine.dryRun || !engine.config?.root ? [] : await pruneCheckouts(engine))], []);
   // 0. Permission requests first: a slow or failing GitHub call never holds a tool call.

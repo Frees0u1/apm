@@ -267,12 +267,12 @@ export function startHold(engine, snap, job) {
   if (verifier && ci === "red") return { red: true, why: `CI is red on head ${head}` };
   if (verifier && ci === "pending") return { why: `CI is still running on head ${head}` };
   const issue = engine.config?.branchPrefix ? issueFromBranch(engine.config.branchPrefix, pr.headRefName) : null;
-  const b = issue && engine.dir ? readBinding(engine.dir, issue) : null;
+  const b = issue && engine.dir ? readBinding(engine.state, issue) : null;
   if (b?.turn) return { why: `the implementer of #${issue} is in a ${b.turn.kind} turn` };
   if (b?.inbox?.length) return { why: `the implementer of #${issue} has ${b.inbox.length} event${b.inbox.length === 1 ? "" : "s"} waiting` };
   if (ci === "red") return { why: subscriptionOf(b?.wait)?.signal === "main-green" ? `CI is red only because main is red; waiting on main CI` : `CI is red on head ${head}; the implementer is sent to fix it` };
   if (pr.mergeable === "CONFLICTING") return { why: `PR #${pr.number} conflicts with the default branch; ${issue ? "the implementer is sent to sync it" : "outside APM, so nobody syncs it"}` };
-  const gate = verifier && engine.dir ? reviewGate(engine.dir, job.pr, issue) : null;
+  const gate = verifier && engine.dir ? reviewGate(engine.state, job.pr, issue) : null;
   if (gate) return { why: `reviewer gate: ${gate}` };
   return null;
 }
@@ -350,7 +350,7 @@ export function pendingReviewJobs(engine, snap, runs, pending = []) {
     if (pending.some((j) => j.role === "verifier" && j.pr === pr.number)) continue;
     // The engine's own sync of the approved head (GitHub's clean merge with the default branch) inherits its verdict.
     // Also while GitHub's new head is not yet confirmed (the merge step reads it next): a non-sync head then gets its verifier.
-    const sync = (engine.merges ?? (engine.dir ? readMerges(engine.dir) : {}))[String(pr.number)];
+    const sync = (engine.merges ?? (engine.dir ? readMerges(engine.state) : {}))[String(pr.number)];
     if (syncOf(sync, pr) || (sync?.awaiting && sync.from !== pr.headRefOid)) continue;
     const latest = [...mine].sort((a, b) => String(a.times?.admitted).localeCompare(String(b.times?.admitted))).at(-1);
     if (latest?.routed?.next === "decision" && (!pr.headAt || String(latest.times?.admitted) > pr.headAt)) continue;

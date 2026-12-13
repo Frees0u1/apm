@@ -20,6 +20,7 @@ import { formatPromotion, recentPromotions } from "../workflow/lib/engine/cli.mj
 import { appendEvent, readEvents, writeJson } from "../workflow/lib/engine/store.mjs";
 import { readQueue } from "../workflow/lib/engine/tick.mjs";
 import { postEvent } from "../workflow/lib/engine/implementers.mjs";
+import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const T0 = Date.parse("2026-12-06T10:00:00Z");
 const bash = (command, id) => ({ id, provider: "codebuddy", name: "Bash", kind: "tool", input: { command } });
@@ -32,7 +33,7 @@ function setup(t) {
   const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: home, HOME: "/nonexistent" }, now: () => clock });
   const config = { ...kitDefaults(), root: dir, dispatch: { ...kitDefaults().dispatch, provider: "codebuddy", capacity: { implementer: 3 } } };
   const backend = memoryBackend();
-  const engine = { dir, config, store, now: () => clock, repo: "acme/widgets" };
+  const engine = { dir, state: filesState(dir), config, store, now: () => clock, repo: "acme/widgets" };
   const start = (fields) => {
     const r = createRun(dir, newRun({ repo: "acme/widgets", provider: "codebuddy", backend: { kind: "memory" }, ...fields }, clock), clock);
     transition(dir, r.run, "starting", {}, clock);
@@ -389,8 +390,8 @@ test("panel: recent Backlog promotions appear in panelState and formatPromotion 
 
 test("panel: relays are the relayed implementer events of the last 24 h, newest first (#499)", (t) => {
   const { dir, store, config } = setup(t);
-  const relayed = (issue, text, at) => postEvent(dir, issue, { key: `relay:${issue}@${at}`, kind: "revise", source: "maintainer", relayed: true, relayedBy: "maintainer:ann", origin: "maintainer", text }, at);
-  postEvent(dir, 7, { key: "seed", kind: "implement", source: "engine", text: "go" }, T0 - 3600_000);
+  const relayed = (issue, text, at) => postEvent(filesState(dir), issue, { key: `relay:${issue}@${at}`, kind: "revise", source: "maintainer", relayed: true, relayedBy: "maintainer:ann", origin: "maintainer", text }, at);
+  postEvent(filesState(dir), 7, { key: "seed", kind: "implement", source: "engine", text: "go" }, T0 - 3600_000);
   relayed(8, "too old", T0 - 25 * 3600_000);
   relayed(7, "first", T0 - 120_000);
   relayed(9, "line one\nline two", T0 - 60_000);

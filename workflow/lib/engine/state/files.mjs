@@ -21,6 +21,7 @@ const SINGLE_FILES = {
   seen: "blocked-seen.json",
   cleanup: "cleanup.json",
   "merge-lock": "merge-lock.json",
+  "merge-queue": "merge-queue.json",
 };
 const KEYED_FILES = {
   implementers: { dir: "implementers", file: (key) => `${fileKey(key)}.json` },

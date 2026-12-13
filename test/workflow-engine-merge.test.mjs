@@ -22,6 +22,7 @@ import { ciRedEvents } from "../workflow/lib/engine/tick.mjs";
 import { compile } from "../workflow/lib/policy.mjs";
 import { userSignal } from "../workflow/lib/protocol.mjs";
 import { invariant } from "../workflow/lib/rules.mjs";
+import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const config = { ...parseConfig(template.replace("[octocat]", "[alice]")).config, root: "/repo" };
@@ -71,7 +72,7 @@ function engineFor(t, gh, extra = {}) {
   let clock = Date.parse("2026-12-06T10:05:00Z");
   const archived = [];
   const engine = {
-    dir, repo: "acme/widgets", config, now: () => clock, mergeGh: gh, store: null, gh: null,
+    dir, state: filesState(dir), repo: "acme/widgets", config, now: () => clock, mergeGh: gh, store: null, gh: null,
     backends: { memory: { archive: async (h) => archived.push(h.agentId), archiveWorkspace: async () => {} } },
     ...extra,
   };
@@ -140,7 +141,7 @@ test("merge failure kinds: transient back-off, a moved head, everything else is 
 test("merge step: merges the approved green head pinned to it, cleans up, retires the binding and records one merged event", async (t) => {
   const gh = fakeGh();
   const { dir, engine, archived } = engineFor(t, gh);
-  impl.bindAgent(dir, 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
+  impl.bindAgent(filesState(dir), 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
   const out = await mergeStep(engine, snapOf([prOf()]));
   assert.equal(out.length, 1);
   assert.equal(out[0].state, "merged");
@@ -150,12 +151,12 @@ test("merge step: merges the approved green head pinned to it, cleans up, retire
   assert.ok(gh.calls.includes("issue close 12"));
   assert.match(gh.comments.find(([n]) => n === 12)[1], /^<!-- apm:done -->/);
   assert.deepEqual(gh.states, [[12, null], [30, null]]);
-  assert.equal(impl.readBinding(dir, 12), null, "the binding is retired");
+  assert.equal(impl.readBinding(filesState(dir), 12), null, "the binding is retired");
   assert.deepEqual(archived, ["impl-12"]);
   const merged = readEvents(dir, { kind: "merged" });
   assert.equal(merged.length, 1);
   assert.deepEqual([merged[0].pr, merged[0].issue, merged[0].sha, merged[0].files], [30, 12, "c".repeat(40), ["a.js"]]);
-  assert.deepEqual(readMerges(dir), {});
+  assert.deepEqual(readMerges(filesState(dir)), {});
   // Nothing again: the PR is gone from the next snapshot.
   assert.deepEqual(await mergeStep(engine, snapOf([])), []);
   assert.equal(readEvents(dir, { kind: "merged" }).length, 1);
@@ -170,14 +171,14 @@ test("merge step: pending checks wait, a red head or a missing approval never ca
   assert.deepEqual(await mergeStep(engine, snapOf([prOf({ reviewItems: [approve(H2)] })])), []);
   assert.deepEqual(gh.calls, []);
   // The issue's implementer is mid-turn (it may push): the merge waits for its handover.
-  impl.bindAgent(engine.dir, 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
-  impl.beginTurn(engine.dir, 12, { run: "t1", kind: "ci-fix", head: H, events: [] }, engine.now());
+  impl.bindAgent(engine.state, 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
+  impl.beginTurn(engine.state, 12, { run: "t1", kind: "ci-fix", head: H, events: [] }, engine.now());
   assert.deepEqual(await mergeStep(engine, snapOf([prOf()])), [{ pr: 30, state: "waiting", why: "the implementer is in a ci-fix turn" }]);
   assert.deepEqual(gh.calls, []);
   // Events waiting in the implementer's inbox (a ci-fix, the maintainer's feedback): the merge waits too.
-  impl.endTurn(engine.dir, 12, "t1", "awaiting-approval", engine.now());
-  assert.equal(impl.readBinding(engine.dir, 12).turn, null);
-  impl.postEvent(engine.dir, 12, { key: "revise:x", kind: "revise", source: "maintainer", pr: 30, text: "fix X" }, engine.now());
+  impl.endTurn(engine.state, 12, "t1", "awaiting-approval", engine.now());
+  assert.equal(impl.readBinding(engine.state, 12).turn, null);
+  impl.postEvent(engine.state, 12, { key: "revise:x", kind: "revise", source: "maintainer", pr: 30, text: "fix X" }, engine.now());
   assert.deepEqual(await mergeStep(engine, snapOf([prOf()])), [{ pr: 30, state: "waiting", why: "the implementer has 1 event(s) waiting (revise)" }]);
   assert.deepEqual(gh.calls, []);
   // No merging identity (or a dry run): the engine merges nothing.
@@ -202,20 +203,20 @@ test("merge step: GitHub's refusal goes to the bound implementer as a sync-main 
   const raw = "GraphQL: Pull Request is not mergeable (mergePullRequest)";
   const gh = fakeGh({ fail: raw });
   const { dir, engine } = engineFor(t, gh);
-  impl.bindAgent(dir, 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
+  impl.bindAgent(filesState(dir), 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
   const [o] = await mergeStep(engine, snapOf([prOf()]));
   assert.deepEqual([o.state, o.routed], ["refused", "sync-main"]);
-  const inbox = impl.readBinding(dir, 12).inbox;
+  const inbox = impl.readBinding(filesState(dir), 12).inbox;
   assert.equal(inbox.length, 1);
   assert.equal(inbox[0].kind, "sync-main");
   assert.equal(inbox[0].head, H);
   assert.ok(inbox[0].text.includes(raw), "GitHub's own words reach the implementer");
-  assert.equal(readMerge(dir, 30).state, "refused");
+  assert.equal(readMerge(filesState(dir), 30).state, "refused");
   // The refused head is not tried again; a new head (after the sync) clears the record.
   assert.deepEqual(await mergeStep(engine, snapOf([prOf()])), []);
   assert.equal(gh.calls.filter((c) => c.startsWith("pr merge")).length, 1);
   await mergeStep(engine, snapOf([prOf({ headRefOid: H2, reviewItems: [] })]));
-  assert.equal(readMerge(dir, 30), null);
+  assert.equal(readMerge(filesState(dir), 30), null);
 });
 
 test("merge step: a stand-alone PR GitHub refused goes to Blocked with GitHub's words", async (t) => {
@@ -225,7 +226,7 @@ test("merge step: a stand-alone PR GitHub refused goes to Blocked with GitHub's 
   assert.deepEqual([o.state, o.routed], ["refused", "blocked"]);
   assert.deepEqual(gh.states, [[44, "Blocked"]]);
   assert.match(gh.comments[0][1], /^<!-- apm:blocked -->[\s\S]*Required status check "e2e" is expected\./);
-  assert.deepEqual(impl.listBindings(dir), []);
+  assert.deepEqual(impl.listBindings(filesState(dir)), []);
 });
 
 test("merge step: a refused stand-alone PR opens an ask with retry / reply / close, tagged engine-blocked; retry clears the record, reply and close do not (#571)", async (t) => {
@@ -252,10 +253,10 @@ test("merge step: a refused stand-alone PR opens an ask with retry / reply / clo
     assert.equal(gh.comments[0][0], 44, "the decision is posted on the PR");
     if (choice === "drop") {
       assert.equal(gh.states.filter(([, s]) => s !== "Blocked").length, 0, "Blocked stays until the PR closes");
-      assert.equal(readDrops(dir).length, 1);
+      assert.equal(readDrops(filesState(dir)).length, 1);
     } else assert.deepEqual(gh.states.at(-1), [44, "PendingReview"]);
-    if (choice !== "drop") assert.equal(readMerge(dir, 44), null, "the refused record is cleared, so the merge is tried again");
-    else assert.equal(readMerge(dir, 44).state, "refused");
+    if (choice !== "drop") assert.equal(readMerge(filesState(dir), 44), null, "the refused record is cleared, so the merge is tried again");
+    else assert.equal(readMerge(filesState(dir), 44).state, "refused");
   }
 });
 
@@ -264,20 +265,20 @@ test("merge step: a rate limit backs off, a moved head drops the intent, a merge
   const { dir, engine, advance } = engineFor(t, gh);
   const [o] = await mergeStep(engine, snapOf([prOf()]));
   assert.equal(o.state, "waiting");
-  assert.equal(readMerge(dir, 30).attempts, 1);
+  assert.equal(readMerge(filesState(dir), 30).attempts, 1);
   advance(30_000);
   const [w] = await mergeStep(engine, snapOf([prOf()]));
   assert.match(w.why, /backing off until/);
   assert.equal(gh.calls.filter((c) => c.startsWith("pr merge")).length, 1);
   advance(60_000);
   await mergeStep(engine, snapOf([prOf()]));
-  assert.equal(readMerge(dir, 30).attempts, 2);
+  assert.equal(readMerge(filesState(dir), 30).attempts, 2);
 
   const moved = fakeGh({ fail: "Head branch was modified. Review and try the merge again." });
   const m = engineFor(t, moved);
   const [mo] = await mergeStep(m.engine, snapOf([prOf()]));
   assert.equal(mo.state, "moved");
-  assert.equal(readMerge(m.dir, 30), null);
+  assert.equal(readMerge(filesState(m.dir), 30), null);
 
   const lost = fakeGh({ fail: "connection reset" });
   lost.json = (...args) => (args[0] === "pr" ? { state: "MERGED", mergeCommit: { oid: "d".repeat(40) }, baseRefName: "main", files: [], changedFiles: 0 } : { state: "open", behind_by: 0 });
@@ -294,16 +295,16 @@ test("merge step: past MERGE_ATTEMPTS the merge stalls with a stalled decision; 
     await mergeStep(engine, snapOf([prOf()]));
     advance(60 * 60_000);
   }
-  assert.equal(readMerge(dir, 30).attempts, MERGE_ATTEMPTS);
-  assert.deepEqual(readStalls(dir).map((x) => [x.key, x.kind]), [["merge:30", "merge"]]);
+  assert.equal(readMerge(filesState(dir), 30).attempts, MERGE_ATTEMPTS);
+  assert.deepEqual(readStalls(filesState(dir)).map((x) => [x.key, x.kind]), [["merge:30", "merge"]]);
   const [id] = openStallDecisions(engine, snapOf([prOf()]));
   const d = readDecision(dir, id);
   assert.deepEqual([d.kind, d.target, d.facts.original, d.facts.quota], ["stalled", "pr-30", null, "not involved"]);
   assert.match(d.options[0].effect, /merge back-off starts over/);
   decide(dir, id, "retry", { by: "alice" });
   applyDecision(engine, readDecision(dir, id), { authorized: true });
-  assert.deepEqual([readMerge(dir, 30).attempts, readMerge(dir, 30).until], [0, null]);
-  assert.deepEqual(readStalls(dir), []);
+  assert.deepEqual([readMerge(filesState(dir), 30).attempts, readMerge(filesState(dir), 30).until], [0, null]);
+  assert.deepEqual(readStalls(filesState(dir)), []);
   // A stall whose PR closed is cleared, and its open decision dismissed.
   await mergeStep(engine, snapOf([prOf()]));
   for (let i = 1; i < MERGE_ATTEMPTS; i++) {
@@ -312,7 +313,7 @@ test("merge step: past MERGE_ATTEMPTS the merge stalls with a stalled decision; 
   }
   const [again] = openStallDecisions(engine, snapOf([prOf()]));
   openStallDecisions(engine, snapOf([]));
-  assert.deepEqual(readStalls(dir), []);
+  assert.deepEqual(readStalls(filesState(dir)), []);
   assert.equal(readDecision(dir, again).status, "dismissed");
 });
 
@@ -370,7 +371,7 @@ test("merge gate: another PR (even a draft) naming the issue never lifts the ver
 test("apm-flow merge without an agent backend leaves the binding for the engine host to retire", async (t) => {
   const gh = fakeGh();
   const { dir, engine, archived } = engineFor(t, gh, { backends: {} });
-  impl.bindAgent(dir, 12, { agent: { kind: "paseo", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
+  impl.bindAgent(filesState(dir), 12, { agent: { kind: "paseo", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
   const read = {
     json: (...args) => (args[0] === "pr"
       ? { number: 30, state: "OPEN", isDraft: false, headRefName: "agent/issue-12", headRefOid: H, baseRefName: "main", isCrossRepository: false, author: { login: "bot" }, labels: [], commits: [{ committedDate: "2026-12-06T09:00:00Z" }], statusCheckRollup: green }
@@ -382,7 +383,7 @@ test("apm-flow merge without an agent backend leaves the binding for the engine 
   const o = await mergeNow(engine, 30, { gh, read });
   assert.equal(o.state, "merged");
   assert.deepEqual(archived, []);
-  assert.ok(impl.readBinding(dir, 12), "the binding stays until the closed-work sweep archives its session");
+  assert.ok(impl.readBinding(filesState(dir), 12), "the binding stays until the closed-work sweep archives its session");
   assert.match(o.leftovers.join("\n"), /left for the engine host/);
 });
 
@@ -402,16 +403,16 @@ test("apm-flow merge: a cancelled check is red, not pending forever", async (t) 
 
 test("ci-fix: a red head with no listed red check still sends the implementer a ci-fix", (t) => {
   const { dir, engine } = engineFor(t, fakeGh());
-  impl.bindAgent(dir, 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
+  impl.bindAgent(filesState(dir), 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
   const out = ciRedEvents(engine, snapOf([prOf({ statusCheckRollup: green, checkState: "FAILURE" })]));
   assert.equal(out.length, 1);
-  const [ev] = impl.readBinding(dir, 12).inbox;
+  const [ev] = impl.readBinding(filesState(dir), 12).inbox;
   assert.equal(ev.kind, "ci-fix");
   assert.match(ev.text, /a check GitHub reports failed/);
   // A cancelled check is named.
-  impl.dropStale(dir, 12, [ev.key], engine.now());
+  impl.dropStale(filesState(dir), 12, [ev.key], engine.now());
   ciRedEvents(engine, snapOf([prOf({ statusCheckRollup: [{ __typename: "CheckRun", name: "e2e", status: "COMPLETED", conclusion: "CANCELLED", databaseId: 7 }] })]));
-  assert.match(impl.readBinding(dir, 12).inbox.at(-1).text, /\(e2e\)/);
+  assert.match(impl.readBinding(filesState(dir), 12).inbox.at(-1).text, /\(e2e\)/);
 });
 
 test("heads seen: a head keeps the time the engine first saw it until it changes", () => {
@@ -659,33 +660,33 @@ test("merge queue: an implementer turn, a running verifier, a back-off and a ref
   assert.deepEqual([entry.stage, entry.needsYou], ["refused", true]);
   // The bound implementer in a turn holds the merge.
   const w = engineFor(t, fakeGh());
-  impl.bindAgent(w.dir, 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", w.engine.now());
-  impl.postEvent(w.dir, 12, { key: "k", kind: "ci-fix", source: "engine", text: "t" }, w.engine.now());
+  impl.bindAgent(filesState(w.dir), 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", w.engine.now());
+  impl.postEvent(filesState(w.dir), 12, { key: "k", kind: "ci-fix", source: "engine", text: "t" }, w.engine.now());
   const hold = judge(w.engine, snap).prs[0];
   assert.deepEqual([hold.stage, hold.clears], ["waiting", HOLDS["implementer-inbox"].clears]);
   // A conflicting PR (no CI) says so, and whether the sync-main went out. An unapproved one with nothing before it too.
   const c = engineFor(t, fakeGh());
   const conflicting = judge(c.engine, snapOf([prOf({ reviewItems: [], mergeable: "CONFLICTING" })])).prs[0];
   assert.deepEqual([conflicting.stage, conflicting.why, conflicting.clears], ["waiting", "conflicting", HOLDS.conflicting.clears]);
-  impl.bindAgent(c.dir, 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", c.engine.now());
-  impl.postEvent(c.dir, 12, { key: "sync-main:conflict:" + H + ":x", kind: "sync-main", head: H, source: "engine", pr: 30, text: "t" }, c.engine.now());
+  impl.bindAgent(filesState(c.dir), 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", c.engine.now());
+  impl.postEvent(filesState(c.dir), 12, { key: "sync-main:conflict:" + H + ":x", kind: "sync-main", head: H, source: "engine", pr: 30, text: "t" }, c.engine.now());
   assert.equal(judge(c.engine, snapOf([prOf({ mergeable: "CONFLICTING" })])).prs[0].why, "conflicting: sync-main sent");
   // A hold only the maintainer clears keeps its own entry, and so does a stalled implementer.
   const blockedConflict = judge(c.engine, snapOf([prOf({ mergeable: "CONFLICTING", labels: [{ name: "Blocked" }, { name: "PendingReview" }] })])).prs[0];
   assert.deepEqual([blockedConflict.needsYou, blockedConflict.why], [true, "Blocked"]);
-  impl.stallBinding(c.dir, 12, "needs a decision", c.engine.now());
+  impl.stallBinding(filesState(c.dir), 12, "needs a decision", c.engine.now());
   assert.notEqual(judge(c.engine, snapOf([prOf({ mergeable: "CONFLICTING" })])).prs[0].why, "conflicting: sync-main sent");
   // This tick's merge shows as merging; the record and the merged tail are files.
   assert.equal(judge(engine, snap, { outcomes: [{ pr: 30, state: "merged" }] }).prs[0].stage, "merging");
   recordMergeQueue(engine, snap);
-  assert.equal(readMergeQueue(dir).prs.length, 1);
-  assert.equal(readMergeQueue(fs.mkdtempSync(path.join(os.tmpdir(), "apm-mq-"))), null);
+  assert.equal(readMergeQueue(filesState(dir)).prs.length, 1);
+  assert.equal(readMergeQueue(filesState(fs.mkdtempSync(path.join(os.tmpdir(), "apm-mq-")))), null);
   const now = engine.now();
   appendEvent(dir, { kind: "merged", pr: 29, issue: 11, sha: "c".repeat(40) }, now - 20 * 60_000);
   appendEvent(dir, { kind: "merged", pr: 28, issue: 10, sha: "d".repeat(40) }, now - 60_000);
   advance(0);
-  assert.deepEqual(recentMerges(dir, now).map((m) => m.pr), [28]);
-  assert.match(formatMergeQueue({ ...readMergeQueue(dir), merged: recentMerges(dir, now) }, now), /Merge queue \(snapshot .*\):\n {2}PR #30 {2}backing-off|Merged \(15 min\):\n {2}PR #28/);
+  assert.deepEqual(recentMerges(filesState(dir), now).map((m) => m.pr), [28]);
+  assert.match(formatMergeQueue({ ...readMergeQueue(filesState(dir)), merged: recentMerges(filesState(dir), now) }, now), /Merge queue \(snapshot .*\):\n {2}PR #30 {2}backing-off|Merged \(15 min\):\n {2}PR #28/);
 });
 
 test("merge queue: a PR with partial snapshot comments whose items were not read is unknown, not next (#409 review)", (t) => {
@@ -764,8 +765,8 @@ test("merge queue: an unapproved PR waits on the first hold someone else clears;
   fs.mkdirSync(path.join(dir, "reviews"), { recursive: true });
   fs.writeFileSync(path.join(dir, "reviews", "pr-30.json"), JSON.stringify({ v: 1, pr: 30, planned: 1, sent: false, h0: H, slots: [{ i: 0, status: "running" }] }));
   assert.equal(entry({ comments: [report("fail")], statusCheckRollup: red }).clears, HOLDS.reviewers.clears);
-  impl.bindAgent(dir, 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
-  impl.postEvent(dir, 12, { key: "k", kind: "ci-fix", source: "engine", text: "t" }, engine.now());
+  impl.bindAgent(filesState(dir), 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
+  impl.postEvent(filesState(dir), 12, { key: "k", kind: "ci-fix", source: "engine", text: "t" }, engine.now());
   assert.equal(entry({ comments: [report("fail")] }).clears, HOLDS["implementer-inbox"].clears);
   // The verifier's question to the maintainer comes before every hold that is not theirs.
   const asked = entry({ comments: [report("needs-user")] });
@@ -801,8 +802,8 @@ test("merge queue (#544): only approved, green, mergeable PRs are in prs; every 
 
 test("merge queue (#544): a pause or a runtime hold does not queue a PR the implementer or a verifier still owes", (t) => {
   const w = engineFor(t, fakeGh());
-  impl.bindAgent(w.dir, 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", w.engine.now());
-  impl.postEvent(w.dir, 12, { key: "k", kind: "ci-fix", source: "engine", text: "t" }, w.engine.now());
+  impl.bindAgent(filesState(w.dir), 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", w.engine.now());
+  impl.postEvent(filesState(w.dir), 12, { key: "k", kind: "ci-fix", source: "engine", text: "t" }, w.engine.now());
   const q = mergeQueue(w.engine, snapOf([prOf()]), { paused: "GitHub rate limited until X" });
   assert.deepEqual([q.prs.length, q.holds[0].stage, q.holds[0].code], [0, "waiting", "implementer-inbox"]);
 });
@@ -939,7 +940,7 @@ test("merge queue: an outside PR is marked, a refusal names the cause and who ac
   const [o] = await mergeStep(engine, snapOf([a], issues518));
   assert.deepEqual([o.state, o.routed], ["refused", "blocked"]);
   assert.match(g.comments[0][1], /outside APM[\s\S]*nobody updates it for you/);
-  assert.deepEqual(impl.listBindings(dir), []);
+  assert.deepEqual(impl.listBindings(filesState(dir)), []);
   assert.deepEqual(readEvents(dir, { kind: "sync-main" }), []);
   const refused = judge(engine, snapOf([a], issues518)).prs[0];
   assert.deepEqual([refused.stage, refused.needsYou], ["refused", true]);
@@ -982,7 +983,7 @@ test("freshness (#624): an approved green head that is behind main is not merged
   assert.equal(o.state, "syncing");
   assert.ok(gh.calls.includes(`api -X PUT repos/{owner}/{repo}/pulls/30/update-branch -f expected_head_sha=${H}`), gh.calls.join("\n"));
   assert.ok(!gh.calls.some((c) => c.startsWith("pr merge")));
-  const rec = readMerge(dir, 30);
+  const rec = readMerge(filesState(dir), 30);
   assert.deepEqual([rec.state, rec.from, rec.approval.by, rec.verdict], ["syncing", H, "alice", "pass"]);
   assert.equal(readEvents(dir, { kind: "merge.synced" }).length, 1);
   // Asked, not yet acted on: the next tick waits without asking again.
@@ -1008,7 +1009,7 @@ test("freshness (#624): GitHub's verified merge of the approved head with main k
   const pending = syncedPr({ statusCheckRollup: [{ name: "test", status: "QUEUED", conclusion: null }] });
   const [w] = await mergeStep(engine, snapOf([pending]));
   assert.deepEqual([w.state, w.why], ["waiting", "checks pending"]);
-  assert.equal(readMerge(dir, 30).syncedHead, Y);
+  assert.equal(readMerge(filesState(dir), 30).syncedHead, Y);
   // The queue keeps the approval on the new head; no verifier job is made for it.
   assert.equal(mergeQueue(engine, snapOf([syncedPr()])).prs[0].approvedHead, Y);
   assert.deepEqual(pendingReviewJobs(engine, snapOf([syncedPr()]), []), []);
@@ -1016,7 +1017,7 @@ test("freshness (#624): GitHub's verified merge of the approved head with main k
   assert.equal(m.state, "merged");
   assert.equal(m.approvedBy, "alice");
   assert.ok(gh.calls.includes(`pr merge 30 --squash --match-head-commit ${Y}`));
-  assert.equal(readMerge(dir, 30), null);
+  assert.equal(readMerge(filesState(dir), 30), null);
 });
 
 test("freshness (#624): a carried approval still yields to the maintainer's words, a verifier fail and red CI on the synced head", async (t) => {
@@ -1045,7 +1046,7 @@ test("freshness (#624): a new head that is not GitHub's clean merge of the appro
     await mergeStep(engine, snapOf([prOf()]));
     const pr = prOf({ headRefOid: Y, reviewItems: [approve(H)], comments: [report("pass", H)] });
     assert.deepEqual(await mergeStep(engine, snapOf([pr])), [], name);
-    assert.equal(readMerge(dir, 30), null, name);
+    assert.equal(readMerge(filesState(dir), 30), null, name);
     assert.ok(!gh.calls.some((c) => c.startsWith("pr merge")), name);
     assert.equal(mergeGate(pr, { config, snap: snapOf([pr]), items: pr.comments }).code, "no-approval", name);
   }
@@ -1055,10 +1056,10 @@ test("freshness (#624): a conflict refusal from update-branch takes the merge's 
   const raw = "Merge conflict between base and head (HTTP 422)";
   const gh = syncGh({ updateFails: raw });
   const { dir, engine } = engineFor(t, gh);
-  impl.bindAgent(dir, 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
+  impl.bindAgent(filesState(dir), 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
   const [o] = await mergeStep(engine, snapOf([prOf()]));
   assert.deepEqual([o.state, o.routed], ["refused", "sync-main"]);
-  assert.ok(impl.readBinding(dir, 12).inbox[0].text.includes(raw));
+  assert.ok(impl.readBinding(filesState(dir), 12).inbox[0].text.includes(raw));
   assert.ok(!gh.calls.some((c) => c.startsWith("pr merge")));
   const gh2 = syncGh({ updateFails: raw });
   const e2 = engineFor(t, gh2);
@@ -1080,7 +1081,7 @@ test("freshness (#624): apm-flow merge applies the same check and answers not-re
   const out = await mergeNow(engine, 30, { gh, read });
   assert.equal(out.state, "not-ready");
   assert.match(out.why, /^syncing/);
-  assert.equal(readMerge(dir, 30).state, "syncing");
+  assert.equal(readMerge(filesState(dir), 30).state, "syncing");
   assert.ok(!gh.calls.some((c) => c.startsWith("pr merge")));
 });
 
@@ -1096,8 +1097,8 @@ test("freshness: a sync GitHub never acts on does not block the PRs after it, an
     advance(11 * 60_000);
     await mergeStep(engine, snapOf([prOf()]));
   }
-  assert.equal(readMerge(dir, 30).requests, 3);
-  assert.deepEqual(readStalls(dir).map((x) => [x.key, x.kind]), [["merge:30", "merge"]]);
+  assert.equal(readMerge(filesState(dir), 30).requests, 3);
+  assert.deepEqual(readStalls(filesState(dir)).map((x) => [x.key, x.kind]), [["merge:30", "merge"]]);
 });
 
 test("freshness: a synced head keeps its carried approval through a failed or unanswered second sync", async (t) => {
@@ -1110,14 +1111,14 @@ test("freshness: a synced head keeps its carried approval through a failed or un
   // Main moved again: the second sync fails with a transient error. The pin stays, and the merge backs off.
   fails = "HTTP 502: Bad Gateway";
   await mergeStep(engine, snapOf([onY()]));
-  assert.deepEqual([readMerge(dir, 30).head, readMerge(dir, 30).syncedHead, readMerge(dir, 30).state], [Y, Y, "waiting"]);
-  assert.equal(mergeGate(onY(), { config, snap: snapOf([onY()]), items: onY().comments, sync: readMerge(dir, 30) }).ok, true);
+  assert.deepEqual([readMerge(filesState(dir), 30).head, readMerge(filesState(dir), 30).syncedHead, readMerge(filesState(dir), 30).state], [Y, Y, "waiting"]);
+  assert.equal(mergeGate(onY(), { config, snap: snapOf([onY()]), items: onY().comments, sync: readMerge(filesState(dir), 30) }).ok, true);
   // A conflict refusal is recorded on Y, so it is not tried again and the queue says refused.
   advance(5 * 60_000);
   fails = "Merge conflict (HTTP 422)";
   await mergeStep(engine, snapOf([onY()]));
-  assert.equal(readMerge(dir, 30).state, "refused");
-  assert.equal(readMerge(dir, 30).head, Y);
+  assert.equal(readMerge(filesState(dir), 30).state, "refused");
+  assert.equal(readMerge(filesState(dir), 30).head, Y);
   const puts = gh.calls.filter((c) => c.includes("update-branch")).length;
   await mergeStep(engine, snapOf([onY()]));
   assert.equal(gh.calls.filter((c) => c.includes("update-branch")).length, puts);
@@ -1125,18 +1126,19 @@ test("freshness: a synced head keeps its carried approval through a failed or un
   // The request succeeds but GitHub never makes Y2: the pin holds while it is awaited and after it times out, and it is asked again.
   fails = null;
   engine.dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-merge-"));
+  engine.state = filesState(engine.dir);
   t.after(() => fs.rmSync(engine.dir, { recursive: true, force: true }));
   const gh2 = syncGh({ behind: (head) => (head === Y ? 1 : head === H ? 2 : 0), commits: { [Y]: webflow() } });
   engine.mergeGh = gh2;
   await mergeStep(engine, snapOf([prOf()]));
   await mergeStep(engine, snapOf([onY()]));
   await mergeStep(engine, snapOf([onY()]));
-  assert.equal(readMerge(engine.dir, 30).awaiting, true);
+  assert.equal(readMerge(engine.state, 30).awaiting, true);
   assert.equal(mergeQueue(engine, snapOf([onY()])).holds[0].code, "syncing", "awaiting: the approval still shows on the head");
   advance(11 * 60_000);
   await mergeStep(engine, snapOf([onY()]));
   assert.equal(gh2.calls.filter((c) => c.includes("update-branch")).length, 3, "asked again with the same approval");
-  assert.equal(readMerge(engine.dir, 30).syncedHead, Y);
+  assert.equal(readMerge(engine.state, 30).syncedHead, Y);
 });
 
 test("freshness: no verifier is started for GitHub's head before the merge step confirms it; an unreadable compare never merges", async (t) => {
@@ -1145,8 +1147,8 @@ test("freshness: no verifier is started for GitHub's head before the merge step 
   await mergeStep(engine, snapOf([prOf()]));
   const onY = prOf({ headRefOid: Y, reviewItems: [approve(H)], comments: [report("pass", H)] });
   assert.deepEqual(pendingReviewJobs({ ...engine, gh: null }, snapOf([onY]), []), [], "not confirmed yet: a pause or a rate limit skipped the merge step");
-  assert.equal(readMerge(dir, 30).awaiting, true);
-  assert.deepEqual(pendingReviewJobs({ config, gh: null, merges: readMerges(dir) }, snapOf([onY]), []), [], "the panel passes the records, not a state directory");
+  assert.equal(readMerge(filesState(dir), 30).awaiting, true);
+  assert.deepEqual(pendingReviewJobs({ config, gh: null, merges: readMerges(filesState(dir)) }, snapOf([onY]), []), [], "the panel passes the records, not a state directory");
   const blind = syncGh({ noCompare: true });
   const e2 = engineFor(t, blind);
   const [w] = await mergeStep(e2.engine, snapOf([prOf()]));

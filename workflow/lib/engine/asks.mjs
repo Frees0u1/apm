@@ -88,7 +88,7 @@ export function settleAsks(engine, run, res, now = engine.now()) {
 // When the asking turn started: the reference of the reply wake-up (stall-lift.mjs). A reply after it has already
 // woken the worker, even when it is older than the card (the card opens when the engine routes the report).
 const askedAt = (engine, d) => {
-  const b = d.ref?.issue ? readBinding(engine.dir, d.ref.issue) : null;
+  const b = d.ref?.issue ? readBinding(engine.state, d.ref.issue) : null;
   const turn = [...(b?.history ?? [])].reverse().find((h) => h.what === "turn" && h.run === d.run);
   return turn?.at ?? (d.run ? readRun(engine.dir, d.run)?.times?.started : null) ?? d.at;
 };
@@ -166,7 +166,7 @@ export async function askStep(engine, snap) {
       }
       if (o.id === DROP) {
         if (!done.has("drop")) {
-          requestDrop(engine.dir, { issue: ctx.role === "verifier" ? null : issue, pr, by: d.answer.by || "maintainer", decision: d.id, reason: d.answer.note || d.question }, now);
+          requestDrop(engine.state, { issue: ctx.role === "verifier" ? null : issue, pr, by: d.answer.by || "maintainer", decision: d.id, reason: d.answer.note || d.question }, now);
           markStep(engine.dir, d.id, "drop", now);
         }
         markApplied(engine.dir, d.id, DROP, now);
@@ -174,7 +174,7 @@ export async function askStep(engine, snap) {
       }
       if ((o.id === RETRY || o.id === REPLY) && ctx.role === "merge" && !done.has("retry")) {
         // The refused record of this head goes: the next tick tries the merge again (a head that moved already cleared it).
-        editMerge(engine.dir, pr, (r) => (r?.state === "refused" && r.head === ctx.head ? null : r));
+        editMerge(engine.state, pr, (r) => (r?.state === "refused" && r.head === ctx.head ? null : r));
         markStep(engine.dir, d.id, "retry", now);
       }
       if (!done.has("unblock")) {
@@ -188,14 +188,14 @@ export async function askStep(engine, snap) {
         }
         markStep(engine.dir, d.id, "unblock", now);
       }
-      if (o.subscribe && ctx.role === "implementer" && readBinding(engine.dir, issue)) {
+      if (o.subscribe && ctx.role === "implementer" && readBinding(engine.state, issue)) {
         // The option names a wait: register it instead of waking the implementer (a maintainer event would clear it at
         // once). waitStep resumes the implementer when the signal holds. The wait's history entry names the decision, so
         // a retry after a crash between setWait and the mark does not register it again (the first may even have
         // resumed already); the wake step is marked with it, so the implementer is never woken on top of the wait.
         if (!done.has("subscribe")) {
-          if (!readBinding(engine.dir, issue)?.history?.some((h) => h.what === "wait" && h.decision === d.id)) {
-            setWait(engine.dir, issue, { signal: o.subscribe.signal, target: o.subscribe.target, by: "maintainer", decision: d.id, why: `decision ${d.id}: ${o.label}${d.answer.note ? `; note: ${d.answer.note}` : ""}` }, now);
+          if (!readBinding(engine.state, issue)?.history?.some((h) => h.what === "wait" && h.decision === d.id)) {
+            setWait(engine.state, issue, { signal: o.subscribe.signal, target: o.subscribe.target, by: "maintainer", decision: d.id, why: `decision ${d.id}: ${o.label}${d.answer.note ? `; note: ${d.answer.note}` : ""}` }, now);
           }
           markStep(engine.dir, d.id, "subscribe", now);
           markStep(engine.dir, d.id, "wake", now);
@@ -203,8 +203,8 @@ export async function askStep(engine, snap) {
       } else if (!done.has("wake")) {
         // Queued here, not returned: the job is on disk before the step is marked done (the queue keys it, so fill adds none twice).
         if (ctx.role === "verifier") enqueueJobs(engine.dir, [{ role: "verifier", issue, pr, cause: `decision:${d.id}` }], now);
-        else if (ctx.role === "merge") { /* the answer is on the PR; nothing is woken */ } else if (readBinding(engine.dir, issue)) {
-          postEvent(engine.dir, issue, { key: `decision:${d.id}`, kind: pr ? "revise" : "implement", source: "maintainer", pr, text: answerText(d, o) }, now);
+        else if (ctx.role === "merge") { /* the answer is on the PR; nothing is woken */ } else if (readBinding(engine.state, issue)) {
+          postEvent(engine.state, issue, { key: `decision:${d.id}`, kind: pr ? "revise" : "implement", source: "maintainer", pr, text: answerText(d, o) }, now);
         } else if (ctx.role === "planner") jobs.push({ role: "planner", issue, phase: "plan", cause: `decision:${d.id}` });
         markStep(engine.dir, d.id, "wake", now);
       }

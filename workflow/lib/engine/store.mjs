@@ -34,10 +34,11 @@ export const readQueue = (dir) => readJson(path.join(dir, QUEUE), { v: 1, jobs: 
 
 // Why a queued job has not started: { reasons, selfClearing } as admit() refused it on the last tick, or null when no
 // such job waits or none was refused yet. slot narrows a reviewer to its slot.
-export function queuedRefusal(dir, { role, pr, slot = null }) {
-  const entry = readQueue(dir).find((e) => e.job?.role === role && e.job?.pr === pr && (slot == null || e.job?.review?.slot === slot));
+export function queuedRefusalIn(jobs, { role, pr, slot = null }) {
+  const entry = jobs.find((e) => e.job?.role === role && e.job?.pr === pr && (slot == null || e.job?.review?.slot === slot));
   return entry?.reasons?.length ? { reasons: entry.reasons, selfClearing: Boolean(entry.selfClearing) } : null;
 }
+export const queuedRefusal = (dir, query) => queuedRefusalIn(readQueue(dir), query);
 
 // The words for a queued verifier's refusal, or null: `verifier not started: <admit's reasons>[; resumes by itself]`.
 export function verifierRefusalText(dir, pr) {

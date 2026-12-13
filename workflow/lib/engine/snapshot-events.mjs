@@ -25,7 +25,7 @@ const stillRedAfterTurn = (b, snap) => {
 export function ciRedEvents(engine, snap) {
   if (!snap || engine.dryRun) return [];
   const out = [];
-  for (const b of listBindings(engine.dir)) {
+  for (const b of listBindings(engine.state)) {
     const pr = prOfBinding(engine, snap, b);
     if (!pr?.headRefOid || ciState(pr) !== "red") continue;
     // GitHub's rollup may say FAILURE while no listed check is red (a failing check beyond the snapshot's page): the
@@ -40,19 +40,19 @@ export function ciRedEvents(engine, snap) {
     if (sub?.signal === "main-green" && sub.by === "engine") {
       // While main stays red the PR may have failed on its own since: that ends the park, and its ci-fix goes out.
       if (snap.main?.ci !== "red" || inherited) continue;
-      clearWait(engine.dir, b.issue, "engine", engine.now());
+      clearWait(engine.state, b.issue, "engine", engine.now());
     } else if (sub?.signal === "main-green") continue;
     // A resume (wait:<issue>:…) still queued or in the running turn already tells the implementer to merge main and
     // fix what is red: a ci-fix beside it would spend the CI-fix budget on the same failure.
     const resumeKey = `wait:${b.issue}:`;
     if ([...(b.inbox || []), ...(b.turn?.events || [])].some((e) => String(e.key).startsWith(resumeKey))) continue;
     if (inherited && !b.turn && !b.stall && !b.paused && !b.wait && !b.inbox.length) {
-      setWait(engine.dir, b.issue, { on: "main-green", by: "engine", why: `CI is red only on checks main also fails (${listed.join(", ")})` }, engine.now());
+      setWait(engine.state, b.issue, { on: "main-green", by: "engine", why: `CI is red only on checks main also fails (${listed.join(", ")})` }, engine.now());
       out.push({ issue: b.issue, pr: pr.number, head: pr.headRefOid, failed, parked: true });
       continue;
     }
     const key = `ci-fix:${pr.headRefOid}:${listed.length ? redChecks(pr).map(failureId).sort().join(",") : `rollup-${String(pr.checkState ?? "red").toLowerCase()}`}`;
-    const { added } = postEvent(engine.dir, b.issue, {
+    const { added } = postEvent(engine.state, b.issue, {
       key, kind: "ci-fix", head: pr.headRefOid, source: "ci", pr: pr.number,
       text: `CI failed on head ${pr.headRefOid.slice(0, 12)} (${failed.join(", ")}): read the failing logs (gh pr checks ${pr.number}, gh run view <id> --log-failed) and fix them; a cancelled or stale check is re-run (gh run rerun <id>).`,
     }, engine.now());
@@ -61,7 +61,7 @@ export function ciRedEvents(engine, snap) {
     // taken after the turn ended): the head stays red with nobody on it, a stall (unless the session asked the
     // maintainer something, or a turn is already waiting, such as the maintainer's reply that lifted this stall).
     else if (!b.turn && !b.stall && !b.paused && !b.wait && !b.inbox.length && (b.seen || []).includes(key) && stillRedAfterTurn(b, snap)) {
-      stallBinding(engine.dir, b.issue, `CI is still red on head ${pr.headRefOid.slice(0, 12)} (${failed.join(", ")}) after a ci-fix turn`, engine.now());
+      stallBinding(engine.state, b.issue, `CI is still red on head ${pr.headRefOid.slice(0, 12)} (${failed.join(", ")}) after a ci-fix turn`, engine.now());
       out.push({ issue: b.issue, pr: pr.number, head: pr.headRefOid, failed, stalled: true });
     }
   }
@@ -76,7 +76,7 @@ export function conflictEvents(engine, snap) {
   if (!snap || engine.dryRun) return [];
   const base = snap.defaultBranch || "the default branch";
   const out = [];
-  for (const b of listBindings(engine.dir)) {
+  for (const b of listBindings(engine.state)) {
     if (b.turn || b.stall) continue;
     const pr = prOfBinding(engine, snap, b);
     if (!pr?.headRefOid || pr.isDraft || pr.mergeable !== "CONFLICTING" || hasManualLabel(pr)) continue;
@@ -84,7 +84,7 @@ export function conflictEvents(engine, snap) {
     // already sent this head's sync-main: nothing new to say.
     const end = [...(b.history || [])].reverse().find((h) => h.what === "turn.end");
     if ((end && Date.parse(end.at) >= Date.parse(snap.at)) || (b.seen || []).includes(`sync-main:${pr.headRefOid}`)) continue;
-    const { added } = postEvent(engine.dir, b.issue, {
+    const { added } = postEvent(engine.state, b.issue, {
       key: `sync-main:conflict:${pr.headRefOid}:${snap.defaultBranchOid ?? ""}`, kind: "sync-main", head: pr.headRefOid, source: "engine", pr: pr.number,
       text: `PR #${pr.number} conflicts with ${base} at head ${pr.headRefOid.slice(0, 12)}, so GitHub runs no CI on it. Bring the branch up to date with ${base} (merge it in and resolve the conflicts; never rebase or force-push), run the tests, push, and hand back awaiting-approval: the new head is verified and approved anew.`,
     }, engine.now());

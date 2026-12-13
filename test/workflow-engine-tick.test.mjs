@@ -26,6 +26,7 @@ import * as implementers from "../workflow/lib/engine/implementers.mjs";
 import { readStalls, recordStall } from "../workflow/lib/engine/stalls.mjs";
 import { planItem } from "./plan-helper.mjs";
 import { acquireLease, conflictEvents, engineStale, enqueueJobs, GONE_GRACE_MS, LEASE_MS, readHealth, readQueue, reask, reportMatches, tick, brokerPass } from "../workflow/lib/engine/tick.mjs";
+import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -47,7 +48,7 @@ function setup(t, { launcher = true, issues = [], prs = [] } = {}) {
   const snapshot = { v: 1, repo: "acme/widgets", at: new Date(clock).toISOString(), defaultBranch: "main", issues, prs };
   writeSnapshot(dir, snapshot);
   const engine = {
-    dir, config, repo: "acme/widgets", now, backends: { memory: mem },
+    dir, state: filesState(dir), config, repo: "acme/widgets", now, backends: { memory: mem },
     launcher: launcher ? { backend: "memory", build: (job, d, run) => (built.push({ job, d, run: run.run }), { prompt: `work on ${job.issue}`, cwd: "/tmp/wt", title: "Fix it" }) } : null,
     github: { refresh: () => ({ ...snapshot, at: new Date(clock).toISOString() }) },
   };
@@ -194,7 +195,7 @@ test("tick: capacity full means no ready signal; a freed slot announces the work
 test("tick: a dead implementer session stalls the issue; the maintainer's retry replaces it on the same model (A4, v3 section 5)", async (t) => {
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
   const first = (await tick(engine)).started[0].run;
-  assert.equal(implementers.readBinding(dir, 12).agent.agentId, mem.byRun(first).handle.agentId);
+  assert.equal(implementers.readBinding(filesState(dir), 12).agent.agentId, mem.byRun(first).handle.agentId);
   mem.remove(first);
   advance(30_000);
   const t2 = await tick(engine);
@@ -204,8 +205,8 @@ test("tick: a dead implementer session stalls the issue; the maintainer's retry 
   const waiting = t2.started.find((x) => x.job.role === "implementer");
   assert.equal(runs.readRun(dir, waiting.run).state, "cancelled");
   assert.equal(mem.agents.size, 1, "no new agent");
-  assert.match(implementers.readBinding(dir, 12).stall.reason, /cannot take the next turn/);
-  assert.equal(readStalls(dir)[0].sessionGone, true);
+  assert.match(implementers.readBinding(filesState(dir), 12).stall.reason, /cannot take the next turn/);
+  assert.equal(readStalls(filesState(dir))[0].sessionGone, true);
   assert.deepEqual(stalledDecisions(dir), [["stalled", "issue-12", "retry,fresh,hold,drop"]]);
   const [d] = decisions.openDecisions(dir);
   assert.equal(d.options.find((o) => o.id === "retry").maintainerOnly, true);
@@ -217,7 +218,7 @@ test("tick: a dead implementer session stalls the issue; the maintainer's retry 
   assert.equal(second.provider, "claude");
   assert.equal(second.state, "running");
   assert.ok(readEvents(dir, { run: second.run }).some((e) => e.kind === "run.handoff" && e.context === "github"));
-  const b = implementers.readBinding(dir, 12);
+  const b = implementers.readBinding(filesState(dir), 12);
   assert.equal(b.agent.agentId, mem.byRun(second.run).handle.agentId);
   assert.equal(b.turn.run, second.run);
   assert.ok(b.turn.events.some((e) => e.key === `start:${first}`), "the lost turn's events are sent again");
@@ -245,7 +246,7 @@ test("tick: a worker that ends without a report is re-asked twice, then no_repor
   assert.match(r.note, /^stalled: decision d-\d+$/);
   // An implementer without a report never gets a new agent or a decision: its issue stalls, its session stays bound.
   assert.equal(r.routed.next, "stall");
-  const b = implementers.readBinding(dir, 12);
+  const b = implementers.readBinding(filesState(dir), 12);
   assert.match(b.stall.reason, /no report from the implementer session after 2 re-asks/);
   // What the turns left behind, to tell a provider failure from a task failure: how long each ran, the last message.
   assert.deepEqual(r.delivery.evidence.map((e) => e.text), ["I am done, no block here.", "I am done, no block here.", "Still nothing."]);
@@ -373,7 +374,7 @@ test("tick: an implementer launch whose create() throws is retried on the same t
   assert.equal((await tick(engine)).started.length, 1);
   advance(30_000);
   assert.equal((await tick(engine)).started.length, 0);
-  assert.match(implementers.readBinding(dir, 12).stall.reason, /could not be recovered 3 times in a row \(failed to start \(start failed: boom\)\)/);
+  assert.match(implementers.readBinding(filesState(dir), 12).stall.reason, /could not be recovered 3 times in a row \(failed to start \(start failed: boom\)\)/);
   assert.deepEqual(stalledDecisions(dir), [["stalled", "issue-12", "retry,hold,drop"]]);
   assert.deepEqual(attentionRuns(runs.listRuns(dir)), []);
 });
@@ -526,8 +527,8 @@ test("tick: a Working issue without a run takes no slot; it is adopted as a lost
   advance(30_000);
   await tick(engine);
   assert.equal(decisions.readDecision(dir, open[0].id).status, "applied");
-  assert.deepEqual(readStalls(dir), []);
-  assert.equal(implementers.readBinding(dir, 88).inbox[0].key, `decision:${open[0].id}`);
+  assert.deepEqual(readStalls(filesState(dir)), []);
+  assert.equal(implementers.readBinding(filesState(dir), 88).inbox[0].key, `decision:${open[0].id}`);
 });
 
 test("closed work: a live verifier on a merged PR is stopped after the grace, releasing its workspace (live acceptance)", async () => {
@@ -537,7 +538,7 @@ test("closed work: a live verifier on a merged PR is stopped after the grace, re
   const archived = [];
   const archivedWorkspaces = [];
   const engine = {
-    dir,
+    dir, state: filesState(dir),
     repo: "acme/widgets",
     config,
     now: () => clock,
@@ -577,7 +578,7 @@ test("closed work: GitHub saying closed stops a run and retires a binding at onc
   const answers = new Map();
   const asked = [];
   const engine = {
-    dir, repo: "acme/widgets", config, now: () => clock,
+    dir, state: filesState(dir), repo: "acme/widgets", config, now: () => clock,
     gh: { json: (...args) => { const n = Number(args[1].split("/").at(-1)); asked.push(n); const a = answers.get(n); if (a instanceof Error) throw a; return a && { number: n, repository_url: "https://api.github.com/repos/Acme/Widgets", ...a }; } },
   };
   const mk = (pr) => {
@@ -649,7 +650,7 @@ test("tick: drain (graceful off) lets live implementer and verifier finish and r
   // Routed work is preserved for when the engine resumes: the verifier in the queue, the revise in issue 11's inbox.
   const qRoles = readQueue(dir).map((q) => `${q.job.role}:${q.job.pr}`).sort();
   assert.deepEqual(qRoles, ["verifier:51"]);
-  assert.deepEqual(implementers.readBinding(dir, 11).inbox.map((e) => [e.kind, e.source, e.head]), [["revise", "verifier", "a".repeat(40)]]);
+  assert.deepEqual(implementers.readBinding(filesState(dir), 11).inbox.map((e) => [e.kind, e.source, e.head]), [["revise", "verifier", "a".repeat(40)]]);
   // Engine signal notifies the overseer.
   assert.ok(signals.pendingSignals(dir).some((s) => s.key === `engine:pause:${p.entry.id}` && /never resume without the maintainer/.test(s.text)));
 });
@@ -702,7 +703,7 @@ test("tick: a verifier fail on a PR outside the branch scheme is never turned in
   const t2 = await tick(engine);
   assert.deepEqual(t2.errors, []);
   assert.deepEqual(readQueue(dir).filter((q) => q.job.role === "implementer"), []);
-  assert.deepEqual(implementers.listBindings(dir), []);
+  assert.deepEqual(implementers.listBindings(filesState(dir)), []);
 });
 
 test("tick: hard off stops and archives live implementer and verifier within one tick, and resume continues both (#199)", async (t) => {
@@ -763,7 +764,7 @@ test("tick: hard off stops and archives live implementer and verifier within one
   assert.equal(imp.job.turn.kind, "implement");
   const next = t3.started.find((s) => s.job.role === "implementer").run;
   assert.ok(readEvents(dir, { run: next }).some((e) => e.kind === "run.handoff" && e.context === "fork" && e.from === t1.started.find((s) => s.job.role === "implementer").run));
-  assert.equal(implementers.readBinding(dir, 10).agent.agentId, mem.byRun(next).handle.agentId);
+  assert.equal(implementers.readBinding(filesState(dir), 10).agent.agentId, mem.byRun(next).handle.agentId);
 });
 
 test("tick: hard-off stopped snapshots survive plain pause, expiry, and preserve hand-queued provider jobs (#199)", async (t) => {
@@ -1107,7 +1108,7 @@ test("a quota-suspended implementer resumes on its pinned model after a profile 
   assert.deepEqual(resumed.resumed, [{ run: originalRun, to: "running" }]);
   assert.deepEqual(decisions.openDecisions(dir), []);
   assert.equal(mem.agents.size, 1);
-  assert.equal(implementers.readBinding(dir, 12).provider, "agy:gemini");
+  assert.equal(implementers.readBinding(filesState(dir), 12).provider, "agy:gemini");
 });
 
 test("a quota-suspended implementer whose agent is gone hands its turn back and stalls; the maintainer's retry forks the conversation into a replacement", async (t) => {
@@ -1134,7 +1135,7 @@ test("a quota-suspended implementer whose agent is gone hands its turn back and 
   const agent = mem.byRun(next.run);
   assert.equal(agent.spec.attachments.length, 1, "the fork-context attachment rides along");
   assert.match(agent.spec.attachments[0].text, /Halfway through editing parser\.mjs/);
-  assert.equal(implementers.readBinding(dir, 12).agent.agentId, agent.handle.agentId);
+  assert.equal(implementers.readBinding(filesState(dir), 12).agent.agentId, agent.handle.agentId);
 });
 
 test("a failed snapshot skips a suspended verifier for one tick instead of opening a maintainer decision", async (t) => {
@@ -1212,7 +1213,7 @@ test("a quota wait is never a stall, however long; the maintainer's Hand off rep
   advance(4 * 3600_000);
   await tick(engine);
   assert.equal(runs.readRun(dir, verifier).state, "suspended");
-  assert.deepEqual(readStalls(dir), [], "hours of waiting are only a wait");
+  assert.deepEqual(readStalls(filesState(dir)), [], "hours of waiting are only a wait");
   assert.deepEqual(decisions.openDecisions(dir), []);
   await assert.rejects(handOffRun(engine, verifier, { by: "alice" }), (e) => e.code === "NO_TARGET", "no other provider in the profile");
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, providers: ["agy:gemini", "claude"] } };
@@ -1240,7 +1241,7 @@ test("Hand off moves an implementer waiting for quota to the chosen provider; th
   await assert.rejects(handOffRun(engine, run, { to: "codex", by: "alice" }), (e) => e.code === "NO_TARGET");
   await handOffRun(engine, run, { to: "claude", by: "alice" });
   assert.equal(runs.readRun(dir, run).state, "cancelled", "the waiting turn gives way");
-  assert.equal(implementers.readBinding(dir, 12).provider, "claude");
+  assert.equal(implementers.readBinding(filesState(dir), 12).provider, "claude");
   const t2 = await tick(engine);
   const next = t2.started.find((s) => s.job.role === "implementer");
   assert.ok(next, "the next turn goes to a session on the new provider");
@@ -1274,7 +1275,7 @@ test("a lost verifier stalls at once with what it left behind; the overseer may 
   await tick(engine);
   assert.equal(decisions.readDecision(dir, d.id).answer.applied.what, "hold");
   assert.deepEqual(engine.store.runtime({ kind: "hold" }).map((h) => h.pr), [55]);
-  assert.equal(readStalls(dir).length, 1, "a hold keeps the stall recorded");
+  assert.equal(readStalls(filesState(dir)).length, 1, "a hold keeps the stall recorded");
 });
 
 test("a suspended planner whose create was interrupted is recreated from its start intent, with no approval", async (t) => {
@@ -1794,13 +1795,13 @@ test("Slice 5: reconcileHistoricalQuotaRuns and reconcileQuotaBlockedIssues rest
   runs.transition(dir, r.run, "running", { backend: h }, engine.now());
   runs.transition(dir, r.run, "ended", { delivery: { backendError: "⚠ Individual quota reached. Please upgrade your subscription to increase your limits." } }, engine.now());
   runs.transition(dir, r.run, "no_report", { note: "no report" }, engine.now());
-  recordStall(dir, { key: "implementer:12", kind: "implementer", issue: 12, run: r.run, reason: "no report" }, engine.now());
+  recordStall(filesState(dir), { key: "implementer:12", kind: "implementer", issue: 12, run: r.run, reason: "no report" }, engine.now());
 
   advance(10_000);
   const t1 = await tick(engine);
   assert.deepEqual(t1.quotaReconciled, [{ run: r.run, pool: "agy:gemini" }]);
   assert.equal(runs.readRun(dir, r.run).state, "suspended");
-  assert.deepEqual(readStalls(dir), [], "a quota wait, not a stall");
+  assert.deepEqual(readStalls(filesState(dir)), [], "a quota wait, not a stall");
   assert.equal(decisions.openDecisions(dir).length, 0);
 
   // A published failed report whose one-line summary is the provider banner is what set Blocked. The restore reads
@@ -1989,9 +1990,9 @@ test("tick: under a dispatch-wide pause the merge queue still records, and says 
 test("tick: a CONFLICTING PR gets one sync-main per (PR head, default-branch head); a turn, a stall, a draft or a state other than CONFLICTING gets none (#478)", (t) => {
   const prOf = (extra = {}) => ({ ...bare(30, 12), mergeable: "CONFLICTING", ...extra });
   const { dir, engine } = setup(t, { issues: [issue(12, ["PendingReview"])], prs: [prOf()] });
-  implementers.bindAgent(dir, 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
+  implementers.bindAgent(filesState(dir), 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
   const snapOf = (prs, oid = "b".repeat(40)) => ({ v: 1, repo: "acme/widgets", at: new Date(engine.now()).toISOString(), defaultBranch: "main", defaultBranchOid: oid, issues: [], prs });
-  const inbox = () => implementers.readBinding(dir, 12).inbox.filter((e) => e.kind === "sync-main");
+  const inbox = () => implementers.readBinding(filesState(dir), 12).inbox.filter((e) => e.kind === "sync-main");
   assert.deepEqual(conflictEvents(engine, snapOf([prOf()])).map((e) => e.pr), [30]);
   assert.equal(inbox().length, 1);
   assert.equal(inbox()[0].head, "f".repeat(40));
@@ -2002,15 +2003,15 @@ test("tick: a CONFLICTING PR gets one sync-main per (PR head, default-branch hea
   // Nothing for MERGEABLE, UNKNOWN or a draft.
   for (const extra of [{ mergeable: "MERGEABLE" }, { mergeable: "UNKNOWN" }, { isDraft: true }]) assert.deepEqual(conflictEvents(engine, snapOf([prOf(extra)], "d".repeat(40))), []);
   // A snapshot older than the end of the last turn (the implementer may have synced since) sends nothing; neither does a head whose refused merge already sent its sync-main.
-  implementers.editBinding(dir, 12, (b) => ({ ...b, history: [...b.history, { at: new Date(engine.now() + 60_000).toISOString(), what: "turn.end", outcome: "awaiting-approval" }] }));
+  implementers.editBinding(filesState(dir), 12, (b) => ({ ...b, history: [...b.history, { at: new Date(engine.now() + 60_000).toISOString(), what: "turn.end", outcome: "awaiting-approval" }] }));
   assert.deepEqual(conflictEvents(engine, snapOf([prOf()], "9".repeat(40))), [], "stale snapshot");
-  implementers.editBinding(dir, 12, (b) => ({ ...b, history: [], seen: [...b.seen, `sync-main:${"f".repeat(40)}`] }));
+  implementers.editBinding(filesState(dir), 12, (b) => ({ ...b, history: [], seen: [...b.seen, `sync-main:${"f".repeat(40)}`] }));
   assert.deepEqual(conflictEvents(engine, snapOf([prOf()], "9".repeat(40))), [], "refused merge's key seen");
-  implementers.editBinding(dir, 12, (b) => ({ ...b, seen: [] }));
+  implementers.editBinding(filesState(dir), 12, (b) => ({ ...b, seen: [] }));
   // Nothing while the implementer is in a turn or stalled.
-  implementers.editBinding(dir, 12, (b) => ({ ...b, turn: { kind: "ci-fix", events: [] } }));
+  implementers.editBinding(filesState(dir), 12, (b) => ({ ...b, turn: { kind: "ci-fix", events: [] } }));
   assert.deepEqual(conflictEvents(engine, snapOf([prOf()], "e".repeat(40))), []);
-  implementers.editBinding(dir, 12, (b) => ({ ...b, turn: null, stall: { reason: "x", at: new Date(engine.now()).toISOString() } }));
+  implementers.editBinding(filesState(dir), 12, (b) => ({ ...b, turn: null, stall: { reason: "x", at: new Date(engine.now()).toISOString() } }));
   assert.deepEqual(conflictEvents(engine, snapOf([prOf()], "e".repeat(40))), []);
 });
 
@@ -2018,7 +2019,7 @@ test("tick: a CONFLICTING PR gets one sync-main per (PR head, default-branch hea
 const reviewable = (number, issueNo) => ({ ...bare(number, issueNo), labels: [{ name: "PendingReview" }] });
 const holdSetup = (t) => {
   const s = setup(t, { issues: [issue(12, ["PendingReview"])], prs: [reviewable(30, 12)] });
-  implementers.bindAgent(s.dir, 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", model: "opus", pr: 30 }, "test", s.engine.now());
+  implementers.bindAgent(filesState(s.dir), 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", model: "opus", pr: 30 }, "test", s.engine.now());
   return s;
 };
 const reviewerJob = { role: "reviewer", issue: 12, pr: 30, cause: "review:pr-30:0", attempt: 1, review: { focus: "x", paths: [], head: "f".repeat(40), slot: 0 } };
@@ -2027,16 +2028,16 @@ const syncEvent = { key: "sync-main:x", kind: "sync-main", head: "f".repeat(40),
 
 test("start hold: a sync-main event waiting for the implementer keeps the verifier and the reviewer queued; they start once its turn is over (#521)", async (t) => {
   const { dir, engine, advance } = holdSetup(t);
-  implementers.postEvent(dir, 12, syncEvent, engine.now());
+  implementers.postEvent(filesState(dir), 12, syncEvent, engine.now());
   // A stalled binding keeps its event waiting (no turn is sent), so the hold stays visible across the tick.
-  implementers.editBinding(dir, 12, (b) => ({ ...b, stall: { reason: "x", at: new Date(engine.now()).toISOString() } }));
+  implementers.editBinding(filesState(dir), 12, (b) => ({ ...b, stall: { reason: "x", at: new Date(engine.now()).toISOString() } }));
   enqueueJobs(dir, [{ role: "verifier", issue: 12, pr: 30, cause: "x" }, reviewerJob], engine.now());
   const t1 = await tick(engine);
   assert.deepEqual(t1.errors, []);
   assert.deepEqual(runs.listRuns(dir).filter((r) => ["verifier", "reviewer"].includes(r.role)), [], "no verifier or reviewer starts beside the implementer's waiting event");
   assert.equal(readQueue(dir).length, 2);
   assert.ok(readQueue(dir).every((q) => /implementer of #12/.test(q.reasons?.[0] ?? "")), "each job keeps its hold reason");
-  implementers.editBinding(dir, 12, (b) => ({ ...b, inbox: [], stall: null }));
+  implementers.editBinding(filesState(dir), 12, (b) => ({ ...b, inbox: [], stall: null }));
   advance(30_000);
   await tick(engine);
   const started = runs.listRuns(dir).map((r) => r.role);
@@ -2056,7 +2057,7 @@ test("start hold: a PR the snapshot shows CONFLICTING or red holds a reviewer be
 
 test("start hold: a held reviewer's create intent stays starting, and a suspended one is not re-created (#521)", async (t) => {
   const { dir, mem, engine, advance } = holdSetup(t);
-  implementers.postEvent(dir, 12, syncEvent, engine.now());
+  implementers.postEvent(filesState(dir), 12, syncEvent, engine.now());
   const mk = (id) => runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "reviewer", provider: "claude", run: id }, engine.now()), engine.now());
   const a = mk("rv-start");
   runs.transition(dir, a.run, "starting", { backend: { kind: "memory" }, startIntent: { job: reviewerJob, decision: reviewerIntent } }, engine.now());
@@ -2105,8 +2106,8 @@ const LATER = "2026-12-06T11:00:00Z";
 const human = (at, extra = {}) => ({ at, body: "Use option A.", login: "alice", bot: false, ...extra });
 function askedFixture(t, { outcome = "needs-user", ...patch } = {}) {
   const { dir, engine } = setup(t, { issues: [issue(12, ["Blocked"])], prs: [bare(55, 12)] });
-  implementers.bindAgent(dir, 12, { agent: { kind: "paseo", agentId: "a1" }, provider: "claude", model: "sonnet", worktree: null, pr: 55 }, "start", engine.now());
-  implementers.editBinding(dir, 12, (b) => ({ ...b, ...patch, history: [...b.history, { at: TURN_START, what: "turn", run: "r1", kind: "implement", head: null }, { at: TURN_END, what: "turn.end", run: "r1", outcome }] }));
+  implementers.bindAgent(filesState(dir), 12, { agent: { kind: "paseo", agentId: "a1" }, provider: "claude", model: "sonnet", worktree: null, pr: 55 }, "start", engine.now());
+  implementers.editBinding(filesState(dir), 12, (b) => ({ ...b, ...patch, history: [...b.history, { at: TURN_START, what: "turn", run: "r1", kind: "implement", head: null }, { at: TURN_END, what: "turn.end", run: "r1", outcome }] }));
   const snap = (items, pr = {}) => ({ issues: [{ ...issue(12, ["Blocked"]), items }], prs: [{ ...bare(55, 12), ...pr }] });
   return { dir, engine, snap };
 }
@@ -2121,7 +2122,7 @@ test("stallReplies: a maintainer comment after a needs-user turn end wakes the b
     const { dir, engine, snap } = askedFixture(t);
     const out = stallReplies(engine, snapOf(snap));
     assert.deepEqual(out, [{ issue: 12, pr: 55, at: LATER }], where);
-    const [event] = implementers.readBinding(dir, 12).inbox;
+    const [event] = implementers.readBinding(filesState(dir), 12).inbox;
     assert.equal(event.key, `reply:12@${LATER}`, where);
     assert.equal(event.source, "maintainer", where);
     assert.equal(event.kind, "revise", where);
@@ -2133,12 +2134,12 @@ test("stallReplies: a maintainer comment after a needs-user turn end wakes the b
 test("stallReplies: a wait set by a decision answer ends only on a comment made after it (#639)", async (t) => {
   const { stallReplies } = await import("../workflow/lib/engine/stall-lift.mjs");
   const { dir, engine, snap } = askedFixture(t);
-  implementers.setWait(dir, 12, { signal: "main-green", by: "maintainer", decision: "d-1", why: "decision d-1" }, Date.parse(LATER) + 60_000);
+  implementers.setWait(filesState(dir), 12, { signal: "main-green", by: "maintainer", decision: "d-1", why: "decision d-1" }, Date.parse(LATER) + 60_000);
   assert.deepEqual(stallReplies(engine, snap([human(LATER)])), [], "a comment from before the answer wakes nothing");
-  assert.ok(implementers.readBinding(dir, 12).wait);
+  assert.ok(implementers.readBinding(filesState(dir), 12).wait);
   const after = "2026-12-06T12:00:00Z";
   assert.deepEqual(stallReplies(engine, snap([human(after)])), [{ issue: 12, pr: 55, at: after }], "a later comment ends the wait");
-  assert.equal(implementers.readBinding(dir, 12).wait, null);
+  assert.equal(implementers.readBinding(filesState(dir), 12).wait, null);
 });
 
 test("a subscribe answer retried after a crash between setWait and its mark registers nothing again (#639)", async (t) => {
@@ -2152,10 +2153,10 @@ test("a subscribe answer retried after a crash between setWait and its mark regi
   const [d] = decisions.openDecisions(dir);
   decisions.decide(dir, d.id, "A", { by: "alice" });
   // The crash: the wait is on the binding (and may already have resumed), the step is not marked.
-  implementers.setWait(dir, 12, { signal: "main-green", by: "maintainer", decision: d.id, why: "x" }, engine.now());
-  const since = implementers.readBinding(dir, 12).wait.since;
+  implementers.setWait(filesState(dir), 12, { signal: "main-green", by: "maintainer", decision: d.id, why: "x" }, engine.now());
+  const since = implementers.readBinding(filesState(dir), 12).wait.since;
   await tick(engine);
-  const b = implementers.readBinding(dir, 12);
+  const b = implementers.readBinding(filesState(dir), 12);
   assert.equal(b.wait.since, since, "not set again");
   assert.equal(b.history.filter((h) => h.what === "wait" && h.decision === d.id).length, 1);
   assert.equal(decisions.readDecision(dir, d.id).answer.applied.what, "A");
@@ -2173,7 +2174,7 @@ test("stallReplies: no event for an earlier comment, a bot or agent comment, a p
   const none = (label, items, opts) => {
     const { dir, engine, snap } = askedFixture(t, opts);
     assert.deepEqual(stallReplies(engine, snap(items)), [], label);
-    assert.equal(implementers.readBinding(dir, 12).inbox.length, 0, label);
+    assert.equal(implementers.readBinding(filesState(dir), 12).inbox.length, 0, label);
   };
   none("before the turn start", [human("2026-12-06T08:00:00Z")]);
   none("a bot", [human(LATER, { bot: true })]);
@@ -2192,7 +2193,7 @@ test("tick: a reply on a Blocked issue after a needs-user turn starts exactly on
   const first = (await tick(engine)).started[0].run;
   mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "needs-user", next: "maintainer", needs: "review" }), new Date(engine.now()).toISOString());
   await tick(engine);
-  assert.equal(implementers.readBinding(dir, 12).inbox.length, 0);
+  assert.equal(implementers.readBinding(filesState(dir), 12).inbox.length, 0);
   // The issue is Blocked with the implementer's question; the maintainer answers a second later.
   advance(1000);
   const at = new Date(engine.now()).toISOString();
@@ -2205,7 +2206,7 @@ test("tick: a reply on a Blocked issue after a needs-user turn starts exactly on
   await tick(engine);
   await tick(engine);
   const turns = readEvents(dir).filter((e) => e.kind === "implementer.turn" || e.kind === "turn.start");
-  const b = implementers.readBinding(dir, 12);
+  const b = implementers.readBinding(filesState(dir), 12);
   assert.equal(b.counts.turns, 2, `one implement turn plus exactly one for the reply (turn events: ${turns.length})`);
 });
 
@@ -2213,8 +2214,8 @@ test("tick: a reply on a Blocked issue after a needs-user turn starts exactly on
 function recheckFixture(t, status) {
   const { dir, engine } = setup(t, { issues: [issue(13, ["PendingReview"])] });
   engine.backends = { paseo: { kind: "paseo", status: async () => status() } };
-  implementers.bindAgent(dir, 13, { agent: { kind: "paseo", agentId: "a1" }, provider: "claude", model: "sonnet", worktree: null }, "start", engine.now());
-  implementers.stallBinding(dir, 13, "its implementer session cannot take the next turn: not on a branch", engine.now(), { sessionGone: true });
+  implementers.bindAgent(filesState(dir), 13, { agent: { kind: "paseo", agentId: "a1" }, provider: "claude", model: "sonnet", worktree: null }, "start", engine.now());
+  implementers.stallBinding(filesState(dir), 13, "its implementer session cannot take the next turn: not on a branch", engine.now(), { sessionGone: true });
   return { dir, engine };
 }
 
@@ -2226,36 +2227,36 @@ test("tick: a sessionGone stall lifts once the bound session can take turns agai
   assert.deepEqual(await stallRecheck(engine), []);
   current = () => { throw new Error("daemon disconnected"); };
   assert.deepEqual(await stallRecheck(engine), []);
-  assert.ok(implementers.readBinding(dir, 13).stall);
-  assert.equal(readStalls(dir).length, 1);
+  assert.ok(implementers.readBinding(filesState(dir), 13).stall);
+  assert.equal(readStalls(filesState(dir)).length, 1);
   // A dry run does nothing, even when the session is usable.
   current = () => ({ id: "a1", status: "idle", provider: "claude", model: "sonnet" });
   assert.deepEqual(await stallRecheck({ ...engine, dryRun: true }), []);
-  assert.ok(implementers.readBinding(dir, 13).stall);
+  assert.ok(implementers.readBinding(filesState(dir), 13).stall);
   // Usable: the stall and its entry are gone, the same agent stays bound, the budgets are kept, and the event is recorded.
-  implementers.editBinding(dir, 13, (b) => ({ ...b, counts: { ...b.counts, recoveries: 2 } }));
+  implementers.editBinding(filesState(dir), 13, (b) => ({ ...b, counts: { ...b.counts, recoveries: 2 } }));
   assert.equal((await stallRecheck(engine)).length, 1);
-  assert.equal(implementers.readBinding(dir, 13).counts.recoveries, 2);
-  assert.equal(implementers.readBinding(dir, 13).stall, null);
-  assert.equal(implementers.readBinding(dir, 13).agent.agentId, "a1");
-  assert.equal(readStalls(dir).length, 0);
+  assert.equal(implementers.readBinding(filesState(dir), 13).counts.recoveries, 2);
+  assert.equal(implementers.readBinding(filesState(dir), 13).stall, null);
+  assert.equal(implementers.readBinding(filesState(dir), 13).agent.agentId, "a1");
+  assert.equal(readStalls(filesState(dir)).length, 0);
   assert.equal(readEvents(dir).filter((e) => e.kind === "stall.resolved").length, 1);
 });
 
 test("tick: a sessionGone stall whose replacement the maintainer approved is left to that answer (#513)", async (t) => {
   const { dir, engine } = recheckFixture(t, () => ({ id: "a1", status: "idle", provider: "claude", model: "sonnet" }));
-  implementers.approveReplacement(dir, 13, "alice", engine.now());
+  implementers.approveReplacement(filesState(dir), 13, "alice", engine.now());
   const { stallRecheck } = await import("../workflow/lib/engine/stall-lift.mjs");
   assert.deepEqual(await stallRecheck(engine), []);
-  assert.ok(implementers.readBinding(dir, 13).stall);
+  assert.ok(implementers.readBinding(filesState(dir), 13).stall);
 });
 
 test("tick: a sessionGone stall whose cause liveSession cannot see (the permission mode) is not lifted", async (t) => {
   const { dir, engine } = recheckFixture(t, () => ({ id: "a1", status: "idle", provider: "claude", model: "sonnet" }));
-  implementers.stallBinding(dir, 13, "its implementer session cannot take the next turn: its permission mode could not be switched to the role's policy", engine.now(), { sessionGone: true });
+  implementers.stallBinding(filesState(dir), 13, "its implementer session cannot take the next turn: its permission mode could not be switched to the role's policy", engine.now(), { sessionGone: true });
   const { stallRecheck } = await import("../workflow/lib/engine/stall-lift.mjs");
   assert.deepEqual(await stallRecheck(engine), []);
-  assert.ok(implementers.readBinding(dir, 13).stall);
+  assert.ok(implementers.readBinding(filesState(dir), 13).stall);
 });
 
 test("start hold: a verifier waiting on the hold does not time out; without a snapshot it waits; a moved head cancels it once the hold lifts", async (t) => {
@@ -2265,7 +2266,7 @@ test("start hold: a verifier waiting on the hold does not time out; without a sn
   const job = { role: "verifier", issue: 12, pr: 30, cause: "x" };
   const r = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "verifier", provider: "claude", run: "v-wait" }, engine.now()), engine.now());
   runs.transition(dir, r.run, "starting", { backend: { kind: "memory" }, targetHead: "a".repeat(40), startIntent: { job, decision: reviewerIntent } }, engine.now());
-  implementers.postEvent(dir, 12, syncEvent, engine.now());
+  implementers.postEvent(filesState(dir), 12, syncEvent, engine.now());
   const snap = { issues: [issue(12, ["PendingReview"])], prs: [reviewable(30, 12)] };
   await reconcile(engine, runs.listRuns(dir), snap);
   assert.match(runs.readRun(dir, r.run).note, /^waiting: /);
@@ -2273,7 +2274,7 @@ test("start hold: a verifier waiting on the hold does not time out; without a sn
   advance(60 * 60_000);
   assert.deepEqual(await verifierTimeouts(engine, runs.listRuns(dir)), []);
   // No snapshot this tick: the run waits (the hold reads the PR from the snapshot).
-  implementers.editBinding(dir, 12, (b) => ({ ...b, inbox: [] }));
+  implementers.editBinding(filesState(dir), 12, (b) => ({ ...b, inbox: [] }));
   await reconcile(engine, runs.listRuns(dir), null);
   assert.equal(runs.readRun(dir, r.run).state, "starting");
   assert.match(runs.readRun(dir, r.run).note, /no GitHub snapshot/);
@@ -2350,7 +2351,7 @@ test("Give up on a verifier card closes only the PR, not the issue's work (#571)
   const d = openAsk(engine, { run: "v1", ref: { issue: 12, pr: 55 }, delivery: {} }, { role: "verifier", status: "needs-user", needs: "?", pr: 55, head }, engine.now());
   decisions.decide(dir, d.id, "drop", { by: "alice" });
   await askStep(engine, { issues: [], prs: [{ ...bare(55, 12), headRefOid: head }] });
-  assert.deepEqual(readDrops(dir).map((x) => [x.issue, x.pr]), [[null, 55]]);
+  assert.deepEqual(readDrops(filesState(dir)).map((x) => [x.issue, x.pr]), [[null, 55]]);
 });
 
 test("a PR card is dismissed when the PR closes, its head moves or a newer verifier report arrives, not by a plain comment (#571 AC-4)", async (t) => {
@@ -2459,18 +2460,18 @@ test("an implementer option with subscribe keeps it on the card; answering it re
   assert.match(gh.wrote.comments[0][1], /The work waits on main-green\./);
   assert.deepEqual(gh.wrote.states, [[12, "Working"]], "Blocked is lifted as before");
   assert.equal(askEvents(dir, d.id), 0, "no wake event, it would clear the wait");
-  const b = implementers.readBinding(dir, 12);
+  const b = implementers.readBinding(filesState(dir), 12);
   assert.deepEqual([b.wait.signal, b.wait.target, b.wait.by], ["main-green", null, "maintainer"]);
   assert.match(b.wait.why, new RegExp(`decision ${d.id}`));
   const since = b.wait.since;
   await tick(engine);
   await tick(engine);
-  assert.equal(implementers.readBinding(dir, 12).wait.since, since, "a later tick registers nothing again");
+  assert.equal(implementers.readBinding(filesState(dir), 12).wait.since, since, "a later tick registers nothing again");
   assert.equal(askEvents(dir, d.id), 0);
   const green = { issues: [], prs: [], main: { oid: "a".repeat(40), ci: "green", failed: [] }, at: new Date(engine.now() + 1000).toISOString() };
   assert.equal((await waitStep(engine, green)).length, 1);
   assert.equal((await waitStep(engine, green)).length, 0, "resumes once");
-  assert.equal(implementers.readBinding(dir, 12).inbox.filter((e) => e.key.startsWith("wait:")).length, 1);
+  assert.equal(implementers.readBinding(filesState(dir), 12).inbox.filter((e) => e.key.startsWith("wait:")).length, 1);
 });
 
 test("a planner's answered ask queues exactly one planner job (AC-2)", async (t) => {
@@ -2537,7 +2538,7 @@ test("Give up posts the comment and requests the drop, and lifts nothing (AC-2)"
   await askStep(engine, { issues: [issue(12, ["Blocked"])], prs: [] });
   assert.equal(gh.wrote.comments.length, 1);
   assert.deepEqual(gh.wrote.states, []);
-  assert.deepEqual(readDrops(dir).map((x) => [x.issue, x.decision]), [[12, d.id]]);
+  assert.deepEqual(readDrops(filesState(dir)).map((x) => [x.issue, x.decision]), [[12, d.id]]);
   assert.equal(askEvents(dir, d.id), 0);
 });
 

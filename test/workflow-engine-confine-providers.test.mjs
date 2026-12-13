@@ -19,6 +19,7 @@ import { tick } from "../workflow/lib/engine/tick.mjs";
 import { compile } from "../workflow/lib/policy.mjs";
 import { capabilityGaps, providerFor, WORKTREE_SETTINGS } from "../workflow/lib/providers/index.mjs";
 import { planItem } from "./plan-helper.mjs";
+import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -47,7 +48,7 @@ function setup(t, provider) {
   writeSnapshot(dir, snapshot);
   const config = { ...base, dispatch: { ...base.dispatch, provider, providers: [provider], roles: {}, maxImplementers: 1 } };
   const engine = {
-    dir, config, repo: "acme/widgets", now: () => clock, backends: { memory: mem },
+    dir, state: filesState(dir), config, repo: "acme/widgets", now: () => clock, backends: { memory: mem },
     launcher: { backend: "memory", build: (job) => ({ prompt: `work on ${job.issue}`, cwd: wt, title: "Fix it" }) },
     github: { refresh: () => ({ ...snapshot, at: new Date(clock).toISOString() }) },
   };
@@ -62,7 +63,7 @@ test("codex: an engine run is created with the launch options compile() gives it
   assert.ok(compiled.launch, "the adapter compiles launch options");
   assert.deepEqual(mem.byRun(started[0].run).launch, compiled.launch);
   assert.deepEqual(providerFor("codex").launchOptions(compiled), compiled.launch);
-  assert.deepEqual(impl.readBinding(dir, 12).agent.launch, compiled.launch, "the binding records what the session was created with");
+  assert.deepEqual(impl.readBinding(filesState(dir), 12).agent.launch, compiled.launch, "the binding records what the session was created with");
   const rulesFile = path.join(wt, ".codex", "rules", "apm.rules");
   assert.ok(readEvents(dir, { run: started[0].run }).some((e) => e.kind === "run.confine" && e.file === rulesFile && !e.problems.length));
   assert.equal(fs.readFileSync(rulesFile, "utf8"), compiled.rules, "the worktree holds the role's execpolicy rules");
@@ -141,7 +142,7 @@ test("a turn sent to a bound codex session is confined again before it is sent, 
   // The agent (or anything else) changed the rules file between the turns: the next turn finds it rewritten.
   const rulesFile = path.join(wt, ".codex", "rules", "apm.rules");
   fs.writeFileSync(rulesFile, 'prefix_rule(pattern=["rm"], decision="allow")\n');
-  impl.postEvent(dir, 12, { key: "c1", kind: "revise", head: null, source: "maintainer", text: "A" }, T0);
+  impl.postEvent(filesState(dir), 12, { key: "c1", kind: "revise", head: null, source: "maintainer", text: "A" }, T0);
   advance(30_000);
   const turn = (await tick(engine)).started.find((s) => s.job.role === "implementer");
   assert.ok(turn, "the reply starts a turn");
@@ -165,7 +166,7 @@ test("a bound codex session created with other options than the role's policy gi
   await tick(engine);
   // The maintainer takes push and gh away from the implementer: the sandbox a new session gets has no network.
   engine.config = { ...engine.config, permissions: { ...engine.config.permissions, policies: { implement: ["read", "write", "git"] } } };
-  impl.postEvent(dir, 12, { key: "c1", kind: "revise", head: null, source: "maintainer", text: "A" }, T0);
+  impl.postEvent(filesState(dir), 12, { key: "c1", kind: "revise", head: null, source: "maintainer", text: "A" }, T0);
   advance(30_000);
   await tick(engine);
   const turns = runs.listRuns(dir, { issue: 12 }).filter((r) => r.run !== first);

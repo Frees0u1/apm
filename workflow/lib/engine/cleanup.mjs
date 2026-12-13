@@ -421,7 +421,7 @@ export async function cleanClosedIssues(engine, snap) {
   const state = readState(dir);
   const runsList = listRuns(dir);
   const trees = issueWorktrees(git, config.root, prefix);
-  const candidates = new Set([...runsList.map((r) => r.ref?.issue), ...listBindings(dir).map((b) => b.issue), ...trees.map((t) => t.issue), ...localBranchIssues(git, config.root, prefix)].filter(Boolean));
+  const candidates = new Set([...runsList.map((r) => r.ref?.issue), ...listBindings(engine.state).map((b) => b.issue), ...trees.map((t) => t.issue), ...localBranchIssues(git, config.root, prefix)].filter(Boolean));
   const open = new Set((snap.issues || []).map((i) => i.number));
   const gates = runtimeGates(engine.store ?? null);
   // A dispatch-wide pause, or runtime state that cannot be read, stops the sweep as it stops the merge step.
@@ -440,8 +440,8 @@ export async function cleanClosedIssues(engine, snap) {
     if (state.cleaned[key]) continue;
     const branch = `${prefix}${n}`;
     if ((snap.prs || []).some((p) => p.headRefName === branch || p.headRefName === `agent-issue-${n}`)) continue;
-    if (runsList.some((r) => ownsTarget(r) && r.ref?.issue === n) || listBindings(dir).some((b) => b.issue === n)) continue;
-    const prs = new Set([...runsList.filter((r) => r.ref?.issue === n).map((r) => r.ref?.pr), ...listBindings(dir).filter((b) => b.issue === n).map((b) => b.pr)].filter(Boolean));
+    if (runsList.some((r) => ownsTarget(r) && r.ref?.issue === n) || listBindings(engine.state).some((b) => b.issue === n)) continue;
+    const prs = new Set([...runsList.filter((r) => r.ref?.issue === n).map((r) => r.ref?.pr), ...listBindings(engine.state).filter((b) => b.issue === n).map((b) => b.pr)].filter(Boolean));
     if (gates.held.some((h) => h.issue === n || (h.pr && prs.has(h.pr)))) continue;
 
     // GitHub's answer, read at most once per issue and tick, and at most MAX_READS times per tick: the first tick

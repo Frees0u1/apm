@@ -22,6 +22,7 @@ import { collect } from "../workflow/lib/engine/delivery.mjs";
 import { pausedEntry, readWorks, requestWork, workCommand, workStep } from "../workflow/lib/engine/work.mjs";
 import { formatSummary, summarize } from "../workflow/lib/status.mjs";
 import { planItem } from "./plan-helper.mjs";
+import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const config = { ...parseConfig(template.replace("[octocat]", "[alice]")).config };
@@ -41,7 +42,7 @@ function setup(t, { labels = ["Working"] } = {}) {
   const calls = [];
   const mergeGh = { setState: (n, _states, state) => calls.push(["state", n, state]), comment: (n, body) => calls.push(["comment", n, body]), gh: () => {} };
   const snap = { v: 1, repo: "acme/widgets", at: new Date(T0).toISOString(), defaultBranch: "main", issues: [issueObj(12, labels)], prs: [prObj(30, 12)] };
-  const engine = { dir, config, store, now, backends: { memory: mem }, mergeGh };
+  const engine = { dir, state: filesState(dir), config, store, now, backends: { memory: mem }, mergeGh };
   // A running implementer turn on issue 12 (PR 30) and a running verifier on the PR.
   const live = (role, ref) => {
     const handle = mem.create({ labels: { "apm.run": role }, idempotencyKey: role });
@@ -53,8 +54,8 @@ function setup(t, { labels = ["Working"] } = {}) {
   };
   const impRun = live("implementer", { issue: 12, pr: 30 });
   const verRun = live("verifier", { issue: 12, pr: 30 });
-  impl.postEvent(dir, 12, { key: "revise:x", kind: "revise", head: H1, source: "verifier", text: "fix it", pr: 30 }, now());
-  impl.beginTurn(dir, 12, { run: impRun.run, kind: "revise", head: H1, events: impl.readBinding(dir, 12).inbox, pr: 30 }, now());
+  impl.postEvent(filesState(dir), 12, { key: "revise:x", kind: "revise", head: H1, source: "verifier", text: "fix it", pr: 30 }, now());
+  impl.beginTurn(filesState(dir), 12, { run: impRun.run, kind: "revise", head: H1, events: impl.readBinding(filesState(dir), 12).inbox, pr: 30 }, now());
   return { dir, store, mem, engine, snap, calls, impRun, verRun, tick: (ms) => (clock += ms) };
 }
 
@@ -76,7 +77,7 @@ test("pause: runs stopped and archived, queue dropped, hold up, binding paused, 
   assert.deepEqual(readQueue(s.dir).map((q) => q.job.role), ["planner"]);
   const hold = pausedEntry(s.store, 12);
   assert.deepEqual([hold.kind, hold.issue, hold.pr, hold.by, hold.reason, hold.stopped.map((x) => x.role).sort()], ["hold", 12, 30, "alice", "wrong direction", ["implementer", "verifier"]]);
-  const b = impl.readBinding(s.dir, 12);
+  const b = impl.readBinding(filesState(s.dir), 12);
   assert.equal(b.paused.by, "alice");
   assert.equal(b.turn, null, "the stopped turn is not running");
   assert.equal(b.inbox.length, 1, "its events went back to the inbox");
@@ -98,7 +99,7 @@ test("pause: a stopped reviewer goes back to pending on a new attempt, not to mi
   requestWork(s.dir, { action: "pause", issue: 12, by: "alice", reason: "stop" }, T0);
   await workStep(s.engine, s.snap);
   assert.equal(readRun(s.dir, r.run).state, "cancelled");
-  const [slot] = readReview(s.dir, 30).slots;
+  const [slot] = readReview(filesState(s.dir), 30).slots;
   assert.deepEqual([slot.status, slot.attempts, slot.budget], ["pending", 1, 2]);
 });
 
@@ -109,16 +110,16 @@ test("pause: admission refuses every role on the issue and on the PR alone; the 
   for (const job of [{ role: "implementer", issue: 12, pr: 30, phase: "revise" }, { role: "verifier", issue: null, pr: 30 }, { role: "reviewer", issue: null, pr: 30, review: { slot: 0 } }, { role: "planner", issue: 12 }]) {
     assert.ok(reasons(s, job).some((r) => r.startsWith("held: ")), `${job.role} is refused`);
   }
-  assert.equal(impl.bindingWaits(impl.readBinding(s.dir, 12)), true);
-  assert.deepEqual(impl.activeBindings(s.dir, []), []);
+  assert.equal(impl.bindingWaits(impl.readBinding(filesState(s.dir), 12)), true);
+  assert.deepEqual(impl.activeBindings(filesState(s.dir), []), []);
 });
 
 test("pause: a paused binding's lost turn opens no stall and counts no recovery", async (t) => {
   const s = setup(t);
   requestWork(s.dir, { action: "pause", issue: 12, by: "alice", reason: "stop" }, T0);
   await workStep(s.engine, s.snap);
-  for (let i = 0; i < 4; i += 1) impl.requeueTurn(s.dir, readRun(s.dir, s.impRun.run), "lost", T0);
-  const b = impl.readBinding(s.dir, 12);
+  for (let i = 0; i < 4; i += 1) impl.requeueTurn(filesState(s.dir), readRun(s.dir, s.impRun.run), "lost", T0);
+  const b = impl.readBinding(filesState(s.dir), 12);
   assert.equal(b.stall, null);
   assert.equal(b.counts.recoveries, 0);
 });
@@ -157,7 +158,7 @@ test("resume: unpauses the binding, approves a replacement for the stopped turn,
   s.calls.length = 0;
   requestWork(s.dir, { action: "resume", issue: 12, by: "alice" }, T0 + 1000);
   assert.deepEqual(await workStep(s.engine, s.snap), [{ issue: 12, action: "resume", done: true }]);
-  const b = impl.readBinding(s.dir, 12);
+  const b = impl.readBinding(filesState(s.dir), 12);
   assert.equal(b.paused, undefined);
   assert.equal(b.replaceApproved.by, "alice", "the archived session is replaced on the same model");
   assert.equal(b.inbox.length, 1, "the turn's events wait for the next turn");
@@ -170,7 +171,7 @@ test("resume: unpauses the binding, approves a replacement for the stopped turn,
 test("resume: a standby implementer gets a continuation event; work waiting in PendingReview goes back there", async (t) => {
   const s = setup(t, { labels: ["PendingReview"] });
   // Standby: the turn ended before the pause.
-  impl.endTurn(s.dir, 12, s.impRun.run, "awaiting-approval", T0);
+  impl.endTurn(filesState(s.dir), 12, s.impRun.run, "awaiting-approval", T0);
   transition(s.dir, s.impRun.run, "ended", {}, T0);
   requestWork(s.dir, { action: "pause", issue: 12, by: "alice", reason: "stop" }, T0);
   await workStep(s.engine, s.snap);
@@ -179,19 +180,19 @@ test("resume: a standby implementer gets a continuation event; work waiting in P
   requestWork(s.dir, { action: "resume", issue: 12, by: "alice" }, T0);
   await workStep(s.engine, s.snap);
   assert.equal(s.calls[0][2], "PendingReview");
-  assert.equal(impl.readBinding(s.dir, 12).replaceApproved, undefined, "no turn was stopped: the session is still there");
+  assert.equal(impl.readBinding(filesState(s.dir), 12).replaceApproved, undefined, "no turn was stopped: the session is still there");
 });
 
 test("resume: an issue with no stopped turn and nothing waiting is told to continue", async (t) => {
   const s = setup(t);
-  impl.endTurn(s.dir, 12, s.impRun.run, "needs-user", T0);
+  impl.endTurn(filesState(s.dir), 12, s.impRun.run, "needs-user", T0);
   transition(s.dir, s.impRun.run, "ended", {}, T0);
-  impl.editBinding(s.dir, 12, (b) => { b.inbox = []; return b; }, T0);
+  impl.editBinding(filesState(s.dir), 12, (b) => { b.inbox = []; return b; }, T0);
   requestWork(s.dir, { action: "pause", issue: 12, by: "alice", reason: "stop" }, T0);
   await workStep(s.engine, s.snap);
   requestWork(s.dir, { action: "resume", issue: 12, by: "alice" }, T0);
   await workStep(s.engine, s.snap);
-  const [e] = impl.readBinding(s.dir, 12).inbox;
+  const [e] = impl.readBinding(filesState(s.dir), 12).inbox;
   assert.deepEqual([e.kind, e.source], ["revise", "maintainer"]);
   assert.match(e.text, /resumed #12 after a pause/);
 });
@@ -222,7 +223,7 @@ test("pause: a reviewer job queued but not started is rewound to pending, so res
   requestWork(s.dir, { action: "pause", issue: 12, by: "alice", reason: "stop" }, T0);
   await workStep(s.engine, s.snap);
   assert.deepEqual(readQueue(s.dir), []);
-  assert.deepEqual(readReview(s.dir, 30).slots.map((x) => [x.status, x.attempts]), [["pending", 0]]);
+  assert.deepEqual(readReview(filesState(s.dir), 30).slots.map((x) => [x.status, x.attempts]), [["pending", 0]]);
 });
 
 test("pause: an implementer run with no binding yet gets a paused binding, so its stopped turn counts no recovery and takes no slot", async (t) => {
@@ -234,7 +235,7 @@ test("pause: an implementer run with no binding yet gets a paused binding, so it
   transition(s.dir, r.run, "running", { backend: handle }, T0);
   requestWork(s.dir, { action: "pause", issue: 13, by: "alice", reason: "stop" }, T0);
   await workStep(s.engine, s.snap);
-  const b = impl.readBinding(s.dir, 13);
+  const b = impl.readBinding(filesState(s.dir), 13);
   assert.equal(b.paused.by, "alice");
   assert.equal(b.counts.recoveries, 0);
   assert.equal(impl.bindingWaits(b), true);
@@ -247,7 +248,7 @@ test("resume: works when the hold entry was removed by hand but the binding is s
   s.store.removeRuntime((e) => e.paused, { by: "alice" });
   assert.match(workCommand(s.store, s.dir, { sub: "resume", issue: "12", by: "alice" }).out, /resume recorded/);
   await workStep(s.engine, s.snap);
-  assert.equal(impl.readBinding(s.dir, 12).paused, undefined);
+  assert.equal(impl.readBinding(filesState(s.dir), 12).paused, undefined);
 });
 
 test("collect: an ended run on paused work is not re-asked", async (t) => {
@@ -293,7 +294,7 @@ function closeSetup(t, { prState = "OPEN", failClose = false } = {}) {
   git("commit", "-q", "--allow-empty", "-m", "init");
   const wt = path.join(repo, ".worktrees", "issue-12");
   git("worktree", "add", "-q", "-b", "agent/issue-12", wt);
-  impl.editBinding(s.dir, 12, (b) => Object.assign(b, { worktree: wt }), T0);
+  impl.editBinding(filesState(s.dir), 12, (b) => Object.assign(b, { worktree: wt }), T0);
   const gh = { pr: { state: prState }, issue: { state: "open" }, branches: new Set(["agent/issue-12"]), log: [], comments: {}, failClose };
   const fake = {
     setState: (n, _st, state) => gh.log.push(["state", n, state]),
@@ -336,7 +337,7 @@ test("close: PR closed with a comment, branch, worktree, binding and hold gone, 
   assert.ok(!fs.existsSync(s.wt), "the worktree directory is gone");
   assert.ok(!s.git("worktree", "list", "--porcelain").includes("issue-12"));
   assert.ok(!s.git("branch", "--list", "agent/issue-12").trim(), "the local branch is deleted");
-  assert.equal(impl.readBinding(s.dir, 12), null);
+  assert.equal(impl.readBinding(filesState(s.dir), 12), null);
   assert.equal(pausedEntry(s.store, 12), null);
   assert.ok(s.gh.log.some((c) => c[0] === "state" && c[1] === 12 && c[2] === null));
   assert.ok(readEvents(s.dir, { kind: "work.close" }).length);
@@ -371,13 +372,13 @@ test("close: a worktree that cannot be removed keeps the binding, so the next ti
   requestWork(s.dir, { action: "close", issue: 12, by: "alice", reason: "stop" }, T0);
   const [first] = await workStep(s.engine, s.snap);
   assert.equal(first.done, false);
-  assert.equal(impl.readBinding(s.dir, 12).worktree, s.wt, "the binding still names the worktree");
+  assert.equal(impl.readBinding(filesState(s.dir), 12).worktree, s.wt, "the binding still names the worktree");
   assert.ok(fs.existsSync(s.wt));
   assert.ok(pausedEntry(s.store, 12), "the hold stays up");
   s.git("worktree", "unlock", s.wt);
   assert.equal((await workStep(s.engine, s.snap))[0].done, true);
   assert.ok(!fs.existsSync(s.wt));
-  assert.equal(impl.readBinding(s.dir, 12), null);
+  assert.equal(impl.readBinding(filesState(s.dir), 12), null);
 });
 
 test("close: a PR that still reads open after the close keeps the branch", async (t) => {

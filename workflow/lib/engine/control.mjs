@@ -6,6 +6,7 @@ import { allParticipatingTargets, parseTarget, roleProviders } from "../provider
 import { approveReplacement, moveImplementer, readBinding } from "./implementers.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
 import { ACTIVE_STATES, hasHandle, listRuns, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
+import { filesState } from "./state/index.mjs";
 import { appendEvent } from "./store.mjs";
 import { activeDispatchPause, editQueue, enqueueJobs } from "./tick.mjs";
 
@@ -108,7 +109,7 @@ export async function enforceHardOff(engine) {
     const expiredStopped = expired
       .filter((e) => e.kind === "pause" && !e.provider && Array.isArray(e.stopped) && e.stopped.length)
       .flatMap((e) => e.stopped);
-    if (expiredStopped.length) requeueStoppedRuns(engine.dir, expiredStopped, { by: "engine", now: engine.now() });
+    if (expiredStopped.length) requeueStoppedRuns(engine.dir, expiredStopped, { state: engine.state, by: "engine", now: engine.now() });
   }
   const pause = activeDispatchPause(engine.store);
   if (!pause?.hard) return [];
@@ -122,7 +123,7 @@ export async function enforceHardOff(engine) {
 // Requeues runs stopped by a hard off as continuations (minus any run ids in `drop`). Continuations replace any
 // non-continuation job already queued for the same role and target so the resumed work keeps `continuation: true` and
 // its `handoffFrom` context. Returns { queued, dropped }.
-export function requeueStoppedRuns(dir, stopped = [], { by, drop = [], now = Date.now() } = {}) {
+export function requeueStoppedRuns(dir, stopped = [], { by, drop = [], now = Date.now(), state = filesState(dir) } = {}) {
   const dropSet = new Set(drop);
   const kept = [];
   const dropped = [];
@@ -152,7 +153,7 @@ export function requeueStoppedRuns(dir, stopped = [], { by, drop = [], now = Dat
   const queued = queuedPairs.map((p) => p.job);
   // The maintainer's resume continues the stopped implementer turns: their sessions were archived by the hard off, so
   // continuing approves a replacement on the same model.
-  for (const j of queued.filter((x) => x.role === "implementer" && x.issue)) approveReplacement(dir, j.issue, by ?? "maintainer", now);
+  for (const j of queued.filter((x) => x.role === "implementer" && x.issue)) approveReplacement(state, j.issue, by ?? "maintainer", now);
   if (stopped.length) appendEvent(dir, { kind: "engine.resume", by, requeued: queuedPairs.map((p) => p.run), dropped: dropped.map((s) => s.run) }, now);
   return { queued, dropped };
 }
@@ -199,8 +200,8 @@ export async function handOffRun(engine, run, { to = null, by, backend = null })
     throw Object.assign(new Error(to ? `${to} is not a provider of the active profile other than ${r.provider}${list ? `: ${list}` : ""}` : `no other provider of the active profile has quota${list ? `: ${list}` : ""}`), { code: "NO_TARGET" });
   }
   const issue = r.ref?.issue ?? null;
-  if (r.role === "implementer" && issue && readBinding(engine.dir, issue)?.turn?.run === r.run) {
-    moveImplementer(engine.dir, issue, pick.target, { by, why: `handed off by ${by}`, pr: r.ref?.pr ?? null }, now);
+  if (r.role === "implementer" && issue && readBinding(engine.state, issue)?.turn?.run === r.run) {
+    moveImplementer(engine, issue, pick.target, { by, why: `handed off by ${by}`, pr: r.ref?.pr ?? null }, now);
   } else {
     await cancelRun(engine, run, { by, backend, note: `handed off to ${pick.target} by ${by}` });
     enqueueJobs(engine.dir, [{ role: r.role, issue, pr: r.ref?.pr ?? null, phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: r.run, provider: pick.target, pinned: true }], now);
