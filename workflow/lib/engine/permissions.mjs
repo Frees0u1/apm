@@ -13,6 +13,7 @@ import os from "node:os";
 import { waitMsOf } from "./asktimeout.mjs";
 import { rolePolicy } from "../policy.mjs";
 import { globalNpmRoot, kitReadPaths, readableDirs } from "../skills.mjs";
+import { npmScriptsContext } from "./npm-scripts.mjs";
 import { listRuns, readRun, transition, updateRun } from "./runs.mjs";
 import { enqueue, permissionKey } from "./signals.mjs";
 import { appendEvent } from "./store.mjs";
@@ -45,14 +46,18 @@ export const hostContext = (repo) => {
   return { home: os.homedir(), defaultBranch: defaultBranchOf(repo), binExists: (p) => fs.existsSync(p), readOnly: npmRoot ? [npmRoot] : [], realpath: realpathOrNull };
 };
 
+const withNpmScripts = (ctx, request) => ({ ...ctx, npmScripts: npmScriptsContext({ worktree: ctx.worktree, repo: ctx.repo, defaultBranch: ctx.defaultBranch, state: ctx.state, command: request?.input?.command }) });
+
 // The distinct worktrees of the repository's run records (the overseer may read them), never the primary checkout.
 const runWorktrees = (state, root) => [...new Set(listRuns(state).map((r) => r.cwd).filter((c) => c && c !== root))];
 
 // The context a run of `role` is judged in, for a worktree at `cwd`: the one builder the engine's overseer broker and
 // `permissions explain` share. The overseer has no worktree; it reads the state directory and the recorded run worktrees.
-export function brokerContext(config, { role, provider, cwd, state }) {
+// `request` (optional) is the request to be judged: with an `npm run` command the context carries the npm scripts.
+export function brokerContext(config, { role, provider, cwd, state, request = null }) {
   const overseer = role === "overseer";
-  return { ...hostContext(config.root), commands: config.commands, checks: config.checks, verification: config.verification, rules: config.permissions?.rules?.[role], state, kit: provider ? kitReadPaths(config, provider) : [], readable: readableDirs(config), repo: config.root, worktree: overseer ? null : cwd, ...(overseer ? { worktrees: runWorktrees(state, config.root) } : {}) };
+  const ctx = { ...hostContext(config.root), commands: config.commands, checks: config.checks, verification: config.verification, rules: config.permissions?.rules?.[role], state, kit: provider ? kitReadPaths(config, provider) : [], readable: readableDirs(config), repo: config.root, worktree: overseer ? null : cwd, ...(overseer ? { worktrees: runWorktrees(state, config.root) } : {}) };
+  return request ? withNpmScripts(ctx, request) : ctx;
 }
 
 // The run a request belongs to: by run id, else by the agent id of its backend handle.
@@ -83,8 +88,10 @@ const decideFor = (engine, r, request, ctx) => {
     return { decision: "pending", rule: `broker-error: ${String(e?.message || e).split("\n")[0]}`, subject, cap: null, grant: null, tier: 3, response: null };
   }
 };
-const decideOnce = (engine, r, request, ctx) =>
-  decide({ run: { role: r.role, provider: r.provider }, policy: rolePolicy(engine.config, r.role), grants: engine.store ? engine.store.grants() : [], request, ctx: { ...hostContext(ctx.repo), unattended: unattendedFor(engine, r), commands: engine.config?.commands, checks: engine.config?.checks, verification: engine.config?.verification, rules: engine.config?.permissions?.rules?.[r.role], state: engine.dir, kit: r.provider ? kitReadPaths(engine.config, r.provider) : [], readable: readableDirs(engine.config), ...ctx } });
+const decideOnce = (engine, r, request, ctx) => {
+  const full = { ...hostContext(ctx.repo), unattended: unattendedFor(engine, r), commands: engine.config?.commands, checks: engine.config?.checks, verification: engine.config?.verification, rules: engine.config?.permissions?.rules?.[r.role], state: engine.dir, kit: r.provider ? kitReadPaths(engine.config, r.provider) : [], readable: readableDirs(engine.config), ...ctx };
+  return decide({ run: { role: r.role, provider: r.provider }, policy: rolePolicy(engine.config, r.role), grants: engine.store ? engine.store.grants() : [], request, ctx: withNpmScripts(full, request) });
+};
 
 export function onPermission(engine, target, request, ctx = {}) {
   const now = engine.now ? engine.now() : Date.now();
