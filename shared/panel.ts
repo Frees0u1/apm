@@ -112,7 +112,7 @@ export const modelRateSchema = z.object({ role: z.string(), provider: z.string()
 
 // The merge queue record (workflow/spec/merge.md section 3a): one entry per PR that waits to merge, plus the merges of
 // the last 15 minutes. Null: the engine has not written a record.
-export const MERGE_STAGES = ["merging", "next", "backing-off", "held"] as const;
+export const MERGE_STAGES = ["merging", "syncing", "next", "backing-off", "held"] as const;
 export type MergeStage = (typeof MERGE_STAGES)[number];
 // The stages of a PR outside the queue (`holds`): what keeps it from being queued. An old record may also list them in `prs`.
 export const HOLD_STAGES = [...MERGE_STAGES, "refused", "stale-approval", "awaiting-approval", "waiting", "unknown"] as const;
@@ -121,6 +121,7 @@ export const mergeEntrySchema = z.object({
   pr: z.number(), issue: z.number().nullable().optional(), title: z.string().nullable().optional(),
   head: z.string().nullable(), approvedHead: z.string().nullable(), approvedBy: z.string().nullable().optional(),
   stage: z.enum(HOLD_STAGES), why: z.string(), clears: z.string().nullable().optional(), needsYou: z.boolean(),
+  step: z.object({ n: z.number(), of: z.number(), doing: z.string() }).nullable().optional(),
   attempts: z.number().nullable().optional(), until: z.string().nullable().optional(), partial: z.boolean().optional(),
   // A PR whose branch maps to no issue (no implementer), the issue its closing reference links it to (a verifier runs
   // for it), and the open PRs on the same issue family.
@@ -132,7 +133,7 @@ export const mergeQueueSchema = z.object({
   v: z.number().optional(), at: z.string().nullable().optional(), snapshotAt: z.string().nullable(), paused: z.string().nullable().optional(),
   prs: z.array(mergeEntrySchema),
   holds: z.array(mergeEntrySchema).default([]),
-  merged: z.array(z.object({ pr: z.number(), issue: z.number().nullable().optional(), sha: z.string().nullable().optional(), at: z.union([z.string(), z.number()]) })).default([]),
+  merged: z.array(z.object({ pr: z.number(), issue: z.number().nullable().optional(), title: z.string().nullable().optional(), sha: z.string().nullable().optional(), at: z.union([z.string(), z.number()]) })).default([]),
 });
 export type MergeQueue = z.infer<typeof mergeQueueSchema>;
 
@@ -362,6 +363,7 @@ export function inboxItems(i: Pick<Inbox, "decisions" | "permissions" | "noVerdi
 
 export const MERGE_STAGE: Record<MergeStage, { icon: string; word: string; color: "statusSuccess" | "statusWarning" | "statusDanger" | "foregroundMuted" }> = {
   merging: { icon: "GitMerge", word: "merging", color: "statusSuccess" },
+  syncing: { icon: "RefreshCw", word: "syncing", color: "statusSuccess" },
   next: { icon: "ArrowRight", word: "next", color: "statusSuccess" },
   "backing-off": { icon: "RotateCw", word: "backing off", color: "statusWarning" },
   held: { icon: "CirclePause", word: "held", color: "statusWarning" },
@@ -374,12 +376,22 @@ export const holdMeta = (e: MergeEntry) => [
   e.clears ? `clears when ${e.clears}` : null, `head ${shortSha(e.head)}`,
   e.approvedHead ? `approved ${shortSha(e.approvedHead)}${e.approvedHead !== e.head ? " (stale)" : ""}` : "not approved", e.issue ? `#${e.issue}` : null,
 ].filter(Boolean).join(" · ");
-// The row's second line: head vs approved head (a stale approval says so), the retry count with its end, partial.
+// A queue row's title: the PR number and its title on one line; a PR with no title shows the number.
+export const mergeTitle = (e: { pr: number; title?: string | null }) => `#${e.pr}${e.title ? ` ${e.title}` : ""}`;
+// What the merge is doing now: the engine's step ("1/3 syncing with main"), else the stage in words.
+export function mergeStepText(e: MergeEntry, now: number): string | null {
+  if (e.step) return `${e.step.n}/${e.step.of} ${e.step.doing}`;
+  if (e.stage === "next") return "next in line";
+  if (e.stage === "backing-off") return e.until ? `backing off, retry in ${Math.max(1, Math.ceil((Date.parse(e.until) - now) / 60_000))} m` : "backing off";
+  if (e.stage === "held") return `held: ${e.why}`;
+  return null;
+}
+// The row's second line after the step: head vs approved head (a stale approval says so), the retry count with its end, partial.
 export function mergeMeta(e: MergeEntry, now: number): string {
   const stale = !!e.approvedHead && e.approvedHead !== e.head;
   const approved = e.approvedHead ? `approved ${shortSha(e.approvedHead)}${e.approvedBy ? ` by ${e.approvedBy}` : ""}${stale ? " (stale)" : ""}` : "not approved";
   return [
-    e.title ?? null, `head ${shortSha(e.head)}`, approved,
+    `head ${shortSha(e.head)}`, approved,
     e.attempts ? `attempt ${e.attempts} of ${MERGE_ATTEMPTS}${e.until ? ` · until ${clock(e.until, now)}` : ""}` : null,
     e.partial ? "partial: comments not read this tick" : null,
   ].filter(Boolean).join(" · ");

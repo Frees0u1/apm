@@ -140,9 +140,11 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     let conflict;
     let attempts = null;
     let until = null;
+    let step = null;
     if (done || ["merging", "merged"].includes(onHead?.state)) {
       stage = "merging";
       why = "the merge is under way";
+      step = { n: 3, of: MERGE_STEPS, doing: "merging" };
     } else if (onHead?.state === "refused") {
       stage = "refused";
       code = "refused";
@@ -155,7 +157,12 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
           : `GitHub refused the merge: ${why}; outside APM, so nobody updates it`;
       }
     } else if (onHead?.awaiting) {
-      [stage, code, why] = ["waiting", "syncing", `the engine asked GitHub to merge ${pr.baseRefName ?? "the default branch"} into the branch (${onHead.behind ?? "?"} commit(s) behind)`];
+      [stage, code, why] = ["syncing", "syncing", `the engine asked GitHub to merge ${pr.baseRefName ?? "the default branch"} into the branch (${onHead.behind ?? "?"} commit(s) behind)`];
+      step = { n: 1, of: MERGE_STEPS, doing: "syncing with main" };
+    } else if (sync && ["checks-pending", "no-checks"].includes(gate.code)) {
+      // The engine's own sync landed and CI runs on the synced head: still the engine's merge, so it stays queued.
+      [stage, code, why] = ["syncing", "syncing", `waiting for the checks on the synced head ${short(pr.headRefOid)}`];
+      step = { n: 2, of: MERGE_STEPS, doing: `waiting for CI on ${pr.headRefOid.slice(0, 7)}` };
     } else if (onHead?.state === "waiting" && Date.parse(onHead.until) > now) {
       stage = "backing-off";
       code = "backoff";
@@ -197,11 +204,11 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
       pr: pr.number, issue: n, title: pr.title ?? null, head: pr.headRefOid ?? null, approvedHead, approvedBy: approval?.by ?? null,
       outside, linkedBy, linkedIssue: linkedBy ? link.issue : null, duplicateOf: dups.get(pr.number) ?? [],
       decision: (["verifier-needs-user", "refused"].includes(code) ? openDecisions(engine.dir).find((d) => d.kind === "ask" && d.target === `pr-${pr.number}`)?.id : null) ?? null,
-      stage, why, clears: info?.clears ?? null, needsYou: Boolean(info?.needsYou || (code === "refused" && !n)), attempts, until, ...(stage === "unknown" ? { partial: true } : {}),
+      stage, why, clears: info?.clears ?? null, needsYou: Boolean(info?.needsYou || (code === "refused" && !n)), step, attempts, until, ...(stage === "unknown" ? { partial: true } : {}),
     };
     // A held entry is queued only when its hold is one the maintainer answers and nothing else stands in the way.
     const queued = stage === "merging"
-      || (pr.mergeable !== "CONFLICTING" && (["next", "backing-off"].includes(stage) || (stage === "held" && approvedHead === pr.headRefOid && (gate.ok || (code === "blocked" && blockedOnlyByLabel(pr, gate, { config, snap, items: items.get(pr.number) ?? pr.comments ?? [], now }))))));
+      || (pr.mergeable !== "CONFLICTING" && (["next", "backing-off", "syncing"].includes(stage) || (stage === "held" && approvedHead === pr.headRefOid && (gate.ok || (code === "blocked" && blockedOnlyByLabel(pr, gate, { config, snap, items: items.get(pr.number) ?? pr.comments ?? [], now }))))));
     if (queued) entries.push(entry);
     else holds.push({ ...entry, code });
   }
@@ -227,11 +234,12 @@ function removalReason(was, hold, pr) {
   if (hold?.code === "checks-red") return "checks-red";
   if (hold?.code === "verifier-fail") return "verifier-fail";
   if (hold?.code === "refused") return "refused";
-  if (hold?.code === "syncing") return "new-head";
   if (["no-approval", "later-words"].includes(hold?.code)) return "approval-withdrawn";
   return "other";
 }
-const QUEUE_STAGES = ["merging", "next", "backing-off", "held"];
+const QUEUE_STAGES = ["merging", "syncing", "next", "backing-off", "held"];
+// The steps of the engine's own merge of an approved PR: sync with main, wait for CI on the synced head, merge.
+const MERGE_STEPS = 3;
 
 // Writes the record. A PR that was queued in the previous record and is not any more gets one `merge.queue.removed` event
 // with its reason, unless it merged. A PR whose comments were cut this tick keeps the place it had: partial data adds
@@ -262,7 +270,7 @@ export function recordMergeQueue(engine, snap, opts = {}) {
   return queue;
 }
 export const recentMerges = (dir, now = Date.now()) =>
-  readEvents(dir, { kind: "merged", since: now - RECENT_MERGES_MS }).map((e) => ({ pr: e.pr, issue: e.issue ?? null, sha: e.sha ?? null, at: e.at }));
+  readEvents(dir, { kind: "merged", since: now - RECENT_MERGES_MS }).map((e) => ({ pr: e.pr, issue: e.issue ?? null, title: e.title ?? null, sha: e.sha ?? null, at: e.at }));
 
 // The status text of the record (+ its `merged` tail): the section `apm-flow status` prints.
 export function formatMergeQueue(q, now = Date.now()) {
@@ -273,7 +281,8 @@ export function formatMergeQueue(q, now = Date.now()) {
     const retry = e.attempts ? ` attempt ${e.attempts}/${MERGE_ATTEMPTS}${e.until ? ` until ${e.until}` : ""}` : "";
     const outside = e.outside ? ` [outside APM: ${e.linkedBy === "closes" ? `verifier via #${e.linkedIssue}` : "no implementer, no verifier"}]` : "";
     const dup = e.duplicateOf?.length ? ` [duplicate of ${e.duplicateOf.map((p) => `PR #${p}`).join(", ")}]` : "";
-    lines.push(`  PR #${e.pr}  ${e.stage}${e.needsYou ? " (needs you)" : ""}: ${e.why}${e.clears ? `; clears when ${e.clears}` : ""} [head ${short(e.head)}${approved}]${retry}${outside}${dup}`);
+    const step = e.step ? ` [step ${e.step.n}/${e.step.of}: ${e.step.doing}]` : "";
+    lines.push(`  PR #${e.pr}  ${e.stage}${e.needsYou ? " (needs you)" : ""}${step}: ${e.why}${e.clears ? `; clears when ${e.clears}` : ""} [head ${short(e.head)}${approved}]${retry}${outside}${dup}`);
   }
   if (!q.prs?.length) lines.push("  (none)");
   if (q.merged?.length) lines.push("Merged (15 min):", ...q.merged.map((m) => `  PR #${m.pr}${m.issue ? ` (#${m.issue})` : ""} at ${short(m.sha)}, ${m.at}`));
