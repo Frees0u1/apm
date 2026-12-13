@@ -65,9 +65,10 @@ export function repoAgents(repo: string, base = stateBase()): RepoAgents {
 type Binding = NonNullable<ProgressRaw["binding"]>;
 type Review = NonNullable<ProgressRaw["review"]>;
 type Stall = { reason: string; issue?: number; pr?: number };
-export type EngineRecords = { bindings: Map<number, Binding>; reviews: Map<number, Review>; stalls: Stall[] };
+type RunWait = NonNullable<ProgressRaw["runWaits"]>[number];
+export type EngineRecords = { bindings: Map<number, Binding>; reviews: Map<number, Review>; stalls: Stall[]; runWaits: Map<number, RunWait[]> };
 export function engineRecordsOf(repo: string, base = stateBase()): EngineRecords {
-  const out: EngineRecords = { bindings: new Map(), reviews: new Map(), stalls: [] };
+  const out: EngineRecords = { bindings: new Map(), reviews: new Map(), stalls: [], runWaits: new Map() };
   const dir = stateDirOf(repo, base);
   if (!dir) return out;
   const records = <T>(sub: string): T[] => {
@@ -79,6 +80,11 @@ export function engineRecordsOf(repo: string, base = stateBase()): EngineRecords
   };
   for (const b of records<Binding & { issue?: unknown }>("implementers")) if (typeof b.issue === "number") out.bindings.set(b.issue, b);
   for (const r of records<Review & { pr?: unknown }>("reviews")) if (typeof r.pr === "number") out.reviews.set(r.pr, r);
+  // A verifier run that subscribed (runs/<id>.json `wait`) waits on its PR; the reviewer's wait is on its slot.
+  for (const r of records<{ role?: string; ref?: { pr?: number | null }; wait?: RunWait["wait"] | null }>("runs")) {
+    if (r.role !== "verifier" || !r.wait || typeof r.ref?.pr !== "number") continue;
+    out.runWaits.set(r.ref.pr, [...(out.runWaits.get(r.ref.pr) ?? []), { role: r.role, wait: r.wait }]);
+  }
   out.stalls = ((json(path.join(dir, "stalls.json")) as { stalls?: Stall[] } | null)?.stalls ?? []);
   return out;
 }
