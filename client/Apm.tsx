@@ -8,7 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Animated, Pressable, Text, View } from "react-native";
 import {
   ago, apmView, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, needsAttention,
-  MERGE_STAGE, mergeMeta, mergeStepText, mergeTitle, shortSha, overseerStart, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
+  MERGE_STAGE, queueOrder, mergeMeta, mergeStepText, mergeTitle, shortSha, overseerStart, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
   eventText, type RunDetail,
   runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type Narrative, type ProviderBlock, type QueuedJob, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry, type WatchFact,
 } from "../shared/contracts";
@@ -951,24 +951,24 @@ function MergeQueuePanel({ repo, inbox: box }: { repo: string; inbox: Inbox | nu
   if (!queue) return box.error ? <View style={{ gap: space[2] }}><Title text="Merge queue" /><InlineError text={`Couldn't read the merge queue: ${box.error}`} /></View> : null;
   // Live updates is on when the listener is up; with no delivery for this repository yet the engine keeps its normal snapshot.
   const hook = q.data?.listening ? (q.data.repos.find((r) => r.repo.toLowerCase() === repo.toLowerCase())?.lastDelivery ? "Live updates on" : "Live updates on · no delivery yet") : q.data ? "Live updates off" : null;
-  const header = [queue.snapshotAt ? `snapshot ${ago(queue.snapshotAt, now)}` : "no snapshot", hook, queue.paused ? `paused: ${queue.paused}` : null].filter(Boolean).join(" · ");
+  const rows = queueOrder(queue), header = [queue.snapshotAt ? `snapshot ${ago(queue.snapshotAt, now)}` : "no snapshot", hook, queue.paused ? `paused: ${queue.paused}` : null].filter(Boolean).join(" · ");
   return (
     <View style={{ gap: space[2] }}>
-      <Title text="Merge queue" count={queue.prs.length} right={<Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{header}</Text>} />
-      {!queue.prs.length && !queue.merged.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No PR waits to merge</Text> : (
+      <Title text="Merge queue" count={rows.length} right={<Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{header}</Text>} />
+      {!rows.length && !queue.merged.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No PR waits to merge</Text> : (
         <Group>
-          {queue.prs.map((e, i) => {
+          {rows.map((e, i) => {
             const s = MERGE_STAGE[e.stage as keyof typeof MERGE_STAGE] ?? MERGE_STAGE.held;
             const stale = !!e.approvedHead && e.approvedHead !== e.head;
             return (
               <Row key={e.pr} first={i === 0} icon={s.icon} iconColor={c[s.color]} onPress={() => open(gh(repo, e.pr, true))} label={`Open PR #${e.pr} on GitHub, ${s.word}`}
                 title={name(e)}
                 tag={e.needsYou ? "needs you" : e.outside ? "outside APM" : undefined} tagColor={c.statusWarning}
-                meta={[mergeStepText(e, now), e.clears ? `clears when ${e.clears}` : null, e.duplicateOf?.length ? `duplicate of ${e.duplicateOf.map((p) => `PR #${p}`).join(", ")}` : null, mergeMeta(e, now)].filter(Boolean).join(" · ")} metaColor={stale ? c.statusWarning : undefined} />
+                meta={[e.position ? `#${e.position}` : null, e.enqueuedAt ? `queued ${ago(e.enqueuedAt, now)}` : null, mergeStepText(e, now), e.clears ? `clears when ${e.clears}` : null, e.duplicateOf?.length ? `duplicate of ${e.duplicateOf.map((p) => `PR #${p}`).join(", ")}` : null, mergeMeta(e, now)].filter(Boolean).join(" · ")} metaColor={stale ? c.statusWarning : undefined} />
             );
           })}
           {queue.merged.map((m, i) => (
-            <Row key={`m${m.pr}-${m.sha ?? i}`} first={!queue.prs.length && i === 0} icon="Check" iconColor={c.statusSuccess} title={name(m)} meta={`merged ${shortSha(m.sha)} · ${ago(m.at, now)}`} />
+            <Row key={`m${m.pr}-${m.sha ?? i}`} first={!rows.length && i === 0} icon="Check" iconColor={c.statusSuccess} title={name(m)} meta={`merged ${shortSha(m.sha)} · ${ago(m.at, now)}`} />
           ))}
         </Group>
       )}

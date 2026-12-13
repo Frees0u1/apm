@@ -33,6 +33,8 @@ import { LIST_STALE_MS, LIVE_REFRESH_MS, REFRESH_MS, SUMMARY_STALE_MS, useUserRe
 import { cleanCheckouts, PrAgents, refreshStats, StatsSettings, StatsView, usePrAgents } from "./Stats";
 import { NewRequestButton, RequestFab, RequestsIndicator, RequestsProvider, useRequests } from "./Requests";
 import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededPreview, reviewBadge, reviewSections, reviewsWhileVerifying, stageOf } from "./format";
+import { ChecksChip, VerdictChip, verdictShown } from "./ReviewChips";
+import { MergeSummaries, useMergeQueueView } from "./MergeQueueView";
 import { progressDetail, progressParts } from "../shared/progress";
 import { ApmBrandMark, ApmLockup } from "./brand";
 import { boardFamilies, cachedTone, hoverStep, MANUAL_FAMILY, mutedOn, stateFamily, type Family, type Tone } from "./tint";
@@ -831,15 +833,6 @@ function BlockedSheet({ issue, onClose }: {
 
 /* ---------- Reviews: a list in sections, one row per PR, and a review sheet (docs/design.md 2.3, server/logic.ts prColumn) ---------- */
 
-// The verifier's verdict on the head (its Verdict:* label), shown on code reviews: an icon and a word in the status
-// color, so it never reads from color alone. None in a repository without verdict labels.
-const VERDICTS = {
-  pass: { icon: "ShieldCheck", color: "statusSuccess", text: "Pass", label: "Verification passed" },
-  fail: { icon: "ShieldX", color: "statusDanger", text: "Fail", label: "Verification failed" },
-  none: { icon: "Shield", color: "foregroundMuted", text: "None", label: "No verdict" },
-} as const;
-// Code reviews only: a design review (a draft, or an accepted design still labeled PendingDesign) has no verdict.
-const verdictShown = (pr: Pr) => !pr.draft && pr.state !== "PendingDesign" && (pr.column === "review" || pr.column === "revise");
 // The maintainer can act on it: any design review, and code reviews except their own PRs in a repository that does not approve them with a comment.
 const canActOn = (pr: Pr) => pr.column === "review" && (pr.draft || !pr.mine || !!pr.selfApprove);
 
@@ -867,10 +860,11 @@ function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent
   useEffect(() => {
     if (target) consume();
   }, [target, consume]);
-  const sections = reviewSections(prs);
+  const repos = useContext(ReposContext);
+  const mq = useMergeQueueView(repos, prs.filter((p) => p.column === "merge"));
+  const sections = reviewSections(prs).map((s) => (s.key === "merging" ? { ...s, items: mq.order(s.items) } : s));
   const open = (pr: Pr) => setSel({ key: keyOf(pr), snapshot: pr });
   // Needs you: one source per repository, from the same cached feeds as Tasks. The engine chip scrolls to it.
-  const repos = useContext(ReposContext);
   const sources = repos.map((repo) => { const e = engines.get(repo.toLowerCase()); return { repo, inbox: e?.inbox ?? null, error: e?.inboxError ?? null }; });
   const prOf = (repo: string, n: number) => prs.find((x) => x.number === n && x.repo.toLowerCase() === repo.toLowerCase());
   const needs = useContext(OpenNeedsContext);
@@ -889,7 +883,7 @@ function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent
     body = (
       <>
         {compact ? null : <ReviewHeader />}
-        {sections.map((s) => <ReviewSection key={s.key} title={s.title} items={s.items} onOpen={open} openAgent={openAgent} />)}
+        {sections.map((s) => <ReviewSection key={s.key} title={s.title} items={s.items} onOpen={open} openAgent={openAgent} queueLines={s.key === "merging" ? mq.lines : undefined} summaries={s.key === "merging" ? mq.summaries : undefined} />)}
       </>
     );
   }
@@ -931,7 +925,7 @@ function ReviewHeader() {
 // A section folds on `glide` (opacity and a small slide, no height animation); its header names it with a count.
 type ReviewPr = Pr & { verifying?: boolean };
 
-function ReviewSection({ title, items, onOpen, openAgent }: { title: string; items: ReviewPr[]; onOpen(pr: ReviewPr): void; openAgent?: (agentId: string) => void }) {
+function ReviewSection({ title, items, onOpen, openAgent, queueLines, summaries }: { title: string; items: ReviewPr[]; onOpen(pr: ReviewPr): void; openAgent?: (agentId: string) => void; queueLines?: ReadonlyMap<string, string>; summaries?: { repo: string; text: string }[] }) {
   const { c, reduceMotion } = useUi();
   const [open, setOpen] = useState(true);
   const enter = useEnter(open, { reduceMotion });
@@ -942,48 +936,35 @@ function ReviewSection({ title, items, onOpen, openAgent }: { title: string; ite
   }, [open, reduceMotion, turn]);
   return (
     <View style={{ gap: 0 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", columnGap: space[3], marginTop: space[3] }}>
       <Press accessibilityRole="button" aria-expanded={open} accessibilityState={{ expanded: open }} accessibilityLabel={`${open ? "Collapse" : "Expand"} ${title}, ${items.length}`}
         onPress={() => setOpen(!open)} hitSlop={4}
-        style={{ minHeight: 40, paddingHorizontal: space[3], marginTop: space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[2] }}>
+        style={{ minHeight: 40, paddingHorizontal: space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Animated.View style={{ transform: [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ["-90deg", "0deg"] }) }] }}>
           <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
         </Animated.View>
         <Text accessibilityRole="header" style={{ fontSize: type.section.fontSize, lineHeight: type.section.lineHeight, fontWeight: type.section.fontWeight, color: c.foreground }}>{title}</Text>
         <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{items.length}</Text>
       </Press>
+      {summaries ? <MergeSummaries summaries={summaries} /> : null}
+      </View>
       {enter.mounted ? (
         <Animated.View style={enter.style}>
-          {items.map((pr) => <ReviewRow key={keyOf(pr)} pr={pr} onOpen={() => onOpen(pr)} openAgent={openAgent} />)}
+          {items.map((pr) => <ReviewRow key={keyOf(pr)} pr={pr} onOpen={() => onOpen(pr)} openAgent={openAgent} queueLine={queueLines?.get(keyOf(pr))} />)}
         </Animated.View>
       ) : null}
     </View>
   );
 }
 
-const CHECK_WORD = { pass: "Passed", fail: "Failed", pending: "Running" } as const;
-
-function ChecksChip({ pr }: { pr: Pr }) {
-  const { c } = useUi();
-  const check = CHECKS[pr.checks];
-  if (!check) return null;
-  return <Chip icon={check.icon} tone={c[check.color]} label={CHECK_WORD[pr.checks as keyof typeof CHECK_WORD]} />;
-}
-
-function VerdictChip({ pr }: { pr: Pr }) {
-  const { c } = useUi();
-  const v = pr.verdict && verdictShown(pr) ? VERDICTS[pr.verdict] : null;
-  if (!v) return null;
-  return <Chip icon={v.icon} tone={c[v.color]} label={v.text} />;
-}
-
 // One PR: state icon, #n and title, agent, checks, verifier, age and one action. Pressing the title opens the review sheet.
 // A blocked PR takes the Blocked state's colors, whatever section it sits in.
-function ReviewRow({ pr, onOpen, openAgent }: { pr: ReviewPr; onOpen(): void; openAgent?: (agentId: string) => void }) {
+function ReviewRow({ pr, onOpen, openAgent, queueLine }: { pr: ReviewPr; onOpen(): void; openAgent?: (agentId: string) => void; queueLine?: string | null }) {
   const toneFor = useTone();
-  return <ToneScope t={pr.blocked ? toneFor(stateFamily(pr.state, pr.state)) : null}><ReviewRowBody pr={pr} onOpen={onOpen} openAgent={openAgent} /></ToneScope>;
+  return <ToneScope t={pr.blocked ? toneFor(stateFamily(pr.state, pr.state)) : null}><ReviewRowBody pr={pr} onOpen={onOpen} openAgent={openAgent} queueLine={queueLine} /></ToneScope>;
 }
 
-function ReviewRowBody({ pr, onOpen, openAgent }: { pr: ReviewPr; onOpen(): void; openAgent?: (agentId: string) => void }) {
+function ReviewRowBody({ pr, onOpen, openAgent, queueLine }: { pr: ReviewPr; onOpen(): void; openAgent?: (agentId: string) => void; queueLine?: string | null }) {
   const { c, compact, multi, reduceMotion } = useUi();
   const enter = useEnter(true, { appear: true, reduceMotion });
   const highlight = useContext(HighlightContext);
@@ -1027,6 +1008,7 @@ function ReviewRowBody({ pr, onOpen, openAgent }: { pr: ReviewPr; onOpen(): void
       ) : progress ? (
         <Text accessibilityLabel={`Progress: ${progress.line}`} numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{progress.line}</Text>
       ) : null}
+      {queueLine ? <Text accessibilityLabel={`Merge queue: ${queueLine}`} numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{queueLine}</Text> : null}
       <QueuedLine repo={pr.repo} pr={pr.number} size="meta" lines={1} />
       {(failed || pr.manual || stage || pr.mine || pr.changes) && compact ? <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>{flags}</View> : null}
     </View>
@@ -1263,13 +1245,6 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
     </Sheet>
   );
 }
-
-const CHECKS: Record<Pr["checks"], { icon: string; color: "statusSuccess" | "statusDanger" | "statusWarning"; text: string } | null> = {
-  pass: { icon: "CircleCheck", color: "statusSuccess", text: "Checks passed" },
-  fail: { icon: "CircleX", color: "statusDanger", text: "Checks failed" },
-  pending: { icon: "CircleDashed", color: "statusWarning", text: "Checks running" },
-  none: null,
-};
 
 type SummaryData = { stats: string; checks: string[]; files: string[]; verdict: string | null; body: string };
 

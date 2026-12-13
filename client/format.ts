@@ -1,6 +1,6 @@
 import { LIVE_RUN_STATES, type RepoEngineSnapshot } from "../shared/cards.ts";
 import type { Pr } from "../shared/contracts";
-import { inboxItems, type Inbox } from "../shared/panel.ts";
+import { inboxItems, queueOrder, type Inbox, type MergeQueue } from "../shared/panel.ts";
 
 // Compact relative age for card metadata: 12m, 5h, 6d, 2w.
 export function age(iso: string, now = Date.now()): string {
@@ -74,6 +74,18 @@ export function reviewSections<T extends Pick<Pr, "column">>(prs: readonly T[]):
   return REVIEW_SECTIONS
     .map((s) => ({ key: s.key, title: s.title, items: s.columns.flatMap((col) => prs.filter((p) => p.column === col)) }))
     .filter((s) => s.items.length > 0);
+}
+
+// The Merging section: a repository's PRs stay together (repositories in order of first appearance), and inside one
+// repository the queued PRs come first by position, then the rest (a PR the engine has not queued yet, or a
+// repository with no record) in their input order.
+export function mergingOrder<T extends Pick<Pr, "repo" | "number">>(items: readonly T[], queues: ReadonlyMap<string, MergeQueue | null | undefined>): T[] {
+  const repos = [...new Set(items.map((it) => it.repo.toLowerCase()))];
+  return repos.flatMap((repo) => {
+    const order = queueOrder(queues.get(repo));
+    const rank = (it: T) => { const i = order.findIndex((e) => e.pr === it.number); return i < 0 ? Infinity : i; };
+    return items.map((it, i) => ({ it, i })).filter((x) => x.it.repo.toLowerCase() === repo).sort((a, b) => rank(a.it) - rank(b.it) || a.i - b.i).map((x) => x.it);
+  });
 }
 
 export function reviewBadge(inboxes: readonly (Inbox | null | undefined)[]): number {
