@@ -268,6 +268,126 @@ test("state/files: events land in a file per UTC day and nothing rotates", (t) =
   assert.equal(s.events.since(0).length, 12);
 });
 
+const DAY = 86_400_000;
+const runAt = (run, state, admitted, extra = {}) => ({ ...newRun({ issue: 7, role: "planner", run }, admitted), state, times: { admitted: new Date(admitted).toISOString(), updated: new Date(admitted).toISOString() }, ...extra });
+
+test("state/files: runs live in a folder by admitted day; an old live run is found through runs/active.json", (t) => {
+  const dir = tmp(t);
+  const s = filesState(dir);
+  const old = T0 - 30 * DAY;
+  s.runs.create(runAt("old-live", "running", old));
+  s.runs.create(runAt("old-done", "recorded", old, { routed: { at: "x", next: "none" } }));
+  s.runs.create(runAt("today", "recorded", T0, { routed: { at: "x", next: "none" } }));
+  assert.ok(fs.existsSync(path.join(dir, "runs", "2026-11-06", "old-live.json")));
+  assert.deepEqual(fs.readdirSync(path.join(dir, "runs")).filter((n) => n.endsWith(".json")), ["active.json"]);
+  assert.equal(s.runs.get("old-live").state, "running");
+  assert.equal(readRun(dir, "old-done").run, "old-done");
+  assert.deepEqual(s.runs.list({ since: T0 - DAY }).map((r) => r.run), ["old-live", "today"]);
+  assert.deepEqual(s.runs.live().map((r) => r.run), ["old-live"]);
+  assert.deepEqual(s.runs.list().map((r) => r.run), ["old-done", "old-live", "today"]);
+  assert.deepEqual(memoryState().runs.list({ since: T0 - DAY }), []);
+});
+
+test("state/files: a run leaves the index only when terminal and routed, and stays on its day", (t) => {
+  const dir = tmp(t);
+  const s = filesState(dir);
+  const idx = () => JSON.parse(fs.readFileSync(path.join(dir, "runs", "active.json"), "utf8"));
+  s.runs.create(runAt("a", "running", T0 - 5 * DAY));
+  assert.deepEqual(idx(), { a: "2026-12-01" });
+  s.runs.update("a", (r) => ({ ...r, state: "failed" }));
+  assert.deepEqual(idx(), { a: "2026-12-01" });
+  s.runs.update("a", (r) => ({ ...r, routed: { at: "x", next: "retry" } }));
+  assert.deepEqual(idx(), {});
+  assert.equal(s.runs.get("a").state, "failed");
+  assert.ok(fs.existsSync(path.join(dir, "runs", "2026-12-01", "a.json")));
+});
+
+test("state/files: a run read opens the index and the recent day folders only", (t) => {
+  const dir = tmp(t);
+  const s = filesState(dir);
+  for (let i = 0; i < 6; i++) s.runs.create(runAt(`d${i}`, "recorded", T0 - i * DAY, { routed: { at: "x", next: "none" } }));
+  const opened = [];
+  const real = fs.readFileSync;
+  t.mock.method(fs, "readFileSync", (f, ...rest) => {
+    opened.push(String(f));
+    return real(f, ...rest);
+  });
+  assert.deepEqual(s.runs.list({ since: T0 - DAY }).map((r) => r.run), ["d1", "d0"]);
+  const days = new Set(opened.filter((f) => f.includes("/runs/")).map((f) => f.split("/runs/")[1].split("/")[0]));
+  assert.deepEqual([...days].sort(), ["2026-12-05", "2026-12-06", "active.json"]);
+});
+
+test("state/files: the runs migration moves top-level records into day folders, builds the index and is a no-op again", (t) => {
+  const dir = tmp(t);
+  fs.mkdirSync(path.join(dir, "runs"));
+  const put = (r) => fs.writeFileSync(path.join(dir, "runs", `${fileKey(r.run)}.json`), JSON.stringify(r));
+  put(runAt("live", "running", T0 - 9 * DAY));
+  put(runAt("done", "recorded", T0 - 9 * DAY, { routed: { at: "x", next: "none" } }));
+  put(runAt("new", "queued", T0));
+  const s = filesState(dir);
+  assert.equal(s.events.migrate(), 3);
+  assert.deepEqual(fs.readdirSync(path.join(dir, "runs")).sort(), ["2026-11-27", "2026-12-06", "active.json"]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "runs", "active.json"), "utf8")), { live: "2026-11-27", new: "2026-12-06" });
+  assert.deepEqual(s.runs.list().map((r) => r.run), ["done", "live", "new"]);
+  assert.equal(s.events.migrate(), 0);
+  // A first read of an unmigrated state migrates by itself.
+  fs.rmSync(path.join(dir, "runs"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "runs"));
+  put(runAt("again", "running", T0));
+  assert.equal(filesState(dir).runs.get("again").state, "running");
+  assert.ok(!fs.existsSync(path.join(dir, "runs", "again.json")));
+});
+
+test("state/files: a file that is not a run is set aside, a lost index is rebuilt, and since follows times.updated", (t) => {
+  const dir = tmp(t);
+  const s = filesState(dir);
+  s.runs.create(runAt("live", "running", T0 - 9 * DAY));
+  s.runs.create(runAt("old", "recorded", T0 - 9 * DAY, { routed: { at: "x", next: "none" } }));
+  s.runs.update("old", (r) => ({ ...r, times: { ...r.times, updated: new Date(T0).toISOString() } }));
+  assert.deepEqual(s.runs.since(T0 - 1000).map((r) => r.run), ["old"]);
+  fs.writeFileSync(path.join(dir, "runs", "junk.json"), "{ not json");
+  fs.rmSync(path.join(dir, "runs", "active.json"));
+  assert.deepEqual(s.runs.live().map((r) => r.run), ["live"]);
+  assert.ok(fs.existsSync(path.join(dir, "runs", "_unmigrated", "junk.json")));
+  assert.ok(!fs.existsSync(path.join(dir, "runs", "junk.json")));
+  fs.writeFileSync(path.join(dir, "runs", "active.json"), "oops");
+  assert.deepEqual(s.runs.live().map((r) => r.run), ["live"]);
+});
+
+test("state/files: a day file written during the migration is not replaced by the older top-level record", (t) => {
+  const dir = tmp(t);
+  const day = path.join(dir, "runs", "2026-12-06");
+  fs.mkdirSync(day, { recursive: true });
+  const newer = runAt("x", "running", T0);
+  newer.times.updated = new Date(T0 + 5000).toISOString();
+  fs.writeFileSync(path.join(day, "x.json"), JSON.stringify(newer));
+  fs.writeFileSync(path.join(dir, "runs", "x.json"), JSON.stringify(runAt("x", "queued", T0)));
+  assert.equal(filesState(dir).runs.get("x").state, "running");
+  assert.ok(!fs.existsSync(path.join(dir, "runs", "x.json")));
+});
+
+test("state/files: an old-layout writer that replaces the flat record during the migration is not lost", (t) => {
+  const dir = tmp(t);
+  fs.mkdirSync(path.join(dir, "runs"));
+  const flat = path.join(dir, "runs", "x.json");
+  const rec = (state, ms) => ({ ...runAt("x", state, T0), times: { admitted: new Date(T0).toISOString(), updated: new Date(ms).toISOString() } });
+  fs.writeFileSync(flat, JSON.stringify(rec("queued", T0)));
+  const real = fs.renameSync;
+  let claims = 0;
+  t.mock.method(fs, "renameSync", (from, to) => {
+    // The old writer (atomic temp + rename, the run lock only) lands just before the migration claims the file.
+    if (from === flat && claims++ === 0) fs.writeFileSync(flat, JSON.stringify(rec("running", T0 + 1000)));
+    return real(from, to);
+  });
+  const s = filesState(dir);
+  assert.equal(s.runs.get("x").state, "running");
+  // A write after the claim makes a new flat file; the next read migrates it and the newer record wins.
+  fs.writeFileSync(flat, JSON.stringify(rec("recorded", T0 + 2000)));
+  assert.equal(s.runs.get("x").state, "recorded");
+  assert.ok(!fs.existsSync(flat));
+  assert.deepEqual(s.runs.list().map((r) => r.state), ["recorded"]);
+});
+
 test("state/memory: events do not rotate", () => {
   const s = memoryState();
   for (let i = 0; i < 12; i++) s.events.append({ kind: "run", run: `r${i}`, pad: "x".repeat(40) }, T0 + i * 1000);

@@ -196,6 +196,29 @@ test("server: the run registry supplies the agents; agentsOf combines PR and lin
 });
 
 
+test("server: the agents read the day layout: the index's days and the last two days, and an unmigrated top-level file", () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-agents-"));
+  try {
+    const dir = path.join(base, "Acme-Widgets");
+    const put = (sub: string, file: string, r: unknown) => {
+      fs.mkdirSync(path.join(dir, "runs", sub), { recursive: true });
+      fs.writeFileSync(path.join(dir, "runs", sub, file), JSON.stringify(r));
+    };
+    const mk = (n: number, agent: string) => run(n, "planner", agent, "running", "2026-12-04T09:00:00Z");
+    put("2026-11-01", "old-live.json", mk(41, "old-live"));
+    put("2026-11-02", "old-done.json", run(42, "planner", "old-done", "recorded", "2026-11-02T09:00:00Z"));
+    put("2026-12-05", "new.json", mk(43, "new"));
+    put("2026-12-06", "newer.json", mk(44, "newer"));
+    fs.writeFileSync(path.join(dir, "runs", "active.json"), JSON.stringify({ "old-live": "2026-11-01" }));
+    fs.writeFileSync(path.join(dir, "runs", "legacy.json"), JSON.stringify(mk(45, "legacy")));
+    const r = repoAgents("acme/widgets", base);
+    const has = (n: number) => agentsOf(r, n).length;
+    assert.deepEqual([41, 42, 43, 44, 45].map(has), [1, 0, 1, 1, 1]);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
 test("issue cards: lookup by #<issue>, Working shows active and past, other columns only when active", () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-agents-"));
   try {
