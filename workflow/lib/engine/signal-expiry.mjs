@@ -19,5 +19,5 @@ export function settleSignals(engine, snap, current, started) {
     const r = runs.find((x) => x.run === s.key.split(":")[1]);
     return !r || isTerminal(r);
   };
-  return [...pruned, ...expireSignals(engine.dir, { live, before: started, now: engine.now(), settled })];
+  return [...pruned, ...expireSignals(engineState(engine), { live, before: started, now: engine.now(), settled })];
 }
