@@ -110,6 +110,32 @@ test("events: a late write by an old-layout writer, after the last check, become
   assert.deepEqual(readEvents(dir).map((e) => e.n), [1, 2]);
 });
 
+test("events: a write that lands after the last size check, before the move, is exposed once with no further writes", (t) => {
+  const dir = tmp(t);
+  fs.writeFileSync(path.join(dir, "events.jsonl"), `${line("2026-12-08T10:00:00Z", { n: 1 })}\n`);
+  const fd = fs.openSync(path.join(dir, "events.jsonl"), "a");
+  const rename = fs.renameSync;
+  let injected = false;
+  fs.renameSync = (from, to) => {
+    if (!injected && String(from).endsWith("events.jsonl")) {
+      injected = true;
+      fs.writeSync(fd, `${line("2026-12-08T11:00:00Z", { n: 2 })}\n`);
+    }
+    return rename(from, to);
+  };
+  t.after(() => {
+    fs.renameSync = rename;
+    fs.closeSync(fd);
+  });
+  migrateEvents(dir);
+  assert.ok(injected);
+  fs.renameSync = rename;
+  const s = filesState(dir);
+  assert.deepEqual(s.events.read().map((e) => e.n), [1, 2], "the next read folds what the migration had not read");
+  assert.deepEqual(s.events.read().map((e) => e.n), [1, 2]);
+  assert.equal(s.events.migrate(), 0);
+});
+
 test("events: an archived old file is removed a day after its last write, and its directory with it", (t) => {
   const dir = tmp(t);
   fs.writeFileSync(path.join(dir, "events.jsonl"), `${line("2026-12-08T10:00:00Z", { n: 1 })}\n`);

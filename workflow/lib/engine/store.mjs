@@ -102,8 +102,8 @@ export function eventDayFiles(dir, since = null) {
 
 // A migrated old file is moved (never deleted) into ARCHIVE_DIR: an old-layout writer that still holds it open (it takes
 // no lock) keeps appending there, and those lines are folded into the day files too, once each, until the file has been
-// still for ARCHIVE_KEEP_MS and goes. `folded` remembers the size and mtime this process last folded, so a read costs a
-// stat per archived file, not a read of it.
+// still for ARCHIVE_KEEP_MS and goes. `folded` remembers the size this process last folded (the size read, not the size at
+// the end), so a read costs a stat per archived file, not a read of it.
 const ARCHIVE_DIR = "events-migrated";
 const ARCHIVE_KEEP_MS = 24 * 3600_000;
 const folded = new Map();
@@ -116,7 +116,7 @@ const archives = (dir) => {
 };
 const signature = (dir, rel) => {
   const s = fs.statSync(path.join(dir, rel), { throwIfNoEntry: false });
-  return s ? `${s.size}:${s.mtimeMs}` : null;
+  return s ? s.size : null;
 };
 const hasLegacy = (dir) => LEGACY_EVENTS.some((f) => fs.existsSync(path.join(dir, f)))
   || archives(dir).some((rel) => folded.get(path.join(dir, rel)) !== signature(dir, rel));
@@ -228,18 +228,22 @@ function foldLegacy(dir) {
     if (fs.statSync(path.join(dir, f), { throwIfNoEntry: false })?.size !== sizes.get(f)) return { moved, stable: false };
   }
   // A live old file is moved into ARCHIVE_DIR, not deleted: a writer that appends after the check above still writes
-  // into the moved file, and the next fold (a tick, or any read or append that sees it change) takes the line.
+  // into the moved file, and the next fold (a tick, or any read or append that sees it change) takes the line. What is
+  // remembered as folded is the size that was read, never the size at the time of the rename.
   for (const f of LEGACY_EVENTS) {
     if (!sizes.has(f)) continue;
     try {
       fs.mkdirSync(path.join(dir, ARCHIVE_DIR), { recursive: true });
-      fs.renameSync(path.join(dir, f), path.join(dir, ARCHIVE_DIR, `${f}.${Date.now()}`));
+      const rel = path.join(ARCHIVE_DIR, `${f}.${Date.now()}`);
+      fs.renameSync(path.join(dir, f), path.join(dir, rel));
+      folded.set(path.join(dir, rel), sizes.get(f));
     } catch (e) {
       ignore("an old file that is already gone needs no archive", e);
     }
   }
   const now = Date.now();
-  for (const rel of archives(dir)) {
+  for (const rel of sources) {
+    if (!rel.startsWith(ARCHIVE_DIR)) continue;
     const file = path.join(dir, rel);
     // Kept ARCHIVE_KEEP_MS after the later of its move (the number ending its name) and its last write.
     const movedAt = Number(rel.match(/\.(\d+)$/)?.[1] ?? now);
@@ -247,7 +251,7 @@ function foldLegacy(dir) {
     if (age > ARCHIVE_KEEP_MS && sizes.get(rel) === fs.statSync(file).size) {
       fs.rmSync(file, { force: true });
       folded.delete(file);
-    } else folded.set(file, signature(dir, rel));
+    } else folded.set(file, sizes.get(rel));
   }
   try {
     fs.rmdirSync(path.join(dir, ARCHIVE_DIR));
