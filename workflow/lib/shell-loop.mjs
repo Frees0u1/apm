@@ -61,6 +61,53 @@ const SHELL_KEYWORDS = new Set(["for", "do", "done", "while", "until", "if", "th
 export const MAX_LOOP_WORDS = 40;
 const FAIL = Symbol("loop");
 
+// `<ls listing> | while read [-r] NAME`: [1] the listing (checked as the list of a `for` loop), [2] the name.
+const WHILE_HEAD = /^(ls\b.*?) *\| *while +read(?: +-r)? +([a-z_][a-z0-9_]*)$/;
+// An inline function `NAME(){ BODY; }`, written out at every call. Names the shell gives a meaning of its own stay out.
+const FN_HEAD = /^([a-z_][a-z0-9_]*) *\( *\) *\{ *(.*)$/;
+const FN_RESERVED = new Set(["cd", "pushd", "popd", "read", "eval", "exec", "source", "set", "unset", "export", "alias", "unalias", "command", "builtin", "type", "trap", "wait", "exit", "return", "shift", "local", "declare", "typeset", "test", "true", "false", "umask", "ulimit", "enable", "hash", "let", "mapfile", "readarray", "getopts", "kill", "fg", "bg", "jobs", "disown", "bind", "complete", "compgen", "caller", "dirs", "history", "logout", "printf", "echo"]);
+const FN_ARG = /^[\w./:@=+%,-]+$/;
+// Every definition of the segments written out: the calls (a segment that starts with the name) replaced by the body, with
+// `$1`…`$9` and `"$@"` filled from the call's literal words. Throws FAIL for what it cannot write out safely (the name
+// anywhere but at the start of a later segment, a body that calls itself, `$0`, `$#`, `$*`, an unquoted `$@`, `shift`,
+// `local`, `return`, a positional in single quotes or without an argument, a body with a brace, more calls than the cap).
+function inlineFunctions(segs, fail) {
+  let out = segs;
+  let calls = 0;
+  for (let guard = 0; guard < 8; guard++) {
+    const at = out.findIndex((s) => FN_HEAD.test(s.text));
+    if (at < 0) return out;
+    const [, name, first] = FN_HEAD.exec(out[at].text);
+    if (FN_RESERVED.has(name) || SHELL_KEYWORDS.has(name)) fail();
+    const end = out.findIndex((s, i) => i > at && s.text === "}");
+    if (end < 0) fail();
+    const body = [{ text: first.trim(), sep: out[at].sep }, ...out.slice(at + 1, end)].filter((s) => s.text);
+    const nameRe = new RegExp(`(?<![\\w$-])${name}(?![\\w-])`, "g");
+    const bodyText = body.map((s) => s.text).join("\n");
+    if (!body.length || nameRe.test(bodyText) || /(?:^|\s)[{}](?:\s|$)/.test(bodyText) || /\b(?:shift|local|return)\b/.test(bodyText)) fail();
+    if (/\$(?:0|#|\*|\{[0#*])/.test(bodyText) || [...bodyText.matchAll(/\$@|\$\{@/g)].some((m) => bodyText.slice(m.index - 1, m.index + m[0].length + 1) !== '"$@"')) fail();
+    const rest = out.slice(end + 1).flatMap((s) => {
+      const occ = [...s.text.matchAll(nameRe)];
+      if (!occ.length) return [s];
+      const words = s.text.split(/\s+/);
+      if (occ.length !== 1 || words[0] !== name || !words.slice(1).every((w) => FN_ARG.test(w)) || ++calls > MAX_LOOP_WORDS) fail();
+      const args = words.slice(1);
+      const fill = (text) => text.replace(/"\$@"|\$\{([1-9])\}|\$([1-9])/g, (m, braced, bare, idx) => {
+        if (m === '"$@"') {
+          if (!/(?:^|\s)$/.test(text.slice(0, idx)) || !/^(?:\s|$)/.test(text.slice(idx + 4))) fail();
+          return args.join(" ");
+        }
+        const arg = args[Number(braced ?? bare) - 1];
+        if (arg === undefined || quoteAt(text, idx) === "single") fail();
+        return arg;
+      });
+      return body.map((b, i) => ({ text: fill(b.text), sep: i === body.length - 1 ? s.sep : b.sep }));
+    });
+    out = [...out.slice(0, at), ...rest];
+  }
+  fail();
+}
+
 // The text split at `;`, `&&` and newlines outside quotes and parentheses: [{ text, sep }], or null for what the scan
 // cannot read (an unterminated quote, a backtick, a `#` comment, unbalanced parentheses, a `$(` inside double quotes that
 // parse-cmd cannot read to its end).
@@ -128,9 +175,10 @@ function splitSegments(text) {
 export function expandLoop(command, ctx = {}, opts = {}) {
   const text = String(command ?? "").trim();
   // A line that mentions IFS may split an unquoted word anywhere.
-  if (!/\b(?:for|case)\b/.test(text) || text.includes("<<") || /\bIFS\b/.test(text)) return null;
-  const segs = splitSegments(text);
+  if (!/\b(?:for|case|while)\b|\)\s*\{/.test(text) || text.includes("<<") || /\bIFS\b/.test(text)) return null;
+  let segs = splitSegments(text);
   if (!segs) return null;
+  let expanded = false;
   const globOk = (w) => !/[*?]/.test(w) || (!!ctx.worktree && !path.isAbsolute(w) && !w.split("/").includes("..") && !dotGlob(w) && inside(path.resolve(ctx.worktree, w), ctx.worktree));
   let pos = 0;
   let loops = 0;
@@ -236,8 +284,11 @@ export function expandLoop(command, ctx = {}, opts = {}) {
         pos++;
         continue;
       }
-      if (/^for\b/.test(t)) {
-        const ls = LS_HEAD.exec(t);
+      // `<ls> | while read NAME` is the `for NAME in $(<ls>)` loop: its body runs once per listed name.
+      const wh = WHILE_HEAD.exec(t);
+      if (wh || /^for\b/.test(t)) {
+        const ls = LS_HEAD.exec(wh ? `for ${wh[2]} in $(${wh[1]})` : t);
+        if (wh && !ls) fail();
         const m = ls ?? FOR_HEAD.exec(t);
         if (!m || segs[pos].sep !== ";") fail();
         let words;
@@ -295,8 +346,11 @@ export function expandLoop(command, ctx = {}, opts = {}) {
     return [line];
   });
   try {
+    const before = segs;
+    segs = inlineFunctions(segs, fail);
+    expanded = segs !== before;
     const items = parse(false);
-    return loops ? emit(items, [], 1).join("\n") : null;
+    return loops || expanded ? emit(items, [], 1).join("\n") : null;
   } catch (e) {
     if (e === FAIL) return null;
     throw e;

@@ -1357,6 +1357,41 @@ test("broker: a loop over $(ls) of a readable directory and case ... esac are ju
     "for f in $(ls); do cat $(tee $f); done", "for f in $(ls); do cat `tee $f`; done"]) assert.equal(x(cmd), null, cmd);
 });
 
+test("broker: while-read loops, <(...) and inline functions are judged by the commands they run (#670)", () => {
+  const state = "/home/u/.local/state/apm/o-r";
+  const c = { ...ctx, home: "/h", state, kit: ["/h/.claude/skills"] };
+  const decision = (cmd, role = "implementer") => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), grants: [], request: bash(cmd), ctx: { ...c, unattended: false } });
+  const readable = (p) => { const f = path.resolve(c.worktree, p); return f === c.worktree || f.startsWith(`${c.worktree}/`); };
+  const x = (cmd) => expandLoop(cmd, c, { readable });
+  // AC-1: the three shapes are approved for a read-only role and the implementer.
+  const reads = ['ls -t decisions | head -3 | while read f; do grep x "$f"; done', "ls | while read -r f; do wc -l $f; done", "diff <(sed -n 1,3p a.md) b.md", "t(){ sed -n 1p \"$1\"; }; t a.md", "t() { sed -n 1p \"$1\"; }; t a.md; t b.md"];
+  for (const cmd of reads) for (const role of ["verifier", "implementer"]) assert.equal(decision(cmd, role).decision, "approve", `${role}: ${cmd}`);
+  assert.equal(decision("diff <(sed 1,0d a.md) b.md").decision, "approve");
+  assert.notEqual(decision("diff <(sed 1,0d a.md) b.md", "verifier").decision, "approve");
+  assert.equal(x('ls -t decisions | head -3 | while read f; do grep x "$f"; done'), `ls -t decisions\ngrep x "${c.worktree}/ls-item"`);
+  assert.equal(x('t(){ sed -n 1p "$1"; }; t a.md; t b.md'), "sed -n 1p \"a.md\"\nsed -n 1p \"b.md\"");
+  assert.equal(x('t(){ cat "$@"; }; t a b'), "cat a b");
+  // AC-2: a write, the network, .git, a credentials or an outside path in any of the shapes is not approved.
+  const bad = [
+    "ls | while read f; do rm $f; done", 'ls | while read f; do cp "$f" /etc/x; done', "ls /etc | while read f; do cat \"$f\"; done", 'ls | while read f; do cat "$f" > /etc/x; done',
+    "ls | while read f; do curl http://x; done", "cat list | while read f; do cat \"$f\"; done", "ls -l | while read f; do cat \"$f\"; done", "ls | while read f; do cat \"$f\"; done < x",
+    "diff <(rm /etc/x) b.md", "diff <(curl http://x) b.md", "diff <(sed 1p /etc/passwd) b.md", "diff <(sed -i s/a/b/ /etc/a.md) b.md", "diff <(cat .git/config) b.md", "diff >(cat) b.md", "cat < <(sed 1p a.md)", "echo x<(cat a)",
+    "t(){ rm \"$1\"; }; t /etc/x", "t(){ curl \"$1\"; }; t http://x", "t(){ cat \"$1\"; }; t /etc/passwd", "t(){ cat \"$1\"; }; t .git/config", "t(){ cat \"$1\"; }; eval t a",
+    "t(){ t \"$1\"; }; t a", "t(){ cat \"$1\"; }; t", "t(){ cat '$1'; }; t a", "t(){ cat \"$0\"; }; t a", "t(){ cat $*; }; t a", "t(){ cat $@; }; t a", "t(){ shift; cat; }; t a", "t(){ cat \"$1\"; }; echo t",
+    "t(){ cat \"$1\"; }; ls | t a", "t(){ cat \"$1\"; }; xargs t", "cd(){ rm x; }; cd a",
+  ];
+  for (const cmd of bad) for (const role of ["verifier", "implementer"]) assert.notEqual(decision(cmd, role).decision, "approve", `${role}: ${cmd}`);
+  // An inner command is judged as its own unit: a worktree write is a local command for the writer, never for a read-only role.
+  for (const cmd of ["diff <(rm x) b.md", "t(){ rm \"$1\"; }; t a.md"]) assert.notEqual(decision(cmd, "verifier").decision, "approve", cmd);
+  // AC-3: a function that writes is judged like the line written out.
+  assert.equal(decision('t(){ sed -i s/a/b/ "$1"; }; t a.md').decision, decision("sed -i s/a/b/ a.md").decision);
+  assert.equal(decision('t(){ sed -i s/a/b/ "$1"; }; t a.md').rule, decision("sed -i s/a/b/ a.md").rule);
+  assert.notEqual(decision('t(){ sed -i s/a/b/ "$1"; }; t a.md', "verifier").decision, "approve");
+  // The cap on the calls of one line.
+  const many = Array.from({ length: 41 }, (_, i) => `t f${i}`).join("; ");
+  assert.equal(x(`t(){ cat "$1"; }; ${many}`), null);
+});
+
 test("native questions never receive a bare allow, even unattended", () => {
   const q = { id: "q", kind: "question", name: "request_user_input_async", title: "Question" };
   const check = (provider, role, request = q) => decide({ run: { provider, role }, policy: rolePolicy({}, role), request, ctx: { ...ctx, unattended: true } });

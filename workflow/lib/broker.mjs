@@ -298,6 +298,7 @@ const treePath = (w, ctx) => inTree(w, ctx) && !w.split("/").includes("..") && !
 const PATH_PROGRAM = /^(?:echo|printf|cat|head|tail|wc|ls|grep|rg|stat|file|diff|sort|cut|sed|basename|dirname|cp|mv|mkdir|rm|node|python3?|touch)$/;
 const takesPaths = (p) => PATH_PROGRAM.test(path.basename(p.words[0] ?? ""));
 const REF = /\$\{(\w+)\}|\$(\w+)(?![A-Za-z0-9_])/g;
+const PROC_ITEM = "proc-sub";
 // What an all-read substitution stands for: { path } or {} (opaque).
 function subValue(inner, ctx) {
   const [first] = inner.parts;
@@ -326,24 +327,27 @@ function subValue(inner, ctx) {
 function resolve(part, ctx, scope, extras, depth, vars, free) {
   let p = part;
   if (part.subs.length) {
-    const values = part.subs.map(({ text }) => {
+    const values = part.subs.map(({ text, proc }) => {
       const inner = depth < 3 ? prepare(text, ctx, scope, depth + 1) : null;
       if (!inner) { extras.push({ kind: "simple", words: text.split(/\s+/), env: [], redirects: [], hasSubstitution: true, hasBrace: false, subs: [], subsReadable: false, qrefs: {} }); return null; }
       extras.push(...inner.parts, ...inner.extras);
       const all = [...inner.parts, ...inner.extras];
+      // A `<(..)` stands for a file in the worktree whatever it runs: the outer command reads a file there. Every inner
+      // command is a unit of its own (extras), so a write, a network call or an outside path in it is judged as such.
+      if (proc) return ctx.worktree ? { path: path.join(ctx.worktree, PROC_ITEM) } : null;
       if (all.every((x) => isReadPart(x, ctx))) return subValue(inner, ctx);
       // With gh reads inside: an opaque value, never a path (subValue is not asked), so it settles only an echo word or an assignment value.
       return all.every((x) => isReadOrGhPart(x, ctx)) ? {} : null;
     });
     const at = (n) => part.subs.findIndex((x) => x.n === Number(n));
     // A part that stays unsafe shows the substitution's text again, as the shell line wrote it.
-    const text = (s) => s.replace(MARK, (m, n) => `$(${part.subs[at(n)]?.text ?? ""})`);
+    const text = (s) => s.replace(MARK, (m, n) => `${part.subs[at(n)]?.proc ? "<" : "$"}(${part.subs[at(n)]?.text ?? ""})`);
     // The part is settled by what the substitutions stand for only when that is safe in the place they stand: in an
     // assignment value (never word-split) any read; in a word of `echo`/`printf` (text only) any read; in a word of a
     // program that takes paths, a worktree path inside double quotes (unquoted, the output is split into words).
     const inWords = new Set(part.words.flatMap((w) => [...w.matchAll(MARK)].map((m) => at(m[1]))));
     const textOnly = /^(?:echo|printf)$/.test(part.words[0] ?? "");
-    const safe = part.subsReadable && part.subs.every((sub, i) => values[i] && (!inWords.has(i) || textOnly || (takesPaths(part) && values[i].path && sub.quoted)));
+    const safe = part.subsReadable && part.subs.every((sub, i) => values[i] && (!inWords.has(i) || textOnly || (takesPaths(part) && values[i].path && (sub.quoted || sub.proc))));
     if (safe) {
       const fill = (s) => s.replace(MARK, (m, n) => values[at(n)]?.path ?? m);
       p = { ...part, hasSubstitution: false, words: part.words.map(fill), env: part.env.map((e) => ({ ...e, value: fill(e.value) })) };
