@@ -37,6 +37,7 @@ import * as schedule from "../workflow/lib/schedule.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
 import { formatProposal, proposeBaseline } from "../workflow/lib/stack.mjs";
 import * as stats from "../workflow/lib/stats.mjs";
+import { flowReport } from "../workflow/lib/flow-stats.mjs";
 import { formatQuality, qualityStats, readQualityInputs } from "../workflow/lib/quality.mjs";
 import { describeVerdict, sweepVerdicts, syncVerdict } from "../workflow/lib/verdict.mjs";
 import { readJson, repoSlug, stateDir } from "../workflow/lib/state.mjs";
@@ -211,7 +212,7 @@ const FLAGS = {
   artifacts: { "--body-file": true, "--base": true },
   review: { "--base": true, "--json": false },
   "agy-settings": { "--role": true, "--cwd": true },
-  stats: { "--since": true, "--by": true, "--json": false, "--quality": false, "--limit": true },
+  stats: { "--since": true, "--by": true, "--json": false, "--quality": false, "--flow": false, "--limit": true },
   schedule: { "--format": true },
   hooks: { "--provider": true, "--scope": true },
   memory: { "--section": true, "--pr": true, "--issue": true },
@@ -1749,11 +1750,9 @@ async function main() {
       const by = option("--by", "role");
       if (!stats.GROUP_BY.includes(by)) fail(`apm-flow stats: --by is one of ${stats.GROUP_BY.join(", ")}`);
       let since;
-      try {
-        since = stats.parseSince(option("--since", "30d"));
-      } catch (e) {
-        fail(`apm-flow stats: ${e.message}`);
-      }
+      try { since = stats.parseSince(option("--since", "30d")); } catch (e) { fail(`apm-flow stats: ${e.message}`); }
+      // --flow reads only the engine's run registry: turns per PR, handover to verifier, handovers no verifier ran on.
+      if (flag("--flow")) return console.log(flowReport(listEngineRuns(stateDir(primaryRoot(config.root))), { since: since || 0, json: flag("--json") }));
       const runs = stats.collect(config, { root: primaryRoot(config.root), since });
       const rows = stats.group(runs, by),
         permissions = stats.readPermissionStats(stateDir(primaryRoot(config.root)), since || null);
