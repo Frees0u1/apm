@@ -951,13 +951,13 @@ function MergeQueuePanel({ repo, inbox: box }: { repo: string; inbox: Inbox | nu
   if (!queue) return box.error ? <View style={{ gap: space[2] }}><Title text="Merge queue" /><InlineError text={`Couldn't read the merge queue: ${box.error}`} /></View> : null;
   // Live updates is on when the listener is up; with no delivery for this repository yet the engine keeps its normal snapshot.
   const hook = q.data?.listening ? (q.data.repos.find((r) => r.repo.toLowerCase() === repo.toLowerCase())?.lastDelivery ? "Live updates on" : "Live updates on · no delivery yet") : q.data ? "Live updates off" : null;
-  const header = [queue.snapshotAt ? `snapshot ${ago(queue.snapshotAt, now)}` : "no snapshot", hook, queue.paused ? `paused: ${queue.paused}` : null].filter(Boolean).join(" · ");
+  const rows = queueOrder(queue), header = [queue.snapshotAt ? `snapshot ${ago(queue.snapshotAt, now)}` : "no snapshot", hook, queue.paused ? `paused: ${queue.paused}` : null].filter(Boolean).join(" · ");
   return (
     <View style={{ gap: space[2] }}>
-      <Title text="Merge queue" count={queue.prs.length} right={<Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{header}</Text>} />
-      {!queue.prs.length && !queue.merged.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No PR waits to merge</Text> : (
+      <Title text="Merge queue" count={rows.length} right={<Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{header}</Text>} />
+      {!rows.length && !queue.merged.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No PR waits to merge</Text> : (
         <Group>
-          {queueOrder(queue).map((e, i) => {
+          {rows.map((e, i) => {
             const s = MERGE_STAGE[e.stage as keyof typeof MERGE_STAGE] ?? MERGE_STAGE.held;
             const stale = !!e.approvedHead && e.approvedHead !== e.head;
             return (
@@ -968,7 +968,7 @@ function MergeQueuePanel({ repo, inbox: box }: { repo: string; inbox: Inbox | nu
             );
           })}
           {queue.merged.map((m, i) => (
-            <Row key={`m${m.pr}-${m.sha ?? i}`} first={!queue.prs.length && i === 0} icon="Check" iconColor={c.statusSuccess} title={name(m)} meta={`merged ${shortSha(m.sha)} · ${ago(m.at, now)}`} />
+            <Row key={`m${m.pr}-${m.sha ?? i}`} first={!rows.length && i === 0} icon="Check" iconColor={c.statusSuccess} title={name(m)} meta={`merged ${shortSha(m.sha)} · ${ago(m.at, now)}`} />
           ))}
         </Group>
       )}

@@ -395,6 +395,17 @@ test("merge queue: order, header summary and row line", () => {
   assert.equal(queueRowLine(null, 1, NOW), null);
 });
 
+test("merge queue: hold stages in an old record's prs are not queued; no position is not invented", () => {
+  const q = queue([
+    entry({ pr: 1, stage: "merging" }), entry({ pr: 2, stage: "refused" }), entry({ pr: 3, stage: "awaiting-approval" }),
+    entry({ pr: 4, stage: "stale-approval" }), entry({ pr: 5, stage: "held" }), entry({ pr: 6, stage: "next" }),
+  ]);
+  assert.deepEqual(queueOrder(q).map((e) => e.pr), [1, 5, 6], "only the queue's own stages are listed");
+  assert.deepEqual(queueSummary(q), { merging: 1, waiting: 1 }, "a held or hold-only PR is not waiting to merge");
+  assert.equal(queueRowLine(q, 6, NOW), "next", "no position in the record: the state alone");
+  for (const pr of [2, 3, 4, 5]) assert.equal(queueRowLine(q, pr, NOW), null);
+});
+
 test("merge queue: the schema reads v2 entries and older payloads", () => {
   const v2 = mergeQueueSchema.parse({ v: 2, snapshotAt: null, prs: [{ ...entry(), position: 1, enqueuedAt: iso(0) }], holds: [], recent: [{ pr: 3, reason: "conflict", at: iso(0) }], merged: [] });
   assert.equal(v2.prs[0]?.position, 1);

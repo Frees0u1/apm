@@ -9,8 +9,10 @@ test("mergingOrder: queued PRs by position per repository, the rest after in inp
   const pr = (repo: string, number: number) => ({ repo, number });
   const items = [pr("a/x", 5), pr("a/x", 2), pr("b/y", 2), pr("a/x", 9), pr("b/y", 7)];
   const queues = new Map([["a/x", { snapshotAt: null, prs: [e(2, 1), e(5, 2)], holds: [], merged: [] }], ["b/y", null]]);
-  assert.deepEqual(mergingOrder(items, queues).map((i) => `${i.repo}#${i.number}`), ["a/x#2", "a/x#5", "b/y#2", "a/x#9", "b/y#7"]);
-  assert.deepEqual(mergingOrder(items, new Map()), items);
+  assert.deepEqual(mergingOrder(items, queues).map((i) => `${i.repo}#${i.number}`), ["a/x#2", "a/x#5", "a/x#9", "b/y#2", "b/y#7"]);
+  assert.deepEqual(mergingOrder(items, new Map()).map((i) => `${i.repo}#${i.number}`), ["a/x#5", "a/x#2", "a/x#9", "b/y#2", "b/y#7"], "a repository's rows stay together");
+  const two = new Map([["a/x", { snapshotAt: null, prs: [e(1, 1), e(2, 2)], holds: [], merged: [] }], ["b/y", { snapshotAt: null, prs: [e(1, 1), e(2, 2)], holds: [], merged: [] }]]);
+  assert.deepEqual(mergingOrder([pr("a/x", 2), pr("b/y", 2), pr("a/x", 1), pr("b/y", 1)], two).map((i) => `${i.repo}#${i.number}`), ["a/x#1", "a/x#2", "b/y#1", "b/y#2"]);
 });
 
 test("card age is compact and rounds down", () => {

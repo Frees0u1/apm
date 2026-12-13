@@ -76,15 +76,16 @@ export function reviewSections<T extends Pick<Pr, "column">>(prs: readonly T[]):
     .filter((s) => s.items.length > 0);
 }
 
-// The Merging section in queue order, per repository: queued PRs by position first, then the rest (a PR the engine has
-// not queued yet, or a repository with no record) in their input order.
+// The Merging section: a repository's PRs stay together (repositories in order of first appearance), and inside one
+// repository the queued PRs come first by position, then the rest (a PR the engine has not queued yet, or a
+// repository with no record) in their input order.
 export function mergingOrder<T extends Pick<Pr, "repo" | "number">>(items: readonly T[], queues: ReadonlyMap<string, MergeQueue | null | undefined>): T[] {
-  const rank = new Map<T, number>();
-  for (const [repo, q] of queues) {
-    const order = queueOrder(q);
-    for (const it of items) if (it.repo.toLowerCase() === repo) { const i = order.findIndex((e) => e.pr === it.number); if (i >= 0) rank.set(it, i); }
-  }
-  return items.map((it, i) => ({ it, i })).sort((a, b) => (rank.get(a.it) ?? Infinity) - (rank.get(b.it) ?? Infinity) || a.i - b.i).map((x) => x.it);
+  const repos = [...new Set(items.map((it) => it.repo.toLowerCase()))];
+  return repos.flatMap((repo) => {
+    const order = queueOrder(queues.get(repo));
+    const rank = (it: T) => { const i = order.findIndex((e) => e.pr === it.number); return i < 0 ? Infinity : i; };
+    return items.map((it, i) => ({ it, i })).filter((x) => x.it.repo.toLowerCase() === repo).sort((a, b) => rank(a.it) - rank(b.it) || a.i - b.i).map((x) => x.it);
+  });
 }
 
 export function reviewBadge(inboxes: readonly (Inbox | null | undefined)[]): number {
