@@ -26,7 +26,7 @@ function arithEnd(src, i) {
 // The end index (of the closing `)`) of a command substitution `$(` starting at i, or -1 when the broker cannot read
 // it: backticks, a `#` comment or a heredoc inside could hide the real end, and an unterminated quote or paren has none.
 export function subEnd(src, i) {
-  if (!src.startsWith("$(", i) || src.startsWith("$((", i)) return -1;
+  if (!(src.startsWith("$(", i) || src.startsWith("<(", i)) || src.startsWith("$((", i) || src.startsWith("<((", i)) return -1;
   let depth = 1;
   for (let j = i + 2; j < src.length; j++) {
     const c = src[j];
@@ -66,10 +66,10 @@ function lex(src) {
     qrefs = {};
     flags.sub = flags.brace = flags.quoted = flags.single = flags.plain = false;
   };
-  const addSub = (i, quoted = false) => {
+  const addSub = (i, quoted = false, proc = false) => {
     const e = subEnd(src, i);
     if (e < 0) return -1;
-    subs.push({ n: count, text: src.slice(i + 2, e), quoted });
+    subs.push({ n: count, text: src.slice(i + 2, e), quoted, ...(proc ? { proc } : {}) });
     add(`$(${count++})`);
     return e;
   };
@@ -123,6 +123,10 @@ function lex(src) {
       push();
     } else if (c === "(" || c === ")") {
       return null;
+    } else if (c === "<" && src[i + 1] === "(" && word === null && subEnd(src, i) > 0) {
+      // An unquoted `<(..)` at the start of a word: a process substitution, a `$(..)`-like entry marked `proc` (it stands
+      // for a file name). Inside a word, or `>(..)`, it stays unreadable.
+      i = addSub(i, false, true);
     } else if (c === ">" || c === "<") {
       // A redirection: an fd number or `&` just before it belongs to it; `>&2`, `2>&1` and `<<` stay one token.
       let op = c;
