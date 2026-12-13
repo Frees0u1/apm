@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { age, approvalConfirmation, enterChoice, errorText, firstLine, matchesRepo, neededPreview, reviewBadge, reviewSections, stageOf } from "../client/format.ts";
+import { age, approvalConfirmation, enterChoice, errorText, firstLine, matchesRepo, neededPreview, reviewBadge, reviewSections, reviewsWhileVerifying, stageOf } from "../client/format.ts";
 import { bodyExcerpt } from "../server/logic.ts";
+import { inboxSchema, runsFeedSchema } from "../shared/panel.ts";
 
 test("card age is compact and rounds down", () => {
   const now = Date.parse("2026-12-04T12:00:00Z");
@@ -146,16 +147,30 @@ test("approvalConfirmation: passing verdict, verdicts disabled, and draft design
   });
 });
 
-test("Reviews badge: PRs to review plus the cards, a PR to approve counted once", () => {
-  const prs = [{ repo: "o/r", number: 1 }, { repo: "o/r", number: 2 }];
-  assert.equal(reviewBadge([], []), 0);
-  assert.equal(reviewBadge(prs, []), 2);
-  // A card for a listed PR adds nothing (repository compared without case).
-  assert.equal(reviewBadge(prs, [{ repo: "O/R", pr: 2 }]), 2);
-  // A card with no PR (a decision, a permission) and a card for a PR not listed each add one; a listed one (here PR 1) adds none.
-  assert.equal(reviewBadge(prs, [{ repo: "o/r", pr: 9 }, { repo: "o/r" }, { repo: "o/r", pr: 1 }]), 4);
-  // The same PR number in another repository is a different PR.
-  assert.equal(reviewBadge(prs, [{ repo: "o/other", pr: 1 }]), 3);
+test("Reviews keeps passed and failed PR rows while the badge counts independent intervention cards", () => {
+  const passed = { repo: "o/r", number: 1, column: "review" as const, draft: false, verdict: "pass" as const, mine: false };
+  const failed = { ...passed, number: 2, column: "revise" as const, verdict: "fail" as const };
+  const inbox = inboxSchema.parse({ repo: "o/r", decisions: [], permissions: [], noVerdict: [], error: null });
+  assert.deepEqual(reviewSections([passed, failed]).map((s) => s.items), [[passed], [failed]]);
+  assert.equal(reviewBadge([inbox, null]), 0);
+  const decisions = [1, 2].map((pr) => ({ id: `d-${pr}`, kind: "ask", question: "q", ref: { pr }, facts: null, options: [], run: null, at: "2026-12-12T00:00:00Z", maintainerOnly: false, recommendation: null }));
+  assert.equal(reviewBadge([inboxSchema.parse({ ...inbox, decisions })]), 2);
+});
+
+test("Reviews places routine verification in Working and keeps completed verdicts and manual reviews in place", () => {
+  const pr = (number: number) => ({ repo: "O/R", number, column: "review" as const, draft: false, verdict: "none" as const, manual: false });
+  const pending = { pr: 1, issue: null, title: null, since: null };
+  const inbox = inboxSchema.parse({ repo: "o/r", decisions: [], permissions: [], noVerdict: [pending, { ...pending, pr: 4 }, { ...pending, pr: 5 }], error: null });
+  const { runs, queued } = runsFeedSchema.parse({
+    repo: "o/r", error: null,
+    runs: [{ run: "v1", role: "verifier", ref: { pr: 3 }, state: "running", attempt: 1, provider: "codex", model: null, startedBy: { kind: "engine" }, times: {}, note: null, agentId: null, result: null, delivery: null, routed: null }],
+    queued: [{ role: "verifier", pr: 2, reasons: [], attempt: 1, at: null }],
+  });
+  const passed = { ...pr(4), verdict: "pass" as const };
+  const manual = { ...pr(5), manual: true };
+  const prs = [pr(1), pr(2), pr(3), passed, manual, pr(6)];
+  const sections = reviewSections(reviewsWhileVerifying(prs, new Map([["o/r", { inbox, runs, queued }]])));
+  assert.deepEqual(sections.map((s) => [s.title, s.items.map((p) => p.number)]), [["To review", [4, 5, 6]], ["Agents revising", [1, 2, 3]]]);
 });
 
 test("Reviews sections: To review first, revise before working, empty sections left out", () => {
