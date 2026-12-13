@@ -464,7 +464,7 @@ function SaveDialog(p: { open: boolean; repo: string; view: ConfigView; edits: E
           </View>
         ))}
       </View>
-      {p.view.file ? <Text selectable style={{ fontSize: 12, color: c.foregroundMuted }}>Saved to {p.view.file} · recorded with your GitHub login in the event log</Text> : null}
+      {p.view.file ? <Text selectable style={{ fontSize: 12, color: c.foregroundMuted }}>Saved to {p.view.file} · recorded with your GitHub login in events.jsonl</Text> : null}
       {error ? <InlineError text={`Not saved: ${error}`} onRetry={() => void submit()} /> : null}
       <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
         {done ? <Btn kind="accent" label="Done" icon="Check" a11y="Close" onPress={close} /> : (
