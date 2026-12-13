@@ -5,7 +5,7 @@ import test from "node:test";
 import { decide } from "../workflow/hooks/overseer-guard.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { hasGuard, withGuard, withoutGuard } from "../workflow/lib/hooks.mjs";
-import { completeReport, isReportComment, extractReport, formatLine, HEAD_PLACEHOLDER, latestReport, needsHead, NEXTS, reportComment, reportSchema, reportTemplate, ROUTES, routeOf, routingTable } from "../workflow/lib/report.mjs";
+import { completeReport, isReportComment, extractReport, formatLine, HEAD_PLACEHOLDER, latestReport, needsHead, NEXTS, reportComment, reportSchema, reportTemplate, ROUTES, routeOf, routingTable, validateReport } from "../workflow/lib/report.mjs";
 
 const PKG = path.join(KIT_ROOT, "..");
 const base = { v: 1, role: "implementer", issue: 12, pr: 34, status: "awaiting-approval", next: "verify", needs: null, summary: "Added the export button" };
@@ -64,10 +64,26 @@ test("report: an implementer's option may carry subscribe; nobody else's, and on
   for (const s of [{ signal: "nope" }, { signal: "pr-merged" }, { signal: "pr-merged", target: 1.5 }, { signal: "main-green", target: 3 }, { signal: "issue-closed", target: 0 }, "main-green", { signal: "main-green", x: 1 }]) {
     assert.match(extractReport(msg(withSub(s))).errors.join("; "), /subscribe/, JSON.stringify(s));
   }
-  for (const role of ["planner", "verifier"]) assert.match(extractReport(msg(withSub({ signal: "main-green" }, role))).errors.join("; "), /options\[0\]/, role);
+  for (const role of ["planner", "verifier"]) assert.deepEqual(extractReport(msg(withSub({ signal: "main-green" }, role))).errors, [], role);
   const done = completeReport({ ...ask("implementer"), options: [{ ...opts[0], subscribe: null }, { ...opts[1], subscribe: { signal: "main-green", target: null } }] });
   assert.equal("subscribe" in done.options[0], false);
   assert.deepEqual(done.options[1].subscribe, { signal: "main-green", target: null });
+});
+
+test("report: a failed planner, reviewer or verifier report may subscribe; nothing else may (#635)", () => {
+  const failed = (role, extra = {}) => ({ v: 1, role, issue: role === "planner" ? 5 : 12, pr: role === "planner" ? null : 30, status: "failed", next: role === "reviewer" ? "review" : "retry", needs: null, summary: "s", ...extra });
+  for (const s of [{ signal: "main-green", target: null }, { signal: "main-green" }, { signal: "pr-merged", target: 6 }, { signal: "pr-ci-finished", target: 7 }, { signal: "issue-closed", target: 5 }]) {
+    for (const role of ["planner", "reviewer", "verifier"]) assert.deepEqual(validateReport(failed(role, { subscribe: s })), [], `${role} ${JSON.stringify(s)}`);
+  }
+  for (const s of [{ signal: "nope" }, { signal: "pr-merged" }, { signal: "pr-merged", target: 1.5 }, { signal: "main-green", target: 3 }, "main-green", { signal: "main-green", x: 1 }]) {
+    assert.match(validateReport(failed("verifier", { subscribe: s })).join("; "), /subscribe/, JSON.stringify(s));
+  }
+  // Not on another status, and not on an implementer's report.
+  assert.match(validateReport({ ...failed("verifier", { subscribe: { signal: "main-green" } }), status: "needs-user", next: "maintainer", needs: "q" }).join("; "), /subscribe is only on a failed/);
+  assert.match(validateReport(failed("implementer", { subscribe: { signal: "main-green" }, next: "retry" })).join("; "), /subscribe is only on a failed/);
+  // A null subscribe (Codex's strict schema) is none.
+  assert.equal("subscribe" in completeReport(failed("planner", { subscribe: null })), false);
+  assert.deepEqual(completeReport(failed("planner", { subscribe: { signal: "main-green", target: null } })).subscribe, { signal: "main-green", target: null });
 });
 
 test("report: options and recommend are rejected elsewhere and when malformed", () => {
