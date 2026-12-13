@@ -238,8 +238,8 @@ test("tick: a verifier fail goes to the same session as a revise turn, on the pi
   await tick(engine);
   assert.equal(impl.readBinding(filesState(dir), 12).lastHandoverHead, H1, "the handover head the report names is recorded");
   const verifier = runs.listRuns(dir, { role: "verifier" })[0];
-  // The profile moves to another provider and the agent's mode drifts: neither replaces the issue's session.
-  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "codex", providers: ["codex"] } };
+  // The profile puts another provider first (still using claude) and the agent's mode drifts: neither replaces the issue's session.
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "codex", providers: ["codex", "claude"] } };
   const wanted = mem.agents.get(agentId).modeId;
   mem.setMode({ agentId }, "plan");
   mem.finish(verifier.run, report({ role: "verifier", issue: null, pr: 30, status: "fail", next: "implementer", head: H1 }));
@@ -248,7 +248,7 @@ test("tick: a verifier fail goes to the same session as a revise turn, on the pi
   const turn = t3.started.find((s) => s.job.role === "implementer");
   assert.ok(turn, "a revise turn starts");
   const next = runs.readRun(dir, turn.run);
-  assert.equal(next.provider, "claude", "the model is pinned: the profile change affects new issues only");
+  assert.equal(next.provider, "claude", "the model is pinned while the profile still uses its provider");
   assert.equal(next.backend.agentId, agentId, "the same session");
   assert.equal([...mem.agents.values()].filter((a) => a.labels["apm.role"] === "implementer").length, 1, "no new implementer agent");
   assert.equal(mem.agents.get(agentId).modeId, wanted, "the permission mode is switched, not refused");
@@ -479,6 +479,8 @@ test("pinned model: a maintainer re-pin moves the next turn to a replacement on 
   mem.finish(first, report({ role: "implementer", issue: 12, pr: 30, status: "needs-user", next: "maintainer", needs: "Which API?" }));
   advance(30_000);
   await tick(engine);
+  // The maintainer's re-pin goes to a provider the profile uses.
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, providers: [...(engine.config.dispatch.providers ?? []), "codex"] } };
   impl.repinBinding(filesState(dir), 12, { provider: "codex", model: null }, "alice", engine.now());
   impl.approveReplacement(filesState(dir), 12, "alice", engine.now());
   impl.postEvent(filesState(dir), 12, { key: "m1", kind: "revise", source: "maintainer", text: "Use the new API." }, engine.now());
@@ -785,4 +787,22 @@ test("recovery: a detached worktree at another commit, with local changes, or wh
   assert.match((await liveSession(f.engine, f.b, f.backend)).why, /not on a branch/);
   assert.equal(f.branch(), null);
   assert.equal(readEvents(f.dir).filter((e) => e.kind === "worktree.reattached").length, 0);
+});
+
+test("tick: a bound implementer's next turn waits while the profile drops its pinned provider: no stall, no decision", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "needs-user", next: "maintainer", needs: "Which API?" }));
+  advance(30_000);
+  await tick(engine);
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "codex", providers: ["codex"], roles: {} }, review: { ...engine.config.review, providers: ["codex"] } };
+  impl.postEvent(filesState(dir), 12, { key: "m1", kind: "implement", source: "maintainer", text: "Use v2." }, engine.now());
+  advance(30_000);
+  const t2 = await tick(engine);
+  assert.ok(!t2.started.some((s) => s.job.role === "implementer"), "the claude-pinned turn does not start");
+  assert.ok(t2.refused.some((r) => r.job.issue === 12 && r.reasons.some((x) => /claude is not in the active profile/.test(x))));
+  const b = impl.readBinding(filesState(dir), 12);
+  assert.equal(b.stall ?? null, null, "a wait, not a stall");
+  assert.equal(b.inbox.length, 1, "the event stays in the inbox");
+  assert.deepEqual(decisions.openDecisions(dir).filter((d) => d.kind !== "ask"), [], "no handoff or stalled decision");
 });
