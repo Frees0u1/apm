@@ -5,9 +5,8 @@
 // snapshotGh(gh, snap) wraps the gh helper of github.mjs so status.mjs's scan() runs unchanged on the snapshot: the list
 // calls and per-item reads come from the snapshot, and anything the snapshot does not hold completely (an item with
 // more comments than one page) falls through to the live gh.
-import path from "node:path";
 import { repoSlug } from "../state.mjs";
-import { readJson, SNAPSHOT, writeJson } from "./store.mjs";
+import { stateOf } from "./state/index.mjs";
 
 export const SNAPSHOT_VERSION = 1;
 // A snapshot older than this is not used by `status` (the engine refreshes it every tick, 30 s by default).
@@ -204,12 +203,11 @@ export const ghGraphql = (gh) => (query, vars) => {
   return JSON.parse(gh.gh(...args) || "null");
 };
 
-export const snapshotPath = (dir) => path.join(dir, SNAPSHOT);
-export const readSnapshot = (dir) => {
-  const s = readJson(snapshotPath(dir), null);
+export const readSnapshot = (where) => {
+  const s = stateOf(where).snapshot.get();
   return s && s.v === SNAPSHOT_VERSION && Array.isArray(s.issues) && Array.isArray(s.prs) ? s : null;
 };
-export const writeSnapshot = (dir, snap) => writeJson(snapshotPath(dir), snap);
+export const writeSnapshot = (where, snap) => stateOf(where).snapshot.set(snap);
 export const snapshotAge = (snap, now = Date.now()) => (snap ? now - Date.parse(snap.at) : Infinity);
 // The snapshot when it is for this repository and no older than maxAgeMs, else null.
 export function freshSnapshot(dir, { repo = null, maxAgeMs = SNAPSHOT_MAX_AGE_MS, now = Date.now() } = {}) {

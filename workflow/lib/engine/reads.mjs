@@ -1,14 +1,13 @@
 // The read-only `apm-flow engine` and `decide` views. Each returns { out } to print and throws an Error (exit 1;
 // `usage: true` exits 2) when there is nothing to show, so the CLI only prints. The overseer works from these
 // instead of reading the state directory by hand.
-import path from "node:path";
 import { readOverseer } from "../overseer.mjs";
-import { readJson } from "../state.mjs";
 import { attentionRuns, formatAsks, formatDecision, formatEngineStatus, formatRun } from "./cli.mjs";
 import * as decisions from "./decisions.mjs";
 import { isPinned, newestFirst, pendingPermissions, slimRun } from "./panel.mjs";
 import { listRuns, readRun, RUN_STATES } from "./runs.mjs";
 import * as signals from "./signals.mjs";
+import { stateOf } from "./state/index.mjs";
 import { readEvents } from "./store.mjs";
 
 export const ENGINE_READS = ["status", "runs", "asks", "run", "signals"];
@@ -70,5 +69,5 @@ export function engineRead(sub, dir, { flag, option, positional }, usageLine) {
     return { out: flag("--json") ? json(sigs) : sigs.length ? sigs.map((x) => `${x.key}  ${x.text}${x.ack ? ` (acked by ${x.ack.by ?? "-"})` : ""}`).join("\n") : "no pending signals" };
   }
   const runs = listRuns(dir);
-  return { out: flag("--json") ? json({ health: readJson(path.join(dir, "engine.json"), null), runs: runs.length, attention: attentionRuns(runs), signals: signals.pendingSignals(dir).length, decisions: decisions.openDecisions(dir) }) : formatEngineStatus(dir, runs) };
+  return { out: flag("--json") ? json({ health: stateOf(dir).health.get(), runs: runs.length, attention: attentionRuns(runs), signals: signals.pendingSignals(dir).length, decisions: decisions.openDecisions(dir) }) : formatEngineStatus(dir, runs) };
 }
