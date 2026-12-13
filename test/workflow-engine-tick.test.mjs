@@ -2029,6 +2029,49 @@ test("tick: a CONFLICTING PR gets one sync-main per (PR head, default-branch hea
   assert.deepEqual(conflictEvents(engine, snapOf([prOf()], "e".repeat(40))), []);
 });
 
+test("tick: a conflict's sync-main is held while the reviewers are out and joins the review-fix turn (#586)", async (t) => {
+  const prOf = () => ({ ...bare(30, 12), mergeable: "CONFLICTING" });
+  const { dir, engine } = setup(t, { issues: [issue(12, ["PendingReview"])], prs: [prOf()] });
+  implementers.bindAgent(dir, 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
+  const snap = { v: 1, repo: "acme/widgets", at: new Date(engine.now()).toISOString(), defaultBranch: "main", defaultBranchOid: "b".repeat(40), issues: [issue(12, ["PendingReview"])], prs: [prOf()] };
+  // A reviewer slot's run: `runState` for a `running` slot (default running, a started run).
+  const writeReview = (statuses, sent = false, runState = "running") => {
+    fs.mkdirSync(path.join(dir, "reviews"), { recursive: true });
+    fs.rmSync(path.join(dir, "runs"), { recursive: true, force: true });
+    statuses.forEach((status, i) => { if (status === "running") runs.createRun(dir, { ...runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "reviewer", run: `rv${i}` }, engine.now()), state: runState }, engine.now()); });
+    fs.writeFileSync(path.join(dir, "reviews", "pr-30.json"), JSON.stringify({ v: 1, pr: 30, issue: 12, h0: "f".repeat(40), at: new Date(engine.now()).toISOString(), planned: statuses.length, why: "x", sent, released: null, slots: statuses.map((status, i) => ({ i, focus: "f", paths: [], status, attempts: 0, providers: [], run: status === "running" ? `rv${i}` : null, findings: status === "returned" ? [{ file: "a.mjs", scenario: "s", suggestion: "x" }] : [], summary: null, by: null })) }));
+  };
+  const kinds = () => implementers.readBinding(dir, 12).inbox.map((e) => e.kind);
+  // AC-1: every open slot running, or none open and the findings not sent: held.
+  writeReview(["running"]);
+  assert.deepEqual(conflictEvents(engine, snap), []);
+  writeReview(["returned", "running"]);
+  assert.deepEqual(conflictEvents(engine, snap), []);
+  assert.deepEqual(kinds(), []);
+  // AC-2: a slot pending, queued, missing or waiting, or no review record, does not hold it.
+  for (const status of ["pending", "queued", "missing", "waiting"]) {
+    writeReview(["running", status]);
+    const out = conflictEvents(engine, { ...snap, defaultBranchOid: status.padEnd(40, "0") });
+    assert.equal(out.length, 1, `${status} slot: the sync goes`);
+  }
+  // A `running` slot whose run is still queued, starting or suspended (held by startHold on this conflict) is not out: the sync goes.
+  for (const runState of ["queued", "starting", "suspended"]) {
+    writeReview(["running"], false, runState);
+    assert.equal(conflictEvents(engine, { ...snap, defaultBranchOid: runState.padEnd(40, "1") }).length, 1, `${runState} reviewer run: the sync goes`);
+  }
+  implementers.editBinding(dir, 12, (b) => ({ ...b, inbox: [], seen: [] }));
+  fs.rmSync(path.join(dir, "reviews"), { recursive: true, force: true });
+  assert.equal(conflictEvents(engine, snap).length, 1, "no review record");
+  // AC-3: the tick sends the findings first, then the conflict step: one inbox with both events.
+  implementers.editBinding(dir, 12, (b) => ({ ...b, inbox: [], seen: [] }));
+  writeReview(["returned"]);
+  const { reviewStep } = await import("../workflow/lib/engine/reviews.mjs");
+  const sent = await reviewStep(engine, snap, []);
+  assert.deepEqual(sent.sent, [30]);
+  assert.equal(conflictEvents(engine, snap).length, 1);
+  assert.deepEqual(kinds().sort(), ["review-fix", "sync-main"]);
+});
+
 // One start hold for a verifier and a reviewer on every start path.
 const reviewable = (number, issueNo) => ({ ...bare(number, issueNo), labels: [{ name: "PendingReview" }] });
 const holdSetup = (t) => {
