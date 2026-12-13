@@ -58,7 +58,8 @@ export function blockedFacts({ config, issues, prs = [], dir, state = filesState
     const issueRuns = runs.filter((r) => mine(r.ref ?? {}));
     const live = Boolean(b?.turn || b?.inbox?.length || queue.some((j) => mine({ issue: j.issue ?? null, pr: j.pr ?? null })) || issueRuns.some((r) => [...OWNING_STATES, ...OPEN_STATES].includes(r.state)));
     const engine = stalls.some(mine) || decisions.some((d) => mine(d.ref ?? {})) || hasEngineMarker(i.items) || quotaBlocked(issueRuns.filter((r) => r.ref?.issue === i.number), now);
-    out.push({ issue: i, engine: Boolean(engine), marker: hasEngineMarker(i.items), live, paused: Boolean(b?.paused) });
+    // A snapshot read back without comments cannot tell the engine's Blocked from a person's: no marker means "engine's".
+    out.push({ issue: i, engine: Boolean(engine), marker: !i.items || hasEngineMarker(i.items), live, paused: Boolean(b?.paused) });
   }
   return out;
 }
