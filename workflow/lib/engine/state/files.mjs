@@ -202,16 +202,17 @@ export function runsStore(dir, { now = () => Date.now(), lockTries = 40 } = {}) 
       return dedupe([...recordsIn(Object.entries(index()).map(([id, d]) => dayFile(d, id))), ...legacyRecords()]);
     },
     migrate,
-    // Removes the day folders left empty by a prune.
-    sweep: () => {
-      for (const d of days()) {
+    // Removes the empty day folders before `first`, under the index lock: a writer holds it between making a folder and
+    // writing into it, so it never loses a folder it just made.
+    sweep: (first) => withIndex(() => {
+      for (const d of days().filter((x) => x < first)) {
         try {
           fs.rmdirSync(path.join(root, d));
         } catch (e) {
           ignore("a day folder that still holds records stays", e);
         }
       }
-    },
+    }),
   };
 }
 
@@ -268,12 +269,16 @@ export function filesState(dir, { store = null, now = () => Date.now(), lockTrie
     read: (filter) => readEvents(dir, filter),
     migrate: () => migrateEvents(dir) + runs.migrate(),
     eventDays: () => eventDayFiles(dir).map((n) => n.slice(0, 10)),
-    prune: ({ first, ms }) => locked(dir, "events.lock", () => {
-      const old = eventDayFiles(dir).filter((n) => n.slice(0, 10) < first);
-      for (const n of old) fs.rmSync(path.join(dir, "events", n), { force: true });
-      runs.sweep();
-      return { events: old.length, logs: pruneLogs(dir, ms) };
-    }, { tries: lockTries }),
+    // The events lock is held only while the day files go; the sweep and the log walk touch nothing it protects.
+    prune: ({ first, ms }) => {
+      const events = locked(dir, "events.lock", () => {
+        const old = eventDayFiles(dir).filter((n) => n.slice(0, 10) < first);
+        for (const n of old) fs.rmSync(path.join(dir, "events", n), { force: true });
+        return old.length;
+      }, { tries: lockTries });
+      runs.sweep(first);
+      return { events, logs: pruneLogs(dir, ms) };
+    },
   };
   return buildState(prims, { store, now });
 }

@@ -89,7 +89,10 @@ test("prune (files): removes old logs, emptied run days and keeps the rest", () 
     fs.writeFileSync(newLog, "y");
     fs.utimesSync(oldLog, new Date(NOW - 40 * DAY), new Date(NOW - 40 * DAY));
     fs.utimesSync(newLog, new Date(NOW - DAY), new Date(NOW - DAY));
+    // An empty folder of a kept day (a writer between its mkdir and its write) is not swept.
+    fs.mkdirSync(path.join(dir, "runs", "2026-12-14"), { recursive: true });
     const out = st.prune({ keepDays: 30, at: NOW });
+    assert.equal(fs.existsSync(path.join(dir, "runs", "2026-12-14")), true);
     assert.equal(out.logs, 1);
     assert.equal(fs.existsSync(oldLog), false);
     assert.equal(fs.existsSync(newLog), true);
