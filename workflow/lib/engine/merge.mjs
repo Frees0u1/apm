@@ -125,7 +125,10 @@ export function mergeGate(pr, { config, snap = null, items = pr?.comments || [],
   if (names(pr).includes("Working") || names(issue).includes("Working")) return no("working", "still Working");
   const approval = approvalOf(pr, config) ?? sync?.approval ?? null;
   if (!approval) return no("no-approval", `no maintainer approval of head ${short(pr.headRefOid)}`);
-  const said = laterWords(approval, [...items, ...(pr.reviewItems || []), ...(issue?.items || [])], config);
+  // A stand-alone PR (its branch maps to no issue) has no implementer to answer a plain comment: only a change request
+  // or `/reject` after the approval holds it.
+  const said = laterWords(approval, [...items, ...(pr.reviewItems || []), ...(issue?.items || [])], config)
+    .filter((i) => n || i.changes || /^\/reject\b/i.test(String(i.body || "").trim()));
   if (said.length) return no("later-words", `${said[0].login} wrote after approving head ${short(pr.headRefOid)}: the implementer answers first`);
   const verdict = verifiedFor(items, pr.headRefOid, config) ?? sync?.verdict ?? null;
   if (verdict === "fail") return no("verifier-fail", `the verifier failed head ${short(pr.headRefOid)}`);

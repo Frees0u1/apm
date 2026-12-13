@@ -242,6 +242,7 @@ function removalReason(was, hold, pr, rec) {
   if (hold?.code === "checks-red") return "checks-red";
   if (hold?.code === "verifier-fail") return "verifier-fail";
   if (hold?.code === "refused") return "refused";
+  if (hold?.code === "blocked") return "blocked";
   if (["no-approval", "later-words"].includes(hold?.code)) return "approval-withdrawn";
   return "other";
 }

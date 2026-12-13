@@ -1215,3 +1215,51 @@ test("freshness: no verifier is started for GitHub's head before the merge step 
   assert.match(w.why, /cannot tell whether head/);
   assert.ok(!blind.calls.some((c) => c.startsWith("pr merge")));
 });
+
+test("stand-alone PR (#694): a maintainer's plain comment after the approval does not hold the merge; a change request or /reject does; an issue PR keeps later-words", () => {
+  const NOW = Date.parse("2026-12-06T10:05:00Z");
+  const say = (item, headRefName) => {
+    const pr = prOf({ headRefName, comments: [report("pass"), { login: "alice", bot: false, at: "2026-12-06T10:02:00Z", ...item }] });
+    return mergeGate(pr, { config, snap: snapOf([pr], []), items: pr.comments, now: NOW });
+  };
+  assert.equal(say({ body: "one more thing" }, "fix-typo").ok, true);
+  assert.equal(say({ body: "/reject" }, "fix-typo").ok, false);
+  assert.equal(say({ body: "", changes: true }, "fix-typo").ok, false);
+  assert.equal(say({ body: "one more thing" }, "agent/issue-12").code, "later-words");
+});
+
+test("stand-alone PR (#694): the engine lifts its own Blocked once a maintainer approves a newer head; a person's Blocked stays; the PR merges", async (t) => {
+  const { askStep } = await import("../workflow/lib/engine/asks.mjs");
+  const refuse = async (mine) => {
+    const gh = fakeGh({ fail: "Pull request is not mergeable: merge conflict" });
+    gh.issue.labels = [{ name: "Blocked" }];
+    gh.issueItems = () => gh.comments.map(([, body]) => ({ body, at: "2026-12-06T10:05:00Z" }));
+    const w = engineFor(t, gh);
+    await mergeStep(w.engine, snapOf([prOf({ number: 44, headRefName: "fix-typo" })], []));
+    if (mine === false) gh.issueItems = () => [{ body: "<!-- apm:blocked -->\nhold on", at: "2026-12-06T10:06:00Z" }];
+    gh.states.length = 0;
+    return { gh, ...w };
+  };
+  const updated = () => snapOf([prOf({ number: 44, headRefName: "fix-typo", headRefOid: H2, labels: [{ name: "Blocked" }], reviewItems: [approve(H2)] })], []);
+  const a = await refuse();
+  await askStep(a.engine, updated());
+  assert.deepEqual(a.gh.states, [[44, "PendingReview"]], "the engine's own label goes");
+  const b = await refuse(false);
+  await askStep(b.engine, updated());
+  assert.deepEqual(b.gh.states, [], "a person's blocker note keeps it");
+  const c = await refuse();
+  await askStep(c.engine, snapOf([prOf({ number: 44, headRefName: "fix-typo", headRefOid: H2, labels: [{ name: "Blocked" }], reviewItems: [] })], []));
+  assert.deepEqual(c.gh.states, [], "no approval of the new head keeps it");
+  // Once the label is gone, the next tick merges the updated head.
+  const w = engineFor(t, fakeGh());
+  const [o] = await mergeStep(w.engine, snapOf([prOf({ number: 44, headRefName: "fix-typo", headRefOid: H2, reviewItems: [approve(H2)] })], []));
+  assert.equal(o.state, "merged");
+});
+
+test("merge queue (#694): a PR dropped by Blocked has removal reason blocked", (t) => {
+  const { dir, engine } = engineFor(t, fakeGh());
+  const red = [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE" }];
+  recordMergeQueue(engine, snapOf([prOf()]));
+  recordMergeQueue(engine, snapOf([prOf({ labels: [{ name: "Blocked" }], statusCheckRollup: red })]));
+  assert.deepEqual(readEvents(dir, { kind: "merge.queue.removed" }).map((e) => e.reason), ["blocked"]);
+});

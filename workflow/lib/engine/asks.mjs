@@ -13,6 +13,7 @@
 //                    so a retry after a failure repeats none. A plain maintainer reply (after the asking turn started: the
 //                    same reference as the reply wake-up in stall-lift.mjs), a closed issue, or a newer report of a
 //                    worker on the issue (settleAsks) dismisses an open card.
+import { ignore } from "../../../shared/ignore.mjs";
 import { engineState } from "./state/index.mjs";
 import { isMaintainer, isSignalItem, marker, STATES } from "../protocol.mjs";
 import { pausedWork } from "../config/runtime.mjs";
@@ -20,7 +21,7 @@ import { signalOpts } from "../status.mjs";
 import { allDecisions, dismissDecisions, markApplied, markStep, openDecisions, recommend, requestDecision } from "./decisions.mjs";
 import { requestDrop } from "./drop.mjs";
 import { enqueueJobs } from "./tick.mjs";
-import { editMerge, mergerOf } from "./merge.mjs";
+import { approvalOf, editMerge, issueNumberOf, mergerOf } from "./merge.mjs";
 import { postEvent, readBinding, setWait } from "./implementers.mjs";
 import { subscriptionText } from "./subscription.mjs";
 import { readRun, updateRun } from "./runs.mjs";
@@ -134,11 +135,33 @@ const engineBlocked = (d, items) =>
   d.context?.engineBlocked === true &&
   !items.some((c) => MANUAL_BLOCKED.test(c.body || "") && !ENGINE_BLOCKED.test(c.body || "") && Date.parse(c.at) > Date.parse(d.at));
 
+// A stand-alone PR the engine refused at head H and set Blocked, which a maintainer then updated and approved at another
+// head: the card was dismissed because the head moved, so nobody lifts the label. The engine lifts its own Blocked only
+// with its marker on the card, no person's blocker note since, and the approval on a head other than H. A Blocked a
+// person set stays. Idempotent (it acts only while the label stands); a failure waits for the next tick.
+async function liftStaleBlocked(engine, snap) {
+  if (!snap) return;
+  for (const d of allDecisions(engineState(engine)).filter((x) => isAsk(x) && x.status === "dismissed" && String(x.target).startsWith("pr-") && x.context?.role === "merge" && x.context?.engineBlocked === true)) {
+    const pr = snap.prs.find((p) => p.number === d.ref?.pr);
+    if (!pr || !d.context.head || !pr.headRefOid || pr.headRefOid === d.context.head) continue;
+    if (!(pr.labels || []).some((l) => (l.name ?? l) === "Blocked")) continue;
+    if (issueNumberOf(pr, engine.config) || approvalOf(pr, engine.config)?.sha !== pr.headRefOid) continue;
+    try {
+      const gh = await mergerOf(engine);
+      if (!engineBlocked(d, gh.issueItems(pr.number))) continue;
+      gh.setState(pr.number, STATES, "PendingReview"); // lifecycle: ask-restore
+    } catch (e) {
+      ignore("a label lift that failed is tried again by the next tick", e);
+    }
+  }
+}
+
 // Carries out the answers. Returns the jobs to start (a planner woken by an answer).
 export async function askStep(engine, snap) {
   if (engine.dryRun) return [];
   const jobs = [];
   dismissAsks(engine, snap);
+  await liftStaleBlocked(engine, snap);
   for (const d of allDecisions(engineState(engine)).filter((x) => isAsk(x) && x.status === "answered")) {
     const now = engine.now();
     // Checked here too, not only by applyDecision in route(): a tick whose route step failed still runs this step.
