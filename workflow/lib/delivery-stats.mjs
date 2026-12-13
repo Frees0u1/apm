@@ -20,8 +20,9 @@ function prFacts(runs, e) {
   const cycleMs = starts.length && Number.isFinite(at) ? Math.max(0, at - Math.min(...starts)) : null;
   const firstPass = !mine.some((r) => r.role === "verifier" && r.result?.status === "fail");
   const findings = mine.filter((r) => r.role === "reviewer").reduce((n, r) => n + (r.result?.findings?.length || 0), 0);
-  const profile = impl.at(-1)?.profile ?? "(none)";
-  return { at, day: dayOf(at), cycleMs, firstPass, findings, profile, revise: impl.filter((r) => r.phase === "revise").length };
+  const first = [...impl].sort((x, y) => ms(x.times?.started ?? x.times?.admitted) - ms(y.times?.started ?? y.times?.admitted))[0];
+  const profile = first?.profile ?? "(none)";
+  return { key: e.issue ?? e.pr, at, day: dayOf(at), cycleMs, firstPass, findings, profile, revise: impl.filter((r) => r.phase === "revise").length };
 }
 
 function summarize(facts) {
@@ -52,6 +53,7 @@ const delta = (a, b) => (a == null || b == null ? null : Number((a - b).toFixed(
 // since, until: epoch ms. The window is [since, until); the previous one is [since - (until - since), since), so an event
 // on a boundary lands in exactly one window.
 export function deliveryStats(runs, mergedEvents, { since, until }) {
+  if (!(until > since)) return null;
   const len = until - since;
   const prevSince = since - len;
   const all = mergedEvents.map((e) => ({ e, f: prFacts(runs, e) })).filter(({ f }) => Number.isFinite(f.at));
@@ -60,18 +62,23 @@ export function deliveryStats(runs, mergedEvents, { since, until }) {
   const prev = inWin(prevSince, since);
   const a = summarize(cur);
   const b = summarize(prev);
-  const agents = new Map();
+  // A PR belongs to the profile of its first implementer run (by start); its merge and cycle time are credited there too.
+  const owner = new Map();
   for (const r of runs.filter((x) => x.role === "implementer")) {
+    const k = r.ref?.issue ?? r.ref?.pr;
     const t = ms(r.times?.started ?? r.times?.admitted);
-    if (!(t >= since && t < until)) continue;
-    const row = agents.get(r.profile ?? "(none)") ?? agents.set(r.profile ?? "(none)", { agent: r.profile ?? "(none)", prs: new Set(), merged: 0, reviseRounds: 0, cycles: [] }).get(r.profile ?? "(none)");
-    row.prs.add(r.ref?.pr ?? `issue-${r.ref?.issue}`);
-    if (r.phase === "revise") row.reviseRounds++;
+    const row = owner.get(k) ?? owner.set(k, { profile: r.profile ?? "(none)", first: t, revise: 0 }).get(k);
+    if (t < row.first) Object.assign(row, { profile: r.profile ?? "(none)", first: t });
+    if (r.phase === "revise") row.revise++;
   }
+  const agents = new Map();
+  const row = (p) => agents.get(p) ?? agents.set(p, { agent: p, prs: new Set(), merged: 0, reviseRounds: 0, cycles: [] }).get(p);
+  for (const [k, o] of owner) if (o.first >= since && o.first < until) row(o.profile).prs.add(k);
   for (const f of cur) {
-    const row = agents.get(f.profile) ?? agents.set(f.profile, { agent: f.profile, prs: new Set(), merged: 0, reviseRounds: 0, cycles: [] }).get(f.profile);
-    row.merged++;
-    if (f.cycleMs != null) row.cycles.push(f.cycleMs);
+    const r = row(f.profile);
+    r.prs.add(f.key);
+    r.merged++;
+    if (f.cycleMs != null) r.cycles.push(f.cycleMs);
   }
   return {
     window: { since: new Date(since).toISOString(), until: new Date(until).toISOString() },
@@ -79,7 +86,7 @@ export function deliveryStats(runs, mergedEvents, { since, until }) {
     ...a,
     change: { merged: delta(a.merged, b.merged), cycleMedianMs: delta(a.cycleMedianMs, b.cycleMedianMs), firstPassRate: delta(a.firstPassRate, b.firstPassRate), findingsPerPr: delta(a.findingsPerPr, b.findingsPerPr) },
     series: series(cur, since, until),
-    byAgent: [...agents.values()].map(({ prs, cycles, ...r }) => ({ ...r, prs: prs.size, medianMs: median(cycles) })).sort((x, y) => y.merged - x.merged || x.agent.localeCompare(y.agent)),
+    byAgent: [...agents.values()].map(({ prs, cycles, ...r }) => ({ ...r, prs: prs.size, reviseRounds: [...prs].reduce((n, k) => n + (owner.get(k)?.revise ?? 0), 0), medianMs: median(cycles) })).sort((x, y) => y.merged - x.merged || x.agent.localeCompare(y.agent)),
   };
 }
 

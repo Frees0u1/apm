@@ -92,7 +92,8 @@ Baseline before the conflict hold (this engine, PRs first handed over on or afte
 - **First-pass verifier rate**: merged PRs with no verifier run whose `result.status` is `fail`, over merged PRs.
 - **Reviewer findings per PR**: `result.findings` summed over the PR's reviewer runs, over merged PRs.
 - Each has a daily series (UTC days, zero or null days kept) and `change`, the absolute difference to the previous window. An empty denominator gives null, never 0 or NaN.
-- **By agent**: per implementer `profile`: PRs (implementer runs started in the window), merged, revise rounds (implementer runs with phase `revise`) and median cycle time.
+- **By agent**: per implementer `profile`. A PR (keyed by its issue) belongs to the profile of its first implementer run, which gets its merge, cycle time and revise rounds (implementer runs with phase `revise`). PRs: those whose first implementer run started in the window, plus those merged in it, so merged never exceeds PRs.
+- A `--since` later than now gives an empty window: `delivery` is null.
 
 ## Quality metrics
 

@@ -59,3 +59,16 @@ test("a PR with no implementer start has no cycle time and is not counted in its
   assert.equal(d.cycleMedianMs, null);
   assert.equal(d.cycleN, 0);
 });
+
+test("by agent: a PR whose implement run has no PR yet and whose revise run has one counts once, for its first profile", () => {
+  const runs = [
+    { role: "implementer", profile: "A", phase: "implement", ref: { issue: 5 }, times: { started: iso(T0 + DAY) } },
+    { role: "implementer", profile: "B", phase: "revise", ref: { issue: 5, pr: 50 }, times: { started: iso(T0 + 2 * DAY) } },
+  ];
+  const d = deliveryStats(runs, [{ kind: "merged", pr: 50, issue: 5, at: iso(T0 + 3 * DAY) }], win);
+  assert.deepEqual(d.byAgent.map((r) => [r.agent, r.prs, r.merged, r.reviseRounds]), [["A", 1, 1, 1]]);
+});
+
+test("a since after until is an empty window: null", () => {
+  assert.equal(deliveryStats([], [], { since: T0 + DAY, until: T0 }), null);
+});
