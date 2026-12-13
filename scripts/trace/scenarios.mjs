@@ -150,7 +150,7 @@ export async function runScenarios(root, { tmpBase = os.tmpdir() } = {}) {
         if (step.issues) issues = step.issues.map(issueOf);
         step.act?.(ctx);
         const result = await tick(engine);
-        const events = fs.existsSync(path.join(dir, "events.jsonl")) ? fs.readFileSync(path.join(dir, "events.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+        const events = store.readEvents(dir);
         const confined = events.slice(eventsSeen).filter((e) => e.kind === "run.confine" && e.file);
         const line = {
           scenario: scenario.name,

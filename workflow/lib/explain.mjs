@@ -42,7 +42,7 @@ export function formatExplain(e) {
   return rows.filter(([, v]) => v).map(([k, v]) => `${k ? `${k}:`.padEnd(12) : " ".repeat(12)}${v}`).join("\n");
 }
 
-// The requests of events.jsonl, one per request id (the first decision), rebuilt from their subject. An event whose
+// The requests of the event log, one per request id (the first decision), rebuilt from their subject. An event whose
 // subject is not a command or a Read/Edit of a path cannot be rebuilt and is counted as skipped.
 export function replayRequests(dir, { since = null } = {}) {
   const roles = new Map(listRuns(dir).map((r) => [r.run, { role: r.role, provider: r.provider }]));

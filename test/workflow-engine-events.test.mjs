@@ -1,0 +1,90 @@
+// The event log by UTC day: events/<YYYY-MM-DD>.jsonl, windowed reads, and the migration of events.jsonl.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { ConfigStore } from "../workflow/lib/config/store.mjs";
+import { filesState } from "../workflow/lib/engine/state/files.mjs";
+import { memoryState } from "../workflow/lib/engine/state/memory.mjs";
+import { appendEvent, eventDayFiles, migrateEvents, readEvents } from "../workflow/lib/engine/store.mjs";
+
+const tmp = (t) => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "apm-events-"));
+  t.after(() => fs.rmSync(d, { recursive: true, force: true }));
+  return d;
+};
+const at = (s) => Date.parse(s);
+const line = (iso, extra = {}) => JSON.stringify({ at: iso, kind: "x", ...extra });
+
+test("events: an append and a ConfigStore event land in their UTC day file, no events.jsonl", (t) => {
+  const dir = tmp(t);
+  appendEvent(dir, { kind: "a" }, at("2026-12-10T23:59:59Z"));
+  const home = tmp(t);
+  const store = new ConfigStore({ root: home, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: home, HOME: "/nonexistent" }, now: () => at("2026-12-11T00:00:01Z") });
+  store.event("profile.use", { by: "alice" });
+  assert.deepEqual(fs.readdirSync(path.join(dir, "events")), ["2026-12-10.jsonl"]);
+  assert.ok(!fs.existsSync(path.join(dir, "events.jsonl")));
+  assert.deepEqual(fs.readdirSync(path.join(store.stateDir, "events")), ["2026-12-11.jsonl"]);
+  assert.ok(!fs.existsSync(path.join(store.stateDir, "events.jsonl")));
+});
+
+test("events: a windowed read opens only the day files from the day of since, and returns events in order", (t) => {
+  const dir = tmp(t);
+  for (let d = 1; d <= 20; d++) appendEvent(dir, { kind: "old", d }, at(`2026-11-${String(d).padStart(2, "0")}T12:00:00Z`));
+  appendEvent(dir, { kind: "new", n: 2 }, at("2026-12-10T12:00:00Z"));
+  appendEvent(dir, { kind: "new", n: 1 }, at("2026-12-09T20:00:00Z"));
+  appendEvent(dir, { kind: "new", n: 3 }, at("2026-12-10T13:00:00Z"));
+  const now = at("2026-12-10T14:00:00Z");
+  assert.deepEqual(eventDayFiles(dir, now - 24 * 3600_000), ["2026-12-09.jsonl", "2026-12-10.jsonl"]);
+  assert.deepEqual(readEvents(dir, { since: now - 24 * 3600_000 }).map((e) => e.n), [1, 2, 3]);
+  assert.equal(readEvents(dir).length, 23);
+  assert.equal(readEvents(dir, { kind: "old" }).length, 20);
+});
+
+test("events: the migration splits the legacy files by day, keeps every line and day-file lines, and is idempotent", (t) => {
+  const dir = tmp(t);
+  const old = [line("2026-12-08T10:00:00Z", { n: 1 }), line("2026-12-09T10:00:00Z", { n: 2 })];
+  const cur = [line("2026-12-09T11:00:00Z", { n: 3 }), "{torn", line("2026-12-10T09:00:00Z", { n: 4 })];
+  fs.writeFileSync(path.join(dir, "events.1.jsonl"), `${old.join("\n")}\n`);
+  fs.writeFileSync(path.join(dir, "events.jsonl"), `${cur.join("\n")}\n`);
+  fs.mkdirSync(path.join(dir, "events"));
+  fs.writeFileSync(path.join(dir, "events", "2026-12-10.jsonl"), `${line("2026-12-10T12:00:00Z", { n: 5 })}\n`);
+  assert.equal(migrateEvents(dir), 5);
+  assert.ok(!fs.existsSync(path.join(dir, "events.jsonl")) && !fs.existsSync(path.join(dir, "events.1.jsonl")));
+  assert.deepEqual(readEvents(dir).map((e) => e.n), [1, 2, 3, 4, 5]);
+  assert.match(fs.readFileSync(path.join(dir, "events", "2026-12-09.jsonl"), "utf8"), /"n":3\}\n\{torn\n$/);
+  const before = fs.readdirSync(path.join(dir, "events")).map((f) => fs.readFileSync(path.join(dir, "events", f), "utf8"));
+  assert.equal(migrateEvents(dir), 0);
+  assert.deepEqual(fs.readdirSync(path.join(dir, "events")).map((f) => fs.readFileSync(path.join(dir, "events", f), "utf8")), before);
+});
+
+test("events: a crash after the day files were written, before the legacy files went, adds no duplicates", (t) => {
+  const dir = tmp(t);
+  const l = [line("2026-12-08T10:00:00Z", { n: 1 }), line("2026-12-09T10:00:00Z", { n: 2 })];
+  fs.writeFileSync(path.join(dir, "events.jsonl"), `${l.join("\n")}\n`);
+  migrateEvents(dir);
+  fs.writeFileSync(path.join(dir, "events.jsonl"), `${l.join("\n")}\n`);
+  migrateEvents(dir);
+  assert.deepEqual(readEvents(dir).map((e) => e.n), [1, 2]);
+});
+
+test("events: an append or read finding a legacy file migrates it first", (t) => {
+  const dir = tmp(t);
+  fs.writeFileSync(path.join(dir, "events.jsonl"), `${line("2026-12-08T10:00:00Z", { n: 1 })}\n`);
+  appendEvent(dir, { kind: "x", n: 2 }, at("2026-12-09T10:00:00Z"));
+  assert.ok(!fs.existsSync(path.join(dir, "events.jsonl")));
+  assert.deepEqual(readEvents(dir).map((e) => e.n), [1, 2]);
+  fs.writeFileSync(path.join(dir, "events.jsonl"), `${line("2026-12-07T10:00:00Z", { n: 0 })}\n`);
+  assert.deepEqual(readEvents(dir).map((e) => e.n), [0, 1, 2]);
+});
+
+test("events: state.events.migrate() folds a legacy log on the files backend and is a no-op on the memory backend", (t) => {
+  const dir = tmp(t);
+  fs.writeFileSync(path.join(dir, "events.jsonl"), `${line("2026-12-08T10:00:00Z", { n: 1 })}\n`);
+  const s = filesState(dir);
+  assert.equal(s.events.migrate(), 1);
+  assert.equal(s.events.migrate(), 0);
+  assert.deepEqual(fs.readdirSync(path.join(dir, "events")), ["2026-12-08.jsonl"]);
+  assert.equal(memoryState().events.migrate(), 0);
+});

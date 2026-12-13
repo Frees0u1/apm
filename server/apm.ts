@@ -5,7 +5,7 @@
 // keeps no state paths or constants of its own.
 //
 // Every write checks the repository is selected in board settings, validates config values with the shared schema,
-// and passes the maintainer's gh login as --by, so the CLI records it in events.jsonl. Dependencies are injected so
+// and passes the maintainer's gh login as --by, so the CLI records it in the event log. Dependencies are injected so
 // test/apm-panel.test.ts drives it with fakes.
 import { LIVE_RUN_STATES } from "../shared/cards.ts";
 import { ignore } from "../shared/ignore.mjs";

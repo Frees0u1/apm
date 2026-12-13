@@ -6,7 +6,7 @@
 //   get(space, key) -> value | null        put(space, key, value)        del(space, key)
 //   all(space) -> [value]                  (every record of a keyed space, unordered)
 //   named(name, fn)                        runs fn under a named lock (throws BUSY when another process holds it)
-//   append(event, now) -> event            read({ since, run, kind }) -> [event]   (events, oldest first)
+//   append(event, now) -> event            read({ since, run, kind }) -> [event]   (events, oldest first)   migrate() (optional)
 // Spaces: "runs", "signals", "decisions", the keyed documents (KEYED) and the single documents (SINGLE, key null).
 import { ACTIVE_STATES, OWNING_STATES } from "../runs.mjs";
 import { SIGNAL_KINDS, validKey } from "../signals.mjs";
@@ -103,6 +103,8 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
     append: (e, at = now()) => p.append(e, at),
     since: (t, kinds = null) => p.read({ since: t }).filter((e) => !kinds || kinds.includes(e.kind)),
     read: ({ since = null, run = null, kind = null } = {}) => p.read({ since, run, kind }),
+    // Folds a log of an older layout into the current one (files only); returns the number of lines moved.
+    migrate: () => p.migrate?.() ?? 0,
   };
 
   const signals = {

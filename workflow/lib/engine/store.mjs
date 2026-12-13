@@ -2,7 +2,7 @@
 // repository, not to an overseer session: `overseer claim` never moves these files.
 //
 //   runs/<run>.json   one record per run (runs.mjs), rewritten atomically under a per-run mutex
-//   events.jsonl      append-only log of every transition, decision and signal
+//   events/<day>.jsonl  append-only log of every transition, decision and signal, one file per UTC day
 //   signals/          durable signal queue with acks (signals.mjs)
 //   decisions/        open and answered decision requests (decisions.mjs)
 //   snapshot.json     the last GitHub snapshot (snapshot.mjs)
@@ -20,7 +20,7 @@ import { readJson, writeJson } from "../state.mjs";
 import { stateOf } from "./state/index.mjs";
 
 export const RUNS = "runs";
-export const EVENTS = "events.jsonl";
+export const EVENTS = "events";
 export const SIGNALS = "signals";
 export const DECISIONS = "decisions";
 export const SNAPSHOT = "snapshot.json";
@@ -82,48 +82,132 @@ export function readRecords(dir, sub) {
     .filter((r) => r && typeof r === "object" && !Array.isArray(r));
 }
 
-// Appends one event line with a single write(2) on an O_APPEND descriptor. On a local file system each such write lands
-// at the end in one piece; this is what local file systems do, not a POSIX promise for regular files (PIPE_BUF is a
-// pipe guarantee), and readEvents() skips a line that does not parse. The log is bounded: past EVENTS_MAX_BYTES it is
-// renamed to events.1.jsonl (the one previous generation kept) and a new log starts.
-export const EVENTS_MAX_BYTES = 8 * 1024 * 1024;
-export function appendEvent(dir, event, now = Date.now(), { maxBytes = EVENTS_MAX_BYTES } = {}) {
-  const line = JSON.stringify({ at: new Date(now).toISOString(), ...event });
-  fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, EVENTS);
-  try {
-    if (fs.statSync(file).size > maxBytes) fs.renameSync(file, path.join(dir, "events.1.jsonl"));
-  } catch (e) {
-    ignore("no event log yet: nothing to rotate", e);
-  }
-  fs.appendFileSync(file, `${line}\n`);
-  return line;
-}
+// The event log is one file per UTC day, events/<YYYY-MM-DD>.jsonl (the day of the event's `at`). The pre-day layout
+// (events.jsonl, events.1.jsonl) is folded into day files by migrateEvents().
+const LEGACY_EVENTS = ["events.1.jsonl", "events.jsonl"];
+const DAY_FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
+export const eventDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 
-// Events, oldest first; filter by `since` (ISO or ms), `run` or `kind`. A torn last line is skipped.
-export function readEvents(dir, { since = null, run = null, kind = null } = {}) {
-  let text;
+// The day files in dir/events, oldest first; with `since` (ms) only those of its UTC day or later.
+export function eventDayFiles(dir, since = null) {
+  let names;
   try {
-    text = fs.readFileSync(path.join(dir, EVENTS), "utf8");
+    names = fs.readdirSync(path.join(dir, EVENTS));
   } catch {
     return [];
   }
+  const first = since == null || !Number.isFinite(since) ? null : eventDay(since);
+  return names.filter((n) => DAY_FILE.test(n) && (first == null || n.slice(0, 10) >= first)).sort();
+}
+
+const hasLegacy = (dir) => LEGACY_EVENTS.some((f) => fs.existsSync(path.join(dir, f)));
+
+// Appends one event line with a single write(2) on an O_APPEND descriptor. On a local file system each such write lands
+// at the end in one piece; this is what local file systems do, not a POSIX promise for regular files (PIPE_BUF is a
+// pipe guarantee), and readEvents() skips a line that does not parse. `line` is the JSON text; `now` picks the day file.
+export function appendEventLine(dir, line, now = Date.now()) {
+  if (hasLegacy(dir)) migrateEvents(dir);
+  const sub = path.join(dir, EVENTS);
+  fs.mkdirSync(sub, { recursive: true });
+  fs.appendFileSync(path.join(sub, `${eventDay(now)}.jsonl`), `${line}\n`);
+  return line;
+}
+
+export function appendEvent(dir, event, now = Date.now()) {
+  return appendEventLine(dir, JSON.stringify({ at: new Date(now).toISOString(), ...event }), now);
+}
+
+// Folds events.1.jsonl (older) and events.jsonl into the day files by each line's `at`; a line without a usable `at`
+// (a torn line) goes to the day of the line before it, or the earliest day when it comes first. Each day file is
+// rewritten through a temp file and a rename with the legacy lines first, then its own lines not among them; the legacy
+// files go only after every day is written, so a crash re-runs to the same result. Returns the number of lines moved.
+export function migrateEvents(dir) {
+  if (!hasLegacy(dir)) return 0;
+  return locked(dir, "events.lock", () => {
+    const sub = path.join(dir, EVENTS);
+    const byDay = new Map();
+    let moved = 0;
+    let lastDay = null;
+    const pending = [];
+    const put = (day, l) => {
+      if (!byDay.has(day)) byDay.set(day, []);
+      byDay.get(day).push(l);
+      moved += 1;
+    };
+    for (const f of LEGACY_EVENTS) {
+      let text;
+      try {
+        text = fs.readFileSync(path.join(dir, f), "utf8");
+      } catch {
+        continue;
+      }
+      for (const l of text.split("\n")) {
+        if (!l.trim()) continue;
+        let at = NaN;
+        try {
+          at = Date.parse(JSON.parse(l).at);
+        } catch {
+          at = NaN;
+        }
+        if (Number.isFinite(at)) {
+          lastDay = eventDay(at);
+          put(lastDay, l);
+        } else if (lastDay) put(lastDay, l);
+        else pending.push({ l });
+      }
+    }
+    if (pending.length) {
+      const earliest = [...byDay.keys()].sort()[0] ?? eventDay(Date.now());
+      for (const p of pending) put(earliest, p.l);
+    }
+    fs.mkdirSync(sub, { recursive: true });
+    for (const [day, lines] of byDay) {
+      const file = path.join(sub, `${day}.jsonl`);
+      let existing = [];
+      try {
+        existing = fs.readFileSync(file, "utf8").split("\n").filter((l) => l.trim());
+      } catch (e) {
+        ignore("no day file yet: nothing to keep", e);
+      }
+      const seen = new Set(lines);
+      const out = [...lines, ...existing.filter((l) => !seen.has(l))];
+      const tmp = `${file}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, `${out.join("\n")}\n`);
+      fs.renameSync(tmp, file);
+    }
+    for (const f of LEGACY_EVENTS) fs.rmSync(path.join(dir, f), { force: true });
+    return moved;
+  });
+}
+
+// Events, oldest first; filter by `since` (ISO or ms), `run` or `kind`. With `since` only the day files of its UTC day
+// and later are opened. A torn last line is skipped.
+export function readEvents(dir, { since = null, run = null, kind = null } = {}) {
+  if (hasLegacy(dir)) migrateEvents(dir);
   const from = since == null ? null : typeof since === "number" ? since : Date.parse(since);
   const out = [];
-  for (const l of text.split("\n")) {
-    if (!l.trim()) continue;
-    let e;
+  for (const name of eventDayFiles(dir, from)) {
+    let text;
     try {
-      e = JSON.parse(l);
+      text = fs.readFileSync(path.join(dir, EVENTS, name), "utf8");
     } catch {
       continue;
     }
-    if (from != null && !(Date.parse(e.at) >= from)) continue;
-    if (run && e.run !== run) continue;
-    if (kind && e.kind !== kind) continue;
-    out.push(e);
+    for (const l of text.split("\n")) {
+      if (!l.trim()) continue;
+      let e;
+      try {
+        e = JSON.parse(l);
+      } catch {
+        continue;
+      }
+      if (from != null && !(Date.parse(e.at) >= from)) continue;
+      if (run && e.run !== run) continue;
+      if (kind && e.kind !== kind) continue;
+      out.push(e);
+    }
   }
-  return out;
+  return out.sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0));
 }
 
 // Runs fn under a named mutex in dir, retrying briefly while another writer holds it. Throws when it stays busy, so a
