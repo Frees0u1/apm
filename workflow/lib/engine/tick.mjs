@@ -1162,7 +1162,7 @@ async function tickOnce(engine) {
   // Planning: PendingPick and Backlog issues without a current plan get a planner (planning.mjs); a valid plan gives
   // its issue the Size label it lacks.
   const planned = await step("planning", () => planJobs(engine, snap, listRuns(engineState(engine)), [...readQueue(engineState(engine)).map((q) => q.job), ...routed.jobs, ...signalled]), []);
-  Object.assign(result, { planJobs: planned.map((j) => j.issue), readySkipped: readySkipped(engine, readyFromSnapshot(snap, engine.config, listRuns(engineState(engine)))) });
+  Object.assign(result, { planJobs: planned.map((j) => j.issue), readySkipped: readySkipped(engine, snap, readyFromSnapshot(snap, engine.config, listRuns(engineState(engine))), planned) });
   result.sized = rateLimited ? [] : await step("plan-sizes", () => sizeFromPlans(engine, snap), []);
   // 4. Fill (when GitHub is rate-limited, still persist routed/signalled jobs to queue.json so none are lost,
   //    but start nothing until the backoff expires).

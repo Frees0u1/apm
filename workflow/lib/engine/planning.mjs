@@ -13,41 +13,62 @@
 import { engineState } from "./state/index.mjs";
 import { conditionMet } from "../config/runtime.mjs";
 import { backlogCandidates, hasManualLabel, issueFromBranch, pickIssue, STATES, typeOf } from "../protocol.mjs";
-import { issueSize, planState, sizeLabel, sizesOf } from "../plan.mjs";
+import { isSplit, issueSize, planState, sizeLabel, sizesOf } from "../plan.mjs";
 import { capacityFor, dependenciesOf, runtimeGates } from "./admit.mjs";
 import { listBindings } from "./implementers.mjs";
-import { activeByRole, listRuns } from "./runs.mjs";
+import { activeByRole, isActive, listRuns } from "./runs.mjs";
 import { allDecisions } from "./decisions.mjs";
 
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
-// When a maintainer last answered a decision about the issue (the engine's own record): from then on the issue asks
-// for a plan again, so the planner run that asked (admitted before the answer) no longer covers it. -Infinity when none.
+// When a maintainer last answered a planner's question about the issue (the engine's own record: an `ask` decision of
+// a planner run): from then on the issue asks for a plan again, so the planner run that asked (admitted before the
+// answer) no longer covers it. -Infinity when none. Other decisions (stalls, merges, model changes) do not count.
 export const answeredAt = (engine, issue) => allDecisions(engineState(engine))
-  .filter((d) => d.ref?.issue === issue && d.answer?.at && d.status !== "superseded")
+  .filter((d) => d.kind === "ask" && d.context?.role === "planner" && d.ref?.issue === issue && d.answer?.at && d.status !== "superseded")
   .reduce((m, d) => Math.max(m, Date.parse(d.answer.at) || -Infinity), -Infinity);
 
+// The planner run that covers the issue (planJobs starts none while there is one, readySplit says why nothing can
+// start): a live run, a run waiting on a signal set at or after `since`, or a run admitted at or after `since`.
+export const coveringPlanner = (runsList, issue, since) => runsList.find((r) => r.role === "planner" && r.ref?.issue === issue &&
+  (isActive(r) || (r.wait && !(Date.parse(r.wait.since) < since)) || !(Date.parse(r.times?.admitted) < since))) ?? null;
+
+const sinceOf = (st, answered) => Math.max(st.since ? Date.parse(st.since) : -Infinity, answered);
+const whyCovered = (r) => (isActive(r) ? "planner running" : r.wait ? `planner waiting on ${r.wait.signal}` : ["failed", "lost", "no_report"].includes(r.state) ? "planner run failed, stalled" : "planner asked, waiting for the maintainer");
+
 // A Ready list (readyFromSnapshot) split into work that can start and work that cannot, each skipped issue with its
-// reason: held, deferred, or waiting for a plan whose planner already asked (it needs the maintainer, not a slot).
-// held/deferred: Sets of issue numbers. Returns { actionable: [issue], skipped: [{ issue, reason }] }.
-export function readySplit(ready, config, runsList = [], { held = new Set(), deferred = new Set(), answered = () => -Infinity } = {}) {
+// reason: held, deferred, a planner queued, or a planner that covers a plan-less issue (its state says which).
+// held/deferred/queued: Sets of issue numbers. Returns { actionable: [issue], skipped: [{ issue, reason }] }.
+export function readySplit(ready, config, runsList = [], { held = new Set(), deferred = new Set(), queued = new Set(), answered = () => -Infinity } = {}) {
   const actionable = [];
   const skipped = [];
   for (const i of ready) {
     const st = planState(i, config);
-    const since = Math.max(st.since ? Date.parse(st.since) : -Infinity, answered(i.number));
-    const asked = !st.ok && runsList.some((r) => r.role === "planner" && r.ref?.issue === i.number && Date.parse(r.times?.admitted) >= since);
-    const reason = held.has(i.number) ? "held" : deferred.has(i.number) ? "deferred" : asked ? "planner asked, waiting for the maintainer" : null;
+    const run = st.ok ? null : coveringPlanner(runsList, i.number, sinceOf(st, answered(i.number)));
+    const reason = held.has(i.number) ? "held" : deferred.has(i.number) ? "deferred" : queued.has(i.number) ? "planner queued" : run ? whyCovered(run) : null;
     if (reason) skipped.push({ issue: i.number, reason });
     else actionable.push(i);
   }
   return { actionable, skipped };
 }
 
-// The tick result's list of Ready issues that cannot start, [{ issue, reason }].
-export const readySkipped = (engine, ready) => {
+// The tick result's list of PendingPick issues that cannot start, [{ issue, reason }]: the Ready ones (readySplit) and
+// those Ready leaves out (Manual, a PR already open, a split tracker, an open dependency).
+export const readySkipped = (engine, snap, ready, queuedJobs = []) => {
+  if (!snap) return [];
   const held = new Set(runtimeGates(engine.store ?? null).held.flatMap((h) => [h.issue, h.pr]).filter(Boolean));
-  return readySplit(ready, engine.config, listRuns(engineState(engine)), { held, answered: (n) => answeredAt(engine, n) }).skipped;
+  const queued = new Set(queuedJobs.filter((j) => j.role === "planner").map((j) => j.issue));
+  const out = readySplit(ready, engine.config, listRuns(engineState(engine)), { held, queued, answered: (n) => answeredAt(engine, n) }).skipped;
+  const open = new Set(snap.issues.map((i) => i.number));
+  const linked = new Set(snap.prs.map((p) => issueFromBranch(engine.config.branchPrefix, p.headRefName)).filter(Boolean));
+  const inReady = new Set(ready.map((i) => i.number));
+  for (const i of snap.issues.filter((x) => names(x).includes("PendingPick") && !inReady.has(x.number))) {
+    const st = planState(i, engine.config);
+    const dep = dependenciesOf(i, engine.config.dependsPattern, i.number).find((n) => open.has(n));
+    const reason = hasManualLabel(i) ? "Manual" : linked.has(i.number) ? "a PR is open" : st.ok && isSplit(st.plan, engine.config) ? "split tracker" : dep ? `waiting on #${dep}` : null;
+    if (reason) out.push({ issue: i.number, reason });
+  }
+  return out;
 };
 
 // The planner jobs for this tick: [{ role: "planner", issue, phase: "plan", cause }].
@@ -87,8 +108,7 @@ export function planJobs(engine, snap, runsList = listRuns(engineState(engine)),
     if (room <= 0) break;
     const st = planState(i, config);
     if (st.ok) continue;
-    const since = Math.max(st.since ? Date.parse(st.since) : -Infinity, answeredAt(engine, i.number));
-    if (runsList.some((r) => r.role === "planner" && r.ref?.issue === i.number && ((r.wait && !(Date.parse(r.wait.since) < since)) || !(Date.parse(r.times?.admitted) < since)))) continue;
+    if (coveringPlanner(runsList, i.number, sinceOf(st, answeredAt(engine, i.number)))) continue;
     jobs.push({ role: "planner", issue: i.number, phase: "plan", issueType: typeOf(i), cause: `plan:${st.state}@${st.since ?? "-"}` });
     room--;
   }
