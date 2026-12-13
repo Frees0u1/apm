@@ -8,6 +8,7 @@ import { duplicateOf, prLink } from "./link.mjs";
 import { reviewGate } from "./reviews.mjs";
 import { CHECKS_GRACE_MS, ciState } from "./snapshot.mjs";
 import { openDecisions } from "./decisions.mjs";
+import { engineState } from "./state/index.mjs";
 import { verifierRefusalText } from "./store.mjs";
 import { approvalOf, implementerHoldOf, issueNumberOf, MERGE_ATTEMPTS, mergeGate, readMerges, runningVerifier, syncOf } from "./merge.mjs";
 
@@ -194,7 +195,7 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     const entry = {
       pr: pr.number, issue: n, title: pr.title ?? null, head: pr.headRefOid ?? null, approvedHead, approvedBy: approval?.by ?? null,
       outside, linkedBy, linkedIssue: linkedBy ? link.issue : null, duplicateOf: dups.get(pr.number) ?? [],
-      decision: (["verifier-needs-user", "refused"].includes(code) ? openDecisions(engine.dir).find((d) => d.kind === "ask" && d.target === `pr-${pr.number}`)?.id : null) ?? null,
+      decision: (["verifier-needs-user", "refused"].includes(code) ? openDecisions(engineState(engine)).find((d) => d.kind === "ask" && d.target === `pr-${pr.number}`)?.id : null) ?? null,
       stage, why, clears: info?.clears ?? null, needsYou: Boolean(info?.needsYou || (code === "refused" && !n)), attempts, until, ...(stage === "unknown" ? { partial: true } : {}),
     };
     // A held entry is queued only when its hold is one the maintainer answers and nothing else stands in the way.

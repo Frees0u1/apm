@@ -63,7 +63,7 @@ import { enqueue } from "./signals.mjs";
 import { settleSignals } from "./signal-expiry.mjs";
 import { failedChecks, isRateLimitError, readSnapshot, snapshotGh } from "./snapshot.mjs";
 import { ciRedEvents, conflictEvents } from "./snapshot-events.mjs";
-import { appendEvent, readEvents, readQueue } from "./store.mjs";
+import { readQueue } from "./store.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
 
 export const DEFAULT_INTERVAL_SECONDS = 30;
@@ -126,17 +126,17 @@ export async function reconcile(engine, runs, snap = null) {
       const adopt = agent?.handle?.agentId && !r.backend?.agentId ? { backend: { ...agent.handle, kind }, startIntent: null, ...(agent.handle.cwd && !r.cwd ? { cwd: agent.handle.cwd } : {}) } : null;
       const providerSessionKey = !r.providerSessionKey && agent?.sessionKey ? { providerSessionKey: agent.sessionKey } : null;
       if (adopt || providerSessionKey) {
-        r = updateRun(engine.dir, r.run, { ...adopt, ...providerSessionKey }, now);
+        r = updateRun(engineState(engine), r.run, { ...adopt, ...providerSessionKey }, now);
         if (adopt) {
           excludeOutbox(r.cwd);
           const confined = confineWorktree(engine.config, r, r.cwd);
-          if (confined) appendEvent(engine.dir, { kind: "run.confine", run: r.run, file: confined.file, problems: confined.problems, ...(confined.replaced ? { replaced: confined.replaced } : {}) }, now);
+          if (confined) engineState(engine).events.append({ kind: "run.confine", run: r.run, file: confined.file, problems: confined.problems, ...(confined.replaced ? { replaced: confined.replaced } : {}) }, now);
         }
       }
       // Pending permission requests go through the broker first: what it approves or denies no longer holds the run.
       if (agent && !agent.archived && r.backend?.agentId) {
         const left = await brokerRequests(engine, r, agent, backend);
-        r = readRun(engine.dir, r.run) ?? r; // the broker may have moved it to `waiting`
+        r = readRun(engineState(engine), r.run) ?? r; // the broker may have moved it to `waiting`
         agent.pendingPermissions = left;
       }
       const to = stateFromAgent(agent);
@@ -152,7 +152,7 @@ export async function reconcile(engine, runs, snap = null) {
           backendFailure: captureFailure ? agent?.lastFailure ?? null : null,
         };
       }
-      transition(engine.dir, r.run, to, patch, now);
+      transition(engineState(engine), r.run, to, patch, now);
       out.push({ run: r.run, from: r.state, to });
     }
   }
@@ -166,7 +166,7 @@ export async function brokerPass(engine, { agent = null } = {}) {
   const now = engine.now();
   const out = { runs: 0, pending: 0 };
   for (const [kind, backend] of Object.entries(engine.backends || {})) {
-    const mine = listRuns(engine.dir).filter((r) => r.backend?.kind === kind && r.backend?.agentId && LIVE.includes(r.state) && (!agent || r.backend.agentId === agent));
+    const mine = listRuns(engineState(engine)).filter((r) => r.backend?.kind === kind && r.backend?.agentId && LIVE.includes(r.state) && (!agent || r.backend.agentId === agent));
     const listed = mine.length || !agent ? await backend.list({ labels: { "apm.repo": engine.repo }, runs: mine }) : [];
     const byRun = new Map(listed.map((a) => [a.labels?.["apm.run"], a]));
     const byAgent = new Map(listed.map((a) => [a.handle?.agentId, a]));
@@ -192,8 +192,8 @@ export async function brokerPass(engine, { agent = null } = {}) {
 export function noteBypass(engine, r, agent) {
   const mode = BYPASS_MODES.has(agent?.modeId) ? agent.modeId : null;
   if ((r.bypass ?? null) === mode) return;
-  updateRun(engine.dir, r.run, { bypass: mode }, engine.now());
-  appendEvent(engine.dir, { kind: mode ? "permission.bypass_detected" : "permission.bypass_cleared", run: r.run, mode }, engine.now());
+  updateRun(engineState(engine), r.run, { bypass: mode }, engine.now());
+  engineState(engine).events.append({ kind: mode ? "permission.bypass_detected" : "permission.bypass_cleared", run: r.run, mode }, engine.now());
 }
 
 // Publish: each reported run through engine.publisher (publisher.mjs). Without a publisher, a report stays `reported`
@@ -210,13 +210,13 @@ export async function publish(engine, runs) {
       const res = await engine.publisher(r);
       if (res?.published) {
         // archived: the publisher archived the agent (its role's policy), so the merge cleanup does not archive it again.
-        transition(engine.dir, r.run, "published", { delivery: { ...(r.delivery || {}), published: res, publishError: null, publishFailures: 0 }, ...(res.archived ? { archived: new Date(now).toISOString() } : {}) }, now);
+        transition(engineState(engine), r.run, "published", { delivery: { ...(r.delivery || {}), published: res, publishError: null, publishFailures: 0 }, ...(res.archived ? { archived: new Date(now).toISOString() } : {}) }, now);
         out.push({ run: r.run, to: "published", target: res.target ?? null });
       }
     } catch (e) {
       const error = String(e?.message || e).split("\n")[0];
       const failures = (r.delivery?.publishFailures ?? 0) + 1;
-      updateRun(engine.dir, r.run, { delivery: { ...(r.delivery || {}), publishError: error, publishFailures: failures } }, now);
+      updateRun(engineState(engine), r.run, { delivery: { ...(r.delivery || {}), publishError: error, publishFailures: failures } }, now);
       out.push({ run: r.run, error, failures, ref: r.ref, role: r.role });
     }
   }
@@ -239,7 +239,7 @@ export function adoptOrphans(engine, snap, runsList) {
     record.state = "lost";
     record.note = "Working on GitHub with no run in the registry: no agent works on it";
     record.times.ended = new Date(now).toISOString();
-    createRun(engine.dir, record, now);
+    createRun(engineState(engine), record, now);
     out.push({ run: record.run, issue: i.number, pr });
   }
   return out;
@@ -275,12 +275,12 @@ export async function stopClosedWork(engine, snap, runsList) {
     const { gone, checked } = openTarget({ role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null }, snap, engine.config);
     const verdict = gone ? await targetClosed(engine, checked) : null;
     if (!gone || verdict === false) {
-      if (r.goneAt) updateRun(engine.dir, r.run, { goneAt: null }, now);
+      if (r.goneAt) updateRun(engineState(engine), r.run, { goneAt: null }, now);
       continue;
     }
     if (verdict !== true) {
       if (!r.goneAt) {
-        updateRun(engine.dir, r.run, { goneAt: new Date(at).toISOString() }, now);
+        updateRun(engineState(engine), r.run, { goneAt: new Date(at).toISOString() }, now);
         continue;
       }
       if (at - Date.parse(r.goneAt) < GONE_GRACE_MS) continue;
@@ -294,7 +294,7 @@ export async function stopClosedWork(engine, snap, runsList) {
         note += ` (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`;
       }
       if (r.backend?.workspaceId && typeof backend.archiveWorkspace === "function") {
-        const shared = listRuns(engine.dir).some((x) => ownsTarget(x) && x.run !== r.run && x.backend?.workspaceId === r.backend.workspaceId);
+        const shared = listRuns(engineState(engine)).some((x) => ownsTarget(x) && x.run !== r.run && x.backend?.workspaceId === r.backend.workspaceId);
         if (!shared) {
           try {
             await backend.archiveWorkspace(r.backend.workspaceId);
@@ -304,8 +304,8 @@ export async function stopClosedWork(engine, snap, runsList) {
         }
       }
     }
-    transition(engine.dir, r.run, "cancelled", { note, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
-    appendEvent(engine.dir, { kind: "run.cancel", run: r.run, by: "engine", reason: gone }, now);
+    transition(engineState(engine), r.run, "cancelled", { note, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
+    engineState(engine).events.append({ kind: "run.cancel", run: r.run, by: "engine", reason: gone }, now);
     out.push({ run: r.run, role: r.role, ref: r.ref, gone });
   }
   // A bound implementer stays (standby) until its issue closes (the engine's own merge retires it at once, merge.mjs),
@@ -358,8 +358,8 @@ export async function stopManualWork(engine, snap, runsList) {
         note += ` (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`;
       }
     }
-    transition(engine.dir, r.run, "cancelled", { note, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
-    appendEvent(engine.dir, { kind: "run.cancel", run: r.run, by: "engine", reason }, now);
+    transition(engineState(engine), r.run, "cancelled", { note, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
+    engineState(engine).events.append({ kind: "run.cancel", run: r.run, by: "engine", reason }, now);
     out.push({ run: r.run, role: r.role, ref: r.ref, reason });
   }
   return out;
@@ -394,7 +394,7 @@ export function route(engine, runs) {
   const routable = engine.publisher ? ["published"] : ["reported", "published"];
   for (const r of runs) {
     if (r.routed) {
-      if (r.state === "published") transition(engine.dir, r.run, "recorded", {}, now);
+      if (r.state === "published") transition(engineState(engine), r.run, "recorded", {}, now);
       continue;
     }
     if (routable.includes(r.state) && r.result) {
@@ -431,7 +431,7 @@ export function route(engine, runs) {
         next = res.subscribe ? "wait" : retryOrStall(engine, r, `reported failed: ${res.summary || "no summary"}`, jobs, now);
       }
       const done = { routed: { at: new Date(now).toISOString(), next }, ...waitPatch(r, res, now) };
-      if (r.state === "published") transition(engine.dir, r.run, "recorded", done, now); else updateRun(engine.dir, r.run, done, now);
+      if (r.state === "published") transition(engineState(engine), r.run, "recorded", done, now); else updateRun(engineState(engine), r.run, done, now);
       routed.push({ run: r.run, next });
     } else if (["lost", "no_report", "failed"].includes(r.state)) {
       const what = r.state === "lost" ? `was lost (${r.note || "its agent is gone and no end was seen"})` : r.state === "failed" ? `failed to start (${r.note || "no detail"})` : `ended without a report (${r.note || "checked the last turn"})`;
@@ -452,12 +452,12 @@ export function route(engine, runs) {
         }
       } else if (r.role === "reviewer") next = "review"; // reviews.mjs records it missing: a stall
       else next = retryOrStall(engine, r, what, jobs, now);
-      updateRun(engine.dir, r.run, { routed: { at: new Date(now).toISOString(), next } }, now);
+      updateRun(engineState(engine), r.run, { routed: { at: new Date(now).toISOString(), next } }, now);
       routed.push({ run: r.run, next });
     }
   }
   // Answered decisions (stalled.mjs): a stall's retry or hold, an implementer's model change (maintainer only).
-  for (const d of answeredDecisions(engine.dir)) jobs.push(...applyDecision(engine, d, { authorized: authorizedMaintainer(engine, d.answer), now }));
+  for (const d of answeredDecisions(engineState(engine))) jobs.push(...applyDecision(engine, d, { authorized: authorizedMaintainer(engine, d.answer), now }));
   return { routed, jobs, signals: sigs };
 }
 
@@ -493,19 +493,19 @@ export async function launch(engine, job, decision, snap = null) {
     provider: decision.provider, model: decision.model, thinking: decision.thinking, permission: decision.permission, profile: engine.store?.active?.() ?? null,
     startedBy: { kind: "engine", cause: job.cause ?? null, ...(job.force ? { force: true } : {}) }, backend: { kind: backend.kind },
   }, now);
-  createRun(engine.dir, record, now);
-  transition(engine.dir, record.run, "starting", {}, now);
+  createRun(engineState(engine), record, now);
+  transition(engineState(engine), record.run, "starting", {}, now);
   const targetPr = job.pr ? snap?.prs.find((pr) => pr.number === job.pr) : null;
   // A planner's issue type comes from the snapshot, whichever path built the job (a re-plan after a question, a retry,
   // a hand-off, `apm-flow start`), so the Bug rule on `check` applies to every planner run.
   if (job.role === "planner" && job.issue) {
     const issueType = job.issueType ?? typeOf(snap?.issues.find((i) => i.number === job.issue) ?? {}) ?? null;
     job = { ...job, issueType };
-    if (issueType) record = updateRun(engine.dir, record.run, { issueType }, now);
+    if (issueType) record = updateRun(engineState(engine), record.run, { issueType }, now);
   }
-  if (targetPr) record = updateRun(engine.dir, record.run, { targetHead: targetPr.headRefOid ?? null }, now);
+  if (targetPr) record = updateRun(engineState(engine), record.run, { targetHead: targetPr.headRefOid ?? null }, now);
   // A reviewer reviews its PR's first head (reviews.mjs), named by its slot of the plan.
-  if (job.review) record = updateRun(engine.dir, record.run, { review: job.review, targetHead: job.review.head ?? record.targetHead ?? null }, now);
+  if (job.review) record = updateRun(engineState(engine), record.run, { review: job.review, targetHead: job.review.head ?? record.targetHead ?? null }, now);
   try {
     if (turnOf) {
       // The turn's intent first (section 11.1): its events leave the inbox and the budgets count it, on the binding.
@@ -518,17 +518,17 @@ export async function launch(engine, job, decision, snap = null) {
     const policy = sessionPolicy(engine.config, decision, record.role);
     const provenance = { sessionPolicy: policy, worktreeKey: built.worktreeKey ?? null };
     const intent = { job, decision };
-    const starting = updateRun(engine.dir, record.run, { ...provenance, startIntent: intent }, now);
+    const starting = updateRun(engineState(engine), record.run, { ...provenance, startIntent: intent }, now);
     return await createAgent(engine, starting, backend, built);
   } catch (e) {
-    const current = readRun(engine.dir, record.run);
+    const current = readRun(engineState(engine), record.run);
     if (current?.session?.job) {
-      return updateRun(engine.dir, record.run, { note: `continuation pending: ${String(e.message).split("\n")[0]}` }, engine.now());
+      return updateRun(engineState(engine), record.run, { note: `continuation pending: ${String(e.message).split("\n")[0]}` }, engine.now());
     }
     if (isRateLimitError(e)) {
-      return updateRun(engine.dir, record.run, { note: "waiting: GitHub rate limited" }, engine.now());
+      return updateRun(engineState(engine), record.run, { note: "waiting: GitHub rate limited" }, engine.now());
     }
-    return transition(engine.dir, record.run, "failed", { note: `start failed: ${e.message}` }, engine.now());
+    return transition(engineState(engine), record.run, "failed", { note: `start failed: ${e.message}` }, engine.now());
   }
 }
 
@@ -549,7 +549,7 @@ async function launchTurn(engine, job, decision, record, built, backend) {
   const intent = { job: startJob, decision };
   if (prior && !fresh) {
     const sent = await sendToBound(engine, record, job, b, prior, backend);
-    if (sent === UNKNOWN) return updateRun(engine.dir, record.run, { ...provenance, startIntent: intent, note: "waiting: the backend cannot tell whether the bound session is alive" }, now);
+    if (sent === UNKNOWN) return updateRun(engineState(engine), record.run, { ...provenance, startIntent: intent, note: "waiting: the backend cannot tell whether the bound session is alive" }, now);
     if (sent && !sent.unusable) return sent;
     // The bound session cannot take the turn (sent.unusable says why, for the maintainer's card). A replacement is a
     // new agent: the engine starts none by itself. The turn goes back to the inbox and the issue stalls until the
@@ -562,7 +562,7 @@ async function launchTurn(engine, job, decision, record, built, backend) {
       return ended;
     }
   }
-  const starting = updateRun(engine.dir, record.run, { ...provenance, startIntent: intent }, now);
+  const starting = updateRun(engineState(engine), record.run, { ...provenance, startIntent: intent }, now);
   return await createAgent(engine, starting, backend, built);
 }
 
@@ -596,10 +596,10 @@ async function sendToBound(engine, record, job, b, prior, backend) {
   // compile fails the turn rather than send it under stale rules.
   const confined = confineWorktree(engine.config, record, b.worktree);
   if (launchChanged(b.agent, confined)) return { unusable: "its create options differ from the role's policy now" };
-  if (confined?.problems?.length) return transition(engine.dir, record.run, "failed", { note: `confinement failed: ${confined.problems.join("; ")}` }, engine.now());
-  if (confined) appendEvent(engine.dir, { kind: "run.confine", run: record.run, file: confined.file, problems: confined.problems, ...(confined.replaced ? { replaced: confined.replaced } : {}) }, engine.now());
+  if (confined?.problems?.length) return transition(engineState(engine), record.run, "failed", { note: `confinement failed: ${confined.problems.join("; ")}` }, engine.now());
+  if (confined) engineState(engine).events.append({ kind: "run.confine", run: record.run, file: confined.file, problems: confined.problems, ...(confined.replaced ? { replaced: confined.replaced } : {}) }, engine.now());
   const lastRun = lastTurnRun(b, record.run);
-  const bound = updateRun(engine.dir, record.run, {
+  const bound = updateRun(engineState(engine), record.run, {
     worktreeKey: b.worktreeKey ?? record.worktreeKey ?? null, backend: prior, cwd: b.worktree, providerSessionKey: prior.sessionKey ?? null, startIntent: null, note: null,
     session: { originRun: prior.run ?? lastRun, previousRun: lastRun, messageId: messageId(record.run, "start"), job },
   }, engine.now());
@@ -626,7 +626,7 @@ async function createAgent(engine, run, backend, built) {
     excludeOutbox(targetDir);
     const confined = confineWorktree(engine.config, run, targetDir);
     if (confined?.problems?.length) throw new Error(`worktree confinement failed: ${confined.problems.join("; ")}`);
-    if (confined) appendEvent(engine.dir, { kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems, ...(confined.replaced ? { replaced: confined.replaced } : {}) }, engine.now());
+    if (confined) engineState(engine).events.append({ kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems, ...(confined.replaced ? { replaced: confined.replaced } : {}) }, engine.now());
     return (launch = confined?.launch ?? null); // the provider's create options, which the backend applies at create
   };
   let handle;
@@ -644,16 +644,16 @@ async function createAgent(engine, run, backend, built) {
     const quota = quotaRejection(run.provider, error?.message, at, at, run.quotaRecoveries);
     if (quota) return suspendRun(engine, run, quota, null);
     if (isRateLimitError(error)) {
-      return updateRun(engine.dir, run.run, { note: "waiting: GitHub rate limited" }, at);
+      return updateRun(engineState(engine), run.run, { note: "waiting: GitHub rate limited" }, at);
     }
     // A transport failure cannot tell us whether Create succeeded. Reuse its idempotency key on a later tick.
     if (/disconnect|timeout|timed out|websocket|ECONNRESET|EPIPE|ETIMEDOUT/i.test(String(error?.message))) {
-      return updateRun(engine.dir, run.run, { note: "waiting to confirm agent creation" }, at);
+      return updateRun(engineState(engine), run.run, { note: "waiting to confirm agent creation" }, at);
     }
-    return transition(engine.dir, run.run, "failed", { note: `start failed: ${error.message}` }, at);
+    return transition(engineState(engine), run.run, "failed", { note: `start failed: ${error.message}` }, at);
   }
   // A replacement records how it took over: with the old conversation attached (fork), or reading GitHub (github).
-  if (job.handoffFrom?.agentId) appendEvent(engine.dir, { kind: "run.handoff", run: run.run, from: job.handoffFrom.run ?? job.handoffFrom.agentId, fromAgentId: job.handoffFrom.agentId, toProvider: decision.provider, context: attachments ? "fork" : "github" }, engine.now());
+  if (job.handoffFrom?.agentId) engineState(engine).events.append({ kind: "run.handoff", run: run.run, from: job.handoffFrom.run ?? job.handoffFrom.agentId, fromAgentId: job.handoffFrom.agentId, toProvider: decision.provider, context: attachments ? "fork" : "github" }, engine.now());
   // cwd: the agent's worktree (the outbox is read there): the backend's, else the launcher's when the run has none of its own.
   const cwd = handle.cwd ?? (built.worktree ? null : built.cwd ?? null);
   excludeOutbox(cwd);
@@ -665,12 +665,12 @@ async function createAgent(engine, run, backend, built) {
       await backend.archive(handle);
     } catch (e) {
       archiveFailure = `; the agent could not be archived and may still be running: ${e?.message || e}`;
-      appendEvent(engine.dir, { kind: "run.archive-failed", run: run.run, agentId: handle.agentId ?? null, error: String(e?.message || e) }, engine.now());
+      engineState(engine).events.append({ kind: "run.archive-failed", run: run.run, agentId: handle.agentId ?? null, error: String(e?.message || e) }, engine.now());
     }
-    return transition(engine.dir, run.run, "failed", { backend: { ...handle, kind: backend.kind }, cwd, note: `confinement failed: ${confined.problems.join("; ")}${archiveFailure}` }, engine.now());
+    return transition(engineState(engine), run.run, "failed", { backend: { ...handle, kind: backend.kind }, cwd, note: `confinement failed: ${confined.problems.join("; ")}${archiveFailure}` }, engine.now());
   }
-  if (confined) appendEvent(engine.dir, { kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems, ...(confined.replaced ? { replaced: confined.replaced } : {}) }, engine.now());
-  appendEvent(engine.dir, { kind: "run.created", run: run.run, role: run.role, provider: decision.provider, model: decision.model }, engine.now());
+  if (confined) engineState(engine).events.append({ kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems, ...(confined.replaced ? { replaced: confined.replaced } : {}) }, engine.now());
+  engineState(engine).events.append({ kind: "run.created", run: run.run, role: run.role, provider: decision.provider, model: decision.model }, engine.now());
   if (run.role === "implementer" && run.ref?.issue) {
     bindAgent(engine.state, run.ref.issue, {
       agent: { kind: backend.kind, agentId: handle.agentId, sessionKey: handle.sessionKey ?? null, ...(handle.workspaceId ? { workspaceId: handle.workspaceId } : {}), run: run.run, launch },
@@ -685,7 +685,7 @@ async function createAgent(engine, run, backend, built) {
       }
     }
   }
-  return transition(engine.dir, run.run, "running", { backend: { ...handle, kind: backend.kind }, providerSessionKey: handle.sessionKey ?? run.providerSessionKey ?? null, cwd, startIntent: null, suspension: null, note: null }, engine.now());
+  return transition(engineState(engine), run.run, "running", { backend: { ...handle, kind: backend.kind }, providerSessionKey: handle.sessionKey ?? run.providerSessionKey ?? null, cwd, startIntent: null, suspension: null, note: null }, engine.now());
 }
 
 // The durable job queue: jobs routing made (a verifier to start, a retry) survive a refusal (capacity, quota, a hold)
@@ -757,7 +757,7 @@ export async function fill(engine, jobs, snap) {
   const open = snap ? new Set(snap.issues.map((i) => i.number)) : undefined;
   const extra = {};
   const ready = [];
-  for (const i of readyFromSnapshot(snap, engine.config, listRuns(engine.dir))) {
+  for (const i of readyFromSnapshot(snap, engine.config, listRuns(engineState(engine)))) {
     // A bound issue back in PendingPick: a turn for its own implementer. Who changed the issue is not known here, so the
     // event is the engine's: it never lifts a stall (a stalled binding gets none; the maintainer's reply lifts it).
     const bound = readBinding(engine.state, i.number);
@@ -837,7 +837,7 @@ async function dispatchTurns(engine, snap, out, extra, open) {
   const prefix = engine.config?.branchPrefix || "";
   for (let b of listBindings(engine.state)) {
     if (b.turn) {
-      const r = readRun(engine.dir, b.turn.run);
+      const r = readRun(engineState(engine), b.turn.run);
       if (!turnOver(r)) continue;
       b = endTurn(engine.state, b.issue, b.turn.run, r?.result?.status ?? r?.state ?? "missing", now) ?? b;
     }
@@ -891,7 +891,7 @@ export async function promoteBacklog(engine, snap, filled = null) {
   const gates = runtimeGates(engine.store ?? null);
   if (gates.paused.all || gates.paused.noNew) return [];
 
-  const runs = listRuns(engine.dir);
+  const runs = listRuns(engineState(engine));
   const cap = capacityFor(engine.config, "implementer");
   const activeImpl = activeByRole(runs).implementer || 0;
   const admittedImpl = (filled?.admitted || []).filter((a) => a.job?.role === "implementer").length;
@@ -912,7 +912,7 @@ export async function promoteBacklog(engine, snap, filled = null) {
   const snapAt = Date.parse(snap.at) || 0;
   const backlogNums = new Set(snap.issues.filter((i) => names(i).includes("Backlog")).map((i) => i.number));
   const justPromoted = new Set(
-    readEvents(engine.dir, { kind: "backlog.promote" })
+    engineState(engine).events.read({ kind: "backlog.promote" })
       .filter((e) => e.issue && backlogNums.has(e.issue) && Date.parse(e.at) >= snapAt)
       .map((e) => e.issue),
   );
@@ -953,7 +953,7 @@ export async function promoteBacklog(engine, snap, filled = null) {
   for (const c of candidates) {
     writer.setState(c.issue.number, STATES, "PendingPick"); // lifecycle: tick-promote
     writer.comment(c.issue.number, `${marker("promoted")}\n${prefix}Picked from Backlog with capacity free; rank inputs: ${c.why}.`);
-    appendEvent(engine.dir, { kind: "backlog.promote", issue: c.issue.number, title: c.issue.title ?? null, why: c.why, quota: budget.note, by: "engine" }, now);
+    engineState(engine).events.append({ kind: "backlog.promote", issue: c.issue.number, title: c.issue.title ?? null, why: c.why, quota: budget.note, by: "engine" }, now);
     out.push({ issue: c.issue.number, title: c.issue.title ?? null, why: c.why, quota: budget.note });
   }
   return out;
@@ -1099,19 +1099,19 @@ async function tickOnce(engine) {
   // A pause or resume of one piece of work (work.mjs): first, so the hold is up before anything below starts work.
   result.worked = await step("work", () => workStep(engine, snap, { rateLimited }), []);
   // 2. Reconcile and collect.
-  result.reconciled = await step("reconcile", () => reconcile(engine, listRuns(engine.dir), snap), []);
+  result.reconciled = await step("reconcile", () => reconcile(engine, listRuns(engineState(engine)), snap), []);
   result.hardStopped = await step("hard-off", () => enforceHardOff(engine), []);
-  result.timedOut = await step("verifier-timeout", () => verifierTimeouts(engine, listRuns(engine.dir)), []);
-  result.redStopped = await step("verifier-red", () => stopRedVerifiers(engine, snap, listRuns(engine.dir)), []);
-  result.collected = await step("collect", () => collect(engine, listRuns(engine.dir)), []);
-  result.published = await step("publish", () => publish(engine, listRuns(engine.dir)), []);
+  result.timedOut = await step("verifier-timeout", () => verifierTimeouts(engine, listRuns(engineState(engine))), []);
+  result.redStopped = await step("verifier-red", () => stopRedVerifiers(engine, snap, listRuns(engineState(engine))), []);
+  result.collected = await step("collect", () => collect(engine, listRuns(engineState(engine))), []);
+  result.published = await step("publish", () => publish(engine, listRuns(engineState(engine))), []);
   for (const p of result.published.filter((x) => x.error)) errors.push({ step: "publish", error: `run ${p.run}: ${p.error}` });
   // Quota from the backend's usage report: cached for admission, provider pauses written and cleared (quota.mjs).
   result.quota = await step("quota", () => refreshQuota(engine), null);
   result.quotaReconciled = await step("quota-reconcile", () => reconcileHistoricalQuotaRuns(engine, snap, engine.now()), []);
   result.quotaProbesExpired = await step("quota-probe-timeout", () => expireQuotaProbes(engine), []);
-  result.orphans = await step("orphans", () => adoptOrphans(engine, snap, listRuns(engine.dir)), []);
-  result.stopped = await step("closed-work", () => stopClosedWork(engine, snap, listRuns(engine.dir)), []);
+  result.orphans = await step("orphans", () => adoptOrphans(engine, snap, listRuns(engineState(engine))), []);
+  result.stopped = await step("closed-work", () => stopClosedWork(engine, snap, listRuns(engineState(engine))), []);
   // Closed issues: their agents and workspaces archived, their clean worktrees removed. Skipped while rate limited.
   result.cleaned = engine.cleanup && !rateLimited ? await step("closed-cleanup", () => cleanClosedIssues(engine, snap), []) : [];
   result.resumed = await step("resume", () => resumeSuspended(engine, snap, (run, backend) => createAgent(engine, run, backend)), []);
@@ -1121,13 +1121,13 @@ async function tickOnce(engine) {
     const gh = engine.gh ?? (engine.quotaGh ? await step("quota-unblock-gh", () => engine.quotaGh(), null) : null);
     if (gh) {
       result.quotaUnblocked = await step("quota-unblock", () => reconcileQuotaBlockedIssues(engine.config, gh, engine.dir, {
-        fix: true, now: started, issues: snap.issues ?? [], prs: snap.prs ?? [], runs: listRuns(engine.dir),
+        fix: true, now: started, issues: snap.issues ?? [], prs: snap.prs ?? [], runs: listRuns(engineState(engine)),
       }), []);
     }
   }
-  result.manualStopped = await step("manual-work", () => stopManualWork(engine, snap, listRuns(engine.dir)), []);
+  result.manualStopped = await step("manual-work", () => stopManualWork(engine, snap, listRuns(engineState(engine))), []);
   // 3. Route.
-  const routed = await step("route", () => route(engine, listRuns(engine.dir)), { routed: [], jobs: [], signals: [] });
+  const routed = await step("route", () => route(engine, listRuns(engineState(engine))), { routed: [], jobs: [], signals: [] });
   // A bound PR's red CI is a ci-fix event for its implementer; one that conflicts with the default branch (it gets no CI) is a sync-main event.
   result.ciRed = await step("ci-red", () => ciRedEvents(engine, snap), []);
   // A maintainer's reply on a stalled issue or its PR: the maintainer's event that lifts the stall.
@@ -1149,19 +1149,19 @@ async function tickOnce(engine) {
   // A maintainer's answer to a worker's question (asks.mjs): the decision comment, the Blocked lifted, the worker woken.
   const answered = rateLimited ? [] : await step("asks", () => askStep(engine, snap), []);
   // Maintainer signals: revise on feedback, resume a Blocked issue.
-  const signalled = await step("maintainer-signals", () => maintainerJobs(engine, snap, listRuns(engine.dir)), []);
+  const signalled = await step("maintainer-signals", () => maintainerJobs(engine, snap, listRuns(engineState(engine))), []);
   result.signalJobs = signalled.map((j) => ({ role: j.role, phase: j.phase ?? null, issue: j.issue ?? null, pr: j.pr ?? null }));
   // Reviewers (reviews.mjs): the plan's reviewers start once per PR, on its first head; their findings go to the
   // implementer in one review-fix turn once all are in. Until then the reviewer gate holds the verifier.
-  const reviewers = await step("reviewers", () => reviewStep(engine, snap, listRuns(engine.dir)), { jobs: [], sent: [], stalled: [], released: [] });
+  const reviewers = await step("reviewers", () => reviewStep(engine, snap, listRuns(engineState(engine))), { jobs: [], sent: [], stalled: [], released: [] });
   result.reviewers = { jobs: reviewers.jobs.map((j) => `${j.pr}/${j.review.slot}`), sent: reviewers.sent, stalled: reviewers.stalled, released: reviewers.released };
   result.conflicts = await step("conflict", () => conflictEvents(engine, snap), []); // after the reviewers: held while they are out, then joins their review-fix turn
   // Every PendingReview PR has a verdict for its head or a live verifier; otherwise a verifier job (admit decides).
-  const review = await step("pending-review", () => pendingReviewJobs(engine, snap, listRuns(engine.dir), [...readQueue(engineState(engine)).map((q) => q.job), ...routed.jobs]), []);
+  const review = await step("pending-review", () => pendingReviewJobs(engine, snap, listRuns(engineState(engine)), [...readQueue(engineState(engine)).map((q) => q.job), ...routed.jobs]), []);
   result.reviewJobs = review.map((j) => j.pr);
   // Planning: PendingPick and Backlog issues without a current plan get a planner (planning.mjs); a valid plan gives
   // its issue the Size label it lacks.
-  const planned = await step("planning", () => planJobs(engine, snap, listRuns(engine.dir), [...readQueue(engineState(engine)).map((q) => q.job), ...routed.jobs, ...signalled]), []);
+  const planned = await step("planning", () => planJobs(engine, snap, listRuns(engineState(engine)), [...readQueue(engineState(engine)).map((q) => q.job), ...routed.jobs, ...signalled]), []);
   result.planJobs = planned.map((j) => j.issue);
   result.sized = rateLimited ? [] : await step("plan-sizes", () => sizeFromPlans(engine, snap), []);
   // 4. Fill (when GitHub is rate-limited, still persist routed/signalled jobs to queue.json so none are lost,
@@ -1180,7 +1180,7 @@ async function tickOnce(engine) {
   result.stallDecisions = await step("stall-decisions", () => openStallDecisions(engine, snap), []);
   // 5. Signals: run outcomes, admitted work without a launcher (a free slot exists), dispatch pause notice, GitHub signals.
   const pauseEntry = activeDispatchPause(engine.store);
-  const liveCount = listRuns(engine.dir).filter((r) => ACTIVE_STATES.includes(r.state)).length;
+  const liveCount = listRuns(engineState(engine)).filter((r) => ACTIVE_STATES.includes(r.state)).length;
   const pauseSignals = pauseEntry ? [{
     key: `engine:pause:${pauseEntry.id}`,
     kind: "engine",
@@ -1198,7 +1198,7 @@ async function tickOnce(engine) {
     ...filled.admitted.map((a) => ({ key: readyKey(a.job), kind: "ready", text: `${a.job.role} for ${a.job.issue ? `#${a.job.issue}` : `PR #${a.job.pr}`} can start on ${a.decision.provider} (a slot is free)`, ref: { issue: a.job.issue ?? null, pr: a.job.pr ?? null } })),
     ...(await step("github-signals", () => githubSignals(engine, snap), [])),
   ];
-  result.signals = await step("signals", () => sigs.map((s) => enqueue(engine.dir, s, engine.now())).filter((x) => x.added || x.reopened).map((x) => x.signal.key), []);
+  result.signals = await step("signals", () => sigs.map((s) => enqueue(engineState(engine), s, engine.now())).filter((x) => x.added || x.reopened).map((x) => x.signal.key), []);
   await step("signals-settle", () => settleSignals(engine, snap, sigs, started), []);
   // What the standby overseer watches (watch.mjs), then its brief: every open decision it has not seen, and the watch's
   // facts when they changed (overseer.mjs).
@@ -1207,7 +1207,7 @@ async function tickOnce(engine) {
   // 6. Health.
   const ended = engine.now();
   const counts = {};
-  for (const r of listRuns(engine.dir)) counts[r.state] = (counts[r.state] || 0) + 1;
+  for (const r of listRuns(engineState(engine))) counts[r.state] = (counts[r.state] || 0) + 1;
   const rateLimit = snap?.rateLimit ?? prevHealth?.rateLimit ?? null;
   const health = {
     v: 1, host: engine.host ?? os.hostname(), pid: process.pid, lastTick: new Date(ended).toISOString(), durationMs: ended - started,

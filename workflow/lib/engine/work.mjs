@@ -23,7 +23,7 @@ import { rewindQueuedReviewer, rewindReviewer } from "./reviews.mjs";
 import { listRuns, ownsTarget } from "./runs.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
-import { appendEvent } from "./store.mjs";
+
 import { editQueue } from "./tick.mjs";
 
 // `dir`: the state directory or a state.
@@ -44,7 +44,7 @@ export const pausedEntry = (store, issue) => store?.runtime({ kind: "hold" }).fi
 // the state directory (the event log still takes one).
 export function requestWork(dir, req, now = Date.now()) {
   edit(dir, (all) => [...all.filter((x) => x.issue !== req.issue), { ...req, at: new Date(now).toISOString(), error: null }]);
-  appendEvent(dir, { kind: `work.${req.action}.request`, issue: req.issue, by: req.by, ...(req.reason ? { reason: req.reason } : {}) }, now);
+  stateOf(dir).events.append({ kind: `work.${req.action}.request`, issue: req.issue, by: req.by, ...(req.reason ? { reason: req.reason } : {}) }, now);
 }
 
 // `apm-flow work pause|resume <issue>`: records the request (the engine carries it out) and returns { out }.
@@ -209,7 +209,7 @@ async function close(engine, snap, req, { rateLimited }) {
       if (!/Reference does not exist|Not Found|HTTP 404|HTTP 422/i.test(firstLine(e))) throw e;
     }
   }
-  const spaces = listRuns(dir).filter((x) => x.role === "implementer" && x.ref?.issue === req.issue).map((x) => x.backend?.cwd ?? x.cwd);
+  const spaces = listRuns(stateOf(dir)).filter((x) => x.role === "implementer" && x.ref?.issue === req.issue).map((x) => x.backend?.cwd ?? x.cwd);
   // The worktree goes before the binding that names it: a removal that fails leaves the path for the retry.
   removeWorktree(config.root, [binding?.worktree, ...spaces]);
   try {
@@ -237,7 +237,7 @@ export async function workStep(engine, snap, { rateLimited = false } = {}) {
       const done = await act(engine, snap, req, { rateLimited });
       if (done) {
         edit(engineState(engine), (all) => all.filter((x) => x.issue !== req.issue || x.at !== req.at));
-        appendEvent(engine.dir, { kind: `work.${req.action}`, issue: req.issue, by: req.by }, engine.now());
+        engineState(engine).events.append({ kind: `work.${req.action}`, issue: req.issue, by: req.by }, engine.now());
       }
       out.push({ issue: req.issue, action: req.action, done });
     } catch (e) {

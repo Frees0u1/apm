@@ -115,7 +115,7 @@ export async function pruneCheckouts(engine) {
   } catch {
     return [];
   }
-  const all = listRuns(dir);
+  const all = listRuns(stateOf(dir));
   const byKey = new Map(all.map((r) => [fileKey(r.run), r]));
   const now = engine.now();
   const removed = [];

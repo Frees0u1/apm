@@ -24,7 +24,7 @@ import { ACTIVE_STATES, listRuns } from "./runs.mjs";
 import { ciState } from "./snapshot.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
 import { readStalls } from "./stalls.mjs";
-import { readEvents } from "./store.mjs";
+
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -57,7 +57,7 @@ export function reportRates(runs, now = Date.now(), windowMs = 7 * DAY) {
 export function computeWatch(engine, snap, now = engine.now()) {
   const dir = engine.dir;
   const lim = WATCH_LIMITS;
-  const runs = listRuns(dir);
+  const runs = listRuns(stateOf(dir));
   const live = runs.filter((r) => ACTIVE_STATES.includes(r.state));
   const facts = [];
   const add = (f) => facts.push({ issue: null, pr: null, ...f });
@@ -73,7 +73,7 @@ export function computeWatch(engine, snap, now = engine.now()) {
     if (since && now - since >= lim.quotaHours * HOUR) add({ key: `quota-wait:${r.run}`, kind: "quota-wait", issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, text: `the ${r.role} of ${target(r.ref)} has waited ${ago(now - since)} for ${r.provider ?? "its provider"}'s quota (run ${r.run}); it resumes by itself when the quota returns, or the maintainer can hand it off on the board (Hand off on the run)`, since: new Date(since).toISOString() });
   }
 
-  for (const d of openDecisions(dir)) {
+  for (const d of openDecisions(stateOf(dir))) {
     const since = Date.parse(d.at);
     if (now - since >= lim.decisionHours * HOUR) add({ key: `decision:${d.id}`, kind: "decision", issue: d.ref?.issue ?? null, pr: d.ref?.pr ?? null, text: `decision ${d.id} about ${target(d.ref)} has waited ${ago(now - since)} for an answer${d.maintainerOnly ? " from the maintainer" : ""}`, since: d.at });
   }
@@ -111,10 +111,10 @@ export function computeWatch(engine, snap, now = engine.now()) {
     add({ key: `no-report:${r.role}:${r.provider}:${r.model ?? ""}`, kind: "no-report", text: `${r.role} runs on ${r.provider}${r.model ? `/${r.model}` : ""} ended without a report ${r.noReport} of ${r.runs} times in 7 days`, since: null });
   }
 
-  for (const e of readEvents(dir, { kind: "merged", since: new Date(now - HOUR).toISOString() })) {
+  for (const e of stateOf(dir).events.read({ kind: "merged", since: new Date(now - HOUR).toISOString() })) {
     add({ key: `merged:${e.pr}:${e.sha}`, kind: "merged", issue: e.issue ?? null, pr: e.pr, text: `PR #${e.pr}${e.issue ? ` (#${e.issue})` : ""} was merged`, since: e.at ?? null });
   }
-  for (const e of readEvents(dir, { kind: "upgrade", since: new Date(now - DAY).toISOString() }).filter((x) => x.changes?.length)) {
+  for (const e of stateOf(dir).events.read({ kind: "upgrade", since: new Date(now - DAY).toISOString() }).filter((x) => x.changes?.length)) {
     const what = e.changes.join("; ");
     add({ key: `upgraded:v${e.to}:${e.at}`, kind: "upgraded", text: `APM upgraded its state to v${e.to}: ${what}`, since: e.at ?? null });
   }

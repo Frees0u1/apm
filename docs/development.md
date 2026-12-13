@@ -62,6 +62,41 @@ Layout:
 
 CI runs typecheck, tests, lint, and a Git-source board install check (`.github/scripts/plugin-git-install.sh`, installing the PR or `main` revision into a throwaway Paseo daemon and asserting the `apm` plugin reaches `running`) on every pull request and push to `main`. `apm-flow labels check` audits the repository's live issues and labels on main, daily and on demand. Its findings are warnings and do not block the CI result, so an untyped or otherwise noncompliant issue elsewhere does not turn a PR red.
 
+## Measuring Claude implementer context costs
+
+Run this local experiment from the repository root. It uses existing Claude Code transcripts and engine run records. It never starts a job, switches a profile or sends logs elsewhere. Leave transcript retention enabled until the report is generated.
+
+### Prepare once
+
+Choose a completed baseline window and a non-overlapping observation start. Use timestamps with explicit UTC offsets. For example, to compare a profile transition against subsequent normal work, use the transition time, end of the initial workload and the same end as the observation start.
+
+```sh
+node scripts/context-experiment.mjs init PROFILE FROM TO SINCE
+```
+
+The command freezes an exclusive local snapshot at `.apm/context-experiment/baseline.json`. A second initialization refuses to overwrite it. For another study, pass the same unique name to both commands. Each study has its own baseline and latest comparison under `.apm/context-experiment/studies/NAME/`. Omitting the name keeps the original experiment accessible.
+
+```sh
+node scripts/context-experiment.mjs init PROFILE FROM TO SINCE --name stable-prefix
+node scripts/context-experiment.mjs report --name stable-prefix
+```
+
+Choose one intervention per study. A later study can reuse the same historical window while the source logs exist. This tool matches the same profile and effort and prices Sonnet 5.5 parent requests only. Cross-model comparisons require separate pricing and matching rules.
+
+### Observe
+
+Keep the same account, profile, model and effort where possible. Use routine work with no duplicate dispatch. The first observation tests whether the high initial writes recur under a stable profile. Do not change prompts or compress sessions during this observation. Record any unavoidable account, version or profile changes separately.
+
+```sh
+node scripts/context-experiment.mjs report
+```
+
+Run this on demand after normal turns finish. The report is regenerated from existing logs, so no watcher is needed. The latest rows, matched groups and summary are in `.apm/context-experiment/comparison.json`. Keep these files local. Missing and incomplete turns are flagged. A zero matched count means there is no comparison yet.
+
+Compare first-request cache writes alongside reads, cost per turn, verifier outcomes and follow-up counts. Inspect excluded rows and small samples before interpreting changes. The model can do different amounts of work even in the same phase. An hour between messages is a grouping heuristic. It does not reveal individual cache entry lifetimes. A change in this observational comparison cannot establish a cause.
+
+See the [measurement specification](../workflow/spec/context-experiment.md).
+
 ## Release
 
 **CI prereleases.** Once typecheck, tests, lint and the Git-source install check pass on an ordinary merge to `main`, CI publishes a GitHub prerelease tagged `vX.Y.Z.<github.run_number>.<short-hash>` using the merged commit’s `package.json` version. For example, `v1.2.4.128.0211f54` includes the npm archive `apm-1.2.4-ci.128.g0211f54.tgz`. Download the archive from the release and run `npm install -g <archive>` for the CLI, or install the board from Git with `paseo plugin install git:<owner>/apm --ref <tag>`. Rerunning the original CI run keeps the same tag and resumes any draft. Local packing with `node scripts/pack-main.mjs` still uses the commit count when there is no CI run number, as `<base>-<count>.<short hash>` (for example `0.7.1-31.68ec121`).

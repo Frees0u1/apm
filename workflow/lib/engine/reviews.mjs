@@ -21,6 +21,7 @@ import { approvalOf } from "./merge.mjs";
 import { hasHandle, listRuns, transition } from "./runs.mjs";
 import { evidenceText } from "./evidence.mjs";
 import { clearStall, recordStall } from "./stalls.mjs";
+import { engineState } from "./state/index.mjs";
 import { queuedRefusal } from "./store.mjs";
 
 // One attempt: a reviewer that fails is missing at once (a stall); another attempt is the maintainer's `retry`.
@@ -181,7 +182,7 @@ async function cancelRun(engine, run, why) {
     }
   }
   try {
-    transition(engine.dir, run.run, "cancelled", { note: `stopped by the engine: ${why}`, routed: { at: new Date(engine.now()).toISOString(), next: "none", by: "engine" } }, engine.now());
+    transition(engineState(engine), run.run, "cancelled", { note: `stopped by the engine: ${why}`, routed: { at: new Date(engine.now()).toISOString(), next: "none", by: "engine" } }, engine.now());
   } catch {
     return; // already ended meanwhile
   }
@@ -191,7 +192,7 @@ async function cancelRun(engine, run, why) {
 // One pass over the open agent PRs: start the planned reviewers on a new PR, follow their runs, retry or give up on a
 // failed one, release the gate on a maintainer approval, and send the findings once all are in. Returns
 // { jobs, sent: [pr], stalled: [pr], released: [pr] }.
-export async function reviewStep(engine, snap, runs = listRuns(engine.dir)) {
+export async function reviewStep(engine, snap, runs = listRuns(engineState(engine))) {
   const out = { jobs: [], sent: [], stalled: [], released: [] };
   if (!snap || engine.dryRun) return out;
   const { config, state } = engine;

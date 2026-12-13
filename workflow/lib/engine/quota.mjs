@@ -20,7 +20,7 @@ import { paseoProviderId } from "./models.mjs";
 import { listRuns } from "./runs.mjs";
 import { allDecisions, requestDecision } from "./decisions.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
-import { appendEvent } from "./store.mjs";
+
 
 export const USAGE_MAX_AGE_MS = 60 * 60_000;
 export const QUOTA_REASON = "quota:";
@@ -152,7 +152,7 @@ export function syncManualQuotaPauses(engine, usage, now = engine.now?.() ?? Dat
   const manual = entries.filter((e) => e.by !== "engine" && e.autoResumeOnQuota === true);
   if (!manual.length) return [];
   const rejections = engineState(engine).doc("quota-rejections").get({});
-  const suspendedPools = new Set(listRuns(engine.dir, { state: "suspended" }).map((r) => r.suspension?.pool).filter(Boolean));
+  const suspendedPools = new Set(listRuns(engineState(engine), { state: "suspended" }).map((r) => r.suspension?.pool).filter(Boolean));
   const engineQuotaPools = new Set(entries.filter((e) => e.by === "engine" && String(e.reason || "").startsWith(QUOTA_REASON)).map((e) => e.provider).filter(Boolean));
   const activeRejected = new Set(Object.entries(rejections).filter(([, v]) => v?.retryAt > now).map(([k]) => k));
   const overInUsage = new Set();
@@ -179,7 +179,7 @@ export function syncManualQuotaPauses(engine, usage, now = engine.now?.() ?? Dat
     });
     if (!allRecovered) continue;
     engine.store.removeRuntime((x) => x.id === entry.id, { by: "engine", reason: "quota recovered" });
-    appendEvent(engine.dir, { kind: "engine.auto_resume", pauseId: entry.id, quotaTargets: nextTargets }, now);
+    engineState(engine).events.append({ kind: "engine.auto_resume", pauseId: entry.id, quotaTargets: nextTargets }, now);
     if (Array.isArray(entry.stopped) && entry.stopped.length) {
       requeueStoppedRuns(engine.dir, entry.stopped, { state: engine.state, by: "engine", now });
     }
@@ -217,9 +217,9 @@ export function weeklyQuotaAsks(engine, usage, now = Date.now()) {
     const resets = over.map((w) => Date.parse(w.resetsAt)).filter(Number.isFinite);
     const until = resets.length === over.length ? iso(Math.max(...resets)) : null;
     const key = `quota:${target}@${until ?? "no-reset"}`;
-    if (allDecisions(engine.dir).some((d) => d.key === key)) continue;
+    if (allDecisions(engineState(engine)).some((d) => d.key === key)) continue;
     const shown = over.map((w) => `${w.label} ${Math.round(w.usedPct)}%`).join(", ");
-    const { created, decision } = requestDecision(engine.dir, {
+    const { created, decision } = requestDecision(engineState(engine), {
       kind: "quota", key, target: `provider-${target}`, ref: null, maintainerOnly: true, notifyOverseer: false,
       question: `${target} is at ${shown} of its weekly quota${until ? `, reset ${until}` : ""}. Pause it until the reset?`,
       facts: { quota: shown },

@@ -7,6 +7,7 @@ import { issueFromBranch, marker, STATES } from "../protocol.mjs";
 import { cancelRun } from "./control.mjs";
 import { mergerOf, retireBinding } from "./merge.mjs";
 import { listRuns, ownsTarget } from "./runs.mjs";
+import { engineState } from "./state/index.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
 
 export const readDrops = (state) => state.doc("drops").get({ v: 1, drops: [] }).drops ?? [];
@@ -30,7 +31,7 @@ export async function dropStep(engine, snap) {
     // An issue's open PR, when the decision did not name one: the PR on the issue's branch.
     const d = { ...pending, pr: pending.pr ?? (pending.issue && snap?.prs.find((p) => engine.config?.branchPrefix && issueFromBranch(engine.config.branchPrefix, p.headRefName ?? "") === pending.issue)?.number) ?? null };
     try {
-      for (const r of listRuns(engine.dir).filter((x) => ownsTarget(x) && ((d.issue && x.ref?.issue === d.issue) || (d.pr && x.ref?.pr === d.pr)))) {
+      for (const r of listRuns(engineState(engine)).filter((x) => ownsTarget(x) && ((d.issue && x.ref?.issue === d.issue) || (d.pr && x.ref?.pr === d.pr)))) {
         await cancelRun(engine, r.run, { by: d.by, backend: engine.backends?.[r.backend?.kind] ?? null, note: `given up by ${d.by}` });
       }
       if (d.issue) await retireBinding(engine, d.issue, d.pr, `given up by ${d.by}`);

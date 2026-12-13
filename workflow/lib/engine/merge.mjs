@@ -36,6 +36,7 @@ import { closesOpenIssue } from "./link.mjs";
 import { closeFinishedTracker } from "./trackers.mjs";
 export { closeFinishedTracker, finishTracker, trackerSweep, TRACKER_DEPTH } from "./trackers.mjs";
 import { ACTIVE_STATES, listRuns, ownsTarget, updateRun } from "./runs.mjs";
+import { engineState } from "./state/index.mjs";
 import { enqueue } from "./signals.mjs";
 import { cleanMerged } from "./cleanup.mjs";
 import { CHECKS_GRACE_MS, ciState, isRateLimitError, readSnapshot } from "./snapshot.mjs";
@@ -212,7 +213,7 @@ export async function archiveAgents(engine, { issue = null, pr = null, found = n
   const out = [];
   const spaces = new Map();
   const live = new Set();
-  const runs = listRuns(engine.dir);
+  const runs = listRuns(engineState(engine));
   // The backend's agents (archived ones included) for the gone-agent check, listed once per call and backend: the
   // repository's own (labelled apm.repo) for a full id, every agent only for a v1 short id, which has no labels. Returns the
   // agents named by `id` (a prefix for v1), or null when the list is unavailable (unknown, never "gone").
@@ -290,7 +291,7 @@ export async function archiveAgents(engine, { issue = null, pr = null, found = n
     if (r.archived || !r.backend?.agentId || ownedAgents.has(r.backend.agentId)) continue;
     const mark = (note) => {
       archivedAgents.add(r.backend.agentId);
-      updateRun(engine.dir, r.run, { archived: new Date(engine.now()).toISOString(), ...(note ? { archiveNote: note } : {}) }, engine.now());
+      updateRun(engineState(engine), r.run, { archived: new Date(engine.now()).toISOString(), ...(note ? { archiveNote: note } : {}) }, engine.now());
       out.push(r.run);
       if (r.backend.workspaceId) spaces.set(r.backend.workspaceId, backend);
     };
@@ -480,7 +481,7 @@ async function failed(engine, gh, rec, error) {
     ignore("the Blocked label or comment failed: the signal below still tells the maintainer", e);
   }
   try {
-    requestDecision(engine.dir, {
+    requestDecision(engineState(engine), {
       kind: "ask", key: `ask:merge:pr-${rec.pr}@${short(rec.head)}`, target: `pr-${rec.pr}`, ref: { issue: null, pr: rec.pr }, maintainerOnly: true,
       question: `GitHub refused the merge of PR #${rec.pr} (outside APM, so nobody updates it): ${firstLine(raw)}`,
       options: [
@@ -493,7 +494,7 @@ async function failed(engine, gh, rec, error) {
   } catch (e) {
     ignore("the decision card failed: the signal below still tells the maintainer", e);
   }
-  enqueue(engine.dir, { key: `merge:pr-${rec.pr}:refused@${short(rec.head)}`, kind: "engine", text: `PR #${rec.pr} could not be merged and is Blocked: ${firstLine(raw)}`, ref: { issue: null, pr: rec.pr } }, now);
+  enqueue(engineState(engine), { key: `merge:pr-${rec.pr}:refused@${short(rec.head)}`, kind: "engine", text: `PR #${rec.pr} could not be merged and is Blocked: ${firstLine(raw)}`, ref: { issue: null, pr: rec.pr } }, now);
   return { pr: rec.pr, state: "refused", routed: "blocked", error: firstLine(raw) };
 }
 
@@ -605,7 +606,7 @@ export function implementerHoldOf(engine, pr) {
 const implementerHold = (engine, pr) => implementerHoldOf(engine, pr)?.why ?? null;
 
 // The verifier run still checking this head, or undefined.
-export const runningVerifier = (engine, pr) => listRuns(engine.dir).find((r) => r.role === "verifier" && ACTIVE_STATES.includes(r.state) && (r.ref?.pr === pr.number) && (!r.targetHead || r.targetHead === pr.headRefOid));
+export const runningVerifier = (engine, pr) => listRuns(engineState(engine)).find((r) => r.role === "verifier" && ACTIVE_STATES.includes(r.state) && (r.ref?.pr === pr.number) && (!r.targetHead || r.targetHead === pr.headRefOid));
 
 // The tick's merge step. First the merges a tick left unfinished (an intent whose outcome is unknown, a cleanup cut
 // short), then at most one PR whose gate passes: GitHub settles one merge before the next PR is judged against the new

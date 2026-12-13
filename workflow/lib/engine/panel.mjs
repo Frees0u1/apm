@@ -130,12 +130,12 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
   const preflight = stateOf(dir).doc("preflight").get();
   const runtime = runtimeEntries(store, now);
   const live = runtime.entries.filter((e) => !e.expired);
-  const runs = listRuns(dir);
+  const runs = listRuns(stateOf(dir));
   const snap = readSnapshot(dir);
   const queued = readQueue(dir);
 
   const overseerMode = overseerModeOf(config);
-  const decisions = showDecisions(openDecisions(dir), overseerMode).map((d) => ({
+  const decisions = showDecisions(openDecisions(stateOf(dir)), overseerMode).map((d) => ({
     id: d.id, kind: d.kind, question: d.question, facts: d.facts ?? null, options: d.options, ref: d.ref, run: d.run, at: d.at,
     agentId: d.run ? runs.find((r) => r.run === d.run)?.backend?.agentId ?? null : null,
     maintainerOnly: Boolean(d.maintainerOnly), recommendation: d.recommendation ?? null,
@@ -220,7 +220,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
       // A replaced job (enqueueJobs) has its reasons reset but keeps selfClearing: it counts only beside a refusal.
       at: e.at ?? null, reasons: Array.isArray(e.reasons) ? e.reasons : [], selfClearing: Array.isArray(e.reasons) && e.reasons.length > 0 && Boolean(e.selfClearing),
     })),
-    signals: pendingSignals(dir).length,
+    signals: pendingSignals(stateOf(dir)).length,
     promotions: recentPromotions(dir, now, RECENT_MS),
     relays: recentRelays(dir, now, RECENT_MS),
   };

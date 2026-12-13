@@ -12,6 +12,7 @@
 //   pr-ci-finished  the CI of PR `target`'s head is green or red; pending and "no checks yet" do not hold
 //
 // An issue or PR missing from the snapshot is confirmed with one REST read; a failed read leaves the wait for the next tick.
+import { engineState } from "./state/index.mjs";
 import { readIssue } from "./cleanup.mjs";
 import { listBindings, resumeWait } from "./implementers.mjs";
 import { stateOf } from "./state/index.mjs";
@@ -21,7 +22,7 @@ import { resumeSlot, waitingSlot } from "./reviews.mjs";
 import { listRuns, readRun, updateRun } from "./runs.mjs";
 import { retryStall } from "./stalled.mjs";
 import { readStalls } from "./stalls.mjs";
-import { appendEvent } from "./store.mjs";
+
 import { enqueueJobs } from "./tick.mjs";
 import { subscriptionOf, subscriptionText } from "./subscription.mjs";
 
@@ -132,7 +133,7 @@ function dropReason(engine, snap, r, runs) {
 // Runs of a planner, reviewer or verifier that carry a wait (a failed report's `subscribe`, or a decision option's): one
 // whose signal holds is cleared and the role starts again once, with a note naming the signal. Pushes onto `out`.
 async function runWaitStep(engine, snap, out) {
-  const runs = listRuns(engine.dir);
+  const runs = listRuns(engineState(engine));
   for (const r of runs.filter((x) => x.wait && SUBSCRIBE_ROLES.includes(x.role))) {
     const sub = subscriptionOf(r.wait);
     if (!sub) continue;
@@ -141,8 +142,8 @@ async function runWaitStep(engine, snap, out) {
     if (dropped) {
       if (engine.dryRun) continue;
       let mine = false;
-      updateRun(engine.dir, r.run, (cur) => (cur.wait?.since === r.wait.since ? ((mine = true), { wait: null }) : null), engine.now());
-      if (mine) appendEvent(engine.dir, { kind: "run.wait.dropped", run: r.run, role: r.role, signal: sub.signal, target: sub.target, reason: dropped }, engine.now());
+      updateRun(engineState(engine), r.run, (cur) => (cur.wait?.since === r.wait.since ? ((mine = true), { wait: null }) : null), engine.now());
+      if (mine) engineState(engine).events.append({ kind: "run.wait.dropped", run: r.run, role: r.role, signal: sub.signal, target: sub.target, reason: dropped }, engine.now());
       continue;
     }
     if (r.role === "reviewer" && waitingSlot(engine.state, pr, r.run)?.state !== "waiting") continue;
@@ -154,13 +155,13 @@ async function runWaitStep(engine, snap, out) {
     // Only for the wait this check read (a maintainer may have changed it during the REST read). The resume comes first and is
     // safe to repeat (the queue keys the job by the run's next attempt; a slot resumes only from `waiting`); the wait is
     // cleared after it, so a failure in between leaves the wait for the next tick, never a lost resume.
-    if (readRun(engine.dir, r.run)?.wait?.since !== r.wait.since) continue;
+    if (readRun(engineState(engine), r.run)?.wait?.since !== r.wait.since) continue;
     const note = `${text} Your wait on ${subscriptionText(sub)}${sub.why ? ` (${sub.why})` : ""} is over: continue from the current GitHub state.`;
     if (r.role === "reviewer") resumeSlot(engine.state, pr, r.run, { head: snap.prs.find((p) => p.number === pr)?.headRefOid ?? null, note });
     else enqueueJobs(engine.dir, [{ role: r.role, issue, pr, phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: `wait:${r.run}:${sub.since}`, note }], engine.now());
     let mine = false;
-    updateRun(engine.dir, r.run, (cur) => (cur.wait?.since === r.wait.since ? ((mine = true), { wait: null }) : null), engine.now());
-    if (mine) appendEvent(engine.dir, { kind: "run.wait.fired", run: r.run, role: r.role, signal: sub.signal, target: sub.target }, engine.now());
+    updateRun(engineState(engine), r.run, (cur) => (cur.wait?.since === r.wait.since ? ((mine = true), { wait: null }) : null), engine.now());
+    if (mine) engineState(engine).events.append({ kind: "run.wait.fired", run: r.run, role: r.role, signal: sub.signal, target: sub.target }, engine.now());
   }
 }
 
@@ -222,7 +223,7 @@ export async function holdReleaseStep(engine, snap, enqueue = null) {
       if (enqueue && jobs.length) enqueue(jobs);
     } catch (e) {
       if (removed.length) engine.store.addRuntime(hold);
-      appendEvent(engine.dir, { kind: "hold.release.failed", id: hold.id, error: String(e?.message ?? e).slice(0, 300) }, engine.now());
+      engineState(engine).events.append({ kind: "hold.release.failed", id: hold.id, error: String(e?.message ?? e).slice(0, 300) }, engine.now());
     }
   }
   return out;
