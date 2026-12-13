@@ -62,9 +62,9 @@ function world(t, { agents = [], reqAgents = [], workspaces = [], projects = [] 
     return wt;
   };
   const dirty = (wt) => fs.writeFileSync(path.join(wt, "new.txt"), "work");
-  const snapshot = (issues = [], prs = []) => writeSnapshot(dir, { v: SNAPSHOT_VERSION, at: new Date(NOW).toISOString(), issues: issues.map((number) => ({ number, labels: [] })), prs });
+  const snapshot = (issues = [], prs = []) => writeSnapshot(dir, { v: SNAPSHOT_VERSION, at: new Date(NOW).toISOString(), defaultBranch: "main", issues: issues.map((number) => ({ number, labels: [] })), prs });
   const find = () => findOrphans({ config, dir, run, now: NOW, repo: REPO, requests });
-  const remove = (found, force = false) => removeOrphans(found, { run, config, dir, force, claims: () => readClaims(dir, { issues: [], prs: [], ...JSON.parse(fs.readFileSync(path.join(dir, "snapshot.json"), "utf8")) }) });
+  const remove = (found, force = false) => removeOrphans(found, { run, config, dir, force, defaultBranch: "main", claims: () => readClaims(dir, { issues: [], prs: [], ...JSON.parse(fs.readFileSync(path.join(dir, "snapshot.json"), "utf8")) }) });
   const liveRun = (n, agentId, workspaceId) => {
     const r = runs.newRun({ repo: REPO, issue: n, pr: null, role: "implementer", phase: runs.ROLE_PHASE.implementer, startedBy: { kind: "engine" } }, NOW);
     r.state = "running";

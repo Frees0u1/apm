@@ -260,7 +260,7 @@ export function cleanupOrphans({ config, dir, run, force = false, json = false, 
   const problem = snapshotProblem(dir, rest.now);
   if (problem) return { code: 2, text: `apm-flow cleanup --orphans: ${problem}` };
   const found = findOrphans({ config, dir, run, ...rest });
-  const out = removeOrphans(found, { run, config, dir, force, claims: () => readClaims(dir, readSnapshot(dir), rest.now), requests: found.requests });
+  const out = removeOrphans(found, { run, config, dir, force, claims: () => readClaims(dir, readSnapshot(dir), rest.now), requests: found.requests, defaultBranch: readSnapshot(dir)?.defaultBranch });
   const code = out.kept.length ? 1 : 0;
   if (json) return { code, text: JSON.stringify({ removed: out.removed, kept: out.kept, notApm: found.notApm, unavailable: found.unavailable }, null, 2) };
   const lines = [
@@ -276,7 +276,7 @@ const ORDER = ["agent", "worktree", "branch", "folder", "request", "workspace", 
 
 // Removes what `findOrphans` found. `claims()` re-reads the engine's files; an item that became claimed is skipped.
 // Returns { removed, kept: [{ item, why }] }. Never touches `notApm`.
-export function removeOrphans(found, { run, claims, config, dir, force = false }) {
+export function removeOrphans(found, { run, claims, config, dir, force = false, defaultBranch = null }) {
   const git = (cwd, ...args) => {
     const r = run("git", ["-C", cwd, ...args]);
     if (!r.ok) throw new Error(r.out);
@@ -298,7 +298,7 @@ export function removeOrphans(found, { run, claims, config, dir, force = false }
     }
     return merged.get(branch);
   };
-  const base = defaultBase(git, config.root);
+  const base = defaultBase(git, config.root, defaultBranch);
   const removed = [];
   const kept = [];
   const keep = (item, why) => kept.push({ item, why });

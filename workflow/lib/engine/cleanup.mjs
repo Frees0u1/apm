@@ -109,28 +109,18 @@ export function safeToRemove(git, cwd, mergedHeads = () => [], { rev = "HEAD", w
   }
 }
 
-// The local ref of the remote default branch (`refs/remotes/origin/<name>`), or null when it cannot be found.
-// `name`: the default branch when known; otherwise origin/HEAD says.
-export function defaultBase(git, root, name = null) {
-  const candidates = [];
-  if (name) candidates.push(`refs/remotes/origin/${name}`);
-  else {
-    try {
-      candidates.push(git(root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD").trim());
-    } catch (e) {
-      ignore("origin/HEAD is not set: origin/main and origin/master are tried", e);
-    }
-    candidates.push("refs/remotes/origin/main", "refs/remotes/origin/master");
+// The local ref of the remote default branch (`refs/remotes/origin/<name>`), or null when `name` is unknown or the ref
+// is missing. Never origin/HEAD: it can point at another branch, and then "its changes are on the default branch" is false.
+export function defaultBase(git, root, name) {
+  if (!name) return null;
+  const ref = `refs/remotes/origin/${name}`;
+  try {
+    git(root, "rev-parse", "--verify", "--quiet", ref);
+    return ref;
+  } catch (e) {
+    ignore("no such ref: the content check is skipped", e);
+    return null;
   }
-  for (const ref of candidates) {
-    try {
-      git(root, "rev-parse", "--verify", "--quiet", ref);
-      return ref;
-    } catch (e) {
-      ignore("no such ref: the next candidate", e);
-    }
-  }
-  return null;
 }
 
 // Whether `p` is `root` or lies inside it.
@@ -211,7 +201,7 @@ const readState = (where) => ({ cleaned: {}, goneAt: {}, archived: {}, kept: {},
 // binding the caller just retired. `state`: the cleanup.json record, changed in place (the caller saves it).
 // Returns { done: the issue.cleaned record } or { done: null, left: [what remains] }; `left` is empty while the
 // cleanup only waits for GitHub's answer (the next tick asks again).
-export async function cleanIssue(engine, n, { state, trees = null, closed = false, heads = [], binding = false, confirm = null } = {}) {
+export async function cleanIssue(engine, n, { state, trees = null, closed = false, heads = [], binding = false, confirm = null, defaultBranch = null } = {}) {
   const { config, dir } = engine;
   const now = engine.now();
   const git = engine.git ?? defaultGit;
@@ -262,7 +252,7 @@ export async function cleanIssue(engine, n, { state, trees = null, closed = fals
     return merged.get(branch);
   };
   const keep = (what, why) => left.push({ what, why });
-  const base = defaultBase(git, config.root);
+  const base = defaultBase(git, config.root, defaultBranch);
 
   // 2. The worktrees.
   const removedTrees = [];
@@ -443,7 +433,13 @@ export async function cleanMerged(engine, n, { head, binding = false } = {}) {
   if (!engine.cleanup || !n) return { done: null, left: [] };
   const state = readState(engineState(engine));
   for (const k of ["cleaned", "archived", "kept", "goneAt"]) delete state[k][String(n)];
-  const out = await cleanIssue(engine, n, { state, closed: true, heads: head ? [head] : [], binding });
+  let defaultBranch = null;
+  try {
+    defaultBranch = engine.gh?.defaultBranch?.() ?? null;
+  } catch (e) {
+    ignore("no default branch name: the content check is skipped", e);
+  }
+  const out = await cleanIssue(engine, n, { state, closed: true, heads: head ? [head] : [], binding, defaultBranch });
   engineState(engine).doc("cleanup").set(state);
   return out;
 }
@@ -507,7 +503,7 @@ export async function cleanClosedIssues(engine, snap) {
         if (at - Date.parse(state.goneAt[key]) < 2 * 60_000) continue;
       }
     }
-    const r = await cleanIssue(engine, n, { state, trees, confirm });
+    const r = await cleanIssue(engine, n, { state, trees, confirm, defaultBranch: snap.defaultBranch });
     dirty = true;
     if (r.done) out.push(r.done);
   }

@@ -9,7 +9,7 @@ import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { checkoutDir, ensureCheckout } from "../workflow/lib/engine/checkouts.mjs";
-import { cleanClosedIssues, safeToRemove } from "../workflow/lib/engine/cleanup.mjs";
+import { cleanClosedIssues, defaultBase, safeToRemove } from "../workflow/lib/engine/cleanup.mjs";
 import { archiveAgents, mergePr } from "../workflow/lib/engine/merge.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { allSignals } from "../workflow/lib/engine/signals.mjs";
@@ -70,7 +70,7 @@ function world(t, { gh = {}, store = null } = {}) {
     runs.createRun(dir, r, NOW);
     return r.run;
   };
-  const snap = (issues = [], prs = []) => ({ at: new Date(NOW).toISOString(), issues: issues.map((number) => ({ number, labels: [] })), prs });
+  const snap = (issues = [], prs = []) => ({ at: new Date(NOW).toISOString(), defaultBranch: "main", issues: issues.map((number) => ({ number, labels: [] })), prs });
   return { engine, dir, root, archived, spaces, tree, run, snap, closedIssues };
 }
 
@@ -660,4 +660,22 @@ test("the cleanup of a closed issue removes a squash-merged branch and keeps an 
   await cleanClosedIssues(w.engine, w.snap());
   assert.equal(git(w.root, "branch", "--list", `${PREFIX}42`).trim(), "");
   assert.match(git(w.root, "branch", "--list", `${PREFIX}43`), /issue-43/);
+});
+
+test("without the default branch's name, or with origin/HEAD on another branch, a squash-merged branch is kept (#612 review)", async (t) => {
+  const w = world(t, { gh: { closed: [44] } });
+  localBranch(w, 44, "squashed");
+  // The squash merge reaches an integration branch only; origin/HEAD points at it.
+  git(w.root, "checkout", "-q", "-b", "integration");
+  git(w.root, "merge", "--squash", `${PREFIX}44`);
+  git(w.root, "commit", "-q", "-m", "squash 44");
+  git(w.root, "push", "-q", "origin", "HEAD:integration");
+  git(w.root, "fetch", "-q", "origin");
+  git(w.root, "checkout", "-q", "main");
+  git(w.root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/integration");
+  w.run(44, "implementer", { agentId: "i44", workspaceId: "ws-44" });
+  await cleanClosedIssues(w.engine, w.snap());
+  assert.match(git(w.root, "branch", "--list", `${PREFIX}44`), /issue-44/, "main lacks the changes");
+  assert.equal(defaultBase(git, w.root, null), null);
+  assert.equal(defaultBase(git, w.root, "main"), "refs/remotes/origin/main");
 });
