@@ -13,7 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { ignore } from "../../shared/ignore.mjs";
 import { checkoutDir, checkoutsDir, holdsCheckout } from "./engine/checkouts.mjs";
-import { readKept, safeToRemove } from "./engine/cleanup.mjs";
+import { defaultBase, readKept, safeToRemove } from "./engine/cleanup.mjs";
 import { listRuns } from "./engine/runs.mjs";
 import { fileKey } from "./engine/store.mjs";
 import { readSnapshot, snapshotAge } from "./engine/snapshot.mjs";
@@ -282,6 +282,23 @@ export function removeOrphans(found, { run, claims, config, dir, force = false }
     if (!r.ok) throw new Error(r.out);
     return r.out;
   };
+  // The heads of the merged PRs of a branch name, looked up once per branch; a failed lookup counts as none.
+  const merged = new Map();
+  const mergedHeads = (branch) => () => {
+    if (!branch) return [];
+    if (!merged.has(branch)) {
+      const r = run("gh", ["pr", "list", "--state", "merged", "--head", branch, "--json", "headRefOid"]);
+      let heads = [];
+      try {
+        if (r.ok) heads = (JSON.parse(r.out) || []).map((p) => p.headRefOid).filter(Boolean);
+      } catch (e) {
+        ignore("no merged PR heads: only a remote ref or the default branch makes it safe", e);
+      }
+      merged.set(branch, heads);
+    }
+    return merged.get(branch);
+  };
+  const base = defaultBase(git, config.root);
   const removed = [];
   const kept = [];
   const keep = (item, why) => kept.push({ item, why });
@@ -312,14 +329,14 @@ export function removeOrphans(found, { run, claims, config, dir, force = false }
       } else if (item.kind === "worktree") {
         // A worktree whose folder is gone has nothing to lose. Never `git worktree prune`: it drops every prunable
         // entry of the repository, the not-APM ones too.
-        const v = item.prunable ? { ok: true } : safeToRemove(git, item.path);
+        const v = item.prunable ? { ok: true } : safeToRemove(git, item.path, mergedHeads(item.branch), { base });
         if (!v.ok && !force) {
           keep(item, v.reason);
           continue;
         }
         git(config.root, "worktree", "remove", ...(force ? ["--force"] : []), item.path);
       } else if (item.kind === "branch") {
-        const v = safeToRemove(git, config.root, () => [], { rev: `refs/heads/${item.branch}`, worktree: false });
+        const v = safeToRemove(git, config.root, mergedHeads(item.branch), { rev: `refs/heads/${item.branch}`, worktree: false, base });
         if (!v.ok && !force) {
           keep(item, v.reason);
           continue;

@@ -617,3 +617,47 @@ test("a real archive failure stays a leftover: the agent exists, the list fails,
   none.w.engine.backends = {};
   assert.deepEqual(await archiveAgents(none.w.engine, { issue: 86 }), []);
 });
+
+// A branch of `n` with one local commit (a.txt = `text`), the worktree removed, nothing pushed.
+function localBranch(w, n, text) {
+  const wt = w.tree(n, { push: false });
+  fs.writeFileSync(path.join(wt, "a.txt"), text);
+  git(wt, "add", "a.txt");
+  git(wt, "commit", "-q", "-m", `work ${n}`);
+  git(w.root, "worktree", "remove", "--force", wt);
+}
+
+function squashMerge(w, n) {
+  git(w.root, "merge", "--squash", `${PREFIX}${n}`);
+  git(w.root, "commit", "-q", "-m", `squash ${n}`);
+  git(w.root, "push", "-q", "origin", "HEAD:main");
+  git(w.root, "fetch", "-q", "origin");
+}
+
+test("safeToRemove with a base: a squash-merged rev is safe, an unmerged one is not; without a base as before (#612 AC-4)", (t) => {
+  const w = world(t);
+  localBranch(w, 40, "squashed");
+  localBranch(w, 41, "unmerged");
+  squashMerge(w, 40);
+  const opts = (n, base) => ({ rev: `refs/heads/${PREFIX}${n}`, worktree: false, base });
+  const BASE = "refs/remotes/origin/main";
+  assert.equal(safeToRemove(git, w.root, () => [], opts(40, BASE)).ok, true);
+  const no = safeToRemove(git, w.root, () => [], opts(41, BASE));
+  assert.equal(no.ok, false);
+  assert.match(no.reason, /changes are not on origin\/main/);
+  assert.equal(safeToRemove(git, w.root, () => [], opts(40, null)).ok, false);
+  assert.equal(safeToRemove(git, w.root, () => [], opts(40, "refs/remotes/origin/nope")).ok, false, "a base that cannot be read keeps it");
+  assert.equal(safeToRemove(() => { throw new Error("boom"); }, w.root, () => [], opts(40, BASE)).ok, false);
+});
+
+test("the cleanup of a closed issue removes a squash-merged branch and keeps an unmerged one (#612 AC-4)", async (t) => {
+  const w = world(t, { gh: { closed: [42, 43] } });
+  localBranch(w, 42, "squashed");
+  localBranch(w, 43, "unmerged");
+  squashMerge(w, 42);
+  w.run(42, "implementer", { agentId: "i42", workspaceId: "ws-42" });
+  w.run(43, "implementer", { agentId: "i43", workspaceId: "ws-43" });
+  await cleanClosedIssues(w.engine, w.snap());
+  assert.equal(git(w.root, "branch", "--list", `${PREFIX}42`).trim(), "");
+  assert.match(git(w.root, "branch", "--list", `${PREFIX}43`), /issue-43/);
+});

@@ -77,7 +77,7 @@ export function localBranchIssues(git, root, prefix) {
 // Whether removing what is at `cwd` loses nothing: (a worktree only: `worktree`) no change in tracked or
 // untracked-not-ignored files, and `rev` on a remote ref or inside the head of a merged PR (a squash merge deletes the
 // branch). `mergedHeads()` is read lazily. Returns { ok, reason }.
-export function safeToRemove(git, cwd, mergedHeads = () => [], { rev = "HEAD", worktree = true } = {}) {
+export function safeToRemove(git, cwd, mergedHeads = () => [], { rev = "HEAD", worktree = true, base = null } = {}) {
   try {
     if (worktree && git(cwd, "status", "--porcelain").trim()) return { ok: false, reason: "it has uncommitted changes" };
     if (!git(cwd, "rev-list", rev, "--not", "--remotes").trim()) return { ok: true, reason: null };
@@ -89,10 +89,48 @@ export function safeToRemove(git, cwd, mergedHeads = () => [], { rev = "HEAD", w
         ignore("rev is not inside this merged head", e);
       }
     }
-    return { ok: false, reason: "it has commits on no remote branch and in no merged PR" };
+    const commits = "its commits are on no remote branch and in no merged PR";
+    if (!base) return { ok: false, reason: "it has commits on no remote branch and in no merged PR" };
+    // A squash merge writes a new commit, so the checks above never match: the changes are on the default branch when
+    // merging `rev` into it leaves its tree unchanged. A conflict, an error or a git without --write-tree keeps it.
+    const shown = base.replace(/^refs\/remotes\//, "");
+    try {
+      const tree = git(cwd, "merge-tree", "--write-tree", base, rev).trim().split("\n")[0];
+      if (tree && tree === git(cwd, "rev-parse", `${base}^{tree}`).trim()) return { ok: true, reason: null };
+      return { ok: false, reason: `${commits}, and its changes are not on ${shown}` };
+    } catch (e) {
+      // Exit 1 with "CONFLICT" lines is a conflict: the changes are not on the default branch. Anything else (a git
+      // without --write-tree, a missing ref) could not be compared.
+      const conflict = e?.status === 1 || /CONFLICT/.test(`${e?.stdout ?? ""}${e?.message ?? ""}`);
+      return { ok: false, reason: `${commits}, and ${conflict ? `its changes are not on ${shown}` : `it could not be compared with ${shown} (${firstLine(e)})`}` };
+    }
   } catch (e) {
     return { ok: false, reason: `its state could not be read (${firstLine(e)})` };
   }
+}
+
+// The local ref of the remote default branch (`refs/remotes/origin/<name>`), or null when it cannot be found.
+// `name`: the default branch when known; otherwise origin/HEAD says.
+export function defaultBase(git, root, name = null) {
+  const candidates = [];
+  if (name) candidates.push(`refs/remotes/origin/${name}`);
+  else {
+    try {
+      candidates.push(git(root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD").trim());
+    } catch (e) {
+      ignore("origin/HEAD is not set: origin/main and origin/master are tried", e);
+    }
+    candidates.push("refs/remotes/origin/main", "refs/remotes/origin/master");
+  }
+  for (const ref of candidates) {
+    try {
+      git(root, "rev-parse", "--verify", "--quiet", ref);
+      return ref;
+    } catch (e) {
+      ignore("no such ref: the next candidate", e);
+    }
+  }
+  return null;
 }
 
 // Whether `p` is `root` or lies inside it.
@@ -224,6 +262,7 @@ export async function cleanIssue(engine, n, { state, trees = null, closed = fals
     return merged.get(branch);
   };
   const keep = (what, why) => left.push({ what, why });
+  const base = defaultBase(git, config.root);
 
   // 2. The worktrees.
   const removedTrees = [];
@@ -239,7 +278,7 @@ export async function cleanIssue(engine, n, { state, trees = null, closed = fals
       }
       continue;
     }
-    const verdict = safeToRemove(git, t.path, mergedHeads(t.branch));
+    const verdict = safeToRemove(git, t.path, mergedHeads(t.branch), { base });
     if (!verdict.ok) {
       keep(`worktree ${t.path}`, verdict.reason);
       continue;
@@ -285,7 +324,7 @@ export async function cleanIssue(engine, n, { state, trees = null, closed = fals
     let verdict;
     try {
       const s = checkoutState(target);
-      verdict = s.dirty ? { ok: false, reason: "it has uncommitted changes" } : !s.moved ? { ok: true } : safeToRemove(git, target, mergedHeads(`${prefix}${n}`));
+      verdict = s.dirty ? { ok: false, reason: "it has uncommitted changes" } : !s.moved ? { ok: true } : safeToRemove(git, target, mergedHeads(`${prefix}${n}`), { base });
     } catch (e) {
       verdict = listedByGit() ? { ok: false, reason: `its state could not be read (${firstLine(e)})` } : { ok: true };
     }
@@ -316,7 +355,7 @@ export async function cleanIssue(engine, n, { state, trees = null, closed = fals
       } catch {
         continue; // no such branch
       }
-      const verdict = safeToRemove(git, config.root, mergedHeads(branch), { rev: `refs/heads/${branch}`, worktree: false });
+      const verdict = safeToRemove(git, config.root, mergedHeads(branch), { rev: `refs/heads/${branch}`, worktree: false, base });
       if (!verdict.ok) {
         keep(`branch ${branch}`, verdict.reason);
         continue;

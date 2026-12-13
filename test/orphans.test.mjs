@@ -37,7 +37,7 @@ function world(t, { agents = [], reqAgents = [], workspaces = [], projects = [] 
   git(root, "push", "-q", "origin", "HEAD:main");
   const config = { ...base, root, branchPrefix: PREFIX, worktreeDir: ".worktrees" };
   const calls = [];
-  const lists = { agents, reqAgents, workspaces, projects };
+  const lists = { agents, reqAgents, workspaces, projects, merged: {}, ghFails: false };
   const run = (cmd, args) => {
     if (cmd === "paseo") {
       calls.push(args.join(" "));
@@ -46,6 +46,11 @@ function world(t, { agents = [], reqAgents = [], workspaces = [], projects = [] 
       if (args[0] === "workspace" && args[1] === "ls") return j(lists.workspaces);
       if (args[0] === "project" && args[1] === "ls") return j(lists.projects);
       return { ok: true, out: "" };
+    }
+    if (cmd === "gh") {
+      if (lists.ghFails) return { ok: false, out: "gh down" };
+      const branch = args[args.indexOf("--head") + 1];
+      return { ok: true, out: JSON.stringify((lists.merged[branch] ?? []).map((headRefOid) => ({ headRefOid }))) };
     }
     const r = spawnSync(cmd, args, { encoding: "utf8" });
     return { ok: r.status === 0, out: `${r.stdout || ""}${r.stderr || ""}`.trim() };
@@ -164,7 +169,7 @@ test("cleanup removes the clean orphans and keeps dirty, unpushed and running on
   assert.deepEqual(out.removed.map((o) => o.agentId ?? o.branch ?? path.basename(o.path)).sort(), [`${PREFIX}10`, `${PREFIX}9`, "a-idle", `${PREFIX}7`].sort());
   assert.deepEqual(out.kept.map((k) => k.item.agentId ?? k.item.branch ?? path.basename(k.item.path)).sort(), [`${PREFIX}13`, "a-busy", `${PREFIX}8`].sort());
   assert.match(out.kept.find((k) => k.item.kind === "worktree").why, /uncommitted/);
-  assert.match(out.kept.find((k) => k.item.branch === `${PREFIX}13`).why, /no remote branch/);
+  assert.match(out.kept.find((k) => k.item.branch === `${PREFIX}13`).why, /on no remote branch and in no merged PR, and its changes are not on origin\/main/);
   assert.ok(!fs.existsSync(clean) && fs.existsSync(dirty));
   assert.ok(w.calls.includes("archive a-idle") && !w.calls.includes("archive a-busy"));
   const forced = w.remove(w.find(), true);
@@ -351,4 +356,54 @@ test("a run checkout of an open issue is claimed by that issue; once the issue i
   assert.deepEqual(kinds(w.find()), []);
   w.snapshot([]);
   assert.deepEqual(kinds(w.find()), [`folder:${path.basename(target)}`]);
+});
+
+// A closed issue's branch with one local commit (a.txt = `text`), the worktree gone, the remote branch never pushed.
+function localCommit(w, n, text) {
+  const wt = w.tree(n, { push: false });
+  fs.writeFileSync(path.join(wt, "a.txt"), text);
+  git(wt, "add", ".");
+  git(wt, "commit", "-q", "-m", `work ${n}`);
+  const head = git(wt, "rev-parse", "HEAD").trim();
+  git(w.root, "worktree", "remove", "--force", wt);
+  return head;
+}
+
+test("a branch whose changes were squash-merged is removed without force; an unmerged one is kept with both reasons (#612 AC-1, AC-2, AC-5)", (t) => {
+  const w = world(t);
+  localCommit(w, 20, "squashed");
+  localCommit(w, 21, "unmerged");
+  git(w.root, "merge", "--squash", `${PREFIX}20`);
+  git(w.root, "commit", "-q", "-m", "squash 20");
+  git(w.root, "push", "-q", "origin", "HEAD:main");
+  git(w.root, "fetch", "-q", "origin");
+  w.snapshot();
+  const out = w.remove(w.find());
+  assert.deepEqual(out.removed.map((o) => o.branch), [`${PREFIX}20`]);
+  assert.equal(git(w.root, "branch", "--list", `${PREFIX}20`).trim(), "");
+  const why = out.kept.find((k) => k.item.branch === `${PREFIX}21`).why;
+  assert.match(why, /commits are on no remote branch and in no merged PR/);
+  assert.match(why, /changes are not on origin\/main/);
+});
+
+test("a branch inside a merged PR head is removed though main changed the same lines; a failed lookup keeps it (#612 AC-3)", (t) => {
+  const w = world(t);
+  const head = localCommit(w, 22, "mine");
+  localCommit(w, 23, "mine too");
+  fs.writeFileSync(path.join(w.root, "a.txt"), "other");
+  git(w.root, "add", ".");
+  git(w.root, "commit", "-q", "-m", "main edits a.txt");
+  git(w.root, "push", "-q", "origin", "HEAD:main");
+  git(w.root, "fetch", "-q", "origin");
+  w.snapshot();
+  w.lists.merged[`${PREFIX}22`] = [head];
+  w.lists.ghFails = true;
+  const failed = w.remove(w.find());
+  assert.deepEqual(failed.removed, []);
+  assert.equal(failed.kept.length, 2);
+  w.lists.ghFails = false;
+  const out = w.remove(w.find());
+  assert.deepEqual(out.removed.map((o) => o.branch), [`${PREFIX}22`]);
+  assert.deepEqual(out.kept.map((k) => k.item.branch), [`${PREFIX}23`]);
+  assert.match(out.kept[0].why, /changes are not on origin\/main/);
 });
