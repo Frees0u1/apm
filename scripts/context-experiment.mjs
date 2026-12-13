@@ -201,7 +201,7 @@ async function main(args) {
       "initial write change", percent(comparison.firstWriteChangePercent),
       "cost/turn change", percent(comparison.costPerTurnChangePercent));
     console.table(comparison.matches);
-  } else throw Error("Use init PROFILE FROM TO SINCE or report (see docs/context-experiment.md)");
+  } else throw Error("Use init PROFILE FROM TO SINCE or report (see docs/development.md#measuring-claude-implementer-context-costs)");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main(process.argv.slice(2));
