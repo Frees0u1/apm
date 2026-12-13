@@ -112,6 +112,13 @@ test("planning: a planner that asked is replanned once after the maintainer answ
   assert.deepEqual(planJobs(again, snap, [asked, second]), []);
 });
 
+test("planning: an issue with an open dependency gets no planner until the dependency closes", (t) => {
+  const dependent = issue(2, ["PendingPick"], { body: "Depends on #1" });
+  const { engine } = engineFor(t, []);
+  assert.deepEqual(planJobs(engine, { issues: [issue(1, ["Working"]), dependent], prs: [] }, []).map((j) => j.issue), []);
+  assert.deepEqual(planJobs(engine, { issues: [dependent], prs: [] }, []).map((j) => j.issue), [2]);
+});
+
 test("readySplit: held and asked-and-waiting issues are skipped with a reason, the rest is actionable", () => {
   const ready = planned(issue(1));
   const held = planned(issue(2));
