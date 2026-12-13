@@ -36,6 +36,20 @@ test("progress: a waiting reviewer holds the verifier and says how to skip; none
   assert.match(progressDetail(none), /stalled: 15 turns spent/);
 });
 
+test("progress: a waiting reviewer slot and a waiting verifier run say what they wait on (#635)", () => {
+  const p = progressOf({
+    review: { planned: 2, slots: [{ focus: "x", status: "returned" }, { focus: "y", status: "waiting", wait: { signal: "pr-merged", target: 623 } }] },
+    runWaits: [{ role: "verifier", wait: { signal: "main-green", target: null } }],
+  })!;
+  assert.equal(p.reviewers!.slots[1].wait, "waiting on pr-merged #623");
+  assert.equal(p.reviewers!.waiting, 1, "the open slot keeps the gate closed");
+  assert.deepEqual(p.waiting, ["Verifier waiting on main-green"]);
+  assert.match(progressDetail(p), /Reviewer y: waiting on pr-merged #623/);
+  assert.match(progressDetail(p), /Verifier waiting on main-green/);
+  assert.ok(progressParts(p, { checks: "pass", verdict: null }).includes("Verifier waiting on main-green"));
+  assert.deepEqual(progressOf({ review: { planned: 1, slots: [{ status: "returned" }] } })!.waiting, []);
+});
+
 test("progress: a recorded wait says what it waits on, before standby", () => {
   const main = progressOf({ binding: { handovers: 1, wait: { signal: "main-green", target: null } } })!;
   assert.equal(main.implementer, "waiting on main-green");
