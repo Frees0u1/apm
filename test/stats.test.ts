@@ -266,3 +266,33 @@ test("stats server: readRepoRegistry reads APM's config home and ignores a missi
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+const delivery = {
+  window: { since: "2026-12-04T00:00:00.000Z", until: "2026-12-11T00:00:00.000Z" },
+  previous: { since: "2026-11-27T00:00:00.000Z", until: "2026-12-04T00:00:00.000Z", merged: 1, cycleMedianMs: null, cycleN: 0, firstPassRate: null, findingsPerPr: null },
+  merged: 2, cycleMedianMs: 3_600_000, cycleN: 2, firstPassRate: 0.5, findingsPerPr: 1,
+  change: { merged: 1, cycleMedianMs: null, firstPassRate: null, findingsPerPr: null },
+  series: [{ day: "2026-12-04", merged: 2, cycleMedianMs: 3_600_000, firstPassRate: 0.5, findingsPerPr: 1 }],
+  byAgent: [{ agent: "claude-only", prs: 2, merged: 2, reviseRounds: 1, medianMs: 3_600_000 }],
+};
+
+test("stats server: delivery passes through from the CLI, is served from the cache, and is null when absent or malformed", async () => {
+  let reads = 0;
+  const withD = fake({ run: async () => { reads++; return JSON.stringify({ runs: [run({ issue: 1 })], delivery }); } });
+  const a = await withD.stats.agentStats(withD.api, { repo: "acme/widgets", window: "7d" });
+  assert.deepEqual(a.status === "ok" && a.delivery, delivery);
+  const again = await withD.stats.agentStats(withD.api, { repo: "acme/widgets", window: "7d" });
+  assert.deepEqual(again.status === "ok" && again.delivery, delivery);
+  assert.equal(reads, 1, "the second read is served from the cache");
+  const pr = await withD.stats.agentStats(withD.api, { repo: "acme/widgets", window: "7d", pr: 8 });
+  assert.equal(pr.status === "ok" && pr.delivery, null, "a PR view has no delivery");
+  // An older CLI prints no delivery; a shape the schema refuses is left out. The rest of the view still returns.
+  const old = fake({ run: async () => JSON.stringify({ runs: [run({ issue: 1 })] }) });
+  const b = await old.stats.agentStats(old.api, { repo: "acme/widgets", window: "7d" });
+  assert.equal(b.status === "ok" && b.delivery, null);
+  assert.equal(b.status === "ok" && b.totals.runs, 1);
+  const bad = fake({ run: async () => JSON.stringify({ runs: [run({ issue: 1 })], delivery: { merged: "two" } }) });
+  const c = await bad.stats.agentStats(bad.api, { repo: "acme/widgets", window: "7d" });
+  assert.equal(c.status === "ok" && c.delivery, null);
+  assert.equal(c.status === "ok" && c.totals.runs, 1);
+});

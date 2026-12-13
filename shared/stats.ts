@@ -36,6 +36,22 @@ export const permissionStatsSchema = z.object({
 export type PermissionStats = z.infer<typeof permissionStatsSchema>;
 export type PermissionRate = z.infer<typeof permissionRate>;
 
+// The delivery figures of `apm-flow stats --json` (deliveryStats in workflow/lib/delivery-stats.mjs). Medians, rates and
+// changes are null when there is nothing to take them from.
+const deliveryFigures = z.object({
+  merged: z.number(), cycleMedianMs: z.number().nullable(), cycleN: z.number(), firstPassRate: z.number().nullable(), findingsPerPr: z.number().nullable(),
+});
+const deliveryWindow = z.object({ since: z.string(), until: z.string() });
+export const deliveryStatsSchema = z.object({
+  window: deliveryWindow,
+  previous: deliveryWindow.extend(deliveryFigures.shape),
+  ...deliveryFigures.shape,
+  change: z.object({ merged: z.number().nullable(), cycleMedianMs: z.number().nullable(), firstPassRate: z.number().nullable(), findingsPerPr: z.number().nullable() }),
+  series: z.array(z.object({ day: z.string(), merged: z.number(), cycleMedianMs: z.number().nullable(), firstPassRate: z.number().nullable(), findingsPerPr: z.number().nullable() })),
+  byAgent: z.array(z.object({ agent: z.string(), prs: z.number(), merged: z.number(), reviseRounds: z.number(), medianMs: z.number().nullable() })),
+});
+export type DeliveryStats = z.infer<typeof deliveryStatsSchema>;
+
 export const agentStatsOk = z.object({
   status: z.literal("ok"),
   checkout: z.string(),
@@ -48,6 +64,8 @@ export const agentStatsOk = z.object({
   unpriced: z.boolean(),
   // null: the CLI printed none (an older one), and always for a PR's view.
   permissions: permissionStatsSchema.nullable(),
+  // null: the CLI printed none (an older one, or --since all), and always for a PR's view.
+  delivery: deliveryStatsSchema.nullable(),
 });
 export type AgentStats = z.infer<typeof agentStatsOk>;
 
