@@ -12,7 +12,7 @@ import { ACTIVE_STATES, OWNING_STATES } from "../runs.mjs";
 import { SIGNAL_KINDS, validKey } from "../signals.mjs";
 import { fileKey } from "../store.mjs";
 
-export const SINGLE = ["stalls", "merges", "queue", "snapshot", "health", "drops", "works", "watch", "narrative", "usage", "quota-rejections", "preflight", "seen", "cleanup", "merge-lock"];
+export const SINGLE = ["stalls", "merges", "queue", "snapshot", "health", "engine.lease", "drops", "works", "watch", "narrative", "usage", "quota-rejections", "preflight", "seen", "cleanup", "merge-lock"];
 export const KEYED = ["implementers", "reviews"];
 
 export const clone = (v) => (v === undefined ? v : structuredClone(v));

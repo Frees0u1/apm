@@ -12,6 +12,8 @@ The run registry is the only record of runs. `status` and `engine runs` read it.
 
 All in the repository's state directory (`apm-flow state`). They belong to the repository, not to an overseer: `overseer claim` never moves them.
 
+The engine reads and writes the queue (`queue.json`), health (`engine.json`), the lease (`engine.lease`), the snapshot, the quota rejections and the cleanup record through `engine.state` (`workflow/lib/engine/state/`): `queue`, `health`, `snapshot` and `doc(name)` accessors, and `lock(name)`. The files backend keeps today's file and lock names (`queue.lock`, `engine.lease.lock`, `quota-rejections.lock`), so an old and a new engine on one host still exclude each other. A caller outside the interface may still pass the state directory: `stateOf` opens the files backend on it.
+
 | File | Content |
 |---|---|
 | `runs/<run>.json` | one record per run, written atomically under a per-run mutex |
