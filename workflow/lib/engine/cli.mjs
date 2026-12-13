@@ -16,7 +16,7 @@ export { filesState, stateOf };
 import { exportAll } from "./state/common.mjs";
 
 // `apm-flow state export`: every record kind of the state in `dir`, as one JSON document.
-export const exportState = (dir) => JSON.stringify(exportAll(stateOf(dir)), null, 2);
+export const exportState = (dir, store = null) => JSON.stringify(exportAll(stateOf(dir), store), null, 2);
 import { DEFAULT_INTERVAL_SECONDS, engineStale, readHealth, readQueue } from "./tick.mjs";
 
 // The engine `apm-flow engine tick` runs. Without a backend it starts nothing: admitted work becomes a `ready` signal.

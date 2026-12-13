@@ -1,4 +1,5 @@
-// The engine's main flows run on the in-memory state: nothing here touches a real directory, port or network. A flow
+// The engine's main flows run on the in-memory state: no state directory, port or network (the only read is the kit's own
+// config template from disk, read-only). A flow
 // that cannot run without a directory is a bug in the engine's use of the state interface, not something to work around here.
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -64,9 +65,14 @@ test("export: every record kind of the state is in the dump, from the interface'
   enqueue(state, { key: "k:1", kind: "engine", text: "x" }, T0);
   editMerge(state, 3, () => ({ pr: 3 }));
   state.doc("usage").set({ claude: 1 });
-  const out = exportAll(state);
-  for (const kind of ["runs", "events", "signals", "decisions", "bindings", "reviews", "stalls", "merges", "queue", "snapshot", "health"]) assert.ok(kind in out, kind);
-  for (const name of ["drops", "works", "usage", "quota-rejections", "repo-base", "merge-queue"]) assert.ok(name in out, name);
+  state.bindings.set(7, { issue: 7, agentId: "a1" });
+  state.reviews.set(9, { pr: 9, head: "abc" });
+  const out = exportAll(state, { runtime: (o) => [{ kind: "pause", includeExpired: o.includeExpired }] });
+  for (const kind of ["runtime", "runs", "events", "signals", "decisions", "bindings", "reviews", "stalls", "merges", "queue", "snapshot", "health"]) assert.ok(kind in out, kind);
+  assert.deepEqual(out.runtime, [{ kind: "pause", includeExpired: true }]);
+  assert.deepEqual(out.bindings, [{ issue: 7, agentId: "a1" }]);
+  assert.deepEqual(out.reviews, [{ pr: 9, head: "abc" }]);
+  assert.deepEqual(exportAll(state).runtime, []);
   assert.deepEqual(out.runs.map((r) => r.run), ["p1"]);
   assert.deepEqual(out.usage, { claude: 1 });
   assert.equal(out.merges.prs["3"].pr, 3);

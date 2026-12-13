@@ -350,11 +350,17 @@ const STATE_FS_BAD = {
   "stateDir binding": 'import fs from "node:fs";\nexport const f = (stateDir) => fs.existsSync(stateDir);\n',
   "state file name": 'import fs from "node:fs";\nexport const f = (d) => fs.readFileSync(path.join(d, "quota-rejections.json"), "utf8");\n',
   "readJson": 'export const f = (stateDir) => readJson(path.join(stateDir, "usage.json"), {});\n',
+  "named import": 'import { readFileSync } from "node:fs";\nexport const f = (root) => readFileSync(path.join(stateDir(root), "x"), "utf8");\n',
+  "events log under dir": 'import fs from "node:fs";\nexport const f = (d) => fs.readFileSync(path.join(d, "events.jsonl"), "utf8");\n',
+  "layout dir under dir": 'import fs from "node:fs";\nexport const f = (dir) => fs.readdirSync(path.join(dir, "runs"));\n',
+  "layout file under dir": 'import fs from "node:fs";\nexport const f = (dir) => fs.readFileSync(path.join(dir, "watch.json"), "utf8");\n',
 };
 const STATE_FS_OK = {
   "worktree": 'import fs from "node:fs";\nexport const f = (wt) => fs.readFileSync(path.join(wt, "package.json"), "utf8");\n',
   "outbox": 'import fs from "node:fs";\nexport const f = (cwd, run) => fs.readFileSync(path.join(cwd, ".apm", "outbox", run, "report.md"), "utf8");\n',
-  "git dir": 'import fs from "node:fs";\nexport const f = (g) => fs.existsSync(path.join(g, ".git", "HEAD"));\n',
+  "generic name in a worktree": 'import fs from "node:fs";\nexport const f = (wt) => fs.readFileSync(path.join(wt, "queue.json"), "utf8");\n',
+  "generic name, other root": 'import fs from "node:fs";\nexport const f = (fixture) => fs.readFileSync(path.join(fixture, "usage.json"), "utf8");\n',
+  "git dir":'import fs from "node:fs";\nexport const f = (g) => fs.existsSync(path.join(g, ".git", "HEAD"));\n',
 };
 
 test("apm/no-state-fs fires on an fs call that builds a path from the state directory", async () => {

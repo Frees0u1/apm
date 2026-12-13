@@ -280,7 +280,7 @@ Work
                                             (default: here): the kit's rules plus .github/apm/agy-settings.json's
                                             additions; print the file to pass as agy --settings <file>
   state                                     print this repository's state directory
-  state export [--json]                     dump every state record kind as one JSON document
+  state export                              print every state record kind and the runtime entries as one JSON document
   stats [--since <7d|12h|date|all>] [--by role|issue|provider|model|run] [--quality [--limit <n>]] [--flow] [--json]
                                             runs, active time, tokens and an API-equivalent cost per agent role
                                             (default --since 30d --by role), read from the Claude Code and Codex

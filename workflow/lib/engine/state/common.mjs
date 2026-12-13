@@ -191,9 +191,12 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
 }
 
 // Every record kind of a state, as one plain object (`apm-flow state export`): the kinds are read from the interface's own
-// lists (SINGLE, KEYED), so the export cannot drift from it.
-export function exportAll(state) {
+// lists (SINGLE, KEYED), so the export cannot drift from it. `runs` are the v2 run records (a v1 or malformed record is
+// not a run and is left out). `runtime` is the config store's runtime entries (pauses, holds, overrides: they live in the
+// store, not in the state), given as `runtime`, the store itself; without it the list is empty.
+export function exportAll(state, runtime = null) {
   const out = {
+    runtime: runtime ? runtime.runtime({ includeExpired: true }) : [],
     runs: state.runs.list(),
     events: state.events.read(),
     signals: state.signals.all(),

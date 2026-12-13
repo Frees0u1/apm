@@ -212,7 +212,6 @@ const FLAGS = {
   artifacts: { "--body-file": true, "--base": true },
   review: { "--base": true, "--json": false },
   "agy-settings": { "--role": true, "--cwd": true },
-  "state export": { "--json": false },
   stats: { "--since": true, "--by": true, "--json": false, "--quality": false, "--flow": false, "--limit": true },
   schedule: { "--format": true },
   hooks: { "--provider": true, "--scope": true },
@@ -1744,7 +1743,7 @@ async function main() {
         return fail(e.message);
       }
     }
-    case "state": return console.log(sub === "export" ? exportState(stateDir(primaryRoot(repoRoot()))) : stateDir(repoRoot()));
+    case "state": return console.log(sub === "export" ? exportState(stateDir(primaryRoot(repoRoot())), configStore(repoRoot())) : stateDir(repoRoot()));
     case "stats": {
       const config = loadRepoConfig();
       const by = option("--by", "role");
