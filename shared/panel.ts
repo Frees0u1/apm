@@ -394,6 +394,31 @@ export function mergeMeta(e: MergeEntry, now: number): string {
     e.partial ? "partial: comments not read this tick" : null,
   ].filter(Boolean).join(" · ");
 }
+// The queue in FIFO order: `position`, else `enqueuedAt`, then the PR number. A v1 record has neither, so it keeps PR order.
+export function queueOrder(q: Pick<MergeQueue, "prs"> | null | undefined): MergeEntry[] {
+  const at = (e: MergeEntry) => (e.enqueuedAt ? Date.parse(e.enqueuedAt) : NaN);
+  return [...(q?.prs ?? [])].sort((a, b) =>
+    (a.position ?? Infinity) - (b.position ?? Infinity) || (Number.isFinite(at(a)) && Number.isFinite(at(b)) ? at(a) - at(b) : 0) || a.pr - b.pr);
+}
+// The Merging header: the PR being merged (merging or syncing), and how many others wait.
+export function queueSummary(q: Pick<MergeQueue, "prs"> | null | undefined): { merging: number | null; waiting: number } {
+  const prs = q?.prs ?? [];
+  const head = queueOrder({ prs }).find((e) => e.stage === "merging" || e.stage === "syncing");
+  return { merging: head?.pr ?? null, waiting: prs.length - (head ? 1 : 0) };
+}
+export const queueSummaryText = (s: { merging: number | null; waiting: number }) => `${s.merging ? `merging #${s.merging}` : "none merging"} · ${s.waiting} waiting`;
+// A Merging row's queue line: `#<position> · <state>`, the state in words. Null for a PR that is not in the queue.
+export function queueRowLine(q: Pick<MergeQueue, "prs"> | null | undefined, pr: number, now: number): string | null {
+  const order = queueOrder(q);
+  const i = order.findIndex((e) => e.pr === pr);
+  if (i < 0) return null;
+  const e = order[i]!;
+  const state = e.stage === "merging" ? "merging"
+    : e.stage === "syncing" ? (e.step?.doing.startsWith("waiting for CI") ? "waiting for CI" : "syncing")
+    : e.stage === "backing-off" ? ["backing off", e.attempts ? `attempt ${e.attempts} of ${MERGE_ATTEMPTS}` : null, e.until ? `until ${clock(e.until, now)}` : null].filter(Boolean).join(" · ")
+    : e.stage === "next" ? "next" : e.stage;
+  return `#${e.position ?? i + 1} · ${state}`;
+}
 export const refText = (r: z.infer<typeof ref> | undefined, role?: string) =>
   r?.pr && role !== "implementer" ? `PR #${r.pr}` : r?.issue ? `#${r.issue}` : r?.pr ? `PR #${r.pr}` : role ?? "";
 

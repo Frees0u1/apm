@@ -8,7 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Animated, Pressable, Text, View } from "react-native";
 import {
   ago, apmView, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, needsAttention,
-  MERGE_STAGE, mergeMeta, mergeStepText, mergeTitle, shortSha, overseerStart, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
+  MERGE_STAGE, queueOrder, mergeMeta, mergeStepText, mergeTitle, shortSha, overseerStart, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
   eventText, type RunDetail,
   runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type Narrative, type ProviderBlock, type QueuedJob, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry, type WatchFact,
 } from "../shared/contracts";
@@ -957,14 +957,14 @@ function MergeQueuePanel({ repo, inbox: box }: { repo: string; inbox: Inbox | nu
       <Title text="Merge queue" count={queue.prs.length} right={<Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{header}</Text>} />
       {!queue.prs.length && !queue.merged.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No PR waits to merge</Text> : (
         <Group>
-          {queue.prs.map((e, i) => {
+          {queueOrder(queue).map((e, i) => {
             const s = MERGE_STAGE[e.stage as keyof typeof MERGE_STAGE] ?? MERGE_STAGE.held;
             const stale = !!e.approvedHead && e.approvedHead !== e.head;
             return (
               <Row key={e.pr} first={i === 0} icon={s.icon} iconColor={c[s.color]} onPress={() => open(gh(repo, e.pr, true))} label={`Open PR #${e.pr} on GitHub, ${s.word}`}
                 title={name(e)}
                 tag={e.needsYou ? "needs you" : e.outside ? "outside APM" : undefined} tagColor={c.statusWarning}
-                meta={[mergeStepText(e, now), e.clears ? `clears when ${e.clears}` : null, e.duplicateOf?.length ? `duplicate of ${e.duplicateOf.map((p) => `PR #${p}`).join(", ")}` : null, mergeMeta(e, now)].filter(Boolean).join(" · ")} metaColor={stale ? c.statusWarning : undefined} />
+                meta={[e.position ? `#${e.position}` : null, e.enqueuedAt ? `queued ${ago(e.enqueuedAt, now)}` : null, mergeStepText(e, now), e.clears ? `clears when ${e.clears}` : null, e.duplicateOf?.length ? `duplicate of ${e.duplicateOf.map((p) => `PR #${p}`).join(", ")}` : null, mergeMeta(e, now)].filter(Boolean).join(" · ")} metaColor={stale ? c.statusWarning : undefined} />
             );
           })}
           {queue.merged.map((m, i) => (

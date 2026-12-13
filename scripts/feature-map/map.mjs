@@ -38,6 +38,7 @@ export const GROUPS = [
 
   // ── Reviews ──────────────────────────────────────────────────
   { view: "Review section", file: "Screen.tsx", component: "ReviewSection", controls: [["Collapse or expand", "{`${open ? \"Collapse\" : \"Expand\"} ${title}, ${items.length}`}"]] },
+  { view: "Merge summary", file: "MergeQueueView.tsx", component: "MergeSummaries", controls: [["Open merge queue", "Merge queue of "]] },
   { view: "Review row", file: "Screen.tsx", component: "ReviewRowBody", controls: [["Review", "Review PR "], ["Open agent", "Open the agent on PR "], ["Open PR", "Open PR "], ["Open review", "Open review of PR "]] },
   {
     view: "Review sheet", file: "Screen.tsx", component: "ReviewSheet", sheets: [["Review sheet", "{`${pr.title} ${refOf(pr, multi)}`}"]],
