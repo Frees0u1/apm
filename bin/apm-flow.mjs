@@ -1382,7 +1382,7 @@ async function main() {
       const dir = stateDir(primaryRoot(repoRoot()));
       if (sub === "list") {
         const all = flag("--all");
-        if (flag("--json")) return console.log(JSON.stringify(all ? engineDecisions.allDecisions(dir) : engineDecisions.openDecisions(dir), null, 2));
+        if (flag("--json")) return console.log(JSON.stringify(all ? { range: stateOf(dir).range(), decisions: engineDecisions.allDecisions(dir) } : engineDecisions.openDecisions(dir), null, 2));
         return console.log(formatDecisions(dir, { all }));
       }
       if (sub === "show") return emit("decide show", () => showDecision(dir, positional(2)[0], flag("--json")));
