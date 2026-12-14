@@ -140,14 +140,22 @@ export function Sheet(p: { title: string; open: boolean; onOpenChange(open: bool
   );
 }
 
+// The check that closes a successful action: it pops in (`pop`) once, and only fades under reduce motion.
+function DonePop({ color }: { color: string }) {
+  const { reduceMotion } = useUi();
+  const enter = useEnter(true, { feel: "pop", appear: true, distance: 6, reduceMotion });
+  return <Animated.View style={enter.style}><Icon name="Check" size={14} color={color} /></Animated.View>;
+}
+
+// `state` swaps the icon in place: "busy" a spinner, "done" the check. The button keeps its size and label slot.
 export function Btn(p: {
   kind: "quiet" | "secondary" | "accent" | "primary" | "warning" | "danger"; label: ReactNode; a11y: string; onPress(): void;
-  icon?: string; iconRight?: string; disabled?: boolean; full?: boolean; expanded?: boolean;
+  icon?: string; iconRight?: string; disabled?: boolean; full?: boolean; expanded?: boolean; state?: "busy" | "done";
 }) {
-  const { c, touch } = useUi();
+  const { c, touch, reduceMotion } = useUi();
   const fg = p.kind === "accent" ? c.accentForeground : p.kind === "primary" ? c.surface0 : p.kind === "warning" ? c.statusWarning : p.kind === "danger" ? c.statusDanger : p.kind === "quiet" ? c.foregroundMuted : c.foreground;
   return (
-    <Press accessibilityRole="button" accessibilityLabel={p.a11y} aria-expanded={p.expanded} disabled={p.disabled} onPress={p.onPress}
+    <Press accessibilityRole="button" accessibilityLabel={p.a11y} aria-expanded={p.expanded} aria-busy={p.state === "busy"} accessibilityLiveRegion={p.state ? "polite" : undefined} disabled={p.disabled} onPress={p.onPress}
       hitSlop={touch ? undefined : 2}
       style={{
         minHeight: touch || p.full ? 44 : 32, paddingHorizontal: p.kind === "quiet" ? space[2] : space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center",
@@ -155,7 +163,9 @@ export function Btn(p: {
         borderWidth: p.kind === "warning" || p.kind === "danger" ? 1 : 0, borderColor: p.kind === "warning" ? c.statusWarning : p.kind === "danger" ? c.statusDanger : "transparent",
         backgroundColor: p.kind === "accent" ? c.accent : p.kind === "primary" ? c.foreground : p.kind === "secondary" || p.kind === "warning" || p.kind === "danger" ? c.surface2 : "transparent",
       }}>
-      {p.icon ? <Icon name={p.icon} size={14} color={fg} /> : null}
+      {p.state === "done" ? <DonePop color={fg} />
+        : p.state === "busy" ? (reduceMotion ? <Icon name="LoaderCircle" size={14} color={fg} /> : <ActivityIndicator size="small" color={fg} />)
+        : p.icon ? <Icon name={p.icon} size={14} color={fg} /> : null}
       <Text style={{ fontSize: type.body.fontSize, fontWeight: p.kind === "quiet" ? "500" : "600", color: fg }}>{p.label}</Text>
       {p.iconRight ? <Icon name={p.iconRight} size={14} color={fg} /> : null}
     </Press>
