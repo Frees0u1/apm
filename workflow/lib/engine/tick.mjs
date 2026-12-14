@@ -28,7 +28,7 @@ import { parseTarget, roleProviders } from "../providers.mjs";
 import { BYPASS_MODES } from "../providers/index.mjs";
 import { formatLine, pidAlive, routeOf } from "../report.mjs";
 import { scan, signalKeys, summarize } from "../status.mjs";
-import { admit, capacityFor, gatherAdmitContext, maxOpenIssuesFor, runtimeGates } from "./admit.mjs";
+import { admit, capacityFor, pinnedStallReason, gatherAdmitContext, maxOpenIssuesFor, runtimeGates } from "./admit.mjs";
 import { runLabels, runTitle, stateFromAgent } from "./backend.mjs";
 import { hardOffTick } from "./control.mjs";
 import { preapprovedTools } from "../rules.mjs";
@@ -864,10 +864,9 @@ async function dispatchTurns(engine, snap, out, extra, open) {
     const d = admit(job, ctx);
     if (!d.ok) {
       out.refused.push({ job, reasons: d.reasons });
-      // A pinned provider the config no longer defines cannot come back by waiting: a stall that only a model change
-      // ends (an implementer-handoff decision, stalled.mjs). Capacity, pauses, holds and quota wait instead.
-      const gone = b.provider && d.reasons.find((r) => r.startsWith("provider: "));
-      if (gone && !engine.dryRun) stallBinding(engine.state, b.issue, `the pinned provider ${b.provider} cannot be used (${gone.slice("provider: ".length)})`, now, { ask: "implementer-handoff" });
+      // A refused bound turn that only a model change can end stalls for a handoff decision; waits stay quiet.
+      const pinStall = pinnedStallReason(engine.config, ctx, b.provider, d.reasons);
+      if (pinStall && !engine.dryRun) stallBinding(engine.state, b.issue, pinStall, now, { ask: "implementer-handoff" });
       continue;
     }
     if (engine.launcher && !engine.dryRun) {
