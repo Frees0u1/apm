@@ -117,6 +117,9 @@ test("adapter facts replace the provider-name branches", () => {
   assert.equal(providerFor("claude").quota, undefined);
   assert.equal(pathEnvFile("claude"), ".claude/settings.local.json");
   for (const id of ["codebuddy", "agy", "codex", "nope", undefined]) assert.equal(pathEnvFile(id), null);
+  assert.equal(providerFor("muse").asyncQuestion({ kind: "question", name: "request_user_input" }), true, "muse's request_user_input duplicates the report channel");
+  assert.equal(providerFor("muse").asyncQuestion({ kind: "question", name: "other" }), false);
+  assert.equal(providerFor("muse").mcp.probe.command, "muse", "muse has an MCP inventory like the other providers");
   assert.equal(providerFor("claude").keepsModelFrontmatter, true);
   assert.equal(providerFor("codex").keepsModelFrontmatter, undefined);
 });

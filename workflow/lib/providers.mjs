@@ -135,13 +135,14 @@ export const PROVIDERS = {
     skillsDir: { user: () => path.join(process.env.XDG_CONFIG_HOME || path.join(home(), ".config"), "opencode", "skills"), project: ".opencode/skills" },
   },
   muse: {
-    // Muse Code (`muse exec`): Meta's automation posture — approvals off with the OS sandbox on — and the
-    // workspace trusted, without which project skills are skipped. The role's compiled sandbox flags
+    // Muse Code (`muse exec`): Meta's automation posture — approvals off with the OS sandbox on — the
+    // workspace trusted, without which project skills are skipped, and `request_user_input` withheld, since a
+    // headless run answers the maintainer through its report, never through that tool. The role's compiled sandbox flags
     // (policy.mjs) and the local profile (`apm-flow permissions init muse`) set the sandbox per role; the
     // sandbox refuses writes outside the worktree, so APM state writes need the profile's disableSandbox
     // opt-in, and `--yolo` (approval and sandbox off) stays an explicit opt-in, never a default. Tiers mirror Claude's: Ember is priced like Haiku 5.5,
     // Spark 1.3 is the coding workhorse like Sonnet, Wonder is the flagship like Opus.
-    command: ["muse", "exec", "--model={model}", "--effort={effort}", "--disable-approval", "--trust-workspace", "{prompt}"],
+    command: ["muse", "exec", "--model={model}", "--effort={effort}", "--disable-approval", "--trust-workspace", "--disable-request-user-input", "{prompt}"],
     tiers: { light: "muse-ember-1.0", standard: "muse-spark-1.3", deep: "muse-wonder-1.0" },
     // Unsized work (no Size label) runs as M: medium effort, not the deepest setting. Size picks the model list,
     // efforts picks the reasoning depth.
@@ -150,10 +151,14 @@ export const PROVIDERS = {
     efforts: { light: "low", standard: "medium", deep: "high", M: "medium", default: "medium" },
     review: {
       skill: null,
-      command: ["muse", "exec", "--model={model}", "--effort={effort}", "--disable-approval", "--trust-workspace", "Review the changes {base}...{head}, only these files: {files}. Focus: {focus}. Read only: no edits, commits or pushes. Start the report with the exact tool you invoked; if it is unavailable, say the review was not done."],
+      command: ["muse", "exec", "--model={model}", "--effort={effort}", "--disable-approval", "--trust-workspace", "--disable-request-user-input", "--disable-write", "--sandbox-network", "restricted", "Review the changes {base}...{head}, only these files: {files}. Focus: {focus}. Read only: no edits, commits or pushes. Start the report with the exact tool you invoked; if it is unavailable, say the review was not done."],
     },
-    // Muse reads skills from .agents/skills (repository) and ~/.agents/skills (user), like Codex.
-    skillsDir: { user: () => path.join(home(), ".agents", "skills"), project: ".agents/skills" },
+    // Muse reads its own user skills from ${XDG_CONFIG_HOME:-~/.config}/muse/skills and project skills from
+    // .agents/skills; it also reads ~/.agents/skills as foreign personal skills, where its own copy wins. The kit
+    // installs to Muse's own directory: ~/.agents/skills is Codex's user directory, and installing there would
+    // overwrite Codex's copies (the installed binding names the provider it was installed for).
+    skillsDir: { user: () => path.join(process.env.XDG_CONFIG_HOME || path.join(home(), ".config"), "muse", "skills"), project: ".agents/skills" },
+    extraSkillsDirs: () => [path.join(home(), ".agents", "skills")],
   },
 };
 

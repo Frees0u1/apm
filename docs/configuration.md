@@ -133,7 +133,7 @@ providers:
 | Antigravity CLI (`agy`) | `agy -p --settings <rules>` | `agy -p --mode plan --settings <rules>` | `~/.gemini/config/skills` | installed as a skill |
 | Codex (`codex`) | `codex exec` | `codex exec review` | `~/.agents/skills` | `~/.codex/agents/apm-verifier.toml` |
 | OpenCode (`opencode`) | `opencode run` | `opencode run --agent plan` | `~/.config/opencode/skills` | installed as a skill |
-| Muse (`muse`) | `muse exec --disable-approval --trust-workspace` | `muse exec` read-only prompt | `~/.agents/skills` | installed as a skill |
+| Muse (`muse`) | `muse exec --disable-approval --trust-workspace --disable-request-user-input` | `muse exec --disable-write --sandbox-network restricted` | `~/.config/muse/skills` | installed as a skill |
 | other | `providers.<name>.command` | `providers.<name>.review` | `providers.<name>.skillsDir` | installed as a skill |
 
 `providers.<name>.skillsDir` and `providers.<name>.agentsDir` name where a provider's skills and agents are installed. Each is a mapping with `user` (a directory path; `~` or a `~/…` path stands for the home directory) and `project` (a path relative to the repository checkout). `agentsDir` also takes `format`, `md` or `toml`. Without `agentsDir`, the verifier agent is installed as a skill and run in a separate session.

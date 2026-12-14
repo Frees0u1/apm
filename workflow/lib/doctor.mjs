@@ -144,7 +144,7 @@ function defaultAppFacts(slug) {
 
 // probe is injectable for tests: { run(cmd, args) -> {ok,out}, which(cmd) -> path|"", exists(path) -> bool, read?(path) -> text|null }.
 // The probe doctor and the preflight use on this machine.
-export const defaultProbe = (cwd = process.cwd()) => ({ run: (c, a) => probeRun(c, a, cwd), which: (c) => probeRun("sh", ["-c", 'command -v "$1"', "_", c]).out.split("\n")[0], exists: fs.existsSync, whichAll: (c) => (spawnSync("sh", ["-c", 'which -a "$1"', "_", c], { encoding: "utf8" }).stdout || "").split("\n") });
+export const defaultProbe = (cwd = process.cwd()) => ({ run: (c, a) => probeRun(c, a, cwd), which: (c) => probeRun("sh", ["-c", 'command -v "$1"', "_", c]).out.split("\n")[0], exists: fs.existsSync, mtime: (f) => { try { return fs.statSync(f).mtimeMs; } catch { return null; } }, whichAll: (c) => (spawnSync("sh", ["-c", 'which -a "$1"', "_", c], { encoding: "utf8" }).stdout || "").split("\n") });
 
 export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = null, now = Date.now() } = {}) {
   const p = probe || defaultProbe(cwd);
@@ -339,6 +339,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
     add(check("rules.gaps", false, `could not evaluate the rules: ${String(e.message).split("\n")[0]}`, "apm-flow config check", "warn"));
   }
   for (const r of checksCheck(config.checks, { root, which: p.which, exists: p.exists, workflows: (p.listWorkflows || listWorkflows)(root, read) })) add(r);
+  for (const r of depsCheck(config, { root, exists: p.exists, mtime: p.mtime ?? (() => null) })) add(r);
   // The engine's preflight, run fresh and cached for the engine (preflight.mjs). Its identity line repeats the
   // identity checks above, so doctor leaves it out.
   const pre = preflight({ config, root, dir: dir || stateDir(root), probe: p, now, force: true });
@@ -478,6 +479,58 @@ export function checksCheck(checks, { root, which, exists, workflows = [] } = {}
     check("checks.resolve", !unresolved.length, unresolved.length ? `check program not found for ${names(unresolved)}: ${unresolved.map(([, c]) => `\`${checkProgram(c)}\``).join(", ")}` : `every configured check's program resolves (${names(entries)})`, "install the program, or fix the command under checks in .github/apm.example.yml", "warn"),
     check("checks.ci", !notRun.length, notRun.length ? `no CI step runs ${names(notRun)} (${read}${bad.length ? `; could not parse ${bad.join(", ")}` : ""})` : `CI runs every configured check (${names(entries)})`, "run the same command in a `run:` step of a workflow under .github/workflows, or rename the check to the command CI runs", "warn"),
   ];
+}
+
+// The dependency install of an npm repository, judged without running anything: stale when `node_modules` is
+// missing, was not installed from the lockfile (no `node_modules/.package-lock.json`), or the lockfile changed
+// after the last install. Only a repository whose test, setup or check commands actually run npm is judged; any
+// other stack's install is the repository's own `commands.setup`, which doctor cannot date. Returns null when
+// not applicable, else { stale, reason }.
+export function depsState(config, { root, exists, mtime }) {
+  if (!exists(path.join(root, "package.json"))) return null;
+  const commands = [config?.commands?.test, config?.commands?.setup, ...Object.values(config?.checks && typeof config.checks === "object" && !Array.isArray(config.checks) ? config.checks : {})];
+  if (!commands.some((c) => typeof c === "string" && /\bnpm\b/.test(c))) return null;
+  const nm = path.join(root, "node_modules");
+  if (!exists(nm)) return { stale: true, reason: "node_modules is missing" };
+  const lock = path.join(root, "package-lock.json");
+  if (exists(lock)) {
+    const marker = path.join(nm, ".package-lock.json");
+    if (!exists(marker)) return { stale: true, reason: "node_modules was not installed from package-lock.json (no .package-lock.json inside it)" };
+    if ((mtime(marker) ?? 0) < (mtime(lock) ?? 0)) return { stale: true, reason: "package-lock.json changed after the last install" };
+  }
+  return { stale: false, reason: "node_modules matches package-lock.json" };
+}
+
+// deps: the install the repository's own checks run against. A warning: CI installs from the lockfile itself,
+// so this only bites local runs (typecheck, lint, tests) on this machine.
+export function depsCheck(config, opts) {
+  const state = depsState(config, opts);
+  if (!state) return [];
+  const setup = typeof config?.commands?.setup === "string" && config.commands.setup.trim() ? config.commands.setup.trim() : null;
+  return [check("deps", !state.stale, state.stale ? `the repository's dependencies are stale: ${state.reason}` : state.reason, setup ? `run the repository's setup command: ${setup}` : "set commands.setup in .github/apm.example.yml (for example `npm ci --cache .apm/npm-cache`) and run it", "warn")];
+}
+
+// The setup command's dependency step (`apm-flow setup`): when the install is stale and the repository names
+// a setup command, run it (run(setup) -> { status, stdout, stderr }); with none, name the step for the
+// maintainer instead of guessing one. Returns { print } to report, { left } for "What is left", or
+// { failed: { title, todo } }; {} when the install is fresh or not an npm one. Loads the config itself, so a
+// repository whose config cannot be read yet simply skips the step.
+export function setupDependencies(root, { dryRun = false, run } = {}) {
+  let config;
+  try {
+    config = loadConfig(root);
+  } catch (e) {
+    ignore("config not readable yet: the dependency step is skipped", e);
+    return {};
+  }
+  const state = depsState(config, { root, exists: fs.existsSync, mtime: (f) => { try { return fs.statSync(f).mtimeMs; } catch { return null; } } });
+  if (!state?.stale) return {};
+  const setup = typeof config.commands?.setup === "string" && config.commands.setup.trim() ? config.commands.setup.trim() : null;
+  if (!setup) return { left: `This machine's dependencies are stale (${state.reason}) and the repository names no setup command: set commands.setup in ${EXAMPLE_PATH} (for example \`npm ci --cache .apm/npm-cache\`), run it, then run apm-flow setup again.` };
+  if (dryRun) return { print: `would run the repository's setup command: ${setup} (${state.reason})` };
+  const r = run(setup);
+  if (r.status !== 0) return { failed: { title: `the repository's setup command failed: ${setup}`, todo: `${(r.stderr || r.stdout || "").trim().split("\n").slice(-5).join("\n")}\nFix what it names, run it by hand, then run apm-flow setup again.` } };
+  return { print: `ran the repository's setup command (${state.reason}): ${setup}` };
 }
 
 // permissions.grants: grants that can no longer do anything: a literal command line "Always allow" would not record
