@@ -159,7 +159,7 @@ test("cli: decide from an agent session (PASEO_AGENT_ID) cannot answer a maintai
   const agentEnv = { ...env, PASEO_AGENT_ID: "paseo-agent-12345678" };
   const agent = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "decide", decision.id, "model-1"], { cwd: repo, encoding: "utf8", env: agentEnv });
   assert.equal(agent.status, 2, agent.stderr);
-  assert.match(agent.stderr, /maintainer-only and cannot be answered from an agent session/);
+  assert.match(agent.stderr, /maintainer-only and cannot be answered by an agent/);
   assert.equal(decisions.readDecision(dir, decision.id).status, "open", "the refusal leaves the decision unanswered");
   // It may recommend instead; the recommendation shows in the brief.
   const rec = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "decide", "recommend", decision.id, "model-1", "--why", "codex is gone for good"], { cwd: repo, encoding: "utf8", env: agentEnv });
@@ -180,7 +180,7 @@ test("cli: an agent session recommends an ask but cannot answer it (#573)", (t) 
   const cli = (...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: repo, encoding: "utf8", env: agentEnv });
   const answer = cli("decide", decision.id, "alias");
   assert.equal(answer.status, 2, answer.stderr);
-  assert.match(answer.stderr, /maintainer-only and cannot be answered from an agent session/);
+  assert.match(answer.stderr, /maintainer-only and cannot be answered by an agent/);
   assert.equal(decisions.readDecision(dir, decision.id).status, "open");
   const rec = cli("decide", "recommend", decision.id, "alias", "--why", "the old callers keep working");
   assert.equal(rec.status, 0, rec.stderr);
@@ -304,4 +304,45 @@ test("cli: start from an agent session queues the job as the agent's own; --forc
   assert.match(queue[0].job.cause, /^start:agent:paseo-ag@/, "the cause names the agent");
   assert.equal(agent("implementer", "12", "--pr", "30", "--force").status, 2);
   assert.equal(agent("implementer", "12", "--pr", "30", "--model", "x").status, 2);
+});
+
+test("cli: decide enforces option-level maintainerOnly and --on authorization, surfaces NOTE_REQUIRED, and shows rejection history (#699)", (t) => {
+  const { dir, run } = scratch(t);
+  const { decision: stall } = decisions.requestDecision(dir, {
+    kind: "stalled", key: "stall:verifier:695@1", target: "pr-695", ref: { issue: 664, pr: 695 },
+    question: "PR #695 stalled: verifier failed.",
+    options: [
+      { id: "retry", label: "Run the verifier again", effect: "starts a fresh verifier", maintainerOnly: true },
+      { id: "hold", label: "Hold PR #695", effect: "holds PR #695", subscribable: true },
+    ],
+  });
+  // Non-maintainer (local OS username outside configured maintainers: ["alice"]) is refused for option-level maintainerOnly and --on.
+  const badRetry = run("decide", stall.id, "retry", "--by", "localuser");
+  assert.equal(badRetry.status, 2, badRetry.stderr);
+  assert.match(badRetry.stderr, /option retry of decision d-1 is maintainer-only: "localuser" is not in configured maintainers/);
+  assert.equal(decisions.readDecision(dir, stall.id).status, "open");
+
+  const badOn = run("decide", stall.id, "hold", "--on", "main-green", "--by", "localuser");
+  assert.equal(badOn.status, 2, badOn.stderr);
+  assert.match(badOn.stderr, /--on releases the hold into a maintainer-only retry: "localuser" is not in configured maintainers/);
+  assert.equal(decisions.readDecision(dir, stall.id).status, "open");
+
+  // NOTE_REQUIRED surfaces cleanly with exit 2.
+  const { decision: ask } = decisions.requestDecision(dir, {
+    kind: "ask", key: "ask:r9", target: "issue-9", ref: { issue: 9, pr: null }, maintainerOnly: true,
+    question: "Need input?",
+    options: [
+      { id: "reply", label: "Reply", needsNote: true, effect: "posts your note" },
+      { id: "drop", label: "Give up", effect: "closes work" },
+    ],
+  });
+  const noNote = run("decide", ask.id, "reply", "--by", "alice");
+  assert.equal(noNote.status, 2, noNote.stderr);
+  assert.match(noNote.stderr, /needs the answer in --note/);
+  assert.equal(decisions.readDecision(dir, ask.id).status, "open");
+
+  // When an open decision has rejection history, decide list surfaces it.
+  decisions.decide(dir, stall.id, "retry", { by: "localuser" });
+  decisions.reopenDecision(dir, stall.id, "rejected-unauthorized", 2000);
+  assert.match(run("decide", "list").stdout, /Last rejected: "retry" by localuser \(rejected-unauthorized\)\./);
 });

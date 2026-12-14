@@ -2582,10 +2582,14 @@ test("a needs-user report without options offers Reply (needs a note) and Give u
   assert.throws(() => decisions.decide(dir, d.id, "reply", { by: "overseer:1", fromAgent: true, note: "x" }), (e) => e.code === "MAINTAINER_ONLY");
   decisions.recommend(dir, d.id, "reply", { why: "needs data", by: "overseer:1" });
   assert.equal(decisions.readDecision(dir, d.id).status, "open");
-  // An answer by a login outside the maintainers is void.
+  // An answer by a login outside the maintainers is rejected and reopens the decision.
   decisions.decide(dir, d.id, "reply", { by: "mallory", note: "do it" });
   await tick(engine);
-  assert.equal(decisions.readDecision(dir, d.id).answer.applied.what, "rejected-unauthorized");
+  const reopened = decisions.readDecision(dir, d.id);
+  assert.equal(reopened.status, "open");
+  assert.equal(reopened.answer, null);
+  assert.equal(reopened.voided.reason, "rejected-unauthorized");
+  assert.equal(reopened.rejections.length, 1);
 });
 
 test("an answer posts once, wakes the worker once and restores the engine's Blocked to the prior state (AC-2)", async (t) => {
@@ -2765,7 +2769,11 @@ test("askStep carries out no answer a maintainer did not give, even when route d
   const d = await ask(engine, "implementer", "r1");
   decisions.decide(dir, d.id, "A", { by: "mallory" });
   await askStep(engine, { issues: [issue(12, ["Blocked"])], prs: [] });
-  assert.equal(decisions.readDecision(dir, d.id).answer.applied.what, "rejected-unauthorized");
+  const reopened = decisions.readDecision(dir, d.id);
+  assert.equal(reopened.status, "open");
+  assert.equal(reopened.answer, null);
+  assert.equal(reopened.voided.reason, "rejected-unauthorized");
+  assert.equal(reopened.rejections.length, 1);
   assert.deepEqual([gh.wrote.comments, gh.wrote.states, askEvents(dir, d.id)], [[], [], 0]);
 });
 
@@ -2878,4 +2886,122 @@ test("a starting run whose backend.create returns no agent handle fails with a r
   assert.equal(after.state, "failed", "reconcile moves a startIntent with no handle to failed instead of leaving it in starting");
   assert.match(after.note, /no agent handle/i);
   mem.create = origCreate;
+});
+
+test("unauthorized answers reopen live decisions with rejection history across all four kinds and never replay (#699 AC-2)", async (t) => {
+  const { applyDecision, openStallDecisions, handoffDecision } = await import("../workflow/lib/engine/stalled.mjs");
+  const { recordStall } = await import("../workflow/lib/engine/stalls.mjs");
+  const { dir, engine } = setup(t, { issues: [issue(664, ["PendingReview"]), issue(700, ["Working"])], prs: [bare(695, 664)] });
+  const now = engine.now();
+
+  // 1. stalled (verifier retry is maintainerOnly)
+  const s1 = recordStall(engine.state, { key: "verifier:695", kind: "verifier", issue: 664, pr: 695, role: "verifier", reason: "verifier failed", retry: { job: { role: "verifier", issue: 664, pr: 695 } } }, now);
+  openStallDecisions(engine, null, now);
+  const dStall = decisions.openDecisions(dir).find((d) => d.kind === "stalled");
+  decisions.decide(dir, dStall.id, "retry", { by: "localuser", now: now + 100 });
+  assert.deepEqual(applyDecision(engine, decisions.readDecision(dir, dStall.id), { authorized: false, now: now + 200 }), []);
+  // Second unauthorized attempt appends to rejections without losing the first.
+  decisions.decide(dir, dStall.id, "retry", { by: "otheruser", now: now + 300 });
+  assert.deepEqual(applyDecision(engine, decisions.readDecision(dir, dStall.id), { authorized: false, now: now + 400 }), []);
+  const reopenedStall = decisions.readDecision(dir, dStall.id);
+  assert.equal(reopenedStall.status, "open");
+  assert.equal(reopenedStall.answer, null);
+  assert.equal(reopenedStall.rejections.length, 2);
+  assert.deepEqual(reopenedStall.rejections.map((r) => r.answer.by), ["localuser", "otheruser"]);
+  assert.equal(reopenedStall.voided.answer.by, "otheruser");
+  assert.equal(readEvents(dir).filter((e) => e.kind === "decision.reopened" && e.id === dStall.id && e.by === "otheruser").length, 1);
+
+  // 2. implementer-handoff
+  const s2 = recordStall(engine.state, { key: "implementer:700", kind: "implementer", issue: 700, provider: "codex", reason: "provider gone", ask: "implementer-handoff" }, now);
+  const dHandoff = handoffDecision(engine, s2, now);
+  decisions.decide(dir, dHandoff.id, "model-1", { by: "localuser", now: now + 100 });
+  assert.deepEqual(applyDecision(engine, decisions.readDecision(dir, dHandoff.id), { authorized: false, now: now + 200 }), []);
+  assert.equal(decisions.readDecision(dir, dHandoff.id).status, "open");
+  assert.equal(decisions.readDecision(dir, dHandoff.id).rejections.length, 1);
+
+  // 3. quota
+  const { decision: dQuota } = decisions.requestDecision(dir, {
+    kind: "quota", key: "quota:claude@2026-12-20T00:00:00Z", target: "provider-claude", ref: null, maintainerOnly: true,
+    question: "claude is at 98%. Pause?",
+    options: [
+      { id: "pause", label: "Pause claude", effect: "pauses claude", maintainerOnly: true },
+      { id: "continue", label: "Keep using it", effect: "nothing changes", maintainerOnly: true },
+    ],
+    context: { provider: "claude", until: "2026-12-20T00:00:00Z" },
+  }, now);
+  decisions.decide(dir, dQuota.id, "pause", { by: "localuser", now: now + 100 });
+  assert.deepEqual(applyDecision(engine, decisions.readDecision(dir, dQuota.id), { authorized: false, now: now + 200 }), []);
+  assert.equal(decisions.readDecision(dir, dQuota.id).status, "open");
+  assert.equal(decisions.readDecision(dir, dQuota.id).rejections.length, 1);
+
+  // 4. ask
+  const dAsk = await ask(engine, "implementer", "r-ask-1");
+  decisions.decide(dir, dAsk.id, "A", { by: "localuser", now: now + 100 });
+  assert.deepEqual(applyDecision(engine, decisions.readDecision(dir, dAsk.id), { authorized: false, now: now + 200 }), []);
+  assert.equal(decisions.readDecision(dir, dAsk.id).status, "open");
+  assert.equal(decisions.readDecision(dir, dAsk.id).rejections.length, 1);
+
+  // Resolved/lifted stall stays closed and does not reopen even on unauthorized answer.
+  const { clearStall } = await import("../workflow/lib/engine/stalls.mjs");
+  clearStall(engine.state, s1.key, now + 500, "resolved");
+  decisions.decide(dir, dStall.id, "retry", { by: "localuser", now: now + 600 });
+  applyDecision(engine, decisions.readDecision(dir, dStall.id), { authorized: false, now: now + 700 });
+  assert.equal(decisions.readDecision(dir, dStall.id).status, "applied");
+  assert.equal(decisions.readDecision(dir, dStall.id).answer.applied.what, "ignored-lifted");
+
+  clearStall(engine.state, s2.key, now + 500, "resolved");
+  decisions.decide(dir, dHandoff.id, "model-1", { by: "localuser", now: now + 600 });
+  applyDecision(engine, decisions.readDecision(dir, dHandoff.id), { authorized: false, now: now + 700 });
+  assert.equal(decisions.readDecision(dir, dHandoff.id).status, "applied");
+  assert.equal(decisions.readDecision(dir, dHandoff.id).answer.applied.what, "ignored-lifted");
+});
+
+test("stranded live stalls and weekly quota asks recover with one fresh card; repeated ticks do not duplicate; authorized retry queues one job (#699 AC-3, AC-4)", async (t) => {
+  const { applyDecision, openStallDecisions } = await import("../workflow/lib/engine/stalled.mjs");
+  const { recordStall, readStalls } = await import("../workflow/lib/engine/stalls.mjs");
+  const { weeklyQuotaAsks } = await import("../workflow/lib/engine/quota.mjs");
+  const { dir, engine } = setup(t, { issues: [issue(664, ["PendingReview"])], prs: [bare(695, 664)] });
+  const now = engine.now();
+
+  // Seed an existing stranded stall: live stall whose only historical decision was applied with rejected-unauthorized.
+  recordStall(engine.state, { key: "verifier:695", kind: "verifier", issue: 664, pr: 695, role: "verifier", reason: "verifier failed", retry: { job: { role: "verifier", issue: 664, pr: 695 } } }, now);
+  openStallDecisions(engine, null, now);
+  const [legacy] = decisions.openDecisions(dir);
+  decisions.decide(dir, legacy.id, "retry", { by: "localuser", now: now + 100 });
+  decisions.markApplied(dir, legacy.id, "rejected-unauthorized", now + 200);
+  assert.equal(decisions.openDecisions(dir).length, 0);
+
+  // Next tick recovers it with exactly one fresh open card while preserving the old rejected record on disk.
+  const opened1 = openStallDecisions(engine, null, now + 300);
+  assert.equal(opened1.length, 1);
+  assert.equal(decisions.readDecision(dir, legacy.id).answer.applied.what, "rejected-unauthorized", "old rejected record preserved");
+  assert.equal(decisions.openDecisions(dir).length, 1);
+  const [fresh] = decisions.openDecisions(dir);
+  assert.notEqual(fresh.id, legacy.id);
+
+  // Repeated ticks do not duplicate cards.
+  assert.deepEqual(openStallDecisions(engine, null, now + 400), []);
+  assert.equal(decisions.openDecisions(dir).length, 1);
+
+  // Authorized retry queues exactly one job and clears the stall.
+  decisions.decide(dir, fresh.id, "retry", { by: "alice", maintainers: ["alice"], now: now + 500 });
+  const jobs = applyDecision(engine, decisions.readDecision(dir, fresh.id), { authorized: true, now: now + 600 });
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].role, "verifier");
+  assert.equal(readStalls(engine.state).length, 0);
+  assert.deepEqual(openStallDecisions(engine, null, now + 700), []);
+
+  // Stranded weekly quota ask also recovers once and does not duplicate on repeated ticks.
+  const resetsAt = new Date(now + 3 * 24 * 3600_000).toISOString();
+  const usage = { v: 1, at: new Date(now).toISOString(), providers: { claude: { status: "ok", fetchedAt: new Date(now).toISOString(), windows: [{ id: "7d", label: "Weekly", usedPct: 99, resetsAt }] } } };
+  engine.config = { ...engine.config, quota: { enabled: true, pausePercent: 90, weeklyAskPercent: 98, providers: {} } };
+  const q1 = weeklyQuotaAsks(engine, usage, now);
+  assert.equal(q1.length, 1);
+  decisions.decide(dir, q1[0].decision, "pause", { by: "localuser", now: now + 100 });
+  decisions.markApplied(dir, q1[0].decision, "rejected-unauthorized", now + 200);
+  const q2 = weeklyQuotaAsks(engine, usage, now + 300);
+  assert.equal(q2.length, 1);
+  assert.notEqual(q2[0].decision, q1[0].decision);
+  assert.equal(decisions.readDecision(dir, q1[0].decision).answer.applied.what, "rejected-unauthorized");
+  assert.deepEqual(weeklyQuotaAsks(engine, usage, now + 400), [], "repeated ticks do not duplicate recovered quota ask");
 });
