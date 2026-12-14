@@ -202,6 +202,14 @@ test("publisher: posts the report with the run id, syncs the verdict label, arch
   assert.deepEqual(t1.reviewJobs, []);
 });
 
+test("publisher refuses a private report before any GitHub call", async () => {
+  let touched = false;
+  const publish = makePublisher({ config: base, gh: () => { touched = true; throw new Error("should not call GitHub"); } });
+  const result = { v: 1, run: "private-run", role: "verifier", issue: 12, pr: 30, status: "pass", next: "maintainer", needs: null, summary: "ok", head: HEAD };
+  await assert.rejects(publish({ run: result.run, role: result.role, ref: { issue: 12, pr: 30 }, result, delivery: { text: "See /Users/example/private/file." } }), /GitHub publication refused/);
+  assert.equal(touched, false);
+});
+
 test("publisher: a re-run never posts twice; a failure is recorded and retried next tick", async (t) => {
   const gh = fakeGh({ prs: { 30: ghPr() } });
   const pub = makePublisher({ config, gh, backends: {} });

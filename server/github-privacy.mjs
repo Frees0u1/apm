@@ -1,0 +1,31 @@
+import os from "node:os";
+
+// Categories only. The rejected values must not appear in diagnostics.
+export function privateContent(text, { home = os.homedir(), hostname = os.hostname() } = {}) {
+  if (typeof text !== "string") return [];
+  const rules = [
+    ["home path", /(?:\/Users\/[^/\s"'\x60]+\/|\/home\/[^/\s"'\x60]+\/|[A-Za-z]:\\Users\\[^\\\s"'\x60]+\\)/i.test(text) || (!!home && text.includes(home))],
+    ["local configuration", /(?:~\/(?:\.paseo|\.config|\.local|\.ssh|\.aws)\/|\/opt\/homebrew\/|\/usr\/local\/Cellar\/|\/(?:private\/)?(?:tmp|var\/folders)\/)/i.test(text)],
+    ["local hostname", !!hostname && hostname.length > 3 && text.toLowerCase().includes(hostname.toLowerCase())],
+    ["local network address", /\b(?:localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b/i.test(text)],
+    ["credential", /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|Bearer\s+[A-Za-z0-9._~-]{20,})\b/i.test(text)],
+  ];
+  return rules.filter(([, found]) => found).map(([name]) => name);
+}
+
+export function assertPublicText(text, options) {
+  const kinds = new Set(privateContent(text, options));
+  // GitHub's JSON input may escape slashes or encode characters as Unicode. Check
+  // decoded string values too so a normal JSON serializer cannot evade the guard.
+  let root = null;
+  try { root = JSON.parse(text); } catch { root = null; }
+  if (root !== null) {
+    const todo = [root];
+    while (todo.length) {
+      const item = todo.pop();
+      if (typeof item === "string") for (const kind of privateContent(item, options)) kinds.add(kind);
+      else if (item && typeof item === "object") todo.push(...Object.keys(item), ...Object.values(item));
+    }
+  }
+  if (kinds.size) throw new Error(`GitHub publication refused: possible private information (${[...kinds].join(", ")}). Remove it locally and retry.`);
+}

@@ -30,6 +30,7 @@ import { STATES } from "../protocol.mjs";
 import { syncVerdict } from "../verdict.mjs";
 import { removeOutbox } from "./delivery.mjs";
 import { issueSize, isSplit, PLAN_FENCE, sizeLabel, sizesOf, extractPlan, planOptions, withPlanMarker } from "../plan.mjs";
+import { assertPublicText } from "../../../server/github-privacy.mjs";
 
 // The states that approve an issue as work: a split's children are filed in the parent's.
 const APPROVED = ["PendingPick", "Backlog"];
@@ -159,6 +160,7 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
     const errors = validateReport(report);
     if (errors.length) throw new Error(`run ${run.run}: invalid report: ${errors.join("; ")}`);
     const body = commentBody(run.delivery?.text || "", { ...report, run: run.run });
+    assertPublicText(body);
     const strict = extractReport(body);
     if (strict.errors.length) throw new Error(`run ${run.run}: the comment would not parse: ${strict.errors.join("; ")}`);
     const planned = run.role === "planner" && report.status === "planned" ? extractPlan(body, planOptions(config, { issueType: run.issueType })) : null;

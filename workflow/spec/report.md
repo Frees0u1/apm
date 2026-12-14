@@ -171,6 +171,10 @@ Stuck
 
 Sections come in this order and are left out when empty. One line per item: `#n title — state — next owner`. Verdict details stay on the PR; the report links nothing else.
 
+### Private information in published reports
+
+Before posting a report, the publisher checks its complete formatted body for machine-specific home paths, local host or network identifiers and recognizable credential formats. It refuses publication if a check matches and records a category-only diagnostic without the rejected value. It does not post a verdict or mark the run published after a refusal. The common GitHub command adapters apply the same check to write arguments and inspect text supplied from files or a known input stream. Uninspectable input is refused. Repository-relative references remain usable. These checks are a conservative guard, not proof that images, encoded data or unknown formats are safe; the implementer must inspect artifacts before publishing.
+
 ### Verifying reviewer findings
 
 The verifier reads each reviewer finding, the final pinned head, the claimed fix and recorded check. It assesses whether the fix and evidence cover the reported failure, including triggering inputs and ordering. A table row or changed line alone is insufficient. A missing fix, an unresolved finding or insufficient evidence is blocking and the report names the gap and evidence needed. The verifier reads relevant code and test sources but does not run tests or replace the reviewer with a full new review.
