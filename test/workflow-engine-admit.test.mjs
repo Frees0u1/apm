@@ -246,3 +246,22 @@ test("admit: runtimeGates records for each pause whether it clears by itself", (
   assert.deepEqual(runtimeGates({ runtime: () => entries }).paused.clears, { all: false, noNew: false, providers: { claude: true, codex: true, agy: false } });
   assert.equal(runtimeGates({ runtime: () => [{ kind: "pause", noNew: true, reason: "drain", by: "bob", until: "2026-12-12T09:30:00Z" }] }).paused.clears.noNew, true);
 });
+
+test("admit + gatherAdmitContext: a starting reviewer run without a review field blocks a duplicate for the same PR, head and slot (#733)", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-admit-rev-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const now = Date.now();
+  const r = runs.newRun({ repo: "a/b", issue: 296, pr: 729, role: "reviewer", startedBy: { kind: "engine", cause: "review:pr-729:0:0" } }, now);
+  runs.createRun(dir, r, now);
+  runs.transition(dir, r.run, "starting", {}, now);
+  const head = "a".repeat(40);
+  const dupJob = { role: "reviewer", issue: 296, pr: 729, cause: "review:pr-729:0:0", review: { slot: 0, head } };
+  const ctx = gatherAdmitContext(config, dir, { job: dupJob, now, providerStatus: ok });
+  const refused = admit(dupJob, ctx);
+  assert.equal(refused.ok, false);
+  assert.match(refused.reasons.join("; "), new RegExp(`already running: #296 reviewer \\(run ${r.run}\\)`));
+  // A distinct slot on the same PR is still admitted.
+  const slot1Job = { role: "reviewer", issue: 296, pr: 729, cause: "review:pr-729:1:0", review: { slot: 1, head } };
+  const allowed = admit(slot1Job, ctx);
+  assert.equal(allowed.ok, true, allowed.reasons.join("; "));
+});
