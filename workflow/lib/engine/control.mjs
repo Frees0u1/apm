@@ -1,13 +1,15 @@
 // The maintainer's run controls (the board's run sheet, `apm-flow engine cancel|retry|handoff`, `apm-flow pause --now` /
 // `resume`): cancel a live run, retry an ended one, stop all live runs on hard off, and requeue stopped runs on
-// resume. Both are recorded in events.jsonl with who asked. The engine applies a retry or resumed continuation at its
+// resume. Both are recorded in the event log with who asked. The engine applies a retry or resumed continuation at its
 // next tick: the job goes into the durable queue (tick.mjs), where admit() decides when it starts.
+import { engineState, stateOf } from "./state/index.mjs";
 import { allParticipatingTargets, parseTarget, roleProviders } from "../providers.mjs";
 import { approveReplacement, moveImplementer, readBinding } from "./implementers.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
 import { ACTIVE_STATES, hasHandle, listRuns, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
+import { filesState } from "./state/index.mjs";
 import { appendEvent } from "./store.mjs";
-import { editQueue, enqueueJobs } from "./tick.mjs";
+import { activeDispatchPause, editQueue, enqueueJobs } from "./tick.mjs";
 
 // The states a retry starts again from: the run ended without a result the engine could route.
 export const RETRYABLE = ["failed", "lost", "no_report", "cancelled"];
@@ -45,7 +47,7 @@ export function continuationJobFromStopped(s) {
 // has one), then the run becomes `cancelled`. An ended, reported or published run is not cancelled, since that would
 // drop its report before routing. An archive failure is noted on the run, never a reason to leave it running.
 export async function cancelRun(engine, run, { by, backend = null, note: customNote = null }) {
-  const r = readRun(engine.dir, run);
+  const r = readRun(engineState(engine), run);
   if (!r) throw Object.assign(new Error(`no run ${run}`), { code: "NO_RUN" });
   if (!ownsTarget(r)) throw Object.assign(new Error(`run ${run} is ${r.state}; only a ${ACTIVE_STATES.join(", ")} run or a quota-suspended run can be cancelled`), { code: "ENDED" });
   let note = customNote || `cancelled by ${by}`;
@@ -57,8 +59,8 @@ export async function cancelRun(engine, run, { by, backend = null, note: customN
     }
   }
   const now = engine.now();
-  const next = transition(engine.dir, run, "cancelled", { note, routed: { at: new Date(now).toISOString(), next: "none", by } }, now);
-  appendEvent(engine.dir, { kind: "run.cancel", run, by, ...(customNote ? { reason: customNote } : {}) }, now);
+  const next = transition(engineState(engine), run, "cancelled", { note, routed: { at: new Date(now).toISOString(), next: "none", by } }, now);
+  engineState(engine).events.append({ kind: "run.cancel", run, by, ...(customNote ? { reason: customNote } : {}) }, now);
   return next;
 }
 
@@ -68,7 +70,7 @@ export async function cancelRun(engine, run, { by, backend = null, note: customN
 // engine's next tick so they are archived instead of left running.
 export async function stopRunsForHardOff(engine, pauseEntry, { backendFor = () => null, store = null, deferUnreachablePaseo = false } = {}) {
   // A quota-suspended run is already stopped and owns no execution slot: it stays suspended and resumes by itself.
-  const live = listRuns(engine.dir).filter((run) => ACTIVE_STATES.includes(run.state));
+  const live = listRuns(engineState(engine)).filter((run) => ACTIVE_STATES.includes(run.state));
   const stopped = [];
   const deferred = [];
   const note = `stopped by ${pauseEntry.by}: hard off`;
@@ -98,10 +100,31 @@ export async function stopRunsForHardOff(engine, pauseEntry, { backendFor = () =
   return { stopped, deferred };
 }
 
+// Hard off (`pause --now`): while a dispatch-wide hard-off pause is active, every still-live run is archived and
+// cancelled ("stopped by <who>: hard off") and recorded on the pause entry so `resume` can queue it again.
+// If an expired dispatch-wide pause had stopped runs (e.g. from `runtime extend`), requeue them before dropping it so
+// stopped work is never silently lost.
+export async function enforceHardOff(engine) {
+  if (typeof engine.store?.pruneRuntime === "function") {
+    const expired = engine.store.pruneRuntime();
+    const expiredStopped = expired
+      .filter((e) => e.kind === "pause" && !e.provider && Array.isArray(e.stopped) && e.stopped.length)
+      .flatMap((e) => e.stopped);
+    if (expiredStopped.length) requeueStoppedRuns(engine.dir, expiredStopped, { state: engine.state, by: "engine", now: engine.now() });
+  }
+  const pause = activeDispatchPause(engine.store);
+  if (!pause?.hard) return [];
+  const { stopped } = await stopRunsForHardOff(engine, pause, {
+    backendFor: (r) => engine.backends?.[r.backend?.kind] ?? null,
+    store: engine.store,
+  });
+  return stopped;
+}
+
 // Requeues runs stopped by a hard off as continuations (minus any run ids in `drop`). Continuations replace any
 // non-continuation job already queued for the same role and target so the resumed work keeps `continuation: true` and
 // its `handoffFrom` context. Returns { queued, dropped }.
-export function requeueStoppedRuns(dir, stopped = [], { by, drop = [], now = Date.now() } = {}) {
+export function requeueStoppedRuns(dir, stopped = [], { by, drop = [], now = Date.now(), state = filesState(dir) } = {}) {
   const dropSet = new Set(drop);
   const kept = [];
   const dropped = [];
@@ -131,22 +154,22 @@ export function requeueStoppedRuns(dir, stopped = [], { by, drop = [], now = Dat
   const queued = queuedPairs.map((p) => p.job);
   // The maintainer's resume continues the stopped implementer turns: their sessions were archived by the hard off, so
   // continuing approves a replacement on the same model.
-  for (const j of queued.filter((x) => x.role === "implementer" && x.issue)) approveReplacement(dir, j.issue, by ?? "maintainer", now);
+  for (const j of queued.filter((x) => x.role === "implementer" && x.issue)) approveReplacement(state, j.issue, by ?? "maintainer", now);
   if (stopped.length) appendEvent(dir, { kind: "engine.resume", by, requeued: queuedPairs.map((p) => p.run), dropped: dropped.map((s) => s.run) }, now);
   return { queued, dropped };
 }
 
 // Queues the next attempt of a run that ended without a routable result. Returns the queued job.
 export function retryRun(dir, run, { by, now = Date.now() }) {
-  const r = readRun(dir, run);
+  const r = readRun(stateOf(dir), run);
   if (!r) throw Object.assign(new Error(`no run ${run}`), { code: "NO_RUN" });
   if (!RETRYABLE.includes(r.state)) throw Object.assign(new Error(`run ${run} is ${r.state}; only a ${RETRYABLE.join(", ")} run can be retried`), { code: "NOT_RETRYABLE" });
   const handoffFrom = r.backend?.agentId ? { kind: r.backend.kind, agentId: r.backend.agentId, run: r.run } : null;
   const job = { role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: r.run, continuation: true, ...(handoffFrom ? { handoffFrom } : {}) };
   enqueueJobs(dir, [job], now);
   // Routed, so the engine's own retry budget does not queue it a second time.
-  if (!r.routed) updateRun(dir, run, { routed: { at: new Date(now).toISOString(), next: "retry", by } }, now);
-  appendEvent(dir, { kind: "run.retry", run, by, attempt: job.attempt }, now);
+  if (!r.routed) updateRun(stateOf(dir), run, { routed: { at: new Date(now).toISOString(), next: "retry", by } }, now);
+  stateOf(dir).events.append({ kind: "run.retry", run, by, attempt: job.attempt }, now);
   return job;
 }
 
@@ -167,7 +190,7 @@ export function handoffTargets(engine, r, now = engine.now()) {
 // to `to` and its next turn goes to a session there; another role's run is cancelled (its agent archived) and a fresh
 // run of the role starts on `to` once admission allows. `to` defaults to the first target with quota.
 export async function handOffRun(engine, run, { to = null, by, backend = null }) {
-  const r = readRun(engine.dir, run);
+  const r = readRun(engineState(engine), run);
   if (!r) throw Object.assign(new Error(`no run ${run}`), { code: "NO_RUN" });
   if (r.state !== "suspended") throw Object.assign(new Error(`run ${run} is ${r.state}; only a run waiting for quota can be handed off`), { code: "NOT_WAITING" });
   const now = engine.now();
@@ -178,12 +201,12 @@ export async function handOffRun(engine, run, { to = null, by, backend = null })
     throw Object.assign(new Error(to ? `${to} is not a provider of the active profile other than ${r.provider}${list ? `: ${list}` : ""}` : `no other provider of the active profile has quota${list ? `: ${list}` : ""}`), { code: "NO_TARGET" });
   }
   const issue = r.ref?.issue ?? null;
-  if (r.role === "implementer" && issue && readBinding(engine.dir, issue)?.turn?.run === r.run) {
-    moveImplementer(engine.dir, issue, pick.target, { by, why: `handed off by ${by}`, pr: r.ref?.pr ?? null }, now);
+  if (r.role === "implementer" && issue && readBinding(engine.state, issue)?.turn?.run === r.run) {
+    moveImplementer(engine, issue, pick.target, { by, why: `handed off by ${by}`, pr: r.ref?.pr ?? null }, now);
   } else {
     await cancelRun(engine, run, { by, backend, note: `handed off to ${pick.target} by ${by}` });
     enqueueJobs(engine.dir, [{ role: r.role, issue, pr: r.ref?.pr ?? null, phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: r.run, provider: pick.target, pinned: true }], now);
   }
-  appendEvent(engine.dir, { kind: "run.handoff", run, by, to: pick.target }, now);
+  engineState(engine).events.append({ kind: "run.handoff", run, by, to: pick.target }, now);
   return { run, to: pick.target, available: pick.available };
 }

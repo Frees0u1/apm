@@ -1,5 +1,5 @@
 // Text fields in the board stay uncontrolled. Inside a sheet (a host Modal) a controlled `value` arrives a render late
-// and overwrites newer typing: IME composition disappears and the caret jumps (issue #55). Use `defaultValue` and
+// and overwrites newer typing: IME composition disappears and the caret jumps. Use `defaultValue` and
 // remount with a new `key` to reset a field.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";

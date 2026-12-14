@@ -1,0 +1,76 @@
+// What the provider adapters own (workflow/lib/providers/): how a request is read, the agy rule file and the headless checks.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { effectiveSpec } from "../workflow/lib/agysettings.mjs";
+import { normalize } from "../workflow/lib/broker.mjs";
+import { agyKitSpec, COMPILED_PROVIDERS, compile, modeFor, POLICY_ROLES, validateRules } from "../workflow/lib/policy.mjs";
+import { HEADLESS_ACCESS } from "../workflow/lib/providers.mjs";
+import { PROVIDER_IDS, providerFor, TOOL_UNION, toolsFor } from "../workflow/lib/providers/index.mjs";
+
+const tool = (name, input) => ({ id: "p", name, kind: "tool", input });
+
+test("normalize: the same tool name reads differently for the provider that sends it", () => {
+  // `apply_patch` and `write_file` are edits for Codex and agy, and nothing the claude adapter knows.
+  assert.equal(normalize(tool("apply_patch", { path: "/w/a" }), "codex").kind, "edit");
+  assert.equal(normalize(tool("apply_patch", { path: "/w/a" }), "claude").kind, "other");
+  assert.equal(normalize(tool("write_file", { path: "/w/a" }), "agy").kind, "edit");
+  assert.equal(normalize(tool("write_file", { path: "/w/a" }), "claude").kind, "other");
+  // `read_file` is agy's read; `Read` is Claude's.
+  assert.equal(normalize(tool("read_file", { path: "/w/a" }), "agy").kind, "read");
+  assert.equal(normalize(tool("read_file", { path: "/w/a" }), "codex").kind, "other");
+  assert.equal(normalize(tool("Read", { file_path: "/w/a" }), "claude").kind, "read");
+  assert.equal(normalize(tool("Read", { file_path: "/w/a" }), "agy").kind, "other");
+  // `spawn_agent` is a sub-agent for Codex only; `Task` for Claude and CodeBuddy.
+  assert.equal(normalize(tool("spawn_agent", {}), "codex").kind, "sub_agent");
+  assert.equal(normalize(tool("spawn_agent", {}), "claude").kind, "other");
+  assert.equal(normalize(tool("Task", {}), "claude").kind, "sub_agent");
+  // `command` carries a shell line for agy and Codex's `exec_command` does for Codex; both read the same input.
+  assert.equal(normalize(tool("command", { command: "git status" }), "agy").kind, "command");
+  assert.equal(normalize(tool("exec_command", { command: ["git", "status"] }), "codex").command, "git status");
+});
+
+test("normalize: a provider with no list of its own (or none) keeps the union of every adapter's names", () => {
+  for (const id of [null, "unknown", "opencode", "muse"]) assert.equal(toolsFor(id), TOOL_UNION, String(id));
+  for (const [name, input, kind] of [["apply_patch", { path: "/w/a" }, "edit"], ["read_file", { path: "/w/a" }, "read"], ["spawn_agent", {}, "sub_agent"], ["Shell", { command: "ls" }, "command"], ["search_web", { query: "x" }, "fetch"]])
+    for (const id of [null, "unknown", "opencode"]) assert.equal(normalize(tool(name, input), id).kind, kind, `${name} ${id}`);
+  // A pool target is read as its provider.
+  assert.equal(toolsFor("agy:gemini"), toolsFor("agy"));
+});
+
+test("adapters: compile and the tool lists are owned by the providers, and policy.mjs names no provider", () => {
+  assert.deepEqual(COMPILED_PROVIDERS, PROVIDER_IDS.filter((id) => typeof providerFor(id).compile === "function"));
+  assert.equal(compile({}, "implementer", "opencode").problems.some((p) => /no compiler for provider "opencode"/.test(p)), true);
+  assert.equal(compile({}, "implementer", "nobody").problems.some((p) => /no compiler for provider "nobody"/.test(p)), true);
+  // Claude writes Edit() only for a path; Write, MultiEdit and NotebookEdit rules never match a path.
+  const { settings } = compile({}, "implementer", "claude", { worktree: "/w", repo: "/r", home: "/h", test: "npm test", setup: "npm ci", state: "/s", skills: "/k" });
+  assert.ok(settings.permissions.allow.includes("Edit(//w/**)"));
+  assert.ok(![...settings.permissions.allow, ...settings.permissions.deny].some((r) => /^(Write|MultiEdit|NotebookEdit)\(/.test(r)));
+  assert.deepEqual(validateRules("claude", settings), []);
+  assert.deepEqual(validateRules("agy", { permissions: { allow: ["Write(/x)"] } }), []);
+  assert.ok(validateRules("codebuddy", { permissions: { allow: ["Write(/x)"] } }).length > 0);
+  assert.equal(modeFor(["read"]), "plan");
+  assert.equal(modeFor(["read", "write"]), "accept-edits");
+});
+
+test("agy: the kit's rule file is generated from the adapter's compile for every role", () => {
+  const spec = agyKitSpec({});
+  assert.deepEqual(Object.keys(spec.roles).sort(), [...POLICY_ROLES].sort());
+  // The overseer alone may approve work: its group lacks the approve-work deny, every other role's has it.
+  assert.ok(!spec.groups["apm-overseer"].deny.some((r) => /PendingPick/.test(r)));
+  for (const role of POLICY_ROLES.filter((r) => r !== "overseer")) assert.ok(spec.groups[`apm-${role}`].deny.some((r) => /PendingPick/.test(r)), role);
+  // A repository's file that names only the four roles of before is still read as additions to the kit's.
+  const own = JSON.stringify({ groups: { mine: { allow: ["command(make lint)"] } }, roles: { implementer: ["mine"], verifier: [], reviewer: [], planner: [] } });
+  const { spec: merged, problems } = effectiveSpec(own, "repository", {});
+  assert.deepEqual(problems, []);
+  assert.deepEqual(Object.keys(merged.roles).sort(), [...POLICY_ROLES].sort());
+  assert.ok(merged.roles.implementer.includes("mine"));
+});
+
+test("headless checks: each adapter that has gaps to report is reachable through HEADLESS_ACCESS", () => {
+  assert.deepEqual(Object.keys(HEADLESS_ACCESS).sort(), PROVIDER_IDS.filter((id) => providerFor(id).headlessGaps).sort());
+  const none = () => null;
+  assert.equal(HEADLESS_ACCESS.claude(none, "/r", {}).length, 2);
+  assert.deepEqual(HEADLESS_ACCESS.claude(none, "/r", { permissions: { allow: ["Bash(git push:*)", "Bash(gh:*)"] } }), []);
+  assert.deepEqual(HEADLESS_ACCESS.muse(none, "/r", { disableSandbox: true }), []);
+  assert.deepEqual(HEADLESS_ACCESS.codex(none, "/r", { networkAccess: true }), []);
+});

@@ -1,0 +1,50 @@
+// The refresh indicator (pull-to-refresh spinner, toolbar Refresh button) belongs to a refresh the user started.
+// Polls, webhook invalidations, focus refetches and refetches after a change update the data silently, so the
+// indicator is local state set by the user's own pull or press, never the query's fetching state.
+import { useCallback, useEffect, useRef, useState } from "react";
+
+export const REFRESH_MS = 60_000;
+// While the webhook listener is up the lists are refetched on each delivery; polling only catches a missed one.
+export const LIVE_REFRESH_MS = 10 * 60_000;
+// A list fetched this recently is reused when a view mounts or the window gains focus; webhook deliveries, mutations and
+// the Refresh button invalidate the query and still refetch.
+export const LIST_STALE_MS = 30_000;
+// A PR summary (keyed by head) is reused this long when its sheet reopens; a webhook with PR scope invalidates it.
+export const SUMMARY_STALE_MS = 60_000;
+
+export type UserRefresh = { readonly active: boolean; start(): void };
+
+// Pure core, testable in node: `run` starts one refresh; `active` is true from `start` until the latest started
+// refresh settles (success or failure), and nothing is reported after `dispose`.
+export function createUserRefresh(run: () => Promise<unknown> | unknown, onChange: (active: boolean) => void): UserRefresh & { dispose(): void } {
+  let pending = 0;
+  let disposed = false;
+  const set = (active: boolean) => { if (!disposed) onChange(active); };
+  return {
+    get active() { return pending > 0; },
+    start() {
+      pending++;
+      set(true);
+      const done = () => { pending--; if (pending === 0) set(false); };
+      let result: Promise<unknown> | unknown;
+      try { result = run(); } catch { return done(); }
+      Promise.resolve(result).then(done, done);
+    },
+    dispose() { disposed = true; },
+  };
+}
+
+// `refreshing` is true only while a refresh started by `start` runs. `run` is read at press time.
+export function useUserRefresh(run: () => Promise<unknown> | unknown): { refreshing: boolean; start(): void } {
+  const [refreshing, setRefreshing] = useState(false);
+  const latest = useRef(run);
+  useEffect(() => { latest.current = run; });
+  const core = useRef<ReturnType<typeof createUserRefresh> | null>(null);
+  useEffect(() => {
+    const c = createUserRefresh(() => latest.current(), setRefreshing);
+    core.current = c;
+    return () => { c.dispose(); core.current = null; };
+  }, []);
+  const start = useCallback(() => core.current?.start(), []);
+  return { refreshing, start };
+}

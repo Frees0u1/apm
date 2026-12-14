@@ -1,0 +1,81 @@
+// The PR body's correction tables (workflow/spec/report.md, "PR body tables"): every maintainer comment, verifier
+// fail or reviewer finding a PR answers names the check that now catches that kind of mistake. Pure functions, no I/O.
+
+export const CHECK_KINDS = ["lint", "type", "test", "doctor", "api"];
+// Kinds whose target is a file that the PR itself must change.
+const FILE_KINDS = ["lint", "test"];
+
+const TABLES = [
+  { name: "Corrections", heading: /^#{1,6}\s*\**\s*corrections\b/i },
+  { name: "Reviewer findings", heading: /^#{1,6}\s*\**\s*reviewer findings\b/i },
+];
+
+const cells = (line) => {
+  const t = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+  return t.split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
+};
+const isRule = (line) => /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$/.test(line.trim());
+const isHeading = (line) => /^#{1,6}\s/.test(line);
+
+// Rows of both tables, found by their heading. A bold line ("**Corrections**") also counts as a heading, since the
+// skill names the sections in bold. Each row: { table, row (1-based within the table), cells, check, short }.
+export function parseCorrections(body) {
+  const lines = String(body || "").split(/\r?\n/);
+  const found = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].replace(/^\s*\*\*(.+?)\*\*\s*:?\s*$/, "## $1");
+    const t = TABLES.find((x) => x.heading.test(line));
+    if (!t) continue;
+    let j = i + 1;
+    while (j < lines.length && !lines[j].trim().startsWith("|")) {
+      if (isHeading(lines[j])) break;
+      j++;
+    }
+    if (j >= lines.length || !lines[j].trim().startsWith("|")) {
+      found.push({ table: t.name, header: null, rows: [] });
+      continue;
+    }
+    const header = cells(lines[j]).map((h) => h.toLowerCase());
+    let k = j + 1;
+    if (k < lines.length && isRule(lines[k])) k++;
+    const rows = [];
+    for (; k < lines.length && lines[k].trim().startsWith("|"); k++) rows.push(cells(lines[k]));
+    found.push({ table: t.name, header, rows });
+  }
+  return found;
+}
+
+// A Check cell: `<kind>: <target>` or `none: <reason>`. Returns the problem text, or "" when it is valid.
+export function checkCell(cell, changedFiles, checkNames = []) {
+  const text = String(cell || "").replace(/[`*_]/g, "").trim();
+  if (!text) return "the Check cell is empty";
+  const m = text.match(/^([A-Za-z][A-Za-z0-9-]*)\s*:\s*(.*)$/s);
+  if (!m) return `the Check cell "${text}" is not \`<kind>: <target>\` or \`none: <reason>\``;
+  const kind = m[1].toLowerCase();
+  const rest = m[2].trim();
+  if (kind === "none") return rest ? "" : "`none:` names no reason";
+  if (!CHECK_KINDS.includes(kind) && !checkNames.includes(kind)) return `unknown check kind "${m[1]}" (use ${[...CHECK_KINDS, ...checkNames].join(", ")} or none)`;
+  if (!rest) return `\`${kind}:\` names no path or name`;
+  if (FILE_KINDS.includes(kind) && changedFiles && !changedFiles.some((f) => rest === f || rest.startsWith(`${f} `) || rest.startsWith(`${f}:`) || rest.startsWith(`${f}#`)))
+    return `\`${kind}: ${rest}\` is not a file in the PR's diff`;
+  return "";
+}
+
+// Problems of the parsed tables, each naming the table and the row. No tables, or tables without rows, pass.
+export function checkCorrections(tables, changedFiles, checkNames = []) {
+  const problems = [];
+  for (const t of tables) {
+    if (!t.rows.length) continue;
+    const col = t.header ? t.header.indexOf("check") : -1;
+    if (col < 0) {
+      problems.push(`${t.table}: the table has no Check column`);
+      continue;
+    }
+    t.rows.forEach((r, i) => {
+      if (r.length < t.header.length) return problems.push(`${t.table} row ${i + 1}: ${r.length} cells, the header has ${t.header.length}`);
+      const p = checkCell(r[col], changedFiles, checkNames);
+      if (p) problems.push(`${t.table} row ${i + 1}: ${p}`);
+    });
+  }
+  return problems;
+}

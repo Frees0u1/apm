@@ -7,6 +7,7 @@ import test from "node:test";
 import { configHome, repoConfigDir } from "../workflow/lib/config/paths.mjs";
 import { actor, ConfigStore, grantCovers, isExpired, parseUntil, withLock } from "../workflow/lib/config/store.mjs";
 import { badge, explain, resolveConfig } from "../workflow/lib/config/resolve.mjs";
+import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { conditionMet, deferredIssues, dispatchPause } from "../workflow/lib/config/runtime.mjs";
 
 const tmp = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
@@ -53,7 +54,7 @@ test("store: profiles are validated before writing, comments are kept, the switc
   assert.deepEqual(store.use("fast", "alice"), { from: null, to: "fast" });
   assert.equal(store.active(), "fast");
   assert.throws(() => store.use("missing", "alice"), /no local profile/);
-  const events = fs.readFileSync(path.join(env.XDG_STATE_HOME, "apm", "acme-widgets", "events.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  const events = readEvents(path.join(env.XDG_STATE_HOME, "apm", "acme-widgets"));
   assert.deepEqual(events.map((e) => e.type), ["profile.write", "profile.set", "profile.unset", "profile.use"]);
   assert.equal(events.at(-1).by, "alice");
   // Atomic writes leave no temp files behind.
@@ -105,6 +106,15 @@ test("store: the lock serializes writers and a stale lock is taken over", () => 
   fs.utimesSync(path.join(dir, ".lock"), old, old);
   assert.equal(withLock(dir, () => 42), 42);
   assert.equal(fs.existsSync(path.join(dir, ".lock")), false);
+});
+
+test("resolve: permissions.readable is additive across the repository config and a local profile",() => {
+  const { store } = setup({ example: "maintainers: [alice]\npermissions:\n  readable: [/opt/a, /opt/b]\nlabels: []\n" });
+  store.writeProfileText("mine", "permissions:\n  readable: [/opt/b, ~/c]\n", { by: "alice" });
+  store.use("mine", "alice");
+  const r = resolveConfig(store, { runtime: false });
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.config.permissions.readable, ["/opt/a", "/opt/b", "~/c"]);
 });
 
 test("resolve: kit -> repo -> local profile -> runtime, with a source per value; a template is never a layer", () => {
@@ -194,7 +204,7 @@ test("store: a corrupt runtime.json is never overwritten; writes refuse and reco
     assert.throws(() => store.pruneRuntime(), /Nothing was changed/);
     assert.equal(fs.readFileSync(store.runtimeFile, "utf8"), broken, "the file is left for the maintainer to fix");
   }
-  const events = fs.readFileSync(store.eventsFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  const events = readEvents(store.stateDir);
   assert.ok(events.filter((e) => e.type === "runtime.corrupt").length >= 2);
   // The effective config still resolves, without the overrides, and says why.
   const r = resolveConfig(store);
@@ -211,7 +221,7 @@ test("store: addRuntime with replace swaps entries in one locked step", () => {
   store.addRuntime({ kind: "pause", provider: "agy", reason: "agy", by: "alice" });
   const b = store.addRuntime({ kind: "pause", reason: "second", by: "bob" }, { replace: (e) => e.kind === "pause" && !e.provider });
   assert.deepEqual(store.runtime().map((e) => e.reason).sort(), ["agy", "second"]);
-  const events = fs.readFileSync(store.eventsFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  const events = readEvents(store.stateDir);
   assert.deepEqual(events.filter((e) => e.type === "runtime.remove").map((e) => [e.id, e.reason, e.by]), [[a.id, "replaced", "bob"]]);
   assert.notEqual(a.id, b.id);
 });

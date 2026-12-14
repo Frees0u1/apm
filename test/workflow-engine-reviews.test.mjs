@@ -6,13 +6,15 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
-import { verifierHold } from "../workflow/lib/engine/delivery.mjs";
+import { startHold } from "../workflow/lib/engine/delivery.mjs";
 import { bindAgent, readBinding } from "../workflow/lib/engine/implementers.mjs";
-import { pickProvider, readReview, reviewGate, reviewStep, reviewSummary } from "../workflow/lib/engine/reviews.mjs";
+import { pickProvider, readReview, reviewGate, reviewHold, reviewStep, reviewSummary } from "../workflow/lib/engine/reviews.mjs";
+import { writeJson } from "../workflow/lib/engine/store.mjs";
 import { decide, readDecision } from "../workflow/lib/engine/decisions.mjs";
 import { applyDecision, openStallDecisions } from "../workflow/lib/engine/stalled.mjs";
 import { readStalls } from "../workflow/lib/engine/stalls.mjs";
 import { planItem, PLAN } from "./plan-helper.mjs";
+import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -27,8 +29,8 @@ function setup(t, plan = TWO) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-reviews-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   let clock = Date.parse("2026-12-09T10:00:00Z");
-  const engine = { dir, config, now: () => clock, backends: {} };
-  bindAgent(dir, 12, { agent: { kind: "memory", agentId: "impl" }, provider: "claude", model: "opus", pr: 30 }, "new", clock);
+  const engine = { dir, state: filesState(dir), config, now: () => clock, backends: {} };
+  bindAgent(filesState(dir), 12, { agent: { kind: "memory", agentId: "impl" }, provider: "claude", model: "opus", pr: 30 }, "new", clock);
   return { dir, engine, snap: (p = pr()) => ({ issues: [issue(plan)], prs: [p] }), advance: (ms) => (clock += ms) };
 }
 const run = (job, state, result = null) => ({ run: `r-${job.review.slot}-${job.attempt}`, role: "reviewer", ref: { issue: 12, pr: 30 }, state, startedBy: { kind: "engine", cause: job.cause }, provider: job.provider, result });
@@ -38,33 +40,82 @@ test("reviewers: the plan's reviewers start once on the PR's first head, on prov
   const { dir, engine, snap } = setup(t);
   const first = await reviewStep(engine, snap(), []);
   assert.deepEqual(first.jobs.map((j) => [j.role, j.review.slot, j.review.head, j.provider]), [["reviewer", 0, H0, "codex"], ["reviewer", 1, H0, "codex"]]);
-  assert.deepEqual(reviewSummary(readReview(dir, 30)), { planned: 2, returned: 0, skipped: 0, missing: 0, waiting: 2, released: null, head: H0 });
+  assert.deepEqual(reviewSummary(readReview(filesState(dir), 30)), { planned: 2, returned: 0, skipped: 0, missing: 0, waiting: 2, released: null, head: H0 });
   // A later head starts nothing: reviewers run once per PR.
   const again = await reviewStep(engine, snap(pr(H1)), []);
   assert.deepEqual(again.jobs, []);
-  assert.equal(readReview(dir, 30).h0, H0);
+  assert.equal(readReview(filesState(dir), 30).h0, H0);
 });
 
 test("reviewer gate: the verifier waits for every reviewer, then for the implementer to address the findings", async (t) => {
   const { dir, engine, snap } = setup(t);
   const { jobs } = await reviewStep(engine, snap(), []);
-  assert.match(reviewGate(dir, 30, 12), /waiting for 2 of 2 reviewers/);
-  assert.match(verifierHold(engine, snap(), 30).why, /reviewer gate/);
+  assert.match(reviewGate(filesState(dir), 30, 12), /waiting for 2 of 2 reviewers/);
+  assert.match(startHold(engine, snap(), { role: "verifier", pr: 30 }).why, /reviewer gate/);
   const runs = [run(jobs[0], "recorded", reviewed([{ file: "src/a.mjs", line: 3, scenario: "two ticks take the lease", suggestion: "check the pid" }])), run(jobs[1], "running")];
   await reviewStep(engine, snap(), runs);
-  assert.match(reviewGate(dir, 30, 12), /waiting for 1 of 2 reviewers \(running\)/);
-  assert.equal(readBinding(dir, 12).inbox.length, 0, "nothing is sent before every reviewer is in");
+  assert.match(reviewGate(filesState(dir), 30, 12), /waiting for 1 of 2 reviewers \(running\)/);
+  assert.equal(readBinding(filesState(dir), 12).inbox.length, 0, "nothing is sent before every reviewer is in");
   runs[1] = run(jobs[1], "recorded", reviewed([]));
   const done = await reviewStep(engine, snap(), runs);
   assert.deepEqual(done.sent, [30]);
-  const inbox = readBinding(dir, 12).inbox;
+  const inbox = readBinding(filesState(dir), 12).inbox;
   assert.equal(inbox.length, 1, "one review-fix turn for all findings");
   assert.equal(inbox[0].kind, "review-fix");
   assert.equal(inbox[0].head, null, "findings are not dropped when the head moves");
   assert.match(inbox[0].text, /2 of 2[\s\S]*1\. \[lease\] src\/a\.mjs:3: two ticks take the lease Suggestion: check the pid/);
-  assert.match(reviewGate(dir, 30, 12), /not addressed the reviewers' findings yet/);
+  assert.match(reviewGate(filesState(dir), 30, 12), /not addressed the reviewers' findings yet/);
   // Sent once only.
   assert.deepEqual((await reviewStep(engine, snap(), runs)).sent, []);
+});
+
+const queueRefusal = (dir, jobs, reasons, selfClearing) => writeJson(path.join(dir, "queue.json"), { v: 1, jobs: jobs.map((j) => ({ key: `reviewer:12:30:-:1:slot-${j.review.slot}`, job: j, at: "2026-12-09T10:00:00Z", reasons, selfClearing })) });
+
+test("reviewers: a slot whose job is queued reads queued, becomes running once its run exists, and a legacy running slot with no run reads queued (#543)", async (t) => {
+  const { dir, engine, snap } = setup(t);
+  const { jobs } = await reviewStep(engine, snap(), []);
+  assert.deepEqual(readReview(filesState(dir), 30).slots.map((s) => s.status), ["queued", "queued"]);
+  assert.match(reviewGate(filesState(dir), 30, 12), /waiting for 2 of 2 reviewers \(queued, queued\)/);
+  assert.equal(reviewSummary(readReview(filesState(dir), 30)).waiting, 2, "a queued slot is open");
+  await reviewStep(engine, snap(), [run(jobs[0], "starting")]);
+  assert.deepEqual(readReview(filesState(dir), 30).slots.map((s) => [s.status, s.run]), [["running", "r-0-1"], ["queued", null]]);
+  // A record written before `queued` existed.
+  const rec = readReview(filesState(dir), 30);
+  rec.slots[1].status = "running";
+  writeJson(path.join(dir, "reviews", "pr-30.json"), rec);
+  await reviewStep(engine, snap(), [run(jobs[0], "starting")]);
+  assert.deepEqual(readReview(filesState(dir), 30).slots.map((s) => s.status), ["running", "queued"]);
+  // A queued reviewer still holds the verifier, and a maintainer approval still skips it.
+  assert.match(startHold(engine, snap(), { role: "verifier", pr: 30 }).why, /reviewer gate/);
+  const approved = pr(H0, { reviewItems: [{ login: "alice", approved: true, commit: H0, at: "2026-12-09T11:00:00Z" }] });
+  await reviewStep(engine, snap(approved), [run(jobs[0], "starting")]);
+  assert.deepEqual(readReview(filesState(dir), 30).slots.map((s) => s.status), ["skipped", "skipped"]);
+});
+
+test("reviewer gate: reviewers held only by a quota pause say why, resume by themselves and carry no approval hint (#543)", async (t) => {
+  const { dir, engine, snap } = setup(t);
+  const { jobs } = await reviewStep(engine, snap(), []);
+  const why = "no reviewer provider available (claude paused (quota: Session 95% >= 90% until 2026-12-12T01:29:59Z, by engine))";
+  queueRefusal(dir, jobs, [why], true);
+  assert.deepEqual(reviewHold(filesState(dir), 30, 12), { why: `reviewer not started: ${why}; resumes by itself`, selfClearing: true });
+  assert.doesNotMatch(reviewGate(filesState(dir), 30, 12), /approval/);
+  assert.match(reviewGate(filesState(dir), 30, 12), /01:29:59Z/);
+  assert.match(startHold(engine, snap(), { role: "verifier", pr: 30 }).why, /reviewer gate: reviewer not started: .*resumes by itself/);
+});
+
+test("reviewer gate: a refusal that does not clear by itself, or a reviewer with no refusal yet, keeps the approval hint (#543)", async (t) => {
+  const { dir, engine, snap } = setup(t);
+  const { jobs } = await reviewStep(engine, snap(), []);
+  queueRefusal(dir, jobs, ["capacity: 4 of 4 reviewer slots busy"], false);
+  assert.deepEqual(reviewHold(filesState(dir), 30, 12), { why: "reviewer not started: capacity: 4 of 4 reviewer slots busy; a maintainer approval of the current head skips them", selfClearing: false });
+  // One slot refused for a pause and the other not refused at all: the second is not held by anything that clears itself.
+  queueRefusal(dir, [jobs[0]], ["no reviewer provider available (claude paused (quota: x))"], true);
+  const mixed = reviewHold(filesState(dir), 30, 12);
+  assert.equal(mixed.selfClearing, false);
+  assert.match(mixed.why, /resumes by itself; a maintainer approval of the current head skips them/);
+  // No refusal recorded: as before, with the slot statuses.
+  writeJson(path.join(dir, "queue.json"), { v: 1, jobs: [] });
+  assert.match(reviewGate(filesState(dir), 30, 12), /^waiting for 2 of 2 reviewers \(queued, queued\); a maintainer approval of the current head skips them$/);
 });
 
 test("reviewers: a failed reviewer is missing at once: a stall; only the maintainer's retry starts it again, once", async (t) => {
@@ -73,9 +124,9 @@ test("reviewers: a failed reviewer is missing at once: a stall; only the maintai
   const out = await reviewStep(engine, snap(), [run(j1, "no_report")]);
   assert.deepEqual(out.jobs, [], "no new reviewer agent by itself");
   assert.deepEqual(out.stalled, [30]);
-  assert.equal(readReview(dir, 30).slots[0].status, "missing");
-  assert.match(readStalls(dir).find((s) => s.kind === "reviewer").reason, /reviewer "lease" did not report \(run .* no_report on /);
-  assert.match(reviewGate(dir, 30, 12), /waiting for 1 of 1 reviewer \(missing\)/);
+  assert.equal(readReview(filesState(dir), 30).slots[0].status, "missing");
+  assert.match(readStalls(filesState(dir)).find((s) => s.kind === "reviewer").reason, /reviewer "lease" did not report \(run .* no_report on /);
+  assert.match(reviewGate(filesState(dir), 30, 12), /waiting for 1 of 1 reviewer \(missing\)/);
   // The stall's decision: a retry (the maintainer's) starts the missing reviewer again, with a cause of its own.
   const opened = openStallDecisions(engine, snap());
   assert.equal(opened.length, 1);
@@ -85,7 +136,7 @@ test("reviewers: a failed reviewer is missing at once: a stall; only the maintai
   assert.throws(() => decide(dir, d.id, "retry", { by: "overseer:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
   decide(dir, d.id, "retry", { by: "alice" });
   assert.deepEqual(applyDecision(engine, readDecision(dir, d.id), { authorized: true }), []);
-  assert.deepEqual(readStalls(dir), []);
+  assert.deepEqual(readStalls(filesState(dir)), []);
   const runs = [run(j1, "no_report")];
   const [j2] = (await reviewStep(engine, snap(), runs)).jobs;
   assert.deepEqual([j2.attempt, j2.cause], [2, "review:pr-30:0:1"]);
@@ -99,18 +150,18 @@ test("reviewers: the maintainer's approval of the current head skips the open re
   const approved = pr(H0, { reviewItems: [{ login: "alice", approved: true, commit: H0, at: "2026-12-09T11:00:00Z" }] });
   const out = await reviewStep(engine, snap(approved), runs);
   assert.deepEqual(out.released, [30]);
-  const rec = readReview(dir, 30);
+  const rec = readReview(filesState(dir), 30);
   assert.deepEqual(rec.slots.map((s) => [s.status, s.by]), [["returned", null], ["skipped", "alice"]]);
   assert.deepEqual(rec.released, { by: "alice", at: "2026-12-09T11:00:00Z", head: H0 });
-  assert.match(readBinding(dir, 12).inbox[0].text, /1 of 2; 1 skipped by alice/, "the findings that came back still go to the implementer");
+  assert.match(readBinding(filesState(dir), 12).inbox[0].text, /1 of 2; 1 skipped by alice/, "the findings that came back still go to the implementer");
 });
 
 test("reviewers: a plan without reviewers opens no gate; a PR with no bound implementer is not followed", async (t) => {
   const { dir, engine, snap } = setup(t, PLAN);
   assert.deepEqual((await reviewStep(engine, snap(), [])).jobs, []);
-  assert.equal(reviewGate(dir, 30, 12), null);
+  assert.equal(reviewGate(filesState(dir), 30, 12), null);
   const other = await reviewStep(engine, { issues: [], prs: [{ ...pr(), number: 31, headRefName: "agent/issue-99" }] }, []);
   assert.deepEqual(other.jobs, []);
-  assert.equal(readReview(dir, 31), null);
+  assert.equal(readReview(filesState(dir), 31), null);
   assert.equal(pickProvider({ ...config, dispatch: { ...config.dispatch, roles: { reviewer: ["claude"] } } }, { i: 0, providers: [] }, "claude"), "claude", "the implementer's provider when it is the only one");
 });

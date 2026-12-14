@@ -2,7 +2,7 @@
 
 Settings for the workflow kit. Every key is documented in [workflow/spec/config.md](../workflow/spec/config.md). For setup steps see [setup.md](setup.md).
 
-The config has two sources. **`.github/apm.example.yml` is committed**: the repository's facts and shared settings, which CI, the board and every clone read. **Your local profile** is yours and lives outside the checkout, under `~/.config/apm/repos/<owner>/<repo>/profiles/` (or `$APM_CONFIG_HOME/repos/…`), shared by every clone and worktree of the repository: only the run policy you choose differently (providers, models, capacity, schedule, quota, notifications, report language, identity), layered over the example. `apm-flow config` prints the result. `apm-flow init` creates the profile `default` and makes it active.
+The config has two sources. **`.github/apm.example.yml` is committed**: the repository's facts and shared settings, which CI, the board and every clone read. **Your local profile** is yours and lives outside the checkout, under `~/.config/apm/repos/<owner>/<repo>/profiles/` (or `$APM_CONFIG_HOME/repos/…`), shared by every clone and worktree of the repository: only the run policy you choose differently (providers, models, capacity, schedule, quota, notifications, report language, identity), layered over the example. `apm-flow config` prints the result. This repository's `verification` has two entries: `client/**` needs before and after screenshots (`npm run screenshots`), and the permission code (`workflow/lib/permissions.mjs`, `policy.mjs`, `rules.mjs`, `providers/**`) needs the diff of the compiled policy, every role and provider, base against tree (`npm run policy-diff -- --ref origin/main --out .apm/tmp/policy`, which writes `policy.diff`). `apm-flow init` creates the profile `default` and makes it active. `apm-flow init --propose` suggests `checks`, a CI workflow and lint presets for the detected stack; `--checks` and `--ci` write them only when you ask.
 
 ```yaml
 # .github/apm.example.yml (committed)
@@ -10,6 +10,10 @@ maintainers: ["@owner"]           # "@owner" is the repository owner
 commands:
   test: npm test
   setup: npm ci
+checks:                           # your own check commands, one plain command each; pre-allowed for the implementer
+verification:                     # paths that need an artifact in the PR body: [{name, paths, artifact, command}]
+  typecheck: npm run typecheck    # a Go repository: go vet ./...
+  lint: npm run lint
 labels:                           # apm-flow init writes the full default list
   - {name: PendingPick, group: state, color: "0E8A16", description: Ready for an agent}
   # ...
@@ -22,6 +26,8 @@ dispatch: {provider: codex, maxImplementers: 3}
 designSkills: {primary: oil-ui, secondary: [oil-motion-effect]}
 ```
 
+**Which copy of the example is read.** In the primary checkout, the engine and the broker read `.github/apm.example.yml` at the default-branch commit the engine last fetched (recorded in `repo-base.json` in the state directory whenever a planner, reviewer or verifier checkout is made), not from the checkout's files, so a checkout that fell behind still runs the current repository config; `apm-flow config explain` shows `origin/main@<sha>:.github/apm.example.yml` as the source. It is refreshed at those starts, not on every tick. A linked worktree, and a primary checkout where nothing is recorded yet, read their own file. `apm-flow config check` validates the file in your working tree. `apm-flow doctor` warns `repo.checkout` when the primary checkout is on the default branch and behind it: run `git merge --ff-only origin/main` there.
+
 **Coming from v1.** `.github/apm.yml` is no longer read. Without an active local profile every command stops and says so. `apm-flow migrate` imports the v1 state once: `.github/apm.yml` becomes your active profile, `PAUSED*`, provider cooldowns, `deferred.txt`, `holds/` and quota overrides become runtime entries, and agents still running in `agents.md` become runs in state `lost`, so the engine routes them; a retry of one whose issue or PR has since closed is dropped, so closed work never starts again. It is a dry run until `--apply`, keeps a backup and never deletes the old files. It refuses when the repository's facts (`maintainers`, `labels`, ...) are only in `.github/apm.yml`: move them into `.github/apm.example.yml` by PR first. Any other invalid value is named, to fix in `.github/apm.yml` before running it again. Retired keys are dropped with a note: `preMerge`, `postMerge`, `dispatch.timeoutMinutes`, `dispatch.cooldownMinutes` and `dispatch` in `schedule.jobs`. A v1 `dispatch` launchd or systemd unit keeps calling the removed command until you remove it; the note gives its name and the commands.
 
 ## Profiles, overrides and the runtime layer
@@ -31,7 +37,9 @@ Exactly one local profile is active, and it is complete on its own (no `extends`
 ```sh
 apm-flow profile ls                         # local profiles (* active) and the repository's templates
 apm-flow profile new claude-only --from repo:claude-only   # copy a template into a local profile
-apm-flow profile use claude-only            # switch in one step
+apm-flow profile use claude-only            # switch in one step; providers it drops are turned off
+apm-flow profile use claude-only --drain    # ... or let them finish their remaining work (no new work)
+apm-flow profile drain codex --yes          # later: let one finish (without --yes it only explains)
 apm-flow profile set claude-only dispatch.maxImplementers 3
 apm-flow profile diff claude-only repo:frugal
 apm-flow override add dispatch.maxImplementers 1 --for 2h --reason "one issue at a time"
@@ -48,7 +56,7 @@ apm-flow runtime ls
 apm-flow permissions ls                     # "always allow" grants, applied under every profile
 ```
 
-Every write is validated before it is written (a repository fact in a profile, or a role on a provider the profile does not allow, is refused with the reason), written atomically under a lock, and recorded in the state directory's `events.jsonl`. A damaged `runtime.json` is never overwritten: writes stop with the reason, commands that only read go on without the runtime entries and warn, and the engine starts nothing until it is fixed; fix the file or move it aside. Details: [workflow/spec/config.md](../workflow/spec/config.md#layers-profiles-and-the-runtime-layer-config-v2).
+Every write is validated before it is written (a repository fact in a profile, or a role on a provider the profile does not allow, is refused with the reason), written atomically under a lock, and recorded in the state directory's event log. A damaged `runtime.json` is never overwritten: writes stop with the reason, commands that only read go on without the runtime entries and warn, and the engine starts nothing until it is fixed; fix the file or move it aside. Details: [workflow/spec/config.md](../workflow/spec/config.md#layers-profiles-and-the-runtime-layer-config-v2).
 
 ## Single Claude subscription
 
@@ -74,7 +82,7 @@ providers:
 
 Under the built-in Claude tiers, S runs on Sonnet with low effort. M and unsized work run on Sonnet with medium effort. The reviewer and verifier also use Sonnet. Check `apm-flow config` for any inherited `dispatch.roles` entries that send work to other providers, and use `apm-flow model <issue|role> --provider claude --json` to check the model and effort.
 
-At 75% in any quota window, that provider stops taking new implementations, including PendingPick work. Existing work can continue under the usual quota rules. `apm-flow admit --role implementer --issue <n>` shows whether a new implementation can start. Automatic Backlog promotion must also meet its own quota threshold. If you omit `startWorkPercent`, or set it to `null`, new work uses the general quota threshold.
+At 75% in any session quota window, that provider stops taking new implementations, including PendingPick work. Weekly windows do not stop work: when one reaches `quota.weeklyAskPercent` (default 98), the board shows a **Weekly quota** decision that pauses the provider until the weekly reset or keeps it running. Existing work can continue under the usual quota rules. `apm-flow admit --role implementer --issue <n>` shows whether a new implementation can start. Automatic Backlog promotion must also meet its own quota threshold. Backlog promotion counts only Ready issues that can start: an issue that is held, deferred, or whose planner asked a question and waits for the maintainer reserves no slot. Each tick result lists those skipped Ready issues with the reason (`readySkipped`), and a maintainer's answer to a planner's question makes the engine plan the issue again once. If you omit `startWorkPercent`, or set it to `null`, new work uses the general quota threshold.
 
 The overseer only answers the engine's decisions, so a small model is enough: set `overseer.provider`, `overseer.model` and `overseer.effort` in the profile for the agent the engine starts, or choose it in your own Paseo session. Haiku with low effort is a starting point.
 
@@ -82,7 +90,7 @@ When resuming an implementation that stopped before opening a PR, `apm-flow admi
 
 ## Other configuration
 
-**Permissions.** `permissions.rules.<role>` adds allow, ask or deny rules for a role, `permissions.askTimeout` (default `5m`) notifies you once about a request nobody has answered, and `permissions.askTimeoutFatal` (default `60m`) ends the stalled run. Put them in your profile or in the repository's `.github/apm.yml`. How the rules are judged: [Headless permissions](headless-permissions.md).
+**Permissions.** `permissions.rules.<role>` adds allow, ask or deny rules for a role, `permissions.readable` lists extra directories every role may read ([headless-permissions.md](headless-permissions.md)), `permissions.askTimeout` (default `5m`) notifies you once about a request nobody has answered, and `permissions.askTimeoutFatal` (default `60m`) notifies you a second time (the run keeps waiting). Put them in your profile or in the repository's `.github/apm.yml`. How the rules are judged: [Headless permissions](headless-permissions.md).
 
 **Repository discovery (`apm-flow repos`).** `apm-flow init` and `apm-flow setup` record the repository's slug, canonical primary checkout path and last-seen timestamp in `${APM_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}/apm}/repositories.json` (storing no secrets), and repo-scoped CLI commands refresh the entry on use. Linked worktrees normalize to their primary checkout path. Run `apm-flow repos [list] [--json] [--scan <dir>]...` from any directory to enumerate every APM repository on the machine: it combines the registry with an optional read-only scan of one or more root directories (repeat `--scan <dir>` for multiple roots) for checkouts containing `.github/apm.example.yml` or `.github/apm.yml`, de-duplicated by slug (registry wins over scan). Missing, moved, non-git, or unconfigured checkouts are reported as skipped rather than failing the command, and discovered repositories are never modified.
 
@@ -125,7 +133,6 @@ providers:
 | Antigravity CLI (`agy`) | `agy -p --settings <rules>` | `agy -p --mode plan --settings <rules>` | `~/.gemini/config/skills` | installed as a skill |
 | Codex (`codex`) | `codex exec` | `codex exec review` | `~/.agents/skills` | `~/.codex/agents/apm-verifier.toml` |
 | OpenCode (`opencode`) | `opencode run` | `opencode run --agent plan` | `~/.config/opencode/skills` | installed as a skill |
-| Gemini CLI (`gemini`) | `gemini -p --approval-mode auto_edit` | `gemini -p --approval-mode plan` | `~/.gemini/skills` | installed as a skill |
 | Muse (`muse`) | `muse exec --disable-approval --trust-workspace` | `muse exec` read-only prompt | `~/.agents/skills` | installed as a skill |
 | other | `providers.<name>.command` | `providers.<name>.review` | `providers.<name>.skillsDir` | installed as a skill |
 
@@ -139,4 +146,4 @@ providers:
     agentsDir: {user: ~/.acme/agents, project: .acme/agents, format: md}
 ```
 
-**Quota from Paseo, fallback and recovery.** Usage comes from Paseo (`paseo usage ls`); APM starts no provider CLI to read it. Every tick the engine caches it in `usage.json`; with the guard on, a provider (or pool, by its `quotaGroup`) whose window reaches its `pausePercent` gets a provider pause until the window resets, and admission falls back down the role's ordered list (`dispatch.roles.<role>`, else `dispatch.providers`, else `[dispatch.provider]`), switching model, effort and permissions with it and never launching an unlisted provider. Once usage is under the threshold the engine lifts its own pause; a pause you wrote (`apm-flow pause --provider <p>`) stays until you lift it (`apm-flow resume --provider <p>`). Usage Paseo cannot read (CodeBuddy, OpenCode, Gemini CLI, Muse), or a report older than an hour, counts as unknown: the provider stays available and `apm-flow doctor` warns. No GitHub comment is posted about quota; `apm-flow quota`, `apm-flow status` and `apm-flow overseer start` show it. `apm-flow admit --force` ignores quota for one start, never a pause.
+**Quota from Paseo, fallback and recovery.** Usage comes from Paseo (`paseo usage ls`); APM starts no provider CLI to read it. Every tick the engine caches it in `usage.json`; with the guard on, a provider (or pool, by its `quotaGroup`) whose window reaches its `pausePercent` gets a provider pause until the window resets, and admission falls back down the role's ordered list (`dispatch.roles.<role>`, else `dispatch.providers`, else `[dispatch.provider]`), switching model, effort and permissions with it and never launching an unlisted provider. Once usage is under the threshold the engine lifts its own pause; a pause you wrote (`apm-flow pause --provider <p>`) stays until you lift it (`apm-flow resume --provider <p>`). Usage Paseo cannot read (CodeBuddy, OpenCode, Muse), or a report older than an hour, counts as unknown: the provider stays available and `apm-flow doctor` warns. No GitHub comment is posted about quota; `apm-flow quota`, `apm-flow status` and `apm-flow overseer start` show it. `apm-flow admit --force` ignores quota for one start, never a pause.

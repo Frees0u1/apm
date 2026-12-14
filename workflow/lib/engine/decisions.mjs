@@ -1,25 +1,29 @@
-// Decision requests, decisions/ (docs/architecture-v3 section 10). Two kinds only:
+// Decision requests, decisions/ (docs/architecture-v3 section 10). Four kinds:
+//   ask                  an implementer's or planner's needs-user report (maintainer-only): the report's options, else
+//                        Reply / Give up; the answer is posted, lifts the engine's Blocked and wakes the worker (asks.mjs)
 //   implementer-handoff  move an issue's implementer to another model (maintainer-only; the overseer may recommend)
 //   stalled              a recorded stall (stalls.json): retry or hold (the overseer or the maintainer answers)
+//   quota                a provider's weekly window at quota.weeklyAskPercent: pause it until the reset, or continue
+//                        (maintainer-only; quota.mjs weeklyQuotaAsks)
 // At most one decision is open per target (issue or PR) and kind: a newer request supersedes the older one, which is
 // closed with status `superseded` and `supersededBy`. A request states its facts (original model, proposed model,
 // quota now) and what each option does; it is answered with `apm-flow decide <id> <option> [--note ...]`, and the
 // overseer may store a recommendation on it (`apm-flow decide recommend <id> <option> --why ...`). The engine applies
 // the answer (tick.mjs route); it never guesses.
-import fs from "node:fs";
-import path from "node:path";
-import { appendEvent, DECISIONS, fileKey, locked, readJson, readRecords, writeJson } from "./store.mjs";
+import { ignore } from "../../../shared/ignore.mjs";
+import { checkedSubscription, parseOn } from "./subscription.mjs";
+import { stateOf } from "./state/index.mjs";
 
-export const DECISION_KINDS = ["implementer-handoff", "stalled"];
-const MUTEX = "decisions.lock";
+export const DECISION_KINDS = ["implementer-handoff", "stalled", "ask", "quota"];
 const OPTION = /^[A-Za-z][\w-]{0,31}$/;
-const fileOf = (dir, id) => path.join(dir, DECISIONS, `${fileKey(id)}.json`);
 const err = (message, code) => Object.assign(new Error(message), { code });
 
-export const allDecisions = (dir) => readRecords(dir, DECISIONS).sort((a, b) => a.seq - b.seq);
-export const openDecisions = (dir) => allDecisions(dir).filter((d) => d.status === "open");
-export const answeredDecisions = (dir) => allDecisions(dir).filter((d) => d.status === "answered");
-export const readDecision = (dir, id) => readJson(fileOf(dir, id), null);
+// The first argument of each function is the engine state (or a directory, through the temporary stateOf seam). Every
+// write runs under the decisions lock and logs its event inside it.
+export const allDecisions = (st) => stateOf(st).decisions.all();
+export const openDecisions = (st) => stateOf(st).decisions.open();
+export const answeredDecisions = (st) => allDecisions(st).filter((d) => d.status === "answered");
+export const readDecision = (st, id) => stateOf(st).decisions.get(id);
 
 // The target a decision is about (the caller may name it): its issue, else its PR.
 export const targetOf = (ref) => (ref?.issue ? `issue-${ref.issue}` : ref?.pr ? `pr-${ref.pr}` : "repo");
@@ -29,7 +33,7 @@ const where = (ref) => (ref?.issue ? `#${ref.issue}${ref.pr ? ` (PR #${ref.pr})`
 // maintainerOnly?, run?, context? }. `key` names the situation: while a request with the same key is open it is
 // returned as it is; an open one of the same kind and target with another key is superseded by the new one.
 // Returns { created, decision, superseded }.
-export function requestDecision(dir, req, now = Date.now()) {
+export function requestDecision(st, req, now = Date.now()) {
   if (!DECISION_KINDS.includes(req.kind)) throw new Error(`a decision kind is one of ${DECISION_KINDS.join(", ")}`);
   if (!req.key) throw new Error("a decision request needs a key");
   if (!String(req.question || "").trim()) throw new Error("a decision request needs a question");
@@ -41,46 +45,55 @@ export function requestDecision(dir, req, now = Date.now()) {
   }
   if (new Set(options.map((o) => o.id.toLowerCase())).size !== options.length) throw new Error("option ids must differ");
   const target = req.target ?? targetOf(req.ref);
-  return locked(dir, MUTEX, () => {
-    const all = allDecisions(dir);
+  const state = stateOf(st);
+  return state.lock("decisions", () => {
+    const all = state.decisions.all();
     const same = all.find((d) => d.status === "open" && d.key === req.key);
     if (same) return { created: false, decision: same, superseded: null };
     const seq = all.reduce((m, d) => Math.max(m, d.seq || 0), 0) + 1;
     const id = `d-${seq}`;
     const at = new Date(now).toISOString();
     const older = all.filter((d) => d.status === "open" && d.kind === req.kind && d.target === target);
-    for (const d of older) writeJson(fileOf(dir, d.id), { ...d, status: "superseded", supersededBy: id, closedAt: at });
+    for (const d of older) state.decisions.put({ ...d, status: "superseded", supersededBy: id, closedAt: at });
     const decision = {
       id, seq, kind: req.kind, key: req.key, target, question: req.question.trim(),
-      facts: { original: req.facts?.original ?? null, proposed: req.facts?.proposed ?? null, quota: req.facts?.quota ?? null },
-      options: options.map((o) => ({ id: o.id, label: o.label, effect: o.effect, ...(o.maintainerOnly ? { maintainerOnly: true } : {}) })),
+      facts: { original: req.facts?.original ?? null, proposed: req.facts?.proposed ?? null, quota: req.facts?.quota ?? null, ...(req.facts?.failure ? { failure: req.facts.failure } : {}) },
+      options: options.map((o) => ({ id: o.id, label: o.label, effect: o.effect, ...(o.maintainerOnly ? { maintainerOnly: true } : {}), ...(o.subscribable ? { subscribable: true } : {}), ...(o.needsNote ? { needsNote: true } : {}), ...(o.subscribe ? { subscribe: o.subscribe } : {}) })),
       ref: req.ref ?? null, run: req.run ?? null,
       ...(req.maintainerOnly ? { maintainerOnly: true } : {}),
       ...(req.context ? { context: req.context } : {}),
       notifyOverseer: req.notifyOverseer !== false,
       status: "open", at, answer: null, recommendation: null,
     };
-    fs.mkdirSync(path.join(dir, DECISIONS), { recursive: true });
-    writeJson(fileOf(dir, id), decision);
-    appendEvent(dir, { kind: "decision", id, decisionKind: req.kind, key: req.key, target, run: decision.run, ...(older.length ? { supersedes: older.map((d) => d.id) } : {}) }, now);
+    state.decisions.put(decision);
+    state.events.append({ kind: "decision", id, decisionKind: req.kind, key: req.key, target, run: decision.run, ...(older.length ? { supersedes: older.map((d) => d.id) } : {}) }, now);
     return { created: true, decision, superseded: older.map((d) => d.id) };
   });
 }
+
+// facts.failure: { summary, error, run, report }, each part optional: what a failed run left behind.
+export const failureText = (f) => [
+  f.summary ? `report "${f.summary}"` : null,
+  f.error ? `last error "${f.error}"` : null,
+  f.run ? `run ${f.run} (apm-flow engine run ${f.run})` : null,
+  f.report ? `report comment ${f.report}` : null,
+].filter(Boolean).join("; ");
 
 // The brief the engine sends the overseer (and `apm-flow decide list` prints): what happened, the facts, each option
 // with its effect, the overseer's recommendation, and the command.
 export function describeDecision(d) {
   const f = d.facts || {};
-  const facts = [
+  const facts = d.kind === "ask" ? "" : ` Facts: ${[
     `original model ${f.original ?? "-"}`,
     `proposed model ${f.proposed ?? "-"}`,
     `quota now: ${f.quota ?? "unknown"}`,
-  ].join("; ");
+  ].join("; ")}.`;
+  const failure = f.failure ? ` What failed: ${failureText(f.failure)}.` : "";
   const options = d.options.map((o) => `${o.id} (${o.label}${o.maintainerOnly && !d.maintainerOnly ? ", maintainer only" : ""}): ${o.effect}`).join(" | ");
   const rec = d.recommendation ? ` The overseer recommends ${d.recommendation.option}: ${d.recommendation.why}.` : "";
   const who = d.maintainerOnly ? " Maintainer only; the overseer may recommend with `apm-flow decide recommend " + d.id + " <option> --why <text>`."
     : d.options.some((o) => o.maintainerOnly) ? " Options marked maintainer only are the maintainer's; the overseer may recommend one with `apm-flow decide recommend " + d.id + " <option> --why <text>`." : "";
-  return `Decision ${d.id} (${d.kind}, ${where(d.ref)}): ${d.question} Facts: ${facts}. Options: ${options}.${rec}${who} Answer with \`apm-flow decide ${d.id} <${d.options.map((o) => o.id).join("|")}> [--note ...]\`.`;
+  return `Decision ${d.id} (${d.kind}, ${where(d.ref)}): ${d.question}${facts}${failure} Options: ${options}.${rec}${who} Answer with \`apm-flow decide ${d.id} <${d.options.map((o) => o.id).join("|")}> [--note ...]\`.`;
 }
 
 const optionOf = (d, option) => {
@@ -88,8 +101,8 @@ const optionOf = (d, option) => {
   if (!o) throw err(`decision ${d.id} offers ${d.options.map((x) => x.id).join(", ")}, not ${option}`, "BAD_OPTION");
   return o;
 };
-const openOne = (dir, id) => {
-  const d = readDecision(dir, id);
+const openOne = (state, id) => {
+  const d = state.decisions.get(id);
   if (!d) throw err(`no decision ${id}`, "NO_DECISION");
   if (d.status !== "open") throw err(`decision ${id} is already ${d.status}${d.supersededBy ? ` by ${d.supersededBy}` : ` (${d.answer?.option ?? "-"})`}`, "ANSWERED");
   return d;
@@ -97,71 +110,146 @@ const openOne = (dir, id) => {
 
 // Answers an open decision. Option ids match case-insensitively. Throws on an unknown id, a closed decision, an option
 // it does not offer, or an agent answering a maintainer-only decision.
-export function decide(dir, id, option, { note = null, by = null, fromAgent = false, now = Date.now() } = {}) {
-  return locked(dir, MUTEX, () => {
-    const d = openOne(dir, id);
+// `on` ({ signal, target }, subscription.mjs) makes a `subscribable` option wait for that signal: the engine carries the
+// option out when it holds. The release retries the work, so an agent may not set it while the decision's `retry`
+// option is the maintainer's.
+export function decide(st, id, option, { note = null, by = null, fromAgent = false, on = null, overseerMode = "on", now = Date.now() } = {}) {
+  const state = stateOf(st);
+  return state.lock("decisions", () => {
+    if (fromAgent && overseerMode !== "on") throw err(`the overseer is ${overseerMode === "off" ? "off" : "recommend-only"} (overseer.mode): only the maintainer answers decisions`, "OVERSEER_OFF");
+    const d = openOne(state, id);
     if (d.maintainerOnly && fromAgent) throw err(`decision ${id} is maintainer-only and cannot be answered by an agent; recommend an option instead`, "MAINTAINER_ONLY");
     const o = optionOf(d, option);
     if (o.maintainerOnly && fromAgent) throw err(`option ${o.id} of decision ${id} is the maintainer's (it starts a new agent or gives the work up); recommend it instead`, "MAINTAINER_ONLY");
-    const next = { ...d, status: "answered", answer: { option: o.id, note: note || null, by, ...(fromAgent ? { fromAgent: true } : {}), at: new Date(now).toISOString(), applied: null } };
-    writeJson(fileOf(dir, id), next);
-    appendEvent(dir, { kind: "decision.answer", id, option: o.id, by, ...(note ? { note } : {}) }, now);
+    if (o.needsNote && !String(note || "").trim()) throw err(`option ${o.id} of decision ${id} needs the answer in --note`, "NOTE_REQUIRED");
+    let sub = null;
+    if (on) {
+      if (!o.subscribable) throw err(`option ${o.id} of decision ${id} cannot wait for a signal (--on)`, "BAD_ON");
+      try {
+        sub = typeof on === "string" ? parseOn(on) : checkedSubscription(on);
+      } catch (e) {
+        throw err(e.message, "BAD_ON");
+      }
+      if (fromAgent && d.options.some((x) => x.id === "retry" && x.maintainerOnly)) throw err(`decision ${id}: --on releases the hold into a retry that starts a new agent, which is the maintainer's; recommend instead`, "MAINTAINER_ONLY");
+    }
+    const next = { ...d, status: "answered", answer: { option: o.id, note: note || null, by, ...(fromAgent ? { fromAgent: true } : {}), ...(sub ? { on: { signal: sub.signal, target: sub.target } } : {}), at: new Date(now).toISOString(), applied: null } };
+    state.decisions.put(next);
+    state.events.append({ kind: "decision.answer", id, option: o.id, by, ...(note ? { note } : {}) }, now);
     return next;
   });
 }
 
 // Stores the overseer's recommendation on an open decision (any kind; a later one replaces it). It answers nothing:
 // a maintainer-only decision still waits for the maintainer, who can confirm it with one click.
-export function recommend(dir, id, option, { why, by = null, now = Date.now() } = {}) {
+export function recommend(st, id, option, { why, by = null, overseerMode = "on", now = Date.now() } = {}) {
+  if (overseerMode === "off") throw err("the overseer is off (overseer.mode): it recommends nothing", "OVERSEER_OFF");
   if (!String(why || "").trim()) throw err("a recommendation needs --why", "NO_WHY");
-  return locked(dir, MUTEX, () => {
-    const d = openOne(dir, id);
+  const state = stateOf(st);
+  return state.lock("decisions", () => {
+    const d = openOne(state, id);
     const o = optionOf(d, option);
     const next = { ...d, recommendation: { option: o.id, why: String(why).trim(), by, at: new Date(now).toISOString() } };
-    writeJson(fileOf(dir, id), next);
-    appendEvent(dir, { kind: "decision.recommend", id, option: o.id, by }, now);
+    state.decisions.put(next);
+    state.events.append({ kind: "decision.recommend", id, option: o.id, by }, now);
+    return next;
+  });
+}
+
+// The overseer's switch (config overseer.mode): "on" (default), "recommend" or "off".
+export const overseerModeOf = (config) => config?.overseer?.mode ?? "on";
+
+// The mode from a config reader that may throw (no config in the checkout): the switch then reads as on.
+export function configuredOverseerMode(read) {
+  try {
+    return overseerModeOf(read());
+  } catch (e) {
+    ignore("no config: the overseer switch reads as on", e);
+    return "on";
+  }
+}
+
+// What status and the panel show: with the overseer off every open decision is the maintainer's (display only, never stored).
+export const showDecisions = (decisions, mode) => (mode === "off" ? decisions.map((d) => ({ ...d, maintainerOnly: true })) : decisions);
+
+// Puts an answered decision back to open and keeps the voided answer (an agent's answer the overseer switch refuses).
+export function reopenDecision(st, id, reason, now = Date.now()) {
+  const state = stateOf(st);
+  return state.lock("decisions", () => {
+    const d = state.decisions.get(id);
+    if (!d || d.status !== "answered") return null;
+    // briefed is dropped too, so the next brief carries the decision to the overseer again.
+    const { answer, briefed: _briefed, ...rest } = d;
+    const next = { ...rest, status: "open", answer: null, voided: { answer, reason, at: new Date(now).toISOString() } };
+    state.decisions.put(next);
+    state.events.append({ kind: "decision.reopened", id, option: answer?.option ?? null, reason }, now);
     return next;
   });
 }
 
 // Marks an answer as applied by the engine (so it is applied once).
-export function markApplied(dir, id, what, now = Date.now()) {
-  return locked(dir, MUTEX, () => {
-    const d = readDecision(dir, id);
+export function markApplied(st, id, what, now = Date.now()) {
+  const state = stateOf(st);
+  return state.lock("decisions", () => {
+    const d = state.decisions.get(id);
     if (!d?.answer) return null;
     const next = { ...d, status: "applied", answer: { ...d.answer, applied: { what, at: new Date(now).toISOString() } } };
-    writeJson(fileOf(dir, id), next);
-    appendEvent(dir, { kind: "decision.applied", id, what }, now);
+    state.decisions.put(next);
+    state.events.append({ kind: "decision.applied", id, what }, now);
     return next;
+  });
+}
+
+// Records that one sub-step of applying an answer is done (answer.steps), so an answer carried out over several ticks
+// (a comment, a label, a wake-up: engine/asks.mjs) never repeats a step already done. Returns the steps done.
+export function markStep(st, id, step, now = Date.now()) {
+  const state = stateOf(st);
+  return state.lock("decisions", () => {
+    const d = state.decisions.get(id);
+    if (!d?.answer) return [];
+    const steps = [...new Set([...(d.answer.steps ?? []), step])];
+    state.decisions.put({ ...d, answer: { ...d.answer, steps } });
+    state.events.append({ kind: "decision.step", id, step }, now);
+    return steps;
+  });
+}
+
+// Records on a decision's context that the engine lifted the Blocked it had set for it, so it never lifts twice.
+export function markLifted(st, id) {
+  const state = stateOf(st);
+  return state.lock("decisions", () => {
+    const d = state.decisions.get(id);
+    if (d) state.decisions.put({ ...d, context: { ...d.context, lifted: true } });
   });
 }
 
 // Closes the open decisions `pick` selects without an answer (their situation is gone: a stall lifted, the work
 // closed). Returns the ids closed.
-export function dismissDecisions(dir, pick, reason, now = Date.now()) {
-  return locked(dir, MUTEX, () => {
+export function dismissDecisions(st, pick, reason, now = Date.now()) {
+  const state = stateOf(st);
+  return state.lock("decisions", () => {
     const ids = [];
-    for (const d of allDecisions(dir).filter((x) => x.status === "open" && pick(x))) {
-      writeJson(fileOf(dir, d.id), { ...d, status: "dismissed", dismissed: { reason, at: new Date(now).toISOString() } });
+    for (const d of state.decisions.open().filter(pick)) {
+      state.decisions.put({ ...d, status: "dismissed", dismissed: { reason, at: new Date(now).toISOString() } });
       ids.push(d.id);
     }
-    if (ids.length) appendEvent(dir, { kind: "decision.dismissed", ids, reason }, now);
+    if (ids.length) state.events.append({ kind: "decision.dismissed", ids, reason }, now);
     return ids;
   });
 }
 
 // Records that the open decisions `ids` were sent to the overseer agent `agentId` (engine/overseer.mjs), so each brief
 // goes out once per agent. Returns the ids marked.
-export function markBriefed(dir, ids, agentId, now = Date.now()) {
-  return locked(dir, MUTEX, () => {
+export function markBriefed(st, ids, agentId, now = Date.now()) {
+  const state = stateOf(st);
+  return state.lock("decisions", () => {
     const done = [];
     for (const id of ids) {
-      const d = readDecision(dir, id);
+      const d = state.decisions.get(id);
       if (!d || d.status !== "open") continue;
-      writeJson(fileOf(dir, id), { ...d, briefed: { agentId, at: new Date(now).toISOString() } });
+      state.decisions.put({ ...d, briefed: { agentId, at: new Date(now).toISOString() } });
       done.push(id);
     }
-    if (done.length) appendEvent(dir, { kind: "decision.briefed", ids: done, agentId }, now);
+    if (done.length) state.events.append({ kind: "decision.briefed", ids: done, agentId }, now);
     return done;
   });
 }

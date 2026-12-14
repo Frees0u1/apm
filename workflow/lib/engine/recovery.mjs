@@ -1,17 +1,19 @@
 // Recovery state is separate from a worker's report: infrastructure must never publish a verdict or Blocked label.
 import { createHash } from "node:crypto";
-import path from "node:path";
+import { ignore } from "../../../shared/ignore.mjs";
 import { execFileSync } from "node:child_process";
 import { parseTarget } from "../providers.mjs";
+import { BYPASS_MODES, providerFor } from "../providers/index.mjs";
 import { admit, gatherAdmitContext } from "./admit.mjs";
+import { heldRun } from "./delivery.mjs";
 import { requeueStoppedRuns, stoppedSnapshot } from "./control.mjs";
 import { readUsage, usageProviderStatus } from "./quota.mjs";
 import { hasHandle, isActive, listRuns, ownsTarget, transition, updateRun } from "./runs.mjs";
 import { requeueTurn } from "./implementers.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
-import { appendEvent, locked, readJson, writeJson } from "./store.mjs";
+import { readQueue, samePath } from "./store.mjs";
+import { engineState, stateOf } from "./state/index.mjs";
 
-const AGY_LIMIT = /(?:Individual|Third-party) quota reached\. Please (?:switch to Gemini models or )?upgrade your subscription to increase your limits\.(?: Resets in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?\.)?/i;
 const EXPLICIT_QUOTA = [
   /\b(?:insufficient_quota|exceeded_current_quota_error|billing_hard_limit_reached)\b/i,
   /\bRESOURCE_EXHAUSTED\b[\s\S]{0,500}\bquota\b/i,
@@ -22,16 +24,16 @@ const EXPLICIT_QUOTA = [
   /额度已用尽/,
 ];
 const ASSISTANT_QUOTA_BANNERS = [
-  /^(?:⚠\s*)?(?:Individual|Third-party) quota reached\. Please (?:switch to Gemini models or )?upgrade your subscription to increase your limits\./im,
-  /^(?:⚠\s*)?You(?:'|’)ve hit your (?:\d+[- ]hour |session |weekly |monthly |daily |opus |sonnet )?(?:quota|limit|usage limit)\b/im,
-  /^(?:⚠\s*)?(?:You have reached your|Usage limit reached|Spend limit reached|You(?:'|’)ve reached your usage limit)\b/im,
-  /^(?:⚠\s*)?(?:额度已用尽|Quota exceeded|Insufficient quota|Billing hard limit reached)\b/im,
+  /^(?:⚠\s*)?(?:Individual|Third-party) quota reached\. Please (?:switch to Gemini models or )?upgrade your subscription to increase your limits\./i,
+  /^(?:⚠\s*)?You(?:'|’)ve hit your (?:\d+[- ]hour |session |weekly |monthly |daily |opus |sonnet )?(?:quota|limit|usage limit)\b/i,
+  /^(?:⚠\s*)?(?:You have reached your|Usage limit reached|Spend limit reached|You(?:'|’)ve reached your usage limit)\b/i,
+  /^(?:⚠\s*)?(?:额度已用尽|Quota exceeded|Insufficient quota|Billing hard limit reached)\b/i,
 ];
+// The generic openings (`Quota exceeded`, `You have reached your`) are ordinary prose as a last line of a long turn: only these two count there.
+const SPECIFIC_BANNERS = ASSISTANT_QUOTA_BANNERS.slice(0, 2);
 const MINUTE = 60_000;
-// Modes the engine never switches an agent into.
-const BYPASS = ["full-access", "bypassPermissions", "danger-full-access", "allowAll"];
 const MAX_RESET_MS = 24 * 60 * MINUTE;
-const FILE = "quota-rejections.json";
+const FILE = "quota-rejections";
 
 // A report's one-line summary may quote a provider banner, but it may also quote a test that mentions quota. Only an
 // anchored banner (the shape a provider shows) counts, never the broad EXPLICIT_QUOTA phrases anywhere in prose.
@@ -52,9 +54,10 @@ export function quotaRejection(target, signal, at, now, failures = 0) {
     structuredCategory ||
     /\b(?:insufficient_quota|exceeded_current_quota_error|billing_hard_limit_reached)\b/i.test(String(signal?.code ?? ""));
   const diagnostic = `${raw}\n${typeof details === "string" ? details : JSON.stringify(details ?? {})}`;
-  const agy = provider === "agy" ? AGY_LIMIT.exec(diagnostic) : null;
+  const quota = providerFor(provider)?.quota;
+  const agy = quota ? quota.banner.exec(diagnostic) : null;
   if (!structuredQuota && !agy && !EXPLICIT_QUOTA.some((pattern) => pattern.test(diagnostic))) return null;
-  const pool = agy?.[0].startsWith("Individual") ? "agy:gemini" : agy?.[0].startsWith("Third-party") ? "agy:claude-gpt" : target || provider;
+  const pool = (agy && quota.pool(agy[0])) || target || provider;
   const duration = (+agy?.[1] || 0) * 60 * MINUTE + (+agy?.[2] || 0) * MINUTE + (+agy?.[3] || 0) * 1_000;
   const observed = typeof at === "number" ? at : Date.parse(at);
   const reset = duration && duration <= MAX_RESET_MS && Number.isFinite(observed) ? observed + duration : 0;
@@ -77,38 +80,40 @@ export function assistantQuotaRejection(target, turn, run, now = Date.now()) {
     .replace(/^\s*>.*$/gm, "")
     .trim();
   if (!stripped) return null;
+  // A provider prints its banner as the whole short message or the end of the turn: it starts the final paragraph or is the final line.
   const lastPara = stripped.split(/\n{2,}/).at(-1)?.trim() ?? "";
-  const candidate = stripped.length <= 600 ? stripped : (lastPara.length <= 600 ? lastPara : "");
+  const lastLine = stripped.split("\n").at(-1)?.trim() ?? "";
+  const candidate = [[stripped, ASSISTANT_QUOTA_BANNERS], [lastPara, ASSISTANT_QUOTA_BANNERS], [lastLine, SPECIFIC_BANNERS]]
+    .find(([c, patterns]) => c && c.length <= 600 && patterns.some((pattern) => pattern.test(c)))?.[0];
   if (!candidate) return null;
   if (/^(?:diff --git|@@\s|\+\+\+\s|---\s|(?:const|let|var|function|import|export|class)\s|(?:assert|expect|test|it)\()/m.test(candidate)) return null;
-  if (!ASSISTANT_QUOTA_BANNERS.some((pattern) => pattern.test(candidate))) return null;
   return quotaRejection(target, candidate, turn.at ?? now, now, run?.quotaRecoveries ?? 0);
 }
 
-export function recordQuotaRejection(dir, rejection, now) {
-  locked(dir, "quota-rejections.lock", () => {
-    const file = path.join(dir, FILE);
-    const rejections = readJson(file, {});
+// `where` is the engine's state object, or the state directory (callers outside the state interface still pass it).
+export function recordQuotaRejection(where, rejection, now) {
+  const state = stateOf(where);
+  state.doc(FILE).update((cur) => {
+    const rejections = cur ?? {};
     const current = rejections[rejection.pool];
-    if (!current || current.retryAt < rejection.retryAt) {
-      rejections[rejection.pool] = { retryAt: rejection.retryAt, observedAt: new Date(now).toISOString(), resetsAt: rejection.resetsAt ?? null, detail: rejection.detail ?? null, failures: rejection.failures ?? 1 };
-      writeJson(file, rejections);
-      appendEvent(dir, { kind: "quota.rejected", pool: rejection.pool, retryAt: new Date(rejection.retryAt).toISOString() }, now);
-    }
+    if (current && current.retryAt >= rejection.retryAt) return undefined;
+    state.events.append({ kind: "quota.rejected", pool: rejection.pool, retryAt: new Date(rejection.retryAt).toISOString() }, now);
+    return { ...rejections, [rejection.pool]: { retryAt: rejection.retryAt, observedAt: new Date(now).toISOString(), resetsAt: rejection.resetsAt ?? null, detail: rejection.detail ?? null, failures: rejection.failures ?? 1 } };
   });
 }
 
-export function clearQuotaRejection(dir, pool, now = Date.now()) {
+export function clearQuotaRejection(where, pool, now = Date.now()) {
   if (!pool) return false;
-  return locked(dir, "quota-rejections.lock", () => {
-    const file = path.join(dir, FILE);
-    const rejections = readJson(file, {});
-    if (!rejections[pool]) return false;
-    delete rejections[pool];
-    writeJson(file, rejections);
-    appendEvent(dir, { kind: "quota.cleared", pool }, now);
-    return true;
+  const state = stateOf(where);
+  let cleared = false;
+  state.doc(FILE).update((cur) => {
+    if (!cur?.[pool]) return undefined;
+    const { [pool]: _gone, ...rest } = cur;
+    state.events.append({ kind: "quota.cleared", pool }, now);
+    cleared = true;
+    return rest;
   });
+  return cleared;
 }
 
 // The quota recovery probe: one resumed run per provider proves the quota is usable before the rest go. A probe that
@@ -118,30 +123,31 @@ export const PROBE_TIMEOUT_MINUTES = 20;
 export function expireQuotaProbes(engine, now = engine.now()) {
   const timeout = engine.probeTimeoutMs ?? PROBE_TIMEOUT_MINUTES * 60_000;
   const out = [];
-  for (const run of listRuns(engine.dir)) {
+  for (const run of listRuns(engineState(engine))) {
     if (!run.quotaProbe || (!isActive(run) && run.state !== "ended")) continue;
     const since = Date.parse(run.times?.started ?? run.delivery?.dispatchedAt ?? run.times?.updated ?? "");
     if (!Number.isFinite(since) || now - since < timeout) continue;
-    updateRun(engine.dir, run.run, { quotaProbe: null }, now);
-    appendEvent(engine.dir, { kind: "run.quota_probe_expired", run: run.run, pool: run.quotaProbe }, now);
+    updateRun(engineState(engine), run.run, { quotaProbe: null }, now);
+    engineState(engine).events.append({ kind: "run.quota_probe_expired", run: run.run, pool: run.quotaProbe }, now);
     out.push({ run: run.run, pool: run.quotaProbe });
   }
   return out;
 }
 
 export function recoveryProviderStatus(engine, now = engine.now?.() ?? Date.now()) {
-  const usageData = readUsage(engine.dir);
+  const usageData = readUsage(engineState(engine));
   const usage = engine.providerStatus ?? usageProviderStatus(engine.config, usageData, now);
-  const rejections = readJson(path.join(engine.dir, FILE), {});
-  const probes = listRuns(engine.dir).filter((run) =>
+  const rejections = engineState(engine).doc(FILE).get({});
+  const probes = listRuns(engineState(engine)).filter((run) =>
     ((isActive(run) || run.state === "ended") && run.quotaProbe) ||
     (run.state === "suspended" && run.suspension?.intent),
   );
   return (target, opts) => {
     const provider = parseTarget(target).provider;
-    const names = provider === "agy" && target === "agy"
-      ? Object.keys(rejections).filter((name) => parseTarget(name).provider === "agy")
-      : [target, ...(provider === "agy" ? ["agy"] : [])];
+    const pooled = providerFor(provider)?.quota?.pooled;
+    const names = pooled && target === provider
+      ? Object.keys(rejections).filter((name) => parseTarget(name).provider === provider)
+      : [target, ...(pooled ? [provider] : [])];
     const poolEntry = [...new Set(names)].map((name) => ({ name, entry: rejections[name] })).filter((x) => x.entry?.retryAt > now).sort((a, b) => a.entry.retryAt - b.entry.retryAt)[0] ?? null;
     if (poolEntry?.entry?.retryAt > now) {
       // Fresh means a usage report arrived after the rejection was observed. The report's own write time is
@@ -180,7 +186,8 @@ export async function readyToSend(backend, handle, view, expectedSession = null)
   const current = view.status === "error" && backend.reload ? await backend.reload(handle) : view;
   // A provider quota rejection can leave the agent marked `error` even though its conversation is intact.
   // Preserve Resume as a user-authorized attempt; only a missing/replaced/archived session proves it is unusable.
-  if (!current || current.archived || current.status === "closed" ||
+  // `closed` is Paseo's resting state for an agent that is not running: a message wakes it with its conversation.
+  if (!current || current.archived ||
       current.pendingPermissions || current.activeTurn || current.status === "running" || current.status === "initializing") return false;
   const original = expectedSession ?? view.sessionKey;
   // A status that omits the persisted session id is unknown, not changed: the conversation may still be the original.
@@ -211,7 +218,7 @@ export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.no
   // Without a snapshot the still-open check cannot run: reviving a run whose issue or PR has since closed would
   // resume work on closed work, so a failed snapshot means no reconciliation this tick.
   if (!snap) return [];
-  const all = listRuns(engine.dir);
+  const all = listRuns(engineState(engine));
   // A run is looked at once, and only while it could still be inside a quota window (a provider reset is at most a day).
   const HISTORY_MS = 24 * 60 * 60_000;
   const endedAt = (r) => Date.parse(r.times?.ended ?? r.times?.updated ?? "");
@@ -222,9 +229,7 @@ export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.no
       (r.ref?.issue ? other.ref?.issue === r.ref.issue : other.ref?.pr === r.ref?.pr) &&
       (ownsTarget(other) || (String(other.times?.admitted || "") > String(r.times?.admitted || ""))));
     if (ownedByNewer) continue;
-    // queue.json is { v: 1, jobs: [...] }, not a bare array: read it in that shape, or a queued job written by an
-    // earlier candidate in this same loop would crash the next candidate's check.
-    const queued = (readJson(path.join(engine.dir, "queue.json"), { jobs: [] }).jobs || []).some((q) => q.job?.role === r.role && (r.ref?.issue ? q.job?.issue === r.ref.issue : q.job?.pr === r.ref?.pr));
+    const queued = readQueue(engineState(engine)).some((q) => q.job?.role === r.role && (r.ref?.issue ? q.job?.issue === r.ref.issue : q.job?.pr === r.ref?.pr));
     if (queued) continue;
     const open = r.ref?.pr ? snap.prs?.some((p) => p.number === r.ref.pr) : r.ref?.issue ? snap.issues?.some((i) => i.number === r.ref.issue) : true;
     if (!open) continue;
@@ -232,18 +237,20 @@ export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.no
     if (!backend) continue;
     let quota = quotaRejection(r.provider, r.delivery?.backendFailure, r.delivery?.idleObservedAt ?? r.times?.ended, now, r.quotaRecoveries) ??
       quotaRejection(r.provider, r.delivery?.backendError, r.delivery?.idleObservedAt ?? r.times?.ended, now, r.quotaRecoveries) ??
-      quotaRejection(r.provider, r.result?.failure, r.times?.ended, now, r.quotaRecoveries) ??
+      strictQuotaRejection(r.provider, r.result?.failure, r.times?.ended, now, r.quotaRecoveries) ??
       // A published quota-failed report carries the provider banner as its one-line summary, not as a failure field.
       strictQuotaRejection(r.provider, r.result?.summary, r.times?.ended, now, r.quotaRecoveries);
     let turn = null;
     if (!quota && typeof backend.lastTurn === "function") {
       try {
         turn = await backend.lastTurn(r.backend);
-        quota = assistantQuotaRejection(r.provider, turn, r, now) ?? quotaRejection(r.provider, turn?.text, turn?.at ?? now, now, r.quotaRecoveries);
-      } catch {}
+        quota = assistantQuotaRejection(r.provider, turn, r, now);
+      } catch (e) {
+        ignore("the last turn cannot be read: no quota rejection is found for this run", e);
+      }
     }
     // The probe is the expensive part (a timeline read, sometimes a status): at most two looks per historical run.
-    const checked = () => updateRun(engine.dir, r.run, { quotaChecks: (r.quotaChecks ?? 0) + 1 }, now);
+    const checked = () => updateRun(engineState(engine), r.run, { quotaChecks: (r.quotaChecks ?? 0) + 1 }, now);
     if (!quota) {
       checked();
       continue;
@@ -252,16 +259,18 @@ export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.no
     // it and requeue the work as a continuation, instead of only fixing its Blocked label.
     if (r.state === "reported" || r.state === "published") {
       transition(engine.dir, r.run, "cancelled", { note: `cancelled: quota-failed report on ${quota.pool} (reconciled); work requeued` }, now);
-      requeueStoppedRuns(engine.dir, [stoppedSnapshot(r)], { by: "engine", now });
-      liftRunStalls(engine.dir, r, now);
-      appendEvent(engine.dir, { kind: "run.quota_reconciled", run: r.run, pool: quota.pool, requeued: true }, now);
+      requeueStoppedRuns(engine.dir, [stoppedSnapshot(r)], { state: engine.state, by: "engine", now });
+      liftRunStalls(engine.state, r, now);
+      engineState(engine).events.append({ kind: "run.quota_reconciled", run: r.run, pool: quota.pool, requeued: true }, now);
       out.push({ run: r.run, pool: quota.pool });
       continue;
     }
     let agent = null;
     try {
       agent = await backend.status(r.backend);
-    } catch {}
+    } catch (e) {
+      ignore("the agent's status cannot be read: treated as gone, the check is counted", e);
+    }
     if (!agent || agent.archived || agent.status === "closed") {
       checked();
       continue;
@@ -272,14 +281,14 @@ export async function reconcileHistoricalQuotaRuns(engine, snap, now = engine.no
     }
     const atIso = new Date(now).toISOString();
     recordQuotaRejection(engine.dir, quota, now);
-    transition(engine.dir, r.run, "suspended", {
+    transition(engineState(engine), r.run, "suspended", {
       note: `queued: quota on ${quota.pool} (reconciled)`,
       quotaReconciledAt: atIso,
       providerSessionKey: r.providerSessionKey ?? agent.sessionKey ?? null,
       suspension: { ...quota, failedTurn: turn?.id ?? turn?.at ?? null, intent: null },
     }, now);
-    liftRunStalls(engine.dir, r, now);
-    appendEvent(engine.dir, { kind: "run.quota_reconciled", run: r.run, pool: quota.pool }, now);
+    liftRunStalls(engine.state, r, now);
+    engineState(engine).events.append({ kind: "run.quota_reconciled", run: r.run, pool: quota.pool }, now);
     out.push({ run: r.run, pool: quota.pool });
   }
   return out;
@@ -302,8 +311,8 @@ export function queueReasonOf(run) {
 }
 
 // A run that turns out to have been a quota rejection waits in place again: the stall its end recorded is lifted.
-function liftRunStalls(dir, r, now) {
-  for (const st of readStalls(dir).filter((x) => x.run === r.run)) clearStall(dir, st.key, now, "a quota wait, not a failure");
+function liftRunStalls(state, r, now) {
+  for (const st of readStalls(state).filter((x) => x.run === r.run)) clearStall(state, st.key, now, "a quota wait, not a failure");
 }
 
 // Quota is a wait in place (docs/architecture-v3 section 9): the run is suspended and resumes by itself once the pool
@@ -313,8 +322,8 @@ export function suspendRun(engine, run, rejection, turn) {
   recordQuotaRejection(engine.dir, rejection, now);
   const suspension = { ...rejection, observedAt: new Date(now).toISOString(), failedTurn: turn?.id ?? turn?.at ?? null, intent: null };
   const queueReason = queueReasonOf({ state: "suspended", provider: run.provider, times: run.times, suspension });
-  const next = transition(engine.dir, run.run, "suspended", { note: `queued: quota on ${rejection.pool}`, suspension, queueReason }, now);
-  appendEvent(engine.dir, { kind: "run.suspended", run: run.run, pool: rejection.pool }, now);
+  const next = transition(engineState(engine), run.run, "suspended", { note: `queued: quota on ${rejection.pool}`, suspension, queueReason }, now);
+  engineState(engine).events.append({ kind: "run.suspended", run: run.run, pool: rejection.pool }, now);
   return next;
 }
 
@@ -322,26 +331,26 @@ export function suspendRun(engine, run, rejection, turn) {
 // recovery order (a replacement on the same model), with no decision (section 5).
 function handBack(engine, run, reason, now) {
   transition(engine.dir, run.run, "cancelled", { note: `quota resume: ${reason} The turn goes back to the issue's implementer inbox.`, routed: { at: new Date(now).toISOString(), next: "retry", by: "engine" } }, now);
-  requeueTurn(engine.dir, run, reason, now);
+  requeueTurn(engine.state, run, reason, now);
   return { run: run.run, to: "cancelled", requeued: true };
 }
 
 // Another role's suspended run whose session cannot resume is lost: routing starts a fresh run of the role once, then
 // stalls (tick.mjs route).
 function lose(engine, run, reason, now) {
-  transition(engine.dir, run.run, "lost", { note: `quota resume: ${reason}` }, now);
+  transition(engineState(engine), run.run, "lost", { note: `quota resume: ${reason}` }, now);
   return { run: run.run, to: "lost" };
 }
 
 // Resume with the same backend handle once the pool has quota. A persisted id lets the backend deduplicate a resend
-// after a lost response. The run waits on its own provider and model (a profile change affects new runs only); its
+// after a lost response. The run waits on its own provider and model (while the profile uses it or a drain entry names it: admit.mjs providerEnabled); its
 // permission mode is switched when the policy changed (never to a bypass mode); a session that is gone hands an
 // implementer's turn back to its inbox, and loses another role's run.
 export async function resumeSuspended(engine, snap, resumeCreate) {
   if (engine.dryRun) return [];
   const out = [];
   const now = engine.now();
-  for (const run of listRuns(engine.dir, { state: "suspended" })) {
+  for (const run of listRuns(engineState(engine), { state: "suspended" })) {
     const hold = run.suspension;
     if (!hold || run.goneAt) continue;
     const impl = run.role === "implementer" && Boolean(run.ref?.issue);
@@ -355,7 +364,7 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
         continue;
       }
       const job = { ...run.ref, role: run.role, phase: run.phase, provider: run.provider, model: run.model, effort: run.thinking, continuation: true, resumeRun: run.run, pinned: true };
-      const ctx = gatherAdmitContext(engine.config, engine.dir, {
+      const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state,
         store: engine.store, job, now,
         issue: snap?.issues.find((i) => i.number === job.issue),
         openIssues: snap ? new Set(snap.issues.map((i) => i.number)) : undefined,
@@ -367,7 +376,9 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
       if (!decision.ok) continue;
       if (!hasHandle(run.backend)) {
         if (resumeCreate && run.startIntent && engine.launcher?.backend === backend.kind) {
-          const starting = transition(engine.dir, run.run, "starting", { quotaRecoveries: hold.failures, quotaProbe: hold.pool }, now);
+          // A verifier or reviewer stays suspended while the start hold applies (a red head is the verifier's own business).
+          if (heldRun(engine, snap, run, now)) continue;
+          const starting = transition(engineState(engine), run.run, "starting", { quotaRecoveries: hold.failures, quotaProbe: hold.pool }, now);
           const created = await resumeCreate(starting, backend);
           out.push({ run: run.run, to: created.state });
         } else giveUp("This run has no recoverable agent session.");
@@ -400,7 +411,7 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
           }
           continue;
         }
-        updateRun(engine.dir, run.run, { providerSessionKey: run.providerSessionKey ?? agent.sessionKey ?? null, suspension: { ...hold, intent } }, now);
+        updateRun(engineState(engine), run.run, { providerSessionKey: run.providerSessionKey ?? agent.sessionKey ?? null, suspension: { ...hold, intent } }, now);
       } else if (run.providerSessionKey && agent.sessionKey && agent.sessionKey !== run.providerSessionKey) {
         giveUp("The provider conversation changed and cannot be safely resumed.");
         continue;
@@ -419,9 +430,11 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
           let delivered = false;
           try {
             delivered = (await backend.hasMessage?.(run.backend, intent.id)) ?? false;
-          } catch {}
+          } catch (probeError) {
+            ignore("the delivery probe failed: the message counts as not delivered", probeError);
+          }
           if (!delivered) {
-            updateRun(engine.dir, run.run, { note: `resume send failed: ${error.message}`, suspension: { ...hold, intent: null } }, now);
+            updateRun(engineState(engine), run.run, { note: `resume send failed: ${error.message}`, suspension: { ...hold, intent: null } }, now);
           }
           throw error;
         }
@@ -429,17 +442,17 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
         out.push({ run: run.run, to: "suspended" });
         continue;
       }
-      transition(engine.dir, run.run, "running", {
+      transition(engineState(engine), run.run, "running", {
         note: null, suspension: null, queueReason: null, quotaRecoveries: hold.failures, quotaProbe: hold.pool,
         delivery: { ...(run.delivery ?? {}), previousTurn: hold.failedTurn, dispatchedAt: intent.at, idleObservedAt: null },
         times: { started: new Date(now).toISOString(), ended: null },
       }, now);
-      appendEvent(engine.dir, { kind: "run.resumed", run: run.run, pool: hold.pool, messageId: intent.id }, now);
+      engineState(engine).events.append({ kind: "run.resumed", run: run.run, pool: hold.pool, messageId: intent.id }, now);
       out.push({ run: run.run, to: "running" });
     } catch (e) {
       // One run's backend error must not stall every later suspended run this tick. The intent is left alone
       // here: it is only cleared by the send path, which knows whether the probe was delivered.
-      appendEvent(engine.dir, { kind: "resume.error", run: run.run, error: e.message }, now);
+      engineState(engine).events.append({ kind: "resume.error", run: run.run, error: e.message }, now);
       continue;
     }
   }
@@ -456,8 +469,39 @@ export function sessionPolicy(config, decision, role) {
   });
 }
 
-// The bound implementer session of binding `b` when it can take the next turn: its agent still exists (not archived or
-// closed), its provider conversation is the one bound, it runs on the pinned provider and model (a maintainer re-pin
+const git = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+
+// A worktree detached at the tip of the issue's branch, with a clean tree and the branch free in every other worktree,
+// holds nothing a switch could lose (an agent detached it to review the pushed head): put it back on the branch.
+// Returns the branch name, or null in any other case (or when a git command fails), which stays unusable.
+function reattach(engine, b, want) {
+  try {
+    const head = git(b.worktree, ["rev-parse", "--verify", "HEAD"]);
+    const candidates = [want, want.replace(/\//g, "-")];
+    const branch = candidates.find((name) => {
+      try { return git(b.worktree, ["rev-parse", "--verify", `refs/heads/${name}`]) === head; } catch { return false; }
+    });
+    if (!branch) return null;
+    if (git(b.worktree, ["status", "--porcelain"]) !== "") return null;
+    const here = b.worktree;
+    const listing = git(b.worktree, ["worktree", "list", "--porcelain"]);
+    const taken = listing.split("\n\n").some((block) => {
+      const lines = block.split("\n");
+      const dir = lines.find((l) => l.startsWith("worktree "))?.slice(9);
+      return dir && !samePath(dir, here) && lines.includes(`branch refs/heads/${branch}`);
+    });
+    if (taken) return null;
+    git(b.worktree, ["switch", branch]);
+    engineState(engine).events.append({ kind: "worktree.reattached", issue: b.issue, worktree: b.worktree, branch, head }, engine.now());
+    return branch;
+  } catch (e) {
+    ignore("the worktree could not be reattached: reported as not on a branch", e);
+    return null;
+  }
+}
+
+// The bound implementer session of binding `b` when it can take the next turn: its agent still exists (not archived; Paseo reports an
+// agent that is not running as `closed`, and a message wakes it with its conversation), its provider conversation is the one bound, it runs on the pinned provider and model (a maintainer re-pin
 // changes them), and (Paseo) its workspace still has the issue's branch. The permission mode is checked by the caller
 // (launchTurn); busyness and quota wait when the turn is sent (dispatchContinuation). Null otherwise: the recovery order
 // goes on with a replacement. Throws when the backend cannot tell (status failed: a daemon disconnect or a timeout):
@@ -465,17 +509,20 @@ export function sessionPolicy(config, decision, role) {
 // Whether the bound session can take a turn: { agent } when it can, else { why } in plain words for the maintainer.
 export async function liveSession(engine, b, backend) {
   const agent = await backend.status(b.agent);
-  if (!agent || agent.archived || agent.status === "closed") return { why: `its agent no longer exists${agent?.archived ? " (archived)" : ""}` };
+  if (!agent || agent.archived) return { why: `its agent no longer exists${agent?.archived ? " (archived)" : ""}` };
   if (b.agent.sessionKey && agent.sessionKey && agent.sessionKey !== b.agent.sessionKey) return { why: "its agent now holds a different conversation" };
   if (b.agent.provider && (b.agent.provider !== b.provider || (b.agent.model ?? null) !== (b.model ?? null))) return { why: `its agent runs ${b.agent.provider}${b.agent.model ? `/${b.agent.model}` : ""}, but the issue is pinned to ${b.provider}${b.model ? `/${b.model}` : ""}` };
   // A Paseo workspace can be switched in its UI. Confirm it still has the issue's branch before sending. Worktrees
-  // Paseo made before v3 name the branch with dashes (agent-issue-218 for agent/issue-218): the same branch (#298).
+  // Paseo made before v3 name the branch with dashes (agent-issue-218 for agent/issue-218): the same branch.
   if (backend.kind === "paseo" && b.worktree) {
     const want = `${engine.config.branchPrefix}${b.issue}`;
     let branch = null;
     try {
       branch = execFileSync("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], { cwd: b.worktree, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-    } catch {}
+    } catch (e) {
+      ignore("the worktree has no readable branch: reported as not on a branch below", e);
+    }
+    if (!branch) branch = reattach(engine, b, want);
     if (!branch) return { why: `its worktree ${b.worktree} is not on a branch (or is gone)` };
     if (branch !== want && branch !== want.replace(/\//g, "-")) return { why: `its worktree is on branch ${branch}, not ${want}` };
   }
@@ -486,10 +533,10 @@ export async function liveSession(engine, b, backend) {
 // bypass mode. Returns the agent's view once it matches, else null.
 export async function alignMode(engine, backend, run) {
   const expected = await expectedModeId(backend, run);
-  if (!expected || BYPASS.includes(expected) || typeof backend.setMode !== "function") return null;
+  if (!expected || BYPASS_MODES.has(expected) || typeof backend.setMode !== "function") return null;
   const view = await Promise.resolve(backend.setMode(run.backend, expected)).catch(() => null);
   if (!view || !await sessionModeMatches(backend, run, view)) return null;
-  appendEvent(engine.dir, { kind: "run.mode", run: run.run, agentId: run.backend?.agentId ?? null, mode: expected }, engine.now());
+  engineState(engine).events.append({ kind: "run.mode", run: run.run, agentId: run.backend?.agentId ?? null, mode: expected }, engine.now());
   return view;
 }
 // Sends a turn to the bound implementer session: waits while the agent is busy or its provider out of quota, switches
@@ -498,15 +545,15 @@ export async function dispatchContinuation(engine, run, backend) {
   const now = engine.now();
   const session = run.session;
   const agent = await backend.status(run.backend);
-  if (!agent || agent.archived || agent.status === "closed") {
-    return transition(engine.dir, run.run, "lost", { note: "continuation: original agent no longer exists" }, now);
+  if (!agent || agent.archived) {
+    return transition(engineState(engine), run.run, "lost", { note: "continuation: original agent no longer exists" }, now);
   }
   if (!await sessionModeMatches(backend, run, agent) && !await alignMode(engine, backend, run)) {
-    return transition(engine.dir, run.run, "lost", { note: "continuation: the agent's permission mode could not be switched" }, now);
+    return transition(engineState(engine), run.run, "lost", { note: "continuation: the agent's permission mode could not be switched" }, now);
   }
   const available = recoveryProviderStatus(engine, now);
   if (!available(run.provider, { startWork: false }).available) return run;
-  const ctx = gatherAdmitContext(engine.config, engine.dir, {
+  const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state,
     store: engine.store, job: session.job, now,
     providerStatus: available,
   });
@@ -518,7 +565,7 @@ export async function dispatchContinuation(engine, run, backend) {
     if (!await readyToSend(backend, run.backend, agent, run.providerSessionKey)) return run;
     const last = await backend.lastTurn(run.backend);
     Object.assign(session, { previousTurn: last?.id ?? last?.at ?? null, dispatchedAt: new Date(now).toISOString() });
-    run = updateRun(engine.dir, run.run, { providerSessionKey: run.providerSessionKey ?? agent.sessionKey ?? null, session }, now);
+    run = updateRun(engineState(engine), run.run, { providerSessionKey: run.providerSessionKey ?? agent.sessionKey ?? null, session }, now);
   } else if (run.providerSessionKey && agent.sessionKey && agent.sessionKey !== run.providerSessionKey) {
     return run;
   }
@@ -530,10 +577,10 @@ export async function dispatchContinuation(engine, run, backend) {
     if (!rejection) throw error;
     return suspendRun(engine, run, rejection, { id: session.previousTurn });
   }
-  const next = transition(engine.dir, run.run, "running", {
+  const next = transition(engineState(engine), run.run, "running", {
     session: { ...session, job: null },
     delivery: { previousTurn: session.previousTurn, dispatchedAt: session.dispatchedAt },
   }, now);
-  appendEvent(engine.dir, { kind: "run.reused", run: run.run, from: session.previousRun, role: run.role, provider: run.provider, model: run.model, messageId: session.messageId }, now);
+  engineState(engine).events.append({ kind: "run.reused", run: run.run, from: session.previousRun, role: run.role, provider: run.provider, model: run.model, messageId: session.messageId }, now);
   return next;
 }

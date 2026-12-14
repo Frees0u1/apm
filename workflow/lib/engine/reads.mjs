@@ -1,0 +1,74 @@
+// The read-only `apm-flow engine` and `decide` views. Each returns { out } to print and throws an Error (exit 1;
+// `usage: true` exits 2) when there is nothing to show, so the CLI only prints. The overseer works from these
+// instead of reading the state directory by hand.
+import { readOverseer } from "../overseer.mjs";
+import { attentionRuns, formatAsks, formatDecision, formatEngineStatus, formatRun } from "./cli.mjs";
+import * as decisions from "./decisions.mjs";
+import { isPinned, newestFirst, pendingPermissions, slimRun } from "./panel.mjs";
+import { listRuns, readRun, RUN_STATES } from "./runs.mjs";
+import * as signals from "./signals.mjs";
+import { stateOf } from "./state/index.mjs";
+
+
+export const ENGINE_READS = ["status", "runs", "asks", "run", "signals"];
+const ENDED = ["recorded", "cancelled", "failed"];
+const json = (v) => JSON.stringify(v, null, 2);
+const fail = (message, usage = false) => Object.assign(new Error(message), { usage });
+
+// `decide show <id>`: one decision, open or answered.
+export function showDecision(dir, id, asJson) {
+  if (!id) throw fail("<id> is required", true);
+  const d = decisions.readDecision(stateOf(dir), id);
+  if (!d) throw fail(`no decision ${id}`);
+  return { out: asJson ? json(d) : formatDecision(d) };
+}
+
+const DEFAULT_PAGE = 50;
+// `engine runs --rows`: one page of the Runs list's rows the panel leaves out (so never the live or attention runs the panel
+// always carries), newest admitted first, as the panel's slim rows. since: an ISO time or `24h`, the window's lower bound;
+// before: a run id, the page starts after it (the panel's runsCursor, then the last row of the previous page); limit: rows.
+export function runRows(runs, { since, before, limit, now }) {
+  const lower = since === null ? null : /^\d+h$/.test(since) ? now - Number.parseInt(since, 10) * 3600_000 : Date.parse(since);
+  if (lower !== null && Number.isNaN(lower)) throw fail(`--since: not an ISO time or <n>h: ${since}`);
+  const size = limit === null ? DEFAULT_PAGE : Number(limit);
+  if (!Number.isInteger(size) || size < 1) throw fail(`--limit: not a positive integer: ${limit}`);
+  // The cursor is found among all runs: it may have become live or left the window since the previous page.
+  const sorted = [...runs].sort(newestFirst);
+  const from = before === null ? 0 : sorted.findIndex((r) => r.run === before) + 1;
+  if (before !== null && from === 0) throw fail(`--before: no run ${before}`);
+  const list = sorted.slice(from).filter((r) => !isPinned(r) && (lower === null || Date.parse(r.times?.updated || r.times?.admitted) >= lower));
+  const page = list.slice(0, size);
+  return { runs: page.map((r) => slimRun(r, null)), more: list.length - page.length, cursor: page.at(-1)?.run ?? null };
+}
+
+// `engine status|runs|asks|run|signals` (no subcommand is status). args: { flag, option, positional }.
+export function engineRead(sub, dir, { flag, option, positional }, usageLine) {
+  if (sub === "runs") {
+    const states = option("--state", null)?.split(",").map((s) => s.trim()).filter(Boolean) ?? null;
+    const bad = states?.filter((s) => !RUN_STATES.includes(s)) ?? [];
+    if (bad.length || (states && !states.length)) throw fail(`unknown run state ${bad.join(", ") || "(none given)"}; valid: ${RUN_STATES.join(", ")}`);
+    // --rows pages the whole registry: it ignores --all and --state.
+    if (flag("--rows")) return { out: json(runRows(listRuns(stateOf(dir)), { since: option("--since", null), before: option("--before", null), limit: option("--limit", null), now: Date.now() })) };
+    // Without --all or --state only live, unrouted and today's runs are read (the index plus the last day folder).
+    const runs = listRuns(stateOf(dir), states || flag("--all") ? {} : { since: Date.now() - 24 * 3600_000 }).filter((r) => states ? states.includes(r.state) : flag("--all") || !ENDED.includes(r.state) || attentionRuns([r]).length);
+    return { out: flag("--json") ? json(runs) : runs.length ? runs.map((r) => formatRun(r)).join("\n") : "no runs" };
+  }
+  if (sub === "asks") {
+    const asks = pendingPermissions(listRuns(stateOf(dir)), readOverseer(dir)).sort((a, b) => String(b.at ?? "").localeCompare(String(a.at ?? "")));
+    return { out: flag("--json") ? json(asks) : formatAsks(asks) };
+  }
+  if (sub === "run") {
+    const id = positional(2)[0];
+    const r = id ? readRun(stateOf(dir), id) : null;
+    if (!r) throw fail(id ? `no run ${id}` : usageLine, !id);
+    const events = stateOf(dir).events.read({ run: id });
+    if (flag("--json")) return { out: json({ run: r, events }) };
+    return { out: `${formatRun(r)}\n${events.map((e) => `  ${e.at} ${e.kind}${e.to ? ` ${e.from ?? "-"} -> ${e.to}` : ""}${e.note ? ` (${e.note})` : ""}${e.by ? ` by ${e.by}` : ""}`).join("\n")}` };
+  }
+  if (sub === "signals") {
+    const sigs = flag("--all") ? signals.allSignals(stateOf(dir)) : signals.pendingSignals(stateOf(dir));
+    return { out: flag("--json") ? json(sigs) : sigs.length ? sigs.map((x) => `${x.key}  ${x.text}${x.ack ? ` (acked by ${x.ack.by ?? "-"})` : ""}`).join("\n") : "no pending signals" };
+  }
+  const runs = listRuns(stateOf(dir));
+  return { out: flag("--json") ? json({ health: stateOf(dir).health.get(), runs: runs.length, attention: attentionRuns(runs), signals: signals.pendingSignals(stateOf(dir)).length, decisions: decisions.openDecisions(stateOf(dir)) }) : formatEngineStatus(dir, runs) };
+}

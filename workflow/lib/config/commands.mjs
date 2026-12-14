@@ -6,6 +6,7 @@ import YAML from "yaml";
 import { joinKey, nodeAt, splitKey, toJsonSchema } from "../../../shared/config-schema.mjs";
 import { applyMigration, formatMigration, planMigration } from "./migrate.mjs";
 import { badge, checkAll, explain, getIn, resolveConfig, setIn } from "./resolve.mjs";
+import { allParticipatingProviders } from "../providers.mjs";
 import { describeEntry } from "./runtime.mjs";
 import { parseUntil } from "./store.mjs";
 
@@ -117,9 +118,42 @@ export function profileShow(store, name, { json = false, primary } = {}) {
   return { out: `# ${p.file}\n${fs.readFileSync(p.file, "utf8").trimEnd()}` };
 }
 
-// Switches the active profile (a local one; a template is copied first with profile new --from).
-export function profileUse(store, name, { by } = {}) {
-  if (!name) throw usage("profile use <name>");
+// `apm-flow profile <sub> [args]`: routes a subcommand to its function.
+export function profileCommand(store, sub, [a, b, c] = [], { json, force, from, changes, drain, yes, by, primary } = {}) {
+  switch (sub) {
+    case "ls":
+    case "list":
+      return profileList(store, { json });
+    case "show":
+      return profileShow(store, a, { json, primary });
+    case "use":
+      return profileUse(store, a, { by, drain });
+    case "drain":
+      return profileDrain(store, a, { by, yes });
+    case "new":
+      return profileNew(store, a, { from, force, by });
+    case "set":
+      return profileSet(store, a, b, c, { by });
+    case "unset":
+      return profileUnset(store, a, b, { by });
+    case "edit":
+      return profileEdit(store, a, changes, { by });
+    case "diff":
+      return profileDiff(store, a, b, { json, primary });
+    case "save":
+      return profileSave(store, a, { force, by, primary });
+    case "export":
+      return profileExport(store, a, { primary });
+    default:
+      throw usage("ls|show|use|drain|new|set|unset|edit|diff|save|export");
+  }
+}
+
+// Switches the active profile (a local one; a template is copied first with profile new --from). Only the new
+// profile's providers are enabled: pinned work (a bound implementer, a suspended run) on a provider it drops waits.
+// With drain, each dropped provider gets a drain entry instead, so it finishes its remaining work and takes no new work.
+export function profileUse(store, name, { by, drain = false } = {}) {
+  if (!name) throw usage("profile use <name> [--drain]");
   if (name.startsWith("repo:") || !store.hasProfile(name)) {
     const bare = name.replace(/^repo:/, "");
     const hint = store.templateFile(bare) ? `; copy the template first: apm-flow profile new ${bare} --from repo:${bare}` : " (apm-flow profile ls)";
@@ -127,8 +161,41 @@ export function profileUse(store, name, { by } = {}) {
   }
   const r = resolveConfig(store, { profile: name, runtime: false });
   if (r.errors.length) throw new Error(`profile ${name} is invalid, not switched:\n- ${r.errors.join("\n- ")}`);
+  const before = store.active() ? providersOf(store, store.active()) : [];
+  const after = providersOf(store, name);
   const { from, to } = store.use(name, by);
-  return { out: from === to ? `profile ${to} is already active` : `active profile: ${to}${from ? ` (was ${from})` : ""}; takes effect at the next command or tick` };
+  if (from === to) return { out: `profile ${to} is already active` };
+  const dropped = before.filter((p) => !after.includes(p));
+  const lines = [`active profile: ${to}${from ? ` (was ${from})` : ""}; takes effect at the next command or tick`];
+  // A provider the new profile uses again needs no drain entry.
+  store.removeRuntime((e) => e.kind === "drain" && after.includes(e.provider), { by, reason: `profile ${to} uses it` });
+  if (dropped.length && drain) {
+    for (const provider of dropped) store.addRuntime({ kind: "drain", provider, reason: `profile switched from ${from} to ${to}`, by }, { replace: (x) => x.kind === "drain" && x.provider === provider });
+    lines.push(`${dropped.join(", ")} finish${dropped.length === 1 ? "es" : ""} the remaining work and take${dropped.length === 1 ? "s" : ""} no new work (apm-flow runtime rm <id> stops it)`);
+  } else if (dropped.length) lines.push(`${dropped.join(", ")} turned off: its remaining work waits until a profile uses it again (apm-flow profile drain <provider> lets it finish)`);
+  return { out: lines.join("\n") };
+}
+
+// The base providers a profile uses for any role.
+const providersOf = (store, name) => {
+  try {
+    return allParticipatingProviders(resolveConfig(store, { profile: name, runtime: false }).config);
+  } catch {
+    return [];
+  }
+};
+
+// Lets a provider outside the active profile finish its remaining work (bound implementers' turns and suspended runs
+// pinned to it); it never takes new work. Two steps: without yes it only says what it would do.
+export function profileDrain(store, provider, { by, yes = false } = {}) {
+  if (!provider) throw usage("profile drain <provider> [--yes]");
+  const base = provider.split(":")[0];
+  const active = store.active();
+  if (active && providersOf(store, active).includes(base)) return { out: `${base} is in the active profile ${active}: it already runs` };
+  const effect = `${base} only finishes its remaining work (bound implementers and suspended runs pinned to it); it takes no new work`;
+  if (!yes) return { out: `${effect}.\nRun again with --yes to confirm.` };
+  const e = store.addRuntime({ kind: "drain", provider: base, reason: "the maintainer lets it finish", by }, { replace: (x) => x.kind === "drain" && x.provider === base });
+  return { out: `${e.id}: ${effect} (apm-flow runtime rm ${e.id} stops it)` };
 }
 
 // A new local profile: empty, or a copy of a template (repo:<name>) or of another local profile. A copy is made once;
@@ -298,14 +365,17 @@ export function hold(store, number, opts = {}) {
   const n = Number(String(number ?? "").replace(/^#/, ""));
   if (!Number.isInteger(n) || n < 1) throw usage("hold <issue|pr> --reason <text> [--for <dur>|--until <time>]");
   if (!opts.reason) throw usage("hold: --reason is required, so status can say why");
-  const e = store.addRuntime({ kind: "hold", issue: n, until: until(opts, store.now()), reason: opts.reason, by: opts.by }, { replace: (x) => x.kind === "hold" && (x.issue === n || x.pr === n) });
+  // A pause is its own hold entry (work.mjs) and stays; a plain hold on the same number sits beside it.
+  const e = store.addRuntime({ kind: "hold", issue: n, until: until(opts, store.now()), reason: opts.reason, by: opts.by }, { replace: (x) => x.kind === "hold" && !x.paused && (x.issue === n || x.pr === n) });
   return { out: describeEntry(e) };
 }
 
 export function unhold(store, number, { by } = {}) {
   const n = Number(String(number ?? "").replace(/^#/, ""));
   if (!Number.isInteger(n) || n < 1) throw usage("hold release <issue|pr>");
-  const removed = store.removeRuntime((e) => e.kind === "hold" && (e.issue === n || e.pr === n), { by, reason: "released" });
+  // A pause is lifted by `work resume`, which also restarts the work; releasing it here would leave the binding paused.
+  const removed = store.removeRuntime((e) => e.kind === "hold" && !e.paused && (e.issue === n || e.pr === n), { by, reason: "released" });
+  if (!removed.length && store.runtime({ kind: "hold" }).some((e) => e.paused && (e.issue === n || e.pr === n))) throw usage(`#${n} is paused: use work resume ${n}`);
   return { out: removed.length ? `#${n} no longer held` : `#${n} was not held` };
 }
 

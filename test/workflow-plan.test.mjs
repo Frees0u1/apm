@@ -7,10 +7,15 @@ import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { admit } from "../workflow/lib/engine/admit.mjs";
 import { commentBody } from "../workflow/lib/engine/publisher.mjs";
-import { planJobs } from "../workflow/lib/engine/planning.mjs";
+import { planJobs, readySkipped, readySplit } from "../workflow/lib/engine/planning.mjs";
+import { launch } from "../workflow/lib/engine/tick.mjs";
+import { decide, requestDecision } from "../workflow/lib/engine/decisions.mjs";
+import { readRun } from "../workflow/lib/engine/runs.mjs";
 import { bindAgent } from "../workflow/lib/engine/implementers.mjs";
-import { criticalHits, extractPlan, isSplit, pathsOverlap, planBlock, planState, validatePlan } from "../workflow/lib/plan.mjs";
+import { criticalHits, extractPlan, isSplit, pathsOverlap, planBlock, planOptions, planState, validatePlan } from "../workflow/lib/plan.mjs";
+import { reportIn } from "../workflow/lib/engine/delivery.mjs";
 import { PLAN, planItem, planned } from "./plan-helper.mjs";
+import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -69,7 +74,7 @@ test("plan gate: a new implementer needs a valid plan and never starts on a trac
 function engineFor(t, issues) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-plan-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  return { dir, engine: { dir, config, store: null, now: () => Date.parse("2026-03-01T00:00:00Z") }, snap: { issues, prs: [] } };
+  return { dir, engine: { dir, state: filesState(dir), config, store: null, now: () => Date.parse("2026-03-01T00:00:00Z") }, snap: { issues, prs: [] } };
 }
 
 test("planning: unplanned and stale issues get a planner, valid and bound ones do not; at most the free planner slots", (t) => {
@@ -79,7 +84,7 @@ test("planning: unplanned and stale issues get a planner, valid and bound ones d
   const bound = issue(4);
   const manual = issue(5, ["PendingPick", "Manual"]);
   const { dir, engine, snap } = engineFor(t, [fresh, stale, ok, bound, manual]);
-  bindAgent(dir, 4, { agent: { kind: "memory", agentId: "a4" }, provider: "claude", model: "opus" }, "new", Date.parse("2026-02-01T00:00:00Z"));
+  bindAgent(filesState(dir), 4, { agent: { kind: "memory", agentId: "a4" }, provider: "claude", model: "opus" }, "new", Date.parse("2026-02-01T00:00:00Z"));
   const jobs = planJobs(engine, snap, []);
   assert.deepEqual(jobs.map((j) => [j.role, j.issue, j.phase]), [["planner", 1, "plan"], ["planner", 2, "plan"]]);
   assert.match(jobs[1].cause, /^plan:stale@/);
@@ -88,6 +93,65 @@ test("planning: unplanned and stale issues get a planner, valid and bound ones d
   assert.deepEqual(covered.map((j) => j.issue), [2]);
   // Queued planner jobs take slots: capacity 2 is full.
   assert.deepEqual(planJobs(engine, snap, [], [{ role: "planner", issue: 7 }, { role: "planner", issue: 8 }]), []);
+});
+
+test("planning: a planner that asked is replanned once after the maintainer answered, not again after a second ask or a restart", (t) => {
+  const { dir, engine, snap } = engineFor(t, [issue(1)]);
+  const asked = { role: "planner", ref: { issue: 1 }, state: "ended", times: { admitted: "2026-01-10T00:00:00Z" } };
+  // The ask alone covers the issue: no planner while the maintainer has not answered.
+  assert.deepEqual(planJobs(engine, snap, [asked]), []);
+  const st = filesState(dir);
+  const { decision } = requestDecision(st, { kind: "ask", key: "ask:r1", ref: { issue: 1, pr: null }, context: { role: "planner" }, question: "Which?", options: [{ id: "A", label: "a", effect: "a" }, { id: "B", label: "b", effect: "b" }] }, Date.parse("2026-01-11T00:00:00Z"));
+  decide(st, decision.id, "A", { by: "alice", now: Date.parse("2026-01-12T00:00:00Z") });
+  assert.deepEqual(planJobs(engine, snap, [asked]).map((j) => j.issue), [1]);
+  // A restart (a fresh engine over the same state dir) sees the same: still one.
+  const again = { ...engine, state: filesState(dir) };
+  assert.deepEqual(planJobs(again, snap, [asked]).map((j) => j.issue), [1]);
+  // The replanner ran (admitted after the answer) and asked again: no loop.
+  const second = { role: "planner", ref: { issue: 1 }, state: "ended", times: { admitted: "2026-01-13T00:00:00Z" } };
+  assert.deepEqual(planJobs(again, snap, [asked, second]), []);
+});
+
+test("planning: an unrelated decision answer or a live planner never causes a second planner", (t) => {
+  const { dir, engine, snap } = engineFor(t, [issue(1)]);
+  const st = filesState(dir);
+  const opts = [{ id: "A", label: "a", effect: "a" }, { id: "B", label: "b", effect: "b" }];
+  const { decision } = requestDecision(st, { kind: "ask", key: "ask:merge", ref: { issue: 1, pr: 9 }, context: { role: "merge" }, question: "Retry?", options: opts }, Date.parse("2026-01-11T00:00:00Z"));
+  decide(st, decision.id, "A", { by: "alice", now: Date.parse("2026-01-12T00:00:00Z") });
+  const running = { role: "planner", ref: { issue: 1 }, state: "running", times: { admitted: "2026-01-10T00:00:00Z" } };
+  assert.deepEqual(planJobs(engine, snap, [running]), []);
+  // Even a planner admitted before a planner's own answer stops the replan while it is live.
+  const { decision: own } = requestDecision(st, { kind: "ask", key: "ask:r2", ref: { issue: 1, pr: null }, context: { role: "planner" }, question: "Which?", options: opts }, Date.parse("2026-01-13T00:00:00Z"));
+  decide(st, own.id, "A", { by: "alice", now: Date.parse("2026-01-14T00:00:00Z") });
+  assert.deepEqual(planJobs(engine, snap, [running]), []);
+});
+
+test("readySplit: one rule with planJobs, reasons from the run's state; readySkipped adds what Ready drops", (t) => {
+  const waitingRun = { role: "planner", ref: { issue: 1 }, state: "waiting", wait: { signal: "pr-merged", since: "2026-02-01T00:00:00Z" }, times: { admitted: "2026-01-01T00:00:00Z" } };
+  const failedRun = { role: "planner", ref: { issue: 2 }, state: "failed", times: { admitted: "2026-02-01T00:00:00Z" } };
+  const { engine } = engineFor(t, []);
+  const split = readySplit([issue(1), issue(2), issue(3)], config, [waitingRun, failedRun], { queued: new Set([3]) });
+  assert.deepEqual(split.skipped.map((s) => s.reason), ["planner running", "planner run failed, stalled", "planner queued"]);
+  const snap = { issues: [issue(5, ["PendingPick", "Manual"]), issue(6, ["PendingPick"], { body: "Depends on #5" })], prs: [] };
+  assert.deepEqual(readySkipped(engine, snap, [], []).map((s) => [s.issue, s.reason]), [[5, "Manual"], [6, "waiting on #5"]]);
+});
+
+test("planning: an issue with an open dependency gets no planner until the dependency closes", (t) => {
+  const dependent = issue(2, ["PendingPick"], { body: "Depends on #1" });
+  const { engine } = engineFor(t, []);
+  assert.deepEqual(planJobs(engine, { issues: [issue(1, ["Working"]), dependent], prs: [] }, []).map((j) => j.issue), []);
+  assert.deepEqual(planJobs(engine, { issues: [dependent], prs: [] }, []).map((j) => j.issue), [2]);
+});
+
+test("readySplit: held and asked-and-waiting issues are skipped with a reason, the rest is actionable", () => {
+  const ready = planned(issue(1));
+  const held = planned(issue(2));
+  const waiting = issue(3);
+  const asked = { role: "planner", ref: { issue: 3 }, state: "ended", times: { admitted: "2026-01-10T00:00:00Z" } };
+  const { actionable, skipped } = readySplit([ready, held, waiting], config, [asked], { held: new Set([2]) });
+  assert.deepEqual(actionable.map((i) => i.number), [1]);
+  assert.deepEqual(skipped.map((s) => s.issue), [2, 3]);
+  assert.match(skipped[1].reason, /waiting for the maintainer/);
 });
 
 test("publisher: a planned report is posted as the issue's plan comment with both markers, the plan block kept whole when trimmed", () => {
@@ -111,4 +175,45 @@ test("plan: a split (size L) names at least two children that fit one PR each, d
   assert.match(errs([A, { ...A }]), /children\[1\]\.key is a short unique id/);
   assert.match(errs([A, { ...B, extra: 1 }]), /children\[1\] has only/);
   assert.match(validatePlan({ ...PLAN, children: [A, B] }).join(";"), /children belong to a plan of size L only/);
+});
+
+test("plan check: required for a Bug plan when it arrives, optional for others, and posted Bug plans stay valid", () => {
+  const bug = { issueType: "Bug" };
+  assert.match(validatePlan(PLAN, bug).join(), /a Bug plan names the check/);
+  assert.deepEqual(validatePlan({ ...PLAN, check: "test: a plan without check fails validation" }, bug), []);
+  assert.deepEqual(validatePlan({ ...PLAN, check: "none: a race only a live run shows" }, bug), []);
+  assert.match(validatePlan({ ...PLAN, check: "somehow" }, bug).join(), /lint\|type\|test\|doctor\|api/);
+  assert.match(validatePlan({ ...PLAN, check: "lint:" }).join(), /none: <reason>/, "a malformed check is rejected for any type");
+  for (const issueType of ["Task", "Feature", null]) assert.deepEqual(validatePlan(PLAN, { issueType }), []);
+  assert.deepEqual(extractPlan(planBlock(PLAN), planOptions(config)).errors, [], "planOptions without a type asks nothing");
+  assert.match(extractPlan(planBlock(PLAN), planOptions(config, { issueType: "Bug" })).errors.join(), /a Bug plan names the check/);
+  const posted = planState(planned(issue(5, ["PendingPick"], { type: { name: "Bug" } })), config);
+  assert.equal(posted.ok, true, "planState passes no type, so a posted Bug plan without check stays valid");
+});
+
+test("plan check: the planner job carries the issue's type; delivery asks a Bug plan again without check", (t) => {
+  const { engine, snap } = engineFor(t, [issue(7, ["PendingPick"], { type: { name: "Bug" } }), issue(8)]);
+  const jobs = planJobs(engine, snap, []);
+  assert.equal(jobs.find((j) => j.issue === 7).issueType, "Bug");
+  assert.equal(jobs.find((j) => j.issue === 8).issueType, null);
+  const text = `${planBlock(PLAN)}\n\n\`\`\`apm-report\n{"v":1,"role":"planner","issue":7,"pr":null,"status":"planned","next":"dispatch","needs":null,"summary":"planned","run":"r1"}\n\`\`\``;
+  const run = { run: "r1", role: "planner", ref: { issue: 7, pr: null } };
+  assert.match(reportIn(text, { ...run, issueType: "Bug" }, config).plan, /a Bug plan names the check/);
+  assert.ok(reportIn(text, { ...run, issueType: "Task" }, config).report);
+  assert.ok(reportIn(text, run, config).report, "a run queued before the upgrade has no type");
+});
+
+test("plan check: launch() records the issue type on a planner run, also for a job built without one", async (t) => {
+  const { dir, snap } = engineFor(t, [issue(7, ["PendingPick"], { type: { name: "Bug" } }), issue(8)]);
+  const built = [];
+  const engine = {
+    dir, state: filesState(dir), config, repo: "o/r", now: () => Date.parse("2026-03-01T00:00:00Z"), store: null, backends: { fake: { kind: "fake" } },
+    launcher: { backend: "fake", build: async (job) => { built.push(job); throw new Error("stop after the record is written"); } },
+  };
+  const decision = { provider: "claude", model: "m", thinking: null, permission: "accept-edits", job: { phase: "plan" } };
+  const bug = await launch(engine, { role: "planner", issue: 7, phase: "plan" }, decision, snap);
+  assert.equal(readRun(dir, bug.run).issueType, "Bug");
+  assert.equal(built[0].issueType, "Bug", "the launcher sees the type for the prompt");
+  const task = await launch(engine, { role: "planner", issue: 8, phase: "plan" }, decision, snap);
+  assert.equal(readRun(dir, task.run).issueType ?? null, null);
 });

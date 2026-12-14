@@ -1,4 +1,4 @@
-// Helpers for the "Start now" -> already-running confirmation dialog and waiting for agentId readiness (issue #228).
+// Helpers for the "Start now" -> already-running confirmation dialog and waiting for agentId readiness.
 export const WAIT_AGENT_POLL_MS = 400;
 export const WAIT_AGENT_TIMEOUT_MS = 10_000;
 const TERMINAL_RUN_STATES = new Set(["recorded", "failed", "lost", "no_report", "cancelled"]);

@@ -5,7 +5,7 @@ import test from "node:test";
 import { decide } from "../workflow/hooks/overseer-guard.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { hasGuard, withGuard, withoutGuard } from "../workflow/lib/hooks.mjs";
-import { isReportComment, extractReport, formatLine, HEAD_PLACEHOLDER, latestReport, needsHead, NEXTS, reportComment, reportSchema, reportTemplate, ROUTES, routeOf, routingTable } from "../workflow/lib/report.mjs";
+import { completeReport, isReportComment, extractReport, formatLine, HEAD_PLACEHOLDER, latestReport, needsHead, NEXTS, reportComment, reportSchema, reportTemplate, ROUTES, routeOf, routingTable, validateReport } from "../workflow/lib/report.mjs";
 
 const PKG = path.join(KIT_ROOT, "..");
 const base = { v: 1, role: "implementer", issue: 12, pr: 34, status: "awaiting-approval", next: "verify", needs: null, summary: "Added the export button" };
@@ -41,6 +41,91 @@ test("report: missing, malformed and off-enum blocks are rejected with the reaso
     assert.equal(report, null, text);
     assert.match(errors.join("; "), re);
   }
+});
+
+const opts = [{ id: "A", label: "CSV", does: "Exports CSV." }, { id: "B", label: "JSON", does: "Exports JSON." }];
+const ask = (role, extra) => ({ ...base, role, status: "needs-user", next: "maintainer", needs: "Which?", ...extra });
+
+test("report: options and recommend are valid on needs-user of implementer, planner and verifier", () => {
+  for (const role of ["implementer", "planner", "verifier"]) {
+    const { report, errors } = extractReport(msg(ask(role, { options: opts, recommend: "B" })));
+    assert.deepEqual(errors, [], role);
+    assert.equal(report.recommend, "B");
+  }
+  assert.deepEqual(extractReport(msg(ask("implementer", { options: opts }))).errors, []);
+  assert.deepEqual(extractReport(msg(ask("implementer", {}))).errors, []);
+});
+
+test("report: an implementer's option may carry subscribe; nobody else's, and only well-formed (#639)", () => {
+  const withSub = (subscribe, role = "implementer") => ask(role, { options: [{ ...opts[0], subscribe }, opts[1]] });
+  for (const s of [{ signal: "main-green", target: null }, { signal: "main-green" }, { signal: "issue-closed", target: 5 }, { signal: "pr-merged", target: 6 }, { signal: "pr-closed", target: 6 }, { signal: "pr-ci-finished", target: 7 }]) {
+    assert.deepEqual(extractReport(msg(withSub(s))).errors, [], JSON.stringify(s));
+  }
+  for (const s of [{ signal: "nope" }, { signal: "pr-merged" }, { signal: "pr-merged", target: 1.5 }, { signal: "main-green", target: 3 }, { signal: "issue-closed", target: 0 }, "main-green", { signal: "main-green", x: 1 }]) {
+    assert.match(extractReport(msg(withSub(s))).errors.join("; "), /subscribe/, JSON.stringify(s));
+  }
+  for (const role of ["planner", "verifier"]) assert.deepEqual(extractReport(msg(withSub({ signal: "main-green" }, role))).errors, [], role);
+  const done = completeReport({ ...ask("implementer"), options: [{ ...opts[0], subscribe: null }, { ...opts[1], subscribe: { signal: "main-green", target: null } }] });
+  assert.equal("subscribe" in done.options[0], false);
+  assert.deepEqual(done.options[1].subscribe, { signal: "main-green", target: null });
+});
+
+test("report: a failed planner, reviewer or verifier report may subscribe; nothing else may (#635)", () => {
+  const failed = (role, extra = {}) => ({ v: 1, role, issue: role === "planner" ? 5 : 12, pr: role === "planner" ? null : 30, status: "failed", next: role === "reviewer" ? "review" : "retry", needs: null, summary: "s", ...extra });
+  for (const s of [{ signal: "main-green", target: null }, { signal: "main-green" }, { signal: "pr-merged", target: 6 }, { signal: "pr-ci-finished", target: 7 }, { signal: "issue-closed", target: 5 }]) {
+    for (const role of ["planner", "reviewer", "verifier"]) assert.deepEqual(validateReport(failed(role, { subscribe: s })), [], `${role} ${JSON.stringify(s)}`);
+  }
+  for (const s of [{ signal: "nope" }, { signal: "pr-merged" }, { signal: "pr-merged", target: 1.5 }, { signal: "main-green", target: 3 }, "main-green", { signal: "main-green", x: 1 }]) {
+    assert.match(validateReport(failed("verifier", { subscribe: s })).join("; "), /subscribe/, JSON.stringify(s));
+  }
+  // Not on another status, and not on an implementer's report.
+  assert.match(validateReport({ ...failed("verifier", { subscribe: { signal: "main-green" } }), status: "needs-user", next: "maintainer", needs: "q" }).join("; "), /subscribe is only on a failed/);
+  assert.match(validateReport(failed("implementer", { subscribe: { signal: "main-green" }, next: "retry" })).join("; "), /subscribe is only on a failed/);
+  // A null subscribe (Codex's strict schema) is none.
+  assert.equal("subscribe" in completeReport(failed("planner", { subscribe: null })), false);
+  assert.deepEqual(completeReport(failed("planner", { subscribe: { signal: "main-green", target: null } })).subscribe, { signal: "main-green", target: null });
+});
+
+test("report: options and recommend are rejected elsewhere and when malformed", () => {
+  const six = "ABCDEF".split("").map((id) => ({ id, label: id, does: id }));
+  const cases = [
+    [{ ...base, options: opts }, /only on a needs-user report/],
+    [{ ...base, recommend: "A" }, /only on a needs-user report/],
+    [ask("reviewer", { options: opts }), /status for reviewer|only on a needs-user/],
+    [ask("setup", { options: opts }), /only on a needs-user report/],
+    [ask("implementer", { options: opts.slice(0, 1) }), /2-6/],
+    [ask("implementer", { options: [...six, { id: "A", label: "x", does: "y" }] }), /2-6/],
+    [ask("implementer", { options: "A" }), /2-6/],
+    [ask("implementer", { options: [opts[0], { id: "B", label: "JSON" }] }), /options\[1\]/],
+    [ask("implementer", { options: [opts[0], { ...opts[1], extra: 1 }] }), /options\[1\]/],
+    [ask("implementer", { options: [opts[0], { ...opts[1], label: " " }] }), /options\[1\]/],
+    [ask("implementer", { options: [opts[0], { ...opts[1], id: "G" }] }), /options\[1\]/],
+    [ask("implementer", { options: [opts[0], { ...opts[1], id: "A" }] }), /repeats id A/],
+    [ask("implementer", { recommend: "A" }), /recommend needs options/],
+    [ask("implementer", { options: opts, recommend: "C" }), /recommend is the id/],
+    [ask("implementer", { options: opts, recommend: null }), /recommend is the id/],
+  ];
+  for (const [r, re] of cases) {
+    const { report, errors } = extractReport(msg(r));
+    assert.equal(report, null, JSON.stringify(r));
+    assert.match(errors.join("; "), re);
+  }
+});
+
+test("report: a lenient read drops null options and recommend", () => {
+  const nulls = JSON.stringify({ ...ask("planner", {}), options: null, recommend: null, head: null });
+  const { report, errors } = extractReport(nulls, { lenient: true });
+  assert.deepEqual(errors, []);
+  assert.equal("options" in report, false);
+  assert.equal("recommend" in report, false);
+  const empty = JSON.stringify({ ...base, head: null, options: [], recommend: "" });
+  const r2 = extractReport(empty, { lenient: true });
+  assert.deepEqual(r2.errors, []);
+  assert.equal("options" in r2.report || "recommend" in r2.report, false);
+});
+
+test("report: the JSON Schema links recommend to options", () => {
+  assert.deepEqual(reportSchema().dependentRequired, { recommend: ["options"] });
 });
 
 test("report: the committed JSON Schema is generated from the routing table", () => {
@@ -204,7 +289,7 @@ test("isReportComment: apm:report among the leading marker lines, not further do
   assert.equal(isReportComment("x\n<!-- apm:report -->"), false);
 });
 
-// Report correlation (issue #115): a new run never reads an older run's report; runId separates same-role runs.
+// Report correlation: a new run never reads an older run's report; runId separates same-role runs.
 test("selectReport: a report older than the run's start is stale, so a worker that posted nothing is missing", async () => {
   const { selectReport } = await import("../workflow/lib/report.mjs");
   const config = { maintainers: ["alice"], identity: "human" };

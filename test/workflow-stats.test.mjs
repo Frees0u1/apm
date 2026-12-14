@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
-import { claudeDirs, claudeRuns, claudeSlug, classify, codexRun, collect, costOf, group, issueFromDir, parseSince, priceFor, readClaude } from "../workflow/lib/stats.mjs";
+import { claudeDirs, claudeRuns, claudeSlug, classify, codexRun, collect, costOf, group, formatPermissionStats, issueFromDir, parseSince, permissionStats as permStats, priceFor, readClaude } from "../workflow/lib/stats.mjs";
 
 const user = (t, text, extra = {}) => ({ type: "user", timestamp: t, message: { role: "user", content: text }, ...extra });
 const toolResult = (t) => ({ type: "user", timestamp: t, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "x", content: "ok" }] } });
@@ -159,7 +159,7 @@ test("stats: reads the primary checkout, its worktrees and their subagents, and 
   // Run from a worktree, the caller passes the primary checkout as root.
   assert.equal(collect(config, { projects, sessions: path.join(tmp, "none") }).length, 1);
   assert.equal(collect(config, { root, projects, sessions: path.join(tmp, "none") }).length, 5);
-  assert.equal(collect(config, { root, projects, sessions: path.join(tmp, "none"), since: Date.parse("2026-12-04T10:04:00Z") }).length, 2); // runs ending since then: the verifier and #9
+  assert.equal(collect(config, { root, projects, sessions: path.join(tmp, "none"), since: Date.parse("2026-12-04T10:04:00Z") }).length, 2); // runs ending since then: the verifier and issue 9
   assert.deepEqual(group(runs, "role").map((r) => r.key), ["overseer", "implementer", "verifier", "reviewer"]);
   assert.deepEqual(group(runs, "issue").map((r) => r.key).sort(), ["#27", "#9", "-"].sort());
   fs.rmSync(tmp, { recursive: true, force: true });
@@ -180,4 +180,48 @@ test("stats: stats.prices is checked in the config", () => {
   assert.match(parseConfig(`${base}stats:\n  prices:\n    gpt-6.1-sol: {input: cheap}\n`).errors.join("\n"), /stats\.prices\.gpt-6\.1-sol/);
   assert.match(parseConfig(`${base}stats:\n  prices:\n    m: {input: 1, output: 1, cachedInput: 1}\n`).errors.join("\n"), /stats\.prices\.m/);
   assert.match(parseConfig(`${base}stats: [1]\n`).errors.join("\n"), /stats: a mapping/);
+});
+
+const perm = (at, run, request, decision, rule, subject, extra = {}) => ({ at, kind: "permission", run, role: "implementer", request, decision, rule, subject, ...extra });
+const permEvents = [
+  perm("2026-12-01T10:00:00Z", "r1", "q1", "approve", "read-only", "git status"),
+  perm("2026-12-01T10:01:00Z", "r1", "q2", "deny", "deny-push", "git push origin x"),
+  perm("2026-12-01T10:02:00Z", "r1", "q3", "pending", "no-rule", "npm view foo"),
+  perm("2026-12-01T10:03:00Z", "r1", "q3", "approve", "grant", "npm view foo", { again: true }), // settled later: still one pending request
+  perm("2026-12-02T09:00:00Z", "r2", "q1", "approve", "read-only", "ls", { role: "verifier" }),
+  perm("2026-12-02T09:01:00Z", "r2", "q2", "pending", "no-rule", "npm view bar", { role: "verifier" }),
+  perm("2026-12-02T09:02:00Z", "r2", "q2", "approve", "unattended-allow", "npm view bar", { role: "verifier", again: true }),
+  perm("2026-12-02T09:03:00Z", "r3", "q1", "approve", "unattended-allow", "make build"),
+  perm("2026-12-02T09:04:00Z", null, "q1", "pending", "no-rule", "gh api x", { role: "overseer", agentId: "a1" }),
+  perm("2026-12-02T09:05:00Z", null, "q1", "approve", "read-only", "ls", { role: "overseer", agentId: "a2" }),
+];
+
+test("permissionStats: counts per day and role, re-decisions once, unattended as manual", () => {
+  const s = permStats(permEvents);
+  assert.equal(s.from, "2026-12-01T10:00:00Z");
+  const t = s.total;
+  assert.deepEqual([t.requests, t.rule, t.denied, t.pending, t.unattended, t.manual], [8, 3, 1, 2, 2, 4]);
+  assert.equal(t.manualRate, 0.5);
+  assert.deepEqual(s.byDay.map((d) => [d.day, d.requests, d.manual]), [["2026-12-01", 3, 1], ["2026-12-02", 5, 3]]);
+  const verifier = s.byRole.find((r) => r.role === "verifier");
+  assert.deepEqual([verifier.requests, verifier.unattended, verifier.manualRate], [2, 1, 0.5]);
+});
+
+test("permissionStats: a run is manual when any of its requests is; overseer events count per agent", () => {
+  const t = permStats(permEvents).total;
+  // r1 (pending), r2 (unattended), r3 (unattended), overseer a1 (pending), overseer a2 (rule)
+  assert.deepEqual([t.runs, t.manualRuns, t.runRate], [5, 4, 0.8]);
+});
+
+test("permissionStats: top asking commands group manual requests by the first two words", () => {
+  const s = permStats(permEvents);
+  assert.deepEqual(s.top.map((c) => [c.command, c.count]), [["npm view", 2], ["gh api", 1], ["make build", 1]]);
+  assert.equal(s.top[0].example, "npm view foo");
+  assert.equal(permStats(permEvents, { top: 1 }).top.length, 1);
+});
+
+test("permissionStats: no events means no section", () => {
+  assert.equal(permStats([]).total.requests, 0);
+  assert.equal(formatPermissionStats(permStats([])), "");
+  assert.match(formatPermissionStats(permStats(permEvents)), /manual 50%/);
 });

@@ -8,7 +8,8 @@
 // and passes the maintainer's gh login as --by, so the CLI records it in events.jsonl. Dependencies are injected so
 // test/apm-panel.test.ts drives it with fakes.
 import { LIVE_RUN_STATES } from "../shared/cards.ts";
-import { changeErrors, configViewSchema, panelSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
+import { ignore } from "../shared/ignore.mjs";
+import { changeErrors, configViewSchema, inboxItems, panelSchema, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
 
 export type ApmDeps = {
   // The repository's checkout on this host, or null.
@@ -56,25 +57,28 @@ async function cliJson(deps: ApmDeps, checkout: string, args: string[]): Promise
     if (out) {
       try {
         return JSON.parse(out);
-      } catch { /* not JSON: fall through to the original error */ }
+      } catch (parseError) {
+        ignore("stdout is not JSON: fall through to the original error", parseError);
+      }
     }
     throw e;
   }
 }
 
-export function inboxCount(p: Pick<Panel, "decisions" | "permissions" | "noVerdict" | "toApprove">) {
-  return p.decisions.length + p.permissions.length + p.noVerdict.length + p.toApprove.length;
+// The chip counts the intervention cards shown in Needs you.
+export function inboxCount(p: Pick<Panel, "decisions" | "permissions" | "mergeQueue">) {
+  return inboxItems(p).length;
 }
 
 // The part of a read each subscription pushes.
 export function partOf(repo: string, part: Part, r: Read, host: HostState | null, now: number) {
   const p = r.panel;
-  if (part === "inbox") return { repo, decisions: p?.decisions ?? [], permissions: p?.permissions ?? [], noVerdict: p?.noVerdict ?? [], toApprove: p?.toApprove ?? [], error: r.error } satisfies Inbox;
-  if (part === "runs") return { repo, runs: p?.runs ?? [], error: r.error };
+  if (part === "inbox") return { repo, decisions: p?.decisions ?? [], permissions: p?.permissions ?? [], noVerdict: p?.noVerdict ?? [], mergeQueue: p?.mergeQueue ?? null, error: r.error } satisfies Inbox;
+  if (part === "runs") return { repo, runs: p?.runs ?? [], runsTotal: p?.runsTotal ?? 0, runsMore: p?.runsMore ?? 0, runsCursor: p?.runsCursor ?? null, queued: p?.queued ?? [], error: r.error };
   if (part === "runtime") return { repo, entries: p?.runtime ?? [], error: r.error ?? p?.runtimeError ?? null };
   const status: EngineStatus = {
     repo, at: new Date(now).toISOString(), host: host ?? (r.checkout ? { checkout: r.checkout, running: false, lastTick: null, error: null } : null), error: r.error,
-    panel: p ? { health: p.health, stale: p.stale, overseer: p.overseer, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, promotions: p.promotions ?? [], narrative: p.narrative ?? null, watch: p.watch, models: p.models ?? [] } : null,
+    panel: p ? { health: p.health, stale: p.stale, overseer: p.overseer, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, promotions: p.promotions ?? [], relays: p.relays ?? [], narrative: p.narrative ?? null, watch: p.watch, models: p.models ?? [] } : null,
     pauses: (p?.runtime ?? []).filter((e) => e.kind === "pause"),
     overrides: (p?.runtime ?? []).filter((e) => e.kind === "override"),
     openDecisions: p?.decisions.length ?? 0,
@@ -95,12 +99,21 @@ export function createApm(deps: ApmDeps) {
     void entry.value.finally(() => { entry.done = true; entry.at = deps.now(); });
     return entry.value;
   }
+  // The last panel output per repository: byte-equal output is not parsed again.
+  const lastOut = new Map<string, { out: string; panel: Panel }>();
   async function load(repo: string): Promise<Read> {
     let checkout: string | null = null;
     try {
       checkout = await deps.checkoutOf(repo);
       if (!checkout) return { checkout: null, panel: null, error: null };
-      return { checkout, panel: panelSchema.parse(await cliJson(deps, checkout, ["engine", "panel", "--json"])), error: null };
+      const raw = await deps.cli(checkout, ["engine", "panel", "--json"]);
+      // The panel's own read time (`at`, its first key) differs on every read: it is no change.
+      const out = raw.replace(/"at":"[^"]*"/, "");
+      const prior = lastOut.get(repo);
+      if (prior?.out === out) return { checkout, panel: prior.panel, error: null };
+      const panel = panelSchema.parse(JSON.parse(raw));
+      lastOut.set(repo, { out, panel });
+      return { checkout, panel, error: null };
     } catch (e) {
       return { checkout, panel: null, error: firstLine(e) };
     }
@@ -181,6 +194,7 @@ export function createApm(deps: ApmDeps) {
       });
     },
     explain: async (repo: string, key: string) => (await readOnly(repo, ["config", "explain", key, "--json"])).json as { key: string; value?: unknown },
+    runsPage: async (repo: string, before: string) => runsPageSchema.parse((await readOnly(repo, ["engine", "runs", "--all", "--since", "24h", "--before", before, "--limit", String(RUNS_PAGE), "--json", "--rows"])).json),
     run: async (repo: string, run: string) => (await readOnly(repo, ["engine", "run", run, "--json"])).json as { run: Record<string, unknown>; events: Record<string, unknown>[] },
     diff: async (repo: string, a: string, b?: string) => (await readOnly(repo, ["profile", "diff", a, ...(b ? [b] : []), "--json"])).json as { a: string; b: string; diff: { key: string; a?: unknown; b?: unknown }[] },
     async exportProfile(repo: string, name: string) {
@@ -206,9 +220,15 @@ export function createApm(deps: ApmDeps) {
         ...(restartStopped !== false && dropRuns?.length ? ["--drop", dropRuns.join(",")] : []),
       ]);
     },
+    pauseWork: (repo: string, issue: number, reason?: string) => write(repo, ["work", "pause", String(issue), ...(reason?.trim() ? ["--reason", reason.trim()] : [])]),
+    resumeWork: (repo: string, issue: number) => write(repo, ["work", "resume", String(issue)]),
+    async closeWork(repo: string, issue: number, reason: string) {
+      if (!reason.trim()) throw new Error("Closing needs a reason.");
+      return write(repo, ["work", "close", String(issue), "--reason", reason.trim()]);
+    },
     release: (repo: string, id: string) => write(repo, ["runtime", "rm", id]),
     extend: (repo: string, id: string, forWhat: string) => write(repo, ["runtime", "extend", id, "--for", forWhat]),
-    use: (repo: string, name: string) => write(repo, ["profile", "use", name]),
+    use: (repo: string, name: string, drain?: boolean) => write(repo, ["profile", "use", name, ...(drain ? ["--drain"] : [])]),
     newProfile: (repo: string, name: string, from?: string) => write(repo, ["profile", "new", name, ...(from ? ["--from", from] : [])]),
     async save(repo: string, name: string, changes: Record<string, unknown>) {
       if (!Object.keys(changes).length) throw new Error("Nothing to save.");
@@ -221,7 +241,7 @@ export function createApm(deps: ApmDeps) {
       return write(repo, ["override", "add", key, JSON.stringify(value), "--for", forWhat, "--reason", reason]);
     },
     revoke: (repo: string, id: string) => write(repo, ["permissions", "revoke", id]),
-    // "Start now" on a PendingPick card (issue #191, #228): check admission first so a refusal returns the exact
+    // "Start now" on a PendingPick card: check admission first so a refusal returns the exact
     // `apm-flow admit` reasons without queueing, then queue `apm-flow start implementer <n>` and nudge the engine.
     // When `admit` refuses solely because the same implementer run is already active, return the live run's metadata
     // instead of throwing so the board can offer to open its conversation.
@@ -253,8 +273,8 @@ export function createApm(deps: ApmDeps) {
                 state = detail.run.state ?? state;
                 agentId = detail.run.backend?.agentId ?? agentId;
               }
-            } catch {
-              // Run detail unavailable; fall back to parsedRunId with null state/agentId.
+            } catch (detailError) {
+              ignore("run detail unavailable: fall back to parsedRunId with null state/agentId", detailError);
             }
           }
           changed(repo);

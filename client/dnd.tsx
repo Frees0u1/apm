@@ -1,6 +1,8 @@
 import { createElement, useEffect, useRef, type ComponentType, type ReactNode } from "react";
 import { Platform } from "react-native";
 import { useUi } from "./kit";
+import { DRAG_SCALE, reduced } from "./motion-tokens";
+import { lift } from "./tokens";
 
 // Native HTML5 drag and drop on web only; on every platform the visible Move control on each card is the equal path.
 export const canDrag = Platform.OS === "web";
@@ -14,8 +16,9 @@ const div = (props: Record<string, unknown>, children: ReactNode) => createEleme
 const Div = "div" as unknown as ComponentType<Record<string, unknown>>;
 
 export function Draggable(props: { id: string; disabled?: boolean; onStart(): void; onEnd(): void; children: ReactNode }) {
-  const { reduceMotion } = useUi();
+  const { reduceMotion, c } = useUi();
   if (!canDrag) return <>{props.children}</>;
+  const shadow = lift(c.surface0).boxShadow as string;
   return div(
     {
       draggable: !props.disabled, // off while typing in the card, so text can be selected
@@ -24,14 +27,22 @@ export function Draggable(props: { id: string; disabled?: boolean; onStart(): vo
         e.dataTransfer?.setData(MIME, props.id);
         if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
         const el = e.currentTarget;
-        // Deferred so the browser snapshots the drag image before the source dims and the board re-renders.
+        // The drag image is taken when this handler returns, so the lift is set now: scale 1.02 and the lift shadow
+        // (the deeper surface step). Reduce motion drops the scale.
+        if (!reduced("scale", reduceMotion)) el.style.transform = `scale(${DRAG_SCALE})`;
+        el.style.boxShadow = shadow;
+        // Deferred so the browser snapshots that image before the source goes back to scale 1 and dims, keeping its gap.
         setTimeout(() => {
+          el.style.transform = "";
+          el.style.boxShadow = "";
           el.style.opacity = "0.4";
           props.onStart();
         });
       },
       onDragEnd: (e: DragEvt) => {
         e.currentTarget.style.opacity = "";
+        e.currentTarget.style.transform = "";
+        e.currentTarget.style.boxShadow = "";
         props.onEnd();
       },
     },

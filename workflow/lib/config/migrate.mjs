@@ -20,6 +20,7 @@ import { CONFIG_PATH, EXAMPLE_PATH, legacyPersonalFile, resolveConfig } from "./
 import { validateConfig } from "../config.mjs";
 import { createRun, newRun, readRun, RUN_ROLES } from "../engine/runs.mjs";
 import { unitName } from "../schedule.mjs";
+import { ignore } from "../../../shared/ignore.mjs";
 
 // The errors the config would have once the profile is active: the repository config and the profile, checked as
 // loadConfig checks them. A repository from before the split keeps its facts (maintainers, labels, ...) only in
@@ -56,13 +57,13 @@ const PROVIDER_KEY = /^[a-z][a-z0-9-]*$/;
 
 // The runtime entries the v1 state files stand for, without those the runtime layer already has. Returns { entries,
 // notes }.
-export function runtimeFromState(stateDir, existing, now) {
+export function runtimeFromState(legacyDir, existing, now) {
   const entries = [];
   const notes = [];
   const has = (pred) => existing.some(pred) || entries.some(pred);
-  const paused = readText(path.join(stateDir, "PAUSED_DISPATCH"));
+  const paused = readText(path.join(legacyDir, "PAUSED_DISPATCH"));
   if (paused !== null && !has((e) => e.kind === "pause" && !e.provider)) entries.push({ kind: "pause", reason: `migrated from PAUSED_DISPATCH: ${paused.trim().split("\n")[0] || "set by hand"}`.slice(0, 300) });
-  const quotaPause = readText(path.join(stateDir, "PAUSED"));
+  const quotaPause = readText(path.join(legacyDir, "PAUSED"));
   if (quotaPause !== null) {
     // The quota guard writes "<written at> <why>", the why naming each provider's reset time; it cleared itself once a
     // provider recovered, so it becomes a pause only until the latest reset time still ahead.
@@ -70,13 +71,13 @@ export function runtimeFromState(stateDir, existing, now) {
     if (times.length && !has((e) => e.kind === "pause" && !e.provider)) entries.push({ kind: "pause", until: iso(Math.max(...times)), reason: `migrated from PAUSED (quota): ${quotaPause.trim().replace(/^\S+\s+/, "")}`.slice(0, 300) });
     else if (!times.length) notes.push("PAUSED names no reset time ahead: not imported (the quota pause is over)");
   }
-  const dispatchState = readJsonFile(path.join(stateDir, "dispatch.json"));
+  const dispatchState = readJsonFile(path.join(legacyDir, "dispatch.json"));
   for (const [target, cd] of Object.entries(dispatchState?.providerCooldowns || {})) {
     const until = Number(cd?.until);
     if (!(until > now) || has((e) => e.kind === "pause" && e.provider === target)) continue;
     entries.push({ kind: "pause", provider: target, until: iso(until), reason: `migrated cooldown: ${cd?.reason || "usage limit reached"}`.slice(0, 300) });
   }
-  const deferred = readText(path.join(stateDir, "deferred.txt"));
+  const deferred = readText(path.join(legacyDir, "deferred.txt"));
   for (const line of (deferred ?? "").split("\n")) {
     const m = /^\s*#?(\d+)\s*(?:#\s*(.*))?$/.exec(line);
     if (!m) continue;
@@ -85,10 +86,12 @@ export function runtimeFromState(stateDir, existing, now) {
   }
   let holdFiles = [];
   try {
-    holdFiles = fs.readdirSync(path.join(stateDir, "holds")).filter((f) => !f.endsWith(".tmp")).sort();
-  } catch {}
+    holdFiles = fs.readdirSync(path.join(legacyDir, "holds")).filter((f) => !f.endsWith(".tmp")).sort();
+  } catch (e) {
+    ignore("no holds directory: no holds to migrate", e);
+  }
   for (const f of holdFiles) {
-    const h = readJsonFile(path.join(stateDir, "holds", f));
+    const h = readJsonFile(path.join(legacyDir, "holds", f));
     const n = Number(/^#?(\d+):/.exec(String(h?.key ?? ""))?.[1]);
     if (!n) {
       if (h?.key) notes.push(`hold ${h.key}: names no issue or PR; not imported`);
@@ -100,10 +103,12 @@ export function runtimeFromState(stateDir, existing, now) {
   }
   let files = [];
   try {
-    files = fs.readdirSync(stateDir).filter((f) => /^override(-.+)?\.json$/.test(f)).sort();
-  } catch {}
+    files = fs.readdirSync(legacyDir).filter((f) => /^override(-.+)?\.json$/.test(f)).sort();
+  } catch (e) {
+    ignore("no state directory: no overrides to migrate", e);
+  }
   for (const f of files) {
-    const until = Number(readJsonFile(path.join(stateDir, f))?.until);
+    const until = Number(readJsonFile(path.join(legacyDir, f))?.until);
     if (!(until > now)) continue;
     const provider = /^override-(.+)\.json$/.exec(f)?.[1] ?? null;
     if (provider && !PROVIDER_KEY.test(provider)) {
@@ -121,11 +126,13 @@ const RUN_ID = /^[\w.:-]{1,64}$/;
 
 // One run record in state lost per running line of agents.md and previous/*/agents.md, newest line per target and
 // role. A line that already has a run record (its run id, or an earlier migration) is skipped.
-export function lostRunsFromLedger(stateDir, { repo = null, now = Date.now() } = {}) {
-  const files = [path.join(stateDir, "agents.md")];
+export function lostRunsFromLedger(legacyDir, { repo = null, now = Date.now() } = {}) {
+  const files = [path.join(legacyDir, "agents.md")];
   try {
-    for (const d of fs.readdirSync(path.join(stateDir, "previous"))) files.push(path.join(stateDir, "previous", d, "agents.md"));
-  } catch {}
+    for (const d of fs.readdirSync(path.join(legacyDir, "previous"))) files.push(path.join(legacyDir, "previous", d, "agents.md"));
+  } catch (e) {
+    ignore("no previous directory: only the current agents.md is read", e);
+  }
   const byKey = new Map();
   for (const file of files) {
     for (const line of (readText(file) ?? "").split("\n")) {
@@ -139,7 +146,7 @@ export function lostRunsFromLedger(stateDir, { repo = null, now = Date.now() } =
   const out = [];
   for (const l of byKey.values()) {
     const run = l.run && RUN_ID.test(l.run) ? l.run : `v1.${l.pr ? "pr" : "issue"}${l.number}.${l.role}.${String(l.since).replace(/\D/g, "").slice(0, 14)}`;
-    if (readRun(stateDir, run)) continue;
+    if (readRun(legacyDir, run)) continue;
     const record = newRun({ run, repo, issue: l.pr ? null : l.number, pr: l.pr ? l.number : null, role: l.role, provider: l.provider, startedBy: { kind: "v1" }, backend: l.id ? { kind: "v1", agentId: l.id } : null }, now);
     record.state = "lost";
     record.note = `imported by apm-flow migrate: running in agents.md since ${l.since}`;
@@ -206,7 +213,7 @@ export function planMigration(store, { name = "default", primary = null, stateDi
 
   let runtime = [];
   let runs = [];
-  if (stateDir && fs.existsSync(stateDir)) {
+  if (stateDir) {
     let existing = [];
     try {
       existing = store.runtime({ includeExpired: true });

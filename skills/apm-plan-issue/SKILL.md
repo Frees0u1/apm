@@ -48,7 +48,7 @@ Review: <n> reviewer(s). Why: <reason>.
 {"v":1,"size":"M","ac":["AC-1 …","AC-2 …"],"nonGoals":["…"],"paths":["workflow/lib/engine/tick.mjs"],"review":{"reviewers":[{"focus":"tick concurrency and the lease","paths":["workflow/lib/engine/**"]}],"why":"changes engine routing, which every run goes through"}}
 ```
 
-The block is the machine-readable plan and must match the text: `v` 1; `size` one of the size labels (`M` or `Size:M`); `ac` the acceptance criteria, at least one, each checkable in the PR's diff or a test; `nonGoals` (may be empty); `paths` the files, folders or globs the change will likely touch, at least one; `review.reviewers` a list of `{focus, paths}` (empty for none); `review.why`. No other keys. A block the engine cannot accept comes back to you with its problems: send the whole report again.
+The block is the machine-readable plan and must match the text: `v` 1; `size` one of the size labels (`M` or `Size:M`); `ac` the acceptance criteria, at least one, each checkable in the PR's diff or a test; `nonGoals` (may be empty); `paths` the files, folders or globs the change will likely touch, at least one; `review.reviewers` a list of `{focus, paths}` (empty for none); `review.why`; `check` (required for a Bug issue, optional otherwise). For a Bug, ask: which deterministic check would have caught this (`lint`, `type`, `test`, `doctor` or `api`)? Write the answer as an acceptance criterion (the check exists and fails without the fix) and in `check` as `<lint|type|test|doctor|api>: <what it checks>`, or `none: <reason>` when no such check is possible. No other keys. A block the engine cannot accept comes back to you with its problems: send the whole report again.
 
 **Large (`L`).** Split it so each piece fits one PR (`S` or `M`). You do not create the issues: name them in the plan block's `children`, and the engine files them when it publishes your plan.
 
@@ -57,7 +57,7 @@ The block is the machine-readable plan and must match the text: `v` 1; `size` on
 
 ## 4. Report
 
-The report block comes last, nothing after it. `planned` when the plan is above it; `needs-user` with one question in `needs` (the engine moves the issue to `Blocked`, and the maintainer's answer brings a new planner); `failed` only when you could not finish.
+The report block comes last, nothing after it. `planned` when the plan is above it; `needs-user` with one question in `needs` (when it is a choice, also `options`, 2-6 of `{"id":"A","label":"<the choice in a few words>","does":"<what happens if picked>"}` with ids `A`-`F`, and `recommend`, the id you recommend; `needs` stays the one-line question) (the engine moves the issue to `Blocked` and opens a decision card; the maintainer answers on the card, which brings a new planner; an option may carry `"subscribe":{"signal":"<main-green|issue-closed|pr-merged|pr-closed|pr-ci-finished>","target":<n>}` for a "wait until X" choice); `failed` only when you could not finish. When you cannot plan until something else happens (a dependency's PR merges, an issue closes, main turns green), report `failed` with a top-level `"subscribe":{"signal":…,"target":…}` (no `target` for `main-green`): the engine starts a new planner when it holds, instead of a stall.
 
 ```apm-report
 {"v":1,"run":"<the run id your prompt names>","role":"planner","issue":123,"pr":null,"status":"planned","next":"dispatch","needs":null,"summary":"one line, at most 120 characters"}

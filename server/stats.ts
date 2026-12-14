@@ -10,7 +10,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { PaseoApi } from "@getpaseo/client";
-import { prRuns, STATS_FIRST, statsView, type AgentStats, type StatsRun, type StatsWindow } from "../shared/stats.ts";
+import { permissionStatsSchema, prRuns, STATS_FIRST, type PermissionStats, statsView, type AgentStats, type StatsRun, type StatsWindow } from "../shared/stats.ts";
 import type { Settings } from "../shared/contracts.ts";
 
 type Api = Pick<PaseoApi, "workspaces">;
@@ -29,7 +29,7 @@ export type StatsDeps = {
   now(): number;
 };
 type Found = { path: string; source: "settings" | "registry" | "workspace" } | null;
-type Read = { checkout: string; computedAt: string; since: string | null; runs: StatsRun[] };
+type Read = { checkout: string; computedAt: string; since: string | null; runs: StatsRun[]; permissions: PermissionStats | null };
 type Result = { status: "ok" } & AgentStats | { status: "no-checkout" } | { status: "error"; message: string };
 
 export const STATS_TTL = 2 * 60_000;
@@ -97,9 +97,11 @@ export function createStats(deps: StatsDeps) {
 
   async function readStats(checkout: string, window: StatsWindow, refresh: boolean): Promise<Read> {
     return reads(`${checkout}\0${window}`, refresh, async () => {
-      const out = JSON.parse(await deps.run(checkout, window)) as { since?: string | null; runs?: StatsRun[] };
+      const out = JSON.parse(await deps.run(checkout, window)) as { since?: string | null; runs?: StatsRun[]; permissions?: unknown };
       if (!Array.isArray(out.runs)) throw new Error("apm-flow stats printed no runs");
-      return { checkout, computedAt: new Date(deps.now()).toISOString(), since: out.since ?? null, runs: out.runs };
+      // A shape the schema would refuse (or none, from an older CLI) is left out rather than failing the whole view.
+      const permissions = permissionStatsSchema.safeParse(out.permissions);
+      return { checkout, computedAt: new Date(deps.now()).toISOString(), since: out.since ?? null, runs: out.runs, permissions: permissions.success ? permissions.data : null };
     });
   }
 
@@ -153,12 +155,12 @@ export function createStats(deps: StatsDeps) {
           return { status: "error", message: `Couldn't read the issues PR #${input.pr} closes: ${(e as Error).message}` };
         }
         const view = statsView(prRuns(read.runs, input.pr, issues), { offset: 0, limit: 0 });
-        return { status: "ok", checkout: read.checkout, computedAt: read.computedAt, since: null, ...view, byIssue: { rows: [], total: 0 } };
+        return { status: "ok", checkout: read.checkout, computedAt: read.computedAt, since: null, ...view, byIssue: { rows: [], total: 0 }, permissions: null };
       }
       const view = statsView(read.runs, input.issues ?? { offset: 0, limit: STATS_FIRST });
       const names = await titles(input.repo, view.byIssue.rows.flatMap((r) => (r.issue === null ? [] : [r.issue])));
       const rows = view.byIssue.rows.map((r) => ({ ...r, title: r.issue === null ? null : names[r.issue] ?? null }));
-      return { status: "ok", checkout: read.checkout, computedAt: read.computedAt, since: read.since, ...view, byIssue: { ...view.byIssue, rows } };
+      return { status: "ok", checkout: read.checkout, computedAt: read.computedAt, since: read.since, ...view, byIssue: { ...view.byIssue, rows }, permissions: read.permissions };
     },
 
     // For Settings: where each board repository's statistics come from now.
@@ -199,8 +201,8 @@ export function bundledCli(from: string): string | null {
 }
 
 // This module's directory, or null. Paseo bundles the plugin server and evaluates it from memory, where
-// import.meta.url is undefined (fileURLToPath(undefined) threw "The \"path\" argument must be of type string",
-// issue #50); it is set only when the file runs unbundled (tests, development).
+// import.meta.url is undefined (fileURLToPath(undefined) threw "The \"path\" argument must be of type string");
+// it is set only when the file runs unbundled (tests, development).
 export function moduleDir(url: unknown): string | null {
   try {
     return typeof url === "string" || url instanceof URL ? dirname(fileURLToPath(url)) : null;

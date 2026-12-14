@@ -5,7 +5,7 @@ import test from "node:test";
 
 // The Paseo plugin build accepts modules only from client/, server/ and shared/ ("Plugin modules belong in client/,
 // server/, or shared/"). A relative import that leaves them passes typecheck and tests, and fails only when the
-// installed plugin is updated after merge (issue #50, PR #63). Code the CLI shares with the board lives in shared/.
+// installed plugin is updated after merge. Code the CLI shares with the board lives in shared/.
 // This one stays a test: ESLint has no core rule that resolves a relative specifier against the file's folder. The
 // other plugin constraints (no Node built-ins in shared/, no path from import.meta) are lint rules in eslint.config.mjs.
 const ROOT = path.resolve(import.meta.dirname, "..");

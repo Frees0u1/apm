@@ -1,4 +1,4 @@
-// Pure Deep Space Blue three-peak brand SVG builders and tokens (issue #105).
+// Pure Deep Space Blue three-peak brand SVG builders and tokens.
 // Self-contained inline SVGs only: no external fonts or image URLs, validated against Paseo's PluginSvgIcon rules,
 // and strictly brand-only so workflow state colors (client/tint.ts) stay unchanged.
 import type { PluginSvgIcon } from "@getpaseo/plugin";

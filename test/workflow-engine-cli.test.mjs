@@ -83,6 +83,29 @@ test("cli: decide answers an open decision once; decide list shows them with fac
   assert.match(run("decide", "list", "--all").stdout, /d-1 answered: retry \(try once more\)/);
 });
 
+test("cli: decide show prints one decision, open or answered; an unknown id fails (#442)", (t) => {
+  const { dir, run } = scratch(t);
+  stalled(dir, "stall:a", "PR #7 stalled: the verifier was lost twice.");
+  assert.match(run("decide", "show", "d-1").stdout, /^Decision d-1 \(stalled, PR #7\)/);
+  assert.equal(JSON.parse(run("decide", "show", "d-1", "--json").stdout).id, "d-1");
+  run("decide", "--note", "again", "d-1", "retry");
+  assert.match(run("decide", "show", "d-1").stdout, /d-1 answered: retry \(again\)/);
+  const none = run("decide", "show", "d-9");
+  assert.equal(none.status, 1);
+  assert.match(none.stderr, /no decision d-9/);
+});
+
+test("cli: engine asks lists pending permission requests of the active runs (#442)", (t) => {
+  const { dir, run } = scratch(t);
+  assert.match(run("engine", "asks").stdout, /no pending permission requests/);
+  runs.createRun(dir, runs.newRun({ issue: 5, role: "implementer", run: "i5" }));
+  runs.transition(dir, "i5", "starting");
+  runs.transition(dir, "i5", "running", { backend: { kind: "paseo", agentId: "a5" }, permissions: { p1: "pending" }, asks: { p1: { subject: "node -e x", rule: "rule:inline-script", pattern: null, at: "2026-12-11T10:00:00.000Z" } } });
+  const asks = JSON.parse(run("engine", "asks", "--json").stdout);
+  assert.deepEqual(asks.map((a) => [a.run, a.request, a.role, a.subject]), [["i5", "p1", "implementer", "node -e x"]]);
+  assert.match(run("engine", "asks").stdout, /^i5 p1 implementer · node -e x · rule rule:inline-script · since 2026-12-11/);
+});
+
 test("cli: decide recommend stores the overseer's recommendation; a newer decision supersedes the older one", (t) => {
   const { dir, run } = scratch(t);
   stalled(dir, "stall:a", "PR #7 stalled once.");
@@ -120,6 +143,24 @@ test("cli: decide from an agent session (PASEO_AGENT_ID) cannot answer a maintai
   assert.match(run("decide", "list").stdout, /Decision d-1 \(implementer-handoff, #7\): .*The overseer recommends model-1: codex is gone for good\. Maintainer only/);
 });
 
+test("cli: an agent session recommends an ask but cannot answer it (#573)", (t) => {
+  const { repo, dir, env } = scratch(t);
+  const { decision } = decisions.requestDecision(dir, {
+    kind: "ask", key: "ask:r1", target: "issue-7", ref: { issue: 7, pr: null }, run: "r1", maintainerOnly: true, question: "Rename or keep an alias?",
+    options: [{ id: "alias", label: "Keep an alias", effect: "the worker goes on" }, { id: "reply", label: "Reply", needsNote: true, effect: "your note is posted" }],
+    context: { role: "implementer", issue: 7 },
+  });
+  const agentEnv = { ...env, PASEO_AGENT_ID: "paseo-agent-12345678" };
+  const cli = (...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: repo, encoding: "utf8", env: agentEnv });
+  const answer = cli("decide", decision.id, "alias");
+  assert.equal(answer.status, 2, answer.stderr);
+  assert.match(answer.stderr, /maintainer-only and cannot be answered from an agent session/);
+  assert.equal(decisions.readDecision(dir, decision.id).status, "open");
+  const rec = cli("decide", "recommend", decision.id, "alias", "--why", "the old callers keep working");
+  assert.equal(rec.status, 0, rec.stderr);
+  assert.equal(decisions.readDecision(dir, decision.id).recommendation.option, "alias");
+});
+
 test("cli: engine status, runs, signals and ack read the registry; engine tick without refresh writes engine.json", (t) => {
   const { dir, run } = scratch(t);
   assert.match(run("engine", "status").stdout, /Engine {7}no tick yet/);
@@ -130,6 +171,23 @@ test("cli: engine status, runs, signals and ack read the registry; engine tick w
   signals.enqueue(dir, { key: "run:v5:lost", kind: "run", text: "#5 verifier lost" });
   const listed = run("engine", "runs");
   assert.match(listed.stdout, /^v5 {2}#5 PR #9 verifier lost · codex · agent abcdef12 · attempt 1 · .* · backend gone/);
+  assert.match(run("engine", "runs", "--state", "lost,failed").stdout, /^v5 /);
+  assert.match(run("engine", "runs", "--state", "running").stdout, /no runs/);
+  // The panel prints compact JSON; --rows pages the runs the panel leaves out (a lost run is the panel's, not a page row).
+  const panelOut = run("engine", "panel", "--json").stdout;
+  assert.equal(panelOut.trim().split("\n").length, 1);
+  assert.deepEqual(JSON.parse(panelOut).runs.map((r) => r.run), ["v5"]);
+  assert.deepEqual(JSON.parse(run("engine", "runs", "--all", "--since", "24h", "--limit", "50", "--json", "--rows").stdout), { runs: [], more: 0, cursor: null });
+  assert.equal(JSON.parse(run("engine", "runs", "--json").stdout)[0].run, "v5", "without the new flags the output keeps its shape");
+  // --rows reads every run, with or without --all: an ended run is a row and a valid cursor.
+  runs.createRun(dir, runs.newRun({ issue: 6, role: "verifier", pr: 10, run: "v6" }));
+  runs.transition(dir, "v6", "cancelled");
+  assert.deepEqual(JSON.parse(run("engine", "runs", "--rows", "--json").stdout).runs.map((r) => r.run), ["v6"]);
+  assert.equal(run("engine", "runs", "--rows", "--before", "v6").status, 0);
+  assert.equal(run("engine", "runs", "--rows", "--limit", "x").status, 1);
+  const badState = run("engine", "runs", "--state", "nope");
+  assert.equal(badState.status, 1);
+  assert.match(badState.stderr, /unknown run state nope; valid: queued, .*cancelled/);
   assert.match(run("engine", "signals").stdout, /^run:v5:lost {2}#5 verifier lost/);
   assert.match(run("engine", "ack", "run:v5:lost", "--by", "alice").stdout, /acked run:v5:lost/);
   assert.equal(run("engine", "ack", "nope:x").status, 1);
@@ -159,14 +217,16 @@ test("cli: status reads a fresh snapshot instead of listing GitHub, and lists ru
   runs.transition(dir, "i8", "no_report", { note: "no apm-report block" });
   decisions.requestDecision(dir, { kind: "stalled", key: "k", ref: { issue: 3 }, question: "planner for #3 failed again.", options: [{ id: "retry", label: "Run the planner again", effect: "a fresh run" }, { id: "hold", label: "Hold #3", effect: "a runtime hold" }] });
   const st = run("status", "--fast");
+  // A stalled card is the overseer's to answer: it is listed once, on the Decisions line, and does not make the exit code 1.
   assert.equal(st.status, 0, st.stderr);
+  assert.match(st.stdout, /^Decisions {4}issue #3 d-1 \(stalled\): planner for #3 failed again\.$/m);
+  assert.equal(st.stdout.match(/failed again/g).length, 1);
   assert.match(st.stdout, /Ready {8}1 \(next: issue #4 Ready one\)/);
   assert.match(st.stdout, /Snapshot {5}\d+s old/);
   assert.match(st.stdout, /Runs:\n {2}i7 {2}#7 implementer running · claude · agent a7/);
   assert.match(st.stdout, /Runs needing attention:\n {2}i8 {2}#8 implementer no_report/);
   assert.match(st.stdout, /Paused:\n {2}codex: rate limited until/);
   assert.doesNotMatch(st.stdout, /#3 implementer|No watch|Ledger healed|\[apm\] You orchestrate/);
-  assert.match(st.stdout, /Open decisions:\n {2}Decision d-1 \(stalled, #3\): planner for #3 failed again\./);
   assert.doesNotMatch(st.calls, /issues\?state=open/);
   assert.doesNotMatch(st.calls, /pr list/);
   const js = JSON.parse(run("status", "--fast", "--json").stdout);
@@ -205,4 +265,17 @@ test("cli: start queues a job for the engine and starts nothing; usage errors ex
   assert.equal(run("start", "wizard", "1").status, 2);
   assert.equal(run("start", "lander").status, 2);
   assert.equal(run("start", "implementer", "12", "--phase", "land").status, 2);
+});
+
+test("cli: start from an agent session queues the job as the agent's own; --force and --model are refused", (t) => {
+  const { repo, dir, env } = scratch(t);
+  writeSnapshot(dir, { v: 1, repo: "acme/widgets", at: new Date().toISOString(), defaultBranch: "main", issues: [], prs: [{ number: 30, headRefName: "agent/issue-12", labels: [] }] });
+  const agent = (...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "start", ...args], { cwd: repo, encoding: "utf8", env: { ...env, PASEO_AGENT_ID: "paseo-agent-12345678" } });
+  const r = agent("verifier", "30");
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^queued verifier for PR #30/);
+  const queue = JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")).jobs;
+  assert.match(queue[0].job.cause, /^start:agent:paseo-ag@/, "the cause names the agent");
+  assert.equal(agent("implementer", "12", "--pr", "30", "--force").status, 2);
+  assert.equal(agent("implementer", "12", "--pr", "30", "--model", "x").status, 2);
 });

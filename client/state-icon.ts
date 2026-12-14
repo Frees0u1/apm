@@ -1,4 +1,4 @@
-// The state icon of a Tasks column and card (docs/design.md "Design direction", Color; issue #291): the shape alone tells the
+// The state icon of a Tasks column and card (docs/design.md "Design direction", Color): the shape alone tells the
 // state, the family's hue (client/tint.ts) only adds to it, so state never relies on color alone.
 import type { PluginSvgIcon } from "@getpaseo/plugin";
 import { iconColor, type Family } from "./tint.ts";

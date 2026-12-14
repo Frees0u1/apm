@@ -3,6 +3,7 @@
 // publishes it (publisher.mjs) and routes it by `next` (engine/tick.mjs); no agent posts or records a report.
 import { hasMarker } from "../../shared/markers.mjs";
 import { isTrustedActor, marker } from "./protocol.mjs";
+import { SIGNALS, TARGET_KIND } from "./engine/subscription.mjs";
 
 export const FENCE = "apm-report";
 export const REPORT_MARKER = marker("report");
@@ -52,8 +53,28 @@ const KEYS = ["v", "role", "issue", "pr", "status", "next", "needs", "summary"];
 // is matched to its run and concurrent or back-to-back runs of one role are told apart. Any role may carry it.
 // The reviewer's `focus` (its part of the plan) and `findings` ([{ file, line, scenario, suggestion }]: findings only, no
 // severity or fix verdict; the implementer addresses every one). Only the reviewer has them.
-const OPTIONAL = ["head", "run", "focus", "findings"];
+// The decision card of a needs-user report (implementer, planner, verifier): `options` ([{ id, label, does }], 2-6, ids
+// A-F) and `recommend` (the id of one option). `needs` stays the one-line question.
+const OPTIONAL = ["head", "run", "focus", "findings", "options", "recommend", "subscribe"];
 const REVIEWER_KEYS = ["focus", "findings"];
+export const OPTION_ROLES = ["implementer", "planner", "verifier"];
+export const OPTION_IDS = ["A", "B", "C", "D", "E", "F"];
+export const OPTION_ID = /^[A-F]$/;
+export const OPTIONS_MIN = 2;
+export const OPTIONS_MAX = 6;
+const OPTION_KEYS = ["id", "label", "does"];
+// An implementer's option may also carry `subscribe` { signal, target }: picking it makes the engine register that wait
+// instead of waking the implementer (workflow/spec/report.md).
+const SUBSCRIBE_KEYS = ["signal", "target"];
+export const validSubscribe = (s) => {
+  if (!s || typeof s !== "object" || Array.isArray(s) || Object.keys(s).some((k) => !SUBSCRIBE_KEYS.includes(k)) || !SIGNALS.includes(s.signal)) return false;
+  return TARGET_KIND[s.signal] ? Number.isInteger(s.target) && s.target > 0 : s.target == null;
+};
+// A `failed` report of a planner, reviewer or verifier may carry a top-level `subscribe`: "I cannot finish until X; run
+// this role again then". The engine stores it as a wait on the run instead of a stall (engine/waits.mjs).
+export const SUBSCRIBE_ROLES = ["planner", "reviewer", "verifier"];
+const allowsSubscribe = (r) => SUBSCRIBE_ROLES.includes(r?.role) && r.status === "failed";
+const allowsOptions = (r) => OPTION_ROLES.includes(r?.role) && r.status === "needs-user";
 export const RUN_ID = /^[\w.:-]{1,64}$/;
 export const HEAD_STATUSES = ["pass", "fail"];
 const SHA = /^[0-9a-f]{40}$/;
@@ -68,6 +89,31 @@ export function findingErrors(findings) {
       ? [`findings[${i}] is { file, line (a positive integer or null), scenario, suggestion }`]
       : [],
   );
+}
+
+export function optionErrors(r) {
+  const errors = [];
+  if (!allowsOptions(r)) {
+    const stray = ["options", "recommend"].filter((k) => k in r);
+    return stray.length ? [`${stray.join(" and ")} only on a needs-user report of the implementer, the planner or the verifier`] : [];
+  }
+  const ids = [];
+  if ("options" in r) {
+    const o = r.options;
+    if (!Array.isArray(o) || o.length < OPTIONS_MIN || o.length > OPTIONS_MAX) errors.push(`options is a list of ${OPTIONS_MIN}-${OPTIONS_MAX} { id, label, does }`);
+    else
+      o.forEach((x, i) => {
+        if (!x || typeof x !== "object" || Array.isArray(x) || OPTION_KEYS.some((k) => !str(x[k])) || Object.keys(x).some((k) => !OPTION_KEYS.includes(k) && !(k === "subscribe" && OPTION_ROLES.includes(r.role))) || !OPTION_ID.test(x.id)) errors.push(`options[${i}] is { id (A-F), label, does }, all non-empty strings, and optionally subscribe`);
+        else if ("subscribe" in x && !validSubscribe(x.subscribe)) errors.push(`options[${i}].subscribe is { signal (${SIGNALS.join(", ")}), target }: a positive integer target, none for main-green`);
+        else if (ids.includes(x.id)) errors.push(`options[${i}] repeats id ${x.id}`);
+        else ids.push(x.id);
+      });
+  }
+  if ("recommend" in r) {
+    if (!("options" in r)) errors.push("recommend needs options");
+    else if (typeof r.recommend !== "string" || !ids.includes(r.recommend)) errors.push("recommend is the id of one of the options");
+  }
+  return errors;
 }
 
 // What the engine does when a report is missing or invalid (workflow/spec/engine.md, "Delivery").
@@ -104,6 +150,11 @@ export function validateReport(r) {
     if ("focus" in r && typeof r.focus !== "string") errors.push("focus is the reviewer's focus from the plan");
     if (r.status === "reviewed" || "findings" in r) errors.push(...findingErrors(r.findings));
   }
+  errors.push(...optionErrors(r));
+  if ("subscribe" in r) {
+    if (!allowsSubscribe(r)) errors.push("subscribe is only on a failed report of the planner, the reviewer or the verifier");
+    else if (!validSubscribe(r.subscribe)) errors.push(`subscribe is { signal (${SIGNALS.join(", ")}), target }: a positive integer target, none for main-green`);
+  }
   return errors;
 }
 
@@ -112,10 +163,11 @@ export function validateReport(r) {
 export function completeReport(r) {
   if (!r || typeof r !== "object" || Array.isArray(r)) return r;
   const route = ROUTES[r.role]?.[r.status];
-  const { head, focus, findings, ...rest } = r;
-  // A null head, focus or findings (Codex's strict schema makes every key required) is none.
-  const set = (k, v) => (v === null || v === undefined ? {} : { [k]: v });
-  return { v: 1, ...(route ? { next: route.next } : {}), ...rest, ...set("head", head), ...set("focus", focus), ...set("findings", findings) };
+  const { head, focus, findings, options, recommend, subscribe, ...rest } = r;
+  // A null head, focus, findings, options or recommend (Codex's strict schema makes every key required) is none, and so
+  // is an empty options list or recommend string, which Codex may send instead of null.
+  const set = (k, v) => (v === null || v === undefined || (k === "options" && Array.isArray(v) && !v.length) || (k === "recommend" && v === "") ? {} : { [k]: v });
+  return { v: 1, ...(route ? { next: route.next } : {}), ...rest, ...set("head", head), ...set("focus", focus), ...set("findings", findings), ...set("options", Array.isArray(options) ? options.map((o) => (o && typeof o === "object" && o.subscribe == null ? Object.fromEntries(Object.entries(o).filter(([k]) => k !== "subscribe")) : o)) : options), ...set("recommend", recommend), ...set("subscribe", subscribe) };
 }
 
 // A valid block to fill in, for `apm-flow report template`. A verifier's pass or fail carries `head`: the given SHA,
@@ -194,7 +246,36 @@ export const formatLine = (r) => `${ref(r)} ${r.role} ${r.status} -> ${r.next}${
 export const routeOf = (r) => ROUTES[r.role][r.status];
 
 // The comment that carries the report on GitHub: the marker, then the agent's message (details first, block last).
-export const reportComment = (text) => `${REPORT_MARKER}\n${String(text).trim()}\n`;
+// Local file links (an agent's inline images are file:// attachments on its machine) never render on GitHub and leak a
+// path: an image becomes a short note, a link keeps its text, a bare URL goes.
+const cleanLinks = (s) =>
+  s
+    .replace(/!\[[^\]]*\]\(\s*file:\/\/[^)]*\)/gi, "(local image not published)")
+    .replace(/\[([^\]]*)\]\(\s*file:\/\/[^)]*\)/gi, "$1")
+    .replace(/<?file:\/\/[^\s)>\]"'`]*>?/gi, "(local path not published)");
+
+// Prose only: fenced code blocks (the apm-report and apm-plan blocks among them, which stay byte for byte so strict
+// readers parse them) and inline code spans are quoted text and are left as written.
+export function stripLocalLinks(text) {
+  const source = String(text);
+  let out = "";
+  let at = 0;
+  for (const m of source.matchAll(/```[\s\S]*?```|`[^`\n]*`/g)) {
+    out += cleanLinks(source.slice(at, m.index)) + m[0];
+    at = m.index + m[0].length;
+  }
+  return out + cleanLinks(source.slice(at));
+}
+
+// The report with local links taken out of its string fields (summary, needs, findings), as the block is posted as JSON.
+export function stripReportLinks(value) {
+  if (typeof value === "string") return cleanLinks(value);
+  if (Array.isArray(value)) return value.map(stripReportLinks);
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, stripReportLinks(v)]));
+  return value;
+}
+
+export const reportComment = (text) => `${REPORT_MARKER}\n${stripLocalLinks(String(text).trim())}\n`;
 export const isReportComment = (body = "") => hasMarker(body, "report");
 // Reports count only from a maintainer's login, or with identity: app the App's bot login; anyone else could forge one.
 export const trustedReport = (item, config) => isReportComment(item.body) && isTrustedActor(item.login, item.bot, config);
@@ -249,6 +330,7 @@ export function reportSchema() {
     type: "object",
     additionalProperties: false,
     required: KEYS,
+    dependentRequired: { recommend: ["options"] },
     properties: {
       v: { const: 1 },
       role: { enum: ROLES },
@@ -267,15 +349,37 @@ export function reportSchema() {
           properties: { file: { type: "string", minLength: 1 }, line: { anyOf: [{ type: "integer", minimum: 1 }, { type: "null" }] }, scenario: { type: "string", minLength: 1 }, suggestion: { type: "string", minLength: 1 } },
         },
       },
+      options: {
+        type: "array", minItems: OPTIONS_MIN, maxItems: OPTIONS_MAX,
+        items: {
+          type: "object", additionalProperties: false, required: OPTION_KEYS,
+          properties: { id: { type: "string", pattern: OPTION_ID.source }, label: { type: "string", minLength: 1 }, does: { type: "string", minLength: 1 },
+            subscribe: {
+              type: "object", additionalProperties: false, required: ["signal"],
+              properties: { signal: { enum: SIGNALS }, target: { anyOf: [{ type: "integer", minimum: 1 }, { type: "null" }] } },
+            },
+          },
+        },
+      },
+      recommend: { type: "string", pattern: OPTION_ID.source },
+      subscribe: {
+        type: "object", additionalProperties: false, required: ["signal"],
+        properties: { signal: { enum: SIGNALS }, target: { anyOf: [{ type: "integer", minimum: 1 }, { type: "null" }] } },
+      },
       run: { type: "string", pattern: RUN_ID.source },
     },
     allOf: ROLES.map((role) => ({
       if: { properties: { role: { const: role } } },
       then: {
+        ...(OPTION_ROLES.includes(role) ? {} : { properties: { options: { items: { not: { required: ["subscribe"] } } } } }),
         ...(role === "reviewer" ? {} : { not: { anyOf: [{ required: ["head"] }, { required: ["focus"] }, { required: ["findings"] }].slice(HEAD_ROLES.includes(role) ? 1 : 0) } }),
         oneOf: Object.entries(ROUTES[role]).map(([status, r]) => ({
           properties: { status: { const: status }, next: { const: r.next }, needs: status === "needs-user" ? { type: "string", minLength: 1 } : { type: "null" } },
           ...(needsHead({ role, status }) ? { required: role === "reviewer" ? ["head", "findings"] : ["head"] } : {}),
+          ...(() => {
+            const barred = [...(allowsOptions({ role, status }) ? [] : ["options", "recommend"]), ...(allowsSubscribe({ role, status }) ? [] : ["subscribe"])];
+            return barred.length ? { not: { anyOf: barred.map((k) => ({ required: [k] })) } } : {};
+          })(),
         })),
       },
     })),

@@ -1,5 +1,10 @@
 // The verifier's repository memory: a short, versioned file of what must hold in this repository.
 // Rules for adding and pruning: workflow/spec/memory.md.
+import fs from "node:fs";
+import path from "node:path";
+import { isTracked, memoryFile } from "./config.mjs";
+import { latestReport } from "./report.mjs";
+
 export const SECTIONS = {
   invariants: "Invariants",
   checks: "Always check",
@@ -73,4 +78,18 @@ export function collectProposals(text, report) {
     return out.added;
   });
   return { text: next, added };
+}
+
+// The verifier's lessons from its latest report on the PR, into a local (untracked) verifier memory that exists. A
+// tracked memory changes only through a PR, so it is left alone. Returns { added } or { added: 0, skipped }.
+export function collectMemoryFile(config, items) {
+  const rel = config?.verifierMemory;
+  const root = config?.root;
+  if (!rel || !root) return { added: 0, skipped: "no verifier memory configured" };
+  const target = memoryFile(root, rel);
+  if (!fs.existsSync(target)) return { added: 0, skipped: "no verifier memory file" };
+  if (target === path.join(root, rel) && isTracked(root, rel)) return { added: 0, skipped: "the memory is tracked: it changes through a PR" };
+  const { text, added } = collectProposals(fs.readFileSync(target, "utf8"), latestReport(items, config));
+  if (added.length) fs.writeFileSync(target, text);
+  return { added: added.length };
 }

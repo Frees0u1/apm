@@ -14,6 +14,24 @@ const tmp = (t) => {
 };
 const T0 = Date.parse("2026-12-06T10:00:00Z");
 
+test("signals: expiry drops settled or old unacked kinds, never a signal queued at or after `before`, never github or ready", (t) => {
+  const dir = tmp(t);
+  const DAY = 24 * 60 * 60 * 1000;
+  signals.enqueue(dir, { key: "run:a:recorded", kind: "run" }, T0);
+  signals.enqueue(dir, { key: "merged:1", kind: "merged" }, T0 - 2 * DAY);
+  signals.enqueue(dir, { key: "merged:2", kind: "merged" }, T0);
+  signals.enqueue(dir, { key: "permission:a:r", kind: "permission" }, T0 - 2 * DAY);
+  signals.enqueue(dir, { key: "engine:pause:x", kind: "engine" }, T0 - 2 * DAY);
+  signals.enqueue(dir, { key: "1:land", kind: "github" }, T0 - 2 * DAY);
+  signals.enqueue(dir, { key: "ready:implementer", kind: "ready" }, T0 - 2 * DAY);
+  signals.enqueue(dir, { key: "run:b:lost", kind: "run" }, T0 + 5000);
+  const gone = signals.expireSignals(dir, { live: new Set(["engine:pause:x"]), before: T0 + 1000, now: T0 + 1000, settled: (s) => s.key === "run:a:recorded" });
+  // A permission is kept unless settled, however old; the live pause stays; run:b was queued after `before`.
+  assert.deepEqual(gone.sort(), ["merged:1", "run:a:recorded"]);
+  assert.deepEqual(signals.allSignals(dir).map((s) => s.key).sort(), ["1:land", "engine:pause:x", "merged:2", "permission:a:r", "ready:implementer", "run:b:lost"]);
+  assert.equal(signals.permissionKey("run1", "a b/c"), "permission:run1:a_b_c");
+});
+
 test("signals: dedupe by key, ack once, re-open only on a newer `at`, prune acked ones that are gone", (t) => {
   const dir = tmp(t);
   assert.equal(signals.enqueue(dir, { key: "137:land", kind: "github", text: "PR #137 land" }, T0).added, true);
@@ -67,7 +85,7 @@ test("decisions: only two kinds; open once per situation, answer with a listed o
   assert.equal(decisions.answeredDecisions(dir).length, 0);
   assert.equal(decisions.requestDecision(dir, stalledReq("stall:a"), T0 + 4).decision.id, "d-2", "raised again once the first is answered");
   assert.throws(() => decisions.requestDecision(dir, { ...stalledReq("k"), kind: "agent-create" }), /a decision kind is one of implementer-handoff, stalled/);
-  assert.throws(() => decisions.requestDecision(dir, { ...stalledReq("k"), kind: "quota" }), /a decision kind/);
+  assert.throws(() => decisions.requestDecision(dir, { ...stalledReq("k"), kind: "budget" }), /a decision kind/);
   assert.throws(() => decisions.requestDecision(dir, stalledReq("k", { options: [opts[0]] })), /at least two options/);
   assert.throws(() => decisions.requestDecision(dir, stalledReq("k", { options: [opts[0], { ...opts[1], id: "RETRY" }] })), /must differ/);
   assert.throws(() => decisions.requestDecision(dir, stalledReq("k", { options: [opts[0], { id: "hold", label: "Hold" }] })), /option hold needs its effect/);
@@ -111,4 +129,17 @@ test("decisions: maintainer-only decisions refuse agents; any open decision take
   const done = decisions.decide(dir, d.id, "model-1", { by: "alice", now: T0 + 2 });
   assert.equal(done.recommendation.option, "model-1", "the recommendation stays on the record");
   assert.throws(() => decisions.recommend(dir, d.id, "wait", { why: "x" }), (e) => e.code === "ANSWERED");
+});
+
+test("settleSignals expires through the engine's own state, not the directory's", async (t) => {
+  const { settleSignals } = await import("../workflow/lib/engine/signal-expiry.mjs");
+  const { memoryState } = await import("../workflow/lib/engine/state/index.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-settle-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const state = memoryState();
+  const T = Date.parse("2026-12-06T10:00:00Z");
+  signals.enqueue(state, { key: "run:gone:ended", kind: "run" }, T);
+  const gone = settleSignals({ dir, state, now: () => T + 1000 }, null, [], T + 500);
+  assert.deepEqual(gone, ["run:gone:ended"]);
+  assert.deepEqual(signals.allSignals(state), []);
 });

@@ -1,0 +1,143 @@
+// The Agents tab as a production line (docs/design.md section 10), seen from above: five station rows, one per role
+// (plan, implement, verify, review, merge), crossed by one conveyor lane per work item. An item's crate runs down its
+// lane through the stations, the robot of each agent working on it stands on the crate, and every station the crate
+// passed keeps a stamp, so a lane read top to bottom is the item's lifecycle and its hand-offs between roles. Pure:
+// sizes, where a crate stands, the order of the lanes and the queue, the hand-backs, what is new between two frames and
+// the replay track, so the view only animates between places this module computes, and the tests cover them.
+import type { CardAgent } from "../shared/agents.ts";
+
+export const STATIONS = ["plan", "implement", "verify", "review", "merge"] as const;
+export type Station = (typeof STATIONS)[number];
+export const STATION_LABEL: Record<Station, string> = { plan: "Plan", implement: "Implement", verify: "Verify", review: "Review", merge: "Merge" };
+
+export type Tone = "ok" | "warn" | "danger" | "muted";
+// A station's mark on the item when it handed it on: done, or failed (a verdict that sends it back). `pr` is the PR it
+// handled there, if any.
+export type Stamp = { station: Station; outcome: "done" | "fail"; at: number; pr: number | null };
+// One item on the line. `prs` oldest first (a retry or a split shows as a second PR); `since` is when it reached its
+// station (ms); `trail` its stamps, oldest first; `waitsOnYou` marks a crate held for the maintainer (an approval);
+// `paused`, its run waits for quota.
+export type Crate = {
+  issue: number; title: string; prs: number[]; station: Station | "shipped"; agents: CardAgent[]; since: number; trail: Stamp[];
+  waitsOnYou?: boolean; paused?: boolean;
+};
+// What the engine does at a station, in two or three words, and its slots (`2 of 3`).
+export type StationState = { station: Station; word: string; tone: Tone; slots: string | null };
+export type EngineHead = { word: string; tone: Tone; facts: string[]; running: boolean };
+// `repo`: agents that work for the repository rather than an item (setup), shown in the control booth.
+export type LineData = { crates: Crate[]; stations: StationState[]; engine: EngineHead; shipped: number; repo: CardAgent[] };
+export type ReplayEvent = { at: number; clock: string; what: string };
+
+/* ---------- Geometry ---------- */
+
+// `side`: the station column on the left; `laneW`: one item's lane; `headH`: the lane's head (number and title); `bandH`:
+// one station row; `binH`: the Shipped row at the bottom; `track`: the conveyor's width; `fit`: how many lanes show
+// side by side in `width`.
+export type Geometry = {
+  compact: boolean; side: number; laneW: number; headH: number; bandH: number; binH: number; height: number;
+  crateW: number; crateH: number; robot: number; track: number; fit: number;
+};
+
+export function lineGeometry(compact: boolean, width: number): Geometry {
+  // Sized so the whole line fits a 390 x 844 phone (or 1280 x 800) between the booth and the replay console.
+  const d = compact
+    ? { side: 100, laneW: 76, headH: 40, bandH: 96, binH: 44, crateW: 56, crateH: 32, robot: 24, track: 10 }
+    : { side: 152, laneW: 100, headH: 44, bandH: 96, binH: 44, crateW: 64, crateH: 36, robot: 26, track: 12 };
+  return { compact, ...d, height: d.headH + STATIONS.length * d.bandH + d.binH, fit: Math.max(1, Math.floor((width - d.side) / d.laneW)) };
+}
+
+// The top of station row `i` (STATIONS.length is the Shipped row).
+export const bandTop = (g: Geometry, i: number) => g.headH + i * g.bandH;
+// Where a station's stamp sits in a lane: in the upper part of its row (the crate stands in the lower part).
+export const stampTop = (g: Geometry, s: Station) => bandTop(g, STATIONS.indexOf(s)) + Math.round(g.bandH * 0.22);
+// Where a crate's top stands in its lane: low in its station's row, so its robots stand above it; in the bin when shipped.
+export const crateTop = (g: Geometry, station: Station | "shipped") =>
+  station === "shipped" ? bandTop(g, STATIONS.length) + (g.binH - g.crateH) / 2 : bandTop(g, STATIONS.indexOf(station)) + g.bandH - g.crateH - 6;
+
+/* ---------- Lanes ---------- */
+
+const step = (c: Crate) => (c.station === "shipped" ? STATIONS.length : STATIONS.indexOf(c.station));
+const urgent = (c: Crate) => (c.waitsOnYou || c.agents.some((a) => a.status === "attention") ? 0 : 1);
+// A crate nobody works on and nobody waits for: it can fold into the queue.
+export const quiet = (c: Crate) => !c.waitsOnYou && !c.agents.length;
+
+// Needs you first (a robot asking, or the crate held for you), then the furthest along, then the longest waiting there.
+// Furthest first makes the lanes a staircase: the crates step up from left to right.
+export const laneOrder = (list: readonly Crate[]) => [...list].sort((a, b) => urgent(a) - urgent(b) || step(b) - step(a) || a.since - b.since || a.issue - b.issue);
+
+// One lane per item on the line, in laneOrder. When they do not fit side by side, the quiet ones fold into the queue,
+// drawn as one lane of piles at the end, unless the maintainer opened it (`expanded`). Shipped crates have no lane.
+export function lanes(g: Geometry, crates: readonly Crate[], expanded: boolean): { lanes: Crate[]; queue: Crate[] } {
+  const on = laneOrder(crates.filter((c) => c.station !== "shipped"));
+  if (expanded || on.length <= g.fit) return { lanes: on, queue: [] };
+  return { lanes: on.filter((c) => !quiet(c)), queue: on.filter(quiet) };
+}
+
+// The queue's piles: how many folded crates wait at each station.
+export const queueCounts = (queue: readonly Crate[]) => STATIONS.map((s) => queue.filter((c) => c.station === s).length);
+
+// What a station row shows in a lane: its last stamp there and how often the crate passed it, or null.
+export function stampAt(c: Crate, s: Station): { stamp: Stamp; index: number; visits: number } | null {
+  let index = -1;
+  let visits = 0;
+  c.trail.forEach((t, i) => { if (t.station === s) { index = i; visits++; } });
+  return index < 0 ? null : { stamp: c.trail[index], index, visits };
+}
+// How often the crate has been at its station, this time included (2 after a failed verify sent it back).
+export const visitsNow = (c: Crate) => c.trail.filter((t) => t.station === c.station).length + 1;
+
+// The hand-backs: a failed stamp followed by the crate at an earlier station. Each is drawn as a loop up the lane.
+export function handBacks(c: Crate): { from: Station; to: Station }[] {
+  const out: { from: Station; to: Station }[] = [];
+  c.trail.forEach((t, i) => {
+    const after = c.trail[i + 1] as Stamp | undefined;
+    const next = after ? after.station : c.station;
+    if (t.outcome === "fail" && next !== "shipped" && STATIONS.indexOf(next) < STATIONS.indexOf(t.station)) out.push({ from: t.station, to: next });
+  });
+  return out;
+}
+
+/* ---------- Changes between two frames ---------- */
+
+export type Arrivals = { crates: Set<number>; robots: Set<string>; stamps: Set<string>; left: Set<number> };
+
+// What is new against the earlier frame: crates new on the line, robots that just stepped onto a crate (`issue/agent`),
+// stamps just set (`issue/index` in the trail), and crates that just shipped (their lane leaves). Nothing is new on the
+// first frame.
+export function arrivals(prev: LineData | null, next: LineData): Arrivals {
+  if (!prev) return { crates: new Set(), robots: new Set(), stamps: new Set(), left: new Set() };
+  const was = new Map(prev.crates.map((c) => [c.issue, c]));
+  const rode = new Set(prev.crates.flatMap((c) => c.agents.map((a) => `${c.issue}/${a.id}`)));
+  return {
+    crates: new Set(next.crates.filter((c) => !was.has(c.issue)).map((c) => c.issue)),
+    robots: new Set(next.crates.flatMap((c) => c.agents.filter((a) => !rode.has(`${c.issue}/${a.id}`)).map((a) => `${c.issue}/${a.id}`))),
+    stamps: new Set(next.crates.flatMap((c) => c.trail.map((_, i) => `${c.issue}/${i}`).slice(was.get(c.issue)?.trail.length ?? c.trail.length))),
+    left: new Set(next.crates.filter((c) => c.station === "shipped" && was.has(c.issue) && was.get(c.issue)!.station !== "shipped").map((c) => c.issue)),
+  };
+}
+
+/* ---------- Replay ---------- */
+
+// The index of the last event at or before `at`, or -1 before the first.
+export function eventAt(events: readonly ReplayEvent[], at: number): number {
+  let i = -1;
+  for (let k = 0; k < events.length && events[k].at <= at; k++) i = k;
+  return i;
+}
+
+// Where each event sits on the scrubber (0..1), now at 1. A gap longer than `cap` takes only `cap` of track and is drawn
+// broken, so a quiet night does not push the day into a corner. `broken[i]` is the segment after event i.
+export function trackStops(events: readonly ReplayEvent[], now: number, cap: number): { x: number[]; broken: boolean[] } {
+  if (!events.length) return { x: [], broken: [] };
+  const ends = [...events.map((e) => e.at), Math.max(now, events[events.length - 1].at)];
+  const gaps = ends.slice(1).map((t, i) => t - ends[i]);
+  const spans = gaps.map((gap) => Math.min(gap, cap));
+  const total = spans.reduce((s, x) => s + x, 0) || 1;
+  const x: number[] = [];
+  let run = 0;
+  for (let i = 0; i < events.length; i++) {
+    x.push(run / total);
+    run += spans[i];
+  }
+  return { x, broken: gaps.map((gap) => gap > cap) };
+}

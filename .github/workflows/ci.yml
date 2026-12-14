@@ -36,7 +36,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
-      - run: node bin/apm-flow.mjs lint
+      - run: npm run lint:skills
 
   git-install:
     if: github.event_name != 'schedule'

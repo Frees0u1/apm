@@ -1,13 +1,43 @@
-// ESLint flat config. One named block per directory so each follow-up child
-// (#332 workflow/bin/scripts, #333 server/shared/client/test, #334 repository
-// constraints) edits only its own block. Rules start from the recommended sets;
-// a rule that fails on today's code is turned off in its block with the reason
-// and the child that turns it back on.
+// ESLint flat config. One named block per directory, so a change to one
+// directory's rules edits only its own block. Rules start from the recommended
+// sets; a rule that fails on today's code is turned off in its block with the reason.
 import { builtinModules } from "node:module";
 import js from "@eslint/js";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 import reactHooks from "eslint-plugin-react-hooks";
+import disableNeedsReason from "./eslint/rules/disable-needs-reason.mjs";
+import noIssueRefs from "./eslint/rules/no-issue-refs.mjs";
+import noSilentCatch from "./eslint/rules/no-silent-catch.mjs";
+import noProviderBranch from "./eslint/rules/no-provider-branch.mjs";
+import maxLines from "./eslint/rules/max-lines.mjs";
+import noSettingsPath from "./eslint/rules/no-settings-path.mjs";
+import noStateFs from "./eslint/rules/no-state-fs.mjs";
+
+// The repository's own rules (eslint/rules/), registered as plugin `apm`.
+const apm = {
+  rules: {
+    "no-issue-refs": noIssueRefs,
+    "disable-needs-reason": disableNeedsReason,
+    "no-silent-catch": noSilentCatch,
+    "no-provider-branch": noProviderBranch,
+    "max-lines": maxLines,
+    "no-settings-path": noSettingsPath,
+    "no-state-fs": noStateFs,
+  },
+};
+
+// File-size ratchet: no source file is longer than MAX_LINES. The files that were over it when the rule landed are
+// pinned at their length here. A pin may only be lowered, in the same change that shrinks the file; delete the entry
+// once the file is under MAX_LINES. test/lint-rules.test.mjs fails on a pin above the file's real length.
+export const MAX_LINES = 1000;
+export const MAX_LINES_PINS = {
+  "client/Screen.tsx": 2176,
+  "bin/apm-flow.mjs": 1951,
+  "workflow/lib/mcp.mjs": 1159,
+  "workflow/lib/engine/tick.mjs": 1231,
+  "client/Apm.tsx": 1026,
+};
 
 const TS = "**/*.{ts,tsx,mts}";
 const JS = "**/*.{js,mjs,cjs}";
@@ -32,9 +62,9 @@ const configs = [
   {
     // Node ESM: the apm-flow kit, its CLI and release scripts, and root *.mjs
     // (this config). Node globals, ES modules. Baseline correctness rules are
-    // errors here (#332).
+    // errors here.
     name: "node-esm (workflow, bin, scripts, root)",
-    files: ["workflow/**/*.mjs", "bin/**/*.mjs", "scripts/**/*.mjs", "*.mjs"],
+    files: ["workflow/**/*.mjs", "bin/**/*.mjs", "scripts/**/*.mjs", "eslint/**/*.mjs", "*.mjs"],
     languageOptions: { globals: globals.node, sourceType: "module" },
     rules: {
       // `const { a, ...rest } = o` drops `a` on purpose; that is not an unused variable.
@@ -46,8 +76,7 @@ const configs = [
       // `x == null` / `x != null` deliberately matches both null and undefined;
       // every other comparison must be strict.
       eqeqeq: ["error", "always", { null: "ignore" }],
-      // An empty `catch {}` is a deliberate "ignore the failure" in this code.
-      "no-empty": ["error", { allowEmptyCatch: true }],
+      "no-empty": "error",
     },
   },
   {
@@ -60,7 +89,7 @@ const configs = [
   {
     // shared/ is plain TS and .mjs plus .d.mts declarations. It loads in both
     // the server (Node) and the client, so Node globals are what the issue
-    // asks for here; #334 enforces that it stays free of runtime-specific APIs.
+    // asks for here; the constraints blocks below keep it free of runtime-specific APIs.
     name: "shared",
     files: ["shared/**/*.{ts,mts,mjs}"],
     languageOptions: { globals: globals.node },
@@ -76,13 +105,10 @@ const configs = [
     rules: {
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "error",
-      // refs is on (#346). purity and set-state-in-effect, the other React-Compiler
-      // rules of plugin v7's recommended set, can only be satisfied by
-      // restructuring components, which changes behaviour; they stay off and
-      // are tracked in #347.
+      // The React-Compiler rules of plugin v7's recommended set.
       "react-hooks/refs": "error",
-      "react-hooks/purity": "off",
-      "react-hooks/set-state-in-effect": "off",
+      "react-hooks/purity": "error",
+      "react-hooks/set-state-in-effect": "error",
     },
   },
   {
@@ -92,7 +118,7 @@ const configs = [
     languageOptions: { globals: globals.node },
   },
   {
-    // Baseline correctness for server/, shared/, client/ and test/ (#333).
+    // Baseline correctness for server/, shared/, client/ and test/.
     // Most of these are already errors in the recommended sets; they are listed
     // so the intent is visible. no-undef stays on for .mjs files and is off for
     // TS files (typescript-eslint's recommendation: tsc reports undefined names).
@@ -170,7 +196,7 @@ const configs = [
 ];
 
 // ---------------------------------------------------------------------------
-// Repository constraints (#334). Flat config does not merge a rule's options
+// Repository constraints. Flat config does not merge a rule's options
 // across blocks: the last block that matches a file wins. So every block below
 // composes its complete `no-restricted-imports` / `no-restricted-syntax`
 // options from the same parts, and none of the blocks above sets these rules.
@@ -204,7 +230,7 @@ const clientBans = bans(
   ["child_process", "net", "http", "https", "dgram", "tls"],
   "The client runs in a browser or React Native: no network or process modules.",
 );
-// Tests must not open real sockets (#279); `import type` is fine.
+// Tests must not open real sockets; `import type` is fine.
 // allowTypeImports goes on the node: forms only: typescript-eslint skips the whole check for a type import whose
 // source is in that set, which would let `import type … from "http"` past the node: prefix rule in bareImports.
 const testBans = bans(
@@ -231,7 +257,7 @@ const noConsoleLog = [
     message: "Library code does not use console.log; bin/ and scripts/ may.",
   },
 ];
-// Paseo evaluates the bundled plugin from memory, where import.meta has no file URL (#50).
+// Paseo evaluates the bundled plugin from memory, where import.meta has no file URL.
 // Exempt: import.meta.url as a direct argument of moduleDir(...), or as a branch of a conditional that is the
 // argument (server/stats.ts passes `"url" in opts ? opts.url : import.meta.url`). Wrapping it in another call
 // (fileURLToPath(import.meta.url)) throws before moduleDir runs, so that stays an error.
@@ -264,9 +290,90 @@ const noPressOpacity = [
     message: "Do not fade a pressed control: use Press from client/kit.tsx (snap scale, hover, focus ring).",
   },
 ];
+// The engine backends (workflow/lib/engine/backends/) are adapters: they import nothing from workflow/lib/engine/
+// except models.mjs. `../../…` paths (server/paseo-connect.mjs) go further up and stay allowed.
+const backendBans = {
+  paths: [],
+  patterns: [
+    {
+      regex: "^\\.\\./(?!models\\.mjs$)[^/]+$",
+      message: "Engine backends import only ../models.mjs from workflow/lib/engine/. Pass what else a backend needs in through its arguments.",
+    },
+  ],
+};
+// broker.mjs and policy.mjs are pure: no file, process or host access. Fix the cause, not the import: the caller
+// passes the host facts in (ctx for the broker, vars for the policy; engine/permissions.mjs hostContext builds them).
+const PURE_MESSAGE =
+  "broker.mjs and policy.mjs do no IO. Read it in the caller and pass it in: through ctx (broker) or vars (policy); see hostContext in engine/permissions.mjs.";
+const pureBans = bans(["fs", "child_process", "os"], PURE_MESSAGE);
+const noProcess = [{ selector: "Identifier[name='process']", message: PURE_MESSAGE }];
+// The engine never waits (workflow/spec/engine.md): the host re-ticks, locked() retries locks.
+const ENGINE_WAIT =
+  "The engine never waits: return and let server/engine-host.ts tick again; for a lock retry use locked() from workflow/lib/engine/store.mjs.";
+const TIMER_NAMES = "/^(setTimeout|setInterval|setImmediate)$/";
+const noEngineTimers = [
+  {
+    selector: `CallExpression[callee.name=${TIMER_NAMES}]`,
+    message: ENGINE_WAIT,
+  },
+  {
+    selector: `CallExpression[callee.type='MemberExpression'][callee.object.name=/^(globalThis|global)$/][callee.property.name=${TIMER_NAMES}]`,
+    message: ENGINE_WAIT,
+  },
+  {
+    selector: "CallExpression[callee.object.name='Atomics'][callee.property.name='wait']:not(FunctionDeclaration[id.name='locked'] CallExpression)",
+    message: ENGINE_WAIT,
+  },
+];
+const engineTimerImports = bans(["timers", "timers/promises"], ENGINE_WAIT);
 const syntax = (...parts) => ["error", ...parts.flat()];
 
 for (const block of [
+  {
+    // One rule ID per rule merges across blocks, so a single block covers every linted file.
+    name: "apm: no issue refs, disable needs reason, no silent catch",
+    files: ["**/*.{js,mjs,cjs,ts,tsx,mts}"],
+    plugins: { apm },
+    rules: { "apm/no-issue-refs": "error", "apm/disable-needs-reason": "error", "apm/no-silent-catch": "error" },
+  },
+  {
+    // Its own block: the adapters and the registry table are exempt, and an ignore here must not touch the other rules.
+    name: "apm: no provider branch",
+    files: ["workflow/**/*.mjs", "bin/**/*.mjs"],
+    ignores: ["workflow/lib/providers/**", "workflow/lib/providers.mjs"],
+    plugins: { apm },
+    rules: { "apm/no-provider-branch": "error" },
+  },
+  {
+    // Its own block: the adapter path tables and the two settings writers are exempt.
+    name: "apm: no settings path",
+    files: ["workflow/**/*.mjs", "bin/**/*.mjs", "server/**/*.{ts,mts,mjs}", "index.server.ts", "shared/**/*.{ts,mts,mjs}", "scripts/**/*.{mjs,ts,tsx}"],
+    ignores: ["workflow/lib/providers/**", "workflow/lib/providers.mjs", "workflow/lib/engine/confine.mjs", "workflow/lib/hooks.mjs"],
+    plugins: { apm },
+    rules: { "apm/no-settings-path": "error" },
+  },
+  {
+    // Its own block: the files backend and its helpers are the one place that builds a path under the state directory.
+    name: "apm: no state fs",
+    files: ["workflow/**/*.mjs", "bin/**/*.mjs"],
+    ignores: ["workflow/lib/engine/state/**", "workflow/lib/engine/store.mjs", "workflow/lib/state.mjs"],
+    plugins: { apm },
+    rules: { "apm/no-state-fs": "error" },
+  },
+  {
+    // Every linted source file except tests; the pins below come after and override the limit per file.
+    name: "apm: max lines",
+    files: ["**/*.{js,mjs,cjs,ts,tsx,mts}"],
+    ignores: ["test/**"],
+    plugins: { apm },
+    rules: { "apm/max-lines": ["error", { max: MAX_LINES }] },
+  },
+  ...Object.entries(MAX_LINES_PINS).map(([file, max]) => ({
+    name: `apm: max lines pin (${file})`,
+    files: [file],
+    plugins: { apm },
+    rules: { "apm/max-lines": ["error", { max }] },
+  })),
   {
     name: "constraints: node: prefix everywhere",
     files: ["**/*.{js,mjs,cjs,ts,tsx,mts}"],
@@ -277,7 +384,35 @@ for (const block of [
   {
     name: "constraints: workflow/lib",
     files: ["workflow/lib/**/*.mjs"],
-    rules: { "@typescript-eslint/no-restricted-imports": imports(), "no-restricted-syntax": syntax(noConsoleLog) },
+    rules: {
+      "@typescript-eslint/no-restricted-imports": imports(),
+      "no-restricted-syntax": syntax(noConsoleLog),
+    },
+  },
+  {
+    name: "constraints: workflow/lib/engine",
+    files: ["workflow/lib/engine/**/*.mjs"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": imports(engineTimerImports),
+      "no-restricted-syntax": syntax(noConsoleLog, noEngineTimers),
+    },
+  },
+  {
+    // After the engine block: it also covers the backends, and the last matching block's options win.
+    name: "constraints: engine backends",
+    files: ["workflow/lib/engine/backends/**/*.mjs"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": imports(engineTimerImports, backendBans),
+      "no-restricted-syntax": syntax(noConsoleLog, noEngineTimers),
+    },
+  },
+  {
+    name: "constraints: pure broker, policy and provider adapters",
+    files: ["workflow/lib/broker.mjs", "workflow/lib/policy.mjs", "workflow/lib/providers/**/*.mjs"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": imports(pureBans),
+      "no-restricted-syntax": syntax(noConsoleLog, noProcess),
+    },
   },
   {
     name: "constraints: server",
