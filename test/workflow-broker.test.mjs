@@ -1438,4 +1438,12 @@ test("native questions never receive a bare allow, even unattended", () => {
   assert.equal(check("claude", "implementer").decision, "pending");
   assert.equal(check("codex", "overseer").decision, "pending");
   assert.equal(check("codex", "implementer", { ...q, name: "another_question" }).decision, "pending");
+  const agyQ = { id: "aq", kind: "question", name: "ask_question", title: "Question" };
+  for (const role of ["implementer", "planner", "verifier"]) {
+    const result = check("agy:gemini", role, agyQ);
+    assert.equal(result.response.behavior, "deny");
+    assert.match(result.response.message, /needs-user/);
+  }
+  assert.equal(check("agy:gemini", "overseer", agyQ).decision, "pending");
+  assert.deepEqual(normalize({ name: "run_command", kind: "tool", input: { command: "git status" } }, "agy"), { kind: "command", command: "git status", subject: "git status" });
 });

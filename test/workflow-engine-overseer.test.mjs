@@ -251,6 +251,21 @@ test("quota: admission's provider status, start-work threshold, pools and unknow
   assert.deepEqual(usageFor(config, u, "agy:claude-gpt", T0).windows.map((w) => [w.label, w.usedPct]), [["Claude and GPT 5h", 10]]);
   assert.equal(status("agy:gemini").available, false);
   assert.equal(status("agy:claude-gpt").available, true);
+  // When one agy pool's windows have reset or are disabled (null), the other pool's windows must not bleed into it.
+  const split = normalizeUsage({
+    fetchedAt: new Date(T0).toISOString(),
+    providers: [{
+      providerId: "antigravity", status: "available", fetchedAt: new Date(T0).toISOString(),
+      windows: [
+        { id: "gemini-weekly", label: "Gemini · Weekly", usedPct: 100, resetsAt: new Date(T0 - 60_000).toISOString() },
+        { id: "gemini-5h", label: "Gemini · 5h · Disabled", usedPct: null, resetsAt: null },
+        { id: "3p-weekly", label: "Claude and GPT · Weekly", usedPct: 100, resetsAt: new Date(T0 + 3600_000).toISOString() },
+      ],
+    }],
+  }, T0);
+  assert.deepEqual(usageFor(config, split, "agy:gemini", T0).windows, []);
+  assert.equal(usageProviderStatus(config, split, T0)("agy:gemini").available, true);
+  assert.equal(usageProviderStatus(config, split, T0)("agy:claude-gpt").available, false);
   // Paseo has no usage source for CodeBuddy; a stale report and a reset window are unknown or gone.
   assert.equal(usageFor(config, u, "codebuddy", T0), null);
   assert.equal(status("codebuddy").available, true);

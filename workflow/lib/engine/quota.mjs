@@ -77,8 +77,9 @@ export function usageFor(config, usage, target, now = Date.now()) {
   }
   if (group) {
     const words = String(group).toLowerCase().split("-");
-    const mine = windows.filter((w) => words.some((g) => `${w.id} ${w.label}`.toLowerCase().includes(g)));
-    if (mine.length) windows = mine;
+    const matchesGroup = (w) => words.some((g) => `${w.id} ${w.label}`.toLowerCase().includes(g));
+    const mine = windows.filter(matchesGroup);
+    if (mine.length || u.windows.some(matchesGroup)) windows = mine;
   }
   return { windows, fetchedAt: u.fetchedAt || usage.at, error: u.error };
 }

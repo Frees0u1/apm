@@ -19,6 +19,7 @@ import { acceptsOutputSchema, BYPASS_MODES, paseoModeAlias } from "../../provide
 import { toPaseo } from "../models.mjs";
 
 export const PASEO_KIND = "paseo";
+export const MANUAL_USAGE_REFRESH_MS = 15 * 60_000;
 const PAGE = 100;
 const MAX_PAGES = 50;
 const ARCHIVED_TAG = "Archived";
@@ -125,10 +126,11 @@ export function usageFromReports(payload) {
 }
 
 
-export function paseoBackend(api, { client = null, log = () => {} } = {}) {
+export function paseoBackend(api, { client = null, log = () => {}, now = () => Date.now() } = {}) {
   const models = new Map();
   const modes = new Map();
   const failures = new Map();
+  const manualRefreshAt = new Map();
   // The durable failure of an idle agent's newest turn, per agent id and updatedAt: an idle agent that did not change
   // costs no timeline read on the next list/status.
   const history = new Map();
@@ -452,7 +454,27 @@ export function paseoBackend(api, { client = null, log = () => {} } = {}) {
     async usage() {
       if (client && typeof client.listUsageReports === "function") {
         try {
-          return usageFromReports(await client.listUsageReports({}));
+          const payload = await client.listUsageReports({});
+          const currentNow = now();
+          const reports = Array.isArray(payload?.reports) ? payload.reports : [];
+          const staleIds = reports.filter((r) => {
+            if (r?.refresh !== "manual" || typeof r.id !== "string" || !r.id) return false;
+            if (currentNow - (manualRefreshAt.get(r.id) ?? -Infinity) < MANUAL_USAGE_REFRESH_MS) return false;
+            const at = Date.parse(r.successfulAt ?? r.fetchedAt ?? "");
+            if (!Number.isFinite(at) || currentNow - at >= MANUAL_USAGE_REFRESH_MS) return true;
+            return (r.report?.windows || []).some((w) => w?.resetsAt && Date.parse(w.resetsAt) <= currentNow);
+          }).map((r) => r.id);
+          if (staleIds.length) {
+            for (const id of staleIds) manualRefreshAt.set(id, currentNow);
+            try {
+              const refreshed = await client.listUsageReports({ forceRefresh: true, reportIds: staleIds });
+              const byId = new Map((refreshed?.reports || []).filter((r) => r?.id).map((r) => [r.id, r]));
+              if (byId.size) return usageFromReports({ ...payload, reports: reports.map((r) => byId.get(r.id) ?? r) });
+            } catch (e) {
+              log(`usage manual refresh: ${e.message}; keeping cached reports`);
+            }
+          }
+          return usageFromReports(payload);
         } catch (e) {
           log(`usage reports: ${e.message}; using the provider list`);
         }

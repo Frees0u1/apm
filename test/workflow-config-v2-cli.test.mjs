@@ -102,13 +102,17 @@ test("cli v2: profile new --from a template copies it once; use, set, diff again
 
 test("cli v2: every template makes a valid profile, and codebuddy-only routes no role to another provider (A8)", () => {
   const root = repo("recommended");
-  for (const name of ["balanced", "claude-only", "codebuddy-only", "frugal"]) {
+  for (const name of ["agy-only", "balanced", "claude-only", "codebuddy-only", "frugal", "muse-only"]) {
     ok(cli(root, "profile", "new", name, "--from", `repo:${name}`));
     ok(cli(root, "profile", "use", name));
     const c = loadConfig(root);
     assert.equal(c.v2.profile.name, name);
     assert.ok(c.dispatch.providers.length, name);
   }
+  ok(cli(root, "profile", "use", "agy-only"));
+  const agyCfg = loadConfig(root);
+  const agyRoles = Object.values(agyCfg.dispatch.roles).flat();
+  assert.deepEqual([...new Set([agyCfg.dispatch.provider, ...agyCfg.dispatch.providers, ...agyRoles, ...agyCfg.review.providers])].sort(), ["agy:claude-gpt", "agy:gemini"]);
   ok(cli(root, "profile", "use", "codebuddy-only"));
   const c = loadConfig(root);
   const roles = Object.values(c.dispatch.roles).flat();

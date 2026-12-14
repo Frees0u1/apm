@@ -245,6 +245,48 @@ test("paseo: usage prefers the per-account reports, whose fetchedAt is current, 
   assert.equal((await paseoBackend(api, { client: broken }).usage()).providers[0].fetchedAt, "2026-12-10T13:26:04Z");
 });
 
+test("paseo: usage force-refreshes stale or past-reset manual reports (antigravity) at most once per 15 minutes", async () => {
+  const api = fakeApi();
+  let t = Date.parse("2026-12-14T12:00:00Z");
+  const calls = [];
+  const staleAgy = {
+    id: "antigravity:acct1", sourceId: "antigravity", refresh: "manual",
+    fetchedAt: "2026-12-14T08:00:00Z", successfulAt: "2026-12-14T08:00:00Z",
+    report: { status: "available", windows: [{ id: "gemini-weekly", label: "Gemini · Weekly", usedPct: 100, resetsAt: "2026-12-14T10:00:00Z" }] },
+  };
+  const freshAgy = {
+    id: "antigravity:acct1", sourceId: "antigravity", refresh: "manual",
+    fetchedAt: "2026-12-14T12:00:00Z", successfulAt: "2026-12-14T12:00:00Z",
+    report: { status: "available", windows: [{ id: "gemini-weekly", label: "Gemini · Weekly", usedPct: 4, resetsAt: "2026-12-21T10:00:00Z" }] },
+  };
+  const claude = {
+    id: "claude:acct1", sourceId: "claude",
+    fetchedAt: "2026-12-14T11:59:00Z", successfulAt: "2026-12-14T11:59:00Z",
+    report: { status: "available", windows: [{ id: "five_hour", label: "Session", usedPct: 10 }] },
+  };
+  const client = {
+    listUsageReports: async (opts) => {
+      calls.push(opts);
+      if (opts?.forceRefresh) return { reports: [freshAgy] };
+      return { reports: [staleAgy, claude] };
+    },
+  };
+  const b = paseoBackend(api, { client, now: () => t });
+  const first = await b.usage();
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1], { forceRefresh: true, reportIds: ["antigravity:acct1"] });
+  assert.equal(first.providers.find((p) => p.providerId === "antigravity").windows[0].usedPct, 4);
+  // Within 15 minutes, no second forceRefresh is issued even if the cache still looks stale.
+  t += 10 * 60_000;
+  await b.usage();
+  assert.equal(calls.length, 3);
+  // After 15 minutes, another forceRefresh is allowed.
+  t += 6 * 60_000;
+  await b.usage();
+  assert.equal(calls.length, 5);
+  assert.deepEqual(calls[4], { forceRefresh: true, reportIds: ["antigravity:acct1"] });
+});
+
 test("paseo: a missing SDK says so instead of blaming the daemon", async () => {
   const missing = async (name) => { throw Object.assign(new Error(`Cannot find package '${name}'`), { code: "ERR_MODULE_NOT_FOUND" }); };
   await assert.rejects(connectEngine({}, missing), (e) => e.code === "NO_SDK" && /@getpaseo\/client is not installed/.test(e.message));

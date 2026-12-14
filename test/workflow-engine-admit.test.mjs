@@ -80,6 +80,18 @@ test("models: APM words map to Paseo ids (spike S4)", () => {
   const capped = toPaseo("agy:claude-gpt", "claude-opus-5-5-xhigh");
   assert.equal(capped.thinking, "high");
   assert.match(capped.notes[0], /stops at thinking high/);
+  const carbonCapped = toPaseo("agy:gemini", "gemini-4-carbon-xhigh");
+  assert.equal(carbonCapped.model, "gemini-4-carbon");
+  assert.equal(carbonCapped.thinking, "high");
+  assert.match(carbonCapped.notes[0], /stops at thinking high/);
+  const neonMax = toPaseo("agy:gemini", "gemini-4-neon", "max");
+  assert.equal(neonMax.model, "gemini-4-neon");
+  assert.equal(neonMax.thinking, "xhigh");
+  assert.match(neonMax.notes[0], /stops at thinking xhigh/);
+  const orch = toPaseo("agy:gemini", "gemini-pro-orchestrator-neon", "high");
+  assert.equal(orch.model, "gemini-pro-orchestrator-neon");
+  assert.equal(orch.thinking, null);
+  assert.match(orch.notes[0], /takes no thinking option/);
   assert.equal(toPaseo("codebuddy", "hy4std", "medium").thinking, "enabled");
   assert.equal(toPaseo("codebuddy", "hy4std", "high").thinking, "high");
   assert.equal(toPaseo("codebuddy", "hy4std", "").provider, "codebuddy-code");

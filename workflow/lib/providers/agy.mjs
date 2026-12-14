@@ -20,11 +20,14 @@ const localProfile = {
 };
 
 // The quota banner of agy's own pools (the match carries the reset time in groups 1-3) and the pool a match belongs to.
-const QUOTA_BANNER = /(?:Individual|Third-party) quota reached\. Please (?:switch to Gemini models or )?upgrade your subscription to increase your limits\.(?: Resets in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?\.)?/i;
+const QUOTA_BANNER = /(?:Individual|Third-party) quota reached\. Please (?:switch to Gemini models or )?upgrade your subscription to increase your limits\.(?: Resets in (?:(\d+)h\s*)?(?:(\d+)m\s*)?(?:(\d+)s)?\.?)?/i;
 const quotaPool = (match) => (match.startsWith("Individual") ? "agy:gemini" : match.startsWith("Third-party") ? "agy:claude-gpt" : null);
-// Antigravity encodes effort in the model name; Paseo splits it into model plus thinking. Its Claude models stop at high.
+// Antigravity encodes effort in the model name; Paseo splits it into model plus thinking.
+// Paseo 0.20.2 / agy 1.5.30 thinking limits: orchestrator models accept no thinking; Claude and Gemini Carbon stop at
+// high; Gemini Neon and Hydrogen stop at xhigh (no Antigravity model accepts max).
 const EFFORT_SUFFIX = new RegExp(`^(.*)-(${EFFORT_LEVELS.join("|")})$`, "i");
-const CLAUDE_MAX = "high";
+const HIGH_ONLY = /^(?:claude-|gemini-4-carbon$)/;
+const NO_THINKING = /^gemini-pro-orchestrator(?:-|$)/;
 function paseoModel(model, thinking) {
   const notes = [];
   let m = model;
@@ -34,9 +37,15 @@ function paseoModel(model, thinking) {
     m = s[1];
     t = s[2].toLowerCase();
   }
-  if (/^claude-/.test(m) && t && EFFORT_LEVELS.indexOf(t) > EFFORT_LEVELS.indexOf(CLAUDE_MAX)) {
-    notes.push(`${m} on antigravity stops at thinking ${CLAUDE_MAX} (asked ${t})`);
-    t = CLAUDE_MAX;
+  if (t && NO_THINKING.test(m)) {
+    notes.push(`${m} on antigravity takes no thinking option (asked ${t})`);
+    t = null;
+  } else if (t) {
+    const max = HIGH_ONLY.test(m) ? "high" : "xhigh";
+    if (EFFORT_LEVELS.indexOf(t) > EFFORT_LEVELS.indexOf(max)) {
+      notes.push(`${m || "default"} on antigravity stops at thinking ${max} (asked ${t})`);
+      t = max;
+    }
   }
   return { model: m, thinking: t, notes };
 }
@@ -101,23 +110,26 @@ function compile({ role, caps, config, apm }) {
 export default {
   id: "agy",
   paseoId: "antigravity",
-  modes: { cli: { "accept-edits": "accept-edits", auto: "auto", plan: "plan" }, flag: "--mode", paseo: {}, bypass: [] },
+  modes: { cli: { "accept-edits": "accept-edits", auto: "auto", plan: "plan" }, flag: "--mode", paseo: {}, bypass: ["full-access"] },
   localProfile,
   // engineRules: Paseo's Antigravity provider takes no rules, settings or arguments at create, and no worktree file of agy
   // is known to be read, so only the broker confines an engine run (headless runs get `--settings`).
-  capabilities: { rules: "supported", paths: "supported", sandbox: "supported", askChannel: "none", modes: "supported", engineRules: "broker-only" },
+  // askChannel: Paseo runs `agy acp`, which sends permission requests to Paseo so the broker answers them.
+  capabilities: { rules: "supported", paths: "supported", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "broker-only" },
   // The rules of every capability, whatever a role's policy lists (the groups of the kit's rule file).
   allRules: AGY_RULES,
   // Quota: pooled (a bare "agy" target covers every pool), banner (the text of a rejection) and pool(match).
   quota: { pooled: true, banner: QUOTA_BANNER, pool: quotaPool },
   paseoModel,
+  // agy's `ask_question` tool duplicates the worker report channel: the broker denies it so the agent reports `needs-user`.
+  asyncQuestion: (request) => request.kind === "question" && request.name === "ask_question",
   // The command name that takes the kit's `--settings` rule file.
   settingsBinary: "agy",
   checkRules,
   protectedPaths: () => [],
   compile,
   tools: {
-    shell: ["command"],
+    shell: ["command", "run_command"],
     edit: ["write_file", "edit_file"],
     read: ["read_file", "view_file", "list_dir", "grep_search", "find_by_name"],
     fetch: ["search_web", "read_url_content"],
