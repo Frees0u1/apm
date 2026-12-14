@@ -2817,3 +2817,61 @@ test("tick: the daily prune runs once per UTC day; a failing prune is recorded, 
   await tick(engine);
   assert.equal(calls, 2, "no third prune the same UTC day");
 });
+
+test("acquireLease refuses a second concurrent tick in the same process (same host and pid) (#734)", (t) => {
+  const { dir, engine } = setup(t, { launcher: false });
+  const now = engine.now();
+  const first = acquireLease(dir, { now, host: "h1", pid: 111, alive: () => true });
+  assert.equal(first.ok, true);
+  const second = acquireLease(dir, { now: now + 1000, host: "h1", pid: 111, alive: () => true });
+  assert.equal(second.ok, false, "same host and pid must not overlap while the lease is live");
+});
+
+test("same reviewer cause launched twice in one tick and across two ticks creates only one job and one run (#734 AC-2, AC-3)", async (t) => {
+  const { dir, engine } = setup(t, { issues: [], prs: [] });
+  const head = "359149cadcf8dda86894b06756a9f09a74e20493";
+  const jobA = { role: "reviewer", issue: 296, pr: 729, cause: "review:pr-729:0:0", attempt: 1, review: { focus: "f", paths: ["client/**"], head, slot: 0 } };
+  // Same cause with differing optional fields (phase set, issue omitted, review omitted).
+  const jobB = { role: "reviewer", pr: 729, phase: "review", cause: "review:pr-729:0:0", attempt: 1 };
+  enqueueJobs(dir, [jobA, jobB], engine.now());
+  assert.equal(readQueue(dir).length, 1, "one tick: two jobs for the same reviewer cause collapse to one queued job");
+
+  // Across two ticks: first run is in `starting` with no `review` field yet and no agent handle.
+  const starting = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 296, pr: 729, role: "reviewer", provider: "claude", startedBy: { kind: "engine", cause: "review:pr-729:0:0" }, run: "rv-starting" }, engine.now()), engine.now());
+  runs.transition(dir, starting.run, "starting", {}, engine.now());
+  const { fill } = await import("../workflow/lib/engine/tick.mjs");
+  const out = await fill(engine, [jobA, jobB], null);
+  assert.equal(out.started.length, 0, "second tick starts no duplicate while first run is in starting without review/handle");
+  assert.equal(runs.listRuns(dir, { role: "reviewer", pr: 729 }).length, 1);
+});
+
+test("a starting run whose backend.create returns no agent handle fails with a recorded reason instead of staying silently in starting (#734 AC-4)", async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [], prs: [] });
+  const head = "359149cadcf8dda86894b06756a9f09a74e20493";
+  const job = { role: "reviewer", issue: 296, pr: 729, cause: "review:pr-729:0:0", attempt: 1, review: { focus: "f", paths: ["client/**"], head, slot: 0 } };
+  const origCreate = mem.create.bind(mem);
+  mem.create = async () => ({ cwd: dir }); // no agentId
+
+  const { fill, reconcile } = await import("../workflow/lib/engine/tick.mjs");
+  const out = await fill(engine, [job], null);
+  assert.equal(out.started.length, 1);
+  const r1 = runs.readRun(dir, out.started[0].run);
+  assert.equal(r1.state, "failed", "launch transitions to failed when backend.create returns no handle");
+  assert.match(r1.note, /no agent handle/i);
+  assert.equal(readEvents(dir).some((e) => e.run === r1.run && e.kind === "run.created"), false, "no run.created event without a handle");
+
+  // Also when reconcile retries a starting run's startIntent (after a transient timeout) and backend.create returns no handle.
+  const job2 = { role: "reviewer", issue: 296, pr: 729, cause: "review:pr-729:0:1", attempt: 2, review: { focus: "f", paths: ["client/**"], head, slot: 0 } };
+  mem.create = async () => { throw new Error("request timed out"); };
+  const out2 = await fill(engine, [job2], null);
+  assert.equal(out2.started.length, 1);
+  const r2Id = out2.started[0].run;
+  assert.equal(runs.readRun(dir, r2Id).state, "starting", "transient timeout keeps the run in starting with startIntent");
+
+  mem.create = async () => ({ cwd: dir }); // no agentId on retry
+  await reconcile(engine, runs.listRuns(dir), { issues: [issue(296, ["PendingReview"])], prs: [{ ...bare(729, 296), headRefOid: head }] });
+  const after = runs.readRun(dir, r2Id);
+  assert.equal(after.state, "failed", "reconcile moves a startIntent with no handle to failed instead of leaving it in starting");
+  assert.match(after.note, /no agent handle/i);
+  mem.create = origCreate;
+});

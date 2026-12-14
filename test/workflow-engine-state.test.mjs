@@ -446,10 +446,11 @@ for (const [kind, make] of Object.entries(backends)) {
     releaseLease(s, { token: "someone else" });
     assert.equal(acquireLease(s, { now: T0, host: "h2", pid: 1, alive: () => true }).ok, false, "a foreign token releases nothing");
     assert.equal(acquireLease(s, { now: T0, host: "h1", pid: 222, alive: () => false }).ok, true, "a dead holder");
-    assert.equal(acquireLease(s, { now: T0 + LEASE_MS + 1, host: "h3", pid: 1, alive: () => true }).ok, true, "an expired lease");
+    const own = acquireLease(s, { now: T0 + LEASE_MS + 1, host: "h3", pid: 1, alive: () => true });
+    assert.equal(own.ok, true, "an expired lease");
     const mine = acquireLease(s, { now: T0 + LEASE_MS + 2, host: "h3", pid: 9, alive: () => true });
     assert.equal(mine.ok, false, "a live holder");
-    const own = acquireLease(s, { now: T0 + LEASE_MS + 2, host: "h3", pid: 1, alive: () => true });
+    assert.equal(acquireLease(s, { now: T0 + LEASE_MS + 2, host: "h3", pid: 1, alive: () => true }).ok, false, "same host and pid cannot overlap");
     releaseLease(s, own.lease);
     assert.equal(s.doc("engine.lease").get(), null);
   });
