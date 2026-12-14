@@ -197,7 +197,7 @@ Work
   decide recommend <id> <option> --why <text>
                                             store the overseer's recommendation on an open decision (shown in the
                                             brief and on the board; it answers nothing)
-  decide list [--all] [--json]              open decision requests (--all: answered ones too)
+  decide list [--all] [--json] [--range]    open decision requests (--all: answered ones too; --range with --all --json: { range, decisions })
   decide show <id> [--json]                 one decision, open or answered, with its options and answer
   engine tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json]
                                             one engine pass: refresh the GitHub snapshot (one GraphQL query; skipped
@@ -210,11 +210,11 @@ Work
   engine project                            make the Paseo project for the engine's planner, reviewer and verifier checkouts
                                             (<repo>/agents) if it is missing; setup runs it
   engine status [--json]                    engine health, snapshot age, runs by state, queue, signals, decisions
-  engine runs [--all] [--state <s,...>] [--json]
+  engine runs [--all] [--state <s,...>] [--json] [--range]
                                             the run registry: live runs and those needing attention (--all: every
-                                            run; --state: only runs in those states; --rows [--since <ISO|24h>]
-                                            [--before <run>] [--limit <n>]: one page of the runs the panel leaves out;
-                                            ignores --all and --state)
+                                            run; --range with --all --json: { range, runs }; --state: only runs in
+                                            those states; --rows [--since <ISO|24h>] [--before <run>] [--limit <n>]:
+                                            one page of the runs the panel leaves out; ignores --all and --state)
   engine asks [--json]                      pending permission requests of every run and of the overseer
   engine signals [--all] [--json]           pending signals in the durable queue (--all: acked ones too)
   engine panel                              the board's status panel as JSON: health, overseer, preflight, profile,
