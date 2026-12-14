@@ -9,6 +9,8 @@ import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { startHold } from "../workflow/lib/engine/delivery.mjs";
 import { bindAgent, readBinding } from "../workflow/lib/engine/implementers.mjs";
 import { pickProvider, readReview, reviewGate, reviewHold, reviewStep, reviewSummary } from "../workflow/lib/engine/reviews.mjs";
+import { createRun, newRun, transition } from "../workflow/lib/engine/runs.mjs";
+import { fill } from "../workflow/lib/engine/tick.mjs";
 import { writeJson } from "../workflow/lib/engine/store.mjs";
 import { decide, readDecision } from "../workflow/lib/engine/decisions.mjs";
 import { applyDecision, openStallDecisions } from "../workflow/lib/engine/stalled.mjs";
@@ -164,4 +166,40 @@ test("reviewers: a plan without reviewers opens no gate; a PR with no bound impl
   assert.deepEqual(other.jobs, []);
   assert.equal(readReview(filesState(dir), 31), null);
   assert.equal(pickProvider({ ...config, dispatch: { ...config.dispatch, roles: { reviewer: ["claude"] } } }, { i: 0, providers: [] }, "claude"), "claude", "the implementer's provider when it is the only one");
+});
+
+test("reviewers: a live run in starting, queued, running, waiting or suspended blocks a duplicate job even without a review field (#733)", async (t) => {
+  for (const state of ["queued", "starting", "running", "waiting", "suspended"]) {
+    const { dir, engine, snap } = setup(t);
+    // Slot 0 already has a live run whose `review` field is not yet written (only startedBy.cause names the slot).
+    const existing = { run: `r-live-${state}`, role: "reviewer", ref: { issue: 12, pr: 30 }, state, startedBy: { kind: "engine", cause: "review:pr-30:0:0" }, provider: "codex", result: null };
+    const first = await reviewStep(engine, snap(), [existing]);
+    // Slot 0 is adopted as running with no new job; slot 1 still starts once.
+    assert.deepEqual(first.jobs.map((j) => j.review.slot), [1], `${state}: only the unstarted slot gets a job`);
+    const rec = readReview(filesState(dir), 30);
+    assert.deepEqual(rec.slots.map((s) => [s.status, s.run]), [["running", existing.run], ["queued", null]], `${state}: slot 0 adopts the live run`);
+    assert.deepEqual(readStalls(filesState(dir)), [], `${state}: a live/suspended reviewer is not marked missing`);
+    // Repeated ticks create no second job for either slot.
+    const second = await reviewStep(engine, snap(), [existing]);
+    assert.deepEqual(second.jobs, [], `${state}: repeated tick creates no duplicate job`);
+  }
+});
+
+test("reviewers: fill drops a queued duplicate reviewer job when a starting run exists without a review field (#733)", async (t) => {
+  const { dir, engine, snap } = setup(t);
+  const now = engine.now();
+  const r = newRun({ repo: "a/b", issue: 12, pr: 30, role: "reviewer", startedBy: { kind: "engine", cause: "review:pr-30:0:0" } }, now);
+  createRun(engine.state, r, now);
+  transition(engine.state, r.run, "starting", {}, now);
+  const dupJob = { role: "reviewer", issue: 12, pr: 30, cause: "review:pr-30:0:0", attempt: 1, review: { focus: "lease", paths: ["src/a.mjs"], head: H0, slot: 0 }, provider: "codex" };
+  const otherSlotJob = { role: "reviewer", issue: 12, pr: 30, cause: "review:pr-30:1:0", attempt: 1, review: { focus: "errors", paths: ["src/b.mjs"], head: H0, slot: 1 }, provider: "codex" };
+  const out = await fill(engine, [dupJob, otherSlotJob], snap());
+  assert.equal(out.started.length, 0);
+  assert.deepEqual(out.admitted.map((a) => a.job.review.slot), [1], "distinct slot is admitted");
+  assert.equal(out.refused.length, 1);
+  assert.equal(out.refused[0].job.review.slot, 0);
+  assert.match(out.refused[0].reasons.join("; "), /already running/);
+  // The duplicate job was dropped from the durable queue.
+  const queue = JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")).jobs;
+  assert.deepEqual(queue.map((e) => e.job.review.slot), [1]);
 });

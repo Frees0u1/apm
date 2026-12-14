@@ -68,6 +68,32 @@ export function resumeSlot(state, pr, run, { head, note }) {
   return true;
 }
 const causeOf = (pr, slot) => `review:pr-${pr}:${slot.i}:${slot.attempts}`;
+const REVIEW_CAUSE = /^review:pr-(\d+):(\d+):(\d+)$/;
+
+// Parses a reviewer run's startedBy.cause (`review:pr-<pr>:<slot>:<attempts>`), or null.
+export function parseReviewCause(cause) {
+  const m = typeof cause === "string" ? REVIEW_CAUSE.exec(cause) : null;
+  return m ? { pr: Number(m[1]), slot: Number(m[2]), attempts: Number(m[3]) } : null;
+}
+
+// A reviewer run's PR, slot and head, reading its review record first and falling back to startedBy.cause so a run in
+// `starting` whose `review` field is not yet written still identifies its slot.
+export const reviewerPrOf = (r) => r?.ref?.pr ?? r?.pr ?? parseReviewCause(r?.startedBy?.cause ?? r?.cause)?.pr ?? null;
+export const reviewerSlotOf = (r) => r?.review?.slot ?? r?.slot ?? parseReviewCause(r?.startedBy?.cause ?? r?.cause)?.slot ?? null;
+export const reviewerHeadOf = (r) => r?.review?.head ?? r?.targetHead ?? r?.head ?? null;
+
+// A live reviewer run already covering the same PR, head and slot (or exact cause), or null.
+export function liveReviewerRun(runs, { pr, head = null, slot = null, cause = null }) {
+  return (runs || []).find((r) => {
+    if (r?.role !== "reviewer" || !LIVE.includes(r.state)) return false;
+    if (cause && r.startedBy?.cause === cause) return true;
+    if (reviewerPrOf(r) !== pr) return false;
+    const runSlot = reviewerSlotOf(r);
+    if (slot != null && runSlot !== slot) return false;
+    const runHead = reviewerHeadOf(r);
+    return !head || !runHead || runHead === head;
+  }) ?? null;
+}
 
 // A reviewer job dropped from the queue before it started (a pause): its slot was already `running` and reviewStep waits
 // for the job's run, so the slot goes back to pending and the job is made again once the work resumes.
@@ -251,6 +277,13 @@ export async function reviewStep(engine, snap, runs = listRuns(engineState(engin
         }
       }
       if (slot.status === "pending") {
+        const live = liveReviewerRun(runs, { pr: rec.pr, head: slot.head ?? rec.h0, slot: slot.i, cause: causeOf(rec.pr, slot) });
+        if (live) {
+          slot.run = live.run;
+          slot.status = "running";
+          changed = true;
+          continue;
+        }
         const provider = pickProvider(config, slot, binding?.provider ?? null);
         slot.providers = [...new Set([...(slot.providers || []), ...(provider ? [provider] : [])])];
         slot.status = "queued"; // running once its run exists
