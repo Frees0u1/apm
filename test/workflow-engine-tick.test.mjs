@@ -92,15 +92,101 @@ test("quota rejection recognizes structured and explicit provider limits, but no
 test("quota: a fresh usage report clears a quota rejection early, before its retry time", async (t) => {
   const { normalizeUsage, writeUsage } = await import("../workflow/lib/engine/quota.mjs");
   const { recordQuotaRejection, recoveryProviderStatus } = await import("../workflow/lib/engine/recovery.mjs");
+  const { usageFromReports } = await import("../workflow/lib/engine/backends/paseo.mjs");
   const { dir, engine, advance } = setup(t, { issues: [] });
   engine.config = { ...engine.config, quota: { ...engine.config.quota, enabled: true, pausePercent: 90 } };
   // A rejection observed now, with a 30-minute backoff.
-  recordQuotaRejection(dir, { pool: "claude", retryAt: engine.now() + 30 * 60_000, failures: 1 }, engine.now());
+  const rejectedAt = engine.now();
+  recordQuotaRejection(dir, { pool: "claude", retryAt: rejectedAt + 30 * 60_000, failures: 1 }, rejectedAt);
   assert.equal(recoveryProviderStatus(engine, engine.now())("claude").available, false, "rejected until retryAt");
-  // One minute later Paseo reports the pool at 20%: the rejection clears early, without waiting out the backoff.
+
+  // A later tick writes usage.json (usage.at > observedAt) with a stale provider fetchedAt <= observedAt.
+  advance(2_000);
+  writeUsage(dir, normalizeUsage({
+    providers: [{ providerId: "claude", status: "available", fetchedAt: new Date(rejectedAt - 10_000).toISOString(), windows: [{ id: "5h", label: "5h", usedPct: 20, resetsAt: null }] }],
+  }, engine.now()));
+  assert.equal(recoveryProviderStatus(engine, engine.now())("claude").available, false, "stale provider fetchedAt never clears early even when usage.at is newer");
+
+  // Missing or unparseable provider fetchedAt (including via usageFromReports) never clears early.
+  const fromReports = usageFromReports({ reports: [{ sourceId: "claude", report: { status: "available", windows: [{ id: "5h", label: "5h", usedPct: 20, resetsAt: null }] } }] });
+  assert.equal(fromReports.fetchedAt, null, "usageFromReports does not synthesize a top-level fetchedAt");
+  writeUsage(dir, normalizeUsage(fromReports, engine.now()));
+  assert.equal(recoveryProviderStatus(engine, engine.now())("claude").available, false, "missing provider fetchedAt never clears early");
+  writeUsage(dir, normalizeUsage({
+    providers: [{ providerId: "claude", status: "available", fetchedAt: "not-a-date", windows: [{ id: "5h", label: "5h", usedPct: 20, resetsAt: null }] }],
+  }, engine.now()));
+  assert.equal(recoveryProviderStatus(engine, engine.now())("claude").available, false, "unparseable provider fetchedAt never clears early");
+
+  // One minute later Paseo reports the pool at 20% with a provider fetchedAt strictly newer than observedAt: clears early.
   advance(60_000);
   writeUsage(dir, normalizeUsage({ fetchedAt: new Date(engine.now()).toISOString(), providers: [{ providerId: "claude", status: "available", windows: [{ id: "5h", label: "5h", usedPct: 20, resetsAt: null }] }] }, engine.now()));
   assert.equal(recoveryProviderStatus(engine, engine.now())("claude").available, true, "fresh usage under the threshold clears the rejection early");
+
+  // Pooled provider mapping: agy:gemini maps to Paseo's antigravity provider id.
+  const agyRejectedAt = engine.now();
+  recordQuotaRejection(dir, { pool: "agy:gemini", retryAt: agyRejectedAt + 30 * 60_000, failures: 1 }, agyRejectedAt);
+  advance(5_000);
+  writeUsage(dir, normalizeUsage({
+    providers: [{ providerId: "antigravity", status: "available", fetchedAt: new Date(agyRejectedAt).toISOString(), windows: [{ id: "gemini", label: "Gemini", usedPct: 10, resetsAt: null }] }],
+  }, engine.now()));
+  assert.equal(recoveryProviderStatus(engine, engine.now())("agy:gemini").available, false, "pooled provider with fetchedAt === observedAt stays rejected");
+  advance(5_000);
+  writeUsage(dir, normalizeUsage({
+    providers: [{ providerId: "antigravity", status: "available", fetchedAt: new Date(engine.now()).toISOString(), windows: [{ id: "gemini", label: "Gemini", usedPct: 10, resetsAt: null }] }],
+  }, engine.now()));
+  assert.equal(recoveryProviderStatus(engine, engine.now())("agy:gemini").available, true, "pooled provider with fresh antigravity fetchedAt clears early");
+});
+
+test("quota: stale usage.at does not resume suspended runs early; fresh fetchedAt resumes one probe on the same session and backs off on repeat rejection", async (t) => {
+  const { normalizeUsage, writeUsage } = await import("../workflow/lib/engine/quota.mjs");
+  const { quotaRejection, resumeSuspended, suspendRun } = await import("../workflow/lib/engine/recovery.mjs");
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"]), issue(13, ["PendingPick"])] });
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, maxImplementers: 2, capacity: { ...engine.config.dispatch.capacity, implementer: 2 } }, quota: { ...engine.config.quota, enabled: true, pausePercent: 90 } };
+  const started = (await tick(engine)).started;
+  assert.equal(started.length, 2);
+  const [r1, r2] = started.map((s) => runs.readRun(dir, s.run));
+  const t0 = engine.now();
+
+  // Exponential backoff: 1m -> 2m -> 4m.
+  const rej1 = quotaRejection("claude", "You've hit your usage limit", t0, t0, 0);
+  const rej2 = quotaRejection("claude", "You've hit your usage limit", t0, t0, 1);
+  const rej3 = quotaRejection("claude", "You've hit your usage limit", t0, t0, 2);
+  assert.equal(rej1.retryAt - t0, 60_000);
+  assert.equal(rej2.retryAt - t0, 120_000);
+  assert.equal(rej3.retryAt - t0, 240_000);
+
+  // Suspend both runs on the same quota pool (mark agents idle in the fake backend, then running -> ended -> suspended).
+  mem.finish(r1.run, "You've hit your usage limit");
+  mem.finish(r2.run, "You've hit your usage limit");
+  runs.transition(dir, r1.run, "ended", {}, t0);
+  runs.transition(dir, r2.run, "ended", {}, t0);
+  suspendRun(engine, r1, rej1, { id: "turn-1" });
+  suspendRun(engine, r2, rej1, { id: "turn-2" });
+
+  // Stale provider fetchedAt written on a later tick keeps both suspended.
+  advance(2_000);
+  writeUsage(dir, normalizeUsage({
+    providers: [{ providerId: "claude", status: "available", fetchedAt: new Date(t0 - 5_000).toISOString(), windows: [{ id: "5h", label: "5h", usedPct: 15, resetsAt: null }] }],
+  }, engine.now()));
+  assert.deepEqual(await resumeSuspended(engine, null), [], "stale fetchedAt does not resume suspended runs before retryAt");
+  assert.equal(runs.readRun(dir, r1.run).state, "suspended");
+  assert.equal(runs.readRun(dir, r2.run).state, "suspended");
+
+  // Fresh provider fetchedAt resumes only ONE probe run on the same session; sibling waits.
+  advance(5_000);
+  writeUsage(dir, normalizeUsage({
+    providers: [{ providerId: "claude", status: "available", fetchedAt: new Date(engine.now()).toISOString(), windows: [{ id: "5h", label: "5h", usedPct: 15, resetsAt: null }] }],
+  }, engine.now()));
+  const resumed = await resumeSuspended(engine, null);
+  assert.equal(resumed.length, 1, "only one probe resumes on the shared pool");
+  assert.equal(resumed[0].to, "running");
+  const probeRun = runs.readRun(dir, resumed[0].run);
+  const siblingRun = runs.readRun(dir, resumed[0].run === r1.run ? r2.run : r1.run);
+  assert.equal(probeRun.state, "running");
+  assert.equal(probeRun.quotaProbe, "claude");
+  assert.equal(probeRun.backend.agentId, (probeRun.run === r1.run ? r1 : r2).backend.agentId, "resumes on the same session handle");
+  assert.equal(siblingRun.state, "suspended", "sibling stays suspended while probe is active");
+  assert.ok(mem.sent.some((s) => s.agentId === probeRun.backend.agentId && /Resume APM run/.test(s.text)), "resume message sent to original session");
 });
 
 test("tick: the broker answers an agent's permission requests; a pending one waits for the maintainer (A6)", async (t) => {

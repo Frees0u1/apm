@@ -122,7 +122,7 @@ export function usageFromReports(payload) {
   const providers = [...best].map(([providerId, { ok, entry }]) => ok
     ? { providerId, status: "available", fetchedAt: ok.at, windows: ok.report.windows || [], error: null }
     : { providerId, status: entry.report?.status ?? "unavailable", fetchedAt: entry.fetchedAt, windows: [], error: null });
-  return { fetchedAt: new Date().toISOString(), providers };
+  return { fetchedAt: null, providers };
 }
 
 

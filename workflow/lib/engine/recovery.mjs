@@ -7,7 +7,7 @@ import { BYPASS_MODES, providerFor } from "../providers/index.mjs";
 import { admit, gatherAdmitContext } from "./admit.mjs";
 import { heldRun } from "./delivery.mjs";
 import { requeueStoppedRuns, stoppedSnapshot } from "./control.mjs";
-import { readUsage, usageProviderStatus } from "./quota.mjs";
+import { providerFetchedAt, readUsage, usageProviderStatus } from "./quota.mjs";
 import { hasHandle, isActive, listRuns, ownsTarget, transition, updateRun } from "./runs.mjs";
 import { requeueTurn } from "./implementers.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
@@ -102,9 +102,21 @@ export function recordQuotaRejection(where, rejection, now) {
   state.doc(FILE).update((cur) => {
     const rejections = cur ?? {};
     const current = rejections[rejection.pool];
-    if (current && current.retryAt >= rejection.retryAt) return undefined;
-    state.events.append({ kind: "quota.rejected", pool: rejection.pool, retryAt: new Date(rejection.retryAt).toISOString() }, now);
-    return { ...rejections, [rejection.pool]: { retryAt: rejection.retryAt, observedAt: new Date(now).toISOString(), resetsAt: rejection.resetsAt ?? null, detail: rejection.detail ?? null, failures: rejection.failures ?? 1 } };
+    const currentObservedAt = current?.observedAt ? Date.parse(current.observedAt) : NaN;
+    const newerObservation = Number.isFinite(currentObservedAt) && now > currentObservedAt;
+    if (current && current.retryAt >= rejection.retryAt && !newerObservation) return undefined;
+    const retryAt = current ? Math.max(current.retryAt, rejection.retryAt) : rejection.retryAt;
+    state.events.append({ kind: "quota.rejected", pool: rejection.pool, retryAt: new Date(retryAt).toISOString() }, now);
+    return {
+      ...rejections,
+      [rejection.pool]: {
+        retryAt,
+        observedAt: new Date(now).toISOString(),
+        resetsAt: rejection.resetsAt ?? current?.resetsAt ?? null,
+        detail: rejection.detail ?? current?.detail ?? null,
+        failures: Math.max(rejection.failures ?? 1, (current?.failures ?? 0) + (newerObservation ? 1 : 0)),
+      },
+    };
   });
 }
 
@@ -156,10 +168,12 @@ export function recoveryProviderStatus(engine, now = engine.now?.() ?? Date.now(
       : [target, ...(pooled ? [provider] : [])];
     const poolEntry = [...new Set(names)].map((name) => ({ name, entry: rejections[name] })).filter((x) => x.entry?.retryAt > now).sort((a, b) => a.entry.retryAt - b.entry.retryAt)[0] ?? null;
     if (poolEntry?.entry?.retryAt > now) {
-      // Fresh means a usage report arrived after the rejection was observed. The report's own write time is
-      // `usageData.at`: normalizeUsage writes { v, at, providers }, with `fetchedAt` only inside each provider,
-      // so reading a top-level `fetchedAt` is always empty and the early clear never fires.
-      const freshUsage = usageData?.at && poolEntry.entry.observedAt && Date.parse(usageData.at) > Date.parse(poolEntry.entry.observedAt);
+      // Fresh means the target provider's own usage observation (`fetchedAt`) is strictly newer than the rejection's
+      // `observedAt`. Never fall back to `usageData.at` (the tick write time), or a stale cached report written on a
+      // later tick would clear the rejection early and loop.
+      const fetchedAtMs = Date.parse(providerFetchedAt(usageData, poolEntry.name) ?? "");
+      const observedAtMs = Date.parse(poolEntry.entry.observedAt ?? "");
+      const freshUsage = Number.isFinite(fetchedAtMs) && Number.isFinite(observedAtMs) && fetchedAtMs > observedAtMs;
       const u = freshUsage ? usage(poolEntry.name, { startWork: false }) : null;
       const clearedByUsage = freshUsage && u?.available && u.detail !== "usage unknown" && u.detail !== "guard off";
       if (!clearedByUsage) {

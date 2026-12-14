@@ -62,6 +62,12 @@ export function normalizeUsage(payload, now = Date.now()) {
 export const readUsage = (dir) => stateOf(dir).doc("usage").get();
 export const writeUsage = (dir, usage) => stateOf(dir).doc("usage").set(usage);
 
+// The target provider's own usage observation timestamp, without falling back to the tick write time `usage.at`.
+export function providerFetchedAt(usage, target) {
+  const base = parseTarget(target).provider;
+  return usage?.providers?.[paseoProviderId(base)]?.fetchedAt ?? null;
+}
+
 // The windows that apply to one APM target ("claude", "agy:gemini"): its Paseo provider's, narrowed for a pool with a
 // quotaGroup to the windows naming it. null when unknown (no report, no source, a failed fetch, no measured window, or
 // too old).
