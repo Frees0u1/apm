@@ -39,7 +39,7 @@ test("registry: Paseo ids, mode words and local profiles match the values the ca
   });
   assert.equal(paseoModeAlias("opencode", "accept-edits"), "build");
   assert.equal(paseoModeAlias("muse", "accept-edits"), "promptUnmatched");
-  assert.equal(paseoModeAlias("muse", "plan"), "denyUnmatched");
+  assert.equal(paseoModeAlias("muse", "plan"), "promptUnmatched", "muse has no delivered rules in Paseo, so a read-only deny would refuse the shell reads a verifier needs; the broker denies its write caps");
   assert.equal(paseoModeAlias("claude", "accept-edits"), null);
   assert.deepEqual(WORKTREE_SETTINGS, [".claude/settings.local.json", ".codex/rules/**", ".codebuddy/settings.local.json"]);
   assert.deepEqual([...PROFILE_PROVIDERS].sort(), ["agy", "claude", "codebuddy", "codex", "muse"]);
@@ -65,14 +65,14 @@ test("bypass union: paseo create refuses muse allowAll, which only recovery's li
   const api = {
     providers: {
       listModels: async () => ({ models: [{ id: "muse-spark-1.3", isDefault: true }] }),
-      listModes: async () => ({ modes: [{ id: "allowAll", isDefault: true }, { id: "promptUnmatched" }] }),
+      listModes: async () => ({ modes: [{ id: "allowAll", isDefault: true }, { id: "onRequest" }] }),
     },
     agents: { create: async () => ({ id: "a", cwd: "/w", workspaceId: "w" }), list: async () => ({ entries: [], pageInfo: {} }) },
     workspaces: { ref: () => ({ refresh: async () => null }) },
   };
   const b = paseoBackend(api);
   const base = { provider: "muse", prompt: "x", title: "t", labels: {}, metadata: {}, cwd: "/w" };
-  await assert.rejects(b.create({ ...base, mode: "plan" }), /bypass permission mode/, "an unmapped mode falls to the default, allowAll");
+  await assert.rejects(b.create({ ...base, mode: "plan" }), /bypass permission mode/, "a mapped mode the daemon does not offer falls to the default, allowAll");
   const defaultOnly = paseoBackend({ ...api, providers: { ...api.providers, listModes: async () => ({ modes: [{ id: "allowAll", isDefault: true }] }) } });
   await assert.rejects(defaultOnly.create({ ...base, mode: "auto" }), /default bypass permission mode "allowAll"/);
 });
