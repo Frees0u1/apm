@@ -203,3 +203,18 @@ test("reviewers: fill drops a queued duplicate reviewer job when a starting run 
   const queue = JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")).jobs;
   assert.deepEqual(queue.map((e) => e.job.review.slot), [1]);
 });
+
+test("reviewers: an adopted live run with a different cause is still followed to completion (#733)", async (t) => {
+  const { dir, engine, snap } = setup(t, { ...PLAN, review: { reviewers: [{ focus: "lease", paths: ["src/a.mjs"] }], why: "one" } });
+  const manual = { run: "r-manual-0", role: "reviewer", ref: { issue: 12, pr: 30 }, state: "starting", startedBy: { kind: "cli", cause: "manual-start" }, review: { slot: 0, head: H0 }, provider: "codex", result: null };
+  const first = await reviewStep(engine, snap(), [manual]);
+  assert.deepEqual(first.jobs, []);
+  assert.deepEqual(readReview(filesState(dir), 30).slots.map((s) => [s.status, s.run]), [["running", "r-manual-0"]]);
+  // Next tick while still running: stays running (does not reset to queued).
+  await reviewStep(engine, snap(), [{ ...manual, state: "running" }]);
+  assert.deepEqual(readReview(filesState(dir), 30).slots.map((s) => [s.status, s.run]), [["running", "r-manual-0"]]);
+  // Once reported and recorded, the slot finishes and closes the gate.
+  const done = await reviewStep(engine, snap(), [{ ...manual, state: "recorded", result: reviewed([]) }]);
+  assert.deepEqual(done.sent, [30]);
+  assert.equal(readReview(filesState(dir), 30).slots[0].status, "returned");
+});

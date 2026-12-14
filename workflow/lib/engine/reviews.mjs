@@ -243,7 +243,7 @@ export async function reviewStep(engine, snap, runs = listRuns(engineState(engin
     for (const slot of rec.slots) {
       if (DONE_SLOT.includes(slot.status) || slot.status === "missing" || slot.status === "waiting") continue;
       if (slot.status === "queued" || slot.status === "running") {
-        const run = runs.filter((r) => r.role === "reviewer" && r.startedBy?.cause === causeOf(rec.pr, slot)).at(-1);
+        const run = runs.filter((r) => r.role === "reviewer" && r.startedBy?.cause === causeOf(rec.pr, slot)).at(-1) ?? (slot.run ? runs.find((r) => r.run === slot.run) : null);
         if (!run) {
           // Still queued: a record written before `queued` existed says running with no run.
           if (slot.status !== "queued") {
@@ -287,6 +287,7 @@ export async function reviewStep(engine, snap, runs = listRuns(engineState(engin
         const provider = pickProvider(config, slot, binding?.provider ?? null);
         slot.providers = [...new Set([...(slot.providers || []), ...(provider ? [provider] : [])])];
         slot.status = "queued"; // running once its run exists
+        slot.run = null;
         // A slot resumed from a wait reviews the PR's head as it was then (slot.head) and tells the reviewer why it runs again.
         out.jobs.push({ role: "reviewer", issue: rec.issue, pr: rec.pr, cause: causeOf(rec.pr, slot), attempt: slot.attempts + 1, review: { focus: slot.focus, paths: slot.paths, head: slot.head ?? rec.h0, slot: slot.i }, ...(slot.note ? { note: slot.note } : {}), ...(provider ? { provider } : {}) });
         changed = true;
