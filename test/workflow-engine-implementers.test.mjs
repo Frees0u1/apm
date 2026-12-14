@@ -614,6 +614,38 @@ test("recovery step 4: a pinned provider that is gone stalls with a maintainer-o
   assert.equal(decisions.readDecision(dir, d.id).status, "applied");
 });
 
+test("recovery step 4b: a pinned provider the profile dropped stalls with a handoff decision while it waits on a pause", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "needs-user", next: "maintainer", needs: "Which API?" }));
+  advance(30_000);
+  await tick(engine);
+  // The profile drops codex (it resolves, but no role uses it) while codex is paused: the turn cannot run and the
+  // wait cannot end by waiting, so the maintainer gets the same handoff choice as for a gone provider.
+  impl.editBinding(filesState(dir), 12, (b) => ({ ...b, provider: "codex", model: null }));
+  impl.postEvent(filesState(dir), 12, { key: "m1", kind: "implement", source: "maintainer", text: "Use v2." }, engine.now());
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-handoff-home-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const { ConfigStore } = await import("../workflow/lib/config/store.mjs");
+  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
+  engine.store = store;
+  store.addRuntime({ kind: "pause", provider: "codex", reason: "quota", by: "alice" });
+  advance(30_000);
+  await tick(engine);
+  assert.match(impl.readBinding(filesState(dir), 12).stall.reason, /not in the active profile/);
+  const d = decisions.openDecisions(dir).find((x) => x.kind === "implementer-handoff");
+  assert.ok(d, "the stall offers the model change");
+  assert.deepEqual(d.options.map((o) => o.id), ["model-1", "wait"]);
+  assert.equal(d.maintainerOnly, true);
+  decisions.decide(dir, d.id, "model-1", { by: "alice", now: engine.now() });
+  advance(30_000);
+  const t3 = await tick(engine);
+  const turn = t3.started.find((s) => s.job.role === "implementer");
+  assert.ok(turn, "the next turn starts on the chosen model");
+  assert.equal(runs.readRun(dir, turn.run).provider, "claude");
+  assert.equal(impl.readBinding(filesState(dir), 12).stall, null);
+});
+
 test("recovery: a backend that cannot tell whether the bound session is alive makes the turn wait, never replaces it", async (t) => {
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
   const first = (await tick(engine)).started[0].run;
@@ -789,7 +821,7 @@ test("recovery: a detached worktree at another commit, with local changes, or wh
   assert.equal(readEvents(f.dir).filter((e) => e.kind === "worktree.reattached").length, 0);
 });
 
-test("tick: a bound implementer's next turn waits while the profile drops its pinned provider: no stall, no decision", async (t) => {
+test("tick: a bound implementer's next turn stalls with a handoff decision while the profile drops its pinned provider", async (t) => {
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
   const first = (await tick(engine)).started[0].run;
   mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "needs-user", next: "maintainer", needs: "Which API?" }));
@@ -801,8 +833,12 @@ test("tick: a bound implementer's next turn waits while the profile drops its pi
   const t2 = await tick(engine);
   assert.ok(!t2.started.some((s) => s.job.role === "implementer"), "the claude-pinned turn does not start");
   assert.ok(t2.refused.some((r) => r.job.issue === 12 && r.reasons.some((x) => /claude is not in the active profile/.test(x))));
+  // Contract change: a profile-dropped provider stalls with the handoff choice instead of parking silently
+  // with no board or CLI control to move the binding; answering "wait" keeps waiting.
   const b = impl.readBinding(filesState(dir), 12);
-  assert.equal(b.stall ?? null, null, "a wait, not a stall");
+  assert.match(b.stall.reason, /not in the active profile/);
   assert.equal(b.inbox.length, 1, "the event stays in the inbox");
-  assert.deepEqual(decisions.openDecisions(dir).filter((d) => d.kind !== "ask"), [], "no handoff or stalled decision");
+  const d = decisions.openDecisions(dir).find((x) => x.kind === "implementer-handoff");
+  assert.ok(d, "the stall offers the model change");
+  assert.deepEqual(d.options.map((o) => o.id), ["model-1", "wait"]);
 });

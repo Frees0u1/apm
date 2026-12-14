@@ -180,6 +180,16 @@ export const providerEnabled = (config, ctx, target) => {
   return allParticipatingProviders(config).includes(base) || Boolean(ctx?.draining?.has(base));
 };
 
+// The handoff stall reason for a refused bound turn, or null when it should wait: a pinned provider the config no
+// longer defines (a resolve error), or one the active profile dropped (only the profile's own providers run, and no
+// board or CLI control could otherwise move the binding). Pauses, holds, quota and capacity wait instead.
+export function pinnedStallReason(config, ctx, provider, reasons) {
+  const gone = provider && reasons.find((r) => r.startsWith("provider: "));
+  if (gone) return `the pinned provider ${provider} cannot be used (${gone.slice("provider: ".length)})`;
+  if (provider && !providerEnabled(config, ctx, provider)) return `the pinned provider ${provider} is not in the active profile (${reasons.join("; ")}); switch back, drain it, or hand it off`;
+  return null;
+}
+
 // The runtime layer as admit() reads it: { paused: {all, providers}, held: [{issue, pr, reason}], deferred: Map issue ->
 // reason, draining: Set of providers outside the profile whose pinned work may finish }. store is a ConfigStore (null: no runtime entries). A deferral whose label condition is met no longer counts.
 // An unreadable runtime.json refuses everything: a pause written there must never be skipped.
