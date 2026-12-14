@@ -1,4 +1,5 @@
 # Recommended profile "muse-only": every role on Muse, with the quota guard on. No other provider receives work.
+# Ready to use as copied: every role names its model below, so no role falls back to a provider default.
 dispatch:
   provider: muse
   providers: [muse]
@@ -17,5 +18,5 @@ providers:
   muse:
     tiers: {light: muse-ember-1.0, standard: muse-spark-1.3, deep: muse-wonder-1.0}
     models: {S: standard, M: [standard, deep], L: deep, Design: deep, default: M}
-    roles: {verifier: standard}
+    roles: {verifier: standard, reviewer: standard, planner: deep, setup: light}
     efforts: {light: low, standard: medium, deep: high, M: medium, default: medium}

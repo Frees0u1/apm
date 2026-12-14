@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { blockedCheck, checksCheck, runDoctor } from "../workflow/lib/doctor.mjs";
+import { blockedCheck, checksCheck, depsCheck, depsState, runDoctor } from "../workflow/lib/doctor.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
 
@@ -12,6 +12,23 @@ const wf = (...runs) => ({ file: ".github/workflows/ci.yml", text: `jobs:\n  t:\
 const found = (c) => (c === "missing" ? "" : `/bin/${c}`);
 const opts = (workflows, over = {}) => ({ root: "/repo", which: found, exists: () => true, workflows, ...over });
 const byId = (results, id) => results.find((r) => r.id === id);
+
+test("depsCheck: a missing or stale npm install is a warning naming the setup command; a fresh one passes", () => {
+  const cfg = { commands: { test: "npm test", setup: "npm ci --cache .apm/npm-cache" }, checks: { typecheck: "npm run typecheck" } };
+  const files = (present, times = {}) => ({ root: "/repo", exists: (f) => present.has(path.relative("/repo", f)), mtime: (f) => times[path.relative("/repo", f)] ?? null });
+  const all = new Set(["package.json", "package-lock.json", "node_modules", "node_modules/.package-lock.json"]);
+  const fresh = byId(depsCheck(cfg, files(all, { "package-lock.json": 100, "node_modules/.package-lock.json": 200 })), "deps");
+  assert.deepEqual([fresh.ok, fresh.level], [true, "warn"]);
+  const missing = byId(depsCheck(cfg, files(new Set(["package.json", "package-lock.json"]))), "deps");
+  assert.equal(missing.ok, false);
+  assert.match(missing.detail, /node_modules is missing/);
+  assert.match(missing.fix, /npm ci --cache/);
+  const stale = byId(depsCheck(cfg, files(all, { "package-lock.json": 300, "node_modules/.package-lock.json": 200 })), "deps");
+  assert.equal(stale.ok, false);
+  assert.match(stale.detail, /changed after the last install/);
+  assert.equal(depsState({ commands: { test: "go test ./..." }, checks: {} }, files(all)), null, "a repository that never runs npm is not judged");
+  assert.deepEqual(depsCheck({ commands: { test: "go test ./..." }, checks: {} }, files(new Set([]))), [], "no package.json: nothing to judge");
+});
 
 test("checksCheck: a program that does not resolve is a warning naming the check", () => {
   const r = checksCheck({ typecheck: "tsc --noEmit", lint: "missing run", build: "FOO=1 ./gradlew test" }, opts([wf("tsc --noEmit", "missing run", "FOO=1 ./gradlew test")], { exists: () => false }));

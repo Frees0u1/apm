@@ -11,10 +11,10 @@ apm-flow mcp list [--json] [--provider <name>] [--repo <slug|path>] [--scan <dir
 ```
 
 - Works from any working directory.
-- `--provider <name>`: restrict the inventory to one or more supported providers (`claude`, `codex`, `agy`, `codebuddy`). Repeatable or comma-separated. Unknown providers fail with exit code 1.
+- `--provider <name>`: restrict the inventory to one or more supported providers (`claude`, `codex`, `agy`, `codebuddy`, `muse`). Repeatable or comma-separated. Unknown providers fail with exit code 1.
 - `--repo <slug|path>`: restrict the inventory to one repository, matched by slug (case-insensitive) or canonical path from `discoverRepos()`. If the value points to an existing local checkout not yet in the registry, it is inspected read-only (`inspectCheckout(..., { allowWorktree: true })`). Unknown repositories fail.
 - `--scan <dir>`: optional read-only scan root passed to `discoverRepos()` (repeatable).
-- `--no-probe`: skip live CLI probes (`claude mcp list`, `codex mcp list --json`, `gcloud auth application-default print-identity-token`) and classify purely from config files and environment variables. Note: with probing enabled (the default), `claude mcp list` connects to configured servers and may start project-scope stdio servers from `.mcp.json`.
+- `--no-probe`: skip live CLI probes (`claude mcp list`, `codex mcp list --json`, `muse mcp list --json`, `gcloud auth application-default print-identity-token`) and classify purely from config files and environment variables. Note: with probing enabled (the default), `claude mcp list` connects to configured servers and may start project-scope stdio servers from `.mcp.json`.
 - `--json`: emit the versioned JSON inventory schema below.
 
 ## Provider config locations
@@ -27,6 +27,7 @@ Missing files are ignored. Malformed or unreadable files are recorded in `warnin
 | `codex` | TOML | `$CODEX_HOME/config.toml` or `~/.codex/config.toml` (`[mcp_servers.<name>]`) | — | `<repo>/.codex/config.toml` (`[mcp_servers.<name>]`) |
 | `codebuddy` | JSONC | First existing of `~/.codebuddy/.mcp.json`, `~/.codebuddy/mcp.json`, `~/.codebuddy.json` (`mcpServers`) | Same file, `projects["<repo path>"].mcpServers` | First existing of `<repo>/.mcp.json`, `<repo>/mcp.json` (`mcpServers`) |
 | `agy` | JSON | `~/.gemini/config/mcp_config.json` (`mcpServers`) | — | `<repo>/.agents/mcp_config.json` (`mcpServers`) |
+| `muse` | JSON | `${XDG_CONFIG_HOME:-~/.config}/muse/settings.json` (`mcpServers`) | — | `<repo>/.mcp.json` (`mcpServers`) |
 
 ## De-duplication
 
@@ -46,7 +47,7 @@ Each server entry has an `authType` (`none`, `env`, `adc`, `oauth`) and an `auth
 |---|---|
 | `none` | No login needed (stdio server). |
 | `missing` | Required environment variable is unset/empty, authorization header is empty, provider probe reports authentication required, or Google ADC credentials file is absent. |
-| `valid` | Provider probe confirms an active session/token (`claude mcp list` connected, `codex mcp list --json` authenticated, or `gcloud auth application-default print-identity-token` succeeds for `agy` `google_credentials`). |
+| `valid` | Provider probe confirms an active session/token (`claude mcp list` connected, `codex mcp list --json` authenticated, `muse mcp list --json` logged in, or `gcloud auth application-default print-identity-token` succeeds for `agy` `google_credentials`). |
 | `expired` | Provider probe reports an expired token or `invalid_grant` / reauth required. |
 | `unknown` | Auth state cannot be read without an agent or live connection (CodeBuddy in-session OAuth, Codex OAuth without live status, agy non-Google remote servers, static/env headers whose env vars are set, or when `--no-probe` is passed). |
 
@@ -72,7 +73,7 @@ Implemented in `workflow/lib/mcp-auth.mjs` on top of the inventory above (the fi
 
 1. **Targets.** Each `providerStates[provider]` with `authType` `oauth` or `adc` that is not `disabled` and whose `authState` is `missing`, `expired` or `unknown` (with `--expired-only`: `missing` or `expired`). `valid`, `none` and `env` entries are skipped, with the reason reported.
 2. **Units.** One login per `(provider, server id)`: a server shared by several repositories is authorized once, and the unit records every repository it covers. All agy `google_credentials` servers share one unit (`agy:adc`).
-3. **Login commands.** claude: `claude mcp login <name>`; codex: `codex mcp login <name>`; agy ADC: `gcloud auth application-default login`. `<name>` is the server's name in that provider's config. CodeBuddy and agy non-Google OAuth have no headless login: they are reported as left to do by hand, with an instruction.
+3. **Login commands.** claude: `claude mcp login <name>`; codex: `codex mcp login <name>`; muse: `muse mcp login <name>`; agy ADC: `gcloud auth application-default login`. `<name>` is the server's name in that provider's config. CodeBuddy and agy non-Google OAuth have no headless login: they are reported as left to do by hand, with an instruction.
 4. **Execution.** Units run one at a time with the terminal attached; output is the provider's own. The command never reads, stores or prints tokens.
 5. **Output.** First the plan (`will authorize:` / `would authorize:` with `--dry-run`), then `authorized`, `failed` (with reason), `left to do by hand` and `skipped` groups.
 6. **Failure.** A failed, throwing or unsupported unit never aborts the batch. Exit code 1 when any unit failed or needs a manual login; 0 otherwise. `--dry-run` runs no login and always exits 0.

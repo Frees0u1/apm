@@ -33,9 +33,9 @@ const apm = {
 export const MAX_LINES = 1000;
 export const MAX_LINES_PINS = {
   "client/Screen.tsx": 2176,
-  "bin/apm-flow.mjs": 1951,
+  "bin/apm-flow.mjs": 1948,
   "workflow/lib/mcp.mjs": 1159,
-  "workflow/lib/engine/tick.mjs": 1231,
+  "workflow/lib/engine/tick.mjs": 1230,
   "client/Apm.tsx": 1026,
 };
 
@@ -51,7 +51,9 @@ const tsRecommended = tseslint.configs.recommended.map((c) => ({
 const configs = [
   {
     name: "ignores",
-    ignores: ["node_modules/", ".worktrees/", ".apm/", "docs/"],
+    // .github/modernize/: a local agent tool's runtime directory (its own .gitignore covers everything in it);
+    // never committed, so CI never sees it, but a maintainer's machine does and lint must not fail on it.
+    ignores: ["node_modules/", ".worktrees/", ".apm/", "docs/", ".github/modernize/"],
   },
   // Core recommended rules run on JS and TS alike; typescript-eslint's
   // eslint-recommended entry (inside tsRecommended) then turns off the core

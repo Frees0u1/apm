@@ -4,6 +4,8 @@ import { decide, normalize, pathWords, patternFor, readableEntry, unitsOf } from
 import { parseCommand, simples } from "./parse-cmd.mjs";
 import { rolePolicy } from "./policy.mjs";
 import { readEvents } from "./engine/store.mjs";
+import { stateOf } from "./engine/state/index.mjs";
+import { formatRange } from "./engine/state/common.mjs";
 import { listRuns } from "./engine/runs.mjs";
 import { brokerContext } from "./engine/permissions.mjs";
 
@@ -76,7 +78,7 @@ export function replay({ config, grants = [], dir, since = null, cwd }) {
     else if (d.decision === "deny") bump(groups.denied, d.rule);
     else groups.asks.push({ role: r.role, subject: d.subject, waitMs: r.ev.waitMs ?? null });
   }
-  return { total: requests.length, pending: was.length, skipped, ...groups };
+  return { total: requests.length, pending: was.length, skipped, range: stateOf(dir).range(), ...groups };
 }
 
 const groupLine = (m) => [...m.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} (${n})`).join(", ");
@@ -88,6 +90,7 @@ export function formatReplay(r, { profile = "default", since = null } = {}) {
   if (r.granted.size) lines.push(`Now allowed by grants (${sum(r.granted)}): ${[...r.granted.keys()].join(", ")}`);
   lines.push(r.asks.length ? `Would still ask (${r.asks.length}):` : "Would still ask: none");
   r.asks.forEach((a, i) => lines.push(`  #${i + 1}  ${a.role}  ${a.subject}${a.waitMs ? `  (waited ${Math.round(a.waitMs / 1000)}s)` : ""}`));
+  if (r.range) lines.push("", formatRange(r.range));
   if (r.skipped) lines.push("", `${r.skipped} event${r.skipped === 1 ? "" : "s"} could not be rebuilt and were skipped.`);
   return lines.join("\n");
 }

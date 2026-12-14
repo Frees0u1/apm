@@ -50,7 +50,7 @@ export function requestDecision(st, req, now = Date.now()) {
     const all = state.decisions.all();
     const same = all.find((d) => d.status === "open" && d.key === req.key);
     if (same) return { created: false, decision: same, superseded: null };
-    const seq = all.reduce((m, d) => Math.max(m, d.seq || 0), 0) + 1;
+    const seq = state.decisions.nextSeq();
     const id = `d-${seq}`;
     const at = new Date(now).toISOString();
     const older = all.filter((d) => d.status === "open" && d.kind === req.kind && d.target === target);

@@ -1,15 +1,26 @@
-// Muse Code: compiled to sandbox flags. Its modes are approval postures: a writer asks when no rule covers the action
-// (the broker answers), a read-only role denies what no rule covers; `allowAll` turns approvals off.
+// Muse Code: compiled to sandbox flags. Its modes are approval postures: every role asks when no rule covers the
+// action (the broker answers), because no compiled rule is delivered to a Muse session in Paseo — a read-only
+// `denyUnmatched` would refuse the shell commands a verifier needs just to read (`git`, `gh`, `doctor`), while the
+// broker already denies the write-class caps a read-only policy lacks. `allowAll` turns approvals off.
+import path from "node:path";
 import { hasOption, needsNetwork, writes } from "./common.mjs";
 
-const SANDBOX_NETWORKS = ["enabled", "unrestricted", "proxy-only", "restricted"];
+// The modes `muse exec --sandbox-network` accepts in Muse Code 1.4.28 (checked with `muse exec --help`):
+// an `unrestricted` value the kit once allowed is refused by the CLI, so it is no longer a valid profile value.
+const SANDBOX_NETWORKS = ["enabled", "proxy-only", "restricted"];
+// The quota banner of Muse's own subscription window. Paseo reports no usage window for Muse (so usage is unknown:
+// admit treats it as available, never paused), and the engine only learns muse quota from its own 429s, observed as
+// e.g. "API error 429 […]: Subscription quota exhausted. Your usage window resets at 2026-12-14T11:47:12Z.
+// (rate_limit_error)". The match names the pool; the reset time comes from the shared "resets at <ISO>" parse.
+const QUOTA_BANNER = /subscription quota exhausted/i;
+const quotaPool = () => null;
 // The local profile: { sandboxNetwork, disableSandbox }. Muse's sandbox keeps .git and everything outside the worktree
 // read-only, so the implement policy's git and gh work needs the sandbox off in the example (the maintainer's reviewed
 // opt-in, never a kit default).
 const localProfile = {
   init: true, binary: "muse", worktreeFile: null, settingsDir: null,
   initial: {},
-  expected: "a sandboxNetwork mode (enabled, unrestricted, proxy-only or restricted) and a disableSandbox boolean",
+  expected: "a sandboxNetwork mode (enabled, proxy-only or restricted) and a disableSandbox boolean",
   validate: (settings) => Object.entries(settings).every(([key, value]) =>
     (key === "sandboxNetwork" && SANDBOX_NETWORKS.includes(value)) || (key === "disableSandbox" && typeof value === "boolean")),
   example: () => ({ sandboxNetwork: "enabled", disableSandbox: true }),
@@ -37,13 +48,34 @@ const compile = ({ caps }) => ({ args: [...(writes(caps) ? [] : ["--disable-writ
 export default {
   id: "muse",
   paseoId: "muse",
-  modes: { cli: undefined, flag: null, paseo: { "accept-edits": "promptUnmatched", plan: "denyUnmatched" }, bypass: ["allowAll"] },
+  modes: { cli: undefined, flag: null, paseo: { "accept-edits": "promptUnmatched", plan: "promptUnmatched" }, bypass: ["allowAll"] },
   localProfile,
   capabilities: { rules: "supported", paths: "broker-only", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "broker-only" },
   protectedPaths: () => [],
   // Muse models offer no thinking option through Paseo; effort only applies to headless `muse exec`.
   paseoModel: (model, thinking) => ({ model, thinking: null, notes: thinking ? [`muse effort ${thinking} runs as the model's default thinking`] : [] }),
+  // Muse's `request_user_input` tool duplicates the worker report channel: the broker denies it and the agent
+  // reports `needs-user` instead (headless runs also pass `--disable-request-user-input`, so they never ask it).
+  asyncQuestion: (request) => request.kind === "question" && /request_user_input/.test(request.name ?? ""),
+  quota: { pooled: false, banner: QUOTA_BANNER, pool: quotaPool },
   compile,
+  // Where `apm-flow mcp list` reads this provider's MCP servers and how it checks their login (pure facts, no IO).
+  // Muse Code 1.4.28: user servers live under `mcpServers` in `${XDG_CONFIG_HOME:-~/.config}/muse/settings.json`,
+  // project servers in the repository's `.mcp.json` (`muse mcp add --project` writes that file, checked by hand);
+  // `muse mcp list --json` reports each server's `auth` (`logged-in`, `logged-out`, ...), which the shared
+  // `json-list` probe parser reads alongside Codex's `auth_status`.
+  mcp: {
+    format: "json",
+    serversKey: "mcpServers",
+    localProjects: false,
+    userFiles: (env, home) => [path.join(env.XDG_CONFIG_HOME || path.join(home, ".config"), "muse", "settings.json")],
+    projectFiles: (repoPath) => [path.join(repoPath, ".mcp.json")],
+    envAuth: null,
+    credentialAuth: null,
+    probe: { command: "muse", args: ["mcp", "list", "--json"], format: "json-list", stdoutOnError: true },
+    unknownDetail: "live OAuth status unavailable from muse mcp list",
+    login: { command: "muse", args: (name) => ["mcp", "login", name] },
+  },
   headlessGaps(read, root, local = {}) {
     // Muse's sandbox fails at the OS level, before any approval or broker decision. In-worktree git and gh work through
     // it, but writes outside the worktree (the APM state directory, the local profiles) are refused, so an agent-run

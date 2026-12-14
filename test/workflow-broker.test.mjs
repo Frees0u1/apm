@@ -1438,4 +1438,17 @@ test("native questions never receive a bare allow, even unattended", () => {
   assert.equal(check("claude", "implementer").decision, "pending");
   assert.equal(check("codex", "overseer").decision, "pending");
   assert.equal(check("codex", "implementer", { ...q, name: "another_question" }).decision, "pending");
+  const agyQ = { id: "aq", kind: "question", name: "ask_question", title: "Question" };
+  for (const role of ["implementer", "planner", "verifier"]) {
+    const result = check("agy:gemini", role, agyQ);
+    assert.equal(result.response.behavior, "deny");
+    assert.match(result.response.message, /needs-user/);
+  }
+  assert.equal(check("agy:gemini", "overseer", agyQ).decision, "pending");
+  assert.deepEqual(normalize({ name: "run_command", kind: "tool", input: { command: "git status" } }, "agy"), { kind: "command", command: "git status", subject: "git status" });
+  // agy PascalCase tool keys normalize cleanly, enforce Tier 0, and never auto-approve a missing-path file read.
+  assert.equal(check("agy:gemini", "implementer", { id: "c1", kind: "tool", name: "run_command", input: { CommandLine: "git push origin main" } }).rule, "invariant:push-default-branch");
+  assert.equal(check("agy:gemini", "implementer", { id: "r1", kind: "tool", name: "read_file", input: { Path: "~/.ssh/id_rsa" } }).rule, "invariant:credentials");
+  assert.equal(check("agy:gemini", "implementer", { id: "r2", kind: "tool", name: "read_file", input: {} }).decision, "pending");
+  assert.equal(check("agy:gemini", "implementer", { id: "e1", kind: "tool", name: "edit_file", input: { TargetFile: "src/foo.ts" } }).decision, "approve");
 });

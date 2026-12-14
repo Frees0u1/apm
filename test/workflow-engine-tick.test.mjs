@@ -17,6 +17,7 @@ import { archiveAgents } from "../workflow/lib/engine/merge.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import * as signals from "../workflow/lib/engine/signals.mjs";
+import { stateOf } from "../workflow/lib/engine/state/index.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { attentionRuns } from "../workflow/lib/engine/cli.mjs";
@@ -80,6 +81,10 @@ test("quota rejection recognizes structured and explicit provider limits, but no
   assert.equal(quotaRejection("claude", "You've hit your weekly limit · resets Dec 9 at 12pm (Asia/Singapore)", now, now).pool, "claude");
   assert.equal(quotaRejection("codex", "ERROR: You've hit your usage limit. Try again at 7:58 PM.", now, now).pool, "codex");
   assert.equal(quotaRejection("codebuddy", { code: "-32003", error: "Provider request failed", diagnostic: '{"statusCode":429,"category":"quota"}' }, now, now).pool, "codebuddy");
+  // Muse's own subscription 429 (observed live): the banner names the pool and the shared ISO parse reads the reset.
+  const muse429 = "API error 429 [request_id=1d556ab1]: Subscription quota exhausted. Your usage window resets at 2026-12-06T11:47:12Z. (rate_limit_error)";
+  assert.deepEqual(quotaRejection("muse", muse429, now, now), { pool: "muse", retryAt: Date.parse("2026-12-06T11:47:12Z"), resetsAt: "2026-12-06T11:47:12.000Z", detail: "Subscription quota exhausted", failures: 1 });
+  assert.equal(quotaRejection("muse", "API Error: Server is temporarily limiting requests", now, now), null);
   assert.equal(quotaRejection("claude", "API Error: Server is temporarily limiting requests", now, now), null);
   assert.equal(quotaRejection("codex", "ECONNRESET", now, now), null);
 });
@@ -2688,4 +2693,21 @@ test("a Codex decision resumes the same session despite an old bare approval of 
   assert.deepEqual(mem.sent.filter((s) => s.permission).map((s) => [s.permission, s.response.behavior]), [["q", "deny"]]);
   assert.deepEqual(mem.sent.filter((s) => s.text).map((s) => s.agentId), [agent.handle.agentId]);
   assert.match(built.at(-1).job.turn.events[0].text, /Use the combined behavior/);
+});
+
+test("tick: the daily prune runs once per UTC day; a failing prune is recorded, retried next tick, and the tick goes on", async (t) => {
+  const { dir, engine } = setup(t, { issues: [issue(13, ["PendingPick"])] });
+  const real = stateOf(dir);
+  let fail = true;
+  let calls = 0;
+  engine.state = { ...real, prune: (o) => { calls += 1; if (fail) throw new Error("disk full"); return real.prune(o); } };
+  const t1 = await tick(engine);
+  assert.deepEqual(t1.errors.map((e) => e.step), ["retention"]);
+  assert.equal(real.doc("retention").get(null), null, "a failed prune leaves the day unrecorded");
+  fail = false;
+  const t2 = await tick(engine);
+  assert.deepEqual(t2.errors, []);
+  assert.equal(real.doc("retention").get(null).day, new Date(engine.now()).toISOString().slice(0, 10));
+  await tick(engine);
+  assert.equal(calls, 2, "no third prune the same UTC day");
 });

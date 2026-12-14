@@ -8,6 +8,7 @@ import { isPinned, newestFirst, pendingPermissions, slimRun } from "./panel.mjs"
 import { listRuns, readRun, RUN_STATES } from "./runs.mjs";
 import * as signals from "./signals.mjs";
 import { stateOf } from "./state/index.mjs";
+import { formatRange } from "./state/common.mjs";
 
 
 export const ENGINE_READS = ["status", "runs", "asks", "run", "signals"];
@@ -51,7 +52,11 @@ export function engineRead(sub, dir, { flag, option, positional }, usageLine) {
     if (flag("--rows")) return { out: json(runRows(listRuns(stateOf(dir)), { since: option("--since", null), before: option("--before", null), limit: option("--limit", null), now: Date.now() })) };
     // Without --all or --state only live, unrouted and today's runs are read (the index plus the last day folder).
     const runs = listRuns(stateOf(dir), states || flag("--all") ? {} : { since: Date.now() - 24 * 3600_000 }).filter((r) => states ? states.includes(r.state) : flag("--all") || !ENDED.includes(r.state) || attentionRuns([r]).length);
-    return { out: flag("--json") ? json(runs) : runs.length ? runs.map((r) => formatRun(r)).join("\n") : "no runs" };
+    // --all reads the whole history, so it says which days that is.
+    const range = flag("--all") ? stateOf(dir).range() : null;
+    if (flag("--json")) return { out: json(range ? { range, runs } : runs) };
+    const text = runs.length ? runs.map((r) => formatRun(r)).join("\n") : "no runs";
+    return { out: range ? `${text}\n${formatRange(range)}` : text };
   }
   if (sub === "asks") {
     const asks = pendingPermissions(listRuns(stateOf(dir)), readOverseer(dir)).sort((a, b) => String(b.at ?? "").localeCompare(String(a.at ?? "")));

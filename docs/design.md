@@ -772,6 +772,8 @@ Frames (`?view=request&step=compose|filing|filed|notified|change`, `&empty=1` fo
 4. **Filed.** About a minute later, a toast `Filed #241 in Triage` with **Open**, **Change** and **Undo**, the new card outlined first in its column, or, with the app in the background, a Paseo push notification that opens the board on the issue when tapped.
 5. **Change, if needed.** **Change** opens the request's agent in Paseo's own chat. Whatever the maintainer types there (a correction, an answer, "this is a duplicate of #209, close it") goes to the agent, whose new draft the board applies to the issue (6.6).
 
+**Motion (issue #294).** The sheets are the host's `Modal`, so how they open is the host's; the plugin animates only what it draws. Every control is a kit `Press` (press scale, `snap`), including the New request button and the floating button. The toast glides in from below (`glide`) and back out on the accelerating exit curve, and takes no touches while leaving. **Confirm & file** shows a spinner in place while filing, then a check that pops in (`pop`) with the label "Filed" for 0.7 s before the Preview sheet closes; a second press while one is in flight files nothing. Image thumbnails fade in, and fade out before they leave the draft; the drop target's dashed outline fades to the accent while files are dragged over. Reduce Motion keeps only the opacity fades and drops the glide, the pop and the outline transition. Colors, radii, spacing, type sizes and the toast's shadow come from the tokens (`client/tokens.ts`).
+
 ### 6.2 What Paseo already gives us (researched in `@getpaseo/plugin` and `@getpaseo/client` 0.18.2)
 
 | Need | Paseo capability | Used for |

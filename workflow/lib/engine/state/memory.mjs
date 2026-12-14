@@ -23,6 +23,13 @@ export function memoryState({ store = null, now = () => Date.now(), root = null 
       log.push(event);
       return clone(event);
     },
+    eventDays: () => [...new Set(log.map((e) => e.at.slice(0, 10)))].sort(),
+    prune: ({ first }) => {
+      const keep = log.filter((e) => e.at.slice(0, 10) >= first);
+      const events = log.length - keep.length;
+      log.splice(0, log.length, ...keep);
+      return { events };
+    },
     read: ({ since = null, run = null, kind = null } = {}) => log
       .filter((e) => (since == null || Date.parse(e.at) >= toMs(since)) && (!run || e.run === run) && (!kind || e.kind === kind))
       .map(clone),

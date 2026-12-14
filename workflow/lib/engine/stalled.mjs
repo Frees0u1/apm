@@ -148,7 +148,7 @@ export function handoffDecision(engine, s, now = engine.now()) {
     facts: { original, proposed: all.join(" or "), quota: quotaNow(engine, [pinned, ...all], now), failure: failureOf(engine, s) },
     options: [...options, {
       id: "wait", label: `Keep ${pinned} and wait`,
-      effect: `nothing changes: #${s.issue} stays on ${pinned} and stalled until the maintainer comments`,
+      effect: `nothing changes: #${s.issue} stays on ${pinned} and stalled until the provider is usable again or the maintainer comments`,
     }],
     context: { stall: s.key, at: s.at, kind: s.kind, issue: s.issue, targets: Object.fromEntries(options.map((o, n) => [o.id, all[n]])) },
   }, now).decision;
