@@ -20,7 +20,8 @@ import { decide, patternFor } from "../broker.mjs";
 import { brokerContext, unattendedFor } from "./permissions.mjs";
 import { activeOverseer, editOverseer, readOverseer } from "../overseer.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
-import { parseTarget, roleProviders } from "../providers.mjs";
+import { modelForRole } from "../protocol.mjs";
+import { parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { describeDecision, markBriefed, openDecisions, overseerModeOf } from "./decisions.mjs";
 import { engineState } from "./state/index.mjs";
@@ -56,14 +57,25 @@ export function overseerAvailability(engine, now = engine.now()) {
   return (target) => !pauseOf(target) && statusOf(target).available;
 }
 
+function defaultPoolModel(config, provider) {
+  if (!parseTarget(provider).pool) return "";
+  try {
+    const p = resolveProvider(config, provider);
+    return modelForRole(p, "planner") || p.tiers?.standard || "";
+  } catch {
+    return "";
+  }
+}
+
 // The provider, model and thinking the overseer agent runs with: the first available candidate (when `available` is
 // passed), else `overseer.*` / planner's first provider. When falling back to a different provider, the original
-// provider's model and effort are dropped so Paseo uses the fallback provider's default.
+// provider's model and effort are dropped so Paseo uses the fallback provider's default (or the pool's own planner
+// model for pooled targets like `agy:claude-gpt`, so Paseo does not fall back to another pool's default model).
 export function overseerChoice(config, { available } = {}) {
   const primary = config.overseer?.provider || roleProviders(config, "planner")[0];
   const provider = (available ? overseerCandidates(config).find((t) => available(t)) : null) || primary;
   const switched = provider !== primary;
-  const model = switched ? "" : (config.overseer?.model || "");
+  const model = switched ? defaultPoolModel(config, provider) : (config.overseer?.model || defaultPoolModel(config, provider));
   const effort = switched ? "" : (config.overseer?.effort || "");
   const caps = rolePolicy(config, "overseer").caps;
   return { provider, model, effort, switched, paseo: toPaseo(provider, model, effort), mode: modeFor(caps) };
@@ -75,7 +87,8 @@ export function pinnedChoice(config, provider) {
   const primary = overseerChoice(config);
   if (!provider || provider === primary.provider || !overseerCandidates(config).includes(provider)) return primary;
   const caps = rolePolicy(config, "overseer").caps;
-  return { provider, model: "", effort: "", switched: true, paseo: toPaseo(provider, "", ""), mode: modeFor(caps) };
+  const model = defaultPoolModel(config, provider);
+  return { provider, model, effort: "", switched: true, paseo: toPaseo(provider, model, ""), mode: modeFor(caps) };
 }
 
 // The maintainer's standing rules (runtime `rule` entries). An unreadable runtime layer gives none here; admission

@@ -7,10 +7,10 @@ import { providerFor } from "../providers/index.mjs";
 export const paseoProviderId = (base) => providerFor(base)?.paseoId ?? base;
 // { provider, model, thinking, notes[] } in Paseo terms. model "" means the provider's default; thinking null means
 // the model's default.
-export function toPaseo(target, model = "", effort = "") {
+export function toPaseo(target, model = "", effort = "", opts = {}) {
   const base = parseTarget(target).provider;
   const provider = paseoProviderId(base);
   const asked = { model: String(model || ""), thinking: effort || null, notes: [] };
-  const { model: m, thinking, notes } = providerFor(base)?.paseoModel?.(asked.model, asked.thinking) ?? asked;
+  const { model: m, thinking, notes } = providerFor(base)?.paseoModel?.(asked.model, asked.thinking, opts) ?? asked;
   return { provider, model: m, thinking, notes };
 }

@@ -177,9 +177,9 @@ export function retryRun(dir, run, { by, now = Date.now() }) {
 // Where a run waiting for quota can be handed off: the other providers of the active profile, the role's own first,
 // each with its quota now. [{ target, available, detail }]
 export function handoffTargets(engine, r, now = engine.now()) {
-  const own = parseTarget(r.provider ?? "").provider;
+  const own = parseTarget(r.provider ?? "");
   const status = recoveryProviderStatus(engine, now);
-  const targets = [...new Set([...roleProviders(engine.config, r.role), ...allParticipatingTargets(engine.config)])].filter((t) => parseTarget(t).provider !== own);
+  const targets = [...new Set([...roleProviders(engine.config, r.role), ...allParticipatingTargets(engine.config)])].filter((t) => (own.pool ? t !== r.provider : parseTarget(t).provider !== own.provider));
   return targets.map((target) => {
     const s = status(target, { startWork: true }) ?? { available: true };
     return { target, available: Boolean(s.available), detail: s.available ? null : s.detail ?? "no quota" };

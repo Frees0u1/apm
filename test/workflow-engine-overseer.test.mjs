@@ -13,7 +13,9 @@ import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
-import { briefOverseer, brokerOverseer, overseerBrief, overseerChoice } from "../workflow/lib/engine/overseer.mjs";
+import { handoffTargets } from "../workflow/lib/engine/control.mjs";
+import { panelState } from "../workflow/lib/engine/panel.mjs";
+import { briefOverseer, brokerOverseer, overseerBrief, overseerChoice, pinnedChoice } from "../workflow/lib/engine/overseer.mjs";
 import { formatQuota, normalizeUsage, readUsage, syncManualQuotaPauses, syncQuotaPauses, usageFor, usageProviderStatus, weeklyQuotaAsks } from "../workflow/lib/engine/quota.mjs";
 import { applyDecision } from "../workflow/lib/engine/stalled.mjs";
 import { allSignals, pendingSignals, permissionKey } from "../workflow/lib/engine/signals.mjs";
@@ -559,4 +561,31 @@ test("overseer: hard off does not wake the overseer or poll GitHub", async (t) =
   assert.equal(refreshed, 0, "hard off must not poll GitHub");
   assert.equal(overseers(mem).length, 0, "hard off must not create or wake the overseer");
   assert.deepEqual(await briefOverseer(engine), { off: true, hardOff: true });
+});
+
+test("agy pools: overseer picks pool model, handoff allows cross-pool target, and panel stays open when one pool is healthy", (t) => {
+  const { dir, engine, store } = setup(t);
+  const agyConfig = {
+    ...engine.config,
+    dispatch: {
+      provider: "agy:gemini",
+      providers: ["agy:gemini", "agy:claude-gpt"],
+      roles: { planner: ["agy:claude-gpt", "agy:gemini"], implementer: ["agy:gemini", "agy:claude-gpt"] },
+    },
+    quota: { enabled: true, pausePercent: 90, startWorkPercent: 75 },
+  };
+  // Overseer on agy:claude-gpt must pick a claude-gpt pool model, never empty (which Paseo defaults to gemini-4-neon).
+  const choice = overseerChoice(agyConfig);
+  assert.equal(choice.provider, "agy:claude-gpt");
+  assert.match(choice.paseo.model, /^claude-/);
+  assert.match(pinnedChoice({ ...agyConfig, dispatch: { ...agyConfig.dispatch, roles: { planner: ["agy:gemini", "agy:claude-gpt"] } } }, "agy:claude-gpt").paseo.model, /^claude-/);
+  // Cross-pool handoff from agy:gemini offers agy:claude-gpt.
+  const targets = handoffTargets({ ...engine, config: agyConfig }, { role: "implementer", provider: "agy:gemini" }, T0);
+  assert.deepEqual(targets.map((x) => x.target), ["agy:claude-gpt"]);
+  // Pausing agy:gemini alone does not mark the aggregated agy provider paused while agy:claude-gpt is available.
+  store.addRuntime({ kind: "pause", provider: "agy:gemini", by: "engine", reason: "quota: Gemini 5h 100%" });
+  const panel = panelState({ config: agyConfig, dir, store, now: T0 });
+  const agyPanel = panel.providers.find((p) => p.name === "agy");
+  assert.equal(agyPanel.status.available, true);
+  assert.equal(agyPanel.pause, null);
 });

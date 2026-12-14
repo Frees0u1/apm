@@ -92,6 +92,9 @@ test("models: APM words map to Paseo ids (spike S4)", () => {
   assert.equal(orch.model, "gemini-pro-orchestrator-neon");
   assert.equal(orch.thinking, null);
   assert.match(orch.notes[0], /takes no thinking option/);
+  // Explicit --effort overrides the effort suffix on an agy model name; default effort keeps the model suffix.
+  assert.equal(toPaseo("agy:gemini", "gemini-4-neon-xhigh", "low", { explicitEffort: true }).thinking, "low");
+  assert.equal(toPaseo("agy:gemini", "gemini-4-neon-xhigh", "medium").thinking, "xhigh");
   assert.equal(toPaseo("codebuddy", "hy4std", "medium").thinking, "enabled");
   assert.equal(toPaseo("codebuddy", "hy4std", "high").thinking, "high");
   assert.equal(toPaseo("codebuddy", "hy4std", "").provider, "codebuddy-code");

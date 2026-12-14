@@ -28,14 +28,14 @@ const quotaPool = (match) => (match.startsWith("Individual") ? "agy:gemini" : ma
 const EFFORT_SUFFIX = new RegExp(`^(.*)-(${EFFORT_LEVELS.join("|")})$`, "i");
 const HIGH_ONLY = /^(?:claude-|gemini-4-carbon$)/;
 const NO_THINKING = /^gemini-pro-orchestrator(?:-|$)/;
-function paseoModel(model, thinking) {
+function paseoModel(model, thinking, { explicitEffort = false } = {}) {
   const notes = [];
   let m = model;
   let t = thinking;
   const s = EFFORT_SUFFIX.exec(m);
   if (s) {
     m = s[1];
-    t = s[2].toLowerCase();
+    t = explicitEffort && thinking ? thinking : s[2].toLowerCase();
   }
   if (t && NO_THINKING.test(m)) {
     notes.push(`${m} on antigravity takes no thinking option (asked ${t})`);
