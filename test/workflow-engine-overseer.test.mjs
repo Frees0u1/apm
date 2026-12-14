@@ -457,3 +457,60 @@ test("overseer: its requests are read by the provider it runs on after a fallbac
   assert.equal(left, 0);
   assert.deepEqual(answers, [["q1", "allow"]]);
 });
+
+test("quotaRejection: parses resetsAtMs and ISO resets-at timestamp from 429 errors", async () => {
+  const { quotaRejection } = await import("../workflow/lib/engine/recovery.mjs");
+  const now = Date.parse("2026-12-14T10:50:00Z");
+  const resetIso = "2026-12-14T11:47:12Z";
+  const resetMs = Date.parse(resetIso);
+  const byStruct = quotaRejection("muse", {
+    message: `API error 429: Subscription quota exhausted. Your usage window resets at ${resetIso}.`,
+    data: { error: { kind: "modelError" }, quota: { limitKind: "tierLimit", resetsAtMs: resetMs } },
+  }, now, now, 0);
+  assert.equal(byStruct.retryAt, resetMs);
+  assert.equal(byStruct.resetsAt, new Date(resetMs).toISOString());
+
+  const byText = quotaRejection("muse", `Subscription quota exhausted. Your usage window resets at ${resetIso}.`, now, now, 0);
+  assert.equal(byText.retryAt, resetMs);
+  assert.equal(byText.resetsAt, new Date(resetMs).toISOString());
+});
+
+test("overseer: preserves quota failure count across retries until a non-quota turn succeeds", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  ask(dir, "run:r1:lost");
+  let now = T0;
+  engine.now = () => now;
+  const first = await briefOverseer(engine);
+  assert.equal(first.created, true);
+  const agent = mem.agents.get(first.agentId);
+  agent.status = "idle";
+  agent.activeTurn = false;
+  // First 429 without a reset timestamp: failures=1, backoff=1m.
+  agent.lastFailure = { turnId: "t1", message: "Subscription quota exhausted." };
+  agent.updatedAt = new Date(now).toISOString();
+  assert.deepEqual(await briefOverseer(engine), { waiting: first.agentId });
+  assert.equal(readOverseer(dir).quota.failures, 1);
+
+  // After 2 minutes, retry goes out; quota is kept until a healthy turn finishes.
+  now += 2 * 60_000;
+  const retried = await briefOverseer(engine);
+  assert.equal(retried.agentId, first.agentId);
+  assert.equal(readOverseer(dir).quota.failures, 1);
+
+  // Second 429 on the next turn increments failures to 2 (backoff=2m), not reset to 1.
+  agent.status = "idle";
+  agent.activeTurn = false;
+  agent.lastFailure = { turnId: "t2", message: "Subscription quota exhausted." };
+  agent.updatedAt = new Date(now).toISOString();
+  assert.deepEqual(await briefOverseer(engine), { waiting: first.agentId });
+  assert.equal(readOverseer(dir).quota.failures, 2);
+
+  // Once a later turn completes without a quota error, quota is cleared.
+  now += 5 * 60_000;
+  agent.status = "idle";
+  agent.activeTurn = false;
+  agent.lastFailure = null;
+  agent.turns.push({ id: "t3", at: new Date(now).toISOString(), text: "All set." });
+  await briefOverseer(engine);
+  assert.equal(readOverseer(dir).quota, null);
+});
