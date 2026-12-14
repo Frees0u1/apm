@@ -26,7 +26,8 @@ import { conditionMet } from "../config/runtime.mjs";
 import { backlogCandidates, hasManualLabel, issueFromBranch, marker, pickIssue, STATES, typeOf } from "../protocol.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
 import { BYPASS_MODES } from "../providers/index.mjs";
-import { formatLine, pidAlive, routeOf } from "../report.mjs";
+import { formatLine, routeOf } from "../report.mjs";
+import { acquireLease, LEASE, LEASE_MS, releaseLease } from "./lease.mjs";
 import { scan, signalKeys, summarize } from "../status.mjs";
 import { admit, capacityFor, pinnedStallReason, gatherAdmitContext, maxOpenIssuesFor, runtimeGates } from "./admit.mjs";
 import { runLabels, runTitle, stateFromAgent } from "./backend.mjs";
@@ -41,7 +42,7 @@ import { mergeStep, retireBinding, trackerSweep } from "./merge.mjs";
 import { recordMergeQueue } from "./merge-queue.mjs";
 import { cleanClosedIssues, readIssue } from "./cleanup.mjs";
 import { answeredAt, planJobs, readySkipped, readySplit, sizeFromPlans } from "./planning.mjs";
-import { reviewStep } from "./reviews.mjs";
+import { jobKey, reviewStep } from "./reviews.mjs";
 import { applyDecision, openStallDecisions } from "./stalled.mjs";
 import { recordStall } from "./stalls.mjs";
 import { holdReleaseStep, waitPatch, stallRecheck, stallReplies, waitStep } from "./stall-lift.mjs";
@@ -116,7 +117,18 @@ export async function reconcile(engine, runs, snap = null) {
           }
         }
         // The create intent survives a lost reply or a restart: the agent is created now (same idempotency key).
-        if (d.ok && (impl || sessionPolicy(engine.config, d, r.role) === r.sessionPolicy)) await createAgent(engine, r, backend);
+        if (d.ok && (impl || sessionPolicy(engine.config, d, r.role) === r.sessionPolicy)) {
+          try {
+            const next = await createAgent(engine, r, backend);
+            if (next && next.state !== r.state) out.push({ run: r.run, from: r.state, to: next.state });
+          } catch (e) {
+            if (isRateLimitError(e)) updateRun(engineState(engine), r.run, { note: "waiting: GitHub rate limited" }, engine.now());
+            else {
+              transition(engineState(engine), r.run, "failed", { note: `start failed: ${e.message}` }, engine.now());
+              out.push({ run: r.run, from: r.state, to: "failed" });
+            }
+          }
+        }
         continue;
       }
       // A run that is still starting may not be listed yet.
@@ -652,6 +664,9 @@ async function createAgent(engine, run, backend, built) {
     }
     return transition(engineState(engine), run.run, "failed", { note: `start failed: ${error.message}` }, at);
   }
+  if (!hasHandle({ ...handle, kind: backend.kind })) {
+    return transition(engineState(engine), run.run, "failed", { note: "start failed: backend returned no agent handle" }, engine.now());
+  }
   // A replacement records how it took over: with the old conversation attached (fork), or reading GitHub (github).
   if (job.handoffFrom?.agentId) engineState(engine).events.append({ kind: "run.handoff", run: run.run, from: job.handoffFrom.run ?? job.handoffFrom.agentId, fromAgentId: job.handoffFrom.agentId, toProvider: decision.provider, context: attachments ? "fork" : "github" }, engine.now());
   // cwd: the agent's worktree (the outbox is read there): the backend's, else the launcher's when the run has none of its own.
@@ -695,7 +710,6 @@ const PR_ROLES = ["verifier", "reviewer"];
 // this long after it was queued is dropped: the work was closed meanwhile (a verifier queued for a PR that has merged), or
 // it is a migrated v1 run of closed work. Until then it waits, so a snapshot that lags behind GitHub drops nothing.
 export const GONE_GRACE_MS = 2 * 60_000;
-const jobKey = (j) => `${j.role}:${j.issue ?? "-"}:${j.pr ?? "-"}:${j.phase ?? "-"}:${j.attempt ?? 1}${j.review ? `:slot-${j.review.slot}` : ""}`;
 export { readQueue };
 // `where`: the engine's state object, or the state directory (callers outside the state interface still pass it).
 export const editQueue = (where, edit) => stateOf(where).queue.update((cur) => ({ v: 1, jobs: edit(cur?.jobs || []) })).jobs;
@@ -1010,29 +1024,7 @@ export function githubSignals(engine, snap) {
 
 export const readHealth = (where) => stateOf(where).health.get();
 
-// The single-engine lease (engine.lease): one tick at a time per repository, so two `engine tick`s never both admit
-// and launch the same job. A lease whose holder is gone (same host, dead pid) or older than LEASE_MS is taken over.
-export const LEASE = "engine.lease";
-export const LEASE_MS = 10 * 60_000;
-export function acquireLease(where, { now = Date.now(), host = os.hostname(), pid = process.pid, alive = pidAlive } = {}) {
-  let out = null;
-  // The decision runs inside the document's lock (`engine.lease`, the file engine.lease.lock): returning undefined writes nothing.
-  stateOf(where).doc(LEASE).update((cur) => {
-    const held = cur && !(cur.host === host && cur.pid === pid) && now - Date.parse(cur.at) < LEASE_MS && !(cur.host === host && !alive(cur.pid));
-    if (held) {
-      out = { ok: false, holder: cur };
-      return undefined;
-    }
-    const lease = { v: 1, host, pid, at: new Date(now).toISOString(), token: `${host}:${pid}:${now}` };
-    out = { ok: true, lease };
-    return lease;
-  });
-  return out;
-}
-export function releaseLease(where, lease) {
-  const state = stateOf(where);
-  state.lock(LEASE, () => state.doc(LEASE).get()?.token === lease?.token && state.doc(LEASE).delete());
-}
+export { acquireLease, LEASE, LEASE_MS, releaseLease };
 
 // One tick under the engine lease. Returns the summary also written (without the detail lists) to engine.json, or
 // { skipped: "lease", holder } when another engine is ticking.

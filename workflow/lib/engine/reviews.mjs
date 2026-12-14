@@ -95,6 +95,18 @@ export function liveReviewerRun(runs, { pr, head = null, slot = null, cause = nu
   }) ?? null;
 }
 
+export function jobKey(j) {
+  if (j.role === "reviewer") {
+    const parsed = parseReviewCause(j.cause);
+    const pr = reviewerPrOf(j) ?? "-";
+    const head = reviewerHeadOf(j) ?? "-";
+    const slot = reviewerSlotOf(j) ?? "-";
+    const attempt = j.attempt ?? (parsed ? parsed.attempts + 1 : 1);
+    return `reviewer:pr-${pr}:head-${head}:slot-${slot}:${attempt}`;
+  }
+  return `${j.role}:${j.issue ?? "-"}:${j.pr ?? "-"}:${j.phase ?? "-"}:${j.attempt ?? 1}${j.review ? `:slot-${j.review.slot}` : ""}`;
+}
+
 // A reviewer job dropped from the queue before it started (a pause): its slot was already `running` and reviewStep waits
 // for the job's run, so the slot goes back to pending and the job is made again once the work resumes.
 export function rewindQueuedReviewer(state, pr, cause) {

@@ -264,4 +264,11 @@ test("admit + gatherAdmitContext: a starting reviewer run without a review field
   const slot1Job = { role: "reviewer", issue: 296, pr: 729, cause: "review:pr-729:1:0", review: { slot: 1, head } };
   const allowed = admit(slot1Job, ctx);
   assert.equal(allowed.ok, true, allowed.reasons.join("; "));
+  // A live starting reviewer run with a non-standard cause string or different head still blocks the same cause.
+  const custom = admit(
+    { role: "reviewer", issue: 296, pr: 729, cause: "manual:review-729", review: { slot: 0, head: "b".repeat(40) } },
+    ctxOf({ activeRuns: [{ role: "reviewer", ref: "#296", pr: 729, run: "rv-custom", slot: 0, head, cause: "manual:review-729" }] }),
+  );
+  assert.equal(custom.ok, false);
+  assert.match(custom.reasons.join("; "), /already running: #296 reviewer \(run rv-custom\)/);
 });
