@@ -3,6 +3,8 @@
 import { ignore } from "../../../shared/ignore.mjs";
 import { isSignalItem, issueFromBranch } from "../protocol.mjs";
 import { signalOpts } from "../status.mjs";
+import { resolveProvider } from "../providers.mjs";
+import { isPinStall, providerEnabled, runtimeGates } from "./admit.mjs";
 import { listBindings, postEvent, unstallBinding } from "./implementers.mjs";
 import { liveSession } from "./recovery.mjs";
 import { readStalls } from "./stalls.mjs";
@@ -58,10 +60,34 @@ const NOT_LIVE_SESSION = /permission mode|create options|did not answer/;
 // A stall raised because the bound session could not take a turn lifts itself once it can (a worktree put back on its
 // branch, an agent that is back): the waiting turn then goes to the same session. A status the backend cannot give, or
 // a session still unusable, leaves the stall in place.
+// A pin stall (pinnedStallReason wrote it: the config or the active profile dropped the pinned provider) lifts itself
+// once the provider is usable again, so the waiting turn runs: a profile switch back, a drain entry, or the config
+// defining it again. Anything else, and a provider still dropped, leaves the stall in place.
+export function pinStallRecovery(engine) {
+  if (engine.dryRun) return [];
+  const ctx = { draining: runtimeGates(engine.store ?? null).draining };
+  const out = [];
+  for (const b of listBindings(engine.state)) {
+    if (!b.stall || !isPinStall(b.stall.reason) || !b.provider) continue;
+    let resolves = true;
+    try {
+      resolveProvider(engine.config, b.provider);
+    } catch {
+      resolves = false;
+    }
+    if (!resolves || !providerEnabled(engine.config, ctx, b.provider)) continue;
+    const reason = b.stall.reason;
+    unstallBinding(engine.state, b.issue, "engine", engine.now(), { keepCounts: true });
+    engine.state.events.append({ kind: "stall.resolved", issue: b.issue, reason, why: "the pinned provider is usable again" }, engine.now());
+    out.push({ issue: b.issue, reason });
+  }
+  return out;
+}
+
 export async function stallRecheck(engine) {
   if (engine.dryRun) return [];
+  const out = pinStallRecovery(engine);
   const gone = new Set(readStalls(engine.state).filter((s) => s.sessionGone && s.kind === "implementer" && !NOT_LIVE_SESSION.test(s.reason)).map((s) => s.issue));
-  const out = [];
   for (const b of listBindings(engine.state)) {
     if (!b.stall || !gone.has(b.issue) || b.replaceApproved || b.freshSession || !b.agent?.kind) continue;
     const backend = engine.backends?.[b.agent.kind];

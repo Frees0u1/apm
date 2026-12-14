@@ -646,6 +646,37 @@ test("recovery step 4b: a pinned provider the profile dropped stalls with a hand
   assert.equal(impl.readBinding(filesState(dir), 12).stall, null);
 });
 
+test("recovery step 4c: a pin stall keeps waiting on a wait answer without reopening, and lifts itself once the provider is back", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "needs-user", next: "maintainer", needs: "Which API?" }));
+  advance(30_000);
+  await tick(engine);
+  impl.moveImplementer(engine, 12, "codex", { by: "alice", why: "try codex" }, engine.now());
+  impl.postEvent(filesState(dir), 12, { key: "m1", kind: "implement", source: "maintainer", text: "Use v2." }, engine.now());
+  advance(30_000);
+  await tick(engine);
+  assert.match(impl.readBinding(filesState(dir), 12).stall.reason, /not in the active profile/);
+  const d = decisions.openDecisions(dir).find((x) => x.kind === "implementer-handoff");
+  assert.ok(d, "the stall offers the model change");
+  // A wait answer keeps the stall: the next ticks admit nothing and open no second card.
+  decisions.decide(dir, d.id, "wait", { by: "alice", now: engine.now() });
+  advance(30_000);
+  await tick(engine);
+  assert.ok(impl.readBinding(filesState(dir), 12).stall, "wait keeps the stall");
+  assert.equal(decisions.openDecisions(dir).filter((x) => x.kind === "implementer-handoff").length, 0, "no duplicate card");
+  assert.equal(decisions.readDecision(dir, d.id).status, "applied");
+  // The profile uses the provider again: the stall lifts itself and the waiting turn runs.
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, providers: ["claude", "codex"] } };
+  advance(30_000);
+  const t3 = await tick(engine);
+  assert.equal(impl.readBinding(filesState(dir), 12).stall, null);
+  assert.ok(readEvents(dir).some((e) => e.kind === "stall.resolved"), "the lift is recorded");
+  const turn = t3.started.find((s) => s.job.role === "implementer");
+  assert.ok(turn, "the waiting turn runs once the provider is back");
+  assert.equal(runs.readRun(dir, turn.run).provider, "codex");
+});
+
 test("recovery: a backend that cannot tell whether the bound session is alive makes the turn wait, never replaces it", async (t) => {
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
   const first = (await tick(engine)).started[0].run;

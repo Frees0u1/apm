@@ -190,6 +190,9 @@ export function pinnedStallReason(config, ctx, provider, reasons) {
   return null;
 }
 
+// Whether a stall reason is a pin stall (pinnedStallReason wrote it): only those lift themselves on recovery.
+export const isPinStall = (reason) => typeof reason === "string" && reason.startsWith("the pinned provider ");
+
 // The runtime layer as admit() reads it: { paused: {all, providers}, held: [{issue, pr, reason}], deferred: Map issue ->
 // reason, draining: Set of providers outside the profile whose pinned work may finish }. store is a ConfigStore (null: no runtime entries). A deferral whose label condition is met no longer counts.
 // An unreadable runtime.json refuses everything: a pause written there must never be skipped.
