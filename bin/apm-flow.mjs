@@ -171,7 +171,7 @@ const FLAGS = {
   merge: { "--paseo": false, "--json": false },
   admit: { "--role": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--force": false, "--continue": false, "--json": false, "--dry-run": false },
   decide: { "--note": true, "--by": true, "--on": true },
-  "decide list": { "--all": false, "--json": false },
+  "decide list": { "--all": false, "--json": false, "--range": false },
   "decide show": { "--json": false },
   "decide recommend": { "--why": true, "--by": true },
   engine: { "--json": false },
@@ -181,7 +181,7 @@ const FLAGS = {
   "engine broker": { "--paseo": false, "--agent": true, "--json": false },
   "engine tick": { "--no-refresh": false, "--snapshot-max-age": true, "--paseo": false, "--json": false },
   "engine status": { "--json": false },
-  "engine runs": { "--all": false, "--state": true, "--json": false, "--rows": false, "--since": true, "--before": true, "--limit": true },
+  "engine runs": { "--all": false, "--range": false, "--state": true, "--json": false, "--rows": false, "--since": true, "--before": true, "--limit": true },
   "engine asks": { "--json": false },
   "engine signals": { "--all": false, "--json": false },
   "engine ack": { "--by": true },
@@ -1379,7 +1379,7 @@ async function main() {
       const dir = stateDir(primaryRoot(repoRoot()));
       if (sub === "list") {
         const all = flag("--all");
-        if (flag("--json")) return console.log(JSON.stringify(all ? { range: stateOf(dir).range(), decisions: engineDecisions.allDecisions(dir) } : engineDecisions.openDecisions(dir), null, 2));
+        if (flag("--json")) return console.log(JSON.stringify(all && flag("--range") ? { range: stateOf(dir).range(), decisions: engineDecisions.allDecisions(dir) } : all ? engineDecisions.allDecisions(dir) : engineDecisions.openDecisions(dir), null, 2));
         return console.log(formatDecisions(dir, { all }));
       }
       if (sub === "show") return emit("decide show", () => showDecision(dir, positional(2)[0], flag("--json")));
