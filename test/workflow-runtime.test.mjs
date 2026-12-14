@@ -109,6 +109,31 @@ test("skills: install binds the agent, stamps the version, translates agents per
   }
 });
 
+test("skills: muse installs at user scope into its own directory and never overwrites Codex's copy", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-skills-home-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "apm-skills-root-"));
+  const saved = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME };
+  try {
+    process.env.HOME = home;
+    process.env.XDG_CONFIG_HOME = path.join(home, ".config");
+    skills.install(config, "muse", "user", root);
+    const museFile = path.join(home, ".config", "muse", "skills", "apm-overseer", "SKILL.md");
+    assert.match(fs.readFileSync(museFile, "utf8"), /means `\[muse\]`/);
+    assert.ok(!fs.existsSync(path.join(home, ".agents", "skills", "apm-overseer")), "muse writes nothing into Codex's user directory");
+    skills.install(config, "codex", "user", root);
+    const codexFile = path.join(home, ".agents", "skills", "apm-overseer", "SKILL.md");
+    const codexText = fs.readFileSync(codexFile, "utf8");
+    assert.match(codexText, /means `\[codex\]`/);
+    skills.install(config, "muse", "user", root, { force: true });
+    assert.equal(fs.readFileSync(codexFile, "utf8"), codexText, "reinstalling muse leaves Codex's copy byte for byte");
+  } finally {
+    if (saved.HOME === undefined) delete process.env.HOME; else process.env.HOME = saved.HOME;
+    if (saved.XDG_CONFIG_HOME === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = saved.XDG_CONFIG_HOME;
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("doctor: versions and skill drift evaluation", () => {
   assert.deepEqual(parseVersion("gh version 2.69.0 (2025-03-19)"), [2, 69, 0]);
   assert.ok(atLeast([2, 69, 0], [2, 48, 0]) && !atLeast([2, 47, 9], [2, 48, 0]) && atLeast([22, 0, 0], [22, 0, 0]));

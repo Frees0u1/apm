@@ -122,6 +122,12 @@ test("parseClaudeMcpList & parseCodexMcpListJson: classify valid, missing, expir
   assert.equal(codexMap.get("notion").authState, "missing");
   assert.equal(codexMap.get("slack").authState, "expired");
   assert.equal(codexMap.has("other"), false);
+
+  const museMap = parseCodexMcpListJson(JSON.stringify({ servers: [{ name: "figma", auth: "logged-in" }, { name: "notion", auth: "logged-out" }, { name: "slack", auth: "expired" }, { name: "other" }] }));
+  assert.equal(museMap.get("figma").authState, "valid");
+  assert.equal(museMap.get("notion").authState, "missing");
+  assert.equal(museMap.get("slack").authState, "expired");
+  assert.equal(museMap.has("other"), false);
 });
 
 test("inventoryMcpServers: de-duplicates shared servers across repos and providers, and classifies all five auth states", () => {
@@ -274,10 +280,10 @@ bearer_token_env_var = "LINEAR_TOKEN"
     assert.ok(staticSvc);
     assert.equal(staticSvc.authState, "unknown");
 
-    // 7. repo-b-oauth: project .mcp.json read by both claude (valid) and codebuddy (unknown) -> rollup unknown
+    // 7. repo-b-oauth: project .mcp.json read by claude (valid), codebuddy (unknown) and muse (unknown) -> rollup unknown
     const repoBOauth = byName.get("repo-b-oauth");
     assert.ok(repoBOauth);
-    assert.deepEqual(repoBOauth.providers, ["claude", "codebuddy"]);
+    assert.deepEqual(repoBOauth.providers, ["claude", "codebuddy", "muse"]);
     assert.deepEqual(repoBOauth.repositories, ["acme/repo-b"]);
     assert.equal(repoBOauth.authState, "unknown");
     assert.equal(repoBOauth.providerStates.claude.authState, "valid");
@@ -467,7 +473,7 @@ test("cli: apm-flow mcp list --json --no-probe works from outside any git repo u
     assert.equal(parsed.repositories.length, 2);
     assert.equal(parsed.servers.length, 1);
     assert.equal(parsed.servers[0].name, "shared");
-    assert.deepEqual(parsed.servers[0].providers, ["claude", "codebuddy"]);
+    assert.deepEqual(parsed.servers[0].providers, ["claude", "codebuddy", "muse"]);
     assert.deepEqual(parsed.servers[0].repositories, ["acme/alpha", "acme/beta"]);
     assert.equal(parsed.servers[0].authState, "unknown");
   } finally {
