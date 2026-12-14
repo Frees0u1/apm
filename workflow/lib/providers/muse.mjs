@@ -8,6 +8,12 @@ import { hasOption, needsNetwork, writes } from "./common.mjs";
 // The modes `muse exec --sandbox-network` accepts in Muse Code 1.4.28 (checked with `muse exec --help`):
 // an `unrestricted` value the kit once allowed is refused by the CLI, so it is no longer a valid profile value.
 const SANDBOX_NETWORKS = ["enabled", "proxy-only", "restricted"];
+// The quota banner of Muse's own subscription window. Paseo reports no usage window for Muse (so usage is unknown:
+// admit treats it as available, never paused), and the engine only learns muse quota from its own 429s, observed as
+// e.g. "API error 429 […]: Subscription quota exhausted. Your usage window resets at 2026-12-14T11:47:12Z.
+// (rate_limit_error)". The match names the pool; the reset time comes from the shared "resets at <ISO>" parse.
+const QUOTA_BANNER = /subscription quota exhausted/i;
+const quotaPool = () => null;
 // The local profile: { sandboxNetwork, disableSandbox }. Muse's sandbox keeps .git and everything outside the worktree
 // read-only, so the implement policy's git and gh work needs the sandbox off in the example (the maintainer's reviewed
 // opt-in, never a kit default).
@@ -51,6 +57,7 @@ export default {
   // Muse's `request_user_input` tool duplicates the worker report channel: the broker denies it and the agent
   // reports `needs-user` instead (headless runs also pass `--disable-request-user-input`, so they never ask it).
   asyncQuestion: (request) => request.kind === "question" && /request_user_input/.test(request.name ?? ""),
+  quota: { pooled: false, banner: QUOTA_BANNER, pool: quotaPool },
   compile,
   // Where `apm-flow mcp list` reads this provider's MCP servers and how it checks their login (pure facts, no IO).
   // Muse Code 1.4.28: user servers live under `mcpServers` in `${XDG_CONFIG_HOME:-~/.config}/muse/settings.json`,
