@@ -478,10 +478,16 @@ for (const [kind, make] of Object.entries(backends)) {
     recordQuotaRejection(s, { pool: "claude", retryAt: T0 + 1000 }, T0);
     recordQuotaRejection(s, { pool: "claude", retryAt: T0 + 500 }, T0);
     assert.equal(s.doc("quota-rejections").get().claude.retryAt, T0 + 1000);
-    assert.equal(clearQuotaRejection(s, "codex", T0), false);
-    assert.equal(clearQuotaRejection(s, "claude", T0), true);
+    assert.equal(s.doc("quota-rejections").get().claude.failures, 1);
+    // A repeat rejection at a later timestamp advances observedAt and failures while keeping the later retryAt.
+    recordQuotaRejection(s, { pool: "claude", retryAt: T0 + 800 }, T0 + 200);
+    assert.equal(s.doc("quota-rejections").get().claude.retryAt, T0 + 1000);
+    assert.equal(s.doc("quota-rejections").get().claude.observedAt, new Date(T0 + 200).toISOString());
+    assert.equal(s.doc("quota-rejections").get().claude.failures, 2);
+    assert.equal(clearQuotaRejection(s, "codex", T0 + 300), false);
+    assert.equal(clearQuotaRejection(s, "claude", T0 + 300), true);
     assert.deepEqual(s.doc("quota-rejections").get(), {});
-    assert.deepEqual(s.events.read({}).map((e) => e.kind), ["quota.rejected", "quota.cleared"]);
+    assert.deepEqual(s.events.read({}).map((e) => e.kind), ["quota.rejected", "quota.rejected", "quota.cleared"]);
   });
 }
 
