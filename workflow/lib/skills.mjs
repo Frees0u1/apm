@@ -205,6 +205,16 @@ export function uninstall(config, providerName, scope, root) {
 }
 
 // [{ entry, version }]: version null when the unit is missing.
+// An agent sandbox may deny reads of a skills directory (Muse denies its own ~/.config/muse/skills) while the
+// install is fine. A denied read is unknown, never absent: callers that only count versions keep working.
+const blocked = (e) => e?.code === "EPERM" || e?.code === "EACCES";
+
 export function installed(config, providerName, scope, root) {
-  return plan(config, providerName, scope, root).units.map((u) => ({ entry: u.entry, version: fs.existsSync(u.entry) ? stampOf(fs.readFileSync(u.entry, "utf8")) : null }));
+  return plan(config, providerName, scope, root).units.map((u) => {
+    try {
+      return { entry: u.entry, version: stampOf(fs.readFileSync(u.entry, "utf8")) };
+    } catch (e) {
+      return { entry: u.entry, version: null, unreadable: blocked(e) ? true : undefined };
+    }
+  });
 }
