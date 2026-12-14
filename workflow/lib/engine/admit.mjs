@@ -163,7 +163,7 @@ export function admit(job, ctx) {
         thinking = effortForRole(p, role, job.effort ?? "");
       }
       if (job.effort) thinking = job.effort;
-      paseo = toPaseo(provider, model, thinking);
+      paseo = toPaseo(provider, model, thinking, { explicitEffort: Boolean(job.effort) });
       notes.push(...paseo.notes);
     }
   }
@@ -179,6 +179,19 @@ export const providerEnabled = (config, ctx, target) => {
   const base = parseTarget(target).provider;
   return allParticipatingProviders(config).includes(base) || Boolean(ctx?.draining?.has(base));
 };
+
+// The handoff stall reason for a refused bound turn, or null when it should wait: a pinned provider the config no
+// longer defines (a resolve error), or one the active profile dropped (only the profile's own providers run, and no
+// board or CLI control could otherwise move the binding). Pauses, holds, quota and capacity wait instead.
+export function pinnedStallReason(config, ctx, provider, reasons) {
+  const gone = provider && reasons.find((r) => r.startsWith("provider: "));
+  if (gone) return `the pinned provider ${provider} cannot be used (${gone.slice("provider: ".length)})`;
+  if (provider && !providerEnabled(config, ctx, provider)) return `the pinned provider ${provider} is not in the active profile (${reasons.join("; ")}); switch back, drain it, or hand it off`;
+  return null;
+}
+
+// Whether a stall reason is a pin stall (pinnedStallReason wrote it): only those lift themselves on recovery.
+export const isPinStall = (reason) => typeof reason === "string" && reason.startsWith("the pinned provider ");
 
 // The runtime layer as admit() reads it: { paused: {all, providers}, held: [{issue, pr, reason}], deferred: Map issue ->
 // reason, draining: Set of providers outside the profile whose pinned work may finish }. store is a ConfigStore (null: no runtime entries). A deferral whose label condition is met no longer counts.

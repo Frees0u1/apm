@@ -39,7 +39,7 @@ test("registry: Paseo ids, mode words and local profiles match the values the ca
   });
   assert.equal(paseoModeAlias("opencode", "accept-edits"), "build");
   assert.equal(paseoModeAlias("muse", "accept-edits"), "promptUnmatched");
-  assert.equal(paseoModeAlias("muse", "plan"), "denyUnmatched");
+  assert.equal(paseoModeAlias("muse", "plan"), "promptUnmatched", "muse has no delivered rules in Paseo, so a read-only deny would refuse the shell reads a verifier needs; the broker denies its write caps");
   assert.equal(paseoModeAlias("claude", "accept-edits"), null);
   assert.deepEqual(WORKTREE_SETTINGS, [".claude/settings.local.json", ".codex/rules/**", ".codebuddy/settings.local.json"]);
   assert.deepEqual([...PROFILE_PROVIDERS].sort(), ["agy", "claude", "codebuddy", "codex", "muse"]);
@@ -65,14 +65,14 @@ test("bypass union: paseo create refuses muse allowAll, which only recovery's li
   const api = {
     providers: {
       listModels: async () => ({ models: [{ id: "muse-spark-1.3", isDefault: true }] }),
-      listModes: async () => ({ modes: [{ id: "allowAll", isDefault: true }, { id: "promptUnmatched" }] }),
+      listModes: async () => ({ modes: [{ id: "allowAll", isDefault: true }, { id: "onRequest" }] }),
     },
     agents: { create: async () => ({ id: "a", cwd: "/w", workspaceId: "w" }), list: async () => ({ entries: [], pageInfo: {} }) },
     workspaces: { ref: () => ({ refresh: async () => null }) },
   };
   const b = paseoBackend(api);
   const base = { provider: "muse", prompt: "x", title: "t", labels: {}, metadata: {}, cwd: "/w" };
-  await assert.rejects(b.create({ ...base, mode: "plan" }), /bypass permission mode/, "an unmapped mode falls to the default, allowAll");
+  await assert.rejects(b.create({ ...base, mode: "plan" }), /bypass permission mode/, "a mapped mode the daemon does not offer falls to the default, allowAll");
   const defaultOnly = paseoBackend({ ...api, providers: { ...api.providers, listModes: async () => ({ modes: [{ id: "allowAll", isDefault: true }] }) } });
   await assert.rejects(defaultOnly.create({ ...base, mode: "auto" }), /default bypass permission mode "allowAll"/);
 });
@@ -89,7 +89,7 @@ test("bypass union: recovery does not align a run to fullAccess, which its own l
 test("capabilities: a provider with no compiler is named broker-only, in doctor's check and the preflight policies detail", () => {
   assert.deepEqual(capabilityGaps("claude"), {});
   assert.deepEqual(capabilityGaps("opencode"), { rules: "broker-only", paths: "broker-only", sandbox: "broker-only", engineRules: "broker-only" });
-  assert.deepEqual(capabilityGaps("agy"), { askChannel: "none", engineRules: "broker-only" });
+  assert.deepEqual(capabilityGaps("agy"), { engineRules: "broker-only" });
   assert.deepEqual(capabilityGaps("muse"), { paths: "broker-only", engineRules: "broker-only" });
   assert.deepEqual(capabilityGaps("codex"), { paths: "broker-only", projectRules: "broker-only" });
   assert.deepEqual(capabilityGaps("my-custom-agent"), {});
@@ -100,7 +100,7 @@ test("capabilities: a provider with no compiler is named broker-only, in doctor'
   const gaps = providerCapabilitiesCheck(withProviders(["claude", "opencode", "agy", "my-custom-agent"]));
   assert.deepEqual([gaps.ok, gaps.level], [false, "warn"]);
   assert.match(gaps.detail, /opencode: rules broker-only, paths broker-only, sandbox broker-only, engineRules broker-only \(no compiled profile\)/);
-  assert.match(gaps.detail, /agy: askChannel none, engineRules broker-only/);
+  assert.match(gaps.detail, /agy: engineRules broker-only/);
   assert.match(gaps.detail, /my-custom-agent: not a built-in provider/);
   assert.doesNotMatch(gaps.detail, /claude:/);
 
@@ -114,9 +114,20 @@ test("adapter facts replace the provider-name branches", () => {
   const quota = providerFor("agy").quota;
   assert.equal(quota.pooled, true);
   assert.equal(quota.pool(quota.banner.exec("Third-party quota reached. Please upgrade your subscription to increase your limits.")[0]), "agy:claude-gpt");
+  const museQuota = providerFor("muse").quota;
+  assert.equal(museQuota.pooled, false);
+  assert.match("API error 429 [request_id=1d556ab1]: Subscription quota exhausted. Your usage window resets at 2026-12-14T11:47:12Z. (rate_limit_error)", museQuota.banner);
+  assert.equal(museQuota.pool(museQuota.banner.exec("Subscription quota exhausted")[0]), null);
   assert.equal(providerFor("claude").quota, undefined);
   assert.equal(pathEnvFile("claude"), ".claude/settings.local.json");
   for (const id of ["codebuddy", "agy", "codex", "nope", undefined]) assert.equal(pathEnvFile(id), null);
+  assert.equal(providerFor("muse").asyncQuestion({ kind: "question", name: "request_user_input" }), true, "muse's request_user_input duplicates the report channel");
+  assert.equal(providerFor("muse").asyncQuestion({ kind: "question", name: "other" }), false);
+  assert.equal(providerFor("muse").mcp.probe.command, "muse", "muse has an MCP inventory like the other providers");
+  assert.equal(providerFor("agy").modes.bypass.includes("full-access"), true, "antigravity full-access is a bypass mode");
+  assert.equal(providerFor("agy").asyncQuestion({ kind: "question", name: "ask_question" }), true, "agy's ask_question duplicates the report channel");
+  assert.equal(providerFor("agy").asyncQuestion({ kind: "question", name: "other" }), false);
+  assert.equal(providerFor("agy").tools.shell.includes("run_command"), true, "agy 1.5.30 shell tool name");
   assert.equal(providerFor("claude").keepsModelFrontmatter, true);
   assert.equal(providerFor("codex").keepsModelFrontmatter, undefined);
 });

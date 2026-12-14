@@ -60,7 +60,13 @@ export function quotaRejection(target, signal, at, now, failures = 0) {
   const pool = (agy && quota.pool(agy[0])) || target || provider;
   const duration = (+agy?.[1] || 0) * 60 * MINUTE + (+agy?.[2] || 0) * MINUTE + (+agy?.[3] || 0) * 1_000;
   const observed = typeof at === "number" ? at : Date.parse(at);
-  const reset = duration && duration <= MAX_RESET_MS && Number.isFinite(observed) ? observed + duration : 0;
+  const bannerReset = duration && duration <= MAX_RESET_MS && Number.isFinite(observed) ? observed + duration : 0;
+  const structuredResetMs = Number(data?.quota?.resetsAtMs ?? signal?.quota?.resetsAtMs);
+  const embeddedResetMs = Number(/"resetsAtMs"\s*:\s*(\d{12,})/.exec(diagnostic)?.[1]);
+  const isoResetMatch = /\bresets?\s+at\s+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))/i.exec(diagnostic);
+  const isoResetMs = isoResetMatch ? Date.parse(isoResetMatch[1]) : NaN;
+  const explicitReset = [structuredResetMs, embeddedResetMs, isoResetMs].find((ts) => Number.isFinite(ts) && ts > now && ts - now <= MAX_RESET_MS) ?? 0;
+  const reset = bannerReset || explicitReset;
   const retryAt = Math.max(now + MINUTE, reset || now + Math.min(30, 2 ** Math.min(failures, 5)) * MINUTE);
   const resetsAt = reset ? new Date(reset).toISOString() : null;
   const detail = agy ? agy[0].trim() : `${pool} quota exhausted`;

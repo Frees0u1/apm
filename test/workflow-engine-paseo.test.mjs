@@ -245,6 +245,67 @@ test("paseo: usage prefers the per-account reports, whose fetchedAt is current, 
   assert.equal((await paseoBackend(api, { client: broken }).usage()).providers[0].fetchedAt, "2026-12-10T13:26:04Z");
 });
 
+test("paseo: usage force-refreshes stale or past-reset manual reports (antigravity) at most once per 15 minutes", async () => {
+  const api = fakeApi();
+  let t = Date.parse("2026-12-14T12:00:00Z");
+  const calls = [];
+  const staleAgy = {
+    id: "antigravity:acct1", sourceId: "antigravity", refresh: "manual",
+    fetchedAt: "2026-12-14T08:00:00Z", successfulAt: "2026-12-14T08:00:00Z",
+    report: { status: "available", windows: [{ id: "gemini-weekly", label: "Gemini · Weekly", usedPct: 100, resetsAt: "2026-12-14T10:00:00Z" }] },
+  };
+  const freshAgy = {
+    id: "antigravity:acct1", sourceId: "antigravity", refresh: "manual",
+    fetchedAt: "2026-12-14T12:00:00Z", successfulAt: "2026-12-14T12:00:00Z",
+    report: { status: "available", windows: [{ id: "gemini-weekly", label: "Gemini · Weekly", usedPct: 4, resetsAt: "2026-12-21T10:00:00Z" }] },
+  };
+  const claude = {
+    id: "claude:acct1", sourceId: "claude",
+    fetchedAt: "2026-12-14T11:59:00Z", successfulAt: "2026-12-14T11:59:00Z",
+    report: { status: "available", windows: [{ id: "five_hour", label: "Session", usedPct: 10 }] },
+  };
+  const client = {
+    listUsageReports: async (opts) => {
+      calls.push(opts);
+      if (opts?.forceRefresh) return { reports: [freshAgy] };
+      return { reports: [staleAgy, claude] };
+    },
+  };
+  const b = paseoBackend(api, { client, now: () => t });
+  const first = await b.usage();
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1], { forceRefresh: true, reportIds: ["antigravity:acct1"] });
+  assert.equal(first.providers.find((p) => p.providerId === "antigravity").windows[0].usedPct, 4);
+  // Within 15 minutes, no second forceRefresh is issued even if the cache still looks stale.
+  t += 10 * 60_000;
+  await b.usage();
+  assert.equal(calls.length, 3);
+  // After 15 minutes, another forceRefresh is allowed.
+  t += 6 * 60_000;
+  await b.usage();
+  assert.equal(calls.length, 5);
+  assert.deepEqual(calls[4], { forceRefresh: true, reportIds: ["antigravity:acct1"] });
+  // When providers are scoped (e.g. a claude-only profile), unused manual sources are never force-refreshed.
+  const b2 = paseoBackend(api, { client, now: () => t });
+  await b2.usage({ providers: ["claude"] });
+  assert.equal(calls.length, 6);
+  // Persisted lastManualRefreshAt throttles across fresh paseoBackend instances even after a failed refresh.
+  const failingCalls = [];
+  const failingClient = {
+    listUsageReports: async (opts) => {
+      failingCalls.push(opts);
+      if (opts?.forceRefresh) throw new Error("network blip");
+      return { reports: [staleAgy] };
+    },
+  };
+  const r1 = await paseoBackend(api, { client: failingClient, now: () => t }).usage({ providers: ["antigravity"] });
+  assert.equal(failingCalls.length, 2);
+  assert.equal(r1.manualRefreshAt["antigravity:acct1"], t);
+  const r2 = await paseoBackend(api, { client: failingClient, now: () => t + 60_000 }).usage({ providers: ["antigravity"], lastManualRefreshAt: r1.manualRefreshAt });
+  assert.equal(failingCalls.length, 3, "fresh backend instance honors persisted cooldown after a failed refresh");
+  assert.equal(r2.providers.find((p) => p.providerId === "antigravity").windows[0].usedPct, 100);
+});
+
 test("paseo: a missing SDK says so instead of blaming the daemon", async () => {
   const missing = async (name) => { throw Object.assign(new Error(`Cannot find package '${name}'`), { code: "ERR_MODULE_NOT_FOUND" }); };
   await assert.rejects(connectEngine({}, missing), (e) => e.code === "NO_SDK" && /@getpaseo\/client is not installed/.test(e.message));
@@ -300,7 +361,7 @@ test("paseo: muse modes map to its approval postures, so an expected mode exists
   };
   const b = paseoBackend(api);
   assert.equal(await b.sessionModeId("muse", "accept-edits"), "promptUnmatched");
-  assert.equal(await b.sessionModeId("muse", "plan"), "denyUnmatched");
+  assert.equal(await b.sessionModeId("muse", "plan"), "promptUnmatched");
 });
 
 test("paseo connection: the local credential is read on every connect and never required to exist", async (t) => {

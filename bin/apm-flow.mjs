@@ -12,7 +12,7 @@ import * as v2 from "../workflow/lib/config/commands.mjs";
 import { pausedWork } from "../workflow/lib/config/runtime.mjs";
 import { actor } from "../workflow/lib/config/store.mjs";
 import YAML from "yaml";
-import { defaultProbe, failures, formatDoctor, identityChecks, runDoctor } from "../workflow/lib/doctor.mjs";
+import { atLeast, defaultProbe, failures, formatDoctor, identityChecks, parseVersion, runDoctor, setupDependencies } from "../workflow/lib/doctor.mjs";
 import * as policy from "../workflow/lib/policy.mjs";
 import * as feedback from "../workflow/lib/feedback.mjs";
 import * as overseer from "../workflow/lib/overseer.mjs";
@@ -323,21 +323,15 @@ async function setupCommand() {
     if (r.error || r.status !== 0) return null;
     return ((r.stdout || "") + (r.stderr || "")).match(/(\d+\.\d+(\.\d+)?)/)?.[1] || null;
   };
-  const atLeast = (v, min) => {
-    const [a, b] = [v, min].map((x) => x.split(".").map(Number));
-    for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
-    return true;
-  };
-
   // 1. Tools, all checked before anything is written.
-  if (!atLeast(process.versions.node, "22.0.0")) stop(`Node.js ${process.versions.node} is too old`, "install Node.js 22 or newer: https://nodejs.org (or your package manager), then install apm-flow again");
+  if (!atLeast(parseVersion(process.versions.node), [22, 0, 0])) stop(`Node.js ${process.versions.node} is too old`, "install Node.js 22 or newer: https://nodejs.org (or your package manager), then install apm-flow again");
   ok(`Node.js ${process.versions.node}`);
   const git = version("git", ["--version"]);
   if (!git) stop("git is missing or does not run", "install git: https://git-scm.com/downloads (macOS: xcode-select --install)");
   ok(`git ${git}`);
   const gh = version("gh", ["--version"]);
   if (!gh) stop("the GitHub CLI (gh) is missing or does not run", "install it: https://cli.github.com (macOS: brew install gh)");
-  if (!atLeast(gh, "2.48.0")) stop(`gh ${gh} is too old`, "update it to 2.48 or newer: https://cli.github.com (macOS: brew upgrade gh)");
+  if (!atLeast(parseVersion(gh), [2, 48, 0])) stop(`gh ${gh} is too old`, "update it to 2.48 or newer: https://cli.github.com (macOS: brew upgrade gh)");
   ok(`gh ${gh}`);
   const providers = wanted ? wanted.split(",").map((x) => x.trim()).filter(Boolean) : discoverableProviders().filter((c) => version(c, ["--version"]));
   if (!providers.length) stop("no agent CLI found", "install Claude Code (https://claude.com/claude-code), CodeBuddy Code (https://codebuddy.ai), Antigravity CLI (agy), Codex (https://github.com/openai/codex), OpenCode (https://opencode.ai) or Muse (https://dev.meta.ai); or name yours with --provider <name>");
@@ -374,15 +368,17 @@ async function setupCommand() {
   // The headless agent CLI must be one this machine has: otherwise doctor fails on every run.
   if (!freshExample || !dryRun) {
     const config = loadConfig(root);
-    if (!providers.includes(config.dispatch.provider)) {
-      if (dryRun) ok("agent CLI for unattended work", `would set dispatch.provider: ${providers[0]} in ${CONFIG_PATH} (now ${config.dispatch.provider}, not installed)`);
+    if (!providers.includes(parseTarget(config.dispatch.provider).provider)) {
+      if (dryRun) ok("agent CLI for unattended work", `would set dispatch.provider: ${providers[0]} in your local profile (now ${config.dispatch.provider}, not installed)`);
       else {
         setPersonal(root, { "dispatch.provider": providers[0] });
-        ok("agent CLI for unattended work", `set dispatch.provider: ${providers[0]} in ${CONFIG_PATH} (${config.dispatch.provider} is not installed)`);
+        ok("agent CLI for unattended work", `set dispatch.provider: ${providers[0]} in your local profile (${config.dispatch.provider} is not installed)`);
       }
     }
   }
 
+  const deps = setupDependencies(root, { dryRun, run: (c) => spawnSync(c, { shell: true, cwd: root, encoding: "utf8" }) });
+  if (deps.failed) stop(deps.failed.title, deps.failed.todo); else if (deps.print) ok("dependencies", deps.print);
   // 5. Labels (a dry run cannot preview them before init wrote the label list).
   let keptLabels = [];
   if (!dryRun || !freshExample) {
@@ -425,6 +421,7 @@ async function setupCommand() {
   const memory = path.join(root, config.verifierMemory);
   const changed = spawnSync("git", ["status", "--porcelain", "--", ".github", ".gitignore"], { cwd: root, encoding: "utf8" }).stdout.trim();
   const left = [`Restart your agent sessions (${providers.join(", ")}), so they load the skills just installed.`];
+  if (deps.left) left.push(deps.left);
   if (freshExample || (fs.existsSync(memory) && fs.readFileSync(memory, "utf8") === MEMORY_TEMPLATE))
     left.push(`In a new agent session, in this folder, say: "Run the apm-setup skill." It confirms this repository's settings with you (maintainers, test and setup commands) and fills the verifier memory from your AGENTS.md.`);
   if (changed) left.push(`Commit the new and changed files (${changed.split("\n").map((l) => l.slice(3)).join(", ")}) on a branch and open a pull request; the apm-setup skill does this for you. Never commit ${CONFIG_PATH}: it is yours and git-ignored.`);
@@ -1130,7 +1127,7 @@ async function main() {
       if (!provider) fail(`--provider is required: ${providerNames(config).join(", ")}`);
       if (sub === "install" || sub === "update") return skills.install(config, provider, scope, root, { force }).forEach((e) => console.log(`installed ${e}`));
       if (sub === "uninstall") return skills.uninstall(config, provider, scope, root).forEach((e) => console.log(`removed ${e}`));
-      if (sub === "list") return skills.installed(config, provider, scope, root).forEach((u) => console.log(`${u.version ?? "missing"}\t${u.entry}`));
+      if (sub === "list") return skills.installed(config, provider, scope, root).forEach((u) => console.log(`${u.version ?? (u.unreadable ? "unreadable" : "missing")}\t${u.entry}`));
       return fail("skills install|update|uninstall|list --provider <name> [--scope user|project]");
     }
 
@@ -1382,7 +1379,7 @@ async function main() {
       const dir = stateDir(primaryRoot(repoRoot()));
       if (sub === "list") {
         const all = flag("--all");
-        if (flag("--json")) return console.log(JSON.stringify(all ? engineDecisions.allDecisions(dir) : engineDecisions.openDecisions(dir), null, 2));
+        if (flag("--json")) return console.log(JSON.stringify(all ? { range: stateOf(dir).range(), decisions: engineDecisions.allDecisions(dir) } : engineDecisions.openDecisions(dir), null, 2));
         return console.log(formatDecisions(dir, { all }));
       }
       if (sub === "show") return emit("decide show", () => showDecision(dir, positional(2)[0], flag("--json")));

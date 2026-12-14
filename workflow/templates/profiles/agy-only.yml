@@ -1,0 +1,18 @@
+# Recommended profile "agy-only": every role on Antigravity (agy:gemini and agy:claude-gpt), with the quota guard on.
+# No other provider receives work. Ready to use as copied: every role names its model pools below.
+dispatch:
+  provider: agy:gemini
+  providers: [agy:gemini, agy:claude-gpt]
+  roles:
+    planner: [agy:claude-gpt, agy:gemini]
+    implementer: [agy:gemini, agy:claude-gpt]
+    verifier: [agy:gemini, agy:claude-gpt]
+    reviewer: [agy:claude-gpt, agy:gemini]
+  maxImplementers: 2
+quota:
+  enabled: true
+  pausePercent: 90
+  startWorkPercent: 75
+review:
+  providers: [agy:claude-gpt, agy:gemini]
+  maxReviewers: 2

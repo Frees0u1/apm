@@ -28,9 +28,9 @@ import { parseTarget, roleProviders } from "../providers.mjs";
 import { BYPASS_MODES } from "../providers/index.mjs";
 import { formatLine, pidAlive, routeOf } from "../report.mjs";
 import { scan, signalKeys, summarize } from "../status.mjs";
-import { admit, capacityFor, gatherAdmitContext, maxOpenIssuesFor, runtimeGates } from "./admit.mjs";
+import { admit, capacityFor, pinnedStallReason, gatherAdmitContext, maxOpenIssuesFor, runtimeGates } from "./admit.mjs";
 import { runLabels, runTitle, stateFromAgent } from "./backend.mjs";
-import { enforceHardOff } from "./control.mjs";
+import { hardOffTick } from "./control.mjs";
 import { preapprovedTools } from "../rules.mjs";
 import { askTimeouts } from "./asktimeout.mjs";
 import { confineWorktree, launchChanged } from "./confine.mjs";
@@ -64,7 +64,7 @@ import { settleSignals } from "./signal-expiry.mjs";
 import { failedChecks, isRateLimitError, readSnapshot, snapshotGh } from "./snapshot.mjs";
 import { ciRedEvents, conflictEvents } from "./snapshot-events.mjs";
 import { readQueue } from "./store.mjs";
-import { engineState, stateOf } from "./state/index.mjs";
+import { engineState, retention, stateOf } from "./state/index.mjs";
 
 export const DEFAULT_INTERVAL_SECONDS = 30;
 // The key of a `ready` signal: a PR's job by its PR, an issue's by its issue, so neither collides with the other.
@@ -864,10 +864,9 @@ async function dispatchTurns(engine, snap, out, extra, open) {
     const d = admit(job, ctx);
     if (!d.ok) {
       out.refused.push({ job, reasons: d.reasons });
-      // A pinned provider the config no longer defines cannot come back by waiting: a stall that only a model change
-      // ends (an implementer-handoff decision, stalled.mjs). Capacity, pauses, holds and quota wait instead.
-      const gone = b.provider && d.reasons.find((r) => r.startsWith("provider: "));
-      if (gone && !engine.dryRun) stallBinding(engine.state, b.issue, `the pinned provider ${b.provider} cannot be used (${gone.slice("provider: ".length)})`, now, { ask: "implementer-handoff" });
+      // A refused bound turn that only a model change can end stalls for a handoff decision; waits stay quiet.
+      const pinStall = pinnedStallReason(engine.config, ctx, b.provider, d.reasons);
+      if (pinStall && !engine.dryRun) stallBinding(engine.state, b.issue, pinStall, now, { ask: "implementer-handoff" });
       continue;
     }
     if (engine.launcher && !engine.dryRun) {
@@ -1059,8 +1058,9 @@ async function tickOnce(engine) {
     }
   };
   const result = { at: new Date(started).toISOString(), hints: (engine.hints || []).length };
+  if (activeDispatchPause(engine.store)?.hard) return hardOffTick(engine, { result, started, errors, step, readSnapshot, recordMergeQueue, readHealth, defaultInterval: DEFAULT_INTERVAL_SECONDS, hostname: os.hostname() });
   // Every tick folds an event log of the pre-day layout into day files; the first v3 tick upgrades the state directory once (docs/architecture-v3 section 18).
-  if (!engine.dryRun) { await step("migrate-events", () => engineState(engine).events.migrate(), 0); result.upgraded = await step("upgrade", () => upgradeState(engine.dir, { now: started }), null); }
+  if (!engine.dryRun) { await step("migrate-events", () => engineState(engine).events.migrate(), 0); await step("retention", () => retention(engine, started), null); result.upgraded = await step("upgrade", () => upgradeState(engine.dir, { now: started }), null); }
   // Grants past their `until` go like expired runtime entries; so do the detached checkouts of runs that are over (and any no run names, left by a crash).
   await step("prune", async () => [...(engine.store?.pruneGrants?.() ?? []), ...(engine.dryRun || !engine.config?.root ? [] : await pruneCheckouts(engine))], []);
   // 0. Permission requests first: a slow or failing GitHub call never holds a tool call.
@@ -1100,7 +1100,6 @@ async function tickOnce(engine) {
   result.worked = await step("work", () => workStep(engine, snap, { rateLimited }), []);
   // 2. Reconcile and collect.
   result.reconciled = await step("reconcile", () => reconcile(engine, listRuns(engineState(engine)), snap), []);
-  result.hardStopped = await step("hard-off", () => enforceHardOff(engine), []);
   result.timedOut = await step("verifier-timeout", () => verifierTimeouts(engine, listRuns(engineState(engine))), []);
   result.redStopped = await step("verifier-red", () => stopRedVerifiers(engine, snap, listRuns(engineState(engine))), []);
   result.collected = await step("collect", () => collect(engine, listRuns(engineState(engine))), []);
