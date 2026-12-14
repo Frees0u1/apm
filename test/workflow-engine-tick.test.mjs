@@ -1268,6 +1268,26 @@ test("Hand off moves an implementer waiting for quota to the chosen provider; th
   assert.equal(runs.readRun(dir, next.run).provider, "claude");
 });
 
+test("Hand off works through the CLI's stateless engine: a waiting implementer turn moves providers", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini", "claude"], roles: {} } };
+  const run = (await tick(engine)).started[0].run;
+  mem.fail(run, LONG);
+  await tick(engine);
+  advance(4 * 3600_000);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "suspended");
+  // The handoff CLI builds { dir, config, store, now } with no state: the move must not read engine.state.
+  const cli = { dir, config: engine.config, store: null, now: engine.now };
+  await handOffRun(cli, run, { to: "claude", by: "alice" });
+  assert.equal(runs.readRun(dir, run).state, "cancelled", "the waiting turn gives way");
+  assert.equal(implementers.readBinding(filesState(dir), 12).provider, "claude");
+  const t2 = await tick(engine);
+  const next = t2.started.find((s) => s.job.role === "implementer");
+  assert.ok(next, "the next turn goes to a session on the new provider");
+  assert.equal(runs.readRun(dir, next.run).provider, "claude");
+});
+
 test("a lost verifier stalls at once with what it left behind; the overseer may hold, a fresh run is the maintainer's", async (t) => {
   const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-tick-home-"));
