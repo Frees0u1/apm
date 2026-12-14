@@ -300,7 +300,7 @@ test("paseo: muse modes map to its approval postures, so an expected mode exists
   };
   const b = paseoBackend(api);
   assert.equal(await b.sessionModeId("muse", "accept-edits"), "promptUnmatched");
-  assert.equal(await b.sessionModeId("muse", "plan"), "denyUnmatched");
+  assert.equal(await b.sessionModeId("muse", "plan"), "promptUnmatched");
 });
 
 test("paseo connection: the local credential is read on every connect and never required to exist", async (t) => {

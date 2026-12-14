@@ -1,5 +1,7 @@
-// Muse Code: compiled to sandbox flags. Its modes are approval postures: a writer asks when no rule covers the action
-// (the broker answers), a read-only role denies what no rule covers; `allowAll` turns approvals off.
+// Muse Code: compiled to sandbox flags. Its modes are approval postures: every role asks when no rule covers the
+// action (the broker answers), because no compiled rule is delivered to a Muse session in Paseo — a read-only
+// `denyUnmatched` would refuse the shell commands a verifier needs just to read (`git`, `gh`, `doctor`), while the
+// broker already denies the write-class caps a read-only policy lacks. `allowAll` turns approvals off.
 import path from "node:path";
 import { hasOption, needsNetwork, writes } from "./common.mjs";
 
@@ -40,7 +42,7 @@ const compile = ({ caps }) => ({ args: [...(writes(caps) ? [] : ["--disable-writ
 export default {
   id: "muse",
   paseoId: "muse",
-  modes: { cli: undefined, flag: null, paseo: { "accept-edits": "promptUnmatched", plan: "denyUnmatched" }, bypass: ["allowAll"] },
+  modes: { cli: undefined, flag: null, paseo: { "accept-edits": "promptUnmatched", plan: "promptUnmatched" }, bypass: ["allowAll"] },
   localProfile,
   capabilities: { rules: "supported", paths: "broker-only", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "broker-only" },
   protectedPaths: () => [],
