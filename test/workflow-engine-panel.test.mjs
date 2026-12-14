@@ -486,3 +486,18 @@ test("runs: --rows pages the window's other runs, newest first, from a cursor (#
   assert.throws(() => runRows(listRuns(dir), { since: null, before: "nope", limit: null, now: T0 }), /--before/);
   assert.throws(() => runRows(listRuns(dir), { since: null, before: null, limit: "0", now: T0 }), /--limit/);
 });
+
+test("panel: an active run on a provider dropped from the active profile renders with null status without crashing (#754)", (t) => {
+  const { dir, store, config } = setup(t);
+  createRun(dir, newRun({ repo: "acme/widgets", role: "implementer", issue: 550, pr: 722, provider: "muse", run: "r-muse" }, T0), T0);
+  transition(dir, "r-muse", "starting", {}, T0);
+  transition(dir, "r-muse", "running", { backend: { kind: "memory", agentId: "agent-muse" } }, T0);
+  const p = panelState({ config, dir, store, now: T0 + 1000 });
+  const muse = p.providers.find((x) => x.name === "muse");
+  assert.ok(muse, "dropped provider with an active run is still listed");
+  assert.equal(muse.allowed, false);
+  assert.equal(muse.status, null);
+  assert.equal(muse.pause, null);
+  assert.equal(muse.running.length, 1);
+  assert.equal(muse.running[0].run, "r-muse");
+});

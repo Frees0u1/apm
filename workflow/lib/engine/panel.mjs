@@ -100,7 +100,7 @@ function providers(config, dir, runs, pauses, now) {
   return names.map((name) => {
     const u = usageFor(config, usage, name, now);
     const status = gate(config, usage, targets.filter((t) => parseTarget(t).provider === name), now, recoveryStatus);
-    const pause = pauses.find((e) => e.provider === name) ?? (status.available ? null : pauses.find((e) => e.provider && parseTarget(e.provider).provider === name) ?? null);
+    const pause = pauses.find((e) => e.provider === name) ?? (status?.available ? null : pauses.find((e) => e.provider && parseTarget(e.provider).provider === name) ?? null);
     return {
       name,
       allowed: allowed.includes(name),
