@@ -50,7 +50,12 @@ export function normalizeUsage(payload, now = Date.now()) {
       error: p.error ?? null,
     };
   }
-  return { v: 1, at: new Date(now).toISOString(), providers };
+  return {
+    v: 1,
+    at: new Date(now).toISOString(),
+    providers,
+    ...(payload?.manualRefreshAt && Object.keys(payload.manualRefreshAt).length ? { manualRefreshAt: payload.manualRefreshAt } : {}),
+  };
 }
 
 // `dir`: the state directory or a state.
@@ -79,7 +84,8 @@ export function usageFor(config, usage, target, now = Date.now()) {
     const words = String(group).toLowerCase().split("-");
     const matchesGroup = (w) => words.some((g) => `${w.id} ${w.label}`.toLowerCase().includes(g));
     const mine = windows.filter(matchesGroup);
-    if (mine.length || u.windows.some(matchesGroup)) windows = mine;
+    if (mine.length || measured.some(matchesGroup)) windows = mine;
+    else if (u.windows.some(matchesGroup)) return null;
   }
   return { windows, fetchedAt: u.fetchedAt || usage.at, error: u.error };
 }
@@ -194,8 +200,10 @@ export function syncManualQuotaPauses(engine, usage, now = engine.now?.() ?? Dat
 export async function refreshQuota(engine) {
   const now = engine.now();
   const backend = Object.values(engine.backends || {}).find((b) => typeof b.usage === "function");
-  const report = backend ? await backend.usage() : null;
-  const usage = report ? normalizeUsage(report, now) : readUsage(engineState(engine));
+  const prev = readUsage(engineState(engine));
+  const wantedProviders = [...new Set(profileProviders(engine.config).map((t) => paseoProviderId(parseTarget(t).provider)))];
+  const report = backend ? await backend.usage({ providers: wantedProviders, lastManualRefreshAt: prev?.manualRefreshAt || {} }) : null;
+  const usage = report ? normalizeUsage(report, now) : prev;
   if (report) writeUsage(engineState(engine), usage);
   const pauses = usage ? syncQuotaPauses(engine.config, engine.store, usage, now) : [];
   const autoResumed = syncManualQuotaPauses(engine, usage, now);

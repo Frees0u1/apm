@@ -285,6 +285,25 @@ test("paseo: usage force-refreshes stale or past-reset manual reports (antigravi
   await b.usage();
   assert.equal(calls.length, 5);
   assert.deepEqual(calls[4], { forceRefresh: true, reportIds: ["antigravity:acct1"] });
+  // When providers are scoped (e.g. a claude-only profile), unused manual sources are never force-refreshed.
+  const b2 = paseoBackend(api, { client, now: () => t });
+  await b2.usage({ providers: ["claude"] });
+  assert.equal(calls.length, 6);
+  // Persisted lastManualRefreshAt throttles across fresh paseoBackend instances even after a failed refresh.
+  const failingCalls = [];
+  const failingClient = {
+    listUsageReports: async (opts) => {
+      failingCalls.push(opts);
+      if (opts?.forceRefresh) throw new Error("network blip");
+      return { reports: [staleAgy] };
+    },
+  };
+  const r1 = await paseoBackend(api, { client: failingClient, now: () => t }).usage({ providers: ["antigravity"] });
+  assert.equal(failingCalls.length, 2);
+  assert.equal(r1.manualRefreshAt["antigravity:acct1"], t);
+  const r2 = await paseoBackend(api, { client: failingClient, now: () => t + 60_000 }).usage({ providers: ["antigravity"], lastManualRefreshAt: r1.manualRefreshAt });
+  assert.equal(failingCalls.length, 3, "fresh backend instance honors persisted cooldown after a failed refresh");
+  assert.equal(r2.providers.find((p) => p.providerId === "antigravity").windows[0].usedPct, 100);
 });
 
 test("paseo: a missing SDK says so instead of blaming the daemon", async () => {

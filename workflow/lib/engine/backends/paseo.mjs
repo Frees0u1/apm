@@ -451,30 +451,41 @@ export function paseoBackend(api, { client = null, log = () => {}, now = () => D
     // without the usage RPC (older than v0.1.98, "Update the host to list provider usage.") reports nothing: null.
     // The per-account reports (`client.listUsageReports`) carry each account's own fetchedAt; the legacy list stamps every
     // provider with the oldest source's time, which made a current 98% read as stale. The legacy list stays the fallback.
-    async usage() {
+    async usage(opts = {}) {
       if (client && typeof client.listUsageReports === "function") {
         try {
           const payload = await client.listUsageReports({});
           const currentNow = now();
           const reports = Array.isArray(payload?.reports) ? payload.reports : [];
+          const allowed = Array.isArray(opts?.providers) ? new Set(opts.providers) : null;
+          const priorRefresh = opts?.lastManualRefreshAt && typeof opts.lastManualRefreshAt === "object" ? opts.lastManualRefreshAt : {};
+          const mergedRefresh = { ...priorRefresh };
+          for (const [id, ts] of manualRefreshAt) mergedRefresh[id] = Math.max(Number(mergedRefresh[id] ?? -Infinity), ts);
           const staleIds = reports.filter((r) => {
             if (r?.refresh !== "manual" || typeof r.id !== "string" || !r.id) return false;
-            if (currentNow - (manualRefreshAt.get(r.id) ?? -Infinity) < MANUAL_USAGE_REFRESH_MS) return false;
+            if (allowed && !allowed.has(r.sourceId)) return false;
+            const last = Number(mergedRefresh[r.id] ?? -Infinity);
+            if (Number.isFinite(last) && currentNow - last < MANUAL_USAGE_REFRESH_MS) return false;
             const at = Date.parse(r.successfulAt ?? r.fetchedAt ?? "");
             if (!Number.isFinite(at) || currentNow - at >= MANUAL_USAGE_REFRESH_MS) return true;
             return (r.report?.windows || []).some((w) => w?.resetsAt && Date.parse(w.resetsAt) <= currentNow);
           }).map((r) => r.id);
+          let outPayload = payload;
           if (staleIds.length) {
-            for (const id of staleIds) manualRefreshAt.set(id, currentNow);
+            for (const id of staleIds) {
+              manualRefreshAt.set(id, currentNow);
+              mergedRefresh[id] = currentNow;
+            }
             try {
               const refreshed = await client.listUsageReports({ forceRefresh: true, reportIds: staleIds });
               const byId = new Map((refreshed?.reports || []).filter((r) => r?.id).map((r) => [r.id, r]));
-              if (byId.size) return usageFromReports({ ...payload, reports: reports.map((r) => byId.get(r.id) ?? r) });
+              if (byId.size) outPayload = { ...payload, reports: reports.map((r) => byId.get(r.id) ?? r) };
             } catch (e) {
               log(`usage manual refresh: ${e.message}; keeping cached reports`);
             }
           }
-          return usageFromReports(payload);
+          const result = usageFromReports(outPayload);
+          return Object.keys(mergedRefresh).length ? { ...result, manualRefreshAt: mergedRefresh } : result;
         } catch (e) {
           log(`usage reports: ${e.message}; using the provider list`);
         }

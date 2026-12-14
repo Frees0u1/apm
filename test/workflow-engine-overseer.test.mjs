@@ -266,6 +266,20 @@ test("quota: admission's provider status, start-work threshold, pools and unknow
   assert.deepEqual(usageFor(config, split, "agy:gemini", T0).windows, []);
   assert.equal(usageProviderStatus(config, split, T0)("agy:gemini").available, true);
   assert.equal(usageProviderStatus(config, split, T0)("agy:claude-gpt").available, false);
+  // When a pool's windows exist in the report but none are measured (all null), usage is unknown (null), not empty.
+  const unmeasured = normalizeUsage({
+    fetchedAt: new Date(T0).toISOString(),
+    providers: [{
+      providerId: "antigravity", status: "available", fetchedAt: new Date(T0).toISOString(),
+      windows: [
+        { id: "gemini-weekly", label: "Gemini · Weekly", usedPct: null, resetsAt: null },
+        { id: "gemini-5h", label: "Gemini · 5h · Disabled", usedPct: null, resetsAt: null },
+        { id: "3p-weekly", label: "Claude and GPT · Weekly", usedPct: 100, resetsAt: new Date(T0 + 3600_000).toISOString() },
+      ],
+    }],
+  }, T0);
+  assert.equal(usageFor(config, unmeasured, "agy:gemini", T0), null);
+  assert.equal(usageProviderStatus(config, unmeasured, T0)("agy:claude-gpt").available, false);
   // Paseo has no usage source for CodeBuddy; a stale report and a reset window are unknown or gone.
   assert.equal(usageFor(config, u, "codebuddy", T0), null);
   assert.equal(status("codebuddy").available, true);
