@@ -99,6 +99,10 @@ export function evaluateSkills(provider, scopes, version, required) {
     return check(`skills.${provider}`, false, `${drift.length} installed unit(s) built for ${drift[0].version}, CLI is ${version}`, `apm-flow skills update --provider ${provider} --scope ${scope}`);
   }
   if (!complete) {
+    // A scope the session cannot read is unknown, not missing: an agent sandbox may deny its own skills directory
+    // (Muse denies ~/.config/muse/skills) while the install is fine. Warn instead of failing, so the run is judged
+    // on what it can do; the install is verified outside the sandbox.
+    if (scopes.some(({ units }) => units.some((u) => u.unreadable))) return check(`skills.${provider}`, false, "installed units are not readable in this session; the install itself may be fine", `re-run this check outside the sandbox; if it still fails there, apm-flow skills install --provider ${provider} --scope user`, "warn");
     if (!required && !present.length) return null;
     return check(`skills.${provider}`, false, present.length ? "partly installed" : "not installed", `apm-flow skills install --provider ${provider} --scope user`);
   }
