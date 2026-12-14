@@ -89,7 +89,7 @@ test("bypass union: recovery does not align a run to fullAccess, which its own l
 test("capabilities: a provider with no compiler is named broker-only, in doctor's check and the preflight policies detail", () => {
   assert.deepEqual(capabilityGaps("claude"), {});
   assert.deepEqual(capabilityGaps("opencode"), { rules: "broker-only", paths: "broker-only", sandbox: "broker-only", engineRules: "broker-only" });
-  assert.deepEqual(capabilityGaps("agy"), { askChannel: "none", engineRules: "broker-only" });
+  assert.deepEqual(capabilityGaps("agy"), { engineRules: "broker-only" });
   assert.deepEqual(capabilityGaps("muse"), { paths: "broker-only", engineRules: "broker-only" });
   assert.deepEqual(capabilityGaps("codex"), { paths: "broker-only", projectRules: "broker-only" });
   assert.deepEqual(capabilityGaps("my-custom-agent"), {});
@@ -100,7 +100,7 @@ test("capabilities: a provider with no compiler is named broker-only, in doctor'
   const gaps = providerCapabilitiesCheck(withProviders(["claude", "opencode", "agy", "my-custom-agent"]));
   assert.deepEqual([gaps.ok, gaps.level], [false, "warn"]);
   assert.match(gaps.detail, /opencode: rules broker-only, paths broker-only, sandbox broker-only, engineRules broker-only \(no compiled profile\)/);
-  assert.match(gaps.detail, /agy: askChannel none, engineRules broker-only/);
+  assert.match(gaps.detail, /agy: engineRules broker-only/);
   assert.match(gaps.detail, /my-custom-agent: not a built-in provider/);
   assert.doesNotMatch(gaps.detail, /claude:/);
 
@@ -124,6 +124,10 @@ test("adapter facts replace the provider-name branches", () => {
   assert.equal(providerFor("muse").asyncQuestion({ kind: "question", name: "request_user_input" }), true, "muse's request_user_input duplicates the report channel");
   assert.equal(providerFor("muse").asyncQuestion({ kind: "question", name: "other" }), false);
   assert.equal(providerFor("muse").mcp.probe.command, "muse", "muse has an MCP inventory like the other providers");
+  assert.equal(providerFor("agy").modes.bypass.includes("full-access"), true, "antigravity full-access is a bypass mode");
+  assert.equal(providerFor("agy").asyncQuestion({ kind: "question", name: "ask_question" }), true, "agy's ask_question duplicates the report channel");
+  assert.equal(providerFor("agy").asyncQuestion({ kind: "question", name: "other" }), false);
+  assert.equal(providerFor("agy").tools.shell.includes("run_command"), true, "agy 1.5.30 shell tool name");
   assert.equal(providerFor("claude").keepsModelFrontmatter, true);
   assert.equal(providerFor("codex").keepsModelFrontmatter, undefined);
 });

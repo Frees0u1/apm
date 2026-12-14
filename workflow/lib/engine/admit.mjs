@@ -163,7 +163,7 @@ export function admit(job, ctx) {
         thinking = effortForRole(p, role, job.effort ?? "");
       }
       if (job.effort) thinking = job.effort;
-      paseo = toPaseo(provider, model, thinking);
+      paseo = toPaseo(provider, model, thinking, { explicitEffort: Boolean(job.effort) });
       notes.push(...paseo.notes);
     }
   }

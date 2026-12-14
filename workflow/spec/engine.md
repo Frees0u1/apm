@@ -302,7 +302,7 @@ A backend (`engine/backend.mjs`) has `kind` and:
 | `setMode?(handle, modeId)` | switches a live agent's permission mode (Paseo `set_agent_mode`) and returns its view; the engine uses it for a bound implementer whose role policy changed |
 | `respondToPermission(handle, requestId, response)` | answers a pending permission request (`{ behavior: "allow" \| "deny", message? }`) |
 | `archive(handle)` | archives the agent; the engine archives after `published`, never with `autoArchive` (spike S5) |
-| `usage()` (optional) | the provider accounts' usage windows (Paseo's per-account usage reports, `client.listUsageReports`, what `paseo usage ls` prints; each carries its own fetch time. The legacy `providers.listUsage` stamps every provider with the oldest source's time and is only the fallback) |
+| `usage(opts?)` (optional) | the provider accounts' usage windows (Paseo's per-account usage reports, `client.listUsageReports`, what `paseo usage ls` prints; each carries its own fetch time. Reports marked `refresh: "manual"` — such as Antigravity — are force-refreshed by report ID at most once per 15 minutes when the provider is in the active profile and its report is stale or past a window's `resetsAt`, with the last refresh time persisted in `usage.json` across ticks. The legacy `providers.listUsage` stamps every provider with the oldest source's time and is only the fallback) |
 
 Every agent carries the labels `apm.repo`, `apm.role`, `apm.run`, and `apm.issue` / `apm.pr` when set.
 
