@@ -83,6 +83,18 @@ The `Check` cell names what now catches that kind of mistake: `<kind>: <path or 
 
 Baseline before the conflict hold (this engine, PRs first handed over on or after 2026-12-11 UTC): 120 PRs, 3.33 implementer turns per PR (121 implement, 98 revise, 91 review-fix, 60 sync-main, 30 ci-fix), first handover to first verifier p50 7.4 min and p90 29.0 min, 139 of 360 handovers (39%) with no verifier. Re-measure a week after the change with `apm-flow stats --flow --since <date of the change>`.
 
+## Delivery metrics
+
+`apm-flow stats --json` has a `delivery` block (null with `--since all`; the text output gains a "Delivery" section), computed by `workflow/lib/delivery-stats.mjs` from the run registry and the `merged` events alone (no GitHub). The window is `--since` (default 30d) up to now; the previous window is the same length immediately before it. Both are half-open `[start, end)`, so a merge exactly on a boundary counts in one window only. A PR belongs to the window of its `merged` event; its runs are matched by `ref.pr`, or by `ref.issue` for a run with no PR yet.
+
+- **Merged PRs**: `merged` events in the window.
+- **Median cycle time** (the mean of the two middle values for an even count): from the PR's first implementer start (`times.started`, else `times.admitted`) to the `merged` event; merged PRs only. A PR with no start has no cycle time and is left out (`cycleN` counts those in the median).
+- **First-pass verifier rate**: merged PRs with no verifier run whose `result.status` is `fail`, over merged PRs.
+- **Reviewer findings per PR**: `result.findings` summed over the PR's reviewer runs, over merged PRs.
+- Each has a daily series (UTC days, zero or null days kept) and `change`, the absolute difference to the previous window. An empty denominator gives null, never 0 or NaN.
+- **By agent**: per implementer `profile`. A PR (keyed by its issue) belongs to the profile of its first implementer run, which gets its merge, cycle time and revise rounds (implementer runs with phase `revise`). PRs: those whose first implementer run started in the window, plus those merged in it, so merged never exceeds PRs.
+- A `--since` later than now gives an empty window: `delivery` is null.
+
 ## Quality metrics
 
 `apm-flow stats --quality` measures the inner loop from GitHub alone (`workflow/lib/quality.mjs`); it reads merged PRs in the window (`--since`, at most `--limit`) and the issues that name a regression, and nothing about the repository's language, layout or toolchain. Without `--quality`, `stats` calls no GitHub. Definitions:
@@ -158,3 +170,7 @@ Stuck
 ```
 
 Sections come in this order and are left out when empty. One line per item: `#n title — state — next owner`. Verdict details stay on the PR; the report links nothing else.
+
+### Verifying reviewer findings
+
+The verifier reads each reviewer finding, the final pinned head, the claimed fix and recorded check. It assesses whether the fix and evidence cover the reported failure, including triggering inputs and ordering. A table row or changed line alone is insufficient. A missing fix, an unresolved finding or insufficient evidence is blocking and the report names the gap and evidence needed. The verifier reads relevant code and test sources but does not run tests or replace the reviewer with a full new review.

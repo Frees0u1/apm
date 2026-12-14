@@ -7,16 +7,19 @@
 //   all(space) -> [value]                  (every record of a keyed space, unordered)
 //   named(name, fn)                        runs fn under a named lock (throws BUSY when another process holds it)
 //   append(event, now) -> event            read({ since, run, kind }) -> [event]   (events, oldest first)   migrate() (optional)
+//   eventDays() -> ["YYYY-MM-DD"] (days that hold events)   prune({ first, ms }) -> counts (optional: events and logs older than day `first`)
 // Spaces: "runs", "signals", "decisions", the keyed documents (KEYED) and the single documents (SINGLE, key null).
 import { ACTIVE_STATES, OWNING_STATES, TERMINAL_STATES } from "../runs.mjs";
 import { SIGNAL_KINDS, validKey } from "../signals.mjs";
 import { fileKey } from "../store.mjs";
 
-export const SINGLE = ["stalls", "merges", "queue", "snapshot", "health", "engine.lease", "drops", "works", "watch", "narrative", "usage", "quota-rejections", "preflight", "seen", "hand-blocked-seen", "cleanup", "merge-lock", "version", "repo-base", "merge-queue"];
+export const SINGLE = ["stalls", "merges", "queue", "snapshot", "health", "engine.lease", "drops", "works", "watch", "narrative", "usage", "quota-rejections", "preflight", "seen", "hand-blocked-seen", "cleanup", "merge-lock", "version", "repo-base", "merge-queue", "decision-seq", "retention"];
 // The real directories the engine keeps files in (checkouts are git worktrees, agent projects are Paseo project roots).
 export const PLACES = ["checkouts", "projects/agents"];
 export const KEYED = ["implementers", "reviews"];
 
+// "history: 2026-11-15 to 2026-12-14" (or "history: empty"): what range() says, for the readers that list history.
+export const formatRange = (r) => (r?.from ? `history: ${r.from} to ${r.to}` : "history: empty");
 export const clone = (v) => (v === undefined ? v : structuredClone(v));
 const toMs = (t) => (typeof t === "number" ? t : Date.parse(t));
 const err = (message, code) => Object.assign(new Error(message), { code });
@@ -32,6 +35,12 @@ const matchRun = (r, f) => (f.state ? r.state === f.state : true)
 export const indexed = (r) => !TERMINAL_STATES.includes(r.state) || !r.routed;
 export const runDay = (r) => {
   const t = Date.parse(r?.times?.admitted ?? "");
+  return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : null;
+};
+const TERMINAL_DECISIONS = ["applied", "superseded", "dismissed"];
+// The UTC day a closed decision was last touched: the newest of its closing times, else when it was opened.
+const closedDay = (d) => {
+  const t = Math.max(...[d.at, d.closedAt, d.answer?.at, d.answer?.applied?.at, d.dismissed?.at].map((x) => Date.parse(x ?? "")).filter(Number.isFinite));
   return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : null;
 };
 const byAdmitted = (a, b) => String(a.times?.admitted).localeCompare(String(b.times?.admitted)) || a.run.localeCompare(b.run);
@@ -170,6 +179,56 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
     }),
     all: () => p.all("decisions").map(clone).sort((a, b) => a.seq - b.seq),
     open: () => decisions.all().filter((d) => d.status === "open"),
+    // The highest seq ever issued: past every record and past the stored mark, which a prune keeps so an id it removed is
+    // never reused. Raises the mark.
+    highWater: () => lock("decisions", () => {
+      const mark = Math.max(p.get("decision-seq", null)?.seq ?? 0, ...p.all("decisions").map((d) => d.seq || 0));
+      p.put("decision-seq", null, { seq: mark });
+      return mark;
+    }),
+    nextSeq: () => lock("decisions", () => {
+      const seq = decisions.highWater() + 1;
+      p.put("decision-seq", null, { seq });
+      return seq;
+    }),
+  };
+
+  // Removes what is older than `keepDays` UTC days (today counts as one): event days, run records, closed decisions and
+  // logs. Never an indexed run (live or not yet routed) and never an open or answered decision. `day` is the first day kept.
+  const prune = ({ keepDays, at = now() }) => {
+    const first = new Date(toMs(at) - (keepDays - 1) * 86400000).toISOString().slice(0, 10);
+    const removed = { first, runs: 0, decisions: 0, events: 0, logs: 0 };
+    for (const r of p.all("runs")) {
+      if (r.run && !indexed(r) && (runDay(r) ?? "9999") < first) {
+        guard("runs", r.run, () => {
+          const cur = p.get("runs", r.run);
+          if (cur && !indexed(cur)) {
+            p.del("runs", r.run);
+            removed.runs += 1;
+          }
+        });
+      }
+    }
+    lock("decisions", () => {
+      const old = p.all("decisions").filter((d) => TERMINAL_DECISIONS.includes(d.status) && (closedDay(d) ?? "9999") < first);
+      if (!old.length) return;
+      // The mark is raised before any record goes.
+      decisions.highWater();
+      for (const d of old) p.del("decisions", d.id);
+      removed.decisions = old.length;
+    });
+    Object.assign(removed, p.prune?.({ first, ms: Date.parse(first) }) ?? {});
+    return removed;
+  };
+
+  // The oldest and newest day the history holds, from its events, run records and decisions; null days when empty.
+  const range = () => {
+    const days = [
+      ...p.eventDays(),
+      ...p.all("runs").map(runDay),
+      ...p.all("decisions").map((d) => String(d.at).slice(0, 10)),
+    ].filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d ?? "")).sort();
+    return { from: days[0] ?? null, to: new Date(now()).toISOString().slice(0, 10) };
   };
 
   const single = (name) => docOf(p, guard, name);
@@ -182,7 +241,7 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
   });
 
   return {
-    runs, events, signals, decisions,
+    runs, events, signals, decisions, prune, range,
     bindings: keyed("implementers"),
     reviews: keyed("reviews"),
     stalls: single("stalls"),

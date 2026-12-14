@@ -38,6 +38,7 @@ import * as skills from "../workflow/lib/skills.mjs";
 import { formatProposal, proposeBaseline } from "../workflow/lib/stack.mjs";
 import * as stats from "../workflow/lib/stats.mjs";
 import { flowReport } from "../workflow/lib/flow-stats.mjs";
+import { deliveryFrom, formatDelivery } from "../workflow/lib/delivery-stats.mjs";
 import { formatQuality, qualityStats, readQualityInputs } from "../workflow/lib/quality.mjs";
 import { describeVerdict, sweepVerdicts, syncVerdict } from "../workflow/lib/verdict.mjs";
 import { repoSlug, stateDir } from "../workflow/lib/state.mjs";
@@ -1381,7 +1382,7 @@ async function main() {
       const dir = stateDir(primaryRoot(repoRoot()));
       if (sub === "list") {
         const all = flag("--all");
-        if (flag("--json")) return console.log(JSON.stringify(all ? engineDecisions.allDecisions(dir) : engineDecisions.openDecisions(dir), null, 2));
+        if (flag("--json")) return console.log(JSON.stringify(all ? { range: stateOf(dir).range(), decisions: engineDecisions.allDecisions(dir) } : engineDecisions.openDecisions(dir), null, 2));
         return console.log(formatDecisions(dir, { all }));
       }
       if (sub === "show") return emit("decide show", () => showDecision(dir, positional(2)[0], flag("--json")));
@@ -1761,14 +1762,12 @@ async function main() {
       if (flag("--quality")) {
         const limit = Number(option("--limit", "200"));
         if (!Number.isInteger(limit) || limit < 1) fail("apm-flow stats: --limit is a positive integer");
-        try {
-          quality = qualityStats({ ...readQualityInputs(makeGh(config.root), { since: since || null, limit, appSlug: config.appSlug }), since: since || null, config });
-        } catch (e) {
-          fail(`apm-flow stats --quality: ${e.message}`);
-        }
+        try { quality = qualityStats({ ...readQualityInputs(makeGh(config.root), { since: since || null, limit, appSlug: config.appSlug }), since: since || null, config }); } catch (e) { fail(`apm-flow stats --quality: ${e.message}`); }
       }
-      if (flag("--json")) return console.log(JSON.stringify({ since: since ? new Date(since).toISOString() : null, by, groups: rows, runs, asks, permissions, ...(quality ? { quality } : {}) }, null, 2));
-      return console.log(stats.format(rows, by, { runs, since }) + formatAskStats(asks) + stats.formatPermissionStats(permissions) + (quality ? formatQuality(quality) : ""));
+      // Delivery: registry and event log only, no GitHub; null without a bounded window (--since all).
+      const delivery = deliveryFrom(listEngineRuns(stateDir(primaryRoot(config.root))), (s) => stateOf(stateDir(primaryRoot(config.root))).events.read({ kind: "merged", since: s }), since);
+      if (flag("--json")) return console.log(JSON.stringify({ since: since ? new Date(since).toISOString() : null, by, groups: rows, runs, asks, permissions, delivery, ...(quality ? { quality } : {}) }, null, 2));
+      return console.log(stats.format(rows, by, { runs, since }) + formatAskStats(asks) + stats.formatPermissionStats(permissions) + (delivery ? formatDelivery(delivery) : "") + (quality ? formatQuality(quality) : ""));
     }
 
     case "schedule": {
