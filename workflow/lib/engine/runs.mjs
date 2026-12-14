@@ -121,6 +121,7 @@ export function transition(st, run, to, patch = {}, now = Date.now()) {
       if (r.state !== to && !canTransition(r.state, to)) throw Object.assign(new Error(`run ${run}: ${r.state} -> ${to} is not allowed`), { code: "BAD_TRANSITION" });
       const out = { ...r, ...patch, times: { ...r.times, ...(patch.times || {}) } };
       out.state = to;
+      if (to !== "waiting" && !("waitReason" in patch)) delete out.waitReason;
       if (["running", "waiting"].includes(to) && !hasHandle(out.backend)) throw Object.assign(new Error(`run ${run}: no backend handle, cannot be ${to}`), { code: "NO_HANDLE" });
       const at = new Date(now).toISOString();
       if (r.state !== to && TIME_OF[to] && !out.times[TIME_OF[to]]) out.times[TIME_OF[to]] = at;
@@ -151,11 +152,23 @@ export function updateRun(st, run, patchOrFn, now = Date.now()) {
 // A handle names an agent on its backend.
 export const hasHandle = (b) => Boolean(b?.kind && b.agentId);
 
-// Runs per role in the active queue, the capacity count admit() uses. A run that waits (`waiting`: on a permission
-// answer, or on a backend that cannot tell whether its session is alive) or is suspended for quota is in the wait
-// queue and takes no slot; it takes one again when it runs.
+// A live run blocked on a tool permission request can resume on the backend as soon as the request is answered,
+// without another admission check, so it keeps its role capacity slot while in `waiting`.
+export function isPermissionWaiting(r) {
+  if (r?.state !== "waiting" || !hasHandle(r.backend)) return false;
+  if (r.waitReason === "permission") return true;
+  if (r.waitReason != null) return false;
+  if (Object.values(r.permissions || {}).some((v) => v === "pending")) return true;
+  if (Object.keys(r.asks || {}).length > 0) return true;
+  return typeof r.note === "string" && r.note.startsWith("permission:");
+}
+
+// Runs per role in the active queue, the capacity count admit() uses. A live run waiting on a permission answer keeps
+// its role slot; other `waiting` runs and quota-suspended runs take no slot until they run again.
 export function activeByRole(runs) {
   const out = {};
-  for (const r of runs) if (isActive(r) && r.state !== "waiting") out[r.role] = (out[r.role] || 0) + 1;
+  for (const r of runs) {
+    if (isActive(r) && (r.state !== "waiting" || isPermissionWaiting(r))) out[r.role] = (out[r.role] || 0) + 1;
+  }
   return out;
 }
