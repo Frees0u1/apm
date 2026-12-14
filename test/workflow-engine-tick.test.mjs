@@ -2831,10 +2831,14 @@ test("same reviewer cause launched twice in one tick and across two ticks create
   const { dir, engine } = setup(t, { issues: [], prs: [] });
   const head = "359149cadcf8dda86894b06756a9f09a74e20493";
   const jobA = { role: "reviewer", issue: 296, pr: 729, cause: "review:pr-729:0:0", attempt: 1, review: { focus: "f", paths: ["client/**"], head, slot: 0 } };
-  // Same cause with differing optional fields (phase set, issue omitted, review omitted).
-  const jobB = { role: "reviewer", pr: 729, phase: "review", cause: "review:pr-729:0:0", attempt: 1 };
+  // Same cause with differing optional fields (phase set, issue omitted).
+  const jobB = { role: "reviewer", pr: 729, phase: "review", cause: "review:pr-729:0:0", attempt: 1, review: { head, slot: 0 } };
   enqueueJobs(dir, [jobA, jobB], engine.now());
-  assert.equal(readQueue(dir).length, 1, "one tick: two jobs for the same reviewer cause collapse to one queued job");
+  assert.equal(readQueue(dir).length, 1, "one tick: two jobs for the same reviewer cause and head collapse to one queued job");
+  // Same PR, slot, and attempt for a different head stays distinct in the queue.
+  const jobOtherHead = { role: "reviewer", issue: 296, pr: 729, cause: "review:pr-729:0:0", attempt: 1, review: { focus: "f", paths: ["client/**"], head: "b".repeat(40), slot: 0 } };
+  enqueueJobs(dir, [jobOtherHead], engine.now());
+  assert.equal(readQueue(dir).length, 2, "a reviewer job for a different head is not dropped by jobKey");
 
   // Across two ticks: first run is in `starting` with no `review` field yet and no agent handle.
   const starting = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 296, pr: 729, role: "reviewer", provider: "claude", startedBy: { kind: "engine", cause: "review:pr-729:0:0" }, run: "rv-starting" }, engine.now()), engine.now());

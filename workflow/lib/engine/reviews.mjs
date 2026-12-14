@@ -99,9 +99,10 @@ export function jobKey(j) {
   if (j.role === "reviewer") {
     const parsed = parseReviewCause(j.cause);
     const pr = reviewerPrOf(j) ?? "-";
+    const head = reviewerHeadOf(j) ?? "-";
     const slot = reviewerSlotOf(j) ?? "-";
     const attempt = j.attempt ?? (parsed ? parsed.attempts + 1 : 1);
-    return `reviewer:pr-${pr}:slot-${slot}:${attempt}`;
+    return `reviewer:pr-${pr}:head-${head}:slot-${slot}:${attempt}`;
   }
   return `${j.role}:${j.issue ?? "-"}:${j.pr ?? "-"}:${j.phase ?? "-"}:${j.attempt ?? 1}${j.review ? `:slot-${j.review.slot}` : ""}`;
 }

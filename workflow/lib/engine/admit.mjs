@@ -71,6 +71,7 @@ export function admit(job, ctx) {
   const dup = (ctx.activeRuns || []).find((r) => {
     if (r.role !== role || r.run === job.resumeRun) return false;
     if (role !== "reviewer") return r.ref === ref;
+    if (job.cause && (r.cause ?? r.startedBy?.cause) === job.cause) return true;
     const jobPr = job.pr ?? parseReviewCause(job.cause)?.pr ?? null;
     const runPr = reviewerPrOf(r);
     const sameTarget = jobPr != null && runPr != null ? runPr === jobPr : r.ref === ref;
