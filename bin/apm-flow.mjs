@@ -368,11 +368,11 @@ async function setupCommand() {
   // The headless agent CLI must be one this machine has: otherwise doctor fails on every run.
   if (!freshExample || !dryRun) {
     const config = loadConfig(root);
-    if (!providers.includes(config.dispatch.provider)) {
-      if (dryRun) ok("agent CLI for unattended work", `would set dispatch.provider: ${providers[0]} in ${CONFIG_PATH} (now ${config.dispatch.provider}, not installed)`);
+    if (!providers.includes(parseTarget(config.dispatch.provider).provider)) {
+      if (dryRun) ok("agent CLI for unattended work", `would set dispatch.provider: ${providers[0]} in your local profile (now ${config.dispatch.provider}, not installed)`);
       else {
         setPersonal(root, { "dispatch.provider": providers[0] });
-        ok("agent CLI for unattended work", `set dispatch.provider: ${providers[0]} in ${CONFIG_PATH} (${config.dispatch.provider} is not installed)`);
+        ok("agent CLI for unattended work", `set dispatch.provider: ${providers[0]} in your local profile (${config.dispatch.provider} is not installed)`);
       }
     }
   }
