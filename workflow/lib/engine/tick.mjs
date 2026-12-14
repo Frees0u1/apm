@@ -30,7 +30,7 @@ import { formatLine, pidAlive, routeOf } from "../report.mjs";
 import { scan, signalKeys, summarize } from "../status.mjs";
 import { admit, capacityFor, gatherAdmitContext, maxOpenIssuesFor, runtimeGates } from "./admit.mjs";
 import { runLabels, runTitle, stateFromAgent } from "./backend.mjs";
-import { enforceHardOff } from "./control.mjs";
+import { hardOffTick } from "./control.mjs";
 import { preapprovedTools } from "../rules.mjs";
 import { askTimeouts } from "./asktimeout.mjs";
 import { confineWorktree, launchChanged } from "./confine.mjs";
@@ -1059,6 +1059,7 @@ async function tickOnce(engine) {
     }
   };
   const result = { at: new Date(started).toISOString(), hints: (engine.hints || []).length };
+  if (activeDispatchPause(engine.store)?.hard) return hardOffTick(engine, { result, started, errors, step, readSnapshot, recordMergeQueue, readHealth, defaultInterval: DEFAULT_INTERVAL_SECONDS, hostname: os.hostname() });
   // Every tick folds an event log of the pre-day layout into day files; the first v3 tick upgrades the state directory once (docs/architecture-v3 section 18).
   if (!engine.dryRun) { await step("migrate-events", () => engineState(engine).events.migrate(), 0); await step("retention", () => retention(engine, started), null); result.upgraded = await step("upgrade", () => upgradeState(engine.dir, { now: started }), null); }
   // Grants past their `until` go like expired runtime entries; so do the detached checkouts of runs that are over (and any no run names, left by a crash).
@@ -1100,7 +1101,6 @@ async function tickOnce(engine) {
   result.worked = await step("work", () => workStep(engine, snap, { rateLimited }), []);
   // 2. Reconcile and collect.
   result.reconciled = await step("reconcile", () => reconcile(engine, listRuns(engineState(engine)), snap), []);
-  result.hardStopped = await step("hard-off", () => enforceHardOff(engine), []);
   result.timedOut = await step("verifier-timeout", () => verifierTimeouts(engine, listRuns(engineState(engine))), []);
   result.redStopped = await step("verifier-red", () => stopRedVerifiers(engine, snap, listRuns(engineState(engine))), []);
   result.collected = await step("collect", () => collect(engine, listRuns(engineState(engine))), []);

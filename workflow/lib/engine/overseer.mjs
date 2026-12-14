@@ -264,6 +264,7 @@ export async function briefOverseer(engine) {
   const lock = readOverseer(engine.dir);
   const mode = overseerModeOf(engine.config);
   if (mode === "off") return switchOff(engine, backend, lock, now);
+  if (activePause(engine.store)?.hard) return { off: true, hardOff: true };
   // editOverseer() returns { ok: false, busy: true } when another writer holds the lock: the write did not happen,
   // so the caller returns early and retries next tick instead of assuming the state was stored.
   const stored = (fn) => editOverseer(engine.dir, fn, now)?.ok !== false;
@@ -283,15 +284,19 @@ export async function briefOverseer(engine) {
   if (currentProvider && !busy(found.view)) {
     const turn = await backend.lastTurn(found.handle);
     const turnKey = turn?.id ?? turn?.at ?? found.view.lastFailure?.turnId ?? found.view.updatedAt ?? null;
-    const rejected = turnKey && turnKey !== priorQuota?.turn && (
-      quotaRejection(currentProvider, found.view.lastFailure, found.view.updatedAt, now, priorQuota?.failures) ??
-      quotaRejection(currentProvider, found.view.lastError, found.view.updatedAt, now, priorQuota?.failures) ??
-      assistantQuotaRejection(currentProvider, turn, { suspension: { failedTurn: priorQuota?.turn }, quotaRecoveries: priorQuota?.failures ?? 0 }, now)
-    );
-    if (rejected) {
-      recordQuotaRejection(engine.dir, rejected, now);
-      quota = { ...rejected, turn: turnKey, agentId: found.handle.agentId, observedAt: new Date(now).toISOString() };
-      if (!stored((cur) => ({ ...cur, quota }))) return { waiting: found.handle.agentId };
+    if (turnKey && turnKey !== priorQuota?.turn) {
+      const rejected =
+        quotaRejection(currentProvider, found.view.lastFailure, found.view.updatedAt, now, priorQuota?.failures) ??
+        quotaRejection(currentProvider, found.view.lastError, found.view.updatedAt, now, priorQuota?.failures) ??
+        assistantQuotaRejection(currentProvider, turn, { suspension: { failedTurn: priorQuota?.turn }, quotaRecoveries: priorQuota?.failures ?? 0 }, now);
+      if (rejected) {
+        recordQuotaRejection(engine.dir, rejected, now);
+        quota = { ...rejected, turn: turnKey, agentId: found.handle.agentId, observedAt: new Date(now).toISOString() };
+        if (!stored((cur) => ({ ...cur, quota }))) return { waiting: found.handle.agentId };
+      } else if (priorQuota) {
+        quota = null;
+        if (!stored((cur) => ({ ...cur, quota: null }))) return { waiting: found.handle.agentId };
+      }
     }
   }
   const available = overseerAvailability(engine, now);
@@ -336,7 +341,6 @@ export async function briefOverseer(engine) {
       if (!stored((cur) => ({ ...cur, briefIntent: message, quota }))) return { waiting: agentId };
       return { waiting: agentId };
     }
-    if (quota && !stored((cur) => ({ ...cur, briefIntent: null, quota: null }))) return { waiting: agentId };
   } else {
     // No overseer agent: the engine starts one (no approval; docs/architecture-v3 section 10), once the lock that
     // records it is free, so a busy lock never leads to a second agent.
