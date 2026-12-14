@@ -47,7 +47,7 @@ The state directory stays bounded. Once per UTC day the tick (step `retention`, 
 - decisions that are `applied`, `superseded` or `dismissed` and were last touched before it; `open` and `answered` decisions stay at any age. `decision-seq.json` keeps the highest seq issued, and `requestDecision` numbers from it, so an id is never reused;
 - files under `logs/` whose mtime is older than the bound (a file that cannot be read stays).
 
-Nothing else is pruned (signals, bindings, reviews, checkouts, agent projects). The day of the last prune is kept in `retention.json`; a failed prune is logged by the step, leaves that day unrecorded and is retried on the next tick; it never fails the tick. `engine runs --all`, `decide list --all` and `permissions replay` print `history: <oldest day> to <today>` (from the oldest event, run or decision present), and their `--json` forms carry it as `range: { from, to }` (`engine runs --all --json` and `decide list --all --json` then return `{ range, runs }` and `{ range, decisions }`).
+Nothing else is pruned (signals, bindings, reviews, checkouts, agent projects). The day of the last prune is kept in `retention.json`; a failed prune is logged by the step, leaves that day unrecorded and is retried on the next tick; it never fails the tick. `engine runs --all`, `decide list --all` and `permissions replay` print `history: <oldest day> to <today>` (from the oldest event, run or decision present), and `--json` keeps its array shape; `--all --json --range` (`engine runs`, `decide list`) returns `{ range: { from, to }, runs }` or `{ range, decisions }` instead, and `permissions replay --json` carries `range`.
 
 ### Storage interface
 

@@ -83,6 +83,32 @@ test("cli: decide answers an open decision once; decide list shows them with fac
   assert.match(run("decide", "list", "--all").stdout, /d-1 answered: retry \(try once more\)/);
 });
 
+test("cli: history commands keep their JSON arrays; --range opts into the range envelope, the text names the range", (t) => {
+  const { dir, run } = scratch(t);
+  stalled(dir, "stall:a", "PR #7 stalled: the verifier was lost twice.");
+  runs.createRun(dir, runs.newRun({ issue: 5, role: "implementer", run: "i5" }));
+  runs.transition(dir, "i5", "starting");
+  runs.transition(dir, "i5", "running", { backend: { kind: "paseo", agentId: "a5" } });
+  runs.transition(dir, "i5", "ended");
+  runs.transition(dir, "i5", "reported");
+  runs.transition(dir, "i5", "published");
+  runs.transition(dir, "i5", "recorded");
+  const arr = JSON.parse(run("decide", "list", "--all", "--json").stdout);
+  assert.ok(Array.isArray(arr));
+  assert.equal(arr[0].id, "d-1");
+  const env = JSON.parse(run("decide", "list", "--all", "--json", "--range").stdout);
+  assert.equal(env.decisions[0].id, "d-1");
+  assert.match(env.range.to, /^\d{4}-\d{2}-\d{2}$/);
+  assert.match(run("decide", "list", "--all").stdout, /\nhistory: \d{4}-\d{2}-\d{2} to \d{4}-\d{2}-\d{2}\n?$/);
+  const runsArr = JSON.parse(run("engine", "runs", "--all", "--json").stdout);
+  assert.ok(Array.isArray(runsArr));
+  assert.equal(runsArr[0].run, "i5");
+  const runsEnv = JSON.parse(run("engine", "runs", "--all", "--json", "--range").stdout);
+  assert.deepEqual(Object.keys(runsEnv), ["range", "runs"]);
+  assert.equal(runsEnv.runs[0].run, "i5");
+  assert.match(run("engine", "runs", "--all").stdout, /\nhistory: \d{4}-\d{2}-\d{2} to \d{4}-\d{2}-\d{2}\n?$/);
+});
+
 test("cli: decide show prints one decision, open or answered; an unknown id fails (#442)", (t) => {
   const { dir, run } = scratch(t);
   stalled(dir, "stall:a", "PR #7 stalled: the verifier was lost twice.");
