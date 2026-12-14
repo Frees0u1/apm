@@ -202,8 +202,10 @@ export async function handOffRun(engine, run, { to = null, by, backend = null })
     throw Object.assign(new Error(to ? `${to} is not a provider of the active profile other than ${r.provider}${list ? `: ${list}` : ""}` : `no other provider of the active profile has quota${list ? `: ${list}` : ""}`), { code: "NO_TARGET" });
   }
   const issue = r.ref?.issue ?? null;
-  if (r.role === "implementer" && issue && readBinding(engine.state, issue)?.turn?.run === r.run) {
-    moveImplementer(engine, issue, pick.target, { by, why: `handed off by ${by}`, pr: r.ref?.pr ?? null }, now);
+  // The CLI's engine carries no state (only the tick's does): read it through engineState like every sibling here.
+  const st = engineState(engine);
+  if (r.role === "implementer" && issue && readBinding(st, issue)?.turn?.run === r.run) {
+    moveImplementer({ ...engine, state: st }, issue, pick.target, { by, why: `handed off by ${by}`, pr: r.ref?.pr ?? null }, now);
   } else {
     await cancelRun(engine, run, { by, backend, note: `handed off to ${pick.target} by ${by}` });
     enqueueJobs(engine.dir, [{ role: r.role, issue, pr: r.ref?.pr ?? null, phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: r.run, provider: pick.target, pinned: true }], now);
