@@ -27,6 +27,24 @@ function statsFixture() {
     status: "ok", checkout: "/work/widgets", computedAt: new Date().toISOString(), since: "2026-12-04T00:00:00Z",
     totals: row("total", 29, 141.4), byRole: roles,
     byIssue: { rows: [{ ...row("#203", 5, 27.1), issue: 203, title: "Board: show merge queue rows" }], total: 1 }, unpriced: false,
+    delivery: (() => {
+      const win = { since: "2026-12-04T00:00:00.000Z", until: "2026-12-11T00:00:00.000Z" };
+      const prev = { since: "2026-11-27T00:00:00.000Z", until: "2026-12-04T00:00:00.000Z" };
+      return {
+        window: win, previous: { ...prev, merged: 6, cycleMedianMs: 5_400_000, cycleN: 6, firstPassRate: 0.5, findingsPerPr: 2 },
+        merged: 9, cycleMedianMs: 3_600_000, cycleN: 9, firstPassRate: 0.667, findingsPerPr: 1.1,
+        change: { merged: 3, cycleMedianMs: -1_800_000, firstPassRate: 0.167, findingsPerPr: -0.9 },
+        series: [
+          { day: "2026-12-04", merged: 2, cycleMedianMs: 4_200_000, firstPassRate: 0.5, findingsPerPr: 1.5 },
+          { day: "2026-12-05", merged: 0, cycleMedianMs: null, firstPassRate: null, findingsPerPr: null },
+          { day: "2026-12-06", merged: 3, cycleMedianMs: 3_000_000, firstPassRate: 1, findingsPerPr: 1 },
+        ],
+        byAgent: [
+          { agent: "claude-only", prs: 7, merged: 7, reviseRounds: 2, medianMs: 3_600_000 },
+          { agent: "codex", prs: 2, merged: 2, reviseRounds: 0, medianMs: 2_700_000 },
+        ],
+      };
+    })(),
     permissions: {
       from: "2026-12-04T00:00:00Z", total: rate(120, 18, 29, 9),
       byDay: [{ day: "2026-12-10", ...rate(70, 8, 15, 4) }, { day: "2026-12-11", ...rate(50, 10, 14, 5) }],

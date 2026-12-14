@@ -1122,7 +1122,9 @@ agentStats({ repo, window: "24h" | "7d" | "30d" | "all", pr?: number, issues?: {
     totals: Row, byRole: Row[],                              // key: a role name
     byIssue: { rows: (Row & { issue: number | null, title: string | null })[], total: number },
                                                              // issue null: the command's "-" key ("No issue")
-    unpriced: boolean }                                      // any row partly priced: show the * note
+    unpriced: boolean,                                       // any row partly priced: show the * note
+    permissions: PermissionStats | null,                     // the manual review figures; null for an older CLI and a PR's view
+    delivery: DeliveryStats | null }                         // the delivery figures (window vs the window before, series, byAgent); null when the CLI printed none (an older one, --since all) and for a PR's view
 | { status: "no-checkout" }
 | { status: "error", message: string }
 Row = { key: string, runs: number, activeMs: number, messages: number,
