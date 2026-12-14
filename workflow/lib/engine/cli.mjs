@@ -150,7 +150,15 @@ export function dispatchStatus(store, gates, live) {
 }
 
 export function formatDecision(d) {
-  return d.status === "open" ? describeDecision(d) : d.status === "dismissed"
+  if (d.status === "open") {
+    const base = describeDecision(d);
+    const last = d.rejections?.at(-1) ?? d.voided ?? null;
+    if (!last) return base;
+    const by = last.answer?.by ? ` by ${last.answer.by}` : "";
+    const opt = last.answer?.option ? ` "${last.answer.option}"` : "";
+    return `${base} Last rejected:${opt}${by} (${last.reason}).`;
+  }
+  return d.status === "dismissed"
     ? `${d.id} dismissed: ${d.dismissed?.reason ?? "resolved"} · ${d.question}`
     : d.status === "superseded"
     ? `${d.id} superseded by ${d.supersededBy} · ${d.question}`

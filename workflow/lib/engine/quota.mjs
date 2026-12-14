@@ -233,7 +233,7 @@ export function weeklyQuotaAsks(engine, usage, now = Date.now()) {
     const resets = over.map((w) => Date.parse(w.resetsAt)).filter(Number.isFinite);
     const until = resets.length === over.length ? iso(Math.max(...resets)) : null;
     const key = `quota:${target}@${until ?? "no-reset"}`;
-    if (allDecisions(engineState(engine)).some((d) => d.key === key)) continue;
+    if (allDecisions(engineState(engine)).some((d) => d.key === key && !(d.status === "applied" && d.answer?.applied?.what === "rejected-unauthorized"))) continue;
     const shown = over.map((w) => `${w.label} ${Math.round(w.usedPct)}%`).join(", ");
     const { created, decision } = requestDecision(engineState(engine), {
       kind: "quota", key, target: `provider-${target}`, ref: null, maintainerOnly: true, notifyOverseer: false,

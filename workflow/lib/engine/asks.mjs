@@ -18,7 +18,7 @@ import { engineState } from "./state/index.mjs";
 import { isMaintainer, isSignalItem, marker, STATES } from "../protocol.mjs";
 import { pausedWork } from "../config/runtime.mjs";
 import { signalOpts } from "../status.mjs";
-import { allDecisions, dismissDecisions, markApplied, markLifted, markStep, openDecisions, recommend, requestDecision } from "./decisions.mjs";
+import { allDecisions, dismissDecisions, markApplied, markLifted, markStep, openDecisions, recommend, reopenDecision, requestDecision } from "./decisions.mjs";
 import { requestDrop } from "./drop.mjs";
 import { enqueueJobs } from "./tick.mjs";
 import { approvalOf, editMerge, issueNumberOf, mergerOf } from "./merge.mjs";
@@ -174,7 +174,7 @@ export async function askStep(engine, snap) {
     const now = engine.now();
     // Checked here too, not only by applyDecision in route(): a tick whose route step failed still runs this step.
     if (!authorizedMaintainer(engine, d.answer)) {
-      markApplied(engineState(engine), d.id, "rejected-unauthorized", now);
+      reopenDecision(engineState(engine), d.id, "rejected-unauthorized", now);
       continue;
     }
     const o = d.options.find((x) => x.id === d.answer.option);
