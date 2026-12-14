@@ -15,11 +15,14 @@ A policy is a list of capabilities:
 | `push` | push the run's branch |
 | `gh-read` | read issues, PRs, checks and runs |
 | `gh-write` | comments, labels, PRs, issues |
+
 | `state` | change the APM state: locks, decisions, runtime entries |
 | `primary` | edit files in the primary checkout |
 | `install` | install packages globally |
 | `paseo-plugin` | manage Paseo plugins |
 | `admin` | change this machine's APM setup: profiles, grants, skills, schedules, identity |
+
+An agent GitHub write must use the `gh` identity wrapper so the publication privacy check runs. A write that invokes a path to a different `gh` executable is denied before grants. Read-only GitHub calls may still name an executable path. This does not make arbitrary network or encoded content safe.
 
 The kit's policies, and the roles that use them:
 

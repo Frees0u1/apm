@@ -19,6 +19,17 @@ const bash = (command, id = "p1") => ({ id, provider: "codebuddy", name: "Bash",
 const edit = (file) => ({ id: "p2", provider: "claude", name: "Edit", kind: "tool", input: { file_path: file } });
 const ask = (role, request, grants = []) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), grants, request, ctx });
 
+test("broker: a GitHub write cannot bypass the privacy wrapper with an absolute executable", () => {
+  const result = ask("implementer", bash("/opt/example/bin/gh pr comment 1 --body hello"));
+  assert.equal(result.decision, "deny");
+  assert.equal(result.rule, "invariant:github-privacy-wrapper");
+  assert.equal(ask("implementer", bash("/opt/example/bin/gh pr comment 1 --body hello"), [{ id: "g", role: "*", pattern: "/opt/example/bin/gh *", by: "alice", at: "T", provider: "codebuddy" }]).decision, "deny");
+  assert.equal(ask("implementer", bash("APM_IDENTITY=human gh pr comment 1 --body hello")).decision, "deny");
+  assert.equal(ask("implementer", bash("PATH=/somewhere gh pr comment 1 --body hello")).decision, "deny");
+  assert.notEqual(ask("implementer", bash("gh pr comment 1 --body hello")).decision, "deny");
+  assert.notEqual(ask("implementer", bash("/opt/example/bin/gh pr view 1")).decision, "deny");
+});
+
 test("broker: inside the policy approves, clearly forbidden denies with the rule, anything else stays pending", () => {
   // A6: a CodeBuddy implementer asks for `npm view`: not classified, so it waits for the maintainer.
   const view = ask("implementer", bash("npm view puppeteer version"));

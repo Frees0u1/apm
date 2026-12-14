@@ -858,7 +858,7 @@ export function unitsOf(req, ctx) {
       // The recognized upload: the curl part and its two openssl parts are one unit each, marked for the rule `figma-upload`
       // only. cap, unsafe and escapes stay as computed, so no other rule (a configured `command curl *`) and no other role
       // gets more than today's decision; decide() lets `figma-upload` alone past `unsafe`.
-      return { kind: "command", escapes: escapes(part, ctx), words, cmd: words.join(" "), c, cap: c?.cap ?? (local || files ? "write" : undefined), pin: !!c?.pin, scratch: !!media, treeFiles: files, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), envCmds: optionCommands([], part.env), rawScan: opts.includes(UNREADABLE_COMMAND), unsafe: (bad || !git || opts.length > 0) && !local, figma };
+      return { kind: "command", escapes: escapes(part, ctx), words, cmd: words.join(" "), c, cap: c?.cap ?? (local || files ? "write" : undefined), pin: !!c?.pin, scratch: !!media, treeFiles: files, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), envCmds: optionCommands([], part.env), envNames: part.env.map((entry) => entry.name), rawScan: opts.includes(UNREADABLE_COMMAND), unsafe: (bad || !git || opts.length > 0) && !local, figma };
     });
   }
   if (req.kind === "read") {
@@ -903,6 +903,17 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
   for (const u of units) {
     const inv = invariant(u, run.role, ctx);
     if (inv) return out("deny", `invariant:${inv}`, { tier: 0 });
+    // An absolute gh executable bypasses the agent identity wrapper and its
+    // publication privacy check. Read-only gh commands remain available.
+    if (u.kind === "command" && u.cap === "gh-write" && u.words[0] !== "gh") {
+      return out("deny", "invariant:github-privacy-wrapper", { tier: 0 });
+    }
+    const envGhWrite = u.kind === "command" && u.words[0] === "gh" &&
+      (u.words[1] === "api" ? ghApiCap(u.words.join(" ")) === "gh-write" :
+        /^(?:pr|issue)$/.test(u.words[1] ?? "") && /^(?:create|edit|comment|review|close|reopen|ready)$/.test(u.words[2] ?? ""));
+    if (envGhWrite && u.envNames?.some((name) => ["PATH", "APM_IDENTITY"].includes(name))) {
+      return out("deny", "invariant:github-privacy-wrapper", { tier: 0 });
+    }
   }
   // A local command, or a heredoc write (its body lands in a file a later `node f` runs), is judged with its whole line.
   if (req.kind === "command" && units.some((u) => u.local || u.heredoc)) {
