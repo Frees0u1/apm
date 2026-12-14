@@ -264,6 +264,7 @@ export async function briefOverseer(engine) {
   const lock = readOverseer(engine.dir);
   const mode = overseerModeOf(engine.config);
   if (mode === "off") return switchOff(engine, backend, lock, now);
+  if (activePause(engine.store)?.hard) return { off: true, hardOff: true };
   // editOverseer() returns { ok: false, busy: true } when another writer holds the lock: the write did not happen,
   // so the caller returns early and retries next tick instead of assuming the state was stored.
   const stored = (fn) => editOverseer(engine.dir, fn, now)?.ok !== false;

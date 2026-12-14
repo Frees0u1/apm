@@ -2,6 +2,7 @@
 // `resume`): cancel a live run, retry an ended one, stop all live runs on hard off, and requeue stopped runs on
 // resume. Both are recorded in the event log with who asked. The engine applies a retry or resumed continuation at its
 // next tick: the job goes into the durable queue (tick.mjs), where admit() decides when it starts.
+import { ignore } from "../../../shared/ignore.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
 import { allParticipatingTargets, parseTarget, roleProviders } from "../providers.mjs";
 import { approveReplacement, moveImplementer, readBinding } from "./implementers.mjs";
@@ -209,4 +210,29 @@ export async function handOffRun(engine, run, { to = null, by, backend = null })
   }
   engineState(engine).events.append({ kind: "run.handoff", run, by, to: pick.target }, now);
   return { run, to: pick.target, available: pick.available };
+}
+
+// Short-circuit tick while a hard-off pause is active: stop any remaining live runs once, record merge-queue from
+// cached snapshot if present, update health, and skip GitHub polling, routing, filling, and overseer wakeups.
+export async function hardOffTick(engine, { result, started, errors, step, readSnapshot, recordMergeQueue, readHealth, defaultInterval, hostname }) {
+  result.hardStopped = await step("hard-off", () => enforceHardOff(engine), []);
+  result.started = [];
+  result.hardOff = true;
+  const cachedSnap = readSnapshot(engineState(engine));
+  if (!engine.dryRun && cachedSnap) {
+    result.mergeQueue = (await step("merge-queue", () => recordMergeQueue(engine, cachedSnap, { outcomes: [], items: new Map(), paused: null, now: engine.now() }), null))?.prs.length ?? null;
+  }
+  const ended = engine.now();
+  const counts = {};
+  for (const r of listRuns(engineState(engine))) counts[r.state] = (counts[r.state] || 0) + 1;
+  const prevHealth = readHealth(engineState(engine));
+  const health = {
+    v: 1, host: engine.host ?? hostname, pid: process.pid, lastTick: new Date(ended).toISOString(), durationMs: ended - started,
+    error: errors.length ? errors.map((e) => `${e.step}: ${e.error}`).join("; ") : null, runs: counts, snapshotAt: prevHealth?.snapshotAt ?? null,
+    intervalSeconds: engine.intervalSeconds ?? defaultInterval,
+    ...(prevHealth?.rateLimit ? { rateLimit: prevHealth.rateLimit } : {}),
+  };
+  try { engineState(engine).health.set(health); } catch (e) { ignore("health write failed", e); }
+  result.errors = errors;
+  return result;
 }

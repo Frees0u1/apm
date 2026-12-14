@@ -514,3 +514,16 @@ test("overseer: preserves quota failure count across retries until a non-quota t
   await briefOverseer(engine);
   assert.equal(readOverseer(dir).quota, null);
 });
+
+test("overseer: hard off does not wake the overseer or poll GitHub", async (t) => {
+  const { dir, mem, engine, store } = setup(t);
+  ask(dir, "run:r1:lost");
+  store.addRuntime({ kind: "pause", hard: true, drain: false, by: "alice", reason: "stop now" });
+  let refreshed = 0;
+  engine.github = { refresh: async () => { refreshed++; return null; } };
+  const r = await tick(engine);
+  assert.equal(r.hardOff, true);
+  assert.equal(refreshed, 0, "hard off must not poll GitHub");
+  assert.equal(overseers(mem).length, 0, "hard off must not create or wake the overseer");
+  assert.deepEqual(await briefOverseer(engine), { off: true, hardOff: true });
+});
