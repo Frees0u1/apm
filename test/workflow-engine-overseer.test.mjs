@@ -254,6 +254,10 @@ test("quota: admission's provider status, start-work threshold, pools and unknow
   // Paseo has no usage source for CodeBuddy; a stale report and a reset window are unknown or gone.
   assert.equal(usageFor(config, u, "codebuddy", T0), null);
   assert.equal(status("codebuddy").available, true);
+  // Paseo reports no usage window for Muse either: unknown is available, never a pause, like CodeBuddy.
+  assert.equal(usageFor(config, u, "muse", T0), null);
+  assert.equal(status("muse").available, true);
+  assert.equal(status("muse", { startWork: true }).available, true);
   assert.equal(usageFor(config, u, "claude", T0 + 2 * 3600_000), null);
   const later = Date.parse("2026-12-06T16:00:00Z");
   assert.deepEqual(usageFor(config, normalizeUsage(usage(80, { at: later - 60_000 }), later), "claude", later).windows.map((w) => w.label), ["7d"]);

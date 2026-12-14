@@ -81,6 +81,10 @@ test("quota rejection recognizes structured and explicit provider limits, but no
   assert.equal(quotaRejection("claude", "You've hit your weekly limit · resets Dec 9 at 12pm (Asia/Singapore)", now, now).pool, "claude");
   assert.equal(quotaRejection("codex", "ERROR: You've hit your usage limit. Try again at 7:58 PM.", now, now).pool, "codex");
   assert.equal(quotaRejection("codebuddy", { code: "-32003", error: "Provider request failed", diagnostic: '{"statusCode":429,"category":"quota"}' }, now, now).pool, "codebuddy");
+  // Muse's own subscription 429 (observed live): the banner names the pool and the shared ISO parse reads the reset.
+  const muse429 = "API error 429 [request_id=1d556ab1]: Subscription quota exhausted. Your usage window resets at 2026-12-06T11:47:12Z. (rate_limit_error)";
+  assert.deepEqual(quotaRejection("muse", muse429, now, now), { pool: "muse", retryAt: Date.parse("2026-12-06T11:47:12Z"), resetsAt: "2026-12-06T11:47:12.000Z", detail: "Subscription quota exhausted", failures: 1 });
+  assert.equal(quotaRejection("muse", "API Error: Server is temporarily limiting requests", now, now), null);
   assert.equal(quotaRejection("claude", "API Error: Server is temporarily limiting requests", now, now), null);
   assert.equal(quotaRejection("codex", "ECONNRESET", now, now), null);
 });

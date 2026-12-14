@@ -114,6 +114,10 @@ test("adapter facts replace the provider-name branches", () => {
   const quota = providerFor("agy").quota;
   assert.equal(quota.pooled, true);
   assert.equal(quota.pool(quota.banner.exec("Third-party quota reached. Please upgrade your subscription to increase your limits.")[0]), "agy:claude-gpt");
+  const museQuota = providerFor("muse").quota;
+  assert.equal(museQuota.pooled, false);
+  assert.match("API error 429 [request_id=1d556ab1]: Subscription quota exhausted. Your usage window resets at 2026-12-14T11:47:12Z. (rate_limit_error)", museQuota.banner);
+  assert.equal(museQuota.pool(museQuota.banner.exec("Subscription quota exhausted")[0]), null);
   assert.equal(providerFor("claude").quota, undefined);
   assert.equal(pathEnvFile("claude"), ".claude/settings.local.json");
   for (const id of ["codebuddy", "agy", "codex", "nope", undefined]) assert.equal(pathEnvFile(id), null);
