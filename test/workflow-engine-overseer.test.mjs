@@ -262,7 +262,7 @@ test("quota: admission's provider status, start-work threshold, pools and unknow
   assert.deepEqual(lines, ["PAUSED claude         5h 80%, 7d 20% (limit 90%) · paused: quota: 5h, by engine"]);
 });
 
-test("quota: a weekly window never pauses or holds back work; at weeklyAskPercent it asks the maintainer once", (t) => {
+test("quota: weekly 99% is advisory, while an exhausted weekly window stops dispatch", (t) => {
   const { dir, engine, store } = setup(t, { quota: { enabled: true, pausePercent: 98, startWorkPercent: 90 } });
   const weekly = (week, session = 60) => normalizeUsage({
     fetchedAt: new Date(T0).toISOString(),
@@ -274,6 +274,17 @@ test("quota: a weekly window never pauses or holds back work; at weeklyAskPercen
   // Weekly 99%, session 60%: no pause, new work may start, the detail still names both windows.
   assert.deepEqual(syncQuotaPauses(engine.config, store, weekly(99), T0), []);
   assert.deepEqual(usageProviderStatus(engine.config, weekly(99), T0)("claude", { startWork: true }), { available: true, detail: "Session 60%, Weekly 99%" });
+  assert.equal(usageProviderStatus(engine.config, weekly(99.9), T0)("claude").available, true, "display rounding must not create an early wall");
+  const exhausted = usageProviderStatus(engine.config, weekly(100), T0);
+  assert.equal(exhausted("claude").available, false);
+  assert.equal(exhausted("claude", { startWork: true }).available, false);
+  assert.match(exhausted("claude").detail, /Weekly 100% >= 100%/);
+  assert.deepEqual(weeklyQuotaAsks(engine, weekly(100), T0), []);
+  assert.deepEqual(syncQuotaPauses(engine.config, store, weekly(100), T0).map((p) => p.action), ["pause"]);
+  assert.equal(store.runtime().find((e) => e.kind === "pause").until, "2026-12-10T10:00:00.000Z");
+  assert.deepEqual(syncQuotaPauses(engine.config, store, weekly(100), T0), []);
+  assert.deepEqual(syncQuotaPauses(engine.config, store, null, T0), [], "unknown usage must not clear the wall");
+  assert.deepEqual(syncQuotaPauses(engine.config, store, weekly(99), T0).map((p) => p.action), ["clear"]);
   // The session window still pauses.
   assert.deepEqual(syncQuotaPauses(engine.config, store, weekly(50, 99), T0).map((p) => p.action), ["pause"]);
   store.removeRuntime((e) => e.kind === "pause", { by: "test", reason: "reset" });

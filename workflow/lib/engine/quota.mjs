@@ -83,8 +83,7 @@ export function usageFor(config, usage, target, now = Date.now()) {
   return { windows, fetchedAt: u.fetchedAt || usage.at, error: u.error };
 }
 
-// A weekly window (Paseo labels it "Weekly", "7d" or seven_day). It never pauses a provider or holds back new work;
-// only the session windows do. At quota.weeklyAskPercent it opens a maintainer decision instead (weeklyQuotaAsks).
+// A weekly window below 100% is advisory. A fully exhausted weekly window is a hard quota wall.
 export const isLongWindow = (w) => /week|\b7d\b|seven.?day/i.test(`${w.id} ${w.label}`);
 
 // { over, used, pct, resetsAt, detail } for a target against a threshold (percent used), over its session windows;
@@ -92,12 +91,12 @@ export const isLongWindow = (w) => /week|\b7d\b|seven.?day/i.test(`${w.id} ${w.l
 export function quotaCheck(config, usage, target, pct, now = Date.now()) {
   const u = usageFor(config, usage, target, now);
   if (!u) return { over: false, used: null, pct, resetsAt: null, detail: "usage unknown" };
-  const over = u.windows.filter((w) => !isLongWindow(w) && w.usedPct >= pct);
+  const over = u.windows.filter((w) => isLongWindow(w) ? w.usedPct >= 100 : w.usedPct >= pct);
   const shown = u.windows.map((w) => `${w.label} ${Math.round(w.usedPct)}%`).join(", ") || "no windows";
   if (!over.length) return { over: false, used: Math.max(0, ...u.windows.filter((w) => !isLongWindow(w)).map((w) => w.usedPct)), pct, resetsAt: null, detail: shown };
   const resets = over.map((w) => Date.parse(w.resetsAt)).filter(Number.isFinite);
   const resetsAt = resets.length === over.length ? Math.max(...resets) : null;
-  return { over: true, used: Math.max(...over.map((w) => w.usedPct)), pct, resetsAt, detail: `${over.map((w) => `${w.label} ${Math.round(w.usedPct)}%`).join(", ")} >= ${pct}%${resetsAt ? `, resets ${iso(resetsAt)}` : ""}` };
+  return { over: true, used: Math.max(...over.map((w) => w.usedPct)), pct, resetsAt, detail: `${over.map((w) => `${w.label} ${Math.round(w.usedPct)}% >= ${isLongWindow(w) ? 100 : pct}%`).join(", ")}${resetsAt ? `, resets ${iso(resetsAt)}` : ""}` };
 }
 
 // The providerStatus admit() calls: unavailable when the guard is on and a window is over the threshold (for a new
@@ -212,7 +211,9 @@ export function weeklyQuotaAsks(engine, usage, now = Date.now()) {
   const out = [];
   for (const target of profileProviders(engine.config)) {
     if (!quotaSettingsFor(engine.config, target).enabled) continue;
-    const over = (usageFor(engine.config, usage, target, now)?.windows || []).filter((w) => isLongWindow(w) && w.usedPct >= pct);
+    const windows = (usageFor(engine.config, usage, target, now)?.windows || []).filter(isLongWindow);
+    if (windows.some((w) => w.usedPct >= 100)) continue;
+    const over = windows.filter((w) => w.usedPct >= pct);
     if (!over.length) continue;
     const resets = over.map((w) => Date.parse(w.resetsAt)).filter(Number.isFinite);
     const until = resets.length === over.length ? iso(Math.max(...resets)) : null;
