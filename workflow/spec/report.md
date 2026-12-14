@@ -170,3 +170,7 @@ Stuck
 ```
 
 Sections come in this order and are left out when empty. One line per item: `#n title — state — next owner`. Verdict details stay on the PR; the report links nothing else.
+
+### Verifying reviewer findings
+
+The verifier reads each reviewer finding, the final pinned head, the claimed fix and recorded check. It assesses whether the fix and evidence cover the reported failure, including triggering inputs and ordering. A table row or changed line alone is insufficient. A missing fix, an unresolved finding or insufficient evidence is blocking and the report names the gap and evidence needed. The verifier reads relevant code and test sources but does not run tests or replace the reviewer with a full new review.
