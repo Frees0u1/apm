@@ -51,7 +51,9 @@ const tsRecommended = tseslint.configs.recommended.map((c) => ({
 const configs = [
   {
     name: "ignores",
-    ignores: ["node_modules/", ".worktrees/", ".apm/", "docs/"],
+    // .github/modernize/: a local agent tool's runtime directory (its own .gitignore covers everything in it);
+    // never committed, so CI never sees it, but a maintainer's machine does and lint must not fail on it.
+    ignores: ["node_modules/", ".worktrees/", ".apm/", "docs/", ".github/modernize/"],
   },
   // Core recommended rules run on JS and TS alike; typescript-eslint's
   // eslint-recommended entry (inside tsRecommended) then turns off the core
