@@ -11,7 +11,7 @@ const PORTABLE_KEYS = ["name", "description", "license", "compatibility", "metad
 const NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const MAX_LINES = 500;
 // Ratchet: lines of every SKILL.md plus every agent file. A new line needs a reason no check can do its job; lower the pin in the change that shrinks the text, never raise it.
-export const TOTAL_LINES_LIMIT = 565;
+export const TOTAL_LINES_LIMIT = 564;
 // Shipped skills and agents run in every repository: they must not name this repository's own paths or commands.
 export const REPO_ONLY = [
   { re: /(?<![\w./-])client\/[\w.-]*/g, label: "path" },
