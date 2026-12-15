@@ -7,6 +7,7 @@
 // The engine's hook (engine/permissions.mjs) applies it; nothing here reads files or talks to Paseo.
 import path from "node:path";
 import { npmRunScript } from "./broker-npm.mjs";
+import { bypassesGithubPrivacyWrapper } from "./broker-privacy.mjs";
 import { grantCovers } from "./config/store.mjs";
 import { allows, lookup } from "./manifest.mjs";
 import { fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
@@ -914,15 +915,7 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
   for (const u of units) {
     const inv = invariant(u, run.role, ctx);
     if (inv) return out("deny", `invariant:${inv}`, { tier: 0 });
-    // An absolute gh executable bypasses the agent identity wrapper and its
-    // publication privacy check. Read-only gh commands remain available.
-    if (u.kind === "command" && u.cap === "gh-write" && u.words[0] !== "gh") {
-      return out("deny", "invariant:github-privacy-wrapper", { tier: 0 });
-    }
-    const envGhWrite = u.kind === "command" && u.words[0] === "gh" &&
-      (u.words[1] === "api" ? ghApiCap(u.words.join(" ")) === "gh-write" :
-        /^(?:pr|issue)$/.test(u.words[1] ?? "") && /^(?:create|edit|comment|review|close|reopen|ready)$/.test(u.words[2] ?? ""));
-    if (envGhWrite && u.envNames?.some((name) => ["PATH", "APM_IDENTITY"].includes(name))) {
+    if (bypassesGithubPrivacyWrapper(u, ghApiCap)) {
       return out("deny", "invariant:github-privacy-wrapper", { tier: 0 });
     }
   }
