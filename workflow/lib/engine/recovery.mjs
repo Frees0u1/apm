@@ -366,7 +366,7 @@ function lose(engine, run, reason, now) {
 // after a lost response. The run waits on its own provider and model (while the profile uses it or a drain entry names it: admit.mjs providerEnabled); its
 // permission mode is switched when the policy changed (never to a bypass mode); a session that is gone hands an
 // implementer's turn back to its inbox, and loses another role's run.
-export async function resumeSuspended(engine, snap, resumeCreate) {
+export async function resumeSuspended(engine, snap, resumeCreate, { rateLimited = false } = {}) {
   if (engine.dryRun) return [];
   const out = [];
   const now = engine.now();
@@ -397,7 +397,7 @@ export async function resumeSuspended(engine, snap, resumeCreate) {
       if (!hasHandle(run.backend)) {
         if (resumeCreate && run.startIntent && engine.launcher?.backend === backend.kind) {
           // A verifier or reviewer stays suspended while the start hold applies (a red head is the verifier's own business).
-          if (heldRun(engine, snap, run, now)) continue;
+          if (heldRun(engine, snap, run, now, { rateLimited })) continue;
           const starting = transition(engineState(engine), run.run, "starting", { quotaRecoveries: hold.failures, quotaProbe: hold.pool }, now);
           const created = await resumeCreate(starting, backend);
           out.push({ run: run.run, to: created.state });

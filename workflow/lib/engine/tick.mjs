@@ -80,7 +80,7 @@ const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.
 const jobOf = (r, extra = {}) => ({ role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase, ...extra });
 
 // 2. Reconcile: list every backend's agents by label and compare with the registry. Events are hints only.
-export async function reconcile(engine, runs, snap = null) {
+export async function reconcile(engine, runs, snap = null, { rateLimited = false } = {}) {
   const now = engine.now();
   const out = [];
   for (const [kind, backend] of Object.entries(engine.backends || {})) {
@@ -99,7 +99,7 @@ export async function reconcile(engine, runs, snap = null) {
       if (!agent && r.backend?.agentId) agent = await backend.status(r.backend);
       if (!agent && r.state === "starting" && r.startIntent && engine.launcher?.backend === kind) {
         const { job } = r.startIntent;
-        if (heldRun(engine, snap, r, now)) continue;
+        if (heldRun(engine, snap, r, now, { rateLimited })) continue;
         const status = recoveryProviderStatus(engine, now);
         const gates = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store, job, now, providerStatus: (target, opts) => status(target, { ...opts, resumeRun: r.run }) });
         gates.active[r.role]--;
@@ -1085,7 +1085,7 @@ async function tickOnce(engine) {
   // A pause or resume of one piece of work (work.mjs): first, so the hold is up before anything below starts work.
   result.worked = await step("work", () => workStep(engine, snap, { rateLimited }), []);
   // 2. Reconcile and collect.
-  result.reconciled = await step("reconcile", () => reconcile(engine, listRuns(engineState(engine)), snap), []);
+  result.reconciled = await step("reconcile", () => reconcile(engine, listRuns(engineState(engine)), snap, { rateLimited }), []);
   result.timedOut = await step("verifier-timeout", () => verifierTimeouts(engine, listRuns(engineState(engine))), []);
   result.redStopped = await step("verifier-red", () => stopRedVerifiers(engine, snap, listRuns(engineState(engine))), []);
   result.collected = await step("collect", () => collect(engine, listRuns(engineState(engine))), []);
@@ -1099,7 +1099,7 @@ async function tickOnce(engine) {
   result.stopped = await step("closed-work", () => stopClosedWork(engine, snap, listRuns(engineState(engine))), []);
   // Closed issues: their agents and workspaces archived, their clean worktrees removed. Skipped while rate limited.
   result.cleaned = engine.cleanup && !rateLimited ? await step("closed-cleanup", () => cleanClosedIssues(engine, snap), []) : [];
-  result.resumed = await step("resume", () => resumeSuspended(engine, snap, (run, backend) => createAgent(engine, run, backend)), []);
+  result.resumed = await step("resume", () => resumeSuspended(engine, snap, (run, backend) => createAgent(engine, run, backend), { rateLimited }), []);
   // A quota-reconciled run that resumes also restores the Blocked label the engine set for it. Only issues in the
   // tick's snapshot are considered, and only the run that actually caused the label restores it.
   if (snap && result.resumed.some((r) => ["running", "starting"].includes(r.to))) {

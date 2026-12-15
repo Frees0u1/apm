@@ -798,4 +798,19 @@ test("verifier head reconciliation (#710): pre-start live check, mismatch suppre
     const panel = panelState({ config, dir: h.dir, now: h.engine.now() });
     assert.ok(panel.runs.some((x) => x.run === "v-lag-2" && x.reconciliation?.status === "mismatch"), "panel exposes reconciliation status");
   }
+
+  // Rate-limit guard: reconcile() forwards rateLimited to heldRun so livePrHead is not called during backoff.
+  {
+    const { reconcile } = await import("../workflow/lib/engine/tick.mjs");
+    let ghCalls = 0;
+    const gh = fakeGh({ prs: { 30: { state: "OPEN", isDraft: false, headRefOid: NEW, labels: names(["PendingReview"]) } } });
+    const origJson = gh.json.bind(gh);
+    gh.json = (...a) => { ghCalls += 1; return origJson(...a); };
+    const h = setup(t, { prs: [openPr(["PendingReview"], { headRefOid: OLD })], gh });
+    h.engine.gh = gh;
+    const r = runs.createRun(h.dir, runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "verifier", run: "v-rl", backend: { kind: "memory" } }, h.engine.now()), h.engine.now());
+    runs.transition(h.dir, r.run, "starting", { targetHead: OLD, startIntent: { job: { role: "verifier", issue: 12, pr: 30 }, decision: { provider: "memory" } } }, h.engine.now());
+    await reconcile(h.engine, runs.listRuns(h.dir), h.snapshot, { rateLimited: true });
+    assert.equal(ghCalls, 0, "reconcile skips livePrHead when rateLimited is true");
+  }
 });

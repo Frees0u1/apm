@@ -10,6 +10,38 @@ export type Snapshot = {
   blocked: { number: number; title: string; needed: string | null; at: string }[];
 };
 
+const REPORT_BLOCK = /```apm-report\r?\n([\s\S]*?)\r?\n```/g;
+const VERIFIER_DONE = new Set(["pass", "fail", "needs-user"]);
+
+// Newest trusted verifier report for `headSha` from snapshot comments: ignores reviewer, implementer, and untrusted comments.
+export function latestVerifierVerdict(
+  comments: { body: string; at?: string; login?: string }[],
+  headSha: string,
+  trusted: ReadonlySet<string>,
+): { at: string | null; run: string | null } | null {
+  if (!headSha || !comments.length) return null;
+  let last: { at: string | null; run: string | null } | null = null;
+  const sorted = [...comments].sort((a, b) => String(a.at ?? "").localeCompare(String(b.at ?? "")));
+  for (const c of sorted) {
+    const login = (c.login ?? "").toLowerCase().replace(/\[bot\]$/, "");
+    if (!login || (!trusted.has(login) && !trusted.has((c.login ?? "").toLowerCase()))) continue;
+    const blocks = [...c.body.matchAll(REPORT_BLOCK)];
+    const raw = blocks.at(-1)?.[1];
+    if (!raw) continue;
+    let report: { role?: unknown; status?: unknown; head?: unknown; run?: unknown };
+    try {
+      report = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    if (report?.role !== "verifier" || typeof report.status !== "string" || !VERIFIER_DONE.has(report.status)) continue;
+    if (report.head === headSha) {
+      last = { at: c.at ?? null, run: typeof report.run === "string" ? report.run : null };
+    }
+  }
+  return last;
+}
+
 export type NoticeDeps = {
   enabled(): Promise<boolean>;
   read(repo: string): Promise<Snapshot>;
