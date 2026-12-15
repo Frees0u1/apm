@@ -182,10 +182,17 @@ export function normalizeDenialShape(req, decision = null) {
     return "shell redirect";
   }
 
+  const shapes = [];
   for (const part of parts) {
-    const shape = normalizeSimple(part);
-    if (shape) return sanitizeDenialText(shape, unrecognized(cap));
+    const shape = normalizeSimple(part) || (part.redirects?.length ? "shell redirect" : null);
+    if (shape && !shapes.includes(shape)) shapes.push(shape);
+    else if (!shape && parts.length > 1) {
+      const unk = unrecognized(cap);
+      if (!shapes.includes(unk)) shapes.push(unk);
+    }
+    if (shapes.length >= 4) break;
   }
+  if (shapes.length) return sanitizeDenialText(shapes.join(" && "), unrecognized(cap));
   if (hasRedirect) return "shell redirect";
   return unrecognized(cap);
 }

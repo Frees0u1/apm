@@ -30,6 +30,9 @@ test("normalizeDenialShape emits closed-allowlist shapes and drops arguments, pa
   assert.equal(normalizeDenialShape({ kind: "edit", path: "/Users/alice/repo/.env" }, { cap: "write" }), "Edit");
   assert.equal(normalizeDenialShape({ kind: "mcp", server: "paseo", tool: "respond_to_permission" }, {}), "mcp paseo/respond_to_permission");
   assert.equal(normalizeDenialShape({ kind: "other", subject: "question: secret?" }, { rule: "report-question" }), "question");
+  assert.equal(normalizeDenialShape({ kind: "command", command: "cd /Users/alice/repo && git push origin main" }, { cap: "push" }), "cd && git push");
+  assert.equal(normalizeDenialShape({ kind: "command", command: "git status && git fetch origin secret-branch" }, { cap: "git" }), "git status && git fetch");
+  assert.equal(normalizeDenialShape({ kind: "command", command: "cd /Users/alice/repo && custom-secret-tool --token=ghp_12345" }, { cap: "network" }), "cd && unrecognized command (network)");
 });
 
 test("normalizeDenialShape normalizes unknown, unparseable, and over-long commands to unrecognized command (<cap>)", () => {
