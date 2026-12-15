@@ -41,6 +41,7 @@ const DEFAULTS = {
   agentPrefix: true,
   branchPrefix: "agent/issue-",
   worktreeDir: ".worktrees",
+  worktreeSeeds: [],
   dependsPattern: "Depends on #(\\d+)",
   issueTypes: [],
   // New requests filed from the board (docs/design.md section 6): start state, issue language, drafting guidance.

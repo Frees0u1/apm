@@ -34,11 +34,12 @@ import { hardOffTick } from "./control.mjs";
 import { preapprovedTools } from "../rules.mjs";
 import { askTimeouts } from "./asktimeout.mjs";
 import { confineWorktree, launchChanged } from "./confine.mjs";
+import { prepareWorktree } from "./seed.mjs";
 import { denialsClause, evidenceText } from "./evidence.mjs";
 import { cancelStaleVerifierLaunch, checkVerifierStartHead, collect, excludeOutbox, heldRun, pendingReviewJobs, routeVerifierReconciliation, startHold, stopRedVerifiers, verifierTimeouts } from "./delivery.mjs";
 import { publish, PUBLISH_SIGNAL_AFTER } from "./publisher.mjs";
 export { publish, PUBLISH_SIGNAL_AFTER };
-import { answeredDecisions } from "./decisions.mjs";
+import { answeredDecisions, openDecisions } from "./decisions.mjs";
 import { mergeStep, retireBinding, trackerSweep } from "./merge.mjs";
 import { recordMergeQueue } from "./merge-queue.mjs";
 import { cleanClosedIssues } from "./cleanup.mjs";
@@ -594,14 +595,7 @@ async function createAgent(engine, run, backend, built) {
     }
   }
   let launch = null; // the create options the session starts with, recorded in the binding
-  const preConfine = (targetDir) => {
-    if (!targetDir) return null;
-    excludeOutbox(targetDir);
-    const confined = confineWorktree(engine.config, run, targetDir);
-    if (confined?.problems?.length) throw new Error(`worktree confinement failed: ${confined.problems.join("; ")}`);
-    if (confined) engineState(engine).events.append({ kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems, ...(confined.replaced ? { replaced: confined.replaced } : {}) }, engine.now());
-    return (launch = confined?.launch ?? null); // the provider's create options, which the backend applies at create
-  };
+  const preConfine = (targetDir) => (launch = prepareWorktree(engine, run, built, targetDir));
   let handle;
   try {
     if (!built.worktree && built.cwd) preConfine(built.cwd);
@@ -822,7 +816,7 @@ async function dispatchTurns(engine, snap, out, extra, open, { skillsDrift = eng
       if (!turnOver(r)) continue;
       b = endTurn(engine.state, b.issue, b.turn.run, r?.result?.status ?? r?.state ?? "missing", now) ?? b;
     }
-    if (b.stall || b.paused || b.wait || !b.inbox.length) continue;
+    if (b.stall || b.paused || b.wait || !b.inbox.length || (b.inbox.every((e) => e.source !== "maintainer") && openDecisions(engineState(engine)).some((d) => d.kind === "ask" && d.target === `issue-${b.issue}`))) continue;
     if (snap && !snap.issues.some((i) => i.number === b.issue)) continue; // closed: stopClosedWork unbinds it
     const prObj = snap ? snap.prs.find((p) => (b.pr && p.number === b.pr) || (prefix && issueFromBranch(prefix, p.headRefName) === b.issue)) ?? null : undefined;
     const head = prObj?.headRefOid ?? null;

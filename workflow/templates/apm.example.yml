@@ -32,6 +32,9 @@ board:
 
 branchPrefix: agent/issue-
 worktreeDir: .worktrees
+# Optional repo-relative directories to clone from the primary checkout into new implementer worktrees with copy-on-write.
+# Each entry is a path string or { path, lockfiles: [...] }; empty by default.
+worktreeSeeds: []
 # How issue bodies declare dependencies; the engine skips issues whose dependencies are still open.
 dependsPattern: 'Depends on #(\d+)'
 # Native GitHub issue types; [] when the repository has none.
