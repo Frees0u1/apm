@@ -190,7 +190,7 @@ const status = (p: Partial<Panel> = {}): EngineStatus =>
   partOf("acme/widgets", "status", { checkout: "/src/widgets", panel: panel(p), error: null }, { checkout: "/src/widgets", running: false, lastTick: NOW, error: null }, NOW) as EngineStatus;
 
 test("panel view: the header's states (running, draining, paused, off, error, overseer-missing), first match wins", () => {
-  assert.deepEqual(engineHeader(status(), NOW), { state: "running", line: "tick 12 s ago · supervisor autopilot · 0 need attention" });
+  assert.deepEqual(engineHeader(status(), NOW), { state: "running", line: "tick 12 s ago · supervisor copilot · 0 need attention" });
   assert.equal(engineHeader({ ...status(), host: { checkout: "/x", running: false, lastTick: null, error: "snapshot: GitHub 502" } }, NOW).state, "error");
   assert.equal(engineHeader(status({ stale: true }), NOW).state, "error");
   const pause = { id: "pause-1", kind: "pause" as const, at: iso(0), by: "alice", drain: true };

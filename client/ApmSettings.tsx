@@ -7,7 +7,7 @@ import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
   changeErrors, CONFIG_GROUPS, configExplain, configGet, configRows, grantRevoke, OVERRIDE_FOR, overrideAdd, overrideUntil, parseValue, profileDiff, profileExport,
-  profileNew, profileSave, profileUse, runtimeRelease, runtimeWhat, showValue, sourceBadge, supervisorMode, untilText, valueAt,
+  profileNew, profileSave, profileUse, panelSupervisorMode, runtimeRelease, runtimeWhat, showValue, sourceBadge, supervisorMode, untilText, valueAt,
   type ConfigRow, type ConfigView, type OverrideFor, type RuntimeEntry, type Source,
 } from "../shared/contracts";
 import { AnchoredMenu, Banner, Btn, IconButton, InlineError, MONO, msg, PickRow, SettingGroup, SettingInput, SettingRow, Sheet, Skeleton, Switch, useUi } from "./kit";
@@ -111,25 +111,28 @@ function Supervisor({ repo, toast }: { repo: string; toast: ToastApi }) {
   const status = useEngineStatus(repo);
   const { c } = useUi();
   const set = useRpc(supervisorMode);
-  const [pending, setPending] = useState<"idle" | "copilot" | "autopilot" | null>(null);
-  const live = status.data?.panel?.supervisorMode ?? null;
-  const mode = pending ?? live ?? "copilot";
+  const [busy, setBusy] = useState(false);
+  const [optimistic, setOptimistic] = useState<"idle" | "copilot" | "autopilot" | null>(null);
+  const live = panelSupervisorMode(status.data?.panel);
+  const mode = optimistic && optimistic !== live ? optimistic : live;
   const choose = async (next: "idle" | "copilot" | "autopilot") => {
     if (next === mode) return;
-    setPending(next);
+    setBusy(true);
+    setOptimistic(next);
     try {
       await set({ repo, mode: next });
       toast.show(`Supervisor: ${next} · in force now`, { variant: "success" });
     } catch (e) {
+      setOptimistic(null);
       toast.show(msg(e), { variant: "error" });
     } finally {
-      setPending(null);
+      setBusy(false);
     }
   };
   return (
     <SettingGroup title="Supervisor">
       <SettingRow label="Mode" note={<Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{SUPERVISOR_MODE_INFO[mode].text}</Text>}>
-        <SupervisorModeSwitch mode={mode} disabled={pending !== null} onSelect={(m) => void choose(m)} />
+        <SupervisorModeSwitch mode={mode} disabled={busy} onSelect={(m) => void choose(m)} />
       </SettingRow>
     </SettingGroup>
   );

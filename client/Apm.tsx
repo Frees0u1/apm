@@ -8,7 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Animated, Pressable, Text, View } from "react-native";
 import {
   ago, apmView, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, needsAttention,
-  MERGE_STAGE, queueOrder, mergeMeta, mergeStepText, mergeTitle, shortSha, overseerStart, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, supervisorMode, whoami,
+  MERGE_STAGE, queueOrder, mergeMeta, mergeStepText, mergeTitle, shortSha, overseerStart, panelSupervisorMode, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, supervisorMode, whoami,
   eventText, type RunDetail,
   runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type ProviderBlock, type QueuedJob, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
@@ -383,7 +383,7 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
   if (h.state === "overseer-missing") actions.push(<Btn key="start" kind="accent" label="Start supervisor" a11y="Start the supervisor agent" disabled={!!busy} onPress={() => void p.a.act("start", () => start({ repo: p.repo }))} />);
   if (h.state === "unset") actions.push(<Btn key="setup" kind="secondary" label="Set up" a11y="How to set up APM here" onPress={() => setSetup(true)} />);
   if (agentId && p.openAgent && h.state !== "overseer-missing") actions.push(<Btn key="open" kind="quiet" label="Open supervisor" a11y="Open the supervisor's conversation" onPress={() => p.openAgent!(agentId)} />);
-  const curMode = p.data.panel?.supervisorMode ?? (p.data.panel?.overseerMode === "off" ? "idle" : p.data.panel?.overseerMode === "recommend" ? "copilot" : "autopilot");
+  const curMode = panelSupervisorMode(p.data.panel);
   const host =p.data.panel?.health?.host;
   const rl = p.data.panel?.health?.rateLimit;
   const rlBackoff = p.data.panel?.health?.rateLimitBackoff;

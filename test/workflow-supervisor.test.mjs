@@ -11,6 +11,8 @@ import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import { briefSupervisor, supervisorBrief } from "../workflow/lib/engine/overseer.mjs";
 import {
+  buildSupervisorPanel,
+  commitSupervisorDelivery,
   evaluateSupervisor,
   markEventsDelivered,
   permissionFact,
@@ -19,6 +21,7 @@ import {
   recoverableStaleTarget,
   selectSupervisorEvents,
 } from "../workflow/lib/engine/supervisor.mjs";
+import { runSupervisorCli } from "../workflow/lib/supervisor-cli.mjs";
 import { readMode, setMode, supervisorModeOf } from "../workflow/lib/supervisor-mode.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { createRun } from "../workflow/lib/engine/runs.mjs";
@@ -187,4 +190,55 @@ test("supervisor proof, lease retries, escalation, retirement, and stale-target 
   const ev2 = evaluateSupervisor(engine, { panel: panelCase, snap: snapCase, mode: "autopilot", now: now + 1000, enqueueJob: (j) => queued.push(j) });
   assert.deepEqual(ev2.queuedReverify, [], "deduplicated per pr + head");
   assert.ok(readEvents(dir).some((e) => e.kind === "supervisor.reverify" && e.pr === 8));
+});
+
+test("supervisor review regressions: CLI refuses agent mode escalation, status reads config, undelivered quota survives, bound permissions included", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-sup-reg-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  // 1. Agent session (PASEO_AGENT_ID) cannot switch mode via CLI.
+  let failed = null;
+  const out = [];
+  runSupervisorCli({
+    sub: "mode", rest: ["autopilot"], root: dir, dir, paseoAgentId: "agent-123",
+    flag: () => false, option: (_k, d) => d, fail: (m) => { failed = m; },
+    ctx: () => ({ config: { ...base, supervisor: { mode: "copilot" } } }),
+    print: (s) => out.push(s), errPrint: () => {},
+  });
+  assert.match(failed, /agent session cannot change supervisor mode/);
+  assert.equal(readMode(dir), null);
+
+  // 2. `supervisor status` reads configured mode when no runtime switch exists.
+  out.length = 0;
+  runSupervisorCli({
+    sub: "status", rest: [], root: dir, dir, paseoAgentId: null,
+    flag: () => false, option: (_k, d) => d, fail: (m) => { throw new Error(m); },
+    ctx: () => ({ config: { ...base, supervisor: { mode: "autopilot" } } }),
+    print: (s) => out.push(s), errPrint: () => {},
+  });
+  assert.match(out[0], /mode: autopilot/);
+
+  // 3. Undelivered quota pause event survives across ticks until commitSupervisorDelivery runs.
+  const now = T0;
+  const provider = { name: "p1", quota: { windows: [{ name: "Session", usedPercent: 99, resetsAt: new Date(now + 1_200_000).toISOString() }] }, status: { available: false, kind: "threshold", pausePercent: 98 } };
+  const qPanel = { providers: [provider], paused: [], permissions: [], decisions: [], stalls: [], toApprove: [], queued: [], runs: [] };
+  const engine = { dir, config: { ...base, root: dir }, repo: "acme/widgets", now: () => now };
+  const first = evaluateSupervisor(engine, { panel: qPanel, snap: { issues: [], prs: [] }, mode: "autopilot", now });
+  assert.equal(first.fresh.filter((x) => x.kind === "quota").length, 1);
+  // Agent was busy/out-of-quota -> commitSupervisorDelivery not called -> next tick must STILL see the quota event!
+  const second = evaluateSupervisor(engine, { panel: qPanel, snap: { issues: [], prs: [] }, mode: "autopilot", now: now + 30_000 });
+  assert.equal(second.fresh.filter((x) => x.kind === "quota").length, 1, "undelivered quota event is not lost");
+  commitSupervisorDelivery(engine, second.state, second.fresh, now + 30_000);
+  const third = evaluateSupervisor(engine, { panel: qPanel, snap: { issues: [], prs: [] }, mode: "autopilot", now: now + 60_000 });
+  assert.equal(third.fresh.filter((x) => x.kind === "quota").length, 0, "committed quota event is not repeated");
+
+  // 4. buildSupervisorPanel includes pending permissions from bound implementer sessions.
+  const st = filesState(dir);
+  st.bindings.set(42, {
+    v: 1, issue: 42, pr: 99, agent: { kind: "paseo", agentId: "bound-a1" },
+    permissions: { "perm-bound-1": "pending" },
+    asks: { "perm-bound-1": { at: new Date(now - 10_000).toISOString(), subject: "git push" } },
+  });
+  const built = buildSupervisorPanel(engine, { issues: [], prs: [] }, now);
+  assert.ok(built.permissions.some((p) => p.request === "perm-bound-1" && p.ref?.issue === 42 && p.ref?.pr === 99));
 });

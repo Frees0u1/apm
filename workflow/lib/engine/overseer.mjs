@@ -295,7 +295,7 @@ export async function briefOverseer(engine, { snap = null, panel = null, enqueue
     ? evaluateSupervisor(engine, { panel: panel ?? buildSupervisorPanel(engine, snap, now), snap, mode: supMode, now, enqueueJob })
     : null;
   const supFresh = supEval
-    ? supEval.fresh.filter((x) => !(x.kind === "review" && supEval.queuedReverify.includes(x.fact?.pr)))
+    ? supEval.fresh.filter((x) => x.kind !== "decision" && !(x.kind === "review" && supEval.queuedReverify.includes(x.fact?.pr)))
     : [];
   const supEventLines = supEval ? formatEventLines(supFresh, supEval.state.items) : [];
   if (!open.length && !watchDue && !supFresh.length) return null;

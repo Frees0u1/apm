@@ -267,12 +267,14 @@ export const untilText = (u: RuntimeEntry["until"], now: number) => (u == null ?
 
 export const SUPERVISOR_MODES = ["idle", "copilot", "autopilot"] as const;
 export type SupervisorMode = (typeof SUPERVISOR_MODES)[number];
+export const panelSupervisorMode = (p?: { supervisorMode?: SupervisorMode; overseerMode?: "on" | "recommend" | "off" } | null): SupervisorMode =>
+  p?.supervisorMode ?? (p?.overseerMode === "off" ? "idle" : p?.overseerMode === "on" ? "autopilot" : "copilot");
 
 // The header's state and its detail line; the first rule that matches wins.
 export function engineHeader(s: EngineStatus, now: number): { state: EngineState; line: string } {
   const p = s.panel;
   const tick = p?.health?.lastTick ? `tick ${ago(p.health.lastTick, now)}` : null;
-  const mode = p?.supervisorMode ?? (p?.overseerMode === "off" ? "idle" : p?.overseerMode === "recommend" ? "copilot" : "autopilot");
+  const mode = panelSupervisorMode(p);
   const overseer = mode === "idle" ? "supervisor idle" : p?.overseer ? (p.overseer.online ? `supervisor ${mode}` : `supervisor seen ${ago(p.overseer.seen, now)}`) : "no supervisor";
   if (!s.host?.checkout && !p?.health) return { state: "unset", line: s.error ?? "no APM engine for this repository on this host" };
   const failed = s.host?.error || p?.health?.error || s.error;

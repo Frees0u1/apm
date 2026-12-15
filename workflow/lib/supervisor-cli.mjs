@@ -5,20 +5,25 @@ import * as supervisorMode from "./supervisor-mode.mjs";
 import { checkpoint, overseerStart } from "./engine/session.mjs";
 import { readNarrative, readWatch, writeNarrative } from "./engine/watch.mjs";
 
+function readConfigSafe(ctx) {
+  try {
+    return ctx().config;
+  } catch (e) {
+    ignore("no config: the mode reads from the runtime switch, else copilot", e);
+    return null;
+  }
+}
+
 export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print, errPrint }) {
   if (sub === "mode") {
     const want = rest[0] ?? null;
+    if (want && paseoAgentId) return fail("an agent session cannot change supervisor mode; only the maintainer can");
     try {
       if (want) supervisorMode.setMode(dir, want, { by: option("--by", process.env.USER || null) });
     } catch (e) {
       return fail(e.message);
     }
-    let config = null;
-    try {
-      config = ctx().config;
-    } catch (e) {
-      ignore("no config: the mode reads from the runtime switch, else copilot", e);
-    }
+    const config = readConfigSafe(ctx);
     const record = supervisorMode.readMode(dir);
     const mode = supervisorMode.supervisorModeOf(config, dir);
     if (flag("--json")) return print(JSON.stringify({ mode, source: record ? "runtime" : "config", ...(record ? { by: record.by, at: record.at } : {}) }));
@@ -62,7 +67,7 @@ export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, flag, opt
   if (sub === "status" || !sub) {
     const lock = overseer.activeOverseer(dir);
     const agent = overseer.readOverseer(dir)?.agent;
-    const mode = supervisorMode.supervisorModeOf(null, dir);
+    const mode = supervisorMode.supervisorModeOf(readConfigSafe(ctx), dir);
     return print(`${lock ? overseer.describe(lock) : "no supervisor session online"}${agent ? `; the engine's supervisor agent is ${agent.agentId}` : ""}; mode: ${mode}`);
   }
   if (sub === "say") {

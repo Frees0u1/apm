@@ -20,7 +20,9 @@ import { awaitsMaintainer } from "../status.mjs";
 import { verifiedFor } from "../verdict.mjs";
 import { capacityFor } from "./admit.mjs";
 import { openDecisions } from "./decisions.mjs";
+import { listBindings } from "./implementers.mjs";
 import { readMergeQueue } from "./merge-queue.mjs";
+import { bindingRunId } from "./permissions.mjs";
 import { quotaCheck, quotaSettingsFor, readUsage, usageFor } from "./quota.mjs";
 import { ACTIVE_STATES, activeByRole, listRuns } from "./runs.mjs";
 import { ciState } from "./snapshot.mjs";
@@ -285,11 +287,22 @@ export function buildSupervisorPanel(engine, snap, now = engine.now()) {
     return { name, quota: q, status };
   });
   const permissions = [];
+  const seenPerm = new Set();
   for (const r of runs) {
     if (!ACTIVE_STATES.includes(r.state)) continue;
     for (const [request, state] of Object.entries(r.permissions || {})) {
       if (state !== "pending") continue;
+      if (r.backend?.agentId) seenPerm.add(`${r.backend.agentId}:${request}`);
       permissions.push({ run: r.run, request, ref: r.ref ?? null, at: r.asks?.[request]?.at ?? r.times?.updated ?? new Date(now).toISOString() });
+    }
+  }
+  for (const b of listBindings(st)) {
+    if (!b?.agent?.agentId) continue;
+    const run = bindingRunId(b);
+    for (const [request, state] of Object.entries(b.permissions || {})) {
+      if (state !== "pending" || seenPerm.has(`${b.agent.agentId}:${request}`)) continue;
+      seenPerm.add(`${b.agent.agentId}:${request}`);
+      permissions.push({ run, request, ref: { issue: b.issue, pr: b.pr ?? null }, at: b.asks?.[request]?.at ?? b.orphanLive?.at ?? new Date(now).toISOString() });
     }
   }
   const mqEntries = new Map([...(mergeQueue?.prs || []), ...(mergeQueue?.holds || [])].map((e) => [e.pr, e]));
@@ -375,9 +388,12 @@ export function evaluateSupervisor(engine, { panel, snap, mode, now = engine.now
     if (!activeReviewKeys.has(k)) delete reverified[k];
   }
 
-  const nextState = { quota, idleSince, items, seen, reverified };
-  doc.set(nextState);
-  return { state: nextState, fresh, escalated, queuedReverify };
+  // Keep `old.quota` on disk until `commitSupervisorDelivery` succeeds when a fresh quota transition is pending, so a
+  // busy or quota-paused supervisor agent never loses the transition before it is delivered.
+  const hasFreshQuota = fresh.some((x) => x.kind === "quota");
+  const persisted = { quota: hasFreshQuota ? (old.quota ?? { mode: "active", until: 0 }) : quota, idleSince, items, seen, reverified };
+  doc.set(persisted);
+  return { state: { ...persisted, pendingQuota: quota }, fresh, escalated, queuedReverify };
 }
 
 // Records that `fresh` events were delivered to the supervisor agent.
@@ -385,7 +401,8 @@ export function commitSupervisorDelivery(engine, state, fresh, now = engine.now(
   const items = structuredClone(state.items ?? {});
   markEventsDelivered(items, fresh, now);
   const seen = [...(state.seen ?? []), ...fresh.filter((x) => !items[x.key]).map((x) => x.key)];
-  const next = { ...state, items, seen };
+  const { pendingQuota, ...rest } = state;
+  const next = { ...rest, quota: pendingQuota ?? rest.quota, items, seen };
   engineState(engine).doc("supervisor").set(next);
   return next;
 }
