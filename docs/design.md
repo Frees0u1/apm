@@ -382,12 +382,21 @@ During a move, that card's Move control is disabled, so a second move cannot rac
 
 Frames: `reviews-wide-light.png`, `reviews-wide-dark.png`, `reviews-compact-dark.png`, `reviews-revise-compact-light.png` (`&col=revise`).
 
-The columns are fixed: **To review / Revise / Working / Pending merge** (issues #27 and #64; `server/logic.ts` `prColumn`):
+The columns are fixed: **To review / Revise / Working / Pending merge** (`shared/review-placement.mjs` `placePrReview`, used by `server/logic.ts`, `client/format.ts`, `workflow/lib/engine/panel.mjs`, and `workflow/lib/status.mjs`):
 
-- **To review**: what waits on me. A code review is an open PR labeled `PendingReview`, or an open PR with no state label (a repository outside the workflow). A design review is a draft labeled `PendingDesign` or `PendingReview`. A PR I requested changes on is not kept apart: once it waits on review again, it is here. With a state label, the label says so; without one, new commits since my review do. A repository whose state labels have no `PendingReview` is placed as if its PRs had no state label. A PR still labeled `Working` whose verdict label is `Verdict:Pass` is here too, unless my change request is on the head.
-- **Revise**: a PR that waits on review or on a revision (labeled `PendingReview` or `Working`, or with no state label) whose verdict label is `Verdict:Fail`. The verifier failed its head, so the agent revises it. Only Summary is offered.
-- **Working**: every other open PR, i.e. an agent or the author is still on it. That includes a PR labeled `Working` with no verdict label: no verifier has passed its current head yet.
-- **Pending merge**: approved at the head commit (my Approve review, or my approve comment on my own PR) and not merged. This wins over any verdict. Drafts never are, and neither is a blocked PR: one labeled `Blocked`, or one that links an issue in the blocked state (read with one `gh issue list --label` per repository), waits on a maintainer decision and shows in Working in the Blocked color (red family, the whole card) with a **Waiting on maintainer** stage chip, its Blocked pill and the "Needed" preview of the issue's newest blocker comment (2 lines, 13/400, `foreground`; "No reason given" in muted when there is none). Closed PRs are not shown.
+| Priority | Condition (keyed by repo, PR, and `headSha`) | Section | Column |
+|---|---|---|---|
+| 1 | Head-SHA staleness guard: `mergeQueue` entries apply only when `entry.head === headSha` (and `stage !== "unknown"`) | — | — |
+| 2 | Draft PR awaiting design acceptance (`PendingDesign` / `PendingReview` / `design-review` phase); other drafts | **To review** / **Agents revising** | `review` / `working` |
+| 3 | Blocked PR or blocked linked issue | **Agents revising** | `working` |
+| 4 | Managed non-manual PR with active/queued implementer or reviewer run, binding turn/inbox, open reviewer gate, red CI, merge conflict, or `Verdict:Fail` (wins over `PendingReview` and over a current approval) | **Agents revising** | `revise` |
+| 5 | Active/queued verifier or `noVerdict` (when current head is not `Verdict:Pass`) | **Agents revising** | `working` |
+| 6 | Accepted in `mergeQueue.prs` for current head (`merging`, `syncing` including pending CI after sync, `next`, `backing-off`, queue-eligible `held`); `holds`-only records never establish membership | **Merging** | `merge` |
+| 7 | Fallback without engine queue/hold data: approved on current head with non-failing checks/verdict and non-pending CI | **Merging** | `merge` |
+| 8 | Managed PR with pending CI or missing verdict outside the merge queue | **Agents revising** | `working` |
+| 9 | Green checks, no conflict, passing verdict (or verdicts off), no active/queued work (`Manual` and standalone PRs preserve their review paths) | **To review** | `review` |
+
+- **Needs you** stays an independent inbox (`inboxItems` / `reviewBadge`): real decisions, permission requests, and `needsYou: true` holds count even when the PR also has a list row; red CI, routine verification, automatic rework, and a Pass awaiting approval add zero cards or badge count.
 
 The verdict is the PR's `Verdict:Pass` or `Verdict:Fail` label (both at once count as fail). The workflow sets it from the verifier's trusted report and keeps it to the head commit the report names, clearing it when the head moves (`workflow/lib/verdict.mjs`), so the board reads labels only and makes no extra request. Drafts, `Blocked` and an accepted design (`PendingDesign` on a ready PR) are not moved by a verdict.
 
