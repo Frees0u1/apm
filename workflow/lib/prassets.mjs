@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { assertPublicText } from "../../server/github-privacy.mjs";
 
 const git = (cwd, args) => spawnSync("git", args, { cwd, encoding: "utf8" });
 
@@ -17,7 +18,12 @@ export function pushPrAssets({ cwd, pr, files, agent = "apm", attempts = 3, log 
   if (!Number.isInteger(pr) || pr < 1) throw new Error("pr-assets push <pr> <file...>: <pr> is a PR number");
   if (!files.length) throw new Error("pr-assets push <pr> <file...>: name at least one file");
   const sources = files.map((f) => path.resolve(cwd, f));
-  for (const f of sources) if (!fs.statSync(f, { throwIfNoEntry: false })?.isFile()) throw new Error(`not a file: ${f}`);
+  for (const f of sources) {
+    if (!fs.statSync(f, { throwIfNoEntry: false })?.isFile()) throw new Error("pr-assets: an input is not a file");
+    // Scan readable metadata as a last guard. This cannot inspect rendered pixels.
+    assertPublicText(fs.readFileSync(f).toString("latin1"));
+    assertPublicText(path.basename(f));
+  }
   const origin = git(cwd, ["remote", "get-url", "origin"]);
   if (origin.status !== 0) throw new Error("this checkout has no `origin` remote");
   const url = origin.stdout.trim();
