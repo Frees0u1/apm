@@ -30,6 +30,9 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
   const [confirmDrop, setConfirmDrop] = useState<string | null>(null);
   const [noteFor, setNoteFor] = useState<{ key: string; option: string } | null>(null);
   const [note, setNote] = useState("");
+  const [qSel, setQSel] = useState<Record<string, Record<string, string[]>>>({});
+  const [qText, setQText] = useState<Record<string, Record<string, string>>>({});
+  const [qReset, setQReset] = useState<Record<string, Record<string, number>>>({});
   const now = useNow(1000);
   const multi = p.sources.length > 1;
   const items: NeedsCard[] = p.sources.flatMap((src) => (src.inbox ? inboxItems(src.inbox) : []).map((it) => ({ src, it })));
@@ -49,6 +52,109 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
     if (it.kind === "permission") {
       const q = it.ask;
       const who = `${refText(q.ref, q.role)} ${q.role}`;
+      if (q.kind === "question" || q.rule === "question" || Boolean(q.question?.questions?.length)) {
+        const questions = q.question?.questions?.length
+          ? q.question.questions
+          : [{ question: q.subject || "Question", header: null, options: [], multiSelect: false, allowFreeText: true }];
+        const sel = qSel[key] ?? {};
+        const txt = qText[key] ?? {};
+        const resets = qReset[key] ?? {};
+        const answerFor = (prompt: string, multiSelect: boolean) => {
+          const picked = sel[prompt] ?? [];
+          const custom = (txt[prompt] ?? "").trim();
+          if (multiSelect) return [...picked, ...(custom ? [custom] : [])].join(", ");
+          return custom || picked[0] || "";
+        };
+        const built: Record<string, string> = {};
+        let ready = true;
+        for (const item of questions) {
+          const val = answerFor(item.question, item.multiSelect);
+          if (!val) ready = false;
+          else built[item.question] = val;
+        }
+        const toggleOption = (prompt: string, label: string, multiSelect: boolean) => {
+          setQSel((prev) => {
+            const cur = prev[key] ?? {};
+            const list = cur[prompt] ?? [];
+            const next = multiSelect
+              ? (list.includes(label) ? list.filter((x) => x !== label) : [...list, label])
+              : [label];
+            return { ...prev, [key]: { ...cur, [prompt]: next } };
+          });
+          if (!multiSelect) {
+            setQText((prev) => ({ ...prev, [key]: { ...(prev[key] ?? {}), [prompt]: "" } }));
+            setQReset((prev) => ({ ...prev, [key]: { ...(prev[key] ?? {}), [prompt]: ((prev[key]?.[prompt] ?? 0) + 1) } }));
+          }
+        };
+        const setCustom = (prompt: string, value: string, multiSelect: boolean) => {
+          setQText((prev) => ({ ...prev, [key]: { ...(prev[key] ?? {}), [prompt]: value } }));
+          if (!multiSelect && value.trim()) {
+            setQSel((prev) => ({ ...prev, [key]: { ...(prev[key] ?? {}), [prompt]: [] } }));
+          }
+        };
+        return (
+          <Row key={key} first={i === 0} icon="CircleHelp" iconColor={c.accent}
+            title={strong(`${who} asks`)}
+            meta={tagged([q.provider, q.model, q.at ? `waiting ${ago(q.at, now).replace(" ago", "")}` : null].filter(Boolean).join(" · "))}>
+            <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
+              {q.deliveryError ? (
+                <InlineError text={`Delivery failed (${ago(q.deliveryError.at, now)}): ${q.deliveryError.message}. Retry below.`} />
+              ) : null}
+              {questions.map((item) => {
+                const picked = sel[item.question] ?? [];
+                const custom = txt[item.question] ?? "";
+                return (
+                  <View key={item.question} style={{ gap: space[1] }}>
+                    {item.header ? <Meta text={item.header} /> : null}
+                    <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{item.question}</Text>
+                    {item.options.length ? (
+                      <View style={{ gap: space[1] }}>
+                        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
+                          {item.options.map((opt) => {
+                            const active = picked.includes(opt.label);
+                            return (
+                              <Btn key={opt.label} kind={active ? "accent" : "secondary"} label={item.multiSelect ? `${active ? "✓ " : ""}${opt.label}` : opt.label}
+                                a11y={`${item.multiSelect ? "Toggle" : "Select"} ${opt.label} for ${item.question}`} disabled={!!busy}
+                                onPress={() => toggleOption(item.question, opt.label, item.multiSelect)} />
+                            );
+                          })}
+                        </View>
+                        {item.options.some((o) => o.description) ? (
+                          <View style={{ gap: 2 }}>
+                            {item.options.filter((o) => o.description).map((o) => (
+                              <Meta key={o.label} text={`${o.label}: ${o.description}`} />
+                            ))}
+                          </View>
+                        ) : null}
+                      </View>
+                    ) : null}
+                    {item.allowFreeText !== false ? (
+                      <TextInput
+                        key={`${key}:${item.question}:${resets[item.question] ?? 0}`}
+                        defaultValue={custom}
+                        onChangeText={(v: string) => setCustom(item.question, v, item.multiSelect)}
+                        accessibilityLabel={`Custom answer for ${item.question}`}
+                        placeholder={item.multiSelect ? "Add a custom answer (optional)" : "Or type a custom answer"}
+                        style={{ paddingHorizontal: 10, paddingVertical: 8, borderRadius: 6, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? 16 : 14 }}
+                      />
+                    ) : null}
+                  </View>
+                );
+              })}
+            </View>
+            {actions(<>
+              <Btn kind="accent" label={q.deliveryError ? "Retry sending answer" : "Send answer"} a11y={`Send answer for ${who}`} disabled={!!busy || !ready}
+                onPress={() => void a.act(key, () => respond({ repo, run: q.run, request: q.request, answer: "answer", answers: built }), "Answer sent").then((ok) => {
+                  if (ok) {
+                    setQSel((prev) => { const next = { ...prev }; delete next[key]; return next; });
+                    setQText((prev) => { const next = { ...prev }; delete next[key]; return next; });
+                  }
+                })} />
+              {q.agentId && p.openAgent ? <Btn kind="quiet" label="Open chat" a11y={`Open chat for ${who}`} onPress={() => p.openAgent!(q.agentId!)} /> : null}
+            </>)}
+          </Row>
+        );
+      }
       const always = confirm === key;
       return (
         <Row key={key} first={i === 0} icon="ShieldQuestion" iconColor={c.statusDanger}

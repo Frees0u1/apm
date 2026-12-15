@@ -187,7 +187,16 @@ export const profileExport = defineRpc({ name: "apm.profile.export", input: repo
 // Writes: each checks the repository is selected in board settings, validates with the shared schema, and is recorded
 // in the event log with the maintainer's gh login.
 export const decideRpc = defineRpc({ name: "apm.decide", input: repoIn.extend({ id: z.string(), option: z.string(), note: z.string().optional() }), output: ok });
-export const permissionRespond = defineRpc({ name: "apm.permission.respond", input: repoIn.extend({ run: z.string(), request: z.string(), answer: z.enum(["deny", "once", "always"]) }), output: ok });
+export const permissionRespond = defineRpc({
+  name: "apm.permission.respond",
+  input: repoIn.extend({
+    run: z.string(),
+    request: z.string(),
+    answer: z.enum(["deny", "once", "always", "answer"]),
+    answers: z.record(z.string(), z.string()).optional(),
+  }),
+  output: ok,
+});
 export const runRetry = defineRpc({ name: "apm.run.retry", input: repoIn.extend({ run: z.string() }), output: ok });
 export const runCancel = defineRpc({ name: "apm.run.cancel", input: repoIn.extend({ run: z.string() }), output: ok });
 export const runHandoff = defineRpc({ name: "apm.run.handoff", input: repoIn.extend({ run: z.string(), to: z.string().optional() }), output: ok });

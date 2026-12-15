@@ -148,7 +148,26 @@ const providers = [{ name: "claude", allowed: true, running: [], pause: null, qu
 const inbox = inboxSchema.parse(scenario === "quiet" ? {
   repo: REPO, permissions: [], error: null, decisions: [], noVerdict: [], toApprove: [], mergeQueue: null,
 } : {
-  repo: REPO, permissions: [], error: null,
+  repo: REPO,
+  permissions: [{
+    run: "r1", request: "q-690", role: "implementer", provider: "claude", model: "claude-sonnet",
+    ref: { issue: 690, pr: null }, agentId: "a1", subject: "AskUserQuestion", rule: "question", pattern: null, at: ago(4 * minute),
+    kind: "question",
+    question: {
+      questions: [{
+        header: "Approach",
+        question: "Which rollout path should we take for #690?",
+        multiSelect: false,
+        allowFreeText: true,
+        options: [
+          { label: "Patch in place", description: "Update the existing handler directly" },
+          { label: "Add migration", description: "Backfill old records on startup" },
+        ],
+      }],
+      input: { questions: [] },
+    },
+  }],
+  error: null,
   decisions: [{
     id: "d-7", kind: "ask", title: "Rename legacy export in shared helpers", question: "The plan says to rename the export, but two callers outside the repo import it. Rename anyway or keep an alias?",
     facts: null, ref: { issue: 72, pr: 51 }, run: "r1", agentId: "a1", at: ago(6 * minute), maintainerOnly: true, context: { role: "implementer" },

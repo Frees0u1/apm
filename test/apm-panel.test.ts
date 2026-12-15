@@ -648,3 +648,38 @@ test("runtimeEntrySchema and runtimeWhat support unattended-allow, and ZodError 
   ctl.abort();
   assert.match(pushed[0].error ?? "", /^Invalid data \(/);
 });
+
+test("native question asks parse in askSchema (and pre-upgrade asks stay compatible), and apm.permission forwards --answers", async () => {
+  const qAsk = {
+    run: "r1", request: "q-690", role: "implementer", provider: "claude", model: "claude-sonnet",
+    ref: { issue: 690, pr: null }, agentId: "a1", subject: "AskUserQuestion", rule: "question", pattern: null, at: iso(0),
+    kind: "question" as const,
+    question: {
+      questions: [{
+        question: "Which rollout path?", header: "Approach",
+        options: [{ label: "Patch", description: "Direct fix" }, { label: "Migrate", description: "Backfill" }],
+        multiSelect: false, allowFreeText: true,
+      }],
+      input: { questions: [] },
+    },
+    deliveryError: { message: "socket closed", at: iso(0) },
+  };
+  const legacyAsk = {
+    run: "r2", request: "q-old", role: "implementer", provider: "claude", model: null,
+    ref: { issue: 690, pr: null }, agentId: "a1", subject: "npm view x", rule: "unclassified", pattern: "npm view *", at: iso(0),
+  };
+  const parsed = panelSchema.parse(panel({ permissions: [qAsk, legacyAsk] }));
+  assert.equal(parsed.permissions[0].kind, "question");
+  assert.equal(parsed.permissions[0].question?.questions[0].options.length, 2);
+  assert.equal(parsed.permissions[0].deliveryError?.message, "socket closed");
+  assert.equal(parsed.permissions[1].kind, undefined);
+
+  const f = fakes();
+  const apm = createApm(f.deps);
+  await apm.permission("acme/widgets", "r1", "q-690", "answer", { "Which rollout path?": "Migrate" });
+  await apm.permission("acme/widgets", "r2", "q-old", "once");
+  assert.deepEqual(f.calls.map((c) => c.args), [
+    ["engine", "permission", "r1", "q-690", "answer", "--answers", JSON.stringify({ "Which rollout path?": "Migrate" }), "--by", "alice"],
+    ["engine", "permission", "r2", "q-old", "once", "--by", "alice"],
+  ]);
+});
