@@ -6,6 +6,8 @@
 //   pending  anything else: left for the maintainer to allow once or always
 // The engine's hook (engine/permissions.mjs) applies it; nothing here reads files or talks to Paseo.
 import path from "node:path";
+import { awkRead as awkReadOf } from "./broker-awk.mjs";
+import { figmaUpload } from "./broker-figma.mjs";
 import { npmRunScript } from "./broker-npm.mjs";
 import { bypassesGithubPrivacyWrapper } from "./broker-privacy.mjs";
 import { grantCovers } from "./config/store.mjs";
@@ -182,7 +184,9 @@ const readable = (p, ctx, { readOnly = true } = {}) => {
     if (!ctx.home || !(p === "~" || p.startsWith("~/"))) return false;
     p = path.join(ctx.home, p.slice(1));
   }
-  const file = path.resolve(ctx.worktree || ctx.repo || ctx.state, p);
+  const base = "cwd" in ctx ? ctx.cwd : (ctx.worktree || ctx.repo || ctx.state);
+  if (!path.isAbsolute(p) && !base) return false;
+  const file = path.isAbsolute(p) ? path.resolve(p) : path.resolve(base, p);
   return dirs.some((d) => inside(file, d)) || (readOnly && readableIn(file, raw, ctx));
 };
 // The `permissions.readable` entry that makes `p` readable, or null (for `permissions explain`).
@@ -575,18 +579,7 @@ function testRead(words, ctx) {
 // `close`, `fflush`, `ENVIRON`) is not a read, and neither is -f, -v or any other option. Every file word must be readable.
 // `ARGV`/`ARGC` (`BEGIN{ARGV[1]="/etc/hosts"}` makes awk read a file no word names), gawk's `SYMTAB`/`PROCINFO` (reach
 // ENVIRON and ARGV through a built string) and `@` (indirect calls, `@include`) are out for the same reason.
-const AWK_UNSAFE = /\bsystem\b|\bgetline\b|>|\||\bclose\b|\bfflush\b|\bENVIRON\b|\bARGV\b|\bARGC\b|\bSYMTAB\b|\bPROCINFO\b|@/;
-function awkRead(words, literal, ctx) {
-  if (!/^(?:awk|gawk|mawk)$/.test(words[0] ?? "") || !literal) return false;
-  let i = 1;
-  if (words[i] === "-F") i += 2;
-  else if (/^-F./.test(words[i] ?? "")) i += 1;
-  const program = words[i];
-  // A quoted word that starts with `-` is still an option (`awk '-f' x.awk`, `gawk '--exec=x'`, `'--load=x.so'`): refused.
-  if (program == null || !literal[i] || program.startsWith("-") || AWK_UNSAFE.test(program)) return false;
-  const files = words.slice(i + 1);
-  return files.every((f) => !f.startsWith("-") && readable(f, ctx));
-}
+const awkRead = (words, literal, ctx) => awkReadOf(words, literal, (f) => readable(f, ctx));
 
 function classifyWords(cmd, ctx, words = null, literal = null) {
   const apm = apmFlowCommand(cmd);
@@ -738,8 +731,9 @@ const GLOBAL_FLAG = /^(?:-g|--global|--system)$/;
 // that could match it (`.gi?`).
 const inTree = (w, ctx) => {
   if (w === "/dev/null") return true;
-  if (!ctx.worktree || w.includes("~") || expands(w) || dotGlob(w)) return false;
-  const file = path.resolve(ctx.worktree, w);
+  const base = "cwd" in ctx ? ctx.cwd : ctx.worktree;
+  if (!ctx.worktree || !base || w.includes("~") || expands(w) || dotGlob(w)) return false;
+  const file = path.resolve(base, w);
   return inside(file, ctx.worktree) && !inGitDir(file, ctx);
 };
 // Whether a simple command names something the broker cannot place inside the run's worktree, so that unattended-allow
@@ -773,56 +767,6 @@ function escapes(part, ctx) {
   return values.some((w) => (w.includes("/") || w.startsWith(".") || w.startsWith("~") || expands(w)) && !inTree(w, ctx));
 }
 
-// The Figma MCP's code import returns a one-time presigned form, and the bundle goes to it with `curl`. The one command
-// the rule `figma-upload` approves: a single `curl -X POST https://blobs.figma.com/…` whose every word is accounted for
-// (allowed flags, `--form-string` literals, one `-F` checksum field holding `$(openssl dgst -sha256 -binary <F> | openssl
-// base64 -A)`, and one `-F file=@<F>`), where <F> is the same file in both places and lies in <worktree>/.apm/tmp.
-const FIGMA_FLAGS = /^(?:--fail-with-body|--retry-connrefused|-s|-S|-sS|-Ss|--silent|--show-error)$/;
-const FIGMA_CHECKSUM = /^openssl dgst -sha256 -binary (?:"([^"$`\\]+)"|'([^']+)'|([^\s"'$`\\|;&<>*?[\]{}~()!]+)) \| openssl base64 -A$/;
-const FIGMA_FILE = /^file=@(?:"([^"]+)"|([^";,]+))(?:;type=[\w.+/-]+)?$/;
-const FIGMA_FIELD = /^[\w.-]+=[^@<;"'\s][^;"\s]*$/;
-const FIGMA_URL =/^https:\/\/blobs\.figma\.com\/[\w./%+=~-]*$/;
-function figmaUpload(tree, extras, ctx) {
-  if (!ctx.worktree || tree.kind !== "simple" || tree.words[0] !== "curl" || tree.env.length || tree.redirects.length || tree.hasBrace || tree.subs.length !== 1) return false;
-  if (extras.length !== 2 || extras.some((x) => x.env.length || x.redirects.length || x.hasSubstitution || x.hasBrace || x.subs.length)) return false;
-  const tmp = path.join(ctx.worktree, ".apm", "tmp");
-  const tmpFile = (f) => !!f && !/[$`\\*?[\]{}~]/.test(f) && !f.split("/").includes("..") && inside(path.resolve(ctx.worktree, f), tmp) && path.resolve(ctx.worktree, f) !== tmp;
-  // A word the shell leaves as it is: single-quoted, or free of anything that expands.
-  const literal = (i) => !!tree.single?.[i] || !/[$`\\*?[\]{}~]/.test(tree.words[i]);
-  const w = tree.words;
-  let url = 0, checksum = 0, file = null;
-  for (let i = 1; i < w.length; i++) {
-    const word = w[i];
-    if (FIGMA_FLAGS.test(word)) continue;
-    if (word === "--retry") { if (!/^\d{1,2}$/.test(w[++i] ?? "")) return false; continue; }
-    if (word === "-X") { if (w[++i] !== "POST") return false; continue; }
-    if (word === "--form-string") {
-      i++;
-      if (w[i] == null || !literal(i) || !/^[\w.-]+=/.test(w[i])) return false;
-      continue;
-    }
-    if (word === "-F") {
-      i++;
-      const v = w[i];
-      if (v == null) return false;
-      // The parser stands the one substitution for a marker word; the field is that marker and nothing else.
-      if (/^x-amz-checksum-sha256=\$\([^()]*\)$/.test(v)) { if (!tree.subs[0].quoted || tree.single?.[i]) return false; checksum++; continue; }
-      // A plain form field (`-F 'Content-Type=application/octet-stream'`): curl reads a file only for a value that starts with
-      // `@` or `<`, and takes `;headers=@file` and quoting from `;` and `"`, so none of those may appear.
-      if (FIGMA_FIELD.test(v) && literal(i)) continue;
-      const m = FIGMA_FILE.exec(v);
-      if (!m ||!literal(i) || file !== null || !tmpFile(m[1] ?? m[2])) return false;
-      file = path.resolve(ctx.worktree, m[1] ?? m[2]);
-      continue;
-    }
-    if (word.startsWith("-") || url++ || !literal(i) || !FIGMA_URL.test(word)) return false;
-  }
-  if (url !== 1 || checksum !== 1 || file === null) return false;
-  const m = FIGMA_CHECKSUM.exec(tree.subs[0].text);
-  const [dgst, b64] = extras.map((x) => x.words.join(" "));
-  const read = m && (m[1] ?? m[2] ?? m[3]);
-  return !!m && tmpFile(read) && path.resolve(ctx.worktree, read) === file && dgst === `openssl dgst -sha256 -binary ${read}` && b64 === "openssl base64 -A";
-}
 
 // What `local-command` refuses and the rule `tree-files` adds: a plain `cp` of readable files to a last word in the
 // worktree, never the worktree itself, its `.git` or a glob that could match it, and nothing that expands. Options are
@@ -851,26 +795,48 @@ export function unitsOf(req, ctx) {
       const w = withoutWrappers(p.words);
       return /^(?:cd|pushd|popd)$/.test(w[0]) && (w[0] === "popd" || !cdTarget(w) || !ctx.worktree || !inTree(cdTarget(w), ctx));
     });
-    ctx = { ...ctx, staysPut: !parts.some((p) => /^(?:cd|pushd|popd)$/.test(p.words[0])), leaves };
-    return parts.map((part) => {
-      const bad = unsafePart(part, ctx);
+    const seq = prep.tree.kind === "simple" || (prep.tree.kind === "list" && prep.tree.ops.every((o) => o === ";" || o === "&&" || o === "\n"));
+    let cwd = ctx.worktree || ctx.repo || ctx.state || null;
+    const baseCtx = { ...ctx, staysPut: !parts.some((p) => /^(?:cd|pushd|popd)$/.test(p.words[0])), leaves };
+    const units = parts.map((part, idx) => {
+      const partCtx = seq && idx < prep.parts.length ? { ...baseCtx, cwd, leaves: baseCtx.leaves || cwd === null } : baseCtx;
+      const bad = unsafePart(part, partCtx);
       const git = bad ? null : stripGitGlobals(part.words);
       const words = git ? git.words : part.words;
-      const c = classifyPart(part, ctx);
+      const c = classifyPart(part, partCtx);
       // mkdir and rm work inside the scratch directory; cp and mv write there (the last word) from a readable path.
       const args = words.slice(1).filter((w) => !w.startsWith("-"));
-      const inScratch = (w) => !w.includes("~") && !expands(w) && inside(path.resolve(ctx.worktree, w), dirs.scratch);
-      const media = !bad && !!dirs.scratch && args.length > 0 && (["mkdir", "rm"].includes(words[0]) ? args.every(inScratch) : ["cp", "mv"].includes(words[0]) && inScratch(args.at(-1)) && args.slice(0, -1).every((w) => (words[0] === "mv" ? inTree(w, ctx) : readable(w, ctx))));
+      const inScratch = (w) => !w.includes("~") && !expands(w) && inside(path.resolve(partCtx.cwd || partCtx.worktree, w), dirs.scratch);
+      const media = !bad && !!dirs.scratch && args.length > 0 && (["mkdir", "rm"].includes(words[0]) ? args.every(inScratch) : ["cp", "mv"].includes(words[0]) && inScratch(args.at(-1)) && args.slice(0, -1).every((w) => (words[0] === "mv" ? inTree(w, partCtx) : readable(w, partCtx))));
       const opts = optionCommands(withoutWrappers(part.words), part.env);
       // The whole-line text scans below read the raw line, which does not show the words a brace word expands to.
-      const files = !bad && !ctx.leaves && !c && !media && !opts.length && treeFiles(words, ctx);
-      const local = !c && !media && !part.braced && !opts.length && ((!!part.xargsOk && !!ctx.worktree && !ctx.leaves) || isLocal(part, withoutWrappers(part.words), ctx));
-      const outside = !bad && !!git && !c && !local && !media && !opts.length && outsideRead(withoutWrappers(words), ctx);
+      const files = !bad && !partCtx.leaves && !c && !media && !opts.length && treeFiles(words, partCtx);
+      const local = !c && !media && !part.braced && !opts.length && ((!!part.xargsOk && !!partCtx.worktree && !partCtx.leaves) || isLocal(part, withoutWrappers(part.words), partCtx));
+      const outside = !bad && !!git && !c && !local && !media && !opts.length && outsideRead(withoutWrappers(words), partCtx);
+      if (seq && idx < prep.parts.length) {
+        const w0 = withoutWrappers(part.words);
+        if (w0[0] === "cd") {
+          const t = cdTarget(w0);
+          if (t && !expands(t)) {
+            if (t.startsWith("~")) cwd = ctx.home && (t === "~" || t.startsWith("~/")) ? path.join(ctx.home, t.slice(1)) : null;
+            else cwd = path.isAbsolute(t) ? path.resolve(t) : cwd ? path.resolve(cwd, t) : null;
+          } else cwd = null;
+        } else if (/^(?:pushd|popd)$/.test(w0[0])) {
+          cwd = null;
+        }
+      }
       // The recognized upload: the curl part and its two openssl parts are one unit each, marked for the rule `figma-upload`
       // only. cap, unsafe and escapes stay as computed, so no other rule (a configured `command curl *`) and no other role
       // gets more than today's decision; decide() lets `figma-upload` alone past `unsafe`.
-      return { kind: "command", escapes: escapes(part, ctx), words, cmd: words.join(" "), c, cap: c?.cap ?? (local || files ? "write" : undefined), pin: !!c?.pin, scratch: !!media, treeFiles: files, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), envCmds: optionCommands([], part.env), envNames: part.env.map((entry) => entry.name), rawScan: opts.includes(UNREADABLE_COMMAND), unsafe: (bad || !git || opts.length > 0) && !local, figma };
+      return { kind: "command", escapes: escapes(part, partCtx), words, cmd: words.join(" "), c, cap: c?.cap ?? (local || files ? "write" : undefined), pin: !!c?.pin, scratch: !!media, treeFiles: files, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), envCmds: optionCommands([], part.env), envNames: part.env.map((entry) => entry.name), rawScan: opts.includes(UNREADABLE_COMMAND), unsafe: (bad || !git || opts.length > 0) && !local, figma };
     });
+    const isEchoExit = (u) => u.kind === "command" && u.words[0] === "echo" && !u.unsafe && u.words.some((w) => w.includes("$?")) &&
+      u.words.every((w) => !expands(w.replace(/\$\?|\$\{\?\}/g, "")));
+    const isReadOnlyUnit = (u) => !u.unsafe && (u.c?.cap === "read" || u.c?.cap === "gh-read" || (!!u.c?.apm && u.c.apm.caps.every((cap) => cap === "read" || cap === "gh-read")));
+    if (units.length > 1 && units.some(isEchoExit) && units.every((u) => isEchoExit(u) || isReadOnlyUnit(u))) {
+      for (const u of units) if (isEchoExit(u)) u.echoExitOk = true;
+    }
+    return units;
   }
   if (req.kind === "read") {
     const c = classify(req, ctx);
@@ -901,6 +867,15 @@ export function reportQuestion(run, request) {
     providerFor(run.provider?.split(":")[0])?.asyncQuestion?.(request) === true;
 }
 
+const SHELL_PATH = /^(?:\/(?:usr\/)?bin\/)?(?:sh|bash|zsh)$/;
+function unwrapShellC(command) {
+  const tree = parseCommand(command);
+  if (!tree || tree.kind !== "simple" || tree.env.length || tree.redirects.length || tree.hasSubstitution || tree.hasBrace) return null;
+  if (tree.words.length !== 3 || !SHELL_PATH.test(tree.words[0]) || !/^-[a-z]*c$/.test(tree.words[1])) return null;
+  if (!tree.single?.[2] && !tree.plain?.[2]) return null;
+  return tree.words[2];
+}
+
 export function decide({ run, policy, grants = [], request, ctx = {} }) {
   const req = normalize(request, run.provider);
   const out = (decision, rule, extra = {}) => ({
@@ -911,6 +886,21 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
     return { ...out("deny", "report-question"), response: { behavior: "deny", message: "Ask the maintainer through your needs-user report." } };
   }
   if (isNativeQuestion(request)) return out("pending", "question");
+  if (req.kind === "command" && !ctx._unwrapped) {
+    const inner = unwrapShellC(req.command);
+    if (inner !== null) {
+      for (const u of unitsOf(req, ctx)) {
+        const inv = invariant(u, run.role, ctx);
+        if (inv) return out("deny", `invariant:${inv}`, { tier: 0 });
+        if (bypassesGithubPrivacyWrapper(u, ghApiCap)) return out("deny", "invariant:github-privacy-wrapper", { tier: 0 });
+      }
+      const innerReq = request?.input && typeof request.input === "object"
+        ? { ...request, input: { ...request.input, command: inner }, command: inner }
+        : { ...request, command: inner };
+      const res = decide({ run, policy, grants, request: innerReq, ctx: { ...ctx, _unwrapped: true } });
+      if (res.decision === "approve" || res.decision === "deny") return { ...res, subject: req.subject };
+    }
+  }
   const units = unitsOf(req, ctx);
   // Tier 0: nothing overrides these, not a grant, a profile or an unattended run.
   for (const u of units) {

@@ -74,3 +74,30 @@ test("headless checks: each adapter that has gaps to report is reachable through
   assert.deepEqual(HEADLESS_ACCESS.muse(none, "/r", { disableSandbox: true }), []);
   assert.deepEqual(HEADLESS_ACCESS.codex(none, "/r", { networkAccess: true }), []);
 });
+
+test("agy: compiled checkRules allow npm run <check> -- <args> and reject shell operators/quotes/globs (#778)", () => {
+  const config = { checks: { lint: "npm run lint", typecheck: "npm run typecheck" } };
+  const { settings } = compile(config, "implementer", "agy", { worktree: "/w", repo: "/r", home: "/h", test: "npm test", setup: "npm ci", state: "/s", skills: "/k" });
+  const lintRule = settings.permissions.allow.find((r) => r.startsWith("command(regex:npm run lint"));
+  assert.ok(lintRule, "compiled agy rules include npm run lint regex");
+  const rx = new RegExp(`^${lintRule.slice("command(regex:".length, -1)}$`);
+  for (const ok of [
+    "npm run lint",
+    "npm run lint -- --fix",
+    "npm run lint -- src/a.ts test/b.test.mjs",
+    "npm run lint -- --max-warnings=0 workflow/lib/broker.mjs",
+  ]) {
+    assert.equal(rx.test(ok), true, ok);
+  }
+  for (const bad of [
+    "npm run lint -- ; rm -rf /",
+    "npm run lint -- && git push",
+    "npm run lint -- | sh",
+    'npm run lint -- "src/a.ts"',
+    "npm run lint -- 'src/a.ts'",
+    "npm run lint -- src/*.ts",
+    "npm run lint -- $(id)",
+  ]) {
+    assert.equal(rx.test(bad), false, bad);
+  }
+});

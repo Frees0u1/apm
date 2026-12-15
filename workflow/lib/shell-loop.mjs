@@ -38,7 +38,7 @@ const FOR_HEAD = /^for ([a-z_][a-z0-9_]*) in ((?:[\w./:@=+%,*?-]+|"[\w./:@=+%,*?
 const LS_HEAD = /^for ([a-z_][a-z0-9_]*) in \$\(ls((?: +-[1ArtScu]+)*)(?: +([\w./:@=+%,~][\w./:@=+%,~-]*))?(?: *\| *head +(?:-n +|-)[1-9]\d*)?\)$/;
 const DIR_WORD = /^[\w./:@=+%,~][\w./:@=+%,~-]*$/;
 // A listed file name may look like an option (`--files0-from=x`): where the body uses `$NAME`, it only runs these.
-const LIST_PROGRAMS = new Set(["cat", "head", "tail", "wc", "grep", "stat", "echo", "printf", "tr", "cut"]);
+const LIST_PROGRAMS = new Set(["cat", "head", "tail", "wc", "grep", "ls", "stat", "echo", "printf", "tr", "cut"]);
 const readOnlyPrograms = (cmd) => {
   const tree = parseCommand(cmd);
   return !!tree && simples(tree).every((s) => (!s.hasSubstitution || s.subsReadable) && (!s.words.length || LIST_PROGRAMS.has(s.words[0])) && s.subs.every((sub) => readOnlyPrograms(sub.text)));
@@ -182,12 +182,18 @@ export function expandLoop(command, ctx = {}, opts = {}) {
   let segs = splitSegments(text);
   if (!segs) return null;
   let expanded = false;
-  const globOk = (w) => !/[*?]/.test(w) || (!!ctx.worktree && !path.isAbsolute(w) && !w.split("/").includes("..") && !dotGlob(w) && inside(path.resolve(ctx.worktree, w), ctx.worktree));
   let pos = 0;
   let loops = 0;
   const fail = () => { throw FAIL; };
   // The directory the shell is in (null: unknown) and the directory `dir` names from it.
-  let cwd = ctx.worktree ?? null;
+  let cwd = ctx.worktree ?? ctx.repo ?? ctx.state ?? null;
+  const globOk = (w) => {
+    if (!/[*?]/.test(w)) return true;
+    if (dotGlob(w) || w.split("/").includes("..")) return false;
+    if (ctx.worktree && !path.isAbsolute(w) && cwd && inside(cwd, ctx.worktree)) return inside(path.resolve(cwd, w), ctx.worktree);
+    const target = path.isAbsolute(w) ? path.resolve(w) : cwd ? path.resolve(cwd, w) : null;
+    return !!target && !!opts.readable?.(target);
+  };
   const dirOf = (dir) => {
     if (dir.startsWith("~")) return ctx.home && (dir === "~" || dir.startsWith("~/")) ? path.join(ctx.home, dir.slice(1)) : null;
     return path.isAbsolute(dir) ? path.resolve(dir) : cwd ? path.resolve(cwd, dir) : null;
@@ -293,7 +299,7 @@ export function expandLoop(command, ctx = {}, opts = {}) {
         const ls = LS_HEAD.exec(wh ? `for ${wh[2]} in $(${wh[1]})` : t);
         if (wh && !ls) fail();
         const m = ls ?? FOR_HEAD.exec(t);
-        if (!m || segs[pos].sep !== ";") fail();
+        if (!m || (segs[pos].sep !== ";" && segs[pos].sep !== "\n")) fail();
         let words;
         let lsLine = null;
         const cwdAtLoop = cwd;
