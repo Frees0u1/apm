@@ -357,17 +357,10 @@ export async function reconcileBoundSessions(engine, kind, backend, coveredAgent
   for (const b of listBindings(engineState(engine))) {
     if (b.agent?.kind !== kind || !b.agent?.agentId) continue;
     if (coveredAgents.has(b.agent.agentId) || coveredIssues.has(b.issue)) {
-      if (b.orphanLive) {
-        editBinding(engineState(engine), b.issue, (cur, raw) => {
-          if (!raw || !cur.orphanLive) return null;
-          delete cur.orphanLive;
-          return cur;
-        }, now);
-      }
+      clearBindingPermissions(engine, b.issue, "covered", now);
       continue;
     }
     if (agent && b.agent.agentId !== agent) continue;
-    if (b.inbox?.length && !b.permissions && !b.orphanLive) continue;
     const handle = bindingHandle(b);
     if (!handle) continue;
     let a;

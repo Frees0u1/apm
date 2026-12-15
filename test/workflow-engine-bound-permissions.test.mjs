@@ -247,3 +247,39 @@ test("AC-5: state.prune preserves runs referenced by active bindings; vanished/a
   assert.equal(implementers.readBinding(state, 660).permissions, undefined);
   assert.equal(implementers.readBinding(state, 660).orphanLive, undefined);
 });
+
+test("review-fix: covered live run clears stale binding permissions; queued inbox event does not skip reconciliation", async (t) => {
+  const { worktree, state, engine, agents } = setup(t);
+  implementers.bindAgent(state, 660, {
+    agent: { kind: "paseo", agentId: "9e73a8cf", run: "c4c1ef71a6ca", provider: "claude", model: "sonnet" },
+    provider: "claude", model: "sonnet", worktree, pr: null,
+  }, "test", engine.now());
+
+  // Queue a follow-up inbox event before permissions/orphanLive are populated.
+  implementers.postEvent(state, 660, { key: "m1", kind: "implement", source: "maintainer", text: "Continue." }, engine.now());
+  agents.set("9e73a8cf", {
+    handle: { kind: "paseo", agentId: "9e73a8cf", cwd: worktree },
+    status: "waiting", archived: false, pendingPermissions: 1,
+    requests: [{ id: "req-1", name: "Bash", input: { command: "curl https://example.com" } }],
+  });
+
+  // Finding 2: must reconcile despite queued inbox event.
+  const res = await brokerPass(engine);
+  assert.equal(res.runs, 1);
+  assert.equal(res.pending, 1);
+  assert.equal(implementers.readBinding(state, 660).permissions["req-1"], "pending");
+  assert.equal(implementers.readBinding(state, 660).orphanLive?.agentId, "9e73a8cf");
+
+  // Finding 1: once a LIVE run covers the agent/issue, stale binding permissions/asks/orphanLive are all cleared.
+  const liveRun = runs.newRun({ repo: "acme/widgets", issue: 660, role: "implementer", phase: "implement" }, engine.now());
+  liveRun.state = "running";
+  liveRun.backend = { kind: "paseo", agentId: "9e73a8cf" };
+  runs.createRun(state, liveRun, engine.now());
+
+  await brokerPass(engine);
+  const b = implementers.readBinding(state, 660);
+  assert.equal(b.permissions, undefined);
+  assert.equal(b.asks, undefined);
+  assert.equal(b.orphanLive, undefined);
+  assert.equal(pendingPermissions([liveRun], null, implementers.listBindings(state)).length, 0);
+});
