@@ -639,6 +639,18 @@ test("runtimeEntrySchema and runtimeWhat support unattended-allow, and ZodError 
   const feed = runtimeFeedSchema.parse({ repo: "acme/widgets", entries: [byRole, byRun], error: null });
   assert.equal(feed.entries.length, 2);
 
+  const parsed = panelSchema.parse(panel({
+    preflight: {
+      at: iso(0),
+      failed: [
+        { id: "engine", level: "error", detail: "stale", fix: "paseo plugin reload apm", command: "paseo plugin reload apm" },
+        { id: "hooks.paths", level: "error", detail: "missing", fix: "edit hooks", command: null },
+        { id: "legacy", level: "warn", detail: "old", fix: "legacy prose" },
+      ],
+    },
+  }));
+  assert.deepEqual(parsed.preflight?.failed.map((f) => f.command ?? null), ["paseo plugin reload apm", null, null]);
+
   const f = fakes();
   f.outputs["engine panel --json"] = { invalid: true };
   const apm = createApm(f.deps);

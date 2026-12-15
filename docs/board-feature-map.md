@@ -366,7 +366,7 @@ Component `Row` in `client/Apm.tsx`.
 
 ## Engine banners
 
-Component `EngineBanners` in `client/Apm.tsx`.
+Component `EngineBanners` in `client/EngineBanners.tsx`.
 
 | Name | Kind |
 |---|---|

@@ -107,7 +107,7 @@ export const GROUPS = [
   { view: "Engine chip", file: "Apm.tsx", component: "EngineChip", controls: [["APM status", "APM status of "], ["APM engine", "APM engine of "]] },
   { view: "APM", file: "Apm.tsx", component: "ApmView", sheets: [["APM repository sheet", "Repository"]], controls: [["Repository", "Repository: "], ["Repository choice", "{r}"]] },
   { view: "APM row", file: "Apm.tsx", component: "Row", controls: [["Row", "{label}"]] },
-  { view: "Engine banners", file: "Apm.tsx", component: "EngineBanners", controls: [["Copy the fix", "Copy the fix"]] },
+  { view: "Engine banners", file: "EngineBanners.tsx", component: "EngineBanners", controls: [["Copy the fix", "Copy the fix"]] },
   {
     view: "Engine control", file: "Apm.tsx", component: "Header",
     sheets: [

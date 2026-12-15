@@ -125,7 +125,7 @@ A pending request marks the run `waiting` with `waitReason: "permission"` and qu
 
 ## 5. Preflight
 
-The checks the engine runs before work starts and `apm-flow doctor` runs every time, cached for ten minutes in `preflight.json` in the repository's state directory:
+The checks the engine runs before work starts and `apm-flow doctor` runs every time, cached for ten minutes in `preflight.json` in the repository's state directory. Each check carries `{ id, ok, level, detail, fix }` and, when `!ok` and a single runnable shell command exists, an optional `command` string (prose-only checks omit `command` so the board renders `fix` as wrapping text without a copyable command box):
 
 | Check | Fails when |
 | --- | --- |

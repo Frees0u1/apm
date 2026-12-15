@@ -14,6 +14,7 @@ import {
 } from "../shared/contracts";
 import { RunningRing } from "./Agents";
 import { Promotions, Relays, SupervisorSays } from "./ApmFeeds";
+import { EngineBanners } from "./EngineBanners";
 import { SupervisorModeSwitch } from "./SupervisorMode";
 import { RunWorkButtons } from "./WorkClose";
 import { exitMs, meterFraction, useAnimatedNumber, useAnimatedValue, useMeter, usePresence, useRowMotion } from "./motion";
@@ -305,34 +306,6 @@ export const Meta = ({ text }: { text: string }) => {
   const { c } = useUi();
   return <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{text}</Text>;
 };
-
-// Banners above the columns: the engine's error and every failed preflight check (with its copyable fix).
-function EngineBanners({ data, a }: { data: EngineStatus | null; a: Act }) {
-  const { c, compact } = useUi();
-  const now = useNow(1000);
-  if (!data) return null;
-  const h = engineHeader(data, now);
-  const failed = data.panel?.preflight?.failed ?? [];
-  return (
-    <>
-      {h.state === "error" ? <Banner text={h.line} /> : null}
-      {failed.map((f) => (
-        <View key={f.id} accessibilityRole="alert" style={{ borderWidth: 1, borderColor: c.statusWarning, borderRadius: radius.card, paddingHorizontal: space[3], paddingVertical: space[2], gap: space[2], flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center" }}>
-          <View style={{ flexDirection: "row", gap: space[2], alignItems: "center", flex: compact ? undefined : 1 }}>
-            <Icon name="TriangleAlert" size={16} color={c.statusWarning} />
-            <Text style={{ flexShrink: 1, fontSize: type.body.fontSize, color: c.foreground }}>Preflight: {f.detail}</Text>
-          </View>
-          {f.fix ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], backgroundColor: c.surface2, borderRadius: radius.control, paddingLeft: space[2], flexShrink: 1 }}>
-              <Text selectable numberOfLines={2} style={{ flexShrink: 1, fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{f.fix}</Text>
-              <IconButton icon="Copy" label="Copy the fix" onPress={() => void copyText(f.fix!).then(() => a.act("copy", async () => ({}), "Copied"))} />
-            </View>
-          ) : null}
-        </View>
-      ))}
-    </>
-  );
-}
 
 // The Engine panel: state pill, key-value rows (detail, host, GitHub, profile) and the state's actions, plus its sheets.
 function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | null; a: Act; openAgent?: (agentId: string) => void; onSettings(): void }) {

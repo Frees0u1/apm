@@ -38,7 +38,7 @@ export const atLeast = (have, want) => {
   return true;
 };
 
-export const check = (id, ok, detail, fix, level = "error") => ({ id, ok, level, detail, fix: ok ? null : fix });
+export const check = (id, ok, detail, fix, level = "error", command = null) => ({ id, ok, level, detail, fix: ok ? null : fix, ...(!ok && command ? { command } : {}) });
 
 // The verifier memory: present, every section, within the size limit. text is null when the file is missing.
 export function memoryCheck(rel, text) {
@@ -461,7 +461,7 @@ export function identityChecks(config, p, { offline = false, root = config.root,
     // git pushes take the token from gh only through gh's credential helper.
     const helper = p.run("git", ["config", "--get-all", "credential.https://github.com.helper"]);
     const viaGh = GH_HELPER_RE.test(helper.out) || GH_HELPER_RE.test(p.run("git", ["config", "--get-all", "credential.helper"]).out);
-    add(check("identity.git", viaGh, viaGh ? "git uses gh's credentials" : "git does not use gh's credentials, so pushes may not be the App's", "gh auth setup-git", "warn"));
+    add(check("identity.git", viaGh, viaGh ? "git uses gh's credentials" : "git does not use gh's credentials, so pushes may not be the App's", "gh auth setup-git", "warn", "gh auth setup-git"));
     if (keys && !offline) {
       const mode = p.mode ? p.mode(path.join(appDir(slug), "app.pem")) : (() => { try { return fs.statSync(path.join(appDir(slug), "app.pem")).mode; } catch { return null; } })();
       const facts = (p.appFacts || defaultAppFacts)(slug);
@@ -472,7 +472,7 @@ export function identityChecks(config, p, { offline = false, root = config.root,
 
   if (!offline && config.identity === "human") {
     const who = p.run("gh", ["api", "user", "--jq", ".login"]);
-    add(check("gh.auth", who.ok, who.ok ? `signed in as ${who.out}` : "gh is not signed in", "gh auth login"));
+    add(check("gh.auth", who.ok, who.ok ? `signed in as ${who.out}` : "gh is not signed in", "gh auth login", "error", "gh auth login"));
     if (who.ok && !isMaintainer(who.out, config.maintainers)) add(check("gh.maintainer", false, `${who.out} is not in maintainers`, `add it to maintainers in ${EXAMPLE_PATH} by PR, or sign in as a maintainer`, "warn"));
   }
   return results;
