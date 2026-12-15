@@ -41,7 +41,7 @@ import { enqueue } from "./signals.mjs";
 import { cleanMerged } from "./cleanup.mjs";
 import { CHECKS_GRACE_MS, ciState, isRateLimitError, readSnapshot } from "./snapshot.mjs";
 import { clearStall, recordStall } from "./stalls.mjs";
-import { requestDecision } from "./decisions.mjs";
+import { openDecisions, requestDecision } from "./decisions.mjs";
 
 // Transient failures in a row before the merge is recorded as a stall (it keeps backing off).
 export const MERGE_ATTEMPTS = 5;
@@ -471,6 +471,11 @@ async function failed(engine, gh, rec, error) {
   }
   editMerge(engine.state, rec.pr, (r) => ({ ...r, ...rec, state: "refused", error: raw, at: new Date(now).toISOString() }));
   if (rec.issue) {
+    const b = readBinding(engine.state, rec.issue);
+    const ask = openImplementerAsk(engine, rec.issue);
+    if (ask || b?.wait || b?.paused) {
+      return { pr: rec.pr, issue: rec.issue, state: "refused", routed: null, held: ask ? `ask:${ask.id}` : b?.wait ? "wait" : "paused", error: firstLine(raw) };
+    }
     postEvent(engine.state, rec.issue, {
       key: `sync-main:${rec.head}`, kind: "sync-main", head: rec.head, source: "engine", pr: rec.pr,
       text: `The engine could not merge PR #${rec.pr} at head ${short(rec.head)}. GitHub said:\n\n${raw}\n\nBring the branch up to date with ${rec.base ?? "the default branch"} (merge it in and resolve any conflict; never rebase or force-push), run the tests, push, and hand back awaiting-approval: the new head is verified and approved anew.`,
@@ -599,11 +604,19 @@ export async function mergePr(engine, pr, { gh = null } = {}) {
   return finish(engine, gh, rec);
 }
 
+const openImplementerAsk = (engine, issue) =>
+  issue ? openDecisions(engineState(engine)).find((d) => d.kind === "ask" && d.target === `issue-${issue}`) ?? null : null;
+
 // Why the issue's bound implementer holds the merge, or null.
 export function implementerHoldOf(engine, pr) {
-  const b = readBinding(engine.state, issueNumberOf(pr, engine.config));
+  const issue = issueNumberOf(pr, engine.config);
+  const b = readBinding(engine.state, issue);
   if (b?.turn) return { code: "implementer-turn", why: `the implementer is in a ${b.turn.kind} turn` };
   if (b?.inbox?.length) return { code: "implementer-inbox", why: `the implementer has ${b.inbox.length} event(s) waiting (${[...new Set(b.inbox.map((e) => e.kind))].join(", ")})` };
+  const ask = openImplementerAsk(engine, issue);
+  if (ask) return { code: "implementer-needs-user", why: `waiting on maintainer decision ${ask.id} for issue #${issue}`, decision: ask.id };
+  if (b?.wait) return { code: "implementer-waiting", why: b.wait.why || `the implementer is parked (${b.wait.on || "waiting"})` };
+  if (b?.paused) return { code: "implementer-paused", why: b.paused.why || "the implementer is paused" };
   return null;
 }
 const implementerHold = (engine, pr) => implementerHoldOf(engine, pr)?.why ?? null;
