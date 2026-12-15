@@ -5,6 +5,7 @@ import path from "node:path";
 import { appendEvent, eventDayFiles, fileKey, locked, migrateEvents, readEvents, readJson, readRecords, writeJson } from "../store.mjs";
 import { ignore } from "../../../../shared/ignore.mjs";
 import { buildState, indexed, runDay } from "./common.mjs";
+import { assertStateVersion, STATE_VERSION } from "./version.mjs";
 
 // The file names are literals (the same as store.mjs's constants) so store.mjs can import state/ without an import cycle
 // reading a constant before it is defined.
@@ -242,7 +243,9 @@ function pruneLogs(dir, ms) {
   return n;
 }
 
-export function filesState(dir, { store = null, now = () => Date.now(), lockTries = 40 } = {}) {
+export function filesState(dir, { store = null, now = () => Date.now(), lockTries = 40, maxVersion = STATE_VERSION } = {}) {
+  const check = () => assertStateVersion(dir, { maxVersion });
+  check();
   const runs = runsStore(dir, { now, lockTries });
   const fileOf = (space, key) => {
     if (SINGLE_FILES[space]) return path.join(dir, SINGLE_FILES[space]);
@@ -253,25 +256,57 @@ export function filesState(dir, { store = null, now = () => Date.now(), lockTrie
   const subdir = (space) => KEYED_FILES[space]?.dir ?? space;
 
   const prims = {
-    get: (space, key) => (space === "runs" ? runs.get(key) : readJson(fileOf(space, key), null)),
+    get: (space, key) => {
+      check();
+      return space === "runs" ? runs.get(key) : readJson(fileOf(space, key), null);
+    },
     put: (space, key, value) => {
+      check();
       if (space === "runs") return runs.put(key, value);
       const file = fileOf(space, key);
       fs.mkdirSync(path.dirname(file), { recursive: true });
       writeJson(file, value);
     },
-    del: (space, key) => (space === "runs" ? runs.del(key) : fs.rmSync(fileOf(space, key), { force: true })),
-    all: (space) => (space === "runs" ? runs.all() : readRecords(dir, subdir(space))),
-    runsFrom: runs.from,
-    live: runs.live,
+    del: (space, key) => {
+      check();
+      return space === "runs" ? runs.del(key) : fs.rmSync(fileOf(space, key), { force: true });
+    },
+    all: (space) => {
+      check();
+      return space === "runs" ? runs.all() : readRecords(dir, subdir(space));
+    },
+    runsFrom: (ms) => {
+      check();
+      return runs.from(ms);
+    },
+    live: () => {
+      check();
+      return runs.live();
+    },
     place: (name) => path.join(dir, name),
-    named: (name, fn) => locked(dir, `${name}.lock`, fn, { tries: lockTries }),
-    append: (e, at) => JSON.parse(appendEvent(dir, e, at)),
-    read: (filter) => readEvents(dir, filter),
-    migrate: () => migrateEvents(dir) + runs.migrate(),
-    eventDays: () => eventDayFiles(dir).map((n) => n.slice(0, 10)),
+    named: (name, fn) => {
+      check();
+      return locked(dir, `${name}.lock`, fn, { tries: lockTries });
+    },
+    append: (e, at) => {
+      check();
+      return JSON.parse(appendEvent(dir, e, at));
+    },
+    read: (filter) => {
+      check();
+      return readEvents(dir, filter);
+    },
+    migrate: () => {
+      check();
+      return migrateEvents(dir) + runs.migrate();
+    },
+    eventDays: () => {
+      check();
+      return eventDayFiles(dir).map((n) => n.slice(0, 10));
+    },
     // The events lock is held only while the day files go; the sweep and the log walk touch nothing it protects.
     prune: ({ first, ms }) => {
+      check();
       const events = locked(dir, "events.lock", () => {
         const old = eventDayFiles(dir).filter((n) => n.slice(0, 10) < first);
         for (const n of old) fs.rmSync(path.join(dir, "events", n), { force: true });
@@ -281,5 +316,5 @@ export function filesState(dir, { store = null, now = () => Date.now(), lockTrie
       return { events, logs: pruneLogs(dir, ms) };
     },
   };
-  return buildState(prims, { store, now });
+  return Object.assign(buildState(prims, { store, now }), { dir, checkVersion: check });
 }
