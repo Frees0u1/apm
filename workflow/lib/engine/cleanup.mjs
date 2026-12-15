@@ -35,7 +35,7 @@ export async function readIssue(engine, n) {
     const got = await engine.gh.json("api", `repos/{owner}/{repo}/issues/${n}`);
     if (!engine.repo || got?.number !== n || String(got.repository_url ?? "").toLowerCase().split("/repos/").at(-1) !== engine.repo.toLowerCase()) return null;
     if (got.state !== "open" && got.state !== "closed") return null;
-    return { state: got.state, isPr: Boolean(got.pull_request), labels: (got.labels || []).map((l) => (typeof l === "string" ? l : l?.name)).filter(Boolean) };
+    return { state: got.state, stateReason: got.state_reason ?? null, isPr: Boolean(got.pull_request), labels: (got.labels || []).map((l) => (typeof l === "string" ? l : l?.name)).filter(Boolean) };
   } catch {
     return null;
   }

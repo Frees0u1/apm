@@ -1,4 +1,8 @@
 import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { assertPublicText, privateContent } from "../../server/github-privacy.mjs";
+import { checkGhWrite } from "../../server/gh-write-privacy.mjs";
 
 // Every GitHub call goes through the gh CLI from PATH, run inside the repository so {owner}/{repo} resolve.
 // Identity is whatever gh is signed in as (or GH_TOKEN, e.g. from the app-identity wrappers). `env` replaces the
@@ -7,6 +11,7 @@ export function formatGhError(args, err) {
   const code = err?.status ?? err?.code ?? "unknown";
   const sub = args.slice(0, 2).filter((a) => !a.startsWith("-")).join(" ") || "gh";
   const raw = String(err?.stderr || err?.message || err || "");
+  if (privateContent(raw).length) return new Error(`gh ${sub} failed (exit ${code}): diagnostic withheld because it may contain private information`);
   const redacted = raw
     .replace(/gh[pousr]_[A-Za-z0-9_]+/g, "[REDACTED]")
     .replace(/github_pat_[A-Za-z0-9_]+/g, "[REDACTED]")
@@ -19,6 +24,12 @@ export function formatGhError(args, err) {
 
 export function makeGh(root, { env } = {}) {
   const gh = (...args) => {
+    checkGhWrite(args, { readFile: (name) => {
+      const file = path.resolve(root, name);
+      const stat = fs.statSync(file);
+      if (!stat.isFile() || stat.size > 8 * 1024 * 1024) throw new Error("unsupported file");
+      return fs.readFileSync(file);
+    } });
     try {
       return execFileSync("gh", args, { cwd: root, encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"], ...(env ? { env } : {}) }).trim();
     } catch (err) {
@@ -45,7 +56,10 @@ export function makeGh(root, { env } = {}) {
     if (to && !have.includes(to)) gh("api", "-X", "POST", `repos/{owner}/{repo}/issues/${n}/labels`, "-f", `labels[]=${to}`);
     for (const l of have.filter((l) => states.includes(l) && l !== to)) gh("api", "-X", "DELETE", `repos/{owner}/{repo}/issues/${n}/labels/${encodeURIComponent(l)}`);
   };
-  const comment = (n, body) => gh("api", "-X", "POST", `repos/{owner}/{repo}/issues/${n}/comments`, "-f", `body=${body}`);
+  const comment = (n, body) => {
+    assertPublicText(body);
+    return gh("api", "-X", "POST", `repos/{owner}/{repo}/issues/${n}/comments`, "-f", `body=${body}`);
+  };
   // Who last added label `name` to issue n: { login, bot } or null. `list` reads every page (events come oldest
   // first), so the latest is found however long the history; cached for this gh, i.e. one run.
   const labelers = new Map();

@@ -7,6 +7,7 @@
 // The engine's hook (engine/permissions.mjs) applies it; nothing here reads files or talks to Paseo.
 import path from "node:path";
 import { npmRunScript } from "./broker-npm.mjs";
+import { bypassesGithubPrivacyWrapper } from "./broker-privacy.mjs";
 import { grantCovers } from "./config/store.mjs";
 import { allows, lookup } from "./manifest.mjs";
 import { fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
@@ -868,7 +869,7 @@ export function unitsOf(req, ctx) {
       // The recognized upload: the curl part and its two openssl parts are one unit each, marked for the rule `figma-upload`
       // only. cap, unsafe and escapes stay as computed, so no other rule (a configured `command curl *`) and no other role
       // gets more than today's decision; decide() lets `figma-upload` alone past `unsafe`.
-      return { kind: "command", escapes: escapes(part, ctx), words, cmd: words.join(" "), c, cap: c?.cap ?? (local || files ? "write" : undefined), pin: !!c?.pin, scratch: !!media, treeFiles: files, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), envCmds: optionCommands([], part.env), rawScan: opts.includes(UNREADABLE_COMMAND), unsafe: (bad || !git || opts.length > 0) && !local, figma };
+      return { kind: "command", escapes: escapes(part, ctx), words, cmd: words.join(" "), c, cap: c?.cap ?? (local || files ? "write" : undefined), pin: !!c?.pin, scratch: !!media, treeFiles: files, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), envCmds: optionCommands([], part.env), envNames: part.env.map((entry) => entry.name), rawScan: opts.includes(UNREADABLE_COMMAND), unsafe: (bad || !git || opts.length > 0) && !local, figma };
     });
   }
   if (req.kind === "read") {
@@ -914,6 +915,9 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
   for (const u of units) {
     const inv = invariant(u, run.role, ctx);
     if (inv) return out("deny", `invariant:${inv}`, { tier: 0 });
+    if (bypassesGithubPrivacyWrapper(u, ghApiCap)) {
+      return out("deny", "invariant:github-privacy-wrapper", { tier: 0 });
+    }
   }
   // A local command, or a heredoc write (its body lands in a file a later `node f` runs), is judged with its whole line.
   if (req.kind === "command" && units.some((u) => u.local || u.heredoc)) {

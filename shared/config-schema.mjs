@@ -430,6 +430,7 @@ export const RUNTIME_ENTRY = obj({
   paused: bool(),
   closing: bool(),
   state: str(),
+  waitFor: list(int({ min: 1 })),
   issue: int({ min: 1 }),
   pr: int({ min: 1 }),
   text: str(),
@@ -452,6 +453,11 @@ export function validateRuntimeEntry(e) {
   for (const k of RUNTIME_REQUIRED[e.kind] || []) if (e[k] === undefined) errors.push(`runtime ${e.kind}: ${k} is required`);
   if (e.kind === "unattended-allow" && e.run === undefined && e.role === undefined) errors.push("runtime unattended-allow: run or role is required");
   if (e.kind === "hold" && e.issue === undefined && e.pr === undefined) errors.push("runtime hold: issue or pr is required");
+  if (e.waitFor !== undefined) {
+    if (e.kind !== "hold" || !e.paused) errors.push("runtime.waitFor: only valid on a paused hold");
+    if (Array.isArray(e.waitFor) && e.waitFor.length === 0) errors.push("runtime.waitFor: at least one issue is required");
+    if (Array.isArray(e.waitFor) && e.issue !== undefined && e.waitFor.includes(e.issue)) errors.push(`runtime.waitFor: cannot wait for #${e.issue} itself`);
+  }
   if (typeof e.until === "string" && Number.isNaN(Date.parse(e.until))) errors.push(`runtime.until: "${e.until}" is not a time`);
   if (e.kind === "override" && typeof e.key === "string") {
     const n = nodeAt(e.key);
