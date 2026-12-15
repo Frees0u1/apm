@@ -200,3 +200,20 @@ test("design review: docs, spec, skills and verifier state the same requirements
   }
   for (const rel of ["skills/apm-work-issue/SKILL.md", "agents/apm-verifier.md", "docs/workflow.md"]) assert.match(read(rel), /Capture: none|HTML path|HTML import/, `${rel} gates the no-Figma fallback on the HTML path`);
 });
+
+test("planner and verifier rules: repository rules override plan non-goals across skill, agent, spec and docs", () => {
+  const repoRoot = path.dirname(KIT_ROOT);
+  const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
+  const planSkill = read("skills/apm-plan-issue/SKILL.md");
+  assert.match(planSkill, /AGENTS\.md/, "planner reads AGENTS.md");
+  assert.match(planSkill, /never exclude them in `nonGoals` unless a maintainer comment explicitly waives them/, "planner keeps required deliverables out of nonGoals");
+  const verifier = read("agents/apm-verifier.md");
+  assert.match(verifier, /independently of plan non-goals/, "verifier checks repository rules independently of plan non-goals");
+  assert.match(verifier, /unless a maintainer comment explicitly waived it/, "verifier respects explicit maintainer waiver");
+  assert.match(verifier, /user-visible PR missing a required docs or spec update/, "verifier scopes docs/spec block to user-visible PRs so non-applicable changes pass");
+  assert.match(verifier, /Deviations from the plan/, "verifier references Deviations from the plan");
+  for (const rel of ["workflow/spec/states.md", "workflow/spec/report.md", "docs/workflow.md"]) {
+    assert.match(read(rel), /Deviations from the plan/, `${rel} records departures from plan non-goals`);
+  }
+  assert.match(read("docs/workflow.md"), /unless a maintainer comment explicitly waived it/, "docs/workflow.md mirrors maintainer waiver exception");
+});

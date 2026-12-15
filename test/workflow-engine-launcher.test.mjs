@@ -247,3 +247,9 @@ test("verifier prompt: the engine's facts name the handover range and the review
   // Other roles get no engine facts.
   assert.doesNotMatch(l.build({ role: "implementer", issue: 12 }, { job: {} }, { run: "i" }).prompt, /Engine facts/);
 });
+
+test("verifier rolePrompt includes repository-rules-over-non-goals guidance", () => {
+  const prompt = rolePrompt({ role: "verifier", issue: 12, pr: 30 }, "run-v", config);
+  assert.match(prompt, /independently of plan non-goals/);
+  assert.match(prompt, /Deviations from the plan/);
+});

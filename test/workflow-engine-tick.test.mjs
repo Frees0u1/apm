@@ -3005,3 +3005,139 @@ test("stranded live stalls and weekly quota asks recover with one fresh card; re
   assert.equal(decisions.readDecision(dir, q1[0].decision).answer.applied.what, "rejected-unauthorized");
   assert.deepEqual(weeklyQuotaAsks(engine, usage, now + 400), [], "repeated ticks do not duplicate recovered quota ask");
 });
+
+test("capacity: permission wait reserves implementer slot under cap=1 + no-new and releases on completion (#700)", async (t) => {
+  const { panelState } = await import("../workflow/lib/engine/panel.mjs");
+  const { answerPermission } = await import("../workflow/lib/engine/permissions.mjs");
+  const { dir, mem, engine, advance, snapshot } = setup(t, {
+    issues: [
+      issue(665, ["PendingPick"]),
+      issue(678, ["PendingPick"]),
+    ],
+    prs: [bare(693, 665), bare(689, 678)],
+  });
+  engine.config = {
+    ...engine.config,
+    dispatch: { ...engine.config.dispatch, capacity: { ...engine.config.dispatch.capacity, implementer: 1 } },
+  };
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-tick-700-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: home, HOME: "/nonexistent" }, now: engine.now });
+  engine.store = store;
+
+  const implCap = () => panelState({ config: engine.config, dir, store, now: engine.now() }).capacity.find((c) => c.role === "implementer");
+
+  // Establish two existing implementer bindings.
+  enqueueJobs(dir, [
+    { role: "implementer", issue: 665, phase: "implement" },
+    { role: "implementer", issue: 678, phase: "implement" },
+  ], engine.now());
+  await tick(engine);
+  const seed1 = runs.listRuns(dir, { role: "implementer", issue: 665 }).at(-1);
+  assert.equal(seed1.state, "running");
+  mem.finish(seed1.run, report({ role: "implementer", issue: 665, pr: 693, status: "awaiting-approval", next: "verify", head: "a".repeat(40) }));
+  advance(10_000);
+  await tick(engine);
+  const seed2 = runs.listRuns(dir, { role: "implementer", issue: 678 }).at(-1);
+  assert.equal(seed2.state, "running");
+  mem.finish(seed2.run, report({ role: "implementer", issue: 678, pr: 689, status: "awaiting-approval", next: "verify", head: "b".repeat(40) }));
+  advance(10_000);
+  await tick(engine);
+  assert.deepEqual(implCap(), { role: "implementer", active: 0, max: 1 });
+
+  // Enable no-new and add a new PendingPick issue that must stay blocked.
+  implementers.settleHandover(engine.state, 665, "a".repeat(40), engine.now());
+  implementers.settleHandover(engine.state, 678, "b".repeat(40), engine.now());
+  pauseCmd(store, { noNew: true, by: "alice", reason: "drain" });
+  snapshot.issues = [issue(665, ["Working"]), issue(678, ["Working"]), issue(701, ["PendingPick"])];
+
+  // First binding starts ci-fix; the new PendingPick issue is blocked by no-new.
+  implementers.postEvent(engine.state, 665, { key: "ci-fix:693:1", kind: "ci-fix", head: "f".repeat(40), pr: 693, source: "ci", text: "Fix CI" }, engine.now());
+  advance(10_000);
+  await tick(engine);
+  const r1 = runs.listRuns(dir, { role: "implementer", issue: 665 }).at(-1);
+  assert.equal(r1.state, "running");
+  assert.equal(runs.listRuns(dir, { role: "implementer", issue: 701 }).length, 0, "no-new blocks new issue #701");
+  assert.deepEqual(implCap(), { role: "implementer", active: 1, max: 1 });
+
+  // First binding hits two pending permission requests -> moves to waiting with waitReason: "permission".
+  const ask = (cmd, id) => ({ id, provider: "claude", name: "Bash", kind: "tool", input: { command: cmd } });
+  mem.ask(seed1.run, ask("npm view a version", "req-1"));
+  mem.ask(seed1.run, ask("npm view b version", "req-2"));
+  advance(10_000);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, r1.run).state, "waiting");
+  assert.equal(runs.readRun(dir, r1.run).waitReason, "permission");
+  assert.deepEqual(implCap(), { role: "implementer", active: 1, max: 1 });
+
+  // Second binding gets sync-main while the first waits for permission: it must stay queued across ticks.
+  const before678 = runs.listRuns(dir, { role: "implementer", issue: 678 }).length;
+  implementers.postEvent(engine.state, 678, { key: "sync-main:689:1", kind: "sync-main", head: "f".repeat(40), pr: 689, source: "merge", text: "Sync main" }, engine.now());
+  advance(10_000);
+  await tick(engine);
+  assert.equal(runs.listRuns(dir, { role: "implementer", issue: 678 }).length, before678, "#678 stays queued while #665 waits on permission");
+  assert.deepEqual(implCap(), { role: "implementer", active: 1, max: 1 });
+
+  // Answer req-1 on the board and req-2 on the backend (Paseo): still reserved in the answer-to-reconcile window.
+  await answerPermission(engine, r1.run, "req-1", "once", { by: "alice", backend: mem });
+  mem.answer(seed1.run, "req-2");
+  assert.equal(runs.readRun(dir, r1.run).state, "waiting");
+  assert.equal(runs.readRun(dir, r1.run).waitReason, "permission");
+  assert.deepEqual(implCap(), { role: "implementer", active: 1, max: 1 });
+
+  // Next tick reconciles the first run back to running: no double counting, second binding still queued.
+  advance(10_000);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, r1.run).state, "running");
+  assert.equal(runs.readRun(dir, r1.run).waitReason, undefined);
+  assert.equal(runs.listRuns(dir, { role: "implementer", issue: 678 }).length, before678, "#678 stays queued after #665 resumes");
+  assert.deepEqual(implCap(), { role: "implementer", active: 1, max: 1 });
+
+  // First binding finishes its turn -> releases the slot -> second binding starts sync-main; new issue still blocked.
+  mem.finish(seed1.run, report({ run: r1.run, role: "implementer", issue: 665, pr: 693, status: "awaiting-approval", next: "verify", head: "c".repeat(40) }));
+  advance(10_000);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, r1.run).state, "reported");
+  const r2 = runs.listRuns(dir, { role: "implementer", issue: 678 }).at(-1);
+  assert.equal(runs.listRuns(dir, { role: "implementer", issue: 678 }).length, before678 + 1, "#678 starts once #665 releases the slot");
+  assert.equal(r2.state, "running");
+  assert.equal(runs.listRuns(dir, { role: "implementer", issue: 701 }).length, 0, "no-new still blocks #701");
+  assert.deepEqual(implCap(), { role: "implementer", active: 1, max: 1 });
+});
+
+test("capacity: cap > 1 allows other runs up to cap and unrelated roles while one waits on permission (#700)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, {
+    issues: [
+      issue(10, ["PendingPick"]),
+      issue(11, ["PendingPick"]),
+      issue(12, ["PendingPick"]),
+    ],
+    prs: [bare(20, 99)],
+  });
+  engine.config = {
+    ...engine.config,
+    dispatch: { ...engine.config.dispatch, capacity: { ...engine.config.dispatch.capacity, implementer: 2, verifier: 1 } },
+  };
+  // Start first implementer and put it in permission wait.
+  enqueueJobs(dir, [{ role: "implementer", issue: 10, phase: "implement" }], engine.now());
+  await tick(engine);
+  const r10 = runs.listRuns(dir, { role: "implementer", issue: 10 }).at(-1);
+  assert.equal(r10.state, "running");
+  mem.ask(r10.run, { id: "req-10", provider: "claude", name: "Bash", kind: "tool", input: { command: "npm view x version" } });
+  advance(10_000);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, r10.run).state, "waiting");
+  assert.equal(runs.readRun(dir, r10.run).waitReason, "permission");
+
+  // Enqueue two more implementers and a verifier.
+  enqueueJobs(dir, [
+    { role: "implementer", issue: 11, phase: "implement" },
+    { role: "implementer", issue: 12, phase: "implement" },
+    { role: "verifier", issue: 99, pr: 20, phase: "verify" },
+  ], engine.now());
+  advance(10_000);
+  await tick(engine);
+  assert.equal(runs.listRuns(dir, { role: "implementer", issue: 11 }).at(-1)?.state, "running", "second implementer starts up to cap=2");
+  assert.equal(runs.listRuns(dir, { role: "implementer", issue: 12 }).length, 0, "third implementer stays queued at cap=2");
+  assert.equal(runs.listRuns(dir, { role: "verifier", pr: 20 }).at(-1)?.state, "running", "unrelated verifier role is unaffected");
+});

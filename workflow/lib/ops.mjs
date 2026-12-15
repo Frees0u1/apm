@@ -254,8 +254,31 @@ export function prLabel(gh, pr, want, config) {
 }
 
 // Moves an issue to one state label and drops its other state labels (setState adds first, so it is never left without).
-export function issueState(gh, issue, to) {
+// Whether an issue's Blocked is the engine's: its newest blocker comment (`apm:blocked`) carries the `apm:engine-blocked`
+// marker and no answer (`apm:decision`) or resume came after it. A person's later Blocked, with or without a blocker
+// comment of their own, or an unblock since the marker, makes an old marker stale. `items` are the issue's comments.
+export function engineBlockedNow(items) {
+  const list = items || [];
+  let at = -1;
+  list.forEach((c, k) => {
+    if (/<!--\s*apm:engine-blocked\s*-->/.test(c.body || "")) at = k;
+  });
+  if (at < 0) return false;
+  return !list.slice(at + 1).some((c) => /<!--\s*apm:(blocked|decision|resumed)\s*-->/.test(c.body || ""));
+}
+
+// Claiming (`Working`) is refused while the work is held (`held`: the reason from the runtime store, or null) or a person
+// set Blocked on it (no `apm:engine-blocked` comment); the labels stay as they are.
+export function issueState(gh, issue, to, { held = null } = {}) {
   if (!STATES.includes(to)) throw new Error(`Use one of ${STATES.join(", ")}`);
+  if (to === "Working") {
+    if (held) throw new Error(`#${issue} is held (${held}); the maintainer releases it (apm-flow work resume ${issue}, or hold release). Labels left unchanged.`);
+    const labels = names(gh.json("api", `repos/{owner}/{repo}/issues/${issue}`));
+    const items = labels.includes("Blocked") && typeof gh.issueItems === "function" ? gh.issueItems(issue) : [];
+    if (labels.includes("Blocked") && !engineBlockedNow(items)) {
+      throw new Error(`#${issue} is Blocked by a person; only the maintainer lifts it. Labels left unchanged.`);
+    }
+  }
   gh.setState(issue, STATES, to); // lifecycle: cli-issue-state, cli-issue-state-handover, cli-issue-state-ready, cli-issue-state-reject, cli-issue-state-block
   return names(gh.json("api", `repos/{owner}/{repo}/issues/${issue}`)).join(", ");
 }
