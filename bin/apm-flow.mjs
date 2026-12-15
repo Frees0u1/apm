@@ -1126,8 +1126,8 @@ async function main() {
       }
       if (!provider) fail(`--provider is required: ${providerNames(config).join(", ")}`);
       if (sub === "install" || sub === "update") return skills.install(config, provider, scope, root, { force }).forEach((e) => console.log(`installed ${e}`));
-      if (sub === "uninstall") return skills.uninstall(config, provider, scope, root).forEach((e) => console.log(`removed ${e}`));
-      if (sub === "list") return skills.installed(config, provider, scope, root).forEach((u) => console.log(`${u.version ?? (u.unreadable ? "unreadable" : "missing")}\t${u.entry}`));
+      if (sub === "uninstall") return skills.formatUninstall(skills.uninstallDetailed(config, provider, scope, root)).forEach((l) => console.log(l));
+      if (sub === "list") return skills.installed(config, provider, scope, root).forEach((u) => console.log(skills.formatInstalled(u)));
       return fail("skills install|update|uninstall|list --provider <name> [--scope user|project]");
     }
 
