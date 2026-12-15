@@ -6,7 +6,7 @@
 // queued job; a pause; or a quota cause (ops.mjs restores it).
 import { issueFromBranch, STATES } from "../protocol.mjs";
 import { pausedWork } from "../config/runtime.mjs";
-import { quotaBlocked } from "../ops.mjs";
+import { engineBlockedNow, quotaBlocked } from "../ops.mjs";
 import { allDecisions, dismissDecisions, requestDecision } from "./decisions.mjs";
 import { readDrops } from "./drop.mjs";
 import { readBinding } from "./implementers.mjs";
@@ -15,6 +15,7 @@ import { filesState } from "./state/index.mjs";
 import { readStalls } from "./stalls.mjs";
 import { engineState , stateOf } from "./state/index.mjs";
 import { readQueue } from "./store.mjs";
+import { requestWork } from "./work.mjs";
 
 // The issues the last tick found unexplained: the snapshot is taken at the start of a tick, so what the engine itself
 // changed on GitHub during that tick (an answer's unblock, a drop, a reply that is about to start a run) is not in it.
@@ -29,28 +30,55 @@ const ENGINE_NOTE = /<!--\s*apm:engine-blocked\s*-->/;
 // The open issues (REST or snapshot shape) that are Blocked with nothing on the engine's side explaining it.
 // `since`: when the issues were read. A decision answered, applied or dismissed since then changed the issue after the
 // read (an unblock, a drop), so the read is stale for it and it explains the issue.
-export function unexplainedBlocked({ config, issues, prs = [], dir, state = filesState(dir), store = null, now = Date.now(), since = NaN }) {
+export function unexplainedBlocked(opts) {
+  return blockedFacts(opts).filter((f) => !f.engine && !f.live).map((f) => f.issue);
+}
+
+// Per open Blocked issue (not Manual, not paused): `engine` is true when a stall, a decision or a quota cause explains
+// it; `marker` when the engine's own blocker comment is the newest one, or the comments are unknown (ops.mjs
+// `engineBlockedNow`); `live` is true when work is about to start or end on it (an owning or open run, a
+// turn or event in its bound session, a queued job, a drop to carry out).
+export function blockedFacts({ config, issues, prs = [], dir, state = filesState(dir), store = null, now = Date.now(), since = NaN }) {
   const runs = listRuns(dir);
   const stalls = readStalls(state);
   const queue = [...readQueue(dir).map((q) => q.job ?? {}), ...readDrops(state)];
   const closedAt = (d) => Math.max(...[d.answer?.at, d.answer?.applied?.at, d.dismissed?.at].map((t) => Date.parse(t ?? "")).filter((t) => t >= 0), -1);
   const decisions = allDecisions(stateOf(dir)).filter((d) => (["open", "answered"].includes(d.status) && !OWN(d)) || closedAt(d) >= since);
   const paused = store ? pausedWork(store) : [];
-  return issues.filter((i) => {
+  const out = [];
+  for (const i of issues) {
     const labels = names(i);
-    if (!labels.includes("Blocked") || labels.includes("Manual")) return false;
+    if (!labels.includes("Blocked") || labels.includes("Manual")) continue;
     const pr = prs.find((p) => issueFromBranch(config.branchPrefix, p.headRefName) === i.number)?.number ?? null;
     const mine = (x) => x.issue === i.number || (pr != null && x.pr === pr);
-    if (paused.some((p) => p.issue === i.number)) return false;
-    if (stalls.some(mine)) return false;
-    if (decisions.some((d) => mine(d.ref ?? {}))) return false;
-    // Work about to start or end: a turn or an event waiting in the bound session, a queued job, a drop to carry out.
+    if (paused.some((p) => p.issue === i.number)) continue;
     const b = readBinding(state, i.number);
-    if (b?.turn || b?.inbox?.length || queue.some((j) => mine({ issue: j.issue ?? null, pr: j.pr ?? null }))) return false;
     const issueRuns = runs.filter((r) => mine(r.ref ?? {}));
-    if (issueRuns.some((r) => [...OWNING_STATES, ...OPEN_STATES].includes(r.state))) return false;
-    return !quotaBlocked(issueRuns.filter((r) => r.ref?.issue === i.number), now);
-  });
+    const live = Boolean(b?.turn || b?.inbox?.length || queue.some((j) => mine({ issue: j.issue ?? null, pr: j.pr ?? null })) || issueRuns.some((r) => [...OWNING_STATES, ...OPEN_STATES].includes(r.state)));
+    const engine = stalls.some(mine) || decisions.some((d) => mine(d.ref ?? {})) || quotaBlocked(issueRuns.filter((r) => r.ref?.issue === i.number), now);
+    // A snapshot read back without comments cannot tell the engine's Blocked from a person's: no marker means "engine's".
+    out.push({ issue: i, engine: Boolean(engine), marker: !i.items || i.complete === false || engineBlockedNow(i.items), live, paused: Boolean(b?.paused) });
+  }
+  return out;
+}
+
+// Run before the work step: a Blocked label a person set on an issue with live work pauses that work through the same
+// request `apm-flow work pause` records. A Blocked is a person's when nothing of the engine's explains it, and it must be
+// so in two ticks running (the snapshot lags the engine's own label writes). An interrupt of a session is not a pause.
+export function handBlockedStep(engine, snap) {
+  if (engine.dryRun || !snap) return [];
+  const facts = blockedFacts({ config: engine.config, issues: snap.issues || [], prs: snap.prs || [], dir: engine.dir, state: engine.state, store: engine.store ?? null, now: engine.now(), since: Date.parse(snap.at ?? "") });
+  const mineNow = facts.filter((f) => !f.engine && !f.marker && !f.paused && f.live).map((f) => f.issue.number);
+  const seenDoc = engineState(engine).doc("hand-blocked-seen");
+  const seen = new Set(seenDoc.get({ v: 1, issues: [] }).issues);
+  seenDoc.set({ v: 1, issues: mineNow });
+  const paused = [];
+  for (const n of mineNow) {
+    if (!seen.has(n)) continue;
+    requestWork(engine.dir, { action: "pause", issue: n, by: "engine", reason: "a person set Blocked on it" }, engine.now());
+    paused.push(n);
+  }
+  return paused;
 }
 
 // What is known about the issue, in one sentence: its labels, its PR and the newest blocker note a person wrote.
