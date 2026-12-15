@@ -178,11 +178,19 @@ test("apm server: Start overseer ticks the engine, which creates the overseer ag
   await assert.rejects(createApm(f.deps).startOverseer("evil/repo"), /not one of the configured repositories/);
 });
 
+test("apm server: setSupervisorMode writes the runtime switch via CLI with --by and nudges immediately", async () => {
+  const f = fakes();
+  const r = await createApm(f.deps).setSupervisorMode("acme/widgets", "idle");
+  assert.equal(r.ok, true);
+  assert.deepEqual(f.calls, [{ checkout: "/src/widgets", args: ["supervisor", "mode", "idle", "--by", "alice"] }]);
+  assert.equal(f.nudges(), 1);
+});
+
 const status = (p: Partial<Panel> = {}): EngineStatus =>
   partOf("acme/widgets", "status", { checkout: "/src/widgets", panel: panel(p), error: null }, { checkout: "/src/widgets", running: false, lastTick: NOW, error: null }, NOW) as EngineStatus;
 
 test("panel view: the header's states (running, draining, paused, off, error, overseer-missing), first match wins", () => {
-  assert.deepEqual(engineHeader(status(), NOW), { state: "running", line: "tick 12 s ago · overseer idle · 0 need attention" });
+  assert.deepEqual(engineHeader(status(), NOW), { state: "running", line: "tick 12 s ago · supervisor autopilot · 0 need attention" });
   assert.equal(engineHeader({ ...status(), host: { checkout: "/x", running: false, lastTick: null, error: "snapshot: GitHub 502" } }, NOW).state, "error");
   assert.equal(engineHeader(status({ stale: true }), NOW).state, "error");
   const pause = { id: "pause-1", kind: "pause" as const, at: iso(0), by: "alice", drain: true };
@@ -202,7 +210,7 @@ test("panel view: the header's states (running, draining, paused, off, error, ov
   const quota = status({ providers: [{ name: "claude", allowed: true, running: [], pause: { ...pause, provider: "claude", until: iso(-60_000), reason: "5h 92%" }, quota: null }] });
   assert.equal(engineHeader(quota, NOW).state, "paused");
   const missing = status({ overseer: null, decisions: [{ id: "d-1", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }, { id: "d-2", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }] });
-  assert.deepEqual(engineHeader(missing, NOW), { state: "overseer-missing", line: "no overseer agent · 2 decisions wait" });
+  assert.deepEqual(engineHeader(missing, NOW), { state: "overseer-missing", line: "no supervisor agent · 2 decisions wait" });
 });
 
 test("apm server: pause supports drain, stop now (--now), and resume with restart/drop options", async () => {

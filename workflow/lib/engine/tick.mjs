@@ -1190,7 +1190,7 @@ async function tickOnce(engine) {
   // What the standby overseer watches (watch.mjs), then its brief: every open decision it has not seen, and the watch's
   // facts when they changed (overseer.mjs).
   result.watch = await step("watch", () => updateWatch(engine, snap).facts.length, null);
-  result.overseer = await step("overseer", () => briefOverseer(engine), null);
+  result.overseer = await step("overseer", () => briefOverseer(engine, { snap, enqueueJob: (job) => enqueueJobs(engineState(engine), [job], engine.now()) }), null);
   // 6. Health.
   const ended = engine.now();
   const counts = {};

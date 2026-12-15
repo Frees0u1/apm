@@ -16,6 +16,7 @@ import { atLeast, defaultProbe, failures, formatDoctor, identityChecks, parseVer
 import * as policy from "../workflow/lib/policy.mjs";
 import * as feedback from "../workflow/lib/feedback.mjs";
 import * as overseer from "../workflow/lib/overseer.mjs";
+import { runSupervisorCli } from "../workflow/lib/supervisor-cli.mjs";
 import { makeGh } from "../workflow/lib/github.mjs";
 import { hooks } from "../workflow/lib/hooks.mjs";
 import * as ident from "../workflow/lib/identity.mjs";
@@ -68,8 +69,6 @@ import { connectEngine, paseoBackend } from "../workflow/lib/engine/backends/pas
 import { describeJob, queueStart, START_ROLES, startJob } from "../workflow/lib/engine/launcher.mjs";
 import { backlogBudget, formatQuota, profileProviders, quotaCheck, quotaSettingsFor, readUsage } from "../workflow/lib/engine/quota.mjs";
 import { recoveryProviderStatus } from "../workflow/lib/engine/recovery.mjs";
-import { checkpoint, overseerStart } from "../workflow/lib/engine/session.mjs";
-import { readNarrative, readWatch, writeNarrative } from "../workflow/lib/engine/watch.mjs";
 import { preflight as runPreflight } from "../workflow/lib/preflight.mjs";
 import { HELP } from "../workflow/lib/help.mjs";
 import { cleanupOrphans } from "../workflow/lib/orphans.mjs";
@@ -168,6 +167,10 @@ const FLAGS = {
   overseer: { "--force": false, "--id": true },
   "overseer say": { "--now": true, "--stuck": true, "--needs": true },
   "overseer watch": { "--json": false },
+  supervisor: { "--force": false, "--id": true },
+  "supervisor say": { "--now": true, "--stuck": true, "--needs": true },
+  "supervisor watch": { "--json": false },
+  "supervisor mode": { "--by": true, "--json": false },
   merge: { "--paseo": false, "--json": false },
   admit: { "--role": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--force": false, "--continue": false, "--json": false, "--dry-run": false },
   decide: { "--note": true, "--by": true, "--on": true },
@@ -1148,65 +1151,11 @@ async function main() {
       return fail("labels sync|check");
     }
 
+    case "supervisor":
     case "overseer": {
       const root = repoRoot();
       const dir = stateDir(primaryRoot(root));
-      // Inside Paseo, the session's own agent id: the engine briefs it, and the board opens its conversation.
-      const paseoAgentId = process.env.PASEO_AGENT_ID || null;
-      const refused = (r) => {
-        if (r.busy) fail("another overseer is claiming right now; run apm-flow overseer status");
-        console.error(`another overseer is online: ${overseer.describe(r.other)}. Stop, or take over with --force if the maintainer says so.`);
-        process.exit(1);
-      };
-      if (sub === "start") {
-        const { config, gh } = ctx();
-        const r = overseer.claimOverseer(dir, { force: flag("--force"), paseoAgentId });
-        if (!r.ok) refused(r);
-        let pre = null;
-        try {
-          pre = runPreflight({ config, root, dir, probe: defaultProbe(root) });
-        } catch (e) {
-          ignore("preflight could not run: the overseer starts without a preflight section", e);
-        }
-        return console.log(overseerStart({ config, dir, store: configStore(root), claim: r, gh, preflight: pre }));
-      }
-      if (sub === "checkpoint") {
-        const c = checkpoint(dir);
-        console.log(c.out);
-        return process.exit(c.ok ? 0 : 1);
-      }
-      if (sub === "claim") {
-        const r = overseer.claimOverseer(dir, { force: flag("--force"), mine: option("--id", null), paseoAgentId });
-        if (!r.ok) refused(r);
-        if (r.resumed) return console.log(`overseer ${r.lock.id} online (claim refreshed)`);
-        if (r.other) console.log(`took over from ${overseer.describe(r.other)}`);
-        return console.log(`overseer ${r.lock.id} online; release it with: apm-flow overseer release ${r.lock.id}`);
-      }
-      if (sub === "release") {
-        if (!rest[0]) fail("overseer release <id>");
-        const err = overseer.releaseOverseer(dir, rest[0]);
-        if (err) fail(err);
-        return console.log(`overseer ${rest[0]} offline`);
-      }
-      if (sub === "status" || !sub) {
-        const lock = overseer.activeOverseer(dir);
-        const agent = overseer.readOverseer(dir)?.agent;
-        return console.log(`${lock ? overseer.describe(lock) : "no overseer session online"}${agent ? `; the engine's overseer agent is ${agent.agentId}` : ""}`);
-      }
-      if (sub === "say") {
-        try {
-          const n = writeNarrative(dir, { now: option("--now", ""), stuck: option("--stuck", ""), needs: option("--needs", ""), by: paseoAgentId ? `overseer:${paseoAgentId}` : (process.env.USER || null) });
-          return console.log(`status recorded at ${n.at}`);
-        } catch (e) {
-          return fail(e.message);
-        }
-      }
-      if (sub === "watch") {
-        const w = readWatch(dir);
-        if (flag("--json")) return console.log(JSON.stringify({ ...w, narrative: readNarrative(dir) }, null, 2));
-        return console.log(w.facts.length ? w.facts.map((f) => `- ${f.text}`).join("\n") : `nothing stuck${w.at ? ` (as of ${w.at})` : " (the engine has not ticked yet)"}`);
-      }
-      return fail("overseer start [--force] | checkpoint | claim [--id <yours>] [--force] | release <id> | status | say --now <t> --stuck <t> --needs <t> | watch [--json]");
+      return runSupervisorCli({ sub, rest, root, dir, paseoAgentId: process.env.PASEO_AGENT_ID || null, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print: console.log, errPrint: console.error });
     }
     case "merge": {
       // The engine's merge for one PR, by hand (workflow/spec/merge.md): the same gate (the maintainer approved the
@@ -1286,7 +1235,7 @@ async function main() {
       // The engine's snapshot while it is fresh (engine/snapshot.mjs): one GraphQL read instead of a scan per item.
       const snap = freshSnapshot(dir, { repo: repoSlug(config.root) });
       const gh = snap ? snapshotGh(liveGh, snap) : liveGh;
-      const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(filesState(dir)), paused: pausedWork(configStore(config.root)), decisions: engineDecisions.showDecisions(engineDecisions.openDecisions(dir), engineDecisions.overseerModeOf(config)), waits: listWaits(dir), overseerMode: engineDecisions.overseerModeOf(config) });
+      const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(filesState(dir)), paused: pausedWork(configStore(config.root)), decisions: engineDecisions.showDecisions(engineDecisions.openDecisions(dir), engineDecisions.overseerModeOf(config, dir)), waits: listWaits(dir), overseerMode: engineDecisions.overseerModeOf(config, dir) });
       // Runs come from the run registry only (engine/runs.mjs): live runs, and runs lost, failed or ended without a
       // report. Pauses and holds come from the runtime layer; decisions from the engine.
       const runs = listEngineRuns(dir);
@@ -1296,7 +1245,7 @@ async function main() {
       const gates = runtimeGates(store);
       const { off, dispatchLine } = dispatchStatus(store, gates, live);
       const pauses = [...(dispatchLine ? [dispatchLine] : []), ...Object.entries(gates.paused.providers).map(([p, why]) => `${p}: ${why}`)];
-      const openDecisions = engineDecisions.showDecisions(engineDecisions.openDecisions(dir), engineDecisions.overseerModeOf(config));
+      const openDecisions = engineDecisions.showDecisions(engineDecisions.openDecisions(dir), engineDecisions.overseerModeOf(config, dir));
       const promotions = recentPromotions(dir);
       const liveText = live.length ? `\n\nRuns:\n${live.map((r) => `  ${formatRun(r)}`).join("\n")}` : "";
       const runsText = attention.length ? `\n\nRuns needing attention:\n${attention.map((r) => `  ${formatRun(r)}`).join("\n")}` : "";
@@ -1384,14 +1333,14 @@ async function main() {
       }
       if (sub === "show") return emit("decide show", () => showDecision(dir, positional(2)[0], flag("--json")));
       const fromAgent = Boolean(process.env.PASEO_AGENT_ID);
-      // Who answered: the overseer agent inside Paseo, else the person at the shell.
-      const by = option("--by", fromAgent ? `overseer:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : os.userInfo().username);
+      // Who answered: the supervisor agent inside Paseo, else the person at the shell.
+      const by = option("--by", fromAgent ? `supervisor:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : os.userInfo().username);
       if (sub === "recommend") {
         const [id, choice] = positional(2);
         const why = option("--why", null);
         if (!id || !choice || !why) fail("decide recommend <id> <option> --why <text>");
         try {
-          const d = engineDecisions.recommend(dir, id, choice, { why, by, overseerMode: fromAgent ? engineDecisions.configuredOverseerMode(() => ctx().config) : "on" });
+          const d = engineDecisions.recommend(dir, id, choice, { why, by, overseerMode: fromAgent ? engineDecisions.configuredOverseerMode(() => ctx().config, dir) : "on" });
           return console.log(`${d.id}: recommended ${d.recommendation.option}; ${d.maintainerOnly ? "the maintainer confirms it" : "answer it with apm-flow decide"}`);
         } catch (e) {
           if (["NO_DECISION", "ANSWERED", "BAD_OPTION", "NO_WHY", "OVERSEER_OFF"].includes(e.code)) fail(e.message);
@@ -1408,7 +1357,7 @@ async function main() {
         ignore("no config: the maintainer check is skipped", e);
       }
       try {
-        const d = engineDecisions.decide(dir, id, choice, { note, by, fromAgent, on: option("--on", null), overseerMode: engineDecisions.configuredOverseerMode(() => ctx().config), maintainers });
+        const d = engineDecisions.decide(dir, id, choice, { note, by, fromAgent, on: option("--on", null), overseerMode: engineDecisions.configuredOverseerMode(() => ctx().config, dir), maintainers });
         return console.log(`${d.id}: ${d.answer.option}${d.answer.on ? ` until ${d.answer.on.signal}${d.answer.on.target ? ` #${d.answer.on.target}` : ""}` : ""}${d.answer.note ? ` (${d.answer.note})` : ""}; the engine applies it on its next tick`);
       } catch (e) {
         if (["NO_DECISION", "ANSWERED", "BAD_OPTION", "MAINTAINER_ONLY", "NOTE_REQUIRED", "BAD_ON", "OVERSEER_OFF"].includes(e.code)) fail(e.message);
@@ -1499,7 +1448,7 @@ async function main() {
         const by = byLogin(root);
         const [id, request, answer] = positional(2);
         if (!id || (sub === "permission" && (!request || !answer))) fail(usageLine);
-        if (sub === "permission" && id === "overseer") {
+        if (sub === "permission" && (id === "overseer" || id === "supervisor")) {
           const paseo = await paseoOrFail();
           try {
             const engine = { dir, config: loadConfig(root), store: configStore(root), now: () => Date.now() };
@@ -1557,7 +1506,7 @@ async function main() {
         }
       }
       if (sub === "ack") {
-        const by = option("--by", process.env.PASEO_AGENT_ID ? `overseer:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : os.userInfo().username);
+        const by = option("--by", process.env.PASEO_AGENT_ID ? `supervisor:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : os.userInfo().username);
         const keys = positional(2);
         if (!keys.length) fail(usageLine);
         const r = engineSignals.ackSignals(dir, keys, { by });

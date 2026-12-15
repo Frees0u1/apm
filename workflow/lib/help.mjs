@@ -160,6 +160,11 @@ Work
   work resume <issue>                       continue it in the same workspace and branch (maintainer only; the overseer never)
   work close <issue> --reason <text>        close it for good (maintainer only): stop its runs, close the PR and delete its
                                             branch, remove the worktree and workspace, close the issue as not planned
+  supervisor mode [idle|copilot|autopilot]  show or switch the supervisor's mode, in force at once (no restart, no tick wait):
+                                            idle: no agent, no event, no cost; copilot: it recommends, on the decision card,
+                                            in the report language, and acts on nothing; autopilot: it acts unattended,
+                                            approves qualified PRs, pauses itself when quota runs out. overseer is the
+                                            old name of every supervisor command
   overseer start [--force]                  one command to start an overseer session: claim (only overseer.json changes;
                                             refused while another overseer is online unless --force; the same Paseo
                                             session resumes its claim), then print the

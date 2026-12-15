@@ -13,7 +13,7 @@ import { ACTIVE_STATES, OWNING_STATES, TERMINAL_STATES } from "../runs.mjs";
 import { SIGNAL_KINDS, validKey } from "../signals.mjs";
 import { fileKey } from "../store.mjs";
 
-export const SINGLE = ["stalls", "merges", "queue", "snapshot", "health", "engine.lease", "drops", "works", "watch", "narrative", "usage", "quota-rejections", "preflight", "seen", "hand-blocked-seen", "cleanup", "merge-lock", "version", "repo-base", "merge-queue", "decision-seq", "retention"];
+export const SINGLE = ["stalls", "merges", "queue", "snapshot", "health", "engine.lease", "drops", "works", "watch", "narrative", "usage", "quota-rejections", "preflight", "seen", "hand-blocked-seen", "cleanup", "merge-lock", "merge-queue", "version", "repo-base", "decision-seq", "retention", "supervisor"];
 // The real directories the engine keeps files in (checkouts are git worktrees, agent projects are Paseo project roots).
 export const PLACES = ["checkouts", "projects/agents"];
 export const KEYED = ["implementers", "reviews"];

@@ -158,6 +158,7 @@ export const panelSchema = z.object({
   }).passthrough().nullable(),
   stale: z.boolean().nullable(),
   overseerMode: z.enum(["on", "recommend", "off"]).optional(),
+  supervisorMode: z.enum(["idle", "copilot", "autopilot"]).optional(),
   overseer: z.object({ id: z.string().nullable(), host: z.string().nullable(), since: z.string().nullable(), seen: z.string().nullable(), agentId: z.string().nullable(), online: z.boolean() }).nullable(),
   preflight: z.object({ at: z.string().nullable(), failed: z.array(z.object({ id: z.string(), level: z.string(), detail: z.string(), fix: z.string().nullable() })) }).nullable(),
   profile: z.object({ name: z.string().nullable(), overrides: z.number() }),
@@ -196,7 +197,7 @@ export type HostState = z.infer<typeof hostSchema>;
 // apm.engine.status: the header, providers and capacity. error: the panel could not be read (the CLI failed).
 export const engineStatusSchema = z.object({
   repo: z.string(), at: z.string(), host: hostSchema.nullable(), error: z.string().nullable(),
-  panel: panelSchema.pick({ health: true, stale: true, overseerMode: true, overseer: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, promotions: true, relays: true, narrative: true, watch: true, models: true }).nullable(),
+  panel: panelSchema.pick({ health: true, stale: true, overseerMode: true, supervisorMode: true, overseer: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, promotions: true, relays: true, narrative: true, watch: true, models: true }).nullable(),
   pauses: z.array(runtimeEntrySchema),
   overrides: z.array(runtimeEntrySchema),
   openDecisions: z.number(),
@@ -242,7 +243,7 @@ export const ENGINE: Record<EngineState, { icon: string; word: string; color: "s
   quota: { icon: "CirclePause", word: "Paused (quota)", color: "statusWarning" },
   stopped: { icon: "CircleStop", word: "Off", color: "foregroundMuted" },
   error: { icon: "AlertCircle", word: "Engine error", color: "statusDanger" },
-  "overseer-missing": { icon: "UserX", word: "Overseer missing", color: "statusWarning" },
+  "overseer-missing": { icon: "UserX", word: "Supervisor missing", color: "statusWarning" },
   unset: { icon: "CircleHelp", word: "Not set up", color: "foregroundMuted" },
 };
 
@@ -264,12 +265,15 @@ export function clock(iso: string, now: number): string {
 }
 export const untilText = (u: RuntimeEntry["until"], now: number) => (u == null ? "no expiry" : typeof u === "string" ? `until ${clock(u, now)}` : `until labelled ${u.labelled}`);
 
+export const SUPERVISOR_MODES = ["idle", "copilot", "autopilot"] as const;
+export type SupervisorMode = (typeof SUPERVISOR_MODES)[number];
+
 // The header's state and its detail line; the first rule that matches wins.
 export function engineHeader(s: EngineStatus, now: number): { state: EngineState; line: string } {
   const p = s.panel;
   const tick = p?.health?.lastTick ? `tick ${ago(p.health.lastTick, now)}` : null;
-  const mode = p?.overseerMode ?? "on";
-  const overseer = mode === "off" ? "overseer off" : p?.overseer ? (p.overseer.online ? "overseer idle" : `overseer seen ${ago(p.overseer.seen, now)}`) : "no overseer";
+  const mode = p?.supervisorMode ?? (p?.overseerMode === "off" ? "idle" : p?.overseerMode === "recommend" ? "copilot" : "autopilot");
+  const overseer = mode === "idle" ? "supervisor idle" : p?.overseer ? (p.overseer.online ? `supervisor ${mode}` : `supervisor seen ${ago(p.overseer.seen, now)}`) : "no supervisor";
   if (!s.host?.checkout && !p?.health) return { state: "unset", line: s.error ?? "no APM engine for this repository on this host" };
   const failed = s.host?.error || p?.health?.error || s.error;
   if (!p?.health && !failed) return { state: "unset", line: "the engine has not ticked in this repository yet" };
@@ -306,7 +310,7 @@ export function engineHeader(s: EngineStatus, now: number): { state: EngineState
     const resumes = out.map((x) => (x.pause && typeof x.pause.until === "string" ? x.pause.until : x.status?.resetsAt)).filter((t): t is string => !!t).sort()[0];
     return { state: "quota", line: `quota: ${out.map(quotaText).join(", ")}${resumes ? ` · resumes ${clock(resumes, now)}` : ""}` };
   }
-  if (mode !== "off" && !p?.overseer?.online && s.openDecisions > 0) return { state: "overseer-missing", line: `no overseer agent · ${s.openDecisions} decision${s.openDecisions === 1 ? "" : "s"} wait` };
+  if (mode !== "idle" && !p?.overseer?.online && s.openDecisions > 0) return { state: "overseer-missing", line: `no supervisor agent · ${s.openDecisions} decision${s.openDecisions === 1 ? "" : "s"} wait` };
   return { state: "running", line: [tick, overseer, `${p?.attention ?? 0} need attention`].filter(Boolean).join(" · ") };
 }
 

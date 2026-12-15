@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-80 views, 251 sites.
+81 views, 252 sites.
 
 ## Board
 
@@ -382,9 +382,9 @@ Component `Header` in `client/Apm.tsx`.
 | Set up APM sheet | view |
 | Engine control › On/off menu | control |
 | Engine control › Tick now | control |
-| Engine control › Start overseer | control |
+| Engine control › Start supervisor | control |
 | Engine control › Set up APM | control |
-| Engine control › Open overseer | control |
+| Engine control › Open supervisor | control |
 | Engine control › Finish in-flight | control |
 | Engine control › Drain | control |
 | Engine control › Stop now | control |
@@ -401,6 +401,14 @@ Component `Header` in `client/Apm.tsx`.
 | Engine control › Resume engine (×2) | control |
 | Engine control › Resume without restarting | control |
 | Engine control › Copy command | control |
+
+## Supervisor mode
+
+Component `SupervisorModeSwitch` in `client/SupervisorMode.tsx`.
+
+| Name | Kind |
+|---|---|
+| Supervisor mode › Switch mode | control |
 
 ## Run sheet
 

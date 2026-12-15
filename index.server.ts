@@ -7,7 +7,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
   acceptDesign, agentStats, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
-  configExplain, configGet, decideRpc, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, overseerStart, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
+  configExplain, configGet, decideRpc, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, overseerStart, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
   profileUse, providerPause, runCancel, runGet, runHandoff, runRetry, runsFeed, runsPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workPause, workResume, webhookNewSecret, webhookStatus,
 } from "./shared/contracts";
 import * as board from "./server/board";
@@ -190,6 +190,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(workResume, ({ repo, issue }) => apm.resumeWork(repo, issue));
   server.handle(workClose, ({ repo, issue, reason }) => apm.closeWork(repo, issue, reason));
   server.handle(overseerStart, ({ repo }) => apm.startOverseer(repo));
+  server.handle(supervisorMode, ({ repo, mode }) => apm.setSupervisorMode(repo, mode));
   server.handle(runtimeRelease, ({ repo, id }) => apm.release(repo, id));
   server.handle(runtimeExtend, ({ repo, id, for: f }) => apm.extend(repo, id, f));
   server.handle(profileUse, ({ repo, name, drain }) => apm.use(repo, name, drain));

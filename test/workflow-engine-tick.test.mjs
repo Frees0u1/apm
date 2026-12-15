@@ -1399,6 +1399,7 @@ test("a lost verifier stalls at once with what it left behind; the overseer may 
   const [d] = decisions.openDecisions(dir);
   assert.match(d.question, /^PR #55 stalled: the verifier run .* \(attempt 1\) was lost .*; it ran \d+ s/);
   assert.throws(() => decisions.decide(dir, d.id, "retry", { by: "overseer:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
+  engine.config = { ...engine.config, supervisor: { mode: "autopilot" } };
   decisions.decide(dir, d.id, "hold", { by: "overseer:1", fromAgent: true });
   advance(30_000);
   await tick(engine);

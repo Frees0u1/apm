@@ -217,6 +217,8 @@ export const workResume = defineRpc({ name: "apm.work.resume", input: repoIn.ext
 export const workClose = defineRpc({ name: "apm.work.close", input: repoIn.extend({ issue: z.number().int().positive(), reason: z.string().trim().min(1) }), output: ok });
 // "Start overseer": ticks the engine, which creates the overseer agent while a decision is open.
 export const overseerStart = defineRpc({ name: "apm.overseer.start", input: repoIn, output: ok });
+// The supervisor's mode switch (idle, copilot, autopilot): written to the runtime state, in force at once.
+export const supervisorMode = defineRpc({ name: "apm.supervisor.mode", input: repoIn.extend({ mode: z.enum(["idle", "copilot", "autopilot"]) }), output: ok });
 export const runtimeRelease = defineRpc({ name: "apm.runtime.release", input: repoIn.extend({ id: z.string() }), output: ok });
 export const runtimeExtend = defineRpc({ name: "apm.runtime.extend", input: repoIn.extend({ id: z.string(), for: z.string().min(1) }), output: ok });
 export const profileUse = defineRpc({ name: "apm.profile.use", input: repoIn.extend({ name: z.string().min(1), drain: z.boolean().optional() }), output: ok });

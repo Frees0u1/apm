@@ -146,8 +146,8 @@ export function formatSummary(sum) {
   // Right after To act, so the first lines (the notification preview) name what waits on a decision. One line each:
   // a report's question may span lines.
   if (sum.decisions?.length) lines.splice(1, 0, `Decisions    ${list(sum.decisions, (d) => `${d.issue ? `issue #${d.issue}` : d.pr ? `PR #${d.pr}` : "-"} ${d.id} (${[d.kind, d.role].filter(Boolean).join(", ")}): ${String(d.question).replace(/\s+/g, " ").trim()}`)}`);
-  if (sum.overseerMode === "off") lines.push("Overseer     off: decisions wait for you");
-  else if (sum.overseerMode === "recommend") lines.push("Overseer     recommend only");
+  if (sum.overseerMode === "off") lines.push("Supervisor   idle: decisions wait for you");
+  else if (sum.overseerMode === "recommend") lines.push("Supervisor   copilot: recommends only");
   if (sum.pausedWork?.length) lines.push(`Paused work  ${list(sum.pausedWork, (p) => `issue #${p.issue}${p.pr ? ` (PR #${p.pr})` : ""} by ${p.by} at ${String(p.at).slice(0, 16)}: ${p.reason}${p.waitFor?.length ? ` (resumes when ${p.waitFor.map((n) => `#${n}`).join(", ")} ${p.waitFor.length === 1 ? "completes" : "complete"})` : ""}`)}`);
   if (sum.waitingOn?.length) lines.push(`Waiting on   ${list(sum.waitingOn, (w) => `${w.role && w.role !== "implementer" ? `${w.role} of ` : ""}${w.role === "implementer" || !w.pr ? `issue #${w.issue}` : `PR #${w.pr}`} (waiting on ${subscriptionText(w)})`)}`);
   if (sum.unanswered.length) lines.push(`Unanswered  ${list(sum.unanswered, (u) => `issue #${u.number} (${u.at.slice(0, 16)})`)}`);

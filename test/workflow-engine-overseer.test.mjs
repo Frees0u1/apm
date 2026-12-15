@@ -66,7 +66,7 @@ test("overseer: created without an approval when a decision is open, then briefs
   const spec = mem.agents.get(agent.handle.agentId).spec;
   assert.equal(spec.provider, overseerChoice(engine.config).paseo.provider);
   assert.equal(spec.cwd, dir);
-  assert.match(spec.prompt, /You are the APM overseer for acme\/widgets/);
+  assert.match(spec.prompt, /You are the APM supervisor for acme\/widgets/);
   assert.match(spec.prompt, /Never land on Fridays/);
   assert.match(spec.prompt, /apm-flow decide d-1 <retry\|hold>/);
   assert.match(spec.prompt, /apm-flow decide recommend/);

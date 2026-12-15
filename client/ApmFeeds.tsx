@@ -1,6 +1,6 @@
 // The APM view's two 24 h lists beside the runs (docs/design.md section 9.3): Backlog promotions and relayed instructions.
 import { Text, View } from "react-native";
-import { ago, type Promotion, type Relay } from "../shared/contracts";
+import { ago, type Narrative, type Promotion, type Relay, type WatchFact } from "../shared/contracts";
 import { Group, Row, Title } from "./Apm";
 import { open, TABULAR, useUi } from "./kit";
 import { space, type } from "./tokens";
@@ -48,6 +48,28 @@ export function Relays({ repo, items }: { repo: string; items: Relay[] | null })
               right={<Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{ago(r.at, now)}</Text>} />
           );
         })}
+      </Group>
+    </View>
+  );
+}
+
+// The standby supervisor's status in plain words (apm-flow supervisor say), then what the engine sees now (the watch
+// facts the supervisor was briefed on). Left out when the supervisor said nothing and nothing is stuck.
+export function SupervisorSays({ narrative, facts }: { narrative: Narrative | null; facts: WatchFact[] }) {
+  const { c } = useUi();
+  const now = useNow(1000);
+  if (!narrative && !facts.length) return null;
+  const parts = narrative ? [["Now", narrative.now], ["Stuck", narrative.stuck], ["Needs you", narrative.needs]] as const : [];
+  return (
+    <View style={{ gap: space[2] }}>
+      <Title text="Supervisor" right={narrative ? <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{ago(narrative.at, now)}</Text> : undefined} />
+      <Group>
+        {parts.map(([label, text], i) => (
+          <Row key={label} first={i === 0} label={`${label}: ${text}`} icon={label === "Now" ? "Activity" : label === "Stuck" ? "OctagonAlert" : "Hand"} title={text} meta={label} />
+        ))}
+        {facts.map((f, i) => (
+          <Row key={f.key} first={!parts.length && i === 0} label={f.text} icon="Eye" title={f.text} />
+        ))}
       </Group>
     </View>
   );

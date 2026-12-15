@@ -88,7 +88,7 @@ test("watch: the overseer wakes for a new fact, not for the same facts, and re-c
   assert.equal(first.created, true);
   const agent = mem.agents.get(first.agentId);
   assert.match(agent.spec.prompt, /\* #7 stalled: 15 turns spent/);
-  assert.match(agent.spec.prompt, /apm-flow overseer say --now/);
+  assert.match(agent.spec.prompt, /apm-flow supervisor say --now/);
   agent.status = "idle";
   updateWatch(engine, null);
   assert.equal(await briefOverseer(engine), null, "the same facts do not wake it");

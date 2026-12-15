@@ -101,6 +101,7 @@ test("cli: overseer start claims and prints the session's facts in one call; che
     const c = run("overseer", "checkpoint");
     assert.equal(c.status, 1);
     assert.match(c.stdout, /1 decision\(s\) unanswered[\s\S]*apm-flow decide d-1 <retry\|hold>/);
+    assert.equal(run("supervisor", "mode", "autopilot").status, 0);
     assert.equal(run("decide", "d-1", "retry").status, 0);
     assert.equal(run("overseer", "checkpoint").status, 0);
   } finally {

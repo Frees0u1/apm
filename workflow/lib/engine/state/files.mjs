@@ -32,6 +32,7 @@ const SINGLE_FILES = {
   "repo-base": "repo-base.json",
   "decision-seq": "decision-seq.json",
   retention: "retention.json",
+  supervisor: "supervisor.json",
 };
 const KEYED_FILES = {
   implementers: { dir: "implementers", file: (key) => `${fileKey(key)}.json` },

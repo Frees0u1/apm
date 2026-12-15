@@ -81,7 +81,7 @@ paseo plugin update apm --ref v<version>
 | 安装、升级和排查 | [安装指南](docs/setup.md) |
 | 任务状态、评审、验证与合入 | [工作流](docs/workflow.md) |
 | 模型路由、额度、并发和仓库配置 | [配置](docs/configuration.md) · [单个 Claude 订阅的配置与停派线](docs/configuration.md#single-claude-subscription) |
-| 引擎、监工、额度和统计 | [运行智能体](docs/overseer.md) |
+| 引擎、监工（Supervisor）、额度和统计 | [Supervisor 指南](docs/supervisor.md) · [运行智能体](docs/overseer.md) |
 | 引擎：由看板引擎宿主启动的 Paseo 工作智能体、`apm-flow start`、运行登记、统一准入（`apm-flow admit`）、报告收取（先最后一条消息，再 `.apm/outbox/`）并以 bot 身份发布、验证者超时、信号队列、决策请求（`apm-flow decide`）、`apm-flow engine` | [运行智能体](docs/overseer.md#engine-core) · [规范](workflow/spec/engine.md) |
 | 权限（角色策略、权限代理、预检：`apm-flow doctor`、`apm-flow identity check`）与机器人身份 | [权限](docs/headless-permissions.md) · [规范](workflow/spec/permissions.md)、[GitHub App](docs/bot-identity.md) |
 | MCP 服务器盘点与认证状态（`apm-flow mcp list`） | [MCP 认证](docs/mcp-auth.md) · [规范](workflow/spec/mcp.md) |

@@ -39,7 +39,7 @@ function setup(t, mode) {
 test("config: overseer.mode accepts on, recommend, off and rejects the rest", () => {
   for (const mode of ["on", "recommend", "off"]) assert.deepEqual(validateValue({ overseer: { mode } }).errors, []);
   assert.equal(validateValue({ overseer: { mode: "maybe" } }).errors.length, 1);
-  assert.equal(decisions.overseerModeOf(base), "on");
+  assert.equal(decisions.overseerModeOf(base), "recommend");
 });
 
 test("off: no agent is created and nothing is briefed", async (t) => {
@@ -134,7 +134,7 @@ test("an agent answer recorded before the switch is reopened, not applied", (t) 
 });
 
 test("recommend: the brief tells the overseer to recommend only", () => {
-  assert.match(overseerBrief({ repo: "a/b", mode: "recommend" }), /recommend only/);
+  assert.match(overseerBrief({ repo: "a/b", mode: "recommend" }), /copilot.*only advises/);
   assert.doesNotMatch(overseerBrief({ repo: "a/b" }), /recommend only/);
 });
 

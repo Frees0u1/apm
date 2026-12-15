@@ -520,6 +520,7 @@ test("decisions: a stalled implementer gets a stalled decision; the overseer's r
   assert.equal(d.facts.proposed, d.facts.original, "retry stays on the pinned model");
   assert.match(d.facts.quota, /available/);
   assert.match(d.options[0].effect, /bound session .* takes the next turn/);
+  engine.config = { ...engine.config, supervisor: { mode: "autopilot" } };
   decisions.decide(dir, d.id, "retry", { by: "overseer:1", fromAgent: true });
   advance(30_000);
   const t3 = await tick(engine);

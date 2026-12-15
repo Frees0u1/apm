@@ -1,0 +1,82 @@
+// CLI handler for `apm-flow supervisor ...` (and its legacy alias `apm-flow overseer ...`).
+import { ignore } from "../../shared/ignore.mjs";
+import * as overseer from "./overseer.mjs";
+import * as supervisorMode from "./supervisor-mode.mjs";
+import { checkpoint, overseerStart } from "./engine/session.mjs";
+import { readNarrative, readWatch, writeNarrative } from "./engine/watch.mjs";
+
+export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print, errPrint }) {
+  if (sub === "mode") {
+    const want = rest[0] ?? null;
+    try {
+      if (want) supervisorMode.setMode(dir, want, { by: option("--by", process.env.USER || null) });
+    } catch (e) {
+      return fail(e.message);
+    }
+    let config = null;
+    try {
+      config = ctx().config;
+    } catch (e) {
+      ignore("no config: the mode reads from the runtime switch, else copilot", e);
+    }
+    const record = supervisorMode.readMode(dir);
+    const mode = supervisorMode.supervisorModeOf(config, dir);
+    if (flag("--json")) return print(JSON.stringify({ mode, source: record ? "runtime" : "config", ...(record ? { by: record.by, at: record.at } : {}) }));
+    return print(want ? `supervisor mode: ${mode}; in force now` : `supervisor mode: ${mode} (${record ? `set by ${record.by ?? "unknown"} at ${record.at}` : "from the configuration"})`);
+  }
+  const refused = (r) => {
+    if (r.busy) fail("another supervisor is claiming right now; run apm-flow supervisor status");
+    errPrint(`another supervisor is online: ${overseer.describe(r.other)}. Stop, or take over with --force if the maintainer says so.`);
+    process.exit(1);
+  };
+  if (sub === "start") {
+    const { config, gh } = ctx();
+    const r = overseer.claimOverseer(dir, { force: flag("--force"), paseoAgentId });
+    if (!r.ok) refused(r);
+    let pre = null;
+    try {
+      pre = runPreflight({ config, root, dir, probe: defaultProbe(root) });
+    } catch (e) {
+      ignore("preflight could not run: the supervisor starts without a preflight section", e);
+    }
+    return print(overseerStart({ config, dir, store: configStore(root), claim: r, gh, preflight: pre }));
+  }
+  if (sub === "checkpoint") {
+    const c = checkpoint(dir);
+    print(c.out);
+    return process.exit(c.ok ? 0 : 1);
+  }
+  if (sub === "claim") {
+    const r = overseer.claimOverseer(dir, { force: flag("--force"), mine: option("--id", null), paseoAgentId });
+    if (!r.ok) refused(r);
+    if (r.resumed) return print(`supervisor ${r.lock.id} online (claim refreshed)`);
+    if (r.other) print(`took over from ${overseer.describe(r.other)}`);
+    return print(`supervisor ${r.lock.id} online; release it with: apm-flow supervisor release ${r.lock.id}`);
+  }
+  if (sub === "release") {
+    if (!rest[0]) fail("supervisor release <id>");
+    const err = overseer.releaseOverseer(dir, rest[0]);
+    if (err) fail(err);
+    return print(`supervisor ${rest[0]} offline`);
+  }
+  if (sub === "status" || !sub) {
+    const lock = overseer.activeOverseer(dir);
+    const agent = overseer.readOverseer(dir)?.agent;
+    const mode = supervisorMode.supervisorModeOf(null, dir);
+    return print(`${lock ? overseer.describe(lock) : "no supervisor session online"}${agent ? `; the engine's supervisor agent is ${agent.agentId}` : ""}; mode: ${mode}`);
+  }
+  if (sub === "say") {
+    try {
+      const n = writeNarrative(dir, { now: option("--now", ""), stuck: option("--stuck", ""), needs: option("--needs", ""), by: paseoAgentId ? `supervisor:${paseoAgentId}` : (process.env.USER || null) });
+      return print(`status recorded at ${n.at}`);
+    } catch (e) {
+      return fail(e.message);
+    }
+  }
+  if (sub === "watch") {
+    const w = readWatch(dir);
+    if (flag("--json")) return print(JSON.stringify({ ...w, narrative: readNarrative(dir) }, null, 2));
+    return print(w.facts.length ? w.facts.map((f) => `- ${f.text}`).join("\n") : `nothing stuck${w.at ? ` (as of ${w.at})` : " (the engine has not ticked yet)"}`);
+  }
+  return fail("supervisor start [--force] | mode [idle|copilot|autopilot] | checkpoint | claim [--id <yours>] [--force] | release <id> | status | say --now <t> --stuck <t> --needs <t> | watch [--json]");
+}

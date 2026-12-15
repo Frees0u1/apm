@@ -79,7 +79,7 @@ Install and upgrade from a release tag (a directory install is for developing th
 | Installation, upgrades and troubleshooting | [Setup](docs/setup.md) |
 | Issue states, review, verification and landing | [Workflow](docs/workflow.md) |
 | Models, quota, concurrency and repository settings | [Configuration](docs/configuration.md) · [Single Claude subscription and quota reserve](docs/configuration.md#single-claude-subscription) |
-| Engine, overseer, quota and stats | [Running the agents](docs/overseer.md) |
+| Engine, supervisor, quota and stats | [Supervisor](docs/supervisor.md) · [Running the agents](docs/overseer.md) |
 | Engine: Paseo workers started by the board's engine host, `apm-flow start`, run registry, admission gate (`apm-flow admit`), report delivery (last message, then `.apm/outbox/`) and publishing with the bot identity, verifier timeout, signals, decisions (`apm-flow decide`), `apm-flow engine` | [Running the agents](docs/overseer.md#engine-core) · [spec](workflow/spec/engine.md) |
 | Permissions (role policies, broker, preflight: `apm-flow doctor`, `apm-flow identity check`) and bot attribution | [Permissions](docs/headless-permissions.md) · [spec](workflow/spec/permissions.md), [GitHub App](docs/bot-identity.md) |
 | MCP server inventory and auth states (`apm-flow mcp list`) | [MCP auth](docs/mcp-auth.md) · [spec](workflow/spec/mcp.md) |

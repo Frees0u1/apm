@@ -128,7 +128,8 @@ export const SCHEMA = obj({
   engine: obj({ intervalSeconds: int({ default: 30, min: 5 }) }, { scope: "policy" }),
   state: obj({ keepDays: int({ default: 30, min: 1, doc: "how many UTC days of events, runs, closed decisions and logs the state directory keeps; the engine prunes older ones once a day" }) }, { scope: "policy" }),
   verifier: obj({ timeoutMinutes: num({ default: 20, min: 0, exclusiveMin: true }) }, { scope: "policy" }),
-  overseer: obj({ provider: str(), model: str(), effort: oneOf(EFFORT_LEVELS), mode: oneOf(["on", "recommend", "off"], { default: "on", doc: "on: the overseer answers; recommend: it may only recommend; off: no overseer agent is started or briefed and every decision is the maintainer's" }) }, { scope: "policy" }),
+  overseer: obj({ provider: str(), model: str(), effort: oneOf(EFFORT_LEVELS), mode: oneOf(["on", "recommend", "off"], { doc: "retired, use supervisor.mode: on is autopilot, recommend is copilot, off is idle; read only when supervisor.mode is not set" }) }, { scope: "policy" }),
+  supervisor: obj({ mode: oneOf(["idle", "copilot", "autopilot"], { default: "copilot", doc: "the supervisor's starting mode (the maintainer's runtime switch, `apm-flow supervisor mode` or the board, wins at once). idle: no agent is started or briefed and no event reaches one; copilot: it only recommends, on decision cards in the report language; autopilot: it acts unattended, approves qualified PRs and pauses itself when quota runs out" }) }, { scope: "policy" }),
   permissions: obj(
     {
       rules: map(list(obj({ match: str({ min: 1 }), decision: oneOf(RULE_DECISIONS) }, { required: ["match", "decision"] }), { prepend: true }), { keys: RULE_ROLES, default: {}, doc: "ordered rules per role, first match wins; a later layer's rules come first and the kit's defaults last (workflow/spec/permissions.md)" }),

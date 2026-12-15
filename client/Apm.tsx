@@ -8,12 +8,13 @@ import { useQuery } from "@tanstack/react-query";
 import { Animated, Pressable, Text, View } from "react-native";
 import {
   ago, apmView, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, needsAttention,
-  MERGE_STAGE, queueOrder, mergeMeta, mergeStepText, mergeTitle, shortSha, overseerStart, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, whoami,
+  MERGE_STAGE, queueOrder, mergeMeta, mergeStepText, mergeTitle, shortSha, overseerStart, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, supervisorMode, whoami,
   eventText, type RunDetail,
-  runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type Narrative, type ProviderBlock, type QueuedJob, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry, type WatchFact,
+  runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type ProviderBlock, type QueuedJob, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
 import { RunningRing } from "./Agents";
-import { Promotions, Relays } from "./ApmFeeds";
+import { Promotions, Relays, SupervisorSays } from "./ApmFeeds";
+import { SupervisorModeSwitch } from "./SupervisorMode";
 import { RunWorkButtons } from "./WorkClose";
 import { exitMs, meterFraction, useAnimatedNumber, useAnimatedValue, useMeter, usePresence, useRowMotion } from "./motion";
 import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Segmented, Sheet, TABULAR, useUi, type C, Press, Skeleton } from "./kit";
@@ -225,7 +226,7 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
       <Capacity data={status.data} onSettings={p.onSettings} />
       <Providers data={status.data} repo={p.repo} a={a} />
       <Runtime repo={p.repo} entries={runtime.data?.entries ?? null} error={runtime.data?.error ?? null} a={a} />
-      <OverseerSays narrative={status.data?.panel?.narrative ?? null} facts={status.data?.panel?.watch?.facts ?? []} />
+      <SupervisorSays narrative={status.data?.panel?.narrative ?? null} facts={status.data?.panel?.watch?.facts ?? []} />
       <RecentActivity repo={p.repo} />
     </>
   );
@@ -339,6 +340,7 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
   const tick = useRpc(engineTickNow);
   const pause = useRpc(providerPause);
   const start = useRpc(overseerStart);
+  const setSupMode = useRpc(supervisorMode);
   const [setup, setSetup] = useState(false);
   const [menu, setMenu] = useState<"closed" | "menu" | "no-new" | "drain" | "stop" | "resume">("closed");
   const [reason, setReason] = useState("");
@@ -378,9 +380,10 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
     );
   }
   if (h.state === "error") actions.push(<Btn key="retry" kind="secondary" label="Retry now" a11y="Tick the engine now" disabled={!!busy} onPress={() => void p.a.act("tick", () => tick({ repo: p.repo }))} />);
-  if (h.state === "overseer-missing") actions.push(<Btn key="start" kind="accent" label="Start overseer" a11y="Start the overseer agent" disabled={!!busy} onPress={() => void p.a.act("start", () => start({ repo: p.repo }))} />);
+  if (h.state === "overseer-missing") actions.push(<Btn key="start" kind="accent" label="Start supervisor" a11y="Start the supervisor agent" disabled={!!busy} onPress={() => void p.a.act("start", () => start({ repo: p.repo }))} />);
   if (h.state === "unset") actions.push(<Btn key="setup" kind="secondary" label="Set up" a11y="How to set up APM here" onPress={() => setSetup(true)} />);
-  if (agentId && p.openAgent && h.state !== "overseer-missing") actions.push(<Btn key="open" kind="quiet" label="Open overseer" a11y="Open the overseer's conversation" onPress={() => p.openAgent!(agentId)} />);
+  if (agentId && p.openAgent && h.state !== "overseer-missing") actions.push(<Btn key="open" kind="quiet" label="Open supervisor" a11y="Open the supervisor's conversation" onPress={() => p.openAgent!(agentId)} />);
+  const curMode = p.data.panel?.supervisorMode ?? (p.data.panel?.overseerMode === "off" ? "idle" : p.data.panel?.overseerMode === "recommend" ? "copilot" : "autopilot");
   const host =p.data.panel?.health?.host;
   const rl = p.data.panel?.health?.rateLimit;
   const rlBackoff = p.data.panel?.health?.rateLimitBackoff;
@@ -422,6 +425,11 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
         {prof ? (
           <Row onPress={p.onSettings} label={`Profile ${prof.name ?? "none"}, ${plural(prof.overrides, "override")}. Open Settings`} icon="SlidersHorizontal" title="Profile"
             meta={`${prof.name ?? "no profile"}${prof.overrides ? ` · ${plural(prof.overrides, "override")}` : ""}`} metaColor={prof.overrides ? c.statusWarning : undefined} />
+        ) : null}
+        {h.state !== "unset" ? (
+          <Row icon="Bot" title="Supervisor">
+            <SupervisorModeSwitch mode={curMode} disabled={!!busy} onSelect={(m) => void p.a.act(`supervisor:${m}`, () => setSupMode({ repo: p.repo, mode: m }))} />
+          </Row>
         ) : null}
         {actions.length ? <Row><View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>{actions}</View></Row> : null}
       </Group>
@@ -997,28 +1005,6 @@ function RecentActivity({ repo }: { repo: string }) {
           ))}
         </Group>
       )}
-    </View>
-  );
-}
-
-// The standby overseer's status in plain words (apm-flow overseer say), then what the engine sees now (the watch
-// facts the overseer was briefed on). Left out when the overseer said nothing and nothing is stuck.
-function OverseerSays({ narrative, facts }: { narrative: Narrative | null; facts: WatchFact[] }) {
-  const { c } = useUi();
-  const now = useNow(1000);
-  if (!narrative && !facts.length) return null;
-  const parts = narrative ? [["Now", narrative.now], ["Stuck", narrative.stuck], ["Needs you", narrative.needs]] as const : [];
-  return (
-    <View style={{ gap: space[2] }}>
-      <Title text="Overseer" right={narrative ? <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{ago(narrative.at, now)}</Text> : undefined} />
-      <Group>
-        {parts.map(([label, text], i) => (
-          <Row key={label} first={i === 0} label={`${label}: ${text}`} icon={label === "Now" ? "Activity" : label === "Stuck" ? "OctagonAlert" : "Hand"} title={text} meta={label} />
-        ))}
-        {facts.map((f, i) => (
-          <Row key={f.key} first={!parts.length && i === 0} label={f.text} icon="Eye" title={f.text} />
-        ))}
-      </Group>
     </View>
   );
 }

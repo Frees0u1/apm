@@ -307,5 +307,8 @@ export function createApm(deps: ApmDeps) {
       changed(repo);
       return { ok: true as const, message: "The engine starts the overseer at its next tick." };
     },
+    // The supervisor's mode (idle, copilot, autopilot): `apm-flow supervisor mode` writes the runtime switch the engine
+    // reads on every tick and every decision; the board ticks now (writeIn) so the change shows at once.
+    setSupervisorMode: (repo: string, mode: "idle" | "copilot" | "autopilot") => write(repo, ["supervisor", "mode", mode]),
   };
 }

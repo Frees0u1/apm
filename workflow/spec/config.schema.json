@@ -865,8 +865,22 @@
             "recommend",
             "off"
           ],
-          "description": "on: the overseer answers; recommend: it may only recommend; off: no overseer agent is started or briefed and every decision is the maintainer's",
-          "default": "on"
+          "description": "retired, use supervisor.mode: on is autopilot, recommend is copilot, off is idle; read only when supervisor.mode is not set"
+        }
+      },
+      "x-apm-scope": "policy"
+    },
+    "supervisor": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "enum": [
+            "idle",
+            "copilot",
+            "autopilot"
+          ],
+          "description": "the supervisor's starting mode (the maintainer's runtime switch, `apm-flow supervisor mode` or the board, wins at once). idle: no agent is started or briefed and no event reaches one; copilot: it only recommends, on decision cards in the report language; autopilot: it acts unattended, approves qualified PRs and pauses itself when quota runs out",
+          "default": "copilot"
         }
       },
       "x-apm-scope": "policy"

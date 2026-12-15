@@ -12,6 +12,7 @@
 // the answer (tick.mjs route); it never guesses.
 import { ignore } from "../../../shared/ignore.mjs";
 import { isMaintainer } from "../protocol.mjs";
+import { legacyOf, supervisorModeOf } from "../supervisor-mode.mjs";
 import { checkedSubscription, parseOn } from "./subscription.mjs";
 import { stateOf } from "./state/index.mjs";
 
@@ -117,13 +118,13 @@ const openOne = (state, id) => {
 export function decide(st, id, option, { note = null, by = null, fromAgent = false, on = null, overseerMode = "on", maintainers = null, now = Date.now() } = {}) {
   const state = stateOf(st);
   return state.lock("decisions", () => {
-    if (fromAgent && overseerMode !== "on") throw err(`the overseer is ${overseerMode === "off" ? "off" : "recommend-only"} (overseer.mode): only the maintainer answers decisions`, "OVERSEER_OFF");
     const d = openOne(state, id);
     const checkMaintainer = Array.isArray(maintainers) && maintainers.length > 0;
     if (d.maintainerOnly) {
       if (fromAgent) throw err(`decision ${id} is maintainer-only and cannot be answered by an agent; recommend an option instead`, "MAINTAINER_ONLY");
       if (checkMaintainer && !isMaintainer(by, maintainers)) throw err(`decision ${id} is maintainer-only: "${by ?? ""}" is not in configured maintainers (${maintainers.join(", ")})`, "MAINTAINER_ONLY");
     }
+    if (fromAgent && overseerMode !== "on") throw err(`the supervisor is ${overseerMode === "off" ? "idle" : "in copilot mode"}: only the maintainer answers decisions`, "OVERSEER_OFF");
     const o = optionOf(d, option);
     if (o.maintainerOnly) {
       if (fromAgent) throw err(`option ${o.id} of decision ${id} is the maintainer's (it starts a new agent or gives the work up); recommend it instead`, "MAINTAINER_ONLY");
@@ -166,16 +167,17 @@ export function recommend(st, id, option, { why, by = null, overseerMode = "on",
   });
 }
 
-// The overseer's switch (config overseer.mode): "on" (default), "recommend" or "off".
-export const overseerModeOf = (config) => config?.overseer?.mode ?? "on";
+// The supervisor's switch in the engine's own words: "on" (autopilot), "recommend" (copilot) or "off" (idle). The
+// maintainer's runtime switch in the state directory (`dir`) wins over the config (workflow/lib/supervisor-mode.mjs).
+export const overseerModeOf = (config, dir = null) => legacyOf(supervisorModeOf(config, dir));
 
 // The mode from a config reader that may throw (no config in the checkout): the switch then reads as on.
-export function configuredOverseerMode(read) {
+export function configuredOverseerMode(read, dir = null) {
   try {
-    return overseerModeOf(read());
+    return overseerModeOf(read(), dir);
   } catch (e) {
-    ignore("no config: the overseer switch reads as on", e);
-    return "on";
+    ignore("no config: the switch reads as the runtime mode, else copilot", e);
+    return overseerModeOf(null, dir);
   }
 }
 

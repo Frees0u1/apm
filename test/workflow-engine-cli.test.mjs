@@ -165,7 +165,7 @@ test("cli: decide from an agent session (PASEO_AGENT_ID) cannot answer a maintai
   const rec = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "decide", "recommend", decision.id, "model-1", "--why", "codex is gone for good"], { cwd: repo, encoding: "utf8", env: agentEnv });
   assert.equal(rec.status, 0, rec.stderr);
   assert.match(rec.stdout, /the maintainer confirms it/);
-  assert.equal(decisions.readDecision(dir, decision.id).recommendation.by, "overseer:paseo-ag");
+  assert.equal(decisions.readDecision(dir, decision.id).recommendation.by, "supervisor:paseo-ag");
   assert.match(run("decide", "list").stdout, /Decision d-1 \(implementer-handoff, #7\): .*The overseer recommends model-1: codex is gone for good\. Maintainer only/);
 });
 
