@@ -18,7 +18,7 @@ import { activeByRole, listRuns, ownsTarget, refOf, ROLE_PHASE, RUN_ROLES } from
 import { activeBindings, listBindings } from "./implementers.mjs";
 import { parseReviewCause, reviewerHeadOf, reviewerPrOf, reviewerSlotOf } from "./reviews.mjs";
 import { filesState } from "./state/index.mjs";
-import { isSplit, planState } from "../plan.mjs";
+import { isSplit, issueSize, planState } from "../plan.mjs";
 
 // Concurrent runs per role: dispatch.capacity.<role> from the effective config; without it the implementer cap is
 // dispatch.maxImplementers and the other roles take these kit defaults.
@@ -119,8 +119,10 @@ export function admit(job, ctx) {
   // never on a tracker (a plan of the largest size: its child issues are the work). A bound implementer's turns are
   // not new work: its plan is frozen.
   if (role === "implementer" && isNewWork(job)) {
+    const labeledSize = issueSize(ctx.issue, config);
     if (!ctx.plan?.ok) reasons.push(`plan: ${ctx.plan?.reason ?? `#${job.issue} has no checked plan`}`);
     else if (ctx.plan.split) reasons.push(`plan: #${job.issue} is planned ${ctx.plan.size}, a tracker: its child issues are the work`);
+    else if (labeledSize && ctx.plan.size && labeledSize !== ctx.plan.size) reasons.push(`plan: #${job.issue} size label is ${labeledSize}, but its plan is ${ctx.plan.size}`);
   }
   if (!force) {
     if (hasManualLabel(ctx.issue)) reasons.push(`manual: #${ctx.issue.number ?? job.issue} is managed manually`);
@@ -303,9 +305,26 @@ export function gatherAdmitContext(config, dir, { state = filesState(dir), store
     let withItems = iss;
     if (!Array.isArray(iss.items) && gh && job.issue) {
       try {
-        withItems = { ...iss, number: iss.number ?? job.issue, items: gh.issueItems(job.issue) };
+        withItems = { ...withItems, number: withItems.number ?? job.issue, items: gh.issueItems(job.issue) };
       } catch (e) {
         ignore("the issue's comments cannot be read: the plan is judged without them", e);
+      }
+    }
+    if (withItems.lastEditedAt === undefined && gh && withItems.node_id) {
+      try {
+        const node = gh.json(
+          "api", "graphql",
+          "-f", "query=query($id:ID!){node(id:$id){... on Issue{lastEditedAt editor{__typename login}}}}",
+          "-f", `id=${withItems.node_id}`,
+        )?.data?.node;
+        if (node) {
+          const ed = node.editor;
+          const editorBot = ed?.__typename === "Bot";
+          const editor = ed ? (editorBot && !/\[bot\]$/.test(ed.login) ? `${ed.login}[bot]` : ed.login) : null;
+          withItems = { ...withItems, lastEditedAt: node.lastEditedAt ?? null, editor, editorBot };
+        }
+      } catch (e) {
+        ignore("the issue's lastEditedAt cannot be read: the plan is judged without body-edit info", e);
       }
     }
     const st = planState({ ...withItems, number: withItems.number ?? job.issue }, config);
