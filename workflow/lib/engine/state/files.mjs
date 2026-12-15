@@ -23,6 +23,7 @@ const SINGLE_FILES = {
   "quota-rejections": "quota-rejections.json",
   preflight: "preflight.json",
   seen: "blocked-seen.json",
+  "hand-blocked-seen": "hand-blocked-seen.json",
   cleanup: "cleanup.json",
   "merge-lock": "merge-lock.json",
   "merge-queue": "merge-queue.json",

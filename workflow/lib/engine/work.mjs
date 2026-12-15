@@ -16,6 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { ignore } from "../../../shared/ignore.mjs";
 import { issueFromBranch, marker, STATES } from "../protocol.mjs";
+import { handBlockedStep } from "./blocked.mjs";
 import { cancelRun, stoppedSnapshot } from "./control.mjs";
 import { approveReplacement, editBinding, postEvent, readBinding, requeueTurn } from "./implementers.mjs";
 import { mergerOf, retireBinding } from "./merge.mjs";
@@ -39,6 +40,13 @@ const edit = (dir, fn) => {
 
 // The paused hold entry of an issue, or null.
 export const pausedEntry = (store, issue) => store?.runtime({ kind: "hold" }).find((e) => e.paused && e.issue === issue) ?? null;
+
+// Why an issue (or its PR) may not be claimed: a runtime hold on either, or null.
+export function heldReason(store, gh, config, issue) {
+  const pr = gh.openPrs().find((p) => issueFromBranch(config.branchPrefix, p.headRefName) === issue)?.number ?? null;
+  const e = store.runtime({ kind: "hold" }).find((h) => h.issue === issue || (pr != null && h.pr === pr));
+  return e ? `${e.paused ? "paused" : "held"}${e.reason ? `: ${e.reason}` : ""}` : null;
+}
 
 // Records a request { action: "pause" | "resume", issue, by, reason } to carry out. One per issue: the latest wins. `dir` is
 // the state directory (the event log still takes one).
@@ -231,6 +239,11 @@ async function close(engine, snap, req, { rateLimited }) {
 export async function workStep(engine, snap, { rateLimited = false } = {}) {
   if (engine.dryRun) return [];
   const out = [];
+  try {
+    handBlockedStep(engine, snap); // a person's Blocked on live work becomes a pause request, carried out below
+  } catch (e) {
+    out.push({ action: "hand-blocked", done: false, error: String(e?.message || e).split("\n")[0] }); // never stops the requests
+  }
   for (const req of readWorks(engineState(engine))) {
     try {
       const act = { pause, resume, close }[req.action];
