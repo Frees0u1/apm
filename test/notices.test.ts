@@ -19,6 +19,15 @@ test("ready for approval only when a PR becomes ready, or is ready at a new head
   assert.deepEqual(n(snap([pr(1, "a", true)]), snap([pr(1, "b", true)])), ["o/r#1:ready:b"]);
   assert.deepEqual(n(snap([pr(1, "a", true)]), snap([pr(1, "b", false)])), []);
   assert.deepEqual(n(snap([]), snap([pr(2, "c", true)])), ["o/r#2:ready:c"]);
+  // A new consistent verdict on the same commit is observable when verdictRun or verdictAt changes.
+  assert.deepEqual(
+    n(snap([{ ...pr(1, "a", true), verdictRun: "r1", verdictAt: "t1" }]), snap([{ ...pr(1, "a", true), verdictRun: "r1", verdictAt: "t1" }])),
+    [],
+  );
+  assert.deepEqual(
+    n(snap([{ ...pr(1, "a", true), verdictRun: "r1", verdictAt: "t1" }]), snap([{ ...pr(1, "a", true), verdictRun: "r2", verdictAt: "t2" }])),
+    ["o/r#1:ready:a:r2"],
+  );
 });
 
 test("blocked only for an issue newly blocked; the notice carries Needed and opens the board", () => {

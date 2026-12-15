@@ -36,7 +36,9 @@ import { preapprovedTools } from "../rules.mjs";
 import { askTimeouts } from "./asktimeout.mjs";
 import { confineWorktree, launchChanged } from "./confine.mjs";
 import { evidenceText } from "./evidence.mjs";
-import { collect, excludeOutbox, heldRun, pendingReviewJobs, startHold, stopRedVerifiers, verifierTimeouts } from "./delivery.mjs";
+import { cancelStaleVerifierLaunch, checkVerifierStartHead, collect, excludeOutbox, heldRun, pendingReviewJobs, routeVerifierReconciliation, startHold, stopRedVerifiers, verifierTimeouts } from "./delivery.mjs";
+import { publish, PUBLISH_SIGNAL_AFTER } from "./publisher.mjs";
+export { publish, PUBLISH_SIGNAL_AFTER };
 import { answeredDecisions } from "./decisions.mjs";
 import { mergeStep, retireBinding, trackerSweep } from "./merge.mjs";
 import { recordMergeQueue } from "./merge-queue.mjs";
@@ -208,33 +210,6 @@ export function noteBypass(engine, r, agent) {
   engineState(engine).events.append({ kind: mode ? "permission.bypass_detected" : "permission.bypass_cleared", run: r.run, mode }, engine.now());
 }
 
-// Publish: each reported run through engine.publisher (publisher.mjs). Without a publisher, a report stays `reported`
-// and is still routed. One run's failure is recorded on it (delivery.publishError, publishFailures) and retried every
-// tick; the others still publish. From the PUBLISH_SIGNAL_AFTER-th failure in a row the tick queues a `run` signal, so
-// the maintainer hears that a report is stuck instead of only the health line naming it.
-export const PUBLISH_SIGNAL_AFTER = 3;
-export async function publish(engine, runs) {
-  if (!engine.publisher) return [];
-  const now = engine.now();
-  const out = [];
-  for (const r of runs.filter((x) => x.state === "reported")) {
-    try {
-      const res = await engine.publisher(r);
-      if (res?.published) {
-        // archived: the publisher archived the agent (its role's policy), so the merge cleanup does not archive it again.
-        transition(engineState(engine), r.run, "published", { delivery: { ...(r.delivery || {}), published: res, publishError: null, publishFailures: 0 }, ...(res.archived ? { archived: new Date(now).toISOString() } : {}) }, now);
-        out.push({ run: r.run, to: "published", target: res.target ?? null });
-      }
-    } catch (e) {
-      const error = String(e?.message || e).split("\n")[0];
-      const failures = (r.delivery?.publishFailures ?? 0) + 1;
-      updateRun(engineState(engine), r.run, { delivery: { ...(r.delivery || {}), publishError: error, publishFailures: failures } }, now);
-      out.push({ run: r.run, error, failures, ref: r.ref, role: r.role });
-    }
-  }
-  return out;
-}
-
 // A Working issue on GitHub that no implementer or planner run of the registry covers (a v1 orphan left from before v2
 // was installed, or a label set by hand) is adopted as one lost implementer run. It is never retried
 // by itself: routing puts it to the overseer as a decision, because the work may no longer be wanted. Returns the runs.
@@ -397,11 +372,12 @@ function retryOrStall(engine, r, what, _jobs, now) {
 // records the handover head; a lost or failed turn goes back to the inbox (the recovery order sends it again, on the same
 // model, without asking); no report after the re-asks, or a failed report, stalls the binding. A reviewer is retried by
 // reviews.mjs. An orphan (Working on GitHub with no run) is never retried by itself: it stalls.
-export function route(engine, runs) {
+export function route(engine, runs, snap = null) {
   const now = engine.now();
   const jobs = [];
   const sigs = [];
   const routed = [];
+  let refreshSnapshot = false;
   // With a publisher, a report is routed once it is on GitHub (a revise reads it there); without one, once reported.
   const routable = engine.publisher ? ["published"] : ["reported", "published"];
   for (const r of runs) {
@@ -413,6 +389,17 @@ export function route(engine, runs) {
       const res = r.result;
       const rt = routeOf(res);
       if (!rt) continue;
+      if (r.role === "verifier" && res.status === "pass") {
+        const vr = routeVerifierReconciliation(engine, r, runs, snap, now);
+        if (vr.handled) {
+          if (vr.refreshSnapshot) refreshSnapshot = true;
+          if (vr.job) jobs.push(vr.job);
+          const done = { routed: { at: new Date(now).toISOString(), next: vr.next }, ...(!r.reconciliation ? { reconciliation: vr.reconciliation } : {}) };
+          if (r.state === "published") transition(engineState(engine), r.run, "recorded", done, now); else updateRun(engineState(engine), r.run, done, now);
+          routed.push({ run: r.run, next: vr.next });
+          continue;
+        }
+      }
       sigs.push({ key: `run:${r.run}:${res.status}`, kind: "run", text: `${formatLine(res)} (run ${r.run})`, ref: r.ref });
       let next = rt.next;
       const bound = r.role === "implementer" ? r.ref?.issue ?? res.issue ?? null : null;
@@ -470,7 +457,7 @@ export function route(engine, runs) {
   }
   // Answered decisions (stalled.mjs): a stall's retry or hold, an implementer's model change (maintainer only).
   for (const d of answeredDecisions(engineState(engine))) jobs.push(...applyDecision(engine, d, { authorized: authorizedMaintainer(engine, d.answer), now }));
-  return { routed, jobs, signals: sigs };
+  return { routed, jobs, signals: sigs, refreshSnapshot };
 }
 
 // Ready implementer work from the snapshot: PendingPick issues without a PR, in pick order (scan()'s rule). An issue
@@ -495,7 +482,7 @@ export function readyFromSnapshot(snap, config, runsList = []) {
 
 // Starts one admitted job on the launcher's backend. Returns the run. An implementer job is a turn of the issue's bound
 // session (launchTurn).
-export async function launch(engine, job, decision, snap = null) {
+export async function launch(engine, job, decision, snap = null, { rateLimited = false } = {}) {
   const now = engine.now();
   const backend = engine.backends[engine.launcher.backend];
   const turnOf = job.role === "implementer" && job.issue;
@@ -516,6 +503,8 @@ export async function launch(engine, job, decision, snap = null) {
     if (issueType) record = updateRun(engineState(engine), record.run, { issueType }, now);
   }
   if (targetPr) record = updateRun(engineState(engine), record.run, { targetHead: targetPr.headRefOid ?? null }, now);
+  const staleLaunch = cancelStaleVerifierLaunch(engine, record, targetPr, now, { rateLimited });
+  if (staleLaunch) return staleLaunch;
   // A reviewer reviews its PR's first head (reviews.mjs), named by its slot of the plan.
   if (job.review) record = updateRun(engineState(engine), record.run, { review: job.review, targetHead: job.review.head ?? record.targetHead ?? null }, now);
   try {
@@ -744,7 +733,7 @@ export function openTarget(job, snap, config) {
 // 4. Fill capacity: route's jobs first, then ready work. Each job passes admit(); admitted ones are launched, or, with no
 // launcher, announced once as a `ready` signal. Work refused for capacity is never announced. Without a
 // launcher a queued job stays queued (and keeps its slot) until a run for it exists, so an ignored signal loses nothing.
-export async function fill(engine, jobs, snap) {
+export async function fill(engine, jobs, snap, { rateLimited = false } = {}) {
   const out = { started: [], admitted: [], refused: [], dropped: [] };
   const now = engine.now();
   // An implementer follow-up (a revise, a turn of an issue that already has a bound implementer) is an event in the
@@ -800,6 +789,18 @@ export async function fill(engine, jobs, snap) {
       job = t.job;
     }
     // The start hold (delivery.mjs): a red head drops a verifier job; anything else keeps the job waiting.
+    let pr = snap
+      ? (job.pr
+          ? snap.prs.find((p) => p.number === job.pr) ?? null
+          : job.issue && engine.config?.branchPrefix
+            ? snap.prs.find((p) => issueFromBranch(engine.config.branchPrefix, p.headRefName) === job.issue) ?? null
+            : null)
+      : undefined;
+    if (job.role === "verifier" && job.pr && pr?.headRefOid) {
+      const checked = await checkVerifierStartHead(engine, job, pr, snap, { rateLimited });
+      ({ snap, pr } = checked);
+      if (checked.defer) { out.refused.push({ job, reasons: [checked.defer] }); if (key) why.set(key, { reasons: [checked.defer] }); continue; }
+    }
     const hold = (job.role === "verifier" || job.role === "reviewer") && snap ? startHold(engine, snap, job) : null;
     if (hold) {
       out.refused.push({ job, reasons: [hold.why] });
@@ -809,13 +810,6 @@ export async function fill(engine, jobs, snap) {
       } else if (key) why.set(key, { reasons: [hold.why] });
       continue;
     }
-    const pr = snap
-      ? (job.pr
-          ? snap.prs.find((p) => p.number === job.pr) ?? null
-          : job.issue && engine.config?.branchPrefix
-            ? snap.prs.find((p) => issueFromBranch(engine.config.branchPrefix, p.headRefName) === job.issue) ?? null
-            : null)
-      : undefined;
     const issueNum = job.issue ?? (pr && engine.config?.branchPrefix ? issueFromBranch(engine.config.branchPrefix, pr.headRefName) : null);
     const issue = snap && issueNum ? snap.issues.find((i) => i.number === issueNum) ?? null : undefined;
     const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store ?? null, job, now: engine.now(), issue, pr, openIssues: open, providerStatus });
@@ -829,7 +823,7 @@ export async function fill(engine, jobs, snap) {
     }
     if (engine.launcher && !engine.dryRun) {
       if (key) done.add(key);
-      const run = await launch(engine, job, d, snap);
+      const run = await launch(engine, job, d, snap, { rateLimited });
       out.started.push({ job, run: run.run, state: run.state });
     } else {
       extra[job.role] = (extra[job.role] || 0) + 1;
@@ -1118,7 +1112,11 @@ async function tickOnce(engine) {
   }
   result.manualStopped = await step("manual-work", () => stopManualWork(engine, snap, listRuns(engineState(engine))), []);
   // 3. Route.
-  const routed = await step("route", () => route(engine, listRuns(engineState(engine))), { routed: [], jobs: [], signals: [] });
+  const routed = await step("route", () => route(engine, listRuns(engineState(engine)), snap), { routed: [], jobs: [], signals: [], refreshSnapshot: false });
+  if (routed.refreshSnapshot && engine.github && !rateLimited) {
+    const refreshed = await step("reconcile-snapshot", () => engine.github.refresh(), null);
+    if (refreshed) { snap = refreshed; result.snapshot = { at: snap.at, issues: snap.issues.length, prs: snap.prs.length }; }
+  }
   // A bound PR's red CI is a ci-fix event for its implementer; one that conflicts with the default branch (it gets no CI) is a sync-main event.
   result.ciRed = await step("ci-red", () => ciRedEvents(engine, snap), []);
   // A maintainer's reply on a stalled issue or its PR: the maintainer's event that lifts the stall.
@@ -1160,7 +1158,7 @@ async function tickOnce(engine) {
   const incomingJobs = [...routed.jobs, ...answered, ...signalled, ...reviewers.jobs, ...review, ...planned];
   const filled = rateLimited
     ? (await step("fill", () => { if (incomingJobs.length) enqueueJobs(engineState(engine), incomingJobs, engine.now()); }, null), { started: [], admitted: [], refused: [] })
-    : await step("fill", () => fill(engine, incomingJobs, snap), { started: [], admitted: [], refused: [] });
+    : await step("fill", () => fill(engine, incomingJobs, snap, { rateLimited }), { started: [], admitted: [], refused: [] });
   result.started = filled.started;
   result.admitted = filled.admitted.map((a) => ({ job: a.job, provider: a.decision.provider }));
   result.refused = filled.refused;

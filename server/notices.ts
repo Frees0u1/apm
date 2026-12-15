@@ -6,7 +6,7 @@ type Notice = { title: string; body: string; key: string; open: { type: "screen"
 // What one read of a repository keeps: open PRs (ready = open, not a draft, checks and verdict pass, waiting on the
 // maintainer) and issues in the blocked state with the first line of what they need.
 export type Snapshot = {
-  prs: { number: number; title: string; headSha: string; ready: boolean }[];
+  prs: { number: number; title: string; headSha: string; ready: boolean; verdictAt?: string | null; verdictRun?: string | null }[];
   blocked: { number: number; title: string; needed: string | null; at: string }[];
 };
 
@@ -26,8 +26,14 @@ export function diffNotices(repo: string, prev: Snapshot, next: Snapshot): { not
   const before = new Map(prev.prs.map((p) => [p.number, p]));
   for (const p of next.prs) {
     const was = before.get(p.number);
-    if (p.ready && !(was?.ready && was.headSha === p.headSha)) {
-      notices.push({ title: "Ready for approval", body: `#${p.number} ${p.title}`, key: `${repo}#${p.number}:ready:${p.headSha}`, open: open(repo, p.number) });
+    const sameVerdict = was && (was.verdictRun || p.verdictRun)
+      ? was.verdictRun === p.verdictRun
+      : was && (was.verdictAt || p.verdictAt)
+        ? was.verdictAt === p.verdictAt
+        : true;
+    if (p.ready && !(was?.ready && was.headSha === p.headSha && sameVerdict)) {
+      const suffix = p.verdictRun ? `:${p.verdictRun}` : p.verdictAt ? `:${p.verdictAt}` : "";
+      notices.push({ title: "Ready for approval", body: `#${p.number} ${p.title}`, key: `${repo}#${p.number}:ready:${p.headSha}${suffix}`, open: open(repo, p.number) });
     }
   }
   const was = new Set(prev.blocked.map((b) => b.number));

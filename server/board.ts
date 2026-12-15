@@ -441,8 +441,21 @@ export async function noticeSnapshot(repo: string): Promise<Snapshot> {
   const { workflow } = await repoWorkflow(repo);
   const [prs, issues] = await Promise.all([repoPrs(repo, workflow, await whoami(), true), repoIssues(repo, workflow, true)]);
   const blocked = blockedLabel(workflow);
+  const snap = repoSnapshot(repo);
+  const snapPrs = new Map((snap?.prs ?? []).map((p) => [p.number, p]));
   return {
-    prs: prs.map((p) => ({ number: p.number, title: p.title, headSha: p.headSha, ready: p.column === "review" && !p.draft && p.checks === "pass" && p.verdict === "pass" })),
+    prs: prs.map((p) => {
+      const sp = snapPrs.get(p.number);
+      const latestVerdict = sp?.comments
+        ? [...sp.comments].reverse().find((c) => c.body.includes("<!-- apm:report") && c.body.includes(p.headSha))
+        : null;
+      const runMatch = latestVerdict?.body.match(/"run"\s*:\s*"([^"]+)"/);
+      return {
+        number: p.number, title: p.title, headSha: p.headSha,
+        ready: p.column === "review" && !p.draft && p.checks === "pass" && p.verdict === "pass",
+        ...(latestVerdict ? { verdictAt: latestVerdict.at ?? null, verdictRun: runMatch?.[1] ?? null } : {}),
+      };
+    }),
     blocked: issues.filter((i) => blocked && i.state === blocked).map((i) => ({
       number: i.number, title: i.title, at: i.blocker?.createdAt ?? i.updatedAt,
       needed: neededLine(i.blocker?.body ?? null),
