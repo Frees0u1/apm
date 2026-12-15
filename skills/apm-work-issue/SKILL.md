@@ -113,7 +113,7 @@ A failure can have a cause outside this change. Check the same check on the defa
 
 Every run ends with a report. The report gives details for the GitHub trail. The details give the self-review range. The details give the findings of the review. The details give the fixes of the review. A `review-fix` turn needs more details. Give each reviewer finding in that case. State what you did about each findinging. Give exactly one block after the details. Put no text after the block.
 
-Do not put local home paths, tokens, or private machine details in your report or GitHub comments. The privacy guard rejects GitHub publication if it finds private information.
+Do not put a local home path in your report or in a GitHub comment. Do not put a token or a private machine detail there. Use repository-relative paths for files. The privacy guard checks your report when the engine receives it. The guard checks it again before publication. If the guard finds private information, the engine sends you a message in the same session. The message names only the category. Then send the same report again, with the private information removed. Do not do the work again. Do not post to GitHub yourself. `gh` can refuse a comment for the same reason. Remove the private information and run `gh` again.
 
 ```apm-report
 {"v":1,"run":"<the run id your prompt names>","role":"implementer","issue":123,"pr":130,"status":"awaiting-approval","next":"verify","needs":null,"summary":"one line, at most 120 characters"}
