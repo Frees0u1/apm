@@ -14,6 +14,9 @@ test("rejects private information without reproducing it in the error", () => {
   for (const [input, category] of [
     ["/Users/example/project/report.txt", "home path"],
     ["/home/other/work/file", "home path"],
+    ["/tmp/apm-report.md", "local configuration"],
+    ["/private/tmp/apm-report.md", "local configuration"],
+    ["/var/folders/ab/cd/T/apm.log", "local configuration"],
     ["machine.example.local", "local hostname"],
     ["192.168.12.4", "local network address"],
     ["ghp_" + "A".repeat(30), "credential"],
@@ -23,7 +26,7 @@ test("rejects private information without reproducing it in the error", () => {
   }
 });
 test("keeps repository-relative references and reports intact", () => {
-  const input = 'See workflow/lib/engine/publisher.mjs.\n```apm-report\n{"v":1,"summary":"fixed"}\n```';
+  const input = 'See workflow/lib/engine/publisher.mjs, --out .apm/tmp/trace, and --body-file .apm/tmp/pr-body.md.\n```apm-report\n{"v":1,"summary":"fixed"}\n```';
   assert.deepEqual(privateContent(input, options), []);
   assert.doesNotThrow(() => assertPublicText(input, options));
 });
