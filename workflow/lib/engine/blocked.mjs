@@ -111,13 +111,15 @@ export function blockedStep(engine, snap, now = engine.now()) {
   for (const i of unexplained) {
     if (had.has(KEY(i.number)) || !seen.has(i.number)) continue;
     const pr = (snap.prs || []).find((p) => issueFromBranch(engine.config.branchPrefix, p.headRefName) === i.number)?.number ?? null;
+    const target = i.title ? `#${i.number} "${i.title}"` : `#${i.number}`;
     const { decision, created } = requestDecision(engineState(engine), {
       kind: "ask", key: KEY(i.number), target: `issue-${i.number}`, ref: { issue: i.number, pr }, maintainerOnly: true,
-      question: `#${i.number} is Blocked, but the engine has no record of why (${known(engine.config, i, snap.prs || [])}).`,
+      title: i.title ?? null,
+      question: `${target} is marked Blocked on GitHub, but APM has no record of why (${known(engine.config, i, snap.prs || [])}).`,
       options: [
-        { id: "unblock", label: `Unblock to ${unblockTo}`, effect: `the Blocked label is lifted and #${i.number} goes to ${unblockTo}` },
-        { id: "reply", label: "Reply", needsNote: true, effect: `your answer (the note) is posted on the issue, #${i.number} goes to ${unblockTo} and its worker goes on with it` },
-        { id: "drop", label: "Drop", effect: `the work is given up: its runs stop, its PR closes and #${i.number} goes back to Triage` },
+        { id: "unblock", label: `Unblock to ${unblockTo}`, effect: `removes Blocked and moves #${i.number} to ${unblockTo}` },
+        { id: "reply", label: "Reply", needsNote: true, effect: `posts your note on #${i.number}, moves it to ${unblockTo}, and resumes work` },
+        { id: "drop", label: "Give up", effect: `stops any active work, closes its PR, and returns #${i.number} to Triage` },
       ],
       context: { issue: i.number, pr, unexplained: true, priorState: STATES.includes(unblockTo) ? unblockTo : null },
     }, now);

@@ -164,8 +164,20 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
   const queued = readQueue(dir);
 
   const overseerMode = overseerModeOf(config, dir);
+  const decisionTitle = (d) => {
+    if (d.title) return d.title;
+    if (d.ref?.issue) {
+      const issue = snap?.issues?.find((i) => i.number === d.ref.issue);
+      if (issue?.title) return issue.title;
+    }
+    if (d.ref?.pr) {
+      const pr = snap?.prs?.find((p) => p.number === d.ref.pr);
+      if (pr?.title) return pr.title;
+    }
+    return null;
+  };
   const decisions = showDecisions(openDecisions(stateOf(dir)), overseerMode).map((d) => ({
-    id: d.id, kind: d.kind, question: d.question, facts: d.facts ?? null, options: d.options, ref: d.ref, run: d.run, at: d.at,
+    id: d.id, kind: d.kind, title: decisionTitle(d), question: d.question, facts: d.facts ?? null, options: d.options, ref: d.ref, run: d.run, at: d.at,
     agentId: d.run ? runs.find((r) => r.run === d.run)?.backend?.agentId ?? null : null,
     maintainerOnly: Boolean(d.maintainerOnly), recommendation: d.recommendation ?? null,
     context: { role: d.context?.role ?? null },

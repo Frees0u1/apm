@@ -407,7 +407,8 @@ test("tick: a session whose permission mode cannot be switched stalls; the maint
   assert.match(impl.readBinding(filesState(dir), 12).stall.reason, /cannot take the next turn/);
   assert.equal(impl.readBinding(filesState(dir), 12).inbox.length, 1, "the verifier's fail waits in the inbox");
   const [d] = decisions.openDecisions(dir);
-  assert.equal(d.options[0].label, "Replace the session on the same model");
+  assert.equal(d.options[0].label, "Continue in a new session");
+  assert.doesNotMatch(d.question, /accept-edits|bypassPermissions|promptUnmatched/);
   assert.equal(d.options[0].maintainerOnly, true, "a replacement is a new agent: the maintainer's");
   assert.throws(() => decisions.decide(dir, d.id, "retry", { by: "overseer:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
   decisions.decide(dir, d.id, "retry", { by: "alice" });
@@ -520,7 +521,10 @@ test("decisions: a stalled implementer gets a stalled decision; the overseer's r
   assert.equal(d.facts.original, impl.readBinding(filesState(dir), 12).provider + (impl.readBinding(filesState(dir), 12).model ? `/${impl.readBinding(filesState(dir), 12).model}` : ""));
   assert.equal(d.facts.proposed, d.facts.original, "retry stays on the pinned model");
   assert.match(d.facts.quota, /available/);
-  assert.match(d.options[0].effect, /bound session .* takes the next turn/);
+  assert.equal(d.title, "Issue 12");
+  assert.match(d.question, /The implementer working on #12 "Issue 12" stopped:/);
+  assert.match(d.options[0].effect, /resumes the current session .* for #12 to try again/);
+  assert.doesNotMatch(d.options[0].effect, /turn budgets start over/);
   setMode(dir, "autopilot");
   decisions.decide(dir, d.id, "retry", { by: "supervisor:1", fromAgent: true });
   advance(30_000);
@@ -543,7 +547,7 @@ test("decisions: fresh starts a new session on the same model without the old co
   await tick(engine);
   const [d] = decisions.openDecisions(dir);
   assert.throws(() => decisions.decide(dir, d.id, "fresh", { by: "overseer:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
-  assert.match(decisions.describeDecision(d), /fresh \(Start a new session on the same model, maintainer only\)/);
+  assert.match(decisions.describeDecision(d), /fresh \(Start fresh from GitHub, maintainer only\)/);
   decisions.decide(dir, d.id, "fresh", { by: "alice" });
   advance(30_000);
   const t3 = await tick(engine);
