@@ -16,6 +16,7 @@ import { RunningRing } from "./Agents";
 import { Promotions, Relays, SupervisorSays } from "./ApmFeeds";
 import { SupervisorModeSwitch } from "./SupervisorMode";
 import { RunWorkButtons } from "./WorkClose";
+import { RunDiagnostics } from "./RunDenials";
 import { exitMs, meterFraction, useAnimatedNumber, useAnimatedValue, useMeter, usePresence, useRowMotion } from "./motion";
 import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Segmented, Sheet, TABULAR, useUi, type C, Press, Skeleton } from "./kit";
 import { cachedTone, stateFamily } from "./tint";
@@ -786,16 +787,7 @@ function RunSheet(p: { repo: string; run: RunRow | null; runtime: RuntimeEntry[]
               Delivery: {del?.source ? `report from ${del.source}` : "no report yet"}{checked ? ` · checked ${checked}` : ""}{del?.lastError ? ` · ${del.lastError}` : ""}{del?.publishError ? ` · publish failed: ${del.publishError}` : ""}
             </Text>
           ) : null}
-          {(del?.evidence ?? []).length ? (
-            <View style={{ gap: space[1] }}>
-              <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>What its turns left behind (a turn that ends within seconds is usually the provider, not the task):</Text>
-              {(del!.evidence ?? []).map((e, i) => (
-                <Text key={i} selectable style={{ fontSize: type.meta.fontSize, fontFamily: MONO, color: c.foreground }}>
-                  {`${e.seconds != null ? `${e.seconds} s` : "?"} · ${e.text ? `“${e.text}”` : "no last message"}${e.error ? ` · ${e.error}` : ""}`}
-                </Text>
-              ))}
-            </View>
-          ) : null}
+          <RunDiagnostics evidence={del?.evidence} denials={r.denials} />
           {canHandOff(r) ? (
             <View style={{ gap: space[2] }}>
               <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>

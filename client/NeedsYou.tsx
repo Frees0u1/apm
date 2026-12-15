@@ -99,6 +99,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
             <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{d.question}</Text>
             {facts ? <Meta text={facts} /> : null}
             {f?.failure ? <Meta text={["failed", f.failure.summary, f.failure.error, f.failure.run ? `run ${f.failure.run}` : null, f.failure.report].filter(Boolean).join(" · ")} /> : null}
+            {f?.failure?.denials?.length ? <Meta text={`broker denied: ${f.failure.denials.map((x) => `${x.shape} (${x.rule})`).join(", ")}`} /> : null}
             {rec ? <Meta text={`${rec.by ? `${rec.by.startsWith("overseer") || rec.by.startsWith("supervisor") ? "Supervisor" : rec.by[0].toUpperCase() + rec.by.slice(1)} recommends` : "Recommended"} ${rec.option}: ${rec.why}`} /> : null}
             {d.options.map((o) => <Meta key={o.id} text={`${o.label}${o.maintainerOnly && !d.maintainerOnly ? " (yours only)" : ""}: ${o.effect}`} />)}
           </View>

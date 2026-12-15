@@ -160,7 +160,7 @@ const inbox = inboxSchema.parse(scenario === "quiet" ? {
     recommendation: { option: "alias", why: "the two outside callers keep working", by: "implementer", at: ago(6 * minute) },
   }, {
     id: "d-8", kind: "stalled", question: "The implementer on #71 stopped without a report.",
-    facts: { original: "claude/sonnet", proposed: "claude/sonnet", quota: "claude available", failure: { summary: "tests would not start", error: "Process exited with code 1", run: "r3", report: "https://github.com/acme/widgets/issues/71#issuecomment-1" } }, ref: { issue: 71, pr: null }, run: "r3", agentId: null, at: ago(20 * minute), maintainerOnly: false,
+    facts: { original: "claude/sonnet", proposed: "claude/sonnet", quota: "claude available", failure: { summary: "tests would not start", error: "Process exited with code 1", run: "r3", report: "https://github.com/acme/widgets/issues/71#issuecomment-1", denials: [{ shape: "git fetch", rule: "policy:read-only/no-git" }] } }, ref: { issue: 71, pr: null }, run: "r3", agentId: null, at: ago(20 * minute), maintainerOnly: false,
     options: [{ id: "retry", label: "Retry", effect: "starts the work again" }, { id: "hold", label: "Hold", effect: "leaves it until you resume it" }], recommendation: null,
   }],
   noVerdict: [{ pr: 66, issue: 660, title: "Change 66", since: ago(10 * minute) }],
@@ -196,7 +196,7 @@ const apmEvents = {
       times: { admitted: ago(2 * minute), updated: ago(4_000) }, note: null, agentId: "a2", result: null, delivery: null, routed: null,
     }, {
       run: "r3", role: "implementer", phase: "implement", ref: { issue: 71, pr: null }, state: "waiting", attempt: 1, provider: "claude", model: "opus", startedBy: { kind: "engine" },
-      times: { admitted: ago(9 * minute), updated: ago(9_000) }, note: "waiting for claude quota", agentId: null, result: null, delivery: null, routed: null,
+      times: { admitted: ago(9 * minute), updated: ago(9_000) }, note: "waiting for claude quota", agentId: null, result: null, delivery: null, denials: [{ shape: "git fetch", rule: "policy:read-only/no-git" }], routed: null,
     }],
   }),
   // One paused piece of work (the Blocked card 47): its card shows who paused it and why, with Resume.

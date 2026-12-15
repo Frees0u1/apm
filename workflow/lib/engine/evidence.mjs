@@ -2,6 +2,8 @@
 // an empty session) from a task failure before deciding: how long after its message the turn ended, the start of its
 // last message, and the backend's error. Recorded on the run (delivery.evidence, the last 3 turns) whenever a turn ends
 // without a report, and quoted in the stall's reason.
+import { formatDenials } from "../denial-shape.mjs";
+
 const MAX_TEXT = 300;
 const KEEP = 3;
 
@@ -20,14 +22,21 @@ export function turnEvidence(r, turn, now) {
 // The run's evidence with one more turn added (the last KEEP).
 export const withEvidence = (r, turn, now) => [...(r.delivery?.evidence ?? []), turnEvidence(r, turn, now)].slice(-KEEP);
 
+export function denialsClause(r) {
+  const formatted = formatDenials(r?.denials);
+  return formatted ? `; broker denied ${formatted}` : "";
+}
+
 // One clause for a stall's reason: "; its turns ended 2 s, 1 s after their message; last message: “…”; backend error: …".
 // Empty when the run left nothing.
 export function evidenceText(r) {
   const ev = r?.delivery?.evidence ?? [];
+  const denied = denialsClause(r);
   if (!ev.length) {
     const from = Date.parse(r?.times?.started ?? "");
     const to = Date.parse(r?.times?.ended ?? r?.times?.updated ?? "");
-    return Number.isFinite(from) && Number.isFinite(to) ? `; it ran ${Math.max(0, Math.round((to - from) / 1000))} s` : "";
+    const ran = Number.isFinite(from) && Number.isFinite(to) ? `; it ran ${Math.max(0, Math.round((to - from) / 1000))} s` : "";
+    return `${ran}${denied}`;
   }
   const secs = ev.map((e) => e.seconds).filter((x) => x != null);
   const last = ev.at(-1);
@@ -37,5 +46,6 @@ export function evidenceText(r) {
     secs.length ? `; ${secs.length > 1 ? "its turns" : "its turn"} ended ${secs.map((x) => `${x} s`).join(", ")} after ${secs.length > 1 ? "their message" : "its message"}` : "",
     text ? `; last message: “${text}”` : last ? "; no last message" : "",
     error ? `; backend error: ${error}` : "",
+    denied,
   ].join("");
 }
