@@ -30,6 +30,10 @@ board:
 
 branchPrefix: agent/issue-
 worktreeDir: .worktrees
+# Copy-on-write dependency seeding from the primary checkout into new implementer worktrees (workflow/spec/config.md).
+worktreeSeeds:
+  - path: node_modules
+    lockfiles: [package-lock.json]
 # How issue bodies declare dependencies; the engine skips issues whose dependencies are still open.
 dependsPattern: 'Depends on #(\d+)'
 # Native GitHub issue types; [] when the repository has none.
