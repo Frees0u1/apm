@@ -73,9 +73,31 @@ export const decisionSchema = z.object({
   context: z.object({ role: z.string().nullable().optional() }).nullable().optional(),
   maintainerOnly: z.boolean(), recommendation: z.object({ option: z.string(), why: z.string(), by: z.string().nullable(), at: z.string() }).nullable(),
 });
+export const askQuestionOptionSchema = z.object({
+  label: z.string(),
+  description: z.string().nullable().optional(),
+});
+export const askQuestionItemSchema = z.object({
+  question: z.string(),
+  header: z.string().nullable().optional(),
+  options: z.array(askQuestionOptionSchema).default([]),
+  multiSelect: z.boolean().default(false),
+  allowFreeText: z.boolean().default(true),
+});
+export const askQuestionSchema = z.object({
+  questions: z.array(askQuestionItemSchema),
+  input: z.record(z.string(), z.unknown()).optional(),
+});
+export const askDeliveryErrorSchema = z.object({
+  message: z.string(),
+  at: z.string(),
+});
 export const askSchema = z.object({
   run: z.string(), request: z.string(), role: z.string(), provider: z.string().nullable(), model: z.string().nullable(), ref, agentId: z.string().nullable(),
   subject: z.string().nullable(), rule: z.string().nullable(), pattern: z.string().nullable(), at: z.string().nullable(),
+  kind: z.enum(["permission", "question"]).optional(),
+  question: askQuestionSchema.nullable().optional(),
+  deliveryError: askDeliveryErrorSchema.nullable().optional(),
 });
 export type Ask = z.infer<typeof askSchema>;
 export type Decision = z.infer<typeof decisionSchema>;

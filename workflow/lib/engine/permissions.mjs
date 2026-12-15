@@ -7,7 +7,7 @@
 // alwaysAllow(), which writes a grant into permissions.yml (applied under every profile).
 import { engineState, stateOf } from "./state/index.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
-import { decide, normalize, patternFor, reportQuestion } from "../broker.mjs";
+import { decide, isNativeQuestion, normalize, patternFor, reportQuestion } from "../broker.mjs";
 import { normalizeDenialShape, sanitizeDenialText } from "../denial-shape.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -77,6 +77,106 @@ export const unattendedFor = (engine, r) => (engine.store?.runtime?.({ kind: "un
 
 const label = (r) => `${r.ref?.pr && r.role !== "implementer" ? `PR #${r.ref.pr}` : r.ref?.issue ? `#${r.ref.issue}` : r.role} ${r.role}`;
 
+export function extractQuestion(request) {
+  const input = request?.input && typeof request.input === "object" && !Array.isArray(request.input) ? request.input : {};
+  const rawQuestions = Array.isArray(input.questions) ? input.questions : [];
+  const questions = rawQuestions.length
+    ? rawQuestions.map((q) => ({
+      question: String(q?.question ?? "").trim() || String(q?.header ?? "Question"),
+      header: typeof q?.header === "string" && q.header.trim() ? q.header.trim() : null,
+      options: Array.isArray(q?.options)
+        ? q.options
+          .filter((o) => o && typeof o.label === "string" && o.label.trim())
+          .map((o) => ({
+            label: o.label.trim(),
+            description: typeof o.description === "string" && o.description.trim() ? o.description.trim() : null,
+          }))
+        : [],
+      multiSelect: Boolean(q?.multiSelect),
+      allowFreeText: q?.allowFreeText !== false,
+    }))
+    : [{
+      question: String(request?.question ?? request?.title ?? request?.description ?? request?.name ?? "Question").trim(),
+      header: null,
+      options: [],
+      multiSelect: false,
+      allowFreeText: true,
+    }];
+  return { questions, input };
+}
+
+export function isQuestionAsk(ask) {
+  return ask?.kind === "question" || ask?.rule === "question" || Boolean(ask?.question);
+}
+
+export function buildAskRecord(q, d, provider, now, existing = null) {
+  const at = existing?.at ?? new Date(now).toISOString();
+  const base = {
+    subject: d.subject,
+    rule: d.rule,
+    pattern: isNativeQuestion(q) ? null : patternFor(q, provider),
+    at,
+    ...(existing?.deliveryError ? { deliveryError: existing.deliveryError } : {}),
+  };
+  if (isNativeQuestion(q)) {
+    return { ...base, kind: "question", question: extractQuestion(q) };
+  }
+  return base;
+}
+
+export function permissionSignalText(who, q, d) {
+  if (isNativeQuestion(q)) {
+    const first = extractQuestion(q).questions[0]?.question ?? d.subject ?? "a question";
+    return `${who} asks a question (${first}); answer in APM`;
+  }
+  return `${who} asks to run \`${d.subject}\` (${d.rule}); approve once or always`;
+}
+
+export function validateQuestionAnswers(ask, answers) {
+  if (!answers || typeof answers !== "object" || Array.isArray(answers)) {
+    throw Object.assign(new Error("native questions require a structured answers object"), { code: "INVALID_ANSWER" });
+  }
+  const cleaned = {};
+  for (const [k, v] of Object.entries(answers)) {
+    if (typeof k !== "string" || !k.trim()) continue;
+    if (typeof v !== "string" || !v.trim()) continue;
+    cleaned[k] = v.trim();
+  }
+  if (!Object.keys(cleaned).length) {
+    throw Object.assign(new Error("native questions require at least one non-empty answer"), { code: "INVALID_ANSWER" });
+  }
+  const questions = ask?.question?.questions ?? [];
+  for (const q of questions) {
+    if (!cleaned[q.question]) {
+      throw Object.assign(new Error(`missing answer for question: ${q.question}`), { code: "INVALID_ANSWER" });
+    }
+  }
+  return cleaned;
+}
+
+export function parseAnswersOption(answer, raw) {
+  if (answer !== "answer") return null;
+  if (!raw) throw Object.assign(new Error("engine permission <run|supervisor> <request> answer requires --answers '<json>'"), { code: "INVALID_ANSWER" });
+  try {
+    return JSON.parse(raw);
+  } catch (e) {
+    throw Object.assign(new Error(`invalid --answers JSON: ${String(e?.message || e).split("\n")[0]}`), { code: "INVALID_ANSWER" });
+  }
+}
+
+export function formatPermissionAnswer(res, target) {
+  if (res.answer === "answer") return `answered question ${res.request} of ${target}`;
+  const grantRole = res.grant ? (res.grant.role ?? "supervisor") : null;
+  return `${res.answer === "deny" ? "denied" : "allowed"} request ${res.request} of ${target}${res.grant ? `; grant ${res.grant.id} (${grantRole}: ${res.grant.pattern}) applies under every profile` : ""}`;
+}
+
+export function buildQuestionResponse(ask, answers) {
+  const originalInput = ask?.question?.input && typeof ask.question.input === "object" && !Array.isArray(ask.question.input)
+    ? ask.question.input
+    : {};
+  return { behavior: "allow", updatedInput: { ...originalInput, answers } };
+}
+
 // engine: { dir, config, store?, now() }; target: { run } or { agentId }; request: the Paseo AgentPermissionRequest;
 // ctx: { worktree, repo } of the run (the broker needs them to tell a worktree edit from a primary-checkout edit, and
 // which paths a read may name; the state directory, engine.dir, and the kit an agent follows (its provider's skills and
@@ -122,13 +222,14 @@ export function onPermission(engine, target, request, ctx = {}) {
     if (r.state === "running" || (r.state === "waiting" && r.waitReason !== "permission")) {
       transition(engineState(engine), r.run, "waiting", { note: `permission: ${d.subject}`, waitReason: "permission" }, now);
     }
-    enqueue(engineState(engine), { key: permissionKey(r.run, request.id), kind: "permission", text: `${label(r)} asks to run \`${d.subject}\` (${d.rule}); approve once or always`, ref: r.ref }, now);
+    enqueue(engineState(engine), { key: permissionKey(r.run, request.id), kind: "permission", text: permissionSignalText(label(r), request, d), ref: r.ref }, now);
   }
   return d;
 }
 
 // "Always allow": a grant for the run's role and the request's pattern (`npm view *`), recorded with who and why.
 export function alwaysAllow(engine, target, request, { by, reason = null, pattern = null } = {}) {
+  if (isNativeQuestion(request)) throw Object.assign(new Error("cannot create a grant for a native question"), { code: "INVALID_ANSWER" });
   const r = runFor(engine.dir, target);
   if (!r) throw new Error("not an APM run");
   if (!engine.store) throw new Error("no config store to write the grant to");
@@ -148,10 +249,12 @@ export async function brokerRequests(engine, r, agent, backend) {
   const ids = new Set(requests.map((q) => q.id));
   const decided = {};
   const asked = {};
+  const backfill = {};
   const staleApprovals = new Set();
   let left = 0;
   for (const q of requests) {
-    const prior = (readRun(engineState(engine), r.run) ?? r).permissions?.[q.id];
+    const curRun = readRun(engineState(engine), r.run) ?? r;
+    const prior = curRun.permissions?.[q.id];
     // Older brokers sent a bare allow for a question. Paseo can still list it on the next turn.
     if (prior === "approve" && reportQuestion(r, q)) staleApprovals.add(q.id);
     if (prior === "pending" || staleApprovals.has(q.id)) {
@@ -173,8 +276,12 @@ export async function brokerRequests(engine, r, agent, backend) {
       }
       left++;
       if (staleApprovals.has(q.id)) continue; // retry transport next tick, never offer an allow button for this question
+      const existingAsk = curRun.asks?.[q.id] ?? null;
+      if (isNativeQuestion(q) && (!existingAsk?.question || existingAsk.kind !== "question")) {
+        backfill[q.id] = buildAskRecord(q, again, r.provider, engine.now(), existingAsk);
+      }
       // Dedupe keeps an existing signal; one the expiry dropped meanwhile comes back.
-      enqueue(engineState(engine), { key: permissionKey(r.run, q.id), kind: "permission", text: `${label(r)} asks to run \`${again.subject}\` (${again.rule}); approve once or always`, ref: r.ref }, engine.now());
+      enqueue(engineState(engine), { key: permissionKey(r.run, q.id), kind: "permission", text: permissionSignalText(label(r), q, again), ref: r.ref }, engine.now());
       continue;
     }
     if (prior) continue; // answered on an earlier tick; the agent has not dropped it yet
@@ -189,7 +296,7 @@ export async function brokerRequests(engine, r, agent, backend) {
     } else {
       decided[q.id] = "pending";
       // What the maintainer is asked (the board's "Waits on you"), and the grant "Always allow" would write.
-      asked[q.id] = { subject: d.subject, rule: d.rule, pattern: patternFor(q, r.provider), at: new Date(engine.now()).toISOString() };
+      asked[q.id] = buildAskRecord(q, d, r.provider, engine.now());
       left++;
     }
   }
@@ -197,7 +304,7 @@ export async function brokerRequests(engine, r, agent, backend) {
   const gone = (perms) => (listed ? Object.keys(perms || {}).filter((id) => perms[id] === "pending" && !ids.has(id)) : []);
   // A pending request the agent no longer lists was answered in Paseo itself (or its turn was cancelled).
   for (const id of gone(r.permissions)) engineState(engine).events.append({ kind: "permission.resolved", run: r.run, request: id, subject: r.asks?.[id]?.subject ?? null, waitMs: waitMsOf(r.asks?.[id], engine.now()), resolution: "paseo" }, engine.now());
-  if (Object.keys(decided).length || gone(r.permissions).length) {
+  if (Object.keys(decided).length || Object.keys(backfill).length || gone(r.permissions).length) {
     updateRun(engineState(engine), r.run, (cur) => {
       const permissions = { ...(cur.permissions || {}) };
       const asks = { ...(cur.asks || {}) };
@@ -205,8 +312,12 @@ export async function brokerRequests(engine, r, agent, backend) {
         const repaired = staleApprovals.has(id) && permissions[id] === "approve" && v === "deny";
         if (permissions[id] && permissions[id] !== "pending" && !repaired) continue; // answered meanwhile (answerPermission)
         permissions[id] = v;
-        if (asked[id]) asks[id] = asked[id];
+        if (asked[id]) asks[id] = { ...asked[id], ...(asks[id]?.deliveryError ? { deliveryError: asks[id].deliveryError } : {}) };
         else if (v !== "pending") delete asks[id]; // a pending request settled on a later tick
+      }
+      for (const [id, bf] of Object.entries(backfill)) {
+        if (permissions[id] !== "pending") continue;
+        asks[id] = { ...(asks[id] || {}), ...bf, at: asks[id]?.at ?? bf.at, ...(asks[id]?.deliveryError ? { deliveryError: asks[id].deliveryError } : {}) };
       }
       for (const id of gone(permissions)) {
         delete permissions[id];
@@ -259,11 +370,13 @@ export async function brokerBindingRequests(engine, b, agent, backend) {
   const ids = new Set(requests.map((q) => q.id));
   const decided = {};
   const asked = {};
+  const backfill = {};
   const staleApprovals = new Set();
   let left = 0;
   for (const q of requests) {
     if (agent?.status === "idle" && reportQuestion(r, q)) continue;
-    const prior = (readBinding(engineState(engine), b.issue) ?? b).permissions?.[q.id];
+    const curBinding = readBinding(engineState(engine), b.issue) ?? b;
+    const prior = curBinding.permissions?.[q.id];
     if (prior === "approve" && reportQuestion(r, q)) staleApprovals.add(q.id);
     if (prior === "pending" || staleApprovals.has(q.id)) {
       const again = decideFor(engine, r, q, { worktree: r.cwd, repo: engine.config?.root ?? null });
@@ -279,7 +392,11 @@ export async function brokerBindingRequests(engine, b, agent, backend) {
       }
       left++;
       if (staleApprovals.has(q.id)) continue;
-      enqueue(engineState(engine), { key: permissionKey(r.run, q.id), kind: "permission", text: `${label(r)} asks to run \`${again.subject}\` (${again.rule}); approve once or always`, ref: r.ref }, engine.now());
+      const existingAsk = curBinding.asks?.[q.id] ?? null;
+      if (isNativeQuestion(q) && (!existingAsk?.question || existingAsk.kind !== "question")) {
+        backfill[q.id] = buildAskRecord(q, again, r.provider, engine.now(), existingAsk);
+      }
+      enqueue(engineState(engine), { key: permissionKey(r.run, q.id), kind: "permission", text: permissionSignalText(label(r), q, again), ref: r.ref }, engine.now());
       continue;
     }
     if (prior) continue;
@@ -294,8 +411,8 @@ export async function brokerBindingRequests(engine, b, agent, backend) {
       }
     } else {
       decided[q.id] = "pending";
-      asked[q.id] = { subject: d.subject, rule: d.rule, pattern: patternFor(q, r.provider), at: new Date(engine.now()).toISOString() };
-      enqueue(engineState(engine), { key: permissionKey(r.run, q.id), kind: "permission", text: `${label(r)} asks to run \`${d.subject}\` (${d.rule}); approve once or always`, ref: r.ref }, engine.now());
+      asked[q.id] = buildAskRecord(q, d, r.provider, engine.now());
+      enqueue(engineState(engine), { key: permissionKey(r.run, q.id), kind: "permission", text: permissionSignalText(label(r), q, d), ref: r.ref }, engine.now());
       left++;
     }
   }
@@ -303,7 +420,7 @@ export async function brokerBindingRequests(engine, b, agent, backend) {
   for (const id of gone(b.permissions)) {
     engineState(engine).events.append({ kind: "permission.resolved", run: r.run, issue: b.issue, request: id, subject: b.asks?.[id]?.subject ?? null, waitMs: waitMsOf(b.asks?.[id], engine.now()), resolution: "paseo" }, engine.now());
   }
-  if (Object.keys(decided).length || gone(b.permissions).length) {
+  if (Object.keys(decided).length || Object.keys(backfill).length || gone(b.permissions).length) {
     editBinding(engineState(engine), b.issue, (cur, raw) => {
       if (!raw) return null;
       const permissions = { ...(cur.permissions || {}) };
@@ -312,8 +429,12 @@ export async function brokerBindingRequests(engine, b, agent, backend) {
         const repaired = staleApprovals.has(id) && permissions[id] === "approve" && v === "deny";
         if (permissions[id] && permissions[id] !== "pending" && !repaired) continue;
         permissions[id] = v;
-        if (asked[id]) asks[id] = asked[id];
+        if (asked[id]) asks[id] = { ...asked[id], ...(asks[id]?.deliveryError ? { deliveryError: asks[id].deliveryError } : {}) };
         else if (v !== "pending") delete asks[id];
+      }
+      for (const [id, bf] of Object.entries(backfill)) {
+        if (permissions[id] !== "pending") continue;
+        asks[id] = { ...(asks[id] || {}), ...bf, at: asks[id]?.at ?? bf.at, ...(asks[id]?.deliveryError ? { deliveryError: asks[id].deliveryError } : {}) };
       }
       for (const id of gone(permissions)) {
         delete permissions[id];
@@ -419,11 +540,37 @@ export async function reconcileBoundSessions(engine, kind, backend, coveredAgent
 // "always" first writes a grant for the run's role (alwaysAllow, applied under every profile), then the request is
 // answered on the backend, recorded on the run (or bound implementer) and logged with who answered. Throws when the
 // request is not pending.
-export async function answerPermission(engine, run, requestId, answer, { by, backend }) {
-  if (!PERMISSION_ANSWERS.includes(answer)) throw new Error(`answer is one of ${PERMISSION_ANSWERS.join(", ")}`);
+export async function answerPermission(engine, run, requestId, answer, { by, backend, answers = null }) {
+  if (!PERMISSION_ANSWERS.includes(answer) && answer !== "answer") throw new Error(`answer is one of ${PERMISSION_ANSWERS.join(", ")}, answer`);
   const r = readRun(engineState(engine), run);
   if (r && r.permissions?.[requestId] === "pending") {
     const ask = r.asks?.[requestId] ?? null;
+    if (isQuestionAsk(ask)) {
+      if (answer !== "answer") {
+        throw Object.assign(new Error("native questions require structured answers, not deny, once, or always"), { code: "INVALID_ANSWER" });
+      }
+      const cleaned = validateQuestionAnswers(ask, answers);
+      const response = buildQuestionResponse(ask, cleaned);
+      try {
+        await backend.respondToPermission(r.backend, requestId, response);
+      } catch (e) {
+        const message = String(e?.message || e).split("\n")[0];
+        updateRun(engineState(engine), run, (cur) => {
+          if (cur.permissions?.[requestId] !== "pending" || !cur.asks?.[requestId]) return {};
+          return { asks: { ...cur.asks, [requestId]: { ...cur.asks[requestId], deliveryError: { message, at: new Date(engine.now()).toISOString() } } } };
+        }, engine.now());
+        throw e;
+      }
+      updateRun(engineState(engine), run, (cur) => {
+        const { [requestId]: _answered, ...asks } = cur.asks || {};
+        return { permissions: { ...(cur.permissions || {}), [requestId]: "approve" }, asks };
+      }, engine.now());
+      engineState(engine).events.append({ kind: "permission.answer", run, request: requestId, answer: "answer", answers: cleaned, by, subject: ask?.subject ?? null, waitMs: waitMsOf(ask, engine.now()), resolution: "maintainer:answer" }, engine.now());
+      return { run, request: requestId, answer: "answer", answers: cleaned, grant: null };
+    }
+    if (answer === "answer") {
+      throw Object.assign(new Error("ordinary permission requests only accept deny, once, or always"), { code: "INVALID_ANSWER" });
+    }
     // A script-like command has no pattern (patternFor returns null): "always" is answered once and no grant is written.
     const grant = answer === "always" && ask?.pattern !== null ? alwaysAllow(engine, { run }, { id: requestId }, { by, pattern: ask?.pattern ?? null }) : null;
     const response = answer === "deny" ? { behavior: "deny", message: `The maintainer (${by}) denied this. Say so in your report instead of working around it.` } : { behavior: "allow" };
@@ -441,6 +588,36 @@ export async function answerPermission(engine, run, requestId, answer, { by, bac
     const handle = bindingHandle(b);
     if (!handle) throw Object.assign(new Error(`bound issue #${b.issue} has no backend agent`), { code: "NO_RUN" });
     const ask = b.asks?.[requestId] ?? null;
+    if (isQuestionAsk(ask)) {
+      if (answer !== "answer") {
+        throw Object.assign(new Error("native questions require structured answers, not deny, once, or always"), { code: "INVALID_ANSWER" });
+      }
+      const cleaned = validateQuestionAnswers(ask, answers);
+      const response = buildQuestionResponse(ask, cleaned);
+      try {
+        await backend.respondToPermission(handle, requestId, response);
+      } catch (e) {
+        const message = String(e?.message || e).split("\n")[0];
+        editBinding(engineState(engine), b.issue, (cur, raw) => {
+          if (!raw || cur.permissions?.[requestId] !== "pending" || !cur.asks?.[requestId]) return null;
+          cur.asks = { ...cur.asks, [requestId]: { ...cur.asks[requestId], deliveryError: { message, at: new Date(engine.now()).toISOString() } } };
+          return cur;
+        }, engine.now());
+        throw e;
+      }
+      editBinding(engineState(engine), b.issue, (cur, raw) => {
+        if (!raw) return null;
+        const { [requestId]: _answered, ...asks } = cur.asks || {};
+        cur.permissions = { ...(cur.permissions || {}), [requestId]: "approve" };
+        cur.asks = asks;
+        return cur;
+      }, engine.now());
+      engineState(engine).events.append({ kind: "permission.answer", run, issue: b.issue, request: requestId, answer: "answer", answers: cleaned, by, subject: ask?.subject ?? null, waitMs: waitMsOf(ask, engine.now()), resolution: "maintainer:answer" }, engine.now());
+      return { run, request: requestId, answer: "answer", answers: cleaned, grant: null, issue: b.issue };
+    }
+    if (answer === "answer") {
+      throw Object.assign(new Error("ordinary permission requests only accept deny, once, or always"), { code: "INVALID_ANSWER" });
+    }
     let grant = null;
     if (answer === "always" && ask?.pattern !== null) {
       if (!engine.store) throw new Error("no config store to write the grant to");
