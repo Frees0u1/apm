@@ -43,6 +43,39 @@
       "x-apm-scope": "repo",
       "default": ".worktrees"
     },
+    "worktreeSeeds": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "string",
+            "minLength": 1
+          },
+          {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "lockfiles": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "required": [
+              "path"
+            ]
+          }
+        ]
+      },
+      "x-apm-scope": "repo",
+      "description": "repo-relative directories to clone from the primary checkout into new implementer worktrees with copy-on-write; each entry is a path string or { path, lockfiles }",
+      "default": []
+    },
     "dependsPattern": {
       "type": "string",
       "x-apm-scope": "repo",

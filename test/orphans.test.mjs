@@ -418,3 +418,59 @@ test("an old merged PR of the branch name does not cover newer unpublished commi
   assert.match(out.kept[0].why, /no remote branch and in no merged PR/);
   assert.notEqual(git(w.root, "branch", "--list", `${PREFIX}24`).trim(), "");
 });
+
+test("orphansCheck deduplicates kept entries matching found orphans (including symlinks) and sets command only for un-kept orphans (#747)", async (t) => {
+  const { mergeKeptOrphans } = await import("../workflow/lib/orphans.mjs");
+  const w = world(t);
+  const wt = w.tree(30);
+  w.dirty(wt);
+  // Create a symlink to the worktree parent to verify real() path matching.
+  const link = path.join(w.tmp, "wt-link");
+  fs.symlinkSync(path.dirname(wt), link);
+  const linkedWt = path.join(link, path.basename(wt));
+  w.snapshot();
+  // Record the dirty worktree in cleanup.json's kept list (via symlinked path) plus an unmatched kept entry.
+  fs.writeFileSync(
+    path.join(w.dir, "cleanup.json"),
+    JSON.stringify({
+      cleaned: {},
+      goneAt: {},
+      archived: {},
+      kept: {
+        30: [{ what: `worktree ${linkedWt}`, why: "it has uncommitted changes" }],
+        31: [{ what: "branch agent/issue-31", why: "no remote branch" }],
+      },
+    }),
+  );
+  // Only kept items remain: worktree 30 is matched and deduplicated, branch 31 is unmatched kept -> no runnable command.
+  const keptOnly = orphansCheck(w.config, w.dir, w.run, { now: NOW, repo: REPO, requests: w.requests });
+  assert.equal(keptOnly.ok, false);
+  assert.equal(keptOnly.command, undefined);
+  assert.equal(keptOnly.detail.split(path.basename(wt)).length - 1, 1, "worktree should appear only once");
+  assert.match(keptOnly.detail, /it has uncommitted changes/);
+  assert.match(keptOnly.detail, /#31: branch agent\/issue-31 \(no remote branch\)/);
+
+  // Add an un-kept orphan worktree: command is now "apm-flow cleanup --orphans".
+  w.tree(32);
+  const withUnkept = orphansCheck(w.config, w.dir, w.run, { now: NOW, repo: REPO, requests: w.requests });
+  assert.equal(withUnkept.ok, false);
+  assert.equal(withUnkept.command, "apm-flow cleanup --orphans");
+
+  // Direct mergeKeptOrphans coverage across checkout, branch, agent, and project.
+  const merged = mergeKeptOrphans(
+    [
+      { kind: "folder", path: "/tmp/chk/r1", run: "r1" },
+      { kind: "branch", branch: "agent/issue-9" },
+      { kind: "agent", agentId: "ag-9" },
+      { kind: "project", projectId: "p-9", path: "/tmp/proj/9" },
+    ],
+    [
+      { issue: 9, what: "checkout /tmp/chk/r1 (run r1)", why: "dirty checkout" },
+      { issue: 9, what: "branch agent/issue-9", why: "unpushed" },
+      { issue: 9, what: "agent ag-9 (implementer)", why: "running" },
+      { issue: 9, what: "project /tmp/proj/9", why: "worktree registered" },
+    ],
+  );
+  assert.equal(merged.unmatchedKept.length, 0);
+  assert.deepEqual(merged.orphans.map((o) => o.keptWhy), ["dirty checkout", "unpushed", "running", "worktree registered"]);
+});

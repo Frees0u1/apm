@@ -246,11 +246,58 @@ export function findOrphans({ config, dir, run, now = Date.now(), repo = repoSlu
 const KB = (kb) => (kb == null ? "" : kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`);
 const AGE = (ms) => (ms >= 86_400_000 ? `${Math.floor(ms / 86_400_000)}d` : ms >= 3_600_000 ? `${Math.floor(ms / 3_600_000)}h` : `${Math.floor(ms / 60_000)}m`);
 
+// Match a cleanup.json `kept` record's `what` string against a found orphan, using real() for paths.
+function parseKeptWhat(what) {
+  const s = String(what || "").trim();
+  if (s.startsWith("worktree ")) return { kind: "worktree", path: real(s.slice(9).trim()) };
+  if (s.startsWith("checkout ")) {
+    const rest = s.slice(9).trim();
+    const m = /^(.*?)\s+\(run\s+([^)]+)\)$/.exec(rest);
+    return { kind: "checkout", path: real((m ? m[1] : rest).trim()), run: m ? m[2].trim() : null };
+  }
+  if (s.startsWith("branch ")) return { kind: "branch", branch: s.slice(7).trim() };
+  if (s.startsWith("agent ")) return { kind: "agent", agentId: s.slice(6).trim().split(/\s+/)[0] };
+  if (s.startsWith("project ")) return { kind: "project", path: real(s.slice(8).trim()) };
+  return null;
+}
+
+function matchesKept(orphan, parsed) {
+  if (!parsed) return false;
+  if (parsed.kind === "worktree") return orphan.kind === "worktree" && Boolean(orphan.path) && real(orphan.path) === parsed.path;
+  if (parsed.kind === "checkout") {
+    if (orphan.kind !== "folder" && orphan.kind !== "worktree") return false;
+    if (orphan.path && real(orphan.path) === parsed.path) return true;
+    return Boolean(parsed.run && orphan.run && orphan.run === parsed.run);
+  }
+  if (parsed.kind === "branch") return orphan.kind === "branch" && orphan.branch === parsed.branch;
+  if (parsed.kind === "agent") return orphan.kind === "agent" && orphan.agentId === parsed.agentId;
+  if (parsed.kind === "project") return orphan.kind === "project" && Boolean(orphan.path) && real(orphan.path) === parsed.path;
+  return false;
+}
+
+// Merge cleanup.json `kept` records into matching `found.orphans` so a kept item is reported once with its reason.
+export function mergeKeptOrphans(orphans, kept) {
+  const matchedKept = new Set();
+  const parsed = kept.map((k) => parseKeptWhat(k.what));
+  const merged = orphans.map((o) => {
+    const reasons = [];
+    for (let i = 0; i < kept.length; i++) {
+      if (matchesKept(o, parsed[i])) {
+        matchedKept.add(i);
+        if (kept[i].why && !reasons.includes(kept[i].why)) reasons.push(kept[i].why);
+      }
+    }
+    return reasons.length ? { ...o, keptWhy: reasons.join("; ") } : o;
+  });
+  const unmatchedKept = kept.filter((_, i) => !matchedKept.has(i));
+  return { orphans: merged, unmatchedKept };
+}
+
 // One line per item: what, where or which id, and size and age.
 export function describeOrphan(o) {
   const what = o.kind === "agent" ? `agent ${o.agentId}` : o.kind === "branch" ? `branch ${o.branch}` : o.kind === "workspace" ? `workspace ${o.workspaceId}` : o.kind === "project" ? `project ${o.projectId}` : `${o.kind === "worktree" ? "worktree" : o.kind === "request" ? "request folder" : "checkout folder"} ${o.path}`;
   const path_ = o.path && (o.kind === "workspace" || o.kind === "project") ? ` ${o.path}` : "";
-  const bits = [o.issue ? `#${o.issue}` : null, KB(o.sizeKb) || null, o.ageMs != null ? AGE(o.ageMs) : null, o.kind === "project" || o.kind === "workspace" ? (o.exists ? null : "folder gone") : null].filter(Boolean);
+  const bits = [o.issue ? `#${o.issue}` : null, KB(o.sizeKb) || null, o.ageMs != null ? AGE(o.ageMs) : null, o.kind === "project" || o.kind === "workspace" ? (o.exists ? null : "folder gone") : null, o.keptWhy || null].filter(Boolean);
   return `${what}${path_}${bits.length ? ` (${bits.join(", ")})` : ""}`;
 }
 

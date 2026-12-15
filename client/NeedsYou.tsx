@@ -26,6 +26,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
   const [confirm, setConfirm] = useState<string | null>(null);
   const [more, setMore] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
+  const [openDetails, setOpenDetails] = useState<Record<string, boolean>>({});
   const [confirmDrop, setConfirmDrop] = useState<string | null>(null);
   const [noteFor, setNoteFor] = useState<{ key: string; option: string } | null>(null);
   const [note, setNote] = useState("");
@@ -185,7 +186,9 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
       // Giving the work up is never the one-click answer: it sits under Other actions and asks to confirm.
       const primary = (rec && rec.option !== "drop" && d.options.find((o) => o.id === rec.option)) || d.options[0];
       const rest = d.options.filter((o) => o !== primary);
+      const orderedOptions = primary ? [primary, ...rest] : d.options;
       const menuOpen = openMenu === key;
+      const detailsOpen = Boolean(openDetails[key]);
       // An option that needs a note opens a note field first; Send stays off until the note has text.
       const noting = noteFor?.key === key ? d.options.find((o) => o.id === noteFor.option) : undefined;
       const answer = (o: (typeof d.options)[number]) => {
@@ -196,24 +199,36 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
         void a.act(key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`);
       };
       const role = d.context?.role ?? null;
-      const who = d.kind === "ask" ? `${refText(d.ref, role ?? undefined)} ${role ?? "worker"} asks` : [KIND_TITLES[d.kind] ?? "Decision", refText(d.ref)].filter(Boolean).join(" · ");
+      const refLabel = [refText(d.ref, role ?? undefined), d.title ?? null].filter(Boolean).join(" ");
+      const who = d.kind === "ask"
+        ? (d.title ? `${refLabel} · ${role ?? "worker"} asks` : `${refText(d.ref, role ?? undefined)} ${role ?? "worker"} asks`)
+        : [KIND_TITLES[d.kind] ?? "Decision", refText(d.ref), d.title ?? null].filter(Boolean).join(" · ");
+      const idLine = [`decision ${d.id}`, d.run ? `run ${d.run}` : null].filter(Boolean).join(" · ");
+      const failureLine = f?.failure ? ["failed", f.failure.summary, f.failure.error, f.failure.run ? `run ${f.failure.run}` : null, f.failure.report].filter(Boolean).join(" · ") : null;
       return (
         <Row key={key} first={i === 0} icon={d.maintainerOnly ? "ShieldAlert" : "CircleHelp"} iconColor={d.maintainerOnly ? c.statusWarning : c.foreground}
           title={strong(who)}
-          meta={tagged([`decision ${d.id}`, d.maintainerOnly ? "maintainer only" : null, ago(d.at, now)].filter(Boolean).join(" · "))}>
+          meta={tagged([d.maintainerOnly ? "maintainer only" : null, ago(d.at, now)].filter(Boolean).join(" · "))}>
           <View style={{ paddingLeft: space[7] - space[1], gap: 2 }}>
             <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{d.question}</Text>
-            {facts ? <Meta text={facts} /> : null}
-            {f?.failure ? <Meta text={["failed", f.failure.summary, f.failure.error, f.failure.run ? `run ${f.failure.run}` : null, f.failure.report].filter(Boolean).join(" · ")} /> : null}
+            {f?.failure?.denials?.length ? <Meta text={`broker denied: ${f.failure.denials.map((x) => `${x.shape} (${x.rule})`).join(", ")}`} /> : null}
             {rec ? <Meta text={`${rec.by ? `${rec.by.startsWith("overseer") || rec.by.startsWith("supervisor") ? "Supervisor" : rec.by[0].toUpperCase() + rec.by.slice(1)} recommends` : "Recommended"} ${rec.option}: ${rec.why}`} /> : null}
-            {d.options.map((o) => <Meta key={o.id} text={`${o.label}${o.maintainerOnly && !d.maintainerOnly ? " (yours only)" : ""}: ${o.effect}`} />)}
+            {orderedOptions.map((o) => <Meta key={o.id} text={`${o.label}${o.maintainerOnly && !d.maintainerOnly ? " (yours only)" : ""}: ${o.effect}`} />)}
           </View>
           {actions(<>
             {primary ? <Btn kind="accent" label={primary.label} a11y={`Answer ${d.id}: ${primary.label}`} disabled={!!busy}
               onPress={() => answer(primary)} /> : null}
             {rest.length ? <Btn kind="secondary" label={menuOpen ? "Close" : "Other actions"} a11y={`Other actions for ${d.id}`} onPress={() => setOpenMenu(menuOpen ? null : key)} /> : null}
+            <Btn kind="quiet" label={detailsOpen ? "Hide details" : "Details"} a11y={`${detailsOpen ? "Hide" : "Show"} details for ${d.id}`} onPress={() => setOpenDetails((prev) => ({ ...prev, [key]: !prev[key] }))} />
             {d.agentId && p.openAgent ? <Btn kind="quiet" label="Open chat" a11y={`Open chat for ${d.id}`} onPress={() => p.openAgent!(d.agentId!)} /> : null}
           </>)}
+          {detailsOpen ? (
+            <View style={{ paddingLeft: space[7] - space[1], gap: 2 }}>
+              <Meta text={idLine} />
+              {facts ? <Meta text={facts} /> : null}
+              {failureLine ? <Meta text={failureLine} /> : null}
+            </View>
+          ) : null}
           {menuOpen ? actions(<>
             {rest.map((o) => o.id === "drop" && confirmDrop !== d.id
               ? <Btn key={o.id} kind="quiet" label={o.label} a11y={`Answer ${d.id}: ${o.label}`} disabled={!!busy} onPress={() => setConfirmDrop(d.id)} />

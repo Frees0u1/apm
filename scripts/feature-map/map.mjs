@@ -65,7 +65,7 @@ export const GROUPS = [
     controls: [
       ["Open PR", "Open PR #"], ["Deny", "Deny: "], ["Allow once", "Allow once: "],
       ["Always allow", "{always ? `Confirm: always allow ${q.pattern} for the ${q.role} in all profiles` : `Always allow: ${q.pattern}`}"],
-      ["Cancel", "Cancel"], ["Answer", "Answer ", 3], ["Other actions", "Other actions for "], ["Open chat", "Open chat for ", 2], ["Confirm", "Confirm "],
+      ["Cancel", "Cancel"], ["Answer", "Answer ", 3], ["Other actions", "Other actions for "], ["Details", "{`${detailsOpen ? \"Hide\" : \"Show\"} details for ${d.id}`}"], ["Open chat", "Open chat for ", 2], ["Confirm", "Confirm "],
       ["Note", "Note for "], ["Send note", "Send "], ["Cancel note", "Cancel the note for "],
       ["Question option", "{`${item.multiSelect ? \"Toggle\" : \"Select\"} ${opt.label} for ${item.question}`}"],
       ["Custom answer", "Custom answer for "],
@@ -110,7 +110,7 @@ export const GROUPS = [
   { view: "Engine chip", file: "Apm.tsx", component: "EngineChip", controls: [["APM status", "APM status of "], ["APM engine", "APM engine of "]] },
   { view: "APM", file: "Apm.tsx", component: "ApmView", sheets: [["APM repository sheet", "Repository"]], controls: [["Repository", "Repository: "], ["Repository choice", "{r}"]] },
   { view: "APM row", file: "Apm.tsx", component: "Row", controls: [["Row", "{label}"]] },
-  { view: "Engine banners", file: "Apm.tsx", component: "EngineBanners", controls: [["Copy the fix", "Copy the fix"]] },
+  { view: "Engine banners", file: "EngineBanners.tsx", component: "EngineBanners", controls: [["Copy the fix", "Copy the fix"]] },
   {
     view: "Engine control", file: "Apm.tsx", component: "Header",
     sheets: [

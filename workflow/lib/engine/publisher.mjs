@@ -29,8 +29,9 @@ import { repoSlug } from "../state.mjs";
 import { STATES } from "../protocol.mjs";
 import { syncVerdict } from "../verdict.mjs";
 import { engineState } from "./state/index.mjs";
-import { transition, updateRun } from "./runs.mjs";
-import { livePrHead, reconcileVerifierHead, recordPublishReconciliation, removeOutbox } from "./delivery.mjs";
+import { hasHandle, transition, updateRun } from "./runs.mjs";
+import { livePrHead, reconcileVerifierHead, recordPublishReconciliation, removeOutbox, sanitizeReask } from "./delivery.mjs";
+import { deliverMessage, messageId, readyToSend } from "./recovery.mjs";
 import { issueSize, isSplit, PLAN_FENCE, sizeLabel, sizesOf, extractPlan, planOptions, withPlanMarker } from "../plan.mjs";
 import { assertPublicText } from "../../../server/github-privacy.mjs";
 
@@ -233,8 +234,44 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
 // Publish: each reported run through engine.publisher. Without a publisher, a report stays `reported` and is still
 // routed. From the PUBLISH_SIGNAL_AFTER-th failure in a row the tick queues a `run` signal.
 export const PUBLISH_SIGNAL_AFTER = 3;
+// How often a privacy-refused report is bounced back to its own agent session before the run fails.
+export const PRIVACY_SANITIZE_MAX = 2;
 function isPrivacyRefusalError(error) {
   return /GitHub publication refused/i.test(error);
+}
+
+// Bounces a privacy-refused report to the same agent session that wrote it: the session removes the private
+// data and resubmits only its report (sanitizeReask), so no fresh run redoes the work. Returns true when the
+// bounce was sent and the run is `running` again; false when the session cannot answer (no handle, gone,
+// archived, busy, or the attempt bound is reached), in which case the caller fails the run as before. The
+// turn guards (previousTurn, dispatchedAt) keep collection from taking the old refused report again.
+async function bouncePrivacyRefusal(engine, r, error, failures, now) {
+  const attempts = r.delivery?.sanitizeAttempts ?? 0;
+  if (attempts >= PRIVACY_SANITIZE_MAX) return false;
+  const backend = engine.backends?.[r.backend?.kind];
+  if (!backend || !hasHandle(r.backend)) return false;
+  try {
+    const agent = await backend.status(r.backend);
+    if (!agent || !(await readyToSend(backend, r.backend, agent, r.providerSessionKey ?? null))) return false;
+    const turn = typeof backend.lastTurn === "function" ? await backend.lastTurn(r.backend) : null;
+    const previousTurn = turn ? String(turn.id ?? turn.at ?? "") || null : null;
+    const intentId = messageId(r.run, `sanitize:${attempts + 1}`);
+    if (r.delivery?.sanitizeIntent !== intentId) {
+      updateRun(engineState(engine), r.run, { delivery: { ...(r.delivery || {}), sanitizeIntent: intentId } }, now);
+    }
+    await deliverMessage(backend, r.backend, sanitizeReask(r.run, error), intentId, true);
+    const at = new Date(now).toISOString();
+    transition(engineState(engine), r.run, "running", {
+      delivery: {
+        ...(r.delivery || {}), sanitizeAttempts: attempts + 1, sanitizeIntent: null,
+        publishError: error, publishFailures: failures,
+        previousTurn, dispatchedAt: at, askedAt: at, failedTurn: previousTurn, idleObservedAt: null,
+      },
+    }, now);
+    return true;
+  } catch {
+    return false;
+  }
 }
 export async function publish(engine, runs) {
   if (!engine.publisher) return [];
@@ -251,6 +288,10 @@ export async function publish(engine, runs) {
       const error = String(e?.message || e).split("\n")[0];
       const failures = (r.delivery?.publishFailures ?? 0) + 1;
       if (isPrivacyRefusalError(error)) {
+        if (await bouncePrivacyRefusal(engine, r, error, failures, now)) {
+          out.push({ run: r.run, to: "running", reason: "privacy-sanitize", publishError: error, failures, ref: r.ref, role: r.role });
+          continue;
+        }
         transition(engineState(engine), r.run, "failed", {
           delivery: { ...(r.delivery || {}), publishError: error, publishFailures: failures },
           result: { ...(r.result || {}), status: "failed", summary: error },

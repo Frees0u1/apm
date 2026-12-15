@@ -138,7 +138,14 @@ test("panel: header facts, decisions, runtime with recently expired entries, cap
   const { dir, store, config, start, tick } = setup(t);
   writeJson(path.join(dir, "engine.json"), { v: 1, host: "mira", lastTick: new Date(T0).toISOString(), durationMs: 900, error: null, intervalSeconds: 30 });
   writeJson(path.join(dir, "supervisor-session.json"), { id: "abc", host: "mira", since: new Date(T0).toISOString(), seen: new Date(T0).toISOString(), paseoAgentId: "agent-o" });
-  writeJson(path.join(dir, "preflight.json"), { at: new Date(T0).toISOString(), results: [{ id: "hooks.paths", ok: false, level: "error", detail: "missing hook", fix: "apm-flow hooks install" }, { id: "engine", ok: true }] });
+  writeJson(path.join(dir, "preflight.json"), {
+    at: new Date(T0).toISOString(),
+    results: [
+      { id: "hooks.paths", ok: false, level: "error", detail: "missing hook", fix: "edit or remove those hooks" },
+      { id: "engine", ok: false, level: "error", detail: "stale", fix: "paseo plugin reload apm", command: "paseo plugin reload apm" },
+      { id: "policies", ok: true },
+    ],
+  });
   fs.mkdirSync(store.profilesDir, { recursive: true });
   fs.writeFileSync(store.profileFile("fast"), "dispatch:\n  maxImplementers: 2\n");
   store.use("fast", "alice");
@@ -154,12 +161,12 @@ test("panel: header facts, decisions, runtime with recently expired entries, cap
   const p = panelState({ config, dir, store, now: T0 + 1000 });
   assert.equal(p.stale, false);
   assert.deepEqual([p.overseer.agentId, p.overseer.online], ["agent-o", true]);
-  assert.deepEqual(p.preflight.failed.map((c) => c.id), ["hooks.paths"]);
+  assert.deepEqual(p.preflight.failed.map((c) => [c.id, c.command]), [["hooks.paths", null], ["engine", "paseo plugin reload apm"]]);
   assert.deepEqual(p.profile, { name: "fast", overrides: 1 });
   // The rule expired 5 minutes ago is still shown (struck through on the board); the hour-old one is gone.
   assert.deepEqual(p.runtime.map((e) => [e.kind, e.expired]), [["override", false], ["rule", true]]);
   assert.deepEqual(p.decisions, [{
-    id: "d-1", kind: "stalled", question: "PR #137 stalled.", facts: { original: "codex", proposed: null, quota: "codex available" },
+    id: "d-1", kind: "stalled", title: null, question: "PR #137 stalled.", facts: { original: "codex", proposed: null, quota: "codex available" },
     options: [{ id: "retry", label: "Retry the merge", effect: "the back-off starts over" }, { id: "hold", label: "Hold PR #137", effect: "a runtime hold" }],
     ref: { pr: 137 }, run: null, at: new Date(T0).toISOString(), agentId: null, maintainerOnly: false, context: { role: null },
     recommendation: { option: "retry", why: "GitHub is back", by: "overseer:1", at: p.decisions[0].recommendation.at },

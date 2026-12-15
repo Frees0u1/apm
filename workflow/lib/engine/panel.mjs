@@ -52,6 +52,7 @@ export const slimRun = (r, engine) => ({
   reconciliation: r.reconciliation ?? null,
   result: r.result ? { status: r.result.status ?? null, summary: r.result.summary ?? null } : null,
   delivery: r.delivery ? { source: r.delivery.source ?? null, checked: r.delivery.checked ?? null, lastError: r.delivery.lastError ?? null, publishError: r.delivery.publishError ?? null, evidence: r.delivery.evidence ?? null } : null,
+  denials: r.denials?.length ? r.denials : null,
   routed: r.routed ?? null,
   bypass: r.bypass ?? null,
   queueReason: r.queueReason ?? null,
@@ -164,8 +165,20 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
   const queued = readQueue(dir);
 
   const overseerMode = overseerModeOf(config, dir);
+  const decisionTitle = (d) => {
+    if (d.title) return d.title;
+    if (d.ref?.issue) {
+      const issue = snap?.issues?.find((i) => i.number === d.ref.issue);
+      if (issue?.title) return issue.title;
+    }
+    if (d.ref?.pr) {
+      const pr = snap?.prs?.find((p) => p.number === d.ref.pr);
+      if (pr?.title) return pr.title;
+    }
+    return null;
+  };
   const decisions = showDecisions(openDecisions(stateOf(dir)), overseerMode).map((d) => ({
-    id: d.id, kind: d.kind, question: d.question, facts: d.facts ?? null, options: d.options, ref: d.ref, run: d.run, at: d.at,
+    id: d.id, kind: d.kind, title: decisionTitle(d), question: d.question, facts: d.facts ?? null, options: d.options, ref: d.ref, run: d.run, at: d.at,
     agentId: d.run ? runs.find((r) => r.run === d.run)?.backend?.agentId ?? null : null,
     maintainerOnly: Boolean(d.maintainerOnly), recommendation: d.recommendation ?? null,
     context: { role: d.context?.role ?? null },
@@ -237,7 +250,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
       id: lock.id ?? null, host: lock.host ?? null, since: lock.since ?? null, seen: lock.seen ?? null,
       agentId: (online ? online.paseoAgentId : null) || lock.agent?.agentId || null, online: Boolean(online || lock.agent?.agentId),
     } : null,
-    preflight: preflight ? { at: preflight.at ?? null, failed: (preflight.results || []).filter((c) => !c.ok).map((c) => ({ id: c.id, level: c.level ?? "error", detail: c.detail ?? "", fix: c.fix ?? null })) } : null,
+    preflight: preflight ? { at: preflight.at ?? null, failed: (preflight.results || []).filter((c) => !c.ok).map((c) => ({ id: c.id, level: c.level ?? "error", detail: c.detail ?? "", fix: c.fix ?? null, command: c.command ?? null })) } : null,
     profile: { name: store?.active() ?? null, overrides: live.filter((e) => e.kind === "override").length },
     runtime: runtime.entries,
     runtimeError: runtime.error,

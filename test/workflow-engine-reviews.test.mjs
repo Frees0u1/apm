@@ -133,7 +133,7 @@ test("reviewers: a failed reviewer is missing at once: a stall; only the maintai
   const opened = openStallDecisions(engine, snap());
   assert.equal(opened.length, 1);
   const d = readDecision(dir, opened[0]);
-  assert.deepEqual([d.kind, d.target, d.options.map((o) => o.label)], ["stalled", "pr-30", ["Retry the missing reviewers", "Hold PR #30", "Give up PR #30"]]);
+  assert.deepEqual([d.kind, d.target, d.options.map((o) => o.label)], ["stalled", "pr-30", ["Retry missing reviewers", "Park it", "Give up"]]);
   assert.deepEqual(d.options.filter((o) => o.maintainerOnly).map((o) => o.id), ["retry", "drop"], "new reviewer agents and giving up are the maintainer's");
   assert.throws(() => decide(dir, d.id, "retry", { by: "overseer:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
   decide(dir, d.id, "retry", { by: "alice" });

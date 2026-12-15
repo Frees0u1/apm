@@ -23,7 +23,8 @@ import { ACTIVE_STATES, listRuns } from "./engine/runs.mjs";
 import { unexplainedBlocked } from "./engine/blocked.mjs";
 import { patternFor } from "./broker.mjs";
 import { explain } from "./explain.mjs";
-import { FORBIDDEN, MANDATED } from "./named-commands.mjs";
+import { FORBIDDEN, MANDATED, promptCommandDrift } from "./named-commands.mjs";
+import { rolePrompt } from "./engine/launcher.mjs";
 import { BYPASS_MODES } from "./providers/index.mjs";
 import { COMPILED_PROVIDERS, checkCommands, compile, POLICY_ROLES, rolePolicy } from "./policy.mjs";
 import { preflight, providerCapabilitiesCheck } from "./preflight.mjs";
@@ -39,7 +40,7 @@ export const atLeast = (have, want) => {
   return true;
 };
 
-export const check = (id, ok, detail, fix, level = "error") => ({ id, ok, level, detail, fix: ok ? null : fix });
+export const check = (id, ok, detail, fix, level = "error", command = null) => ({ id, ok, level, detail, fix: ok ? null : fix, ...(!ok && command ? { command } : {}) });
 
 // The verifier memory: present, every section, within the size limit. text is null when the file is missing.
 export function memoryCheck(rel, text) {
@@ -485,7 +486,7 @@ export function identityChecks(config, p, { offline = false, root = config.root,
     // git pushes take the token from gh only through gh's credential helper.
     const helper = p.run("git", ["config", "--get-all", "credential.https://github.com.helper"]);
     const viaGh = GH_HELPER_RE.test(helper.out) || GH_HELPER_RE.test(p.run("git", ["config", "--get-all", "credential.helper"]).out);
-    add(check("identity.git", viaGh, viaGh ? "git uses gh's credentials" : "git does not use gh's credentials, so pushes may not be the App's", "gh auth setup-git", "warn"));
+    add(check("identity.git", viaGh, viaGh ? "git uses gh's credentials" : "git does not use gh's credentials, so pushes may not be the App's", "gh auth setup-git", "warn", "gh auth setup-git"));
     if (keys && !offline) {
       const mode = p.mode ? p.mode(path.join(appDir(slug), "app.pem")) : (() => { try { return fs.statSync(path.join(appDir(slug), "app.pem")).mode; } catch { return null; } })();
       const facts = (p.appFacts || defaultAppFacts)(slug);
@@ -496,7 +497,7 @@ export function identityChecks(config, p, { offline = false, root = config.root,
 
   if (!offline && config.identity === "human") {
     const who = p.run("gh", ["api", "user", "--jq", ".login"]);
-    add(check("gh.auth", who.ok, who.ok ? `signed in as ${who.out}` : "gh is not signed in", "gh auth login"));
+    add(check("gh.auth", who.ok, who.ok ? `signed in as ${who.out}` : "gh is not signed in", "gh auth login", "error", "gh auth login"));
     if (who.ok && !isMaintainer(who.out, config.maintainers)) add(check("gh.maintainer", false, `${who.out} is not in maintainers`, `add it to maintainers in ${EXAMPLE_PATH} by PR, or sign in as a maintainer`, "warn"));
   }
   return results;
@@ -504,7 +505,7 @@ export function identityChecks(config, p, { offline = false, root = config.root,
 
 // rules.gaps: a command the workflow tells a role to run that would wait for the maintainer, the configured test and
 // setup commands included, or one no role may run that would not be denied. Both are holes in the rules (design 7.5).
-export function rulesGapsCheck(config, { grants = [], cwd = config.root, state = null } = {}) {
+export function rulesGapsCheck(config, { grants = [], cwd = config.root, state = null, sources = null } = {}) {
   const gaps = [];
   const mandated = Object.fromEntries(Object.entries(MANDATED).map(([role, cmds]) => [role, [...cmds, ...(rolePolicy(config, role).caps.includes("test") ? [...["test", "setup"].map((k) => config.commands?.[k]), ...checkCommands(config)].filter(Boolean) : [])]]));
   for (const [role, commands] of Object.entries(mandated))
@@ -514,6 +515,7 @@ export function rulesGapsCheck(config, { grants = [], cwd = config.root, state =
     }
   for (const [role, commands] of Object.entries(FORBIDDEN))
     for (const command of commands) if (explain({ config, grants, role, command, cwd, state }).decision !== "deny") gaps.push(`${role} is not denied \`${command}\``);
+  gaps.push(...promptCommandDrift({ root: KIT_ROOT, config, rolePrompt, explain, grants, cwd, state, sources }));
   return check("rules.gaps", !gaps.length, gaps.length ? `${gaps.length} gap(s): ${gaps.slice(0, 3).join("; ")}${gaps.length > 3 ? "; ..." : ""}` : "every command the workflow mandates is allowed, every forbidden one denied", "apm-flow permissions explain <role> '<command>' shows the rule; add one under permissions.rules.<role> in your local profile, or fix the rule that allows too much", "warn");
 }
 

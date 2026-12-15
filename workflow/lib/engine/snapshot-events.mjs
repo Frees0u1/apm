@@ -5,6 +5,8 @@ import { postEvent, listBindings, stallBinding, setWait, clearWait } from "./imp
 import { ciState, failedChecks, redChecks } from "./snapshot.mjs";
 import { reviewersOut } from "./reviews.mjs";
 import { listRuns } from "./runs.mjs";
+import { openDecisions } from "./decisions.mjs";
+import { engineState } from "./state/index.mjs";
 import { subscriptionOf } from "./subscription.mjs";
 
 // One failure of a check: a CheckRun by its id (a re-run is a new one), a commit status by its name and time.
@@ -78,8 +80,9 @@ export function conflictEvents(engine, snap) {
   if (!snap || engine.dryRun) return [];
   const base = snap.defaultBranch || "the default branch";
   const out = [];
+  const openAsks = new Set(openDecisions(engineState(engine)).filter((d) => d.kind === "ask").map((d) => d.target));
   for (const b of listBindings(engine.state)) {
-    if (b.turn || b.stall) continue;
+    if (b.turn || b.stall || b.paused || b.wait || openAsks.has(`issue-${b.issue}`)) continue;
     const pr = prOfBinding(engine, snap, b);
     if (!pr?.headRefOid || pr.isDraft || pr.mergeable !== "CONFLICTING" || hasManualLabel(pr)) continue;
     // The PR's started reviewers are still out: their review-fix turn is certain, and the sync joins it (reviews.mjs reviewersOut).
