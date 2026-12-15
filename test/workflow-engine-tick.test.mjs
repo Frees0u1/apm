@@ -3476,3 +3476,135 @@ test("post-merge sync-main: open PR or unmerged PR preserves sync-main retry and
   assert.equal(readStalls(engine.state).length, 1, "stall recorded for open PR");
   assert.equal(decisions.openDecisions(dir).length, 1, "decision opened for open PR");
 });
+
+test("skillsDrift gate holds new starts and bound implementer turns without stalling, then resumes once cleared (#369)", async (t) => {
+  let drift = [];
+  const { dir, mem, engine, advance } = setup(t, {
+    issues: [issue(3692, ["PendingPick"]), issue(3690, ["Backlog"])],
+    prs: [bare(4691, 3692), bare(4690, 3690)],
+    cfg: { dispatch: { maxImplementers: 2 } },
+  });
+  engine.skillsDrift = () => drift;
+
+  // Bind an implementer on the second issue before drift begins.
+  enqueueJobs(dir, [{ role: "implementer", issue: 3692, phase: "implement" }], engine.now());
+  await tick(engine);
+  const seed = runs.listRuns(dir, { role: "implementer", issue: 3692 }).at(-1);
+  mem.finish(seed.run, report({ role: "implementer", issue: 3692, pr: 4691, status: "awaiting-approval", next: "verify", head: "a".repeat(40) }));
+
+  // Skills drift starts: a revise event arrives for the bound implementer, and a verifier is queued.
+  drift = [{ provider: "claude", scope: "user", count: 2, installed: "0.1.0", cli: "0.2.0", detail: "claude (2 unit(s) built for 0.1.0, CLI is 0.2.0)" }];
+  implementers.postEvent(engine.state, 3692, { key: "revise:4691:1", kind: "revise", head: null, pr: 4691, source: "maintainer", text: "Fix nit" }, engine.now());
+  enqueueJobs(dir, [{ role: "verifier", issue: 3690, pr: 4690, cause: "test-drift" }], engine.now());
+
+  // Tick 1: skills drift active -> nothing starts, queued verifier carries selfClearing: true, bound implementer waits quietly (no pin stall).
+  advance(10_000);
+  const t1 = await tick(engine);
+  assert.equal(t1.started.length, 0, "no runs start while skills drift is active");
+  assert.equal(readStalls(engine.state).length, 0, "skills drift never stalls bound implementers");
+  assert.equal(decisions.openDecisions(dir).length, 0, "skills drift opens no decisions");
+  const q1 = readQueue(dir).find((e) => e.job.pr === 4690);
+  assert.ok(q1, "queued verifier remains in queue");
+  assert.equal(q1.selfClearing, true);
+  assert.match(q1.reasons.join("; "), /skills drift:/);
+
+  // Tick 2: drift clears -> queued verifier and bound implementer turn both admit and start.
+  drift = [];
+  advance(10_000);
+  const t2 = await tick(engine);
+  assert.ok(t2.started.some((s) => s.job.role === "verifier" && s.job.pr === 4690), "queued verifier starts once drift clears");
+  assert.ok(t2.started.some((s) => s.job.role === "implementer" && s.job.issue === 3692), "bound implementer turn starts once drift clears");
+});
+
+test("verifier doctor failure during or after hot update auto-retries once, then stalls on repeat or persistent non-drift failure (#369)", async (t) => {
+  // Case A: mid-flight verifier fails doctor while skillsDrift is still active -> queued as doctor-retry:<run>, held until drift clears, then runs.
+  {
+    let drift = [];
+    const { dir, mem, engine, advance } = setup(t, {
+      issues: [issue(3693, ["PendingReview"])],
+      prs: [bare(4693, 3693)],
+    });
+    engine.skillsDrift = () => drift;
+    engine.offlineDoctorOk = () => false;
+
+    enqueueJobs(dir, [{ role: "verifier", issue: 3693, pr: 4693, cause: "initial" }], engine.now());
+    await tick(engine);
+    const v1 = runs.listRuns(dir, { role: "verifier", pr: 4693 }).at(-1);
+    assert.equal(v1.state, "running");
+
+    // Hot update happens mid-flight: skills drift appears, verifier fails doctor.
+    drift = [{ provider: "claude", scope: "user", count: 1, installed: "0.1.0", cli: "0.2.0", detail: "claude (1 unit(s) built for 0.1.0, CLI is 0.2.0)" }];
+    mem.finish(v1.run, report({ run: v1.run, role: "verifier", issue: 3693, pr: 4693, status: "failed", next: "retry", summary: "apm-flow doctor failed; run apm-setup" }));
+    advance(10_000);
+    await tick(engine);
+
+    assert.equal(runs.readRun(dir, v1.run).routed?.next, "retry", "doctor failure during drift routes to retry");
+    assert.equal(readStalls(engine.state).length, 0, "no stall recorded during drift");
+    assert.equal(decisions.openDecisions(dir).length, 0, "no maintainer decision opened");
+    const q = readQueue(dir);
+    assert.equal(q.length, 1);
+    assert.equal(q[0].job.cause, `doctor-retry:${v1.run}`);
+    assert.equal(q[0].selfClearing, true);
+
+    // Drift clears -> doctor-retry runs.
+    drift = [];
+    advance(10_000);
+    await tick(engine);
+    const v2 = runs.listRuns(dir, { role: "verifier", pr: 4693 }).at(-1);
+    assert.notEqual(v2.run, v1.run);
+    assert.equal(v2.startedBy?.cause, `doctor-retry:${v1.run}`);
+
+    // If the doctor-retry run ALSO fails doctor (even with offlineDoctorOk true), it must stall (bounded to 1 auto-retry).
+    engine.offlineDoctorOk = () => true;
+    mem.finish(v2.run, report({ run: v2.run, role: "verifier", issue: 3693, pr: 4693, status: "failed", next: "retry", summary: "apm-flow doctor failed; run apm-setup" }));
+    advance(10_000);
+    await tick(engine);
+    assert.equal(runs.readRun(dir, v2.run).routed?.next, "stall", "second doctor failure stalls normally");
+    assert.equal(readStalls(engine.state).length, 1);
+    assert.equal(decisions.openDecisions(dir).length, 1);
+  }
+
+  // Case B: drift already cleared before route() runs (skillsDrift empty, offlineDoctorOk true) -> auto-retries once immediately.
+  {
+    const { dir, mem, engine, advance } = setup(t, {
+      issues: [issue(3694, ["PendingReview"])],
+      prs: [bare(4694, 3694)],
+    });
+    engine.skillsDrift = () => [];
+    engine.offlineDoctorOk = () => true;
+
+    enqueueJobs(dir, [{ role: "verifier", issue: 3694, pr: 4694, cause: "initial" }], engine.now());
+    await tick(engine);
+    const v1 = runs.listRuns(dir, { role: "verifier", pr: 4694 }).at(-1);
+    mem.finish(v1.run, report({ run: v1.run, role: "verifier", issue: 3694, pr: 4694, status: "failed", next: "retry", summary: "apm-flow doctor failed; run apm-setup" }));
+    advance(10_000);
+    await tick(engine);
+
+    assert.equal(runs.readRun(dir, v1.run).routed?.next, "retry");
+    assert.equal(readStalls(engine.state).length, 0);
+    const v2 = runs.listRuns(dir, { role: "verifier", pr: 4694 }).at(-1);
+    assert.equal(v2.startedBy?.cause, `doctor-retry:${v1.run}`);
+    assert.equal(v2.state, "running");
+  }
+
+  // Case C: persistent non-drift doctor failure (skillsDrift empty, offlineDoctorOk false) -> stalls immediately.
+  {
+    const { dir, mem, engine, advance } = setup(t, {
+      issues: [issue(3695, ["PendingReview"])],
+      prs: [bare(4695, 3695)],
+    });
+    engine.skillsDrift = () => [];
+    engine.offlineDoctorOk = () => false;
+
+    enqueueJobs(dir, [{ role: "verifier", issue: 3695, pr: 4695, cause: "initial" }], engine.now());
+    await tick(engine);
+    const v1 = runs.listRuns(dir, { role: "verifier", pr: 4695 }).at(-1);
+    mem.finish(v1.run, report({ run: v1.run, role: "verifier", issue: 3695, pr: 4695, status: "failed", next: "retry", summary: "apm-flow doctor failed; run apm-setup" }));
+    advance(10_000);
+    await tick(engine);
+
+    assert.equal(runs.readRun(dir, v1.run).routed?.next, "stall");
+    assert.equal(readStalls(engine.state).length, 1);
+    assert.equal(decisions.openDecisions(dir).length, 1);
+  }
+});

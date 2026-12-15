@@ -59,7 +59,7 @@ import { reconcileQuotaBlockedIssues } from "../ops.mjs";
 import { brokerRequests, noteBypass, reconcileBoundSessions } from "./permissions.mjs";
 export { noteBypass };
 import { backlogBudget, readUsage, refreshQuota } from "./quota.mjs";
-import { alignMode, dispatchContinuation, expireQuotaProbes, liveSession, messageId, quotaRejection, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, sessionModeMatches, sessionPolicy, suspendRun } from "./recovery.mjs";
+import { alignMode, dispatchContinuation, doctorRetryJob, expireQuotaProbes, liveSession, messageId, quotaRejection, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, sessionModeMatches, sessionPolicy, suspendRun } from "./recovery.mjs";
 import { pruneCheckouts } from "./checkouts.mjs";
 import { ACTIVE_STATES, activeByRole, createRun, hasHandle, listRuns, newRun, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
 import { activeBindings, beginTurn, bindAgent, dropStale, editBinding, endTurn, eventFromJob, listBindings, markSplit, overBudget, planTurn, postEvent, readBinding, recordHandover, requeueTurn, settleHandover, sourceOf, stallBinding, TURN_KINDS } from "./implementers.mjs";
@@ -81,7 +81,7 @@ const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.
 const jobOf = (r, extra = {}) => ({ role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase, ...extra });
 
 // 2. Reconcile: list every backend's agents by label and compare with the registry. Events are hints only.
-export async function reconcile(engine, runs, snap = null, { rateLimited = false, bound = true } = {}) {
+export async function reconcile(engine, runs, snap = null, { rateLimited = false, bound = true, skillsDrift = engine.skillsDrift?.() ?? [] } = {}) {
   const now = engine.now();
   const out = [];
   for (const [kind, backend] of Object.entries(engine.backends || {})) {
@@ -93,7 +93,7 @@ export async function reconcile(engine, runs, snap = null, { rateLimited = false
       const byAgent = new Map(agents.map((a) => [a.handle?.agentId, a]));
       for (let r of mine) {
         if (r.state === "starting" && r.session?.job) {
-          const continued = await dispatchContinuation(engine, r, backend);
+          const continued = await dispatchContinuation(engine, r, backend, { skillsDrift });
           if (continued.state !== r.state) out.push({ run: r.run, from: r.state, to: continued.state });
           continue;
         }
@@ -103,7 +103,7 @@ export async function reconcile(engine, runs, snap = null, { rateLimited = false
           const { job } = r.startIntent;
           if (heldRun(engine, snap, r, now, { rateLimited })) continue;
           const status = recoveryProviderStatus(engine, now);
-          const gates = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store, job, now, providerStatus: (target, opts) => status(target, { ...opts, resumeRun: r.run }) });
+          const gates = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store, job, now, providerStatus: (target, opts) => status(target, { ...opts, resumeRun: r.run }), skillsDrift });
           gates.active[r.role]--;
           const impl = r.role === "implementer";
           const d = admit({ ...job, provider: r.provider, model: r.model, effort: r.thinking, continuation: true, resumeRun: r.run, ...(impl ? { pinned: true } : {}) }, gates);
@@ -365,7 +365,7 @@ function retryOrStall(engine, r, what, _jobs, now) {
 // records the handover head; a lost or failed turn goes back to the inbox (the recovery order sends it again, on the same
 // model, without asking); no report after the re-asks, or a failed report, stalls the binding. A reviewer is retried by
 // reviews.mjs. An orphan (Working on GitHub with no run) is never retried by itself: it stalls.
-export function route(engine, runs, snap = null, { closedRuns = null } = {}) {
+export function route(engine, runs, snap = null, { closedRuns = null, skillsDrift = engine.skillsDrift?.() ?? [] } = {}) {
   const now = engine.now();
   const jobs = [];
   const sigs = [];
@@ -419,7 +419,7 @@ export function route(engine, runs, snap = null, { closedRuns = null } = {}) {
       } else if (rt.next === "retry" && bound) {
         next = closedRuns?.has(r.run) ? "none" : (stallBinding(engine.state, bound, `the implementer reported failed (run ${r.run}): ${res.summary || "no summary"}`, now, { run: r.run }), "stall");
       } else if (rt.next === "retry" && r.role !== "reviewer") {
-        next = res.subscribe ? "wait" : retryOrStall(engine, r, `reported failed: ${res.summary || "no summary"}`, jobs, now);
+        next = doctorRetryJob(engine, r, res, skillsDrift, jobs) ? "retry" : res.subscribe ? "wait" : retryOrStall(engine, r, `reported failed: ${res.summary || "no summary"}`, jobs, now);
       }
       const done = { routed: { at: new Date(now).toISOString(), next }, ...(closedRuns?.has(r.run) ? { note: `settled without stalling: ${closedRuns.get(r.run)}` } : {}), ...waitPatch(r, res, now) };
       if (r.state === "published") transition(engineState(engine), r.run, "recorded", done, now); else updateRun(engineState(engine), r.run, done, now);
@@ -724,7 +724,7 @@ export function openTarget(job, snap, config) {
 // 4. Fill capacity: route's jobs first, then ready work. Each job passes admit(); admitted ones are launched, or, with no
 // launcher, announced once as a `ready` signal. Work refused for capacity is never announced. Without a
 // launcher a queued job stays queued (and keeps its slot) until a run for it exists, so an ignored signal loses nothing.
-export async function fill(engine, jobs, snap, { rateLimited = false } = {}) {
+export async function fill(engine, jobs, snap, { rateLimited = false, skillsDrift = engine.skillsDrift?.() ?? [] } = {}) {
   const out = { started: [], admitted: [], refused: [], dropped: [] };
   const now = engine.now();
   // An implementer follow-up (a revise, a turn of an issue that already has a bound implementer) is an event in the
@@ -761,7 +761,7 @@ export async function fill(engine, jobs, snap, { rateLimited = false } = {}) {
     // Without a valid plan the issue waits for its planner (planning.mjs); the plan gate would refuse it anyway.
   }
   // Turns of bound implementers first: work in flight before new work.
-  await dispatchTurns(engine, snap, out, extra, open);
+  await dispatchTurns(engine, snap, out, extra, open, { skillsDrift });
   for (const entry of [...queued, ...ready.map((j) => ({ key: null, job: j }))]) {
     const { key } = entry;
     const providerStatus = recoveryProviderStatus(engine);
@@ -803,7 +803,7 @@ export async function fill(engine, jobs, snap, { rateLimited = false } = {}) {
     }
     const issueNum = job.issue ?? (pr && engine.config?.branchPrefix ? issueFromBranch(engine.config.branchPrefix, pr.headRefName) : null);
     const issue = snap && issueNum ? snap.issues.find((i) => i.number === issueNum) ?? null : undefined;
-    const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store ?? null, job, now: engine.now(), issue, pr, openIssues: open, providerStatus });
+    const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store ?? null, job, now: engine.now(), issue, pr, openIssues: open, providerStatus, skillsDrift });
     for (const [role, n] of Object.entries(extra)) ctx.active[role] = (ctx.active[role] || 0) + n;
     const d = admit(job, ctx);
     if (key) why.set(key, { reasons: d.reasons, selfClearing: d.selfClearing }); // an admitted job that stays queued (no launcher) keeps no stale refusal
@@ -831,7 +831,7 @@ const turnOver = (r) => !r || Boolean(r.routed) || ["recorded", "cancelled"].inc
 // The next turn of every bound implementer with events waiting (implementers.mjs): one turn at a time; events that
 // arrived meanwhile are merged into it; events about an older head are dropped; a turn past a budget stalls the binding.
 // The binding's pinned provider and model go with the job; admit() still applies capacity, pauses, holds and quota.
-async function dispatchTurns(engine, snap, out, extra, open) {
+async function dispatchTurns(engine, snap, out, extra, open, { skillsDrift = engine.skillsDrift?.() ?? [] } = {}) {
   const now = engine.now();
   const prefix = engine.config?.branchPrefix || "";
   for (let b of listBindings(engine.state)) {
@@ -863,7 +863,7 @@ async function dispatchTurns(engine, snap, out, extra, open) {
       ...(b.provider ? { provider: b.provider, model: b.model, effort: b.thinking ?? null, pinned: true } : {}),
     };
     const issue = snap ? snap.issues.find((i) => i.number === b.issue) ?? null : undefined;
-    const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store ?? null, job, now, issue, pr: prObj, openIssues: open, providerStatus: recoveryProviderStatus(engine) });
+    const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store ?? null, job, now, issue, pr: prObj, openIssues: open, providerStatus: recoveryProviderStatus(engine), skillsDrift });
     for (const [role, n] of Object.entries(extra)) ctx.active[role] = (ctx.active[role] || 0) + n;
     const d = admit(job, ctx);
     if (!d.ok) {
@@ -1079,8 +1079,8 @@ async function tickOnce(engine) {
   if (rateLimited) result.rateLimited = rateLimitBackoff;
   // A pause or resume of one piece of work (work.mjs): first, so the hold is up before anything below starts work.
   result.worked = await step("work", () => workStep(engine, snap, { rateLimited }), []);
-  // 2. Reconcile and collect.
-  result.reconciled = await step("reconcile", () => reconcile(engine, listRuns(engineState(engine)), snap, { rateLimited, bound: false }), []);
+  const tickSkillsDrift = engine.skillsDrift?.() ?? [];
+  result.reconciled = await step("reconcile", () => reconcile(engine, listRuns(engineState(engine)), snap, { rateLimited, bound: false, skillsDrift: tickSkillsDrift }), []);
   result.timedOut = await step("verifier-timeout", () => verifierTimeouts(engine, listRuns(engineState(engine))), []);
   result.redStopped = await step("verifier-red", () => stopRedVerifiers(engine, snap, listRuns(engineState(engine))), []);
   result.collected = await step("collect", () => collect(engine, listRuns(engineState(engine))), []);
@@ -1094,7 +1094,7 @@ async function tickOnce(engine) {
   result.stopped = await step("closed-work", () => stopClosedWork(engine, snap, listRuns(engineState(engine))), []);
   // Closed issues: their agents and workspaces archived, their clean worktrees removed. Skipped while rate limited.
   result.cleaned = engine.cleanup && !rateLimited ? await step("closed-cleanup", () => cleanClosedIssues(engine, snap), []) : [];
-  result.resumed = await step("resume", () => resumeSuspended(engine, snap, (run, backend) => createAgent(engine, run, backend), { rateLimited }), []);
+  result.resumed = await step("resume", () => resumeSuspended(engine, snap, (run, backend) => createAgent(engine, run, backend), { rateLimited, skillsDrift: tickSkillsDrift }), []);
   // A quota-reconciled run that resumes also restores the Blocked label the engine set for it. Only issues in the
   // tick's snapshot are considered, and only the run that actually caused the label restores it.
   if (snap && result.resumed.some((r) => ["running", "starting"].includes(r.to))) {
@@ -1109,7 +1109,7 @@ async function tickOnce(engine) {
   // 3. Route.
   const runsToRoute = listRuns(engineState(engine));
   const closedRuns = rateLimited ? new Map() : await step("closed-sync-main", () => closedSyncMainRuns(engine, runsToRoute), new Map());
-  const routed = await step("route", () => route(engine, runsToRoute, snap, { closedRuns }), { routed: [], jobs: [], signals: [], refreshSnapshot: false });
+  const routed = await step("route", () => route(engine, runsToRoute, snap, { closedRuns, skillsDrift: tickSkillsDrift }), { routed: [], jobs: [], signals: [], refreshSnapshot: false });
   if (routed.refreshSnapshot && engine.github && !rateLimited) {
     const refreshed = await step("reconcile-snapshot", () => engine.github.refresh(), null);
     if (refreshed) { snap = refreshed; result.snapshot = { at: snap.at, issues: snap.issues.length, prs: snap.prs.length }; }
@@ -1155,7 +1155,7 @@ async function tickOnce(engine) {
   const incomingJobs = [...routed.jobs, ...answered, ...signalled, ...reviewers.jobs, ...review, ...planned];
   const filled = rateLimited
     ? (await step("fill", () => { if (incomingJobs.length) enqueueJobs(engineState(engine), incomingJobs, engine.now()); }, null), { started: [], admitted: [], refused: [] })
-    : await step("fill", () => fill(engine, incomingJobs, snap, { rateLimited }), { started: [], admitted: [], refused: [] });
+    : await step("fill", () => fill(engine, incomingJobs, snap, { rateLimited, skillsDrift: tickSkillsDrift }), { started: [], admitted: [], refused: [] });
   result.started = filled.started;
   result.admitted = filled.admitted.map((a) => ({ job: a.job, provider: a.decision.provider }));
   result.refused = filled.refused;

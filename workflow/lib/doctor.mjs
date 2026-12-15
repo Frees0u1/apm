@@ -123,6 +123,37 @@ export function evaluateSkills(provider, scopes, version, required) {
   return check(`skills.${provider}`, true, `${complete.scope} scope, version ${version}`);
 }
 
+// Synchronous, subprocess-free check for installed skill/agent units whose version stamp differs from the running
+// CLI's VERSION. Ignores missing, unreadable, or unconfigured optional units. Returns [] when no drift is present.
+export function skillsDrift(config, root = config?.root, { version = VERSION, installedFn = null } = {}) {
+  if (!config || (!installedFn && process.env.APM_SKIP_SKILLS_DRIFT === "1")) return [];
+  const readInstalled = installedFn || installed;
+  const participating = allParticipatingProviders(config);
+  const providers = [...new Set([...participating, ...Object.keys(PROVIDERS), ...Object.keys(config.providers || {})])];
+  const out = [];
+  for (const name of providers) {
+    let scopes;
+    try {
+      scopes = ["user", "project"].map((scope) => ({ scope, units: readInstalled(config, name, scope, root) }));
+    } catch {
+      continue;
+    }
+    const present = scopes.flatMap(({ scope, units }) => units.filter((u) => u.version).map((u) => ({ ...u, scope })));
+    const drift = present.filter((u) => u.version !== version);
+    if (drift.length) {
+      out.push({
+        provider: name,
+        scope: drift[0].scope,
+        count: drift.length,
+        installed: drift[0].version,
+        cli: version,
+        detail: `${name} (${drift.length} unit(s) built for ${drift[0].version}, CLI is ${version})`,
+      });
+    }
+  }
+  return out;
+}
+
 export const probeRun = (cmd, args, cwd) => {
   // Some CLIs write a log or cache under the XDG data/cache dirs even for --version; agent sandboxes deny
   // writes there, so give every probe a scratch home. The real binary still runs and must exit 0.

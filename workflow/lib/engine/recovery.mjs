@@ -201,6 +201,16 @@ export async function deliverMessage(backend, handle, text, id, reconcile) {
   await backend.send(handle, text, { messageId: id, activeTurnBehavior: "queue" });
 }
 
+export function doctorRetryJob(engine, r, res, skillsDrift = engine.skillsDrift?.() ?? [], jobs = null) {
+  if (res?.subscribe || r.role !== "verifier") return null;
+  if (!/\bapm-flow doctor\b.*\bfailed\b|\bdoctor --offline\b.*\bfailed\b/i.test(String(res.summary || ""))) return null;
+  if (String(r.startedBy?.cause || "").startsWith("doctor-retry:")) return null;
+  if (!skillsDrift.length && !engine.offlineDoctorOk?.()) return null;
+  const job = { role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: `doctor-retry:${r.run}` };
+  if (jobs) jobs.push(job);
+  return job;
+}
+
 // The SDK reload response is another agent snapshot. Require the same persisted provider conversation whenever
 // the backend exposed its identity, even if Paseo retained the same outer agent id.
 export async function readyToSend(backend, handle, view, expectedSession = null) {
@@ -367,7 +377,7 @@ function lose(engine, run, reason, now) {
 // after a lost response. The run waits on its own provider and model (while the profile uses it or a drain entry names it: admit.mjs providerEnabled); its
 // permission mode is switched when the policy changed (never to a bypass mode); a session that is gone hands an
 // implementer's turn back to its inbox, and loses another role's run.
-export async function resumeSuspended(engine, snap, resumeCreate, { rateLimited = false } = {}) {
+export async function resumeSuspended(engine, snap, resumeCreate, { rateLimited = false, skillsDrift = engine.skillsDrift?.() ?? [] } = {}) {
   if (engine.dryRun) return [];
   const out = [];
   const now = engine.now();
@@ -426,6 +436,7 @@ export async function resumeSuspended(engine, snap, resumeCreate, { rateLimited 
         providerStatus: (target, opts) => parseTarget(target).provider === parseTarget(run.provider).provider
           ? { available: true }
           : providerStatus(target, { ...opts, startWork: false, resumeRun: run.run }),
+        skillsDrift,
       });
       const decision = admit(job, ctx);
       if (!decision.ok) continue;
@@ -593,7 +604,7 @@ export async function alignMode(engine, backend, run) {
 }
 // Sends a turn to the bound implementer session: waits while the agent is busy or its provider out of quota, switches
 // its permission mode when the role policy changed, then delivers the turn's prompt (once, by message id).
-export async function dispatchContinuation(engine, run, backend) {
+export async function dispatchContinuation(engine, run, backend, { skillsDrift = engine.skillsDrift?.() ?? [] } = {}) {
   const now = engine.now();
   const session = run.session;
   const agent = await backend.status(run.backend);
@@ -608,6 +619,7 @@ export async function dispatchContinuation(engine, run, backend) {
   const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state,
     store: engine.store, job: session.job, now,
     providerStatus: available,
+    skillsDrift,
   });
   if (isActive(run)) ctx.active[run.role]--;
   const decision = admit({ ...session.job, provider: run.provider, model: run.model, effort: run.thinking, continuation: true, resumeRun: run.run, pinned: true }, ctx);
