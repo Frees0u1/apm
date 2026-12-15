@@ -1360,3 +1360,37 @@ test("open implementer ask decision and parked binding hold mergeStep and report
   assert.deepEqual([refused.state, refused.routed], ["refused", "sync-main"]);
   assert.equal(impl.readBinding(filesState(dir), 12).inbox.length, 1);
 });
+
+test("review-fix (#703): open ask/paused/wait outranks inbox in implementerHoldOf, and held refusal does not leave permanent refused state", async (t) => {
+  const { requestDecision, dismissDecisions } = await import("../workflow/lib/engine/decisions.mjs");
+  const { mergePr } = await import("../workflow/lib/engine/merge.mjs");
+  const raw = "Merge conflict between base and head (HTTP 422)";
+  const gh = fakeGh({ fail: raw, merged: false });
+  const { dir, engine } = engineFor(t, gh);
+  impl.bindAgent(filesState(dir), 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
+  // Put an undrained non-maintainer event in inbox while ask decision is open.
+  impl.postEvent(filesState(dir), 12, { key: `ci-fix:${H}:1`, kind: "ci-fix", head: H, source: "ci", pr: 30, text: "ci red" }, engine.now());
+  const { decision } = requestDecision(filesState(dir), {
+    kind: "ask", key: "ask:run-2", target: "issue-12", ref: { issue: 12, pr: 30 }, maintainerOnly: true,
+    question: "Need input", options: [{ id: "reply", label: "Reply", needsNote: true, effect: "continue" }, { id: "drop", label: "Give up", effect: "drop" }],
+    context: { role: "implementer", issue: 12, pr: 30 },
+  }, engine.now());
+
+  const q = mergeQueue(engine, snapOf([prOf()]));
+  const hold = q.holds.find((e) => e.pr === 30);
+  assert.equal(hold?.code, "implementer-needs-user", "open ask outranks undrained inbox");
+  assert.equal(hold?.decision, decision.id);
+  assert.equal(hold?.needsYou, true);
+
+  // A direct refusal reaching failed() while held suppresses sync-main and clears the merge record (not stuck in refused).
+  const res = await mergePr(engine, prOf(), { gh });
+  assert.equal(res.routed, null);
+  assert.equal(readMerge(filesState(dir), 30), null, "merge record cleared so head is not permanently skipped after hold lifts");
+
+  // Once ask is settled and inbox cleared, mergeStep can retry and route sync-main normally.
+  dismissDecisions(filesState(dir), (d) => d.id === decision.id, "settled", engine.now());
+  impl.editBinding(filesState(dir), 12, (b) => ({ ...b, inbox: [] }));
+  const [retried] = await mergeStep(engine, snapOf([prOf()]));
+  assert.deepEqual([retried.state, retried.routed], ["refused", "sync-main"]);
+  assert.equal(impl.readBinding(filesState(dir), 12).inbox.length, 1);
+});

@@ -469,19 +469,21 @@ async function failed(engine, gh, rec, error) {
     if (attempts === MERGE_ATTEMPTS) recordStall(engine.state, { key: mergeStallKey(rec.pr), kind: "merge", issue: rec.issue ?? null, pr: rec.pr, reason: `the merge of PR #${rec.pr} failed ${attempts} times in a row: ${firstLine(raw)}` }, now);
     return { pr: rec.pr, state: "waiting", attempts, until, error: firstLine(raw) };
   }
-  editMerge(engine.state, rec.pr, (r) => ({ ...r, ...rec, state: "refused", error: raw, at: new Date(now).toISOString() }));
   if (rec.issue) {
     const b = readBinding(engine.state, rec.issue);
     const ask = openImplementerAsk(engine, rec.issue);
     if (ask || b?.wait || b?.paused) {
+      editMerge(engine.state, rec.pr, () => null);
       return { pr: rec.pr, issue: rec.issue, state: "refused", routed: null, held: ask ? `ask:${ask.id}` : b?.wait ? "wait" : "paused", error: firstLine(raw) };
     }
+    editMerge(engine.state, rec.pr, (r) => ({ ...r, ...rec, state: "refused", error: raw, at: new Date(now).toISOString() }));
     postEvent(engine.state, rec.issue, {
       key: `sync-main:${rec.head}`, kind: "sync-main", head: rec.head, source: "engine", pr: rec.pr,
       text: `The engine could not merge PR #${rec.pr} at head ${short(rec.head)}. GitHub said:\n\n${raw}\n\nBring the branch up to date with ${rec.base ?? "the default branch"} (merge it in and resolve any conflict; never rebase or force-push), run the tests, push, and hand back awaiting-approval: the new head is verified and approved anew.`,
     }, now);
     return { pr: rec.pr, issue: rec.issue, state: "refused", routed: "sync-main", error: firstLine(raw) };
   }
+  editMerge(engine.state, rec.pr, (r) => ({ ...r, ...rec, state: "refused", error: raw, at: new Date(now).toISOString() }));
   try {
     gh.setState(rec.pr, STATES, "Blocked"); // lifecycle: merge-refused-pr
     gh.comment(rec.pr, `${marker("blocked")}\n<!-- apm:engine-blocked -->\n**Reason**\n\nThe APM engine could not merge this PR at ${short(rec.head)}. GitHub said:\n\n${raw}\n\nThis PR is outside APM (its branch maps to no issue): it has no implementer, so nobody updates it for you.\n\n**Needed**\n\nUpdate the branch yourself (merge the default branch in) or close the PR, then approve the new head (or run \`apm-flow merge ${rec.pr}\`).\n`);
@@ -612,11 +614,11 @@ export function implementerHoldOf(engine, pr) {
   const issue = issueNumberOf(pr, engine.config);
   const b = readBinding(engine.state, issue);
   if (b?.turn) return { code: "implementer-turn", why: `the implementer is in a ${b.turn.kind} turn` };
-  if (b?.inbox?.length) return { code: "implementer-inbox", why: `the implementer has ${b.inbox.length} event(s) waiting (${[...new Set(b.inbox.map((e) => e.kind))].join(", ")})` };
   const ask = openImplementerAsk(engine, issue);
   if (ask) return { code: "implementer-needs-user", why: `waiting on maintainer decision ${ask.id} for issue #${issue}`, decision: ask.id };
-  if (b?.wait) return { code: "implementer-waiting", why: b.wait.why || `the implementer is parked (${b.wait.on || "waiting"})` };
   if (b?.paused) return { code: "implementer-paused", why: b.paused.why || "the implementer is paused" };
+  if (b?.wait) return { code: "implementer-waiting", why: b.wait.why || `the implementer is parked (${b.wait.on || "waiting"})` };
+  if (b?.inbox?.length) return { code: "implementer-inbox", why: `the implementer has ${b.inbox.length} event(s) waiting (${[...new Set(b.inbox.map((e) => e.kind))].join(", ")})` };
   return null;
 }
 const implementerHold = (engine, pr) => implementerHoldOf(engine, pr)?.why ?? null;
