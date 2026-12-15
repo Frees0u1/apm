@@ -3266,5 +3266,33 @@ test("openStallDecisions reconciles pre-existing obsolete stall decisions on res
   assert.equal(opened.length, 1);
   assert.equal(allDecisions(engine.state).find((d) => d.key === `stall:${currStall.key}@${currStall.at}`).status, "open");
   assert.equal(readStalls(engine.state).length, 1);
+
+  // Linked issue via closes-reference outside branch scheme: Manual label or runtime hold on linked issue prevents dismissal.
+  const extPr = {
+    number: 720, title: "External fix", state: "OPEN", isDraft: false,
+    headRefName: "fix/external", headRefOid: NEW, mergeable: "MERGEABLE", closes: [721],
+    labels: [{ name: "PendingReview" }], comments: [], statusCheckRollup: [{ conclusion: "SUCCESS", status: "COMPLETED" }],
+  };
+  const extRun = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: null, pr: 720, role: "verifier", provider: "claude", run: "v-ext-old" }, engine.now()), engine.now());
+  runs.transition(dir, extRun.run, "starting", { targetHead: OLD }, engine.now());
+  runs.transition(dir, extRun.run, "lost", { note: "quota resume: The PR head changed or cannot be verified.", routed: { at: new Date(engine.now()).toISOString(), next: "stall", by: "engine" } }, engine.now());
+  const extStall = recordStall(engine.state, {
+    key: "verifier:pr-720", kind: "verifier", role: "verifier", issue: null, pr: 720, run: extRun.run,
+    provider: "claude", reason: "verifier run v-ext-old lost",
+  }, engine.now());
+  const { decision: extDec } = requestDecision(engine.state, {
+    kind: "stalled", key: `stall:${extStall.key}@${extStall.at}`, target: "pr-720", ref: { issue: null, pr: 720 }, run: extRun.run,
+    question: "PR #720 stalled", facts: {}, options: [{ id: "retry", label: "Retry", effect: "retry" }, { id: "hold", label: "Hold", effect: "hold" }],
+    context: { stall: extStall.key, at: extStall.at, kind: "verifier" },
+  }, engine.now());
+  enqueueJobs(dir, [{ role: "verifier", issue: null, pr: 720, cause: "pending-review" }], engine.now());
+  openStallDecisions(engine, { issues: [issue(721, ["PendingReview", "Manual"])], prs: [extPr] }, engine.now() + 2000);
+  assert.equal(allDecisions(engine.state).find((d) => d.id === extDec.id).status, "open", "Manual label on linked issue blocks dismissal");
+  engine.store = { runtime: () => [{ id: "h-ext", kind: "hold", issue: 721, by: "Frees0u1", reason: "hold linked" }] };
+  openStallDecisions(engine, { issues: [issue(721, ["PendingReview"])], prs: [extPr] }, engine.now() + 3000);
+  assert.equal(allDecisions(engine.state).find((d) => d.id === extDec.id).status, "open", "runtime hold on linked issue blocks dismissal");
+  engine.store = null;
+  openStallDecisions(engine, { issues: [issue(721, ["PendingReview"])], prs: [extPr] }, engine.now() + 4000);
+  assert.equal(allDecisions(engine.state).find((d) => d.id === extDec.id).status, "dismissed", "dismissed once linked issue hold clears");
   assert.notEqual(OLD, NEW);
 });

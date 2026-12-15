@@ -20,6 +20,7 @@ import { blockedStep } from "./blocked.mjs";
 import { allDecisions, dismissDecisions, markApplied, overseerModeOf, reopenDecision, requestDecision } from "./decisions.mjs";
 import { requestDrop } from "./drop.mjs";
 import { approveReplacement, freshSession, moveImplementer, postEvent, readBinding, unstallBinding } from "./implementers.mjs";
+import { prLink } from "./link.mjs";
 import { retryMerge } from "./merge.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
 import { readReview, retryReviewers, reviewerHeadOf, reviewerPrOf, reviewerSlotOf } from "./reviews.mjs";
@@ -71,7 +72,9 @@ function supersededStallReason(engine, snap, s, runs, queue, held) {
   if (!snap || (s.kind !== "verifier" && s.kind !== "reviewer") || !s.pr || !s.run) return null;
   const pr = snap.prs?.find((p) => p.number === s.pr);
   if (!pr?.headRefOid) return null;
-  const issueNum = s.issue ?? (engine.config?.branchPrefix ? issueFromBranch(engine.config.branchPrefix, pr.headRefName) : null);
+  const branchIssue = s.issue ?? (engine.config?.branchPrefix ? issueFromBranch(engine.config.branchPrefix, pr.headRefName) : null);
+  const link = branchIssue ? null : prLink(pr, snap, engine.config);
+  const issueNum = branchIssue ?? (link?.via === "closes" ? link.issue : null);
   const issue = issueNum ? snap.issues?.find((i) => i.number === issueNum) ?? null : null;
   if (hasManualLabel(pr) || (issue && hasManualLabel(issue))) return null;
   if (held.some((h) => (h.pr && h.pr === pr.number) || (issueNum && h.issue === issueNum))) return null;
