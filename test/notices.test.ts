@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { settingsSchema } from "../shared/contracts.ts";
-import { createNotices, diffNotices, type Snapshot } from "../server/notices.ts";
+import { createNotices, diffNotices, latestVerifierVerdict, type Snapshot } from "../server/notices.ts";
 
 const pr = (number: number, headSha = "a", ready = false) => ({ number, title: `PR ${number}`, headSha, ready });
 const snap = (prs: Snapshot["prs"] = [], blocked: Snapshot["blocked"] = []): Snapshot => ({ prs, blocked });
@@ -19,6 +19,26 @@ test("ready for approval only when a PR becomes ready, or is ready at a new head
   assert.deepEqual(n(snap([pr(1, "a", true)]), snap([pr(1, "b", true)])), ["o/r#1:ready:b"]);
   assert.deepEqual(n(snap([pr(1, "a", true)]), snap([pr(1, "b", false)])), []);
   assert.deepEqual(n(snap([]), snap([pr(2, "c", true)])), ["o/r#2:ready:c"]);
+  // A new consistent verdict on the same commit is observable when verdictRun or verdictAt changes.
+  assert.deepEqual(
+    n(snap([{ ...pr(1, "a", true), verdictRun: "r1", verdictAt: "t1" }]), snap([{ ...pr(1, "a", true), verdictRun: "r1", verdictAt: "t1" }])),
+    [],
+  );
+  assert.deepEqual(
+    n(snap([{ ...pr(1, "a", true), verdictRun: "r1", verdictAt: "t1" }]), snap([{ ...pr(1, "a", true), verdictRun: "r2", verdictAt: "t2" }])),
+    ["o/r#1:ready:a:r2"],
+  );
+});
+
+test("latestVerifierVerdict ignores reviewer, implementer, and untrusted apm:report comments on the same head", () => {
+  const H = "a".repeat(40);
+  const trusted = new Set(["alice", "apm-bot"]);
+  const comments = [
+    { login: "apm-bot[bot]", at: "2026-12-06T10:00:00Z", body: `<!-- apm:report -->\n\`\`\`apm-report\n${JSON.stringify({ v: 1, run: "v1", role: "verifier", issue: 1, pr: 2, status: "pass", next: "maintainer", needs: null, head: H, summary: "ok" })}\n\`\`\`` },
+    { login: "apm-bot[bot]", at: "2026-12-06T10:01:00Z", body: `<!-- apm:report -->\n\`\`\`apm-report\n${JSON.stringify({ v: 1, run: "rev1", role: "reviewer", issue: 1, pr: 2, status: "reviewed", next: "review", needs: null, head: H, findings: [], summary: "ok" })}\n\`\`\`` },
+    { login: "mallory", at: "2026-12-06T10:02:00Z", body: `<!-- apm:report -->\n\`\`\`apm-report\n${JSON.stringify({ v: 1, run: "v-fake", role: "verifier", issue: 1, pr: 2, status: "pass", next: "maintainer", needs: null, head: H, summary: "fake" })}\n\`\`\`` },
+  ];
+  assert.deepEqual(latestVerifierVerdict(comments, H, trusted), { at: "2026-12-06T10:00:00Z", run: "v1" });
 });
 
 test("blocked only for an issue newly blocked; the notice carries Needed and opens the board", () => {

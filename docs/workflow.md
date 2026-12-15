@@ -13,6 +13,7 @@ Agents name the first entry of `maintainers` as reviewer when they create a PR, 
 **Verdict labels.** The verifier stays read-only. When the engine publishes its report on the PR (the verifier only hands it back in its last message or its outbox), the workflow labels the PR `Verdict:Pass` or `Verdict:Fail` and removes the other. The report names the PR head it checked (`head` in the envelope, required on a pass or fail), and a label holds only for that commit:
 - a push clears it: `apm-flow pr-label` (run after every push) and `apm-flow verdict <pr>` clear it. A push made outside the workflow (from the web, or a clone without `pr-label`) is caught by `apm-flow verdict` with no PR, which re-syncs every open PR that carries a verdict label;
 - a late report for an older head never sets one;
+- a verifier `pass` whose admission target head, reported head, and live PR head disagree is not published as `Verdict:Pass`: the engine refreshes the snapshot and schedules at most one eligible re-verification for the current head, and surfaces a persistent mismatch as an explicit stall (`verifier-mismatch:pr-<pr>`);
 - a verifier `needs-user` on the head, or one without a `head`, leaves neither label;
 - a draft has neither, and a design draft's verdict no longer counts once the draft is accepted.
 

@@ -15,7 +15,7 @@ import { duplicateOf, prLink } from "../workflow/lib/engine/link.mjs";
 import { approvalOf, MERGE_ATTEMPTS, mergeFailure, mergeGate, mergeNow, mergeStep, readMerge, readMerges } from "../workflow/lib/engine/merge.mjs";
 import { formatMergeQueue, HOLDS, latestApproval, mergeQueue, readMergeQueue, recentMerges, recordMergeQueue } from "../workflow/lib/engine/merge-queue.mjs";
 import { applyDecision, openStallDecisions } from "../workflow/lib/engine/stalled.mjs";
-import { readStalls } from "../workflow/lib/engine/stalls.mjs";
+import { readStalls, recordStall } from "../workflow/lib/engine/stalls.mjs";
 import { CHECKS_GRACE_MS, ciState, markHeadsSeen } from "../workflow/lib/engine/snapshot.mjs";
 import { appendEvent, readEvents } from "../workflow/lib/engine/store.mjs";
 import { ciRedEvents } from "../workflow/lib/engine/tick.mjs";
@@ -610,7 +610,7 @@ test("merge queue: one entry per reviewable PR with the gate's hold code, what c
   const queue = (prs, snap = snapOf(prs), opts = {}) => judge(engine, snap, opts);
   const only = (pr, opts) => queue([pr], undefined, opts).prs[0];
   // Passes the gate and nothing holds it: next. Drafts and Manual PRs have no entry; an unapproved PendingReview PR does.
-  assert.deepEqual(only(prOf()), { pr: 30, issue: 12, title: "Add export", head: H, approvedHead: H, approvedBy: "alice", decision: null, stage: "next", why: "ready: merges when its turn comes", clears: null, needsYou: false, step: null, attempts: null, until: null, outside: false, linkedBy: null, linkedIssue: null, duplicateOf: [], enqueuedAt: "2026-12-06T10:00:00.000Z", position: 1 });
+  assert.deepEqual(only(prOf()), { pr: 30, issue: 12, title: "Add export", head: H, approvedHead: H, approvedBy: "alice", verdictAt: "2026-12-06T09:30:00Z", verdictRun: null, decision: null, stage: "next", why: "ready: merges when its turn comes", clears: null, needsYou: false, step: null, attempts: null, until: null, outside: false, linkedBy: null, linkedIssue: null, duplicateOf: [], enqueuedAt: "2026-12-06T10:00:00.000Z", position: 1 });
   assert.deepEqual(queue([prOf({ isDraft: true })]).prs, []);
   assert.equal(only(prOf({ number: 31, labels: [{ name: "Manual" }], reviewItems: [] })).stage, "awaiting-approval");
   assert.equal(only(prOf({ number: 31, labels: [{ name: "Manual" }] })).stage, "next", "an approved Manual PR is queued like any other");
@@ -1305,4 +1305,19 @@ test("merge queue (#535): FIFO by enqueuedAt with positions, one added event per
   assert.match(formatMergeQueue(readMergeQueue(engine.state)), /1\. PR #31[\s\S]*2\. PR #30/);
   const out = await mergeStep(engine, snap);
   assert.equal(out.at(-1).pr, 31, "the head merges first, though it is second in the snapshot");
+});
+
+test("merge queue (#710): surfaces verifier-mismatch stall and never transfers approval across commits", (t) => {
+  const { engine } = engineFor(t, fakeGh());
+  recordStall(engine.state, {
+    key: "verifier-mismatch:pr-30", kind: "verifier", role: "verifier", issue: 12, pr: 30, run: "v2",
+    reason: "verifier head mismatch persisted on PR #30",
+  }, engine.now());
+  // Approval on H2 does not transfer to H; mismatch stall surfaces explicitly in holds.
+  const q = mergeQueue(engine, snapOf([prOf({ headRefOid: H, comments: [], reviewItems: [approve(H2)] })]));
+  assert.equal(q.prs.length, 0, "stale approval on H2 never transfers to H");
+  const hold = q.holds.find((e) => e.pr === 30);
+  assert.equal(hold?.code, "verifier-mismatch");
+  assert.equal(hold?.needsYou, true);
+  assert.equal(hold?.approvedHead, H2);
 });
