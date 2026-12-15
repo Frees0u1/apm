@@ -17,12 +17,20 @@ export const checkoutsDir = (dir) => stateOf(dir).place("checkouts");
 export const checkoutDir = (dir, run) => path.join(checkoutsDir(dir), fileKey(run));
 
 // The detached checkout of `ref` for `run`, made from the repository at `root`: { pr } fetches the PR's head
-// (`head` names the commit wanted; the PR's current head when it is gone), else the origin `branch`. An existing
-// checkout of the run is reused (the engine rebuilds a start after a restart). A fetch or checkout failure throws: the
-// run fails to start, it never falls back to the issue worktree. Returns the checkout's path.
+// (`head` names the commit wanted), else the origin `branch`. An existing checkout of the run is reused when its HEAD
+// matches `head` (or when no specific `head` was requested) and refreshed when stale. A fetch, commit resolution, or
+// checkout failure throws: the run fails to start, it never falls back to the issue worktree. Returns the checkout's path.
 export function ensureCheckout(root, dir, run, { pr = null, head = null, branch = "main", base = branch } = {}) {
   const target = checkoutDir(dir, run);
-  if (fs.existsSync(path.join(target, ".git"))) return target;
+  const existing = fs.existsSync(path.join(target, ".git"));
+  if (existing) {
+    try {
+      const current = git(target, "rev-parse", "HEAD");
+      if (!head || current === head) return target;
+    } catch (e) {
+      ignore("unreadable existing checkout will be refreshed", e);
+    }
+  }
   let sha;
   try {
     // The default branch's commit is recorded in the state directory: the primary checkout reads the repository config
@@ -39,17 +47,14 @@ export function ensureCheckout(root, dir, run, { pr = null, head = null, branch 
     git(root, "fetch", "--quiet", "origin", pr ? `pull/${pr}/head` : branch);
     if (!pr && branch === base) recordBase();
     const fetched = git(root, "rev-parse", "FETCH_HEAD^{commit}");
-    sha = fetched;
-    if (head) {
-      try {
-        sha = git(root, "rev-parse", "--verify", "--quiet", `${head}^{commit}`);
-      } catch {
-        sha = fetched;
-      }
-    }
+    sha = head ? git(root, "rev-parse", "--verify", "--quiet", `${head}^{commit}`) : fetched;
     fs.mkdirSync(checkoutsDir(dir), { recursive: true });
-    fs.rmSync(target, { recursive: true, force: true });
-    git(root, "worktree", "prune");
+    if (existing) {
+      removeCheckout(root, target);
+    } else {
+      fs.rmSync(target, { recursive: true, force: true });
+      git(root, "worktree", "prune");
+    }
     git(root, "worktree", "add", "--detach", target, sha);
     fs.writeFileSync(startFile(target), `${git(target, "rev-parse", "HEAD")}\n`);
   } catch (e) {

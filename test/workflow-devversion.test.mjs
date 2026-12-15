@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { ciVersion, devVersion, SEMVER } from "../workflow/lib/devversion.mjs";
+import { baseVersion, buildCommit, ciVersion, devVersion, sameBuild, SEMVER } from "../workflow/lib/devversion.mjs";
 
 test("CI version preserves the patch, run number and hash in both formats", () => {
   const input = { packageVersion: "1.2.4", runNumber: "128", hash: "0123456" };
@@ -33,6 +33,14 @@ test("dev version: every result is valid semver, even when the hash is all digit
     assert.match(v, SEMVER, v);
   }
   assert.equal(devVersion({ tag: "v0.5.0", packageVersion: "0.5.0", count: 3, hash: "0123456" }), "0.5.0-3.g0123456");
+});
+
+test("base version: strips CI and dev build suffixes, passes the rest through", () => {
+  assert.equal(baseVersion("0.7.1"), "0.7.1");
+  assert.equal(baseVersion("0.7.1-ci.1336.g57bf59e"), "0.7.1");
+  assert.equal(baseVersion("0.7.1-23.gabc1234"), "0.7.1");
+  assert.equal(baseVersion("garbage"), "garbage");
+  assert.equal(baseVersion(null), null);
 });
 
 test("dev version: bad input is an error, not a wrong version", () => {
@@ -86,4 +94,19 @@ test("pack-main: stamps a copy of HEAD and leaves the working tree and package.j
   } finally {
     fs.rmSync(path.dirname(path.dirname(release)), { recursive: true, force: true });
   }
+});
+
+test("build commit and same build: commits decide when both are known, release bases otherwise", () => {
+  assert.equal(buildCommit("0.7.1-ci.1336.g57bf59e"), "57bf59e");
+  assert.equal(buildCommit("0.7.1-23.gabc1234"), "abc1234");
+  assert.equal(buildCommit("0.7.1-23.abc1234"), "abc1234");
+  assert.equal(buildCommit("0.7.1"), null);
+  assert.equal(buildCommit(null), null);
+  const ci = "0.7.1-ci.1336.g57bf59e";
+  assert.equal(sameBuild(ci, { version: "0.7.1", commit: "57bf59e" }), true);
+  assert.equal(sameBuild(ci, { version: "0.7.1", commit: "57bf59e1234" }), true);
+  assert.equal(sameBuild(ci, { version: "0.7.1", commit: "8d3b3e3" }), false);
+  assert.equal(sameBuild("0.7.1", { version: "0.7.1-ci.9.g8d3b3e3", commit: "8d3b3e3" }), true);
+  assert.equal(sameBuild("0.7.1", { version: "0.7.2" }), false);
+  assert.equal(sameBuild(ci, { version: "0.7.1" }), true);
 });

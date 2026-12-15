@@ -1,5 +1,5 @@
 // Installs the kit's skills and agents for a provider. One set of sources serves every provider: installing binds
-// the `[<agent>]` placeholder, stamps `metadata.version` with the CLI version (doctor compares them), and translates
+// the `[<agent>]` placeholder, stamps `metadata.version` with the CLI version (doctor compares base versions), and translates
 // agents into the provider's format (Markdown for Claude Code, TOML for Codex, a skill where there is none).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -7,11 +7,26 @@ import { ignore } from "../../shared/ignore.mjs";
 import path from "node:path";
 import YAML from "yaml";
 import { KIT_ROOT } from "./config.mjs";
+import { buildCommit } from "./devversion.mjs";
 import { providerNames, resolveProvider } from "./providers.mjs";
 import { providerFor } from "./providers/index.mjs";
 
 export const PACKAGE_ROOT = path.dirname(KIT_ROOT);
 export const VERSION = JSON.parse(fs.readFileSync(path.join(PACKAGE_ROOT, "package.json"), "utf8")).version;
+
+// The commit this code runs at: HEAD of a git checkout (the engine runs from the Paseo plugin's checkout), else the
+// one named in a CI or dev version (the global CLI's tarball has no .git). null when neither is known.
+function runningCommit() {
+  if (fs.existsSync(path.join(PACKAGE_ROOT, ".git"))) {
+    try {
+      return execFileSync("git", ["rev-parse", "--short=7", "HEAD"], { cwd: PACKAGE_ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 }).trim() || null;
+    } catch (e) {
+      ignore("no readable git HEAD: fall back to the version's commit", e);
+    }
+  }
+  return buildCommit(VERSION);
+}
+export const COMMIT = runningCommit();
 export const SKILLS_SRC = path.join(PACKAGE_ROOT, "skills");
 export const AGENTS_SRC = path.join(PACKAGE_ROOT, "agents");
 

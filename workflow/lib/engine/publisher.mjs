@@ -29,8 +29,9 @@ import { repoSlug } from "../state.mjs";
 import { STATES } from "../protocol.mjs";
 import { syncVerdict } from "../verdict.mjs";
 import { engineState } from "./state/index.mjs";
-import { transition, updateRun } from "./runs.mjs";
-import { livePrHead, reconcileVerifierHead, recordPublishReconciliation, removeOutbox } from "./delivery.mjs";
+import { hasHandle, transition, updateRun } from "./runs.mjs";
+import { livePrHead, reconcileVerifierHead, recordPublishReconciliation, removeOutbox, sanitizeReask } from "./delivery.mjs";
+import { deliverMessage, messageId, readyToSend } from "./recovery.mjs";
 import { issueSize, isSplit, PLAN_FENCE, sizeLabel, sizesOf, extractPlan, planOptions, withPlanMarker } from "../plan.mjs";
 import { assertPublicText } from "../../../server/github-privacy.mjs";
 
@@ -96,20 +97,6 @@ function fileChildren(g, config, parent, number, children, state) {
 
 // A GitHub comment holds at most 65,536 characters; longer details are trimmed, the block always stays.
 export const COMMENT_MAX = 65_000;
-// Statuses after which an issue waits for the maintainer in Blocked (states.md section 5).
-const BLOCKS = ["needs-user", "failed"];
-
-// The board's blocked-marker comment (shared/contracts.ts BLOCKED_TEMPLATE), with the engine's second marker line
-// so the audit can tell an engine-written Blocked from a maintainer's: the board posts the same template for a
-// human block, so content alone does not distinguish them. Both markers sit in the comment's leading run.
-const ENGINE_BLOCKED_MARKER = "<!-- apm:engine-blocked -->";
-const blockedCommentBody = (template, report) => {
-  const filled = (template ||
-    "<!-- apm:blocked -->\n**Reason**\n\n{reason}\n\n**Needed**\n\n{needed}\n")
-    .replaceAll("{reason}", report.summary || report.status)
-    .replaceAll("{needed}", report.needs || "A maintainer decision on how to continue.");
-  return filled.replace("<!-- apm:blocked -->", `<!-- apm:blocked -->\n${ENGINE_BLOCKED_MARKER}`);
-};
 
 // When the agent is archived after its report is published: always for the read-only and one-shot roles; never for the
 // implementer, whose session stays bound to the issue until it is merged or closed (implementers.mjs); for the others
@@ -218,28 +205,6 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
             out.stateError = String(e?.stderr || e?.message || e).trim().split("\n")[0];
           }
         }
-        if (BLOCKS.includes(report.status) && ["implementer", "planner"].includes(run.role) && issue) {
-          try {
-            const i = g.json("api", `repos/{owner}/{repo}/issues/${issue}`);
-            if (i?.state === "open" && !(i.labels || []).some((l) => (l.name ?? l) === "Blocked")) {
-              // The state it had before: answering the report's ask card restores it (asks.mjs).
-              out.priorState = STATES.find((s) => labelsOf(i).includes(s)) ?? null;
-              out.engineBlocked = true;
-              g.setState(issue, STATES, "Blocked"); // lifecycle: report-block
-              out.state = "Blocked";
-              // Mark the Blocked period the engine opened, so the audit's quota restore can tell it from a
-              // maintainer's block and does not treat its own marker as a reason to keep the label.
-              try {
-                g.comment(issue, blockedCommentBody(config.board?.blockedTemplate, report));
-                out.blockedComment = "posted";
-              } catch (e) {
-                out.blockedCommentError = String(e?.stderr || e?.message || e).trim().split("\n")[0];
-              }
-            }
-          } catch (e) {
-            out.stateError = String(e?.stderr || e?.message || e).trim().split("\n")[0];
-          }
-        }
         if (run.role === "verifier" && pr) {
           try {
             const v = syncVerdict(g, config, pr);
@@ -269,6 +234,45 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
 // Publish: each reported run through engine.publisher. Without a publisher, a report stays `reported` and is still
 // routed. From the PUBLISH_SIGNAL_AFTER-th failure in a row the tick queues a `run` signal.
 export const PUBLISH_SIGNAL_AFTER = 3;
+// How often a privacy-refused report is bounced back to its own agent session before the run fails.
+export const PRIVACY_SANITIZE_MAX = 2;
+function isPrivacyRefusalError(error) {
+  return /GitHub publication refused/i.test(error);
+}
+
+// Bounces a privacy-refused report to the same agent session that wrote it: the session removes the private
+// data and resubmits only its report (sanitizeReask), so no fresh run redoes the work. Returns true when the
+// bounce was sent and the run is `running` again; false when the session cannot answer (no handle, gone,
+// archived, busy, or the attempt bound is reached), in which case the caller fails the run as before. The
+// turn guards (previousTurn, dispatchedAt) keep collection from taking the old refused report again.
+async function bouncePrivacyRefusal(engine, r, error, failures, now) {
+  const attempts = r.delivery?.sanitizeAttempts ?? 0;
+  if (attempts >= PRIVACY_SANITIZE_MAX) return false;
+  const backend = engine.backends?.[r.backend?.kind];
+  if (!backend || !hasHandle(r.backend)) return false;
+  try {
+    const agent = await backend.status(r.backend);
+    if (!agent || !(await readyToSend(backend, r.backend, agent, r.providerSessionKey ?? null))) return false;
+    const turn = typeof backend.lastTurn === "function" ? await backend.lastTurn(r.backend) : null;
+    const previousTurn = turn ? String(turn.id ?? turn.at ?? "") || null : null;
+    const intentId = messageId(r.run, `sanitize:${attempts + 1}`);
+    if (r.delivery?.sanitizeIntent !== intentId) {
+      updateRun(engineState(engine), r.run, { delivery: { ...(r.delivery || {}), sanitizeIntent: intentId } }, now);
+    }
+    await deliverMessage(backend, r.backend, sanitizeReask(r.run, error), intentId, true);
+    const at = new Date(now).toISOString();
+    transition(engineState(engine), r.run, "running", {
+      delivery: {
+        ...(r.delivery || {}), sanitizeAttempts: attempts + 1, sanitizeIntent: null,
+        publishError: error, publishFailures: failures,
+        previousTurn, dispatchedAt: at, askedAt: at, failedTurn: previousTurn, idleObservedAt: null,
+      },
+    }, now);
+    return true;
+  } catch {
+    return false;
+  }
+}
 export async function publish(engine, runs) {
   if (!engine.publisher) return [];
   const now = engine.now();
@@ -283,8 +287,20 @@ export async function publish(engine, runs) {
     } catch (e) {
       const error = String(e?.message || e).split("\n")[0];
       const failures = (r.delivery?.publishFailures ?? 0) + 1;
-      updateRun(engineState(engine), r.run, { delivery: { ...(r.delivery || {}), publishError: error, publishFailures: failures } }, now);
-      out.push({ run: r.run, error, failures, ref: r.ref, role: r.role });
+      if (isPrivacyRefusalError(error)) {
+        if (await bouncePrivacyRefusal(engine, r, error, failures, now)) {
+          out.push({ run: r.run, to: "running", reason: "privacy-sanitize", publishError: error, failures, ref: r.ref, role: r.role });
+          continue;
+        }
+        transition(engineState(engine), r.run, "failed", {
+          delivery: { ...(r.delivery || {}), publishError: error, publishFailures: failures },
+          result: { ...(r.result || {}), status: "failed", summary: error },
+        }, now);
+        out.push({ run: r.run, to: "failed", reason: "privacy-refusal", publishError: error, failures, ref: r.ref, role: r.role });
+      } else {
+        updateRun(engineState(engine), r.run, { delivery: { ...(r.delivery || {}), publishError: error, publishFailures: failures } }, now);
+        out.push({ run: r.run, error, failures, ref: r.ref, role: r.role });
+      }
     }
   }
   return out;

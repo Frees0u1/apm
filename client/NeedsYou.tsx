@@ -26,9 +26,13 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
   const [confirm, setConfirm] = useState<string | null>(null);
   const [more, setMore] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
+  const [openDetails, setOpenDetails] = useState<Record<string, boolean>>({});
   const [confirmDrop, setConfirmDrop] = useState<string | null>(null);
   const [noteFor, setNoteFor] = useState<{ key: string; option: string } | null>(null);
   const [note, setNote] = useState("");
+  const [qSel, setQSel] = useState<Record<string, Record<string, string[]>>>({});
+  const [qText, setQText] = useState<Record<string, Record<string, string>>>({});
+  const [qReset, setQReset] = useState<Record<string, Record<string, number>>>({});
   const now = useNow(1000);
   const multi = p.sources.length > 1;
   const items: NeedsCard[] = p.sources.flatMap((src) => (src.inbox ? inboxItems(src.inbox) : []).map((it) => ({ src, it })));
@@ -48,6 +52,109 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
     if (it.kind === "permission") {
       const q = it.ask;
       const who = `${refText(q.ref, q.role)} ${q.role}`;
+      if (q.kind === "question" || q.rule === "question" || Boolean(q.question?.questions?.length)) {
+        const questions = q.question?.questions?.length
+          ? q.question.questions
+          : [{ question: q.subject || "Question", header: null, options: [], multiSelect: false, allowFreeText: true }];
+        const sel = qSel[key] ?? {};
+        const txt = qText[key] ?? {};
+        const resets = qReset[key] ?? {};
+        const answerFor = (prompt: string, multiSelect: boolean) => {
+          const picked = sel[prompt] ?? [];
+          const custom = (txt[prompt] ?? "").trim();
+          if (multiSelect) return [...picked, ...(custom ? [custom] : [])].join(", ");
+          return custom || picked[0] || "";
+        };
+        const built: Record<string, string> = {};
+        let ready = true;
+        for (const item of questions) {
+          const val = answerFor(item.question, item.multiSelect);
+          if (!val) ready = false;
+          else built[item.question] = val;
+        }
+        const toggleOption = (prompt: string, label: string, multiSelect: boolean) => {
+          setQSel((prev) => {
+            const cur = prev[key] ?? {};
+            const list = cur[prompt] ?? [];
+            const next = multiSelect
+              ? (list.includes(label) ? list.filter((x) => x !== label) : [...list, label])
+              : [label];
+            return { ...prev, [key]: { ...cur, [prompt]: next } };
+          });
+          if (!multiSelect) {
+            setQText((prev) => ({ ...prev, [key]: { ...(prev[key] ?? {}), [prompt]: "" } }));
+            setQReset((prev) => ({ ...prev, [key]: { ...(prev[key] ?? {}), [prompt]: ((prev[key]?.[prompt] ?? 0) + 1) } }));
+          }
+        };
+        const setCustom = (prompt: string, value: string, multiSelect: boolean) => {
+          setQText((prev) => ({ ...prev, [key]: { ...(prev[key] ?? {}), [prompt]: value } }));
+          if (!multiSelect && value.trim()) {
+            setQSel((prev) => ({ ...prev, [key]: { ...(prev[key] ?? {}), [prompt]: [] } }));
+          }
+        };
+        return (
+          <Row key={key} first={i === 0} icon="CircleHelp" iconColor={c.accent}
+            title={strong(`${who} asks`)}
+            meta={tagged([q.provider, q.model, q.at ? `waiting ${ago(q.at, now).replace(" ago", "")}` : null].filter(Boolean).join(" · "))}>
+            <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
+              {q.deliveryError ? (
+                <InlineError text={`Delivery failed (${ago(q.deliveryError.at, now)}): ${q.deliveryError.message}. Retry below.`} />
+              ) : null}
+              {questions.map((item) => {
+                const picked = sel[item.question] ?? [];
+                const custom = txt[item.question] ?? "";
+                return (
+                  <View key={item.question} style={{ gap: space[1] }}>
+                    {item.header ? <Meta text={item.header} /> : null}
+                    <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{item.question}</Text>
+                    {item.options.length ? (
+                      <View style={{ gap: space[1] }}>
+                        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
+                          {item.options.map((opt) => {
+                            const active = picked.includes(opt.label);
+                            return (
+                              <Btn key={opt.label} kind={active ? "accent" : "secondary"} label={item.multiSelect ? `${active ? "✓ " : ""}${opt.label}` : opt.label}
+                                a11y={`${item.multiSelect ? "Toggle" : "Select"} ${opt.label} for ${item.question}`} disabled={!!busy}
+                                onPress={() => toggleOption(item.question, opt.label, item.multiSelect)} />
+                            );
+                          })}
+                        </View>
+                        {item.options.some((o) => o.description) ? (
+                          <View style={{ gap: 2 }}>
+                            {item.options.filter((o) => o.description).map((o) => (
+                              <Meta key={o.label} text={`${o.label}: ${o.description}`} />
+                            ))}
+                          </View>
+                        ) : null}
+                      </View>
+                    ) : null}
+                    {item.allowFreeText !== false ? (
+                      <TextInput
+                        key={`${key}:${item.question}:${resets[item.question] ?? 0}`}
+                        defaultValue={custom}
+                        onChangeText={(v: string) => setCustom(item.question, v, item.multiSelect)}
+                        accessibilityLabel={`Custom answer for ${item.question}`}
+                        placeholder={item.multiSelect ? "Add a custom answer (optional)" : "Or type a custom answer"}
+                        style={{ paddingHorizontal: 10, paddingVertical: 8, borderRadius: 6, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? 16 : 14 }}
+                      />
+                    ) : null}
+                  </View>
+                );
+              })}
+            </View>
+            {actions(<>
+              <Btn kind="accent" label={q.deliveryError ? "Retry sending answer" : "Send answer"} a11y={`Send answer for ${who}`} disabled={!!busy || !ready}
+                onPress={() => void a.act(key, () => respond({ repo, run: q.run, request: q.request, answer: "answer", answers: built }), "Answer sent").then((ok) => {
+                  if (ok) {
+                    setQSel((prev) => { const next = { ...prev }; delete next[key]; return next; });
+                    setQText((prev) => { const next = { ...prev }; delete next[key]; return next; });
+                  }
+                })} />
+              {q.agentId && p.openAgent ? <Btn kind="quiet" label="Open chat" a11y={`Open chat for ${who}`} onPress={() => p.openAgent!(q.agentId!)} /> : null}
+            </>)}
+          </Row>
+        );
+      }
       const always = confirm === key;
       return (
         <Row key={key} first={i === 0} icon="ShieldQuestion" iconColor={c.statusDanger}
@@ -79,7 +186,9 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
       // Giving the work up is never the one-click answer: it sits under Other actions and asks to confirm.
       const primary = (rec && rec.option !== "drop" && d.options.find((o) => o.id === rec.option)) || d.options[0];
       const rest = d.options.filter((o) => o !== primary);
+      const orderedOptions = primary ? [primary, ...rest] : d.options;
       const menuOpen = openMenu === key;
+      const detailsOpen = Boolean(openDetails[key]);
       // An option that needs a note opens a note field first; Send stays off until the note has text.
       const noting = noteFor?.key === key ? d.options.find((o) => o.id === noteFor.option) : undefined;
       const answer = (o: (typeof d.options)[number]) => {
@@ -90,24 +199,35 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
         void a.act(key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`);
       };
       const role = d.context?.role ?? null;
-      const who = d.kind === "ask" ? `${refText(d.ref, role ?? undefined)} ${role ?? "worker"} asks` : [KIND_TITLES[d.kind] ?? "Decision", refText(d.ref)].filter(Boolean).join(" · ");
+      const refLabel = [refText(d.ref, role ?? undefined), d.title ?? null].filter(Boolean).join(" ");
+      const who = d.kind === "ask"
+        ? (d.title ? `${refLabel} · ${role ?? "worker"} asks` : `${refText(d.ref, role ?? undefined)} ${role ?? "worker"} asks`)
+        : [KIND_TITLES[d.kind] ?? "Decision", refText(d.ref), d.title ?? null].filter(Boolean).join(" · ");
+      const idLine = [`decision ${d.id}`, d.run ? `run ${d.run}` : null].filter(Boolean).join(" · ");
+      const failureLine = f?.failure ? ["failed", f.failure.summary, f.failure.error, f.failure.run ? `run ${f.failure.run}` : null, f.failure.report].filter(Boolean).join(" · ") : null;
       return (
         <Row key={key} first={i === 0} icon={d.maintainerOnly ? "ShieldAlert" : "CircleHelp"} iconColor={d.maintainerOnly ? c.statusWarning : c.foreground}
           title={strong(who)}
-          meta={tagged([`decision ${d.id}`, d.maintainerOnly ? "maintainer only" : null, ago(d.at, now)].filter(Boolean).join(" · "))}>
+          meta={tagged([d.maintainerOnly ? "maintainer only" : null, ago(d.at, now)].filter(Boolean).join(" · "))}>
           <View style={{ paddingLeft: space[7] - space[1], gap: 2 }}>
             <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{d.question}</Text>
-            {facts ? <Meta text={facts} /> : null}
-            {f?.failure ? <Meta text={["failed", f.failure.summary, f.failure.error, f.failure.run ? `run ${f.failure.run}` : null, f.failure.report].filter(Boolean).join(" · ")} /> : null}
             {rec ? <Meta text={`${rec.by ? `${rec.by.startsWith("overseer") || rec.by.startsWith("supervisor") ? "Supervisor" : rec.by[0].toUpperCase() + rec.by.slice(1)} recommends` : "Recommended"} ${rec.option}: ${rec.why}`} /> : null}
-            {d.options.map((o) => <Meta key={o.id} text={`${o.label}${o.maintainerOnly && !d.maintainerOnly ? " (yours only)" : ""}: ${o.effect}`} />)}
+            {orderedOptions.map((o) => <Meta key={o.id} text={`${o.label}${o.maintainerOnly && !d.maintainerOnly ? " (yours only)" : ""}: ${o.effect}`} />)}
           </View>
           {actions(<>
             {primary ? <Btn kind="accent" label={primary.label} a11y={`Answer ${d.id}: ${primary.label}`} disabled={!!busy}
               onPress={() => answer(primary)} /> : null}
             {rest.length ? <Btn kind="secondary" label={menuOpen ? "Close" : "Other actions"} a11y={`Other actions for ${d.id}`} onPress={() => setOpenMenu(menuOpen ? null : key)} /> : null}
+            <Btn kind="quiet" label={detailsOpen ? "Hide details" : "Details"} a11y={`${detailsOpen ? "Hide" : "Show"} details for ${d.id}`} onPress={() => setOpenDetails((prev) => ({ ...prev, [key]: !prev[key] }))} />
             {d.agentId && p.openAgent ? <Btn kind="quiet" label="Open chat" a11y={`Open chat for ${d.id}`} onPress={() => p.openAgent!(d.agentId!)} /> : null}
           </>)}
+          {detailsOpen ? (
+            <View style={{ paddingLeft: space[7] - space[1], gap: 2 }}>
+              <Meta text={idLine} />
+              {facts ? <Meta text={facts} /> : null}
+              {failureLine ? <Meta text={failureLine} /> : null}
+            </View>
+          ) : null}
           {menuOpen ? actions(<>
             {rest.map((o) => o.id === "drop" && confirmDrop !== d.id
               ? <Btn key={o.id} kind="quiet" label={o.label} a11y={`Answer ${d.id}: ${o.label}`} disabled={!!busy} onPress={() => setConfirmDrop(d.id)} />

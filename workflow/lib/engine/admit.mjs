@@ -16,6 +16,8 @@ import { conditionMet } from "../config/runtime.mjs";
 import { toPaseo } from "./models.mjs";
 import { activeByRole, listRuns, ownsTarget, refOf, ROLE_PHASE, RUN_ROLES } from "./runs.mjs";
 import { activeBindings, listBindings } from "./implementers.mjs";
+import { openDecisions } from "./decisions.mjs";
+import { readWorks } from "./work.mjs";
 import { parseReviewCause, reviewerHeadOf, reviewerPrOf, reviewerSlotOf } from "./reviews.mjs";
 import { filesState } from "./state/index.mjs";
 import { isSplit, issueSize, planState } from "../plan.mjs";
@@ -127,6 +129,8 @@ export function admit(job, ctx) {
   if (!force) {
     if (hasManualLabel(ctx.issue)) reasons.push(`manual: #${ctx.issue.number ?? job.issue} is managed manually`);
     else if (hasManualLabel(ctx.pr)) reasons.push(`manual: #${ctx.pr.number ?? job.pr} is managed manually`);
+    if (isNewWork(job) && job.issue && ctx.openDecision) reasons.push(`waiting on maintainer: decision ${ctx.openDecision.id} (${ctx.openDecision.kind})`);
+    if (STARTS_WORK.includes(role) && job.issue && ctx.pendingPause) reasons.push(`pause pending: #${job.issue}`);
   }
 
   // 5. Provider policy and availability: a provider pause (a rate-limit cooldown is one), and quota when the caller
@@ -330,9 +334,15 @@ export function gatherAdmitContext(config, dir, { state = filesState(dir), store
     const st = planState({ ...withItems, number: withItems.number ?? job.issue }, config);
     plan = st.ok ? { ...st, split: isSplit(st.plan, config) } : st;
   }
+  const openDecision = job.issue
+    ? openDecisions(state).find((d) => ["ask", "stalled"].includes(d.kind) && !String(d.target).startsWith("pr-") && d.ref?.issue === job.issue) ?? null
+    : null;
+  const pendingPause = job.issue
+    ? readWorks(state).find((w) => w.action === "pause" && w.issue === job.issue) ?? null
+    : null;
   return {
     config, now, runs, activeRuns, active, bound: new Set(listBindings(state).map((b) => b.issue)),
-    activeBound: new Set(activeBindings(state, runs).map((b) => b.issue)), plan,
+    activeBound: new Set(activeBindings(state, runs).map((b) => b.issue)), plan, openDecision, pendingPause,
     ...runtimeGates(store, { issue: iss && job.issue ? { ...iss, number: iss.number ?? job.issue } : null }),
     issue: iss ?? null, pr: prObj ?? null, openIssues: open ?? null,
     providerStatus,

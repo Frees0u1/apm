@@ -179,7 +179,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(profileDiff, ({ repo, a, b }) => apm.diff(repo, a, b));
   server.handle(profileExport, ({ repo, name }) => apm.exportProfile(repo, name));
   server.handle(decideRpc, ({ repo, id, option, note }) => apm.decide(repo, id, option, note));
-  server.handle(permissionRespond, ({ repo, run, request, answer }) => apm.permission(repo, run, request, answer));
+  server.handle(permissionRespond, ({ repo, run, request, answer, answers }) => apm.permission(repo, run, request, answer, answers));
   server.handle(runRetry, ({ repo, run }) => apm.retry(repo, run));
   server.handle(runCancel, ({ repo, run }) => apm.cancel(repo, run));
   server.handle(runHandoff, ({ repo, run, to }) => apm.handoff(repo, run, to));

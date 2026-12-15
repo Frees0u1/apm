@@ -179,7 +179,8 @@ test("Reviews places routine verification in Working and keeps completed verdict
   });
   const passed = { ...pr(4), verdict: "pass" as const };
   const manual = { ...pr(5), manual: true };
-  const prs = [pr(1), pr(2), pr(3), passed, manual, pr(6)];
+  const noVerdictsRepo = { ...pr(6), verdict: null };
+  const prs = [pr(1), pr(2), pr(3), passed, manual, noVerdictsRepo];
   const sections = reviewSections(reviewsWhileVerifying(prs, new Map([["o/r", { inbox, runs, queued }]])));
   assert.deepEqual(sections.map((s) => [s.title, s.items.map((p) => p.number)]), [["To review", [4, 5, 6]], ["Agents revising", [1, 2, 3]]]);
 });

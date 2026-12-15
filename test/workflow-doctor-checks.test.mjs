@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { blockedCheck, checksCheck, depsCheck, depsState, runDoctor } from "../workflow/lib/doctor.mjs";
+import { blockedCheck, checksCheck, depsCheck, depsState, pluginPinCheck, runDoctor } from "../workflow/lib/doctor.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
 
@@ -107,4 +107,15 @@ test("blockedCheck lists a Blocked issue the engine has no record for, and passe
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("pluginPinCheck: the plugin must be at the CLI's commit; unknown commit or plugin is skipped", () => {
+  const list = (commit) => JSON.stringify([{ id: "other", commit: "1111111" }, { id: "apm", commit }]);
+  assert.equal(pluginPinCheck(list("57bf59ee0000000000000000000000000000000a"), "57bf59e").ok, true);
+  const behind = pluginPinCheck(list("8d3b3e37f84c4ce7095dd7d1fdd6c967a6df88b7"), "57bf59e");
+  assert.deepEqual([behind.ok, behind.level], [false, "warn"]);
+  assert.match(behind.fix, /paseo plugin update apm --ref 57bf59e/);
+  assert.equal(pluginPinCheck(list("8d3b3e3"), null), null);
+  assert.equal(pluginPinCheck("not json", "57bf59e"), null);
+  assert.equal(pluginPinCheck(JSON.stringify([{ id: "other" }]), "57bf59e"), null);
 });

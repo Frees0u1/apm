@@ -300,7 +300,7 @@ test("merge step: past MERGE_ATTEMPTS the merge stalls with a stalled decision; 
   const [id] = openStallDecisions(engine, snapOf([prOf()]));
   const d = readDecision(dir, id);
   assert.deepEqual([d.kind, d.target, d.facts.original, d.facts.quota], ["stalled", "pr-30", null, "not involved"]);
-  assert.match(d.options[0].effect, /merge back-off starts over/);
+  assert.match(d.options[0].effect, /tries merging PR #30 again/);
   decide(dir, id, "retry", { by: "alice" });
   applyDecision(engine, readDecision(dir, id), { authorized: true });
   assert.deepEqual([readMerge(filesState(dir), 30).attempts, readMerge(filesState(dir), 30).until], [0, null]);

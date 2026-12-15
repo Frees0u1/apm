@@ -19,7 +19,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { WORKTREE_SETTINGS } from "../providers/index.mjs";
-import { extractReport, FENCE, reportText } from "../report.mjs";
+import { extractReport, FENCE, reportText, stripLocalLinks } from "../report.mjs";
+import { assertPublicText } from "../../../server/github-privacy.mjs";
 import { extractPlan, PLAN_FENCE, planOptions } from "../plan.mjs";
 import { verifiedFor, COMPLETED } from "../verdict.mjs";
 import { assistantQuotaRejection, clearQuotaRejection, deliverMessage, messageId, quotaRejection, strictQuotaRejection, suspendRun } from "./recovery.mjs";
@@ -49,10 +50,19 @@ export const DEFAULT_VERIFIER_TIMEOUT_MINUTES = 20;
 // report (the plan, then the block) is what has to come back.
 // A report block that was there but rejected (a summary too long, a missing field) is named, so the agent fixes it
 // instead of sending the same block again.
-export const reask = (run, planProblem = null, rejected = null) =>
+export const reask = (run, planProblem = null, rejected = null, role = null) =>
   planProblem
     ? `Your plan was not accepted: ${planProblem}. Respond again with your whole report: the plan with its corrected \`\`\`${PLAN_FENCE} block, then the \`\`\`${FENCE} block, nothing after it. If it is too long for a message, write it to ${outboxRel(run)} in your worktree and still end with the block.`
-    : `Your run ended without a valid apm-report block${rejected ? ` (yours was rejected: ${rejected})` : ""}. Respond again with only your final report: one \`\`\`${FENCE} fenced JSON block as the report contract in your instructions describes, nothing else. If the details are too long for a message, write the whole report to ${outboxRel(run)} in your worktree and still end with the block.`;
+    : role === "verifier"
+      ? `Your run ended without a valid apm-report block${rejected ? ` (yours was rejected: ${rejected})` : ""}. Respond again with only your final report directly in your message: one \`\`\`${FENCE} fenced JSON block as the report contract in your instructions describes, nothing else. Do not write any report file.`
+      : `Your run ended without a valid apm-report block${rejected ? ` (yours was rejected: ${rejected})` : ""}. Respond again with only your final report: one \`\`\`${FENCE} fenced JSON block as the report contract in your instructions describes, nothing else. If the details are too long for a message, write the whole report to ${outboxRel(run)} in your worktree and still end with the block.`;
+
+// The message that bounces a privacy-refused report back to the same agent session (publisher.mjs). The refusal
+// names only a category, never the rejected value, so the message passes only that first line on. The agent must
+// resubmit only its report — no new review, no new work — with the private data removed: repository-relative
+// file references instead of local paths, and no tokens or private machine details.
+export const sanitizeReask = (run, refusal) =>
+  `Your report was not published: ${refusal} Remove the private information and respond again with only your final report: the same details with the private data removed (use repository-relative file references, no local home paths, tokens or private machine details), then one \`\`\`${FENCE} fenced JSON block with the same "run": "${run}" and the same role, status and fields as before, nothing after it. Do not redo the work and do not post anything to GitHub yourself.`;
 
 // Whether a report found for a run belongs to it: its role, and its run id, issue and PR where the report names them.
 export function reportMatches(report, r) {
@@ -174,6 +184,10 @@ export async function collect(engine, runs) {
         if (!found.report) { why.push(`outbox: ${found.why}`); rejected = rejectedWhy(found) ?? rejected; }
       } else if (box) why.push(`outbox: ${box.why}`);
     }
+    // Early privacy gate: the same check the publisher runs, applied as soon as a report is collected. A refused
+    // report is bounced to the same session below (sanitizeReask) before it can be published or stalled, so the
+    // agent fixes its own text in this delivery loop instead of learning of the refusal after the run failed.
+    let privacyRefusal = null;
     if (found.report) {
       const reportQuota = found.report.status === "failed"
         ? strictQuotaRejection(r.provider, found.report.failure || found.report.summary, at ?? now, now, r.quotaRecoveries)
@@ -183,10 +197,17 @@ export async function collect(engine, runs) {
         out.push({ run: r.run, to: "suspended", pool: reportQuota.pool });
         continue;
       }
-      if (r.quotaProbe) clearQuotaRejection(engine.dir, r.quotaProbe, now);
-      transition(engineState(engine), r.run, "reported", { result: found.report, quotaProbe: null, delivery: { ...(r.delivery || {}), source, path: source === "outbox" ? outboxReport(r.cwd, r.run) : null, at: at ?? new Date(now).toISOString(), text: found.text, checked } }, now);
-      out.push({ run: r.run, to: "reported", source });
-      continue;
+      try {
+        assertPublicText(stripLocalLinks(found.text));
+      } catch (e) {
+        privacyRefusal = String(e?.message || e).split("\n")[0];
+      }
+      if (!privacyRefusal || (r.delivery?.asks ?? 0) >= (engine.reasks ?? 2)) {
+        if (r.quotaProbe) clearQuotaRejection(engine.dir, r.quotaProbe, now);
+        transition(engineState(engine), r.run, "reported", { result: found.report, quotaProbe: null, delivery: { ...(r.delivery || {}), source, path: source === "outbox" ? outboxReport(r.cwd, r.run) : null, at: at ?? new Date(now).toISOString(), text: found.text, checked } }, now);
+        out.push({ run: r.run, to: "reported", source });
+        continue;
+      }
     }
     const quota = quotaRejection(r.provider, r.delivery?.backendFailure, r.delivery?.idleObservedAt, now, r.quotaRecoveries) ??
       quotaRejection(r.provider, r.delivery?.backendError, r.delivery?.idleObservedAt, now, r.quotaRecoveries) ??
@@ -210,7 +231,7 @@ export async function collect(engine, runs) {
       const intent = r.delivery?.askIntent ?? { id: messageId(r.run, `report:${asks + 1}`), at: new Date(now).toISOString(), previousTurn: turn ? turnKey(turn) : null };
       if (!r.delivery?.askIntent) updateRun(engineState(engine), r.run, { delivery: { ...(r.delivery || {}), askIntent: intent } }, now);
       try {
-        await deliverMessage(backend, r.backend, reask(r.run, planProblem, rejected), intent.id, Boolean(r.delivery?.askIntent));
+        await deliverMessage(backend, r.backend, privacyRefusal ? sanitizeReask(r.run, privacyRefusal) : reask(r.run, planProblem, rejected, r.role), intent.id, Boolean(r.delivery?.askIntent));
       } catch (error) {
         const rejection = quotaRejection(r.provider, error, now, now, r.quotaRecoveries);
         if (!rejection) throw error;
@@ -218,8 +239,8 @@ export async function collect(engine, runs) {
         out.push({ run: r.run, to: "suspended", pool: rejection.pool });
         continue;
       }
-      transition(engineState(engine), r.run, "running", { delivery: { ...(r.delivery || {}), asks: asks + 1, lastError, checked, evidence: withEvidence(r, stale ? null : turn, now), askedAt: intent.at, failedTurn: intent.previousTurn, askIntent: null, idleObservedAt: null } }, now);
-      out.push({ run: r.run, to: "running", reask: asks + 1 });
+      transition(engineState(engine), r.run, "running", { delivery: { ...(r.delivery || {}), asks: asks + 1, lastError: privacyRefusal ?? lastError, checked, evidence: withEvidence(r, stale ? null : turn, now), askedAt: intent.at, failedTurn: intent.previousTurn, askIntent: null, idleObservedAt: null } }, now);
+      out.push({ run: r.run, to: "running", ...(privacyRefusal ? { sanitize: asks + 1 } : { reask: asks + 1 }) });
     } else {
       transition(engineState(engine), r.run, "no_report", { note: `no report: ${lastError}`, delivery: { ...(r.delivery || {}), checked, lastError, evidence: withEvidence(r, stale ? null : turn, now) } }, now);
       out.push({ run: r.run, to: "no_report", checked });
@@ -289,6 +310,10 @@ export function livePrHead(gh, pr) {
   if (!gh || !pr) return { ok: false, missing: true, error: "no gh client" };
   try {
     const view = gh.json("pr", "view", String(pr), "--json", "headRefOid");
+    if (view && typeof view.then === "function") {
+      view.catch((e) => ignore("async gh.json not supported synchronously", e));
+      return { ok: false, error: "live PR head unavailable" };
+    }
     if (view == null) return { ok: false, missing: true, error: "live PR head unavailable" };
     const head = view?.headRefOid ?? null;
     if (!head) return { ok: false, error: "live PR head unavailable" };
@@ -305,6 +330,12 @@ export function reconcileVerifierHead(run, { liveHead = null, snapshotHead = nul
   const reportedHead = run?.result?.head ?? null;
   const resolvedLive = liveHead ?? snapshotHead ?? null;
   const at = new Date(now).toISOString();
+  if (run?.result?.status === "failed") {
+    if (resolvedLive && ((targetHead && targetHead !== resolvedLive) || (reportedHead && reportedHead !== resolvedLive))) {
+      return { status: "mismatch", reason: "head-moved-during-verification", targetHead, reportedHead, liveHead: resolvedLive, at };
+    }
+    return { status: "ok", reason: null, targetHead, reportedHead, liveHead: resolvedLive, at };
+  }
   if (liveError) {
     return { status: "mismatch", reason: "live-head-unreadable", targetHead, reportedHead, liveHead: null, error: liveError, at };
   }
@@ -329,7 +360,8 @@ export function routeVerifierReconciliation(engine, r, runs, snap, now) {
   const pr = r.ref?.pr ?? r.result?.pr ?? null;
   const issue = r.ref?.issue ?? r.result?.issue ?? null;
   const snapPr = pr ? snap?.prs?.find((p) => p.number === pr) ?? null : null;
-  const rec = r.reconciliation ?? reconcileVerifierHead(r, { snapshotHead: snapPr?.headRefOid ?? null, now });
+  const live = !r.reconciliation && pr && engine.gh ? livePrHead(engine.gh, pr) : null;
+  const rec = r.reconciliation ?? reconcileVerifierHead(r, { liveHead: live?.ok ? live.head : null, snapshotHead: snapPr?.headRefOid ?? null, now });
   if (rec.status !== "mismatch") {
     if (pr) clearStall(engine.state, verifierMismatchStallKey(pr), now, "verifier head reconciled");
     return { handled: false };
