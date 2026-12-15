@@ -65,7 +65,7 @@ export const GROUPS = [
     controls: [
       ["Open PR", "Open PR #"], ["Deny", "Deny: "], ["Allow once", "Allow once: "],
       ["Always allow", "{always ? `Confirm: always allow ${q.pattern} for the ${q.role} in all profiles` : `Always allow: ${q.pattern}`}"],
-      ["Cancel", "Cancel"], ["Answer", "Answer ", 3], ["Other actions", "Other actions for "], ["Open chat", "Open chat for "], ["Confirm", "Confirm "],
+      ["Cancel", "Cancel"], ["Answer", "Answer ", 3], ["Other actions", "Other actions for "], ["Details", "{`${detailsOpen ? \"Hide\" : \"Show\"} details for ${d.id}`}"], ["Open chat", "Open chat for "], ["Confirm", "Confirm "],
       ["Note", "Note for "], ["Send note", "Send "], ["Cancel note", "Cancel the note for "],
     ],
   },
