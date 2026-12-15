@@ -39,7 +39,7 @@ A verifier or implementer gets the head from `gh pr view <pr> --json headRefOid`
 
 ## Delivery and the GitHub trail
 
-A worker never posts its report. It ends its last message with the block, or, for a long report or one with artifacts, writes the whole report to the outbox file `<worktree>/.apm/outbox/<run>/report.md` that its prompt names. The engine collects it (the last message first, then the outbox), re-asks the agent at most twice when neither holds a valid block for the run, and then the **publisher** posts it with the bot identity, once per run ([engine.md](engine.md#delivery)):
+A worker never posts its report. It ends its last message with the block, or, for a long report or one with artifacts, writes the whole report to the outbox file `<worktree>/.apm/outbox/<run>/report.md` that its prompt names (read-only verifiers return the complete report directly in their final message without writing an outbox file). The engine collects it (the last message first, then the outbox), re-asks the agent at most twice when neither holds a valid block for the run, and then the **publisher** posts it with the bot identity, once per run ([engine.md](engine.md#delivery)):
 
 - on the PR, or on the issue when there is no PR (a `setup` report is not posted);
 - as a comment whose first line is `<!-- apm:report -->`, then the details, then the validated block with the run id. A phase marker may follow on the second line (markers sit in the comment's leading marker lines, [states.md](states.md) §2), so a report that is also a phase change, such as `<!-- apm:design-review -->`, counts as that phase.

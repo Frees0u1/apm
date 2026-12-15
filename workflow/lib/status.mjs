@@ -6,6 +6,7 @@ import { ciState } from "./engine/snapshot.mjs";
 import { verifiedFor } from "./verdict.mjs";
 import { deferredIssues } from "./config/runtime.mjs";
 import { subscriptionOf, subscriptionText } from "./engine/subscription.mjs";
+import { placePrReview } from "../../shared/review-placement.mjs";
 
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 const byTime = (items) => [...items].sort((a, b) => a.at.localeCompare(b.at));
@@ -33,13 +34,19 @@ export const isUnanswered = (items, opts) => {
   return Boolean(last && isSignalItem(last, opts));
 };
 
-// Whether a PR with no usable merge queue entry really waits on the maintainer: a draft only while it waits for design
-// acceptance; else a verifier question (needs-user); else a verifier pass on this head with green CI, no conflict and
-// no approval yet. The summary and the panel's approve list share it.
-export function awaitsMaintainer({ isDraft, phase, verdict, ci, conflicting, approved }) {
-  if (isDraft) return phase === "design-review";
-  if (verdict === "needs-user") return true;
-  return verdict === "pass" && ci === "green" && !conflicting && !approved;
+// Whether a PR waits on the maintainer: delegates to the shared placement rules (shared/review-placement.mjs).
+export function awaitsMaintainer({ pr = 0, headSha = null, isDraft = false, phase = null, verdict = null, ci = "none", conflicting = false, approved = false, engine = null }) {
+  return placePrReview({
+    pr,
+    headSha,
+    isDraft,
+    phase,
+    verdict: verdict ?? "none",
+    checks: ci,
+    conflicting,
+    approved,
+    engine,
+  }).readyForReview;
 }
 
 // Backlog candidates (backlogCandidates) for these open issues; linked: issue numbers an open PR works on.
@@ -103,16 +110,42 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
 // revise signal, Blocked or Unanswered: the card is the question, and answering it moves the work on. Left out (the
 // engine's own signal scan), the output is what it was before.
 // waits: the bindings that carry a wait (engine/waits.mjs): like paused work, listed apart, never Blocked.
-export function summarize(s, { queue = null, paused = [], decisions = [], waits = [], overseerMode = "on" } = {}) {
+export function summarize(s, { queue = null, runs = [], queued = [], bindings = [], reviews = null, paused = [], decisions = [], waits = [], overseerMode = "on" } = {}) {
   const pausedIssues = new Set([...paused, ...waits].map((p) => p.issue));
   const waiting = new Set(decisions.map((d) => d.ref?.issue).filter(Boolean));
   const cards = decisions.map((d) => ({ id: d.id, kind: d.kind, issue: d.ref?.issue ?? null, pr: d.ref?.pr ?? null, question: d.question, role: d.context?.role ?? null, maintainerOnly: Boolean(d.maintainerOnly) }));
+  const bindingByIssue = new Map(bindings.map((b) => [b.issue, b]));
+  const reviewFor = typeof reviews === "function" ? reviews
+    : reviews instanceof Map ? (pr) => reviews.get(pr) ?? null
+    : Array.isArray(reviews) ? (pr) => reviews.find((r) => r?.pr === pr) ?? null
+    : () => null;
   const entries = new Map([...(queue?.prs || []), ...(queue?.holds || [])].map((e) => [e.pr, e]));
   const yours = (p) => {
-    // An entry judges only the head it was written for, and an `unknown` one (cut comments) judged nothing.
+    const engine = {
+      mergeQueue: queue,
+      runs,
+      queued,
+      binding: p.issue != null ? bindingByIssue.get(p.issue) ?? null : null,
+      review: reviewFor(p.number),
+      issues: p.issue != null ? [p.issue] : [],
+    };
+    const placed = placePrReview({
+      pr: p.number,
+      headSha: p.headSha ?? null,
+      isDraft: Boolean(p.isDraft),
+      phase: p.phase ?? null,
+      checks: p.ci ?? "none",
+      conflicting: Boolean(p.conflicting),
+      verdict: p.verdict ?? "none",
+      approved: Boolean(p.approved),
+      engine,
+    });
+    if (placed.readyForReview) return true;
+    // Preserve needsYou hold visibility in CLI summary when no active/queued rework is running.
     const e = entries.get(p.number);
-    if (!e || e.stage === "unknown" || e.head !== p.headSha) return awaitsMaintainer(p);
-    return ["awaiting-approval", "stale-approval"].includes(e.stage) || Boolean(e.needsYou);
+    const headOk = !p.headSha || (Boolean(e?.head) && e.head === p.headSha);
+    const activeRework = placed.column === "revise" && !placed.reason.startsWith("Held");
+    return Boolean(e && e.stage !== "unknown" && headOk && e.needsYou && placed.column !== "merge" && !activeRework);
   };
   const toAct = [
     ...s.prs.filter((p) => p.signal).map((p) => ({ kind: "pr", number: p.number, issue: p.issue, signal: p.signal.action, at: p.signal.at })),
