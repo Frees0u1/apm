@@ -169,7 +169,7 @@ const inbox = inboxSchema.parse(scenario === "quiet" ? {
   }],
   error: null,
   decisions: [{
-    id: "d-7", kind: "ask", question: "The plan says to rename the export, but two callers outside the repo import it. Rename anyway or keep an alias?",
+    id: "d-7", kind: "ask", title: "Rename legacy export in shared helpers", question: "The plan says to rename the export, but two callers outside the repo import it. Rename anyway or keep an alias?",
     facts: null, ref: { issue: 72, pr: 51 }, run: "r1", agentId: "a1", at: ago(6 * minute), maintainerOnly: true, context: { role: "implementer" },
     options: [
       { id: "alias", label: "Keep an alias", effect: "the old name stays as an alias and the worker goes on" },
@@ -178,9 +178,9 @@ const inbox = inboxSchema.parse(scenario === "quiet" ? {
     ],
     recommendation: { option: "alias", why: "the two outside callers keep working", by: "implementer", at: ago(6 * minute) },
   }, {
-    id: "d-8", kind: "stalled", question: "The implementer on #71 stopped without a report.",
+    id: "d-8", kind: "stalled", title: "Fix flaky startup test", question: "The implementer working on #71 \"Fix flaky startup test\" stopped: ended without a report.",
     facts: { original: "claude/sonnet", proposed: "claude/sonnet", quota: "claude available", failure: { summary: "tests would not start", error: "Process exited with code 1", run: "r3", report: "https://github.com/acme/widgets/issues/71#issuecomment-1", denials: [{ shape: "git fetch", rule: "policy:read-only/no-git" }] } }, ref: { issue: 71, pr: null }, run: "r3", agentId: null, at: ago(20 * minute), maintainerOnly: false,
-    options: [{ id: "retry", label: "Retry", effect: "starts the work again" }, { id: "hold", label: "Hold", effect: "leaves it until you resume it" }], recommendation: null,
+    options: [{ id: "retry", label: "Retry", effect: "resumes the current session on claude/sonnet for #71 to try again" }, { id: "hold", label: "Park it", effect: "pauses #71 so nothing runs on it until you release it (or until a chosen signal fires)" }], recommendation: null,
   }],
   noVerdict: [{ pr: 66, issue: 660, title: "Change 66", since: ago(10 * minute) }],
   // The base client still reads this field when the screenshot runner uses --ref.

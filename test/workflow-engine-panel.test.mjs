@@ -159,7 +159,7 @@ test("panel: header facts, decisions, runtime with recently expired entries, cap
   // The rule expired 5 minutes ago is still shown (struck through on the board); the hour-old one is gone.
   assert.deepEqual(p.runtime.map((e) => [e.kind, e.expired]), [["override", false], ["rule", true]]);
   assert.deepEqual(p.decisions, [{
-    id: "d-1", kind: "stalled", question: "PR #137 stalled.", facts: { original: "codex", proposed: null, quota: "codex available" },
+    id: "d-1", kind: "stalled", title: null, question: "PR #137 stalled.", facts: { original: "codex", proposed: null, quota: "codex available" },
     options: [{ id: "retry", label: "Retry the merge", effect: "the back-off starts over" }, { id: "hold", label: "Hold PR #137", effect: "a runtime hold" }],
     ref: { pr: 137 }, run: null, at: new Date(T0).toISOString(), agentId: null, maintainerOnly: false, context: { role: null },
     recommendation: { option: "retry", why: "GitHub is back", by: "overseer:1", at: p.decisions[0].recommendation.at },

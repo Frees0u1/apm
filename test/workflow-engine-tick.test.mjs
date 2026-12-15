@@ -608,7 +608,7 @@ test("tick: a Working issue without a run takes no slot; it is adopted as a lost
   assert.equal(orphan.routed.next, "stall");
   const open = decisions.openDecisions(dir);
   assert.deepEqual(stalledDecisions(dir), [["stalled", "issue-88", "retry,hold,drop"]]);
-  assert.match(open[0].question, /#88 stalled: it is Working on GitHub, but no agent works on it/);
+  assert.match(open[0].question, /Work on #88 "Issue 88" stopped: it is Working on GitHub, but no agent works on it/);
   assert.match(runs.readRun(dir, orphan.run).note, new RegExp(`^stalled: decision ${open[0].id}$`), "the run note only points at the decision");
   // Adopted once: later ticks add no run and no decision.
   advance(30_000);
@@ -1398,7 +1398,7 @@ test("a lost verifier stalls at once with what it left behind; the overseer may 
   assert.equal(runs.readRun(dir, v1).routed.next, "stall");
   assert.deepEqual(stalledDecisions(dir), [["stalled", "pr-55", "retry,hold,drop"]]);
   const [d] = decisions.openDecisions(dir);
-  assert.match(d.question, /^PR #55 stalled: the verifier run .* \(attempt 1\) was lost .*; it ran \d+ s/);
+  assert.match(d.question, /^The verifier checking PR #55 "PR 55" stopped: the verifier run \(attempt 1\) was lost .*; it ran \d+ s/);
   assert.throws(() => decisions.decide(dir, d.id, "retry", { by: "overseer:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
   setMode(dir, "autopilot");
   decisions.decide(dir, d.id, "hold", { by: "supervisor:1", fromAgent: true });
