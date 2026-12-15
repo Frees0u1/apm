@@ -46,7 +46,7 @@ export function ApmSettingsTab({ repo, toast }: { repo: string; toast: ToastApi 
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
         <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", gap: space[6] }}>
           {v.errors.map((e) => <Banner key={e} text={e} />)}
-          <Supervisor repo={repo} toast={toast} />
+          <Supervisor key={repo} repo={repo} toast={toast} />
           <Profiles view={v} toast={toast} onChanged={refresh} />
           <OverridesStrip repo={repo} view={v} toast={toast} onChanged={refresh} />
           {groups.map((g) => (
@@ -112,13 +112,13 @@ function Supervisor({ repo, toast }: { repo: string; toast: ToastApi }) {
   const { c } = useUi();
   const set = useRpc(supervisorMode);
   const [busy, setBusy] = useState(false);
-  const [optimistic, setOptimistic] = useState<"idle" | "copilot" | "autopilot" | null>(null);
+  const [optimistic, setOptimistic] = useState<{ target: "idle" | "copilot" | "autopilot"; from: "idle" | "copilot" | "autopilot" } | null>(null);
   const live = panelSupervisorMode(status.data?.panel);
-  const mode = optimistic && optimistic !== live ? optimistic : live;
+  const mode = optimistic && live === optimistic.from ? optimistic.target : live;
   const choose = async (next: "idle" | "copilot" | "autopilot") => {
     if (next === mode) return;
     setBusy(true);
-    setOptimistic(next);
+    setOptimistic({ target: next, from: live });
     try {
       await set({ repo, mode: next });
       toast.show(`Supervisor: ${next} · in force now`, { variant: "success" });

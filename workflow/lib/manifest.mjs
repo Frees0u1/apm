@@ -6,9 +6,9 @@
 // command of bin/apm-flow.mjs has no entry, or when a role's policy lacks a capability its commands need.
 
 const WORKERS = ["implementer", "verifier", "reviewer", "planner", "setup"];
-const ALL = [...WORKERS, "overseer"];
+const ALL = [...WORKERS, "supervisor"];
 const WRITERS = ["implementer", "setup"];
-const OVERSEER = ["overseer"];
+const SUPERVISOR = ["supervisor"];
 const NONE = [];
 
 const e = (caps, roles, subs) => ({ caps, roles, ...(subs ? { subs } : {}) });
@@ -25,12 +25,12 @@ export const MANIFEST = {
   mcp: read,
   profile: e(["read"], ALL, { use: admin, drain: admin, new: admin, set: admin, unset: admin, edit: admin, save: admin }),
   override: e(["read"], ALL, { add: admin, rm: admin }),
-  pause: e(["state"], OVERSEER),
+  pause: e(["state"], SUPERVISOR),
   resume: admin,
-  defer: e(["state"], OVERSEER),
-  undefer: e(["state"], OVERSEER),
-  rules: e(["read"], ALL, { add: e(["state"], OVERSEER), rm: e(["state"], OVERSEER), done: e(["state"], OVERSEER) }),
-  runtime: e(["read"], ALL, { prune: e(["state"], OVERSEER), rm: e(["state"], OVERSEER), extend: e(["state"], OVERSEER), allow: admin }),
+  defer: e(["state"], SUPERVISOR),
+  undefer: e(["state"], SUPERVISOR),
+  rules: e(["read"], ALL, { add: e(["state"], SUPERVISOR), rm: e(["state"], SUPERVISOR), done: e(["state"], SUPERVISOR) }),
+  runtime: e(["read"], ALL, { prune: e(["state"], SUPERVISOR), rm: e(["state"], SUPERVISOR), extend: e(["state"], SUPERVISOR), allow: admin }),
   migrate: admin,
   model: read,
   doctor: e(["read", "gh-read"], ALL),
@@ -43,34 +43,33 @@ export const MANIFEST = {
   hooks: e(["admin"], NONE, { status: read }),
   // The gh and git wrappers run `identity token` inside every agent session.
   identity: e(["admin"], NONE, { check: e(["read", "gh-read"], ALL), token: read, path: read }),
-  memory: e(["read"], ALL, { add: e(["state"], OVERSEER), collect: e(["state", "gh-read"], OVERSEER) }),
+  memory: e(["read"], ALL, { add: e(["state"], SUPERVISOR), collect: e(["state", "gh-read"], SUPERVISOR) }),
   status: e(["read", "gh-read"], ALL),
   pool: e(["read", "gh-read"], ALL),
-  promote: e(["gh-write"], OVERSEER),
-  hold: e(["state"], OVERSEER, { list: read, ls: read }),
-  // The overseer may pause one piece of work; only a maintainer resumes or closes it (engine/work.mjs).
-  work: e(["state"], OVERSEER, { resume: admin, close: admin }),
-  overseer: e(["state"], OVERSEER, { start: e(["state", "gh-read"], OVERSEER), mode: admin, checkpoint: read, status: read, watch: read, say: e(["state"], OVERSEER) }),
-  supervisor: e(["state"], OVERSEER, { start: e(["state", "gh-read"], OVERSEER), mode: admin, checkpoint: read, status: read, watch: read, say: e(["state"], OVERSEER) }),
-  start: e(["state"], OVERSEER),
+  promote: e(["gh-write"], SUPERVISOR),
+  hold: e(["state"], SUPERVISOR, { list: read, ls: read }),
+  // The supervisor may pause one piece of work; only a maintainer resumes or closes it (engine/work.mjs).
+  work: e(["state"], SUPERVISOR, { resume: admin, close: admin }),
+  supervisor: e(["state"], SUPERVISOR, { start: e(["state", "gh-read"], SUPERVISOR), mode: admin, checkpoint: read, status: read, watch: read, say: e(["state"], SUPERVISOR) }),
+  start: e(["state"], SUPERVISOR),
   // The maintainer's instruction to the bound implementer, through the engine's inbox. The command itself refuses any
-  // caller that is not the overseer session or a maintainer's own gh login (workflow/lib/engine/relay.mjs).
-  say: e(["state", "gh-write"], OVERSEER),
+  // caller that is not the supervisor session or a maintainer's own gh login (workflow/lib/engine/relay.mjs).
+  say: e(["state", "gh-write"], SUPERVISOR),
   admit: read,
-  decide: e(["state"], OVERSEER, { list: read, show: read, recommend: e(["state"], OVERSEER) }),
-  engine: e(["read"], ALL, { tick: e(["state", "gh-read"], OVERSEER), ack: e(["state"], OVERSEER), cancel: admin, retry: admin, handoff: admin, permission: admin }),
+  decide: e(["state"], SUPERVISOR, { list: read, show: read, recommend: e(["state"], SUPERVISOR) }),
+  engine: e(["read"], ALL, { tick: e(["state", "gh-read"], SUPERVISOR), ack: e(["state"], SUPERVISOR), cancel: admin, retry: admin, handoff: admin, permission: admin }),
   // The engine merges; by hand only the maintainer (Tier 0 denies it to every agent).
   merge: e(["gh-read", "gh-write"], NONE),
-  "pr-label": e(["gh-write"], [...WRITERS, "overseer"]),
-  "issue-state": e(["gh-write"], [...WRITERS, "overseer"]),
+  "pr-label": e(["gh-write"], [...WRITERS, "supervisor"]),
+  "issue-state": e(["gh-write"], [...WRITERS, "supervisor"]),
   // Screenshots to the pr-assets branch (the design draft's Before/After images); no shell script of the agent's own.
   "pr-assets": e(["push"], ["implementer"]),
   // The maintainer sets up the repository webhook as themselves: it needs hook admin rights the bot App has none of.
   webhook: e(["gh-write"], NONE, { secret: read, status: e(["gh-read"], NONE) }),
-  verdict: e(["gh-write"], OVERSEER),
+  verdict: e(["gh-write"], SUPERVISOR),
   // Maintainers wait on CI by hand; in-flow agents read `gh pr checks` instead and never run this.
   ci: e(["read", "gh-read"], NONE),
-  audit: e(["gh-write"], OVERSEER),
+  audit: e(["gh-write"], SUPERVISOR),
   // Workers never post their own report: the engine collects and publishes it. `report` alone is the scheduled notice.
   report: e(["state", "gh-read"], NONE, { parse: read, template: read }),
   quota: e(["read"], ALL, { set: admin }),

@@ -46,11 +46,11 @@ export const POLICIES = {
   implement: ["read", "test", "write", "git", "push", "gh-read", "gh-write"],
   // The apm-setup agent: the implementer's writes without test (only the implementer runs the checks).
   setup: ["read", "write", "git", "push", "gh-read", "gh-write"],
-  overseer: ["read", "gh-read", "gh-write", "state"],
+  supervisor: ["read", "gh-read", "gh-write", "state"],
 };
 
 // Every role an agent can have, and its policy.
-export const ROLE_POLICY = { planner: "read", reviewer: "review", verifier: "review", implementer: "implement", setup: "setup", overseer: "overseer" };
+export const ROLE_POLICY = { planner: "read", reviewer: "review", verifier: "review", implementer: "implement", setup: "setup", supervisor: "supervisor" };
 export const POLICY_ROLES = Object.keys(ROLE_POLICY);
 
 // Capabilities a broker denies outright when the role's policy lacks them ("clearly forbidden": a verifier editing

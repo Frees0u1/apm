@@ -48,7 +48,7 @@ test("checks: configured checks are the implementer's test rules on every provid
   const rules = (role, provider) => compile(config, role, provider, { ...vars, test: "go test ./..." }).settings.permissions.allow;
   for (const p of ["claude", "codebuddy"]) {
     assert.ok(rules("implementer", p).includes("Bash(go vet ./...:*)"), p);
-    for (const role of ["verifier", "reviewer", "planner", "setup", "overseer"]) assert.ok(!rules(role, p).includes("Bash(go vet ./...:*)"), `${p} ${role}`);
+    for (const role of ["verifier", "reviewer", "planner", "setup", "supervisor"]) assert.ok(!rules(role, p).includes("Bash(go vet ./...:*)"), `${p} ${role}`);
   }
   const agy = agyKitSpec(config).groups.test.allow;
   const re = new RegExp(`^(?:${agy.find((r) => r.includes("go vet")).slice("command(regex:".length, -1)})$`);
@@ -94,7 +94,7 @@ test("checks: the main branch's allow and deny lists hold for this repository's 
   }
   // The roles the golden file knows are unchanged; setup and overseer are new for agy.
   assert.deepEqual(Object.fromEntries(Object.entries(kit.roles).filter(([r]) => r in golden.agy.roles)), golden.agy.roles);
-  assert.deepEqual(Object.keys(kit.roles).filter((r) => !(r in golden.agy.roles)).sort(), ["overseer", "setup"]);
+  assert.deepEqual(Object.keys(kit.roles).filter((r) => !(r in golden.agy.roles)).sort(), ["setup", "supervisor"]);
 });
 
 test("checks: Go and Java repositories compile every role on every provider, with no npm in the policies a role gets", () => {

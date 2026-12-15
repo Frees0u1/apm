@@ -15,6 +15,7 @@ import { pause as pauseCmd, resume as resumeCmd } from "../workflow/lib/config/c
 import { handOffRun, handoffTargets, requeueStoppedRuns } from "../workflow/lib/engine/control.mjs";
 import { archiveAgents } from "../workflow/lib/engine/merge.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
+import { setMode } from "../workflow/lib/supervisor-mode.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import * as signals from "../workflow/lib/engine/signals.mjs";
 import { stateOf } from "../workflow/lib/engine/state/index.mjs";
@@ -1399,8 +1400,8 @@ test("a lost verifier stalls at once with what it left behind; the overseer may 
   const [d] = decisions.openDecisions(dir);
   assert.match(d.question, /^PR #55 stalled: the verifier run .* \(attempt 1\) was lost .*; it ran \d+ s/);
   assert.throws(() => decisions.decide(dir, d.id, "retry", { by: "overseer:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
-  engine.config = { ...engine.config, supervisor: { mode: "autopilot" } };
-  decisions.decide(dir, d.id, "hold", { by: "overseer:1", fromAgent: true });
+  setMode(dir, "autopilot");
+  decisions.decide(dir, d.id, "hold", { by: "supervisor:1", fromAgent: true });
   advance(30_000);
   await tick(engine);
   assert.equal(decisions.readDecision(dir, d.id).answer.applied.what, "hold");

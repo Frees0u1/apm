@@ -201,7 +201,7 @@ export const agentWho = (a: Pick<CardAgent, "name" | "provider" | "role">, ref: 
 export function agentLabel(a: CardAgent, ref: string, pressable: boolean): string {
   const state = a.status === "idle" ? "" : `, ${STATE_WORD[a.status]}`;
   // An agent without a conversation opens the overseer's, and the label says so.
-  if (pressable) return a.open === "overseer" ? `Open the overseer's conversation for ${agentWho(a, ref)}${state}` : `Open ${agentWho(a, ref)}${state}`;
+  if (pressable) return a.open === "overseer" ? `Open the supervisor's conversation for ${agentWho(a, ref)}${state}` : `Open ${agentWho(a, ref)}${state}`;
   return `${agentWho(a, ref)}${state}${a.open ? "" : ", no Paseo conversation"}`;
 }
 export const rowLabel = (list: CardAgent[], ref: string) =>
@@ -213,7 +213,7 @@ export type ProfileAction = { kind: "open"; label: string; note: string | null }
 export function profileAction(a: Pick<CardAgent, "open">, pressable: boolean): ProfileAction {
   if (a.open && pressable) {
     return a.open === "overseer"
-      ? { kind: "open", label: "Open overseer conversation", note: "This agent's own conversation is gone, so the button opens the overseer's, which answers the engine's decisions." }
+      ? { kind: "open", label: "Open supervisor conversation", note: "This agent's own conversation is gone, so the button opens the supervisor's, which answers the engine's decisions." }
       : { kind: "open", label: "Open conversation", note: null };
   }
   return { kind: "none", note: a.open ? "Paseo navigation is not available here." : "No Paseo conversation: the agent is archived or gone, or was never a Paseo agent." };

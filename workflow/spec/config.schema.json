@@ -841,7 +841,7 @@
       },
       "x-apm-scope": "policy"
     },
-    "overseer": {
+    "supervisor": {
       "type": "object",
       "properties": {
         "provider": {
@@ -858,32 +858,10 @@
             "xhigh",
             "max"
           ]
-        },
-        "mode": {
-          "enum": [
-            "on",
-            "recommend",
-            "off"
-          ],
-          "description": "retired, use supervisor.mode: on is autopilot, recommend is copilot, off is idle; read only when supervisor.mode is not set"
         }
       },
-      "x-apm-scope": "policy"
-    },
-    "supervisor": {
-      "type": "object",
-      "properties": {
-        "mode": {
-          "enum": [
-            "idle",
-            "copilot",
-            "autopilot"
-          ],
-          "description": "the supervisor's starting mode (the maintainer's runtime switch, `apm-flow supervisor mode` or the board, wins at once). idle: no agent is started or briefed and no event reaches one; copilot: it only recommends, on decision cards in the report language; autopilot: it acts unattended, approves qualified PRs and pauses itself when quota runs out",
-          "default": "copilot"
-        }
-      },
-      "x-apm-scope": "policy"
+      "x-apm-scope": "policy",
+      "description": "the supervisor agent's provider, model and reasoning effort; the live mode (idle, copilot, autopilot) lives in runtime state (supervisor-mode.json)"
     },
     "permissions": {
       "type": "object",
@@ -920,7 +898,7 @@
               "verifier",
               "reviewer",
               "planner",
-              "overseer"
+              "supervisor"
             ]
           },
           "description": "ordered rules per role, first match wins; a later layer's rules come first and the kit's defaults last (workflow/spec/permissions.md)",
@@ -988,7 +966,7 @@
               "review",
               "implement",
               "setup",
-              "overseer"
+              "supervisor"
             ]
           },
           "description": "replace a role policy's capability list (workflow/spec/permissions.md)",

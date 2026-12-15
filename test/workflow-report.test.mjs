@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { decide } from "../workflow/hooks/overseer-guard.mjs";
+import { decide } from "../workflow/hooks/supervisor-guard.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { hasGuard, withGuard, withoutGuard } from "../workflow/lib/hooks.mjs";
 import { completeReport, isReportComment, extractReport, formatLine, HEAD_PLACEHOLDER, latestReport, needsHead, NEXTS, reportComment, reportSchema, reportTemplate, ROUTES, routeOf, routingTable, validateReport } from "../workflow/lib/report.mjs";
@@ -150,9 +150,9 @@ test("report comment: marker first, message after", () => {
 });
 
 test("overseer guard: denies edits, diffs and transcripts only for the overseer's own calls", () => {
-  const env = { APM_ROLE: "overseer" };
+  const env = { APM_ROLE: "supervisor" };
   const call = (tool_name, tool_input, extra = {}) => decide({ tool_name, tool_input, ...extra }, env);
-  assert.match(call("Edit", { file_path: "src/a.js" }), /orchestrate only/);
+  assert.match(call("Edit", { file_path: "src/a.js" }), /supervise only/);
   assert.match(call("Bash", { command: "gh pr diff 34" }), /verifier/);
   assert.match(call("Bash", { command: "git -C .worktrees/issue-12 diff main" }), /verifier/);
   assert.match(call("Bash", { command: "git show HEAD" }), /verifier/);
@@ -170,12 +170,12 @@ test("overseer guard: denies edits, diffs and transcripts only for the overseer'
 test("overseer guard: settings merge keeps other hooks and is idempotent", () => {
   const other = { matcher: "Bash", hooks: [{ type: "command", command: "my-hook" }] };
   const start = { model: "x", hooks: { PreToolUse: [other], Stop: [] } };
-  const once = withGuard(start, "node guard/overseer-guard.mjs");
-  assert.deepEqual(withGuard(once, "node guard/overseer-guard.mjs"), once);
+  const once = withGuard(start, "node guard/supervisor-guard.mjs");
+  assert.deepEqual(withGuard(once, "node guard/supervisor-guard.mjs"), once);
   assert.ok(hasGuard(once));
   assert.equal(once.hooks.PreToolUse.length, 2);
   assert.deepEqual(withoutGuard(once), start);
-  assert.deepEqual(withoutGuard(withGuard({}, "node overseer-guard.mjs")), {});
+  assert.deepEqual(withoutGuard(withGuard({}, "node supervisor-guard.mjs")), {});
 });
 
 test("config: report.language", () => {
@@ -230,7 +230,7 @@ test("blocker (d): the newest report wins across the issue and its PR", () => {
 });
 
 test("guard: diffs through git global options and log -p are denied too", () => {
-  const env = { APM_ROLE: "overseer" };
+  const env = { APM_ROLE: "supervisor" };
   for (const command of ["git --no-pager diff", "git -C x --no-pager show HEAD", "git log -p -3", "git log --patch main..x"]) assert.ok(decide({ tool_name: "Bash", tool_input: { command } }, env), command);
   for (const command of ["git log --oneline -5", "git status", "git push"]) assert.equal(decide({ tool_name: "Bash", tool_input: { command } }, env), null, command);
 });

@@ -50,7 +50,7 @@ test("authorize: without a session only a maintainer's gh login counts", () => {
 });
 
 test("authorize: an agent session without a Paseo id never gets the maintainer's gh login", () => {
-  for (const env of [{ CLAUDECODE: "1" }, { CODEX_THREAD_ID: "t" }, { APM_ROLE: "overseer" }, { APM_IDENTITY: "app" }]) {
+  for (const env of [{ CLAUDECODE: "1" }, { CODEX_THREAD_ID: "t" }, { APM_ROLE: "supervisor" }, { APM_IDENTITY: "app" }]) {
     assert.equal(authorize({ env, claim, ghLogin: "alice", maintainers: ["alice"] }).ok, false, JSON.stringify(env));
   }
   assert.equal(authorize({ env: { CLAUDECODE: "1", APM_IDENTITY: "human" }, claim, ghLogin: "alice", maintainers: ["alice"] }).ok, true, "a person's terminal that says so");
@@ -182,5 +182,5 @@ test("sayCommand: a failed record comment does not undo the relay", async (t) =>
 });
 
 test("manifest: only the overseer role may run say", () => {
-  assert.deepEqual(MANIFEST.say.roles, ["overseer"]);
+  assert.deepEqual(MANIFEST.say.roles, ["supervisor"]);
 });

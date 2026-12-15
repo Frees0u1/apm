@@ -137,7 +137,7 @@ test("permissions: an answer that lands between the broker's read and its write 
 test("panel: header facts, decisions, runtime with recently expired entries, capacity and runs", (t) => {
   const { dir, store, config, start, tick } = setup(t);
   writeJson(path.join(dir, "engine.json"), { v: 1, host: "mira", lastTick: new Date(T0).toISOString(), durationMs: 900, error: null, intervalSeconds: 30 });
-  writeJson(path.join(dir, "overseer.json"), { id: "abc", host: "mira", since: new Date(T0).toISOString(), seen: new Date(T0).toISOString(), paseoAgentId: "agent-o" });
+  writeJson(path.join(dir, "supervisor-session.json"), { id: "abc", host: "mira", since: new Date(T0).toISOString(), seen: new Date(T0).toISOString(), paseoAgentId: "agent-o" });
   writeJson(path.join(dir, "preflight.json"), { at: new Date(T0).toISOString(), results: [{ id: "hooks.paths", ok: false, level: "error", detail: "missing hook", fix: "apm-flow hooks install" }, { id: "engine", ok: true }] });
   fs.mkdirSync(store.profilesDir, { recursive: true });
   fs.writeFileSync(store.profileFile("fast"), "dispatch:\n  maxImplementers: 2\n");
@@ -193,11 +193,11 @@ test("panel: a provider over its quota gate reports what admission sees, from Pa
   assert.equal(panelState({ config, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy").status.detail, "guard off");
 });
 
-test("panel: without a fresh claim, the overseer is the agent the engine created (overseer.json agent)", (t) => {
+test("panel: without a fresh claim, the overseer is the agent the engine created (supervisor-session.json agent)", (t) => {
   const { dir, store, config } = setup(t);
-  writeJson(path.join(dir, "overseer.json"), { id: "abc", host: "mira", since: new Date(T0 - 3 * 3600_000).toISOString(), seen: new Date(T0 - 2 * 3600_000).toISOString(), paseoAgentId: "old-session", agent: { kind: "paseo", agentId: "engine-o", at: new Date(T0).toISOString() } });
+  writeJson(path.join(dir, "supervisor-session.json"), { id: "abc", host: "mira", since: new Date(T0 - 3 * 3600_000).toISOString(), seen: new Date(T0 - 2 * 3600_000).toISOString(), paseoAgentId: "old-session", agent: { kind: "paseo", agentId: "engine-o", at: new Date(T0).toISOString() } });
   assert.deepEqual(((o) => [o.agentId, o.online])(panelState({ config, dir, store, now: T0 }).overseer), ["engine-o", true]);
-  writeJson(path.join(dir, "overseer.json"), { id: "abc", host: "mira", since: new Date(T0).toISOString(), seen: new Date(T0 - 2 * 3600_000).toISOString() });
+  writeJson(path.join(dir, "supervisor-session.json"), { id: "abc", host: "mira", since: new Date(T0).toISOString(), seen: new Date(T0 - 2 * 3600_000).toISOString() });
   assert.deepEqual(((o) => [o.agentId, o.online])(panelState({ config, dir, store, now: T0 }).overseer), [null, false]);
 });
 

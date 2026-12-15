@@ -184,6 +184,18 @@ test("apm server: setSupervisorMode writes the runtime switch via CLI with --by 
   assert.equal(r.ok, true);
   assert.deepEqual(f.calls, [{ checkout: "/src/widgets", args: ["supervisor", "mode", "idle", "--by", "alice"] }]);
   assert.equal(f.nudges(), 1);
+  // Status feed must forward supervisorMode and overseerMode in status.panel so the UI switch reflects live state.
+  const apm = createApm({
+    ...f.deps,
+    cli: async () => JSON.stringify({ ...panel(), overseerMode: "off", supervisorMode: "idle" }),
+  });
+  const got = await apm.read("acme/widgets", true);
+  assert.equal(got.panel?.supervisorMode, "idle");
+  const pushed: unknown[] = [];
+  const ac = new AbortController();
+  void apm.watch("acme/widgets", "status", (v) => { pushed.push(v); ac.abort(); }, ac.signal);
+  await new Promise((res) => setTimeout(res, 20));
+  assert.equal((pushed[0] as EngineStatus)?.panel?.supervisorMode, "idle");
 });
 
 const status = (p: Partial<Panel> = {}): EngineStatus =>

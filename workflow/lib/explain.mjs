@@ -52,10 +52,10 @@ export function replayRequests(dir, { since = null } = {}) {
   const out = [];
   let skipped = 0;
   for (const ev of readEvents(dir, { kind: "permission", since })) {
-    const key = `${ev.run ?? "overseer"}:${ev.request}`;
+    const key = `${ev.run ?? "supervisor"}:${ev.request}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const who = ev.run ? roles.get(ev.run) : { role: ev.role ?? "overseer", provider: ev.provider ?? null };
+    const who = ev.run ? roles.get(ev.run) : { role: ev.role ?? "supervisor", provider: ev.provider ?? null };
     if (!who || !ev.subject) { skipped++; continue; }
     const m = /^(Read|Edit|Write) (.+)$/.exec(ev.subject);
     const request = m ? { id: key, name: "execute", kind: "tool", input: {}, detail: { type: m[1] === "Read" ? "read" : "edit", filePath: m[2] } } : /^[^:]+: /.test(ev.subject) && ev.rule === "unknown" ? null : { id: key, name: "Bash", kind: "tool", input: { command: ev.subject } };

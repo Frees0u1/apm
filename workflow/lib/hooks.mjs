@@ -5,9 +5,9 @@ import path from "node:path";
 import { KIT_ROOT } from "./config.mjs";
 import { resolveProvider } from "./providers.mjs";
 
-export const GUARD = path.join(KIT_ROOT, "hooks", "overseer-guard.mjs");
+export const GUARD = path.join(KIT_ROOT, "hooks", "supervisor-guard.mjs");
 const MATCHER = "Edit|Write|MultiEdit|NotebookEdit|Bash|Read|Grep|Glob";
-const ours = (h) => (h.hooks || []).some((x) => String(x.command || "").includes("overseer-guard.mjs"));
+const ours = (h) => (h.hooks || []).some((x) => String(x.command || "").includes("supervisor-guard.mjs") || String(x.command || "").includes("overseer-guard.mjs"));
 
 export function withGuard(settings, command = `node "${GUARD}"`) {
   const pre = (settings.hooks?.PreToolUse || []).filter((h) => !ours(h));
@@ -39,5 +39,5 @@ export function hooks(action, config, provider, scope, root) {
   const current = read(file);
   if (action === "status") return `${hasGuard(current) ? "installed" : "not installed"} in ${file}`;
   write(file, action === "install" ? withGuard(current) : withoutGuard(current));
-  return `${action === "install" ? "installed in" : "removed from"} ${file}. It applies to sessions started with APM_ROLE=overseer.`;
+  return `${action === "install" ? "installed in" : "removed from"} ${file}. It applies to sessions started with APM_ROLE=supervisor.`;
 }

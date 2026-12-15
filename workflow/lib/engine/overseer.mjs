@@ -37,7 +37,7 @@ import { ACTIVE_STATES, listRuns } from "./runs.mjs";
 import { enqueue, permissionKey } from "./signals.mjs";
 
 
-export const overseerLabels = (repo) => ({ "apm.repo": repo, "apm.role": "overseer" });
+export const overseerLabels = (repo) => ({ "apm.repo": repo, "apm.role": "supervisor" });
 const usable = (a) => a && !a.archived && a.status !== "closed";
 const busy = (a) => a.activeTurn || ["running", "initializing"].includes(a.status) || a.pendingPermissions > 0;
 
@@ -47,7 +47,7 @@ const busy = (a) => a.activeTurn || ["running", "initializing"].includes(a.statu
 export const OVERSEER_CHECK_MS = 30 * 60_000;
 
 export function overseerCandidates(config) {
-  return [...new Set([config.overseer?.provider, ...roleProviders(config, "planner"), ...profileProviders(config)].filter(Boolean))];
+  return [...new Set([config.supervisor?.provider, ...roleProviders(config, "planner"), ...profileProviders(config)].filter(Boolean))];
 }
 
 // Provider availability for the overseer: skips provider-specific pauses (including engine quota pauses) and providers
@@ -74,21 +74,21 @@ function defaultPoolModel(config, provider) {
 // provider's model and effort are dropped so Paseo uses the fallback provider's default (or the pool's own planner
 // model for pooled targets like `agy:claude-gpt`, so Paseo does not fall back to another pool's default model).
 export function overseerChoice(config, { available } = {}) {
-  const primary = config.overseer?.provider || roleProviders(config, "planner")[0];
+  const primary = config.supervisor?.provider || roleProviders(config, "planner")[0];
   const provider = (available ? overseerCandidates(config).find((t) => available(t)) : null) || primary;
   const switched = provider !== primary;
-  const model = switched ? defaultPoolModel(config, provider) : (config.overseer?.model || defaultPoolModel(config, provider));
-  const effort = switched ? "" : (config.overseer?.effort || "");
-  const caps = rolePolicy(config, "overseer").caps;
+  const model = switched ? defaultPoolModel(config, provider) : (config.supervisor?.model || defaultPoolModel(config, provider));
+  const effort = switched ? "" : (config.supervisor?.effort || "");
+  const caps = rolePolicy(config, "supervisor").caps;
   return { provider, model, effort, switched, paseo: toPaseo(provider, model, effort), mode: modeFor(caps) };
 }
 
-// The choice for a replacement overseer: the provider its predecessor ran on while the profile still lists it (the
-// overseer keeps its model), else the profile's.
+// The choice for a replacement supervisor: the provider its predecessor ran on while the profile still lists it (the
+// supervisor keeps its model), else the profile's.
 export function pinnedChoice(config, provider) {
   const primary = overseerChoice(config);
   if (!provider || provider === primary.provider || !overseerCandidates(config).includes(provider)) return primary;
-  const caps = rolePolicy(config, "overseer").caps;
+  const caps = rolePolicy(config, "supervisor").caps;
   const model = defaultPoolModel(config, provider);
   return { provider, model, effort: "", switched: true, paseo: toPaseo(provider, model, ""), mode: modeFor(caps) };
 }
@@ -183,9 +183,10 @@ export async function findOverseer(engine, backend, now) {
 // their chat. The decisions are kept in overseer.json (`permissions`: { agentId, seen }) so a request is decided once.
 // Returns how many requests are still pending.
 export async function brokerOverseer(engine, found, backend) {
+  if (supervisorModeOf(engine.config, engine.dir) === "idle") return 0;
   const requests = (found.view.requests || []).filter((q) => q?.id);
   const listed = Array.isArray(found.view.requests);
-  if (found.view.labels?.["apm.role"] !== "overseer" || (!requests.length && !listed)) return found.view.pendingPermissions ?? 0;
+  if (found.view.labels?.["apm.role"] !== "supervisor" || (!requests.length && !listed)) return found.view.pendingPermissions ?? 0;
   const now = engine.now();
   const agentId = found.handle.agentId;
   const lock = readOverseer(engine.dir);
@@ -197,20 +198,28 @@ export async function brokerOverseer(engine, found, backend) {
   for (const id of gone) delete seen[id];
   // The provider the agent runs on (after a fallback it is not the configured one); unknown reads its requests by every adapter's tool names.
   const running = lock?.agent?.agentId === agentId ? lock.agent.provider ?? null : null;
-  const provider = running || engine.config.overseer?.provider || overseerChoice(engine.config).provider;
+  const provider = running || engine.config.supervisor?.provider || overseerChoice(engine.config).provider;
   const grants = engine.store ? engine.store.grants() : [];
   const asks = {};
   let left = 0;
+  const supMode = supervisorModeOf(engine.config, engine.dir);
+  const basePolicy = rolePolicy(engine.config, "supervisor");
+  const effectivePolicy = supMode === "copilot" ? { ...basePolicy, caps: basePolicy.caps.filter((c) => c === "read" || c === "gh-read") } : basePolicy;
+  const isCopilotAllowed = (req) => {
+    const cmd = String(req?.input?.command ?? req?.command ?? "").trim();
+    return /^apm-flow(?:\.mjs)?\s+(?:decide\s+recommend|supervisor\s+say)\b/.test(cmd);
+  };
   for (const q of requests) {
     // A request left pending is decided again on every pass: a grant added since, or a newer rule, may settle it.
     if (seen[q.id] && seen[q.id] !== "pending") continue;
     const again = seen[q.id] === "pending";
-    const d = decide({ run: { role: "overseer", provider: running }, policy: rolePolicy(engine.config, "overseer"), grants, request: q, ctx: { ...brokerContext(engine.config, { role: "overseer", provider, cwd: null, state: engine.dir }), unattended: unattendedFor(engine, { role: "overseer", run: null }) } });
-    if (!again || d.response) engineState(engine).events.append({ kind: "permission", run: null, role: "overseer", provider, agentId, request: q.id, decision: d.decision, rule: d.rule, subject: d.subject, ...(again ? { again: true } : {}) }, now);
+    const policy = supMode === "copilot" && isCopilotAllowed(q) ? basePolicy : effectivePolicy;
+    const d = decide({ run: { role: "supervisor", provider: running }, policy, grants, request: q, ctx: { ...brokerContext(engine.config, { role: "supervisor", provider, cwd: null, state: engine.dir }), unattended: unattendedFor(engine, { role: "supervisor", run: null }) } });
+    if (!again || d.response) engineState(engine).events.append({ kind: "permission", run: null, role: "supervisor", provider, agentId, request: q.id, decision: d.decision, rule: d.rule, subject: d.subject, ...(again ? { again: true } : {}) }, now);
     if (again && !d.response) {
       left++;
       // Dedupe keeps an existing signal; one the expiry dropped meanwhile comes back.
-      enqueue(engineState(engine), { key: permissionKey("overseer", q.id), kind: "permission", text: `the overseer asks to run \`${d.subject}\` (${d.rule}); approve once or always`, ref: null }, now);
+      enqueue(engineState(engine), { key: permissionKey("supervisor", q.id), kind: "permission", text: `the supervisor asks to run \`${d.subject}\` (${d.rule}); approve once or always`, ref: null }, now);
       continue;
     }
     if (d.response) {
@@ -224,7 +233,7 @@ export async function brokerOverseer(engine, found, backend) {
       seen[q.id] = "pending";
       left++;
       asks[q.id] = { subject: d.subject, rule: d.rule, pattern: patternFor(q, running), at: new Date(now).toISOString() };
-      enqueue(engineState(engine), { key: permissionKey("overseer", q.id), kind: "permission", text: `the overseer asks to run \`${d.subject}\` (${d.rule}); approve once or always`, ref: null }, now);
+      enqueue(engineState(engine), { key: permissionKey("supervisor", q.id), kind: "permission", text: `the supervisor asks to run \`${d.subject}\` (${d.rule}); approve once or always`, ref: null }, now);
     }
   }
   const kept = lock?.permissions?.agentId === agentId ? { ...lock.permissions.asks } : {};
@@ -240,16 +249,16 @@ export async function answerOverseerPermission(engine, requestId, answer, { by, 
   if (!["deny", "once", "always"].includes(answer)) throw new Error("answer is one of deny, once, always");
   const lock = readOverseer(engine.dir);
   const perms = lock?.permissions;
-  if (perms?.seen?.[requestId] !== "pending") throw Object.assign(new Error(`the overseer has no pending request ${requestId}`), { code: "NOT_PENDING" });
+  if (perms?.seen?.[requestId] !== "pending") throw Object.assign(new Error(`the supervisor has no pending request ${requestId}`), { code: "NOT_PENDING" });
   const ask = perms.asks?.[requestId] ?? null;
   const response = answer === "deny" ? { behavior: "deny", message: `The maintainer (${by}) denied this. Say so instead of working around it.` } : { behavior: "allow" };
   await backend.respondToPermission({ kind: backend.kind, agentId: perms.agentId }, requestId, response);
-  const grant = answer === "always" && engine.store ? engine.store.addGrant({ role: "overseer", pattern: ask?.pattern || requestId, by, reason: "always allowed from the overseer's request" }) : null;
+  const grant = answer === "always" && engine.store ? engine.store.addGrant({ role: "supervisor", pattern: ask?.pattern || requestId, by, reason: "always allowed from the supervisor's request" }) : null;
   editOverseer(engine.dir, (cur) => {
     const { [requestId]: _gone, ...asks } = cur.permissions?.asks || {};
     return { ...cur, permissions: { ...cur.permissions, seen: { ...cur.permissions.seen, [requestId]: answer === "deny" ? "deny" : "approve" }, asks } };
   }, engine.now());
-  engineState(engine).events.append({ kind: "permission.answer", run: null, role: "overseer", request: requestId, answer, by, subject: ask?.subject ?? null, ...(grant ? { grant: grant.id } : {}) }, engine.now());
+  engineState(engine).events.append({ kind: "permission.answer", run: null, role: "supervisor", request: requestId, answer, by, subject: ask?.subject ?? null, ...(grant ? { grant: grant.id } : {}) }, engine.now());
   return { request: requestId, answer, grant };
 }
 
@@ -267,7 +276,7 @@ async function switchOff(engine, backend, lock, now) {
   }
   // previousAgent is the archived agent: its id keeps a later replacement's idempotency key unique and its conversation can be forked.
   if (editOverseer(engine.dir, (cur) => ({ ...(cur || {}), agent: null, previousAgent: agent, briefIntent: null }), now)?.ok === false) return { off: true, waiting: agent.agentId };
-  engineState(engine).events.append({ kind: "overseer.off", agentId: agent.agentId }, now);
+  engineState(engine).events.append({ kind: "supervisor.off", agentId: agent.agentId }, now);
   return { off: true, archived: agent.agentId };
 }
 
@@ -386,9 +395,9 @@ export async function briefOverseer(engine, { snap = null, panel = null, enqueue
     // with the root before the agent starts, so its first turn already carries the overseer's deny list.
     const preConfine = (targetDir) => {
       if (!targetDir) return null;
-      const confined = confineWorktree(engine.config, { role: "overseer", provider: parseTarget(choice.provider).provider }, targetDir);
-      if (confined?.problems?.length) throw new Error(`overseer worktree confinement failed: ${confined.problems.join("; ")}`);
-      if (confined) engineState(engine).events.append({ kind: "overseer.confine", file: confined.file, problems: confined.problems }, now);
+      const confined = confineWorktree(engine.config, { role: "supervisor", provider: parseTarget(choice.provider).provider }, targetDir);
+      if (confined?.problems?.length) throw new Error(`supervisor worktree confinement failed: ${confined.problems.join("; ")}`);
+      if (confined) engineState(engine).events.append({ kind: "supervisor.confine", file: confined.file, problems: confined.problems }, now);
       return confined?.launch ?? null;
     };
     const handle = await backend.create({
@@ -397,8 +406,8 @@ export async function briefOverseer(engine, { snap = null, panel = null, enqueue
       ...(attachments ? { attachments } : {}),
       outputSchema: null,
       provider: choice.paseo.provider, model: choice.paseo.model, thinking: choice.paseo.thinking, mode: choice.mode,
-      labels: overseerLabels(engine.repo), metadata: { "apm.role": "overseer" },
-      idempotencyKey: `apm-overseer:${engine.repo}:after:${previous}`,
+      labels: overseerLabels(engine.repo), metadata: { "apm.role": "supervisor" },
+      idempotencyKey: `apm-supervisor:${engine.repo}:after:${previous}`,
       preConfine,
     });
     agentId = handle.agentId;
@@ -407,7 +416,7 @@ export async function briefOverseer(engine, { snap = null, panel = null, enqueue
     if (previous !== "none") {
       const fromProvider = prior.provider ?? null;
       handoff = { from: previous, fromProvider, toProvider: choice.provider, hasContext: Boolean(attachments) };
-      engineState(engine).events.append({ kind: "overseer.handoff", fromAgentId: previous, toAgentId: agentId, fromProvider, toProvider: choice.provider, hasContext: Boolean(attachments), reason: "original gone" }, now);
+      engineState(engine).events.append({ kind: "supervisor.handoff", fromAgentId: previous, toAgentId: agentId, fromProvider, toProvider: choice.provider, hasContext: Boolean(attachments), reason: "original gone" }, now);
     }
   }
   const briefed = markBriefed(engineState(engine), pending.map((d) => d.id), agentId, now);

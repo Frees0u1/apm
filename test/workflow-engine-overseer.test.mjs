@@ -51,9 +51,9 @@ function setup(t, { quota = {}, issues = [] } = {}) {
   return { dir, mem, engine, store, advance: (ms) => (clock += ms), now: () => clock };
 }
 
-const overseers = (mem) => mem.list({ labels: { "apm.role": "overseer" } });
+const overseers = (mem) => mem.list({ labels: { "apm.role": "supervisor" } });
 
-test("overseer: created without an approval when a decision is open, then briefs open decisions once while idle", async (t) => {
+test("supervisor: created without an approval when a decision is open, then briefs open decisions once while idle", async (t) => {
   const { dir, mem, engine, store } = setup(t);
   assert.equal(await briefOverseer(engine), null, "nothing to send");
   store.addRuntime({ kind: "rule", text: "Never land on Fridays", by: "alice" });
@@ -62,7 +62,7 @@ test("overseer: created without an approval when a decision is open, then briefs
   assert.equal(first.created, true);
   assert.deepEqual(first.briefed, [d1.id]);
   const [agent] = overseers(mem);
-  assert.deepEqual(agent.labels, { "apm.repo": "acme/widgets", "apm.role": "overseer" });
+  assert.deepEqual(agent.labels, { "apm.repo": "acme/widgets", "apm.role": "supervisor" });
   const spec = mem.agents.get(agent.handle.agentId).spec;
   assert.equal(spec.provider, overseerChoice(engine.config).paseo.provider);
   assert.equal(spec.cwd, dir);
@@ -87,7 +87,7 @@ test("overseer: created without an approval when a decision is open, then briefs
   assert.equal(overseers(mem).length, 1, "one overseer agent per repository");
 });
 
-test("overseer: creating the overseer confines the repo root before its first turn", async (t) => {
+test("supervisor: creating the overseer confines the repo root before its first turn", async (t) => {
   const { dir, engine } = setup(t);
   execFileSync("git", ["init", "-q"], { cwd: dir });
   ask(dir, "run:r1:lost");
@@ -96,14 +96,14 @@ test("overseer: creating the overseer confines the repo root before its first tu
   const file = path.join(dir, ".claude", "settings.local.json");
   assert.ok(fs.existsSync(file), "the overseer confinement settings were written into the repo root");
   const written = JSON.parse(fs.readFileSync(file, "utf8"));
-  const expected = compile(engine.config, "overseer", "claude", placeholderValues(engine.config, dir));
+  const expected = compile(engine.config, "supervisor", "claude", placeholderValues(engine.config, dir));
   // Only the deny rules every role shares: the root's settings reach every worker's worktree, and a deny beats an allow.
   assert.ok(written.permissions.deny.includes("Bash(gh pr merge:*)") && written.permissions.deny.includes("Bash(git push --mirror:*)"));
   for (const rule of ["Bash(git push:*)", "Edit", "Write"]) assert.ok(expected.settings.permissions.deny.includes(rule) && !written.permissions.deny.includes(rule), `${rule} stays out of the root`);
   assert.ok(written.permissions.deny.every((rule) => expected.settings.permissions.deny.includes(rule)));
 });
 
-test("overseer: a claiming session's own agent gets the brief; a gone engine agent is replaced", async (t) => {
+test("supervisor: a claiming session's own agent gets the brief; a gone engine agent is replaced", async (t) => {
   const { dir, mem, engine, advance, now } = setup(t);
   const session = mem.create({ labels: { "apm.repo": "acme/widgets" }, prompt: "a maintainer's chat" });
   mem.agents.get(session.agentId).status = "idle";
@@ -136,7 +136,7 @@ test("overseer: a claiming session's own agent gets the brief; a gone engine age
   assert.match(overseerBrief({ repo: "acme/widgets", decisions: decisions.openDecisions(dir) }), /No standing rules/);
 });
 
-test("overseer: the engine's overseer agent's requests are brokered under the overseer policy; a maintainer's session is not", async (t) => {
+test("supervisor: the engine's overseer agent's requests are brokered under the overseer policy; a maintainer's session is not", async (t) => {
   const { dir, mem, engine } = setup(t);
   ask(dir, "run:r1:lost");
   const { agentId } = await briefOverseer(engine);
@@ -167,7 +167,7 @@ test("overseer: the engine's overseer agent's requests are brokered under the ov
   assert.equal(mem.sent.filter((x) => x.permission === "m1").length, 0);
 });
 
-test("overseer: the tick briefs every open decision, a maintainer-only one too (for a recommendation)", async (t) => {
+test("supervisor: the tick briefs every open decision, a maintainer-only one too (for a recommendation)", async (t) => {
   const { dir, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
   await tick(engine);
   const handoff = decisions.requestDecision(dir, {
@@ -333,7 +333,7 @@ test("quota: weekly 99% is advisory, while an exhausted weekly window stops disp
   assert.deepEqual(d.options.map((o) => o.id), ["pause", "continue"]);
   assert.deepEqual(weeklyQuotaAsks(engine, weekly(99), T0), []);
   // `pause` writes a maintainer's pause until the weekly reset; an agent's answer is refused.
-  applyDecision(engine, { ...d, answer: { option: "pause", by: "overseer", fromAgent: true } }, { authorized: false, now: T0 });
+  applyDecision(engine, { ...d, answer: { option: "pause", by: "supervisor", fromAgent: true } }, { authorized: false, now: T0 });
   assert.equal(store.runtime({ kind: "pause" }).length, 0);
   applyDecision(engine, { ...d, answer: { option: "pause", by: "maint" } }, { authorized: true, now: T0 });
   const [pause] = store.runtime({ kind: "pause" });
@@ -342,7 +342,7 @@ test("quota: weekly 99% is advisory, while an exhausted weekly window stops disp
   assert.equal(pause.by, "maint");
 });
 
-test("overseer: waits out quota and transient status errors, then replaces only a closed agent", async (t) => {
+test("supervisor: waits out quota and transient status errors, then replaces only a closed agent", async (t) => {
   const { dir, mem, engine, store } = setup(t, { quota: { enabled: true, pausePercent: 90 } });
   engine.config.dispatch = { ...engine.config.dispatch, provider: "claude", providers: ["claude", "codex"] };
   const d1 = ask(dir, "run:r1:lost");
@@ -375,7 +375,7 @@ test("overseer: waits out quota and transient status errors, then replaces only 
   assert.equal(replacement.handoff.hasContext, true);
 });
 
-test("overseer: a maintainer's own claiming session is never replaced on provider pause", async (t) => {
+test("supervisor: a maintainer's own claiming session is never replaced on provider pause", async (t) => {
   const { dir, mem, engine, store, now } = setup(t);
   engine.config.dispatch = { ...engine.config.dispatch, provider: "claude", providers: ["claude", "codex"] };
   const session = mem.create({ labels: { "apm.repo": "acme/widgets" }, prompt: "maintainer chat" });
@@ -388,7 +388,7 @@ test("overseer: a maintainer's own claiming session is never replaced on provide
   assert.equal(overseers(mem).length, 0);
 });
 
-test("overseer: brief includes engine draining/off notice and forbids self-resume (#199)", async () => {
+test("supervisor: brief includes engine draining/off notice and forbids self-resume (#199)", async () => {
   const { overseerBrief } = await import("../workflow/lib/engine/overseer.mjs");
   const draining = overseerBrief({ repo: "acme/widgets", pause: { id: "p1", at: "2026-12-06T12:00:00Z", by: "alice", reason: "release", drain: true }, liveRuns: 2 });
   assert.match(draining, /Engine state: draining \(2 runs left, by alice: release\)\. Never resume the engine yourself/);
@@ -423,28 +423,28 @@ test("quota: a suspended run on the pool vetoes a manual pause auto-lift", async
   assert.equal(store.runtime({ kind: "pause" })[0].id, second.entry.id);
 });
 
-test("overseer: a busy overseer lock defers creating the overseer instead of creating twice", async (t) => {
+test("supervisor: a busy overseer lock defers creating the overseer instead of creating twice", async (t) => {
   const { dir, mem, engine } = setup(t);
   ask(dir, "run:r1:lost");
   // Another writer holds the overseer lock: no agent is created.
-  fs.writeFileSync(path.join(dir, "overseer.claiming"), `${T0} ${process.pid} test`);
+  fs.writeFileSync(path.join(dir, "supervisor.claiming"), `${T0} ${process.pid} test`);
   assert.deepEqual(await briefOverseer(engine), { waiting: null });
   assert.equal(overseers(mem).length, 0, "no overseer created while the lock was busy");
   // Once the lock is free, exactly one overseer is created.
-  fs.rmSync(path.join(dir, "overseer.claiming"));
+  fs.rmSync(path.join(dir, "supervisor.claiming"));
   const created = await briefOverseer(engine);
   assert.equal(created.created, true);
   assert.equal(overseers(mem).length, 1);
 });
 
-test("overseer: an unattended-allow entry for the role settles its pending requests, within the usual limits (#575)", async (t) => {
+test("supervisor: an unattended-allow entry for the role settles its pending requests, within the usual limits (#575)", async (t) => {
   const { dir, engine, store } = setup(t);
   claimOverseer(dir, { now: T0, paseoAgentId: "ag1" });
   let n = 0;
   const run = async (name, input) => {
     const answers = [];
     const backend = { respondToPermission: async (h, id, response) => answers.push(response.behavior) };
-    const left = await brokerOverseer(engine, { handle: { agentId: "ag1" }, view: { labels: { "apm.role": "overseer" }, requests: [{ id: `q${n++}`, name, kind: "tool", input }] } }, backend);
+    const left = await brokerOverseer(engine, { handle: { agentId: "ag1" }, view: { labels: { "apm.role": "supervisor" }, requests: [{ id: `q${n++}`, name, kind: "tool", input }] } }, backend);
     return { left, answers };
   };
   const unknown = ["Bash", { command: "cat $F" }]; // a plain read that waits: its path is a variable
@@ -452,8 +452,8 @@ test("overseer: an unattended-allow entry for the role settles its pending reque
   unattendedAllow(store, { role: "planner", for: "1h", reason: "test", by: "alice" });
   assert.equal((await run(...unknown)).left, 1);
   // AC-3: the entry for role overseer is accepted and listed.
-  const e = unattendedAllow(store, { role: "overseer", for: "1h", reason: "test", by: "alice" });
-  assert.match(e.out, /overseer/);
+  const e = unattendedAllow(store, { role: "supervisor", for: "1h", reason: "test", by: "alice" });
+  assert.match(e.out, /supervisor/);
   // AC-1: it settles what would wait.
   assert.deepEqual((await run(...unknown)).answers, ["allow"]);
   // AC-2: an edit outside the state directory is not settled by it.
@@ -462,14 +462,14 @@ test("overseer: an unattended-allow entry for the role settles its pending reque
   for (const command of ["make build", "touch x", "cat $F > out.txt", "cat /etc/hosts", "cat ~/.npmrc", "grep -r token ~", "D=/etc/master.passwd; cat $D", "D=/etc/master.passwd cat $D"])assert.notDeepEqual((await run("Bash", { command })).answers, ["allow"], command);
 });
 
-test("overseer: a pending request the agent no longer lists is dropped, and a pending one's expired signal is queued again (#637)", async (t) => {
+test("supervisor: a pending request the agent no longer lists is dropped, and a pending one's expired signal is queued again (#637)", async (t) => {
   const { dir, engine } = setup(t);
   claimOverseer(dir, { now: T0, paseoAgentId: "ag1" });
   const backend = { respondToPermission: async () => {} };
-  const view = (requests) => ({ handle: { agentId: "ag1" }, view: { labels: { "apm.role": "overseer" }, requests } });
+  const view = (requests) => ({ handle: { agentId: "ag1" }, view: { labels: { "apm.role": "supervisor" }, requests } });
   const q = { id: "q1", name: "Bash", kind: "tool", input: { command: "cat $F" } };
   assert.equal(await brokerOverseer(engine, view([q]), backend), 1);
-  const key = permissionKey("overseer", "q1");
+  const key = permissionKey("supervisor", "q1");
   assert.ok(allSignals(dir).some((s) => s.key === key));
   fs.rmSync(path.join(dir, "signals"), { recursive: true, force: true });
   assert.equal(await brokerOverseer(engine, view([q]), backend), 1);
@@ -480,15 +480,15 @@ test("overseer: a pending request the agent no longer lists is dropped, and a pe
   assert.deepEqual(readOverseer(dir).permissions.asks, {});
 });
 
-test("overseer: its requests are read by the provider it runs on after a fallback, not the configured one", async (t) => {
+test("supervisor: its requests are read by the provider it runs on after a fallback, not the configured one", async (t) => {
   const { dir, engine } = setup(t);
-  engine.config.overseer = { provider: "codex" };
+  engine.config.supervisor = { provider: "codex" };
   claimOverseer(dir, { now: T0, paseoAgentId: "ag1" });
   editOverseer(dir, (cur) => ({ ...cur, agent: { kind: "memory", agentId: "ag1", provider: "claude" } }), T0);
   const answers = [];
   const backend = { respondToPermission: async (h, id, response) => answers.push([id, response.behavior]) };
   const request = { id: "q1", name: "Read", kind: "tool", input: { file_path: path.join(dir, "README.md") } };
-  const left = await brokerOverseer(engine, { handle: { agentId: "ag1" }, view: { labels: { "apm.role": "overseer" }, requests: [request] } }, backend);
+  const left = await brokerOverseer(engine, { handle: { agentId: "ag1" }, view: { labels: { "apm.role": "supervisor" }, requests: [request] } }, backend);
   assert.equal(left, 0);
   assert.deepEqual(answers, [["q1", "allow"]]);
 });
@@ -510,7 +510,7 @@ test("quotaRejection: parses resetsAtMs and ISO resets-at timestamp from 429 err
   assert.equal(byText.resetsAt, new Date(resetMs).toISOString());
 });
 
-test("overseer: preserves quota failure count across retries until a non-quota turn succeeds", async (t) => {
+test("supervisor: preserves quota failure count across retries until a non-quota turn succeeds", async (t) => {
   const { dir, mem, engine } = setup(t);
   ask(dir, "run:r1:lost");
   let now = T0;
@@ -550,7 +550,7 @@ test("overseer: preserves quota failure count across retries until a non-quota t
   assert.equal(readOverseer(dir).quota, null);
 });
 
-test("overseer: hard off does not wake the overseer or poll GitHub", async (t) => {
+test("supervisor: hard off does not wake the overseer or poll GitHub", async (t) => {
   const { dir, mem, engine, store } = setup(t);
   ask(dir, "run:r1:lost");
   store.addRuntime({ kind: "pause", hard: true, drain: false, by: "alice", reason: "stop now" });

@@ -140,7 +140,7 @@ test("cli: decide recommend stores the overseer's recommendation; a newer decisi
   assert.match(r.stdout, /^d-1: recommended hold; answer it with apm-flow decide/);
   assert.equal(run("decide", "recommend", "d-1", "hold").status, 2, "a recommendation needs --why");
   assert.equal(run("decide", "recommend", "d-1", "nope", "--why", "x").status, 2);
-  assert.match(run("decide", "list").stdout, /The overseer recommends hold: CI is down today\./);
+  assert.match(run("decide", "list").stdout, /The supervisor recommends hold: CI is down today\./);
   assert.equal(decisions.readDecision(dir, "d-1").status, "open", "a recommendation answers nothing");
   stalled(dir, "stall:b", "PR #7 stalled again.");
   const all = run("decide", "list", "--all").stdout;
@@ -166,7 +166,7 @@ test("cli: decide from an agent session (PASEO_AGENT_ID) cannot answer a maintai
   assert.equal(rec.status, 0, rec.stderr);
   assert.match(rec.stdout, /the maintainer confirms it/);
   assert.equal(decisions.readDecision(dir, decision.id).recommendation.by, "supervisor:paseo-ag");
-  assert.match(run("decide", "list").stdout, /Decision d-1 \(implementer-handoff, #7\): .*The overseer recommends model-1: codex is gone for good\. Maintainer only/);
+  assert.match(run("decide", "list").stdout, /Decision d-1 \(implementer-handoff, #7\): .*The supervisor recommends model-1: codex is gone for good\. Maintainer only/);
 });
 
 test("cli: an agent session recommends an ask but cannot answer it (#573)", (t) => {

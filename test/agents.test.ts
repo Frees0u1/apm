@@ -108,7 +108,7 @@ test("card: Paseo snapshots win, labelled agents join, rings first, overseer as 
   assert.equal(lone[0].open, null);
   assert.equal(agentLabel(lone[0], "#28", false), `${lone[0].name}, codex verifier for #28, running, no Paseo conversation`);
   assert.equal(agentLabel(list[1], "#28", true), `Open ${list[1].name}, claude implementer for #28, running`);
-  assert.equal(agentLabel(list[2], "#28", true), `Open the overseer's conversation for ${list[2].name}, codex verifier for #28, running`);
+  assert.equal(agentLabel(list[2], "#28", true), `Open the supervisor's conversation for ${list[2].name}, codex verifier for #28, running`);
   assert.equal(rowLabel(list.slice(0, 1), "#28"), `Agents on #28: ${list[0].name} planner needs input. Open`);
 });
 
@@ -266,7 +266,7 @@ test("issue cards: lookup by #<issue>, Working shows active and past, other colu
 test("profileAction: own conversation, the overseer's, or nothing", () => {
   assert.deepEqual(profileAction({ open: "self" }, true), { kind: "open", label: "Open conversation", note: null });
   const sub = profileAction({ open: "overseer" }, true);
-  assert.equal(sub.kind === "open" && sub.label, "Open overseer conversation");
+  assert.equal(sub.kind === "open" && sub.label, "Open supervisor conversation");
   assert.equal(profileAction({ open: null }, false).kind, "none");
   assert.match(profileAction({ open: null }, false).note ?? "", /archived or gone/);
   assert.equal(profileAction({ open: "self" }, false).kind, "none");

@@ -126,9 +126,9 @@ export function claudeRuns(entries, base, prices = {}, since = 0) {
     runs.push(cur);
   };
   const seen = new Map(); // message id -> [run, usage]: one message spans several entries with the same usage
-  const overseer = base.role === "overseer";
+  const supervisor = base.role === "supervisor" || base.role === "overseer";
   for (const e of entries) {
-    const text = overseer ? "" : promptText(e);
+    const text = supervisor ? "" : promptText(e);
     const c = text ? classify(text) : null;
     if (!cur) open(c ? { ...c, issue: c.issue ?? base.issue, pr: c.pr ?? base.pr } : base);
     // A new role or phase starts a new run; a passing mention of another issue does not.
@@ -255,7 +255,7 @@ export function readClaude(root, worktreeDir, { since = 0, prices = {}, projects
         const t = jsonl(file);
         // The overseer is a long session in the primary checkout: one run for all of it, whatever it was asked.
         const isOverseer = t.lines.some((l) => /apm-flow (?:supervisor|overseer) claim|apm-(?:supervisor|overseer)/.test(l) && ranOverseer(parse(l) || {}));
-        const base = { id: session, role: isOverseer ? "overseer" : "other", issue: dirIssue, pr: null, label: isOverseer ? "overseer session" : "" };
+        const base = { id: session, role: isOverseer ? "supervisor" : "other", issue: dirIssue, pr: null, label: isOverseer ? "supervisor session" : "" };
         runs.push(...claudeRuns(t.entries(), base, prices, since));
       }
       const subDir = path.join(dir, session, "subagents");

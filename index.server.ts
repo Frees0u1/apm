@@ -212,7 +212,7 @@ export default function contribute(server: PluginServerContext) {
   // A permission request is answered by the fast-path broker (local state only, ~50 ms), not by the next tick.
   const stopPermission = server.addHook("agent.permission.before", async ({ agent }) => {
     const repo = runRepo(agent);
-    if (repo && (isRun(agent) || agent.metadata?.["apm.role"] === "overseer")) engines.brokerNow(repo);
+    if (repo && (isRun(agent) || agent.metadata?.["apm.role"] === "supervisor")) engines.brokerNow(repo);
   });
   server.handle(submitRequest, ({ repo, cwd, text, requestId, images }, { paseo }) => intake.submit(paseo, { repo, cwd, text, requestId, images }));
   server.handle(confirmRequest, ({ requestId }, { paseo }) => intake.confirm(paseo, requestId));

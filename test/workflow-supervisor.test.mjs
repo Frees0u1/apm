@@ -23,6 +23,9 @@ import {
 } from "../workflow/lib/engine/supervisor.mjs";
 import { runSupervisorCli } from "../workflow/lib/supervisor-cli.mjs";
 import { readMode, setMode, supervisorModeOf } from "../workflow/lib/supervisor-mode.mjs";
+import { readOverseer } from "../workflow/lib/overseer.mjs";
+import { ConfigStore } from "../workflow/lib/config/store.mjs";
+import { upgradeProfiles } from "../workflow/lib/config/upgrade.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { createRun } from "../workflow/lib/engine/runs.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
@@ -31,21 +34,17 @@ const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.y
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
 const T0 = Date.parse("2026-12-15T10:00:00Z");
 
-test("supervisor-mode: runtime switch wins over config, takes effect immediately, and rejects invalid modes", (t) => {
+test("supervisor-mode: runtime switch is the single source of truth, takes effect immediately, and rejects invalid modes", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-sup-mode-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   assert.equal(supervisorModeOf(base, dir), "copilot");
-  assert.equal(supervisorModeOf({ ...base, overseer: { mode: "on" } }, dir), "autopilot");
-  assert.equal(supervisorModeOf({ ...base, overseer: { mode: "off" } }, dir), "idle");
-  assert.equal(supervisorModeOf({ ...base, supervisor: { mode: "autopilot" }, overseer: { mode: "off" } }, dir), "autopilot");
-
   assert.throws(() => setMode(dir, "turbo"), /idle, copilot, autopilot/);
 
   const rec = setMode(dir, "idle", { by: "alice", now: T0 });
   assert.equal(rec.mode, "idle");
   assert.equal(readMode(dir).by, "alice");
-  assert.equal(supervisorModeOf({ ...base, supervisor: { mode: "autopilot" } }, dir), "idle", "runtime switch beats config");
+  assert.equal(supervisorModeOf(base, dir), "idle");
 
   setMode(dir, "autopilot", { by: "alice", now: T0 + 1000 });
   assert.equal(supervisorModeOf(base, dir), "autopilot");
@@ -54,8 +53,46 @@ test("supervisor-mode: runtime switch wins over config, takes effect immediately
   setMode(dir, "copilot", { by: "alice", now: T0 + 2000 });
   assert.equal(decisions.overseerModeOf(base, dir), "recommend");
 
-  for (const mode of ["idle", "copilot", "autopilot"]) assert.deepEqual(validateValue({ supervisor: { mode } }).errors, []);
-  assert.equal(validateValue({ supervisor: { mode: "bogus" } }).errors.length, 1);
+  assert.deepEqual(validateValue({ supervisor: { provider: "claude", model: "sonnet", effort: "medium" } }).errors, []);
+  assert.equal(validateValue({ supervisor: { mode: "idle" } }).warnings.length, 1, "mode is runtime-only, not profile config");
+});
+
+test("supervisor migration: upgradeProfiles migrates overseer config/mode/rules/grants and overseer.json migrates to supervisor-session.json", (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-sup-mig-"));
+  const stateDir = path.join(home, "state");
+  fs.mkdirSync(stateDir, { recursive: true });
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+
+  const store = new ConfigStore({ root: home, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: stateDir } });
+  fs.mkdirSync(path.dirname(store.profileFile("default")), { recursive: true });
+  fs.writeFileSync(store.profileFile("default"), [
+    "overseer:",
+    "  provider: claude",
+    "  model: sonnet",
+    "  mode: on",
+    "permissions:",
+    "  rules:",
+    "    overseer:",
+    "      - match: 'Bash(gh status)'",
+    "        decision: allow",
+  ].join("\n") + "\n");
+  fs.writeFileSync(store.permissionsFile, "grants:\n  - id: g-1\n    role: overseer\n    pattern: 'Bash(echo:*)'\n    by: alice\n    at: '2026-12-15T00:00:00Z'\n");
+  store.use("default", { by: "alice" });
+
+  const upgraded = upgradeProfiles(store, T0, { stateDir });
+  assert.equal(upgraded.length, 2);
+  assert.equal(readMode(stateDir)?.mode, "autopilot", "legacy overseer.mode=on migrated to runtime supervisor-mode.json");
+  const profileText = fs.readFileSync(store.profileFile("default"), "utf8");
+  assert.ok(!profileText.includes("overseer:"), "overseer block removed");
+  assert.ok(profileText.includes("supervisor:"), "migrated to supervisor block");
+  assert.ok(!profileText.includes("mode: on"), "mode removed from profile");
+  assert.ok(fs.readFileSync(store.permissionsFile, "utf8").includes("role: supervisor"), "grant role migrated");
+
+  // Legacy overseer.json migrates automatically to supervisor-session.json on first read.
+  fs.writeFileSync(path.join(stateDir, "overseer.json"), JSON.stringify({ id: "old1", host: "h", since: "2026-12-15T00:00:00Z", seen: "2026-12-15T00:00:00Z" }));
+  assert.equal(readOverseer(stateDir)?.id, "old1");
+  assert.ok(fs.existsSync(path.join(stateDir, "supervisor-session.json")));
+  assert.ok(!fs.existsSync(path.join(stateDir, "overseer.json")));
 });
 
 test("supervisor live switch: idle stops all events and archives agent; copilot advises in report.language; autopilot delivers events", async (t) => {
@@ -73,7 +110,7 @@ test("supervisor live switch: idle stops all events and archives agent; copilot 
   // Idle: 0 cost, no agent created, nothing briefed.
   setMode(dir, "idle", { by: "alice", now: T0 });
   assert.deepEqual(await briefSupervisor(engine), { off: true });
-  assert.equal(mem.list({ labels: { "apm.role": "overseer" } }).length, 0);
+  assert.equal(mem.list({ labels: { "apm.role": "supervisor" } }).length, 0);
 
   // Switch live to copilot: wakes agent with report.language (zh-CN) and refuses agent decide.
   setMode(dir, "copilot", { by: "alice", now: T0 + 1000 });
@@ -208,12 +245,13 @@ test("supervisor review regressions: CLI refuses agent mode escalation, status r
   assert.match(failed, /agent session cannot change supervisor mode/);
   assert.equal(readMode(dir), null);
 
-  // 2. `supervisor status` reads configured mode when no runtime switch exists.
+  // 2. `supervisor status` reads live runtime mode (default copilot, then autopilot after setMode).
+  setMode(dir, "autopilot", { by: "alice", now: T0 });
   out.length = 0;
   runSupervisorCli({
     sub: "status", rest: [], root: dir, dir, paseoAgentId: null,
     flag: () => false, option: (_k, d) => d, fail: (m) => { throw new Error(m); },
-    ctx: () => ({ config: { ...base, supervisor: { mode: "autopilot" } } }),
+    ctx: () => ({ config: base }),
     print: (s) => out.push(s), errPrint: () => {},
   });
   assert.match(out[0], /mode: autopilot/);
@@ -241,4 +279,36 @@ test("supervisor review regressions: CLI refuses agent mode escalation, status r
   });
   const built = buildSupervisorPanel(engine, { issues: [], prs: [] }, now);
   assert.ok(built.permissions.some((p) => p.request === "perm-bound-1" && p.ref?.issue === 42 && p.ref?.pr === 99));
+
+  // 5. copilot -> autopilot transition does NOT swallow an active quota pause.
+  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), "apm-sup-qswitch-"));
+  t.after(() => fs.rmSync(dir2, { recursive: true, force: true }));
+  const eng2 = { dir: dir2, config: { ...base, root: dir2 }, repo: "acme/widgets", now: () => now };
+  evaluateSupervisor(eng2, { panel: qPanel, snap: { issues: [], prs: [] }, mode: "copilot", now });
+  const afterSwitch = evaluateSupervisor(eng2, { panel: qPanel, snap: { issues: [], prs: [] }, mode: "autopilot", now: now + 1000 });
+  assert.equal(afterSwitch.fresh.filter((x) => x.kind === "quota").length, 1, "switching copilot -> autopilot emits quota pause");
+
+  // 6. reverified marker survives while verifier is queued/running (only cleared when PR leaves or head changes).
+  const head = "551807ead57cfd97206e24e630bec1818c44b158";
+  const oldRun = { v: 2, run: "7685ab37bf02", ref: { issue: 1, pr: 8 }, times: { admitted: new Date(now - 7000).toISOString() }, role: "verifier", state: "recorded", targetHead: "a".repeat(40), result: { status: "pass", head } };
+  createRun(filesState(dir2), oldRun, now);
+  const snap8 = { prs: [{ number: 8, complete: true, headRefOid: head, baseRefName: "main", isCrossRepository: false, checkState: "SUCCESS", mergeable: "MERGEABLE", reviewDecision: "REVIEW_REQUIRED" }], issues: [{ number: 1, labels: [] }] };
+  const panel8 = { providers: [{ name: "p1", status: { available: true } }], paused: [], permissions: [], decisions: [], stalls: [], queued: [], runs: [oldRun], mergeQueue: { holds: [{ issue: 1, pr: 8, head, stage: "awaiting-approval" }] }, toApprove: [{ pr: 8, head: head.slice(0, 7) }] };
+  const qJobs = [];
+  assert.deepEqual(evaluateSupervisor(eng2, { panel: panel8, snap: snap8, mode: "autopilot", now, enqueueJob: (j) => qJobs.push(j) }).queuedReverify, [8]);
+  // Tick 2: verifier is now queued, so `out` has no review event for PR 8 -> marker MUST survive!
+  evaluateSupervisor(eng2, { panel: { ...panel8, queued: [{ pr: 8, role: "verifier" }] }, snap: snap8, mode: "autopilot", now: now + 1000 });
+  // Tick 3: queued verifier dropped; PR 8 re-enters `out` -> MUST NOT re-queue a second time!
+  assert.deepEqual(evaluateSupervisor(eng2, { panel: panel8, snap: snap8, mode: "autopilot", now: now + 2000, enqueueJob: (j) => qJobs.push(j) }).queuedReverify, []);
+  assert.equal(qJobs.length, 1);
+
+  // 7. 10m undelivered alert does NOT suppress the 2nd delivery attempt for a permission event.
+  const permEv = [{ key: "k-p", kind: "permission", msg: "permission", fact: { run: "r1", request: "p1", issue: 1 } }];
+  const r0 = reconcileSupervisorEvents(permEv, {}, now);
+  const rBusy = reconcileSupervisorEvents(permEv, r0.items, now + 610_000);
+  assert.equal(rBusy.alerts.length, 1);
+  rBusy.items["k-p"].undeliveredAlerted = true;
+  markEventsDelivered(rBusy.items, permEv, now + 620_000);
+  const rRetry = reconcileSupervisorEvents(permEv, rBusy.items, now + 720_000);
+  assert.equal(rRetry.due.length, 1, "2nd delivery attempt still fires after earlier busy alert");
 });

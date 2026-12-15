@@ -92,9 +92,9 @@ export function describeDecision(d) {
   ].join("; ")}.`;
   const failure = f.failure ? ` What failed: ${failureText(f.failure)}.` : "";
   const options = d.options.map((o) => `${o.id} (${o.label}${o.maintainerOnly && !d.maintainerOnly ? ", maintainer only" : ""}): ${o.effect}`).join(" | ");
-  const rec = d.recommendation ? ` The overseer recommends ${d.recommendation.option}: ${d.recommendation.why}.` : "";
-  const who = d.maintainerOnly ? " Maintainer only; the overseer may recommend with `apm-flow decide recommend " + d.id + " <option> --why <text>`."
-    : d.options.some((o) => o.maintainerOnly) ? " Options marked maintainer only are the maintainer's; the overseer may recommend one with `apm-flow decide recommend " + d.id + " <option> --why <text>`." : "";
+  const rec = d.recommendation ? ` The supervisor recommends ${d.recommendation.option}: ${d.recommendation.why}.` : "";
+  const who = d.maintainerOnly ? " Maintainer only; the supervisor may recommend with `apm-flow decide recommend " + d.id + " <option> --why <text>`."
+    : d.options.some((o) => o.maintainerOnly) ? " Options marked maintainer only are the maintainer's; the supervisor may recommend one with `apm-flow decide recommend " + d.id + " <option> --why <text>`." : "";
   return `Decision ${d.id} (${d.kind}, ${where(d.ref)}): ${d.question}${facts}${failure} Options: ${options}.${rec}${who} Answer with \`apm-flow decide ${d.id} <${d.options.map((o) => o.id).join("|")}> [--note ...]\`.`;
 }
 
@@ -154,7 +154,7 @@ export function decide(st, id, option, { note = null, by = null, fromAgent = fal
 // Stores the overseer's recommendation on an open decision (any kind; a later one replaces it). It answers nothing:
 // a maintainer-only decision still waits for the maintainer, who can confirm it with one click.
 export function recommend(st, id, option, { why, by = null, overseerMode = "on", now = Date.now() } = {}) {
-  if (overseerMode === "off") throw err("the overseer is off (overseer.mode): it recommends nothing", "OVERSEER_OFF");
+  if (overseerMode === "off") throw err("the supervisor is idle: it recommends nothing", "OVERSEER_OFF");
   if (!String(why || "").trim()) throw err("a recommendation needs --why", "NO_WHY");
   const state = stateOf(st);
   return state.lock("decisions", () => {

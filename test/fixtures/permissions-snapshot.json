@@ -560,10 +560,10 @@
         }
       }
     },
-    "claude/overseer": {
+    "claude/supervisor": {
       "provider": "claude",
-      "role": "overseer",
-      "policy": "overseer",
+      "role": "supervisor",
+      "policy": "supervisor",
       "caps": [
         "read",
         "gh-read",
@@ -802,10 +802,10 @@
       },
       "rules": "# Written by APM for this run's role; the engine rewrites it before every turn. Do not edit.\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--mirror\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--all\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"gh\",\"pr\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"node\",\"bin/apm-flow.mjs\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"use\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"drain\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"new\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"set\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"unset\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"edit\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"save\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"rules\",\"done\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"prune\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"extend\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"allow\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"init\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"grant\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"revoke\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"run\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"memory\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"memory\",\"collect\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"tick\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"ack\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"cancel\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"retry\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"handoff\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"permission\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"quota\",\"set\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"review\",\"plan\"], decision=\"forbidden\")\n"
     },
-    "codex/overseer": {
+    "codex/supervisor": {
       "provider": "codex",
-      "role": "overseer",
-      "policy": "overseer",
+      "role": "supervisor",
+      "policy": "supervisor",
       "caps": [
         "read",
         "gh-read",
@@ -824,7 +824,7 @@
           "network_access": true
         }
       },
-      "rules": "# Written by APM for this run's role; the engine rewrites it before every turn. Do not edit.\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--mirror\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--all\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"gh\",\"pr\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"node\",\"bin/apm-flow.mjs\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"use\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"drain\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"new\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"set\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"unset\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"edit\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"save\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"allow\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"init\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"grant\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"revoke\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"run\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"work\",\"resume\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"work\",\"close\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"overseer\",\"mode\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"supervisor\",\"mode\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"cancel\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"retry\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"handoff\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"permission\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"quota\",\"set\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"review\",\"plan\"], decision=\"forbidden\")\n"
+      "rules": "# Written by APM for this run's role; the engine rewrites it before every turn. Do not edit.\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"main\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"HEAD:master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"+master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"origin\",\"--delete\",\"master\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--mirror\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\",\"--all\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"gh\",\"pr\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"node\",\"bin/apm-flow.mjs\",\"merge\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"git\",\"push\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"use\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"drain\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"new\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"set\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"unset\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"edit\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"profile\",\"save\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"add\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"override\",\"rm\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"runtime\",\"allow\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"init\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"grant\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"revoke\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"permissions\",\"run\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"work\",\"resume\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"work\",\"close\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"supervisor\",\"mode\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"cancel\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"retry\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"handoff\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"engine\",\"permission\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"quota\",\"set\"], decision=\"forbidden\")\nprefix_rule(pattern=[\"apm-flow\",\"review\",\"plan\"], decision=\"forbidden\")\n"
     },
     "agy/planner": {
       "provider": "agy",
@@ -1096,10 +1096,10 @@
         }
       }
     },
-    "agy/overseer": {
+    "agy/supervisor": {
       "provider": "agy",
-      "role": "overseer",
-      "policy": "overseer",
+      "role": "supervisor",
+      "policy": "supervisor",
       "caps": [
         "read",
         "gh-read",
@@ -1703,10 +1703,10 @@
         }
       }
     },
-    "codebuddy/overseer": {
+    "codebuddy/supervisor": {
       "provider": "codebuddy",
-      "role": "overseer",
-      "policy": "overseer",
+      "role": "supervisor",
+      "policy": "supervisor",
       "caps": [
         "read",
         "gh-read",
@@ -1886,10 +1886,10 @@
         "no compiler for provider \"opencode\" (compiled: claude, codex, agy, codebuddy, muse)"
       ]
     },
-    "opencode/overseer": {
+    "opencode/supervisor": {
       "provider": "opencode",
-      "role": "overseer",
-      "policy": "overseer",
+      "role": "supervisor",
+      "policy": "supervisor",
       "caps": [
         "read",
         "gh-read",
@@ -1988,10 +1988,10 @@
         "enabled"
       ]
     },
-    "muse/overseer": {
+    "muse/supervisor": {
       "provider": "muse",
-      "role": "overseer",
-      "policy": "overseer",
+      "role": "supervisor",
+      "policy": "supervisor",
       "caps": [
         "read",
         "gh-read",
@@ -2164,8 +2164,8 @@
           "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(PendingPick|Backlog)(['\",].*| .*)?)"
         ]
       },
-      "apm-overseer": {
-        "description": "apm-flow commands the overseer may run (command manifest); no role merges",
+      "apm-supervisor": {
+        "description": "apm-flow commands the supervisor may run (command manifest); no role merges",
         "allow": [],
         "deny": [
           "command(gh pr merge)",
@@ -2208,11 +2208,11 @@
         "gh-write",
         "apm-setup"
       ],
-      "overseer": [
+      "supervisor": [
         "read",
         "gh-read",
         "gh-write",
-        "apm-overseer"
+        "apm-supervisor"
       ]
     }
   },

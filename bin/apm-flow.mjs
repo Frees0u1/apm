@@ -164,9 +164,6 @@ const FLAGS = {
   "work resume": { "--by": true },
   "hold ls": { "--json": false },
   "hold list": { "--json": false },
-  overseer: { "--force": false, "--id": true },
-  "overseer say": { "--now": true, "--stuck": true, "--needs": true },
-  "overseer watch": { "--json": false },
   supervisor: { "--force": false, "--id": true },
   "supervisor say": { "--now": true, "--stuck": true, "--needs": true },
   "supervisor watch": { "--json": false },
@@ -841,7 +838,7 @@ async function main() {
         } catch {
           fail("--input must be JSON");
         }
-        const e = permExplain.explain({ config, grants: store.grants(), role, provider: parseTarget(option("--provider", role === "overseer" ? config.overseer?.provider || overseerChoice(config).provider : config.dispatch.provider)).provider, command, tool, input, cwd: path.resolve(option("--cwd", root)), state: dir });
+        const e = permExplain.explain({ config, grants: store.grants(), role, provider: parseTarget(option("--provider", role === "supervisor" ? config.supervisor?.provider || overseerChoice(config).provider : config.dispatch.provider)).provider, command, tool, input, cwd: path.resolve(option("--cwd", root)), state: dir });
         return console.log(flag("--json") ? JSON.stringify(e, null, 2) : permExplain.formatExplain(e));
       }
       if (["ls", "list", "grant", "revoke"].includes(sub)) {
@@ -1151,8 +1148,7 @@ async function main() {
       return fail("labels sync|check");
     }
 
-    case "supervisor":
-    case "overseer": {
+    case "supervisor": {
       const root = repoRoot();
       const dir = stateDir(primaryRoot(root));
       return runSupervisorCli({ sub, rest, root, dir, paseoAgentId: process.env.PASEO_AGENT_ID || null, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print: console.log, errPrint: console.error });
@@ -1448,12 +1444,12 @@ async function main() {
         const by = byLogin(root);
         const [id, request, answer] = positional(2);
         if (!id || (sub === "permission" && (!request || !answer))) fail(usageLine);
-        if (sub === "permission" && (id === "overseer" || id === "supervisor")) {
+        if (sub === "permission" && id === "supervisor") {
           const paseo = await paseoOrFail();
           try {
             const engine = { dir, config: loadConfig(root), store: configStore(root), now: () => Date.now() };
             const res = await answerOverseerPermission(engine, request, answer, { by, backend: paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) });
-            return console.log(`${res.answer === "deny" ? "denied" : "allowed"} request ${request} of the overseer${res.grant ? `; grant ${res.grant.id} (overseer: ${res.grant.pattern}) applies under every profile` : ""}`);
+            return console.log(`${res.answer === "deny" ? "denied" : "allowed"} request ${request} of the supervisor${res.grant ? `; grant ${res.grant.id} (supervisor: ${res.grant.pattern}) applies under every profile` : ""}`);
           } catch (e) {
             if (e.code === "NOT_PENDING") fail(e.message);
             throw e;

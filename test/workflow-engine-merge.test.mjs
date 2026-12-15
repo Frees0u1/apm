@@ -334,7 +334,7 @@ test("apm-flow merge: the same gate on a live read; not-ready names why", async 
 
 test("Tier 0: no agent role may merge, by gh, the merge API or apm-flow merge", () => {
   const cmd = (line) => ({ kind: "command", cmd: line, words: line.split(" ") });
-  for (const role of ["implementer", "verifier", "planner", "reviewer", "setup", "overseer"]) {
+  for (const role of ["implementer", "verifier", "planner", "reviewer", "setup", "supervisor"]) {
     assert.equal(invariant(cmd(`gh pr merge 30 --squash --match-head-commit ${H}`), role), "merge-engine-only", role);
     assert.equal(invariant(cmd("gh api -X PUT repos/acme/widgets/pulls/30/merge"), role), "merge-engine-only", role);
     assert.equal(invariant(cmd("apm-flow merge 30"), role), "merge-engine-only", role);
@@ -432,7 +432,7 @@ test("signals: the maintainer's feedback after an approval is a revise, not the 
 
 test("Tier 0 in the providers' own rules: every role denies gh pr merge and apm-flow merge; no merge capability", () => {
   for (const provider of ["claude", "codebuddy"]) {
-    for (const role of ["implementer", "verifier", "reviewer", "planner", "setup", "overseer"]) {
+    for (const role of ["implementer", "verifier", "reviewer", "planner", "setup", "supervisor"]) {
       const { settings } = compile(config, role, provider, { worktree: "/w", repo: "/r", state: "/s", skills: "/k" });
       for (const r of ["Bash(gh pr merge:*)", "Bash(apm-flow merge:*)"]) assert.ok(settings.permissions.deny.includes(r), `${provider} ${role} denies ${r}`);
       assert.ok(!settings.permissions.allow.some((r) => /gh pr merge/.test(r)));

@@ -79,7 +79,7 @@ test("runs: the registry belongs to the repository; an overseer claim moves none
   assert.ok(take.ok && take.other.id === first.lock.id);
   assert.equal(take.lock.paseoAgentId, undefined);
   assert.deepEqual(take.lock.agent, { kind: "memory", agentId: "eng-1" });
-  assert.equal(overseer.releaseOverseer(dir, first.lock.id), `the claim belongs to overseer ${take.lock.id}, not ${first.lock.id}`);
+  assert.equal(overseer.releaseOverseer(dir, first.lock.id), `the claim belongs to supervisor ${take.lock.id}, not ${first.lock.id}`);
   assert.equal(overseer.releaseOverseer(dir, take.lock.id), null);
   assert.deepEqual(overseer.readOverseer(dir), { agent: { kind: "memory", agentId: "eng-1" } });
   // Only overseer.json changed: runs, events and every other file are where they were.

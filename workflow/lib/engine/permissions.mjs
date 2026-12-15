@@ -59,8 +59,8 @@ const runWorktrees = (state, root) => [...new Set(listRuns(state).map((r) => r.c
 // `permissions explain` share. The overseer has no worktree; it reads the state directory and the recorded run worktrees.
 // `request` (optional) is the request to be judged: with an `npm run` command the context carries the npm scripts.
 export function brokerContext(config, { role, provider, cwd, state, request = null }) {
-  const overseer = role === "overseer";
-  const ctx = { ...hostContext(config.root), commands: config.commands, checks: config.checks, verification: config.verification, rules: config.permissions?.rules?.[role], state, kit: provider ? kitReadPaths(config, provider) : [], readable: readableDirs(config), repo: config.root, worktree: overseer ? null : cwd, ...(overseer ? { worktrees: runWorktrees(state, config.root) } : {}) };
+  const supervisor = role === "supervisor";
+  const ctx = { ...hostContext(config.root), commands: config.commands, checks: config.checks, verification: config.verification, rules: config.permissions?.rules?.[role], state, kit: provider ? kitReadPaths(config, provider) : [], readable: readableDirs(config), repo: config.root, worktree: supervisor ? null : cwd, ...(supervisor ? { worktrees: runWorktrees(state, config.root) } : {}) };
   return request ? withNpmScripts(ctx, request) : ctx;
 }
 

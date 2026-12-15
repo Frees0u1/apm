@@ -165,19 +165,19 @@ Work
                                             in the report language, and acts on nothing; autopilot: it acts unattended,
                                             approves qualified PRs, pauses itself when quota runs out. overseer is the
                                             old name of every supervisor command
-  overseer start [--force]                  one command to start an overseer session: claim (only overseer.json changes;
-                                            refused while another overseer is online unless --force; the same Paseo
+  supervisor start [--force]                one command to start a supervisor session: claim (only overseer.json changes;
+                                            refused while another supervisor is online unless --force; the same Paseo
                                             session resumes its claim), then print the
                                             effective profile, active rules, open decisions, live runs, preflight and a
                                             one-screen summary from the engine's snapshot
-  overseer checkpoint                       before ending a turn: exit 1 while a decision request is unanswered
-  overseer claim [--id <yours>] [--force] | release <id> | status
-                                            refresh (--id), take or release the claim; status names the holder and the
-                                            overseer agent the engine briefs
-  overseer say --now <text> --stuck <text> --needs <text>
-                                            the overseer's status for the maintainer, in plain words: what runs, what
+  supervisor checkpoint                     before ending a turn: exit 1 while a decision request is unanswered
+  supervisor claim [--id <yours>] [--force] | release <id> | status
+                                            refresh (--id), take or release the claim; status names the holder, mode and
+                                            the supervisor agent the engine briefs
+  supervisor say --now <text> --stuck <text> --needs <text>
+                                            the supervisor's status for the maintainer, in plain words: what runs, what
                                             is stuck and why, what the maintainer needs to do (the board's APM panel)
-  overseer watch [--json]                   what the engine sees now: stalls, slow turns, quota waits, idle work,
+  supervisor watch [--json]                 what the engine sees now: stalls, slow turns, quota waits, idle work,
                                             unanswered decisions, red CI with no turn, no-report rates, merges
   merge <pr> [--paseo] [--json]             merge an approved PR the way the engine does: only when a maintainer
                                             approved its head, no verifier Fail is on it and its checks are green;

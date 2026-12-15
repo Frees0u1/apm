@@ -273,7 +273,7 @@ export function invariant(unit, role, ctx = {}) {
       if (/\bgit\b[^\n]*\bpush\b/.test(t) && (/--mirror|--all\b/.test(t) || new RegExp(`(?:^|[\\s:+'"]|heads/)(?:${def})(?=$|[\\s'")])`).test(t))) return "push-default-branch";
       if (/\bgh\b[^\n]*\bpr\s+merge\b/.test(t) || /pulls\/\d+\/merge\b/.test(t) || /\bapm-flow(?:\.mjs)?\s+merge\b/.test(t)) return "merge-engine-only";
       if (/\bpaseo\s+(?:agent|agents|workspace|workspaces|daemon)\b/.test(t)) return "paseo-control";
-      if (role !== "overseer" && APPROVE_WORK_TEXT.test(t)) return "approve-work-maintainer-only";
+      if (role !== "supervisor" && APPROVE_WORK_TEXT.test(t)) return "approve-work-maintainer-only";
       if (/\bapm-flow(?:\.mjs)?\b[^\n]*\b(?:permissions\s+(?:grant|revoke|run)|runtime\s+allow|engine\s+(?:permission|retry|cancel)|resume\b|override\s+(?!(?:ls|list)\b)\S+)\b/.test(t)) return "privilege-escalation";
       if (/\bapm-flow(?:\.mjs)?\b[^\n]*\bdecide\s+\S+\s+(?:model-\d+|wait)\b/i.test(t)) return "maintainer-only-decision";
       if (/\bgh\s+api\b/.test(t) && (/\s(?:-X|--method)\s*DELETE\b/i.test(t) ||
@@ -307,7 +307,7 @@ export function invariant(unit, role, ctx = {}) {
       // The engine closes a merged PR's issue; a draft becomes ready only by the maintainer.
       if (words[0] === "gh" && words[1] === "issue" && words[2] === "close") return "issue-close-engine-only";
       if (words[0] === "gh" && words[1] === "pr" && words[2] === "ready") return "pr-ready-maintainer-only";
-      if (role !== "overseer" && approvesWork(words)) return "approve-work-maintainer-only";
+      if (role !== "supervisor" && approvesWork(words)) return "approve-work-maintainer-only";
     }
     if (cmdName(unit.words[0]) === "gh" && /(?:^|\s)(?:-[qt]\S*|--jq|--template)\b/.test(text) && /\benv\b|\$ENV|getenv/i.test(text)) return "gh-env-template";
   }
@@ -439,5 +439,5 @@ export const KIT_RULES = {
   reviewer: [...deny(...BAD_FORMS), ...allow(...READ, "git-pin-head"), ...deny("write worktree", "write outside-worktree", "git-worktree", "spawn-agent", "read-outside")],
   // The planner only reads: the engine files a split's children from its plan (publisher.mjs).
   planner: [...deny(...BAD_FORMS), ...allow(...READ), ...deny("gh-write", "write worktree", "write outside-worktree", "spawn-agent", "read-outside")],
-  overseer: [...deny(...BAD_FORMS), ...allow(...READ, "gh-write"), ...deny("write worktree", "write outside-worktree", "spawn-agent")],
+  supervisor: [...deny(...BAD_FORMS), ...allow(...READ, "gh-write"), ...deny("write worktree", "write outside-worktree", "spawn-agent")],
 };

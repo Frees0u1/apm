@@ -109,7 +109,7 @@ export function recoverableStaleTarget(proof, panel, snap) {
     && proof.issue > 0
     && pr?.headRefOid === proof.head
     && pr.complete
-    && pr.baseRefName === "main"
+    && pr.baseRefName === (snap?.defaultBranch || "main")
     && pr.isCrossRepository === false
     && pr.checkState === "SUCCESS"
     && pr.mergeable === "MERGEABLE"
@@ -133,24 +133,32 @@ export function selectSupervisorEvents(panel, snap, prior = {}, now = Date.now()
   const add = (id, msg, kind = "info", fact = null) => out.push({ key: hash(id), msg, kind, ...(fact ? { fact } : {}) });
 
   const providers = panel?.providers ?? [];
-  const quotaProvider = providers.find((x) => x.quota?.windows?.some((w) => w.name === "Session")) ?? providers[0];
-  const available = providers.some((x) => x.status?.available);
-  const sessionWin = quotaProvider?.quota?.windows?.find((x) => x.name === "Session");
-  const pausePct = quotaProvider?.status?.pausePercent ?? 98;
-  const exhausted = quotaProvider?.status?.kind === "threshold" || (sessionWin?.usedPercent ?? 0) >= pausePct;
+  const isProviderExhausted = (x) => {
+    const pausePct = x?.status?.pausePercent ?? 98;
+    return x?.status?.kind === "threshold" || (x?.quota?.windows ?? []).some((w) => (w.usedPercent ?? 0) >= pausePct);
+  };
+  const available = providers.some((x) => x.status?.available && !isProviderExhausted(x));
+  const exhausted = providers.length > 0 && !available && providers.every(isProviderExhausted);
   let quota = prior?.quota ?? { mode: "active", until: 0 };
-  if (exhausted && sessionWin?.resetsAt) {
-    const until = Math.round(Date.parse(sessionWin.resetsAt) / 60_000);
-    if (Number.isFinite(until)) quota = { until, mode: "pause" };
-  } else if (prior?.quota?.mode === "pause" && quotaProvider?.status?.available && typeof sessionWin?.usedPercent === "number" && sessionWin.usedPercent < pausePct) {
-    quota = { until: prior.quota.until, mode: "resume" };
-  }
-  if (mode === "autopilot" && quota.mode !== "active" && (quota.mode !== prior?.quota?.mode || quota.until !== prior?.quota?.until)) {
-    add(`quota:${quota.mode}${quota.until}`, `quota ${quota.mode}`, "quota");
+  if (mode === "autopilot") {
+    if (exhausted) {
+      const resets = providers
+        .flatMap((x) => [x.status?.resetsAt, ...(x.quota?.windows ?? []).map((w) => w.resetsAt)])
+        .map((t) => (t ? Date.parse(t) : NaN))
+        .filter((t) => Number.isFinite(t));
+      const until = resets.length ? Math.round(Math.min(...resets) / 60_000) : 0;
+      quota = { until, mode: "pause" };
+    } else if (prior?.quota?.mode === "pause" && available) {
+      quota = { until: prior.quota.until, mode: "resume" };
+    }
+    if (quota.mode !== "active" && (quota.mode !== prior?.quota?.mode || quota.until !== prior?.quota?.until)) {
+      add(`quota:${quota.mode}${quota.until}`, `quota ${quota.mode}`, "quota");
+    }
   }
 
   const held = new Set((panel?.paused ?? []).map((v) => v.issue).filter(Boolean));
-  const eligible = (r) => !held.has(r?.issue);
+  const heldPrs = new Set((panel?.paused ?? []).map((v) => v.pr).filter(Boolean));
+  const eligible = (r) => !held.has(r?.issue) && !heldPrs.has(r?.pr);
   const activeStates = new Set([...ACTIVE_STATES, "suspended"]);
 
   let idleSince = null;
@@ -200,6 +208,7 @@ export function selectSupervisorEvents(panel, snap, prior = {}, now = Date.now()
   }
 
   if (mode === "autopilot") {
+    const mqByPr = new Map([...(panel?.mergeQueue?.prs ?? []), ...(panel?.mergeQueue?.holds ?? [])].map((e) => [e.pr, e]));
     for (const r of panel?.toApprove ?? []) {
       const pr = snap?.prs?.find((x) => x.number === r.pr);
       if (!pr || !Number.isSafeInteger(r.pr) || !FULL_SHA.test(pr.headRefOid ?? "") || !pr.headRefOid.startsWith(r.head || "!")) continue;
@@ -207,7 +216,8 @@ export function selectSupervisorEvents(panel, snap, prior = {}, now = Date.now()
       const rows = (panel?.runs ?? []).filter((x) => x.ref?.pr === r.pr);
       if ((panel?.queued ?? []).some((x) => x.pr === r.pr) || rows.some((x) => activeStates.has(x.state))) continue;
       const latest = rows.filter((x) => x.role === "verifier").sort((a, b) => Date.parse(b.times?.admitted ?? 0) - Date.parse(a.times?.admitted ?? 0))[0];
-      if (!eligible(latest?.ref)) continue;
+      const issue = latest?.ref?.issue ?? mqByPr.get(r.pr)?.issue ?? null;
+      if (!eligible({ issue, pr: r.pr })) continue;
       add(`review:${r.pr}${pr.headRefOid}:${latest?.run ?? ""}`, `review PR #${r.pr} ${pr.headRefOid}`, "review", { pr: r.pr, head: pr.headRefOid });
     }
   }
@@ -236,9 +246,9 @@ export function reconcileSupervisorEvents(out, prior = {}, now = Date.now(), { n
     if (kind !== "permission" && kind !== "review") continue;
     const item = items[key] = { ...(prior[key] ?? { attempts: 0, first: now }), kind };
     if (notified(event)) item.alerted = true;
-    // An alert about a busy supervisor is not delivery. Keep unsent work eligible.
+    // An alert about a busy supervisor is not delivery. Keep unsent work eligible without suppressing later retries.
     if (!item.attempts) {
-      if (!item.alerted && now - item.first >= UNDELIVERED_ALERT_MS) alerts.push(event);
+      if (!item.alerted && !item.undeliveredAlerted && now - item.first >= UNDELIVERED_ALERT_MS) alerts.push(event);
       due.push(event);
       continue;
     }
@@ -344,7 +354,9 @@ export function evaluateSupervisor(engine, { panel, snap, mode, now = engine.now
   const { quota, out, idleSince } = selectSupervisorEvents(panel, snap, old, now, { mode });
   const visible = new Set(out.map((x) => x.key));
   const seen = (old.seen ?? []).filter((k) => visible.has(k));
-  const { items, due, alerts, retired } = reconcileSupervisorEvents(out, old.items ?? {}, now);
+  const { items, due, alerts, retired } = mode === "autopilot"
+    ? reconcileSupervisorEvents(out, old.items ?? {}, now)
+    : { items: {}, due: [], alerts: [], retired: [] };
   for (const r of retired) st.events.append({ kind: "supervisor.retired", key: r.key, eventKind: r.kind }, now);
 
   const escalated = [];
@@ -353,11 +365,14 @@ export function evaluateSupervisor(engine, { panel, snap, mode, now = engine.now
       const item = items[event.key];
       if (!item || now - (item.lastAlert ?? 0) < ALERT_COOLDOWN_MS) continue;
       item.lastAlert = now;
-      item.alerted = true;
+      const busyWait = !item.attempts;
+      if (busyWait) item.undeliveredAlerted = true;
+      else item.alerted = true;
       const ref = event.fact?.pr ? `PR #${event.fact.pr}` : event.fact?.issue ? `#${event.fact.issue}` : event.msg;
       const what = event.kind === "review" ? "PR review" : "permission request";
-      sendNotify(engine.config, `${engine.repo}: supervisor could not finish ${what}`, `${ref} is still pending after supervisor retries; check Paseo.`);
-      st.events.append({ kind: "supervisor.escalate", key: event.key, eventKind: event.kind, ref: event.fact ?? null }, now);
+      const why = busyWait ? "has been waiting while the supervisor was busy" : "is still pending after supervisor retries";
+      sendNotify(engine.config, `${engine.repo}: supervisor could not finish ${what}`, `${ref} ${why}; check Paseo.`);
+      st.events.append({ kind: "supervisor.escalate", key: event.key, eventKind: event.kind, ref: event.fact ?? null, reason: busyWait ? "busy" : "retries" }, now);
       escalated.push(event.key);
     }
   }
@@ -382,10 +397,12 @@ export function evaluateSupervisor(engine, { panel, snap, mode, now = engine.now
     }
   }
 
-  // Prune old reverified markers for PRs no longer in toApprove.
-  const activeReviewKeys = new Set(out.filter((x) => x.kind === "review" && x.fact).map((x) => `${x.fact.pr}:${x.fact.head}`));
-  for (const k of Object.keys(reverified)) {
-    if (!activeReviewKeys.has(k)) delete reverified[k];
+  // Prune reverified markers only when the PR is no longer open at that head SHA (never while a verifier is queued/running).
+  if (snap?.prs) {
+    const openPrHeads = new Set(snap.prs.map((p) => `${p.number}:${p.headRefOid}`));
+    for (const k of Object.keys(reverified)) {
+      if (!openPrHeads.has(k)) delete reverified[k];
+    }
   }
 
   // Keep `old.quota` on disk until `commitSupervisorDelivery` succeeds when a fresh quota transition is pending, so a

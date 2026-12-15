@@ -8,6 +8,6 @@ Switch modes live at any time from the **APM panel (Engine → Supervisor)**, **
 
 - **Idle** — Does nothing. No event reaches an agent (0 cost). Best while you are actively working with APM yourself.
 - **Copilot** — Advises only. Listens to APM events and signals, writes its advice directly onto each decision card in `report.language`, and takes no action.
-- **Autopilot** — Runs unattended. Handles routine worktree-scoped permissions, allowed stalled decisions, and qualified PR approvals under strict safety gates; pauses itself when quota runs out; notifies you only when human judgment is needed.
+- **Autopilot** — Runs unattended. Answers allowed stalled decisions, queues one-time stale-target verifier recovery, pauses itself when quota runs out, and notifies you only when human judgment is needed. When claimed from a maintainer-authorized session (`apm-flow supervisor start`), it can also handle routine worktree-scoped permissions and approve qualified PRs under strict safety gates (an engine-created agent never self-escalates permissions or self-approves as a bot).
 
 See [workflow/spec/supervisor.md](../workflow/spec/supervisor.md) for the full specification of event selection, delivery leases, escalation, and Autopilot PR approval gates.

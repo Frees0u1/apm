@@ -459,7 +459,7 @@ export function runPill(state: string, _run?: Pick<RunRow, "queueReason"> | null
   }
 }
 export const startedByText = (r: RunRow, me: string | null) =>
-  !r.startedBy || r.startedBy.kind === "engine" ? "engine" : r.startedBy.by && r.startedBy.by === me ? "you" : r.startedBy.kind === "overseer" ? `overseer${r.startedBy.by ? ` ${r.startedBy.by}` : ""}` : r.startedBy.by ?? r.startedBy.kind;
+  !r.startedBy || r.startedBy.kind === "engine" ? "engine" : r.startedBy.by && r.startedBy.by === me ? "you" : r.startedBy.kind === "overseer" || r.startedBy.kind === "supervisor" ? `supervisor${r.startedBy.by ? ` ${r.startedBy.by}` : ""}` : r.startedBy.by ?? r.startedBy.kind;
 export const canRetry = (r: RunRow) => ["failed", "lost", "no_report", "cancelled"].includes(r.state);
 // Only a run that still works can be cancelled: cancelling an ended or published one would drop its report.
 // Only a run waiting for quota is handed off, and only by the maintainer (the engine waits in place).

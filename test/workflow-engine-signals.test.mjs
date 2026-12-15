@@ -125,7 +125,7 @@ test("decisions: maintainer-only decisions refuse agents; any open decision take
   assert.deepEqual([rec.status, rec.recommendation.option, rec.recommendation.by], ["open", "model-1", "overseer:1"]);
   const text = decisions.describeDecision(rec);
   assert.match(text, /Facts: original model codex\/gpt-5; proposed model claude; quota now: codex unavailable \(removed\), claude available\./);
-  assert.match(text, /The overseer recommends model-1: codex was removed from the profile\. Maintainer only; the overseer may recommend/);
+  assert.match(text, /The supervisor recommends model-1: codex was removed from the profile\. Maintainer only; the supervisor may recommend/);
   const done = decisions.decide(dir, d.id, "model-1", { by: "alice", now: T0 + 2 });
   assert.equal(done.recommendation.option, "model-1", "the recommendation stays on the record");
   assert.throws(() => decisions.recommend(dir, d.id, "wait", { why: "x" }), (e) => e.code === "ANSWERED");

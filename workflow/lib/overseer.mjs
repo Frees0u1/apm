@@ -10,19 +10,38 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { ignore } from "../../shared/ignore.mjs";
 import { withMutex } from "./mutex.mjs";
 import { readJson, writeJson } from "./state.mjs";
 
 export { withMutex };
-export const LOCK = "overseer.json";
+export const LOCK = "supervisor-session.json";
+export const LEGACY_LOCK = "overseer.json";
 export const STALE_MS = 60 * 60_000;
 // A claim in progress, so two claims at the same moment cannot both win; an older one was interrupted.
-const MUTEX = "overseer.claiming";
+const MUTEX = "supervisor.claiming";
 
 const lockFile = (dir) => path.join(dir, LOCK);
 
-// overseer.json as written, or null.
-export const readOverseer = (dir) => readJson(lockFile(dir), null);
+// One-time atomic migration from legacy overseer.json to supervisor-session.json.
+function migrateSessionFile(dir) {
+  if (!dir) return;
+  const target = lockFile(dir);
+  const legacy = path.join(dir, LEGACY_LOCK);
+  if (!fs.existsSync(target) && fs.existsSync(legacy)) {
+    try {
+      fs.renameSync(legacy, target);
+    } catch (e) {
+      ignore("another process migrated overseer.json concurrently", e);
+    }
+  }
+}
+
+// supervisor-session.json as written, or null.
+export const readOverseer = (dir) => {
+  migrateSessionFile(dir);
+  return readJson(lockFile(dir), null);
+};
 
 // The claim if an overseer is online (refreshed within STALE_MS), else null.
 export function activeOverseer(dir, now = Date.now()) {
@@ -82,16 +101,16 @@ export function releaseOverseer(dir, id, now = Date.now()) {
   let err = null;
   const r = editOverseer(dir, (lock) => {
     if (!lock?.id) {
-      err = "no overseer is online";
+      err = "no supervisor is online";
       return undefined;
     }
     if (lock.id !== id) {
-      err = `the claim belongs to overseer ${lock.id}, not ${id}`;
+      err = `the claim belongs to supervisor ${lock.id}, not ${id}`;
       return undefined;
     }
     return lock.agent ? { agent: lock.agent } : {};
   }, now);
-  return r.busy ? "another overseer is claiming right now; try again" : err;
+  return r.busy ? "another supervisor is claiming right now; try again" : err;
 }
 
-export const describe = (lock, now = Date.now()) => `overseer ${lock.id} on ${lock.host}, since ${lock.since}, last seen ${Math.round((now - Date.parse(lock.seen)) / 60_000)} min ago`;
+export const describe = (lock, now = Date.now()) => `supervisor ${lock.id} on ${lock.host}, since ${lock.since}, last seen ${Math.round((now - Date.parse(lock.seen)) / 60_000)} min ago`;
