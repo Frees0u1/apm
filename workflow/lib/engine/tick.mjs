@@ -30,7 +30,7 @@ import { acquireLease, LEASE, LEASE_MS, releaseLease } from "./lease.mjs";
 import { scan, signalKeys, summarize } from "../status.mjs";
 import { admit, capacityFor, pinnedStallReason, gatherAdmitContext, maxOpenIssuesFor, runtimeGates } from "./admit.mjs";
 import { runLabels, runTitle, stateFromAgent } from "./backend.mjs";
-import { hardOffTick, pauseSignalsFor } from "./control.mjs";
+import { buildHealth, hardOffTick, pauseSignalsFor } from "./control.mjs";
 import { preapprovedTools } from "../rules.mjs";
 import { askTimeouts } from "./asktimeout.mjs";
 import { confineWorktree, launchChanged } from "./confine.mjs";
@@ -1164,13 +1164,10 @@ async function tickOnce(engine) {
   const counts = {};
   for (const r of listRuns(engineState(engine))) counts[r.state] = (counts[r.state] || 0) + 1;
   const rateLimit = snap?.rateLimit ?? prevHealth?.rateLimit ?? null;
-  const health = {
-    v: 1, host: engine.host ?? os.hostname(), pid: process.pid, lastTick: new Date(ended).toISOString(), durationMs: ended - started,
-    error: errors.length ? errors.map((e) => `${e.step}: ${e.error}`).join("; ") : null, runs: counts, snapshotAt: snap?.at ?? null,
-    intervalSeconds: engine.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS,
-    ...(rateLimit ? { rateLimit } : {}),
-    ...(rateLimitBackoff ? { rateLimitBackoff } : {}),
-  };
+  const health = buildHealth({
+    host: engine.host ?? os.hostname(), ended, started, errors, runs: counts, snapshotAt: snap?.at ?? null,
+    intervalSeconds: engine.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS, skillsDrift: tickSkillsDrift, rateLimit, rateLimitBackoff,
+  });
   try {
     engineState(engine).health.set(health);
   } catch (e) {

@@ -4,6 +4,7 @@
 // next tick: the job goes into the durable queue (tick.mjs), where admit() decides when it starts.
 import { ignore } from "../../../shared/ignore.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
+import { VERSION } from "../skills.mjs";
 import { allParticipatingTargets, parseTarget, roleProviders } from "../providers.mjs";
 import { approveReplacement, moveImplementer, readBinding } from "./implementers.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
@@ -214,6 +215,17 @@ export async function handOffRun(engine, run, { to = null, by, backend = null })
   return { run, to: pick.target, available: pick.available };
 }
 
+export function buildHealth({ host, ended, started, errors, runs, snapshotAt, intervalSeconds, skillsDrift = [], rateLimit = null, rateLimitBackoff = null }) {
+  return {
+    v: 1, host, pid: process.pid, lastTick: new Date(ended).toISOString(), durationMs: ended - started,
+    error: errors.length ? errors.map((e) => `${e.step}: ${e.error}`).join("; ") : null, runs, snapshotAt, intervalSeconds,
+    cliVersion: VERSION,
+    ...(skillsDrift.length ? { skillsDrift } : {}),
+    ...(rateLimit ? { rateLimit } : {}),
+    ...(rateLimitBackoff ? { rateLimitBackoff } : {}),
+  };
+}
+
 // Short-circuit tick while a hard-off pause is active: stop any remaining live runs once, record merge-queue from
 // cached snapshot if present, update health, and skip GitHub polling, routing, filling, and overseer wakeups.
 export function pauseSignalsFor(pauseEntry, liveCount) {
@@ -239,13 +251,10 @@ export async function hardOffTick(engine, { result, started, errors, step, readS
   const counts = {};
   for (const r of listRuns(engineState(engine))) counts[r.state] = (counts[r.state] || 0) + 1;
   const prevHealth = readHealth(engineState(engine));
-  const health = {
-    v: 1, host: engine.host ?? hostname, pid: process.pid, lastTick: new Date(ended).toISOString(), durationMs: ended - started,
-    error: errors.length ? errors.map((e) => `${e.step}: ${e.error}`).join("; ") : null, runs: counts, snapshotAt: prevHealth?.snapshotAt ?? null,
-    intervalSeconds: engine.intervalSeconds ?? defaultInterval,
-    ...(prevHealth?.rateLimit ? { rateLimit: prevHealth.rateLimit } : {}),
-  };
+  const health = buildHealth({
+    host: engine.host ?? hostname, ended, started, errors, runs: counts, snapshotAt: prevHealth?.snapshotAt ?? null,
+    intervalSeconds: engine.intervalSeconds ?? defaultInterval, skillsDrift: engine.skillsDrift?.() ?? [], rateLimit: prevHealth?.rateLimit ?? null,
+  });
   try { engineState(engine).health.set(health); } catch (e) { ignore("health write failed", e); }
-  result.errors = errors;
-  return result;
+  return { ...result, errors, durationMs: health.durationMs, health };
 }

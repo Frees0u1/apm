@@ -2,6 +2,8 @@
 import { ignore } from "../../../shared/ignore.mjs";
 import { repoSlug } from "../state.mjs";
 import { failures, runDoctor, skillsDrift } from "../doctor.mjs";
+import { engineVersionCheck } from "../preflight.mjs";
+import { VERSION } from "../skills.mjs";
 import { allDecisions, describeDecision, openDecisions } from "./decisions.mjs";
 import { ACTIVE_STATES } from "./runs.mjs";
 
@@ -90,7 +92,44 @@ export function formatPromotion(p, now = Date.now()) {
   return `${what} · ${p.why}${p.quota ? ` · ${p.quota}` : ""} · ${age(p.at, now)} ago`;
 }
 
-export function formatEngineStatus(dir, runs, now = Date.now()) {
+export function normalizeQueued(entries) {
+  return (entries || []).map((e) => ({
+    role: e.job?.role ?? e.role ?? null,
+    phase: e.job?.phase ?? e.phase ?? null,
+    issue: e.job?.issue ?? e.issue ?? null,
+    pr: e.job?.pr ?? e.pr ?? null,
+    attempt: e.job?.attempt ?? e.attempt ?? 1,
+    at: e.at ?? null,
+    reasons: Array.isArray(e.reasons) ? e.reasons : [],
+    selfClearing: Array.isArray(e.reasons) && e.reasons.length > 0 && Boolean(e.selfClearing),
+  }));
+}
+
+export function formatQueuedJob(entry) {
+  const q = entry?.job ? normalizeQueued([entry])[0] : entry;
+  const role = q?.role ?? "job";
+  const who = q?.phase ? `${role} (${q.phase})` : role;
+  const what = [q?.issue ? `#${q.issue}` : null, q?.pr ? `PR #${q.pr}` : null].filter(Boolean).join(" ") || "-";
+  const reasons = Array.isArray(q?.reasons) && q.reasons.length ? q.reasons.join("; ") : "waiting for a tick";
+  return `${who} ${what}: ${reasons}${q?.selfClearing ? " (self-clearing)" : ""}`;
+}
+
+export function formatStatusSections({ dir, live, attention, queued, pauses, stoppedRuns, held, promotions, currentVersion = VERSION }) {
+  const v = engineVersionCheck(readHealth(dir), currentVersion);
+  const driftText = v && !v.ok ? `\n\nEngine version drift:\n  ${v.detail}\n  fix: ${v.fix}` : "";
+  const liveText = live.length ? `\n\nRuns:\n${live.map((r) => `  ${formatRun(r)}`).join("\n")}` : "";
+  const runsText = attention.length ? `\n\nRuns needing attention:\n${attention.map((r) => `  ${formatRun(r)}`).join("\n")}` : "";
+  const queuedText = queued.length ? `\n\nQueued:\n${queued.map((q) => `  ${formatQueuedJob(q)}`).join("\n")}` : "";
+  const pausedText = pauses.length ? `\n\nPaused:\n${pauses.map((p) => `  ${p}`).join("\n")}` : "";
+  const stoppedText = stoppedRuns.length
+    ? `\n\nStopped by hard off (requeued on resume):\n${stoppedRuns.map((s) => `  ${s.run}  ${s.role}${s.phase ? ` (${s.phase})` : ""}  ${s.pr ? `PR #${s.pr}` : `#${s.issue}`}`).join("\n")}`
+    : "";
+  const heldText = held.some((h) => !h.paused) ? `\n\nHeld:\n${held.filter((h) => !h.paused).map((h) => `  ${h.pr ? `PR #${h.pr}` : `#${h.issue}`}: ${h.reason}`).join("\n")}` : "";
+  const promotedText = promotions.length ? `\n\nPromoted from Backlog (24 h):\n${promotions.map((p) => `  ${formatPromotion(p)}`).join("\n")}` : "";
+  return { driftText, liveText, runsText, queuedText, pausedText, stoppedText, heldText, promotedText };
+}
+
+export function formatEngineStatus(dir, runs, now = Date.now(), { currentVersion = VERSION } = {}) {
   const h = readHealth(dir);
   const counts = {};
   for (const r of runs) counts[r.state] = (counts[r.state] || 0) + 1;
@@ -105,12 +144,17 @@ export function formatEngineStatus(dir, runs, now = Date.now()) {
     : rl
       ? `GitHub       ${rl.remaining}/${rl.limit} GraphQL${rl.identity ? ` (${rl.identity})` : ""}${rl.resetAt ? ` · resets in ${until(rl.resetAt)}` : ""}`
       : null;
+  const versionCheck = engineVersionCheck(h, currentVersion);
+  const versionLine = versionCheck && !versionCheck.ok ? `Version      ${versionCheck.detail} · fix: ${versionCheck.fix}` : null;
+  const queued = normalizeQueued(readQueue(dir));
   const lines = [
     h ? `Engine       last tick ${age(h.lastTick, now)} ago on ${h.host} (${h.durationMs} ms)${engineStale(h, now) ? " · stale: no tick for three intervals" : ""}${h.error ? ` · error: ${h.error}` : ""}` : "Engine       no tick yet (apm-flow engine tick)",
+    ...(versionLine ? [versionLine] : []),
     `Snapshot     ${h?.snapshotAt ? `${age(h.snapshotAt, now)} old` : "none"}`,
     ...(ghLine ? [ghLine] : []),
     `Runs         ${Object.keys(counts).length ? Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(", ") : "none"}`,
-    `Queue        ${readQueue(dir).length} job(s) waiting to start`,
+    `Queue        ${queued.length} job(s) waiting to start`,
+    ...queued.map((q) => `  ${formatQueuedJob(q)}`),
     `Signals      ${pendingSignals(stateOf(dir)).length} pending`,
     `Decisions    ${openDecisions(stateOf(dir)).length} open`,
   ];
