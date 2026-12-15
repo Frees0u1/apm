@@ -232,7 +232,7 @@ export async function brokerOverseer(engine, found, backend) {
       ? { decision: "approve", rule: "autopilot-authorized", subject: cmdOf(q), response: { behavior: "allow" } }
       : decide({ run: { role: "supervisor", provider: running }, policy, grants, request: q, ctx: { ...brokerContext(engine.config, { role: "supervisor", provider, cwd: null, state: engine.dir }), unattended: unattendedFor(engine, { role: "supervisor", run: null }) } });
     const subject = d.decision === "deny" ? normalizeDenialShape(normalize(q, running), d) : d.subject;
-    if (!again || d.response) engineState(engine).events.append({ kind: "permission", run: null, role: "supervisor", provider, agentId, request: q.id, decision: d.decision, rule: d.rule, subject, ...(again ? { again: true } : {}) }, now);
+    if (!again || d.response) engineState(engine).events.append({ kind: "permission", run: null, role: "supervisor", provider, agentId, request: q.id, decision: d.decision, rule: d.rule, tier: d.tier ?? null, subject, ...(again ? { again: true } : {}) }, now);
     if (again && !d.response) {
       left++;
       const existingAsk = latestPerms?.asks?.[q.id] ?? null;
