@@ -248,6 +248,24 @@ test("publisher: a re-run never posts twice; a failure is recorded and retried n
   assert.equal(got.delivery.publishError, null);
 });
 
+test("publisher: privacy-guard refusal transitions run to failed without stalling engine tick", async (t) => {
+  const s = setup(t, { publisher: true, gh: fakeGh({ prs: { 30: ghPr() } }) });
+  s.engine.publisher = async () => {
+    throw new Error("GitHub publication refused: possible private information (home path). Remove it locally and retry.");
+  };
+  const r = await verifierRun(s);
+  s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD }));
+  s.advance(30_000);
+  const t1 = await tick(s.engine);
+  assert.equal(t1.health.error, null);
+  const got = runs.readRun(s.dir, r.run);
+  assert.equal(got.state, "failed");
+  assert.match(got.delivery.publishError, /GitHub publication refused/);
+  s.advance(30_000);
+  const t2 = await tick(s.engine);
+  assert.equal(t2.health.error, null);
+});
+
 test("publisher: a lenient block (no v, no next) is posted complete, parses strictly and gets Verdict:Pass", async (t) => {
   const gh = fakeGh({ prs: { 30: ghPr(["PendingReview"]) } });
   const s = setup(t, { publisher: true, gh, prs: [openPr()] });

@@ -269,6 +269,9 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
 // Publish: each reported run through engine.publisher. Without a publisher, a report stays `reported` and is still
 // routed. From the PUBLISH_SIGNAL_AFTER-th failure in a row the tick queues a `run` signal.
 export const PUBLISH_SIGNAL_AFTER = 3;
+function isPrivacyRefusalError(error) {
+  return /GitHub publication refused/i.test(error);
+}
 export async function publish(engine, runs) {
   if (!engine.publisher) return [];
   const now = engine.now();
@@ -283,8 +286,16 @@ export async function publish(engine, runs) {
     } catch (e) {
       const error = String(e?.message || e).split("\n")[0];
       const failures = (r.delivery?.publishFailures ?? 0) + 1;
-      updateRun(engineState(engine), r.run, { delivery: { ...(r.delivery || {}), publishError: error, publishFailures: failures } }, now);
-      out.push({ run: r.run, error, failures, ref: r.ref, role: r.role });
+      if (isPrivacyRefusalError(error)) {
+        transition(engineState(engine), r.run, "failed", {
+          delivery: { ...(r.delivery || {}), publishError: error, publishFailures: failures },
+          result: { ...(r.result || {}), status: "failed", summary: error },
+        }, now);
+        out.push({ run: r.run, to: "failed", reason: "privacy-refusal", publishError: error, failures, ref: r.ref, role: r.role });
+      } else {
+        updateRun(engineState(engine), r.run, { delivery: { ...(r.delivery || {}), publishError: error, publishFailures: failures } }, now);
+        out.push({ run: r.run, error, failures, ref: r.ref, role: r.role });
+      }
     }
   }
   return out;
