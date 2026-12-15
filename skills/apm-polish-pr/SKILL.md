@@ -9,7 +9,7 @@ compatibility: Requires git, GitHub CLI 2.48+, the apm-flow CLI, the public pony
 
 Asking for a polish authorizes the whole sequence: commit, push, open the PR, fix review findings and clean up. The merge itself needs the maintainer's approval of the PR's final head and goes through `apm-flow merge` (section 4). The only exceptions are the stop conditions at the end. Inside apm-work-issue, do not run this skill's rounds: the apm-work-issue skill runs one incremental self-review before each handover, and the engine starts the plan's reviewers and merges. The three rounds below are for stand-alone use.
 
-Preflight: `apm-flow doctor --offline` must pass, else stop and point to the apm-setup skill. With `agentPrefix: true`, every title, body and comment on GitHub starts with `[<agent>]`.
+Preflight: `apm-flow doctor --offline` must pass, else stop and point to the apm-setup skill. With `agentPrefix: true`, every title, body and comment on GitHub starts with `[<agent>]`. Write and revise the PR body, review text and every comment with the writing skill `docSkills` in `apm-flow config` names for that text's language (an exact tag wins, then its base language), each only if it is installed, as apm-work-issue's `docSkills` rule states; brief reviewers to do the same for their reports.
 
 Run every `git`, `gh` and `apm-flow` command as its own shell call and never retry or work around a refused one: apm-work-issue states both rules ("One command per shell call"). A refused push or merge stops the run with `needs-user`; after the merge, a refused cleanup command is a leftover listed in the close-out.
 
