@@ -17,7 +17,7 @@ import { engineStale, readHealth } from "./engine/tick.mjs";
 import { COMPILED_PROVIDERS, policyProblems } from "./policy.mjs";
 import { allParticipatingProviders, settingsFiles } from "./providers.mjs";
 import { capabilityGaps, providerFor, SETTINGS_PROVIDERS } from "./providers/index.mjs";
-import { describeOrphan, findOrphans, snapshotProblem } from "./orphans.mjs";
+import { describeOrphan, findOrphans, mergeKeptOrphans, snapshotProblem } from "./orphans.mjs";
 import { readJson, writeJson } from "./state.mjs";
 
 export const PREFLIGHT = "preflight.json";
@@ -128,7 +128,7 @@ export function engineCheck(dir, now = Date.now()) {
   const h = readHealth(dir);
   if (!h) return check("engine", false, "the engine has not ticked in this repository yet", "start Paseo with the APM plugin enabled (paseo plugin ls), or run apm-flow engine tick once", "warn");
   if (!engineStale(h, now)) return check("engine", true, `last tick ${h.lastTick} on ${h.host}`);
-  return check("engine", false, `engine.json is stale: last tick ${h.lastTick} on ${h.host}${h.error ? ` (${h.error})` : ""}; Paseo does not restart a crashed plugin`, "paseo plugin reload apm");
+  return check("engine", false, `engine.json is stale: last tick ${h.lastTick} on ${h.host}${h.error ? ` (${h.error})` : ""}; Paseo does not restart a crashed plugin`, "paseo plugin reload apm", "error", "paseo plugin reload apm");
 }
 
 // What APM made on this machine that no open issue, running run or live request claims (orphans.mjs). Without an engine
@@ -144,9 +144,20 @@ export function orphansCheck(config, dir, run, opts = {}) {
   const { orphans, notApm, kept, unavailable } = found;
   const note = [notApm.length ? `${notApm.length} not APM's, left alone` : null, unavailable.length ? `${unavailable.join(", ")} could not be listed` : null].filter(Boolean).join("; ");
   if (!orphans.length && !kept.length) return check("orphans", true, `nothing APM made is unclaimed${note ? ` (${note})` : ""}`);
-  const lines = [...orphans.map(describeOrphan), ...kept.map((l) => `#${l.issue}: ${l.what} (${l.why})`)];
+  const { orphans: merged, unmatchedKept } = mergeKeptOrphans(orphans, kept);
+  const lines = [...merged.map(describeOrphan), ...unmatchedKept.map((l) => `#${l.issue}: ${l.what} (${l.why})`)];
   const detail = `${lines.slice(0, 5).join("; ")}${lines.length > 5 ? `; and ${lines.length - 5} more` : ""}${note ? ` (${note})` : ""}`;
-  return check("orphans", false, detail, "apm-flow cleanup --orphans removes them and keeps anything with uncommitted or unpushed work; review a kept one by hand", "warn");
+  const hasUnkept = merged.some((o) => !o.keptWhy);
+  return check(
+    "orphans",
+    false,
+    detail,
+    hasUnkept
+      ? "apm-flow cleanup --orphans removes them and keeps anything with uncommitted or unpushed work; review a kept one by hand"
+      : "review each kept item by hand (it has uncommitted or unpushed work that cleanup preserves)",
+    "warn",
+    hasUnkept ? "apm-flow cleanup --orphans" : null,
+  );
 }
 
 // The checks, run now. probe: doctor's probe ({ run, exists, read?, which, ... }).
@@ -156,7 +167,7 @@ export function preflightChecks({ config, root = config.root, dir, probe, now = 
   const bad = ident.filter((r) => !r.ok && r.level === "error");
   const rlCheck = githubRateLimitCheck(dir, now);
   return [
-    check("preflight.identity", !bad.length, bad.length ? bad.map((r) => r.detail).join("; ") : `identity ${config.identity}`, bad[0]?.fix ?? null),
+    check("preflight.identity", !bad.length, bad.length ? bad.map((r) => r.detail).join("; ") : `identity ${config.identity}`, bad[0]?.fix ?? null, "error", bad[0]?.command ?? null),
     paseoVersionCheck(probe.run),
     hooksCheck(staleHooks(hookSettingsFiles(root, home), read, probe.exists, root)),
     policiesCheck(config, root, home),
