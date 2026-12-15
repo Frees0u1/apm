@@ -61,7 +61,7 @@ import * as webhook from "../workflow/lib/webhook.mjs";
 import { brokerPass, tick as engineTick } from "../workflow/lib/engine/tick.mjs";
 import { cancelRun, handOffRun, requeueStoppedRuns, retryRun, stopRunsForHardOff } from "../workflow/lib/engine/control.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
-import { answerPermission } from "../workflow/lib/engine/permissions.mjs";
+import { answerPermission, resolvePermissionTarget } from "../workflow/lib/engine/permissions.mjs";
 import { readRun } from "../workflow/lib/engine/runs.mjs";import { heldReason, workCommand } from "../workflow/lib/engine/work.mjs";
 import { agentProject } from "../workflow/lib/engine/agent-projects.mjs";
 import { connectEngine, paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
@@ -1512,7 +1512,7 @@ async function main() {
             await paseo?.close();
           }
         }
-        const r = readRun(dir, id);
+        const r = sub === "permission" ? resolvePermissionTarget(dir, id, request) : readRun(dir, id);
         if (!r) fail(`no run ${id}`);
         let paseo = null;
         if (r.backend?.kind === "paseo" && r.backend.agentId) {

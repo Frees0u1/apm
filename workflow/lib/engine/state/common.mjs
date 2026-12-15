@@ -198,11 +198,16 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
   const prune = ({ keepDays, at = now() }) => {
     const first = new Date(toMs(at) - (keepDays - 1) * 86400000).toISOString().slice(0, 10);
     const removed = { first, runs: 0, decisions: 0, events: 0, logs: 0 };
+    const boundRuns = new Set();
+    for (const b of p.all("implementers")) {
+      if (b?.agent?.run) boundRuns.add(b.agent.run);
+      if (b?.turn?.run) boundRuns.add(b.turn.run);
+    }
     for (const r of p.all("runs")) {
-      if (r.run && !indexed(r) && (runDay(r) ?? "9999") < first) {
+      if (r.run && !indexed(r) && !boundRuns.has(r.run) && (runDay(r) ?? "9999") < first) {
         guard("runs", r.run, () => {
           const cur = p.get("runs", r.run);
-          if (cur && !indexed(cur)) {
+          if (cur && !indexed(cur) && !boundRuns.has(r.run)) {
             p.del("runs", r.run);
             removed.runs += 1;
           }

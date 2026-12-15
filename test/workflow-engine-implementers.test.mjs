@@ -685,9 +685,9 @@ test("recovery: a backend that cannot tell whether the bound session is alive ma
   advance(30_000);
   await tick(engine);
   const status = mem.status;
-  let failures = 2;
+  let disconnected = true;
   mem.status = (h) => {
-    if (h?.agentId === agentId && failures-- > 0) throw new Error("websocket disconnected");
+    if (h?.agentId === agentId && disconnected) throw new Error("websocket disconnected");
     return status(h);
   };
   impl.postEvent(filesState(dir), 12, { key: "m1", kind: "implement", source: "maintainer", text: "Use v2." }, engine.now());
@@ -702,6 +702,7 @@ test("recovery: a backend that cannot tell whether the bound session is alive ma
   await tick(engine);
   assert.equal(runs.readRun(dir, run).state, "starting", "still unknown on the next tick: still waiting");
   advance(30_000);
+  disconnected = false;
   await tick(engine);
   r = runs.readRun(dir, run);
   assert.equal(r.state, "running");

@@ -18,6 +18,8 @@ import { readNarrative, readWatch, reportRates } from "./watch.mjs";
 import { pendingReviewJobs } from "./delivery.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
 import { activeByRole, isActive, listRuns, ownsTarget } from "./runs.mjs";
+import { listBindings } from "./implementers.mjs";
+import { bindingRunId } from "./permissions.mjs";
 import { pendingSignals } from "./signals.mjs";
 import { ciState, readSnapshot } from "./snapshot.mjs";
 import { awaitsMaintainer } from "../status.mjs";
@@ -114,15 +116,36 @@ function providers(config, dir, runs, pauses, now) {
   });
 }
 
-// Permission requests nobody answered yet: those of the active runs, then the engine's overseer
-// (overseer.json permissions.asks). The panel and `apm-flow engine asks` read the same list.
-export function pendingPermissions(runs, lock) {
+// Permission requests nobody answered yet: those of the active runs, the engine's overseer
+// (overseer.json permissions.asks), and bound unarchived implementer sessions without a live run (deduplicated by
+// (agentId, request) and (run, request)). The panel and `apm-flow engine asks` read the same list.
+export function pendingPermissions(runs, lock, bindings = []) {
   const permissions = runs.filter(isActive).flatMap((r) =>
     Object.entries(r.permissions || {})
       .filter(([, v]) => v === "pending")
       .map(([request]) => ({ run: r.run, request, role: r.role, provider: r.provider, model: r.model, ref: r.ref, agentId: r.backend?.agentId ?? null, ...(r.asks?.[request] ?? { subject: null, rule: null, pattern: null, at: r.times?.updated ?? null }) })));
+  const seenAgentReq = new Set(permissions.filter((p) => p.agentId).map((p) => `${p.agentId}:${p.request}`));
+  const seenRunReq = new Set(permissions.map((p) => `${p.run}:${p.request}`));
   const overseerAsks = Object.entries(lock?.permissions?.asks || {}).filter(([id]) => lock.permissions.seen?.[id] === "pending");
   for (const [request, ask] of overseerAsks) permissions.push({ run: "overseer", request, role: "overseer", provider: lock.agent?.provider ?? null, model: null, ref: null, agentId: lock.permissions.agentId ?? null, ...ask });
+  for (const b of bindings || []) {
+    if (!b?.agent?.agentId) continue;
+    const run = bindingRunId(b);
+    for (const [request, v] of Object.entries(b.permissions || {})) {
+      if (v !== "pending") continue;
+      if (seenAgentReq.has(`${b.agent.agentId}:${request}`) || seenRunReq.has(`${run}:${request}`)) continue;
+      seenAgentReq.add(`${b.agent.agentId}:${request}`);
+      seenRunReq.add(`${run}:${request}`);
+      permissions.push({
+        run, request, role: "implementer",
+        provider: b.provider ?? b.agent?.provider ?? null,
+        model: b.model ?? b.agent?.model ?? null,
+        ref: { issue: b.issue, pr: b.pr ?? null },
+        agentId: b.agent.agentId,
+        ...(b.asks?.[request] ?? { subject: null, rule: null, pattern: null, at: b.orphanLive?.at ?? null }),
+      });
+    }
+  }
   return permissions;
 }
 
@@ -147,7 +170,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     context: { role: d.context?.role ?? null },
   }));
 
-  const permissions = pendingPermissions(runs, lock);
+  const permissions = pendingPermissions(runs, lock, listBindings(state));
 
   // A PR whose verifier job waits in the queue (a quota pause, no free slot) stays listed, with why it waits.
   const noVerdict = pendingReviewJobs({ config, gh: null, merges: readMerges(state) }, snap, runs, []).map((j) => {
