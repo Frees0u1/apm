@@ -201,7 +201,9 @@ export async function brokerOverseer(engine, found, backend) {
   const running = lock?.agent?.agentId === agentId ? lock.agent.provider ?? null : null;
   const provider = running || engine.config.supervisor?.provider || overseerChoice(engine.config).provider;
   const grants = engine.store ? engine.store.grants() : [];
-  const asks = {};
+  const decided = {};
+  const asked = {};
+  const backfill = {};
   let left = 0;
   const supMode = supervisorModeOf(engine.config, engine.dir);
   const authorized = supMode === "autopilot" && isAuthorizedAgent(engine.dir, agentId);
@@ -219,8 +221,11 @@ export async function brokerOverseer(engine, found, backend) {
   };
   for (const q of requests) {
     // A request left pending is decided again on every pass: a grant added since, or a newer rule, may settle it.
-    if (seen[q.id] && seen[q.id] !== "pending") continue;
-    const again = seen[q.id] === "pending";
+    const latestLock = readOverseer(engine.dir);
+    const latestPerms = latestLock?.permissions?.agentId === agentId ? latestLock.permissions : null;
+    const prior = latestPerms?.seen?.[q.id] ?? seen[q.id];
+    if (prior && prior !== "pending") continue;
+    const again = prior === "pending";
     const policy = supMode === "copilot" && isCopilotAllowed(q) ? basePolicy : effectivePolicy;
     const d = authorized && isAutopilotGated(q)
       ? { decision: "approve", rule: "autopilot-authorized", subject: cmdOf(q), response: { behavior: "allow" } }
@@ -228,9 +233,9 @@ export async function brokerOverseer(engine, found, backend) {
     if (!again || d.response) engineState(engine).events.append({ kind: "permission", run: null, role: "supervisor", provider, agentId, request: q.id, decision: d.decision, rule: d.rule, subject: d.subject, ...(again ? { again: true } : {}) }, now);
     if (again && !d.response) {
       left++;
-      const existingAsk = lock?.permissions?.agentId === agentId ? lock.permissions.asks?.[q.id] ?? null : null;
+      const existingAsk = latestPerms?.asks?.[q.id] ?? null;
       if (isNativeQuestion(q) && (!existingAsk?.question || existingAsk.kind !== "question")) {
-        asks[q.id] = buildAskRecord(q, d, running, now, existingAsk);
+        backfill[q.id] = buildAskRecord(q, d, running, now, existingAsk);
       }
       // Dedupe keeps an existing signal; one the expiry dropped meanwhile comes back.
       enqueue(engineState(engine), { key: permissionKey("supervisor", q.id), kind: "permission", text: permissionSignalText("the supervisor", q, d), ref: null }, now);
@@ -239,20 +244,41 @@ export async function brokerOverseer(engine, found, backend) {
     if (d.response) {
       try {
         await backend.respondToPermission(found.handle, q.id, d.response);
-        seen[q.id] = d.decision;
+        decided[q.id] = d.decision;
       } catch {
         left++; // tried again next tick
       }
     } else {
-      seen[q.id] = "pending";
+      decided[q.id] = "pending";
       left++;
-      asks[q.id] = buildAskRecord(q, d, running, now);
+      asked[q.id] = buildAskRecord(q, d, running, now);
       enqueue(engineState(engine), { key: permissionKey("supervisor", q.id), kind: "permission", text: permissionSignalText("the supervisor", q, d), ref: null }, now);
     }
   }
-  const kept = lock?.permissions?.agentId === agentId ? { ...lock.permissions.asks } : {};
-  for (const id of gone) delete kept[id];
-  editOverseer(engine.dir, (cur) => ({ ...(cur || {}), permissions: { agentId, seen, asks: { ...kept, ...asks } } }), now);
+  editOverseer(engine.dir, (cur) => {
+    const curPerms = cur?.permissions?.agentId === agentId ? cur.permissions : { agentId, seen: {}, asks: {} };
+    const nextSeen = { ...(curPerms.seen || {}) };
+    const nextAsks = { ...(curPerms.asks || {}) };
+    for (const [id, v] of Object.entries(decided)) {
+      if (nextSeen[id] && nextSeen[id] !== "pending") continue; // answered concurrently (answerOverseerPermission)
+      nextSeen[id] = v;
+      if (asked[id]) nextAsks[id] = { ...asked[id], ...(nextAsks[id]?.deliveryError ? { deliveryError: nextAsks[id].deliveryError } : {}) };
+      else if (v !== "pending") delete nextAsks[id];
+    }
+    for (const [id, bf] of Object.entries(backfill)) {
+      if (nextSeen[id] !== "pending") continue;
+      nextAsks[id] = { ...(nextAsks[id] || {}), ...bf, at: nextAsks[id]?.at ?? bf.at, ...(nextAsks[id]?.deliveryError ? { deliveryError: nextAsks[id].deliveryError } : {}) };
+    }
+    if (listed) {
+      for (const id of Object.keys(nextSeen)) {
+        if (nextSeen[id] === "pending" && !ids.has(id)) {
+          delete nextSeen[id];
+          delete nextAsks[id];
+        }
+      }
+    }
+    return { ...(cur || {}), permissions: { agentId, seen: nextSeen, asks: nextAsks } };
+  }, now);
   return left;
 }
 

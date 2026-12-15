@@ -280,3 +280,65 @@ test("permissions: ordinary tool permissions still support deny/once/always and 
   assert.equal(store.grants().length, 1);
   assert.deepEqual(backend.sent.at(-1).response, { behavior: "allow" });
 });
+
+test("permissions: pre-upgrade pending question (rule: question without kind/question) rejects generic answers before backfill", async (t) => {
+  const { dir, engine, backend, start } = setup(t);
+  const r = start({ issue: 690 });
+  updateRun(dir, r.run, {
+    permissions: { "req-pre": "pending" },
+    asks: { "req-pre": { subject: "AskUserQuestion", rule: "question", pattern: "AskUserQuestion", at: new Date(T0).toISOString() } },
+  }, T0);
+  for (const bad of ["deny", "once", "always"]) {
+    await assert.rejects(
+      answerPermission(engine, r.run, "req-pre", bad, { by: "alice", backend }),
+      (e) => e.code === "INVALID_ANSWER",
+      bad,
+    );
+  }
+  assert.equal(backend.sent.length, 0);
+});
+
+test("overseer: brokerOverseer merges against live cur.permissions so concurrent answerOverseerPermission is not overwritten", async (t) => {
+  const { dir, engine, backend } = setup(t);
+  const handle = backend.create({ labels: { "apm.role": "supervisor" }, idempotencyKey: "sup-race" });
+  const q = ask690("req-race-q");
+  const autoReq = { id: "req-race-auto", kind: "tool", name: "Bash", input: { command: "git status" } };
+  editOverseer(dir, () => ({
+    agent: { agentId: handle.agentId, provider: "claude" },
+    permissions: {
+      agentId: handle.agentId,
+      seen: { "req-race-q": "pending" },
+      asks: { "req-race-q": { subject: "AskUserQuestion", rule: "question", pattern: null, kind: "question", question: { questions: q.input.questions, input: q.input }, at: new Date(T0).toISOString() } },
+    },
+  }), T0);
+
+  // While brokerOverseer awaits respondToPermission for autoReq, answerOverseerPermission settles req-race-q.
+  const racingBackend = {
+    ...backend,
+    async respondToPermission(h, id, response) {
+      if (id === "req-race-auto") {
+        await answerOverseerPermission(engine, "req-race-q", "answer", {
+          by: "alice",
+          backend,
+          answers: { "Which rollout path should we take for #690?": "Patch in place" },
+        });
+      }
+      return backend.respondToPermission(h, id, response);
+    },
+  };
+  const found = {
+    handle,
+    view: { labels: { "apm.role": "supervisor" }, requests: [q, autoReq] },
+  };
+  await brokerOverseer(engine, found, racingBackend);
+  const lock = readOverseer(dir);
+  assert.equal(lock.permissions.seen["req-race-q"], "approve");
+  assert.equal(lock.permissions.asks["req-race-q"], undefined);
+});
+
+test("NeedsYou: native question branch never falls through to generic permission buttons and avoids remounting TextInput on typing", () => {
+  const src = fs.readFileSync(path.join(process.cwd(), "client", "NeedsYou.tsx"), "utf8");
+  assert.match(src, /q\.kind === "question" \|\| q\.rule === "question" \|\| Boolean\(q\.question\?\.questions\?\.length\)/);
+  assert.match(src, /resets\[item\.question\] \?\? 0/);
+  assert.doesNotMatch(src, /picked\.join/);
+});

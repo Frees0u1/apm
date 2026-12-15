@@ -105,7 +105,7 @@ export function extractQuestion(request) {
 }
 
 export function isQuestionAsk(ask) {
-  return ask?.kind === "question" || Boolean(ask?.question);
+  return ask?.kind === "question" || ask?.rule === "question" || Boolean(ask?.question);
 }
 
 export function buildAskRecord(q, d, provider, now, existing = null) {

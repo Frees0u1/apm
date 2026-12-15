@@ -31,6 +31,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
   const [note, setNote] = useState("");
   const [qSel, setQSel] = useState<Record<string, Record<string, string[]>>>({});
   const [qText, setQText] = useState<Record<string, Record<string, string>>>({});
+  const [qReset, setQReset] = useState<Record<string, Record<string, number>>>({});
   const now = useNow(1000);
   const multi = p.sources.length > 1;
   const items: NeedsCard[] = p.sources.flatMap((src) => (src.inbox ? inboxItems(src.inbox) : []).map((it) => ({ src, it })));
@@ -50,10 +51,13 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
     if (it.kind === "permission") {
       const q = it.ask;
       const who = `${refText(q.ref, q.role)} ${q.role}`;
-      if (q.kind === "question" && q.question?.questions?.length) {
-        const questions = q.question.questions;
+      if (q.kind === "question" || q.rule === "question" || Boolean(q.question?.questions?.length)) {
+        const questions = q.question?.questions?.length
+          ? q.question.questions
+          : [{ question: q.subject || "Question", header: null, options: [], multiSelect: false, allowFreeText: true }];
         const sel = qSel[key] ?? {};
         const txt = qText[key] ?? {};
+        const resets = qReset[key] ?? {};
         const answerFor = (prompt: string, multiSelect: boolean) => {
           const picked = sel[prompt] ?? [];
           const custom = (txt[prompt] ?? "").trim();
@@ -78,6 +82,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
           });
           if (!multiSelect) {
             setQText((prev) => ({ ...prev, [key]: { ...(prev[key] ?? {}), [prompt]: "" } }));
+            setQReset((prev) => ({ ...prev, [key]: { ...(prev[key] ?? {}), [prompt]: ((prev[key]?.[prompt] ?? 0) + 1) } }));
           }
         };
         const setCustom = (prompt: string, value: string, multiSelect: boolean) => {
@@ -124,7 +129,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
                     ) : null}
                     {item.allowFreeText !== false ? (
                       <TextInput
-                        key={`${key}:${item.question}:${item.multiSelect ? "" : picked.join(",")}`}
+                        key={`${key}:${item.question}:${resets[item.question] ?? 0}`}
                         defaultValue={custom}
                         onChangeText={(v: string) => setCustom(item.question, v, item.multiSelect)}
                         accessibilityLabel={`Custom answer for ${item.question}`}
