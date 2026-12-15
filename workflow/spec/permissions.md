@@ -6,6 +6,8 @@ What an agent may do is decided in one place: a role policy, compiled per provid
 
 A policy is a list of capabilities:
 
+Unquoted shell keywords at the start of a command part (`while`, `until`, `if`, `then`, `do`, `done`, `else`, `elif`, `fi`, `{`, `}`, `for`, `case`, `esac`, `select`, `function`, `coproc`, `!`, `[[`, `]]`) leave the command line unreadable (`parseCommand` returns `null`) unless `expandLoop` rewrites the construct into plain commands.
+
 | Capability | Means |
 | --- | --- |
 | `read` | read files in the repository, its worktrees and the APM state; read-only git |
