@@ -1,0 +1,77 @@
+export type ReviewColumn = "review" | "revise" | "working" | "merge";
+export type ReviewSectionKey = "waits" | "revising" | "merging";
+
+export type MergeQueueEntryLike = {
+  pr: number;
+  head?: string | null;
+  stage: string;
+  why?: string | null;
+  needsYou?: boolean;
+};
+
+export type RunLike = {
+  role?: string | null;
+  state: string;
+  ref?: { issue?: number | null; pr?: number | null } | null;
+};
+
+export type QueuedJobLike = {
+  role?: string | null;
+  phase?: string | null;
+  issue?: number | null;
+  pr?: number | null;
+};
+
+export type PrPlacementEngine = {
+  mergeQueue?: {
+    prs?: readonly MergeQueueEntryLike[];
+    holds?: readonly MergeQueueEntryLike[];
+  } | null;
+  runs?: readonly RunLike[];
+  queued?: readonly QueuedJobLike[];
+  binding?: {
+    turn?: { kind?: string | null } | null;
+    inbox?: readonly { kind?: string | null }[];
+  } | null;
+  review?: {
+    planned?: number | null;
+    sent?: boolean | null;
+    slots?: readonly { status: string }[];
+  } | null;
+  noVerdict?: readonly { pr: number }[];
+  issues?: readonly number[];
+};
+
+export type PrPlacementInput = {
+  repo?: string | null;
+  pr: number;
+  headSha?: string | null;
+  isDraft?: boolean;
+  states?: readonly string[];
+  blocked?: boolean;
+  manual?: boolean;
+  managed?: boolean;
+  checks?: "pass" | "fail" | "pending" | "none" | "green" | "red" | null;
+  conflicting?: boolean;
+  verdict?: "pass" | "fail" | "none" | "needs-user" | null;
+  approved?: boolean;
+  changesRequested?: boolean;
+  phase?: string | null;
+  engine?: PrPlacementEngine | null;
+};
+
+export type PrPlacementResult = {
+  column: ReviewColumn;
+  section: ReviewSectionKey;
+  reason: string;
+  readyForReview: boolean;
+  inMergeQueue: boolean;
+  verifying: boolean;
+};
+
+export declare const REVIEW_STATE: "PendingReview";
+export declare const BLOCKED_STATE: "Blocked";
+export declare const DESIGN_STATE: "PendingDesign";
+export declare const WORKING_STATE: "Working";
+
+export declare function placePrReview(input: PrPlacementInput): PrPlacementResult;

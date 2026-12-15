@@ -1,7 +1,7 @@
 import { latestVerifierVerdict, type Snapshot } from "./notices";
 import { blockedLabel, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts";
 import { MANUAL_LABEL_DEF } from "../shared/config-schema.mjs";
-import { BLOCKED_STATE, requestChangesPayload, requestChangesRefusal, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, columnWhileTurn, enginePreparing, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic";
+import { BLOCKED_STATE, requestChangesPayload, requestChangesRefusal, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic";
 import { checkRepo, gh, ghJson, reposOf, whoami } from "./gh";
 import { repoWorkflow } from "./workflow";
 import { issueChips } from "../shared/chips";
@@ -227,15 +227,36 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
     const shown = cardVerdict(config.labels, p.labels.map((l) => l.name));
     const sp = snapPrs?.get(p.number);
     const implIssue = issues.find((n) => engine.bindings.has(n)) ?? issues[0];
-    const placed = await placePr({ ...p, states, verdict: shown === "none" ? null : shown }, { me, mine, selfApprove: selfApprove || null },
+    const binding = implIssue !== undefined ? engine.bindings.get(implIssue) : undefined;
+    const isManual = p.labels.some((l) => l.name === MANUAL_LABEL) || issues.some((n) => manualIssues.has(n));
+    const checks = checksOf(p.statusCheckRollup);
+    const prEngine = {
+      mergeQueue: engine.mergeQueue,
+      runs: engine.runs,
+      queued: engine.queued,
+      binding: binding ?? null,
+      review: engine.reviews.get(p.number) ?? null,
+      issues,
+    };
+    const column = await placePr(
+      {
+        ...p,
+        states,
+        verdict: shown,
+        checks,
+        manual: isManual,
+        managed: stateLabels.includes(REVIEW_STATE) && (issues.length > 0 || states.length > 0),
+        blocked: isBlocked,
+        engine: prEngine,
+      },
+      { me, mine, selfApprove: selfApprove || null },
       sp?.complete
         ? async () => ({
           comments: sp.comments.map((c) => ({ author: { login: c.login }, body: c.body, createdAt: c.at })),
           commits: sp.headAt ? [{ oid: sp.headRefOid, committedDate: sp.headAt }] : [],
         })
-        : () => ghJson<PrDetail>(["pr", "view", String(p.number), "-R", repo, "--json", "comments,commits"]));
-    const binding = implIssue !== undefined ? engine.bindings.get(implIssue) : undefined;
-    const column = columnWhileTurn(placed, !!binding?.turn || enginePreparing(binding, engine.reviews.get(p.number)));
+        : () => ghJson<PrDetail>(["pr", "view", String(p.number), "-R", repo, "--json", "comments,commits"]),
+    );
     // The Needed text comes from the blocking issue's newest blocker comment. A PR labeled Blocked whose issue is not
     // blocked has none (an older comment there would be stale); `apm-flow audit` flags that mismatch.
     const reasonOf = blockingIssue;
@@ -259,12 +280,12 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
           planned: planItems ? planItems.some((c) => c.body.includes("<!-- apm:plan")) : null,
         });
       })(),
-      checks: checksOf(p.statusCheckRollup), state, blocked: isBlocked, headSha: p.headRefOid, updatedAt: p.updatedAt, mine,
+      checks, state, blocked: isBlocked, headSha: p.headRefOid, updatedAt: p.updatedAt, mine,
       selfApprove: mine && selfApprove ? selfApprove : null,
       // Closing keywords count only from a trusted author: anyone can write `Fixes #28` in a PR body.
       issues,
       agents: [],
-      manual: p.labels.some((l) => l.name === MANUAL_LABEL) || issues.some((n) => manualIssues.has(n)),
+      manual: isManual,
     };
   }));
 }

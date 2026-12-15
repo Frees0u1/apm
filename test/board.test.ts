@@ -149,9 +149,9 @@ test("the verdict places a PR waiting on review or revision: fail in Revise, pas
   assert.equal(col(["Blocked"], "fail"), "working");
   assert.equal(col(["Blocked"], "pass"), "working");
   assert.equal(col(["PendingDesign"], "pass"), "working");
-  // Pending merge is unchanged: approved at the head wins over any verdict.
+  // A failed verdict keeps an approved PR in Revise (Agents revising); a passing verdict lets it merge.
   const approved = { author: { login: "me" }, state: "APPROVED", commit: { oid: "bbb" } };
-  assert.equal(col(["PendingReview"], "fail", { reviews: [approved], headRefOid: "bbb" }), "merge");
+  assert.equal(col(["PendingReview"], "fail", { reviews: [approved], headRefOid: "bbb" }), "revise");
   assert.equal(col(["Working"], "pass", { reviews: [approved], headRefOid: "bbb" }), "merge");
   assert.equal(col(["PendingReview"], "fail", { reviews: [approved], headRefOid: "ccc" }), "revise"); // approval on an old head
   // Logins compare in any case.
@@ -422,7 +422,7 @@ test("Reviews placement: a failed read of a PR's comments leaves the card where 
   const at = (createdAt: string, body: string, login = "me") => ({ author: { login }, body, createdAt });
   const detail = (comments: ReturnType<typeof at>[]) => async () => ({ comments, commits: [{ oid: "h1", committedDate: "2026-12-04T10:00:00Z" }] });
   assert.equal(await placePr(p(["PendingReview"]), ctx, detail([at("2026-12-04T11:00:00Z", "/approve")])), "merge");
-  assert.equal(await placePr(p(["PendingReview"], false, "fail"), ctx, detail([at("2026-12-04T11:00:00Z", "/approve")])), "merge");
+  assert.equal(await placePr(p(["PendingReview"], false, "fail"), ctx, detail([at("2026-12-04T11:00:00Z", "/approve")])), "revise");
   // The verdict is the label: someone else's PR needs no read at all, nor does a draft.
   let reads = 0;
   const counted = async () => { reads++; return { comments: [], commits: [] }; };

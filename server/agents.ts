@@ -7,6 +7,7 @@ import path from "node:path";
 import { itemAgents, runsLedger, type LedgerAgent } from "../shared/agents.ts";
 import { ignore } from "../shared/ignore.mjs";
 import type { Raw as ProgressRaw } from "../shared/progress.ts";
+import type { MergeQueueEntryLike, QueuedJobLike, RunLike } from "../shared/review-placement.d.mts";
 
 export const stateBase = (env: NodeJS.ProcessEnv = process.env) =>
   path.join(env.XDG_STATE_HOME || path.join(env.HOME || os.homedir(), ".local", "state"), "apm");
@@ -85,9 +86,17 @@ type Binding = NonNullable<ProgressRaw["binding"]>;
 type Review = NonNullable<ProgressRaw["review"]>;
 type Stall = { reason: string; issue?: number; pr?: number };
 type RunWait = NonNullable<ProgressRaw["runWaits"]>[number];
-export type EngineRecords = { bindings: Map<number, Binding>; reviews: Map<number, Review>; stalls: Stall[]; runWaits: Map<number, RunWait[]> };
+export type EngineRecords = {
+  bindings: Map<number, Binding>;
+  reviews: Map<number, Review>;
+  stalls: Stall[];
+  runWaits: Map<number, RunWait[]>;
+  mergeQueue: { prs?: MergeQueueEntryLike[]; holds?: MergeQueueEntryLike[] } | null;
+  queued: QueuedJobLike[];
+  runs: RunLike[];
+};
 export function engineRecordsOf(repo: string, base = stateBase()): EngineRecords {
-  const out: EngineRecords = { bindings: new Map(), reviews: new Map(), stalls: [], runWaits: new Map() };
+  const out: EngineRecords = { bindings: new Map(), reviews: new Map(), stalls: [], runWaits: new Map(), mergeQueue: null, queued: [], runs: [] };
   const dir = stateDirOf(repo, base);
   if (!dir) return out;
   const records = <T>(sub: string): T[] => {
@@ -99,12 +108,18 @@ export function engineRecordsOf(repo: string, base = stateBase()): EngineRecords
   };
   for (const b of records<Binding & { issue?: unknown }>("implementers")) if (typeof b.issue === "number") out.bindings.set(b.issue, b);
   for (const r of records<Review & { pr?: unknown }>("reviews")) if (typeof r.pr === "number") out.reviews.set(r.pr, r);
+  const allRuns = runRecords(dir).filter((r): r is RunLike & { wait?: RunWait["wait"] | null } => !!r && typeof r === "object" && typeof (r as { state?: unknown }).state === "string");
+  out.runs = allRuns;
   // A verifier run that subscribed (runs/<id>.json `wait`) waits on its PR; the reviewer's wait is on its slot.
-  for (const r of records<{ role?: string; ref?: { pr?: number | null }; wait?: RunWait["wait"] | null }>("runs")) {
+  for (const r of allRuns) {
     if (r.role !== "verifier" || !r.wait || typeof r.ref?.pr !== "number") continue;
     out.runWaits.set(r.ref.pr, [...(out.runWaits.get(r.ref.pr) ?? []), { role: r.role, wait: r.wait }]);
   }
   out.stalls = ((json(path.join(dir, "stalls.json")) as { stalls?: Stall[] } | null)?.stalls ?? []);
+  const mq = json(path.join(dir, "merge-queue.json")) as { prs?: MergeQueueEntryLike[]; holds?: MergeQueueEntryLike[] } | null;
+  if (mq && (Array.isArray(mq.prs) || Array.isArray(mq.holds))) out.mergeQueue = mq;
+  const q = json(path.join(dir, "queue.json")) as QueuedJobLike[] | { jobs?: QueuedJobLike[] } | null;
+  out.queued = Array.isArray(q) ? q : Array.isArray(q?.jobs) ? q.jobs : [];
   return out;
 }
 

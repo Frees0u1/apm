@@ -108,6 +108,8 @@ const out = {
       pr(66, "Tests: cover queued verification", "review", { verdict: "none" }),
       pr(67, "Docs: clarify reviewer access", "review", { author: "maintainer", mine: true }),
       pr(70, "Engine: retry a failed dispatch", "working", { state: "Blocked", blocked: true, verdict: "fail", blocker: "**Needed**\n\nChoose how to handle retries before rework resumes." }),
+      pr(681, "Engine: approved PR with failed CI", "merge", { checks: "fail", verdict: "pass", headSha: "bdb9585d0000" }),
+      pr(687, "Board: PendingReview with queued ci-fix", "review", { checks: "fail", verdict: "none", state: "PendingReview", headSha: "10bd02ea0000" }),
     ],
     errors: [], overseers: [],
   },
@@ -138,6 +140,7 @@ const mergeQueue = {
     entry(66, "waiting", "checks are pending", { clears: "the checks finish or register" }),
     entry(68, "refused", "GitHub refused this head: branch protection", { clears: "the branch is updated and the new head approved" }),
     entry(69, "unknown", "the snapshot cut this PR's comments", { partial: true }),
+    entry(681, "waiting", "CI failed on approved head", { head: "bdb9585d0000", approvedHead: "bdb9585d0000", needsYou: false, clears: "CI passes after fix" }),
   ],
   merged: [{ pr: 58, issue: 580, sha: "5b7c129aa", at: ago(3 * minute) }],
 };
