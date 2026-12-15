@@ -5,7 +5,8 @@
 // no GitHub call, no Paseo connection, so the board can ask often.
 import { activeOverseer, readOverseer } from "../overseer.mjs";
 import { pausedWork } from "../config/runtime.mjs";
-import { VERDICT_LABELS } from "../protocol.mjs";
+import { VERDICT_LABELS, issueFromBranch } from "../protocol.mjs";
+import { BLOCKED_STATE, DESIGN_STATE, placePrReview, REVIEW_STATE, WORKING_STATE } from "../../../shared/review-placement.mjs";
 import { allParticipatingTargets, parseTarget } from "../providers.mjs";
 import { capacityFor } from "./admit.mjs";
 import { handoffTargets } from "./control.mjs";
@@ -23,11 +24,10 @@ import { listBindings } from "./implementers.mjs";
 import { bindingRunId } from "./permissions.mjs";
 import { pendingSignals } from "./signals.mjs";
 import { ciState, readSnapshot } from "./snapshot.mjs";
-import { awaitsMaintainer } from "../status.mjs";
 import { verifiedFor } from "../verdict.mjs";
 import { stateOf } from "./state/index.mjs";
 import { queuedRefusal, verifierRefusalText } from "./store.mjs";
-import { reviewHold } from "./reviews.mjs";
+import { readReview, reviewHold } from "./reviews.mjs";
 import { engineStale, readHealth, readQueue } from "./tick.mjs";
 import { attentionRuns, recentPromotions } from "./cli.mjs";
 import { recentRelays } from "./relay.mjs";
@@ -171,7 +171,8 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     context: { role: d.context?.role ?? null },
   }));
 
-  const permissions = pendingPermissions(runs, lock, listBindings(state));
+  const bindings = listBindings(state);
+  const permissions = pendingPermissions(runs, lock, bindings);
 
   // A PR whose verifier job waits in the queue (a quota pause, no free slot) stays listed, with why it waits.
   const noVerdict = pendingReviewJobs({ config, gh: null, merges: readMerges(state) }, snap, runs, []).map((j) => {
@@ -183,17 +184,36 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     return { pr: j.pr, issue: j.issue ?? null, title: pr?.title ?? null, since: pr?.updated_at ?? null, waiting: gate ? gate.why : verifierRefusalText(dir, j.pr), selfClearing: Boolean(gate ? gate.selfClearing : refusal?.selfClearing) };
   });
   const queue = readMergeQueue(state);
-  // The PRs only the maintainer's approval holds back (the merge queue's own stage); without a record, the passed ones.
-  // An entry for another head, or an `unknown` one (cut comments), judged nothing: the earlier rule applies to that PR.
-  const entries = new Map([...(queue?.prs || []), ...(queue?.holds || [])].map((e) => [e.pr, e]));
+  const bindingByIssue = new Map(bindings.map((b) => [b.issue, b]));
   const toApprove = (snap?.prs || [])
     .filter((p) => {
-      if (p.isDraft || names(p).includes("Working")) return false;
-      const e = entries.get(p.number);
-      if (e && e.stage !== "unknown" && e.head === p.headRefOid) return ["awaiting-approval", "stale-approval"].includes(e.stage);
-      // Cut comments hide the verdict: the label stands in for it then.
-      const verdict = p.complete === false ? (names(p).includes(VERDICT_LABELS.pass) ? "pass" : null) : verifiedFor(p.comments || [], p.headRefOid, config);
-      return awaitsMaintainer({ isDraft: false, verdict, ci: ciState(p), conflicting: p.mergeable === "CONFLICTING", approved: (p.reviewItems || []).some((r) => r.approved && r.commit === p.headRefOid) });
+      const labels = names(p);
+      if (p.isDraft || labels.includes("Working")) return false;
+      const issue = issueFromBranch(config.branchPrefix, p.headRefName || "");
+      const verdict = p.complete === false
+        ? (labels.includes(VERDICT_LABELS.pass) ? "pass" : labels.includes(VERDICT_LABELS.fail) ? "fail" : "none")
+        : (verifiedFor(p.comments || [], p.headRefOid, config) ?? "none");
+      const approved = (p.reviewItems || []).some((r) => r.approved && r.commit === p.headRefOid);
+      const stateLabels = labels.filter((l) => l === REVIEW_STATE || l === DESIGN_STATE || l === WORKING_STATE || l === BLOCKED_STATE);
+      const placed = placePrReview({
+        pr: p.number,
+        headSha: p.headRefOid ?? null,
+        isDraft: false,
+        states: stateLabels,
+        checks: ciState(p),
+        conflicting: p.mergeable === "CONFLICTING",
+        verdict,
+        approved,
+        engine: {
+          mergeQueue: queue,
+          runs,
+          queued,
+          binding: issue != null ? bindingByIssue.get(issue) ?? null : null,
+          review: readReview(state, p.number) ?? null,
+          issues: issue != null ? [issue] : [],
+        },
+      });
+      return placed.readyForReview;
     })
     .map((p) => ({ pr: p.number, title: p.title ?? null, head: p.headRefOid ? p.headRefOid.slice(0, 7) : null }));
 

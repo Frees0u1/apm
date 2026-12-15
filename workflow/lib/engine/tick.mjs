@@ -383,7 +383,7 @@ export function route(engine, runs, snap = null, { closedRuns = null, skillsDrif
       const res = r.result;
       const rt = routeOf(res);
       if (!rt) continue;
-      if (r.role === "verifier" && res.status === "pass") {
+      if (r.role === "verifier" && (res.status === "pass" || (res.status === "failed" && !res.subscribe))) {
         const vr = routeVerifierReconciliation(engine, r, runs, snap, now);
         if (vr.handled) {
           if (vr.refreshSnapshot) refreshSnapshot = true;

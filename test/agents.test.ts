@@ -275,7 +275,7 @@ test("profileAction: own conversation, the overseer's, or nothing", () => {
 test("engineRecordsOf reads the implementer bindings, reviewer records and stalls from the state directory", () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-records-"));
   try {
-    assert.deepEqual(engineRecordsOf("acme/widgets", base), { bindings: new Map(), reviews: new Map(), stalls: [], runWaits: new Map() });
+    assert.deepEqual(engineRecordsOf("acme/widgets", base), { bindings: new Map(), reviews: new Map(), stalls: [], runWaits: new Map(), mergeQueue: null, queued: [], runs: [] });
     const dir = path.join(base, "acme-widgets");
     fs.mkdirSync(path.join(dir, "implementers"), { recursive: true });
     fs.mkdirSync(path.join(dir, "reviews"));
