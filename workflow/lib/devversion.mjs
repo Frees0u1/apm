@@ -30,3 +30,13 @@ export function devVersion({ tag = null, packageVersion, count, hash }) {
 }
 
 export const SEMVER = /^\d+\.\d+\.\d+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
+
+// The release base of a version: "0.7.1" from "0.7.1", "0.7.1-ci.1336.g57bf59e" or "0.7.1-23.gabc1234".
+// Drift checks compare bases, not full versions: the engine (a git checkout, plain X.Y.Z) and the CLI (a CI
+// prerelease tarball, X.Y.Z-ci.NNN.gHASH) are legitimately different builds of one base, so no single stamp
+// could ever equal both full versions. Unparseable input passes through unchanged, so a non-semver stamp
+// still drifts against anything but itself.
+export function baseVersion(v) {
+  const m = /^(\d+\.\d+\.\d+)/.exec(v || "");
+  return m ? m[1] : v;
+}
