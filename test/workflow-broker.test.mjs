@@ -1498,6 +1498,8 @@ test("broker: unquoted shell keywords at the start of a part leave the line unre
     "! curl http://x",
     "echo hi; while true; do curl http://x; done",
     "for f; do curl http://x; done",
+    "time ! curl http://x",
+    "time -p ! curl http://x",
   ];
   for (const cmd of hiddenCmds) {
     assert.equal(decision(cmd, false).decision, "pending", `default: ${cmd}`);

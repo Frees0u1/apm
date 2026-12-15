@@ -209,7 +209,7 @@ function simple(tokens) {
   const subs = [];
   const qrefs = {};
   let subsReadable = true;
-  let firstQuoted = false;
+  const quoted = [];
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
     if (t.op) {
@@ -234,19 +234,24 @@ function simple(tokens) {
       continue;
     }
     for (const [k, v] of Object.entries(t.qrefs)) qrefs[k] = (qrefs[k] ?? 0) + v;
-    if (!words.length) firstQuoted = t.quoted;
     // Brace expansion matters only for a word the shell would expand: it was flagged as unquoted by the lexer.
     const expanded = t.brace && !t.quoted && !t.sub ? expandBraces(t.word) : null;
-    if (expanded) { words.push(...expanded); single.push(...expanded.map(() => false)); plain.push(...expanded.map(() => false)); braced = true; }
+    if (expanded) { words.push(...expanded); single.push(...expanded.map(() => false)); plain.push(...expanded.map(() => false)); quoted.push(...expanded.map(() => false)); braced = true; }
     else {
       hasBrace ||= t.brace;
       words.push(t.word);
       single.push(t.single);
       plain.push(t.plain && !t.sub && !t.subs.length);
+      quoted.push(t.quoted);
     }
   }
   if (!words.length) return env.length ? { kind: "simple", words, env, redirects, hasSubstitution, hasBrace, subs, subsReadable, qrefs } : null;
-  if (!firstQuoted && SHELL_KEYWORDS.has(words[0])) return null;
+  if (!quoted[0] && SHELL_KEYWORDS.has(words[0])) return null;
+  if (!quoted[0] && words[0] === "time") {
+    let j = 1;
+    while (j < words.length && (words[j] === "-p" || words[j] === "--")) j++;
+    if (j < words.length && !quoted[j] && SHELL_KEYWORDS.has(words[j])) return null;
+  }
   return { kind: "simple", words, single, plain, env, redirects, hasSubstitution, hasBrace, braceTarget, braced, subs, subsReadable, qrefs };
 }
 
