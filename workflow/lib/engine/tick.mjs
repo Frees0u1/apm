@@ -25,7 +25,6 @@ import os from "node:os";
 import { conditionMet } from "../config/runtime.mjs";
 import { backlogCandidates, hasManualLabel, issueFromBranch, marker, pickIssue, STATES, typeOf } from "../protocol.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
-import { BYPASS_MODES } from "../providers/index.mjs";
 import { formatLine, routeOf } from "../report.mjs";
 import { acquireLease, LEASE, LEASE_MS, releaseLease } from "./lease.mjs";
 import { scan, signalKeys, summarize } from "../status.mjs";
@@ -56,7 +55,8 @@ import { dropStep } from "./drop.mjs";
 import { askStep, authorizedMaintainer, settleAsks } from "./asks.mjs";
 import { workStep } from "./work.mjs";
 import { reconcileQuotaBlockedIssues } from "../ops.mjs";
-import { brokerRequests } from "./permissions.mjs";
+import { brokerRequests, noteBypass, reconcileBoundSessions } from "./permissions.mjs";
+export { noteBypass };
 import { backlogBudget, readUsage, refreshQuota } from "./quota.mjs";
 import { alignMode, dispatchContinuation, expireQuotaProbes, liveSession, messageId, quotaRejection, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, sessionModeMatches, sessionPolicy, suspendRun } from "./recovery.mjs";
 import { pruneCheckouts } from "./checkouts.mjs";
@@ -80,134 +80,133 @@ const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.
 const jobOf = (r, extra = {}) => ({ role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase, ...extra });
 
 // 2. Reconcile: list every backend's agents by label and compare with the registry. Events are hints only.
-export async function reconcile(engine, runs, snap = null, { rateLimited = false } = {}) {
+export async function reconcile(engine, runs, snap = null, { rateLimited = false, bound = true } = {}) {
   const now = engine.now();
   const out = [];
   for (const [kind, backend] of Object.entries(engine.backends || {})) {
     const mine = runs.filter((r) => r.backend?.kind === kind && LIVE.includes(r.state));
-    if (!mine.length) continue;
-    const agents = await backend.list({ labels: { "apm.repo": engine.repo }, runs: mine });
-    const byRun = new Map(agents.map((a) => [a.labels?.["apm.run"], a]));
-    const byAgent = new Map(agents.map((a) => [a.handle?.agentId, a]));
-    for (let r of mine) {
-      if (r.state === "starting" && r.session?.job) {
-        const continued = await dispatchContinuation(engine, r, backend);
-        if (continued.state !== r.state) out.push({ run: r.run, from: r.state, to: continued.state });
-        continue;
-      }
-      let agent = byAgent.get(r.backend?.agentId) ?? byRun.get(r.run) ?? null;
-      if (!agent && r.backend?.agentId) agent = await backend.status(r.backend);
-      if (!agent && r.state === "starting" && r.startIntent && engine.launcher?.backend === kind) {
-        const { job } = r.startIntent;
-        if (heldRun(engine, snap, r, now, { rateLimited })) continue;
-        const status = recoveryProviderStatus(engine, now);
-        const gates = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store, job, now, providerStatus: (target, opts) => status(target, { ...opts, resumeRun: r.run }) });
-        gates.active[r.role]--;
-        const impl = r.role === "implementer";
-        const d = admit({ ...job, provider: r.provider, model: r.model, effort: r.thinking, continuation: true, resumeRun: r.run, ...(impl ? { pinned: true } : {}) }, gates);
-        // A replacement implementer intent (it names the session it replaces): the bound session is asked again first,
-        // so a session the backend could not see last tick (a disconnect) takes its turn instead of being replaced.
-        if (impl && d.ok && job.handoffFrom?.agentId) {
-          const b = readBinding(engine.state, r.ref.issue);
-          const prior = b?.agent?.agentId === job.handoffFrom.agentId ? boundHandle(b, backend) : null;
-          const { handoffFrom, ...turnJob } = job;
-          const sent = prior ? await sendToBound(engine, r, turnJob, b, prior, backend) : null;
-          if (sent === UNKNOWN) continue;
-          if (sent && !sent.unusable) {
-            out.push({ run: r.run, from: r.state, to: sent.state });
-            continue;
-          }
+    const coveredAgents = new Set(mine.map((r) => r.backend?.agentId).filter(Boolean));
+    if (mine.length) {
+      const agents = await backend.list({ labels: { "apm.repo": engine.repo }, runs: mine });
+      const byRun = new Map(agents.map((a) => [a.labels?.["apm.run"], a]));
+      const byAgent = new Map(agents.map((a) => [a.handle?.agentId, a]));
+      for (let r of mine) {
+        if (r.state === "starting" && r.session?.job) {
+          const continued = await dispatchContinuation(engine, r, backend);
+          if (continued.state !== r.state) out.push({ run: r.run, from: r.state, to: continued.state });
+          continue;
         }
-        // The create intent survives a lost reply or a restart: the agent is created now (same idempotency key).
-        if (d.ok && (impl || sessionPolicy(engine.config, d, r.role) === r.sessionPolicy)) {
-          try {
-            const next = await createAgent(engine, r, backend);
-            if (next && next.state !== r.state) out.push({ run: r.run, from: r.state, to: next.state });
-          } catch (e) {
-            if (isRateLimitError(e)) updateRun(engineState(engine), r.run, { note: "waiting: GitHub rate limited" }, engine.now());
-            else {
-              transition(engineState(engine), r.run, "failed", { note: `start failed: ${e.message}` }, engine.now());
-              out.push({ run: r.run, from: r.state, to: "failed" });
+        let agent = byAgent.get(r.backend?.agentId) ?? byRun.get(r.run) ?? null;
+        if (!agent && r.backend?.agentId) agent = await backend.status(r.backend);
+        if (!agent && r.state === "starting" && r.startIntent && engine.launcher?.backend === kind) {
+          const { job } = r.startIntent;
+          if (heldRun(engine, snap, r, now, { rateLimited })) continue;
+          const status = recoveryProviderStatus(engine, now);
+          const gates = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store, job, now, providerStatus: (target, opts) => status(target, { ...opts, resumeRun: r.run }) });
+          gates.active[r.role]--;
+          const impl = r.role === "implementer";
+          const d = admit({ ...job, provider: r.provider, model: r.model, effort: r.thinking, continuation: true, resumeRun: r.run, ...(impl ? { pinned: true } : {}) }, gates);
+          // A replacement implementer intent (it names the session it replaces): the bound session is asked again first,
+          // so a session the backend could not see last tick (a disconnect) takes its turn instead of being replaced.
+          if (impl && d.ok && job.handoffFrom?.agentId) {
+            const b = readBinding(engine.state, r.ref.issue);
+            const prior = b?.agent?.agentId === job.handoffFrom.agentId ? boundHandle(b, backend) : null;
+            const { handoffFrom, ...turnJob } = job;
+            const sent = prior ? await sendToBound(engine, r, turnJob, b, prior, backend) : null;
+            if (sent === UNKNOWN) continue;
+            if (sent && !sent.unusable) {
+              out.push({ run: r.run, from: r.state, to: sent.state });
+              continue;
             }
           }
+          // The create intent survives a lost reply or a restart: the agent is created now (same idempotency key).
+          if (d.ok && (impl || sessionPolicy(engine.config, d, r.role) === r.sessionPolicy)) {
+            try {
+              const next = await createAgent(engine, r, backend);
+              if (next && next.state !== r.state) out.push({ run: r.run, from: r.state, to: next.state });
+            } catch (e) {
+              if (isRateLimitError(e)) updateRun(engineState(engine), r.run, { note: "waiting: GitHub rate limited" }, engine.now());
+              else {
+                transition(engineState(engine), r.run, "failed", { note: `start failed: ${e.message}` }, engine.now());
+                out.push({ run: r.run, from: r.state, to: "failed" });
+              }
+            }
+          }
+          continue;
         }
-        continue;
-      }
-      // A run that is still starting may not be listed yet.
-      if (!agent && r.state === "starting" && now - Date.parse(r.times.starting || r.times.admitted) < (engine.startGraceMs ?? 120_000)) continue;
-      // A tick that died between create() and the `running` transition left the run without its agent's handle: adopt
-      // the listed agent's, or collect, send and archive would have nothing to address.
-      const adopt = agent?.handle?.agentId && !r.backend?.agentId ? { backend: { ...agent.handle, kind }, startIntent: null, ...(agent.handle.cwd && !r.cwd ? { cwd: agent.handle.cwd } : {}) } : null;
-      const providerSessionKey = !r.providerSessionKey && agent?.sessionKey ? { providerSessionKey: agent.sessionKey } : null;
-      if (adopt || providerSessionKey) {
-        r = updateRun(engineState(engine), r.run, { ...adopt, ...providerSessionKey }, now);
-        if (adopt) {
-          excludeOutbox(r.cwd);
-          const confined = confineWorktree(engine.config, r, r.cwd);
-          if (confined) engineState(engine).events.append({ kind: "run.confine", run: r.run, file: confined.file, problems: confined.problems, ...(confined.replaced ? { replaced: confined.replaced } : {}) }, now);
+        // A run that is still starting may not be listed yet.
+        if (!agent && r.state === "starting" && now - Date.parse(r.times.starting || r.times.admitted) < (engine.startGraceMs ?? 120_000)) continue;
+        // A tick that died between create() and the `running` transition left the run without its agent's handle: adopt
+        // the listed agent's, or collect, send and archive would have nothing to address.
+        const adopt = agent?.handle?.agentId && !r.backend?.agentId ? { backend: { ...agent.handle, kind }, startIntent: null, ...(agent.handle.cwd && !r.cwd ? { cwd: agent.handle.cwd } : {}) } : null;
+        const providerSessionKey = !r.providerSessionKey && agent?.sessionKey ? { providerSessionKey: agent.sessionKey } : null;
+        if (adopt || providerSessionKey) {
+          r = updateRun(engineState(engine), r.run, { ...adopt, ...providerSessionKey }, now);
+          if (adopt?.backend?.agentId) coveredAgents.add(adopt.backend.agentId);
+          if (adopt) {
+            excludeOutbox(r.cwd);
+            const confined = confineWorktree(engine.config, r, r.cwd);
+            if (confined) engineState(engine).events.append({ kind: "run.confine", run: r.run, file: confined.file, problems: confined.problems, ...(confined.replaced ? { replaced: confined.replaced } : {}) }, now);
+          }
         }
+        // Pending permission requests go through the broker first: what it approves or denies no longer holds the run.
+        if (agent && !agent.archived && r.backend?.agentId) {
+          const left = await brokerRequests(engine, r, agent, backend);
+          r = readRun(engineState(engine), r.run) ?? r; // the broker may have moved it to `waiting`
+          agent.pendingPermissions = left;
+        }
+        const to = stateFromAgent(agent);
+        if (!to || to === r.state) continue;
+        const note = to === "lost" ? "backend gone, no end event" : to === "ended" && agent?.status === "error" ? "agent ended in error" : null;
+        const patch = { ...(note ? { note } : {}), ...(to === "waiting" && (agent?.pendingPermissions ?? 0) > 0 ? { waitReason: "permission" } : {}) };
+        if (to === "ended") {
+          const staleFailure = agent?.lastFailure?.turnId && r.delivery?.previousTurn && agent.lastFailure.turnId === r.delivery.previousTurn;
+          const captureFailure = !staleFailure && (agent?.status === "error" || Boolean(agent?.lastFailure));
+          patch.delivery = {
+            ...(r.delivery ?? {}), idleObservedAt: new Date(now).toISOString(),
+            backendError: captureFailure ? agent?.lastError ?? null : null,
+            backendFailure: captureFailure ? agent?.lastFailure ?? null : null,
+          };
+        }
+        transition(engineState(engine), r.run, to, patch, now);
+        out.push({ run: r.run, from: r.state, to });
       }
-      // Pending permission requests go through the broker first: what it approves or denies no longer holds the run.
-      if (agent && !agent.archived && r.backend?.agentId) {
-        const left = await brokerRequests(engine, r, agent, backend);
-        r = readRun(engineState(engine), r.run) ?? r; // the broker may have moved it to `waiting`
-        agent.pendingPermissions = left;
-      }
-      const to = stateFromAgent(agent);
-      if (!to || to === r.state) continue;
-      const note = to === "lost" ? "backend gone, no end event" : to === "ended" && agent?.status === "error" ? "agent ended in error" : null;
-      const patch = { ...(note ? { note } : {}), ...(to === "waiting" && (agent?.pendingPermissions ?? 0) > 0 ? { waitReason: "permission" } : {}) };
-      if (to === "ended") {
-        const staleFailure = agent?.lastFailure?.turnId && r.delivery?.previousTurn && agent.lastFailure.turnId === r.delivery.previousTurn;
-        const captureFailure = !staleFailure && (agent?.status === "error" || Boolean(agent?.lastFailure));
-        patch.delivery = {
-          ...(r.delivery ?? {}), idleObservedAt: new Date(now).toISOString(),
-          backendError: captureFailure ? agent?.lastError ?? null : null,
-          backendFailure: captureFailure ? agent?.lastFailure ?? null : null,
-        };
-      }
-      transition(engineState(engine), r.run, to, patch, now);
-      out.push({ run: r.run, from: r.state, to });
     }
+    if (bound) await reconcileBoundSessions(engine, kind, backend, coveredAgents, { coveredIssues: new Set(mine.filter((r) => r.role === "implementer" && r.ref?.issue).map((r) => r.ref.issue)), now });
   }
   return out;
 }
 
-// The permission requests of every live run and of the overseer, answered from local state alone: no GitHub call, no
-// routing, no admission (design 7.3). `engine broker` runs it when a request arrives, and each tick runs it first, so a
-// slow GitHub never holds a tool call. Returns { runs, pending } (requests still waiting for the maintainer).
+// The permission requests of every live run, bound unarchived implementer session, and of the overseer, answered from
+// local state alone: no GitHub call, no routing, no admission (design 7.3). `engine broker` runs it when a request
+// arrives, and each tick runs it first, so a slow GitHub never holds a tool call. Returns { runs, pending } (requests
+// still waiting for the maintainer).
 export async function brokerPass(engine, { agent = null } = {}) {
   const now = engine.now();
   const out = { runs: 0, pending: 0 };
   for (const [kind, backend] of Object.entries(engine.backends || {})) {
     const mine = listRuns(engineState(engine)).filter((r) => r.backend?.kind === kind && r.backend?.agentId && LIVE.includes(r.state) && (!agent || r.backend.agentId === agent));
+    const coveredAgents = new Set(mine.map((r) => r.backend.agentId));
     const listed = mine.length || !agent ? await backend.list({ labels: { "apm.repo": engine.repo }, runs: mine }) : [];
     const byRun = new Map(listed.map((a) => [a.labels?.["apm.run"], a]));
     const byAgent = new Map(listed.map((a) => [a.handle?.agentId, a]));
     for (const r of mine) {
-      const a = byAgent.get(r.backend.agentId) ?? byRun.get(r.run);
+      let a = byAgent.get(r.backend.agentId) ?? byRun.get(r.run) ?? null;
+      if (!a && r.backend?.agentId) a = await backend.status(r.backend).catch(() => null);
       if (!a || a.archived) continue;
       out.runs++;
       noteBypass(engine, r, a);
       out.pending += await brokerRequests(engine, r, a, backend);
     }
+    const bound = await reconcileBoundSessions(engine, kind, backend, coveredAgents, { agent, coveredIssues: new Set(listRuns(engineState(engine)).filter((r) => r.role === "implementer" && r.ref?.issue && LIVE.includes(r.state)).map((r) => r.ref.issue)), now });
+    out.runs += bound.runs;
+    out.pending += bound.pending;
     if (!agent || listed.some((a) => a.labels?.["apm.role"] === "overseer" && a.handle?.agentId === agent)) {
       const found = await findOverseer(engine, backend, now);
       if (found && (!agent || found.handle.agentId === agent)) out.pending += await brokerOverseer(engine, found, backend);
     }
   }
   return out;
-}
-
-// A provider mode that stops the provider asking Paseo, so no APM rule is consulted (full-access in Paseo's UI): the
-// registry's bypass modes (providers/index.mjs).
-// Records (once per change) that a live run's agent was switched to a bypass mode by hand: the run carries `bypass`, the
-// board warns, and the event tells replay why nothing was brokered.
-export function noteBypass(engine, r, agent) {
-  const mode = BYPASS_MODES.has(agent?.modeId) ? agent.modeId : null;
-  if ((r.bypass ?? null) === mode) return;
-  updateRun(engineState(engine), r.run, { bypass: mode }, engine.now());
-  engineState(engine).events.append({ kind: mode ? "permission.bypass_detected" : "permission.bypass_cleared", run: r.run, mode }, engine.now());
 }
 
 // A Working issue on GitHub that no implementer or planner run of the registry covers (a v1 orphan left from before v2
@@ -1085,7 +1084,7 @@ async function tickOnce(engine) {
   // A pause or resume of one piece of work (work.mjs): first, so the hold is up before anything below starts work.
   result.worked = await step("work", () => workStep(engine, snap, { rateLimited }), []);
   // 2. Reconcile and collect.
-  result.reconciled = await step("reconcile", () => reconcile(engine, listRuns(engineState(engine)), snap, { rateLimited }), []);
+  result.reconciled = await step("reconcile", () => reconcile(engine, listRuns(engineState(engine)), snap, { rateLimited, bound: false }), []);
   result.timedOut = await step("verifier-timeout", () => verifierTimeouts(engine, listRuns(engineState(engine))), []);
   result.redStopped = await step("verifier-red", () => stopRedVerifiers(engine, snap, listRuns(engineState(engine))), []);
   result.collected = await step("collect", () => collect(engine, listRuns(engineState(engine))), []);

@@ -174,7 +174,7 @@ export function formatDecisions(dir, { all = false } = {}) {
 // One line per pending permission request, newest first.
 export function formatAsks(asks) {
   if (!asks.length) return "no pending permission requests";
-  return asks.map((a) => `${a.run} ${a.request} ${a.role} · ${a.subject ?? "-"} · rule ${a.rule ?? "-"} · since ${a.at ?? "-"}`).join("\n");
+  return asks.map((a) => `${a.run} ${a.request} ${a.role} · ${a.subject ?? "-"} · rule ${a.rule ?? "-"} · since ${a.at ?? "-"}${a.agentId ? ` · agent ${a.agentId}` : ""}`).join("\n");
 }
 
 export { ACTIVE_STATES };

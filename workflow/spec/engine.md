@@ -43,7 +43,7 @@ The engine reads and writes the queue (`queue.json`), health (`engine.json`), th
 The state directory stays bounded. Once per UTC day the tick (step `retention`, after `migrate-events`, never in a dry run) calls `state.prune({ keepDays })`, with `keepDays` from `state.keepDays` (default 30, at least 1; today counts as day one, so 30 keeps today and the 29 days before it). It removes:
 
 - event day files (`events/<day>.jsonl`) before the oldest kept day;
-- run records admitted before it, except any run in `runs/active.json` (live or not yet routed); emptied day folders go too;
+- run records admitted before it, except any run in `runs/active.json` (live or not yet routed) or referenced by an active implementer binding (`b.agent.run` or `b.turn.run`); emptied day folders go too;
 - decisions that are `applied`, `superseded` or `dismissed` and were last touched before it; `open` and `answered` decisions stay at any age. `decision-seq.json` keeps the highest seq issued, and `requestDecision` numbers from it, so an id is never reused;
 - files under `logs/` whose mtime is older than the bound (a file that cannot be read stays).
 
@@ -153,7 +153,7 @@ Model and thinking come from the issue's labels for implementers, and from `prov
 - **Dedupe.** Enqueueing a key that is already queued, acked or not, changes nothing, unless the new signal names an `at` newer than the queued one: the same situation came back, and the signal reopens.
 - **Ack.** `apm-flow engine ack <key>...` acks a signal. Acking twice keeps the first ack.
 - **Prune.** A tick drops acked `github` and `ready` signals whose situation is gone, so the same situation later wakes again.
-- **Expire.** Nobody acks `run`, `permission`, `merged`, `engine`, `decision` and `quota` signals, so a tick drops them, acked or not, when they were queued before the tick started and their key was not queued again in it. A `run` signal goes once its run is final (`recorded`, `failed`, `lost`, `no_report`, `cancelled`) or gone, else after 24 hours. A `permission` signal goes once its request no longer waits (`pendingPermissions`: active runs and the overseer), however old; a waiting one stays. `merged`, `engine`, `decision` and `quota` go after 24 hours; a signal the tick queues every pass (`engine:pause:<id>` while paused) stays. The 24 hours are a constant, not a setting. The permission key comes from one helper (`permissionKey`) shared by the broker and the expiry.
+- **Expire.** Nobody acks `run`, `permission`, `merged`, `engine`, `decision` and `quota` signals, so a tick drops them, acked or not, when they were queued before the tick started and their key was not queued again in it. A `run` signal goes once its run is final (`recorded`, `failed`, `lost`, `no_report`, `cancelled`) or gone, else after 24 hours. A `permission` signal goes once its request no longer waits (`pendingPermissions`: active runs, bound unarchived implementer sessions without a live run, and the overseer, deduplicated by `(agentId, request)` and `(run, request)`), however old; a waiting one stays. `merged`, `engine`, `decision` and `quota` go after 24 hours; a signal the tick queues every pass (`engine:pause:<id>` while paused) stays. The 24 hours are a constant, not a setting. The permission key comes from one helper (`permissionKey`) shared by the broker and the expiry.
 - **Ready signals.** A `ready` signal is queued only when `admit()` passed, so a free slot exists. Work refused for capacity never wakes anyone (#138).
 
 ## Decision requests
