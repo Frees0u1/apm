@@ -174,3 +174,23 @@ test("checkout: every start records the fetched default-branch commit in the sta
   assert.equal(readRepoBase(dir).sha, next, "a planner run records it too");
 });
 
+test("checkout: stale detached checkout is refreshed to the requested head and updates apm-start; unreachable head throws safely", (t) => {
+  const { root, dir, main, prHead } = repo(t);
+  // Start with a checkout at `main` (stale relative to `prHead`).
+  const target = ensureCheckout(root, dir, "v-stale", { pr: 30, head: main });
+  assert.equal(git(target, "rev-parse", "HEAD"), main);
+  fs.writeFileSync(path.join(target, "stale-marker"), "old");
+  // Requesting the newer `prHead` refreshes the checkout and updates `apm-start`.
+  const refreshed = ensureCheckout(root, dir, "v-stale", { pr: 30, head: prHead });
+  assert.equal(refreshed, target);
+  assert.equal(git(refreshed, "rev-parse", "HEAD"), prHead);
+  assert.equal(fs.existsSync(path.join(refreshed, "stale-marker")), false, "stale checkout was replaced");
+  assert.deepEqual(checkoutState(refreshed), { dirty: false, moved: false }, "apm-start updated to refreshed head");
+  // Requesting an unreachable commit throws instead of falling back to another commit or worktree.
+  assert.throws(
+    () => ensureCheckout(root, dir, "v-missing", { pr: 30, head: "f".repeat(40) }),
+    /cannot make the detached checkout for v-missing/,
+  );
+  assert.equal(fs.existsSync(checkoutDir(dir, "v-missing")), false);
+});
+
