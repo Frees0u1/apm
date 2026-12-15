@@ -13,7 +13,7 @@
 import { engineState } from "./state/index.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { pausedWork } from "../config/runtime.mjs";
-import { reviewGate } from "./reviews.mjs";
+import { retargetReviewer, reviewerHeadOf, reviewGate } from "./reviews.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -429,8 +429,10 @@ export function heldRun(engine, snap, run, now, { rateLimited = false } = {}) {
   if (run.role === "verifier" && run.ref?.pr && !rateLimited && engine.gh) {
     const live = livePrHead(engine.gh, run.ref.pr);
     if (live.ok) {
-      if (run.targetHead && live.head !== run.targetHead) {
-        const reason = `the live PR head moved to ${String(live.head).slice(0, 12)} while it waited to start`;
+      if (!run.targetHead || live.head !== run.targetHead) {
+        const reason = !run.targetHead
+          ? `its target PR head could not be verified while it waited to start (live head ${String(live.head).slice(0, 12)})`
+          : `the live PR head moved to ${String(live.head).slice(0, 12)} while it waited to start`;
         transition(engineState(engine), run.run, "cancelled", { note: `stopped by the engine: ${reason}`, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
         engineState(engine).events.append({ kind: "run.cancel", run: run.run, by: "engine", reason }, now);
         return { why: reason, stale: true, refresh: true, liveHead: live.head };
@@ -442,10 +444,14 @@ export function heldRun(engine, snap, run, now, { rateLimited = false } = {}) {
       }
     }
   }
-  if (run.role !== "verifier" || !run.targetHead || !pr || pr.headRefOid === run.targetHead) return null;
-  const reason = `the PR head moved to ${String(pr.headRefOid).slice(0, 12)} while it waited to start`;
+  const targetHead = run.role === "reviewer" ? reviewerHeadOf(run) : (run.targetHead ?? null);
+  if (!pr?.headRefOid || (targetHead && pr.headRefOid === targetHead)) return null;
+  const reason = !targetHead
+    ? `its target PR head could not be verified while it waited to start (current head ${String(pr.headRefOid).slice(0, 12)})`
+    : `the PR head moved to ${String(pr.headRefOid).slice(0, 12)} while it waited to start`;
   transition(engineState(engine), run.run, "cancelled", { note: `stopped by the engine: ${reason}`, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
   engineState(engine).events.append({ kind: "run.cancel", run: run.run, by: "engine", reason }, now);
+  if (run.role === "reviewer") retargetReviewer(engine.state, pr.number, run, pr.headRefOid);
   return { why: reason, stale: true };
 }
 
@@ -495,6 +501,8 @@ export function pendingReviewJobs(engine, snap, runs, pending = []) {
     const issue = n ? (snap.issues || []).find((i) => i.number === n) : null;
     const linked = link?.via === "closes" ? (snap.issues || []).find((i) => i.number === link.issue) : null;
     if (hasManualLabel(pr) || (issue && hasManualLabel(issue)) || (linked && hasManualLabel(linked))) continue;
+    const held = engine.store ? runtimeGates(engine.store).held : [];
+    if (held.some((h) => (h.pr && h.pr === pr.number) || (n && h.issue === n) || (linked && h.issue === linked.number))) continue;
     const inReview = names(pr).includes("PendingReview") || (issue && names(issue).includes("PendingReview")) || (linked && names(linked).includes("PendingReview"));
     if (!inReview && !(linked && latestApproval(pr, engine.config))) continue;
     const mine = runs.filter((r) => r.role === "verifier" && r.ref?.pr === pr.number);
@@ -509,7 +517,12 @@ export function pendingReviewJobs(engine, snap, runs, pending = []) {
     const sync = (engine.merges ?? (engine.dir ? readMerges(engine.state) : {}))[String(pr.number)];
     if (syncOf(sync, pr) || (sync?.awaiting && sync.from !== pr.headRefOid)) continue;
     const latest = [...mine].sort((a, b) => String(a.times?.admitted).localeCompare(String(b.times?.admitted))).at(-1);
-    if (latest?.routed?.next === "decision" && (!pr.headAt || String(latest.times?.admitted) > pr.headAt)) continue;
+    const stalledRoute = latest?.routed?.next === "decision" || latest?.routed?.next === "stall";
+    const obsoleteOrUnverifiable = Boolean(
+      (latest?.targetHead && latest.targetHead !== pr.headRefOid) ||
+      (!latest?.targetHead && (latest?.suspension || /head changed or cannot be verified|unverifiable/i.test(String(latest?.note ?? "")))),
+    );
+    if (stalledRoute && !obsoleteOrUnverifiable && (!pr.headAt || String(latest.times?.admitted) > pr.headAt)) continue;
     const items = pr.complete === false && engine.gh?.issueItems ? engine.gh.issueItems(pr.number) : pr.comments || [];
     if (verifiedFor(items, pr.headRefOid, engine.config)) continue;
     if (startHold(engine, snap, { role: "verifier", pr: pr.number })) continue;

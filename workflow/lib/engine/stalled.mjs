@@ -12,16 +12,21 @@
 // dismisses its open decision. Each decision states the original model, the proposed one, quota now and what every
 // option does. A run that stalled gets a note pointing at the decision, nothing more.
 import { engineState, stateOf } from "./state/index.mjs";
+import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { roleProviders } from "../providers.mjs";
+import { COMPLETED, verifiedFor } from "../verdict.mjs";
+import { runtimeGates } from "./admit.mjs";
 import { blockedStep } from "./blocked.mjs";
 import { allDecisions, dismissDecisions, markApplied, overseerModeOf, reopenDecision, requestDecision } from "./decisions.mjs";
 import { requestDrop } from "./drop.mjs";
 import { approveReplacement, freshSession, moveImplementer, postEvent, readBinding, unstallBinding } from "./implementers.mjs";
+import { prLink } from "./link.mjs";
 import { retryMerge } from "./merge.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
-import { retryReviewers } from "./reviews.mjs";
-import { readRun, updateRun } from "./runs.mjs";
+import { readReview, retryReviewers, reviewerHeadOf, reviewerPrOf, reviewerSlotOf } from "./reviews.mjs";
+import { ACTIVE_STATES, listRuns, OPEN_STATES, readRun, updateRun } from "./runs.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
+import { readQueue } from "./store.mjs";
 import { subscriptionOf, subscriptionText } from "./subscription.mjs";
 
 // What a stall is about: its issue (an implementer, an orphan, a planner) or its PR (a reviewer, a merge, a verifier).
@@ -61,11 +66,62 @@ function retryOption(s, original) {
   }
 }
 
+// Returns a descriptive dismissal reason when a verifier or reviewer stall targeted an obsolete/unverifiable PR head
+// and eligible recovery for the current head is already queued, active/in-flight, or complete; otherwise null.
+function supersededStallReason(engine, snap, s, runs, queue, held) {
+  if (!snap || (s.kind !== "verifier" && s.kind !== "reviewer") || !s.pr || !s.run) return null;
+  const pr = snap.prs?.find((p) => p.number === s.pr);
+  if (!pr?.headRefOid) return null;
+  const branchIssue = s.issue ?? (engine.config?.branchPrefix ? issueFromBranch(engine.config.branchPrefix, pr.headRefName) : null);
+  const link = branchIssue ? null : prLink(pr, snap, engine.config);
+  const issueNum = branchIssue ?? (link?.via === "closes" ? link.issue : null);
+  const issue = issueNum ? snap.issues?.find((i) => i.number === issueNum) ?? null : null;
+  if (hasManualLabel(pr) || (issue && hasManualLabel(issue))) return null;
+  if (held.some((h) => (h.pr && h.pr === pr.number) || (issueNum && h.issue === issueNum))) return null;
+  const run = readRun(engine.state, s.run);
+  if (!run) return null;
+  if (run.reconciliation?.liveHead === pr.headRefOid) return null;
+  const stalledHead = s.kind === "reviewer" ? reviewerHeadOf(run) : (run.targetHead ?? null);
+  if (stalledHead && stalledHead === pr.headRefOid) return null;
+  const headInfo = stalledHead ? `obsolete head ${String(stalledHead).slice(0, 12)}` : "unverifiable target head";
+  const currentShort = String(pr.headRefOid).slice(0, 12);
+  if (s.kind === "verifier") {
+    const complete = runs.some((r) => r.run !== run.run && r.role === "verifier" && r.ref?.pr === pr.number &&
+      r.result?.head === pr.headRefOid && COMPLETED.includes(r.result.status) && r.reconciliation?.status !== "mismatch") ||
+      Boolean(verifiedFor(pr.comments || [], pr.headRefOid, engine.config));
+    const active = !complete && runs.some((r) => r.run !== run.run && r.role === "verifier" && r.ref?.pr === pr.number &&
+      [...ACTIVE_STATES, ...OPEN_STATES].includes(r.state) &&
+      (r.state === "suspended" ? r.targetHead === pr.headRefOid : (!r.targetHead || r.targetHead === pr.headRefOid)));
+    const queued = !complete && !active && queue.some((q) => q.job?.role === "verifier" && q.job?.pr === pr.number);
+    if (!complete && !active && !queued) return null;
+    const what = complete ? "completed" : active ? "in-flight" : "queued";
+    return `superseded: verifier stall for ${headInfo} replaced by ${what} recovery on current head ${currentShort}`;
+  }
+  const slotIndex = reviewerSlotOf(run);
+  const rec = readReview(engine.state, pr.number);
+  const complete = Boolean(rec && (rec.released || (slotIndex != null
+    ? ["returned", "skipped"].includes(rec.slots.find((sl) => sl.i === slotIndex)?.status)
+    : rec.slots.every((sl) => ["returned", "skipped"].includes(sl.status)))));
+  const active = !complete && runs.some((r) => r.run !== run.run && r.role === "reviewer" && reviewerPrOf(r) === pr.number &&
+    (slotIndex == null || reviewerSlotOf(r) === slotIndex) &&
+    [...ACTIVE_STATES, ...OPEN_STATES].includes(r.state) &&
+    (r.state === "suspended" ? reviewerHeadOf(r) === pr.headRefOid : (!reviewerHeadOf(r) || reviewerHeadOf(r) === pr.headRefOid)));
+  const queued = !complete && !active && queue.some((q) => q.job?.role === "reviewer" && reviewerPrOf(q.job) === pr.number &&
+    (slotIndex == null || reviewerSlotOf(q.job) === slotIndex) &&
+    (!reviewerHeadOf(q.job) || reviewerHeadOf(q.job) === pr.headRefOid));
+  if (!complete && !active && !queued) return null;
+  const what = complete ? "completed" : active ? "in-flight" : "queued";
+  return `superseded: reviewer stall for ${headInfo} replaced by ${what} recovery on current head ${currentShort}`;
+}
+
 // Opens the decision every stall lacks, dismisses decisions whose stall is gone, and clears stalls whose work closed
-// (snapshot) or whose quota wait ended. Returns the ids opened.
+// (snapshot) or whose obsolete verifier/reviewer stall is superseded by current-head recovery. Returns the ids opened.
 export function openStallDecisions(engine, snap = null, now = engine.now()) {
   const dir = engine.dir;
   const { state } = engine;
+  const runs = snap ? listRuns(state) : [];
+  const queue = snap ? readQueue(state) : [];
+  const held = snap && engine.store ? runtimeGates(engine.store).held : [];
   for (const s of readStalls(state)) {
     const closed = snap && (s.kind === "implementer"
       ? Boolean(s.issue) && !snap.issues.some((i) => i.number === s.issue) && (!s.pr || !snap.prs.some((p) => p.number === s.pr))
@@ -73,6 +129,12 @@ export function openStallDecisions(engine, snap = null, now = engine.now()) {
     if (closed) {
       if (s.kind === "implementer" && s.issue && readBinding(state, s.issue)?.stall) unstallBinding(state, s.issue, "engine", now, { keepCounts: true });
       clearStall(state, s.key, now, "the work closed");
+      continue;
+    }
+    const superseded = supersededStallReason(engine, snap, s, runs, queue, held);
+    if (superseded) {
+      clearStall(state, s.key, now, superseded);
+      dismissDecisions(stateOf(dir), (d) => d.key === stallDecisionKey(s), superseded, now);
     }
   }
   const stalls = readStalls(state);
