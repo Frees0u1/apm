@@ -20,6 +20,7 @@
 import crypto from "node:crypto";
 import { openDecisions } from "./decisions.mjs";
 import { listBindings } from "./implementers.mjs";
+import { bindingRunId } from "./permissions.mjs";
 import { ACTIVE_STATES, listRuns } from "./runs.mjs";
 import { ciState } from "./snapshot.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
@@ -77,11 +78,30 @@ export function computeWatch(engine, snap, now = engine.now()) {
     const since = Date.parse(d.at);
     if (now - since >= lim.decisionHours * HOUR) add({ key: `decision:${d.id}`, kind: "decision", issue: d.ref?.issue ?? null, pr: d.ref?.pr ?? null, text: `decision ${d.id} about ${target(d.ref)} has waited ${ago(now - since)} for an answer${d.maintainerOnly ? " from the maintainer" : ""}`, since: d.at });
   }
+  const seenPermAgentReq = new Set();
   for (const r of live) {
     for (const [request, state] of Object.entries(r.permissions || {})) {
       if (state !== "pending") continue;
+      if (r.backend?.agentId) seenPermAgentReq.add(`${r.backend.agentId}:${request}`);
       const at = r.asks?.[request]?.at ?? r.times?.updated;
       if (at && now - Date.parse(at) >= lim.decisionHours * HOUR) add({ key: `permission:${r.run}:${request}`, kind: "permission", issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, text: `the ${r.role} of ${target(r.ref)} has waited ${ago(now - Date.parse(at))} for permission to run ${r.asks?.[request]?.subject ?? request}`, since: at });
+    }
+  }
+  const allBindings = listBindings(engine.state);
+  const liveAgentIds = new Set(live.map((r) => r.backend?.agentId).filter(Boolean));
+  for (const b of allBindings) {
+    if (!b?.agent?.agentId) continue;
+    const run = bindingRunId(b);
+    const ref = { issue: b.issue, pr: b.pr ?? null };
+    for (const [request, state] of Object.entries(b.permissions || {})) {
+      if (state !== "pending") continue;
+      if (seenPermAgentReq.has(`${b.agent.agentId}:${request}`)) continue;
+      seenPermAgentReq.add(`${b.agent.agentId}:${request}`);
+      const at = b.asks?.[request]?.at ?? b.orphanLive?.at;
+      if (at && now - Date.parse(at) >= lim.decisionHours * HOUR) add({ key: `permission:${run}:${request}`, kind: "permission", issue: b.issue, pr: b.pr ?? null, text: `the implementer of ${target(ref)} (agent ${b.agent.agentId}) has waited ${ago(now - Date.parse(at))} for permission to run ${b.asks?.[request]?.subject ?? request}`, since: at });
+    }
+    if (b.orphanLive && !liveAgentIds.has(b.agent.agentId)) {
+      add({ key: `orphaned-session:${b.issue}:${b.agent.agentId}`, kind: "orphaned-session", issue: b.issue, pr: b.pr ?? null, text: `bound implementer session ${b.agent.agentId} for ${target(ref)} is ${b.orphanLive.status ?? "live"} in the backend with no live engine run${b.orphanLive.pendingPermissions ? ` (${b.orphanLive.pendingPermissions} pending permission)` : ""}`, since: b.orphanLive.at ?? null });
     }
   }
 

@@ -80,7 +80,7 @@ export function parseReviewCause(cause) {
 // `starting` whose `review` field is not yet written still identifies its slot.
 export const reviewerPrOf = (r) => r?.ref?.pr ?? r?.pr ?? parseReviewCause(r?.startedBy?.cause ?? r?.cause)?.pr ?? null;
 export const reviewerSlotOf = (r) => r?.review?.slot ?? r?.slot ?? parseReviewCause(r?.startedBy?.cause ?? r?.cause)?.slot ?? null;
-export const reviewerHeadOf = (r) => r?.review?.head ?? r?.targetHead ?? r?.head ?? null;
+export const reviewerHeadOf = (r) => r?.review?.head ?? r?.startIntent?.job?.review?.head ?? r?.targetHead ?? r?.head ?? null;
 
 // A live reviewer run already covering the same PR, head and slot (or exact cause), or null.
 export function liveReviewerRun(runs, { pr, head = null, slot = null, cause = null }) {
@@ -126,6 +126,25 @@ export function rewindReviewer(state, pr, run) {
   if (!slot) return false;
   slot.attempts += 1;
   Object.assign(slot, { status: "pending", budget: slot.attempts + REVIEWER_ATTEMPTS, run: null });
+  writeReview(state, rec);
+  return true;
+}
+
+// A quota-suspended or waiting reviewer run whose PR head moved or could not be verified is superseded: its slot goes
+// back to pending on a new attempt targeting `head`, so reviewStep() schedules or retains one eligible run for the
+// current head without marking the slot missing or stalling.
+export function retargetReviewer(state, pr, run, head, note = null) {
+  const rec = readReview(state, pr);
+  const slot = rec?.slots.find((s) => ["queued", "running"].includes(s.status) && (s.run === run.run || causeOf(pr, s) === run.startedBy?.cause));
+  if (!slot) return false;
+  slot.attempts += 1;
+  Object.assign(slot, {
+    status: "pending",
+    budget: slot.attempts + REVIEWER_ATTEMPTS,
+    run: null,
+    head: head ?? null,
+    ...(note ? { note } : {}),
+  });
   writeReview(state, rec);
   return true;
 }
