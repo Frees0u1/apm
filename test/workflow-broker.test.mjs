@@ -532,8 +532,9 @@ test("broker: Tier 0 invariants hold over grants and rules; configured rules sit
   assert.equal(withRules("implementer", [{ match: "command npm view *", decision: "allow" }], "npm view $(id)").decision, "pending");
   assert.equal(withRules("implementer", [{ match: "git-push agent-branch", decision: "ask" }], "git push origin HEAD:agent/issue-1").decision, "pending");
   assert.equal(withRules("implementer", [{ match: "git-push agent-branch", decision: "ask" }], "git status").decision, "approve");
-  // The verifier pins the PR head; the implementer's fetch is still a plain git command.
-  for (const cmd of ["git fetch origin", "git checkout --detach 1a2b3c4"]) assert.equal(ask("verifier", bash(cmd)).rule, "rule:git-pin-head", cmd);
+  // The verifier and the reviewer pin the PR head; the implementer's fetch is still a plain git command.
+  for (const role of ["verifier", "reviewer"]) for (const cmd of ["git fetch origin", "git checkout --detach 1a2b3c4"]) assert.equal(ask(role, bash(cmd)).rule, "rule:git-pin-head", `${role}: ${cmd}`);
+  assert.equal(ask("reviewer", bash("git checkout main")).decision, "deny");
   assert.equal(ask("verifier", bash("git checkout main")).decision, "deny");
   // Single-file test runs are checks like the suite (the implementer's, never a reviewer's); scratch media under
   // <worktree>/.apm/tmp stays free.
