@@ -235,7 +235,7 @@ test("broker: commands the maintainer was asked about and the broker can read (#
   // The apm-flow reads the overseer works from are approved; its bad forms are denied with a hint.
   const overseerAsk = (cmd) => decide({ run: { role: "supervisor", provider: "claude" }, policy: rolePolicy({}, "supervisor"), grants: [], request: bash(cmd), ctx: { ...ctx, state } });
   for (const c of ["apm-flow engine runs --state lost,failed --json", "apm-flow decide show d-120", "apm-flow engine asks --json", "gh pr view 5 --json title", "gh issue view 5"]) assert.equal(overseerAsk(c).decision, "approve", c);
-  for (const [c, rule] of [["node -e 'console.log(1)'", "inline-script"], ["python3 -c 'print(1)'", "inline-script"], ["bash -c 'ls'", "shell-c"], ["cat > f <<'EOF'\nx\nEOF", "heredoc-write"], ["apm-flow status; echo $?", "echo-exit-code"]]) {
+  for (const [c, rule] of [["node -e 'console.log(1)'", "inline-script"], ["python3 -c 'print(1)'", "inline-script"], ["bash -c 'curl https://x.example'", "shell-c"], ["cat > f <<'EOF'\nx\nEOF", "heredoc-write"], ["gh pr comment 5 --body hi; echo $?", "echo-exit-code"]]) {
     const d = overseerAsk(c);
     assert.deepEqual([d.decision, d.rule], ["deny", `rule:${rule}`], c);
     assert.match(d.response.message, /Do not|instead/, "the denial says what to do instead");
@@ -772,7 +772,8 @@ test("round-two fixes: &> writes a file, the repo's own default branch, unreadab
   assert.equal(onDevelop("git push origin HEAD").decision, "approve");
   // Lines the parser cannot or does not unwrap are denied by Tier 0, so unattended-allow never reaches them.
   for (const cmd of ["(git push origin main)", "env -u X git push origin main", "gh --repo=o/r pr merge 5", "bash -lc 'git push origin main'", "git -c core.x=1 push origin main"]) assert.equal(ask("implementer", bash(cmd)).decision, "deny", cmd);
-  assert.equal(ask("implementer", bash("bash -lc 'npm test'")).rule, "rule:shell-c");
+  assert.equal(ask("implementer", bash("bash -lc 'npm test'")).rule, "policy:implement/test");
+  assert.equal(ask("implementer", bash("bash -lc 'curl https://x.example'")).rule, "rule:shell-c");
   for (const file of ["/r/.worktrees/issue-1/.claude/settings.local.json", "/r/.worktrees/issue-1/.codebuddy/settings.local.json", "/r/.worktrees/issue-1/.codex/rules/apm.rules"]) assert.equal(ask("implementer", edit(file)).rule, "invariant:credentials", file);
 });
 
@@ -1132,7 +1133,7 @@ test("broker: nested and sequential for-loops, tree-files, single-quoted text an
   // Not unrolled: a word that expands, a variable left over, other constructs, a heredoc, a comment, unbalanced text.
   for (const cmd of ["for a in x; do for b in `ls`; do cat $b; done; done", "for a in $X; do cat $a; done",
     "for a in x; do cat ${a:-y}; done","for a in x; do while true; do cat $a; done; done", "for a in x; do if true; then cat $a; fi; done",
-    "for a in x; do cat $a; done | sh", "for a in x; do cat $a; done > out", "for a in x; do cat $a", "cat x; done", "for a in x\ndo cat $a; done", "for a in x; do cat <<EOF\n$a\nEOF\ndone",
+    "for a in x; do cat $a; done | sh", "for a in x; do cat $a; done > out", "for a in x; do cat $a", "cat x; done", "for a in x; do cat <<EOF\n$a\nEOF\ndone",
     "for a in x; do cat $a; done # for b in y; do rm -rf x; done", "false || for a in x; do cat $a; done",
     // A word that opens a quote, holds a space or a metacharacter, a reference inside single quotes, and the variables the shell reads itself.
     `for a in "'"; do echo $a; cp .apm/tmp/f /tmp/x; echo $a; done`, 'for a in "x y"; do cat $a; done', 'for a in "x;y"; do cat $a; done', "for a in 'x>y'; do cat $a; done",
@@ -1194,8 +1195,9 @@ test("broker: xargs sh -c over worktree paths with an all-read script is a local
   for (const role of ["verifier", "reviewer", "planner"]) assert.notEqual(d(eslint, role).decision, "approve", role);
   assert.deepEqual([d("git ls-files | xargs sh -c 'gh pr merge 1'").decision, d("git ls-files | xargs sh -c 'gh pr merge 1'").rule], ["deny", "invariant:merge-engine-only"]);
   assert.deepEqual([d("git ls-files | xargs -I{} sh -c 'gh pr merge 1'").decision, d("git ls-files | xargs -I{} sh -c 'gh pr merge 1'").rule], ["deny", "invariant:merge-engine-only"]);
-  // A bare `sh -c` stays a bad form.
-  assert.deepEqual([d("sh -c 'cat a.md'").decision, d("sh -c 'cat a.md'").rule], ["deny", "rule:shell-c"]);
+  // A plain `sh -c` unwraps when its inner command passes; an unapproved inner command stays denied by `shell-c`.
+  assert.deepEqual([d("sh -c 'cat a.md'").decision, d("sh -c 'cat a.md'").rule], ["approve", "rule:read-search"]);
+  assert.deepEqual([d("sh -c 'curl https://x.example'").decision, d("sh -c 'curl https://x.example'").rule], ["deny", "rule:shell-c"]);
   // [ and test: a comparison reads nothing; a file test needs a readable path.
   for (const cmd of ['[ "$n" != 0 ]', "test -f README.md", '[ -d docs ] && echo yes', '[ "$a" = "$b" ]', "test -a README.md", "[ -f README.md -a -d docs ]", "test -z x", "[ ! -f README.md ]"]) assert.equal(d(cmd).decision, "approve", cmd);
   for (const cmd of ["test -f /etc/passwd", "[ -f /etc/passwd ]", "[ -f ~/.ssh/id_rsa ]", 'test -f "$f"']) assert.notEqual(d(cmd).decision, "approve", cmd);
@@ -1518,4 +1520,102 @@ test("broker: unquoted shell keywords at the start of a part leave the line unre
   assert.equal(decision("[ ! -f README.md ]").decision, "approve");
   assert.equal(decision("echo while").decision, "approve");
   assert.equal(decision("grep -n if README.md").decision, "approve");
+});
+
+test("broker: rule gaps closed for shell-c unwrap, cd cwd, loops, echo $?, awk, and single-line denials (#778)", () => {
+  const worktree = "/w/issue-778";
+  const state = "/home/u/.local/state/apm/o-r";
+  const ctx = { worktree, repo: "/r", state, home: "/h", kit: ["/k"] };
+  const impl = (cmd) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), grants: [], request: bash(cmd), ctx });
+  const sup = (cmd) => decide({ run: { role: "supervisor", provider: "claude" }, policy: rolePolicy({}, "supervisor"), grants: [], request: bash(cmd), ctx: { repo: "/r", state, home: "/h", kit: ["/k"] } });
+
+  // AC-1: plain <shell> -c / -lc wrappers unwrap and inherit the inner verdict.
+  for (const cmd of [
+    "/bin/zsh -lc 'git status'",
+    "/bin/bash -lc 'git diff --stat'",
+    "sh -c 'ls src'",
+    "/usr/bin/bash -c 'gh pr view 10'",
+  ]) {
+    assert.equal(impl(cmd).decision, "approve", cmd);
+  }
+  // Forbidden inner commands still hit Tier 0.
+  assert.deepEqual([impl("/bin/zsh -lc 'gh pr merge 1'").decision, impl("/bin/zsh -lc 'gh pr merge 1'").rule], ["deny", "invariant:merge-engine-only"]);
+  assert.deepEqual([impl("/bin/bash -lc 'git push origin main'").decision, impl("/bin/bash -lc 'git push origin main'").rule], ["deny", "invariant:push-default-branch"]);
+  // Unapproved inner commands and non-plain wrappers stay denied by rule:shell-c.
+  for (const cmd of [
+    "/bin/zsh -lc 'curl https://evil.example'",
+    "FOO=1 /bin/zsh -lc 'git status'",
+    "/bin/zsh -lc 'git status' > /tmp/out",
+    "/bin/zsh -lc 'echo $1' _ x",
+    '/bin/zsh -lc "echo $HOME"',
+    "/bin/zsh -lc \"sh -c 'git status'\"",
+  ]) {
+    const d = impl(cmd);
+    assert.deepEqual([d.decision, d.rule], ["deny", "rule:shell-c"], cmd);
+  }
+
+  // AC-2: sequential cd <relative dir>; grep ... resolves relative paths against the cd target.
+  assert.equal(impl("cd workflow/lib; grep -n decide broker.mjs").decision, "approve");
+  assert.equal(impl("cd ..; grep -n secret etc/passwd").decision, "deny");
+  assert.equal(impl("cd /etc; grep root passwd").decision, "deny");
+  assert.notEqual(impl("cd -; grep foo bar").decision, "approve");
+  assert.notEqual(impl("cd; grep foo bar").decision, "approve");
+  // Read-only cd <abs path> && for ... done and for ... do ... done loops over ls, grep, gh pr view.
+  assert.equal(sup(`cd ${state} && for f in *.json; do grep -n status "$f"; done`).decision, "approve");
+  assert.equal(sup(`cd ${state} && for f in $(ls); do ls "$f"; done`).decision, "approve");
+  assert.equal(sup("for n in 101 102\ndo gh pr view $n; done").decision, "approve");
+  assert.equal(impl("for n in 101 102\ndo gh pr view $n; done").decision, "approve");
+  // Loops with writes, outside redirects, or unsafe substitutions stay denied/pending.
+  assert.notEqual(sup(`cd ${state} && for f in *.json; do rm "$f"; done`).decision, "approve");
+  assert.notEqual(impl("for f in a b; do echo $f > /tmp/out; done").decision, "approve");
+  assert.notEqual(impl("for f in $(cat /etc/passwd); do echo $f; done").decision, "approve");
+
+  // AC-3: echo $? after read-only commands is approved; after mutating commands stays denied.
+  assert.equal(sup('apm-flow doctor --offline; echo "exit=$?"').decision, "approve");
+  assert.equal(sup("apm-flow status; echo $?").decision, "approve");
+  assert.equal(impl("git status; echo $?").decision, "approve");
+  const mutEcho = impl('git commit -m "x"; echo "exit=$?"');
+  assert.deepEqual([mutEcho.decision, mutEcho.rule], ["deny", "rule:echo-exit-code"]);
+  assert.equal(mutEcho.response.message.includes("\n"), false);
+  assert.equal(mutEcho.response.message.includes("git commit"), false);
+  assert.equal(sup('apm-flow doctor --offline; echo "$HOME $?"').decision, "deny");
+
+  // AC-4: read-only gh pr diff | awk | grep pipelines are approved; unsafe awk forms stay rejected.
+  assert.equal(sup("gh pr diff 10 | awk '/^diff|^\\+\\+\\+/ { print $0 }' | grep foo").decision, "approve");
+  assert.equal(impl("gh pr diff 10 | awk 'NR > 1 && (NF >= 2 || /foo|bar/) { print $1 }' | grep foo").decision, "approve");
+  for (const badAwk of [
+    `gh pr diff 10 | awk '{ print $1 > "/tmp/x" }'`,
+    `gh pr diff 10 | awk '{ print $1 >> "/tmp/x" }'`,
+    `gh pr diff 10 | awk '{ print $1 | "sh" }'`,
+    `gh pr diff 10 | awk '{ system("id") }'`,
+    `gh pr diff 10 | awk '{ getline x < "/etc/passwd"; print x }'`,
+    `gh pr diff 10 | awk 'BEGIN { print ENVIRON["HOME"] }'`,
+    `gh pr diff 10 | awk 'BEGIN { ARGV[1]="/etc/passwd" }'`,
+    `gh pr diff 10 | awk 'BEGIN { print SYMTAB["x"] }'`,
+    `gh pr diff 10 | awk 'BEGIN { print PROCINFO["uid"] }'`,
+    `gh pr diff 10 | awk '# "\nBEGIN { print "id" | "sh" }\n# '`,
+    `gh pr diff 10 | awk '/[a/"]/ { print "x" > "out.txt" } { y = "" }'`,
+  ]) {
+    assert.notEqual(sup(badAwk).decision, "approve", badAwk);
+  }
+
+  // Piped cd runs in a subshell and must not advance cwd for later commands.
+  assert.notEqual(impl("cd sub | true && cat ../outside.txt").decision, "approve");
+  assert.notEqual(impl("cd sub | true && rm ../outside.txt").decision, "approve");
+
+  // ACP shell requests carrying command in detail.command (without input) unwrap cleanly.
+  const acpShell = { id: "acp-1", provider: "agy", kind: "tool", name: "run_command", detail: { type: "shell", command: "/bin/zsh -lc 'git status'" } };
+  assert.equal(decide({ run: { role: "implementer", provider: "agy" }, policy: rolePolicy({}, "implementer"), grants: [], request: acpShell, ctx }).decision, "approve");
+
+  // AC-6: denial messages are single-line and never echo the raw command text.
+  for (const cmd of [
+    "/bin/zsh -lc 'curl https://UNIQUE_SECRET_CMD_123.example'",
+    "git commit -m UNIQUE_SECRET_CMD_456; echo $?",
+    "python3 -c 'UNIQUE_SECRET_CMD_789'",
+  ]) {
+    const d = impl(cmd);
+    assert.equal(d.decision, "deny", cmd);
+    assert.equal(d.response.message.includes("\n"), false, cmd);
+    assert.equal(d.response.message.includes("UNIQUE_SECRET_CMD"), false, cmd);
+  }
 });

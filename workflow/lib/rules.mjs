@@ -239,7 +239,7 @@ export function runs(words, depth = 0) {
     w = ["git", ...w.slice(i)];
   }
   const out = [w, ...inner];
-  const c = /^(sh|bash|zsh)$/.test(w[0] || "") ? w.indexOf("-c") : -1;
+  const c = /^(sh|bash|zsh)$/.test(cmdName(w[0])) ? w.findIndex((x, i) => i > 0 && /^-[a-z]*c$/.test(x)) : -1;
   if (c > 0 && w[c + 1] && depth < 3) for (const s of simples(parseCommand(w[c + 1]))) out.push(...runs(s.words, depth + 1));
   return out;
 }
@@ -267,7 +267,7 @@ export function invariant(unit, role, ctx = {}) {
   if (unit.kind === "command") {
     // A line the parser could not read (not one that merely has `$(...)` or a redirect: its words are real), or one led by a wrapper or a shell (`env -u X git push`, `bash -lc '...'`, a
     // subshell), is scanned as text: better a deny than a push or a merge slipping through unread.
-    if (unit.unparsed || /^(env|command|nohup|time|exec|nice|stdbuf|timeout|sh|bash|zsh|eval|xargs|sudo|\(|`|\$)/.test(unit.words[0] || "")) {
+    if (unit.unparsed || /^(env|command|nohup|time|exec|nice|stdbuf|timeout|sh|bash|zsh|eval|xargs|sudo|\(|`|\$)/.test(cmdName(unit.words[0]) || unit.words[0] || "")) {
       const def = [...DEFAULT_BRANCHES, ctx.defaultBranch].filter(Boolean).map((b) => b.replace(/[.+*?^${}()|[\]\\]/g, "\\$&")).join("|");
       const t = unit.cmd || unit.words.join(" ");
       if (/\bgit\b[^\n]*\bpush\b/.test(t) && (/--mirror|--all\b/.test(t) || new RegExp(`(?:^|[\\s:+'"]|heads/)(?:${def})(?=$|[\\s'")])`).test(t))) return "push-default-branch";
@@ -366,10 +366,10 @@ const NAMED = {
   "gh-read": (u) => u.kind === "command" && u.cap === "gh-read",
   "gh-write": (u) => u.kind === "command" && u.cap === "gh-write",
   test: (u) => u.kind === "command" && u.cap === "test",
-  "echo-exit-code": (u) => u.kind === "command" && u.words[0] === "echo" && u.words.some((w) => w.includes("$?")),
+  "echo-exit-code": (u) => u.kind === "command" && u.words[0] === "echo" && u.words.some((w) => w.includes("$?")) && !u.echoExitOk,
   "inline-script": (u) => u.kind === "command" && /^(?:python3?|node|perl|ruby)$/.test(u.words[0]) && inlineFlag(u.words),
   "inline-script outside": (u) => NAMED["inline-script"](u) && !nodeInlineLocal(u),
-  "shell-c": (u) => u.kind === "command" && /^(?:bash|sh|zsh)$/.test(u.words[0]) && u.words.slice(1).some((w) => /^-[a-z]*c$/.test(w)),
+  "shell-c": (u) => u.kind === "command" && /^(?:bash|sh|zsh)$/.test(cmdName(u.words[0])) && u.words.slice(1).some((w) => /^-[a-z]*c$/.test(w)),
   "heredoc-write": (u) => u.kind === "command" && !!u.heredoc && /^(?:cat|tee)$/.test(u.words[0]),
   "heredoc-write outside": (u) => NAMED["heredoc-write"](u) && !u.local && u.cap !== "write" && u.cap !== "read", // `cat > f <<EOF` is the broker's tree-only write; one with an outside target has no cap
   "scratch-media": (u) => u.kind === "command" && !!u.scratch,
@@ -421,7 +421,7 @@ export const preapprovedTools = (rules) => {
 // Forms an agent must not use, denied before anything allows them; each has a hint that says what to do instead.
 const BAD_FORMS = ["echo-exit-code", "inline-script", "shell-c", "heredoc-write"];
 export const DENY_HINTS = {
-  "echo-exit-code": "Do not append `; echo exit=$?`: the tool result already carries the exit code. Run the command alone.",
+  "echo-exit-code": "Do not append `; echo exit=$?` after mutating commands: the tool result already carries the exit code. Run the command alone.",
   "inline-script": "Do not run inline scripts (`python3 -`, `python3 -c`, `node -e`, `perl -e`): edit files with the Edit or Write tool, and run a script you wrote to a file under .apm/tmp.",
   "shell-c": "Do not wrap commands in `bash -c`: run each command on its own line. To compose a PR body, write it with the Write tool to .apm/tmp/pr.md and use `gh pr edit --body-file .apm/tmp/pr.md`.",
   "heredoc-write": "Do not write files with `cat <<EOF`: use the Write tool.",
