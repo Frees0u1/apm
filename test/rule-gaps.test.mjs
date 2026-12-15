@@ -15,7 +15,7 @@ const HOUR = 3600_000;
 
 function makeEngine({ threshold = 2, window = "24h", now = Date.parse("2026-12-15T12:00:00Z") } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-rule-gaps-"));
-  const store = new ConfigStore({ home: tmp, slug: "acme/widgets", now: () => clock });
+  const store = new ConfigStore({ env: { APM_CONFIG_HOME: tmp }, slug: "acme/widgets", now: () => clock });
   const state = stateOf(tmp);
   let clock = now;
   const engine = {
@@ -48,7 +48,7 @@ describe("grantPatternForShape", () => {
       "shell redirect", "git status && git diff",
       "Read", "Edit", "Fetch", "sub_agent", "question", "other", "mcp",
       "mcp bad/tool/extra", "mcp ../evil/tool",
-      "node -e", "python -c", "python3 -c",
+      "node", "node -e", "python", "python -c", "python3", "python3 -c", "ruby", "perl",
       "sh", "bash", "zsh", "sh -c", "bash -c", "zsh -c",
       "sudo", "su",
     ]) {
@@ -177,6 +177,23 @@ describe("openRuleGapDecisions & applyDecision", () => {
     try {
       engine.state.events.append({ kind: "permission", run: "r1", role: "implementer", request: "q1", decision: "deny", rule: "policy:default-deny", tier: 2, subject: "git fetch" }, engine.now() - 1000);
       assert.deepEqual(openRuleGapDecisions(engine), []);
+    } finally {
+      engine.cleanup();
+    }
+  });
+
+  it("does not let a provider-scoped grant suppress or dismiss denials on another provider", () => {
+    const engine = makeEngine({ threshold: 2, window: "24h" });
+    try {
+      const t0 = engine.now();
+      engine.store.addGrant({ role: "implementer", pattern: "git fetch *", provider: "claude", by: "alice", reason: "claude only" });
+      engine.state.events.append({ kind: "permission", run: "r1", role: "implementer", provider: "agy", request: "q1", decision: "deny", rule: "policy:default-deny", tier: 2, subject: "git fetch" }, t0 - 2000);
+      engine.state.events.append({ kind: "permission", run: "r2", role: "implementer", provider: "agy", request: "q2", decision: "deny", rule: "policy:default-deny", tier: 2, subject: "git fetch" }, t0 - 1000);
+      const opened = openRuleGapDecisions(engine);
+      assert.equal(opened.length, 1);
+      // Re-running does not dismiss the open card because the grant is claude-only.
+      assert.deepEqual(openRuleGapDecisions(engine), []);
+      assert.equal(openDecisions(engine.state).length, 1);
     } finally {
       engine.cleanup();
     }

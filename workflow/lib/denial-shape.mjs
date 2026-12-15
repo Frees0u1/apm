@@ -213,7 +213,8 @@ export function formatDenials(denials, options = undefined) {
 
 const NON_GRANTABLE_SHAPES = new Set([
   "Read", "Edit", "Fetch", "sub_agent", "question", "other", "mcp", "shell redirect",
-  "node -e", "python -c", "python3 -c", "sh", "bash", "zsh", "sh -c", "bash -c", "zsh -c",
+  "node", "node -e", "python", "python -c", "python3", "python3 -c", "ruby", "perl",
+  "sh", "bash", "zsh", "sh -c", "bash -c", "zsh -c",
   "sudo", "su",
 ]);
 const SAFE_COMMAND_SHAPE = /^[a-zA-Z0-9._-]+(?: [a-zA-Z0-9._-]+)*$/;

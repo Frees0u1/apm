@@ -20,12 +20,14 @@ export function openRuleGapDecisions(engine, now = engine.now()) {
 
   const state = engineState(engine);
   const grants = engine.store ? engine.store.grants() : [];
-  const covered = (role, shape) => grants.some((g) => grantCovers(g, role, shape));
+  const coveredUnscoped = (role, shape) => grants.some((g) => !g.provider && grantCovers(g, role, shape));
+  const coveredForEvent = (role, shape, provider) =>
+    grants.some((g) => (!g.provider || (Boolean(provider) && g.provider === provider)) && grantCovers(g, role, shape));
 
-  // Dismiss any open rule-gap card whose (role, shape) is now covered by an active grant.
+  // Dismiss any open rule-gap card whose (role, shape) is now covered by an active unscoped grant.
   dismissDecisions(
     state,
-    (d) => d.kind === "rule-gap" && Boolean(d.context?.role && d.context?.shape) && covered(d.context.role, d.context.shape),
+    (d) => d.kind === "rule-gap" && Boolean(d.context?.role && d.context?.shape) && coveredUnscoped(d.context.role, d.context.shape),
     "grant-added",
     now,
   );
@@ -65,7 +67,7 @@ export function openRuleGapDecisions(engine, now = engine.now()) {
 
   const opened = [];
   for (const { role, shape, pattern, events: groupEvents } of groups.values()) {
-    if (covered(role, shape)) continue;
+    if (coveredUnscoped(role, shape)) continue;
     const key = `rule-gap:${role}:${shape}`;
     const prior = priorByKey.get(key);
     if (prior) {
@@ -73,7 +75,7 @@ export function openRuleGapDecisions(engine, now = engine.now()) {
       if (wasIgnore && now - prior.ms < windowMs) continue;
     }
     const afterMs = prior?.ms ?? 0;
-    const eligible = groupEvents.filter((e) => (Date.parse(e.at || "") || 0) > afterMs);
+    const eligible = groupEvents.filter((e) => (Date.parse(e.at || "") || 0) > afterMs && !coveredForEvent(role, shape, e.provider));
     if (eligible.length < threshold) continue;
     const latestRule = eligible[eligible.length - 1]?.rule ?? "unknown";
     const { created, decision } = requestDecision(state, {
