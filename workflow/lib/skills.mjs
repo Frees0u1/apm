@@ -1,5 +1,5 @@
 // Installs the kit's skills and agents for a provider. One set of sources serves every provider: installing binds
-// the `[<agent>]` placeholder, stamps `metadata.version` with the CLI version (doctor compares them), and translates
+// the `[<agent>]` placeholder, stamps `metadata.version` with the CLI version (doctor compares base versions), and translates
 // agents into the provider's format (Markdown for Claude Code, TOML for Codex, a skill where there is none).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";

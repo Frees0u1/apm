@@ -42,6 +42,8 @@ Your last message is your report. It is posted on the PR unchanged, so write it 
 
 End with exactly one block, nothing after it. `apm-flow report template --role verifier --status <pass|fail|needs-user> --pr <n> --head <sha>` prints a valid one to fill in.
 
+Do not put local home paths, tokens, or private machine details in your report or GitHub comments. The privacy guard rejects GitHub publication if it finds private information.
+
 ```apm-report
 {"v":1,"role":"verifier","issue":12,"pr":34,"status":"pass","next":"maintainer","needs":null,"summary":"no blocking items","head":"3f9c1e2a7b4d5c6e8f9012345678901234567890"}
 ```
