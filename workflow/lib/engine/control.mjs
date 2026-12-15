@@ -216,6 +216,17 @@ export async function handOffRun(engine, run, { to = null, by, backend = null })
 
 // Short-circuit tick while a hard-off pause is active: stop any remaining live runs once, record merge-queue from
 // cached snapshot if present, update health, and skip GitHub polling, routing, filling, and overseer wakeups.
+export function pauseSignalsFor(pauseEntry, liveCount) {
+  if (!pauseEntry) return [];
+  const why = pauseEntry.reason ? `: ${pauseEntry.reason}` : "";
+  const text = pauseEntry.hard
+    ? `engine is off (hard off by ${pauseEntry.by}${why}); never resume without the maintainer`
+    : liveCount > 0
+      ? `engine is draining (${liveCount} ${liveCount === 1 ? "run" : "runs"} left, by ${pauseEntry.by}${why}); never resume without the maintainer`
+      : `engine is off (since ${pauseEntry.at} by ${pauseEntry.by}${why}); never resume without the maintainer`;
+  return [{ key: `engine:pause:${pauseEntry.id}`, kind: "engine", text, ref: null }];
+}
+
 export async function hardOffTick(engine, { result, started, errors, step, readSnapshot, recordMergeQueue, readHealth, defaultInterval, hostname }) {
   result.hardStopped = await step("hard-off", () => enforceHardOff(engine), []);
   result.started = [];
