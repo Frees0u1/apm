@@ -30,6 +30,8 @@ import { subscriptionOf } from "./subscription.mjs";
 import { prLink } from "./link.mjs";
 import { readMerges, syncOf } from "./merge.mjs";
 import { latestApproval } from "./merge-queue.mjs";
+import { runtimeGates } from "./admit.mjs";
+import { clearStall, readStalls, recordStall } from "./stalls.mjs";
 
 import { withEvidence } from "./evidence.mjs";
 
@@ -278,11 +280,145 @@ export function startHold(engine, snap, job) {
   return null;
 }
 
+export const VERIFIER_MISMATCH_STALL_PREFIX = "verifier-mismatch:pr-";
+export const verifierMismatchStallKey = (pr) => `${VERIFIER_MISMATCH_STALL_PREFIX}${pr}`;
+
+// Reads the live PR head SHA from GitHub when a gh client is available.
+// Returns { ok: true, head } or { ok: false, error, missing? }.
+export function livePrHead(gh, pr) {
+  if (!gh || !pr) return { ok: false, missing: true, error: "no gh client" };
+  try {
+    const view = gh.json("pr", "view", String(pr), "--json", "headRefOid");
+    if (view == null) return { ok: false, missing: true, error: "live PR head unavailable" };
+    const head = view?.headRefOid ?? null;
+    if (!head) return { ok: false, error: "live PR head unavailable" };
+    return { ok: true, head };
+  } catch (e) {
+    return { ok: false, error: String(e?.stderr || e?.message || e).trim().split("\n")[0] };
+  }
+}
+
+// Reconciles a verifier run's admission targetHead, reported result.head, and live PR head before exposing
+// an actionable pass. Preserves targetHead and reportedHead for audit; returns reconciliation metadata.
+export function reconcileVerifierHead(run, { liveHead = null, snapshotHead = null, liveError = null, now = Date.now() } = {}) {
+  const targetHead = run?.targetHead ?? null;
+  const reportedHead = run?.result?.head ?? null;
+  const resolvedLive = liveHead ?? snapshotHead ?? null;
+  const at = new Date(now).toISOString();
+  if (liveError) {
+    return { status: "mismatch", reason: "live-head-unreadable", targetHead, reportedHead, liveHead: null, error: liveError, at };
+  }
+  if (!reportedHead) {
+    return { status: "mismatch", reason: "missing-reported-head", targetHead, reportedHead: null, liveHead: resolvedLive, at };
+  }
+  if (targetHead && targetHead !== reportedHead && resolvedLive && reportedHead === resolvedLive) {
+    return { status: "mismatch", reason: "stale-target-head", targetHead, reportedHead, liveHead: resolvedLive, at };
+  }
+  if (resolvedLive && reportedHead !== resolvedLive) {
+    return { status: "mismatch", reason: "head-moved-during-verification", targetHead, reportedHead, liveHead: resolvedLive, at };
+  }
+  if (targetHead && targetHead !== reportedHead) {
+    return { status: "mismatch", reason: "target-reported-mismatch", targetHead, reportedHead, liveHead: resolvedLive, at };
+  }
+  return { status: "ok", reason: null, targetHead, reportedHead, liveHead: resolvedLive, at };
+}
+
+// Routes a verifier `pass` run through head reconciliation. Returns `{ handled: false }` when consistent (clearing any
+// open mismatch stall), or `{ handled: true, next, job, refreshSnapshot, reconciliation }` on mismatch.
+export function routeVerifierReconciliation(engine, r, runs, snap, now) {
+  const pr = r.ref?.pr ?? r.result?.pr ?? null;
+  const issue = r.ref?.issue ?? r.result?.issue ?? null;
+  const snapPr = pr ? snap?.prs?.find((p) => p.number === pr) ?? null : null;
+  const rec = r.reconciliation ?? reconcileVerifierHead(r, { snapshotHead: snapPr?.headRefOid ?? null, now });
+  if (rec.status !== "mismatch") {
+    if (pr) clearStall(engine.state, verifierMismatchStallKey(pr), now, "verifier head reconciled");
+    return { handled: false };
+  }
+  if (!r.reconciliation) {
+    engineState(engine).events.append({
+      kind: "verifier.head_mismatch", run: r.run, pr,
+      targetHead: rec.targetHead ?? null, reportedHead: rec.reportedHead ?? null, liveHead: rec.liveHead ?? null, reason: rec.reason ?? null,
+    }, now);
+  }
+  const liveHead = rec.liveHead ?? null;
+  const alreadyReconciled = Boolean(liveHead && runs.some((x) =>
+    x.role === "verifier" && (x.ref?.pr ?? x.result?.pr) === pr && (
+      (x.startedBy?.cause?.startsWith("reconcile:") && x.startedBy.cause.endsWith(`:${liveHead}`))
+      || (x.run !== r.run && x.reconciliation?.status === "mismatch" && x.reconciliation?.liveHead === liveHead)
+    )));
+  if (!liveHead || alreadyReconciled) {
+    const shortSha = (s) => (s ? String(s).slice(0, 12) : "none");
+    recordStall(engine.state, {
+      key: verifierMismatchStallKey(pr), kind: "verifier", role: "verifier", issue, pr, run: r.run,
+      provider: r.provider ?? null, model: r.model ?? null,
+      reason: !liveHead
+        ? `verifier run ${r.run} could not reconcile live head for PR #${pr} (${rec.error ?? rec.reason})`
+        : `verifier head mismatch persisted on PR #${pr} head ${shortSha(liveHead)} (target ${shortSha(rec.targetHead)}, reported ${shortSha(rec.reportedHead)})`,
+      retry: { job: { role: "verifier", issue, pr, cause: `reconcile-retry:${r.run}:${liveHead ?? "unknown"}` } },
+    }, now);
+    return { handled: true, next: "stall", job: null, refreshSnapshot: false, reconciliation: rec };
+  }
+  const gates = runtimeGates(engine.store ?? null);
+  const paused = Boolean(gates.paused.all) || pausedWork(engine.store ?? null).some((p) => (issue && p.issue === issue) || (pr && p.pr === pr));
+  const held = gates.held.some((h) => (issue && h.issue === issue) || (pr && h.pr === pr));
+  const snapIssue = issue ? snap?.issues?.find((i) => i.number === issue) ?? null : null;
+  const blockedByPr = Boolean(snapPr && (snapPr.isDraft || hasManualLabel(snapPr))) || Boolean(snapIssue && hasManualLabel(snapIssue)) || Boolean(snap && pr && !snapPr);
+  const hasLive = runs.some((x) => x.run !== r.run && x.role === "verifier" && x.ref?.pr === pr && [...ACTIVE_STATES, ...OPEN_STATES].includes(x.state));
+  const job = !paused && !held && !blockedByPr && !hasLive && pr ? { role: "verifier", issue, pr, cause: `reconcile:${r.run}:${liveHead}` } : null;
+  return { handled: true, next: job ? "reconcile" : "none", job, refreshSnapshot: true, reconciliation: rec };
+}
+
+export function cancelStaleVerifierLaunch(engine, record, targetPr, now, { rateLimited = false } = {}) {
+  if (record.role !== "verifier" || !record.ref?.pr || !targetPr?.headRefOid || rateLimited || !engine.gh) return null;
+  const live = livePrHead(engine.gh, record.ref.pr);
+  if (!live.ok || live.head === targetPr.headRefOid) return null;
+  const reason = `snapshot head ${String(targetPr.headRefOid).slice(0, 12)} lags live head ${String(live.head).slice(0, 12)}`;
+  const cancelled = transition(engineState(engine), record.run, "cancelled", {
+    note: `stopped by the engine: ${reason}`,
+    routed: { at: new Date(now).toISOString(), next: "none", by: "engine" },
+  }, now);
+  engineState(engine).events.append({ kind: "run.cancel", run: record.run, by: "engine", reason }, now);
+  return cancelled;
+}
+
+export function recordPublishReconciliation(engine, r, res, now) {
+  const rec = res?.reconciliation ?? null;
+  if (rec?.status === "mismatch") {
+    engineState(engine).events.append({
+      kind: "verifier.head_mismatch", run: r.run, pr: r.ref?.pr ?? r.result?.pr ?? null,
+      targetHead: rec.targetHead ?? null, reportedHead: rec.reportedHead ?? null, liveHead: rec.liveHead ?? null, reason: rec.reason ?? null,
+    }, now);
+  }
+  return rec ? { reconciliation: rec } : {};
+}
+
+// Pre-start live-head check before creating a verifier agent in fill(): if the snapshot lags the live PR head,
+// refreshes the snapshot when possible and reports whether the start must be deferred.
+export async function checkVerifierStartHead(engine, job, pr, snap, { rateLimited = false } = {}) {
+  if (job.role !== "verifier" || !job.pr || !pr?.headRefOid || rateLimited || !engine.gh) return { snap, pr, defer: null };
+  const live = livePrHead(engine.gh, job.pr);
+  if (!live.ok || live.head === pr.headRefOid) return { snap, pr, defer: null };
+  let nextSnap = snap;
+  let nextPr = pr;
+  if (engine.github?.refresh) {
+    try {
+      nextSnap = await engine.github.refresh();
+      nextPr = nextSnap?.prs?.find((p) => p.number === job.pr) ?? null;
+    } catch (e) {
+      ignore("stale snapshot refresh failed before verifier start", e);
+    }
+  }
+  if (!nextPr || nextPr.headRefOid !== live.head) {
+    return { snap: nextSnap, pr: nextPr, defer: `snapshot head ${String(nextPr?.headRefOid ?? "").slice(0, 12)} lags live head ${String(live.head).slice(0, 12)}` };
+  }
+  return { snap: nextSnap, pr: nextPr, defer: null };
+}
+
 // Whether a verifier or reviewer run waiting to be created (reconcile's re-create, resume) is held: the hold's reason is
 // then its note (`waiting: <why>`). Without a snapshot it waits too (the hold reads the PR from it). A red head is the
 // verifier's own business (stopRedVerifiers), not a wait. A verifier whose hold lifted on a PR head other than the one it
 // was made for is cancelled (and counts as held): pendingReviewJobs makes a fresh one for the current head.
-export function heldRun(engine, snap, run, now) {
+export function heldRun(engine, snap, run, now, { rateLimited = false } = {}) {
   if (run.role !== "verifier" && run.role !== "reviewer") return null;
   const held = snap ? startHold(engine, snap, { role: run.role, pr: run.ref?.pr }) : { why: "no GitHub snapshot this tick" };
   if (held && !held.red) {
@@ -290,6 +426,22 @@ export function heldRun(engine, snap, run, now) {
     return held;
   }
   const pr = snap?.prs?.find((p) => p.number === run.ref?.pr);
+  if (run.role === "verifier" && run.ref?.pr && !rateLimited && engine.gh) {
+    const live = livePrHead(engine.gh, run.ref.pr);
+    if (live.ok) {
+      if (run.targetHead && live.head !== run.targetHead) {
+        const reason = `the live PR head moved to ${String(live.head).slice(0, 12)} while it waited to start`;
+        transition(engineState(engine), run.run, "cancelled", { note: `stopped by the engine: ${reason}`, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
+        engineState(engine).events.append({ kind: "run.cancel", run: run.run, by: "engine", reason }, now);
+        return { why: reason, stale: true, refresh: true, liveHead: live.head };
+      }
+      if (pr?.headRefOid && live.head !== pr.headRefOid) {
+        const reason = `snapshot head ${String(pr.headRefOid).slice(0, 12)} lags live head ${String(live.head).slice(0, 12)}`;
+        if (run.note !== `waiting: ${reason}`) updateRun(engineState(engine), run.run, { note: `waiting: ${reason}` }, now);
+        return { why: reason, staleSnapshot: true, refresh: true, liveHead: live.head };
+      }
+    }
+  }
   if (run.role !== "verifier" || !run.targetHead || !pr || pr.headRefOid === run.targetHead) return null;
   const reason = `the PR head moved to ${String(pr.headRefOid).slice(0, 12)} while it waited to start`;
   transition(engineState(engine), run.run, "cancelled", { note: `stopped by the engine: ${reason}`, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
@@ -349,7 +501,8 @@ export function pendingReviewJobs(engine, snap, runs, pending = []) {
     // A verifier subscribed (waits.mjs): it starts again when its signal holds. A new head gets its own verifier, which ends the wait.
     if (mine.some((r) => r.wait && (!r.wait.head || r.wait.head === pr.headRefOid))) continue;
     if (mine.some((r) => [...ACTIVE_STATES, ...OPEN_STATES].includes(r.state))) continue;
-    if (mine.some((r) => r.result?.head === pr.headRefOid && COMPLETED.includes(r.result.status))) continue;
+    if (mine.some((r) => r.result?.head === pr.headRefOid && COMPLETED.includes(r.result.status) && r.reconciliation?.status !== "mismatch")) continue;
+    if (engine.state && readStalls(engine.state).some((s) => s.key === verifierMismatchStallKey(pr.number))) continue;
     if (pending.some((j) => j.role === "verifier" && j.pr === pr.number)) continue;
     // The engine's own sync of the approved head (GitHub's clean merge with the default branch) inherits its verdict.
     // Also while GitHub's new head is not yet confirmed (the merge step reads it next): a non-sync head then gets its verifier.

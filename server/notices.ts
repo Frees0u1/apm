@@ -6,9 +6,41 @@ type Notice = { title: string; body: string; key: string; open: { type: "screen"
 // What one read of a repository keeps: open PRs (ready = open, not a draft, checks and verdict pass, waiting on the
 // maintainer) and issues in the blocked state with the first line of what they need.
 export type Snapshot = {
-  prs: { number: number; title: string; headSha: string; ready: boolean }[];
+  prs: { number: number; title: string; headSha: string; ready: boolean; verdictAt?: string | null; verdictRun?: string | null }[];
   blocked: { number: number; title: string; needed: string | null; at: string }[];
 };
+
+const REPORT_BLOCK = /```apm-report\r?\n([\s\S]*?)\r?\n```/g;
+const VERIFIER_DONE = new Set(["pass", "fail", "needs-user"]);
+
+// Newest trusted verifier report for `headSha` from snapshot comments: ignores reviewer, implementer, and untrusted comments.
+export function latestVerifierVerdict(
+  comments: { body: string; at?: string; login?: string }[],
+  headSha: string,
+  trusted: ReadonlySet<string>,
+): { at: string | null; run: string | null } | null {
+  if (!headSha || !comments.length) return null;
+  let last: { at: string | null; run: string | null } | null = null;
+  const sorted = [...comments].sort((a, b) => String(a.at ?? "").localeCompare(String(b.at ?? "")));
+  for (const c of sorted) {
+    const login = (c.login ?? "").toLowerCase().replace(/\[bot\]$/, "");
+    if (!login || (!trusted.has(login) && !trusted.has((c.login ?? "").toLowerCase()))) continue;
+    const blocks = [...c.body.matchAll(REPORT_BLOCK)];
+    const raw = blocks.at(-1)?.[1];
+    if (!raw) continue;
+    let report: { role?: unknown; status?: unknown; head?: unknown; run?: unknown };
+    try {
+      report = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    if (report?.role !== "verifier" || typeof report.status !== "string" || !VERIFIER_DONE.has(report.status)) continue;
+    if (report.head === headSha) {
+      last = { at: c.at ?? null, run: typeof report.run === "string" ? report.run : null };
+    }
+  }
+  return last;
+}
 
 export type NoticeDeps = {
   enabled(): Promise<boolean>;
@@ -26,8 +58,14 @@ export function diffNotices(repo: string, prev: Snapshot, next: Snapshot): { not
   const before = new Map(prev.prs.map((p) => [p.number, p]));
   for (const p of next.prs) {
     const was = before.get(p.number);
-    if (p.ready && !(was?.ready && was.headSha === p.headSha)) {
-      notices.push({ title: "Ready for approval", body: `#${p.number} ${p.title}`, key: `${repo}#${p.number}:ready:${p.headSha}`, open: open(repo, p.number) });
+    const sameVerdict = was && (was.verdictRun || p.verdictRun)
+      ? was.verdictRun === p.verdictRun
+      : was && (was.verdictAt || p.verdictAt)
+        ? was.verdictAt === p.verdictAt
+        : true;
+    if (p.ready && !(was?.ready && was.headSha === p.headSha && sameVerdict)) {
+      const suffix = p.verdictRun ? `:${p.verdictRun}` : p.verdictAt ? `:${p.verdictAt}` : "";
+      notices.push({ title: "Ready for approval", body: `#${p.number} ${p.title}`, key: `${repo}#${p.number}:ready:${p.headSha}${suffix}`, open: open(repo, p.number) });
     }
   }
   const was = new Set(prev.blocked.map((b) => b.number));
