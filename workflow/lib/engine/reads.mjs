@@ -2,7 +2,7 @@
 // `usage: true` exits 2) when there is nothing to show, so the CLI only prints. The overseer works from these
 // instead of reading the state directory by hand.
 import { readOverseer } from "../overseer.mjs";
-import { attentionRuns, formatAsks, formatDecision, formatEngineStatus, formatRun } from "./cli.mjs";
+import { attentionRuns, formatAsks, formatDecision, formatEngineStatus, formatRun, normalizeQueued } from "./cli.mjs";
 import * as decisions from "./decisions.mjs";
 import { isPinned, newestFirst, pendingPermissions, slimRun } from "./panel.mjs";
 import { listRuns, readRun, RUN_STATES } from "./runs.mjs";
@@ -10,6 +10,7 @@ import { listBindings } from "./implementers.mjs";
 import * as signals from "./signals.mjs";
 import { stateOf } from "./state/index.mjs";
 import { formatRange } from "./state/common.mjs";
+import { readQueue } from "./tick.mjs";
 
 
 export const ENGINE_READS = ["status", "runs", "asks", "run", "signals"];
@@ -77,5 +78,6 @@ export function engineRead(sub, dir, { flag, option, positional }, usageLine) {
     return { out: flag("--json") ? json(sigs) : sigs.length ? sigs.map((x) => `${x.key}  ${x.text}${x.ack ? ` (acked by ${x.ack.by ?? "-"})` : ""}`).join("\n") : "no pending signals" };
   }
   const runs = listRuns(stateOf(dir));
-  return { out: flag("--json") ? json({ health: stateOf(dir).health.get(), runs: runs.length, attention: attentionRuns(runs), signals: signals.pendingSignals(stateOf(dir)).length, decisions: decisions.openDecisions(stateOf(dir)) }) : formatEngineStatus(dir, runs) };
+  const queued = normalizeQueued(readQueue(dir));
+  return { out: flag("--json") ? json({ health: stateOf(dir).health.get(), runs: runs.length, attention: attentionRuns(runs), queued, signals: signals.pendingSignals(stateOf(dir)).length, decisions: decisions.openDecisions(stateOf(dir)) }) : formatEngineStatus(dir, runs) };
 }

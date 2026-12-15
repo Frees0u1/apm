@@ -11,7 +11,7 @@ import { promisify } from "node:util";
 import { ignore } from "../shared/ignore.mjs";
 import { locateCli } from "./stats.ts";
 
-export type HostTick = { skipped?: string; errors: { step: string; error: string }[]; health?: { intervalSeconds?: number } | null };
+export type HostTick = { skipped?: string; errors: { step: string; error: string }[]; health?: { intervalSeconds?: number; cliVersion?: string | null; skillsDrift?: string[] } | null };
 export type TickOptions = { snapshotMaxAgeSec?: number };
 export type NudgeOptions = { refreshGithub?: boolean; signal?: boolean };
 
@@ -40,6 +40,9 @@ export type EngineHostDeps = {
   refreshMinMs?: number;
   // The same for a signal delivery's refresh (default SIGNAL_REFRESH_MIN_MS).
   signalRefreshMinMs?: number;
+  // Optional version-drift detection: the running plugin's version and the on-disk CLI version.
+  pluginVersion?: string | null;
+  expectedVersion?: () => string | null;
 };
 
 export type RepoState = { repo: string; checkout: string | null; running: boolean; lastTick: number | null; error: string | null; nextAt: number | null };
@@ -65,7 +68,7 @@ export function createEngineHost(deps: EngineHostDeps) {
   const brokerMs = deps.brokerMs ?? 50;
   const brokering = new Map<string, { timer: unknown; again: boolean; running: boolean }>();
   const refreshMinMs = deps.refreshMinMs ?? FORCED_REFRESH_MIN_MS;
-  const repos = new Map<string, RepoState & { timer: unknown; again: boolean; refresh: boolean; urgent: boolean; urgentAt: number[]; recheckAt: number | null; lastForced: number | null; lastLoggedError: string | null; repeatCount: number }>();
+  const repos = new Map<string, RepoState & { timer: unknown; again: boolean; refresh: boolean; urgent: boolean; urgentAt: number[]; recheckAt: number | null; lastForced: number | null; lastLoggedError: string | null; repeatCount: number; lastLoggedDrift: string | null }>();
   const signalRefreshMinMs = deps.signalRefreshMinMs ?? SIGNAL_REFRESH_MIN_MS;
   // The least time since the last forced refresh before the next one: a signal delivery (urgent) has the shorter limit.
   // A busy repository's CI would keep the short limit going all day, so only URGENT_MAX signal refreshes fit in any
@@ -111,6 +114,7 @@ export function createEngineHost(deps: EngineHostDeps) {
     }
     let snapshotFailed = false;
     let interval = DEFAULT_INTERVAL_MS;
+    let tickDrift: string | null = null;
     try {
       r.checkout = await deps.checkoutOf(repo);
       if (!r.checkout) throw new Error(`no local checkout of ${repo} on this host`);
@@ -120,6 +124,13 @@ export function createEngineHost(deps: EngineHostDeps) {
       snapshotFailed = res.errors.some((e) => e.step === "snapshot" && !/^rate limited/.test(e.error));
       r.error = res.skipped ? null : res.errors.length ? res.errors.map((e) => `${e.step}: ${e.error}`).join("; ") : null;
       r.lastTick = deps.now();
+      const expected = deps.expectedVersion?.() ?? null;
+      const cliVer = res.health?.cliVersion ?? null;
+      const skillsDrift = Array.isArray(res.health?.skillsDrift) ? res.health.skillsDrift.filter(Boolean) : [];
+      const driftParts: string[] = [];
+      if (cliVer && expected && cliVer !== expected) driftParts.push(`running engine is ${cliVer}, on-disk CLI is ${expected}`);
+      if (skillsDrift.length) driftParts.push(`skills drift: ${skillsDrift.join("; ")}`);
+      tickDrift = driftParts.length ? driftParts.join("; ") : null;
     } catch (e) {
       r.error = (e as Error).message ?? String(e);
       snapshotFailed = true;
@@ -149,6 +160,15 @@ export function createEngineHost(deps: EngineHostDeps) {
       r.lastLoggedError = null;
       r.repeatCount = 0;
     }
+    if (tickDrift) {
+      if (tickDrift !== r.lastLoggedDrift) {
+        deps.log(`engine ${repo}: version drift (${tickDrift}); run \`paseo plugin reload apm\``);
+        r.lastLoggedDrift = tickDrift;
+      }
+    } else if (r.lastLoggedDrift) {
+      deps.log(`engine ${repo}: version drift cleared`);
+      r.lastLoggedDrift = null;
+    }
     if (!repos.has(repo)) return;
     // A pending forced refresh (or promised re-read) wakes the engine when it is due and the rate-limit window is over.
     const dueIn = r.refresh ? 0 : r.recheckAt !== null ? Math.max(0, r.recheckAt - deps.now()) : null;
@@ -175,7 +195,7 @@ export function createEngineHost(deps: EngineHostDeps) {
     }
     for (const repo of list) {
       if (repos.has(repo)) continue;
-      const r = { repo, checkout: null, running: false, lastTick: null, error: null, nextAt: null, timer: null, again: false, refresh: true, urgent: false, urgentAt: [], recheckAt: null, lastForced: null as number | null, lastLoggedError: null as string | null, repeatCount: 0 };
+      const r = { repo, checkout: null, running: false, lastTick: null, error: null, nextAt: null, timer: null, again: false, refresh: true, urgent: false, urgentAt: [], recheckAt: null, lastForced: null as number | null, lastLoggedError: null as string | null, repeatCount: 0, lastLoggedDrift: null as string | null };
       repos.set(repo, r);
       schedule(r, 0);
     }
@@ -186,6 +206,10 @@ export function createEngineHost(deps: EngineHostDeps) {
     async start() {
       if (!stopped) return;
       stopped = false;
+      const expected = deps.expectedVersion?.() ?? null;
+      if (deps.pluginVersion && expected && deps.pluginVersion !== expected) {
+        deps.log(`engine host: version drift (plugin ${deps.pluginVersion}, on-disk CLI ${expected}); run \`paseo plugin reload apm\``);
+      }
       await sync();
     },
     stop() {

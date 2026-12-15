@@ -6,7 +6,8 @@ import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { identityChecks } from "../workflow/lib/doctor.mjs";
-import { commandPaths, engineCheck, hooksCheck, paseoRequirement, paseoVersionCheck, policiesCheck, preflight, PREFLIGHT, staleHooks } from "../workflow/lib/preflight.mjs";
+import { commandPaths, engineCheck, engineVersionCheck, hooksCheck, paseoRequirement, paseoVersionCheck, policiesCheck, preflight, PREFLIGHT, staleHooks } from "../workflow/lib/preflight.mjs";
+import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { TIER0_TOOL_DENY } from "../workflow/lib/policy.mjs";
 import { writeJson } from "../workflow/lib/state.mjs";
 
@@ -96,7 +97,7 @@ test("preflight: cached in the state directory; force runs it again", () => {
   const first = preflight({ config: { ...config, root }, dir, probe, now, home: root });
   assert.equal(first.cached, false);
   assert.ok(fs.existsSync(path.join(dir, PREFLIGHT)));
-  assert.deepEqual(first.results.map((r) => r.id), ["preflight.identity", "paseo.version", "hooks.paths", "policies", "engine", "orphans"]);
+  assert.deepEqual(first.results.map((r) => r.id), ["preflight.identity", "paseo.version", "hooks.paths", "policies", "engine", "engine.version", "orphans"]);
   const second = preflight({ config: { ...config, root }, dir, probe, now: now + 60_000, home: root });
   assert.deepEqual([second.cached, runs], [true, 1]);
   assert.equal(preflight({ config: { ...config, root }, dir, probe, now: now + 60_000, force: true, home: root }).cached, false);
@@ -112,4 +113,25 @@ test("identity check: the identity checks alone (#119), as doctor makes them", (
   const app = identityChecks({ ...config, identity: "app", appSlug: "bot" }, { ...probe, isAgentSession: () => true, wrapperLocations: () => [] }, { root: "/r", slug: "acme/widgets", offline: true });
   assert.ok(app.some((r) => r.id === "identity.keys" && !r.ok));
   assert.ok(app.some((r) => r.id === "identity.wrappers" && !r.ok));
+});
+
+test("preflight: engine.version detects cliVersion mismatch and skillsDrift, and panelState merges it live", () => {
+  assert.equal(engineVersionCheck(null, "0.7.1").ok, true);
+  assert.equal(engineVersionCheck({ v: 1, lastTick: "2026-12-06T10:00:00Z" }, "0.7.1").ok, true);
+  assert.equal(engineVersionCheck({ cliVersion: "0.7.1" }, "0.7.1").ok, true);
+
+  const mismatch = engineVersionCheck({ cliVersion: "0.7.0" }, "0.7.1");
+  assert.deepEqual([mismatch.id, mismatch.ok, mismatch.level, mismatch.fix, mismatch.command], ["engine.version", false, "error", "paseo plugin reload apm", "paseo plugin reload apm"]);
+  assert.match(mismatch.detail, /0\.7\.0.*0\.7\.1/);
+
+  const drift = engineVersionCheck({ cliVersion: "0.7.1", skillsDrift: ["agy: built for 0.7.2, CLI is 0.7.1"] }, "0.7.1");
+  assert.deepEqual([drift.ok, drift.fix], [false, "paseo plugin reload apm"]);
+  assert.match(drift.detail, /skills drift: agy: built for 0\.7\.2, CLI is 0\.7\.1/);
+
+  // panelState merges live engine.version failure into preflight.failed even without preflight.json
+  const dir = tmp("apm-panel-drift-");
+  writeJson(path.join(dir, "engine.json"), { v: 1, host: "h", pid: 1, lastTick: "2026-12-06T10:00:00Z", durationMs: 5, error: null, runs: {}, cliVersion: "0.0.1-stale" });
+  const panel = panelState({ config, dir, now: Date.parse("2026-12-06T10:00:05Z") });
+  assert.ok(panel.preflight);
+  assert.ok(panel.preflight.failed.some((f) => f.id === "engine.version" && f.fix === "paseo plugin reload apm"));
 });

@@ -19,6 +19,7 @@ import { allParticipatingProviders, settingsFiles } from "./providers.mjs";
 import { capabilityGaps, providerFor, SETTINGS_PROVIDERS } from "./providers/index.mjs";
 import { describeOrphan, findOrphans, mergeKeptOrphans, snapshotProblem } from "./orphans.mjs";
 import { readJson, writeJson } from "./state.mjs";
+import { VERSION } from "./skills.mjs";
 
 export const PREFLIGHT = "preflight.json";
 export const PREFLIGHT_MAX_AGE_MS = 10 * 60_000;
@@ -131,6 +132,20 @@ export function engineCheck(dir, now = Date.now()) {
   return check("engine", false, `engine.json is stale: last tick ${h.lastTick} on ${h.host}${h.error ? ` (${h.error})` : ""}; Paseo does not restart a crashed plugin`, "paseo plugin reload apm", "error", "paseo plugin reload apm");
 }
 
+export function engineVersionCheck(health, currentVersion = VERSION) {
+  const drift = Array.isArray(health?.skillsDrift) ? health.skillsDrift.filter(Boolean) : [];
+  const versionMismatch = Boolean(health?.cliVersion && health.cliVersion !== currentVersion);
+  if (versionMismatch || drift.length) {
+    const parts = [
+      ...(versionMismatch ? [`running engine is ${health.cliVersion}, on-disk CLI is ${currentVersion}`] : []),
+      ...(drift.length ? [`skills drift: ${drift.join("; ")}`] : []),
+    ];
+    return check("engine.version", false, parts.join("; "), "paseo plugin reload apm", "error", "paseo plugin reload apm");
+  }
+  if (!health?.cliVersion) return check("engine.version", true, health ? "engine.json predates cliVersion" : "no engine.json yet");
+  return check("engine.version", true, `engine CLI ${health.cliVersion} matches on-disk ${currentVersion}`);
+}
+
 // What APM made on this machine that no open issue, running run or live request claims (orphans.mjs). Without an engine
 // snapshot nothing is known about open issues, so the check passes.
 export function orphansCheck(config, dir, run, opts = {}) {
@@ -172,6 +187,7 @@ export function preflightChecks({ config, root = config.root, dir, probe, now = 
     hooksCheck(staleHooks(hookSettingsFiles(root, home), read, probe.exists, root)),
     policiesCheck(config, root, home),
     engineCheck(dir, now),
+    engineVersionCheck(readHealth(dir)),
     orphansCheck(config, dir, probe.run, { now }),
     ...(rlCheck ? [rlCheck] : []),
   ];

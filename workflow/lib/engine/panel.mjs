@@ -29,7 +29,8 @@ import { stateOf } from "./state/index.mjs";
 import { queuedRefusal, verifierRefusalText } from "./store.mjs";
 import { readReview, reviewHold } from "./reviews.mjs";
 import { engineStale, readHealth, readQueue } from "./tick.mjs";
-import { attentionRuns, recentPromotions } from "./cli.mjs";
+import { engineVersionCheck } from "../preflight.mjs";
+import { attentionRuns, normalizeQueued, recentPromotions } from "./cli.mjs";
 import { recentRelays } from "./relay.mjs";
 import { quotaCheck, quotaSettingsFor, readUsage, usageFor } from "./quota.mjs";
 
@@ -237,6 +238,17 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
   const kept = new Set(others.slice(0, PANEL_RUNS));
   const shownRuns = windowRuns.filter((r) => isPinned(r) || kept.has(r));
 
+  const versionCheck = engineVersionCheck(health);
+  const cachedFailed = (preflight?.results || []).filter((c) => !c.ok && c.id !== "engine.version").map((c) => ({ id: c.id, level: c.level ?? "error", detail: c.detail ?? "", fix: c.fix ?? null, command: c.command ?? null }));
+  const liveFailed = versionCheck && !versionCheck.ok
+    ? [{ id: versionCheck.id, level: versionCheck.level ?? "error", detail: versionCheck.detail ?? "", fix: versionCheck.fix ?? null, command: versionCheck.command ?? null }]
+    : [];
+  const panelPreflight = preflight
+    ? { at: preflight.at ?? null, failed: [...cachedFailed, ...liveFailed] }
+    : liveFailed.length
+      ? { at: new Date(now).toISOString(), failed: liveFailed }
+      : null;
+
   return {
     v: 1,
     at: new Date(now).toISOString(),
@@ -250,7 +262,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
       id: lock.id ?? null, host: lock.host ?? null, since: lock.since ?? null, seen: lock.seen ?? null,
       agentId: (online ? online.paseoAgentId : null) || lock.agent?.agentId || null, online: Boolean(online || lock.agent?.agentId),
     } : null,
-    preflight: preflight ? { at: preflight.at ?? null, failed: (preflight.results || []).filter((c) => !c.ok).map((c) => ({ id: c.id, level: c.level ?? "error", detail: c.detail ?? "", fix: c.fix ?? null, command: c.command ?? null })) } : null,
+    preflight: panelPreflight,
     profile: { name: store?.active() ?? null, overrides: live.filter((e) => e.kind === "override").length },
     runtime: runtime.entries,
     runtimeError: runtime.error,
@@ -278,11 +290,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     providers: providers(config, dir, runs, live.filter((e) => e.kind === "pause"), now),
     queue: queued.length,
     // Each job waiting in queue.json, with admission's refusal reasons: the board words them on the issue's card and the PR's row.
-    queued: queued.map((e) => ({
-      role: e.job?.role ?? null, phase: e.job?.phase ?? null, issue: e.job?.issue ?? null, pr: e.job?.pr ?? null, attempt: e.job?.attempt ?? 1,
-      // A replaced job (enqueueJobs) has its reasons reset but keeps selfClearing: it counts only beside a refusal.
-      at: e.at ?? null, reasons: Array.isArray(e.reasons) ? e.reasons : [], selfClearing: Array.isArray(e.reasons) && e.reasons.length > 0 && Boolean(e.selfClearing),
-    })),
+    queued: normalizeQueued(queued),
     signals: pendingSignals(stateOf(dir)).length,
     promotions: recentPromotions(dir, now, RECENT_MS),
     relays: recentRelays(dir, now, RECENT_MS),
