@@ -52,6 +52,7 @@ export const slimRun = (r, engine) => ({
   reconciliation: r.reconciliation ?? null,
   result: r.result ? { status: r.result.status ?? null, summary: r.result.summary ?? null } : null,
   delivery: r.delivery ? { source: r.delivery.source ?? null, checked: r.delivery.checked ?? null, lastError: r.delivery.lastError ?? null, publishError: r.delivery.publishError ?? null, evidence: r.delivery.evidence ?? null } : null,
+  denials: r.denials?.length ? r.denials : null,
   routed: r.routed ?? null,
   bypass: r.bypass ?? null,
   queueReason: r.queueReason ?? null,
