@@ -12,7 +12,7 @@ import * as v2 from "../workflow/lib/config/commands.mjs";
 import { pausedWork } from "../workflow/lib/config/runtime.mjs";
 import { actor } from "../workflow/lib/config/store.mjs";
 import YAML from "yaml";
-import { atLeast, defaultProbe, failures, formatDoctor, identityChecks, parseVersion, runDoctor, setupDependencies } from "../workflow/lib/doctor.mjs";
+import { atLeast, defaultProbe, failures, formatDoctor, identityChecks, parseVersion, runDoctor, setupDependencies, skillsDrift } from "../workflow/lib/doctor.mjs";
 import * as policy from "../workflow/lib/policy.mjs";
 import * as feedback from "../workflow/lib/feedback.mjs";
 import * as overseer from "../workflow/lib/overseer.mjs";
@@ -1371,7 +1371,7 @@ async function main() {
       };
       const dir = stateDir(primaryRoot(config.root));
       // Quota from the engine's cached Paseo usage report, as the engine's own admission reads it.
-      const d = admit(job, gatherAdmitContext(config, dir, { store: configStore(config.root), gh, job, providerStatus: recoveryProviderStatus({ config, dir }) }));
+      const d = admit(job, gatherAdmitContext(config, dir, { store: configStore(config.root), gh, job, providerStatus: recoveryProviderStatus({ config, dir }), skillsDrift: skillsDrift(config, config.root) }));
       console.log(flag("--json") ? JSON.stringify(d, null, 2) : formatAdmit(d));
       return process.exit(d.ok ? 0 : 3);
     }

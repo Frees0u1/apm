@@ -52,3 +52,5 @@ process.env.npm_config_logs_dir = path.join(tmp, "npm-logs");
 process.env.npm_config_update_notifier = "false";
 // kitReadPaths would run `npm root -g`: no test spawns npm for that (a test passes the root it wants).
 process.env.APM_GLOBAL_NPM_ROOT ??= "";
+// skillsDrift reads user-scoped skills from the developer's home directory; isolate CLI/launcher tests from host skills.
+process.env.APM_SKIP_SKILLS_DRIFT ??= "1";

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { parseConfig, resolveMaintainers } from "../workflow/lib/config.mjs";
-import { atLeast, evaluateSkills, parseVersion } from "../workflow/lib/doctor.mjs";
+import { atLeast, evaluateSkills, parseVersion, skillsDrift } from "../workflow/lib/doctor.mjs";
 import { CLI_COMMANDS, lintAll, lintText } from "../workflow/lib/lint.mjs";
 import { nativeStatusFor } from "../workflow/lib/ops.mjs";
 import { marker } from "../workflow/lib/protocol.mjs";
@@ -165,6 +165,33 @@ test("doctor: versions and skill drift evaluation", () => {
   assert.equal(blocked.ok, false);
   assert.equal(blocked.level, "warn");
   assert.match(blocked.fix, /outside the sandbox/);
+
+  // skillsDrift: synchronous, subprocess-free drift detection across providers, ignoring missing/unreadable optional units.
+  const driftCfg = { root: "/tmp/repo", dispatch: { provider: "claude", providers: ["claude"], roles: {} }, providers: {} };
+  const byProvider = {
+    claude: { user: [u("0.1.0"), u("0.1.0")], project: [u(null)] },
+    codex: { user: [u("0.2.0")], project: [u(null)] },
+    muse: { user: [{ entry: "x", version: null, unreadable: true }], project: [u(null)] },
+  };
+  const found = skillsDrift(driftCfg, "/tmp/repo", {
+    version: "0.2.0",
+    installedFn: (_cfg, name, scope) => {
+      if (name === "opencode") throw new Error("no skillsDir");
+      return byProvider[name]?.[scope] ?? [u(null)];
+    },
+  });
+  assert.equal(found.length, 1);
+  assert.equal(found[0].provider, "claude");
+  assert.equal(found[0].scope, "user");
+  assert.equal(found[0].count, 2);
+  assert.equal(found[0].installed, "0.1.0");
+  assert.equal(found[0].cli, "0.2.0");
+  assert.match(found[0].detail, /claude.*0\.1\.0.*0\.2\.0/);
+  const synced = skillsDrift(driftCfg, "/tmp/repo", {
+    version: "0.2.0",
+    installedFn: (_cfg, name, scope) => (name === "claude" && scope === "user" ? [u("0.2.0")] : [u(null)]),
+  });
+  assert.deepEqual(synced, []);
 });
 
 test("status: design accepted, buried replies, unanswered comments", () => {

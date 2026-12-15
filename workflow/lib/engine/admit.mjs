@@ -66,6 +66,12 @@ export function admit(job, ctx) {
   if (ctx.paused?.all) refuse(`paused: ${ctx.paused.all}`, Boolean(ctx.paused.clears?.all));
   else if (ctx.paused?.noNew && isNewWork(job)) refuse(`paused (no new work): ${ctx.paused.noNew}`, Boolean(ctx.paused.clears?.noNew));
 
+  // 1b. Skills/CLI version drift (hot-update window): hold non-setup runs until skills match the CLI version.
+  if (role !== "setup" && ctx.skillsDrift?.length) {
+    const items = ctx.skillsDrift.map((d) => (typeof d === "string" ? d : d.detail || `${d.provider} (${d.installed} != ${d.cli})`));
+    refuse(`skills drift: ${items.join("; ")}`, true);
+  }
+
   // 2. One live run per role and target.
   const ref = refOf({ ref: { issue: job.issue ?? null, pr: job.pr ?? null } });
   const dup = (ctx.activeRuns || []).find((r) => {
@@ -250,7 +256,7 @@ export function runtimeGates(store, { issue = null } = {}) {
 // ConfigStore (runtime layer). opts: { gh, job, now, issue,
 // openIssues, providerStatus }. ctx.plan is the plan gate's input (plan.mjs planState, plus `split`) for a new
 // implementer, null otherwise.
-export function gatherAdmitContext(config, dir, { state = filesState(dir), store = null, gh = null, job = {}, now = Date.now(), issue = undefined, pr = undefined, openIssues = undefined, providerStatus = null } = {}) {
+export function gatherAdmitContext(config, dir, { state = filesState(dir), store = null, gh = null, job = {}, now = Date.now(), issue = undefined, pr = undefined, openIssues = undefined, providerStatus = null, skillsDrift = [] } = {}) {
   const runs = listRuns(state);
   const activeRuns = runs.filter(ownsTarget).map((r) => ({ role: r.role, ref: refOf(r), pr: reviewerPrOf(r), run: r.run, slot: reviewerSlotOf(r), head: reviewerHeadOf(r), cause: r.startedBy?.cause ?? null }));
   const active = activeByRole(runs);
@@ -311,6 +317,7 @@ export function gatherAdmitContext(config, dir, { state = filesState(dir), store
     ...runtimeGates(store, { issue: iss && job.issue ? { ...iss, number: iss.number ?? job.issue } : null }),
     issue: iss ?? null, pr: prObj ?? null, openIssues: open ?? null,
     providerStatus,
+    skillsDrift: Array.isArray(skillsDrift) ? skillsDrift : [],
   };
 }
 

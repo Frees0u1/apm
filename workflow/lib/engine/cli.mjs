@@ -1,6 +1,7 @@
 // What bin/apm-flow.mjs needs from the engine: the engine as the CLI runs it and the text the commands print.
 import { ignore } from "../../../shared/ignore.mjs";
 import { repoSlug } from "../state.mjs";
+import { failures, runDoctor, skillsDrift } from "../doctor.mjs";
 import { allDecisions, describeDecision, openDecisions } from "./decisions.mjs";
 import { ACTIVE_STATES } from "./runs.mjs";
 
@@ -47,6 +48,8 @@ export function cliEngine(config, gh, dir, { store = null, refresh = true, snaps
       refresh: () => (snapshotMaxAgeMs > 0 ? freshSnapshot(dir, { repo, maxAgeMs: snapshotMaxAgeMs, now: now() }) : null) ?? refreshSnapshot(dir, gh, config.root, { now, identity }),
     } : null,
     mergedFacts: gh ? ghMergedFacts(gh) : null,
+    skillsDrift: () => skillsDrift(config, config.root),
+    offlineDoctorOk: () => failures(runDoctor({ cwd: config.root, offline: true, dir })).length === 0,
     intervalSeconds: config.engine?.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS,
   };
 }

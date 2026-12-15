@@ -272,3 +272,18 @@ test("admit + gatherAdmitContext: a starting reviewer run without a review field
   assert.equal(custom.ok, false);
   assert.match(custom.reasons.join("; "), /already running: #296 reviewer \(run rv-custom\)/);
 });
+
+test("admit: skillsDrift refuses non-setup jobs with selfClearing: true and exempts setup (#369)", () => {
+  const drift = [{ provider: "claude", scope: "user", count: 2, installed: "0.1.0", cli: "0.2.0", detail: "claude (2 unit(s) built for 0.1.0, CLI is 0.2.0)" }];
+  const verifier = admit({ role: "verifier", pr: 12 }, ctxOf({ skillsDrift: drift }));
+  assert.equal(verifier.ok, false);
+  assert.equal(verifier.selfClearing, true);
+  assert.match(verifier.reasons.join("; "), /skills drift: claude/);
+
+  const impl = admit({ role: "implementer", issue: 12, provider: "claude", pinned: true }, ctxOf({ skillsDrift: drift }));
+  assert.equal(impl.ok, false);
+  assert.equal(impl.selfClearing, true);
+
+  const setupJob = admit({ role: "setup" }, ctxOf({ skillsDrift: drift }));
+  assert.equal(setupJob.ok, true, setupJob.reasons.join("; "));
+});
