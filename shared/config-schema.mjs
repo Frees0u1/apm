@@ -71,6 +71,13 @@ export const SCHEMA = obj({
   agentPrefix: bool({ scope: "repo", default: true }),
   branchPrefix: str({ scope: "repo", default: "agent/issue-", min: 1 }),
   worktreeDir: str({ scope: "repo", default: ".worktrees" }),
+  worktreeSeeds: list(
+    union([
+      str({ min: 1 }),
+      obj({ path: str({ min: 1 }), lockfiles: list(str({ min: 1 })) }, { required: ["path"] }),
+    ]),
+    { scope: "repo", default: [], doc: "repo-relative directories to clone from the primary checkout into new implementer worktrees with copy-on-write; each entry is a path string or { path, lockfiles }" },
+  ),
   dependsPattern: str({ scope: "repo", default: "Depends on #(\\d+)" }),
   issueTypes: list(str(), { scope: "repo", default: [] }),
   intake: obj({ state: str({ default: "Triage" }), language: str({ default: "" }), guidance: str({ default: "" }) }, { scope: "repo" }),
@@ -341,6 +348,27 @@ export function coherence(config) {
     config.verification.forEach((v, i) => {
       const cmd = v?.command;
       if (typeof cmd === "string" && /[&;|`<>()\n]|\$\(/.test(cmd)) errors.push(`verification[${i}].command: "${cmd}" must be one plain command (no &, ;, |, backticks, redirects, parentheses or $( )`);
+    });
+  }
+  if (Array.isArray(config?.worktreeSeeds)) {
+    const safeRelPath = (p) => {
+      if (typeof p !== "string" || !p || p.includes("\0")) return false;
+      if (p.startsWith("/") || p.startsWith("\\") || /^[A-Za-z]:/.test(p)) return false;
+      const parts = p.split(/[\\/]/).filter(Boolean);
+      if (!parts.length || parts.every((seg) => seg === ".")) return false;
+      return !parts.some((seg) => seg === ".." || seg === ".git");
+    };
+    config.worktreeSeeds.forEach((entry, i) => {
+      if (typeof entry === "string") {
+        if (!safeRelPath(entry)) errors.push(`worktreeSeeds[${i}]: "${entry}" must be a relative path inside the repository (no absolute paths, .., or .git)`);
+      } else if (isObj(entry)) {
+        if (typeof entry.path === "string" && !safeRelPath(entry.path)) errors.push(`worktreeSeeds[${i}].path: "${entry.path}" must be a relative path inside the repository (no absolute paths, .., or .git)`);
+        if (Array.isArray(entry.lockfiles)) {
+          entry.lockfiles.forEach((lf, j) => {
+            if (typeof lf === "string" && !safeRelPath(lf)) errors.push(`worktreeSeeds[${i}].lockfiles[${j}]: "${lf}" must be a relative path inside the repository (no absolute paths, .., or .git)`);
+          });
+        }
+      }
     });
   }
   const rp = config?.review?.providers;

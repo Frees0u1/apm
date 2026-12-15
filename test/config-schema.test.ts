@@ -94,6 +94,19 @@ test("config schema: verification entries need paths, an artifact and one plain 
   for (const command of ["npm run a && rm -rf /", "x; y", "x | y", "x $(id)", "x > f"]) assert.equal(coherence({ verification: [{ ...entry, command }] }).length, 1, command);
 });
 
+test("config schema: worktreeSeeds validates string and object entries and rejects unsafe paths (#792)", () => {
+  assert.equal(scopeOf("worktreeSeeds"), "repo");
+  assert.deepEqual(validateValue({ worktreeSeeds: ["deps", { path: "build/cache", lockfiles: ["lock.json"] }] }), { errors: [], warnings: [] });
+  assert.deepEqual(coherence({ worktreeSeeds: ["deps", { path: "build/cache", lockfiles: ["lock.json"] }] }), []);
+  assert.ok(validateValue({ worktreeSeeds: [{ lockfiles: ["lock.json"] }] }).errors.length, "path is required");
+  assert.ok(validateValue({ worktreeSeeds: [""] }).errors.length, "empty string rejected");
+  for (const bad of ["/abs/path", "../outside", "a/../b", ".git", ".git/hooks", "C:\\win"]) {
+    assert.ok(coherence({ worktreeSeeds: [bad] }).length > 0, `string ${bad}`);
+    assert.ok(coherence({ worktreeSeeds: [{ path: bad }] }).length > 0, `object.path ${bad}`);
+    assert.ok(coherence({ worktreeSeeds: [{ path: "deps", lockfiles: [bad] }] }).length > 0, `lockfile ${bad}`);
+  }
+});
+
 test("config schema: workflow/spec/config.schema.json is generated from the schema", () => {
   const file = JSON.parse(fs.readFileSync(path.join(ROOT, "workflow", "spec", "config.schema.json"), "utf8")) as { properties: Record<string, Record<string, unknown>> };
   assert.deepEqual(file, toJsonSchema(), "regenerate workflow/spec/config.schema.json from toJsonSchema()");

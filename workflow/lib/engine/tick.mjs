@@ -34,6 +34,7 @@ import { hardOffTick } from "./control.mjs";
 import { preapprovedTools } from "../rules.mjs";
 import { askTimeouts } from "./asktimeout.mjs";
 import { confineWorktree, launchChanged } from "./confine.mjs";
+import { prepareWorktree } from "./seed.mjs";
 import { denialsClause, evidenceText } from "./evidence.mjs";
 import { cancelStaleVerifierLaunch, checkVerifierStartHead, collect, excludeOutbox, heldRun, pendingReviewJobs, routeVerifierReconciliation, startHold, stopRedVerifiers, verifierTimeouts } from "./delivery.mjs";
 import { publish, PUBLISH_SIGNAL_AFTER } from "./publisher.mjs";
@@ -594,14 +595,7 @@ async function createAgent(engine, run, backend, built) {
     }
   }
   let launch = null; // the create options the session starts with, recorded in the binding
-  const preConfine = (targetDir) => {
-    if (!targetDir) return null;
-    excludeOutbox(targetDir);
-    const confined = confineWorktree(engine.config, run, targetDir);
-    if (confined?.problems?.length) throw new Error(`worktree confinement failed: ${confined.problems.join("; ")}`);
-    if (confined) engineState(engine).events.append({ kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems, ...(confined.replaced ? { replaced: confined.replaced } : {}) }, engine.now());
-    return (launch = confined?.launch ?? null); // the provider's create options, which the backend applies at create
-  };
+  const preConfine = (targetDir) => (launch = prepareWorktree(engine, run, built, targetDir));
   let handle;
   try {
     if (!built.worktree && built.cwd) preConfine(built.cwd);
