@@ -16,7 +16,7 @@ import { legacyOf, supervisorModeOf } from "../supervisor-mode.mjs";
 import { checkedSubscription, parseOn } from "./subscription.mjs";
 import { stateOf } from "./state/index.mjs";
 
-export const DECISION_KINDS = ["implementer-handoff", "stalled", "ask", "quota"];
+export const DECISION_KINDS = ["implementer-handoff", "stalled", "ask", "quota", "rule-gap"];
 const OPTION = /^[A-Za-z][\w-]{0,31}$/;
 const err = (message, code) => Object.assign(new Error(message), { code });
 
@@ -86,7 +86,7 @@ export const failureText = (f) => [
 // with its effect, the overseer's recommendation, and the command.
 export function describeDecision(d) {
   const f = d.facts || {};
-  const facts = d.kind === "ask" ? "" : ` Facts: ${[
+  const facts = d.kind === "ask" || d.kind === "rule-gap" ? "" : ` Facts: ${[
     `original model ${f.original ?? "-"}`,
     `proposed model ${f.proposed ?? "-"}`,
     `quota now: ${f.quota ?? "unknown"}`,

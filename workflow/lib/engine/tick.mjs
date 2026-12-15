@@ -30,7 +30,7 @@ import { acquireLease, LEASE, LEASE_MS, releaseLease } from "./lease.mjs";
 import { scan, signalKeys, summarize } from "../status.mjs";
 import { admit, capacityFor, pinnedStallReason, gatherAdmitContext, maxOpenIssuesFor, runtimeGates } from "./admit.mjs";
 import { runLabels, runTitle, stateFromAgent } from "./backend.mjs";
-import { buildHealth, hardOffTick } from "./control.mjs";
+import { buildHealth, hardOffTick, pauseSignalsFor } from "./control.mjs";
 import { preapprovedTools } from "../rules.mjs";
 import { askTimeouts } from "./asktimeout.mjs";
 import { confineWorktree, launchChanged } from "./confine.mjs";
@@ -40,6 +40,7 @@ import { cancelStaleVerifierLaunch, checkVerifierStartHead, collect, excludeOutb
 import { publish, PUBLISH_SIGNAL_AFTER } from "./publisher.mjs";
 export { publish, PUBLISH_SIGNAL_AFTER };
 import { answeredDecisions, openDecisions } from "./decisions.mjs";
+import { openRuleGapDecisions } from "./rule-gaps.mjs";
 import { mergeStep, retireBinding, trackerSweep } from "./merge.mjs";
 import { recordMergeQueue } from "./merge-queue.mjs";
 import { cleanClosedIssues } from "./cleanup.mjs";
@@ -1142,19 +1143,9 @@ async function tickOnce(engine) {
   // Every stall gets its decision (stalled.mjs), and a Blocked issue nobody recorded gets its card (blocked.mjs); a lifted stall's decision is dismissed.
   if (!rateLimited) await step("reconcile-closed-stalls", () => reconcileClosedSyncMainStalls(engine), null);
   result.stallDecisions = await step("stall-decisions", () => openStallDecisions(engine, snap), []);
+  result.ruleGapDecisions = await step("rule-gap-decisions", () => openRuleGapDecisions(engine), []);
   // 5. Signals: run outcomes, admitted work without a launcher (a free slot exists), dispatch pause notice, GitHub signals.
-  const pauseEntry = activeDispatchPause(engine.store);
-  const liveCount = listRuns(engineState(engine)).filter((r) => ACTIVE_STATES.includes(r.state)).length;
-  const pauseSignals = pauseEntry ? [{
-    key: `engine:pause:${pauseEntry.id}`,
-    kind: "engine",
-    text: pauseEntry.hard
-      ? `engine is off (hard off by ${pauseEntry.by}${pauseEntry.reason ? `: ${pauseEntry.reason}` : ""}); never resume without the maintainer`
-      : liveCount > 0
-        ? `engine is draining (${liveCount} ${liveCount === 1 ? "run" : "runs"} left, by ${pauseEntry.by}${pauseEntry.reason ? `: ${pauseEntry.reason}` : ""}); never resume without the maintainer`
-        : `engine is off (since ${pauseEntry.at} by ${pauseEntry.by}${pauseEntry.reason ? `: ${pauseEntry.reason}` : ""}); never resume without the maintainer`,
-    ref: null,
-  }] : [];
+  const pauseSignals = pauseSignalsFor(activeDispatchPause(engine.store), listRuns(engineState(engine)).filter((r) => ACTIVE_STATES.includes(r.state)).length);
   const sigs = [
     ...routed.signals,
     ...pauseSignals,

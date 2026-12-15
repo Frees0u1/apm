@@ -149,3 +149,12 @@ When the broker denies a request (`decision === "deny"`), `workflow/lib/denial-s
 - Rendered denial text passes through `server/github-privacy.mjs` (`privateContent`) as a second line of defense so private content never reaches event logs, failure reasons, cards, or GitHub comments.
 - Denied `permission` events (`engine/permissions.mjs`, `engine/overseer.mjs`) store the normalized shape in `subject` and never raw command text; `pending` and `unattended` events keep their existing fields so `explain.mjs` and `stats.mjs` stay compatible.
 - A run records its deduplicated normalized `{ shape, rule }` denials (`run.denials`), which are included in `failed` and `no_report` failure/stall reasons (`evidence.mjs`, `tick.mjs`, `reviews.mjs`), `facts.failure.denials` (`stalled.mjs`), `slimRun` (`panel.mjs` / `shared/panel.ts`), the board's `RunSheet`, and stall/failure cards (`NeedsYou`).
+
+## Repeated-denial rule-gap decisions
+
+When the broker denies the same role the same safe normalized shape at least `permissions.repeatedDenials.threshold` times (default `2`) within `permissions.repeatedDenials.window` (default `"24h"`, `null` disables), `workflow/lib/engine/rule-gaps.mjs` opens one deduplicated maintainer-only `rule-gap` decision card per `(role, shape)` with two options:
+
+- **Allow** (`allow`): re-verifies the derived safe grant pattern (`grantPatternForShape` in `workflow/lib/denial-shape.mjs`) and writes a permission grant via `store.addGrant` for that role and pattern (`<shape> *` for safe single-part command shapes, exact `mcp <server>/<tool>` for MCP tools).
+- **Ignore** (`ignore`): closes the card and suppresses reopening for that `(role, shape)` for the configured window.
+
+Tier 0 invariant denials (`tier === 0` or `rule.startsWith("invariant:")`) and non-grantable shapes (`unrecognized command (...)`, `shell redirect`, compound `&&`, `Read`, `Edit`, `Fetch`, `sub_agent`, `question`, `other`, `mcp`, `sh`, `bash`, `zsh`, `sh -c`, `bash -c`, `zsh -c`, `node`, `node -e`, `python`, `python -c`, `python3`, `python3 -c`, `ruby`, `perl`, `sudo`, `su`) never raise a grantable `Allow` card. Permission events record `tier` alongside `rule` and `subject`.

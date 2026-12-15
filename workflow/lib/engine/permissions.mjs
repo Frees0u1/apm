@@ -214,7 +214,7 @@ export function onPermission(engine, target, request, ctx = {}) {
   if (!r) return { decision: "pending", rule: "no-run", subject: normalize(request, null).subject, response: null };
   const d = decideFor(engine, r, request, ctx);
   const subject = eventSubject(request, r.provider, d);
-  engineState(engine).events.append({ kind: "permission", run: r.run, role: r.role, provider: r.provider ?? null, request: request.id ?? null, decision: d.decision, rule: d.rule, subject }, now);
+  engineState(engine).events.append({ kind: "permission", run: r.run, role: r.role, provider: r.provider ?? null, request: request.id ?? null, decision: d.decision, rule: d.rule, tier: d.tier ?? null, subject }, now);
   if (d.decision === "deny") {
     updateRun(engineState(engine), r.run, (cur) => ({ denials: mergeDenial(cur.denials, subject, d.rule) }), now);
   }
@@ -265,7 +265,7 @@ export async function brokerRequests(engine, r, agent, backend) {
           await backend.respondToPermission(r.backend, q.id, again.response);
           decided[q.id] = again.decision;
           const againSubject = eventSubject(q, r.provider, again);
-          engineState(engine).events.append({ kind: "permission", run: r.run, role: r.role, provider: r.provider ?? null, request: q.id, decision: again.decision, rule: again.rule, subject: againSubject, again: true, waitMs: waitMsOf(r.asks?.[q.id], engine.now()), resolution: "broker" }, engine.now());
+          engineState(engine).events.append({ kind: "permission", run: r.run, role: r.role, provider: r.provider ?? null, request: q.id, decision: again.decision, rule: again.rule, tier: again.tier ?? null, subject: againSubject, again: true, waitMs: waitMsOf(r.asks?.[q.id], engine.now()), resolution: "broker" }, engine.now());
           if (again.decision === "deny") {
             updateRun(engineState(engine), r.run, (cur) => ({ denials: mergeDenial(cur.denials, againSubject, again.rule) }), engine.now());
           }
@@ -384,7 +384,7 @@ export async function brokerBindingRequests(engine, b, agent, backend) {
         try {
           await backend.respondToPermission(handle, q.id, again.response);
           decided[q.id] = again.decision;
-          engineState(engine).events.append({ kind: "permission", run: r.run, issue: b.issue, role: r.role, provider: r.provider, request: q.id, decision: again.decision, rule: again.rule, subject: eventSubject(q, r.provider, again), again: true, waitMs: waitMsOf(b.asks?.[q.id], engine.now()), resolution: "broker" }, engine.now());
+          engineState(engine).events.append({ kind: "permission", run: r.run, issue: b.issue, role: r.role, provider: r.provider, request: q.id, decision: again.decision, rule: again.rule, tier: again.tier ?? null, subject: eventSubject(q, r.provider, again), again: true, waitMs: waitMsOf(b.asks?.[q.id], engine.now()), resolution: "broker" }, engine.now());
           continue;
         } catch (e) {
           ignore("the repeated answer could not be sent: the request stays open for the maintainer", e);
@@ -401,7 +401,7 @@ export async function brokerBindingRequests(engine, b, agent, backend) {
     }
     if (prior) continue;
     const d = decideFor(engine, r, q, { worktree: r.cwd, repo: engine.config?.root ?? null });
-    engineState(engine).events.append({ kind: "permission", run: r.run, issue: b.issue, role: r.role, provider: r.provider, request: q.id, decision: d.decision, rule: d.rule, subject: eventSubject(q, r.provider, d) }, engine.now());
+    engineState(engine).events.append({ kind: "permission", run: r.run, issue: b.issue, role: r.role, provider: r.provider, request: q.id, decision: d.decision, rule: d.rule, tier: d.tier ?? null, subject: eventSubject(q, r.provider, d) }, engine.now());
     if (d.response) {
       try {
         await backend.respondToPermission(handle, q.id, d.response);

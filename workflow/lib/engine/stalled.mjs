@@ -12,6 +12,7 @@
 // dismisses its open decision. Each decision states the original model, the proposed one, quota now and what every
 // option does. A run that stalled gets a note pointing at the decision, nothing more.
 import { engineState, stateOf } from "./state/index.mjs";
+import { grantPatternForShape } from "../denial-shape.mjs";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { roleProviders } from "../providers.mjs";
 import { COMPLETED, verifiedFor } from "../verdict.mjs";
@@ -310,6 +311,21 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
     if (opt !== "pause" || !provider) return done(opt);
     engine.store?.addRuntime?.({ kind: "pause", provider, ...(d.context.until ? { until: d.context.until } : {}), reason: `weekly quota (decision ${d.id})`, by });
     return done("pause");
+  }
+  // A repeated-denial rule gap: `allow` writes a safe grant, `ignore` suppresses reopening for the window.
+  if (d.kind === "rule-gap") {
+    if (!authorized) return reject();
+    if (opt === "ignore") return done("ignore");
+    if (opt !== "allow") return done("ignored");
+    const role = d.context?.role;
+    const shape = d.context?.shape;
+    const rule = d.context?.rule;
+    const safePattern = grantPatternForShape(shape);
+    if (!role || !safePattern || String(rule ?? "").startsWith("invariant:") || d.context?.tier === 0) {
+      return done("rejected-unsafe");
+    }
+    engine.store?.addGrant?.({ role, pattern: safePattern, by, reason: `rule-gap decision ${d.id}` });
+    return done(`allow:${safePattern}`);
   }
   // A worker's question: a maintainer's answer is carried out by the ask step (asks.mjs); any other is reopened.
   if (d.kind === "ask") return authorized ? [] : reject();

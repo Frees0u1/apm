@@ -11,7 +11,7 @@ import { radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
 
 // Card titles per decision kind (an ask is titled by its worker in the card); the question stays as the body sentence.
-const KIND_TITLES: Record<string, string> = { "implementer-handoff": "Move to another model", stalled: "Stalled", quota: "Weekly quota" };
+const KIND_TITLES: Record<string, string> = { "implementer-handoff": "Move to another model", stalled: "Stalled", quota: "Weekly quota", "rule-gap": "Rule gap" };
 
 export type NeedsSource = { repo: string; inbox: Inbox | null; error?: string | null };
 type NeedsCard = { src: NeedsSource; it: InboxItem };
@@ -180,7 +180,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
     if (it.kind === "decision") {
       const d = it.decision;
       const f = d.facts;
-      const facts = f ? [`original ${f.original ?? "-"}`, `proposed ${f.proposed ?? "-"}`, `quota ${f.quota ?? "unknown"}`].join(" · ") : null;
+      const facts = d.kind !== "rule-gap" && f ? [`original ${f.original ?? "-"}`, `proposed ${f.proposed ?? "-"}`, `quota ${f.quota ?? "unknown"}`].join(" · ") : null;
       const rec = d.recommendation;
       // One primary button (the overseer's recommendation when it made one) plus an "Other actions" menu.
       // Giving the work up is never the one-click answer: it sits under Other actions and asks to confirm.
@@ -211,6 +211,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
           meta={tagged([d.maintainerOnly ? "maintainer only" : null, ago(d.at, now)].filter(Boolean).join(" · "))}>
           <View style={{ paddingLeft: space[7] - space[1], gap: 2 }}>
             <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{d.question}</Text>
+            {d.kind === "rule-gap" && d.context?.pattern ? <Meta text={`grant pattern: ${d.context.pattern}${d.context.count ? ` · denied ${d.context.count}×` : ""}${d.context.rule ? ` (${d.context.rule})` : ""}`} /> : null}
             {f?.failure?.denials?.length ? <Meta text={`broker denied: ${f.failure.denials.map((x) => `${x.shape} (${x.rule})`).join(", ")}`} /> : null}
             {rec ? <Meta text={`${rec.by ? `${rec.by.startsWith("overseer") || rec.by.startsWith("supervisor") ? "Supervisor" : rec.by[0].toUpperCase() + rec.by.slice(1)} recommends` : "Recommended"} ${rec.option}: ${rec.why}`} /> : null}
             {orderedOptions.map((o) => <Meta key={o.id} text={`${o.label}${o.maintainerOnly && !d.maintainerOnly ? " (yours only)" : ""}: ${o.effect}`} />)}

@@ -210,3 +210,32 @@ export function formatDenials(denials, options = undefined) {
     .join(", ");
   return sanitizeDenialText(rendered, "`unrecognized command (redacted)` (redacted)", options);
 }
+
+const NON_GRANTABLE_SHAPES = new Set([
+  "Read", "Edit", "Fetch", "sub_agent", "question", "other", "mcp", "shell redirect",
+  "node", "node -e", "python", "python -c", "python3", "python3 -c", "ruby", "perl",
+  "sh", "bash", "zsh", "sh -c", "bash -c", "zsh -c",
+  "sudo", "su",
+]);
+const SAFE_COMMAND_SHAPE = /^[a-zA-Z0-9._-]+(?: [a-zA-Z0-9._-]+)*$/;
+
+// Map a privacy-safe normalized denial shape to a safe permission grant pattern,
+// or null when the shape must never be offered as an Allow grant.
+export function grantPatternForShape(shape) {
+  if (typeof shape !== "string") return null;
+  const s = shape.trim();
+  if (!s || NON_GRANTABLE_SHAPES.has(s)) return null;
+  if (s.startsWith("unrecognized command") || s.includes("&&")) return null;
+  if (s.startsWith("mcp ")) {
+    const rest = s.slice(4);
+    const slash = rest.indexOf("/");
+    if (slash <= 0 || rest.indexOf("/", slash + 1) !== -1) return null;
+    const server = rest.slice(0, slash);
+    const tool = rest.slice(slash + 1);
+    if (!SAFE_MCP_PART.test(server) || !SAFE_MCP_PART.test(tool)) return null;
+    return sanitizeDenialText(s, "") === s ? s : null;
+  }
+  if (!SAFE_COMMAND_SHAPE.test(s)) return null;
+  if (sanitizeDenialText(s, "") !== s) return null;
+  return `${s} *`;
+}

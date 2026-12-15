@@ -182,7 +182,13 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     id: d.id, kind: d.kind, title: decisionTitle(d), question: d.question, facts: d.facts ?? null, options: d.options, ref: d.ref, run: d.run, at: d.at,
     agentId: d.run ? runs.find((r) => r.run === d.run)?.backend?.agentId ?? null : null,
     maintainerOnly: Boolean(d.maintainerOnly), recommendation: d.recommendation ?? null,
-    context: { role: d.context?.role ?? null },
+    context: {
+      role: d.context?.role ?? null,
+      ...(d.context?.shape !== undefined ? { shape: d.context.shape } : {}),
+      ...(d.context?.pattern !== undefined ? { pattern: d.context.pattern } : {}),
+      ...(d.context?.count !== undefined ? { count: d.context.count } : {}),
+      ...(d.context?.rule !== undefined ? { rule: d.context.rule } : {}),
+    },
   }));
 
   const bindings = listBindings(state);

@@ -422,6 +422,7 @@ export class ConfigStore {
 // Whether a grant covers a command line: the pattern is a glob over the whole command (`npm view *`).
 export function grantCovers(grant, role, command) {
   if (grant.role !== "*" && grant.role !== role) return false;
+  if (grant.pattern.endsWith(" *") && command === grant.pattern.slice(0, -2)) return true;
   return path.matchesGlob(command.replace(/\//g, "∕"), grant.pattern.replace(/\//g, "∕"));
 }
 
