@@ -20,6 +20,7 @@ import { pausedWork } from "../config/runtime.mjs";
 import { signalOpts } from "../status.mjs";
 import { allDecisions, dismissDecisions, markApplied, markLifted, markStep, openDecisions, recommend, reopenDecision, requestDecision } from "./decisions.mjs";
 import { requestDrop } from "./drop.mjs";
+import { requestWork } from "./work.mjs";
 import { enqueueJobs } from "./tick.mjs";
 import { approvalOf, editMerge, issueNumberOf, mergerOf } from "./merge.mjs";
 import { postEvent, readBinding, setWait } from "./implementers.mjs";
@@ -28,6 +29,7 @@ import { readRun, updateRun } from "./runs.mjs";
 
 
 const REPLY = "reply";
+const BLOCK = "block";
 const DROP = "drop";
 const ASKERS = ["implementer", "planner", "verifier"];
 const RETRY = "retry";
@@ -50,10 +52,16 @@ export function openAsk(engine, run, res, now = engine.now()) {
   // A verifier's card is on its PR (an outside-APM PR has no issue); the others' is on the issue.
   const target = res.role === "verifier" ? (pr ? `pr-${pr}` : null) : issue ? `issue-${issue}` : null;
   if (!target) return null;
+  const onIssue = !target.startsWith("pr-");
+  const blockOption = { id: BLOCK, label: "Block (park)", effect: "the issue is parked in Blocked and its runs stop until you resume it" };
   const options = res.options?.length
-    ? res.options.map((o) => ({ id: o.id, label: o.label, effect: o.does, ...(o.subscribe ? { subscribe: { signal: o.subscribe.signal, target: o.subscribe.target ?? null } } : {}) }))
+    ? [
+      ...res.options.map((o) => ({ id: o.id, label: o.label, effect: o.does, ...(o.subscribe ? { subscribe: { signal: o.subscribe.signal, target: o.subscribe.target ?? null } } : {}) })),
+      ...(onIssue && !res.options.some((o) => o.id === BLOCK) ? [blockOption] : []),
+    ]
     : [
       { id: REPLY, label: "Reply", needsNote: true, effect: res.role === "verifier" ? "your answer (the note) is posted on the PR and the verifier runs again" : "your answer (the note) is posted on the issue and the worker goes on with it" },
+      ...(onIssue ? [blockOption] : []),
       { id: DROP, label: "Give up", effect: res.role === "verifier" ? "the PR is given up: its runs stop and it closes" : "the work is given up: its runs stop, its PR closes and the issue goes back to Triage" },
     ];
   // What the publisher recorded when it set Blocked for this report. When Blocked was already there (an earlier,
@@ -202,6 +210,14 @@ export async function askStep(engine, snap) {
           markStep(engine.dir, d.id, "drop", now);
         }
         markApplied(engineState(engine), d.id, DROP, now);
+        continue;
+      }
+      if (o.id === BLOCK) {
+        if (!done.has("block")) {
+          requestWork(engine.dir, { action: "pause", issue, by: d.answer.by || "maintainer", reason: d.answer.note || d.question }, now);
+          markStep(engineState(engine), d.id, "block", now);
+        }
+        markApplied(engineState(engine), d.id, BLOCK, now);
         continue;
       }
       if ((o.id === RETRY || o.id === REPLY) && ctx.role === "merge" && !done.has("retry")) {

@@ -498,27 +498,25 @@ test("PendingReview rule: what counts as covered", (t) => {
   assert.deepEqual(pendingReviewJobs(e, snap([openPr(undefined, { complete: false })]), []), []);
 });
 
-test("publisher: an implementer's needs-user or failed moves its open issue to Blocked; Blocked, closed and other roles are left alone (live acceptance)", async () => {
-  const issues = { 171: { state: "open", labels: names(["PendingPick", "Size:S"]) }, 172: { state: "open", labels: names(["Blocked"]) }, 173: { state: "closed", labels: [] } };
+test("publisher: an implementer's or planner's needs-user or failed keeps the issue's phase label and posts no Blocked marker (#771 AC-1)", async () => {
+  const issues = { 171: { state: "open", labels: names(["PendingPick", "Size:S"]) }, 172: { state: "open", labels: names(["Working"]) }, 173: { state: "closed", labels: [] } };
   const gh = fakeGh();
   const moved = [];
   gh.json = (...a) => (a[0] === "api" ? issues[Number(/issues\/(\d+)/.exec(a[1])[1])] ?? null : null);
   gh.setState = (n, states, to) => moved.push([n, to, states.includes("PendingPick")]);
   const pub = makePublisher({ config, gh });
   const run = (issue, status, role = "implementer") => ({ run: `r${issue}${status}`, role, ref: { issue, pr: null }, result: { v: 1, role, issue, pr: null, status, next: status === "failed" ? "retry" : "maintainer", summary: "s", needs: status === "needs-user" ? "apm-flow doctor failed; run the apm-setup skill" : null }, delivery: { text: "" } });
-  const blocked = await pub(run(171, "needs-user"));
-  assert.equal(blocked.state, "Blocked");
-  assert.equal(blocked.blockedComment, "posted", "the engine marks the Blocked period it opened");
-  assert.deepEqual(moved, [[171, "Blocked", true]]);
-  const marker = gh.issueItems(171).find((i) => i.body.includes("apm:engine-blocked"));
-  assert.ok(marker, "an engine-marker comment is posted on the issue");
-  assert.match(marker.body, /^<!-- apm:blocked -->\n<!-- apm:engine-blocked -->\n/);
-  assert.match(marker.body, /\*\*Reason\*\*\n\ns\n/);
-  assert.match(marker.body, /apm-flow doctor failed; run the apm-setup skill/);
-  await pub(run(172, "needs-user"));
+  const res = await pub(run(171, "needs-user"));
+  assert.equal(res.comment, "posted");
+  assert.equal(res.state, undefined);
+  assert.equal(res.blockedComment, undefined);
+  assert.equal(res.engineBlocked, undefined);
+  assert.equal(gh.issueItems(171).some((i) => i.body.includes("apm:blocked") || i.body.includes("apm:engine-blocked")), false);
+  await pub(run(172, "failed"));
+  await pub(run(171, "needs-user", "planner"));
   await pub(run(173, "failed"));
   await pub({ ...run(171, "needs-user", "verifier"), run: "v171" });
-  assert.equal(moved.length, 1, "already Blocked, closed, or a verifier: no move");
+  assert.deepEqual(moved, [], "needs-user and failed never move an issue to Blocked");
 });
 
 test("pending review: a verifier starts only on a green head whose implementer handed over; red CI stops a live one (section 3)", async (t) => {
