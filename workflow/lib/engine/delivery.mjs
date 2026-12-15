@@ -291,6 +291,10 @@ export function livePrHead(gh, pr) {
   if (!gh || !pr) return { ok: false, missing: true, error: "no gh client" };
   try {
     const view = gh.json("pr", "view", String(pr), "--json", "headRefOid");
+    if (view && typeof view.then === "function") {
+      view.catch((e) => ignore("async gh.json not supported synchronously", e));
+      return { ok: false, error: "live PR head unavailable" };
+    }
     if (view == null) return { ok: false, missing: true, error: "live PR head unavailable" };
     const head = view?.headRefOid ?? null;
     if (!head) return { ok: false, error: "live PR head unavailable" };
@@ -337,7 +341,8 @@ export function routeVerifierReconciliation(engine, r, runs, snap, now) {
   const pr = r.ref?.pr ?? r.result?.pr ?? null;
   const issue = r.ref?.issue ?? r.result?.issue ?? null;
   const snapPr = pr ? snap?.prs?.find((p) => p.number === pr) ?? null : null;
-  const rec = r.reconciliation ?? reconcileVerifierHead(r, { snapshotHead: snapPr?.headRefOid ?? null, now });
+  const live = !r.reconciliation && pr && engine.gh ? livePrHead(engine.gh, pr) : null;
+  const rec = r.reconciliation ?? reconcileVerifierHead(r, { liveHead: live?.ok ? live.head : null, snapshotHead: snapPr?.headRefOid ?? null, now });
   if (rec.status !== "mismatch") {
     if (pr) clearStall(engine.state, verifierMismatchStallKey(pr), now, "verifier head reconciled");
     return { handled: false };

@@ -929,3 +929,27 @@ test("reconcile: verifier failed report on a moved PR head refreshes snapshot an
   assert.equal(runs.readRun(s.dir, rescheduled.run).routed?.next, "stall");
   assert.equal(t2.started.map((x) => runs.readRun(s.dir, x.run)).filter((x) => x?.role === "verifier").length, 0, "no second reschedule on persistent mismatch");
 });
+
+test("reconcile: verifier failed report reconciles against live PR head even when cached snapshot still lags", async (t) => {
+  const newHead = "c".repeat(40);
+  let refreshed = 0;
+  // Cached snapshot still shows HEAD (A), while live GitHub has moved to newHead (B).
+  const s = setup(t, { prs: [openPr(["PendingReview"], { headRefOid: HEAD })] });
+  s.engine.gh = fakeGh({ prs: { 30: { state: "OPEN", isDraft: false, headRefOid: newHead, labels: names(["PendingReview"]) } } });
+  s.engine.github = {
+    refresh: () => {
+      refreshed += 1;
+      const prs = [openPr(["PendingReview"], { headRefOid: refreshed > 1 ? newHead : HEAD })];
+      return { ...s.snapshot, prs, at: new Date(s.engine.now()).toISOString() };
+    },
+  };
+  const r1 = await verifierRun(s, "v-live-lag-1");
+  runs.updateRun(s.dir, r1.run, { targetHead: HEAD }, s.engine.now());
+  s.mem.finish(r1.run, report({ role: "verifier", issue: 12, pr: 30, status: "failed", next: "retry", summary: "head mismatch", head: HEAD }));
+  s.advance(30_000);
+  const t1 = await tick(s.engine);
+  assert.ok(refreshed >= 1, "snapshot refreshed when live PR head moved ahead of cached snapshot");
+  assert.equal(runs.readRun(s.dir, r1.run).routed?.next, "reconcile");
+  const rescheduled = t1.started.map((x) => runs.readRun(s.dir, x.run)).find((x) => x?.role === "verifier");
+  assert.ok(rescheduled, "reschedules verifier for the moved live head");
+});
