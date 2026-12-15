@@ -9,7 +9,8 @@ import { validateValue } from "../shared/config-schema.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
-import { briefSupervisor, supervisorBrief } from "../workflow/lib/engine/overseer.mjs";
+import { briefSupervisor, brokerSupervisor, supervisorBrief } from "../workflow/lib/engine/overseer.mjs";
+import { allowWorkerGated, approvePrGated } from "../workflow/lib/supervisor-gates.mjs";
 import {
   buildSupervisorPanel,
   commitSupervisorDelivery,
@@ -22,7 +23,7 @@ import {
   selectSupervisorEvents,
 } from "../workflow/lib/engine/supervisor.mjs";
 import { runSupervisorCli } from "../workflow/lib/supervisor-cli.mjs";
-import { readMode, setMode, supervisorModeOf } from "../workflow/lib/supervisor-mode.mjs";
+import { isAuthorizedAgent, readMode, setMode, supervisorModeOf } from "../workflow/lib/supervisor-mode.mjs";
 import { readOverseer } from "../workflow/lib/overseer.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { upgradeProfiles } from "../workflow/lib/config/upgrade.mjs";
@@ -311,4 +312,80 @@ test("supervisor review regressions: CLI refuses agent mode escalation, status r
   markEventsDelivered(rBusy.items, permEv, now + 620_000);
   const rRetry = reconcileSupervisorEvents(permEv, rBusy.items, now + 720_000);
   assert.equal(rRetry.due.length, 1, "2nd delivery attempt still fires after earlier busy alert");
+});
+
+test("autopilot authorization: maintainer click archives copilot, binds authorizedAgentId, never auto-recreates on crash, and gates approve/allow", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-sup-auth-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const mem = memoryBackend();
+  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: path.join(dir, ".cfg"), XDG_STATE_HOME: path.join(dir, ".st") } });
+  const engine = { dir, config: { ...base, root: dir }, store, repo: "acme/widgets", now: () => T0, backends: { memory: mem }, launcher: { backend: "memory" } };
+
+  // Start in copilot with one decision -> creates copilot agent.
+  decisions.requestDecision(dir, {
+    kind: "stalled", key: "stall:auth", target: "issue-5", ref: { issue: 5 }, question: "Stuck?",
+    options: [{ id: "retry", label: "Retry", effect: "retries" }, { id: "hold", label: "Hold", effect: "holds" }],
+  }, T0);
+  const cop = await briefSupervisor(engine);
+  assert.equal(cop.created, true);
+  assert.equal(isAuthorizedAgent(dir, cop.agentId), false);
+
+  // Maintainer clicks Autopilot (--authorize): archives old copilot agent and creates fresh authorized Autopilot agent.
+  setMode(dir, "autopilot", { by: "alice", now: T0 + 1000, authorize: true });
+  const auto = await briefSupervisor(engine);
+  assert.equal(auto.created, true);
+  assert.notEqual(auto.agentId, cop.agentId);
+  assert.equal(mem.agents.get(cop.agentId).archived, true, "old copilot conversation archived");
+  assert.equal(isAuthorizedAgent(dir, auto.agentId), true, "new Autopilot agent bound to authorizedAgentId");
+  assert.equal(readMode(dir).authorizePending, false, "single-use token consumed");
+
+  // Broker allows `supervisor approve` and `supervisor allow` ONLY for the authorized agent (never chained).
+  const autoView = { ...(await mem.status({ kind: "memory", agentId: auto.agentId })), requests: [{ id: "q1", kind: "tool", name: "Bash", input: { command: "apm-flow supervisor allow --role implementer --for 6h" } }, { id: "q2", kind: "tool", name: "Bash", input: { command: "apm-flow supervisor allow --role implementer --for 6h && rm -rf /" } }] };
+  await brokerSupervisor(engine, { handle: { kind: "memory", agentId: auto.agentId }, view: autoView, isClaim: false }, mem);
+  assert.equal(mem.sent.find((x) => x.permission === "q1")?.response?.behavior, "allow");
+  assert.equal(mem.sent.find((x) => x.permission === "q2")?.response?.behavior, "deny");
+
+  // Gated `allowWorkerGated`: refuses unauthorized agent, non-Paseo agent env, supervisor role, >6h; allows worker <=6h.
+  assert.throws(() => allowWorkerGated({ dir, store, role: "implementer", forDuration: "6h", paseoAgentId: "other-agent" }), /maintainer-authorized/);
+  assert.throws(() => allowWorkerGated({ dir, store, role: "implementer", forDuration: "6h", paseoAgentId: null, env: { CLAUDECODE: "1" } }), /maintainer-authorized/);
+  assert.throws(() => allowWorkerGated({ dir, store, role: "supervisor", forDuration: "6h", paseoAgentId: auto.agentId }), /never supervisor/);
+  assert.throws(() => allowWorkerGated({ dir, store, role: "implementer", forDuration: "8h", paseoAgentId: auto.agentId }), /1s and 6h/);
+  const allowed = allowWorkerGated({ dir, store, role: "implementer", forDuration: "6h", paseoAgentId: auto.agentId, now: T0 + 2000 });
+  assert.match(allowed.out, /unattended-allow/);
+
+  // Gated `approvePrGated`: refuses unauthorized agent, non-Paseo agent env, already-approved/missing-author/failing checks, submits APPROVE.
+  const head = "551807ead57cfd97206e24e630bec1818c44b158";
+  createRun(filesState(dir), { v: 2, run: "ver-ok-1", ref: { issue: 5, pr: 99 }, times: { admitted: new Date(T0).toISOString() }, role: "verifier", state: "recorded", targetHead: head, result: { status: "pass", head } }, T0);
+  const ghCalls = [];
+  const fakeGh = (args) => {
+    ghCalls.push(args);
+    if (args[0] === "api" && args[1] === "user") return "alice";
+    if (args[0] === "pr" && args[1] === "view") return JSON.stringify({ state: "OPEN", headRefOid: head, isDraft: false, isCrossRepository: false, baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "REVIEW_REQUIRED", labels: [], author: { login: "bob" } });
+    if (args[0] === "pr" && args[1] === "checks") return JSON.stringify([{ name: "test", bucket: "pass", state: "SUCCESS" }]);
+    return "{}";
+  };
+  assert.throws(() => approvePrGated({ dir, root: dir, pr: 99, head, paseoAgentId: "rogue", ghExec: fakeGh }), /maintainer-authorized/);
+  assert.throws(() => approvePrGated({ dir, root: dir, pr: 99, head, paseoAgentId: null, env: { CLAUDECODE: "1" }, ghExec: fakeGh }), /maintainer-authorized/);
+  assert.throws(() => approvePrGated({
+    dir, root: dir, pr: 99, head, paseoAgentId: auto.agentId,
+    ghExec: (args) => (args[0] === "pr" && args[1] === "view"
+      ? JSON.stringify({ state: "OPEN", headRefOid: head, isDraft: false, isCrossRepository: false, baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "APPROVED", labels: [], author: { login: "bob" } })
+      : fakeGh(args)),
+  }), /already APPROVED/);
+  assert.throws(() => approvePrGated({
+    dir, root: dir, pr: 99, head, paseoAgentId: auto.agentId,
+    ghExec: (args) => (args[0] === "pr" && args[1] === "view"
+      ? JSON.stringify({ state: "OPEN", headRefOid: head, isDraft: false, isCrossRepository: false, baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "REVIEW_REQUIRED", labels: [], author: null })
+      : fakeGh(args)),
+  }), /author could not be verified/);
+  const approved = approvePrGated({ dir, root: dir, pr: 99, head, reason: "looks good", paseoAgentId: auto.agentId, ghExec: fakeGh, now: T0 + 3000 });
+  assert.deepEqual(approved, { pr: 99, head, run: "ver-ok-1", by: "alice" });
+  assert.ok(ghCalls.some((a) => a.includes("event=APPROVE") && a.includes(`commit_id=${head}`)));
+
+  // If the authorized Autopilot agent dies, engine MUST NOT auto-create a replacement: pauses and asks for re-auth.
+  mem.agents.get(auto.agentId).archived = true;
+  const dead = await briefSupervisor(engine);
+  assert.deepEqual(dead, { waiting: null, needsReauth: true });
+  assert.equal(isAuthorizedAgent(dir, auto.agentId), false);
+  assert.ok(readEvents(dir).some((e) => e.kind === "supervisor.reauth-needed"));
 });

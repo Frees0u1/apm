@@ -33,18 +33,62 @@ export function readMode(dir) {
 export const supervisorModeOf = (_config, dir = null) => readMode(dir)?.mode ?? DEFAULT_SUPERVISOR_MODE;
 
 // Switches the mode. Atomic (writeJson replaces the file), so a reader sees the old or the new mode, never a torn one.
-export function setMode(dir, mode, { by = null, now = Date.now() } = {}) {
+// `authorize: true` (maintainer-initiated Autopilot click/command) grants a single-use token (`authorizePending`) so
+// the engine archives any old agent, creates one fresh Autopilot agent, and binds `authorizedAgentId` to it.
+export function setMode(dir, mode, { by = null, now = Date.now(), authorize = false } = {}) {
   if (!isSupervisorMode(mode)) throw new Error(`the supervisor mode is one of ${SUPERVISOR_MODES.join(", ")}, not ${JSON.stringify(mode)}`);
   fs.mkdirSync(dir, { recursive: true });
   const previous = readMode(dir)?.mode ?? null;
-  const record = { mode, by, at: new Date(now).toISOString() };
+  const record = {
+    mode,
+    by,
+    at: new Date(now).toISOString(),
+    authorizedAgentId: null,
+    authorizePending: mode === "autopilot" && Boolean(authorize),
+    reauthNotified: false,
+  };
   writeJson(path.join(dir, MODE_FILE), record);
   try {
-    stateOf(dir).events.append({ kind: "supervisor.mode", mode, from: previous, by }, now);
+    stateOf(dir).events.append({ kind: "supervisor.mode", mode, from: previous, by, ...(record.authorizePending ? { authorizePending: true } : {}) }, now);
   } catch (e) {
     ignore("mode switch outside an initialized engine state directory: no event appended", e);
   }
   return record;
+}
+
+// Atomically binds a newly created Autopilot agent to the maintainer's single-use authorization.
+export function bindAuthorizedAgent(dir, agentId, { now = Date.now() } = {}) {
+  const cur = readMode(dir);
+  if (!cur || cur.mode !== "autopilot" || !agentId) return null;
+  const next = { ...cur, authorizedAgentId: agentId, authorizePending: false, reauthNotified: false, authorizedAt: new Date(now).toISOString() };
+  writeJson(path.join(dir, MODE_FILE), next);
+  try {
+    stateOf(dir).events.append({ kind: "supervisor.authorized", agentId, by: cur.by ?? null }, now);
+  } catch (e) {
+    ignore("bindAuthorizedAgent outside an initialized engine state directory: no event appended", e);
+  }
+  return next;
+}
+
+// Clears the bound Autopilot agent when it is gone/archived so no replacement inherits its authority.
+export function clearAuthorizedAgent(dir, { notified = false, now = Date.now() } = {}) {
+  const cur = readMode(dir);
+  if (!cur || cur.mode !== "autopilot") return null;
+  const next = { ...cur, authorizedAgentId: null, authorizePending: false, reauthNotified: Boolean(cur.reauthNotified || notified) };
+  writeJson(path.join(dir, MODE_FILE), next);
+  try {
+    if (notified && !cur.reauthNotified) stateOf(dir).events.append({ kind: "supervisor.reauth-needed", previousAgentId: cur.authorizedAgentId ?? null }, now);
+  } catch (e) {
+    ignore("clearAuthorizedAgent outside an initialized engine state directory: no event appended", e);
+  }
+  return next;
+}
+
+// True only when live mode is `autopilot` AND `agentId` is the exact agent created under the maintainer's click.
+export function isAuthorizedAgent(dir, agentId) {
+  if (!dir || !agentId) return false;
+  const cur = readMode(dir);
+  return cur?.mode === "autopilot" && cur.authorizedAgentId === agentId;
 }
 
 // One-time migration from legacy `overseer.mode` or `supervisor.mode` in a profile into supervisor-mode.json.

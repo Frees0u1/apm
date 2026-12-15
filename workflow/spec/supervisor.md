@@ -39,11 +39,15 @@ The engine's supervisor module (`workflow/lib/engine/supervisor.mjs`) persists i
   - If an item waits `>= 10m` (`600s`) without delivery, or remains pending after 2 attempts, the engine escalates once (with a `5m` cooldown) to the maintainer via `sendNotify` and records a `supervisor.escalate` event.
 - **Stale-target recovery**: in `autopilot`, if a `review` PR's latest recorded verifier passed on `result.head === head` but had a stale `targetHead !== head`, and the PR meets every safety gate (open, complete, `main`, non-fork, green checks, `MERGEABLE`, `REVIEW_REQUIRED`, in merge queue `awaiting-approval`, available provider, not paused/decided/queued/`Manual`/`Blocked`), the engine queues a single `verifier` re-run per `(pr, head)`.
 
-## 4. Autopilot PR approval gates and session boundary
+## 4. Autopilot authorization binding and gated commands
 
-Under APM's permission boundary, `apm-flow engine permission` is maintainer-only (`admin`) and `gh pr review --approve` requires an authenticated maintainer GitHub account (under `identity: app`, an engine-created agent uses the bot identity and may never self-approve). Therefore:
-- An **engine-created supervisor agent** in `autopilot` handles allowed `stalled` decisions, stale-target verifier recovery, and escalation; any worker permission or PR approval that its account or policy forbids is left pending and escalated to the maintainer.
-- A **maintainer-claimed supervisor session** (`apm-flow supervisor start`) running with the maintainer's authenticated `gh` account and authorization may additionally handle routine worktree-scoped permissions and submit qualified PR approvals when **every** gate below holds after live verification against GitHub and APM runs:
+Autopilot's elevated capabilities are bound strictly to **the single `agentId` created when the maintainer clicks Autopilot (or Start supervisor) in Paseo** (`supervisor-mode.json` records `authorizedAgentId` via a single-use `authorizePending` handshake):
+- Clicking **Autopilot** archives any previous engine-created agent, immediately creates one fresh Autopilot agent, and binds `authorizedAgentId` to it.
+- Switching out of `autopilot` immediately clears `authorizedAgentId`.
+- If the authorized Autopilot agent dies or is archived, the engine **never** auto-creates a replacement Autopilot agent: it clears `authorizedAgentId`, sends a one-time notification via `sendNotify`, and waits for the maintainer to re-authorize with one click.
+- Only that exact `authorizedAgentId` (never an engine auto-created agent or another role) is allowed by the broker and CLI to run two deterministic gated commands:
+  1. `apm-flow supervisor allow --role <implementer|planner|reviewer|verifier> --for <dur>` (max `6h`, worker roles only, never `supervisor`, still bounded by Tier-0 hard denies and worktree boundaries).
+  2. `apm-flow supervisor approve <pr> --head <40-char-sha>` — deterministic code verifies **every** gate below on live GitHub and APM runs before submitting an `automated review` APPROVE through the maintainer's authenticated `gh` account (never a bot):
 
 1. PR is open, non-draft, non-fork (`isCrossRepository === false`), targets `main`, and carries no `Manual`, `Blocked`, or `Working` label.
 2. No unresolved change requests, `mergeable === "MERGEABLE"`, and all required CI checks are green on the exact 40-char `headRefOid`.

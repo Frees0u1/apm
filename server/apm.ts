@@ -299,16 +299,22 @@ export function createApm(deps: ApmDeps) {
       changed(repo);
       return { ok: true as const, message: "The engine ticks within a few seconds." };
     },
-    // "Start overseer": the engine creates the overseer agent at its next tick while a decision is
-    // open (workflow/lib/engine/overseer.mjs), on the profile's overseer provider and model; the board ticks it now.
+    // "Start supervisor": in autopilot mode re-authorizes and creates a fresh Autopilot agent bound to the maintainer;
+    // otherwise nudges the engine to start the supervisor at its next tick.
     async startOverseer(repo: string) {
       await deps.checkRepo(repo);
+      const snap = await read(repo);
+      if (snap.panel?.supervisorMode === "autopilot") {
+        return write(repo, ["supervisor", "mode", "autopilot", "--authorize"]);
+      }
       deps.nudge(repo);
       changed(repo);
       return { ok: true as const, message: "The engine starts the supervisor at its next tick." };
     },
     // The supervisor's mode (idle, copilot, autopilot): `apm-flow supervisor mode` writes the runtime switch the engine
-    // reads on every tick and every decision; the board ticks now (writeIn) so the change shows at once.
-    setSupervisorMode: (repo: string, mode: "idle" | "copilot" | "autopilot") => write(repo, ["supervisor", "mode", mode]),
+    // reads on every tick and every decision; clicking Autopilot passes `--authorize` so the engine archives any old
+    // agent and binds a fresh maintainer-authorized Autopilot agent.
+    setSupervisorMode: (repo: string, mode: "idle" | "copilot" | "autopilot") =>
+      write(repo, ["supervisor", "mode", mode, ...(mode === "autopilot" ? ["--authorize"] : [])]),
   };
 }

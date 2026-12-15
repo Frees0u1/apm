@@ -102,7 +102,7 @@ test("cli: overseer start claims and prints the session's facts in one call; che
     assert.equal(c.status, 1);
     assert.match(c.stdout, /1 decision\(s\) unanswered[\s\S]*apm-flow decide d-1 <retry\|hold>/);
     assert.equal(run("supervisor", "mode", "autopilot").status, 2, "an agent session cannot switch supervisor mode");
-    const asMaintainer = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "supervisor", "mode", "autopilot"], { cwd: repo, encoding: "utf8", env: { ...env, PASEO_AGENT_ID: "" } });
+    const asMaintainer = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "supervisor", "mode", "autopilot"], { cwd: repo, encoding: "utf8", env: { ...env, PASEO_AGENT_ID: "", APM_IDENTITY: "human" } });
     assert.equal(asMaintainer.status, 0);
     assert.equal(run("decide", "d-1", "retry").status, 0);
     assert.equal(run("supervisor", "checkpoint").status, 0);

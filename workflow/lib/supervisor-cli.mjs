@@ -1,7 +1,9 @@
 // CLI handler for `apm-flow supervisor ...` (and its legacy alias `apm-flow overseer ...`).
 import { ignore } from "../../shared/ignore.mjs";
+import { isAgentSession } from "./identity.mjs";
 import * as overseer from "./overseer.mjs";
 import * as supervisorMode from "./supervisor-mode.mjs";
+import { allowWorkerGated, approvePrGated } from "./supervisor-gates.mjs";
 import { checkpoint, overseerStart } from "./engine/session.mjs";
 import { readNarrative, readWatch, writeNarrative } from "./engine/watch.mjs";
 
@@ -14,20 +16,36 @@ function readConfigSafe(ctx) {
   }
 }
 
-export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print, errPrint }) {
+export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = process.env, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print, errPrint }) {
   if (sub === "mode") {
     const want = rest[0] ?? null;
-    if (want && paseoAgentId) return fail("an agent session cannot change supervisor mode; only the maintainer can");
+    if (want && (paseoAgentId || isAgentSession(env))) return fail("an agent session cannot change supervisor mode; only the maintainer can");
     try {
-      if (want) supervisorMode.setMode(dir, want, { by: option("--by", process.env.USER || null) });
+      if (want) supervisorMode.setMode(dir, want, { by: option("--by", process.env.USER || null), authorize: flag("--authorize") });
     } catch (e) {
       return fail(e.message);
     }
     const config = readConfigSafe(ctx);
     const record = supervisorMode.readMode(dir);
     const mode = supervisorMode.supervisorModeOf(config, dir);
-    if (flag("--json")) return print(JSON.stringify({ mode, source: record ? "runtime" : "config", ...(record ? { by: record.by, at: record.at } : {}) }));
+    if (flag("--json")) return print(JSON.stringify({ mode, source: record ? "runtime" : "config", ...(record ? { by: record.by, at: record.at, authorizedAgentId: record.authorizedAgentId ?? null } : {}) }));
     return print(want ? `supervisor mode: ${mode}; in force now` : `supervisor mode: ${mode} (${record ? `set by ${record.by ?? "unknown"} at ${record.at}` : "from the configuration"})`);
+  }
+  if (sub === "approve") {
+    try {
+      const res = approvePrGated({ dir, root, pr: rest[0], head: option("--head", ""), reason: option("--reason", ""), paseoAgentId });
+      return print(`approved PR #${res.pr} at ${res.head.slice(0, 7)} as ${res.by} (verifier run ${res.run})`);
+    } catch (e) {
+      return fail(e.message);
+    }
+  }
+  if (sub === "allow") {
+    try {
+      const res = allowWorkerGated({ dir, store: configStore(root), role: option("--role", ""), forDuration: option("--for", "6h"), reason: option("--reason", ""), paseoAgentId });
+      return print(res.out);
+    } catch (e) {
+      return fail(e.message);
+    }
   }
   const refused = (r) => {
     if (r.busy) fail("another supervisor is claiming right now; run apm-flow supervisor status");
@@ -83,5 +101,5 @@ export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, flag, opt
     if (flag("--json")) return print(JSON.stringify({ ...w, narrative: readNarrative(dir) }, null, 2));
     return print(w.facts.length ? w.facts.map((f) => `- ${f.text}`).join("\n") : `nothing stuck${w.at ? ` (as of ${w.at})` : " (the engine has not ticked yet)"}`);
   }
-  return fail("supervisor start [--force] | mode [idle|copilot|autopilot] | checkpoint | claim [--id <yours>] [--force] | release <id> | status | say --now <t> --stuck <t> --needs <t> | watch [--json]");
+  return fail("supervisor start [--force] | mode [idle|copilot|autopilot] [--authorize] | approve <pr> --head <sha> [--reason <t>] | allow --role <worker> [--for <dur>] [--reason <t>] | checkpoint | claim [--id <yours>] [--force] | release <id> | status | say --now <t> --stuck <t> --needs <t> | watch [--json]");
 }

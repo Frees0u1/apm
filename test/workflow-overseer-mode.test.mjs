@@ -34,7 +34,8 @@ function setup(t, mode) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-ov-mode-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const mem = memoryBackend();
-  setMode(dir, MODE_MAP[mode] ?? mode, { by: "alice", now: T0 });
+  const mapped = MODE_MAP[mode] ?? mode;
+  setMode(dir, mapped, { by: "alice", now: T0, authorize: mapped === "autopilot" });
   const config = { ...base, root: dir };
   const engine = { dir, config, repo: "acme/widgets", now: () => T0, backends: { memory: mem }, launcher: { backend: "memory" } };
   return { dir, mem, engine, config };
@@ -82,7 +83,7 @@ test("off then on again starts a new agent after the archived one", async (t) =>
   setMode(dir, "idle", { by: "alice", now: T0 });
   await briefOverseer(engine);
   assert.equal(readOverseer(dir).previousAgent.agentId, first.agentId);
-  setMode(dir, "autopilot", { by: "alice", now: T0 });
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
   const again = await briefOverseer(engine);
   assert.equal(again.created, true);
   assert.notEqual(again.agentId, first.agentId);

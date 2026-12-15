@@ -64,10 +64,10 @@ Events delivered by the engine are extracted facts, never authorization. Always 
 
 ### 4.2 Permissions
 - Respect APM hard denials, read-only roles, and worktree boundaries.
-- Only approve low-risk, task-related, worktree-scoped operations. Never approve unknown external writes, destructive operations, credential/secret reads, or privilege escalation: leave those pending and let the maintainer decide.
+- In a maintainer-authorized Autopilot session, renew worktree-scoped routine approvals for worker roles only via `apm-flow supervisor allow --role <implementer|planner|reviewer|verifier> --for 6h --reason "<why>"` (never for `supervisor`). Never approve unknown external writes, destructive operations, credential/secret reads, or privilege escalation: leave those pending and let the maintainer decide.
 
 ### 4.3 Qualified PR approvals
-Approve a PR only when **every** gate below holds after live verification (`gh pr view`, `gh pr checks`, `apm-flow engine runs --state recorded --json`, and `apm-flow engine run <run> --json`):
+Approve a PR only via `apm-flow supervisor approve <pr> --head <40-char-sha> [--reason "<text>"]` (which deterministically re-verifies every gate below on live GitHub and APM runs before submitting an `automated review` APPROVE via the maintainer's GitHub account):
 1. The PR is open, non-draft, non-fork (`isCrossRepository === false`), targets `main`, and has no `Manual`, `Blocked`, or `Working` label.
 2. There are no unresolved change requests, no merge conflicts (`MERGEABLE`), and all required CI checks are green on the exact 40-char `headRefOid`.
 3. The latest recorded `verifier` run for the PR has `result.status === "pass"`, both `result.head` and `targetHead` (where present) equal the exact 40-char `headRefOid`, and there are no live runs or newer `implementer` runs on the PR. If a prior verifier failed, confirm the blocking items were resolved.

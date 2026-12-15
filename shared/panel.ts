@@ -312,7 +312,12 @@ export function engineHeader(s: EngineStatus, now: number): { state: EngineState
     const resumes = out.map((x) => (x.pause && typeof x.pause.until === "string" ? x.pause.until : x.status?.resetsAt)).filter((t): t is string => !!t).sort()[0];
     return { state: "quota", line: `quota: ${out.map(quotaText).join(", ")}${resumes ? ` · resumes ${clock(resumes, now)}` : ""}` };
   }
-  if (mode !== "idle" && !p?.overseer?.online && s.openDecisions > 0) return { state: "overseer-missing", line: `no supervisor agent · ${s.openDecisions} decision${s.openDecisions === 1 ? "" : "s"} wait` };
+  if (mode !== "idle" && !p?.overseer?.online && (s.openDecisions > 0 || mode === "autopilot")) {
+    const detail = s.openDecisions > 0
+      ? `${s.openDecisions} decision${s.openDecisions === 1 ? "" : "s"} wait`
+      : "re-authorize to start";
+    return { state: "overseer-missing", line: `no supervisor agent · ${detail}` };
+  }
   return { state: "running", line: [tick, overseer, `${p?.attention ?? 0} need attention`].filter(Boolean).join(" · ") };
 }
 

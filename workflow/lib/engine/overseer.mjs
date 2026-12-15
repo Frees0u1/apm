@@ -24,7 +24,8 @@ import { modelForRole } from "../protocol.mjs";
 import { parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { describeDecision, markBriefed, openDecisions, overseerModeOf } from "./decisions.mjs";
-import { supervisorModeOf } from "../supervisor-mode.mjs";
+import { sendNotify } from "../notify.mjs";
+import { bindAuthorizedAgent, clearAuthorizedAgent, isAuthorizedAgent, readMode, supervisorModeOf } from "../supervisor-mode.mjs";
 import { buildSupervisorPanel, commitSupervisorDelivery, evaluateSupervisor, formatEventLines } from "./supervisor.mjs";
 import { engineState } from "./state/index.mjs";
 import { readWatch } from "./watch.mjs";
@@ -203,18 +204,27 @@ export async function brokerOverseer(engine, found, backend) {
   const asks = {};
   let left = 0;
   const supMode = supervisorModeOf(engine.config, engine.dir);
+  const authorized = supMode === "autopilot" && isAuthorizedAgent(engine.dir, agentId);
   const basePolicy = rolePolicy(engine.config, "supervisor");
   const effectivePolicy = supMode === "copilot" ? { ...basePolicy, caps: basePolicy.caps.filter((c) => c === "read" || c === "gh-read") } : basePolicy;
+  const cmdOf = (req) => String(req?.input?.command ?? req?.command ?? "").trim();
+  const hasShellMeta = (cmd) => /[;&|`$<>()\r\n]/.test(cmd);
   const isCopilotAllowed = (req) => {
-    const cmd = String(req?.input?.command ?? req?.command ?? "").trim();
-    return /^apm-flow(?:\.mjs)?\s+(?:decide\s+recommend|supervisor\s+say)\b/.test(cmd);
+    const cmd = cmdOf(req);
+    return !hasShellMeta(cmd) && /^apm-flow(?:\.mjs)?\s+(?:decide\s+recommend|supervisor\s+say)\b/.test(cmd);
+  };
+  const isAutopilotGated = (req) => {
+    const cmd = cmdOf(req);
+    return !hasShellMeta(cmd) && /^apm-flow(?:\.mjs)?\s+supervisor\s+(?:approve|allow)\b/.test(cmd);
   };
   for (const q of requests) {
     // A request left pending is decided again on every pass: a grant added since, or a newer rule, may settle it.
     if (seen[q.id] && seen[q.id] !== "pending") continue;
     const again = seen[q.id] === "pending";
     const policy = supMode === "copilot" && isCopilotAllowed(q) ? basePolicy : effectivePolicy;
-    const d = decide({ run: { role: "supervisor", provider: running }, policy, grants, request: q, ctx: { ...brokerContext(engine.config, { role: "supervisor", provider, cwd: null, state: engine.dir }), unattended: unattendedFor(engine, { role: "supervisor", run: null }) } });
+    const d = authorized && isAutopilotGated(q)
+      ? { decision: "approve", rule: "autopilot-authorized", subject: cmdOf(q), response: { behavior: "allow" } }
+      : decide({ run: { role: "supervisor", provider: running }, policy, grants, request: q, ctx: { ...brokerContext(engine.config, { role: "supervisor", provider, cwd: null, state: engine.dir }), unattended: unattendedFor(engine, { role: "supervisor", run: null }) } });
     if (!again || d.response) engineState(engine).events.append({ kind: "permission", run: null, role: "supervisor", provider, agentId, request: q.id, decision: d.decision, rule: d.rule, subject: d.subject, ...(again ? { again: true } : {}) }, now);
     if (again && !d.response) {
       left++;
@@ -286,11 +296,20 @@ export async function briefOverseer(engine, { snap = null, panel = null, enqueue
   const backend = engine.backends?.[engine.launcher?.backend];
   if (!backend) return null;
   const now = engine.now();
-  const lock = readOverseer(engine.dir);
+  let lock = readOverseer(engine.dir);
+  const modeRec = readMode(engine.dir);
   const supMode = supervisorModeOf(engine.config, engine.dir);
   const mode = overseerModeOf(engine.config, engine.dir);
   if (mode === "off" || supMode === "idle") return switchOff(engine, backend, lock, now);
   if (activePause(engine.store)?.hard) return { off: true, hardOff: true };
+  // Maintainer clicked Autopilot / Start supervisor: archive any previous engine agent so the new Autopilot session
+  // starts fresh and gets bound to `authorizedAgentId`.
+  const authorizePending = supMode === "autopilot" && Boolean(modeRec?.authorizePending);
+  if (authorizePending && lock?.agent?.agentId) {
+    const off = await switchOff(engine, backend, lock, now);
+    if (off.waiting) return { waiting: off.waiting };
+    lock = readOverseer(engine.dir);
+  }
   // editOverseer() returns { ok: false, busy: true } when another writer holds the lock: the write did not happen,
   // so the caller returns early and retries next tick instead of assuming the state was stored.
   const stored = (fn) => editOverseer(engine.dir, fn, now)?.ok !== false;
@@ -307,9 +326,17 @@ export async function briefOverseer(engine, { snap = null, panel = null, enqueue
     ? supEval.fresh.filter((x) => x.kind !== "decision" && !(x.kind === "review" && supEval.queuedReverify.includes(x.fact?.pr)))
     : [];
   const supEventLines = supEval ? formatEventLines(supFresh, supEval.state.items) : [];
-  if (!open.length && !watchDue && !supFresh.length) return null;
+  if (!open.length && !watchDue && !supFresh.length && !authorizePending) return null;
   const watchMark = watchDue ? { digest: watch.digest, keys: watch.facts.map((f) => f.key), at: new Date(now).toISOString() } : null;
-  const found = await findOverseer(engine, backend, now);
+  const found = authorizePending ? null : await findOverseer(engine, backend, now);
+  // In Autopilot mode, never auto-create a replacement agent without explicit maintainer authorization: pause and notify.
+  if (supMode === "autopilot" && !found && !authorizePending) {
+    if (!modeRec?.reauthNotified) {
+      sendNotify(engine.config, `${engine.repo}: Autopilot supervisor needs re-authorization`, "The Autopilot supervisor agent is no longer running. Open Paseo and click Start supervisor (or Autopilot) to authorize a new session.");
+    }
+    clearAuthorizedAgent(engine.dir, { notified: true, now });
+    return { waiting: null, needsReauth: true };
+  }
   if (found) found.view = { ...found.view, pendingPermissions: await brokerOverseer(engine, found, backend) };
   const currentProvider = found && !found.isClaim && lock?.agent?.agentId === found.handle.agentId ? lock.agent.provider ?? null : null;
   const priorQuota = lock?.quota?.agentId === found?.handle.agentId ? lock?.quota : null;
@@ -338,7 +365,7 @@ export async function briefOverseer(engine, { snap = null, panel = null, enqueue
   const pending = !found ? open : open.filter((d) => intent
     ? intent.ids.includes(d.id)
     : d.briefed?.agentId !== found.handle.agentId || (quota && d.briefed.at <= quota.observedAt));
-  if (!pending.length && !watchMark && !supFresh.length) {
+  if (!pending.length && !watchMark && !supFresh.length && !authorizePending) {
     if (intent && !stored((cur) => ({ ...cur, briefIntent: null }))) return { waiting: null };
     return null;
   }
@@ -413,6 +440,7 @@ export async function briefOverseer(engine, { snap = null, panel = null, enqueue
     agentId = handle.agentId;
     created = true;
     if (!stored((cur) => ({ ...cur, briefIntent: null, quota: null, previousAgent: null, agent: { kind: backend.kind, agentId, provider: choice.provider, at: new Date(now).toISOString() } }))) return { waiting: null };
+    if (authorizePending) bindAuthorizedAgent(engine.dir, agentId, { now });
     if (previous !== "none") {
       const fromProvider = prior.provider ?? null;
       handoff = { from: previous, fromProvider, toProvider: choice.provider, hasContext: Boolean(attachments) };
