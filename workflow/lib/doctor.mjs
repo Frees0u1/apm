@@ -7,6 +7,7 @@ import path from "node:path";
 import YAML from "yaml";
 import { AGY_SETTINGS_PATH, commandValueWarnings, effectiveSpec, isAgy, renderProblems, settingsSource, wildcardRules } from "./agysettings.mjs";
 import { EXAMPLE_PATH, KIT_ROOT, loadConfig, memoryFile, repoRoot } from "./config.mjs";
+import { baseVersion } from "./devversion.mjs";
 import { configuredWrapperLocations, GH_HELPER_RE, isAgentSession, isWrapperDir, LEVEL, appDir, missingPermissions, requiredPermissions } from "./identity.mjs";
 import { labelDrift } from "./labels.mjs";
 import { checkMemory } from "./memory.mjs";
@@ -107,14 +108,14 @@ export function docSkillsCheck(provider, entries, find) {
   );
 }
 
-// Skills of one provider: every unit present in some scope, stamped with this CLI's version, and bound to this provider.
+// Skills of one provider: every unit present in some scope, stamped with this CLI's base version, and bound to this provider.
 export function evaluateSkills(provider, scopes, version, required) {
   const isConflict = (u) => Boolean(u.conflict || (Array.isArray(u.providers) && u.providers.length > 0 && !u.providers.includes(provider)));
   const present = scopes.flatMap(({ scope, units }) => units.filter((u) => u.version).map((u) => ({ ...u, scope })));
   const owned = present.filter((u) => !isConflict(u));
   if (!required && !owned.length) return null;
   const complete = scopes.find(({ units }) => units.every((u) => u.version && !isConflict(u)));
-  const drift = present.filter((u) => u.version !== version);
+  const drift = present.filter((u) => baseVersion(u.version) !== baseVersion(version));
   if (drift.length) {
     const scope = drift[0].scope;
     return check(`skills.${provider}`, false, `${drift.length} installed unit(s) built for ${drift[0].version}, CLI is ${version}`, `apm-flow skills update --provider ${provider} --scope ${scope}`);
@@ -141,8 +142,8 @@ export function evaluateSkills(provider, scopes, version, required) {
   return check(`skills.${provider}`, true, `${complete.scope} scope, version ${version}`);
 }
 
-// Synchronous, subprocess-free check for installed skill/agent units whose version stamp differs from the running
-// CLI's VERSION. Ignores missing, unreadable, or unconfigured optional units. Returns [] when no drift is present.
+// Synchronous, subprocess-free check for installed skill/agent units whose version stamp's base differs from the
+// running CLI's VERSION base. Ignores missing, unreadable, or unconfigured optional units. Returns [] when no drift is present.
 export function skillsDrift(config, root = config?.root, { version = VERSION, installedFn = null } = {}) {
   if (!config || (!installedFn && process.env.APM_SKIP_SKILLS_DRIFT === "1")) return [];
   const readInstalled = installedFn || installed;
@@ -157,7 +158,7 @@ export function skillsDrift(config, root = config?.root, { version = VERSION, in
       continue;
     }
     const present = scopes.flatMap(({ scope, units }) => units.filter((u) => u.version).map((u) => ({ ...u, scope })));
-    const drift = present.filter((u) => u.version !== version);
+    const drift = present.filter((u) => baseVersion(u.version) !== baseVersion(version));
     if (drift.length) {
       out.push({
         provider: name,
