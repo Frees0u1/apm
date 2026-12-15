@@ -63,7 +63,7 @@ The board trusts the label as it finds it: anyone who can label PRs can set one 
 
 ## PR body tables
 
-The report block stays routing-only. What a PR answers is recorded in its body, in two tables the verifier reads:
+The report block stays routing-only. What a PR answers is recorded in its body, in two tables the verifier reads (alongside **Deviations from the plan**, which records any departure from the plan's scope or non-goals, including when a repository rule requires work that a plan non-goal excluded):
 
 - **Corrections**: `| # | From | Correction | Fixed in | Check |`, one row per maintainer comment or verifier fail the PR answers.
 - **Reviewer findings**: `| # | Finding | Fixed in / why not | Check |`, one row per reviewer finding.
