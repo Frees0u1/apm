@@ -89,13 +89,20 @@ async function verifierRun({ dir, wt, mem, engine }, run = "v1") {
 const openPr = (labels = ["PendingReview"], extra = {}) => ({ number: 30, title: "PR", isDraft: false, headRefName: "agent/issue-12", headRefOid: HEAD, labels: names(labels), comments: [], complete: true, headAt: "2026-12-06T09:00:00Z", ...extra });
 const ghPr = (labels = []) => ({ state: "OPEN", isDraft: false, headRefOid: HEAD, labels: names(labels) });
 
-test("contract: the prompt carries the schema, the run id and the outbox; the re-ask names the outbox", () => {
-  const c = reportContract({ role: "verifier", issue: 12, pr: 30 }, "r-42");
-  assert.match(c, /"run": "r-42"/);
-  assert.ok(c.includes(JSON.stringify(reportSchema())), "the full schema");
-  assert.match(c, /\.apm\/outbox\/r-42\/report\.md/);
-  assert.match(c, /Do not post your report on GitHub/);
-  assert.match(reask("r-42"), /\.apm\/outbox\/r-42\/report\.md/);
+test("contract: the prompt carries the schema and run id; implementers keep outbox while read-only verifiers omit it", () => {
+  const impl = reportContract({ role: "implementer", issue: 12, pr: null }, "r-41");
+  assert.match(impl, /"run": "r-41"/);
+  assert.ok(impl.includes(JSON.stringify(reportSchema())), "the full schema");
+  assert.match(impl, /\.apm\/outbox\/r-41\/report\.md/);
+  assert.match(impl, /Do not post your report on GitHub/);
+  assert.match(reask("r-41"), /\.apm\/outbox\/r-41\/report\.md/);
+  const ver = reportContract({ role: "verifier", issue: 12, pr: 30 }, "r-42");
+  assert.match(ver, /"run": "r-42"/);
+  assert.ok(ver.includes(JSON.stringify(reportSchema())), "the full schema");
+  assert.doesNotMatch(ver, /\.apm\/outbox\//);
+  assert.match(ver, /Do not write any report file/);
+  assert.doesNotMatch(reask("r-42", null, null, "verifier"), /\.apm\/outbox\//);
+  assert.match(reask("r-42", null, null, "verifier"), /Do not write any report file/);
 });
 
 test("collect: a report in the last message is taken first", async (t) => {
@@ -145,7 +152,7 @@ test("collect: an outbox report of another run or role does not count; re-asked 
   assert.equal(got.state, "no_report");
   assert.deepEqual(got.delivery.checked, ["last message", outboxReport(s.wt, r.run)]);
   assert.match(got.note, /last message: no ```apm-report block; outbox: the report names another run \(someone-else\)/);
-  const named = reask(r.run, null, "the report names another run (someone-else)");
+  const named = reask(r.run, null, "the report names another run (someone-else)", "verifier");
   assert.deepEqual(s.mem.sent.map((x) => x.text), [named, named]);
 });
 
@@ -162,7 +169,7 @@ test("collect: a report block that is there but invalid is named in the re-ask, 
   s.mem.finish(r.run, "no block");
   s.advance(130_000);
   await tick(s.engine);
-  assert.equal(s.mem.sent.at(-1).text, reask(r.run));
+  assert.equal(s.mem.sent.at(-1).text, reask(r.run, null, null, "verifier"));
 });
 
 test("collect: a run without a recorded worktree says so in the sources checked", async (t) => {
@@ -893,4 +900,32 @@ test("pendingReviewJobs and heldRun: unverifiable heads, v3 stall route, and run
     assert.equal(slot.head, NEW);
     assert.equal(slot.attempts, 1);
   }
+});
+
+test("reconcile: verifier failed report on a moved PR head refreshes snapshot and reschedules at most once, stalling on persistent mismatch", async (t) => {
+  const newHead = "b".repeat(40);
+  let refreshed = 0;
+  const s = setup(t, { prs: [openPr(["PendingReview"], { headRefOid: newHead })] });
+  s.engine.github = {
+    refresh: () => {
+      refreshed += 1;
+      return { ...s.snapshot, at: new Date(s.engine.now()).toISOString() };
+    },
+  };
+  const r1 = await verifierRun(s, "v-moved-1");
+  runs.updateRun(s.dir, r1.run, { targetHead: HEAD }, s.engine.now());
+  s.mem.finish(r1.run, report({ role: "verifier", issue: 12, pr: 30, status: "failed", next: "retry", summary: "head mismatch", head: HEAD }));
+  s.advance(30_000);
+  const t1 = await tick(s.engine);
+  assert.ok(refreshed >= 2, "snapshot refreshed on moved-head verifier failure");
+  assert.equal(runs.readRun(s.dir, r1.run).routed?.next, "reconcile");
+  const rescheduled = t1.started.map((x) => runs.readRun(s.dir, x.run)).find((x) => x?.role === "verifier");
+  assert.ok(rescheduled, "reschedules one verifier run for the new head");
+  // If the rescheduled run also fails with a mismatch on the same live head, stall instead of looping.
+  runs.updateRun(s.dir, rescheduled.run, { targetHead: HEAD }, s.engine.now());
+  s.mem.finish(rescheduled.run, report({ role: "verifier", issue: 12, pr: 30, status: "failed", next: "retry", summary: "head mismatch again", head: HEAD }));
+  s.advance(30_000);
+  const t2 = await tick(s.engine);
+  assert.equal(runs.readRun(s.dir, rescheduled.run).routed?.next, "stall");
+  assert.equal(t2.started.map((x) => runs.readRun(s.dir, x.run)).filter((x) => x?.role === "verifier").length, 0, "no second reschedule on persistent mismatch");
 });

@@ -49,10 +49,12 @@ export const DEFAULT_VERIFIER_TIMEOUT_MINUTES = 20;
 // report (the plan, then the block) is what has to come back.
 // A report block that was there but rejected (a summary too long, a missing field) is named, so the agent fixes it
 // instead of sending the same block again.
-export const reask = (run, planProblem = null, rejected = null) =>
+export const reask = (run, planProblem = null, rejected = null, role = null) =>
   planProblem
     ? `Your plan was not accepted: ${planProblem}. Respond again with your whole report: the plan with its corrected \`\`\`${PLAN_FENCE} block, then the \`\`\`${FENCE} block, nothing after it. If it is too long for a message, write it to ${outboxRel(run)} in your worktree and still end with the block.`
-    : `Your run ended without a valid apm-report block${rejected ? ` (yours was rejected: ${rejected})` : ""}. Respond again with only your final report: one \`\`\`${FENCE} fenced JSON block as the report contract in your instructions describes, nothing else. If the details are too long for a message, write the whole report to ${outboxRel(run)} in your worktree and still end with the block.`;
+    : role === "verifier"
+      ? `Your run ended without a valid apm-report block${rejected ? ` (yours was rejected: ${rejected})` : ""}. Respond again with only your final report directly in your message: one \`\`\`${FENCE} fenced JSON block as the report contract in your instructions describes, nothing else. Do not write any report file.`
+      : `Your run ended without a valid apm-report block${rejected ? ` (yours was rejected: ${rejected})` : ""}. Respond again with only your final report: one \`\`\`${FENCE} fenced JSON block as the report contract in your instructions describes, nothing else. If the details are too long for a message, write the whole report to ${outboxRel(run)} in your worktree and still end with the block.`;
 
 // Whether a report found for a run belongs to it: its role, and its run id, issue and PR where the report names them.
 export function reportMatches(report, r) {
@@ -210,7 +212,7 @@ export async function collect(engine, runs) {
       const intent = r.delivery?.askIntent ?? { id: messageId(r.run, `report:${asks + 1}`), at: new Date(now).toISOString(), previousTurn: turn ? turnKey(turn) : null };
       if (!r.delivery?.askIntent) updateRun(engineState(engine), r.run, { delivery: { ...(r.delivery || {}), askIntent: intent } }, now);
       try {
-        await deliverMessage(backend, r.backend, reask(r.run, planProblem, rejected), intent.id, Boolean(r.delivery?.askIntent));
+        await deliverMessage(backend, r.backend, reask(r.run, planProblem, rejected, r.role), intent.id, Boolean(r.delivery?.askIntent));
       } catch (error) {
         const rejection = quotaRejection(r.provider, error, now, now, r.quotaRecoveries);
         if (!rejection) throw error;
@@ -305,6 +307,12 @@ export function reconcileVerifierHead(run, { liveHead = null, snapshotHead = nul
   const reportedHead = run?.result?.head ?? null;
   const resolvedLive = liveHead ?? snapshotHead ?? null;
   const at = new Date(now).toISOString();
+  if (run?.result?.status === "failed") {
+    if (resolvedLive && ((targetHead && targetHead !== resolvedLive) || (reportedHead && reportedHead !== resolvedLive))) {
+      return { status: "mismatch", reason: "head-moved-during-verification", targetHead, reportedHead, liveHead: resolvedLive, at };
+    }
+    return { status: "ok", reason: null, targetHead, reportedHead, liveHead: resolvedLive, at };
+  }
   if (liveError) {
     return { status: "mismatch", reason: "live-head-unreadable", targetHead, reportedHead, liveHead: null, error: liveError, at };
   }
