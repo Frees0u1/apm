@@ -209,8 +209,10 @@ test("planner and verifier rules: repository rules override plan non-goals acros
   assert.match(planSkill, /never exclude them in `nonGoals` unless a maintainer comment explicitly waives them/, "planner keeps required deliverables out of nonGoals");
   const verifier = read("agents/apm-verifier.md");
   assert.match(verifier, /independently of plan non-goals/, "verifier checks repository rules independently of plan non-goals");
+  assert.match(verifier, /unless a maintainer comment explicitly waived it/, "verifier respects explicit maintainer waiver");
   assert.match(verifier, /Deviations from the plan/, "verifier references Deviations from the plan");
   for (const rel of ["workflow/spec/states.md", "workflow/spec/report.md", "docs/workflow.md"]) {
     assert.match(read(rel), /Deviations from the plan/, `${rel} records departures from plan non-goals`);
   }
+  assert.match(read("docs/workflow.md"), /unless a maintainer comment explicitly waived it/, "docs/workflow.md mirrors maintainer waiver exception");
 });
