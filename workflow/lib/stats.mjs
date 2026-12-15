@@ -126,9 +126,9 @@ export function claudeRuns(entries, base, prices = {}, since = 0) {
     runs.push(cur);
   };
   const seen = new Map(); // message id -> [run, usage]: one message spans several entries with the same usage
-  const overseer = base.role === "overseer";
+  const supervisor = base.role === "supervisor" || base.role === "overseer";
   for (const e of entries) {
-    const text = overseer ? "" : promptText(e);
+    const text = supervisor ? "" : promptText(e);
     const c = text ? classify(text) : null;
     if (!cur) open(c ? { ...c, issue: c.issue ?? base.issue, pr: c.pr ?? base.pr } : base);
     // A new role or phase starts a new run; a passing mention of another issue does not.
@@ -227,11 +227,11 @@ export function claudeDirs(root, worktreeDir, projects = path.join(home(), ".cla
   }
 }
 
-// An overseer session claims the repository (`apm-flow overseer claim`) or loads the apm-overseer skill.
+// A supervisor (or legacy overseer) session claims the repository or loads the apm-supervisor / apm-overseer skill.
 export const ranOverseer = (e) =>
   e.type === "assistant" &&
   Array.isArray(e.message?.content) &&
-  e.message.content.some((b) => b?.type === "tool_use" && (/^\s*apm-flow overseer claim\b/.test(b.input?.command || "") || b.input?.skill === "apm-overseer"));
+  e.message.content.some((b) => b?.type === "tool_use" && (/^\s*apm-flow (?:supervisor|overseer) claim\b/.test(b.input?.command || "") || ["apm-supervisor", "apm-overseer"].includes(b.input?.skill)));
 
 // The issue of a worktree: a Claude project directory (…-issue-12) or a Codex cwd (…/issue-12).
 export const issueFromDir = (dir) => Number(/[-/\\]issue-(\d+)$/.exec(dir)?.[1]) || null;
@@ -254,8 +254,8 @@ export function readClaude(root, worktreeDir, { since = 0, prices = {}, projects
       if (recent(file, since)) {
         const t = jsonl(file);
         // The overseer is a long session in the primary checkout: one run for all of it, whatever it was asked.
-        const isOverseer = t.lines.some((l) => /apm-flow overseer claim|apm-overseer/.test(l) && ranOverseer(parse(l) || {}));
-        const base = { id: session, role: isOverseer ? "overseer" : "other", issue: dirIssue, pr: null, label: isOverseer ? "overseer session" : "" };
+        const isOverseer = t.lines.some((l) => /apm-flow (?:supervisor|overseer) claim|apm-(?:supervisor|overseer)/.test(l) && ranOverseer(parse(l) || {}));
+        const base = { id: session, role: isOverseer ? "supervisor" : "other", issue: dirIssue, pr: null, label: isOverseer ? "supervisor session" : "" };
         runs.push(...claudeRuns(t.entries(), base, prices, since));
       }
       const subDir = path.join(dir, session, "subagents");

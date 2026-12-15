@@ -83,9 +83,9 @@ Run `apm-flow skills install --provider <name>`. The default scope is user scope
 
 Restart the agent session after install. The provider loads the new skills in this way.
 
-## 7. Overseer guard (optional, Claude Code only)
+## 7. Supervisor guard (optional, Claude Code only)
 
-The maintainer may run overseer sessions in Claude Code. In that case, offer `apm-flow hooks install --provider claude`. The default scope is user scope. The command adds a PreToolUse hook. The hook acts only in sessions with a start value of `APM_ROLE=overseer`. The hook blocks edits. The hook blocks diffs. The hook blocks reads of agent transcripts. Other providers have no such hook. Skip this step for those providers. `apm-flow hooks status --provider claude` shows the install state.
+The maintainer may run supervisor sessions in Claude Code. In that case, offer `apm-flow hooks install --provider claude`. The default scope is user scope. The command adds a PreToolUse hook. The hook acts only in sessions with a start value of `APM_ROLE=supervisor`. The hook blocks edits. The hook blocks diffs. The hook blocks reads of agent transcripts. Other providers have no such hook. Skip this step for those providers. `apm-flow hooks status --provider claude` shows the install state.
 
 ## 8. Worker permissions and scheduled jobs (optional)
 

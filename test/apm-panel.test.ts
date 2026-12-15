@@ -171,18 +171,48 @@ test("apm server: an unreadable panel is an error the header shows; no checkout 
   assert.equal(engineHeader(status, NOW).state, "unset");
 });
 
-test("apm server: Start overseer ticks the engine, which creates the overseer agent; no CLI write", async () => {
+test("apm server: Start supervisor nudges in copilot mode and re-authorizes in autopilot mode (even on cold cache)", async () => {
   const f = fakes();
   const r = await createApm(f.deps).startOverseer("acme/widgets");
-  assert.deepEqual([r.ok, f.nudges(), f.calls.length], [true, 1, 0]);
+  assert.deepEqual([r.ok, f.nudges()], [true, 1]);
+  assert.equal(f.calls.some((c) => c.args[0] === "supervisor"), false);
   await assert.rejects(createApm(f.deps).startOverseer("evil/repo"), /not one of the configured repositories/);
+
+  const fAuto = fakes();
+  fAuto.outputs["engine panel --json"] = panel({ supervisorMode: "autopilot", overseerMode: "on", overseer: null });
+  const rAuto = await createApm(fAuto.deps).startOverseer("acme/widgets");
+  assert.equal(rAuto.ok, true);
+  assert.deepEqual(fAuto.calls.at(-1), { checkout: "/src/widgets", args: ["supervisor", "mode", "autopilot", "--authorize", "--by", "alice"] });
+  assert.equal(fAuto.nudges(), 1);
+});
+
+test("apm server: setSupervisorMode writes the runtime switch via CLI with --by and nudges immediately", async () => {
+  const f = fakes();
+  const r = await createApm(f.deps).setSupervisorMode("acme/widgets", "idle");
+  assert.equal(r.ok, true);
+  assert.deepEqual(f.calls, [{ checkout: "/src/widgets", args: ["supervisor", "mode", "idle", "--by", "alice"] }]);
+  assert.equal(f.nudges(), 1);
+  await createApm(f.deps).setSupervisorMode("acme/widgets", "autopilot");
+  assert.deepEqual(f.calls.at(-1), { checkout: "/src/widgets", args: ["supervisor", "mode", "autopilot", "--authorize", "--by", "alice"] });
+  // Status feed must forward supervisorMode and overseerMode in status.panel so the UI switch reflects live state.
+  const apm = createApm({
+    ...f.deps,
+    cli: async () => JSON.stringify({ ...panel(), overseerMode: "off", supervisorMode: "idle" }),
+  });
+  const got = await apm.read("acme/widgets", true);
+  assert.equal(got.panel?.supervisorMode, "idle");
+  const pushed: unknown[] = [];
+  const ac = new AbortController();
+  void apm.watch("acme/widgets", "status", (v) => { pushed.push(v); ac.abort(); }, ac.signal);
+  await new Promise((res) => setTimeout(res, 20));
+  assert.equal((pushed[0] as EngineStatus)?.panel?.supervisorMode, "idle");
 });
 
 const status = (p: Partial<Panel> = {}): EngineStatus =>
   partOf("acme/widgets", "status", { checkout: "/src/widgets", panel: panel(p), error: null }, { checkout: "/src/widgets", running: false, lastTick: NOW, error: null }, NOW) as EngineStatus;
 
 test("panel view: the header's states (running, draining, paused, off, error, overseer-missing), first match wins", () => {
-  assert.deepEqual(engineHeader(status(), NOW), { state: "running", line: "tick 12 s ago · overseer idle · 0 need attention" });
+  assert.deepEqual(engineHeader(status(), NOW), { state: "running", line: "tick 12 s ago · supervisor copilot · 0 need attention" });
   assert.equal(engineHeader({ ...status(), host: { checkout: "/x", running: false, lastTick: null, error: "snapshot: GitHub 502" } }, NOW).state, "error");
   assert.equal(engineHeader(status({ stale: true }), NOW).state, "error");
   const pause = { id: "pause-1", kind: "pause" as const, at: iso(0), by: "alice", drain: true };
@@ -202,7 +232,10 @@ test("panel view: the header's states (running, draining, paused, off, error, ov
   const quota = status({ providers: [{ name: "claude", allowed: true, running: [], pause: { ...pause, provider: "claude", until: iso(-60_000), reason: "5h 92%" }, quota: null }] });
   assert.equal(engineHeader(quota, NOW).state, "paused");
   const missing = status({ overseer: null, decisions: [{ id: "d-1", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }, { id: "d-2", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }] });
-  assert.deepEqual(engineHeader(missing, NOW), { state: "overseer-missing", line: "no overseer agent · 2 decisions wait" });
+  assert.deepEqual(engineHeader(missing, NOW), { state: "overseer-missing", line: "no supervisor agent · 2 decisions wait" });
+  // Offline Autopilot agent surfaces overseer-missing even with 0 open decisions so Start supervisor is always reachable.
+  const autoMissing = status({ overseer: null, supervisorMode: "autopilot", overseerMode: "on", decisions: [] });
+  assert.deepEqual(engineHeader(autoMissing, NOW), { state: "overseer-missing", line: "no supervisor agent · re-authorize to start" });
 });
 
 test("apm server: pause supports drain, stop now (--now), and resume with restart/drop options", async () => {

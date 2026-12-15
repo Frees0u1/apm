@@ -54,7 +54,7 @@ apm-flow setup
 
 Setup initializes the repository config, syncs GitHub labels, installs the skills it finds a provider for, and runs `apm-flow doctor`. If it prints `STOP`, follow the instruction and run setup again. Restart your agent session and ask it to run the `apm-setup` skill. See the [setup guide](docs/setup.md) for prerequisites, pinned installs and troubleshooting.
 
-The engine runs inside Paseo with the APM plugin and ticks each repository on its own. To talk with it, start an overseer session in the repository (`APM_ROLE=overseer claude`, then ask it to run the overseer): `apm-flow overseer start` claims the repository and shows everything that needs a judgment in one screen. A GitHub App gives agents and engine reads their own identity and quota on GitHub (keeping your personal login for maintainer actions like Approve and Move), and agents never fall back to your login if its token cannot be minted. See [running the agents](docs/overseer.md) and [bot identity](docs/bot-identity.md).
+The engine runs inside Paseo with the APM plugin and ticks each repository on its own. To talk with it, start a supervisor session in the repository (`APM_ROLE=supervisor claude`, then ask it to run the supervisor): `apm-flow supervisor start` claims the repository and shows everything that needs a judgment in one screen. A GitHub App gives agents and engine reads their own identity and quota on GitHub (keeping your personal login for maintainer actions like Approve and Move), and agents never fall back to your login if its token cannot be minted. See [running the agents](docs/overseer.md) and [bot identity](docs/bot-identity.md).
 
 ## Optional visualization
 
@@ -79,7 +79,7 @@ Install and upgrade from a release tag (a directory install is for developing th
 | Installation, upgrades and troubleshooting | [Setup](docs/setup.md) |
 | Issue states, review, verification and landing | [Workflow](docs/workflow.md) |
 | Models, quota, concurrency and repository settings | [Configuration](docs/configuration.md) · [Single Claude subscription and quota reserve](docs/configuration.md#single-claude-subscription) |
-| Engine, overseer, quota and stats | [Running the agents](docs/overseer.md) |
+| Engine, supervisor, quota and stats | [Supervisor](docs/supervisor.md) · [Running the agents](docs/overseer.md) |
 | Engine: Paseo workers started by the board's engine host, `apm-flow start`, run registry, admission gate (`apm-flow admit`), report delivery (last message, then `.apm/outbox/`) and publishing with the bot identity, verifier timeout, signals, decisions (`apm-flow decide`), `apm-flow engine` | [Running the agents](docs/overseer.md#engine-core) · [spec](workflow/spec/engine.md) |
 | Permissions (role policies, broker, preflight: `apm-flow doctor`, `apm-flow identity check`) and bot attribution | [Permissions](docs/headless-permissions.md) · [spec](workflow/spec/permissions.md), [GitHub App](docs/bot-identity.md) |
 | MCP server inventory and auth states (`apm-flow mcp list`) | [MCP auth](docs/mcp-auth.md) · [spec](workflow/spec/mcp.md) |

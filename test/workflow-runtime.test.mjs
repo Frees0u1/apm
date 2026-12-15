@@ -79,7 +79,7 @@ test("skills: install binds the agent, stamps the version, translates agents per
     assert.match(toml, /^name = "apm-verifier"$/m);
     assert.match(toml, /^developer_instructions = ".*\[codex\]/m);
     assert.equal(skills.stampOf(toml), skills.VERSION);
-    assert.ok(fs.existsSync(path.join(root, ".agents/skills/apm-overseer/SKILL.md")));
+    assert.ok(fs.existsSync(path.join(root, ".agents/skills/apm-supervisor/SKILL.md")));
 
     // CodeBuddy Code keeps the Markdown agent but drops the Claude model alias from its frontmatter.
     skills.install(config, "codebuddy", "project", root);
@@ -117,11 +117,11 @@ test("skills: muse installs at user scope into its own directory and never overw
     process.env.HOME = home;
     process.env.XDG_CONFIG_HOME = path.join(home, ".config");
     skills.install(config, "muse", "user", root);
-    const museFile = path.join(home, ".config", "muse", "skills", "apm-overseer", "SKILL.md");
+    const museFile = path.join(home, ".config", "muse", "skills", "apm-supervisor", "SKILL.md");
     assert.match(fs.readFileSync(museFile, "utf8"), /means `\[muse\]`/);
-    assert.ok(!fs.existsSync(path.join(home, ".agents", "skills", "apm-overseer")), "muse writes nothing into Codex's user directory");
+    assert.ok(!fs.existsSync(path.join(home, ".agents", "skills", "apm-supervisor")), "muse writes nothing into Codex's user directory");
     skills.install(config, "codex", "user", root);
-    const codexFile = path.join(home, ".agents", "skills", "apm-overseer", "SKILL.md");
+    const codexFile = path.join(home, ".agents", "skills", "apm-supervisor", "SKILL.md");
     const codexText = fs.readFileSync(codexFile, "utf8");
     assert.match(codexText, /means `\[codex\]`/);
     skills.install(config, "muse", "user", root, { force: true });

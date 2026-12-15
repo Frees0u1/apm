@@ -202,7 +202,7 @@ export async function brokerPass(engine, { agent = null } = {}) {
     const bound = await reconcileBoundSessions(engine, kind, backend, coveredAgents, { agent, coveredIssues: new Set(listRuns(engineState(engine)).filter((r) => r.role === "implementer" && r.ref?.issue && LIVE.includes(r.state)).map((r) => r.ref.issue)), now });
     out.runs += bound.runs;
     out.pending += bound.pending;
-    if (!agent || listed.some((a) => a.labels?.["apm.role"] === "overseer" && a.handle?.agentId === agent)) {
+    if (!agent || listed.some((a) => a.labels?.["apm.role"] === "supervisor" && a.handle?.agentId === agent)) {
       const found = await findOverseer(engine, backend, now);
       if (found && (!agent || found.handle.agentId === agent)) out.pending += await brokerOverseer(engine, found, backend);
     }
@@ -1190,7 +1190,7 @@ async function tickOnce(engine) {
   // What the standby overseer watches (watch.mjs), then its brief: every open decision it has not seen, and the watch's
   // facts when they changed (overseer.mjs).
   result.watch = await step("watch", () => updateWatch(engine, snap).facts.length, null);
-  result.overseer = await step("overseer", () => briefOverseer(engine), null);
+  result.overseer = await step("overseer", () => briefOverseer(engine, { snap, enqueueJob: (job) => enqueueJobs(engineState(engine), [job], engine.now()) }), null);
   // 6. Health.
   const ended = engine.now();
   const counts = {};

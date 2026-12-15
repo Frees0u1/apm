@@ -47,18 +47,18 @@ test("manifest: lookup takes the sub-command's entry, else the command's; apmRul
   assert.ok(verifier.deny.includes("profile use"));
   assert.ok(!verifier.allow.includes("pr-label") && !verifier.allow.includes("report post"));
   // Waiting on CI is the maintainer's: no agent role runs `apm-flow ci`.
-  for (const r of [...RUN_ROLES, "overseer"]) assert.ok(!apmRules(r).allow.includes("ci"), r);
+  for (const r of [...RUN_ROLES, "supervisor"]) assert.ok(!apmRules(r).allow.includes("ci"), r);
   // Only the engine merges: `apm-flow merge` is no agent role's.
-  for (const r of [...RUN_ROLES, "overseer"]) assert.ok(!apmRules(r).allow.includes("merge"), r);
+  for (const r of [...RUN_ROLES, "supervisor"]) assert.ok(!apmRules(r).allow.includes("merge"), r);
   // v2 workers never post their own report: the engine publishes it.
   for (const r of RUN_ROLES) assert.ok(!apmRules(r).allow.includes("report post") && !apmRules(r).allow.includes("report"), r);
-  assert.ok(apmRules("overseer").allow.includes("decide"));
+  assert.ok(apmRules("supervisor").allow.includes("decide"));
   // The overseer may pause one piece of work, never resume it: only a maintainer does.
-  assert.ok(apmRules("overseer").allow.includes("work"));
-  assert.ok(apmRules("overseer").deny.includes("work resume"));
+  assert.ok(apmRules("supervisor").allow.includes("work"));
+  assert.ok(apmRules("supervisor").deny.includes("work resume"));
   assert.deepEqual(lookup("work", "resume").roles, []);
   // Closing for good is a maintainer's too.
-  assert.ok(apmRules("overseer").deny.includes("work close"));
+  assert.ok(apmRules("supervisor").deny.includes("work close"));
   assert.deepEqual(lookup("work", "close").roles, []);
   for (const r of RUN_ROLES) assert.ok(!apmRules(r).allow.includes("work"), r);
 });
@@ -66,7 +66,7 @@ test("manifest: lookup takes the sub-command's entry, else the command's; apmRul
 test("policies: the kit's five policies, a policy for every run role, and the capability lists agree with the schema", () => {
   assert.deepEqual(Object.keys(POLICIES), POLICY_NAMES);
   assert.deepEqual(Object.keys(CAPABILITIES), CAPABILITY_NAMES);
-  for (const r of [...RUN_ROLES, "overseer"]) assert.ok(ROLE_POLICY[r], r);
+  for (const r of [...RUN_ROLES, "supervisor"]) assert.ok(ROLE_POLICY[r], r);
   // Never in a kit policy: only a profile override or a grant gives them.
   for (const c of ["primary", "install", "paseo-plugin", "admin"]) for (const p of POLICY_NAMES) assert.ok(!POLICIES[p].includes(c), `${p} ${c}`);
   // Only the implementer runs the local checks; every other role reads CI.
@@ -185,7 +185,7 @@ test("compile: codex gets sandbox arguments, agy action rules; a profile overrid
 test("generated templates: the kit's agy rules and the example profiles come from the policies", () => {
   const spec = agyKitSpec();
   assert.deepEqual(validateSettings(spec), []);
-  assert.deepEqual(Object.keys(spec.roles).sort(), ["implementer", "overseer", "planner", "reviewer", "setup", "verifier"]);
+  assert.deepEqual(Object.keys(spec.roles).sort(), ["implementer", "planner", "reviewer", "setup", "supervisor", "verifier"]);
   assert.ok(Object.values(spec.roles).every((caps) => !caps.includes("merge")));
   assert.ok(exampleProfile("claude").permissions.allow.every((r) => r.startsWith("Bash(")));
   assert.ok(exampleProfile("codebuddy").permissions.allow.includes("Bash(gh pr create:*)"));

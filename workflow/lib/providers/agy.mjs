@@ -102,8 +102,8 @@ const apmRule = (c) => `command(apm-flow ${c})`;
 function compile({ role, caps, config, apm }) {
   const byCap = Object.fromEntries(caps.map((c) => [c, [...(AGY_RULES[c] || []), ...(c === "test" ? checkRules(config) : [])]]));
   const apmAllow = apm.allow.map(apmRule);
-  // The overseer is the one role that may put an issue in PendingPick or Backlog.
-  const deny = [...AGY_TIER0_DENY, ...(role === "overseer" ? [] : AGY_APPROVE_WORK_DENY), ...apm.deny.map(apmRule)];
+  // The supervisor is the one role that may put an issue in PendingPick or Backlog.
+  const deny = [...AGY_TIER0_DENY, ...(role === "supervisor" ? [] : AGY_APPROVE_WORK_DENY), ...apm.deny.map(apmRule)];
   return { allow: [...Object.values(byCap).flat(), ...apmAllow], deny, byCap, apmAllow };
 }
 

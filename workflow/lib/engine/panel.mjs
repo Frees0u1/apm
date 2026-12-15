@@ -10,6 +10,7 @@ import { allParticipatingTargets, parseTarget } from "../providers.mjs";
 import { capacityFor } from "./admit.mjs";
 import { handoffTargets } from "./control.mjs";
 import { openDecisions, overseerModeOf, showDecisions } from "./decisions.mjs";
+import { supervisorModeOf } from "../supervisor-mode.mjs";
 import { readMerges } from "./merge.mjs";
 import { readMergeQueue, recentMerges } from "./merge-queue.mjs";
 import { filesState } from "./state/index.mjs";
@@ -162,7 +163,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
   const snap = readSnapshot(dir);
   const queued = readQueue(dir);
 
-  const overseerMode = overseerModeOf(config);
+  const overseerMode = overseerModeOf(config, dir);
   const decisions = showDecisions(openDecisions(stateOf(dir)), overseerMode).map((d) => ({
     id: d.id, kind: d.kind, question: d.question, facts: d.facts ?? null, options: d.options, ref: d.ref, run: d.run, at: d.at,
     agentId: d.run ? runs.find((r) => r.run === d.run)?.backend?.agentId ?? null : null,
@@ -211,6 +212,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     // The overseer the engine briefs (engine/overseer.mjs): the claiming session while its claim is fresh, else the
     // agent the engine created. online: either is there.
     overseerMode,
+    supervisorMode: supervisorModeOf(config, dir),
     overseer: lock ? {
       id: lock.id ?? null, host: lock.host ?? null, since: lock.since ?? null, seen: lock.seen ?? null,
       agentId: (online ? online.paseoAgentId : null) || lock.agent?.agentId || null, online: Boolean(online || lock.agent?.agentId),

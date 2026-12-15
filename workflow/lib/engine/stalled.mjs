@@ -227,8 +227,8 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
   const dir = engine.dir;
   const { state } = engine;
   // An agent's answer recorded before the overseer was switched to recommend or off is void: the maintainer decides.
-  if (d.answer.fromAgent === true && overseerModeOf(engine.config) !== "on") {
-    reopenDecision(stateOf(dir), d.id, `overseer.mode is ${overseerModeOf(engine.config)}`, now);
+  if (d.answer.fromAgent === true && overseerModeOf(engine.config, engine.dir) !== "on") {
+    reopenDecision(stateOf(dir), d.id, `the supervisor is not in autopilot (${overseerModeOf(engine.config, engine.dir)})`, now);
     return [];
   }
   const opt = d.answer.option.toLowerCase();

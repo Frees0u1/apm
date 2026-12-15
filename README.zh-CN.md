@@ -54,7 +54,7 @@ apm-flow setup
 
 `setup` 会初始化配置、同步 GitHub 标签、安装检测到的智能体技能，并运行 `apm-flow doctor`。看到 `STOP` 时，按提示处理后再跑一次。安装完重启智能体会话，在新会话里让它运行 `apm-setup` 技能。依赖版本、固定版本安装和常见问题见 [安装指南](docs/setup.md)。
 
-引擎在装有 APM 插件的 Paseo 里运行，自动为每个仓库推进。想和它沟通，就在仓库里启动监工会话（`APM_ROLE=overseer claude`，再让它运行监工）：`apm-flow overseer start` 认领仓库，并在一屏里列出所有需要判断的事项。配置 GitHub App 后，智能体和引擎的 GitHub 读取都使用独立机器人身份与配额（维护者自己的登录仅用于 Approve、Move 等个人操作）；若无法生成令牌，智能体会报错而不会退回你自己的登录。见 [运行引擎与监工](docs/overseer.md)和 [GitHub App 身份](docs/bot-identity.md)。
+引擎在装有 APM 插件的 Paseo 里运行，自动为每个仓库推进。想和它沟通，就在仓库里启动监工会话（`APM_ROLE=supervisor claude`，再让它运行 supervisor）：`apm-flow supervisor start` 认领仓库，并在一屏里列出所有需要判断的事项。配置 GitHub App 后，智能体和引擎的 GitHub 读取都使用独立机器人身份与配额（维护者自己的登录仅用于 Approve、Move 等个人操作）；若无法生成令牌，智能体会报错而不会退回你自己的登录。见 [运行引擎与监工](docs/overseer.md)和 [GitHub App 身份](docs/bot-identity.md)。
 
 ## 可选的可视化界面
 
@@ -81,7 +81,7 @@ paseo plugin update apm --ref v<version>
 | 安装、升级和排查 | [安装指南](docs/setup.md) |
 | 任务状态、评审、验证与合入 | [工作流](docs/workflow.md) |
 | 模型路由、额度、并发和仓库配置 | [配置](docs/configuration.md) · [单个 Claude 订阅的配置与停派线](docs/configuration.md#single-claude-subscription) |
-| 引擎、监工、额度和统计 | [运行智能体](docs/overseer.md) |
+| 引擎、监工（Supervisor）、额度和统计 | [Supervisor 指南](docs/supervisor.md) · [运行智能体](docs/overseer.md) |
 | 引擎：由看板引擎宿主启动的 Paseo 工作智能体、`apm-flow start`、运行登记、统一准入（`apm-flow admit`）、报告收取（先最后一条消息，再 `.apm/outbox/`）并以 bot 身份发布、验证者超时、信号队列、决策请求（`apm-flow decide`）、`apm-flow engine` | [运行智能体](docs/overseer.md#engine-core) · [规范](workflow/spec/engine.md) |
 | 权限（角色策略、权限代理、预检：`apm-flow doctor`、`apm-flow identity check`）与机器人身份 | [权限](docs/headless-permissions.md) · [规范](workflow/spec/permissions.md)、[GitHub App](docs/bot-identity.md) |
 | MCP 服务器盘点与认证状态（`apm-flow mcp list`） | [MCP 认证](docs/mcp-auth.md) · [规范](workflow/spec/mcp.md) |

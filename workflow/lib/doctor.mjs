@@ -272,7 +272,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
     const cli = p.run(cmd, ["--version"]);
     add(check(`provider.${name}`, cli.ok, cli.ok ? `${cmd} ${cli.out.split("\n")[0]}` : `${cmd} is not callable`, `install the ${name} CLI or set providers.${name}.command`));
     const legacy = PROVIDERS[name]?.legacySkillsDir?.();
-    if (legacy && ["apm-work-issue", "apm-overseer"].some((s) => p.exists(path.join(legacy, s)))) {
+    if (legacy && ["apm-work-issue", "apm-supervisor", "apm-overseer"].some((s) => p.exists(path.join(legacy, s)))) {
       add(check(`skills.${name}.legacy`, false, `old copies in ${legacy} can show up twice`, `delete ${legacy}/apm-* (the current location is ~/.agents/skills)`, "warn"));
     }
   }

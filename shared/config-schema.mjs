@@ -22,8 +22,8 @@ export const MANUAL_LABEL_DEF = { name: MANUAL_LABEL, group: "mode", color: "531
 export const RUNTIME_KINDS = ["override", "pause", "hold", "defer", "rule", "unattended-allow", "drain"];
 // Permission policies and capabilities (the kit's lists and the compiler: workflow/lib/policy.mjs).
 export const RULE_DECISIONS = ["allow", "ask", "deny"];
-export const RULE_ROLES = ["implementer", "setup", "verifier", "reviewer", "planner", "overseer"];
-export const POLICY_NAMES = ["read", "review", "implement", "setup", "overseer"];
+export const RULE_ROLES = ["implementer", "setup", "verifier", "reviewer", "planner", "supervisor"];
+export const POLICY_NAMES = ["read", "review", "implement", "setup", "supervisor"];
 export const CAPABILITY_NAMES = ["read", "test", "write", "git", "push", "gh-read", "gh-write", "state", "primary", "install", "paseo-plugin", "admin"];
 
 // Review slices by domain; the first domain whose globs match a file takes it (workflow/lib/review.mjs).
@@ -128,7 +128,7 @@ export const SCHEMA = obj({
   engine: obj({ intervalSeconds: int({ default: 30, min: 5 }) }, { scope: "policy" }),
   state: obj({ keepDays: int({ default: 30, min: 1, doc: "how many UTC days of events, runs, closed decisions and logs the state directory keeps; the engine prunes older ones once a day" }) }, { scope: "policy" }),
   verifier: obj({ timeoutMinutes: num({ default: 20, min: 0, exclusiveMin: true }) }, { scope: "policy" }),
-  overseer: obj({ provider: str(), model: str(), effort: oneOf(EFFORT_LEVELS), mode: oneOf(["on", "recommend", "off"], { default: "on", doc: "on: the overseer answers; recommend: it may only recommend; off: no overseer agent is started or briefed and every decision is the maintainer's" }) }, { scope: "policy" }),
+  supervisor: obj({ provider: str(), model: str(), effort: oneOf(EFFORT_LEVELS) }, { scope: "policy", doc: "the supervisor agent's provider, model and reasoning effort; the live mode (idle, copilot, autopilot) lives in runtime state (supervisor-mode.json)" }),
   permissions: obj(
     {
       rules: map(list(obj({ match: str({ min: 1 }), decision: oneOf(RULE_DECISIONS) }, { required: ["match", "decision"] }), { prepend: true }), { keys: RULE_ROLES, default: {}, doc: "ordered rules per role, first match wins; a later layer's rules come first and the kit's defaults last (workflow/spec/permissions.md)" }),

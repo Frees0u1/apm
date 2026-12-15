@@ -78,7 +78,7 @@ export function partOf(repo: string, part: Part, r: Read, host: HostState | null
   if (part === "runtime") return { repo, entries: p?.runtime ?? [], error: r.error ?? p?.runtimeError ?? null };
   const status: EngineStatus = {
     repo, at: new Date(now).toISOString(), host: host ?? (r.checkout ? { checkout: r.checkout, running: false, lastTick: null, error: null } : null), error: r.error,
-    panel: p ? { health: p.health, stale: p.stale, overseer: p.overseer, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, promotions: p.promotions ?? [], relays: p.relays ?? [], narrative: p.narrative ?? null, watch: p.watch, models: p.models ?? [] } : null,
+    panel: p ? { health: p.health, stale: p.stale, overseerMode: p.overseerMode, supervisorMode: p.supervisorMode, overseer: p.overseer, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, promotions: p.promotions ?? [], relays: p.relays ?? [], narrative: p.narrative ?? null, watch: p.watch, models: p.models ?? [] } : null,
     pauses: (p?.runtime ?? []).filter((e) => e.kind === "pause"),
     overrides: (p?.runtime ?? []).filter((e) => e.kind === "override"),
     openDecisions: p?.decisions.length ?? 0,
@@ -299,13 +299,22 @@ export function createApm(deps: ApmDeps) {
       changed(repo);
       return { ok: true as const, message: "The engine ticks within a few seconds." };
     },
-    // "Start overseer": the engine creates the overseer agent at its next tick while a decision is
-    // open (workflow/lib/engine/overseer.mjs), on the profile's overseer provider and model; the board ticks it now.
+    // "Start supervisor": in autopilot mode re-authorizes and creates a fresh Autopilot agent bound to the maintainer;
+    // otherwise nudges the engine to start the supervisor at its next tick.
     async startOverseer(repo: string) {
       await deps.checkRepo(repo);
+      const snap = await read(repo);
+      if (snap.panel?.supervisorMode === "autopilot") {
+        return write(repo, ["supervisor", "mode", "autopilot", "--authorize"]);
+      }
       deps.nudge(repo);
       changed(repo);
-      return { ok: true as const, message: "The engine starts the overseer at its next tick." };
+      return { ok: true as const, message: "The engine starts the supervisor at its next tick." };
     },
+    // The supervisor's mode (idle, copilot, autopilot): `apm-flow supervisor mode` writes the runtime switch the engine
+    // reads on every tick and every decision; clicking Autopilot passes `--authorize` so the engine archives any old
+    // agent and binds a fresh maintainer-authorized Autopilot agent.
+    setSupervisorMode: (repo: string, mode: "idle" | "copilot" | "autopilot") =>
+      write(repo, ["supervisor", "mode", mode, ...(mode === "autopilot" ? ["--authorize"] : [])]),
   };
 }

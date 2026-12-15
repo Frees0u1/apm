@@ -841,7 +841,7 @@
       },
       "x-apm-scope": "policy"
     },
-    "overseer": {
+    "supervisor": {
       "type": "object",
       "properties": {
         "provider": {
@@ -858,18 +858,10 @@
             "xhigh",
             "max"
           ]
-        },
-        "mode": {
-          "enum": [
-            "on",
-            "recommend",
-            "off"
-          ],
-          "description": "on: the overseer answers; recommend: it may only recommend; off: no overseer agent is started or briefed and every decision is the maintainer's",
-          "default": "on"
         }
       },
-      "x-apm-scope": "policy"
+      "x-apm-scope": "policy",
+      "description": "the supervisor agent's provider, model and reasoning effort; the live mode (idle, copilot, autopilot) lives in runtime state (supervisor-mode.json)"
     },
     "permissions": {
       "type": "object",
@@ -906,7 +898,7 @@
               "verifier",
               "reviewer",
               "planner",
-              "overseer"
+              "supervisor"
             ]
           },
           "description": "ordered rules per role, first match wins; a later layer's rules come first and the kit's defaults last (workflow/spec/permissions.md)",
@@ -974,7 +966,7 @@
               "review",
               "implement",
               "setup",
-              "overseer"
+              "supervisor"
             ]
           },
           "description": "replace a role policy's capability list (workflow/spec/permissions.md)",

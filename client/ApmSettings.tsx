@@ -7,12 +7,14 @@ import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
   changeErrors, CONFIG_GROUPS, configExplain, configGet, configRows, grantRevoke, OVERRIDE_FOR, overrideAdd, overrideUntil, parseValue, profileDiff, profileExport,
-  profileNew, profileSave, profileUse, runtimeRelease, runtimeWhat, showValue, sourceBadge, untilText, valueAt,
+  profileNew, profileSave, profileUse, panelSupervisorMode, runtimeRelease, runtimeWhat, showValue, sourceBadge, supervisorMode, untilText, valueAt,
   type ConfigRow, type ConfigView, type OverrideFor, type RuntimeEntry, type Source,
 } from "../shared/contracts";
 import { AnchoredMenu, Banner, Btn, IconButton, InlineError, MONO, msg, PickRow, SettingGroup, SettingInput, SettingRow, Sheet, Skeleton, Switch, useUi } from "./kit";
 import { radius, space, type } from "./tokens";
 import { useRequests } from "./Requests";
+import { useEngineStatus } from "./Apm";
+import { SUPERVISOR_MODE_INFO, SupervisorModeSwitch } from "./SupervisorMode";
 import { nowMs, useNow } from "./useNow";
 
 type Edits = Record<string, unknown>;
@@ -44,6 +46,7 @@ export function ApmSettingsTab({ repo, toast }: { repo: string; toast: ToastApi 
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
         <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", gap: space[6] }}>
           {v.errors.map((e) => <Banner key={e} text={e} />)}
+          <Supervisor key={repo} repo={repo} toast={toast} />
           <Profiles view={v} toast={toast} onChanged={refresh} />
           <OverridesStrip repo={repo} view={v} toast={toast} onChanged={refresh} />
           {groups.map((g) => (
@@ -97,6 +100,41 @@ export function SourceBadge({ source }: { source: Source | "grant" }) {
     <View accessibilityLabel={`Source: ${b.text}`} style={{ alignSelf: "center", height: 20, paddingHorizontal: space[2], borderRadius: radius.pill, justifyContent: "center", backgroundColor: c.surface2, borderWidth: 1, borderColor: b.kind === "override" ? c.statusWarning : "transparent" }}>
       <Text numberOfLines={1} style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: b.kind === "override" ? c.statusWarning : b.kind === "kit" || b.kind === "repo" ? c.foregroundMuted : c.foreground }}>{b.text}</Text>
     </View>
+  );
+}
+
+/* ---------- Supervisor mode ---------- */
+
+// The supervisor's mode (workflow/spec/supervisor.md). A press writes the runtime switch (`apm-flow supervisor mode`), so it is in
+// force at once: no profile save, no restart.
+function Supervisor({ repo, toast }: { repo: string; toast: ToastApi }) {
+  const status = useEngineStatus(repo);
+  const { c } = useUi();
+  const set = useRpc(supervisorMode);
+  const [busy, setBusy] = useState(false);
+  const [optimistic, setOptimistic] = useState<{ target: "idle" | "copilot" | "autopilot"; from: "idle" | "copilot" | "autopilot" } | null>(null);
+  const live = panelSupervisorMode(status.data?.panel);
+  const mode = optimistic && live === optimistic.from ? optimistic.target : live;
+  const choose = async (next: "idle" | "copilot" | "autopilot") => {
+    if (next === mode) return;
+    setBusy(true);
+    setOptimistic({ target: next, from: live });
+    try {
+      await set({ repo, mode: next });
+      toast.show(`Supervisor: ${next} · in force now`, { variant: "success" });
+    } catch (e) {
+      setOptimistic(null);
+      toast.show(msg(e), { variant: "error" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <SettingGroup title="Supervisor">
+      <SettingRow label="Mode" note={<Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{SUPERVISOR_MODE_INFO[mode].text}</Text>}>
+        <SupervisorModeSwitch mode={mode} disabled={busy} onSelect={(m) => void choose(m)} />
+      </SettingRow>
+    </SettingGroup>
   );
 }
 

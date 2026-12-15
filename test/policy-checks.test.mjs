@@ -48,7 +48,7 @@ test("checks: configured checks are the implementer's test rules on every provid
   const rules = (role, provider) => compile(config, role, provider, { ...vars, test: "go test ./..." }).settings.permissions.allow;
   for (const p of ["claude", "codebuddy"]) {
     assert.ok(rules("implementer", p).includes("Bash(go vet ./...:*)"), p);
-    for (const role of ["verifier", "reviewer", "planner", "setup", "overseer"]) assert.ok(!rules(role, p).includes("Bash(go vet ./...:*)"), `${p} ${role}`);
+    for (const role of ["verifier", "reviewer", "planner", "setup", "supervisor"]) assert.ok(!rules(role, p).includes("Bash(go vet ./...:*)"), `${p} ${role}`);
   }
   const agy = agyKitSpec(config).groups.test.allow;
   const re = new RegExp(`^(?:${agy.find((r) => r.includes("go vet")).slice("command(regex:".length, -1)})$`);
@@ -66,8 +66,8 @@ test("checks: the main branch's allow and deny lists hold for this repository's 
   // npm scripts the old built-in list allowed that package.json does not define: their rules are gone on purpose.
   const dropped = new Set(["npm run test", "npm run check", "npm run build"]);
   const droppedRule = (r) => [...dropped].some((c) => r === `Bash(${c}:*)` || r.startsWith(`command(regex:npm (test|run (test|typecheck|lint|check|build)`));
-  // `apm-flow artifacts` is a read command added to every role since main's lists were recorded.
-  const isCheckRule = (r) => /apm-flow artifacts/.test(r) || Object.values(config.checks).some((c) => r === `Bash(${c}:*)` || r.startsWith(`command(regex:${c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(`));
+  // `apm-flow artifacts` and `apm-flow supervisor` are commands added since main's lists were recorded.
+  const isCheckRule = (r) => /apm-flow (?:artifacts|supervisor\b)/.test(r) || Object.values(config.checks).some((c) => r === `Bash(${c}:*)` || r.startsWith(`command(regex:${c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(`));
   for (const provider of COMPILED_PROVIDERS) {
     if (provider === "codex" || provider === "muse") continue;
     for (const role of POLICY_ROLES) {
@@ -77,7 +77,7 @@ test("checks: the main branch's allow and deny lists hold for this repository's 
       const { allow, deny = [] } = now.settings.permissions;
       // Denies added since main's lists were recorded: the Codex rules file (permissions-codex-execpolicy.test.mjs covers
       // it) and the maintainer-only `apm-flow profile drain` (the manifest's admin subcommands).
-      assert.deepEqual(deny.filter((r) => r !== "Edit(**/.codex/rules/**)" && !/apm-flow profile drain/.test(r)), golden[key].deny, `${key} deny`);
+      assert.deepEqual(deny.filter((r) => r !== "Edit(**/.codex/rules/**)" && !/apm-flow (?:profile drain|(?:overseer|supervisor) (?:mode|approve|allow))/.test(r)), golden[key].deny, `${key} deny`);
       const removed = golden[key].allow.filter((r) => !allow.includes(r));
       const added = allow.filter((r) => !golden[key].allow.includes(r));
       assert.ok(removed.every(droppedRule), `${key} removed: ${removed.filter((r) => !droppedRule(r)).join(", ")}`);
@@ -87,14 +87,14 @@ test("checks: the main branch's allow and deny lists hold for this repository's 
   for (const provider of ["codex", "muse"]) for (const role of POLICY_ROLES) assert.deepEqual(compile(config, role, provider, v).args ?? null, golden[`${provider}/${role}`].args, `${provider}/${role}`);
   const kit = agyKitSpec(config);
   for (const [g, def] of Object.entries(golden.agy.groups)) {
-    assert.deepEqual((kit.groups[g]?.deny ?? []).filter((r) => !/apm-flow profile drain/.test(r)), def.deny, `agy group ${g} deny`);
+    assert.deepEqual((kit.groups[g]?.deny ?? []).filter((r) => !/apm-flow (?:profile drain|(?:overseer|supervisor) (?:mode|approve|allow))/.test(r)), def.deny, `agy group ${g} deny`);
     const allow = kit.groups[g]?.allow ?? [];
     assert.ok(def.allow.filter((r) => !allow.includes(r)).every(droppedRule), `agy group ${g} removed`);
     assert.ok(allow.filter((r) => !def.allow.includes(r)).every(isCheckRule), `agy group ${g} added`);
   }
   // The roles the golden file knows are unchanged; setup and overseer are new for agy.
   assert.deepEqual(Object.fromEntries(Object.entries(kit.roles).filter(([r]) => r in golden.agy.roles)), golden.agy.roles);
-  assert.deepEqual(Object.keys(kit.roles).filter((r) => !(r in golden.agy.roles)).sort(), ["overseer", "setup"]);
+  assert.deepEqual(Object.keys(kit.roles).filter((r) => !(r in golden.agy.roles)).sort(), ["setup", "supervisor"]);
 });
 
 test("checks: Go and Java repositories compile every role on every provider, with no npm in the policies a role gets", () => {

@@ -180,7 +180,7 @@ test("READMEs: switcher both ways, and both link every docs page", () => {
 test("design review: docs, spec, skills and verifier state the same requirements", () => {
   const repoRoot = path.dirname(KIT_ROOT); // KIT_ROOT is <repo>/workflow
   const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
-  const files = ["docs/workflow.md", "workflow/spec/states.md", "skills/apm-work-issue/SKILL.md", "skills/apm-overseer/SKILL.md", "agents/apm-verifier.md"];
+  const files = ["docs/workflow.md", "workflow/spec/states.md", "skills/apm-work-issue/SKILL.md", "skills/apm-supervisor/SKILL.md", "agents/apm-verifier.md"];
   for (const rel of files) {
     const text = read(rel);
     assert.match(text, /design-review\.md/, `${rel} links the design review spec`);

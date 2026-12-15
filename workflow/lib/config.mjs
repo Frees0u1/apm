@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
 import { DISPATCH_ROLES, EFFORT_LEVELS, MODEL_ROLES, PERMISSION_MODES, STATES, VERDICT_LABELS } from "./protocol.mjs";
-import { repoSlug } from "./state.mjs";
+import { repoSlug, statePath } from "./state.mjs";
 import { DEFAULT_DOMAINS } from "./review.mjs";
 import { DEFAULT_CRITICAL_PATHS, KNOWN_PROVIDERS } from "../../shared/config-schema.mjs";
 import { resolveConfig } from "./config/resolve.mjs";
@@ -385,8 +385,8 @@ export function loadConfig(root = repoRoot()) {
   const profile = activeProfile(root);
   if (!profile) throw Object.assign(new Error(NO_PROFILE), { code: "NO_PROFILE" });
   const store = configStore(root);
-  // Upgrade on restart: keys v3 removed (the lander role, the agent-creation gate) leave the local profiles first.
-  upgradeProfiles(store);
+  // Upgrade on restart: migrate overseer -> supervisor and drop retired keys from local profiles.
+  upgradeProfiles(store, Date.now(), { stateDir: statePath(root) });
   const r = resolveConfig(store, { includeKit: false });
   const repoSrc = r.layers.find((l) => l.layer === "repo")?.file;
   if (repoSrc && !path.isAbsolute(repoSrc)) files.example = repoSrc;

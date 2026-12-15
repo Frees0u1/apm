@@ -149,7 +149,7 @@ test("stats: reads the primary checkout, its worktrees and their subagents, and 
   assert.equal(claudeDirs(root, ".worktrees", projects).length, 2);
   const runs = readClaude(root, ".worktrees", { projects });
   const by = Object.fromEntries(runs.map((r) => [r.id, r]));
-  assert.equal(by.s1.role, "overseer");
+  assert.equal(by.s1.role, "supervisor");
   assert.deepEqual([by.impl.role, by.impl.issue], ["implementer", 27]);
   assert.deepEqual([by.rev.role, by.rev.issue], ["reviewer", 27]); // the parent's issue
   assert.deepEqual([by.ver.role, by.ver.issue, by.ver.pr], ["verifier", 27, 32]);
@@ -160,7 +160,7 @@ test("stats: reads the primary checkout, its worktrees and their subagents, and 
   assert.equal(collect(config, { projects, sessions: path.join(tmp, "none") }).length, 1);
   assert.equal(collect(config, { root, projects, sessions: path.join(tmp, "none") }).length, 5);
   assert.equal(collect(config, { root, projects, sessions: path.join(tmp, "none"), since: Date.parse("2026-12-04T10:04:00Z") }).length, 2); // runs ending since then: the verifier and issue 9
-  assert.deepEqual(group(runs, "role").map((r) => r.key), ["overseer", "implementer", "verifier", "reviewer"]);
+  assert.deepEqual(group(runs, "role").map((r) => r.key), ["supervisor", "implementer", "verifier", "reviewer"]);
   assert.deepEqual(group(runs, "issue").map((r) => r.key).sort(), ["#27", "#9", "-"].sort());
   fs.rmSync(tmp, { recursive: true, force: true });
 });
@@ -192,8 +192,8 @@ const permEvents = [
   perm("2026-12-02T09:01:00Z", "r2", "q2", "pending", "no-rule", "npm view bar", { role: "verifier" }),
   perm("2026-12-02T09:02:00Z", "r2", "q2", "approve", "unattended-allow", "npm view bar", { role: "verifier", again: true }),
   perm("2026-12-02T09:03:00Z", "r3", "q1", "approve", "unattended-allow", "make build"),
-  perm("2026-12-02T09:04:00Z", null, "q1", "pending", "no-rule", "gh api x", { role: "overseer", agentId: "a1" }),
-  perm("2026-12-02T09:05:00Z", null, "q1", "approve", "read-only", "ls", { role: "overseer", agentId: "a2" }),
+  perm("2026-12-02T09:04:00Z", null, "q1", "pending", "no-rule", "gh api x", { role: "supervisor", agentId: "a1" }),
+  perm("2026-12-02T09:05:00Z", null, "q1", "approve", "read-only", "ls", { role: "supervisor", agentId: "a2" }),
 ];
 
 test("permissionStats: counts per day and role, re-decisions once, unattended as manual", () => {

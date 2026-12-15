@@ -85,24 +85,27 @@ test("cli: overseer start claims and prints the session's facts in one call; che
     const dir = run("state").stdout.trim();
     assert.equal(run("rules", "add", "Land docs-only PRs without asking").status, 0);
     const started = Date.now();
-    const r = run("overseer", "start");
+    const r = run("supervisor", "start");
     assert.equal(r.status, 0, r.stderr);
     assert.ok(Date.now() - started < 10_000, "overseer start returns within 10 s");
     for (const part of [/^overseer [0-9a-f]{8} online/, /^Profile +default/m, /^Briefs +to this session's agent paseo-ov/m, /^Quota/m, /^Rules\n {2}rule-\S+ +rule: Land docs-only PRs/m, /^Open decisions +none/m, /^Runs +none running/m, /^Summary +no snapshot yet/m]) assert.match(r.stdout, part);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "overseer.json"), "utf8")).paseoAgentId, "paseo-ov");
-    const again = run("overseer", "start");
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "supervisor-session.json"), "utf8")).paseoAgentId, "paseo-ov");
+    const again = run("supervisor", "start");
     assert.equal(again.status, 0, "the same Paseo session starting again resumes its claim");
     assert.match(again.stdout, /online \(claim refreshed\)/);
-    const other = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "overseer", "start"], { cwd: repo, encoding: "utf8", env: { ...env, PASEO_AGENT_ID: "paseo-other" } });
+    const other = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "supervisor", "start"], { cwd: repo, encoding: "utf8", env: { ...env, PASEO_AGENT_ID: "paseo-other" } });
     assert.equal(other.status, 1, "a second session is refused while the first is online");
-    assert.equal(run("overseer", "checkpoint").status, 0);
+    assert.equal(run("supervisor", "checkpoint").status, 0);
     const { requestDecision } = await import("../workflow/lib/engine/decisions.mjs");
     requestDecision(dir, { kind: "stalled", key: "stall:x", ref: { pr: 5 }, question: "Run x was lost twice.", options: [{ id: "retry", label: "Run the verifier again", effect: "a fresh run" }, { id: "hold", label: "Hold PR #5", effect: "a runtime hold" }] });
-    const c = run("overseer", "checkpoint");
+    const c = run("supervisor", "checkpoint");
     assert.equal(c.status, 1);
     assert.match(c.stdout, /1 decision\(s\) unanswered[\s\S]*apm-flow decide d-1 <retry\|hold>/);
+    assert.equal(run("supervisor", "mode", "autopilot").status, 2, "an agent session cannot switch supervisor mode");
+    const asMaintainer = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "supervisor", "mode", "autopilot"], { cwd: repo, encoding: "utf8", env: { ...env, PASEO_AGENT_ID: "", APM_IDENTITY: "human" } });
+    assert.equal(asMaintainer.status, 0);
     assert.equal(run("decide", "d-1", "retry").status, 0);
-    assert.equal(run("overseer", "checkpoint").status, 0);
+    assert.equal(run("supervisor", "checkpoint").status, 0);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }

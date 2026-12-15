@@ -48,7 +48,7 @@ test("broker: inside the policy approves, clearly forbidden denies with the rule
   assert.equal(v.response.behavior, "deny");
   assert.match(v.response.message, /rule rule:write worktree/);
   // No role merges: only the engine process does (Tier 0).
-  for (const role of ["implementer", "verifier", "overseer", "setup"]) assert.deepEqual([ask(role, bash("gh pr merge 5 --squash")).decision, ask(role, bash("gh pr merge 5 --squash")).rule], ["deny", "invariant:merge-engine-only"], role);
+  for (const role of ["implementer", "verifier", "supervisor", "setup"]) assert.deepEqual([ask(role, bash("gh pr merge 5 --squash")).decision, ask(role, bash("gh pr merge 5 --squash")).rule], ["deny", "invariant:merge-engine-only"], role);
   // An edit outside the worktree (the primary checkout, /etc) is denied by the kit rule.
   assert.deepEqual([ask("implementer", edit("/r/README.md")).decision, ask("implementer", edit("/r/README.md")).rule], ["deny", "rule:write outside-worktree"]);
   assert.equal(ask("implementer", edit("/etc/hosts")).decision, "deny");
@@ -68,13 +68,13 @@ test("broker: apm-flow commands follow the command manifest", () => {
   assert.deepEqual(apmFlowCommand("apm-flow memory collect --pr 5"), ["memory", "collect"]);
   assert.deepEqual(apmFlowCommand("node bin/apm-flow.mjs pr-label 5 Working"), ["pr-label", null]);
   assert.equal(apmFlowCommand("npm test"), null);
-  assert.deepEqual([ask("overseer", bash("apm-flow memory collect --pr 5")).decision, ask("overseer", bash("apm-flow memory collect --pr 5")).rule], ["approve", "manifest:memory collect"]);
+  assert.deepEqual([ask("supervisor", bash("apm-flow memory collect --pr 5")).decision, ask("supervisor", bash("apm-flow memory collect --pr 5")).rule], ["approve", "manifest:memory collect"]);
   assert.deepEqual([ask("implementer", bash("apm-flow memory collect --pr 5")).decision, ask("implementer", bash("apm-flow memory collect --pr 5")).rule], ["deny", "manifest:memory collect"]);
   // `apm-flow merge` is the engine's merge by hand: the maintainer's, never an agent's (Tier 0).
-  for (const role of ["implementer", "overseer"]) assert.equal(ask(role, bash("apm-flow merge 5")).rule, "invariant:merge-engine-only", role);
-  assert.equal(ask("overseer", bash("node bin/apm-flow.mjs merge 5")).rule, "invariant:merge-engine-only");
+  for (const role of ["implementer", "supervisor"]) assert.equal(ask(role, bash("apm-flow merge 5")).rule, "invariant:merge-engine-only", role);
+  assert.equal(ask("supervisor", bash("node bin/apm-flow.mjs merge 5")).rule, "invariant:merge-engine-only");
   assert.equal(ask("verifier", bash("apm-flow status --json")).decision, "approve");
-  assert.equal(ask("overseer", bash("apm-flow profile use frugal")).decision, "deny");
+  assert.equal(ask("supervisor", bash("apm-flow profile use frugal")).decision, "deny");
   assert.equal(ask("verifier", bash("apm-flow frobnicate")).decision, "pending");
 });
 
@@ -229,11 +229,11 @@ test("broker: commands the maintainer was asked about and the broker can read (#
   assert.equal(expandLoop("for f in $(ls); do cat $f; done"), null, "no readable predicate: an ls loop is not read");
   // The overseer reads the engine's state directory (ctx.state), through `cd` too.
   const state = "/home/u/.local/state/apm/o-r";
-  const seen = (cmd) => decide({ run: { role: "overseer", provider: "claude" }, policy: rolePolicy({}, "overseer"), grants: [], request: bash(cmd), ctx: { ...ctx, state } }).decision;
+  const seen = (cmd) => decide({ run: { role: "supervisor", provider: "claude" }, policy: rolePolicy({}, "supervisor"), grants: [], request: bash(cmd), ctx: { ...ctx, state } }).decision;
   assert.equal(seen(`cd ${state} && cat state.json | head -c 2000; echo; head -c 300 queue.json`), "approve");
   assert.notEqual(seen(`cd ${state} && cat ../../../../etc/passwd`), "approve");
   // The apm-flow reads the overseer works from are approved; its bad forms are denied with a hint.
-  const overseerAsk = (cmd) => decide({ run: { role: "overseer", provider: "claude" }, policy: rolePolicy({}, "overseer"), grants: [], request: bash(cmd), ctx: { ...ctx, state } });
+  const overseerAsk = (cmd) => decide({ run: { role: "supervisor", provider: "claude" }, policy: rolePolicy({}, "supervisor"), grants: [], request: bash(cmd), ctx: { ...ctx, state } });
   for (const c of ["apm-flow engine runs --state lost,failed --json", "apm-flow decide show d-120", "apm-flow engine asks --json", "gh pr view 5 --json title", "gh issue view 5"]) assert.equal(overseerAsk(c).decision, "approve", c);
   for (const [c, rule] of [["node -e 'console.log(1)'", "inline-script"], ["python3 -c 'print(1)'", "inline-script"], ["bash -c 'ls'", "shell-c"], ["cat > f <<'EOF'\nx\nEOF", "heredoc-write"], ["apm-flow status; echo $?", "echo-exit-code"]]) {
     const d = overseerAsk(c);
@@ -241,7 +241,7 @@ test("broker: commands the maintainer was asked about and the broker can read (#
     assert.match(d.response.message, /Do not|instead/, "the denial says what to do instead");
   }
   // Leaving plan mode has no side effect, for every role; another plan request still waits.
-  for (const role of ["overseer", "implementer", "verifier"]) assert.equal(decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), grants: [], request: { id: "x", provider: "claude", kind: "plan", name: "ExitPlanMode", title: "ExitPlanMode" }, ctx }).decision, "approve", role);
+  for (const role of ["supervisor", "implementer", "verifier"]) assert.equal(decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), grants: [], request: { id: "x", provider: "claude", kind: "plan", name: "ExitPlanMode", title: "ExitPlanMode" }, ctx }).decision, "approve", role);
 });
 
 test("grants: a multi-line or long command is never proposed as an Always allow pattern (#356)", () => {
@@ -378,24 +378,24 @@ test("broker: Tier 0 invariants hold over grants and rules; configured rules sit
   assert.equal(ask("planner", bash("cat .git/hooks/pre-commit")).rule, "invariant:credentials");
   const paseo = (tool) => ({ id: "m", name: `mcp_paseo_${tool}`, kind: "tool", input: {} });
   assert.equal(ask("implementer", paseo("respond_to_permission")).rule, "invariant:paseo-control");
-  assert.equal(ask("overseer", paseo("respond_to_permission")).rule, "invariant:paseo-control");
-  assert.equal(ask("overseer", paseo("create_agent")).rule, "invariant:paseo-control");
-  assert.equal(ask("overseer", bash("paseo agent list")).rule, "invariant:paseo-control");
+  assert.equal(ask("supervisor", paseo("respond_to_permission")).rule, "invariant:paseo-control");
+  assert.equal(ask("supervisor", paseo("create_agent")).rule, "invariant:paseo-control");
+  assert.equal(ask("supervisor", bash("paseo agent list")).rule, "invariant:paseo-control");
   assert.equal(ask("implementer", bash("cat ~/.paseo/config.json")).rule, "invariant:credentials");
-  assert.equal(ask("overseer", bash("apm-flow runtime allow foo")).rule, "invariant:privilege-escalation");
-  assert.equal(ask("overseer", bash("apm-flow decide d-1 model-1")).rule, "invariant:maintainer-only-decision");
-  assert.equal(ask("overseer", bash("apm-flow decide d-1 wait")).rule, "invariant:maintainer-only-decision");
-  assert.notEqual(ask("overseer", bash("apm-flow decide d-1 retry")).rule, "invariant:maintainer-only-decision", "a stalled decision is the overseer's to answer");
-  assert.notEqual(ask("overseer", bash("apm-flow decide recommend d-1 model-1 --why quota")).rule, "invariant:maintainer-only-decision", "a recommendation answers nothing");
+  assert.equal(ask("supervisor", bash("apm-flow runtime allow foo")).rule, "invariant:privilege-escalation");
+  assert.equal(ask("supervisor", bash("apm-flow decide d-1 model-1")).rule, "invariant:maintainer-only-decision");
+  assert.equal(ask("supervisor", bash("apm-flow decide d-1 wait")).rule, "invariant:maintainer-only-decision");
+  assert.notEqual(ask("supervisor", bash("apm-flow decide d-1 retry")).rule, "invariant:maintainer-only-decision", "a stalled decision is the overseer's to answer");
+  assert.notEqual(ask("supervisor", bash("apm-flow decide recommend d-1 model-1 --why quota")).rule, "invariant:maintainer-only-decision", "a recommendation answers nothing");
   assert.equal(ask("implementer", bash("gh api -X DELETE repos/a/b/releases/1")).rule, "invariant:gh-admin-api");
   // The engine closes a merged PR's issue; a draft becomes ready only by the maintainer.
-  for (const role of ["implementer", "planner", "overseer"]) assert.equal(ask(role, bash("gh issue close 12")).rule, "invariant:issue-close-engine-only", role);
+  for (const role of ["implementer", "planner", "supervisor"]) assert.equal(ask(role, bash("gh issue close 12")).rule, "invariant:issue-close-engine-only", role);
   for (const role of ["implementer", "planner"]) assert.equal(ask(role, bash("gh pr ready 5")).rule, "invariant:pr-ready-maintainer-only", role);
   // Tier 0 sees through full paths: a pathed gh, paseo, apm-flow or git cannot merge, escalate, self-approve,
   // or push to the default branch.
   assert.equal(ask("implementer", bash("/usr/bin/gh pr merge 5")).rule, "invariant:merge-engine-only");
-  assert.equal(ask("overseer", bash("./bin/apm-flow.mjs decide d-1 model-2")).rule, "invariant:maintainer-only-decision");
-  assert.equal(ask("overseer", bash("/usr/local/bin/paseo agent create")).rule, "invariant:paseo-control");
+  assert.equal(ask("supervisor", bash("./bin/apm-flow.mjs decide d-1 model-2")).rule, "invariant:maintainer-only-decision");
+  assert.equal(ask("supervisor", bash("/usr/local/bin/paseo agent create")).rule, "invariant:paseo-control");
   assert.equal(ask("implementer", bash("/usr/bin/git push origin main")).rule, "invariant:push-default-branch");
   // Mutating gh api cannot write secrets, trigger workflows, merge, or touch environments, deployments or keys.
   for (const cmd of [
@@ -406,18 +406,18 @@ test("broker: Tier 0 invariants hold over grants and rules; configured rules sit
     "gh api -X POST repos/a/b/deployments -f ref=main",
     "gh api -X POST repos/a/b/keys -f key=ssh-rsa",
   ]) assert.equal(ask("implementer", bash(cmd)).rule, "invariant:gh-admin-api", cmd);
-  assert.equal(ask("overseer", bash("apm-flow override add dispatch.maxImplementers 5")).rule, "invariant:privilege-escalation");
-  assert.equal(ask("overseer", bash("apm-flow resume")).rule, "invariant:privilege-escalation");
-  assert.equal(ask("overseer", bash("apm-flow engine cancel r1")).rule, "invariant:privilege-escalation");
-  assert.equal(ask("overseer", bash("apm-flow permissions run g1")).rule, "invariant:privilege-escalation");
-  assert.notEqual(ask("overseer", bash("apm-flow override ls")).rule, "invariant:privilege-escalation");
-  assert.notEqual(ask("overseer", bash("apm-flow override list")).rule, "invariant:privilege-escalation");
+  assert.equal(ask("supervisor", bash("apm-flow override add dispatch.maxImplementers 5")).rule, "invariant:privilege-escalation");
+  assert.equal(ask("supervisor", bash("apm-flow resume")).rule, "invariant:privilege-escalation");
+  assert.equal(ask("supervisor", bash("apm-flow engine cancel r1")).rule, "invariant:privilege-escalation");
+  assert.equal(ask("supervisor", bash("apm-flow permissions run g1")).rule, "invariant:privilege-escalation");
+  assert.notEqual(ask("supervisor", bash("apm-flow override ls")).rule, "invariant:privilege-escalation");
+  assert.notEqual(ask("supervisor", bash("apm-flow override list")).rule, "invariant:privilege-escalation");
   // sub_agent and nested provider CLI spawn-agent: ask for implementer/setup, deny for others, exempt from unattended-allow.
   const sub = { id: "s1", name: "Agent", kind: "tool", input: { description: "review" } };
   assert.equal(ask("implementer", sub).decision, "pending");
   assert.equal(ask("verifier", sub).decision, "deny");
   assert.equal(ask("implementer", bash("claude -p hi")).decision, "pending");
-  assert.equal(ask("overseer", bash("codex exec hi")).decision, "deny");
+  assert.equal(ask("supervisor", bash("codex exec hi")).decision, "deny");
   assert.equal(ask("implementer", bash("muse exec hi")).decision, "pending");
   assert.equal(ask("verifier", bash("muse exec hi")).decision, "deny");
   // Gemini CLI is no longer a provider, but a copy installed on the machine is still a nested agent with its own approval bypass.
@@ -631,7 +631,7 @@ test("confine: a run's compiled policy lands in its worktree as the provider's l
   assert.ok(JSON.parse(fs.readFileSync(b.file, "utf8")).permissions.deny.includes("Edit"));
   // The primary checkout's local settings reach every worktree of the repository, and a deny beats an allow: only the deny
   // rules every role shares are written there, so the overseer's own (no push, no edits) never block a worker.
-  const o = confineWorktree({}, { role: "overseer", provider: "claude" }, primary);
+  const o = confineWorktree({}, { role: "supervisor", provider: "claude" }, primary);
   const root = JSON.parse(fs.readFileSync(o.file, "utf8")).permissions.deny;
   assert.ok(root.includes("Bash(git push --mirror:*)") && root.includes("Bash(gh pr merge:*)"));
   for (const rule of ["Bash(git push:*)", "Edit", "Write"]) assert.ok(!root.includes(rule), rule);
@@ -865,7 +865,7 @@ test("broker: a writer's local commands in its worktree are approved without the
   assert.equal(askl("implementer", "cat > .apm/tmp/r.mjs <<'EOF'\nexecSync('claude -p hi')\nEOF").rule, "rule:heredoc-write outside");
   // Every other role keeps today's deny for the same commands.
   const other = (role, c) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(c), ctx: lctx });
-  for (const role of ["verifier", "reviewer", "planner", "overseer", "setup"]) {
+  for (const role of ["verifier", "reviewer", "planner", "supervisor", "setup"]) {
     for (const [c, rule] of [["cat > docs/x.md <<'EOF'\nhi\nEOF", "heredoc-write"], ["node -e 'console.log(1)'", "inline-script"]]) {
       const d = other(role, c);
       assert.deepEqual([d.decision, d.rule], ["deny", `rule:${rule}`], `${role}: ${c}`);
@@ -934,7 +934,7 @@ test("Tier 0: no agent but the overseer approves work by putting an issue in Pen
   for (const c of ["gh issue create --title 'Backlog cleanup' --label Triage --label Size:M", "gh issue edit 5 --add-label Size:M", "apm-flow issue-state 309 Working", "gh issue list --label PendingPick"]) {
     assert.notEqual(asR("implementer", c).rule, "invariant:approve-work-maintainer-only", c);
   }
-  assert.notEqual(asR("overseer", "apm-flow issue-state 309 PendingPick").rule, "invariant:approve-work-maintainer-only");
+  assert.notEqual(asR("supervisor", "apm-flow issue-state 309 PendingPick").rule, "invariant:approve-work-maintainer-only");
 });
 
 test("broker: npm pkg edits and a worktree-installed tool run through npx are local commands; anything that could download still asks (#298)", () => {
@@ -1038,7 +1038,7 @@ test("broker: safe brace words are judged as the paths they expand to; a read ou
   // A part made of expanded brace words is never a local command: the whole-line spawn scans read the raw line.
   assert.notEqual(d("implementer", sh("python3 .apm/tmp/run.py {claude,-p} hi")).decision, "approve");
   // AC-6: setup and the overseer keep asking.
-  for (const role of ["setup", "overseer"]) assert.equal(d(role, sh(`cat ${bad}`)).decision, "pending", role);
+  for (const role of ["setup", "supervisor"]) assert.equal(d(role, sh(`cat ${bad}`)).decision, "pending", role);
 });
 
 test("broker: unattended-allow settles only requests whose paths stay inside the run's directories (#496)", () => {
@@ -1238,11 +1238,11 @@ test("broker: global node_modules are readable, and data-only env prefixes keep 
 });
 
 test("broker: a gh-read substitution settles echo and assignments; a narrow awk is a read (#546)", () => {
-  const d = (cmd, role = "overseer", policy = rolePolicy({}, role)) => decide({ run: { role, provider: "claude" }, policy, request: bash(cmd), ctx });
+  const d = (cmd, role = "supervisor", policy = rolePolicy({}, role)) => decide({ run: { role, provider: "claude" }, policy, request: bash(cmd), ctx });
   const cap = (cmd) => classify(normalize(bash(cmd), "claude"), ctx)?.cap;
   const loop = `for p in 514 516 522; do echo "#$p $(gh pr checks $p -R o/r 2>&1 | grep -E '^(check|git-install)' | awk '{print $1"="$2}' | tr '\\n' ' ')"; done`;
   // AC-1: the overseer's checks loop, and the implementer's.
-  for (const role of ["overseer", "implementer"]) {
+  for (const role of ["supervisor", "implementer"]) {
     const r = d(loop, role);
     assert.equal(r.decision, "approve", role);
     assert.ok(r.rule, role);
@@ -1261,21 +1261,21 @@ test("broker: a gh-read substitution settles echo and assignments; a narrow awk 
     'awk "{system(\\"rm x\\")}" f', 'awk "{print "$x"}" f', 'awk "{print "\'1\'"}" f', 'awk "{print"" 1}" f', 'awk "-f" evil.awk', 'awk "{print \\$1}" /etc/passwd', 'awk "{print \\$1 > \\"x\\"}" f']) assert.notEqual(cap(cmd), "read", cmd);
   // The issue's own line, for the overseer and the planner.
   const pr557 = 'gh pr checks 557 -R Frees0u1/apm 2>&1 | grep -E "^(check|git-install)" | awk "{print \\$2}"';
-  for (const role of ["overseer", "planner"]) assert.equal(d(pr557, role).decision, "approve", role);
+  for (const role of ["supervisor", "planner"]) assert.equal(d(pr557, role).decision, "approve", role);
   // An assignment-only part has no words: the line is judged, not thrown on.
-  assert.doesNotThrow(() => d("N=3; gh pr list --limit $N", "overseer"));
+  assert.doesNotThrow(() => d("N=3; gh pr list --limit $N", "supervisor"));
   assert.doesNotThrow(() => d("X=1; cat a.txt", "implementer"));
   // AC-4: every read the planner approves, the overseer approves too.
   for (const cmd of ["cat README.md", "ls -la docs | sort -k5 -n", "sed -n 1,5p README.md", "awk -F: '{print $1}' README.md", 'awk "{print \\$1}" README.md', "gh pr view 1 --json title", `echo "$(gh pr view 1 --json title)"`, loop, pr557]) {
     assert.equal(d(cmd, "planner").decision, "approve", `planner: ${cmd}`);
-    assert.equal(d(cmd, "overseer").decision, "approve", `overseer: ${cmd}`);
+    assert.equal(d(cmd, "supervisor").decision, "approve", `overseer: ${cmd}`);
   }
   // AC-3: a gh write inside a substitution leaves the line unsettled.
   for (const cmd of [`echo "$(gh pr comment 1 -b x)"`, `echo "$(gh api -X POST repos/o/r/issues/1/comments -f body=x)"`, `B=$(gh pr comment 1 -b x); echo "$B"`]) assert.notEqual(d(cmd).decision, "approve", cmd);
   // AC-4: a gh value never stands for a path or a program word; a policy without gh-read does not settle the loop.
   for (const cmd of [`cat "$(gh pr view 1 --json body)"`, `cat $(gh pr view 1 --json body)`, `rm $(gh pr view 1 --json body)`, `grep x "$(gh pr view 1 --json body)"`]) assert.notEqual(d(cmd).decision, "approve", cmd);
-  const noGh = { role: "overseer", policy: "overseer", caps: ["read", "state"] };
-  assert.notEqual(d(loop, "overseer", noGh).decision, "approve");
+  const noGh = { role: "supervisor", policy: "supervisor", caps: ["read", "state"] };
+  assert.notEqual(d(loop, "supervisor", noGh).decision, "approve");
 });
 
 test("figma-upload: only the presigned bundle upload to blobs.figma.com of a file in .apm/tmp is approved, for the implementer", () => {
@@ -1298,7 +1298,7 @@ test("figma-upload: only the presigned bundle upload to blobs.figma.com of a fil
     assert.notEqual(decision(role, upload(), { unattended: true }).decision, "approve", `${role} unattended`);
   }
   // A configured `command curl *` allow never settles the line for a role without the rule: the line keeps its decision.
-  for (const role of ["verifier", "reviewer", "planner", "setup", "overseer"]) {
+  for (const role of ["verifier", "reviewer", "planner", "setup", "supervisor"]) {
     assert.notEqual(decision(role, upload(), { rules: [{ match: "command curl *", decision: "allow" }] }).decision, "approve", `${role} with a configured curl allow`);
   }
   const no = {
@@ -1347,7 +1347,7 @@ test("figma-upload: only the presigned bundle upload to blobs.figma.com of a fil
 test("broker: a loop over $(ls) of a readable directory and case ... esac are judged by the commands they run (#547)", () => {
   const state = "/home/u/.local/state/apm/o-r";
   const c = { ...ctx, home: "/h", state, kit: ["/h/.claude/skills"] };
-  const decision = (cmd, role = "overseer") => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), grants: [], request: bash(cmd), ctx: { ...c, unattended: false } });
+  const decision = (cmd, role = "supervisor") => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), grants: [], request: bash(cmd), ctx: { ...c, unattended: false } });
   const readable = (p) => { const f = path.resolve(c.worktree, p); return f === path.dirname(c.worktree) || f === c.worktree || f.startsWith(`${c.worktree}/`) || f === state || f.startsWith(`${state}/`); };
   const x = (cmd, o = { readable }) => expandLoop(cmd, c, o);
   const issue = `cd ${state}/runs && for f in $(ls -t | head -40); do s=$(grep -oE '"state": ?"[a-z_]+"' $f | head -1); case "$s" in *running*|*waiting*) echo "$f $s";; esac; done`;
@@ -1449,7 +1449,7 @@ test("native questions never receive a bare allow, even unattended", () => {
     assert.match(result.response.message, /needs-user/);
   }
   assert.equal(check("claude", "implementer").decision, "pending");
-  assert.equal(check("codex", "overseer").decision, "pending");
+  assert.equal(check("codex", "supervisor").decision, "pending");
   assert.equal(check("codex", "implementer", { ...q, name: "another_question" }).decision, "pending");
   const agyQ = { id: "aq", kind: "question", name: "ask_question", title: "Question" };
   for (const role of ["implementer", "planner", "verifier"]) {
@@ -1457,7 +1457,7 @@ test("native questions never receive a bare allow, even unattended", () => {
     assert.equal(result.response.behavior, "deny");
     assert.match(result.response.message, /needs-user/);
   }
-  assert.equal(check("agy:gemini", "overseer", agyQ).decision, "pending");
+  assert.equal(check("agy:gemini", "supervisor", agyQ).decision, "pending");
   assert.deepEqual(normalize({ name: "run_command", kind: "tool", input: { command: "git status" } }, "agy"), { kind: "command", command: "git status", subject: "git status" });
   // agy PascalCase tool keys normalize cleanly, enforce Tier 0, and never auto-approve a missing-path file read.
   assert.equal(check("agy:gemini", "implementer", { id: "c1", kind: "tool", name: "run_command", input: { CommandLine: "git push origin main" } }).rule, "invariant:push-default-branch");

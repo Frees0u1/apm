@@ -16,6 +16,7 @@ import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { engineHeader } from "../shared/panel.ts";
 import { editOverseer, readOverseer } from "../workflow/lib/overseer.mjs";
+import { setMode } from "../workflow/lib/supervisor-mode.mjs";
 import { needsUser, summarize } from "../workflow/lib/status.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -27,26 +28,30 @@ const ask = (dir, key) =>
     options: [{ id: "retry", label: "Retry", effect: "runs again" }, { id: "hold", label: "Hold", effect: "holds the issue" }],
   }, T0).decision;
 
+const MODE_MAP = { on: "autopilot", recommend: "copilot", off: "idle" };
+
 function setup(t, mode) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-ov-mode-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const mem = memoryBackend();
-  const config = { ...base, root: dir, overseer: { ...(base.overseer || {}), mode } };
+  const mapped = MODE_MAP[mode] ?? mode;
+  setMode(dir, mapped, { by: "alice", now: T0, authorize: mapped === "autopilot" });
+  const config = { ...base, root: dir };
   const engine = { dir, config, repo: "acme/widgets", now: () => T0, backends: { memory: mem }, launcher: { backend: "memory" } };
   return { dir, mem, engine, config };
 }
 
-test("config: overseer.mode accepts on, recommend, off and rejects the rest", () => {
-  for (const mode of ["on", "recommend", "off"]) assert.deepEqual(validateValue({ overseer: { mode } }).errors, []);
-  assert.equal(validateValue({ overseer: { mode: "maybe" } }).errors.length, 1);
-  assert.equal(decisions.overseerModeOf(base), "on");
+test("config: supervisor accepts provider/model/effort and rejects mode in profile config", () => {
+  assert.deepEqual(validateValue({ supervisor: { provider: "claude", model: "sonnet", effort: "medium" } }).errors, []);
+  assert.equal(validateValue({ supervisor: { mode: "idle" } }).warnings.length, 1);
+  assert.equal(decisions.overseerModeOf(base), "recommend");
 });
 
 test("off: no agent is created and nothing is briefed", async (t) => {
   const { dir, mem, engine } = setup(t, "off");
   const d = ask(dir, "run:r1:lost");
   assert.deepEqual(await briefOverseer(engine), { off: true });
-  assert.equal(mem.list({ labels: { "apm.role": "overseer" } }).length, 0);
+  assert.equal(mem.list({ labels: { "apm.role": "supervisor" } }).length, 0);
   assert.equal(decisions.readDecision(dir, d.id).briefed, undefined);
 });
 
@@ -55,7 +60,7 @@ test("off: the engine's agent is archived once; a claim's agent never", async (t
   ask(dir, "run:r1:lost");
   const made = await briefOverseer(engine);
   assert.equal(made.created, true);
-  engine.config = { ...engine.config, overseer: { mode: "off" } };
+  setMode(dir, "idle", { by: "alice", now: T0 });
   const r = await briefOverseer(engine);
   assert.equal(r.archived, made.agentId);
   assert.equal(readOverseer(dir).agent, null);
@@ -63,7 +68,7 @@ test("off: the engine's agent is archived once; a claim's agent never", async (t
   assert.deepEqual(await briefOverseer(engine), { off: true });
   assert.equal(mem.calls.filter((c) => c[0] === "archive").length, 1, "archived once");
   const events = JSON.stringify(readEvents(dir));
-  assert.match(events, /overseer\.off/);
+  assert.match(events, /supervisor\.off/);
 
   // A claiming session's agent is the maintainer's chat.
   editOverseer(dir, (cur) => ({ ...(cur || {}), paseoAgentId: "chat-1" }), T0);
@@ -75,10 +80,10 @@ test("off then on again starts a new agent after the archived one", async (t) =>
   const { dir, mem, engine } = setup(t, "on");
   ask(dir, "run:r1:lost");
   const first = await briefOverseer(engine);
-  engine.config = { ...engine.config, overseer: { mode: "off" } };
+  setMode(dir, "idle", { by: "alice", now: T0 });
   await briefOverseer(engine);
   assert.equal(readOverseer(dir).previousAgent.agentId, first.agentId);
-  engine.config = { ...engine.config, overseer: { mode: "on" } };
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
   const again = await briefOverseer(engine);
   assert.equal(again.created, true);
   assert.notEqual(again.agentId, first.agentId);
@@ -91,7 +96,7 @@ test("off: an agent already gone in Paseo is cleared, a live one that cannot be 
   const { dir, mem, engine } = setup(t, "on");
   ask(dir, "run:r1:lost");
   const made = await briefOverseer(engine);
-  engine.config = { ...engine.config, overseer: { mode: "off" } };
+  setMode(dir, "idle", { by: "alice", now: T0 });
   mem.archive = () => { throw new Error("no such agent"); };
   await assert.rejects(briefOverseer(engine), /no such agent/);
   assert.equal(readOverseer(dir).agent.agentId, made.agentId, "kept for the next tick");
@@ -104,8 +109,9 @@ test("a reopened decision is briefed again", (t) => {
   const { dir, engine } = setup(t, "on");
   const d = ask(dir, "run:r1:lost");
   decisions.markBriefed(dir, [d.id], "agent-1", T0);
-  decisions.decide(dir, d.id, "hold", { fromAgent: true, by: "overseer:abcd" });
-  applyDecision({ ...engine, config: { ...engine.config, overseer: { mode: "recommend" } } }, decisions.readDecision(dir, d.id), { authorized: false });
+  decisions.decide(dir, d.id, "hold", { fromAgent: true, by: "supervisor:abcd" });
+  setMode(dir, "copilot", { by: "alice", now: T0 });
+  applyDecision(engine, decisions.readDecision(dir, d.id), { authorized: false });
   assert.equal(decisions.readDecision(dir, d.id).briefed, undefined);
 });
 
@@ -123,8 +129,8 @@ test("agent answers: refused when not on, recommend allowed unless off", (t) => 
 test("an agent answer recorded before the switch is reopened, not applied", (t) => {
   const { dir, engine } = setup(t, "on");
   const d = ask(dir, "run:r1:lost");
-  decisions.decide(dir, d.id, "hold", { fromAgent: true, by: "overseer:abcd" });
-  engine.config = { ...engine.config, overseer: { mode: "off" } };
+  decisions.decide(dir, d.id, "hold", { fromAgent: true, by: "supervisor:abcd" });
+  setMode(dir, "idle", { by: "alice", now: T0 });
   const jobs = applyDecision(engine, decisions.readDecision(dir, d.id), { authorized: false });
   assert.deepEqual(jobs, []);
   const after = decisions.readDecision(dir, d.id);
@@ -134,7 +140,7 @@ test("an agent answer recorded before the switch is reopened, not applied", (t) 
 });
 
 test("recommend: the brief tells the overseer to recommend only", () => {
-  assert.match(overseerBrief({ repo: "a/b", mode: "recommend" }), /recommend only/);
+  assert.match(overseerBrief({ repo: "a/b", mode: "recommend" }), /copilot.*only advises/);
   assert.doesNotMatch(overseerBrief({ repo: "a/b" }), /recommend only/);
 });
 

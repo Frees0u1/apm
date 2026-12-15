@@ -8,6 +8,7 @@ import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
+import { setMode } from "../workflow/lib/supervisor-mode.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import * as impl from "../workflow/lib/engine/implementers.mjs";
 import { readStalls } from "../workflow/lib/engine/stalls.mjs";
@@ -520,7 +521,8 @@ test("decisions: a stalled implementer gets a stalled decision; the overseer's r
   assert.equal(d.facts.proposed, d.facts.original, "retry stays on the pinned model");
   assert.match(d.facts.quota, /available/);
   assert.match(d.options[0].effect, /bound session .* takes the next turn/);
-  decisions.decide(dir, d.id, "retry", { by: "overseer:1", fromAgent: true });
+  setMode(dir, "autopilot");
+  decisions.decide(dir, d.id, "retry", { by: "supervisor:1", fromAgent: true });
   advance(30_000);
   const t3 = await tick(engine);
   const turn = t3.started.find((s) => s.job.role === "implementer");

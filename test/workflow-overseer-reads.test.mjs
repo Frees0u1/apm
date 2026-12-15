@@ -32,22 +32,22 @@ const ask = (role, command) => decide({ run: { role, provider: "claude" }, polic
 
 test("overseer reads: the real state path and the recorded run worktrees are approved with a named rule (AC-1)", () => {
   for (const cmd of [`cat ${real}/runs/x.json`, `grep -oE '"state": ?"[a-z_]+"' ${real}/runs/x.json`, `ls -d ${wt}`, `git -C ${wt} status --short`, `cat ${wt}/x`]) {
-    const d = ask("overseer", cmd);
+    const d = ask("supervisor", cmd);
     assert.equal(d.decision, "approve", cmd);
     assert.ok(d.rule, cmd);
   }
-  assert.equal(ask("overseer", `ls -d ${wt}; git -C ${wt} status --short`).decision, "approve");
+  assert.equal(ask("supervisor", `ls -d ${wt}; git -C ${wt} status --short`).decision, "approve");
 });
 
 test("overseer reads: writes and credentials stay refused (AC-2)", () => {
   for (const cmd of [`rm ${state}/runs/x.json`, `rm ${real}/runs/x.json`, `echo x > ${state}/runs/x.json`, `echo x > ${real}/runs/x.json`, `echo x > ${wt}/x`, `rm ${wt}/x`, `git -C ${wt} reset --hard`, "cat ~/.config/apm/x"]) {
-    assert.notEqual(ask("overseer", cmd).decision, "approve", cmd);
+    assert.notEqual(ask("supervisor", cmd).decision, "approve", cmd);
   }
 });
 
 test("overseer reads: a symlink or a `..` out of a run worktree is not readable", () => {
-  for (const cmd of [`cat ${wt}/notes`, `cat ${wt}/../secret`]) assert.notEqual(ask("overseer", cmd).decision, "approve", cmd);
-  assert.equal(ask("overseer", `cat ${wt}/x`).decision, "approve");
+  for (const cmd of [`cat ${wt}/notes`, `cat ${wt}/../secret`]) assert.notEqual(ask("supervisor", cmd).decision, "approve", cmd);
+  assert.equal(ask("supervisor", `cat ${wt}/x`).decision, "approve");
 });
 
 test("overseer reads: other roles gain nothing from the run worktrees (AC-3)", () => {
@@ -58,12 +58,12 @@ test("overseer reads: other roles gain nothing from the run worktrees (AC-3)", (
 });
 
 test("overseer reads: explain and the engine build the same context (AC-4)", () => {
-  const ctx = ctxFor("overseer");
+  const ctx = ctxFor("supervisor");
   assert.deepEqual(ctx.worktrees, [wt]);
   assert.equal(ctx.worktree, null);
   for (const [cmd, want] of [[`cat ${real}/runs/x.json`, "allow"], [`git -C ${wt} status --short`, "allow"], [`rm ${state}/runs/x.json`, "deny"], [`git -C ${wt} reset --hard`, "deny"]]) {
-    const e = explain({ config, role: "overseer", command: cmd, cwd: path.join(base, "elsewhere"), state });
-    const d = ask("overseer", cmd);
+    const e = explain({ config, role: "supervisor", command: cmd, cwd: path.join(base, "elsewhere"), state });
+    const d = ask("supervisor", cmd);
     assert.equal(e.decision, d.decision === "approve" ? "allow" : d.decision === "pending" ? "ask" : "deny", cmd);
     if (want === "allow") assert.equal(e.decision, "allow", cmd);
     else assert.notEqual(e.decision, "allow", cmd);
