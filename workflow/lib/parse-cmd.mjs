@@ -7,6 +7,13 @@
 // leaves the line pending instead of guessing.
 
 const OPS = ["&&", "||", "|&", "|", ";", "&", "\n"];
+// Compound/control-flow shell keywords in command position: when unquoted as a part's program,
+// the line is unreadable unless expandLoop already rewrote the construct into plain commands.
+// `time` is excluded because rules.mjs WRAPPERS handles it as a timing wrapper.
+const SHELL_KEYWORDS = new Set([
+  "while", "until", "if", "then", "do", "done", "else", "elif", "fi",
+  "{", "}", "for", "case", "esac", "select", "function", "coproc", "!", "[[", "]]",
+]);
 const REDIRECT = /^(\d*|&)(>>?|<)(&\d+|)$/;
 
 // The end index of an arithmetic expansion `$((..))` starting at i, or -1. Pure arithmetic runs nothing: only digits,
@@ -202,6 +209,7 @@ function simple(tokens) {
   const subs = [];
   const qrefs = {};
   let subsReadable = true;
+  const quoted = [];
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
     if (t.op) {
@@ -228,15 +236,22 @@ function simple(tokens) {
     for (const [k, v] of Object.entries(t.qrefs)) qrefs[k] = (qrefs[k] ?? 0) + v;
     // Brace expansion matters only for a word the shell would expand: it was flagged as unquoted by the lexer.
     const expanded = t.brace && !t.quoted && !t.sub ? expandBraces(t.word) : null;
-    if (expanded) { words.push(...expanded); single.push(...expanded.map(() => false)); plain.push(...expanded.map(() => false)); braced = true; }
+    if (expanded) { words.push(...expanded); single.push(...expanded.map(() => false)); plain.push(...expanded.map(() => false)); quoted.push(...expanded.map(() => false)); braced = true; }
     else {
       hasBrace ||= t.brace;
       words.push(t.word);
       single.push(t.single);
       plain.push(t.plain && !t.sub && !t.subs.length);
+      quoted.push(t.quoted);
     }
   }
   if (!words.length) return env.length ? { kind: "simple", words, env, redirects, hasSubstitution, hasBrace, subs, subsReadable, qrefs } : null;
+  if (!quoted[0] && SHELL_KEYWORDS.has(words[0])) return null;
+  if (!quoted[0] && words[0] === "time") {
+    let j = 1;
+    while (j < words.length && (words[j] === "-p" || words[j] === "--")) j++;
+    if (j < words.length && !quoted[j] && SHELL_KEYWORDS.has(words[j])) return null;
+  }
   return { kind: "simple", words, single, plain, env, redirects, hasSubstitution, hasBrace, braceTarget, braced, subs, subsReadable, qrefs };
 }
 
@@ -274,15 +289,18 @@ export function parseCommand(src) {
   };
   for (const t of tokens) {
     if (t.op && OPS.includes(t.op)) {
+      if (!cur.length) { if (t.op === "\n" || t.op === ";") continue; return null; }
       const s = flush();
-      if (!s) { if (t.op === "\n" || t.op === ";") continue; return null; }
+      if (!s) return null;
       parts.push(s);
       ops.push(t.op);
     } else cur.push(t);
   }
-  const last = flush();
-  if (last) parts.push(last);
-  else if (ops.length && ops.at(-1) !== "&" && ops.at(-1) !== ";" && ops.at(-1) !== "\n") return null;
+  if (cur.length) {
+    const last = flush();
+    if (!last) return null;
+    parts.push(last);
+  } else if (ops.length && ops.at(-1) !== "&" && ops.at(-1) !== ";" && ops.at(-1) !== "\n") return null;
   if (!parts.length) return null;
   const heredocSub = cut.bodies.some((b) => !b.quoted && /`|\$\(/.test(b.text));
   for (const p of parts) if (heredocSub) { p.hasSubstitution = true; p.subsReadable = false; }
