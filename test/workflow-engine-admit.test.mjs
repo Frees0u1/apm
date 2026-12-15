@@ -272,3 +272,55 @@ test("admit + gatherAdmitContext: a starting reviewer run without a review field
   assert.equal(custom.ok, false);
   assert.match(custom.reasons.join("; "), /already running: #296 reviewer \(run rv-custom\)/);
 });
+
+test("admit + gatherAdmitContext: plan gate refuses size-label mismatch and live GraphQL body edits, while bound turns pass (#481)", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-admit-plan-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const now = Date.now();
+  const appConfig = { ...config, identity: "app", appSlug: "apm-bot" };
+  const planAt = "2026-01-02T00:00:00Z";
+  const planBody = `<!-- apm:report -->\n<!-- apm:plan -->\nPlan.\n\`\`\`apm-plan\n${JSON.stringify({ v: 1, size: "M", ac: ["AC-1"], nonGoals: [], paths: ["a.js"], review: { reviewers: [], why: "small" } })}\n\`\`\``;
+
+  // Defensive check in admit() when ctx.plan.size differs from ctx.issue's Size label.
+  const mismatch = admit(
+    { role: "implementer", issue: 448, phase: "implement" },
+    ctxOf({ issue: { number: 448, labels: [{ name: "Size:L" }] }, plan: { ok: true, state: "valid", size: "Size:M", split: false } }),
+  );
+  assert.equal(mismatch.ok, false);
+  assert.match(mismatch.reasons.join("; "), /size label is Size:L, but its plan is Size:M/);
+
+  // Bound implementer turn is ungated even with a mismatched Size label.
+  const boundTurn = admit(
+    { role: "implementer", issue: 448, phase: "revise", turn: true },
+    ctxOf({ issue: { number: 448, labels: [{ name: "Size:L" }] }, plan: null }),
+  );
+  assert.equal(boundTurn.ok, true, boundTurn.reasons.join("; "));
+
+  // Live REST issue in gatherAdmitContext fetches lastEditedAt/editor via GraphQL.
+  const makeGh = (node) => ({
+    issueItems: () => [{ body: planBody, at: planAt, login: "alice", bot: false }],
+    json: (...args) => {
+      if (args[1] === "graphql") return { data: { node } };
+      return null;
+    },
+  });
+  const baseIss = { number: 448, node_id: "I_448", labels: [{ name: "Size:M" }] };
+  const job = { role: "implementer", issue: 448, phase: "implement" };
+
+  // Trusted-bot edit after plan -> refused.
+  const ctxEdited = gatherAdmitContext(appConfig, dir, {
+    job, now, issue: baseIss, openIssues: new Set(), providerStatus: ok,
+    gh: makeGh({ lastEditedAt: "2026-01-03T00:00:00Z", editor: { __typename: "Bot", login: "apm-bot" } }),
+  });
+  const resEdited = admit(job, ctxEdited);
+  assert.equal(resEdited.ok, false);
+  assert.match(resEdited.reasons.join("; "), /changed after its plan \(the body at 2026-01-03T00:00:00Z\)/);
+
+  // Plan newer than body's last edit with matching Size label -> passes.
+  const ctxFresh = gatherAdmitContext(appConfig, dir, {
+    job, now, issue: baseIss, openIssues: new Set(), providerStatus: ok,
+    gh: makeGh({ lastEditedAt: "2026-01-01T00:00:00Z", editor: { __typename: "User", login: "alice" } }),
+  });
+  const resFresh = admit(job, ctxFresh);
+  assert.equal(resFresh.ok, true, resFresh.reasons.join("; "));
+});

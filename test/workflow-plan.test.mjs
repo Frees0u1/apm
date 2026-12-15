@@ -16,6 +16,7 @@ import { criticalHits, extractPlan, isSplit, pathsOverlap, planBlock, planOption
 import { reportIn } from "../workflow/lib/engine/delivery.mjs";
 import { PLAN, planItem, planned } from "./plan-helper.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
+import { normalizeIssue, snapshotQuery } from "../workflow/lib/engine/snapshot.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -216,4 +217,67 @@ test("plan check: launch() records the issue type on a planner run, also for a j
   assert.equal(built[0].issueType, "Bug", "the launcher sees the type for the prompt");
   const task = await launch(engine, { role: "planner", issue: 8, phase: "plan" }, decision, snap);
   assert.equal(readRun(dir, task.run).issueType ?? null, null);
+});
+
+test("planState + planJobs: size-label mismatch marks plan stale and queues a new planner (#481)", (t) => {
+  const planAt = "2026-01-02T00:00:00Z";
+  const updatedAt = "2026-01-03T00:00:00Z";
+  const mismatched = planned(issue(48, ["PendingPick", "Size:L"], { updated_at: updatedAt }), { at: planAt, plan: { ...PLAN, size: "M" } });
+  const st = planState(mismatched, config);
+  assert.equal(st.ok, false);
+  assert.equal(st.state, "stale");
+  assert.match(st.reason, /Size:L/);
+  assert.match(st.reason, /Size:M/);
+  assert.equal(st.since, updatedAt);
+
+  // Missing Size label or matching Size label stays valid.
+  assert.equal(planState(planned(issue(49, ["PendingPick"]), { at: planAt, plan: { ...PLAN, size: "M" } }), config).ok, true);
+  assert.equal(planState(planned(issue(50, ["PendingPick", "Size:M"]), { at: planAt, plan: { ...PLAN, size: "M" } }), config).ok, true);
+
+  // An earlier planner run (admitted before updated_at) does not cover the size-label change; a newer one does.
+  const { engine, snap } = engineFor(t, [mismatched]);
+  const priorRun = { role: "planner", ref: { issue: 48 }, state: "ended", times: { admitted: "2026-01-02T00:00:00Z" } };
+  const jobs = planJobs(engine, snap, [priorRun]);
+  assert.deepEqual(jobs.map((j) => j.issue), [48]);
+  const coveringRun = { role: "planner", ref: { issue: 48 }, state: "ended", times: { admitted: updatedAt } };
+  assert.deepEqual(planJobs(engine, snap, [coveringRun]), []);
+});
+
+test("planState + snapshot: trusted-bot body edit invalidates non-split plan but not a Size:L split tracker (#481)", () => {
+  const appConfig = { ...config, identity: "app", appSlug: "apm-bot" };
+  const planAt = "2026-01-02T00:00:00Z";
+  const editAt = "2026-01-03T00:00:00Z";
+  assert.match(snapshotQuery(), /editor\{__typename login\}/);
+  const normBot = normalizeIssue({
+    number: 10, title: "T", body: "", labels: { nodes: [] }, author: null, createdAt: "2026-01-01T00:00:00Z", updatedAt: editAt,
+    lastEditedAt: editAt, editor: { __typename: "Bot", login: "apm-bot" }, comments: { totalCount: 0, nodes: [] },
+  });
+  assert.equal(normBot.editor, "apm-bot[bot]");
+  assert.equal(normBot.editorBot, true);
+
+  // Non-split issue edited by trusted bot -> stale.
+  const botEdited = planned(issue(10, ["PendingPick", "Size:M"], { lastEditedAt: editAt, editor: "apm-bot[bot]", editorBot: true }), { at: planAt, plan: { ...PLAN, size: "M" } });
+  const stBot = planState(botEdited, appConfig);
+  assert.equal(stBot.ok, false);
+  assert.equal(stBot.state, "stale");
+  assert.equal(stBot.since, editAt);
+
+  // Non-split issue edited by unknown editor -> stale.
+  const unkEdited = planned(issue(11, ["PendingPick", "Size:M"], { lastEditedAt: editAt, editor: null }), { at: planAt, plan: { ...PLAN, size: "M" } });
+  assert.equal(planState(unkEdited, appConfig).state, "stale");
+
+  // Non-split issue edited by stranger -> still valid.
+  const strangerEdited = planned(issue(12, ["PendingPick", "Size:M"], { lastEditedAt: editAt, editor: "stranger", editorBot: false }), { at: planAt, plan: { ...PLAN, size: "M" } });
+  assert.equal(planState(strangerEdited, appConfig).ok, true);
+
+  // Size:L split tracker edited by trusted bot (e.g. fileChildren/finishTracker) -> stays valid.
+  const splitPlan = {
+    ...PLAN, size: "L",
+    children: [
+      { key: "A", title: "Part A", body: "Goal A", size: "M", dependsOn: [] },
+      { key: "B", title: "Part B", body: "Goal B", size: "S", dependsOn: ["A"] },
+    ],
+  };
+  const trackerEdited = planned(issue(13, ["PendingPick", "Size:L"], { lastEditedAt: editAt, editor: "apm-bot[bot]", editorBot: true }), { at: planAt, plan: splitPlan });
+  assert.equal(planState(trackerEdited, appConfig).ok, true);
 });

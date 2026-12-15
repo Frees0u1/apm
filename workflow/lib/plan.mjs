@@ -152,10 +152,21 @@ export function planState(issue, config) {
   if (!plan) return { ok: false, state: "invalid", reason: `the plan of #${issue.number} is invalid: ${errors.join("; ")}`, since: item.at };
   const opts = { maintainers: config.maintainers || [], agents: providerNames(config) };
   const said = items.filter((i) => i.at > item.at && isSignalItem(i, opts) && (i.body || "").trim()).map((i) => i.at);
-  const edited = issue.lastEditedAt && issue.lastEditedAt > item.at && (!issue.editor || isMaintainer(issue.editor, opts.maintainers)) ? [issue.lastEditedAt] : [];
+  const split = isSplit(plan, config);
+  const bodyEdited = Boolean(
+    issue.lastEditedAt && issue.lastEditedAt > item.at &&
+    (!issue.editor || isMaintainer(issue.editor, opts.maintainers) || (!split && isTrustedActor(issue.editor, Boolean(issue.editorBot), config))),
+  );
+  const edited = bodyEdited ? [issue.lastEditedAt] : [];
   const newer = [...said, ...edited].sort().at(-1);
-  if (newer) return { ok: false, state: "stale", reason: `the maintainer changed #${issue.number} after its plan (${edited.includes(newer) ? "the body" : "a comment"} at ${newer})`, since: newer };
-  return { ok: true, state: "valid", plan, at: item.at, size: sizeLabel(plan.size, sizesOf(config)) };
+  if (newer) return { ok: false, state: "stale", reason: `the issue #${issue.number} changed after its plan (${edited.includes(newer) ? "the body" : "a comment"} at ${newer})`, since: newer };
+  const plannedSize = sizeLabel(plan.size, sizesOf(config));
+  const labeledSize = issueSize(issue, config);
+  if (labeledSize && labeledSize !== plannedSize) {
+    const since = issue.updated_at && issue.updated_at > item.at ? issue.updated_at : item.at;
+    return { ok: false, state: "stale", reason: `#${issue.number} size label is ${labeledSize}, but its plan is ${plannedSize}`, since };
+  }
+  return { ok: true, state: "valid", plan, at: item.at, size: plannedSize };
 }
 
 // The plan block as the planner writes it, for the skill and tests.

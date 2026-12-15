@@ -25,7 +25,7 @@ import { lostRunsFromLedger } from "../workflow/lib/config/migrate.mjs";
 import { quotaRejection } from "../workflow/lib/engine/recovery.mjs";
 import * as implementers from "../workflow/lib/engine/implementers.mjs";
 import { readStalls, recordStall } from "../workflow/lib/engine/stalls.mjs";
-import { planItem } from "./plan-helper.mjs";
+import { PLAN, planItem } from "./plan-helper.mjs";
 import { acquireLease, conflictEvents, engineStale, enqueueJobs, GONE_GRACE_MS, LEASE_MS, readHealth, readQueue, reask, reportMatches, tick, brokerPass } from "../workflow/lib/engine/tick.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
@@ -33,7 +33,10 @@ const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.y
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
 const config = { ...base, dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, maxImplementers: 1 } };
 const report = (r) => "Done.\n\n```apm-report\n" + JSON.stringify({ v: 1, needs: null, summary: "ok", ...r }) + "\n```\n";
-const issue = (number, labels) => ({ number, title: `Issue ${number}`, body: "", labels: labels.map((name) => ({ name })), items: [planItem()], complete: true });
+const issue = (number, labels) => {
+  const sz = labels.find((l) => /^Size:[SM]$/.test(l))?.split(":")[1];
+  return { number, title: `Issue ${number}`, body: "", labels: labels.map((name) => ({ name })), items: [planItem(sz ? { plan: { ...PLAN, size: sz } } : {})], complete: true };
+};
 
 // An open PR with no labels (no PendingReview rule applies): the target a queued job names.
 const bare = (number, issueNo) => ({ number, title: `PR ${number}`, isDraft: false, author: { login: "bot" }, headRefName: `agent/issue-${issueNo}`, baseRefName: "main", isCrossRepository: false, headRefOid: "f".repeat(40), labels: [], comments: [], reviewItems: [], complete: true });
