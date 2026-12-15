@@ -1,7 +1,8 @@
 // The engine's state interface (workflow/lib/engine/state/): one accessor per record kind, two backends with the same
 // semantics. `filesState(dir, { store })` runs over today's layout, `memoryState({ store })` serves tests.
 import { filesState } from "./files.mjs";
-export { filesState };
+import { assertStateVersion, INCOMPATIBLE_STATE_VERSION, STATE_VERSION } from "./version.mjs";
+export { filesState, assertStateVersion, INCOMPATIBLE_STATE_VERSION, STATE_VERSION };
 export { memoryState } from "./memory.mjs";
 
 // The bridge for callers that still hold the state directory: a state object passes through, a directory opens the files
@@ -10,14 +11,24 @@ export { memoryState } from "./memory.mjs";
 // engine's store and clock) a new state is built and replaces the cached one.
 const byDir = new Map();
 export function stateOf(dirOrState, opts = null) {
-  if (typeof dirOrState !== "string") return dirOrState;
+  if (typeof dirOrState !== "string") {
+    dirOrState?.checkVersion?.();
+    return dirOrState;
+  }
+  assertStateVersion(dirOrState, { maxVersion: opts?.maxVersion ?? STATE_VERSION });
+  if (opts?.maxVersion != null && opts.maxVersion !== STATE_VERSION) return filesState(dirOrState, opts);
   let state = opts ? null : byDir.get(dirOrState);
   if (!state) byDir.set(dirOrState, (state = filesState(dirOrState, opts ?? {})));
   return state;
 }
 
 // The state of an engine object: its own `state`, or (an engine built by hand without one) the files backend on its dir.
-export const engineState = (engine) => engine.state ?? stateOf(engine.dir);
+export const engineState = (engine) => {
+  if (typeof engine.dir === "string") assertStateVersion(engine.dir, { maxVersion: engine.maxStateVersion ?? STATE_VERSION });
+  const state = engine.state ?? stateOf(engine.dir);
+  state?.checkVersion?.();
+  return state;
+};
 
 // The tick's daily prune: drops what is older than state.keepDays (default 30), at most once per UTC day (the day is kept in
 // the retention document). A failure throws before the day is recorded, so the next tick retries it. Returns what was

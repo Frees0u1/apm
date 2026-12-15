@@ -52,7 +52,7 @@ import { holdReleaseStep, waitPatch, stallRecheck, stallReplies, waitStep } from
 import { isSplit, planState } from "../plan.mjs";
 import { briefOverseer, brokerOverseer, findOverseer } from "./overseer.mjs";
 import { updateWatch } from "./watch.mjs";
-import { upgradeState } from "./upgrade.mjs";
+import { INCOMPATIBLE_STATE_VERSION, STATE_VERSION, upgradeState } from "./upgrade.mjs";
 import { dropStep } from "./drop.mjs";
 import { askStep, authorizedMaintainer, settleAsks } from "./asks.mjs";
 import { workStep } from "./work.mjs";
@@ -1033,17 +1033,16 @@ async function tickOnce(engine) {
   const started = engine.now();
   const errors = [];
   const step = async (name, fn, fallback) => {
-    try {
-      return await fn();
-    } catch (e) {
+    try { return await fn(); } catch (e) {
+      if (e?.code === INCOMPATIBLE_STATE_VERSION) throw e;
       errors.push({ step: name, error: String(e?.message || e).split("\n")[0] });
       return fallback;
     }
   };
   const result = { at: new Date(started).toISOString(), hints: (engine.hints || []).length };
   if (activeDispatchPause(engine.store)?.hard) return hardOffTick(engine, { result, started, errors, step, readSnapshot, recordMergeQueue, readHealth, defaultInterval: DEFAULT_INTERVAL_SECONDS, hostname: os.hostname() });
-  // Every tick folds an event log of the pre-day layout into day files; the first v3 tick upgrades the state directory once (docs/architecture-v3 section 18).
-  if (!engine.dryRun) { await step("migrate-events", () => engineState(engine).events.migrate(), 0); await step("retention", () => retention(engine, started), null); result.upgraded = await step("upgrade", () => upgradeState(engine.dir, { now: started }), null); }
+  // Every tick folds an event log of the pre-day layout into day files; the first tick on an older state upgrades it once (docs/architecture-v3 section 18).
+  if (!engine.dryRun) { await step("migrate-events", () => engineState(engine).events.migrate(), 0); await step("retention", () => retention(engine, started), null); result.upgraded = await step("upgrade", () => upgradeState(engineState(engine), { now: started, maxVersion: engine.maxStateVersion ?? STATE_VERSION }), null); }
   // Grants past their `until` go like expired runtime entries; so do the detached checkouts of runs that are over (and any no run names, left by a crash).
   await step("prune", async () => [...(engine.store?.pruneGrants?.() ?? []), ...(engine.dryRun || !engine.config?.root ? [] : await pruneCheckouts(engine))], []);
   // 0. Permission requests first: a slow or failing GitHub call never holds a tool call.
