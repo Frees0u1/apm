@@ -1,7 +1,9 @@
 // The merge queue record (merge-queue.json, spec: workflow/spec/merge.md): where each open PR stands and why it has not
 // merged. Split from merge.mjs, which holds the merge itself; this module reads from it and is never imported by it.
 import { isMaintainer } from "../protocol.mjs";
-import { verifiedFor } from "../verdict.mjs";
+import { verifiedFor, verdictInfoFor } from "../verdict.mjs";
+import { verifierMismatchStallKey } from "./delivery.mjs";
+import { readStalls } from "./stalls.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { readBinding } from "./implementers.mjs";
 import { duplicateOf, prLink } from "./link.mjs";
@@ -32,6 +34,7 @@ export const HOLDS = {
   "no-verdict": { clears: "the verifier is started and reports on this head", needsYou: false },
   "later-words": { clears: "the implementer answers the maintainer's words", needsYou: false },
   "verifier-fail": { clears: "the implementer pushes a fix", needsYou: false },
+  "verifier-mismatch": { clears: "the verifier mismatch stall is resolved and the current head is verified", needsYou: true },
   "verifier-needs-user": { clears: "the maintainer answers the verifier", needsYou: true },
   "checks-red": { clears: "the implementer fixes the checks", needsYou: false },
   "checks-pending": { clears: "the checks finish", needsYou: false },
@@ -94,6 +97,8 @@ function unapprovedHold(engine, pr, { gate, items, now }) {
   if (verdict === "fail") return { code: "verifier-fail", why: `the verifier failed head ${short(pr.headRefOid)}` };
   const verifier = verdict ? null : runningVerifier(engine, pr);
   if (verifier) return { code: "verifier-running", why: `the verifier is still checking head ${short(pr.headRefOid)}` };
+  const mismatch = !verdict && engine.state ? readStalls(engine.state).find((s) => s.key === verifierMismatchStallKey(pr.number)) : null;
+  if (mismatch) return { code: "verifier-mismatch", why: mismatch.reason };
   const conflict = conflictHold(engine, pr, gate.code);
   if (conflict) return conflict;
   const ci = ciState(pr);
@@ -207,9 +212,12 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
       else if (pause) [stage, code, why] = ["held", "paused", pause];
       else [stage, why] = ["next", "ready: merges when its turn comes"];
     }
+    const prItems = items.get(pr.number) ?? pr.comments ?? [];
+    const vInfo = verdictInfoFor(prItems, pr.headRefOid, config);
     const info = code ? HOLDS[code] : null;
     const entry = {
       pr: pr.number, issue: n, title: pr.title ?? null, head: pr.headRefOid ?? null, approvedHead, approvedBy: approval?.by ?? null,
+      verdictAt: vInfo?.at ?? null, verdictRun: vInfo?.run ?? null,
       outside, linkedBy, linkedIssue: linkedBy ? link.issue : null, duplicateOf: dups.get(pr.number) ?? [],
       decision: (["verifier-needs-user", "refused"].includes(code) ? openDecisions(engineState(engine)).find((d) => d.kind === "ask" && d.target === `pr-${pr.number}`)?.id : null) ?? null,
       stage, why, clears: info?.clears ?? null, needsYou: Boolean(info?.needsYou || (code === "refused" && !n)), step, attempts, until, ...(stage === "unknown" ? { partial: true } : {}),

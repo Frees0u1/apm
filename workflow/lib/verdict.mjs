@@ -20,19 +20,27 @@ export function verdictFor(items, head, config, since = null) {
   return last === "pass" || last === "fail" ? last : null;
 }
 
-// The status of the newest trusted verifier report that completed a verification of `head`: "pass", "fail",
-// "needs-user" (a needs-user without a head counts for any head), or null when none did. The engine's PendingReview
-// rule uses it: a PR whose head has one needs no new verifier, even when the verdict is a question for the maintainer.
-export function verifiedFor(items, head, config, since = null) {
+// The status, timestamp and run id of the newest trusted verifier report that completed a verification of `head`:
+// { status, at, run } or null when none did.
+export function verdictInfoFor(items, head, config, since = null) {
   if (!head) return null;
   let last = null;
   for (const i of [...items].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))) {
     if ((since && i.at <= since) || !trustedReport(i, config)) continue;
     const { report } = extractReport(i.body);
     if (report?.role !== "verifier" || !COMPLETED.includes(report.status)) continue;
-    if (report.head === head || (report.status === "needs-user" && !report.head)) last = report.status;
+    if (report.head === head || (report.status === "needs-user" && !report.head)) {
+      last = { status: report.status, at: i.at ?? null, run: report.run ?? null };
+    }
   }
   return last;
+}
+
+// The status of the newest trusted verifier report that completed a verification of `head`: "pass", "fail",
+// "needs-user" (a needs-user without a head counts for any head), or null when none did. The engine's PendingReview
+// rule uses it: a PR whose head has one needs no new verifier, even when the verdict is a question for the maintainer.
+export function verifiedFor(items, head, config, since = null) {
+  return verdictInfoFor(items, head, config, since)?.status ?? null;
 }
 
 // The label PR `pr` should carry and the labels to remove, given its labels and verdict. Only labels the repository

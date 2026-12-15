@@ -705,3 +705,112 @@ test("dependencies: GitHub's native blocked-by comes first, the body's Depends o
   const catalog = [{ name: "Priority:P1", group: "priority" }];
   assert.equal(pickIssue([{ number: 9, body: "", labels: [], blockedBy: [8] }, { number: 10, body: "", labels: [] }], new Set([8]), P, catalog).number, 10);
 });
+
+test("verifier head reconciliation (#710): pre-start live check, mismatch suppression, bounded retry, and persistent stall", async (t) => {
+  const { checkVerifierStartHead, heldRun, pendingReviewJobs, reconcileVerifierHead, verifierMismatchStallKey } = await import("../workflow/lib/engine/delivery.mjs");
+  const { readStalls } = await import("../workflow/lib/engine/stalls.mjs");
+  const { readEvents } = await import("../workflow/lib/engine/store.mjs");
+  const { fill, publish, route } = await import("../workflow/lib/engine/tick.mjs");
+  const { openStallDecisions } = await import("../workflow/lib/engine/stalled.mjs");
+  const { panelState } = await import("../workflow/lib/engine/panel.mjs");
+  const OLD = "1".repeat(40);
+  const NEW = "2".repeat(40);
+
+  // AC-1: pre-start check in heldRun and fill/checkVerifierStartHead when live PR head differs from lagging snapshot.
+  {
+    let refreshed = 0;
+    const gh = fakeGh({ prs: { 30: { state: "OPEN", isDraft: false, headRefOid: NEW, labels: names(["PendingReview"]) } } });
+    const h = setup(t, { prs: [openPr(["PendingReview"], { headRefOid: OLD })], gh });
+    h.engine.gh = gh;
+    h.engine.github = {
+      refresh: () => {
+        refreshed += 1;
+        return { ...h.snapshot, prs: [openPr(["PendingReview"], { headRefOid: NEW, statusCheckRollup: [{ conclusion: "FAILURE", status: "COMPLETED" }] })] };
+      },
+    };
+    const r = runs.createRun(h.dir, runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "verifier", run: "v-wait" }, h.engine.now()), h.engine.now());
+    runs.transition(h.dir, r.run, "starting", { targetHead: OLD }, h.engine.now());
+    const held = heldRun(h.engine, h.snapshot, runs.readRun(h.dir, r.run), h.engine.now());
+    assert.equal(held?.stale, true, "heldRun cancels verifier waiting on stale targetHead when live head moved");
+    assert.equal(runs.readRun(h.dir, r.run).state, "cancelled");
+
+    const checked = await checkVerifierStartHead(h.engine, { role: "verifier", pr: 30 }, h.snapshot.prs[0], h.snapshot);
+    assert.equal(refreshed, 1, "checkVerifierStartHead refreshes lagging snapshot");
+    assert.equal(checked.pr.headRefOid, NEW);
+    assert.equal(checked.defer, null);
+
+    // fill() refreshes the snapshot and re-evaluates startHold on the live head (which is red -> dropped, not started).
+    const filled = await fill(h.engine, [{ role: "verifier", issue: 12, pr: 30, cause: "test" }], h.snapshot);
+    assert.equal(filled.started.length, 0, "verifier is not started against stale snapshot");
+    assert.equal(filled.dropped.length, 1, "startHold re-evaluated on refreshed live head drops red head");
+  }
+
+  // AC-2 & AC-3: publisher suppresses actionable pass on lagging-snapshot push and push-during-verification,
+  // preserves audit SHAs, schedules at most one re-verification, and stalls on persistent mismatch.
+  {
+    const gh = fakeGh({ prs: { 30: { state: "OPEN", isDraft: false, headRefOid: NEW, labels: names(["PendingReview", "Verdict:Pass"]) } } });
+    const h = setup(t, { prs: [openPr(["PendingReview"], { headRefOid: OLD })], publisher: true, gh });
+    h.engine.gh = gh;
+    const r1 = await verifierRun(h, "v-lag");
+    runs.updateRun(h.dir, r1.run, { targetHead: OLD }, h.engine.now());
+    const rep1 = { v: 1, run: "v-lag", role: "verifier", issue: 12, pr: 30, status: "pass", next: "maintainer", needs: null, head: NEW, summary: "looks good" };
+    runs.transition(h.dir, r1.run, "ended", {}, h.engine.now());
+    runs.transition(h.dir, r1.run, "reported", { result: rep1, delivery: { text: `ok\n\`\`\`apm-report\n${JSON.stringify(rep1)}\n\`\`\`` } }, h.engine.now());
+    await publish(h.engine, runs.listRuns(h.dir));
+    const after1 = runs.readRun(h.dir, r1.run);
+    assert.equal(after1.targetHead, OLD, "targetHead preserved unmodified for audit");
+    assert.equal(after1.result.head, NEW, "result.head preserved unmodified for audit");
+    assert.equal(after1.reconciliation?.status, "mismatch");
+    assert.equal(after1.reconciliation?.reason, "stale-target-head");
+    assert.equal(after1.delivery?.published?.comment, "suppressed-mismatch", "no actionable apm:report pass comment posted");
+    assert.equal(after1.delivery?.published?.archived, true, "verifier agent still archived");
+    assert.ok(!gh.prs[30].labels.some((l) => l.name === "Verdict:Pass"), "stale Verdict:Pass cleared");
+    assert.equal(readEvents(h.dir, { kind: "verifier.head_mismatch" }).length, 1);
+
+    // Push during verification: targetHead === reportedHead (OLD), liveHead === NEW.
+    const rec2 = reconcileVerifierHead({ targetHead: OLD, result: { head: OLD } }, { liveHead: NEW, now: h.engine.now() });
+    assert.equal(rec2.status, "mismatch");
+    assert.equal(rec2.reason, "head-moved-during-verification");
+
+    // First mismatch routes to at most one eligible re-verification, emitting no ready-for-approval pass signal.
+    const rt1 = route(h.engine, runs.listRuns(h.dir), h.snapshot);
+    assert.equal(rt1.signals.some((s) => s.key === "run:v-lag:pass"), false, "no pass signal on mismatch");
+    assert.equal(rt1.refreshSnapshot, true);
+    assert.deepEqual(rt1.jobs, [{ role: "verifier", issue: 12, pr: 30, cause: `reconcile:v-lag:${NEW}` }]);
+
+    // Mismatched run does not count as completed verification in pendingReviewJobs.
+    const prNew = openPr(["PendingReview"], { headRefOid: NEW });
+    assert.equal(pendingReviewJobs(h.engine, { ...h.snapshot, prs: [prNew] }, runs.listRuns(h.dir), []).length, 1);
+
+    // Second/persistent mismatch on the same head schedules no further automatic run and records an explicit stall.
+    const r2 = await verifierRun(h, "v-lag-2");
+    runs.updateRun(h.dir, r2.run, { targetHead: OLD, startedBy: { kind: "engine", cause: `reconcile:v-lag:${NEW}` } }, h.engine.now());
+    const rep2 = { v: 1, run: "v-lag-2", role: "verifier", issue: 12, pr: 30, status: "pass", next: "maintainer", needs: null, head: NEW, summary: "still mismatched" };
+    runs.transition(h.dir, r2.run, "ended", {}, h.engine.now());
+    runs.transition(h.dir, r2.run, "reported", { result: rep2, delivery: { text: `ok\n\`\`\`apm-report\n${JSON.stringify(rep2)}\n\`\`\`` } }, h.engine.now());
+    await publish(h.engine, runs.listRuns(h.dir));
+    const rt2 = route(h.engine, runs.listRuns(h.dir), { ...h.snapshot, prs: [prNew] });
+    assert.equal(rt2.jobs.length, 0, "persistent mismatch schedules no further automatic run");
+    assert.equal(readStalls(h.engine.state).some((s) => s.key === verifierMismatchStallKey(30)), true, "explicit mismatch stall recorded");
+    assert.equal(pendingReviewJobs(h.engine, { ...h.snapshot, prs: [prNew] }, runs.listRuns(h.dir), []).length, 0, "pendingReviewJobs skips PR with open mismatch stall");
+    const decisions = openStallDecisions(h.engine, { ...h.snapshot, prs: [prNew] });
+    assert.equal(decisions.length, 1, "mismatch stall surfaces via openStallDecisions");
+    const panel = panelState({ config, dir: h.dir, now: h.engine.now() });
+    assert.ok(panel.runs.some((x) => x.run === "v-lag-2" && x.reconciliation?.status === "mismatch"), "panel exposes reconciliation status");
+  }
+
+  // Rate-limit guard: reconcile() forwards rateLimited to heldRun so livePrHead is not called during backoff.
+  {
+    const { reconcile } = await import("../workflow/lib/engine/tick.mjs");
+    let ghCalls = 0;
+    const gh = fakeGh({ prs: { 30: { state: "OPEN", isDraft: false, headRefOid: NEW, labels: names(["PendingReview"]) } } });
+    const origJson = gh.json.bind(gh);
+    gh.json = (...a) => { ghCalls += 1; return origJson(...a); };
+    const h = setup(t, { prs: [openPr(["PendingReview"], { headRefOid: OLD })], gh });
+    h.engine.gh = gh;
+    const r = runs.createRun(h.dir, runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "verifier", run: "v-rl", backend: { kind: "memory" } }, h.engine.now()), h.engine.now());
+    runs.transition(h.dir, r.run, "starting", { targetHead: OLD, startIntent: { job: { role: "verifier", issue: 12, pr: 30 }, decision: { provider: "memory" } } }, h.engine.now());
+    await reconcile(h.engine, runs.listRuns(h.dir), h.snapshot, { rateLimited: true });
+    assert.equal(ghCalls, 0, "reconcile skips livePrHead when rateLimited is true");
+  }
+});

@@ -28,7 +28,9 @@ import { extractReport, replaceBlock, reportComment, stripReportLinks, trustedRe
 import { repoSlug } from "../state.mjs";
 import { STATES } from "../protocol.mjs";
 import { syncVerdict } from "../verdict.mjs";
-import { removeOutbox } from "./delivery.mjs";
+import { engineState } from "./state/index.mjs";
+import { transition, updateRun } from "./runs.mjs";
+import { livePrHead, reconcileVerifierHead, recordPublishReconciliation, removeOutbox } from "./delivery.mjs";
 import { issueSize, isSplit, PLAN_FENCE, sizeLabel, sizesOf, extractPlan, planOptions, withPlanMarker } from "../plan.mjs";
 
 // The states that approve an issue as work: a split's children are filed in the parent's.
@@ -167,61 +169,82 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
     const out = { published: true, target, comment: null, verdict: null, archived: false };
     if (target) {
       const g = await ghOf();
-      const posted = g.issueItems(target).find((i) => trustedReport(i, config) && extractReport(i.body, { lenient: true }).report?.run === run.run);
-      // The link a stalled card points at: the comment already there, or the one just posted.
-      out.commentUrl = posted ? posted.url ?? null : commentUrl(g.comment(target, body));
-      out.comment = posted ? "already posted" : "posted";
-      const issue = run.ref?.issue ?? report.issue;
-      if (planned && issue) {
-        try {
-          const i = g.json("api", `repos/{owner}/{repo}/issues/${issue}`);
-          const label = sizeLabel(planned.plan.size, sizesOf(config));
-          if (i?.state === "open" && label && (config.labels || []).some((l) => l.group === "size") && !issueSize(i, config)) {
-            g.setState(issue, sizesOf(config), label);
-            out.size = label;
-          }
-          // A paused issue stays Blocked until `work resume` (work.mjs).
-          if (i?.state === "open" && (i.labels || []).some((l) => (l.name ?? l) === "Blocked") && !pausedWork(store).some((p) => p.issue === issue)) {
-            g.setState(issue, STATES, "PendingPick"); // lifecycle: planner-unblock
-            out.state = "PendingPick";
-          }
-          if (i?.state === "open" && isSplit(planned.plan, config)) {
-            const state = out.state ?? APPROVED.find((s) => labelsOf(i).includes(s)) ?? "Triage";
-            out.children = fileChildren(g, config, i, issue, planned.plan.children, state);
-          }
-        } catch (e) {
-          out.stateError = String(e?.stderr || e?.message || e).trim().split("\n")[0];
-        }
-      }
-      if (BLOCKS.includes(report.status) && ["implementer", "planner"].includes(run.role) && issue) {
-        try {
-          const i = g.json("api", `repos/{owner}/{repo}/issues/${issue}`);
-          if (i?.state === "open" && !(i.labels || []).some((l) => (l.name ?? l) === "Blocked")) {
-            // The state it had before: answering the report's ask card restores it (asks.mjs).
-            out.priorState = STATES.find((s) => labelsOf(i).includes(s)) ?? null;
-            out.engineBlocked = true;
-            g.setState(issue, STATES, "Blocked"); // lifecycle: report-block
-            out.state = "Blocked";
-            // Mark the Blocked period the engine opened, so the audit's quota restore can tell it from a
-            // maintainer's block and does not treat its own marker as a reason to keep the label.
-            try {
-              g.comment(issue, blockedCommentBody(config.board?.blockedTemplate, report));
-              out.blockedComment = "posted";
-            } catch (e) {
-              out.blockedCommentError = String(e?.stderr || e?.message || e).trim().split("\n")[0];
-            }
-          }
-        } catch (e) {
-          out.stateError = String(e?.stderr || e?.message || e).trim().split("\n")[0];
-        }
-      }
       const pr = run.ref?.pr ?? report.pr;
-      if (run.role === "verifier" && pr) {
-        try {
-          const v = syncVerdict(g, config, pr);
-          out.verdict = v ? v.label : null;
-        } catch (e) {
-          out.verdictError = String(e?.stderr || e?.message || e).trim().split("\n")[0];
+      let suppressed = false;
+      if (run.role === "verifier" && report.status === "pass" && pr) {
+        const live = livePrHead(g, pr);
+        const rec = reconcileVerifierHead(run, {
+          liveHead: live.ok ? live.head : null,
+          liveError: !live.ok && !live.missing ? live.error : null,
+        });
+        out.reconciliation = rec;
+        if (rec.status === "mismatch") {
+          suppressed = true;
+          out.comment = "suppressed-mismatch";
+          try {
+            const v = syncVerdict(g, config, pr);
+            out.verdict = v ? v.label : null;
+          } catch (e) {
+            out.verdictError = String(e?.stderr || e?.message || e).trim().split("\n")[0];
+          }
+        }
+      }
+      if (!suppressed) {
+        const posted = g.issueItems(target).find((i) => trustedReport(i, config) && extractReport(i.body, { lenient: true }).report?.run === run.run);
+        // The link a stalled card points at: the comment already there, or the one just posted.
+        out.commentUrl = posted ? posted.url ?? null : commentUrl(g.comment(target, body));
+        out.comment = posted ? "already posted" : "posted";
+        const issue = run.ref?.issue ?? report.issue;
+        if (planned && issue) {
+          try {
+            const i = g.json("api", `repos/{owner}/{repo}/issues/${issue}`);
+            const label = sizeLabel(planned.plan.size, sizesOf(config));
+            if (i?.state === "open" && label && (config.labels || []).some((l) => l.group === "size") && !issueSize(i, config)) {
+              g.setState(issue, sizesOf(config), label);
+              out.size = label;
+            }
+            // A paused issue stays Blocked until `work resume` (work.mjs).
+            if (i?.state === "open" && (i.labels || []).some((l) => (l.name ?? l) === "Blocked") && !pausedWork(store).some((p) => p.issue === issue)) {
+              g.setState(issue, STATES, "PendingPick"); // lifecycle: planner-unblock
+              out.state = "PendingPick";
+            }
+            if (i?.state === "open" && isSplit(planned.plan, config)) {
+              const state = out.state ?? APPROVED.find((s) => labelsOf(i).includes(s)) ?? "Triage";
+              out.children = fileChildren(g, config, i, issue, planned.plan.children, state);
+            }
+          } catch (e) {
+            out.stateError = String(e?.stderr || e?.message || e).trim().split("\n")[0];
+          }
+        }
+        if (BLOCKS.includes(report.status) && ["implementer", "planner"].includes(run.role) && issue) {
+          try {
+            const i = g.json("api", `repos/{owner}/{repo}/issues/${issue}`);
+            if (i?.state === "open" && !(i.labels || []).some((l) => (l.name ?? l) === "Blocked")) {
+              // The state it had before: answering the report's ask card restores it (asks.mjs).
+              out.priorState = STATES.find((s) => labelsOf(i).includes(s)) ?? null;
+              out.engineBlocked = true;
+              g.setState(issue, STATES, "Blocked"); // lifecycle: report-block
+              out.state = "Blocked";
+              // Mark the Blocked period the engine opened, so the audit's quota restore can tell it from a
+              // maintainer's block and does not treat its own marker as a reason to keep the label.
+              try {
+                g.comment(issue, blockedCommentBody(config.board?.blockedTemplate, report));
+                out.blockedComment = "posted";
+              } catch (e) {
+                out.blockedCommentError = String(e?.stderr || e?.message || e).trim().split("\n")[0];
+              }
+            }
+          } catch (e) {
+            out.stateError = String(e?.stderr || e?.message || e).trim().split("\n")[0];
+          }
+        }
+        if (run.role === "verifier" && pr) {
+          try {
+            const v = syncVerdict(g, config, pr);
+            out.verdict = v ? v.label : null;
+          } catch (e) {
+            out.verdictError = String(e?.stderr || e?.message || e).trim().split("\n")[0];
+          }
         }
       }
     }
@@ -239,4 +262,28 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
     }
     return out;
   };
+}
+
+// Publish: each reported run through engine.publisher. Without a publisher, a report stays `reported` and is still
+// routed. From the PUBLISH_SIGNAL_AFTER-th failure in a row the tick queues a `run` signal.
+export const PUBLISH_SIGNAL_AFTER = 3;
+export async function publish(engine, runs) {
+  if (!engine.publisher) return [];
+  const now = engine.now();
+  const out = [];
+  for (const r of runs.filter((x) => x.state === "reported")) {
+    try {
+      const res = await engine.publisher(r);
+      if (res?.published) {
+        transition(engineState(engine), r.run, "published", { delivery: { ...(r.delivery || {}), published: res, publishError: null, publishFailures: 0 }, ...recordPublishReconciliation(engine, r, res, now), ...(res.archived ? { archived: new Date(now).toISOString() } : {}) }, now);
+        out.push({ run: r.run, to: "published", target: res.target ?? null });
+      }
+    } catch (e) {
+      const error = String(e?.message || e).split("\n")[0];
+      const failures = (r.delivery?.publishFailures ?? 0) + 1;
+      updateRun(engineState(engine), r.run, { delivery: { ...(r.delivery || {}), publishError: error, publishFailures: failures } }, now);
+      out.push({ run: r.run, error, failures, ref: r.ref, role: r.role });
+    }
+  }
+  return out;
 }
