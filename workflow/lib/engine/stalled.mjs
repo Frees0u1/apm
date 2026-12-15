@@ -67,8 +67,13 @@ export function openStallDecisions(engine, snap = null, now = engine.now()) {
   const dir = engine.dir;
   const { state } = engine;
   for (const s of readStalls(state)) {
-    const closed = snap && s.kind !== "implementer" && (s.pr ? !snap.prs.some((p) => p.number === s.pr) : s.issue ? !snap.issues.some((i) => i.number === s.issue) : false);
-    if (closed) clearStall(state, s.key, now, "the work closed");
+    const closed = snap && (s.kind === "implementer"
+      ? Boolean(s.issue) && !snap.issues.some((i) => i.number === s.issue) && (!s.pr || !snap.prs.some((p) => p.number === s.pr))
+      : (s.pr ? !snap.prs.some((p) => p.number === s.pr) : s.issue ? !snap.issues.some((i) => i.number === s.issue) : false));
+    if (closed) {
+      if (s.kind === "implementer" && s.issue && readBinding(state, s.issue)?.stall) unstallBinding(state, s.issue, "engine", now, { keepCounts: true });
+      clearStall(state, s.key, now, "the work closed");
+    }
   }
   const stalls = readStalls(state);
   const live = new Set(stalls.map(stallDecisionKey));

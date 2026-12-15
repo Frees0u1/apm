@@ -41,6 +41,21 @@ export async function readIssue(engine, n) {
   }
 }
 
+// PR `n`'s state from GitHub: { open, merged, head } or null (no number, no gh client, a failed read, or another repo/PR).
+export async function readPr(engine, n) {
+  if (!n || typeof engine.gh?.json !== "function") return null;
+  try {
+    const got = await engine.gh.json("api", `repos/{owner}/{repo}/pulls/${n}`);
+    if (got?.number !== n) return null;
+    const repo = got.base?.repo?.full_name ?? (got.url ? String(got.url).split("/repos/").at(-1)?.split("/pulls/")[0] : null);
+    if (repo && engine.repo && repo.toLowerCase() !== engine.repo.toLowerCase()) return null;
+    if (got.state !== "open" && got.state !== "closed") return null;
+    return { open: got.state === "open", merged: Boolean(got.merged_at), head: got.head?.sha ?? null };
+  } catch {
+    return null;
+  }
+}
+
 // The issue worktrees of the repository (never the primary checkout): [{ path, branch, issue, prunable }], found by the
 // branch name `<branchPrefix><n>` or the legacy `agent-issue-<n>`. `prunable`: git lists it as such, or its folder is gone.
 export function issueWorktrees(git, root, prefix) {

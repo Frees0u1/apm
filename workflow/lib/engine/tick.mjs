@@ -40,7 +40,8 @@ import { collect, excludeOutbox, heldRun, pendingReviewJobs, startHold, stopRedV
 import { answeredDecisions } from "./decisions.mjs";
 import { mergeStep, retireBinding, trackerSweep } from "./merge.mjs";
 import { recordMergeQueue } from "./merge-queue.mjs";
-import { cleanClosedIssues, readIssue } from "./cleanup.mjs";
+import { cleanClosedIssues } from "./cleanup.mjs";
+import { closedSyncMainRuns, discardClosedSyncMainTurn, reconcileClosedSyncMainStalls, targetClosed } from "./post-merge.mjs";
 import { answeredAt, planJobs, readySkipped, readySplit, sizeFromPlans } from "./planning.mjs";
 import { jobKey, reviewStep } from "./reviews.mjs";
 import { applyDecision, openStallDecisions } from "./stalled.mjs";
@@ -267,13 +268,6 @@ export function activeDispatchPause(store) {
   }
 }
 
-// Whether GitHub itself says issue or PR `n` is closed, read once for a target the snapshot shows gone: true (closed,
-// stop now), false (open: the snapshot lagged), null (no number, no gh client or the read failed: keep the grace).
-async function targetClosed(engine, n) {
-  const got = await readIssue(engine, n);
-  return got ? got.state === "closed" : null;
-}
-
 // A live run whose work closed under it (its PR merged or closed, its issue closed) is stopped: it can no longer
 // deliver anything, and a verifier on a merged PR or an implementer on a closed issue only spends quota or holds its
 // slot/worktree. The snapshot must show it gone for GONE_GRACE_MS (`goneAt` on the run), so a snapshot that lags
@@ -397,7 +391,7 @@ function retryOrStall(engine, r, what, _jobs, now) {
 // records the handover head; a lost or failed turn goes back to the inbox (the recovery order sends it again, on the same
 // model, without asking); no report after the re-asks, or a failed report, stalls the binding. A reviewer is retried by
 // reviews.mjs. An orphan (Working on GitHub with no run) is never retried by itself: it stalls.
-export function route(engine, runs) {
+export function route(engine, runs, { closedRuns = null } = {}) {
   const now = engine.now();
   const jobs = [];
   const sigs = [];
@@ -437,12 +431,11 @@ export function route(engine, runs) {
           text: `The verifier failed head ${res.head ? res.head.slice(0, 12) : "(unknown)"}: ${res.summary}. Fix every blocking item and nit in its report on the PR.`,
         });
       } else if (rt.next === "retry" && bound) {
-        stallBinding(engine.state, bound, `the implementer reported failed (run ${r.run}): ${res.summary || "no summary"}`, now, { run: r.run });
-        next = "stall";
+        next = closedRuns?.has(r.run) ? "none" : (stallBinding(engine.state, bound, `the implementer reported failed (run ${r.run}): ${res.summary || "no summary"}`, now, { run: r.run }), "stall");
       } else if (rt.next === "retry" && r.role !== "reviewer") {
         next = res.subscribe ? "wait" : retryOrStall(engine, r, `reported failed: ${res.summary || "no summary"}`, jobs, now);
       }
-      const done = { routed: { at: new Date(now).toISOString(), next }, ...waitPatch(r, res, now) };
+      const done = { routed: { at: new Date(now).toISOString(), next }, ...(closedRuns?.has(r.run) ? { note: `settled without stalling: ${closedRuns.get(r.run)}` } : {}), ...waitPatch(r, res, now) };
       if (r.state === "published") transition(engineState(engine), r.run, "recorded", done, now); else updateRun(engineState(engine), r.run, done, now);
       routed.push({ run: r.run, next });
     } else if (["lost", "no_report", "failed"].includes(r.state)) {
@@ -456,15 +449,14 @@ export function route(engine, runs) {
         if (r.state === "no_report") {
           // The same session was re-asked (collect); a missing report never replaces the agent.
           endTurn(engine.state, r.ref.issue, r.run, r.state, now);
-          stallBinding(engine.state, r.ref.issue, `no report from the implementer session after ${engine.reasks ?? 2} re-asks (run ${r.run})${evidenceText(r)}`, now, { run: r.run });
-          next = "stall";
+          next = closedRuns?.has(r.run) ? "none" : (stallBinding(engine.state, r.ref.issue, `no report from the implementer session after ${engine.reasks ?? 2} re-asks (run ${r.run})${evidenceText(r)}`, now, { run: r.run }), "stall");
         } else {
           requeueTurn(engine.state, r, what, now);
           next = "retry";
         }
       } else if (r.role === "reviewer") next = "review"; // reviews.mjs records it missing: a stall
       else next = retryOrStall(engine, r, what, jobs, now);
-      updateRun(engineState(engine), r.run, { routed: { at: new Date(now).toISOString(), next } }, now);
+      updateRun(engineState(engine), r.run, { routed: { at: new Date(now).toISOString(), next }, ...(closedRuns?.has(r.run) ? { note: `settled without stalling: ${closedRuns.get(r.run)}` } : {}) }, now);
       routed.push({ run: r.run, next });
     }
   }
@@ -862,6 +854,11 @@ async function dispatchTurns(engine, snap, out, extra, open) {
     const plan = planTurn(b, head);
     if (plan.stale.length) b = dropStale(engine.state, b.issue, plan.stale.map((e) => e.key), now) ?? b;
     if (!plan.events.length) continue;
+    const dropped = await discardClosedSyncMainTurn(engine, b, plan, prObj, head, now);
+    if (dropped) {
+      out.dropped.push(dropped);
+      continue;
+    }
     const over = overBudget(b, { events: plan.events, head });
     if (over) {
       stallBinding(engine.state, b.issue, over, now);
@@ -1118,7 +1115,9 @@ async function tickOnce(engine) {
   }
   result.manualStopped = await step("manual-work", () => stopManualWork(engine, snap, listRuns(engineState(engine))), []);
   // 3. Route.
-  const routed = await step("route", () => route(engine, listRuns(engineState(engine))), { routed: [], jobs: [], signals: [] });
+  const runsToRoute = listRuns(engineState(engine));
+  const closedRuns = rateLimited ? new Map() : await step("closed-sync-main", () => closedSyncMainRuns(engine, runsToRoute), new Map());
+  const routed = await step("route", () => route(engine, runsToRoute, { closedRuns }), { routed: [], jobs: [], signals: [] });
   // A bound PR's red CI is a ci-fix event for its implementer; one that conflicts with the default branch (it gets no CI) is a sync-main event.
   result.ciRed = await step("ci-red", () => ciRedEvents(engine, snap), []);
   // A maintainer's reply on a stalled issue or its PR: the maintainer's event that lifts the stall.
@@ -1168,6 +1167,7 @@ async function tickOnce(engine) {
   // 4b. Backlog promotion: promote eligible Backlog issues when PendingPick leaves free implementer capacity and quota.
   result.promoted = rateLimited ? [] : await step("backlog", () => promoteBacklog(engine, snap, filled), []);
   // Every stall gets its decision (stalled.mjs), and a Blocked issue nobody recorded gets its card (blocked.mjs); a lifted stall's decision is dismissed.
+  if (!rateLimited) await step("reconcile-closed-stalls", () => reconcileClosedSyncMainStalls(engine), null);
   result.stallDecisions = await step("stall-decisions", () => openStallDecisions(engine, snap), []);
   // 5. Signals: run outcomes, admitted work without a launcher (a free slot exists), dispatch pause notice, GitHub signals.
   const pauseEntry = activeDispatchPause(engine.store);

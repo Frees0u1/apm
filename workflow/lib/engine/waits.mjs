@@ -13,7 +13,7 @@
 //
 // An issue or PR missing from the snapshot is confirmed with one REST read; a failed read leaves the wait for the next tick.
 import { engineState } from "./state/index.mjs";
-import { readIssue } from "./cleanup.mjs";
+import { readIssue, readPr } from "./cleanup.mjs";
 import { listBindings, resumeWait } from "./implementers.mjs";
 import { stateOf } from "./state/index.mjs";
 import { ciState } from "./snapshot.mjs";
@@ -27,18 +27,6 @@ import { enqueueJobs } from "./tick.mjs";
 import { subscriptionOf, subscriptionText } from "./subscription.mjs";
 
 const short = (sha) => (sha ? String(sha).slice(0, 7) : "?");
-
-// PR `n`'s state from GitHub: { open, merged, head } or null (no client, a failed read, or another PR).
-async function readPr(engine, n) {
-  if (!n || typeof engine.gh?.json !== "function") return null;
-  try {
-    const got = await engine.gh.json("api", `repos/{owner}/{repo}/pulls/${n}`);
-    if (got?.number !== n) return null;
-    return { open: got.state === "open", merged: Boolean(got.merged_at), head: got.head?.sha ?? null };
-  } catch {
-    return null;
-  }
-}
 
 // The CI of commit `sha` from the REST check runs and combined status, mapped through ciState; null when a read fails.
 async function readHeadCi(engine, sha) {
