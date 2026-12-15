@@ -1,4 +1,4 @@
-import type { Snapshot } from "./notices";
+import { latestVerifierVerdict, type Snapshot } from "./notices";
 import { blockedLabel, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts";
 import { MANUAL_LABEL_DEF } from "../shared/config-schema.mjs";
 import { BLOCKED_STATE, requestChangesPayload, requestChangesRefusal, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, columnWhileTurn, enginePreparing, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic";
@@ -439,10 +439,23 @@ export async function listRepos(): Promise<Repo[]> {
 // board lists use. Ready = waiting on the maintainer with checks and the verifier passing.
 export async function noticeSnapshot(repo: string): Promise<Snapshot> {
   const { workflow } = await repoWorkflow(repo);
-  const [prs, issues] = await Promise.all([repoPrs(repo, workflow, await whoami(), true), repoIssues(repo, workflow, true)]);
+  const me = await whoami();
+  const [prs, issues] = await Promise.all([repoPrs(repo, workflow, me, true), repoIssues(repo, workflow, true)]);
   const blocked = blockedLabel(workflow);
+  const snap = repoSnapshot(repo);
+  const snapPrs = new Map((snap?.prs ?? []).map((p) => [p.number, p]));
+  const owner = repo.split("/")[0] ?? "";
+  const trusted = new Set(trustedLogins([me, ...workflow.maintainers.map((m) => (m === "@owner" ? owner : m))], workflow.appSlug));
   return {
-    prs: prs.map((p) => ({ number: p.number, title: p.title, headSha: p.headSha, ready: p.column === "review" && !p.draft && p.checks === "pass" && p.verdict === "pass" })),
+    prs: prs.map((p) => {
+      const sp = snapPrs.get(p.number);
+      const v = sp?.comments ? latestVerifierVerdict(sp.comments, p.headSha, trusted) : null;
+      return {
+        number: p.number, title: p.title, headSha: p.headSha,
+        ready: p.column === "review" && !p.draft && p.checks === "pass" && p.verdict === "pass",
+        ...(v ? { verdictAt: v.at, verdictRun: v.run } : {}),
+      };
+    }),
     blocked: issues.filter((i) => blocked && i.state === blocked).map((i) => ({
       number: i.number, title: i.title, at: i.blocker?.createdAt ?? i.updatedAt,
       needed: neededLine(i.blocker?.body ?? null),
