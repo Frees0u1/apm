@@ -10,7 +10,7 @@ export const MANDATED = {
   implementer: [...COMMON, ...WRITER, ...IMPLEMENTER],
   setup: [...COMMON, ...WRITER],
   verifier: [...COMMON, "git fetch origin", "git checkout --detach abc123", "gh pr diff 5", "git show origin/main:README.md"],
-  reviewer: COMMON,
+  reviewer: [...COMMON, "git fetch origin", "git checkout --detach abc123"],
   planner: COMMON,
 };
 

@@ -102,13 +102,23 @@ export function Press({ style, disabled, dim = true, hover = true, children, onP
 }
 
 // One choice in a host Modal list (Move sheet, repository picker). The current choice is checked and inert.
-export function PickRow({ label, current, onPress, detail, disabled }: { label: string; current: boolean; onPress(): void; detail?: ReactNode; disabled?: boolean }) {
+// `leading` sits before the label; `sub` is a second, muted line under it; `a11y` replaces the label as the accessible name.
+export function PickRow({ label, current, onPress, detail, disabled, leading, sub, a11y }: {
+  label: string; current: boolean; onPress(): void; detail?: ReactNode; disabled?: boolean; leading?: ReactNode; sub?: ReactNode; a11y?: string;
+}) {
   const { c, compact } = useUi();
   const inert = current || !!disabled;
+  const text = <Text numberOfLines={1} style={{ fontSize: type.title.fontSize, fontWeight: type.title.fontWeight, color: inert ? c.foregroundMuted : c.foreground }}>{label}</Text>;
   return (
-    <Press accessibilityRole="button" accessibilityState={{ selected: current }} disabled={inert} dim={false} onPress={onPress}
-      style={{ minHeight: compact ? 48 : 44, paddingHorizontal: space[4], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[2] }}>
-      <Text numberOfLines={1} style={{ flex: 1, fontSize: type.title.fontSize, fontWeight: type.title.fontWeight, color: inert ? c.foregroundMuted : c.foreground }}>{label}</Text>
+    <Press accessibilityRole="button" accessibilityLabel={a11y} accessibilityState={{ selected: current }} disabled={inert} dim={false} onPress={onPress}
+      style={{ minHeight: compact ? 48 : 44, paddingVertical: sub ? space[2] : 0, paddingHorizontal: space[4], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[2] }}>
+      {leading}
+      {sub ? (
+        <View style={{ flex: 1, minWidth: 0 }}>
+          {text}
+          <Text numberOfLines={2} style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{sub}</Text>
+        </View>
+      ) : <View style={{ flex: 1, minWidth: 0 }}>{text}</View>}
       {detail}
       {current ? <Icon name="Check" size={16} color={c.foregroundMuted} /> : null}
     </Press>

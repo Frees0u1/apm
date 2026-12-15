@@ -86,8 +86,8 @@ test("partial failure: the batch continues, lists what is left and exits non-zer
       return command === "claude" ? { ok: false, reason: "claude exited with 1" } : { ok: true };
     },
   });
-  assert.deepEqual(calls.sort(), ["codex mcp login figma-codex", "claude mcp login figma", "gcloud auth application-default login"].sort());
-  assert.deepEqual(result.succeeded.map((u) => u.provider).sort(), ["agy", "codex"]);
+  assert.deepEqual(calls.sort(), ["codex mcp login figma-codex", "claude mcp login figma", "gcloud auth application-default login", "muse mcp login figma"].sort());
+  assert.deepEqual(result.succeeded.map((u) => u.provider).sort(), ["agy", "codex", "muse"]);
   assert.deepEqual(result.failed.map((u) => u.provider), ["claude"]);
   assert.deepEqual(result.unsupported.map((u) => u.provider), ["codebuddy"]);
   assert.equal(authExitCode(result), 1);

@@ -13,7 +13,9 @@ import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
-import { briefOverseer, brokerOverseer, overseerBrief, overseerChoice } from "../workflow/lib/engine/overseer.mjs";
+import { handoffTargets } from "../workflow/lib/engine/control.mjs";
+import { panelState } from "../workflow/lib/engine/panel.mjs";
+import { briefOverseer, brokerOverseer, overseerBrief, overseerChoice, pinnedChoice } from "../workflow/lib/engine/overseer.mjs";
 import { formatQuota, normalizeUsage, readUsage, syncManualQuotaPauses, syncQuotaPauses, usageFor, usageProviderStatus, weeklyQuotaAsks } from "../workflow/lib/engine/quota.mjs";
 import { applyDecision } from "../workflow/lib/engine/stalled.mjs";
 import { allSignals, pendingSignals, permissionKey } from "../workflow/lib/engine/signals.mjs";
@@ -251,9 +253,42 @@ test("quota: admission's provider status, start-work threshold, pools and unknow
   assert.deepEqual(usageFor(config, u, "agy:claude-gpt", T0).windows.map((w) => [w.label, w.usedPct]), [["Claude and GPT 5h", 10]]);
   assert.equal(status("agy:gemini").available, false);
   assert.equal(status("agy:claude-gpt").available, true);
+  // When one agy pool's windows have reset or are disabled (null), the other pool's windows must not bleed into it.
+  const split = normalizeUsage({
+    fetchedAt: new Date(T0).toISOString(),
+    providers: [{
+      providerId: "antigravity", status: "available", fetchedAt: new Date(T0).toISOString(),
+      windows: [
+        { id: "gemini-weekly", label: "Gemini · Weekly", usedPct: 100, resetsAt: new Date(T0 - 60_000).toISOString() },
+        { id: "gemini-5h", label: "Gemini · 5h · Disabled", usedPct: null, resetsAt: null },
+        { id: "3p-weekly", label: "Claude and GPT · Weekly", usedPct: 100, resetsAt: new Date(T0 + 3600_000).toISOString() },
+      ],
+    }],
+  }, T0);
+  assert.deepEqual(usageFor(config, split, "agy:gemini", T0).windows, []);
+  assert.equal(usageProviderStatus(config, split, T0)("agy:gemini").available, true);
+  assert.equal(usageProviderStatus(config, split, T0)("agy:claude-gpt").available, false);
+  // When a pool's windows exist in the report but none are measured (all null), usage is unknown (null), not empty.
+  const unmeasured = normalizeUsage({
+    fetchedAt: new Date(T0).toISOString(),
+    providers: [{
+      providerId: "antigravity", status: "available", fetchedAt: new Date(T0).toISOString(),
+      windows: [
+        { id: "gemini-weekly", label: "Gemini · Weekly", usedPct: null, resetsAt: null },
+        { id: "gemini-5h", label: "Gemini · 5h · Disabled", usedPct: null, resetsAt: null },
+        { id: "3p-weekly", label: "Claude and GPT · Weekly", usedPct: 100, resetsAt: new Date(T0 + 3600_000).toISOString() },
+      ],
+    }],
+  }, T0);
+  assert.equal(usageFor(config, unmeasured, "agy:gemini", T0), null);
+  assert.equal(usageProviderStatus(config, unmeasured, T0)("agy:claude-gpt").available, false);
   // Paseo has no usage source for CodeBuddy; a stale report and a reset window are unknown or gone.
   assert.equal(usageFor(config, u, "codebuddy", T0), null);
   assert.equal(status("codebuddy").available, true);
+  // Paseo reports no usage window for Muse either: unknown is available, never a pause, like CodeBuddy.
+  assert.equal(usageFor(config, u, "muse", T0), null);
+  assert.equal(status("muse").available, true);
+  assert.equal(status("muse", { startWork: true }).available, true);
   assert.equal(usageFor(config, u, "claude", T0 + 2 * 3600_000), null);
   const later = Date.parse("2026-12-06T16:00:00Z");
   assert.deepEqual(usageFor(config, normalizeUsage(usage(80, { at: later - 60_000 }), later), "claude", later).windows.map((w) => w.label), ["7d"]);
@@ -262,7 +297,7 @@ test("quota: admission's provider status, start-work threshold, pools and unknow
   assert.deepEqual(lines, ["PAUSED claude         5h 80%, 7d 20% (limit 90%) · paused: quota: 5h, by engine"]);
 });
 
-test("quota: a weekly window never pauses or holds back work; at weeklyAskPercent it asks the maintainer once", (t) => {
+test("quota: weekly 99% is advisory, while an exhausted weekly window stops dispatch", (t) => {
   const { dir, engine, store } = setup(t, { quota: { enabled: true, pausePercent: 98, startWorkPercent: 90 } });
   const weekly = (week, session = 60) => normalizeUsage({
     fetchedAt: new Date(T0).toISOString(),
@@ -274,6 +309,17 @@ test("quota: a weekly window never pauses or holds back work; at weeklyAskPercen
   // Weekly 99%, session 60%: no pause, new work may start, the detail still names both windows.
   assert.deepEqual(syncQuotaPauses(engine.config, store, weekly(99), T0), []);
   assert.deepEqual(usageProviderStatus(engine.config, weekly(99), T0)("claude", { startWork: true }), { available: true, detail: "Session 60%, Weekly 99%" });
+  assert.equal(usageProviderStatus(engine.config, weekly(99.9), T0)("claude").available, true, "display rounding must not create an early wall");
+  const exhausted = usageProviderStatus(engine.config, weekly(100), T0);
+  assert.equal(exhausted("claude").available, false);
+  assert.equal(exhausted("claude", { startWork: true }).available, false);
+  assert.match(exhausted("claude").detail, /Weekly 100% >= 100%/);
+  assert.deepEqual(weeklyQuotaAsks(engine, weekly(100), T0), []);
+  assert.deepEqual(syncQuotaPauses(engine.config, store, weekly(100), T0).map((p) => p.action), ["pause"]);
+  assert.equal(store.runtime().find((e) => e.kind === "pause").until, "2026-12-10T10:00:00.000Z");
+  assert.deepEqual(syncQuotaPauses(engine.config, store, weekly(100), T0), []);
+  assert.deepEqual(syncQuotaPauses(engine.config, store, null, T0), [], "unknown usage must not clear the wall");
+  assert.deepEqual(syncQuotaPauses(engine.config, store, weekly(99), T0).map((p) => p.action), ["clear"]);
   // The session window still pauses.
   assert.deepEqual(syncQuotaPauses(engine.config, store, weekly(50, 99), T0).map((p) => p.action), ["pause"]);
   store.removeRuntime((e) => e.kind === "pause", { by: "test", reason: "reset" });
@@ -445,4 +491,101 @@ test("overseer: its requests are read by the provider it runs on after a fallbac
   const left = await brokerOverseer(engine, { handle: { agentId: "ag1" }, view: { labels: { "apm.role": "overseer" }, requests: [request] } }, backend);
   assert.equal(left, 0);
   assert.deepEqual(answers, [["q1", "allow"]]);
+});
+
+test("quotaRejection: parses resetsAtMs and ISO resets-at timestamp from 429 errors", async () => {
+  const { quotaRejection } = await import("../workflow/lib/engine/recovery.mjs");
+  const now = Date.parse("2026-12-14T10:50:00Z");
+  const resetIso = "2026-12-14T11:47:12Z";
+  const resetMs = Date.parse(resetIso);
+  const byStruct = quotaRejection("muse", {
+    message: `API error 429: Subscription quota exhausted. Your usage window resets at ${resetIso}.`,
+    data: { error: { kind: "modelError" }, quota: { limitKind: "tierLimit", resetsAtMs: resetMs } },
+  }, now, now, 0);
+  assert.equal(byStruct.retryAt, resetMs);
+  assert.equal(byStruct.resetsAt, new Date(resetMs).toISOString());
+
+  const byText = quotaRejection("muse", `Subscription quota exhausted. Your usage window resets at ${resetIso}.`, now, now, 0);
+  assert.equal(byText.retryAt, resetMs);
+  assert.equal(byText.resetsAt, new Date(resetMs).toISOString());
+});
+
+test("overseer: preserves quota failure count across retries until a non-quota turn succeeds", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  ask(dir, "run:r1:lost");
+  let now = T0;
+  engine.now = () => now;
+  const first = await briefOverseer(engine);
+  assert.equal(first.created, true);
+  const agent = mem.agents.get(first.agentId);
+  agent.status = "idle";
+  agent.activeTurn = false;
+  // First 429 without a reset timestamp: failures=1, backoff=1m.
+  agent.lastFailure = { turnId: "t1", message: "Subscription quota exhausted." };
+  agent.updatedAt = new Date(now).toISOString();
+  assert.deepEqual(await briefOverseer(engine), { waiting: first.agentId });
+  assert.equal(readOverseer(dir).quota.failures, 1);
+
+  // After 2 minutes, retry goes out; quota is kept until a healthy turn finishes.
+  now += 2 * 60_000;
+  const retried = await briefOverseer(engine);
+  assert.equal(retried.agentId, first.agentId);
+  assert.equal(readOverseer(dir).quota.failures, 1);
+
+  // Second 429 on the next turn increments failures to 2 (backoff=2m), not reset to 1.
+  agent.status = "idle";
+  agent.activeTurn = false;
+  agent.lastFailure = { turnId: "t2", message: "Subscription quota exhausted." };
+  agent.updatedAt = new Date(now).toISOString();
+  assert.deepEqual(await briefOverseer(engine), { waiting: first.agentId });
+  assert.equal(readOverseer(dir).quota.failures, 2);
+
+  // Once a later turn completes without a quota error, quota is cleared.
+  now += 5 * 60_000;
+  agent.status = "idle";
+  agent.activeTurn = false;
+  agent.lastFailure = null;
+  agent.turns.push({ id: "t3", at: new Date(now).toISOString(), text: "All set." });
+  await briefOverseer(engine);
+  assert.equal(readOverseer(dir).quota, null);
+});
+
+test("overseer: hard off does not wake the overseer or poll GitHub", async (t) => {
+  const { dir, mem, engine, store } = setup(t);
+  ask(dir, "run:r1:lost");
+  store.addRuntime({ kind: "pause", hard: true, drain: false, by: "alice", reason: "stop now" });
+  let refreshed = 0;
+  engine.github = { refresh: async () => { refreshed++; return null; } };
+  const r = await tick(engine);
+  assert.equal(r.hardOff, true);
+  assert.equal(refreshed, 0, "hard off must not poll GitHub");
+  assert.equal(overseers(mem).length, 0, "hard off must not create or wake the overseer");
+  assert.deepEqual(await briefOverseer(engine), { off: true, hardOff: true });
+});
+
+test("agy pools: overseer picks pool model, handoff allows cross-pool target, and panel stays open when one pool is healthy", (t) => {
+  const { dir, engine, store } = setup(t);
+  const agyConfig = {
+    ...engine.config,
+    dispatch: {
+      provider: "agy:gemini",
+      providers: ["agy:gemini", "agy:claude-gpt"],
+      roles: { planner: ["agy:claude-gpt", "agy:gemini"], implementer: ["agy:gemini", "agy:claude-gpt"] },
+    },
+    quota: { enabled: true, pausePercent: 90, startWorkPercent: 75 },
+  };
+  // Overseer on agy:claude-gpt must pick a claude-gpt pool model, never empty (which Paseo defaults to gemini-4-neon).
+  const choice = overseerChoice(agyConfig);
+  assert.equal(choice.provider, "agy:claude-gpt");
+  assert.match(choice.paseo.model, /^claude-/);
+  assert.match(pinnedChoice({ ...agyConfig, dispatch: { ...agyConfig.dispatch, roles: { planner: ["agy:gemini", "agy:claude-gpt"] } } }, "agy:claude-gpt").paseo.model, /^claude-/);
+  // Cross-pool handoff from agy:gemini offers agy:claude-gpt.
+  const targets = handoffTargets({ ...engine, config: agyConfig }, { role: "implementer", provider: "agy:gemini" }, T0);
+  assert.deepEqual(targets.map((x) => x.target), ["agy:claude-gpt"]);
+  // Pausing agy:gemini alone does not mark the aggregated agy provider paused while agy:claude-gpt is available.
+  store.addRuntime({ kind: "pause", provider: "agy:gemini", by: "engine", reason: "quota: Gemini 5h 100%" });
+  const panel = panelState({ config: agyConfig, dir, store, now: T0 });
+  const agyPanel = panel.providers.find((p) => p.name === "agy");
+  assert.equal(agyPanel.status.available, true);
+  assert.equal(agyPanel.pause, null);
 });

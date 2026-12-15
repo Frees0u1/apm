@@ -99,13 +99,15 @@ function providers(config, dir, runs, pauses, now) {
   const names = [...new Set([...allowed, ...live.map((r) => parseTarget(r.provider || "").provider).filter(Boolean)])];
   return names.map((name) => {
     const u = usageFor(config, usage, name, now);
+    const status = gate(config, usage, targets.filter((t) => parseTarget(t).provider === name), now, recoveryStatus);
+    const pause = pauses.find((e) => e.provider === name) ?? (status?.available ? null : pauses.find((e) => e.provider && parseTarget(e.provider).provider === name) ?? null);
     return {
       name,
       allowed: allowed.includes(name),
       running: live.filter((r) => parseTarget(r.provider || "").provider === name).map((r) => ({ run: r.run, role: r.role, ref: r.ref })),
-      pause: pauses.find((e) => e.provider && parseTarget(e.provider).provider === name) ?? null,
+      pause,
       quota: u ? { error: u.error ? String(u.error) : null, windows: u.windows.map((w) => ({ name: w.label ?? w.id, usedPercent: w.usedPct, resetsAt: w.resetsAt ?? null })) } : null,
-      status: gate(config, usage, targets.filter((t) => parseTarget(t).provider === name), now, recoveryStatus),
+      status,
     };
   });
 }

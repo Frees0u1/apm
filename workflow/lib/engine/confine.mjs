@@ -11,6 +11,7 @@ import path from "node:path";
 import { ignore } from "../../../shared/ignore.mjs";
 import { placeholderValues } from "../agysettings.mjs";
 import { compile, POLICY_ROLES } from "../policy.mjs";
+import { parseTarget } from "../providers.mjs";
 import { providerFor } from "../providers/index.mjs";
 
 // A linked worktree has a `.git` file pointing at the shared git directory; the primary checkout has a `.git` directory.
@@ -98,19 +99,20 @@ export const launchChanged = (agent, confined) => Boolean(agent && "launch" in a
 // { file, launch, problems } or null when the provider has neither channel or the worktree has no git. Never throws: a
 // worktree that cannot be written costs only the first layer.
 export function confineWorktree(config, r, cwd) {
-  const adapter = providerFor(r.provider);
+  const base = parseTarget(r.provider ?? "").provider;
+  const adapter = providerFor(base);
   const rel = adapter?.localProfile.worktreeFile;
   if (!adapter || (!rel && !adapter.launchOptions && !adapter.worktreeFiles) || !cwd || !fs.existsSync(path.join(cwd, ".git"))) return null;
   try {
-    const out = compile(config, r.role, r.provider, placeholderValues(config, cwd));
+    const out = compile(config, r.role, base, placeholderValues(config, cwd));
     if (out.problems?.length) return { file: null, launch: null, problems: out.problems };
     let file = null;
     let replaced = null;
     if (rel) {
       if (!out.settings) return { file: null, launch: null, problems: [`${r.provider} produced no local settings`] };
       const linked = isLinkedWorktree(cwd);
-      const deny = linked ? out.settings.permissions.deny : sharedDeny(config, r.provider, out.settings.permissions.deny, cwd);
-      ({ file, replaced } = writeSettings(cwd, rel, out.settings, deny, profileOwner(config, r.provider, cwd, r.role, linked)));
+      const deny = linked ? out.settings.permissions.deny : sharedDeny(config, base, out.settings.permissions.deny, cwd);
+      ({ file, replaced } = writeSettings(cwd, rel, out.settings, deny, profileOwner(config, base, cwd, r.role, linked)));
     }
     // A provider's own text files (Codex execpolicy rules) are written whole: they hold only this role's rules. The primary
     // checkout (the overseer's directory) gets none: its project files may reach the repository's other checkouts, and a

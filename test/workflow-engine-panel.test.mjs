@@ -486,3 +486,67 @@ test("runs: --rows pages the window's other runs, newest first, from a cursor (#
   assert.throws(() => runRows(listRuns(dir), { since: null, before: "nope", limit: null, now: T0 }), /--before/);
   assert.throws(() => runRows(listRuns(dir), { since: null, before: null, limit: "0", now: T0 }), /--limit/);
 });
+
+test("panel: an active run on a provider dropped from the active profile renders with null status without crashing (#754)", (t) => {
+  const { dir, store, config } = setup(t);
+  createRun(dir, newRun({ repo: "acme/widgets", role: "implementer", issue: 550, pr: 722, provider: "muse", run: "r-muse" }, T0), T0);
+  transition(dir, "r-muse", "starting", {}, T0);
+  transition(dir, "r-muse", "running", { backend: { kind: "memory", agentId: "agent-muse" } }, T0);
+  const p = panelState({ config, dir, store, now: T0 + 1000 });
+  const muse = p.providers.find((x) => x.name === "muse");
+  assert.ok(muse, "dropped provider with an active run is still listed");
+  assert.equal(muse.allowed, false);
+  assert.equal(muse.status, null);
+  assert.equal(muse.pause, null);
+  assert.equal(muse.running.length, 1);
+  assert.equal(muse.running[0].run, "r-muse");
+});
+
+test("panel: permission-waiting live run keeps its capacity slot across answer-to-reconcile without double counting (#700)", async (t) => {
+  const { dir, store, config, backend, engine, start } = setup(t);
+  const cfg = { ...config, dispatch: { ...config.dispatch, capacity: { implementer: 1 } } };
+  engine.config = cfg;
+  const r = start({ issue: 665, pr: 693, role: "implementer" });
+  backend.ask(r.run, bash("npm view a version", "req-1"));
+  backend.ask(r.run, bash("npm view b version", "req-2"));
+  const broker = () => brokerRequests(engine, readRun(dir, r.run), backend.status(readRun(dir, r.run).backend), backend);
+  assert.equal(await broker(), 2);
+  assert.equal(readRun(dir, r.run).state, "waiting");
+  assert.equal(readRun(dir, r.run).waitReason, "permission");
+  const implCap = (now) => panelState({ config: cfg, dir, store, now }).capacity.find((c) => c.role === "implementer");
+  // Multiple outstanding requests count as a single occupied slot.
+  assert.deepEqual(implCap(T0), { role: "implementer", active: 1, max: 1 });
+
+  // Resolving via answerPermission() (board) keeps the slot reserved until reconcile transitions out of waiting.
+  await answerPermission(engine, r.run, "req-1", "once", { by: "alice", backend });
+  await answerPermission(engine, r.run, "req-2", "once", { by: "alice", backend });
+  assert.equal(readRun(dir, r.run).state, "waiting");
+  assert.equal(readRun(dir, r.run).waitReason, "permission");
+  assert.deepEqual(implCap(T0), { role: "implementer", active: 1, max: 1 });
+
+  // Resuming to running does not double count and clears waitReason.
+  transition(dir, r.run, "running", {}, T0 + 1000);
+  assert.equal(readRun(dir, r.run).waitReason, undefined);
+  assert.deepEqual(implCap(T0 + 1000), { role: "implementer", active: 1, max: 1 });
+
+  // Resolving directly on the backend (Paseo) also keeps the slot reserved across the broker pass until reconcile.
+  backend.ask(r.run, bash("npm view c version", "req-3"));
+  assert.equal(await broker(), 1);
+  backend.answer(r.run, "req-3");
+  assert.equal(await broker(), 0);
+  assert.equal(readRun(dir, r.run).state, "waiting");
+  assert.equal(readRun(dir, r.run).waitReason, "permission");
+  assert.deepEqual(implCap(T0 + 2000), { role: "implementer", active: 1, max: 1 });
+
+  // Cancelling releases the slot.
+  await cancelRun(engine, r.run, { by: "alice", backend });
+  assert.deepEqual(implCap(T0 + 3000), { role: "implementer", active: 0, max: 1 });
+
+  // Non-permission waiting runs and suspended runs take 0 slots.
+  const other = start({ issue: 666, role: "implementer" });
+  transition(dir, other.run, "waiting", { waitReason: "question" }, T0 + 4000);
+  const susp = start({ issue: 667, role: "implementer" });
+  transition(dir, susp.run, "ended", {}, T0 + 4001);
+  transition(dir, susp.run, "suspended", {}, T0 + 4002);
+  assert.deepEqual(implCap(T0 + 4003), { role: "implementer", active: 0, max: 1 });
+});

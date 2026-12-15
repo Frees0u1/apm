@@ -11,6 +11,7 @@
 // overseer may store a recommendation on it (`apm-flow decide recommend <id> <option> --why ...`). The engine applies
 // the answer (tick.mjs route); it never guesses.
 import { ignore } from "../../../shared/ignore.mjs";
+import { isMaintainer } from "../protocol.mjs";
 import { checkedSubscription, parseOn } from "./subscription.mjs";
 import { stateOf } from "./state/index.mjs";
 
@@ -113,14 +114,21 @@ const openOne = (state, id) => {
 // `on` ({ signal, target }, subscription.mjs) makes a `subscribable` option wait for that signal: the engine carries the
 // option out when it holds. The release retries the work, so an agent may not set it while the decision's `retry`
 // option is the maintainer's.
-export function decide(st, id, option, { note = null, by = null, fromAgent = false, on = null, overseerMode = "on", now = Date.now() } = {}) {
+export function decide(st, id, option, { note = null, by = null, fromAgent = false, on = null, overseerMode = "on", maintainers = null, now = Date.now() } = {}) {
   const state = stateOf(st);
   return state.lock("decisions", () => {
     if (fromAgent && overseerMode !== "on") throw err(`the overseer is ${overseerMode === "off" ? "off" : "recommend-only"} (overseer.mode): only the maintainer answers decisions`, "OVERSEER_OFF");
     const d = openOne(state, id);
-    if (d.maintainerOnly && fromAgent) throw err(`decision ${id} is maintainer-only and cannot be answered by an agent; recommend an option instead`, "MAINTAINER_ONLY");
+    const checkMaintainer = Array.isArray(maintainers) && maintainers.length > 0;
+    if (d.maintainerOnly) {
+      if (fromAgent) throw err(`decision ${id} is maintainer-only and cannot be answered by an agent; recommend an option instead`, "MAINTAINER_ONLY");
+      if (checkMaintainer && !isMaintainer(by, maintainers)) throw err(`decision ${id} is maintainer-only: "${by ?? ""}" is not in configured maintainers (${maintainers.join(", ")})`, "MAINTAINER_ONLY");
+    }
     const o = optionOf(d, option);
-    if (o.maintainerOnly && fromAgent) throw err(`option ${o.id} of decision ${id} is the maintainer's (it starts a new agent or gives the work up); recommend it instead`, "MAINTAINER_ONLY");
+    if (o.maintainerOnly) {
+      if (fromAgent) throw err(`option ${o.id} of decision ${id} is the maintainer's (it starts a new agent or gives the work up); recommend it instead`, "MAINTAINER_ONLY");
+      if (checkMaintainer && !isMaintainer(by, maintainers)) throw err(`option ${o.id} of decision ${id} is maintainer-only: "${by ?? ""}" is not in configured maintainers (${maintainers.join(", ")})`, "MAINTAINER_ONLY");
+    }
     if (o.needsNote && !String(note || "").trim()) throw err(`option ${o.id} of decision ${id} needs the answer in --note`, "NOTE_REQUIRED");
     let sub = null;
     if (on) {
@@ -130,7 +138,10 @@ export function decide(st, id, option, { note = null, by = null, fromAgent = fal
       } catch (e) {
         throw err(e.message, "BAD_ON");
       }
-      if (fromAgent && d.options.some((x) => x.id === "retry" && x.maintainerOnly)) throw err(`decision ${id}: --on releases the hold into a retry that starts a new agent, which is the maintainer's; recommend instead`, "MAINTAINER_ONLY");
+      if (d.options.some((x) => x.id === "retry" && x.maintainerOnly)) {
+        if (fromAgent) throw err(`decision ${id}: --on releases the hold into a retry that starts a new agent, which is the maintainer's; recommend instead`, "MAINTAINER_ONLY");
+        if (checkMaintainer && !isMaintainer(by, maintainers)) throw err(`decision ${id}: --on releases the hold into a maintainer-only retry: "${by ?? ""}" is not in configured maintainers (${maintainers.join(", ")})`, "MAINTAINER_ONLY");
+      }
     }
     const next = { ...d, status: "answered", answer: { option: o.id, note: note || null, by, ...(fromAgent ? { fromAgent: true } : {}), ...(sub ? { on: { signal: sub.signal, target: sub.target } } : {}), at: new Date(now).toISOString(), applied: null } };
     state.decisions.put(next);
@@ -179,9 +190,12 @@ export function reopenDecision(st, id, reason, now = Date.now()) {
     if (!d || d.status !== "answered") return null;
     // briefed is dropped too, so the next brief carries the decision to the overseer again.
     const { answer, briefed: _briefed, ...rest } = d;
-    const next = { ...rest, status: "open", answer: null, voided: { answer, reason, at: new Date(now).toISOString() } };
+    const at = new Date(now).toISOString();
+    const entry = { answer, reason, at };
+    const rejections = [...(Array.isArray(d.rejections) ? d.rejections : d.voided ? [d.voided] : []), entry];
+    const next = { ...rest, status: "open", answer: null, voided: entry, rejections };
     state.decisions.put(next);
-    state.events.append({ kind: "decision.reopened", id, option: answer?.option ?? null, reason }, now);
+    state.events.append({ kind: "decision.reopened", id, option: answer?.option ?? null, by: answer?.by ?? null, reason }, now);
     return next;
   });
 }

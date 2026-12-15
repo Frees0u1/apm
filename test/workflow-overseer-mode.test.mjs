@@ -10,7 +10,9 @@ import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import { briefOverseer, overseerBrief } from "../workflow/lib/engine/overseer.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
-import { applyDecision } from "../workflow/lib/engine/stalled.mjs";
+import { applyDecision, openStallDecisions } from "../workflow/lib/engine/stalled.mjs";
+import { recordStall } from "../workflow/lib/engine/stalls.mjs";
+import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { engineHeader } from "../shared/panel.ts";
 import { editOverseer, readOverseer } from "../workflow/lib/overseer.mjs";
@@ -151,4 +153,23 @@ test("off: decisions show as the maintainer's, status needs the user, the header
   assert.equal(panel.decisions[0].maintainerOnly, true);
   const header = engineHeader({ host: { checkout: "x" }, error: null, openDecisions: 1, pauses: [], panel: { ...panel, health: { lastTick: new Date(T0).toISOString() }, stale: false, providers: [], overseer: null } }, T0);
   assert.notEqual(header.state, "overseer-missing");
+});
+
+test("recommend: unauthorized maintainer-only stall answer reopens and keeps one actionable card (#699 AC-5)", (t) => {
+  const { dir, engine } = setup(t, "recommend");
+  engine.state = filesState(dir);
+  recordStall(engine.state, { key: "verifier:695", kind: "verifier", issue: 664, pr: 695, role: "verifier", reason: "verifier failed", retry: { job: { role: "verifier", issue: 664, pr: 695 } } }, T0);
+  openStallDecisions(engine, null, T0);
+  const [d] = decisions.openDecisions(dir);
+  decisions.decide(dir, d.id, "retry", { by: "localuser", now: T0 + 100 });
+  assert.deepEqual(applyDecision(engine, decisions.readDecision(dir, d.id), { authorized: false, now: T0 + 200 }), []);
+  const reopened = decisions.readDecision(dir, d.id);
+  assert.equal(reopened.status, "open");
+  assert.equal(reopened.answer, null);
+  assert.equal(reopened.rejections.length, 1);
+  assert.deepEqual(openStallDecisions(engine, null, T0 + 300), []);
+  assert.equal(decisions.openDecisions(dir).length, 1);
+  decisions.decide(dir, d.id, "retry", { by: "alice", maintainers: ["alice"], now: T0 + 400 });
+  const jobs = applyDecision(engine, decisions.readDecision(dir, d.id), { authorized: true, now: T0 + 500 });
+  assert.equal(jobs.length, 1);
 });

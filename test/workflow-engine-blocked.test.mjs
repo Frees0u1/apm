@@ -165,7 +165,11 @@ test("an answer by a login outside the maintainers lifts nothing (AC-2)", async 
   decisions.decide(dir, d.id, "reply", { by: "mallory", note: "go" });
   await askStep(engine, snap());
   assert.deepEqual(wrote.states, []);
-  assert.equal(decisions.readDecision(dir, d.id).answer.applied.what, "rejected-unauthorized");
+  const reopened = decisions.readDecision(dir, d.id);
+  assert.equal(reopened.status, "open");
+  assert.equal(reopened.answer, null);
+  assert.equal(reopened.voided.reason, "rejected-unauthorized");
+  assert.equal(reopened.rejections.length, 1);
 });
 
 test("no card for a Blocked issue that is Manual, paused, stalled, running, quota blocked or already explained; an open card is dismissed once it leaves Blocked (AC-3)", (t) => {

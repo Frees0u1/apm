@@ -104,3 +104,36 @@ test("capacity counts the active queue only: waiting and suspended runs take no 
   const runs = ["queued", "starting", "running", "waiting", "suspended", "recorded"].map((state, i) => ({ run: `r${i}`, role: "implementer", state }));
   assert.deepEqual(activeByRole(runs), { implementer: 3 });
 });
+
+test("capacity reserves a slot for live permission-waiting runs and clears waitReason on exit (#700)", (t) => {
+  const dir = tmp(t);
+  const handle = { kind: "memory", agentId: "a1" };
+  // Explicit waitReason: "permission" with a live handle reserves a slot.
+  assert.deepEqual(runs.activeByRole([
+    { run: "r1", role: "implementer", state: "waiting", waitReason: "permission", backend: handle },
+  ]), { implementer: 1 });
+  // Legacy persisted waiting runs with a live handle and pending permission evidence also reserve a slot.
+  assert.deepEqual(runs.activeByRole([
+    { run: "r-perm", role: "implementer", state: "waiting", backend: handle, permissions: { p1: "pending" } },
+    { run: "r-ask", role: "implementer", state: "waiting", backend: handle, asks: { p2: { subject: "curl" } } },
+    { run: "r-note", role: "implementer", state: "waiting", backend: handle, note: "permission: curl" },
+  ]), { implementer: 3 });
+  // Non-permission waiting runs, missing handles, and suspended quota runs take 0 slots.
+  assert.deepEqual(runs.activeByRole([
+    { run: "r-other", role: "implementer", state: "waiting", waitReason: "question", backend: handle, permissions: { p1: "pending" } },
+    { run: "r-plain", role: "implementer", state: "waiting", backend: handle },
+    { run: "r-nohandle", role: "implementer", state: "waiting", waitReason: "permission", backend: null },
+    { run: "r-susp", role: "implementer", state: "suspended", backend: handle },
+  ]), {});
+  // transition() clears waitReason when leaving waiting.
+  const r = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", role: "implementer", issue: 700, run: "r-tr" }, T0), T0);
+  runs.transition(dir, r.run, "starting", {}, T0 + 1);
+  runs.transition(dir, r.run, "running", { backend: handle }, T0 + 2);
+  const w = runs.transition(dir, r.run, "waiting", { waitReason: "permission", note: "permission: npm view" }, T0 + 3);
+  assert.equal(w.waitReason, "permission");
+  const resumed = runs.transition(dir, r.run, "running", {}, T0 + 4);
+  assert.equal(resumed.waitReason, undefined);
+  runs.transition(dir, r.run, "waiting", { waitReason: "permission" }, T0 + 5);
+  const cancelled = runs.transition(dir, r.run, "cancelled", {}, T0 + 6);
+  assert.equal(cancelled.waitReason, undefined);
+});

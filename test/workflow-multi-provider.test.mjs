@@ -285,12 +285,14 @@ test("muse is a built-in adapter with the paths and flags its CLI uses", () => {
   assert.ok(discoverableProviders().includes("muse"));
   const mu = resolveProvider({ providers: {} }, "muse");
   assert.equal(mu.command[0], "muse");
-  assert.deepEqual(expandCommand(mu.command, { prompt: "go", model: "", effort: "" }), ["muse", "exec", "--disable-approval", "--trust-workspace", "go"]);
-  assert.deepEqual(expandCommand(mu.command, { prompt: "go", model: "muse-spark-1.3", effort: "medium" }), ["muse", "exec", "--model=muse-spark-1.3", "--effort=medium", "--disable-approval", "--trust-workspace", "go"]);
+  assert.deepEqual(expandCommand(mu.command, { prompt: "go", model: "", effort: "" }), ["muse", "exec", "--disable-approval", "--trust-workspace", "--disable-request-user-input", "go"]);
+  assert.deepEqual(expandCommand(mu.command, { prompt: "go", model: "muse-spark-1.3", effort: "medium" }), ["muse", "exec", "--model=muse-spark-1.3", "--effort=medium", "--disable-approval", "--trust-workspace", "--disable-request-user-input", "go"]);
+  assert.ok(mu.review.command.includes("--disable-write") && mu.review.command.includes("restricted"), "review runs with file writes off and the network restricted, not on its prompt alone");
   assert.deepEqual([mu.tiers.light, mu.tiers.standard, mu.tiers.deep], ["muse-ember-1.0", "muse-spark-1.3", "muse-wonder-1.0"]);
   assert.deepEqual(mu.models.M, ["standard", "deep"], "unsized work runs as M, never the deepest setting alone");
   assert.equal(mu.skillsDir.project, ".agents/skills");
-  assert.match(mu.skillsDir.user(), /agents[\\/]skills$/);
+  assert.match(mu.skillsDir.user(), /muse[\\/]skills$/, "muse installs to its own user skills directory, never Codex's ~/.agents/skills");
+  assert.ok(mu.extraSkillsDirs().some((d) => /agents[\\/]skills$/.test(d)), "muse still reads the shared ~/.agents/skills as foreign skills");
   assert.equal(mu.agentsDir, undefined, "the verifier agent installs as a skill");
   assert.equal(mu.permissionModes, undefined, "dispatch.permissionMode does not rewrite the muse command");
   assert.match(mu.review.command.at(-1), /Read only/, "review is a read-only prompt without a skill");

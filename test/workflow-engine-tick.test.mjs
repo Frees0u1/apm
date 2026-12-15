@@ -81,6 +81,10 @@ test("quota rejection recognizes structured and explicit provider limits, but no
   assert.equal(quotaRejection("claude", "You've hit your weekly limit · resets Dec 9 at 12pm (Asia/Singapore)", now, now).pool, "claude");
   assert.equal(quotaRejection("codex", "ERROR: You've hit your usage limit. Try again at 7:58 PM.", now, now).pool, "codex");
   assert.equal(quotaRejection("codebuddy", { code: "-32003", error: "Provider request failed", diagnostic: '{"statusCode":429,"category":"quota"}' }, now, now).pool, "codebuddy");
+  // Muse's own subscription 429 (observed live): the banner names the pool and the shared ISO parse reads the reset.
+  const muse429 = "API error 429 [request_id=1d556ab1]: Subscription quota exhausted. Your usage window resets at 2026-12-06T11:47:12Z. (rate_limit_error)";
+  assert.deepEqual(quotaRejection("muse", muse429, now, now), { pool: "muse", retryAt: Date.parse("2026-12-06T11:47:12Z"), resetsAt: "2026-12-06T11:47:12.000Z", detail: "Subscription quota exhausted", failures: 1 });
+  assert.equal(quotaRejection("muse", "API Error: Server is temporarily limiting requests", now, now), null);
   assert.equal(quotaRejection("claude", "API Error: Server is temporarily limiting requests", now, now), null);
   assert.equal(quotaRejection("codex", "ECONNRESET", now, now), null);
 });
@@ -88,15 +92,101 @@ test("quota rejection recognizes structured and explicit provider limits, but no
 test("quota: a fresh usage report clears a quota rejection early, before its retry time", async (t) => {
   const { normalizeUsage, writeUsage } = await import("../workflow/lib/engine/quota.mjs");
   const { recordQuotaRejection, recoveryProviderStatus } = await import("../workflow/lib/engine/recovery.mjs");
+  const { usageFromReports } = await import("../workflow/lib/engine/backends/paseo.mjs");
   const { dir, engine, advance } = setup(t, { issues: [] });
   engine.config = { ...engine.config, quota: { ...engine.config.quota, enabled: true, pausePercent: 90 } };
   // A rejection observed now, with a 30-minute backoff.
-  recordQuotaRejection(dir, { pool: "claude", retryAt: engine.now() + 30 * 60_000, failures: 1 }, engine.now());
+  const rejectedAt = engine.now();
+  recordQuotaRejection(dir, { pool: "claude", retryAt: rejectedAt + 30 * 60_000, failures: 1 }, rejectedAt);
   assert.equal(recoveryProviderStatus(engine, engine.now())("claude").available, false, "rejected until retryAt");
-  // One minute later Paseo reports the pool at 20%: the rejection clears early, without waiting out the backoff.
+
+  // A later tick writes usage.json (usage.at > observedAt) with a stale provider fetchedAt <= observedAt.
+  advance(2_000);
+  writeUsage(dir, normalizeUsage({
+    providers: [{ providerId: "claude", status: "available", fetchedAt: new Date(rejectedAt - 10_000).toISOString(), windows: [{ id: "5h", label: "5h", usedPct: 20, resetsAt: null }] }],
+  }, engine.now()));
+  assert.equal(recoveryProviderStatus(engine, engine.now())("claude").available, false, "stale provider fetchedAt never clears early even when usage.at is newer");
+
+  // Missing or unparseable provider fetchedAt (including via usageFromReports) never clears early.
+  const fromReports = usageFromReports({ reports: [{ sourceId: "claude", report: { status: "available", windows: [{ id: "5h", label: "5h", usedPct: 20, resetsAt: null }] } }] });
+  assert.equal(fromReports.fetchedAt, null, "usageFromReports does not synthesize a top-level fetchedAt");
+  writeUsage(dir, normalizeUsage(fromReports, engine.now()));
+  assert.equal(recoveryProviderStatus(engine, engine.now())("claude").available, false, "missing provider fetchedAt never clears early");
+  writeUsage(dir, normalizeUsage({
+    providers: [{ providerId: "claude", status: "available", fetchedAt: "not-a-date", windows: [{ id: "5h", label: "5h", usedPct: 20, resetsAt: null }] }],
+  }, engine.now()));
+  assert.equal(recoveryProviderStatus(engine, engine.now())("claude").available, false, "unparseable provider fetchedAt never clears early");
+
+  // One minute later Paseo reports the pool at 20% with a provider fetchedAt strictly newer than observedAt: clears early.
   advance(60_000);
   writeUsage(dir, normalizeUsage({ fetchedAt: new Date(engine.now()).toISOString(), providers: [{ providerId: "claude", status: "available", windows: [{ id: "5h", label: "5h", usedPct: 20, resetsAt: null }] }] }, engine.now()));
   assert.equal(recoveryProviderStatus(engine, engine.now())("claude").available, true, "fresh usage under the threshold clears the rejection early");
+
+  // Pooled provider mapping: agy:gemini maps to Paseo's antigravity provider id.
+  const agyRejectedAt = engine.now();
+  recordQuotaRejection(dir, { pool: "agy:gemini", retryAt: agyRejectedAt + 30 * 60_000, failures: 1 }, agyRejectedAt);
+  advance(5_000);
+  writeUsage(dir, normalizeUsage({
+    providers: [{ providerId: "antigravity", status: "available", fetchedAt: new Date(agyRejectedAt).toISOString(), windows: [{ id: "gemini", label: "Gemini", usedPct: 10, resetsAt: null }] }],
+  }, engine.now()));
+  assert.equal(recoveryProviderStatus(engine, engine.now())("agy:gemini").available, false, "pooled provider with fetchedAt === observedAt stays rejected");
+  advance(5_000);
+  writeUsage(dir, normalizeUsage({
+    providers: [{ providerId: "antigravity", status: "available", fetchedAt: new Date(engine.now()).toISOString(), windows: [{ id: "gemini", label: "Gemini", usedPct: 10, resetsAt: null }] }],
+  }, engine.now()));
+  assert.equal(recoveryProviderStatus(engine, engine.now())("agy:gemini").available, true, "pooled provider with fresh antigravity fetchedAt clears early");
+});
+
+test("quota: stale usage.at does not resume suspended runs early; fresh fetchedAt resumes one probe on the same session and backs off on repeat rejection", async (t) => {
+  const { normalizeUsage, writeUsage } = await import("../workflow/lib/engine/quota.mjs");
+  const { quotaRejection, resumeSuspended, suspendRun } = await import("../workflow/lib/engine/recovery.mjs");
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"]), issue(13, ["PendingPick"])] });
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, maxImplementers: 2, capacity: { ...engine.config.dispatch.capacity, implementer: 2 } }, quota: { ...engine.config.quota, enabled: true, pausePercent: 90 } };
+  const started = (await tick(engine)).started;
+  assert.equal(started.length, 2);
+  const [r1, r2] = started.map((s) => runs.readRun(dir, s.run));
+  const t0 = engine.now();
+
+  // Exponential backoff: 1m -> 2m -> 4m.
+  const rej1 = quotaRejection("claude", "You've hit your usage limit", t0, t0, 0);
+  const rej2 = quotaRejection("claude", "You've hit your usage limit", t0, t0, 1);
+  const rej3 = quotaRejection("claude", "You've hit your usage limit", t0, t0, 2);
+  assert.equal(rej1.retryAt - t0, 60_000);
+  assert.equal(rej2.retryAt - t0, 120_000);
+  assert.equal(rej3.retryAt - t0, 240_000);
+
+  // Suspend both runs on the same quota pool (mark agents idle in the fake backend, then running -> ended -> suspended).
+  mem.finish(r1.run, "You've hit your usage limit");
+  mem.finish(r2.run, "You've hit your usage limit");
+  runs.transition(dir, r1.run, "ended", {}, t0);
+  runs.transition(dir, r2.run, "ended", {}, t0);
+  suspendRun(engine, r1, rej1, { id: "turn-1" });
+  suspendRun(engine, r2, rej1, { id: "turn-2" });
+
+  // Stale provider fetchedAt written on a later tick keeps both suspended.
+  advance(2_000);
+  writeUsage(dir, normalizeUsage({
+    providers: [{ providerId: "claude", status: "available", fetchedAt: new Date(t0 - 5_000).toISOString(), windows: [{ id: "5h", label: "5h", usedPct: 15, resetsAt: null }] }],
+  }, engine.now()));
+  assert.deepEqual(await resumeSuspended(engine, null), [], "stale fetchedAt does not resume suspended runs before retryAt");
+  assert.equal(runs.readRun(dir, r1.run).state, "suspended");
+  assert.equal(runs.readRun(dir, r2.run).state, "suspended");
+
+  // Fresh provider fetchedAt resumes only ONE probe run on the same session; sibling waits.
+  advance(5_000);
+  writeUsage(dir, normalizeUsage({
+    providers: [{ providerId: "claude", status: "available", fetchedAt: new Date(engine.now()).toISOString(), windows: [{ id: "5h", label: "5h", usedPct: 15, resetsAt: null }] }],
+  }, engine.now()));
+  const resumed = await resumeSuspended(engine, null);
+  assert.equal(resumed.length, 1, "only one probe resumes on the shared pool");
+  assert.equal(resumed[0].to, "running");
+  const probeRun = runs.readRun(dir, resumed[0].run);
+  const siblingRun = runs.readRun(dir, resumed[0].run === r1.run ? r2.run : r1.run);
+  assert.equal(probeRun.state, "running");
+  assert.equal(probeRun.quotaProbe, "claude");
+  assert.equal(probeRun.backend.agentId, (probeRun.run === r1.run ? r1 : r2).backend.agentId, "resumes on the same session handle");
+  assert.equal(siblingRun.state, "suspended", "sibling stays suspended while probe is active");
+  assert.ok(mem.sent.some((s) => s.agentId === probeRun.backend.agentId && /Resume APM run/.test(s.text)), "resume message sent to original session");
 });
 
 test("tick: the broker answers an agent's permission requests; a pending one waits for the maintainer (A6)", async (t) => {
@@ -1256,6 +1346,26 @@ test("Hand off moves an implementer waiting for quota to the chosen provider; th
   assert.deepEqual(decisions.openDecisions(dir), [], "no decision: the turn waits in place");
   await assert.rejects(handOffRun(engine, run, { to: "codex", by: "alice" }), (e) => e.code === "NO_TARGET");
   await handOffRun(engine, run, { to: "claude", by: "alice" });
+  assert.equal(runs.readRun(dir, run).state, "cancelled", "the waiting turn gives way");
+  assert.equal(implementers.readBinding(filesState(dir), 12).provider, "claude");
+  const t2 = await tick(engine);
+  const next = t2.started.find((s) => s.job.role === "implementer");
+  assert.ok(next, "the next turn goes to a session on the new provider");
+  assert.equal(runs.readRun(dir, next.run).provider, "claude");
+});
+
+test("Hand off works through the CLI's stateless engine: a waiting implementer turn moves providers", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini", "claude"], roles: {} } };
+  const run = (await tick(engine)).started[0].run;
+  mem.fail(run, LONG);
+  await tick(engine);
+  advance(4 * 3600_000);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "suspended");
+  // The handoff CLI builds { dir, config, store, now } with no state: the move must not read engine.state.
+  const cli = { dir, config: engine.config, store: null, now: engine.now };
+  await handOffRun(cli, run, { to: "claude", by: "alice" });
   assert.equal(runs.readRun(dir, run).state, "cancelled", "the waiting turn gives way");
   assert.equal(implementers.readBinding(filesState(dir), 12).provider, "claude");
   const t2 = await tick(engine);
@@ -2472,10 +2582,14 @@ test("a needs-user report without options offers Reply (needs a note) and Give u
   assert.throws(() => decisions.decide(dir, d.id, "reply", { by: "overseer:1", fromAgent: true, note: "x" }), (e) => e.code === "MAINTAINER_ONLY");
   decisions.recommend(dir, d.id, "reply", { why: "needs data", by: "overseer:1" });
   assert.equal(decisions.readDecision(dir, d.id).status, "open");
-  // An answer by a login outside the maintainers is void.
+  // An answer by a login outside the maintainers is rejected and reopens the decision.
   decisions.decide(dir, d.id, "reply", { by: "mallory", note: "do it" });
   await tick(engine);
-  assert.equal(decisions.readDecision(dir, d.id).answer.applied.what, "rejected-unauthorized");
+  const reopened = decisions.readDecision(dir, d.id);
+  assert.equal(reopened.status, "open");
+  assert.equal(reopened.answer, null);
+  assert.equal(reopened.voided.reason, "rejected-unauthorized");
+  assert.equal(reopened.rejections.length, 1);
 });
 
 test("an answer posts once, wakes the worker once and restores the engine's Blocked to the prior state (AC-2)", async (t) => {
@@ -2655,7 +2769,11 @@ test("askStep carries out no answer a maintainer did not give, even when route d
   const d = await ask(engine, "implementer", "r1");
   decisions.decide(dir, d.id, "A", { by: "mallory" });
   await askStep(engine, { issues: [issue(12, ["Blocked"])], prs: [] });
-  assert.equal(decisions.readDecision(dir, d.id).answer.applied.what, "rejected-unauthorized");
+  const reopened = decisions.readDecision(dir, d.id);
+  assert.equal(reopened.status, "open");
+  assert.equal(reopened.answer, null);
+  assert.equal(reopened.voided.reason, "rejected-unauthorized");
+  assert.equal(reopened.rejections.length, 1);
   assert.deepEqual([gh.wrote.comments, gh.wrote.states, askEvents(dir, d.id)], [[], [], 0]);
 });
 
@@ -2706,4 +2824,320 @@ test("tick: the daily prune runs once per UTC day; a failing prune is recorded, 
   assert.equal(real.doc("retention").get(null).day, new Date(engine.now()).toISOString().slice(0, 10));
   await tick(engine);
   assert.equal(calls, 2, "no third prune the same UTC day");
+});
+
+test("acquireLease refuses a second concurrent tick in the same process (same host and pid) (#734)", (t) => {
+  const { dir, engine } = setup(t, { launcher: false });
+  const now = engine.now();
+  const first = acquireLease(dir, { now, host: "h1", pid: 111, alive: () => true });
+  assert.equal(first.ok, true);
+  const second = acquireLease(dir, { now: now + 1000, host: "h1", pid: 111, alive: () => true });
+  assert.equal(second.ok, false, "same host and pid must not overlap while the lease is live");
+});
+
+test("same reviewer cause launched twice in one tick and across two ticks creates only one job and one run (#734 AC-2, AC-3)", async (t) => {
+  const { dir, engine } = setup(t, { issues: [], prs: [] });
+  const head = "359149cadcf8dda86894b06756a9f09a74e20493";
+  const jobA = { role: "reviewer", issue: 296, pr: 729, cause: "review:pr-729:0:0", attempt: 1, review: { focus: "f", paths: ["client/**"], head, slot: 0 } };
+  // Same cause with differing optional fields (phase set, issue omitted).
+  const jobB = { role: "reviewer", pr: 729, phase: "review", cause: "review:pr-729:0:0", attempt: 1, review: { head, slot: 0 } };
+  enqueueJobs(dir, [jobA, jobB], engine.now());
+  assert.equal(readQueue(dir).length, 1, "one tick: two jobs for the same reviewer cause and head collapse to one queued job");
+  // Same PR, slot, and attempt for a different head stays distinct in the queue.
+  const jobOtherHead = { role: "reviewer", issue: 296, pr: 729, cause: "review:pr-729:0:0", attempt: 1, review: { focus: "f", paths: ["client/**"], head: "b".repeat(40), slot: 0 } };
+  enqueueJobs(dir, [jobOtherHead], engine.now());
+  assert.equal(readQueue(dir).length, 2, "a reviewer job for a different head is not dropped by jobKey");
+
+  // Across two ticks: first run is in `starting` with no `review` field yet and no agent handle.
+  const starting = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 296, pr: 729, role: "reviewer", provider: "claude", startedBy: { kind: "engine", cause: "review:pr-729:0:0" }, run: "rv-starting" }, engine.now()), engine.now());
+  runs.transition(dir, starting.run, "starting", {}, engine.now());
+  const { fill } = await import("../workflow/lib/engine/tick.mjs");
+  const out = await fill(engine, [jobA, jobB], null);
+  assert.equal(out.started.length, 0, "second tick starts no duplicate while first run is in starting without review/handle");
+  assert.equal(runs.listRuns(dir, { role: "reviewer", pr: 729 }).length, 1);
+});
+
+test("a starting run whose backend.create returns no agent handle fails with a recorded reason instead of staying silently in starting (#734 AC-4)", async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [], prs: [] });
+  const head = "359149cadcf8dda86894b06756a9f09a74e20493";
+  const job = { role: "reviewer", issue: 296, pr: 729, cause: "review:pr-729:0:0", attempt: 1, review: { focus: "f", paths: ["client/**"], head, slot: 0 } };
+  const origCreate = mem.create.bind(mem);
+  mem.create = async () => ({ cwd: dir }); // no agentId
+
+  const { fill, reconcile } = await import("../workflow/lib/engine/tick.mjs");
+  const out = await fill(engine, [job], null);
+  assert.equal(out.started.length, 1);
+  const r1 = runs.readRun(dir, out.started[0].run);
+  assert.equal(r1.state, "failed", "launch transitions to failed when backend.create returns no handle");
+  assert.match(r1.note, /no agent handle/i);
+  assert.equal(readEvents(dir).some((e) => e.run === r1.run && e.kind === "run.created"), false, "no run.created event without a handle");
+
+  // Also when reconcile retries a starting run's startIntent (after a transient timeout) and backend.create returns no handle.
+  const job2 = { role: "reviewer", issue: 296, pr: 729, cause: "review:pr-729:0:1", attempt: 2, review: { focus: "f", paths: ["client/**"], head, slot: 0 } };
+  mem.create = async () => { throw new Error("request timed out"); };
+  const out2 = await fill(engine, [job2], null);
+  assert.equal(out2.started.length, 1);
+  const r2Id = out2.started[0].run;
+  assert.equal(runs.readRun(dir, r2Id).state, "starting", "transient timeout keeps the run in starting with startIntent");
+
+  mem.create = async () => ({ cwd: dir }); // no agentId on retry
+  await reconcile(engine, runs.listRuns(dir), { issues: [issue(296, ["PendingReview"])], prs: [{ ...bare(729, 296), headRefOid: head }] });
+  const after = runs.readRun(dir, r2Id);
+  assert.equal(after.state, "failed", "reconcile moves a startIntent with no handle to failed instead of leaving it in starting");
+  assert.match(after.note, /no agent handle/i);
+  mem.create = origCreate;
+});
+
+test("unauthorized answers reopen live decisions with rejection history across all four kinds and never replay (#699 AC-2)", async (t) => {
+  const { applyDecision, openStallDecisions, handoffDecision } = await import("../workflow/lib/engine/stalled.mjs");
+  const { recordStall } = await import("../workflow/lib/engine/stalls.mjs");
+  const { dir, engine } = setup(t, { issues: [issue(664, ["PendingReview"]), issue(700, ["Working"])], prs: [bare(695, 664)] });
+  const now = engine.now();
+
+  // 1. stalled (verifier retry is maintainerOnly)
+  const s1 = recordStall(engine.state, { key: "verifier:695", kind: "verifier", issue: 664, pr: 695, role: "verifier", reason: "verifier failed", retry: { job: { role: "verifier", issue: 664, pr: 695 } } }, now);
+  openStallDecisions(engine, null, now);
+  const dStall = decisions.openDecisions(dir).find((d) => d.kind === "stalled");
+  decisions.decide(dir, dStall.id, "retry", { by: "localuser", now: now + 100 });
+  assert.deepEqual(applyDecision(engine, decisions.readDecision(dir, dStall.id), { authorized: false, now: now + 200 }), []);
+  // Second unauthorized attempt appends to rejections without losing the first.
+  decisions.decide(dir, dStall.id, "retry", { by: "otheruser", now: now + 300 });
+  assert.deepEqual(applyDecision(engine, decisions.readDecision(dir, dStall.id), { authorized: false, now: now + 400 }), []);
+  const reopenedStall = decisions.readDecision(dir, dStall.id);
+  assert.equal(reopenedStall.status, "open");
+  assert.equal(reopenedStall.answer, null);
+  assert.equal(reopenedStall.rejections.length, 2);
+  assert.deepEqual(reopenedStall.rejections.map((r) => r.answer.by), ["localuser", "otheruser"]);
+  assert.equal(reopenedStall.voided.answer.by, "otheruser");
+  assert.equal(readEvents(dir).filter((e) => e.kind === "decision.reopened" && e.id === dStall.id && e.by === "otheruser").length, 1);
+
+  // 2. implementer-handoff
+  const s2 = recordStall(engine.state, { key: "implementer:700", kind: "implementer", issue: 700, provider: "codex", reason: "provider gone", ask: "implementer-handoff" }, now);
+  const dHandoff = handoffDecision(engine, s2, now);
+  decisions.decide(dir, dHandoff.id, "model-1", { by: "localuser", now: now + 100 });
+  assert.deepEqual(applyDecision(engine, decisions.readDecision(dir, dHandoff.id), { authorized: false, now: now + 200 }), []);
+  assert.equal(decisions.readDecision(dir, dHandoff.id).status, "open");
+  assert.equal(decisions.readDecision(dir, dHandoff.id).rejections.length, 1);
+
+  // 3. quota
+  const { decision: dQuota } = decisions.requestDecision(dir, {
+    kind: "quota", key: "quota:claude@2026-12-20T00:00:00Z", target: "provider-claude", ref: null, maintainerOnly: true,
+    question: "claude is at 98%. Pause?",
+    options: [
+      { id: "pause", label: "Pause claude", effect: "pauses claude", maintainerOnly: true },
+      { id: "continue", label: "Keep using it", effect: "nothing changes", maintainerOnly: true },
+    ],
+    context: { provider: "claude", until: "2026-12-20T00:00:00Z" },
+  }, now);
+  decisions.decide(dir, dQuota.id, "pause", { by: "localuser", now: now + 100 });
+  assert.deepEqual(applyDecision(engine, decisions.readDecision(dir, dQuota.id), { authorized: false, now: now + 200 }), []);
+  assert.equal(decisions.readDecision(dir, dQuota.id).status, "open");
+  assert.equal(decisions.readDecision(dir, dQuota.id).rejections.length, 1);
+
+  // 4. ask
+  const dAsk = await ask(engine, "implementer", "r-ask-1");
+  decisions.decide(dir, dAsk.id, "A", { by: "localuser", now: now + 100 });
+  assert.deepEqual(applyDecision(engine, decisions.readDecision(dir, dAsk.id), { authorized: false, now: now + 200 }), []);
+  assert.equal(decisions.readDecision(dir, dAsk.id).status, "open");
+  assert.equal(decisions.readDecision(dir, dAsk.id).rejections.length, 1);
+
+  // Resolved/lifted stall stays closed and does not reopen even on unauthorized answer.
+  const { clearStall } = await import("../workflow/lib/engine/stalls.mjs");
+  clearStall(engine.state, s1.key, now + 500, "resolved");
+  decisions.decide(dir, dStall.id, "retry", { by: "localuser", now: now + 600 });
+  applyDecision(engine, decisions.readDecision(dir, dStall.id), { authorized: false, now: now + 700 });
+  assert.equal(decisions.readDecision(dir, dStall.id).status, "applied");
+  assert.equal(decisions.readDecision(dir, dStall.id).answer.applied.what, "ignored-lifted");
+
+  clearStall(engine.state, s2.key, now + 500, "resolved");
+  decisions.decide(dir, dHandoff.id, "model-1", { by: "localuser", now: now + 600 });
+  applyDecision(engine, decisions.readDecision(dir, dHandoff.id), { authorized: false, now: now + 700 });
+  assert.equal(decisions.readDecision(dir, dHandoff.id).status, "applied");
+  assert.equal(decisions.readDecision(dir, dHandoff.id).answer.applied.what, "ignored-lifted");
+});
+
+test("stranded live stalls and weekly quota asks recover with one fresh card; repeated ticks do not duplicate; authorized retry queues one job (#699 AC-3, AC-4)", async (t) => {
+  const { applyDecision, openStallDecisions } = await import("../workflow/lib/engine/stalled.mjs");
+  const { recordStall, readStalls } = await import("../workflow/lib/engine/stalls.mjs");
+  const { weeklyQuotaAsks } = await import("../workflow/lib/engine/quota.mjs");
+  const { dir, engine } = setup(t, { issues: [issue(664, ["PendingReview"])], prs: [bare(695, 664)] });
+  const now = engine.now();
+
+  // Seed an existing stranded stall: live stall whose only historical decision was applied with rejected-unauthorized.
+  recordStall(engine.state, { key: "verifier:695", kind: "verifier", issue: 664, pr: 695, role: "verifier", reason: "verifier failed", retry: { job: { role: "verifier", issue: 664, pr: 695 } } }, now);
+  openStallDecisions(engine, null, now);
+  const [legacy] = decisions.openDecisions(dir);
+  decisions.decide(dir, legacy.id, "retry", { by: "localuser", now: now + 100 });
+  decisions.markApplied(dir, legacy.id, "rejected-unauthorized", now + 200);
+  assert.equal(decisions.openDecisions(dir).length, 0);
+
+  // Next tick recovers it with exactly one fresh open card while preserving the old rejected record on disk.
+  const opened1 = openStallDecisions(engine, null, now + 300);
+  assert.equal(opened1.length, 1);
+  assert.equal(decisions.readDecision(dir, legacy.id).answer.applied.what, "rejected-unauthorized", "old rejected record preserved");
+  assert.equal(decisions.openDecisions(dir).length, 1);
+  const [fresh] = decisions.openDecisions(dir);
+  assert.notEqual(fresh.id, legacy.id);
+
+  // Repeated ticks do not duplicate cards.
+  assert.deepEqual(openStallDecisions(engine, null, now + 400), []);
+  assert.equal(decisions.openDecisions(dir).length, 1);
+
+  // Authorized retry queues exactly one job and clears the stall.
+  decisions.decide(dir, fresh.id, "retry", { by: "alice", maintainers: ["alice"], now: now + 500 });
+  const jobs = applyDecision(engine, decisions.readDecision(dir, fresh.id), { authorized: true, now: now + 600 });
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].role, "verifier");
+  assert.equal(readStalls(engine.state).length, 0);
+  assert.deepEqual(openStallDecisions(engine, null, now + 700), []);
+
+  // Stranded weekly quota ask also recovers once and does not duplicate on repeated ticks.
+  const resetsAt = new Date(now + 3 * 24 * 3600_000).toISOString();
+  const usage = { v: 1, at: new Date(now).toISOString(), providers: { claude: { status: "ok", fetchedAt: new Date(now).toISOString(), windows: [{ id: "7d", label: "Weekly", usedPct: 99, resetsAt }] } } };
+  engine.config = { ...engine.config, quota: { enabled: true, pausePercent: 90, weeklyAskPercent: 98, providers: {} } };
+  const q1 = weeklyQuotaAsks(engine, usage, now);
+  assert.equal(q1.length, 1);
+  decisions.decide(dir, q1[0].decision, "pause", { by: "localuser", now: now + 100 });
+  decisions.markApplied(dir, q1[0].decision, "rejected-unauthorized", now + 200);
+  const q2 = weeklyQuotaAsks(engine, usage, now + 300);
+  assert.equal(q2.length, 1);
+  assert.notEqual(q2[0].decision, q1[0].decision);
+  assert.equal(decisions.readDecision(dir, q1[0].decision).answer.applied.what, "rejected-unauthorized");
+  assert.deepEqual(weeklyQuotaAsks(engine, usage, now + 400), [], "repeated ticks do not duplicate recovered quota ask");
+});
+
+test("capacity: permission wait reserves implementer slot under cap=1 + no-new and releases on completion (#700)", async (t) => {
+  const { panelState } = await import("../workflow/lib/engine/panel.mjs");
+  const { answerPermission } = await import("../workflow/lib/engine/permissions.mjs");
+  const { dir, mem, engine, advance, snapshot } = setup(t, {
+    issues: [
+      issue(665, ["PendingPick"]),
+      issue(678, ["PendingPick"]),
+    ],
+    prs: [bare(693, 665), bare(689, 678)],
+  });
+  engine.config = {
+    ...engine.config,
+    dispatch: { ...engine.config.dispatch, capacity: { ...engine.config.dispatch.capacity, implementer: 1 } },
+  };
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-tick-700-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: home, HOME: "/nonexistent" }, now: engine.now });
+  engine.store = store;
+
+  const implCap = () => panelState({ config: engine.config, dir, store, now: engine.now() }).capacity.find((c) => c.role === "implementer");
+
+  // Establish two existing implementer bindings.
+  enqueueJobs(dir, [
+    { role: "implementer", issue: 665, phase: "implement" },
+    { role: "implementer", issue: 678, phase: "implement" },
+  ], engine.now());
+  await tick(engine);
+  const seed1 = runs.listRuns(dir, { role: "implementer", issue: 665 }).at(-1);
+  assert.equal(seed1.state, "running");
+  mem.finish(seed1.run, report({ role: "implementer", issue: 665, pr: 693, status: "awaiting-approval", next: "verify", head: "a".repeat(40) }));
+  advance(10_000);
+  await tick(engine);
+  const seed2 = runs.listRuns(dir, { role: "implementer", issue: 678 }).at(-1);
+  assert.equal(seed2.state, "running");
+  mem.finish(seed2.run, report({ role: "implementer", issue: 678, pr: 689, status: "awaiting-approval", next: "verify", head: "b".repeat(40) }));
+  advance(10_000);
+  await tick(engine);
+  assert.deepEqual(implCap(), { role: "implementer", active: 0, max: 1 });
+
+  // Enable no-new and add a new PendingPick issue that must stay blocked.
+  implementers.settleHandover(engine.state, 665, "a".repeat(40), engine.now());
+  implementers.settleHandover(engine.state, 678, "b".repeat(40), engine.now());
+  pauseCmd(store, { noNew: true, by: "alice", reason: "drain" });
+  snapshot.issues = [issue(665, ["Working"]), issue(678, ["Working"]), issue(701, ["PendingPick"])];
+
+  // First binding starts ci-fix; the new PendingPick issue is blocked by no-new.
+  implementers.postEvent(engine.state, 665, { key: "ci-fix:693:1", kind: "ci-fix", head: "f".repeat(40), pr: 693, source: "ci", text: "Fix CI" }, engine.now());
+  advance(10_000);
+  await tick(engine);
+  const r1 = runs.listRuns(dir, { role: "implementer", issue: 665 }).at(-1);
+  assert.equal(r1.state, "running");
+  assert.equal(runs.listRuns(dir, { role: "implementer", issue: 701 }).length, 0, "no-new blocks new issue #701");
+  assert.deepEqual(implCap(), { role: "implementer", active: 1, max: 1 });
+
+  // First binding hits two pending permission requests -> moves to waiting with waitReason: "permission".
+  const ask = (cmd, id) => ({ id, provider: "claude", name: "Bash", kind: "tool", input: { command: cmd } });
+  mem.ask(seed1.run, ask("npm view a version", "req-1"));
+  mem.ask(seed1.run, ask("npm view b version", "req-2"));
+  advance(10_000);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, r1.run).state, "waiting");
+  assert.equal(runs.readRun(dir, r1.run).waitReason, "permission");
+  assert.deepEqual(implCap(), { role: "implementer", active: 1, max: 1 });
+
+  // Second binding gets sync-main while the first waits for permission: it must stay queued across ticks.
+  const before678 = runs.listRuns(dir, { role: "implementer", issue: 678 }).length;
+  implementers.postEvent(engine.state, 678, { key: "sync-main:689:1", kind: "sync-main", head: "f".repeat(40), pr: 689, source: "merge", text: "Sync main" }, engine.now());
+  advance(10_000);
+  await tick(engine);
+  assert.equal(runs.listRuns(dir, { role: "implementer", issue: 678 }).length, before678, "#678 stays queued while #665 waits on permission");
+  assert.deepEqual(implCap(), { role: "implementer", active: 1, max: 1 });
+
+  // Answer req-1 on the board and req-2 on the backend (Paseo): still reserved in the answer-to-reconcile window.
+  await answerPermission(engine, r1.run, "req-1", "once", { by: "alice", backend: mem });
+  mem.answer(seed1.run, "req-2");
+  assert.equal(runs.readRun(dir, r1.run).state, "waiting");
+  assert.equal(runs.readRun(dir, r1.run).waitReason, "permission");
+  assert.deepEqual(implCap(), { role: "implementer", active: 1, max: 1 });
+
+  // Next tick reconciles the first run back to running: no double counting, second binding still queued.
+  advance(10_000);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, r1.run).state, "running");
+  assert.equal(runs.readRun(dir, r1.run).waitReason, undefined);
+  assert.equal(runs.listRuns(dir, { role: "implementer", issue: 678 }).length, before678, "#678 stays queued after #665 resumes");
+  assert.deepEqual(implCap(), { role: "implementer", active: 1, max: 1 });
+
+  // First binding finishes its turn -> releases the slot -> second binding starts sync-main; new issue still blocked.
+  mem.finish(seed1.run, report({ run: r1.run, role: "implementer", issue: 665, pr: 693, status: "awaiting-approval", next: "verify", head: "c".repeat(40) }));
+  advance(10_000);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, r1.run).state, "reported");
+  const r2 = runs.listRuns(dir, { role: "implementer", issue: 678 }).at(-1);
+  assert.equal(runs.listRuns(dir, { role: "implementer", issue: 678 }).length, before678 + 1, "#678 starts once #665 releases the slot");
+  assert.equal(r2.state, "running");
+  assert.equal(runs.listRuns(dir, { role: "implementer", issue: 701 }).length, 0, "no-new still blocks #701");
+  assert.deepEqual(implCap(), { role: "implementer", active: 1, max: 1 });
+});
+
+test("capacity: cap > 1 allows other runs up to cap and unrelated roles while one waits on permission (#700)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, {
+    issues: [
+      issue(10, ["PendingPick"]),
+      issue(11, ["PendingPick"]),
+      issue(12, ["PendingPick"]),
+    ],
+    prs: [bare(20, 99)],
+  });
+  engine.config = {
+    ...engine.config,
+    dispatch: { ...engine.config.dispatch, capacity: { ...engine.config.dispatch.capacity, implementer: 2, verifier: 1 } },
+  };
+  // Start first implementer and put it in permission wait.
+  enqueueJobs(dir, [{ role: "implementer", issue: 10, phase: "implement" }], engine.now());
+  await tick(engine);
+  const r10 = runs.listRuns(dir, { role: "implementer", issue: 10 }).at(-1);
+  assert.equal(r10.state, "running");
+  mem.ask(r10.run, { id: "req-10", provider: "claude", name: "Bash", kind: "tool", input: { command: "npm view x version" } });
+  advance(10_000);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, r10.run).state, "waiting");
+  assert.equal(runs.readRun(dir, r10.run).waitReason, "permission");
+
+  // Enqueue two more implementers and a verifier.
+  enqueueJobs(dir, [
+    { role: "implementer", issue: 11, phase: "implement" },
+    { role: "implementer", issue: 12, phase: "implement" },
+    { role: "verifier", issue: 99, pr: 20, phase: "verify" },
+  ], engine.now());
+  advance(10_000);
+  await tick(engine);
+  assert.equal(runs.listRuns(dir, { role: "implementer", issue: 11 }).at(-1)?.state, "running", "second implementer starts up to cap=2");
+  assert.equal(runs.listRuns(dir, { role: "implementer", issue: 12 }).length, 0, "third implementer stays queued at cap=2");
+  assert.equal(runs.listRuns(dir, { role: "verifier", pr: 20 }).at(-1)?.state, "running", "unrelated verifier role is unaffected");
 });

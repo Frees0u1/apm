@@ -109,6 +109,43 @@ test("skills: install binds the agent, stamps the version, translates agents per
   }
 });
 
+test("skills: muse installs at user scope into its own directory and never overwrites Codex's copy", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-skills-home-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "apm-skills-root-"));
+  const saved = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME };
+  try {
+    process.env.HOME = home;
+    process.env.XDG_CONFIG_HOME = path.join(home, ".config");
+    skills.install(config, "muse", "user", root);
+    const museFile = path.join(home, ".config", "muse", "skills", "apm-overseer", "SKILL.md");
+    assert.match(fs.readFileSync(museFile, "utf8"), /means `\[muse\]`/);
+    assert.ok(!fs.existsSync(path.join(home, ".agents", "skills", "apm-overseer")), "muse writes nothing into Codex's user directory");
+    skills.install(config, "codex", "user", root);
+    const codexFile = path.join(home, ".agents", "skills", "apm-overseer", "SKILL.md");
+    const codexText = fs.readFileSync(codexFile, "utf8");
+    assert.match(codexText, /means `\[codex\]`/);
+    skills.install(config, "muse", "user", root, { force: true });
+    assert.equal(fs.readFileSync(codexFile, "utf8"), codexText, "reinstalling muse leaves Codex's copy byte for byte");
+    // An agent sandbox may deny reads of the skills directory (Muse denies its own): installed() reports
+    // unreadable, never absent, so doctor can warn instead of failing the run's gate.
+    const museDir = path.join(home, ".config", "muse", "skills");
+    fs.chmodSync(museDir, 0o000);
+    try {
+      const units = skills.installed(config, "muse", "user", root);
+      assert.ok(units.length > 0);
+      assert.ok(units.every((u) => u.version === null && u.unreadable === true));
+    } finally {
+      fs.chmodSync(museDir, 0o755);
+    }
+    assert.ok(skills.installed(config, "muse", "user", root).every((u) => u.version === skills.VERSION));
+  } finally {
+    if (saved.HOME === undefined) delete process.env.HOME; else process.env.HOME = saved.HOME;
+    if (saved.XDG_CONFIG_HOME === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = saved.XDG_CONFIG_HOME;
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("doctor: versions and skill drift evaluation", () => {
   assert.deepEqual(parseVersion("gh version 2.69.0 (2025-03-19)"), [2, 69, 0]);
   assert.ok(atLeast([2, 69, 0], [2, 48, 0]) && !atLeast([2, 47, 9], [2, 48, 0]) && atLeast([22, 0, 0], [22, 0, 0]));
@@ -122,6 +159,12 @@ test("doctor: versions and skill drift evaluation", () => {
   assert.match(missing.fix, /skills install --provider claude/);
   const partial = evaluateSkills("codex", [{ scope: "user", units: [u("0.2.0"), u(null)] }, { scope: "project", units: [u(null), u(null)] }], "0.2.0", false);
   assert.equal(partial.detail, "partly installed");
+  // A scope the session cannot read (an agent sandbox denying its own skills directory) warns instead of failing:
+  // unknown, never absent, so the run is judged on what it can do.
+  const blocked = evaluateSkills("muse", [{ scope: "user", units: [{ entry: "x", version: null, unreadable: true }] }, { scope: "project", units: [u(null)] }], "0.2.0", true);
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.level, "warn");
+  assert.match(blocked.fix, /outside the sandbox/);
 });
 
 test("status: design accepted, buried replies, unanswered comments", () => {

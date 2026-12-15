@@ -10,6 +10,9 @@ export const space = { 1: 4, 2: 8, 3: 12, 4: 16, 5: 20, 6: 24, 7: 32 } as const;
 // pill: tags, chips, the engine badge. sheetTop: the top corners of the compact sheet.
 export const radius = { control: 6, card: 8, panel: 12, pill: 999, sheetTop: 16 } as const;
 
+// Agent avatar sizes (Agents.tsx): sm on compact cards, md on touch cards and in the agents list, lg in the profile.
+export const avatar = { sm: 24, md: 28, lg: 40 } as const;
+
 type Role = { fontSize: number; lineHeight: number; fontWeight: NonNullable<TextStyle["fontWeight"]> };
 export const type = {
   display: { fontSize: 28, lineHeight: 32, fontWeight: "600" },
