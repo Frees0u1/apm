@@ -6,6 +6,7 @@ import { attentionRuns, formatAsks, formatDecision, formatEngineStatus, formatRu
 import * as decisions from "./decisions.mjs";
 import { isPinned, newestFirst, pendingPermissions, slimRun } from "./panel.mjs";
 import { listRuns, readRun, RUN_STATES } from "./runs.mjs";
+import { listBindings } from "./implementers.mjs";
 import * as signals from "./signals.mjs";
 import { stateOf } from "./state/index.mjs";
 import { formatRange } from "./state/common.mjs";
@@ -60,7 +61,7 @@ export function engineRead(sub, dir, { flag, option, positional }, usageLine) {
     return { out: range ? `${text}\n${formatRange(range)}` : text };
   }
   if (sub === "asks") {
-    const asks = pendingPermissions(listRuns(stateOf(dir)), readOverseer(dir)).sort((a, b) => String(b.at ?? "").localeCompare(String(a.at ?? "")));
+    const asks = pendingPermissions(listRuns(stateOf(dir)), readOverseer(dir), listBindings(stateOf(dir))).sort((a, b) => String(b.at ?? "").localeCompare(String(a.at ?? "")));
     return { out: flag("--json") ? json(asks) : formatAsks(asks) };
   }
   if (sub === "run") {

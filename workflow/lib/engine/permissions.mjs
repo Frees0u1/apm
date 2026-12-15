@@ -15,7 +15,10 @@ import { waitMsOf } from "./asktimeout.mjs";
 import { rolePolicy } from "../policy.mjs";
 import { globalNpmRoot, kitReadPaths, readableDirs } from "../skills.mjs";
 import { npmScriptsContext } from "./npm-scripts.mjs";
+import { BYPASS_MODES } from "../providers/index.mjs";
 import { listRuns, readRun, transition, updateRun } from "./runs.mjs";
+import { editBinding, listBindings, readBinding } from "./implementers.mjs";
+import { stateFromAgent } from "./backend.mjs";
 import { enqueue, permissionKey } from "./signals.mjs";
 
 
@@ -198,24 +201,245 @@ export async function brokerRequests(engine, r, agent, backend) {
 
 export const PERMISSION_ANSWERS = ["deny", "once", "always"];
 
+// Synthetic run id used when surfacing/answering a pending permission on a bound implementer whose run record is missing
+// or non-live: prefers the binding's recorded run id so CLI/board targets match real run ids when present.
+export const bindingRunId = (b) => b?.turn?.run ?? b?.agent?.run ?? `binding:${b.issue}`;
+
+export const bindingHandle = (b) => (b?.agent?.agentId
+  ? { kind: b.agent.kind, agentId: b.agent.agentId, ...(b.agent.workspaceId ? { workspaceId: b.agent.workspaceId } : {}), ...(b.worktree ? { cwd: b.worktree } : {}) }
+  : null);
+
+// Resolves a binding for `engine permission <target> <request> <answer>` when no live run holds the pending request.
+export function findBindingForPermission(state, target, requestId = null) {
+  if (!target) return null;
+  if (typeof target === "string" && target.startsWith("binding:")) {
+    const issue = Number(target.slice("binding:".length));
+    return Number.isInteger(issue) && issue > 0 ? readBinding(state, issue) : null;
+  }
+  const matches = listBindings(state).filter((b) => b.agent?.agentId && (b.turn?.run === target || b.agent?.run === target || b.agent?.agentId === target));
+  if (!matches.length) return null;
+  return (requestId ? matches.find((b) => b.permissions?.[requestId] === "pending") : null) ?? matches[0];
+}
+
+// Brokers pending permission requests on a bound, unarchived implementer session that has no LIVE run record.
+// Uses the implementer's role policy and the binding's worktree, preserving Tier 0 invariants and human-only gates.
+export async function brokerBindingRequests(engine, b, agent, backend) {
+  const handle = bindingHandle(b);
+  if (!handle) return 0;
+  const r = {
+    run: bindingRunId(b),
+    role: "implementer",
+    provider: b.provider ?? b.agent?.provider ?? null,
+    model: b.model ?? b.agent?.model ?? null,
+    ref: { issue: b.issue, pr: b.pr ?? null },
+    cwd: b.worktree ?? null,
+    backend: handle,
+  };
+  const listed = Array.isArray(agent?.requests) ? agent.requests.filter((q) => q?.id) : null;
+  const requests = listed ?? [];
+  const ids = new Set(requests.map((q) => q.id));
+  const decided = {};
+  const asked = {};
+  const staleApprovals = new Set();
+  let left = 0;
+  for (const q of requests) {
+    if (agent?.status === "idle" && reportQuestion(r, q)) continue;
+    const prior = (readBinding(engineState(engine), b.issue) ?? b).permissions?.[q.id];
+    if (prior === "approve" && reportQuestion(r, q)) staleApprovals.add(q.id);
+    if (prior === "pending" || staleApprovals.has(q.id)) {
+      const again = decideFor(engine, r, q, { worktree: r.cwd, repo: engine.config?.root ?? null });
+      if (again.response) {
+        try {
+          await backend.respondToPermission(handle, q.id, again.response);
+          decided[q.id] = again.decision;
+          engineState(engine).events.append({ kind: "permission", run: r.run, issue: b.issue, role: r.role, provider: r.provider, request: q.id, decision: again.decision, rule: again.rule, subject: again.subject, again: true, waitMs: waitMsOf(b.asks?.[q.id], engine.now()), resolution: "broker" }, engine.now());
+          continue;
+        } catch (e) {
+          ignore("the repeated answer could not be sent: the request stays open for the maintainer", e);
+        }
+      }
+      left++;
+      if (staleApprovals.has(q.id)) continue;
+      enqueue(engineState(engine), { key: permissionKey(r.run, q.id), kind: "permission", text: `${label(r)} asks to run \`${again.subject}\` (${again.rule}); approve once or always`, ref: r.ref }, engine.now());
+      continue;
+    }
+    if (prior) continue;
+    const d = decideFor(engine, r, q, { worktree: r.cwd, repo: engine.config?.root ?? null });
+    engineState(engine).events.append({ kind: "permission", run: r.run, issue: b.issue, role: r.role, provider: r.provider, request: q.id, decision: d.decision, rule: d.rule, subject: d.subject }, engine.now());
+    if (d.response) {
+      try {
+        await backend.respondToPermission(handle, q.id, d.response);
+        decided[q.id] = d.decision;
+      } catch {
+        left++;
+      }
+    } else {
+      decided[q.id] = "pending";
+      asked[q.id] = { subject: d.subject, rule: d.rule, pattern: patternFor(q, r.provider), at: new Date(engine.now()).toISOString() };
+      enqueue(engineState(engine), { key: permissionKey(r.run, q.id), kind: "permission", text: `${label(r)} asks to run \`${d.subject}\` (${d.rule}); approve once or always`, ref: r.ref }, engine.now());
+      left++;
+    }
+  }
+  const gone = (perms) => (listed ? Object.keys(perms || {}).filter((id) => perms[id] === "pending" && !ids.has(id)) : []);
+  for (const id of gone(b.permissions)) {
+    engineState(engine).events.append({ kind: "permission.resolved", run: r.run, issue: b.issue, request: id, subject: b.asks?.[id]?.subject ?? null, waitMs: waitMsOf(b.asks?.[id], engine.now()), resolution: "paseo" }, engine.now());
+  }
+  if (Object.keys(decided).length || gone(b.permissions).length) {
+    editBinding(engineState(engine), b.issue, (cur, raw) => {
+      if (!raw) return null;
+      const permissions = { ...(cur.permissions || {}) };
+      const asks = { ...(cur.asks || {}) };
+      for (const [id, v] of Object.entries(decided)) {
+        const repaired = staleApprovals.has(id) && permissions[id] === "approve" && v === "deny";
+        if (permissions[id] && permissions[id] !== "pending" && !repaired) continue;
+        permissions[id] = v;
+        if (asked[id]) asks[id] = asked[id];
+        else if (v !== "pending") delete asks[id];
+      }
+      for (const id of gone(permissions)) {
+        delete permissions[id];
+        delete asks[id];
+      }
+      cur.permissions = permissions;
+      cur.asks = asks;
+      return cur;
+    }, engine.now());
+  }
+  return listed?.length ? left : agent?.pendingPermissions ?? 0;
+}
+
+// Clears stale pending permissions and orphaned-live state on a binding when its backend session vanishes or is archived.
+export function clearBindingPermissions(engine, issue, reason = "vanished", now = engine.now()) {
+  const resolved = [];
+  editBinding(engineState(engine), issue, (cur, raw) => {
+    if (!raw) return null;
+    const hasPerms = cur.permissions && Object.keys(cur.permissions).length > 0;
+    const hasAsks = cur.asks && Object.keys(cur.asks).length > 0;
+    if (!hasPerms && !hasAsks && !cur.orphanLive) return null;
+    for (const [id, v] of Object.entries(cur.permissions || {})) {
+      if (v === "pending") resolved.push({ run: bindingRunId(cur), request: id, ask: cur.asks?.[id] ?? null });
+    }
+    delete cur.permissions;
+    delete cur.asks;
+    delete cur.orphanLive;
+    return cur;
+  }, now);
+  for (const item of resolved) {
+    engineState(engine).events.append({ kind: "permission.resolved", run: item.run, issue, request: item.request, subject: item.ask?.subject ?? null, waitMs: waitMsOf(item.ask, now), resolution: reason }, now);
+  }
+}
+
+// Resolves a target (run or bound implementer) for `engine permission`: returns { backend } or null.
+export function resolvePermissionTarget(dir, id, request) {
+  const r = readRun(dir, id);
+  if (r && r.permissions?.[request] === "pending") return { backend: r.backend };
+  const bound = findBindingForPermission(stateOf(dir), id, request);
+  if (bound) return { backend: bindingHandle(bound) };
+  return r ? { backend: r.backend } : null;
+}
+
+// A provider mode that stops the provider asking Paseo, so no APM rule is consulted (full-access in Paseo's UI): the
+// registry's bypass modes (providers/index.mjs).
+// Records (once per change) that a live run's agent was switched to a bypass mode by hand: the run carries `bypass`, the
+// board warns, and the event tells replay why nothing was brokered.
+export function noteBypass(engine, r, agent) {
+  const mode = BYPASS_MODES.has(agent?.modeId) ? agent.modeId : null;
+  if ((r.bypass ?? null) === mode) return;
+  updateRun(engineState(engine), r.run, { bypass: mode }, engine.now());
+  engineState(engine).events.append({ kind: mode ? "permission.bypass_detected" : "permission.bypass_cleared", run: r.run, mode }, engine.now());
+}
+
+// Reconciles bound, unarchived implementer sessions not covered by a LIVE run via direct backend.status() point lookups:
+// brokers live pending permissions under the implementer role policy, records orphaned-live sessions, and clears stale
+// permission/orphan state when the session is archived, vanished, or covered by a live run again.
+export async function reconcileBoundSessions(engine, kind, backend, coveredAgents, { agent = null, coveredIssues = new Set(), now = engine.now() } = {}) {
+  const out = { runs: 0, pending: 0 };
+  for (const b of listBindings(engineState(engine))) {
+    if (b.agent?.kind !== kind || !b.agent?.agentId) continue;
+    if (coveredAgents.has(b.agent.agentId) || coveredIssues.has(b.issue)) {
+      clearBindingPermissions(engine, b.issue, "covered", now);
+      continue;
+    }
+    if (agent && b.agent.agentId !== agent) continue;
+    const handle = bindingHandle(b);
+    if (!handle) continue;
+    let a;
+    try {
+      a = await backend.status(handle);
+    } catch (e) {
+      ignore("transient backend status failure leaves binding state intact", e);
+      continue;
+    }
+    if (!a || a.archived) {
+      clearBindingPermissions(engine, b.issue, !a ? "vanished" : "archived", now);
+      continue;
+    }
+    const left = await brokerBindingRequests(engine, b, a, backend);
+    const st = stateFromAgent(a);
+    const orphan = st === "running" || st === "waiting" || left > 0;
+    if (orphan) {
+      editBinding(engineState(engine), b.issue, (cur, raw) => {
+        if (!raw) return null;
+        cur.orphanLive = { at: cur.orphanLive?.at ?? new Date(now).toISOString(), status: a.status ?? st, agentId: b.agent.agentId, run: b.turn?.run ?? b.agent.run ?? null, pendingPermissions: left };
+        return cur;
+      }, now);
+      out.runs++;
+      out.pending += left;
+    } else if (b.orphanLive) {
+      editBinding(engineState(engine), b.issue, (cur, raw) => {
+        if (!raw || !cur.orphanLive) return null;
+        delete cur.orphanLive;
+        return cur;
+      }, now);
+    }
+  }
+  return out;
+}
+
 // The maintainer's answer to a request the broker left pending (the board's Deny / Allow once / Always allow):
 // "always" first writes a grant for the run's role (alwaysAllow, applied under every profile), then the request is
-// answered on the backend, recorded on the run and logged with who answered. Throws when the request is not pending.
+// answered on the backend, recorded on the run (or bound implementer) and logged with who answered. Throws when the
+// request is not pending.
 export async function answerPermission(engine, run, requestId, answer, { by, backend }) {
   if (!PERMISSION_ANSWERS.includes(answer)) throw new Error(`answer is one of ${PERMISSION_ANSWERS.join(", ")}`);
   const r = readRun(engineState(engine), run);
-  if (!r) throw Object.assign(new Error(`no run ${run}`), { code: "NO_RUN" });
-  if (r.permissions?.[requestId] !== "pending") throw Object.assign(new Error(`run ${run} has no pending request ${requestId}`), { code: "NOT_PENDING" });
-  const ask = r.asks?.[requestId] ?? null;
-  // A script-like command has no pattern (patternFor returns null): "always" is answered once and no grant is written.
-  const grant = answer === "always" && ask?.pattern !== null ? alwaysAllow(engine, { run }, { id: requestId }, { by, pattern: ask?.pattern ?? null }) : null;
-  const response = answer === "deny" ? { behavior: "deny", message: `The maintainer (${by}) denied this. Say so in your report instead of working around it.` } : { behavior: "allow" };
-  await backend.respondToPermission(r.backend, requestId, response);
-  // Merged inside the run's mutex: a broker tick writing other requests meanwhile keeps them, and this answer.
-  updateRun(engineState(engine), run, (cur) => {
-    const { [requestId]: _answered, ...asks } = cur.asks || {};
-    return { permissions: { ...(cur.permissions || {}), [requestId]: answer === "deny" ? "deny" : "approve" }, asks };
-  }, engine.now());
-  engineState(engine).events.append({ kind: "permission.answer", run, request: requestId, answer, by, subject: ask?.subject ?? null, waitMs: waitMsOf(ask, engine.now()), resolution: `maintainer:${answer}`, ...(grant ? { grant: grant.id } : {}) }, engine.now());
-  return { run, request: requestId, answer, grant };
+  if (r && r.permissions?.[requestId] === "pending") {
+    const ask = r.asks?.[requestId] ?? null;
+    // A script-like command has no pattern (patternFor returns null): "always" is answered once and no grant is written.
+    const grant = answer === "always" && ask?.pattern !== null ? alwaysAllow(engine, { run }, { id: requestId }, { by, pattern: ask?.pattern ?? null }) : null;
+    const response = answer === "deny" ? { behavior: "deny", message: `The maintainer (${by}) denied this. Say so in your report instead of working around it.` } : { behavior: "allow" };
+    await backend.respondToPermission(r.backend, requestId, response);
+    // Merged inside the run's mutex: a broker tick writing other requests meanwhile keeps them, and this answer.
+    updateRun(engineState(engine), run, (cur) => {
+      const { [requestId]: _answered, ...asks } = cur.asks || {};
+      return { permissions: { ...(cur.permissions || {}), [requestId]: answer === "deny" ? "deny" : "approve" }, asks };
+    }, engine.now());
+    engineState(engine).events.append({ kind: "permission.answer", run, request: requestId, answer, by, subject: ask?.subject ?? null, waitMs: waitMsOf(ask, engine.now()), resolution: `maintainer:${answer}`, ...(grant ? { grant: grant.id } : {}) }, engine.now());
+    return { run, request: requestId, answer, grant };
+  }
+  const b = findBindingForPermission(engineState(engine), run, requestId);
+  if (b && b.permissions?.[requestId] === "pending") {
+    const handle = bindingHandle(b);
+    if (!handle) throw Object.assign(new Error(`bound issue #${b.issue} has no backend agent`), { code: "NO_RUN" });
+    const ask = b.asks?.[requestId] ?? null;
+    let grant = null;
+    if (answer === "always" && ask?.pattern !== null) {
+      if (!engine.store) throw new Error("no config store to write the grant to");
+      const pattern = ask?.pattern || patternFor({ id: requestId }, b.provider ?? b.agent?.provider ?? null);
+      grant = engine.store.addGrant({ role: "implementer", pattern, by, reason: `always allowed from bound issue #${b.issue}` });
+    }
+    const response = answer === "deny" ? { behavior: "deny", message: `The maintainer (${by}) denied this. Say so in your report instead of working around it.` } : { behavior: "allow" };
+    await backend.respondToPermission(handle, requestId, response);
+    editBinding(engineState(engine), b.issue, (cur, raw) => {
+      if (!raw) return null;
+      const { [requestId]: _answered, ...asks } = cur.asks || {};
+      cur.permissions = { ...(cur.permissions || {}), [requestId]: answer === "deny" ? "deny" : "approve" };
+      cur.asks = asks;
+      return cur;
+    }, engine.now());
+    engineState(engine).events.append({ kind: "permission.answer", run, issue: b.issue, request: requestId, answer, by, subject: ask?.subject ?? null, waitMs: waitMsOf(ask, engine.now()), resolution: `maintainer:${answer}`, ...(grant ? { grant: grant.id } : {}) }, engine.now());
+    return { run, request: requestId, answer, grant, issue: b.issue };
+  }
+  if (!r && !b) throw Object.assign(new Error(`no run ${run}`), { code: "NO_RUN" });
+  throw Object.assign(new Error(`run ${run} has no pending request ${requestId}`), { code: "NOT_PENDING" });
 }

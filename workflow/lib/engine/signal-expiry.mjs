@@ -3,6 +3,7 @@
 import { engineState } from "./state/index.mjs";
 import { readOverseer } from "../overseer.mjs";
 import { pendingPermissions } from "./panel.mjs";
+import { listBindings } from "./implementers.mjs";
 import { isTerminal, listRuns } from "./runs.mjs";
 import { expireSignals, permissionKey, pruneSignals } from "./signals.mjs";
 
@@ -12,7 +13,7 @@ export function settleSignals(engine, snap, current, started) {
   const live = new Set(current.map((s) => s.key));
   const pruned = snap ? pruneSignals(engineState(engine), { live, before: started, kinds: engine.gh ? ["github", "ready"] : ["ready"] }) : [];
   const runs = listRuns(engineState(engine));
-  const waiting = new Set(pendingPermissions(runs, readOverseer(engine.dir)).map((p) => permissionKey(p.run, p.request)));
+  const waiting = new Set(pendingPermissions(runs, readOverseer(engine.dir), listBindings(engineState(engine))).map((p) => permissionKey(p.run, p.request)));
   const settled = (s) => {
     if (s.kind === "permission") return !waiting.has(s.key);
     if (s.kind !== "run") return false;
