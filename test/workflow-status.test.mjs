@@ -31,3 +31,24 @@ test("summarize awaitingReview excludes approved red CI, queued ci-fix, and fres
   );
   assert.deepEqual(sum.awaitingReview.map((x) => x.number), [720]);
 });
+
+test("summarize excludes open reviewer gate and needsYou holds while rework is active", () => {
+  const sum = summarize(
+    {
+      prs: [
+        { number: 730, issue: 729, title: "Open reviewer gate", isDraft: false, working: false, headSha: H3, verdict: "pass", ci: "green", conflicting: false, approved: false, signal: null },
+        { number: 731, issue: 730, title: "Active rework with needsYou hold", isDraft: false, working: false, headSha: H3, verdict: "pass", ci: "green", conflicting: false, approved: false, signal: null },
+      ],
+      blocked: [], ready: [], waiting: [], open: new Set(), unanswered: [],
+    },
+    {
+      queue: {
+        prs: [],
+        holds: [{ pr: 731, head: H3, stage: "refused", why: "branch protection", needsYou: true }],
+      },
+      runs: [{ role: "implementer", state: "running", ref: { pr: 731, issue: 730 } }],
+      reviews: new Map([[730, { planned: 2, sent: false, slots: [{ status: "running" }] }]]),
+    },
+  );
+  assert.deepEqual(sum.awaitingReview.map((x) => x.number), []);
+});

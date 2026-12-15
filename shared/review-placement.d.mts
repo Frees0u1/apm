@@ -20,6 +20,12 @@ export type QueuedJobLike = {
   phase?: string | null;
   issue?: number | null;
   pr?: number | null;
+  job?: {
+    role?: string | null;
+    phase?: string | null;
+    issue?: number | null;
+    pr?: number | null;
+  } | null;
 };
 
 export type PrPlacementEngine = {

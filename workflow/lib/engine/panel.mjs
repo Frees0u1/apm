@@ -27,7 +27,7 @@ import { ciState, readSnapshot } from "./snapshot.mjs";
 import { verifiedFor } from "../verdict.mjs";
 import { stateOf } from "./state/index.mjs";
 import { queuedRefusal, verifierRefusalText } from "./store.mjs";
-import { reviewHold } from "./reviews.mjs";
+import { readReview, reviewHold } from "./reviews.mjs";
 import { engineStale, readHealth, readQueue } from "./tick.mjs";
 import { attentionRuns, recentPromotions } from "./cli.mjs";
 import { recentRelays } from "./relay.mjs";
@@ -209,6 +209,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
           runs,
           queued,
           binding: issue != null ? bindingByIssue.get(issue) ?? null : null,
+          review: readReview(state, p.number) ?? null,
           issues: issue != null ? [issue] : [],
         },
       });

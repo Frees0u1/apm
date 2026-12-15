@@ -244,6 +244,7 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
         states,
         verdict: shown,
         checks,
+        conflicting: sp?.mergeable === "CONFLICTING",
         manual: isManual,
         managed: stateLabels.includes(REVIEW_STATE) && (issues.length > 0 || states.length > 0),
         blocked: isBlocked,

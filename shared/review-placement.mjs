@@ -24,8 +24,8 @@ function sectionForColumn(column) {
 }
 
 function matchesHead(entryHead, headSha) {
-  if (!headSha || !entryHead) return true;
-  return entryHead === headSha;
+  if (!headSha) return true;
+  return Boolean(entryHead) && entryHead === headSha;
 }
 
 function matchesPrOrIssue(ref, pr, issues) {
@@ -131,25 +131,31 @@ export function placePrReview(input) {
 
   // 4. Active or queued automated work wins over PendingReview and over a current approval.
   const runs = engine?.runs ?? [];
-  const liveRun = runs.find((r) => LIVE_RUN_STATES.has(r.state) && matchesPrOrIssue(r.ref, pr, issues)) ?? null;
-  const queued = engine?.queued ?? [];
-  const queuedJob = queued.find((j) => matchesPrOrIssue(j, pr, issues)) ?? null;
+  const matchingRuns = runs.filter((r) => LIVE_RUN_STATES.has(r.state) && matchesPrOrIssue(r.ref, pr, issues));
+  const reworkRun = matchingRuns.find((r) => r.role !== "verifier") ?? null;
+  const verifierLive = matchingRuns.some((r) => r.role === "verifier");
+
+  const queued = (engine?.queued ?? []).map((j) => j?.job ?? j);
+  const matchingQueued = queued.filter((j) => matchesPrOrIssue(j, pr, issues));
+  const reworkQueued = matchingQueued.find((j) => j.role !== "verifier") ?? null;
+  const verifierQueued = matchingQueued.some((j) => j.role === "verifier");
+
   const binding = engine?.binding ?? null;
   const hasBindingTurn = Boolean(binding?.turn);
   const queuedInbox = binding?.inbox?.length ? binding.inbox[0] : null;
   const hasReviewGate = reviewerGateActive(engine?.review);
 
   // Active rework (implementer or reviewer) always takes precedence.
-  if (liveRun && liveRun.role !== "verifier") {
-    return result("revise", liveRun.role === "reviewer" ? "Reviewing" : "Agent revising");
+  if (reworkRun) {
+    return result("revise", reworkRun.role === "reviewer" ? "Reviewing" : "Agent revising");
   }
   if (hasBindingTurn) {
     return result("revise", "Agent revising");
   }
-  if (queuedJob && queuedJob.role !== "verifier") {
-    const why = queuedJob.phase === "ci-fix" ? "CI fix queued"
-      : queuedJob.phase === "sync-main" ? "Sync queued"
-      : queuedJob.role === "reviewer" ? "Review queued"
+  if (reworkQueued) {
+    const why = reworkQueued.phase === "ci-fix" ? "CI fix queued"
+      : reworkQueued.phase === "sync-main" ? "Sync queued"
+      : reworkQueued.role === "reviewer" ? "Review queued"
       : "Fix queued";
     return result("revise", why);
   }
@@ -173,8 +179,6 @@ export function placePrReview(input) {
   if (verdict === "fail") return result("revise", "Verification failed");
 
   // Active or queued verifier (when current head does not already have a passing verdict).
-  const verifierLive = liveRun?.role === "verifier";
-  const verifierQueued = queuedJob?.role === "verifier";
   const inNoVerdict = Boolean(engine?.noVerdict?.some((x) => x.pr === pr));
   if (verdict !== "pass" && (verifierLive || verifierQueued || inNoVerdict)) {
     return result("working", verifierQueued && !verifierLive ? "Verification queued" : "Verifying", { verifying: true });

@@ -133,7 +133,7 @@ export type CachedSnapshotIssue = {
 };
 export type CachedSnapshotPr = {
   number: number; title: string; body?: string; isDraft: boolean; headRefName?: string; headRefOid: string; baseRefName?: string;
-  author: { login: string }; labels: { name: string }[]; updated_at: string; headAt?: string | null;
+  author: { login: string }; labels: { name: string }[]; updated_at: string; headAt?: string | null; mergeable?: string | null;
   statusCheckRollup?: { __typename?: string; name?: string; status?: string; conclusion?: string; context?: string; state?: string }[];
   comments: CachedSnapshotItem[];
   reviewItems: (CachedSnapshotItem & { approved?: boolean; changes?: boolean; commit?: string | null })[];

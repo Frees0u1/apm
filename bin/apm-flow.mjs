@@ -59,7 +59,7 @@ import { answerOverseerPermission, overseerChoice } from "../workflow/lib/engine
 import { askStats, formatAskStats } from "../workflow/lib/engine/asktimeout.mjs";import * as permExplain from "../workflow/lib/explain.mjs";
 import { pushPrAssets } from "../workflow/lib/prassets.mjs";
 import * as webhook from "../workflow/lib/webhook.mjs";
-import { brokerPass, readQueue, tick as engineTick } from "../workflow/lib/engine/tick.mjs"; import { listBindings } from "../workflow/lib/engine/implementers.mjs";
+import { brokerPass, readQueue, tick as engineTick } from "../workflow/lib/engine/tick.mjs"; import { listBindings } from "../workflow/lib/engine/implementers.mjs"; import { readReview } from "../workflow/lib/engine/reviews.mjs";
 import { cancelRun, handOffRun, requeueStoppedRuns, retryRun, stopRunsForHardOff } from "../workflow/lib/engine/control.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { answerPermission, resolvePermissionTarget } from "../workflow/lib/engine/permissions.mjs";
@@ -1234,7 +1234,7 @@ async function main() {
       const snap = freshSnapshot(dir, { repo: repoSlug(config.root) });
       const gh = snap ? snapshotGh(liveGh, snap) : liveGh;
       const runs = listEngineRuns(dir);
-      const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(filesState(dir)), runs, queued: readQueue(dir), bindings: listBindings(filesState(dir)), paused: pausedWork(configStore(config.root)), decisions: engineDecisions.showDecisions(engineDecisions.openDecisions(dir), engineDecisions.overseerModeOf(config, dir)), waits: listWaits(dir), overseerMode: engineDecisions.overseerModeOf(config, dir) });
+      const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(filesState(dir)), runs, queued: readQueue(dir), bindings: listBindings(filesState(dir)), reviews: (pr) => readReview(filesState(dir), pr) ?? null, paused: pausedWork(configStore(config.root)), decisions: engineDecisions.showDecisions(engineDecisions.openDecisions(dir), engineDecisions.overseerModeOf(config, dir)), waits: listWaits(dir), overseerMode: engineDecisions.overseerModeOf(config, dir) });
       // Runs come from the run registry only (engine/runs.mjs): live runs, and runs lost, failed or ended without a
       // report. Pauses and holds come from the runtime layer; decisions from the engine.
       const live = runs.filter((r) => ACTIVE_STATES.includes(r.state) || r.state === "suspended");

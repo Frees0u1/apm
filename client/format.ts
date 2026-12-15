@@ -124,7 +124,8 @@ export function reconcileReviews<T extends Pick<Pr, "repo" | "number" | "column"
         issues: pr.issues ?? [],
       } : null,
     });
-    const demoted = (pr.column === "review" || pr.column === "merge") && (placed.column === "revise" || placed.column === "working");
+    const demoted = (pr.column === "review" && (placed.column === "revise" || placed.column === "working"))
+      || (pr.column === "merge" && placed.column !== "merge");
     const column = demoted ? placed.column : pr.column;
     const verifying = placed.verifying || undefined;
     if (column === pr.column && !verifying && !placed.reason) return pr;

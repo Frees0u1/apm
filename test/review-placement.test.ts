@@ -269,3 +269,66 @@ test("AC-4 fallbacks: mixed repos, missing engine data, Manual, standalone, verd
   assert.equal(byNum.get(716), "revise");
   assert.equal(byNum.get(5), "review");
 });
+
+test("review-fix regressions: wrapped queue.json jobs, missing entry.head, role precedence, and merge->review demotion", () => {
+  // 1. Wrapped queue.json job shape { key, job: { role, phase, issue, pr } }
+  const wrapped = placePrReview({
+    pr: 687, headSha: H2, states: ["PendingReview"], checks: "pass", verdict: "pass",
+    engine: { queued: [{ job: { role: "implementer", phase: "ci-fix", pr: 687, issue: 686 } }], issues: [686] },
+  });
+  assert.equal(wrapped.column, "revise");
+  assert.equal(wrapped.reason, "CI fix queued");
+
+  // 2. Missing entry.head must not match a known headSha
+  const missingHeadMerge = placePrReview({
+    pr: 10, headSha: H2, states: ["PendingReview"], checks: "pending", verdict: "none",
+    engine: { mergeQueue: { prs: [{ pr: 10, stage: "merging" }], holds: [] } },
+  });
+  assert.equal(missingHeadMerge.inMergeQueue, false);
+  assert.equal(missingHeadMerge.section, "revising");
+
+  const missingHeadHold = placePrReview({
+    pr: 11, headSha: H2, states: ["PendingReview"], checks: "pass", verdict: "none",
+    engine: { mergeQueue: { prs: [], holds: [{ pr: 11, stage: "awaiting-approval" }] } },
+  });
+  assert.equal(missingHeadHold.readyForReview, false);
+
+  // 3. Verifier run/job earlier in array must not mask implementer rework run/job
+  const maskedRun = placePrReview({
+    pr: 716, headSha: H3, states: ["PendingReview"], checks: "pass", verdict: "pass",
+    engine: {
+      runs: [
+        { role: "verifier", state: "running", ref: { pr: 716 } },
+        { role: "implementer", state: "running", ref: { pr: 716 } },
+      ],
+    },
+  });
+  assert.equal(maskedRun.column, "revise");
+  assert.equal(maskedRun.readyForReview, false);
+
+  const maskedQueued = placePrReview({
+    pr: 717, headSha: H3, states: ["PendingReview"], checks: "pass", verdict: "pass",
+    engine: {
+      queued: [
+        { job: { role: "verifier", pr: 717 } },
+        { job: { role: "implementer", phase: "revise", pr: 717 } },
+      ],
+    },
+  });
+  assert.equal(maskedQueued.column, "revise");
+  assert.equal(maskedQueued.readyForReview, false);
+
+  // 7. Client live reconciliation demotes Merging -> To review when live hold becomes stale-approval
+  const staleInbox = inboxSchema.parse({
+    repo: "o/r", decisions: [], permissions: [], noVerdict: [], error: null,
+    mergeQueue: {
+      snapshotAt: null, prs: [], merged: [],
+      holds: [{ pr: 90, head: H1, approvedHead: OLD, stage: "stale-approval", why: "approved older commit", needsYou: false }],
+    },
+  });
+  const demoted = reconcileReviews(
+    [{ repo: "O/R", number: 90, column: "merge" as const, draft: false, verdict: "pass" as const, manual: false, headSha: H1, checks: "pass" as const, state: "PendingReview" }],
+    new Map([["o/r", { inbox: staleInbox, runs: [], queued: [] }]]),
+  );
+  assert.equal(demoted[0].column, "review");
+});

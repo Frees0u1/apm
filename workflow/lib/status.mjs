@@ -110,11 +110,15 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
 // revise signal, Blocked or Unanswered: the card is the question, and answering it moves the work on. Left out (the
 // engine's own signal scan), the output is what it was before.
 // waits: the bindings that carry a wait (engine/waits.mjs): like paused work, listed apart, never Blocked.
-export function summarize(s, { queue = null, runs = [], queued = [], bindings = [], paused = [], decisions = [], waits = [], overseerMode = "on" } = {}) {
+export function summarize(s, { queue = null, runs = [], queued = [], bindings = [], reviews = null, paused = [], decisions = [], waits = [], overseerMode = "on" } = {}) {
   const pausedIssues = new Set([...paused, ...waits].map((p) => p.issue));
   const waiting = new Set(decisions.map((d) => d.ref?.issue).filter(Boolean));
   const cards = decisions.map((d) => ({ id: d.id, kind: d.kind, issue: d.ref?.issue ?? null, pr: d.ref?.pr ?? null, question: d.question, role: d.context?.role ?? null, maintainerOnly: Boolean(d.maintainerOnly) }));
   const bindingByIssue = new Map(bindings.map((b) => [b.issue, b]));
+  const reviewFor = typeof reviews === "function" ? reviews
+    : reviews instanceof Map ? (pr) => reviews.get(pr) ?? null
+    : Array.isArray(reviews) ? (pr) => reviews.find((r) => r?.pr === pr) ?? null
+    : () => null;
   const entries = new Map([...(queue?.prs || []), ...(queue?.holds || [])].map((e) => [e.pr, e]));
   const yours = (p) => {
     const engine = {
@@ -122,6 +126,7 @@ export function summarize(s, { queue = null, runs = [], queued = [], bindings = 
       runs,
       queued,
       binding: p.issue != null ? bindingByIssue.get(p.issue) ?? null : null,
+      review: reviewFor(p.number),
       issues: p.issue != null ? [p.issue] : [],
     };
     const placed = placePrReview({
@@ -136,9 +141,11 @@ export function summarize(s, { queue = null, runs = [], queued = [], bindings = 
       engine,
     });
     if (placed.readyForReview) return true;
-    // Preserve needsYou hold visibility in CLI summary when no active rework is running.
+    // Preserve needsYou hold visibility in CLI summary when no active/queued rework is running.
     const e = entries.get(p.number);
-    return Boolean(e && e.stage !== "unknown" && (!p.headSha || !e.head || e.head === p.headSha) && e.needsYou && placed.column !== "merge");
+    const headOk = !p.headSha || (Boolean(e?.head) && e.head === p.headSha);
+    const activeRework = placed.column === "revise" && !placed.reason.startsWith("Held");
+    return Boolean(e && e.stage !== "unknown" && headOk && e.needsYou && placed.column !== "merge" && !activeRework);
   };
   const toAct = [
     ...s.prs.filter((p) => p.signal).map((p) => ({ kind: "pr", number: p.number, issue: p.issue, signal: p.signal.action, at: p.signal.at })),
