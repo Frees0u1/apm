@@ -1,0 +1,231 @@
+// Shared, pure PR review placement classifier (zero Node imports).
+// Used by the board server (server/logic.ts, server/board.ts), client live reconciliation (client/format.ts,
+// client/Screen.tsx), engine panel (workflow/lib/engine/panel.mjs), and CLI status (workflow/lib/status.mjs).
+
+export const REVIEW_STATE = "PendingReview";
+export const BLOCKED_STATE = "Blocked";
+export const DESIGN_STATE = "PendingDesign";
+export const WORKING_STATE = "Working";
+
+const LIVE_RUN_STATES = new Set(["starting", "running", "waiting-permission", "awaiting-decision"]);
+const MERGE_QUEUE_STAGES = new Set(["merging", "syncing", "next", "backing-off", "held"]);
+
+function normalizeChecks(checks) {
+  if (checks === "green" || checks === "pass") return "pass";
+  if (checks === "red" || checks === "fail") return "fail";
+  if (checks === "pending") return "pending";
+  return "none";
+}
+
+function sectionForColumn(column) {
+  if (column === "review") return "waits";
+  if (column === "merge") return "merging";
+  return "revising";
+}
+
+function matchesHead(entryHead, headSha) {
+  if (!headSha) return true;
+  return Boolean(entryHead) && entryHead === headSha;
+}
+
+function matchesPrOrIssue(ref, pr, issues) {
+  if (!ref) return false;
+  if (ref.pr != null && ref.pr === pr) return true;
+  if (ref.issue != null && issues.includes(ref.issue)) return true;
+  return false;
+}
+
+function reviewerGateActive(review) {
+  if (!review?.planned) return false;
+  const slots = review.slots ?? [];
+  return slots.some((s) => !["returned", "skipped"].includes(s.status)) || !review.sent;
+}
+
+function queueReason(entry, checks) {
+  if (entry.stage === "merging") return "Merging";
+  if (entry.stage === "syncing") return checks === "pending" ? "Waiting for CI" : "Syncing with main";
+  if (entry.stage === "next") return "Next in merge queue";
+  if (entry.stage === "backing-off") return "Merge retry backoff";
+  if (entry.stage === "held") return entry.why ? `Held: ${entry.why}` : "Held in merge queue";
+  return "Merging";
+}
+
+/**
+ * Classify an open PR into its Reviews column, section, next-action reason,
+ * readiness for maintainer review, and merge-queue membership.
+ *
+ * Precedence (when sources disagree):
+ * 1. Head-SHA staleness guard: mergeQueue entries only apply when their head matches headSha.
+ * 2. Drafts: design drafts awaiting acceptance -> To review; other drafts -> Agents revising.
+ * 3. Blocked: Blocked state -> Agents revising (Needs you is independent).
+ * 4. Automated work / failures (managed non-manual PRs): live/queued runs, binding turn/inbox,
+ *    open reviewer gate, red CI, merge conflict, verifier failure -> Agents revising (wins over
+ *    PendingReview and over a current approval).
+ * 5. Merging: accepted in mergeQueue.prs for current head (preserving syncing/next/backing-off/held);
+ *    holds-only records never establish membership. Without engine queue data, approved + non-failing
+ *    falls back to Merging.
+ * 6. Pending CI / missing verdict outside the merge queue -> Agents revising.
+ * 7. To review: maintainer approval is the next action.
+ */
+export function placePrReview(input) {
+  const {
+    pr,
+    headSha = null,
+    isDraft = false,
+    states = [],
+    blocked = false,
+    manual = false,
+    managed = true,
+    conflicting = false,
+    verdict = null,
+    approved = false,
+    changesRequested = false,
+    phase = null,
+    engine = null,
+  } = input;
+
+  const checks = normalizeChecks(input.checks);
+  const isBlocked = Boolean(blocked || states.includes(BLOCKED_STATE));
+  const issues = Array.isArray(engine?.issues) ? engine.issues : [];
+
+  const result = (column, reason, { readyForReview = false, inMergeQueue = false, verifying = false } = {}) => ({
+    column,
+    section: sectionForColumn(column),
+    reason,
+    readyForReview,
+    inMergeQueue,
+    verifying,
+  });
+
+  // 1. Draft PRs: design drafts awaiting acceptance stay actionable in To review.
+  if (isDraft) {
+    if (isBlocked) return result("working", "Blocked");
+    const awaitingDesign = states.includes(DESIGN_STATE) || states.includes(REVIEW_STATE) || phase === "design-review";
+    if (awaitingDesign) return result("review", "Design review", { readyForReview: true });
+    return result("working", "Designing");
+  }
+
+  // 2. Blocked PRs wait on a maintainer decision, never Merging or To review.
+  if (isBlocked) return result("working", "Blocked");
+
+  // 3. Manual or unmanaged/standalone PRs preserve their supported review paths.
+  if (manual || !managed) {
+    if (conflicting) return result("revise", "Merge conflict");
+    if (verdict === "fail") return result("revise", "Verification failed");
+    if (checks === "fail") return result("revise", "CI failed");
+    if (approved) return result("merge", "Approved");
+    if (changesRequested && !states.includes(REVIEW_STATE)) return result("working", "Changes requested");
+    return result("review", "Awaiting review", { readyForReview: true });
+  }
+
+  // Extract head-SHA-matched mergeQueue entries (stale or unknown entries are ignored).
+  // A v1 merge-queue.json may store non-queue hold stages in `prs`; treat those as hold entries.
+  const mqPrs = engine?.mergeQueue?.prs ?? [];
+  const mqHolds = [...(engine?.mergeQueue?.holds ?? []), ...mqPrs.filter((e) => !MERGE_QUEUE_STAGES.has(e.stage))];
+  const queueEntry = mqPrs.find(
+    (e) => e.pr === pr && e.stage !== "unknown" && MERGE_QUEUE_STAGES.has(e.stage) && matchesHead(e.head, headSha),
+  ) ?? null;
+  const holdEntry = mqHolds.find(
+    (e) => e.pr === pr && e.stage !== "unknown" && matchesHead(e.head, headSha),
+  ) ?? null;
+
+  // 4. Active or queued automated work wins over PendingReview and over a current approval.
+  const runs = engine?.runs ?? [];
+  const matchingRuns = runs.filter((r) => LIVE_RUN_STATES.has(r.state) && matchesPrOrIssue(r.ref, pr, issues));
+  const reworkRun = matchingRuns.find((r) => r.role !== "verifier") ?? null;
+  const verifierLive = matchingRuns.some((r) => r.role === "verifier");
+
+  const queued = (engine?.queued ?? []).map((j) => j?.job ?? j);
+  const matchingQueued = queued.filter((j) => matchesPrOrIssue(j, pr, issues));
+  const reworkQueued = matchingQueued.find((j) => j.role !== "verifier") ?? null;
+  const verifierQueued = matchingQueued.some((j) => j.role === "verifier");
+
+  const binding = engine?.binding ?? null;
+  const hasBindingTurn = Boolean(binding?.turn);
+  const queuedInbox = binding?.inbox?.length ? binding.inbox[0] : null;
+  const hasReviewGate = reviewerGateActive(engine?.review);
+
+  // Active rework (implementer or reviewer) always takes precedence.
+  if (reworkRun) {
+    return result("revise", reworkRun.role === "reviewer" ? "Reviewing" : "Agent revising");
+  }
+  if (hasBindingTurn) {
+    return result("revise", "Agent revising");
+  }
+  if (reworkQueued) {
+    const why = reworkQueued.phase === "ci-fix" ? "CI fix queued"
+      : reworkQueued.phase === "sync-main" ? "Sync queued"
+      : reworkQueued.role === "reviewer" ? "Review queued"
+      : "Fix queued";
+    return result("revise", why);
+  }
+  if (queuedInbox) {
+    const why = queuedInbox.kind === "ci-fix" ? "CI fix queued"
+      : queuedInbox.kind === "sync-main" ? "Sync queued"
+      : queuedInbox.kind === "review-fix" ? "Review fix queued"
+      : "Fix queued";
+    return result("revise", why);
+  }
+  if (hasReviewGate) {
+    return result("revise", "Review findings pending");
+  }
+
+  // Verifier asked a question (needs-user) -> waits on maintainer even if CI is red.
+  if (verdict === "needs-user") return result("review", "Verifier question", { readyForReview: true });
+
+  // Hard failures: red CI, merge conflict, verifier failure always go to Agents revising (even if approved).
+  if (checks === "fail") return result("revise", "CI failed");
+  if (conflicting) return result("revise", "Merge conflict");
+  if (verdict === "fail") return result("revise", "Verification failed");
+
+  // Active or queued verifier (when current head does not already have a passing verdict).
+  const inNoVerdict = Boolean(engine?.noVerdict?.some((x) => x.pr === pr));
+  if (verdict !== "pass" && (verifierLive || verifierQueued || inNoVerdict)) {
+    return result("working", verifierQueued && !verifierLive ? "Verification queued" : "Verifying", { verifying: true });
+  }
+
+  // 5. Merging: accepted into mergeQueue.prs for the current head (preserves syncing with pending CI, next, backing-off, held).
+  if (queueEntry) {
+    return result("merge", queueReason(queueEntry, checks), { inMergeQueue: true });
+  }
+
+  // Head-matched hold entry: awaiting-approval / stale-approval means maintainer approval is next;
+  // other hold stages (e.g. waiting, refused, checks) stay in Agents revising.
+  if (holdEntry) {
+    if (holdEntry.stage === "awaiting-approval" || holdEntry.stage === "stale-approval") {
+      return result("review", holdEntry.stage === "stale-approval" ? "Approval stale" : "Awaiting approval", { readyForReview: true });
+    }
+    return result("revise", holdEntry.why ? `Held: ${holdEntry.why}` : "Held");
+  }
+
+  // Approved without a mergeQueue.prs or hold entry:
+  // Without engine queue data (or no hold record), fall back to Merging if checks are not pending.
+  if (approved) {
+    if (checks === "pending") {
+      return result("working", "Pending CI");
+    }
+    return result("merge", "Approved");
+  }
+
+  // 6. Pending CI or missing verdict outside the merge queue stays with automated work.
+  if (checks === "pending") return result("working", "Pending CI");
+  if (verdict === "none") return result("working", "Awaiting verification");
+
+  // Changes requested on current head (when not re-submitted with PendingReview).
+  if (changesRequested && !states.includes(REVIEW_STATE)) {
+    return result("working", "Changes requested");
+  }
+
+  // Working state without PendingReview and without a passing verdict stays in Agents revising.
+  if (states.includes(WORKING_STATE) && !states.includes(REVIEW_STATE) && verdict !== "pass") {
+    return result("working", "Agent working");
+  }
+
+  // Other non-review states (e.g. PendingDesign after accept without PendingReview).
+  if (states.length > 0 && !states.includes(REVIEW_STATE) && !states.includes(WORKING_STATE)) {
+    return result("working", "In progress");
+  }
+
+  // 7. To review: green checks, no conflict, passing verdict (or verdicts off), no active/queued work.
+  return result("review", "Awaiting approval", { readyForReview: true });
+}
