@@ -33,7 +33,8 @@ export const TRANSITIONS = {
   // ended -> running: the engine re-asked the agent for its report (send), which starts a new turn.
   ended: ["reported", "no_report", "running", "suspended", "cancelled"],
   suspended: ["starting", "running", "lost", "cancelled"],
-  reported: ["published", "recorded", "cancelled", "failed"],
+  // reported -> running: the publisher bounced a privacy-refused report back to the same session (publisher.mjs).
+  reported: ["published", "recorded", "cancelled", "failed", "running"],
   published: ["recorded", "cancelled"],
   recorded: [],
   failed: ["suspended"],
