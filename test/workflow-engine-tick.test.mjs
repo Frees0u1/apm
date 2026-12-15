@@ -3648,3 +3648,127 @@ test("verifier doctor failure during or after hot update auto-retries once, then
     assert.equal(decisions.openDecisions(dir).length, 1);
   }
 });
+
+test("#703: open implementer ask decision blocks merge refusal, snapshot conflict, and automatic turn dispatch; continue wakes once, hold stays parked, settled routes new conflicts", async (t) => {
+  const head = "a".repeat(40);
+  const base1 = "1".repeat(40);
+  const base2 = "2".repeat(40);
+  let snapBase = base1;
+  let mergeable = "CONFLICTING";
+  const prObj = () => ({
+    ...bare(730, 703),
+    headRefOid: head,
+    mergeable,
+    statusCheckRollup: [{ name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }],
+    reviewItems: [{ login: "alice", approved: true, commit: head, at: "2026-12-06T09:00:00Z" }],
+    comments: [],
+  });
+  let phase = "pick";
+  const currentIssue = () => issue(703, [phase === "pick" ? "PendingPick" : "PendingReview"]);
+  const currentPrs = () => (phase === "pick" ? [] : [prObj()]);
+  const { dir, mem, engine, advance } = setup(t, {
+    issues: [currentIssue()],
+    prs: currentPrs(),
+  });
+  engine.github = {
+    refresh: () => ({
+      at: new Date(engine.now()).toISOString(),
+      defaultBranch: "main",
+      defaultBranchOid: snapBase,
+      main: { ci: "green", failed: [] },
+      issues: [currentIssue()],
+      prs: currentPrs(),
+    }),
+  };
+  engine.mergeGh = {
+    ...askGh({ blockedNotes: [], labels: ["Blocked"] }),
+    json: (...args) => {
+      if (args[0] === "api" && String(args[1]).includes("/compare/")) return { behind_by: 1 };
+      return { state: "open", labels: [{ name: "Blocked" }] };
+    },
+    api: () => { throw new Error("Merge conflict between base and head (HTTP 422)"); },
+    gh: () => { throw new Error("Merge conflict between base and head (HTTP 422)"); },
+  };
+
+  // Start and bind the implementer via the normal initial turn, then hand over to PendingReview.
+  const t0 = await tick(engine);
+  const initRun = t0.started[0].run;
+  advance(5_000);
+  mem.finish(initRun, report({
+    run: initRun, role: "implementer", issue: 703, pr: 730,
+    status: "awaiting-approval", next: "verify", needs: null, head, summary: "initial PR",
+  }), new Date(engine.now()).toISOString());
+  advance(5_000);
+  await tick(engine);
+
+  // Switch snapshot to PendingReview + CONFLICTING; snapshot conflict starts a sync-main turn.
+  phase = "review";
+  advance(5_000);
+  const t1 = await tick(engine);
+  const syncStart = t1.started.find((s) => s.job.role === "implementer" && s.job.turn?.kind === "sync-main");
+  assert.ok(syncStart, "snapshot conflict starts a sync-main turn");
+  const run1 = syncStart.run;
+
+  // Implementer stops with needs-user (options: A = continue, B = hold on main-green).
+  const holdOpts = [
+    { id: "A", label: "Continue", does: "retry the sync" },
+    { id: "B", label: "Wait for main", does: "park until main is green", subscribe: { signal: "main-green" } },
+  ];
+  advance(5_000);
+  mem.finish(initRun, report({
+    run: run1, role: "implementer", issue: 703, pr: 730,
+    status: "needs-user", next: "maintainer", needs: "Permission denied during sync-main",
+    options: holdOpts,
+  }), new Date(engine.now()).toISOString());
+
+  // Tick 2: route opens ask decision; same tick's merge/conflict/fill must NOT start another turn.
+  advance(5_000);
+  const t2 = await tick(engine);
+  assert.equal(t2.started.length, 0, "no second turn started in the same tick");
+  const [askDec] = decisions.openDecisions(dir);
+  assert.equal(askDec?.kind, "ask");
+  assert.equal(askDec?.target, "issue-703");
+  assert.equal(implementers.readBinding(filesState(dir), 703).inbox.length, 0);
+
+  // Defense-in-depth: even if an automatic event is manually in the inbox while ask is open, dispatchTurns does not launch it.
+  implementers.postEvent(filesState(dir), 703, {
+    key: `sync-main:${head}`, kind: "sync-main", head, source: "engine", pr: 730, text: "auto merge refusal",
+  }, engine.now());
+  advance(5_000);
+  const t3 = await tick(engine);
+  assert.equal(t3.started.length, 0, "automatic inbox event does not launch while ask decision is open");
+  assert.equal(decisions.openDecisions(dir).length, 1, "ask decision remains open");
+
+  // Clear the synthetic automatic event and answer with B (hold/subscribe): binding stays parked, no turn starts.
+  implementers.editBinding(filesState(dir), 703, (b) => ({ ...b, inbox: [] }));
+  decisions.decide(dir, askDec.id, "B", { by: "alice" });
+  advance(5_000);
+  const t4 = await tick(engine);
+  assert.equal(t4.started.length, 0, "hold/subscribe answer keeps binding parked");
+  assert.ok(implementers.readBinding(filesState(dir), 703).wait, "binding is parked on wait");
+
+  // Clear wait, open a second ask, and answer with A (continue): wakes the bound session once.
+  implementers.clearWait(filesState(dir), 703, "maintainer", engine.now());
+  const { openAsk } = await import("../workflow/lib/engine/asks.mjs");
+  const ask2 = openAsk(engine, { run: "r-ask-2", ref: { issue: 703, pr: 730 }, delivery: { published: { engineBlocked: true } } }, {
+    role: "implementer", status: "needs-user", needs: "Continue?", options: holdOpts, issue: 703, pr: 730,
+  }, engine.now());
+  decisions.decide(dir, ask2.id, "A", { by: "alice" });
+  advance(5_000);
+  const t5 = await tick(engine);
+  assert.equal(t5.started.length, 1, "authorized continue answer wakes the bound session once");
+  const run2 = t5.started[0].run;
+
+  // Finish run2 cleanly, then advance base to base2: a new conflict routes normally after settlement.
+  advance(5_000);
+  mem.finish(initRun, report({
+    run: run2, role: "implementer", issue: 703, pr: 730,
+    status: "awaiting-approval", next: "verify", needs: null, head, summary: "synced",
+  }), new Date(engine.now()).toISOString());
+  advance(5_000);
+  await tick(engine);
+  snapBase = base2;
+  advance(5_000);
+  const t6 = await tick(engine);
+  assert.equal(t6.started.some((s) => s.job.role === "implementer" && s.job.turn?.kind === "sync-main"), true, "new conflict routes after settlement");
+});

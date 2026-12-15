@@ -43,6 +43,9 @@ export const HOLDS = {
   paused: { clears: "dispatch resumes", needsYou: false },
   "implementer-turn": { clears: "the implementer's turn ends", needsYou: false },
   "implementer-inbox": { clears: "the implementer handles its waiting events", needsYou: false },
+  "implementer-needs-user": { clears: "the maintainer answers the implementer's question", needsYou: true },
+  "implementer-waiting": { clears: "the implementer's wait condition is met or lifted", needsYou: false },
+  "implementer-paused": { clears: "the maintainer resumes the implementer", needsYou: true },
   "verifier-running": { clears: "the verifier reports", needsYou: false },
   backoff: { clears: "the back-off ends and the merge is tried again", needsYou: false },
   refused: { clears: "the branch is updated and the new head approved", needsYou: false },
@@ -219,7 +222,11 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
       pr: pr.number, issue: n, title: pr.title ?? null, head: pr.headRefOid ?? null, approvedHead, approvedBy: approval?.by ?? null,
       verdictAt: vInfo?.at ?? null, verdictRun: vInfo?.run ?? null,
       outside, linkedBy, linkedIssue: linkedBy ? link.issue : null, duplicateOf: dups.get(pr.number) ?? [],
-      decision: (["verifier-needs-user", "refused"].includes(code) ? openDecisions(engineState(engine)).find((d) => d.kind === "ask" && d.target === `pr-${pr.number}`)?.id : null) ?? null,
+      decision: (["verifier-needs-user", "refused"].includes(code)
+        ? openDecisions(engineState(engine)).find((d) => d.kind === "ask" && d.target === `pr-${pr.number}`)?.id
+        : code === "implementer-needs-user" && n
+          ? openDecisions(engineState(engine)).find((d) => d.kind === "ask" && d.target === `issue-${n}`)?.id
+          : null) ?? null,
       stage, why, clears: info?.clears ?? null, needsYou: Boolean(info?.needsYou || (code === "refused" && !n)), step, attempts, until, ...(stage === "unknown" ? { partial: true } : {}),
     };
     // A held entry is queued only when its hold is one the maintainer answers and nothing else stands in the way.
