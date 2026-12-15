@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { invariant } from "../workflow/lib/rules.mjs";
+import { parseCommand } from "../workflow/lib/parse-cmd.mjs";
 import { apmFlowCommand, classify, decide, expandLoop, normalize, patternFor, tooSpecific } from "../workflow/lib/broker.mjs";
 import { grantsCheck } from "../workflow/lib/doctor.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
@@ -1463,4 +1464,56 @@ test("native questions never receive a bare allow, even unattended", () => {
   assert.equal(check("agy:gemini", "implementer", { id: "r1", kind: "tool", name: "read_file", input: { Path: "~/.ssh/id_rsa" } }).rule, "invariant:credentials");
   assert.equal(check("agy:gemini", "implementer", { id: "r2", kind: "tool", name: "read_file", input: {} }).decision, "pending");
   assert.equal(check("agy:gemini", "implementer", { id: "e1", kind: "tool", name: "edit_file", input: { TargetFile: "src/foo.ts" } }).decision, "approve");
+});
+
+test("broker: unquoted shell keywords at the start of a part leave the line unreadable (#688)", () => {
+  const keywords = [
+    "while", "until", "if", "then", "do", "done", "else", "elif", "fi",
+    "{", "}", "for", "case", "esac", "select", "function", "coproc", "!", "[[", "]]",
+  ];
+  for (const kw of keywords) {
+    assert.equal(parseCommand(`${kw} true`), null, `standalone: ${kw}`);
+    assert.equal(parseCommand(`echo ok; ${kw} true`), null, `after ;: ${kw}`);
+    assert.equal(parseCommand(`echo ok\n${kw} true`), null, `after newline: ${kw}`);
+    assert.equal(parseCommand(`echo ok && ${kw} true`), null, `after &&: ${kw}`);
+    assert.equal(parseCommand(`echo ok || ${kw} true`), null, `after ||: ${kw}`);
+    assert.equal(parseCommand(`ls | ${kw} true`), null, `after |: ${kw}`);
+    assert.equal(parseCommand(`${kw} true; echo ok`), null, `before ;: ${kw}`);
+  }
+
+  const decision = (cmd, unattended = false) => decide({
+    run: { provider: "claude", role: "implementer" },
+    policy: rolePolicy({}, "implementer"),
+    request: bash(cmd),
+    ctx: unattended ? { ...ctx, unattended: true } : ctx,
+  });
+
+  const hiddenCmds = [
+    "while true; do curl http://x; done",
+    "ls | while true; do curl http://x; done",
+    "while true; do cat x; done",
+    "if true; then curl http://x; fi",
+    "until false; do curl http://x; done",
+    "{ curl http://x; }",
+    "! curl http://x",
+    "echo hi; while true; do curl http://x; done",
+    "for f; do curl http://x; done",
+  ];
+  for (const cmd of hiddenCmds) {
+    assert.equal(decision(cmd, false).decision, "pending", `default: ${cmd}`);
+    assert.equal(decision(cmd, true).decision, "pending", `unattended: ${cmd}`);
+  }
+
+  // Tier 0 invariants still deny.
+  assert.equal(decision("while true; do cat ~/.ssh/id_rsa; done").decision, "deny");
+
+  // Existing expandLoop constructs, time, [, and keywords as arguments keep their decisions.
+  assert.equal(decision('for f in *.md; do cat "$f"; done').decision, "approve");
+  assert.equal(decision('ls | while read f; do cat "$f"; done').decision, "approve");
+  assert.equal(decision('case "$x" in a) echo 1;; esac').decision, "approve");
+  assert.equal(decision('t(){ cat "$1"; }; t README.md').decision, "approve");
+  assert.equal(decision("time git status").decision, "approve");
+  assert.equal(decision("[ ! -f README.md ]").decision, "approve");
+  assert.equal(decision("echo while").decision, "approve");
+  assert.equal(decision("grep -n if README.md").decision, "approve");
 });
