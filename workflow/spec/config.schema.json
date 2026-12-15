@@ -166,6 +166,18 @@
       },
       "x-apm-scope": "any"
     },
+    "docSkills": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "propertyNames": {
+        "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]+)*$"
+      },
+      "x-apm-scope": "any",
+      "description": "language tag (en, zh-CN) to the writing skill for text in that language; a recommendation, never a requirement, and an empty value turns that language off",
+      "default": {}
+    },
     "schedule": {
       "type": "object",
       "properties": {

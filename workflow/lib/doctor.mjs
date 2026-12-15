@@ -89,6 +89,24 @@ export function designSkillsCheck(provider, names, find) {
   );
 }
 
+// Recommended writing skills (docSkills, a language-to-skill map): never required, so a missing one is a warning.
+// entries: [{language, skill}]; find(name) -> true, false, or null when it cannot tell (a plugin skill).
+export function docSkillsCheck(provider, entries, find) {
+  const list = (entries || []).filter((e) => e && e.skill);
+  if (!list.length) return null;
+  const label = (e) => `${e.language}: ${e.skill}`;
+  const missing = list.filter((e) => find(e.skill) === false);
+  const unknown = list.filter((e) => find(e.skill) === null);
+  const note = unknown.length ? `; not checked: ${unknown.map(label).join(", ")}` : "";
+  return check(
+    "doc.skills",
+    !missing.length,
+    missing.length ? `recommended writing skills not installed for ${provider}: ${missing.map(label).join(", ")}${note}` : `writing skills installed for ${provider}: ${list.filter((e) => !unknown.includes(e)).map(label).join(", ") || "none checked"}${note}`,
+    `optional: install them for ${provider} (user or repository skills), or change docSkills in your local profile (apm-flow profile set); writing runs without them`,
+    "warn",
+  );
+}
+
 // Skills of one provider: every unit present in some scope, stamped with this CLI's version, and bound to this provider.
 export function evaluateSkills(provider, scopes, version, required) {
   const isConflict = (u) => Boolean(u.conflict || (Array.isArray(u.providers) && u.providers.length > 0 && !u.providers.includes(provider)));
@@ -276,6 +294,8 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
     }
   })();
   add(designSkillsCheck(dispatcher, [ds.primary, ...ds.secondary].filter(Boolean), (n) => (n.includes(":") || !dirs.length ? null : dirs.some((d) => p.exists(path.join(d, n, "SKILL.md"))))));
+  const docEntries = Object.entries(config.docSkills || {}).map(([language, skill]) => ({ language, skill })).filter((e) => e.skill);
+  add(docSkillsCheck(dispatcher, docEntries, (n) => (n.includes(":") || !dirs.length ? null : dirs.some((d) => p.exists(path.join(d, n, "SKILL.md"))))));
 
   // Check the actual dispatch targets, including their fallbacks. Review commands stay read-only.
   const implementerTargets = new Set(roleProviders(config, "implementer"));

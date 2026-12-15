@@ -3,8 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import YAML from "yaml";
-import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
-import { designSkillsCheck } from "../workflow/lib/doctor.mjs";
+import { KIT_ROOT, docSkillFor, parseConfig } from "../workflow/lib/config.mjs";
+import { designSkillsCheck, docSkillsCheck } from "../workflow/lib/doctor.mjs";
 import { checkIssues, planSync } from "../workflow/lib/labels.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -146,6 +146,34 @@ test("config: designSkills recommends one primary and up to two secondary skills
   assert.equal(miss.ok, false);
   assert.equal(miss.level, "warn");
   assert.match(miss.detail, /not installed for claude: oil-motion-effect; not checked: figma:figma-use/);
+});
+
+test("config: docSkills maps a language to a writing skill, never required", () => {
+  assert.deepEqual(parseConfig(template).config.docSkills, {});
+  assert.deepEqual(parseConfig(repoConfig).config.docSkills, { en: "asd-ste100" });
+  const errorsFor = (yaml) => parseConfig(template.replace(/^docSkills:.*$/m, yaml)).errors.join();
+  assert.equal(errorsFor("docSkills: {en: asd-ste100, zh-CN: my-zh-skill, en-US: ''}"), "");
+  assert.match(errorsFor("docSkills: {english: asd-ste100}"), /docSkills\.english: a language tag/);
+  assert.match(errorsFor("docSkills: {en: 'rm -rf /'}"), /docSkills\.en: a skill name/);
+  assert.match(errorsFor("docSkills: [asd-ste100]"), /docSkills:/);
+  // Language matching: an exact tag wins, then the base language; an empty value and no entry mean no skill.
+  const skills = { en: "asd-ste100", "en-US": "my-us-skill", "zh-CN": "" };
+  assert.equal(docSkillFor(skills, "en-US"), "my-us-skill");
+  assert.equal(docSkillFor(skills, "en-GB"), "asd-ste100");
+  assert.equal(docSkillFor(skills, "zh-CN"), "");
+  assert.equal(docSkillFor(skills, "fr"), "");
+  assert.equal(docSkillFor(skills, ""), "");
+  // Doctor: nothing configured, nothing to say; a missing skill warns by language; a plugin skill is not checked.
+  assert.equal(docSkillsCheck("claude", [], () => true), null);
+  assert.equal(docSkillsCheck("claude", [{ language: "en", skill: "" }], () => true), null);
+  const have = new Set(["asd-ste100"]);
+  const find = (n) => (n.includes(":") ? null : have.has(n));
+  assert.equal(docSkillsCheck("claude", [{ language: "en", skill: "asd-ste100" }], find).ok, true);
+  const miss = docSkillsCheck("claude", [{ language: "en", skill: "asd-ste100" }, { language: "zh-CN", skill: "my-zh-skill" }, { language: "fr", skill: "ns:fr-skill" }], find);
+  assert.equal(miss.ok, false);
+  assert.equal(miss.level, "warn");
+  assert.equal(miss.id, "doc.skills");
+  assert.match(miss.detail, /not installed for claude: zh-CN: my-zh-skill; not checked: fr: ns:fr-skill/);
 });
 
 test("config: provider tiers, models and roles", () => {

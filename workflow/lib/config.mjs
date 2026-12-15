@@ -50,6 +50,7 @@ const DEFAULTS = {
   checks: {},
   verification: [],
   designSkills: { primary: "", secondary: [] },
+  docSkills: {},
   schedule: { jobs: [], intervalMinutes: 10 },
   review: { providers: [], maxReviewers: 2, domains: DEFAULT_DOMAINS, criticalPaths: DEFAULT_CRITICAL_PATHS },
   approveCommand: "/approve",
@@ -102,7 +103,7 @@ export function parseConfig(text) {
 
 export function validateConfig(raw) {
   const c = { ...DEFAULTS, ...raw };
-  for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board", "report", "designSkills", "intake", "stats"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
+  for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board", "report", "designSkills", "docSkills", "intake", "stats"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
   c.dispatch.backlog = { ...DEFAULTS.dispatch.backlog, ...(isObj(raw.dispatch?.backlog) ? raw.dispatch.backlog : {}) };
   c.dispatch.roles = isObj(raw.dispatch?.roles) ? { ...raw.dispatch.roles } : {};
   c.quota.providers = isObj(raw.quota?.providers) ? { ...raw.quota.providers } : {};
@@ -225,6 +226,14 @@ export function validateConfig(raw) {
   if (!(ds.primary === "" || skillName(ds.primary))) errors.push("designSkills.primary: a skill name such as oil-ui, or \"\" for none");
   if (!strList(ds.secondary) || ds.secondary.length > 2 || !ds.secondary.every(skillName)) errors.push("designSkills.secondary: at most two skill names");
   else if (ds.secondary.length && !ds.primary) errors.push("designSkills.secondary: set designSkills.primary first");
+  const docSkills = c.docSkills;
+  if (raw.docSkills !== undefined && !isObj(raw.docSkills)) errors.push("docSkills: a mapping of language tag to skill name, e.g. {en: asd-ste100}");
+  else if (!isObj(docSkills)) errors.push("docSkills: a mapping of language tag to skill name, e.g. {en: asd-ste100}");
+  else
+    for (const [lang, skill] of Object.entries(docSkills)) {
+      if (!/^[a-z]{2,3}(-[A-Za-z0-9]+)*$/.test(lang)) errors.push(`docSkills.${lang}: a language tag such as en or zh-CN`);
+      else if (!(skill === "" || skillName(skill))) errors.push(`docSkills.${lang}: a skill name such as asd-ste100, or "" for none`);
+    }
   // The board applies the same rules to approveCommand and board.* (server/workflow.ts); a test keeps them aligned.
   const states = Array.isArray(c.labels) ? c.labels.filter((l) => isObj(l) && l.group === "state").map((l) => l.name) : [];
   if (typeof c.board.unblockTo !== "string" || (states.length && !states.includes(c.board.unblockTo)) || c.board.unblockTo === "Blocked") errors.push("board.unblockTo: a state label other than Blocked");
@@ -262,6 +271,15 @@ export function validateConfig(raw) {
     if (missing.length) errors.push(`labels: the protocol needs these state labels: ${missing.join(", ")}`);
   }
   return { config: c, errors };
+}
+
+// The writing skill for one language tag: an exact entry wins, else the base language (en-US -> en). An empty
+// value, or no entry, means no writing skill for that language.
+export function docSkillFor(docSkills, language) {
+  if (!isObj(docSkills) || typeof language !== "string" || !language) return "";
+  if (typeof docSkills[language] === "string") return docSkills[language];
+  const base = language.split("-")[0];
+  return typeof docSkills[base] === "string" ? docSkills[base] : "";
 }
 
 export function repoRoot(cwd = process.cwd()) {

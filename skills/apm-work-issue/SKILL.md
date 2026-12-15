@@ -18,7 +18,7 @@ No agent merges: once a maintainer approved the PR's current head, the verifier 
 
 ## 0. Preflight
 
-Run `apm-flow doctor --offline`. If it exits non-zero, stop and end with a `needs-user` report whose `needs` is "apm-flow doctor failed; run the apm-setup skill". Do nothing else. Run `apm-flow config` for `maintainers`, `branchPrefix`, `worktreeDir`, `commands` and `agentPrefix`.
+Run `apm-flow doctor --offline`. If it exits non-zero, stop and end with a `needs-user` report whose `needs` is "apm-flow doctor failed; run the apm-setup skill". Do nothing else. Run `apm-flow config` for `maintainers`, `branchPrefix`, `worktreeDir`, `commands`, `agentPrefix` and `docSkills`. **Writing skills (`docSkills`):** when you write or revise repository documents (`docs/`, `workflow/spec/`, `README*`, `CONTRIBUTING.md`), the kit's skill and agent files (`skills/*/SKILL.md`, `agents/*.md`), contribution documents, or GitHub issue, PR and comment text, use the skill `docSkills` names for that text's language (an exact tag wins, then its base language: `en-US` uses `en`), each only if it is installed. Without a matching or installed skill, write on your own: a missing writing skill never blocks work.
 
 ## Rules for every phase
 
