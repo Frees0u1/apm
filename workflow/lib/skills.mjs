@@ -7,7 +7,7 @@ import { ignore } from "../../shared/ignore.mjs";
 import path from "node:path";
 import YAML from "yaml";
 import { KIT_ROOT } from "./config.mjs";
-import { resolveProvider } from "./providers.mjs";
+import { providerNames, resolveProvider } from "./providers.mjs";
 import { providerFor } from "./providers/index.mjs";
 
 export const PACKAGE_ROOT = path.dirname(KIT_ROOT);
@@ -21,24 +21,40 @@ export function splitFrontmatter(text) {
   return { data: YAML.parse(m[1]) ?? {}, body: text.slice(m[0].length) };
 }
 const joinFrontmatter = (data, body) => `---\n${YAML.stringify(data, { lineWidth: 0 }).trimEnd()}\n---\n${body}`;
-const binding = (provider) => `\n> Installed by apm-flow ${VERSION} for ${provider}. Every \`[<agent>]\` in this text means \`[${provider}]\`.\n`;
 
-// The installed SKILL.md (or Markdown agent): version stamp, placeholder bound. keep: frontmatter keys to keep.
+export function normalizeProviders(providers) {
+  const list = Array.isArray(providers) ? providers : typeof providers === "string" ? providers.split(",") : [];
+  return [...new Set(list.map((p) => String(p || "").trim()).filter(Boolean))].sort();
+}
+
+const binding = (providers) => {
+  const owners = normalizeProviders(providers);
+  if (owners.length > 1) {
+    return `\n> Installed by apm-flow ${VERSION} (shared by ${owners.join(", ")}). Replace \`[<agent>]\` with your session prompt's provider tag (for example \`[${owners[0]}]\` or \`[${owners[1]}]\`), or your own provider name if none is given.\n`;
+  }
+  const provider = owners[0] || "agent";
+  return `\n> Installed by apm-flow ${VERSION} for ${provider}. Every \`[<agent>]\` in this text means \`[${provider}]\`.\n`;
+};
+
+// The installed SKILL.md (or Markdown agent): version stamp, provider ownership, placeholder bound. keep: frontmatter keys to keep.
 // omit: frontmatter keys to drop (e.g. the Claude-specific `model` when a Markdown agent is installed for another provider).
-export function renderMarkdown(text, provider, keep, omit = []) {
+export function renderMarkdown(text, providers, keep, omit = []) {
   const { data, body } = splitFrontmatter(text);
   if (!data) throw new Error("needs YAML frontmatter");
+  const owners = normalizeProviders(providers);
   const out = keep ? Object.fromEntries(Object.entries(data).filter(([k]) => keep.includes(k))) : { ...data };
   for (const k of omit) delete out[k];
-  out.metadata = { ...(data.metadata || {}), version: VERSION };
-  return joinFrontmatter(out, binding(provider) + body);
+  out.metadata = { ...(data.metadata || {}), version: VERSION, ...(owners.length ? { providers: owners.join(",") } : {}) };
+  return joinFrontmatter(out, binding(owners) + body);
 }
 
 // Codex custom agent: TOML with name, description, developer_instructions; the stamp is a comment.
 const tomlString = (s) => JSON.stringify(s); // a JSON string is a valid TOML basic string
-export function renderToml(text, provider) {
+export function renderToml(text, providers) {
   const { data, body } = splitFrontmatter(text);
-  return `# metadata.version = "${VERSION}" (installed by apm-flow)\nname = ${tomlString(data.name)}\ndescription = ${tomlString(data.description)}\ndeveloper_instructions = ${tomlString((binding(provider) + body).trim())}\n`;
+  const owners = normalizeProviders(providers);
+  const providersLine = owners.length ? `# metadata.providers = "${owners.join(",")}"\n` : "";
+  return `# metadata.version = "${VERSION}" (installed by apm-flow)\n${providersLine}name = ${tomlString(data.name)}\ndescription = ${tomlString(data.description)}\ndeveloper_instructions = ${tomlString((binding(owners) + body).trim())}\n`;
 }
 
 export function stampOf(text) {
@@ -49,6 +65,19 @@ export function stampOf(text) {
   } catch {
     return null;
   }
+}
+
+export function ownersOf(text) {
+  const toml = /^# metadata\.providers = "([^"]*)"/m.exec(text);
+  if (toml) return normalizeProviders(toml[1]);
+  try {
+    const meta = splitFrontmatter(text).data?.metadata?.providers;
+    if (meta !== undefined && meta !== null && String(meta).trim() !== "") return normalizeProviders(meta);
+  } catch (e) {
+    ignore("invalid frontmatter when reading providers metadata; fall back to legacy binding line", e);
+  }
+  const legacy = /Installed by apm-flow [^\n"\\]+? for ([A-Za-z0-9_.:-]+)\./.exec(text);
+  return legacy ? normalizeProviders([legacy[1]]) : [];
 }
 
 const listDirs = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((d) => fs.existsSync(path.join(dir, d, "SKILL.md"))).sort() : []);
@@ -150,33 +179,39 @@ export function readableDirs(config, home = process.env.HOME || "") {
   return out;
 }
 
-// Install units: { entry (file carrying the stamp), remove (path to delete on uninstall), files: [{path, text|copyFrom}] }.
-export function plan(config, providerName, scope, root) {
+// Install units: { entry (file carrying the stamp), remove (path to delete on uninstall), files: [{path, text|copyFrom}], render(owners) }.
+export function plan(config, providerName, scope, root, { owners = [providerName] } = {}) {
   const d = dirs(config, providerName, scope, root);
   const units = sourceSkills().map((name) => {
     const src = path.join(SKILLS_SRC, name);
     const dest = path.join(d.skills, name);
+    const skillText = fs.readFileSync(path.join(src, "SKILL.md"), "utf8");
+    const render = (list) => renderMarkdown(skillText, list);
     const files = walk(src).map((rel) =>
-      rel === "SKILL.md" ? { path: path.join(dest, rel), text: renderMarkdown(fs.readFileSync(path.join(src, rel), "utf8"), providerName) } : { path: path.join(dest, rel), copyFrom: path.join(src, rel) },
+      rel === "SKILL.md" ? { path: path.join(dest, rel), text: render(owners) } : { path: path.join(dest, rel), copyFrom: path.join(src, rel) },
     );
-    return { entry: path.join(dest, "SKILL.md"), remove: dest, files };
+    return { entry: path.join(dest, "SKILL.md"), remove: dest, files, render };
   });
   for (const file of sourceAgents()) {
     const text = fs.readFileSync(path.join(AGENTS_SRC, file), "utf8");
     const base = file.replace(/\.md$/, "");
     if (d.agentFormat === "md") {
       const to = path.join(d.agents, file);
+      const omit = providerFor(providerName)?.keepsModelFrontmatter ? [] : ["model"];
       // The agent source is written with Claude model aliases (e.g. `model: sonnet`); drop that key for providers
       // whose model namespace differs, so the installed agent does not name a model the CLI does not support.
-      units.push({ entry: to, remove: to, files: [{ path: to, text: renderMarkdown(text, providerName, null, providerFor(providerName)?.keepsModelFrontmatter ? [] : ["model"]) }] });
+      const render = (list) => renderMarkdown(text, list, null, omit);
+      units.push({ entry: to, remove: to, files: [{ path: to, text: render(owners) }], render });
     } else if (d.agentFormat === "toml") {
       const to = path.join(d.agents, `${base}.toml`);
-      units.push({ entry: to, remove: to, files: [{ path: to, text: renderToml(text, providerName) }] });
+      const render = (list) => renderToml(text, list);
+      units.push({ entry: to, remove: to, files: [{ path: to, text: render(owners) }], render });
     } else {
       // No agent format: the agent becomes a skill, run by the orchestrator in a separate session.
       const dest = path.join(d.skills, base);
       const to = path.join(dest, "SKILL.md");
-      units.push({ entry: to, remove: dest, files: [{ path: to, text: renderMarkdown(text, providerName, ["name", "description", "license", "compatibility", "metadata"]) }] });
+      const render = (list) => renderMarkdown(text, list, ["name", "description", "license", "compatibility", "metadata"]);
+      units.push({ entry: to, remove: dest, files: [{ path: to, text: render(owners) }], render });
     }
   }
   return { ...d, units };
@@ -184,27 +219,85 @@ export function plan(config, providerName, scope, root) {
 
 const ours = (file) => fs.existsSync(file) && stampOf(fs.readFileSync(file, "utf8")) !== null;
 
+// Entry paths a provider maps to at `scope`. Unknown providers or providers without a skillsDir at `scope` map nowhere.
+function providerEntrySet(config, providerName, scope, root, cache) {
+  if (cache.has(providerName)) return cache.get(providerName);
+  const set = new Set();
+  if (providerNames(config).includes(providerName)) {
+    try {
+      const d = dirs(config, providerName, scope, root);
+      for (const name of sourceSkills()) set.add(path.resolve(path.join(d.skills, name, "SKILL.md")));
+      for (const file of sourceAgents()) {
+        const base = file.replace(/\.md$/, "");
+        if (d.agentFormat === "md") set.add(path.resolve(path.join(d.agents, file)));
+        else if (d.agentFormat === "toml") set.add(path.resolve(path.join(d.agents, `${base}.toml`)));
+        else set.add(path.resolve(path.join(d.skills, base, "SKILL.md")));
+      }
+    } catch (e) {
+      ignore("provider cannot resolve skillsDir at this scope; treat as not mapping here", e);
+    }
+  }
+  cache.set(providerName, set);
+  return set;
+}
+
 export function install(config, providerName, scope, root, { force = false } = {}) {
   const { units } = plan(config, providerName, scope, root);
   const conflicts = units.filter((u) => fs.existsSync(u.remove) && !ours(u.entry)).map((u) => u.remove);
   if (conflicts.length && !force) throw new Error(`Not installed by apm-flow, left alone (use --force to replace):\n- ${conflicts.join("\n- ")}`);
+  const entryCache = new Map();
   for (const u of units) {
+    let owners = normalizeProviders([providerName]);
+    if (ours(u.entry)) {
+      const existingOwners = ownersOf(fs.readFileSync(u.entry, "utf8"));
+      const resolvedEntry = path.resolve(u.entry);
+      const retained = existingOwners.filter((p) => p !== providerName && providerEntrySet(config, p, scope, root, entryCache).has(resolvedEntry));
+      owners = normalizeProviders([...retained, providerName]);
+    }
     fs.rmSync(u.remove, { recursive: true, force: true }); // drop files that were removed upstream
     for (const f of u.files) {
       fs.mkdirSync(path.dirname(f.path), { recursive: true });
       if (f.copyFrom) fs.copyFileSync(f.copyFrom, f.path);
-      else fs.writeFileSync(f.path, f.text);
+      else fs.writeFileSync(f.path, f.path === u.entry ? u.render(owners) : f.text);
     }
   }
   return units.map((u) => u.entry);
 }
 
-export function uninstall(config, providerName, scope, root) {
+export function uninstallDetailed(config, providerName, scope, root) {
   const { units } = plan(config, providerName, scope, root);
-  return units.filter((u) => ours(u.entry)).map((u) => (fs.rmSync(u.remove, { recursive: true, force: true }), u.remove));
+  const removed = [];
+  const updated = [];
+  for (const u of units) {
+    if (!ours(u.entry)) continue;
+    const existingOwners = ownersOf(fs.readFileSync(u.entry, "utf8"));
+    if (existingOwners.length > 0 && !existingOwners.includes(providerName)) continue;
+    const remaining = existingOwners.filter((p) => p !== providerName);
+    if (remaining.length > 0) {
+      fs.writeFileSync(u.entry, u.render(remaining));
+      updated.push(u.entry);
+    } else {
+      fs.rmSync(u.remove, { recursive: true, force: true });
+      removed.push(u.remove);
+    }
+  }
+  return { removed, updated };
 }
 
-// [{ entry, version }]: version null when the unit is missing.
+export function uninstall(config, providerName, scope, root) {
+  return uninstallDetailed(config, providerName, scope, root).removed;
+}
+
+export function formatInstalled(u) {
+  const state = u.version ? (u.conflict ? `${u.version} (conflict: bound to ${u.providers.join(", ")})` : u.version) : u.unreadable ? "unreadable" : "missing";
+  return `${state}\t${u.entry}`;
+}
+
+export function formatUninstall({ removed, updated }) {
+  return [...removed.map((e) => `removed ${e}`), ...updated.map((e) => `updated ${e}`)];
+}
+
+// [{ entry, version, providers, conflict?, unreadable? }]: version null when the unit is missing.
 // An agent sandbox may deny reads of a skills directory (Muse denies its own ~/.config/muse/skills) while the
 // install is fine. A denied read is unknown, never absent: callers that only count versions keep working.
 const blocked = (e) => e?.code === "EPERM" || e?.code === "EACCES";
@@ -212,9 +305,13 @@ const blocked = (e) => e?.code === "EPERM" || e?.code === "EACCES";
 export function installed(config, providerName, scope, root) {
   return plan(config, providerName, scope, root).units.map((u) => {
     try {
-      return { entry: u.entry, version: stampOf(fs.readFileSync(u.entry, "utf8")) };
+      const text = fs.readFileSync(u.entry, "utf8");
+      const version = stampOf(text);
+      const providers = version ? ownersOf(text) : [];
+      const conflict = Boolean(version && providers.length > 0 && !providers.includes(providerName));
+      return { entry: u.entry, version, providers, ...(conflict ? { conflict: true } : {}) };
     } catch (e) {
-      return { entry: u.entry, version: null, unreadable: blocked(e) ? true : undefined };
+      return { entry: u.entry, version: null, providers: [], unreadable: blocked(e) ? true : undefined };
     }
   });
 }

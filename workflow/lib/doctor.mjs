@@ -89,14 +89,28 @@ export function designSkillsCheck(provider, names, find) {
   );
 }
 
-// Skills of one provider: every unit present in some scope, and every present unit stamped with this CLI's version.
+// Skills of one provider: every unit present in some scope, stamped with this CLI's version, and bound to this provider.
 export function evaluateSkills(provider, scopes, version, required) {
+  const isConflict = (u) => Boolean(u.conflict || (Array.isArray(u.providers) && u.providers.length > 0 && !u.providers.includes(provider)));
   const present = scopes.flatMap(({ scope, units }) => units.filter((u) => u.version).map((u) => ({ ...u, scope })));
-  const complete = scopes.find(({ units }) => units.every((u) => u.version));
+  const owned = present.filter((u) => !isConflict(u));
+  if (!required && !owned.length) return null;
+  const complete = scopes.find(({ units }) => units.every((u) => u.version && !isConflict(u)));
   const drift = present.filter((u) => u.version !== version);
   if (drift.length) {
     const scope = drift[0].scope;
     return check(`skills.${provider}`, false, `${drift.length} installed unit(s) built for ${drift[0].version}, CLI is ${version}`, `apm-flow skills update --provider ${provider} --scope ${scope}`);
+  }
+  const conflicts = present.filter((u) => isConflict(u));
+  if (conflicts.length) {
+    const scope = conflicts[0].scope;
+    const bound = [...new Set(conflicts.flatMap((u) => u.providers || []))].join(", ");
+    return check(
+      `skills.${provider}`,
+      false,
+      `${conflicts.length} installed unit(s) bound to ${bound || "another provider"}, not ${provider}`,
+      `apm-flow skills update --provider ${provider} --scope ${scope}`,
+    );
   }
   if (!complete) {
     // A scope the session cannot read is unknown, not missing: an agent sandbox may deny its own skills directory

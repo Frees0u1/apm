@@ -146,6 +146,110 @@ test("skills: muse installs at user scope into its own directory and never overw
   }
 });
 
+test("skills: shared-directory coexistence (both orders, updates, uninstall, custom adapters, legacy conflict repair)", () => {
+  // 1. Both install orders at project scope (.agents/skills shared by codex and muse), plus repeated updates.
+  for (const order of [["codex", "muse"], ["muse", "codex"]]) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "apm-shared-"));
+    try {
+      skills.install(config, order[0], "project", root);
+      skills.install(config, order[1], "project", root);
+
+      const sharedFile = path.join(root, ".agents/skills/apm-work-issue/SKILL.md");
+      const text = fs.readFileSync(sharedFile, "utf8");
+      assert.deepEqual(skills.ownersOf(text), ["codex", "muse"]);
+      assert.match(text, /shared by codex, muse/);
+      assert.doesNotMatch(text, /Every `\[<agent>\]` in this text means/);
+      assert.equal(skills.splitFrontmatter(text).data.metadata.providers, "codex,muse");
+
+      // Repeated updates never flip a shared unit back to a single provider.
+      skills.install(config, "codex", "project", root);
+      assert.deepEqual(skills.ownersOf(fs.readFileSync(sharedFile, "utf8")), ["codex", "muse"]);
+      skills.install(config, "muse", "project", root);
+      assert.deepEqual(skills.ownersOf(fs.readFileSync(sharedFile, "utf8")), ["codex", "muse"]);
+
+      // Both providers pass installed() without conflicts.
+      assert.ok(skills.installed(config, "codex", "project", root).every((u) => u.version === skills.VERSION && !u.conflict));
+      assert.ok(skills.installed(config, "muse", "project", root).every((u) => u.version === skills.VERSION && !u.conflict));
+
+      // Unrelated user file in the shared skills directory is never touched.
+      const userSkill = path.join(root, ".agents/skills/my-custom/SKILL.md");
+      fs.mkdirSync(path.dirname(userSkill), { recursive: true });
+      fs.writeFileSync(userSkill, "---\nname: my-custom\ndescription: user\n---\n");
+
+      // Uninstall muse: shared units downgrade to codex only; muse's apm-verifier skill is removed;
+      // codex's TOML verifier and unrelated user files survive.
+      const res = skills.uninstallDetailed(config, "muse", "project", root);
+      assert.ok(res.updated.some((p) => p.endsWith("apm-work-issue/SKILL.md")));
+      assert.ok(res.removed.some((p) => p.endsWith("apm-verifier")));
+      assert.ok(fs.existsSync(sharedFile));
+      assert.deepEqual(skills.ownersOf(fs.readFileSync(sharedFile, "utf8")), ["codex"]);
+      assert.match(fs.readFileSync(sharedFile, "utf8"), /means `\[codex\]`/);
+      assert.ok(fs.existsSync(path.join(root, ".codex/agents/apm-verifier.toml")));
+      assert.ok(!fs.existsSync(path.join(root, ".agents/skills/apm-verifier/SKILL.md")));
+      assert.ok(fs.existsSync(userSkill));
+
+      // Uninstalling muse a second time leaves codex-only units untouched.
+      const second = skills.uninstallDetailed(config, "muse", "project", root);
+      assert.deepEqual(second, { removed: [], updated: [] });
+      assert.ok(fs.existsSync(sharedFile));
+      assert.ok(fs.existsSync(path.join(root, ".codex/agents/apm-verifier.toml")));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  // 2. Custom adapters sharing the same skillsDir at user and project scope.
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-custom-home-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "apm-custom-root-"));
+  const savedHome = process.env.HOME;
+  try {
+    process.env.HOME = home;
+    const customConfig = {
+      ...config,
+      providers: {
+        alpha: { command: ["alpha"], skillsDir: { user: "~/.shared-custom/skills", project: ".shared-custom/skills" } },
+        beta: { command: ["beta"], skillsDir: { user: "~/.shared-custom/skills", project: ".shared-custom/skills" } },
+      },
+    };
+    skills.install(customConfig, "alpha", "user", root);
+    skills.install(customConfig, "beta", "user", root);
+    const uFile = path.join(home, ".shared-custom/skills/apm-work-issue/SKILL.md");
+    assert.deepEqual(skills.ownersOf(fs.readFileSync(uFile, "utf8")), ["alpha", "beta"]);
+    skills.uninstall(customConfig, "alpha", "user", root);
+    assert.deepEqual(skills.ownersOf(fs.readFileSync(uFile, "utf8")), ["beta"]);
+    assert.match(fs.readFileSync(uFile, "utf8"), /means `\[beta\]`/);
+
+    // 3. Legacy same-version conflict: muse copy sitting in ~/.agents/skills (codex's user dir).
+    skills.install(config, "codex", "user", root);
+    const codexWork = path.join(home, ".agents/skills/apm-work-issue/SKILL.md");
+    const legacyMuseText = fs.readFileSync(codexWork, "utf8")
+      .replace(/^ {2}providers:.*\n/m, "")
+      .replace(/for codex\. Every `\[<agent>\]` in this text means `\[codex\]`\./, "for muse. Every `[<agent>]` in this text means `[muse]`.");
+    fs.writeFileSync(codexWork, legacyMuseText);
+    const codexUnits = skills.installed(config, "codex", "user", root);
+    const conflicted = codexUnits.find((u) => u.entry === codexWork);
+    assert.equal(conflicted.version, skills.VERSION);
+    assert.deepEqual(conflicted.providers, ["muse"]);
+    assert.equal(conflicted.conflict, true);
+
+    const check = evaluateSkills("codex", [{ scope: "user", units: codexUnits }, { scope: "project", units: [] }], skills.VERSION, true);
+    assert.equal(check.ok, false);
+    assert.match(check.detail, /bound to muse, not codex/);
+    assert.equal(check.fix, "apm-flow skills update --provider codex --scope user");
+
+    // Repair via install/update drops stale user-scope muse owner (muse no longer maps to ~/.agents/skills)
+    // and cleanly reclaims the unit for codex.
+    skills.install(config, "codex", "user", root);
+    assert.deepEqual(skills.ownersOf(fs.readFileSync(codexWork, "utf8")), ["codex"]);
+    assert.match(fs.readFileSync(codexWork, "utf8"), /means `\[codex\]`/);
+    assert.ok(skills.installed(config, "codex", "user", root).every((u) => !u.conflict));
+  } finally {
+    if (savedHome === undefined) delete process.env.HOME; else process.env.HOME = savedHome;
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("doctor: versions and skill drift evaluation", () => {
   assert.deepEqual(parseVersion("gh version 2.69.0 (2025-03-19)"), [2, 69, 0]);
   assert.ok(atLeast([2, 69, 0], [2, 48, 0]) && !atLeast([2, 47, 9], [2, 48, 0]) && atLeast([22, 0, 0], [22, 0, 0]));
@@ -165,6 +269,13 @@ test("doctor: versions and skill drift evaluation", () => {
   assert.equal(blocked.ok, false);
   assert.equal(blocked.level, "warn");
   assert.match(blocked.fix, /outside the sandbox/);
+  // Same-version binding conflict fails required provider with an actionable update command,
+  // while an unconfigured optional provider sharing the same directory is ignored when it owns no units.
+  const conflict = evaluateSkills("codex", [{ scope: "project", units: [{ entry: "x", version: "0.2.0", providers: ["muse"], conflict: true }] }], "0.2.0", true);
+  assert.equal(conflict.ok, false);
+  assert.match(conflict.detail, /bound to muse, not codex/);
+  assert.equal(conflict.fix, "apm-flow skills update --provider codex --scope project");
+  assert.equal(evaluateSkills("muse", [{ scope: "project", units: [{ entry: "x", version: "0.2.0", providers: ["codex"], conflict: true }] }], "0.2.0", false), null);
 
   // skillsDrift: synchronous, subprocess-free drift detection across providers, ignoring missing/unreadable optional units.
   const driftCfg = { root: "/tmp/repo", dispatch: { provider: "claude", providers: ["claude"], roles: {} }, providers: {} };
