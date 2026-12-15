@@ -3141,3 +3141,180 @@ test("capacity: cap > 1 allows other runs up to cap and unrelated roles while on
   assert.equal(runs.listRuns(dir, { role: "implementer", issue: 12 }).length, 0, "third implementer stays queued at cap=2");
   assert.equal(runs.listRuns(dir, { role: "verifier", pr: 20 }).at(-1)?.state, "running", "unrelated verifier role is unaffected");
 });
+
+const liveGh = (repo, answers) => ({
+  async json(...args) {
+    if (args[0] === "api" && Object.hasOwn(answers, args[1])) {
+      const v = answers[args[1]];
+      if (v instanceof Error) throw v;
+      return v;
+    }
+    return null;
+  },
+});
+
+test("post-merge sync-main: stale snapshot discards queued sync-main turn without launching or stalling (#711 AC-1)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, {
+    issues: [issue(612, ["PendingPick"])],
+    prs: [bare(709, 612)],
+  });
+  // Seed an existing implementer binding.
+  enqueueJobs(dir, [{ role: "implementer", issue: 612, phase: "implement" }], engine.now());
+  await tick(engine);
+  const seed = runs.listRuns(dir, { role: "implementer", issue: 612 }).at(-1);
+  mem.finish(seed.run, report({ role: "implementer", issue: 612, pr: 709, status: "awaiting-approval", next: "verify", head: "a".repeat(40) }));
+  advance(10_000);
+  await tick(engine);
+  const before = runs.listRuns(dir, { role: "implementer", issue: 612 }).length;
+
+  // Snapshot is stale (still shows issue and PR open), but live GitHub confirms PR merged and issue closed.
+  engine.gh = liveGh(engine.repo, {
+    "repos/{owner}/{repo}/pulls/709": { number: 709, state: "closed", merged_at: "2026-12-14T12:59:02Z", head: { sha: "a".repeat(40) }, base: { repo: { full_name: engine.repo } } },
+    "repos/{owner}/{repo}/issues/612": { number: 612, state: "closed", repository_url: `https://api.github.com/repos/${engine.repo}`, labels: [] },
+  });
+  implementers.postEvent(engine.state, 612, { key: "sync-main:709:1", kind: "sync-main", head: "f".repeat(40), pr: 709, source: "merge", text: "Sync main" }, engine.now());
+  advance(10_000);
+  const res = await tick(engine);
+
+  assert.equal(runs.listRuns(dir, { role: "implementer", issue: 612 }).length, before, "no sync-main run launched");
+  assert.equal(implementers.readBinding(engine.state, 612), null, "binding retired");
+  assert.equal(readStalls(engine.state).length, 0, "no stall recorded");
+  assert.equal(decisions.openDecisions(dir).length, 0, "no decision opened");
+  assert.ok(res.dropped.some((d) => d.job?.issue === 612 && d.job?.phase === "sync-main"), "drop recorded");
+});
+
+test("post-merge sync-main: late failed report and no_report settle without stalling or re-creating binding (#711 AC-2)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, {
+    issues: [issue(612, ["PendingPick"])],
+    prs: [bare(709, 612)],
+  });
+  enqueueJobs(dir, [{ role: "implementer", issue: 612, phase: "implement" }], engine.now());
+  await tick(engine);
+  const seed = runs.listRuns(dir, { role: "implementer", issue: 612 }).at(-1);
+  mem.finish(seed.run, report({ role: "implementer", issue: 612, pr: 709, status: "awaiting-approval", next: "verify", head: "a".repeat(40) }));
+  advance(10_000);
+  await tick(engine);
+
+  // Admit a sync-main turn while PR is still open (no live gh yet).
+  implementers.postEvent(engine.state, 612, { key: "sync-main:709:late", kind: "sync-main", head: "f".repeat(40), pr: 709, source: "merge", text: "Sync main" }, engine.now());
+  advance(10_000);
+  await tick(engine);
+  const syncRun = runs.listRuns(dir, { role: "implementer", issue: 612 }).at(-1);
+  assert.equal(syncRun.phase, "sync-main");
+  assert.equal(syncRun.state, "running");
+
+  // Meanwhile PR merges and issue closes; binding was even retired, and the implementer reports failed.
+  implementers.unbind(engine.state, 612, engine.now(), "already retired");
+  engine.gh = liveGh(engine.repo, {
+    "repos/{owner}/{repo}/pulls/709": { number: 709, state: "closed", merged_at: "2026-12-14T12:59:02Z", head: { sha: "a".repeat(40) }, base: { repo: { full_name: engine.repo } } },
+    "repos/{owner}/{repo}/issues/612": { number: 612, state: "closed", repository_url: `https://api.github.com/repos/${engine.repo}`, labels: [] },
+  });
+  mem.finish(seed.run, report({ run: syncRun.run, role: "implementer", issue: 612, pr: 709, status: "failed", next: "retry", summary: "PR already merged and head branch gone" }));
+  advance(10_000);
+  await tick(engine);
+
+  const routedRun = runs.readRun(dir, syncRun.run);
+  assert.equal(routedRun.routed?.next, "none", "late sync-main failure settled with next=none");
+  assert.match(routedRun.note ?? "", /settled without stalling/i);
+  assert.equal(implementers.readBinding(engine.state, 612), null, "retired binding is not re-created");
+  assert.equal(readStalls(engine.state).length, 0, "no stall recorded");
+  assert.equal(decisions.openDecisions(dir).length, 0, "no decision opened");
+
+  // Also cover no_report on a sync-main run when PR merged and issue closed.
+  const noRep = runs.createRun(dir, runs.newRun({ repo: engine.repo, issue: 612, pr: 709, role: "implementer", phase: "sync-main" }, engine.now()), engine.now());
+  runs.updateRun(dir, noRep.run, { state: "no_report" }, engine.now());
+  advance(10_000);
+  await tick(engine);
+  const routedNoRep = runs.readRun(dir, noRep.run);
+  assert.equal(routedNoRep.routed?.next, "none", "late sync-main no_report settled with next=none");
+  assert.equal(implementers.readBinding(engine.state, 612), null, "binding still not re-created");
+  assert.equal(readStalls(engine.state).length, 0, "no stall recorded for no_report");
+});
+
+test("post-merge sync-main: existing implementer stall decision is dismissed on live merge confirmation and closed snapshot, but kept when only PR closed unmerged (#711 AC-3)", async (t) => {
+  const { dir, mem, engine, snapshot, advance } = setup(t, {
+    issues: [issue(612, ["PendingPick"]), issue(613, ["PendingPick"])],
+    prs: [bare(709, 612), bare(710, 613)],
+  });
+  // Create a sync-main implementer stall + open decision.
+  enqueueJobs(dir, [{ role: "implementer", issue: 612, phase: "implement" }], engine.now());
+  await tick(engine);
+  const seed = runs.listRuns(dir, { role: "implementer", issue: 612 }).at(-1);
+  mem.finish(seed.run, report({ role: "implementer", issue: 612, pr: 709, status: "awaiting-approval", next: "verify", head: "a".repeat(40) }));
+  advance(10_000);
+  await tick(engine);
+  implementers.postEvent(engine.state, 612, { key: "sync-main:709:stall", kind: "sync-main", head: "f".repeat(40), pr: 709, source: "merge", text: "Sync main" }, engine.now());
+  advance(10_000);
+  await tick(engine);
+  const syncRun = runs.listRuns(dir, { role: "implementer", issue: 612 }).at(-1);
+  mem.finish(seed.run, report({ run: syncRun.run, role: "implementer", issue: 612, pr: 709, status: "failed", next: "retry", summary: "head branch gone" }));
+  advance(10_000);
+  await tick(engine);
+  assert.equal(readStalls(engine.state).length, 1, "stall recorded before live confirmation");
+  assert.equal(decisions.openDecisions(dir).length, 1, "decision opened before live confirmation");
+
+  // Next tick still has a stale snapshot (issue and PR still open), but live GitHub confirms merged + closed.
+  engine.gh = liveGh(engine.repo, {
+    "repos/{owner}/{repo}/pulls/709": { number: 709, state: "closed", merged_at: "2026-12-14T12:59:02Z", head: { sha: "a".repeat(40) }, base: { repo: { full_name: engine.repo } } },
+    "repos/{owner}/{repo}/issues/612": { number: 612, state: "closed", repository_url: `https://api.github.com/repos/${engine.repo}`, labels: [] },
+  });
+  advance(10_000);
+  await tick(engine);
+  assert.equal(readStalls(engine.state).length, 0, "obsolete sync-main stall cleared under stale snapshot");
+  assert.equal(implementers.readBinding(engine.state, 612), null, "binding retired");
+  assert.equal(decisions.openDecisions(dir).length, 0, "existing stall decision dismissed");
+
+  // Snapshot-based implementer stall reconciliation:
+  // 1) PR closed unmerged while its issue stays open -> stall must stay.
+  const { openStallDecisions } = await import("../workflow/lib/engine/stalled.mjs");
+  implementers.stallBinding(engine.state, 613, "manual stall on issue", engine.now());
+  openStallDecisions(engine, snapshot, engine.now());
+  assert.equal(readStalls(engine.state).length, 1);
+  assert.equal(decisions.openDecisions(dir).length, 1);
+
+  snapshot.prs = []; // PR closed unmerged while the issue stays in snapshot.issues
+  openStallDecisions(engine, snapshot, engine.now() + 1000);
+  assert.equal(readStalls(engine.state).length, 1, "implementer stall kept when issue is still open");
+  assert.equal(decisions.openDecisions(dir).length, 1, "decision kept when issue is still open");
+
+  // 2) Issue closes in snapshot -> stall cleared, binding.stall cleared, decision dismissed.
+  snapshot.issues = [];
+  openStallDecisions(engine, snapshot, engine.now() + 2000);
+  assert.equal(readStalls(engine.state).length, 0, "implementer stall cleared when issue closed in snapshot");
+  assert.equal(implementers.readBinding(engine.state, 613)?.stall, null, "binding.stall cleared consistently");
+  assert.equal(decisions.openDecisions(dir).length, 0, "decision dismissed when issue closed in snapshot");
+});
+
+test("post-merge sync-main: open PR or unmerged PR preserves sync-main retry and stall behavior (#711 AC-4)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, {
+    issues: [issue(614, ["PendingPick"])],
+    prs: [bare(711, 614)],
+  });
+  enqueueJobs(dir, [{ role: "implementer", issue: 614, phase: "implement" }], engine.now());
+  await tick(engine);
+  const seed = runs.listRuns(dir, { role: "implementer", issue: 614 }).at(-1);
+  mem.finish(seed.run, report({ role: "implementer", issue: 614, pr: 711, status: "awaiting-approval", next: "verify", head: "a".repeat(40) }));
+  advance(10_000);
+  await tick(engine);
+
+  // Live GitHub says PR and issue are still open.
+  engine.gh = liveGh(engine.repo, {
+    "repos/{owner}/{repo}/pulls/711": { number: 711, state: "open", merged_at: null, head: { sha: "a".repeat(40) }, base: { repo: { full_name: engine.repo } } },
+    "repos/{owner}/{repo}/issues/614": { number: 614, state: "open", repository_url: `https://api.github.com/repos/${engine.repo}`, labels: ["Working"] },
+  });
+  implementers.postEvent(engine.state, 614, { key: "sync-main:711:open", kind: "sync-main", head: "f".repeat(40), pr: 711, source: "merge", text: "Sync main" }, engine.now());
+  advance(10_000);
+  await tick(engine);
+
+  const syncRun = runs.listRuns(dir, { role: "implementer", issue: 614 }).at(-1);
+  assert.equal(syncRun.phase, "sync-main", "sync-main turn admitted for open PR");
+  assert.equal(syncRun.state, "running");
+
+  mem.finish(seed.run, report({ run: syncRun.run, role: "implementer", issue: 614, pr: 711, status: "failed", next: "retry", summary: "merge conflict in src/app.ts" }));
+  advance(10_000);
+  await tick(engine);
+
+  assert.equal(runs.readRun(dir, syncRun.run).routed?.next, "stall", "open PR sync-main failure still stalls");
+  assert.equal(readStalls(engine.state).length, 1, "stall recorded for open PR");
+  assert.equal(decisions.openDecisions(dir).length, 1, "decision opened for open PR");
+});
