@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { cloneDirCow, normalizeSeeds, seedWorktree } from "../workflow/lib/engine/seed.mjs";
+import { cloneDirCow, normalizeSeeds, prepareWorktree, seedWorktree } from "../workflow/lib/engine/seed.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 
@@ -192,6 +192,38 @@ test("seed: APFS copy-on-write clone isolates writes across worktrees (AC-2, AC-
     // Verify cp -cRp was actually used and files are readable
     const out = execFileSync("du", ["-sk", seedDir], { encoding: "utf8" }).trim();
     assert.ok(Number.parseInt(out.split(/\s+/)[0], 10) >= 1000);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("seed: prepareWorktree reads seed directories from engine.config.root, not engine.dir", { skip: process.platform !== "darwin" }, () => {
+  const { base, primary, worktree } = makeTempPair("apm-prep-");
+  const stateDir = path.join(base, "state");
+  fs.mkdirSync(stateDir, { recursive: true });
+  try {
+    const seedDir = path.join(primary, "deps");
+    fs.mkdirSync(seedDir, { recursive: true });
+    fs.writeFileSync(path.join(seedDir, "ok.txt"), "from-primary");
+    fs.writeFileSync(path.join(primary, "lock.json"), '{"v":1}');
+    fs.writeFileSync(path.join(worktree, "lock.json"), '{"v":1}');
+    const now = new Date();
+    fs.utimesSync(path.join(primary, "lock.json"), new Date(now.getTime() - 1000), new Date(now.getTime() - 1000));
+    fs.utimesSync(seedDir, now, now);
+
+    const events = [];
+    const engine = {
+      dir: stateDir,
+      state: { events: { append: (ev) => events.push(ev) } },
+      config: { root: primary, worktreeSeeds: [{ path: "deps", lockfiles: ["lock.json"] }] },
+      now: () => now.getTime(),
+    };
+    prepareWorktree(engine, { run: "r1", role: "implementer" }, { worktree: { mode: "branch-off" } }, worktree);
+
+    assert.equal(fs.readFileSync(path.join(worktree, "deps", "ok.txt"), "utf8"), "from-primary");
+    const seedEv = events.find((e) => e.kind === "worktree.seed");
+    assert.ok(seedEv, "worktree.seed event should be emitted");
+    assert.equal(seedEv.seeds[0].status, "fresh");
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }

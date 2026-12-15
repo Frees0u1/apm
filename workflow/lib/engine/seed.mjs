@@ -205,8 +205,8 @@ export function seedWorktree(primaryRoot, targetDir, seeds, opts = {}) {
 export function prepareWorktree(engine, run, built, targetDir) {
   if (!targetDir) return null;
   excludeOutbox(targetDir);
-  if (built.worktree && Array.isArray(engine.config?.worktreeSeeds) && engine.config.worktreeSeeds.length > 0) {
-    const seedRes = seedWorktree(engine.dir, targetDir, engine.config.worktreeSeeds, { now: engine.now });
+  if (built.worktree && engine.config?.root && Array.isArray(engine.config?.worktreeSeeds) && engine.config.worktreeSeeds.length > 0) {
+    const seedRes = seedWorktree(engine.config.root, targetDir, engine.config.worktreeSeeds, { now: engine.now });
     if (!seedRes.skipped) engineState(engine).events.append({ kind: "worktree.seed", run: run.run, dir: targetDir, seeds: seedRes.seeded }, engine.now());
   }
   const confined = confineWorktree(engine.config, run, targetDir);
