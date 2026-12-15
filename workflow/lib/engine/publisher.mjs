@@ -96,20 +96,6 @@ function fileChildren(g, config, parent, number, children, state) {
 
 // A GitHub comment holds at most 65,536 characters; longer details are trimmed, the block always stays.
 export const COMMENT_MAX = 65_000;
-// Statuses after which an issue waits for the maintainer in Blocked (states.md section 5).
-const BLOCKS = ["needs-user", "failed"];
-
-// The board's blocked-marker comment (shared/contracts.ts BLOCKED_TEMPLATE), with the engine's second marker line
-// so the audit can tell an engine-written Blocked from a maintainer's: the board posts the same template for a
-// human block, so content alone does not distinguish them. Both markers sit in the comment's leading run.
-const ENGINE_BLOCKED_MARKER = "<!-- apm:engine-blocked -->";
-const blockedCommentBody = (template, report) => {
-  const filled = (template ||
-    "<!-- apm:blocked -->\n**Reason**\n\n{reason}\n\n**Needed**\n\n{needed}\n")
-    .replaceAll("{reason}", report.summary || report.status)
-    .replaceAll("{needed}", report.needs || "A maintainer decision on how to continue.");
-  return filled.replace("<!-- apm:blocked -->", `<!-- apm:blocked -->\n${ENGINE_BLOCKED_MARKER}`);
-};
 
 // When the agent is archived after its report is published: always for the read-only and one-shot roles; never for the
 // implementer, whose session stays bound to the issue until it is merged or closed (implementers.mjs); for the others
@@ -213,28 +199,6 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
             if (i?.state === "open" && isSplit(planned.plan, config)) {
               const state = out.state ?? APPROVED.find((s) => labelsOf(i).includes(s)) ?? "Triage";
               out.children = fileChildren(g, config, i, issue, planned.plan.children, state);
-            }
-          } catch (e) {
-            out.stateError = String(e?.stderr || e?.message || e).trim().split("\n")[0];
-          }
-        }
-        if (BLOCKS.includes(report.status) && ["implementer", "planner"].includes(run.role) && issue) {
-          try {
-            const i = g.json("api", `repos/{owner}/{repo}/issues/${issue}`);
-            if (i?.state === "open" && !(i.labels || []).some((l) => (l.name ?? l) === "Blocked")) {
-              // The state it had before: answering the report's ask card restores it (asks.mjs).
-              out.priorState = STATES.find((s) => labelsOf(i).includes(s)) ?? null;
-              out.engineBlocked = true;
-              g.setState(issue, STATES, "Blocked"); // lifecycle: report-block
-              out.state = "Blocked";
-              // Mark the Blocked period the engine opened, so the audit's quota restore can tell it from a
-              // maintainer's block and does not treat its own marker as a reason to keep the label.
-              try {
-                g.comment(issue, blockedCommentBody(config.board?.blockedTemplate, report));
-                out.blockedComment = "posted";
-              } catch (e) {
-                out.blockedCommentError = String(e?.stderr || e?.message || e).trim().split("\n")[0];
-              }
             }
           } catch (e) {
             out.stateError = String(e?.stderr || e?.message || e).trim().split("\n")[0];

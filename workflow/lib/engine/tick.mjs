@@ -23,7 +23,7 @@
 import { ignore } from "../../../shared/ignore.mjs";
 import os from "node:os";
 import { conditionMet } from "../config/runtime.mjs";
-import { backlogCandidates, hasManualLabel, issueFromBranch, marker, pickIssue, STATES, typeOf } from "../protocol.mjs";
+import { backlogCandidates, hasManualLabel, issueFromBranch, marker, STATES, typeOf } from "../protocol.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
 import { formatLine, routeOf } from "../report.mjs";
 import { acquireLease, LEASE, LEASE_MS, releaseLease } from "./lease.mjs";
@@ -43,12 +43,13 @@ import { mergeStep, retireBinding, trackerSweep } from "./merge.mjs";
 import { recordMergeQueue } from "./merge-queue.mjs";
 import { cleanClosedIssues } from "./cleanup.mjs";
 import { closedSyncMainRuns, discardClosedSyncMainTurn, reconcileClosedSyncMainStalls, targetClosed } from "./post-merge.mjs";
-import { answeredAt, planJobs, readySkipped, readySplit, sizeFromPlans } from "./planning.mjs";
+import { answeredAt, planJobs, readyFromSnapshot, readySkipped, readySplit, sizeFromPlans, waitingIssues } from "./planning.mjs";
+export { readyFromSnapshot };
 import { jobKey, reviewStep } from "./reviews.mjs";
 import { applyDecision, openStallDecisions } from "./stalled.mjs";
 import { recordStall } from "./stalls.mjs";
 import { holdReleaseStep, waitPatch, stallRecheck, stallReplies, waitStep } from "./stall-lift.mjs";
-import { isSplit, planState } from "../plan.mjs";
+import { planState } from "../plan.mjs";
 import { briefOverseer, brokerOverseer, findOverseer } from "./overseer.mjs";
 import { updateWatch } from "./watch.mjs";
 import { INCOMPATIBLE_STATE_VERSION, STATE_VERSION, upgradeState } from "./upgrade.mjs";
@@ -451,26 +452,6 @@ export function route(engine, runs, snap = null, { closedRuns = null, skillsDrif
   return { routed, jobs, signals: sigs, refreshSnapshot };
 }
 
-// Ready implementer work from the snapshot: PendingPick issues without a PR, in pick order (scan()'s rule). An issue
-// with an implementer run admitted since the issue last changed is not ready again: that run (or its retry, which
-// routing owns) is its work, even while the snapshot still shows the old label. A tracker (a valid plan of the largest
-// size) is never ready: its child issues are the work. An issue still waiting for its plan stays in the list (it is
-// work the Backlog promotion waits for); fill starts no implementer on it (the plan gate).
-export function readyFromSnapshot(snap, config, runsList = []) {
-  if (!snap) return [];
-  const taken = (i) => runsList.some((r) => r.role === "implementer" && r.ref?.issue === i.number && !(Date.parse(i.updated_at) > Date.parse(r.times?.admitted)));
-  const open = new Set(snap.issues.map((i) => i.number));
-  const linked = new Set(snap.prs.map((p) => (p.headRefName?.startsWith(config.branchPrefix) ? Number(p.headRefName.slice(config.branchPrefix.length)) : null)).filter(Boolean));
-  const tracker = (i) => {
-    const st = planState(i, config);
-    return st.ok && isSplit(st.plan, config);
-  };
-  let rest = snap.issues.filter((i) => names(i).includes("PendingPick") && !hasManualLabel(i) && !linked.has(i.number) && !taken(i) && !tracker(i));
-  const out = [];
-  for (let next; (next = pickIssue(rest, open, config.dependsPattern, config.labels || [])); rest = rest.filter((i) => i !== next)) out.push(next);
-  return out;
-}
-
 // Starts one admitted job on the launcher's backend. Returns the run. An implementer job is a turn of the issue's bound
 // session (launchTurn).
 export async function launch(engine, job, decision, snap = null, { rateLimited = false } = {}) {
@@ -751,7 +732,8 @@ export async function fill(engine, jobs, snap, { rateLimited = false, skillsDrif
   const open = snap ? new Set(snap.issues.map((i) => i.number)) : undefined;
   const extra = {};
   const ready = [];
-  for (const i of readyFromSnapshot(snap, engine.config, listRuns(engineState(engine)))) {
+  const fillRuns = listRuns(engineState(engine));
+  for (const i of readyFromSnapshot(snap, engine.config, fillRuns, { waiting: waitingIssues(engine, fillRuns) })) {
     // A bound issue back in PendingPick: a turn for its own implementer. Who changed the issue is not known here, so the
     // event is the engine's: it never lifts a stall (a stalled binding gets none; the maintainer's reply lifts it).
     const bound = readBinding(engine.state, i.number);
@@ -919,11 +901,12 @@ export async function promoteBacklog(engine, snap, filled = null) {
       .filter((e) => e.issue && backlogNums.has(e.issue) && Date.parse(e.at) >= snapAt)
       .map((e) => e.issue),
   );
-  const skip = new Set([...held, ...deferred, ...justPromoted]);
+  const waiting = waitingIssues(engine, runs);
+  const skip = new Set([...held, ...deferred, ...justPromoted, ...waiting.keys()]);
 
   // Ready PendingPick work still waiting for a slot keeps Backlog out; dependent, deferred or held issues do not.
   const admittedIssues = new Set((filled?.admitted || []).filter((a) => a.job?.role === "implementer" && a.job.issue).map((a) => a.job.issue));
-  const remainingReady = readySplit(readyFromSnapshot(snap, engine.config, runs), engine.config, runs, { held, deferred, answered: (n) => answeredAt(engine, n) }).actionable.filter((i) => !skip.has(i.number) && !admittedIssues.has(i.number));
+  const remainingReady = readySplit(readyFromSnapshot(snap, engine.config, runs, { waiting }), engine.config, runs, { held, deferred, waiting, answered: (n) => answeredAt(engine, n) }).actionable.filter((i) => !skip.has(i.number) && !admittedIssues.has(i.number));
   const maxPerRun = engine.config.dispatch.backlog.maxPerRun ?? cap;
   const room = Math.min(maxPerRun, free - remainingReady.length - justPromoted.size);
   if (room <= 0) return [];

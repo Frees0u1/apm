@@ -147,10 +147,19 @@ export const latestPlanItem = (items, config) =>
 export function planState(issue, config) {
   const items = issue?.items || [];
   const item = latestPlanItem(items, config);
-  if (!item) return { ok: false, state: "missing", reason: `#${issue?.number} has no plan`, since: issue?.created_at ?? null };
+  const opts = { maintainers: config.maintainers || [], agents: providerNames(config) };
+  if (!item) {
+    const said = items.filter((i) => isSignalItem(i, opts) && (i.body || "").trim()).map((i) => i.at);
+    const bodyEdited = Boolean(
+      issue?.lastEditedAt &&
+      (!issue.editor || isMaintainer(issue.editor, opts.maintainers) || isTrustedActor(issue.editor, Boolean(issue.editorBot), config)),
+    );
+    const edited = bodyEdited ? [issue.lastEditedAt] : [];
+    const since = [...(issue?.created_at ? [issue.created_at] : []), ...said, ...edited].sort().at(-1) ?? null;
+    return { ok: false, state: "missing", reason: `#${issue?.number} has no plan`, since };
+  }
   const { plan, errors } = extractPlan(item.body, planOptions(config));
   if (!plan) return { ok: false, state: "invalid", reason: `the plan of #${issue.number} is invalid: ${errors.join("; ")}`, since: item.at };
-  const opts = { maintainers: config.maintainers || [], agents: providerNames(config) };
   const said = items.filter((i) => i.at > item.at && isSignalItem(i, opts) && (i.body || "").trim()).map((i) => i.at);
   const split = isSplit(plan, config);
   const bodyEdited = Boolean(
