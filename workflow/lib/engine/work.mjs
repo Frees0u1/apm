@@ -18,6 +18,7 @@ import { ignore } from "../../../shared/ignore.mjs";
 import { issueFromBranch, marker, STATES } from "../protocol.mjs";
 import { handBlockedStep } from "./blocked.mjs";
 import { cancelRun, stoppedSnapshot } from "./control.mjs";
+import { openDecisions } from "./decisions.mjs";
 import { approveReplacement, editBinding, postEvent, readBinding, requeueTurn } from "./implementers.mjs";
 import { mergerOf, retireBinding } from "./merge.mjs";
 import { rewindQueuedReviewer, rewindReviewer } from "./reviews.mjs";
@@ -41,33 +42,70 @@ const edit = (dir, fn) => {
 // The paused hold entry of an issue, or null.
 export const pausedEntry = (store, issue) => store?.runtime({ kind: "hold" }).find((e) => e.paused && e.issue === issue) ?? null;
 
+// Formats a non-empty list of dependency issue numbers as `#661` or `#661, #662`.
+export const formatWaitFor = (waitFor) => (Array.isArray(waitFor) && waitFor.length ? waitFor.map((n) => `#${n}`).join(", ") : "");
+
+// Validates `--wait-for` (string `"661,#662"` or array of issue numbers) for `work pause`. Returns sorted unique positive
+// integers, or null when unset. Rejects empty, non-positive, non-integer, or self-dependency values.
+export function parseWaitFor(raw, selfIssue) {
+  if (raw == null || raw === false) return null;
+  const tokens = (Array.isArray(raw) ? raw : [raw])
+    .flatMap((v) => String(v).split(","))
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  if (!tokens.length) throw Object.assign(new Error("--wait-for requires one or more positive issue numbers"), { usage: true });
+  const nums = [];
+  for (const tok of tokens) {
+    const clean = tok.replace(/^#/, "");
+    if (!/^\d+$/.test(clean)) throw Object.assign(new Error(`invalid --wait-for issue: "${tok}"`), { usage: true });
+    const n = Number(clean);
+    if (!Number.isSafeInteger(n) || n < 1) throw Object.assign(new Error(`invalid --wait-for issue: "${tok}"`), { usage: true });
+    if (n === selfIssue) throw Object.assign(new Error(`--wait-for cannot name #${selfIssue} itself`), { usage: true });
+    nums.push(n);
+  }
+  return [...new Set(nums)].sort((a, b) => a - b);
+}
+
 // Why an issue (or its PR) may not be claimed: a runtime hold on either, or null.
 export function heldReason(store, gh, config, issue) {
   const pr = gh.openPrs().find((p) => issueFromBranch(config.branchPrefix, p.headRefName) === issue)?.number ?? null;
   const e = store.runtime({ kind: "hold" }).find((h) => h.issue === issue || (pr != null && h.pr === pr));
-  return e ? `${e.paused ? "paused" : "held"}${e.reason ? `: ${e.reason}` : ""}` : null;
+  const wait = e?.waitFor?.length ? ` (waiting for ${formatWaitFor(e.waitFor)} to complete)` : "";
+  return e ? `${e.paused ? "paused" : "held"}${e.reason ? `: ${e.reason}` : ""}${wait}` : null;
 }
 
-// Records a request { action: "pause" | "resume", issue, by, reason } to carry out. One per issue: the latest wins. `dir` is
+// Records a request { action: "pause" | "resume", issue, by, reason, waitFor? } to carry out. One per issue: the latest wins. `dir` is
 // the state directory (the event log still takes one).
 export function requestWork(dir, req, now = Date.now()) {
   edit(dir, (all) => [...all.filter((x) => x.issue !== req.issue), { ...req, at: new Date(now).toISOString(), error: null }]);
-  stateOf(dir).events.append({ kind: `work.${req.action}.request`, issue: req.issue, by: req.by, ...(req.reason ? { reason: req.reason } : {}) }, now);
+  stateOf(dir).events.append({ kind: `work.${req.action}.request`, issue: req.issue, by: req.by, ...(req.reason ? { reason: req.reason } : {}), ...(req.waitFor?.length ? { waitFor: req.waitFor } : {}) }, now);
 }
 
 // `apm-flow work pause|resume <issue>`: records the request (the engine carries it out) and returns { out }.
-export function workCommand(store, dir, { sub, issue, by, reason = null }) {
+export function workCommand(store, dir, { sub, issue, by, reason = null, waitFor = null }) {
   const n = Number(String(issue ?? "").replace(/^#/, ""));
-  if (!["pause", "resume", "close"].includes(sub) || !Number.isInteger(n) || n < 1 || (sub === "close" && !reason)) throw Object.assign(new Error("work pause <issue> [--reason <text>] | work resume <issue> | work close <issue> --reason <text>"), { usage: true });
+  if (!["pause", "resume", "close"].includes(sub) || !Number.isInteger(n) || n < 1 || (sub === "close" && !reason)) throw Object.assign(new Error("work pause <issue> [--reason <text>] [--wait-for <issue>[,...]] | work resume <issue> | work close <issue> --reason <text>"), { usage: true });
+  if (sub !== "pause" && waitFor != null && waitFor !== false) throw Object.assign(new Error("--wait-for is only valid with work pause"), { usage: true });
   if (sub === "close") {
     requestWork(dir, { action: "close", issue: n, by, reason });
     return { out: `#${n}: close recorded; the engine closes its PR, branch, worktree and issue at its next tick` };
   }
-  const paused = Boolean(pausedEntry(store, n) ?? readBinding(stateOf(dir), n)?.paused);
+  const existing = pausedEntry(store, n);
+  const paused = Boolean(existing ?? readBinding(stateOf(dir), n)?.paused);
   if (sub === "pause") {
-    if (paused) return { out: `#${n} is already paused` };
-    requestWork(dir, { action: "pause", issue: n, by, reason: reason || `paused by ${by}` });
-    return { out: `#${n}: pause recorded; the engine stops its runs at its next tick` };
+    const deps = parseWaitFor(waitFor, n);
+    // An unconditional `work pause` on a conditionally paused issue upgrades it to an unconditional manual pause.
+    // An existing unconditional pause is never downgraded to a conditional wait.
+    if (paused) {
+      if (existing?.waitFor?.length && !deps) {
+        requestWork(dir, { action: "pause", issue: n, by, reason: reason || `paused by ${by}` });
+        return { out: `#${n}: unconditional pause recorded; the engine clears its conditional wait at its next tick` };
+      }
+      return { out: `#${n} is already paused` };
+    }
+    requestWork(dir, { action: "pause", issue: n, by, reason: reason || `paused by ${by}`, ...(deps ? { waitFor: deps } : {}) });
+    const suffix = deps ? ` (resumes automatically when ${formatWaitFor(deps)} ${deps.length === 1 ? "completes" : "complete"})` : "";
+    return { out: `#${n}: pause recorded; the engine stops its runs at its next tick${suffix}` };
   }
   if (!paused) throw new Error(`#${n} is not paused`);
   requestWork(dir, { action: "resume", issue: n, by });
@@ -85,12 +123,20 @@ async function holdAndStop(engine, snap, req) {
   const issueObj = snap?.issues.find((i) => i.number === req.issue) ?? null;
   const binding = readBinding(state, req.issue);
   let entry = pausedEntry(store, req.issue);
+  const waitFor = Array.isArray(req.waitFor) && req.waitFor.length ? req.waitFor : null;
   if (!entry) {
     const pr = prOf(engine, snap, req.issue) ?? binding?.pr ?? null;
     // The state to return to: only PendingReview is restored (a PR waiting for the maintainer's approval).
     const state = names(issueObj).includes("PendingReview") ? "PendingReview" : undefined;
     // Added beside any plain hold the maintainer set: resume removes only the pause.
-    entry = store.addRuntime({ kind: "hold", issue: req.issue, ...(pr ? { pr } : {}), paused: true, reason: req.reason, by: req.by, ...(state ? { state } : {}), stopped: [] });
+    entry = store.addRuntime({ kind: "hold", issue: req.issue, ...(pr ? { pr } : {}), paused: true, reason: req.reason, by: req.by, ...(state ? { state } : {}), ...(waitFor ? { waitFor } : {}), stopped: [] });
+  } else if (entry.waitFor?.length && !waitFor) {
+    // Manual override: an unconditional pause clears the conditional dependency wait and stays indefinite.
+    entry = store.updateRuntime(entry.id, (cur) => {
+      const next = { ...cur, reason: req.reason, by: req.by };
+      delete next.waitFor;
+      return next;
+    }) ?? entry;
   }
   const pr = entry.pr ?? null;
   const mine = (x) => (x.issue === req.issue) || (pr && x.pr === pr);
@@ -120,41 +166,68 @@ async function pause(engine, snap, req, { rateLimited }) {
   if (issueObj || !snap) {
     const gh = await mergerOf(engine);
     gh.setState(req.issue, STATES, "Blocked"); // lifecycle: work-pause
-    gh.comment(req.issue, `${marker("paused")}\npaused by ${req.by}: ${req.reason}`);
+    const wait = req.waitFor?.length ? ` (resumes automatically when ${formatWaitFor(req.waitFor)} ${req.waitFor.length === 1 ? "completes" : "complete"})` : "";
+    gh.comment(req.issue, `${marker("paused")}\npaused by ${req.by}: ${req.reason}${wait}`);
   }
   return true;
 }
 
-async function resume(engine, snap, req, { rateLimited }) {
+const hasOpenDecisionFor = (state, issue, pr) =>
+  openDecisions(state).some((d) =>
+    d.target === `issue-${issue}` || d.ref?.issue === issue || (pr != null && (d.target === `pr-${pr}` || d.ref?.pr === pr))
+  );
+
+// Shared resume path for both manual `work resume` (source: "maintainer") and conditional dependency release (source: "engine").
+export async function resumePausedWork(engine, snap, req, { rateLimited = false } = {}) {
   const { state, store } = engine;
   const now = engine.now();
+  const source = req.source ?? "maintainer";
   const binding = readBinding(state, req.issue);
-  // The hold entry may be gone (removed with `runtime rm`) while the binding is still paused: resume clears that too.
-  const entry = pausedEntry(store, req.issue) ?? (binding?.paused ? { stopped: [] } : null);
-  if (!entry) return true; // not paused (any more): nothing to do
+  // The hold entry may be gone (removed with `runtime rm`) while the binding is still paused: manual resume clears that too.
+  // A conditional release (entryId set) only releases the exact conditional hold entry it verified.
+  const entry = req.entryId
+    ? (store?.runtime({ kind: "hold" }).find((e) => e.id === req.entryId && e.paused && !e.closing && Array.isArray(e.waitFor) && e.waitFor.length > 0) ?? null)
+    : (pausedEntry(store, req.issue) ?? (binding?.paused ? { stopped: [] } : null));
+  if (!entry) return true; // not paused (any more) or overridden: nothing to do
   if (rateLimited) return false;
   const stoppedTurn = (entry.stopped ?? []).some((s) => s.role === "implementer" && s.issue === req.issue);
   if (binding?.paused) editBinding(state, req.issue, (b, cur) => { if (!cur) return null; delete b.paused; return b; }, now);
   const issueObj = snap?.issues.find((i) => i.number === req.issue) ?? null;
   const pr = entry.pr ?? prOf(engine, snap, req.issue);
+  const openDec = source === "engine" && hasOpenDecisionFor(state, req.issue, pr);
   if (binding) {
     // The stopped turn's session was archived: the next turn goes to a replacement on the same model with its conversation.
     if (stoppedTurn) approveReplacement(state, req.issue, req.by, now);
     // Nothing was waiting for the implementer (a standby session, a turn that left no event): say that the work resumes.
+    // Conditional release uses source: "engine" and never bypasses an open decision, stall, or subscription wait.
     else if (!entry.state && !readBinding(state, req.issue)?.inbox.length) {
-      postEvent(state, req.issue, {
-        key: `resume:${req.issue}@${new Date(now).toISOString()}`, kind: pr ? "revise" : "implement", source: "maintainer", pr,
-        text: `${req.by} resumed #${req.issue} after a pause: continue from the issue's and PR's current GitHub state.`,
-      }, now);
+      if (source === "maintainer") {
+        postEvent(state, req.issue, {
+          key: `resume:${req.issue}@${new Date(now).toISOString()}`, kind: pr ? "revise" : "implement", source: "maintainer", pr,
+          text: `${req.by} resumed #${req.issue} after a pause: continue from the issue's and PR's current GitHub state.`,
+        }, now);
+      } else if (!openDec && !binding.stall && !binding.wait) {
+        postEvent(state, req.issue, {
+          key: `resume:${req.issue}:${entry.id}`, kind: pr ? "revise" : "implement", source: "engine", pr,
+          text: `Conditional pause on #${req.issue} released (${formatWaitFor(req.waitFor ?? entry.waitFor)} completed): continue from the issue's and PR's current GitHub state.`,
+        }, now);
+      }
     }
   }
   if (issueObj || !snap) {
     const gh = await mergerOf(engine);
-    gh.setState(req.issue, STATES, entry.state === "PendingReview" ? "PendingReview" : "PendingPick"); // lifecycle: work-resume
-    gh.comment(req.issue, `${marker("resumed")}\nresumed by ${req.by}; the work continues in the same workspace and branch.`);
+    if (!openDec) gh.setState(req.issue, STATES, entry.state === "PendingReview" ? "PendingReview" : "PendingPick"); // lifecycle: work-resume
+    const msg = source === "engine"
+      ? `resumed automatically after ${formatWaitFor(req.waitFor ?? entry.waitFor)} completed; the work continues in the same workspace and branch.`
+      : `resumed by ${req.by}; the work continues in the same workspace and branch.`;
+    gh.comment(req.issue, `${marker("resumed")}\n${msg}`);
   }
-  if (entry.id) store.removeRuntime((e) => e.id === entry.id, { by: req.by, reason: "resumed" });
+  if (entry.id) store.removeRuntime((e) => e.id === entry.id, { by: req.by, reason: source === "engine" ? `${formatWaitFor(req.waitFor ?? entry.waitFor)} completed` : "resumed" });
   return true;
+}
+
+async function resume(engine, snap, req, opts) {
+  return resumePausedWork(engine, snap, { ...req, source: "maintainer" }, opts);
 }
 
 const firstLine = (e) => String(e?.stderr || e?.message || e).trim().split("\n")[0];

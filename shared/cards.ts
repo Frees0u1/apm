@@ -139,9 +139,11 @@ export function runWorkControls(runtime: readonly RuntimeEntry[] | null | undefi
   return { pause: live, resume: false, close: live };
 }
 
-// "Paused by <who> <age> ago: <reason>" for a paused card; "Closing" for one whose close is still being carried out.
-export const pausedLine = (e: Pick<RuntimeEntry, "by" | "reason" | "closing">, age: string) =>
-  `${e.closing ? "Closing, asked by" : "Paused by"} ${e.by} ${age} ago${e.reason ? `: ${e.reason}` : ""}`;
+// "Paused by <who> <age> ago: <reason>" for a paused card (plus resume condition when waiting on dependencies); "Closing" for one whose close is still being carried out.
+export const pausedLine = (e: Pick<RuntimeEntry, "by" | "reason" | "closing" | "waitFor">, age: string) => {
+  const wait = !e.closing && e.waitFor?.length ? ` · resumes when ${e.waitFor.map((n) => `#${n}`).join(", ")} ${e.waitFor.length === 1 ? "completes" : "complete"}` : "";
+  return `${e.closing ? "Closing, asked by" : "Paused by"} ${e.by} ${age} ago${e.reason ? `: ${e.reason}` : ""}${wait}`;
+};
 
 // The primary button for an issue card, or null when the repository or the card's state is outside the kit's workflow.
 export function issuePrimaryAction(
