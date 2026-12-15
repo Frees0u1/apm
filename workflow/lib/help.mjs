@@ -153,8 +153,10 @@ Work
                                             keep the engine from starting work on an issue or PR (a runtime hold entry)
   hold release <issue|pr>                   remove its hold
   hold ls|list [--json]                     active holds
-  work pause <issue> [--reason <text>]      stop every run on an issue and its PR at the engine's next tick (workspace and
-                                            branch kept, nothing restarts it); the issue is Blocked with an apm:paused comment
+  work pause <issue> [--reason <text>] [--wait-for <issue>[,...]]
+                                            stop every run on an issue and its PR at the engine's next tick (workspace and
+                                            branch kept, nothing restarts it); the issue is Blocked with an apm:paused comment.
+                                            With --wait-for, the engine resumes it once every named issue is closed as completed
   work resume <issue>                       continue it in the same workspace and branch (maintainer only; the overseer never)
   work close <issue> --reason <text>        close it for good (maintainer only): stop its runs, close the PR and delete its
                                             branch, remove the worktree and workspace, close the issue as not planned

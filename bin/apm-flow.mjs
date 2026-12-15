@@ -161,7 +161,7 @@ const FLAGS = {
   promote: { "--provider": true },
   hold: { "--reason": true, "--for": true, "--until": true, "--by": true },
   "hold release": { "--by": true },
-  ...Object.fromEntries(["pause", "close"].map((sub) => [`work ${sub}`, { "--reason": true, "--by": true }])),
+  ...Object.fromEntries([["pause", { "--reason": true, "--wait-for": true, "--by": true }], ["close", { "--reason": true, "--by": true }]].map(([sub, f]) => [`work ${sub}`, f])),
   "work resume": { "--by": true },
   "hold ls": { "--json": false },
   "hold list": { "--json": false },
@@ -1338,7 +1338,7 @@ async function main() {
     case "work": {
       // Pause or resume one issue and its PR: recorded here, carried out by the engine's next tick (engine/work.mjs).
       const { store, root } = v2ctx();
-      return emit(cmd, () => workCommand(store, stateDir(primaryRoot(root)), { sub, issue: argv[2], by: byLogin(root), reason: option("--reason") }));
+      return emit(cmd, () => workCommand(store, stateDir(primaryRoot(root)), { sub, issue: argv[2], by: byLogin(root), reason: option("--reason"), waitFor: option("--wait-for") }));
     }
     case "verdict": {
       const { gh, config } = ctx();

@@ -25,6 +25,7 @@ import { readStalls } from "./stalls.mjs";
 
 import { enqueueJobs } from "./tick.mjs";
 import { subscriptionOf, subscriptionText } from "./subscription.mjs";
+import { formatWaitFor, resumePausedWork } from "./work.mjs";
 
 const short = (sha) => (sha ? String(sha).slice(0, 7) : "?");
 
@@ -201,6 +202,30 @@ export async function holdReleaseStep(engine, snap, enqueue = null) {
   const out = { released: [], jobs: [] };
   if (!snap || typeof engine.store?.runtime !== "function") return out;
   for (const hold of engine.store.runtime({ kind: "hold" })) {
+    if (hold.paused && !hold.closing && Array.isArray(hold.waitFor) && hold.waitFor.length > 0) {
+      let allCompleted = true;
+      for (const dep of hold.waitFor) {
+        if (snap.issues.some((i) => i.number === dep)) {
+          allCompleted = false;
+          break;
+        }
+        const got = await readIssue(engine, dep);
+        if (!got || got.isPr || got.state !== "closed" || got.stateReason !== "completed") {
+          allCompleted = false;
+          break;
+        }
+      }
+      if (!allCompleted) continue;
+      const depsText = formatWaitFor(hold.waitFor);
+      out.released.push({ id: hold.id, issue: hold.issue, waitFor: hold.waitFor, signal: "dependency-completed", target: hold.waitFor[0], text: `${depsText} completed.` });
+      if (engine.dryRun) continue;
+      try {
+        await resumePausedWork(engine, snap, { issue: hold.issue, by: "engine", source: "engine", waitFor: hold.waitFor, entryId: hold.id }, { rateLimited: false });
+      } catch (e) {
+        engineState(engine).events.append({ kind: "hold.release.failed", id: hold.id, error: String(e?.message ?? e).slice(0, 300) }, engine.now());
+      }
+      continue;
+    }
     const sub = hold.release ? subscriptionOf(hold.release) : null;
     if (!sub) continue;
     if (snap.at && sub.since && Date.parse(sub.since) > Date.parse(snap.at)) continue;

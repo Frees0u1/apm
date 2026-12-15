@@ -52,7 +52,7 @@ export function deferredIssues(root, { issues = null, warn, ...opts } = {}) {
 // The paused work among a store's runtime entries (engine/work.mjs): who paused it, when and why, and the runs it
 // stopped. Unreadable records show none.
 export const pausedWork = (store) =>
-  safe(() => store.runtime({ kind: "hold" }), [], undefined).filter((e) => e.paused).map((e) => ({ issue: e.issue, pr: e.pr ?? null, by: e.by, at: e.at, reason: e.reason ?? "", stopped: (e.stopped ?? []).length }));
+  safe(() => store.runtime({ kind: "hold" }), [], undefined).filter((e) => e.paused).map((e) => ({ issue: e.issue, pr: e.pr ?? null, by: e.by, at: e.at, reason: e.reason ?? "", ...(e.waitFor?.length ? { waitFor: e.waitFor } : {}), stopped: (e.stopped ?? []).length }));
 
 // One line per entry, for runtime ls and the kind-specific lists.
 export function describeEntry(e) {
@@ -61,7 +61,7 @@ export function describeEntry(e) {
     e.kind === "override" ? `${e.key} = ${JSON.stringify(e.value)}`
     : e.kind === "pause" ? (e.provider ? `dispatch on ${e.provider} paused` : e.hard ? `dispatch off (hard off${e.stopped?.length ? `, ${e.stopped.length} stopped` : ""})` : e.noNew ? "dispatch finishing in-flight (no new work)" : e.drain ? "dispatch draining" : "dispatch paused")
     : e.kind === "defer" ? `#${e.issue} deferred`
-    : e.kind === "hold" && e.paused ? `#${e.issue}${e.pr ? ` and PR #${e.pr}` : ""} paused${e.stopped?.length ? ` (${e.stopped.length} run${e.stopped.length === 1 ? "" : "s"} stopped)` : ""}`
+    : e.kind === "hold" && e.paused ? `#${e.issue}${e.pr ? ` and PR #${e.pr}` : ""} paused${e.waitFor?.length ? ` waiting for ${e.waitFor.map((n) => `#${n}`).join(", ")} to complete` : ""}${e.stopped?.length ? ` (${e.stopped.length} run${e.stopped.length === 1 ? "" : "s"} stopped)` : ""}`
     : e.kind === "hold" ? `${e.pr ? `PR #${e.pr}` : `#${e.issue}`} held${e.release ? ` until ${e.release.signal}${e.release.target ? ` #${e.release.target}` : ""}` : ""}`
     : e.kind === "rule" ? `rule: ${e.text}`
     : e.kind === "drain" ? `${e.provider} draining: finishes its remaining work outside the profile, takes no new work`

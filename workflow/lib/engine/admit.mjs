@@ -222,7 +222,7 @@ export function runtimeGates(store, { issue = null } = {}) {
     out.paused.all = `runtime entries unreadable: ${e.message}`;
     return out;
   }
-  const why = (e) => `${e.reason || "no reason"}${typeof e.until === "string" ? ` until ${e.until}` : ""}, by ${e.by}`;
+  const why = (e) => `${e.reason || "no reason"}${e.waitFor?.length ? ` (waiting for ${e.waitFor.map((n) => `#${n}`).join(", ")} to complete)` : ""}${typeof e.until === "string" ? ` until ${e.until}` : ""}, by ${e.by}`;
   const clears = (e) => typeof e.until === "string" || (e.by === "engine" && String(e.reason || "").startsWith("quota:"));
   for (const e of entries) {
     if (e.kind === "pause" && !e.provider) {
