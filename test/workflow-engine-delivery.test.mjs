@@ -263,11 +263,18 @@ test("publisher: privacy-guard refusal transitions run to failed without stallin
   const r = await verifierRun(s);
   s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD }));
   s.advance(30_000);
-  const t1 = await tick(s.engine);
-  assert.equal(t1.health.error, null);
+  // The refusal is bounced to the same session (up to PRIVACY_SANITIZE_MAX times); the run fails once that is spent.
+  for (let i = 0; i < 6; i++) {
+    const t = await tick(s.engine);
+    assert.equal(t.health.error, null);
+    if (runs.readRun(s.dir, r.run).state === "failed") break;
+    s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD }));
+    s.advance(30_000);
+  }
   const got = runs.readRun(s.dir, r.run);
   assert.equal(got.state, "failed");
   assert.match(got.delivery.publishError, /GitHub publication refused/);
+  assert.ok(got.delivery.sanitizeAttempts >= 1, "bounced to the same session before failing");
   s.advance(30_000);
   const t2 = await tick(s.engine);
   assert.equal(t2.health.error, null);
