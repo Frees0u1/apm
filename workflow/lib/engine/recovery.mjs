@@ -11,6 +11,7 @@ import { providerFetchedAt, readUsage, usageProviderStatus } from "./quota.mjs";
 import { hasHandle, isActive, listRuns, ownsTarget, transition, updateRun } from "./runs.mjs";
 import { requeueTurn } from "./implementers.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
+import { retargetReviewer, reviewerHeadOf } from "./reviews.mjs";
 import { readQueue, samePath } from "./store.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
 
@@ -376,6 +377,40 @@ export async function resumeSuspended(engine, snap, resumeCreate, { rateLimited 
     const impl = run.role === "implementer" && Boolean(run.ref?.issue);
     const giveUp = (reason) => out.push(impl ? handBack(engine, run, reason, now) : lose(engine, run, reason, now));
     try {
+      // A quota-suspended verifier or reviewer targeting an obsolete or unverifiable PR head is superseded as soon as
+      // a fresh snapshot confirms the open PR's current head, even while quota is still unavailable. Never cancel on a
+      // missing snapshot (a one-tick GitHub hiccup) or a missing PR (closed-PR cleanup is owned by stopClosedWork).
+      if ((run.role === "verifier" || run.role === "reviewer") && snap && run.ref?.pr) {
+        const pr = snap.prs?.find((item) => item.number === run.ref.pr);
+        const targetHead = run.role === "reviewer" ? reviewerHeadOf(run) : (run.targetHead ?? null);
+        if (pr?.headRefOid && (!targetHead || pr.headRefOid !== targetHead)) {
+          const backend = engine.backends?.[run.backend?.kind];
+          let archiveErr = "";
+          if (backend && hasHandle(run.backend)) {
+            try {
+              await backend.archive(run.backend);
+            } catch (e) {
+              archiveErr = ` (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`;
+            }
+          }
+          const headDesc = targetHead
+            ? `obsolete head ${String(targetHead).slice(0, 12)} (current head ${String(pr.headRefOid).slice(0, 12)})`
+            : `unverifiable target head (current head ${String(pr.headRefOid).slice(0, 12)})`;
+          const reason = `quota-suspended ${run.role} superseded: ${headDesc} (quota pool ${hold.pool})`;
+          const note = `stopped by the engine: ${reason}${archiveErr}`;
+          transition(engineState(engine), run.run, "cancelled", {
+            note,
+            routed: { at: new Date(now).toISOString(), next: "none", by: "engine" },
+          }, now);
+          engineState(engine).events.append({
+            kind: "run.cancel", run: run.run, by: "engine", reason,
+            targetHead: targetHead ?? null, currentHead: pr.headRefOid, pool: hold.pool,
+          }, now);
+          if (run.role === "reviewer") retargetReviewer(engine.state, pr.number, run, pr.headRefOid);
+          out.push({ run: run.run, to: "cancelled", superseded: true });
+          continue;
+        }
+      }
       const providerStatus = recoveryProviderStatus(engine, now);
       if (!providerStatus(hold.pool, { startWork: false, resumeRun: run.run }).available) continue;
       const backend = engine.backends?.[run.backend?.kind];
@@ -415,14 +450,11 @@ export async function resumeSuspended(engine, snap, resumeCreate, { rateLimited 
       }
       const continuation = run.session?.job && engine.launcher ? run.session : null;
       const intent = hold.intent ?? { id: continuation?.messageId ?? messageId(run.run, `quota:${hold.failures}`), at: new Date(now).toISOString() };
-      if (run.role === "verifier") {
+      if (run.role === "verifier" || run.role === "reviewer") {
         // A failed snapshot is a one-tick GitHub hiccup, not a moved PR: wait for the next tick.
         if (!snap) continue;
-        const pr = snap.prs.find((item) => item.number === run.ref?.pr);
-        if (!pr || !run.targetHead || pr.headRefOid !== run.targetHead) {
-          giveUp("The PR head changed or cannot be verified.");
-          continue;
-        }
+        const pr = snap.prs?.find((item) => item.number === run.ref?.pr);
+        if (!pr || !pr.headRefOid) continue;
       }
       if (!hold.intent) {
         if (!await readyToSend(backend, run.backend, agent, run.providerSessionKey)) {

@@ -3142,6 +3142,161 @@ test("capacity: cap > 1 allows other runs up to cap and unrelated roles while on
   assert.equal(runs.listRuns(dir, { role: "verifier", pr: 20 }).at(-1)?.state, "running", "unrelated verifier role is unaffected");
 });
 
+test("quota-suspended verifier on changed or unverifiable head is superseded even without quota, queues once, and verifies when quota returns (#718)", async (t) => {
+  const { recordQuotaRejection, resumeSuspended } = await import("../workflow/lib/engine/recovery.mjs");
+  const { readQueue } = await import("../workflow/lib/engine/store.mjs");
+  const { readStalls } = await import("../workflow/lib/engine/stalls.mjs");
+  const OLD = "1".repeat(40);
+  const NEW = "2".repeat(40);
+  const pr = {
+    number: 715, title: "Fix", state: "OPEN", isDraft: false,
+    headRefName: "agent/issue-715", headRefOid: NEW, mergeable: "MERGEABLE",
+    labels: [{ name: "PendingReview" }], comments: [], statusCheckRollup: [{ conclusion: "SUCCESS", status: "COMPLETED" }],
+  };
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(715, ["PendingReview"])], prs: [pr] });
+  const now = engine.now();
+
+  // Record active quota rejection on claude so quota is unavailable.
+  recordQuotaRejection(dir, { pool: "claude", retryAt: now + 30 * 60_000, detail: "claude quota exhausted", failures: 1 }, now);
+
+  // Create a quota-suspended verifier targeting OLD head (changed).
+  const vOld = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 715, pr: 715, role: "verifier", provider: "claude", run: "v-old-head" }, now), now);
+  const handle = await mem.create({ prompt: "verify", labels: { "apm.run": vOld.run } });
+  runs.transition(dir, vOld.run, "starting", { targetHead: OLD, backend: handle }, now);
+  runs.transition(dir, vOld.run, "suspended", { suspension: { pool: "claude", retryAt: now + 30 * 60_000, failures: 1 } }, now);
+
+  // Missing snapshot must wait instead of cancelling.
+  assert.deepEqual(await resumeSuspended(engine, null, null), []);
+  assert.equal(runs.readRun(dir, vOld.run).state, "suspended");
+
+  // With snapshot confirming NEW head, tick supersedes vOld even while quota is unavailable, queues exactly one verifier for NEW, and records no stall.
+  advance(10_000);
+  await tick(engine);
+  const cancelled = runs.readRun(dir, vOld.run);
+  assert.equal(cancelled.state, "cancelled");
+  assert.equal(cancelled.routed?.next, "none");
+  assert.match(cancelled.note, /obsolete head/);
+  assert.equal(mem.byRun(vOld.run).archived, true);
+  assert.equal(readStalls(engine.state).length, 0, "superseded run records no stall");
+  assert.equal(readQueue(engine.state).filter((q) => q.job.role === "verifier" && q.job.pr === 715).length, 1, "one verifier queued while quota unavailable");
+
+  // Repeated tick while quota is still unavailable keeps exactly one queued job and creates no duplicate runs.
+  advance(10_000);
+  await tick(engine);
+  assert.equal(readQueue(engine.state).filter((q) => q.job.role === "verifier" && q.job.pr === 715).length, 1);
+  assert.equal(runs.listRuns(dir, { role: "verifier", pr: 715 }).length, 1);
+
+  // Once quota returns, the queued verifier starts on NEW head and can eventually verify it.
+  advance(35 * 60_000);
+  await tick(engine);
+  const live = runs.listRuns(dir, { role: "verifier", pr: 715 }).find((r) => r.run !== vOld.run);
+  assert.ok(live, "fresh verifier started after quota returned");
+  assert.equal(live.state, "running");
+  assert.equal(live.targetHead, NEW);
+  mem.finish(live.run, report({ run: live.run, role: "verifier", issue: 715, pr: 715, status: "pass", next: "maintainer", head: NEW }));
+  advance(10_000);
+  await tick(engine);
+  const done = runs.readRun(dir, live.run);
+  assert.equal(done.state, "reported");
+  assert.equal(done.result?.status, "pass");
+  assert.equal(done.result?.head, NEW);
+});
+
+test("openStallDecisions reconciles pre-existing obsolete stall decisions on restart while respecting holds and current-head failures (#718)", async (t) => {
+  const { openStallDecisions } = await import("../workflow/lib/engine/stalled.mjs");
+  const { allDecisions, requestDecision } = await import("../workflow/lib/engine/decisions.mjs");
+  const { readStalls, recordStall } = await import("../workflow/lib/engine/stalls.mjs");
+  const { readQueue } = await import("../workflow/lib/engine/store.mjs");
+  const OLD = "a".repeat(40);
+  const NEW = "b".repeat(40);
+  const pr = {
+    number: 715, title: "Fix", state: "OPEN", isDraft: false,
+    headRefName: "agent/issue-715", headRefOid: NEW, mergeable: "MERGEABLE",
+    labels: [{ name: "PendingReview" }], comments: [], statusCheckRollup: [{ conclusion: "SUCCESS", status: "COMPLETED" }],
+  };
+  const { dir, engine, advance } = setup(t, { issues: [issue(715, ["PendingReview"])], prs: [pr] });
+  const now = engine.now();
+
+  // Simulate pre-existing state from before restart: lost verifier run with unverifiable head, recorded stall, and open decision d-1.
+  const staleRun = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 715, pr: 715, role: "verifier", provider: "claude", run: "75da6afc534a" }, now), now);
+  runs.transition(dir, staleRun.run, "starting", { targetHead: null }, now);
+  runs.transition(dir, staleRun.run, "lost", { note: "quota resume: The PR head changed or cannot be verified.", routed: { at: new Date(now).toISOString(), next: "stall", by: "engine" } }, now);
+  const stall = recordStall(engine.state, {
+    key: "verifier:pr-715", kind: "verifier", role: "verifier", issue: 715, pr: 715, run: staleRun.run,
+    provider: "claude", reason: "verifier run 75da6afc534a lost",
+  }, now);
+  const { decision } = requestDecision(engine.state, {
+    kind: "stalled", key: `stall:${stall.key}@${stall.at}`, target: "pr-715", ref: { issue: 715, pr: 715 }, run: staleRun.run,
+    question: "PR #715 stalled", facts: {}, options: [{ id: "retry", label: "Retry", effect: "retry" }, { id: "hold", label: "Hold", effect: "hold" }],
+    context: { stall: stall.key, at: stall.at, kind: "verifier" },
+  }, now);
+
+  // Without any recovery queued/active/complete, the decision must remain open.
+  openStallDecisions(engine, { issues: [issue(715, ["PendingReview"])], prs: [pr] }, now + 1000);
+  assert.equal(allDecisions(engine.state).find((d) => d.id === decision.id).status, "open");
+
+  // With a queued recovery job for the PR, a Manual label or runtime hold still prevents dismissal.
+  enqueueJobs(dir, [{ role: "verifier", issue: 715, pr: 715, cause: "pending-review" }], now + 2000);
+  assert.equal(readQueue(engine.state).length, 1);
+  openStallDecisions(engine, { issues: [issue(715, ["PendingReview", "Manual"])], prs: [pr] }, now + 3000);
+  assert.equal(allDecisions(engine.state).find((d) => d.id === decision.id).status, "open", "Manual label blocks auto-dismissal");
+  engine.store = { runtime: () => [{ id: "h1", kind: "hold", pr: 715, by: "alice", reason: "hold" }] };
+  openStallDecisions(engine, { issues: [issue(715, ["PendingReview"])], prs: [pr] }, now + 4000);
+  assert.equal(allDecisions(engine.state).find((d) => d.id === decision.id).status, "open", "runtime hold blocks auto-dismissal");
+  engine.store = null;
+
+  // Once hold is removed and recovery is queued, openStallDecisions clears the stall and dismisses the decision with evidence.
+  advance(5000);
+  openStallDecisions(engine, { issues: [issue(715, ["PendingReview"])], prs: [pr] }, engine.now());
+  const dismissed = allDecisions(engine.state).find((d) => d.id === decision.id);
+  assert.equal(dismissed.status, "dismissed");
+  assert.match(dismissed.dismissed.reason, /superseded: verifier stall for unverifiable target head replaced by queued recovery/);
+  assert.equal(readStalls(engine.state).length, 0);
+  assert.ok(runs.readRun(dir, staleRun.run), "original run record is retained as evidence");
+
+  // Unresolved failure on the CURRENT head (targetHead === NEW) is never dismissed even if a job is queued.
+  const currRun = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 715, pr: 715, role: "verifier", provider: "claude", run: "v-curr-fail" }, engine.now()), engine.now());
+  runs.transition(dir, currRun.run, "starting", { targetHead: NEW }, engine.now());
+  runs.transition(dir, currRun.run, "failed", { note: "crashed", routed: { at: new Date(engine.now()).toISOString(), next: "stall", by: "engine" } }, engine.now());
+  const currStall = recordStall(engine.state, {
+    key: "verifier:pr-715", kind: "verifier", role: "verifier", issue: 715, pr: 715, run: currRun.run,
+    provider: "claude", reason: "verifier failed on current head",
+  }, engine.now());
+  const opened = openStallDecisions(engine, { issues: [issue(715, ["PendingReview"])], prs: [pr] }, engine.now() + 1000);
+  assert.equal(opened.length, 1);
+  assert.equal(allDecisions(engine.state).find((d) => d.key === `stall:${currStall.key}@${currStall.at}`).status, "open");
+  assert.equal(readStalls(engine.state).length, 1);
+
+  // Linked issue via closes-reference outside branch scheme: Manual label or runtime hold on linked issue prevents dismissal.
+  const extPr = {
+    number: 720, title: "External fix", state: "OPEN", isDraft: false,
+    headRefName: "fix/external", headRefOid: NEW, mergeable: "MERGEABLE", closes: [721],
+    labels: [{ name: "PendingReview" }], comments: [], statusCheckRollup: [{ conclusion: "SUCCESS", status: "COMPLETED" }],
+  };
+  const extRun = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: null, pr: 720, role: "verifier", provider: "claude", run: "v-ext-old" }, engine.now()), engine.now());
+  runs.transition(dir, extRun.run, "starting", { targetHead: OLD }, engine.now());
+  runs.transition(dir, extRun.run, "lost", { note: "quota resume: The PR head changed or cannot be verified.", routed: { at: new Date(engine.now()).toISOString(), next: "stall", by: "engine" } }, engine.now());
+  const extStall = recordStall(engine.state, {
+    key: "verifier:pr-720", kind: "verifier", role: "verifier", issue: null, pr: 720, run: extRun.run,
+    provider: "claude", reason: "verifier run v-ext-old lost",
+  }, engine.now());
+  const { decision: extDec } = requestDecision(engine.state, {
+    kind: "stalled", key: `stall:${extStall.key}@${extStall.at}`, target: "pr-720", ref: { issue: null, pr: 720 }, run: extRun.run,
+    question: "PR #720 stalled", facts: {}, options: [{ id: "retry", label: "Retry", effect: "retry" }, { id: "hold", label: "Hold", effect: "hold" }],
+    context: { stall: extStall.key, at: extStall.at, kind: "verifier" },
+  }, engine.now());
+  enqueueJobs(dir, [{ role: "verifier", issue: null, pr: 720, cause: "pending-review" }], engine.now());
+  openStallDecisions(engine, { issues: [issue(721, ["PendingReview", "Manual"])], prs: [extPr] }, engine.now() + 2000);
+  assert.equal(allDecisions(engine.state).find((d) => d.id === extDec.id).status, "open", "Manual label on linked issue blocks dismissal");
+  engine.store = { runtime: () => [{ id: "h-ext", kind: "hold", issue: 721, by: "alice", reason: "hold linked" }] };
+  openStallDecisions(engine, { issues: [issue(721, ["PendingReview"])], prs: [extPr] }, engine.now() + 3000);
+  assert.equal(allDecisions(engine.state).find((d) => d.id === extDec.id).status, "open", "runtime hold on linked issue blocks dismissal");
+  engine.store = null;
+  openStallDecisions(engine, { issues: [issue(721, ["PendingReview"])], prs: [extPr] }, engine.now() + 4000);
+  assert.equal(allDecisions(engine.state).find((d) => d.id === extDec.id).status, "dismissed", "dismissed once linked issue hold clears");
+  assert.notEqual(OLD, NEW);
+});
+
 const liveGh = (repo, answers) => ({
   async json(...args) {
     if (args[0] === "api" && Object.hasOwn(answers, args[1])) {

@@ -822,3 +822,57 @@ test("verifier head reconciliation (#710): pre-start live check, mismatch suppre
     assert.equal(ghCalls, 0, "reconcile skips livePrHead when rateLimited is true");
   }
 });
+
+test("pendingReviewJobs and heldRun: unverifiable heads, v3 stall route, and runtime holds (#718)", async (t) => {
+  const { heldRun, pendingReviewJobs } = await import("../workflow/lib/engine/delivery.mjs");
+  const { readReview } = await import("../workflow/lib/engine/reviews.mjs");
+  const OLD = "1".repeat(40);
+  const NEW = "2".repeat(40);
+
+  // 1. pendingReviewJobs honors both routed.next=stall and decision on current head, allows obsolete/unverifiable heads, and respects runtime holds.
+  {
+    const h = setup(t, { prs: [openPr(["PendingReview"], { headRefOid: NEW })] });
+    const base = { repo: "acme/widgets", issue: 12, pr: 30, role: "verifier" };
+    const mk = (id, patch) => ({
+      ...runs.newRun({ ...base, run: id }, h.engine.now()),
+      state: "lost",
+      ...patch,
+    });
+
+    // Current-head failure with v3 routed.next="stall" blocks duplicate recovery.
+    assert.deepEqual(pendingReviewJobs(h.engine, h.snapshot, [mk("v-curr-stall", { targetHead: NEW, routed: { next: "stall" } })], []), []);
+    // Obsolete-head failure with routed.next="stall" allows recovery for NEW.
+    assert.equal(pendingReviewJobs(h.engine, h.snapshot, [mk("v-old-stall", { targetHead: OLD, routed: { next: "stall" } })], []).length, 1);
+    // Unverifiable-head quota failure with routed.next="stall" allows recovery for NEW.
+    assert.equal(pendingReviewJobs(h.engine, h.snapshot, [mk("v-unverif", { targetHead: null, suspension: { pool: "claude", failures: 1 }, routed: { next: "stall" } })], []).length, 1);
+
+    // Runtime hold on the PR suppresses pendingReviewJobs even when obsolete.
+    h.engine.store = { runtime: () => [{ id: "h1", kind: "hold", pr: 30, by: "alice", reason: "manual hold" }] };
+    assert.deepEqual(pendingReviewJobs(h.engine, h.snapshot, [mk("v-old-held", { targetHead: OLD, routed: { next: "stall" } })], []), []);
+  }
+
+  // 2. heldRun cancels waiting verifier/reviewer runs with unverifiable targetHead and retargets reviewer slot.
+  {
+    const h = setup(t, { prs: [openPr(["PendingReview"], { headRefOid: NEW })] });
+    const v = runs.createRun(h.dir, runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "verifier", run: "v-nohead", backend: { kind: "memory" } }, h.engine.now()), h.engine.now());
+    runs.transition(h.dir, v.run, "starting", { targetHead: null, startIntent: { job: { role: "verifier", issue: 12, pr: 30 }, decision: { provider: "memory" } } }, h.engine.now());
+    const vHeld = heldRun(h.engine, h.snapshot, runs.readRun(h.dir, v.run), h.engine.now());
+    assert.equal(vHeld?.stale, true);
+    assert.equal(runs.readRun(h.dir, v.run).state, "cancelled");
+    assert.equal(runs.readRun(h.dir, v.run).routed?.next, "none");
+
+    h.engine.state.reviews.set(30, {
+      v: 1, pr: 30, issue: 12, h0: OLD, at: new Date(h.engine.now()).toISOString(), planned: 1, why: "test", sent: false, released: null,
+      slots: [{ i: 0, focus: "backend", paths: ["a.mjs"], status: "running", attempts: 0, providers: ["claude"], run: "rv-nohead", findings: [], summary: null, by: null }],
+    });
+    const rv = runs.createRun(h.dir, runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "reviewer", run: "rv-nohead", backend: { kind: "memory" }, startedBy: { cause: "review:pr-30:0:0" } }, h.engine.now()), h.engine.now());
+    runs.transition(h.dir, rv.run, "starting", { targetHead: null, startIntent: { job: { role: "reviewer", issue: 12, pr: 30 }, decision: { provider: "memory" } } }, h.engine.now());
+    const rvHeld = heldRun(h.engine, h.snapshot, runs.readRun(h.dir, rv.run), h.engine.now());
+    assert.equal(rvHeld?.stale, true);
+    assert.equal(runs.readRun(h.dir, rv.run).state, "cancelled");
+    const slot = readReview(h.engine.state, 30).slots[0];
+    assert.equal(slot.status, "pending");
+    assert.equal(slot.head, NEW);
+    assert.equal(slot.attempts, 1);
+  }
+});
