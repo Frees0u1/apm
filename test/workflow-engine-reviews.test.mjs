@@ -218,3 +218,32 @@ test("reviewers: an adopted live run with a different cause is still followed to
   assert.deepEqual(done.sent, [30]);
   assert.equal(readReview(filesState(dir), 30).slots[0].status, "returned");
 });
+
+test("retargetReviewer rewinds superseded slot to current head without stalling or duplicating (#718)", async (t) => {
+  const { retargetReviewer } = await import("../workflow/lib/engine/reviews.mjs");
+  const NEW = "b".repeat(40);
+  const { dir, engine, snap } = setup(t, { ...PLAN, review: { reviewers: [{ focus: "lease", paths: ["src/a.mjs"] }], why: "one" } });
+  const step1 = await reviewStep(engine, snap(), []);
+  assert.equal(step1.jobs.length, 1);
+  const r1 = { run: "rv-old", role: "reviewer", ref: { issue: 12, pr: 30 }, state: "suspended", targetHead: H0, startedBy: { cause: step1.jobs[0].cause }, review: { slot: 0, head: H0 }, suspension: { pool: "claude", failures: 1 } };
+  await reviewStep(engine, snap(), [r1]);
+  assert.equal(readReview(filesState(dir), 30).slots[0].status, "running");
+
+  // Supersede and retarget to NEW head.
+  assert.equal(retargetReviewer(filesState(dir), 30, r1, NEW), true);
+  const slotAfter = readReview(filesState(dir), 30).slots[0];
+  assert.equal(slotAfter.status, "pending");
+  assert.equal(slotAfter.head, NEW);
+  assert.equal(slotAfter.attempts, 1);
+  assert.equal(slotAfter.run, null);
+
+  // Next reviewStep schedules exactly one job for NEW; repeated tick while queued schedules no duplicate.
+  const baseSnap = snap();
+  const snapNew = { ...baseSnap, prs: [{ ...baseSnap.prs[0], headRefOid: NEW }] };
+  const step2 = await reviewStep(engine, snapNew, [{ ...r1, state: "cancelled" }]);
+  assert.equal(step2.jobs.length, 1);
+  assert.equal(step2.jobs[0].review.head, NEW);
+  assert.equal(step2.stalled.length, 0);
+  const step3 = await reviewStep(engine, snapNew, [{ ...r1, state: "cancelled" }]);
+  assert.equal(step3.jobs.length, 0, "repeated tick while queued does not duplicate");
+});
