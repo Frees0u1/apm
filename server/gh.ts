@@ -3,6 +3,7 @@ import { promisify } from "node:util";
 import { GH_SIGNED_OUT, type Settings } from "../shared/contracts.ts";
 import { ghErrorText, signedOut } from "./logic.ts";
 import { readSettings } from "./config.ts";
+import { checkGhWrite } from "./gh-write-privacy.mjs";
 
 const run = promisify(execFile);
 
@@ -28,6 +29,7 @@ function userToken(c: Pick<Settings, "ghUser" | "ghPath">): Promise<string> | un
 
 // `settings` checks settings before they are saved; otherwise the saved ones are used.
 export async function gh(args: string[], input?: string, settings?: Pick<Settings, "ghUser" | "ghPath">): Promise<string> {
+  checkGhWrite(args, { input });
   const c = settings ?? (await readSettings());
   const env = cleanEnv();
   try {

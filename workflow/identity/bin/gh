@@ -8,6 +8,8 @@ kit=$(CDPATH= cd -P -- "$self/../../.." && pwd -P)
 # Skip every apm-flow wrapper dir (a dev clone and a global install may both be on PATH and would exec each other).
 real=$(PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF "$self" | grep -v '/workflow/identity/bin/*$' | paste -sd: -) command -v gh) || { echo "apm-flow: gh not found on PATH" >&2; exit 127; }
 if [ "$APM_IDENTITY" != "human" ] && { [ "$APM_IDENTITY" = "app" ] || [ -n "$APM_ROLE$ANTIGRAVITY_AGENT$CLAUDECODE$CODEX_THREAD_ID$CODEX_SANDBOX$CODEX_CI$PASEO_AGENT_ID" ]; }; then
+  # Check agent publications before minting an identity or invoking gh.
+  node "$kit/bin/apm-privacy-guard.mjs" "$@" || exit 1
   # Nothing to authenticate for version and help output.
   case "$1" in
     --version|version|--help|help|completion) exec "$real" "$@" ;;
