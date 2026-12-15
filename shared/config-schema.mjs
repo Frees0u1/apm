@@ -143,6 +143,13 @@ export const SCHEMA = obj({
       askTimeoutFatal: union([str({ pattern: "^\\d+(\\.\\d+)?(s|m|h|d)$" }), node("null")], { default: "60m", doc: "notify a second time about a permission request that waited this long; the run keeps waiting (null = no second notification)" }),
       readable: list(str({ min: 1 }), { additive: true, default: [], doc: "absolute directories (or ~/…) every role may read, as it reads its worktree; never written or run from; credential directories stay denied (workflow/spec/permissions.md)" }),
       policies: map(list(oneOf(CAPABILITY_NAMES)), { keys: POLICY_NAMES, default: {}, doc: "replace a role policy's capability list (workflow/spec/permissions.md)" }),
+      repeatedDenials: obj(
+        {
+          threshold: int({ default: 2, min: 1, doc: "identical non-Tier-0 broker denials for the same role and shape within the window before opening one rule-gap decision card" }),
+          window: union([str({ pattern: "^\\d+(\\.\\d+)?(s|m|h|d)$" }), node("null")], { default: "24h", doc: "rolling window for repeated-denial detection and Ignore suppression (30s, 5m, 24h, 7d; null = disable)" }),
+        },
+        { doc: "detect repeated identical non-Tier-0 broker denials and raise one rule-gap decision card per (role, shape)" },
+      ),
     },
     { scope: "policy" },
   ),

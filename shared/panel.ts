@@ -70,7 +70,13 @@ export const decisionSchema = z.object({
   id: z.string(), kind: z.string(), title: z.string().nullable().optional(), question: z.string(),
   facts: z.object({ original: z.string().nullable(), proposed: z.string().nullable(), quota: z.string().nullable(), failure: z.object({ summary: z.string().nullable(), error: z.string().nullable(), run: z.string().nullable(), report: z.string().nullable(), denials: z.array(denialSchema).nullish() }).nullish() }).nullable(),
   options: z.array(z.object({ id: z.string(), label: z.string(), effect: z.string(), maintainerOnly: z.boolean().optional(), needsNote: z.boolean().optional() })), ref, run: z.string().nullable(), agentId: z.string().nullable().optional(), at: z.string(),
-  context: z.object({ role: z.string().nullable().optional() }).nullable().optional(),
+  context: z.object({
+    role: z.string().nullable().optional(),
+    shape: z.string().nullable().optional(),
+    pattern: z.string().nullable().optional(),
+    count: z.number().nullable().optional(),
+    rule: z.string().nullable().optional(),
+  }).nullable().optional(),
   maintainerOnly: z.boolean(), recommendation: z.object({ option: z.string(), why: z.string(), by: z.string().nullable(), at: z.string() }).nullable(),
 });
 export const askQuestionOptionSchema = z.object({
