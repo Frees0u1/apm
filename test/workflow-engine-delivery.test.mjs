@@ -847,7 +847,7 @@ test("pendingReviewJobs and heldRun: unverifiable heads, v3 stall route, and run
     assert.equal(pendingReviewJobs(h.engine, h.snapshot, [mk("v-unverif", { targetHead: null, suspension: { pool: "claude", failures: 1 }, routed: { next: "stall" } })], []).length, 1);
 
     // Runtime hold on the PR suppresses pendingReviewJobs even when obsolete.
-    h.engine.store = { runtime: () => [{ id: "h1", kind: "hold", pr: 30, by: "Frees0u1", reason: "manual hold" }] };
+    h.engine.store = { runtime: () => [{ id: "h1", kind: "hold", pr: 30, by: "alice", reason: "manual hold" }] };
     assert.deepEqual(pendingReviewJobs(h.engine, h.snapshot, [mk("v-old-held", { targetHead: OLD, routed: { next: "stall" } })], []), []);
   }
 

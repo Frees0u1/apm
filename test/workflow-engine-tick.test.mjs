@@ -3240,7 +3240,7 @@ test("openStallDecisions reconciles pre-existing obsolete stall decisions on res
   assert.equal(readQueue(engine.state).length, 1);
   openStallDecisions(engine, { issues: [issue(715, ["PendingReview", "Manual"])], prs: [pr] }, now + 3000);
   assert.equal(allDecisions(engine.state).find((d) => d.id === decision.id).status, "open", "Manual label blocks auto-dismissal");
-  engine.store = { runtime: () => [{ id: "h1", kind: "hold", pr: 715, by: "Frees0u1", reason: "hold" }] };
+  engine.store = { runtime: () => [{ id: "h1", kind: "hold", pr: 715, by: "alice", reason: "hold" }] };
   openStallDecisions(engine, { issues: [issue(715, ["PendingReview"])], prs: [pr] }, now + 4000);
   assert.equal(allDecisions(engine.state).find((d) => d.id === decision.id).status, "open", "runtime hold blocks auto-dismissal");
   engine.store = null;
@@ -3288,7 +3288,7 @@ test("openStallDecisions reconciles pre-existing obsolete stall decisions on res
   enqueueJobs(dir, [{ role: "verifier", issue: null, pr: 720, cause: "pending-review" }], engine.now());
   openStallDecisions(engine, { issues: [issue(721, ["PendingReview", "Manual"])], prs: [extPr] }, engine.now() + 2000);
   assert.equal(allDecisions(engine.state).find((d) => d.id === extDec.id).status, "open", "Manual label on linked issue blocks dismissal");
-  engine.store = { runtime: () => [{ id: "h-ext", kind: "hold", issue: 721, by: "Frees0u1", reason: "hold linked" }] };
+  engine.store = { runtime: () => [{ id: "h-ext", kind: "hold", issue: 721, by: "alice", reason: "hold linked" }] };
   openStallDecisions(engine, { issues: [issue(721, ["PendingReview"])], prs: [extPr] }, engine.now() + 3000);
   assert.equal(allDecisions(engine.state).find((d) => d.id === extDec.id).status, "open", "runtime hold on linked issue blocks dismissal");
   engine.store = null;
