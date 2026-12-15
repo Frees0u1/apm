@@ -3,6 +3,16 @@
 import path from "node:path";
 import { parseCommand, simples, subEnd } from "./parse-cmd.mjs";
 
+const SHELL_PATH = /^(?:\/(?:usr\/)?bin\/)?(?:sh|bash|zsh)$/;
+// Unwrap a plain single-string `<shell> -c` / `-lc` wrapper (sh, bash, zsh, with or without /bin/ or /usr/bin/).
+export function unwrapShellC(command) {
+  const tree = parseCommand(command);
+  if (!tree || tree.kind !== "simple" || tree.env.length || tree.redirects.length || tree.hasSubstitution || tree.hasBrace) return null;
+  if (tree.words.length !== 3 || !SHELL_PATH.test(tree.words[0]) || !/^-[a-z]*c$/.test(tree.words[1])) return null;
+  if (!tree.single?.[2] && !tree.plain?.[2]) return null;
+  return tree.words[2];
+}
+
 export const inside = (file, dir) => {
   if (!dir) return false;
   const rel = path.relative(dir, file);

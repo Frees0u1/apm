@@ -10,6 +10,11 @@ function awkHasRedirect(program) {
   let prevNonWs = "";
   for (let i = 0; i < program.length; i++) {
     const ch = program[i];
+    if (ch === "#") {
+      while (i < program.length && program[i] !== "\n") i++;
+      if (i < program.length) { stripped += "\n"; prevNonWs = "\n"; }
+      continue;
+    }
     if (ch === '"') {
       stripped += " ";
       for (i++; i < program.length && program[i] !== '"'; i++) if (program[i] === "\\") i++;
@@ -19,9 +24,17 @@ function awkHasRedirect(program) {
     if (ch === "/" && (prevNonWs === "" || /[=(,!~&|?:;{}\n]/.test(prevNonWs))) {
       let j = i + 1;
       let closed = false;
+      let inClass = false;
+      let classStart = -1;
       for (; j < program.length && program[j] !== "\n"; j++) {
         if (program[j] === "\\") j++;
-        else if (program[j] === "/") { closed = true; break; }
+        else if (inClass) {
+          const isLeading = j === classStart || (j === classStart + 1 && program[classStart] === "^");
+          if (program[j] === "]" && !isLeading) inClass = false;
+        } else if (program[j] === "[") {
+          inClass = true;
+          classStart = j + 1;
+        } else if (program[j] === "/") { closed = true; break; }
       }
       if (closed) {
         stripped += " ";

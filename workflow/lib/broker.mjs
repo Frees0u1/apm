@@ -14,7 +14,7 @@ import { grantCovers } from "./config/store.mjs";
 import { allows, lookup } from "./manifest.mjs";
 import { fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
 import { sedPrint as sedPrintOf } from "./broker-sed.mjs";
-import { dotGlob, expandLoop, inDoubleQuotes, inside } from "./shell-loop.mjs";
+import { dotGlob, expandLoop, inDoubleQuotes, inside, unwrapShellC } from "./shell-loop.mjs";
 
 export { expandLoop };
 import { FORBIDDEN_UNLESS_GRANTED } from "./policy.mjs";
@@ -796,6 +796,18 @@ export function unitsOf(req, ctx) {
       return /^(?:cd|pushd|popd)$/.test(w[0]) && (w[0] === "popd" || !cdTarget(w) || !ctx.worktree || !inTree(cdTarget(w), ctx));
     });
     const seq = prep.tree.kind === "simple" || (prep.tree.kind === "list" && prep.tree.ops.every((o) => o === ";" || o === "&&" || o === "\n"));
+    const directSeq = new Set();
+    if (seq) {
+      if (prep.tree.kind === "simple") directSeq.add(0);
+      else {
+        let offset = 0;
+        for (const item of prep.tree.parts) {
+          const n = simples(item).length;
+          if (item.kind === "simple") directSeq.add(offset);
+          offset += n;
+        }
+      }
+    }
     let cwd = ctx.worktree || ctx.repo || ctx.state || null;
     const baseCtx = { ...ctx, staysPut: !parts.some((p) => /^(?:cd|pushd|popd)$/.test(p.words[0])), leaves };
     const units = parts.map((part, idx) => {
@@ -815,13 +827,13 @@ export function unitsOf(req, ctx) {
       const outside = !bad && !!git && !c && !local && !media && !opts.length && outsideRead(withoutWrappers(words), partCtx);
       if (seq && idx < prep.parts.length) {
         const w0 = withoutWrappers(part.words);
-        if (w0[0] === "cd") {
+        if (w0[0] === "cd" && directSeq.has(idx)) {
           const t = cdTarget(w0);
           if (t && !expands(t)) {
             if (t.startsWith("~")) cwd = ctx.home && (t === "~" || t.startsWith("~/")) ? path.join(ctx.home, t.slice(1)) : null;
             else cwd = path.isAbsolute(t) ? path.resolve(t) : cwd ? path.resolve(cwd, t) : null;
           } else cwd = null;
-        } else if (/^(?:pushd|popd)$/.test(w0[0])) {
+        } else if (/^(?:cd|pushd|popd)$/.test(w0[0])) {
           cwd = null;
         }
       }
@@ -867,15 +879,6 @@ export function reportQuestion(run, request) {
     providerFor(run.provider?.split(":")[0])?.asyncQuestion?.(request) === true;
 }
 
-const SHELL_PATH = /^(?:\/(?:usr\/)?bin\/)?(?:sh|bash|zsh)$/;
-function unwrapShellC(command) {
-  const tree = parseCommand(command);
-  if (!tree || tree.kind !== "simple" || tree.env.length || tree.redirects.length || tree.hasSubstitution || tree.hasBrace) return null;
-  if (tree.words.length !== 3 || !SHELL_PATH.test(tree.words[0]) || !/^-[a-z]*c$/.test(tree.words[1])) return null;
-  if (!tree.single?.[2] && !tree.plain?.[2]) return null;
-  return tree.words[2];
-}
-
 export function decide({ run, policy, grants = [], request, ctx = {} }) {
   const req = normalize(request, run.provider);
   const out = (decision, rule, extra = {}) => ({
@@ -894,9 +897,12 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
         if (inv) return out("deny", `invariant:${inv}`, { tier: 0 });
         if (bypassesGithubPrivacyWrapper(u, ghApiCap)) return out("deny", "invariant:github-privacy-wrapper", { tier: 0 });
       }
-      const innerReq = request?.input && typeof request.input === "object"
-        ? { ...request, input: { ...request.input, command: inner }, command: inner }
-        : { ...request, command: inner };
+      const innerReq = {
+        ...request,
+        command: inner,
+        ...(request?.input && typeof request.input === "object" ? { input: { ...request.input, command: inner } } : {}),
+        ...(request?.detail?.type === "shell" ? { detail: { ...request.detail, command: inner } } : {}),
+      };
       const res = decide({ run, policy, grants, request: innerReq, ctx: { ...ctx, _unwrapped: true } });
       if (res.decision === "approve" || res.decision === "deny") return { ...res, subject: req.subject };
     }

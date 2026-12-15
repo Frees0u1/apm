@@ -1593,9 +1593,19 @@ test("broker: rule gaps closed for shell-c unwrap, cd cwd, loops, echo $?, awk, 
     `gh pr diff 10 | awk 'BEGIN { ARGV[1]="/etc/passwd" }'`,
     `gh pr diff 10 | awk 'BEGIN { print SYMTAB["x"] }'`,
     `gh pr diff 10 | awk 'BEGIN { print PROCINFO["uid"] }'`,
+    `gh pr diff 10 | awk '# "\nBEGIN { print "id" | "sh" }\n# '`,
+    `gh pr diff 10 | awk '/[a/"]/ { print "x" > "out.txt" } { y = "" }'`,
   ]) {
     assert.notEqual(sup(badAwk).decision, "approve", badAwk);
   }
+
+  // Piped cd runs in a subshell and must not advance cwd for later commands.
+  assert.notEqual(impl("cd sub | true && cat ../outside.txt").decision, "approve");
+  assert.notEqual(impl("cd sub | true && rm ../outside.txt").decision, "approve");
+
+  // ACP shell requests carrying command in detail.command (without input) unwrap cleanly.
+  const acpShell = { id: "acp-1", provider: "agy", kind: "tool", name: "run_command", detail: { type: "shell", command: "/bin/zsh -lc 'git status'" } };
+  assert.equal(decide({ run: { role: "implementer", provider: "agy" }, policy: rolePolicy({}, "implementer"), grants: [], request: acpShell, ctx }).decision, "approve");
 
   // AC-6: denial messages are single-line and never echo the raw command text.
   for (const cmd of [
