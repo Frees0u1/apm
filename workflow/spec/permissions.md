@@ -125,7 +125,8 @@ A pending request marks the run `waiting` with `waitReason: "permission"` and qu
 
 ## 5. Preflight
 
-The checks the engine runs before work starts and `apm-flow doctor` runs every time, cached for ten minutes in `preflight.json` in the repository's state directory:
+- `apm-flow doctor` (`rules.gaps`) resolves every command in `MANDATED` (`workflow/lib/named-commands.mjs`), launcher prompts (`rolePrompt()` including `agents/apm-verifier.md`), and role skills (`skills/apm-work-issue/SKILL.md`, `skills/apm-plan-issue/SKILL.md`) through the broker, and warns when any required command is missing from `MANDATED` or not allowed by its role's rules.
+- The checks the engine runs before work starts and `apm-flow doctor` runs every time, cached for ten minutes in `preflight.json` in the repository's state directory:
 
 | Check | Fails when |
 | --- | --- |

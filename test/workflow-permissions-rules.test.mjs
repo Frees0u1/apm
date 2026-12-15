@@ -2,7 +2,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { explain } from "../workflow/lib/explain.mjs";
-import { FORBIDDEN, MANDATED } from "../workflow/lib/named-commands.mjs";
+import { rolePrompt } from "../workflow/lib/engine/launcher.mjs";
+import { KIT_ROOT } from "../workflow/lib/config.mjs";
+import { extractPromptCommands, FORBIDDEN, MANDATED, promptCommandDrift } from "../workflow/lib/named-commands.mjs";
 
 const base = { config: { commands: { test: "npm test", setup: "npm ci" }, root: "/r" }, cwd: "/r/.worktrees/issue-5", state: "/s" };
 
@@ -44,4 +46,35 @@ test("doctor: rules.gaps names a gap, provider.confine a native bypass and an un
   assert.match(c.detail, /unattended-allow u1 for every implementer/);
   // OpenCode and Muse have no compiled profile: the broker alone covers them, and that is no problem to report.
   for (const provider of ["opencode", "muse"]) assert.equal(providerConfineCheck({ ...config, dispatch: { provider } }).ok, true, provider);
+});
+
+test("prompt/skill drift: all live prompts and role skills pass, and synthetic mismatches fail", async () => {
+  const { rulesGapsCheck } = await import("../workflow/lib/doctor.mjs");
+  const config = { ...base.config, dispatch: { provider: "claude" } };
+  assert.deepEqual(promptCommandDrift({ root: KIT_ROOT, config, rolePrompt, explain, cwd: base.cwd, state: "/s" }), []);
+
+  assert.deepEqual(extractPromptCommands("Run `git status` and `gh pr view <pr> --json headRefOid`.\nNever run `gh pr merge 5`."), [
+    "git status",
+    "gh pr view 5 --json headRefOid",
+  ]);
+
+  const missingFromMandated = promptCommandDrift({
+    root: KIT_ROOT,
+    config,
+    rolePrompt,
+    explain,
+    cwd: base.cwd,
+    state: "/s",
+    sources: { verifier: ["Run `gh issue comment 5 --body hi`."] },
+  });
+  assert.equal(missingFromMandated.length > 0, true);
+  assert.match(missingFromMandated[0], /missing from MANDATED\.verifier/);
+
+  const deniedByRules = rulesGapsCheck(config, {
+    cwd: base.cwd,
+    state: "/s",
+    sources: { planner: ["Run `git push origin main`."] },
+  });
+  assert.equal(deniedByRules.ok, false);
+  assert.match(deniedByRules.detail, /planner/);
 });

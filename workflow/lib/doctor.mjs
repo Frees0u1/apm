@@ -23,7 +23,8 @@ import { ACTIVE_STATES, listRuns } from "./engine/runs.mjs";
 import { unexplainedBlocked } from "./engine/blocked.mjs";
 import { patternFor } from "./broker.mjs";
 import { explain } from "./explain.mjs";
-import { FORBIDDEN, MANDATED } from "./named-commands.mjs";
+import { FORBIDDEN, MANDATED, promptCommandDrift } from "./named-commands.mjs";
+import { rolePrompt } from "./engine/launcher.mjs";
 import { BYPASS_MODES } from "./providers/index.mjs";
 import { COMPILED_PROVIDERS, checkCommands, compile, POLICY_ROLES, rolePolicy } from "./policy.mjs";
 import { preflight, providerCapabilitiesCheck } from "./preflight.mjs";
@@ -504,7 +505,7 @@ export function identityChecks(config, p, { offline = false, root = config.root,
 
 // rules.gaps: a command the workflow tells a role to run that would wait for the maintainer, the configured test and
 // setup commands included, or one no role may run that would not be denied. Both are holes in the rules (design 7.5).
-export function rulesGapsCheck(config, { grants = [], cwd = config.root, state = null } = {}) {
+export function rulesGapsCheck(config, { grants = [], cwd = config.root, state = null, sources = null } = {}) {
   const gaps = [];
   const mandated = Object.fromEntries(Object.entries(MANDATED).map(([role, cmds]) => [role, [...cmds, ...(rolePolicy(config, role).caps.includes("test") ? [...["test", "setup"].map((k) => config.commands?.[k]), ...checkCommands(config)].filter(Boolean) : [])]]));
   for (const [role, commands] of Object.entries(mandated))
@@ -514,6 +515,7 @@ export function rulesGapsCheck(config, { grants = [], cwd = config.root, state =
     }
   for (const [role, commands] of Object.entries(FORBIDDEN))
     for (const command of commands) if (explain({ config, grants, role, command, cwd, state }).decision !== "deny") gaps.push(`${role} is not denied \`${command}\``);
+  gaps.push(...promptCommandDrift({ root: KIT_ROOT, config, rolePrompt, explain, grants, cwd, state, sources }));
   return check("rules.gaps", !gaps.length, gaps.length ? `${gaps.length} gap(s): ${gaps.slice(0, 3).join("; ")}${gaps.length > 3 ? "; ..." : ""}` : "every command the workflow mandates is allowed, every forbidden one denied", "apm-flow permissions explain <role> '<command>' shows the rule; add one under permissions.rules.<role> in your local profile, or fix the rule that allows too much", "warn");
 }
 
