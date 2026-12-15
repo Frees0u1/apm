@@ -192,7 +192,7 @@ export const panelSchema = z.object({
   overseerMode: z.enum(["on", "recommend", "off"]).optional(),
   supervisorMode: z.enum(["idle", "copilot", "autopilot"]).optional(),
   overseer: z.object({ id: z.string().nullable(), host: z.string().nullable(), since: z.string().nullable(), seen: z.string().nullable(), agentId: z.string().nullable(), online: z.boolean() }).nullable(),
-  preflight: z.object({ at: z.string().nullable(), failed: z.array(z.object({ id: z.string(), level: z.string(), detail: z.string(), fix: z.string().nullable() })) }).nullable(),
+  preflight: z.object({ at: z.string().nullable(), failed: z.array(z.object({ id: z.string(), level: z.string(), detail: z.string(), fix: z.string().nullable(), command: z.string().nullable().optional() })) }).nullable(),
   profile: z.object({ name: z.string().nullable(), overrides: z.number() }),
   runtime: z.array(runtimeEntrySchema),
   runtimeError: z.string().nullable(),

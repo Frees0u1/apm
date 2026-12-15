@@ -65,7 +65,26 @@ test("preflight: compiled policies and the engine's health", () => {
   writeJson(path.join(dir, "engine.json"), { lastTick: "2026-12-06T09:59:30Z", host: "h", intervalSeconds: 30 });
   assert.equal(engineCheck(dir, now).ok, true);
   const stale = engineCheck(dir, now + 10 * 60_000);
-  assert.deepEqual([stale.ok, stale.level, stale.fix], [false, "error", "paseo plugin reload apm"]);
+  assert.deepEqual([stale.ok, stale.level, stale.fix, stale.command], [false, "error", "paseo plugin reload apm", "paseo plugin reload apm"]);
+});
+
+test("preflight: command is set only for runnable shell commands, never prose (#747)", () => {
+  const dir = tmp("apm-preflight-cmd-");
+  // Prose-only checks leave command undefined.
+  assert.equal(paseoVersionCheck(() => ({ ok: true, out: "paseo 0.18.2" })).command, undefined);
+  assert.equal(paseoVersionCheck(() => ({ ok: false, out: "" })).command, undefined);
+  assert.equal(hooksCheck([{ file: "/h/.claude/settings.json", event: "PreToolUse", path: "/missing.mjs" }]).command, undefined);
+  assert.equal(policiesCheck({ ...config, permissions: { policies: { implement: ["write", "teleport"] } } }, "/r").command, undefined);
+  assert.equal(engineCheck(dir).command, undefined);
+
+  // identityChecks sets command on runnable commands (identity.git, gh.auth) and omits it on prose.
+  const noGh = { run: () => ({ ok: false, out: "" }), exists: () => false, which: () => "/usr/bin/gh", isAgentSession: () => true, wrapperLocations: () => [] };
+  const human = identityChecks({ ...config, identity: "human" }, noGh, { root: "/r", slug: "acme/widgets" });
+  assert.equal(human.find((r) => r.id === "gh.auth").command, "gh auth login");
+  const app = identityChecks({ ...config, identity: "app", appSlug: "bot" }, noGh, { root: "/r", slug: "acme/widgets", offline: true });
+  assert.equal(app.find((r) => r.id === "identity.git").command, "gh auth setup-git");
+  assert.equal(app.find((r) => r.id === "identity.keys").command, undefined);
+  assert.equal(app.find((r) => r.id === "identity.wrappers").command, undefined);
 });
 
 test("preflight: cached in the state directory; force runs it again", () => {
