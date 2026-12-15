@@ -137,7 +137,11 @@ test("review: an unauthorized --on on a maintainer-only retry stores no hold; an
   const s = setup(t);
   answer(s, { on: parseOn("main-green") });
   assert.deepEqual(applyDecision(s.engine, decisions.readDecision(s.dir, s.d.id), { authorized: false, now: T0 + 1000 }), []);
-  assert.equal(decisions.readDecision(s.dir, s.d.id).answer.applied.what, "rejected-unauthorized");
+  const reopened = decisions.readDecision(s.dir, s.d.id);
+  assert.equal(reopened.status, "open");
+  assert.equal(reopened.answer, null);
+  assert.equal(reopened.voided.reason, "rejected-unauthorized");
+  assert.equal(reopened.rejections.length, 1);
   assert.equal(s.store.runtime({ kind: "hold" }).length, 0);
 });
 

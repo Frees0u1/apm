@@ -80,6 +80,21 @@ test("models: APM words map to Paseo ids (spike S4)", () => {
   const capped = toPaseo("agy:claude-gpt", "claude-opus-5-5-xhigh");
   assert.equal(capped.thinking, "high");
   assert.match(capped.notes[0], /stops at thinking high/);
+  const carbonCapped = toPaseo("agy:gemini", "gemini-4-carbon-xhigh");
+  assert.equal(carbonCapped.model, "gemini-4-carbon");
+  assert.equal(carbonCapped.thinking, "high");
+  assert.match(carbonCapped.notes[0], /stops at thinking high/);
+  const neonMax = toPaseo("agy:gemini", "gemini-4-neon", "max");
+  assert.equal(neonMax.model, "gemini-4-neon");
+  assert.equal(neonMax.thinking, "xhigh");
+  assert.match(neonMax.notes[0], /stops at thinking xhigh/);
+  const orch = toPaseo("agy:gemini", "gemini-pro-orchestrator-neon", "high");
+  assert.equal(orch.model, "gemini-pro-orchestrator-neon");
+  assert.equal(orch.thinking, null);
+  assert.match(orch.notes[0], /takes no thinking option/);
+  // Explicit --effort overrides the effort suffix on an agy model name; default effort keeps the model suffix.
+  assert.equal(toPaseo("agy:gemini", "gemini-4-neon-xhigh", "low", { explicitEffort: true }).thinking, "low");
+  assert.equal(toPaseo("agy:gemini", "gemini-4-neon-xhigh", "medium").thinking, "xhigh");
   assert.equal(toPaseo("codebuddy", "hy4std", "medium").thinking, "enabled");
   assert.equal(toPaseo("codebuddy", "hy4std", "high").thinking, "high");
   assert.equal(toPaseo("codebuddy", "hy4std", "").provider, "codebuddy-code");
@@ -230,4 +245,30 @@ test("admit: runtimeGates records for each pause whether it clears by itself", (
   ];
   assert.deepEqual(runtimeGates({ runtime: () => entries }).paused.clears, { all: false, noNew: false, providers: { claude: true, codex: true, agy: false } });
   assert.equal(runtimeGates({ runtime: () => [{ kind: "pause", noNew: true, reason: "drain", by: "bob", until: "2026-12-12T09:30:00Z" }] }).paused.clears.noNew, true);
+});
+
+test("admit + gatherAdmitContext: a starting reviewer run without a review field blocks a duplicate for the same PR, head and slot (#733)", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-admit-rev-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const now = Date.now();
+  const r = runs.newRun({ repo: "a/b", issue: 296, pr: 729, role: "reviewer", startedBy: { kind: "engine", cause: "review:pr-729:0:0" } }, now);
+  runs.createRun(dir, r, now);
+  runs.transition(dir, r.run, "starting", {}, now);
+  const head = "a".repeat(40);
+  const dupJob = { role: "reviewer", issue: 296, pr: 729, cause: "review:pr-729:0:0", review: { slot: 0, head } };
+  const ctx = gatherAdmitContext(config, dir, { job: dupJob, now, providerStatus: ok });
+  const refused = admit(dupJob, ctx);
+  assert.equal(refused.ok, false);
+  assert.match(refused.reasons.join("; "), new RegExp(`already running: #296 reviewer \\(run ${r.run}\\)`));
+  // A distinct slot on the same PR is still admitted.
+  const slot1Job = { role: "reviewer", issue: 296, pr: 729, cause: "review:pr-729:1:0", review: { slot: 1, head } };
+  const allowed = admit(slot1Job, ctx);
+  assert.equal(allowed.ok, true, allowed.reasons.join("; "));
+  // A live starting reviewer run with a non-standard cause string or different head still blocks the same cause.
+  const custom = admit(
+    { role: "reviewer", issue: 296, pr: 729, cause: "manual:review-729", review: { slot: 0, head: "b".repeat(40) } },
+    ctxOf({ activeRuns: [{ role: "reviewer", ref: "#296", pr: 729, run: "rv-custom", slot: 0, head, cause: "manual:review-729" }] }),
+  );
+  assert.equal(custom.ok, false);
+  assert.match(custom.reasons.join("; "), /already running: #296 reviewer \(run rv-custom\)/);
 });

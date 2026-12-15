@@ -806,6 +806,18 @@
       },
       "x-apm-scope": "policy"
     },
+    "state": {
+      "type": "object",
+      "properties": {
+        "keepDays": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "how many UTC days of events, runs, closed decisions and logs the state directory keeps; the engine prunes older ones once a day",
+          "default": 30
+        }
+      },
+      "x-apm-scope": "policy"
+    },
     "verifier": {
       "type": "object",
       "properties": {

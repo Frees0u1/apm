@@ -16,6 +16,7 @@ import { conditionMet } from "../config/runtime.mjs";
 import { toPaseo } from "./models.mjs";
 import { activeByRole, listRuns, ownsTarget, refOf, ROLE_PHASE, RUN_ROLES } from "./runs.mjs";
 import { activeBindings, listBindings } from "./implementers.mjs";
+import { parseReviewCause, reviewerHeadOf, reviewerPrOf, reviewerSlotOf } from "./reviews.mjs";
 import { filesState } from "./state/index.mjs";
 import { isSplit, planState } from "../plan.mjs";
 
@@ -67,7 +68,21 @@ export function admit(job, ctx) {
 
   // 2. One live run per role and target.
   const ref = refOf({ ref: { issue: job.issue ?? null, pr: job.pr ?? null } });
-  const dup = (ctx.activeRuns || []).find((r) => r.role === role && r.ref === ref && r.run !== job.resumeRun && (role !== "reviewer" || r.slot === (job.review?.slot ?? null)));
+  const dup = (ctx.activeRuns || []).find((r) => {
+    if (r.role !== role || r.run === job.resumeRun) return false;
+    if (role !== "reviewer") return r.ref === ref;
+    if (job.cause && (r.cause ?? r.startedBy?.cause) === job.cause) return true;
+    const jobPr = job.pr ?? parseReviewCause(job.cause)?.pr ?? null;
+    const runPr = reviewerPrOf(r);
+    const sameTarget = jobPr != null && runPr != null ? runPr === jobPr : r.ref === ref;
+    if (!sameTarget) return false;
+    const jobSlot = job.review?.slot ?? parseReviewCause(job.cause)?.slot ?? null;
+    const runSlot = reviewerSlotOf(r);
+    if (runSlot !== jobSlot) return false;
+    const jobHead = job.review?.head ?? null;
+    const runHead = reviewerHeadOf(r);
+    return !jobHead || !runHead || runHead === jobHead;
+  });
   if (dup) reasons.push(`already running: ${ref} ${role}${dup.run ? ` (run ${dup.run})` : ""}`);
 
   // 3. Capacity per role.
@@ -163,7 +178,7 @@ export function admit(job, ctx) {
         thinking = effortForRole(p, role, job.effort ?? "");
       }
       if (job.effort) thinking = job.effort;
-      paseo = toPaseo(provider, model, thinking);
+      paseo = toPaseo(provider, model, thinking, { explicitEffort: Boolean(job.effort) });
       notes.push(...paseo.notes);
     }
   }
@@ -179,6 +194,19 @@ export const providerEnabled = (config, ctx, target) => {
   const base = parseTarget(target).provider;
   return allParticipatingProviders(config).includes(base) || Boolean(ctx?.draining?.has(base));
 };
+
+// The handoff stall reason for a refused bound turn, or null when it should wait: a pinned provider the config no
+// longer defines (a resolve error), or one the active profile dropped (only the profile's own providers run, and no
+// board or CLI control could otherwise move the binding). Pauses, holds, quota and capacity wait instead.
+export function pinnedStallReason(config, ctx, provider, reasons) {
+  const gone = provider && reasons.find((r) => r.startsWith("provider: "));
+  if (gone) return `the pinned provider ${provider} cannot be used (${gone.slice("provider: ".length)})`;
+  if (provider && !providerEnabled(config, ctx, provider)) return `the pinned provider ${provider} is not in the active profile (${reasons.join("; ")}); switch back, drain it, or hand it off`;
+  return null;
+}
+
+// Whether a stall reason is a pin stall (pinnedStallReason wrote it): only those lift themselves on recovery.
+export const isPinStall = (reason) => typeof reason === "string" && reason.startsWith("the pinned provider ");
 
 // The runtime layer as admit() reads it: { paused: {all, providers}, held: [{issue, pr, reason}], deferred: Map issue ->
 // reason, draining: Set of providers outside the profile whose pinned work may finish }. store is a ConfigStore (null: no runtime entries). A deferral whose label condition is met no longer counts.
@@ -223,8 +251,8 @@ export function runtimeGates(store, { issue = null } = {}) {
 // openIssues, providerStatus }. ctx.plan is the plan gate's input (plan.mjs planState, plus `split`) for a new
 // implementer, null otherwise.
 export function gatherAdmitContext(config, dir, { state = filesState(dir), store = null, gh = null, job = {}, now = Date.now(), issue = undefined, pr = undefined, openIssues = undefined, providerStatus = null } = {}) {
-  const runs = listRuns(dir);
-  const activeRuns = runs.filter(ownsTarget).map((r) => ({ role: r.role, ref: refOf(r), run: r.run, slot: r.review?.slot ?? null }));
+  const runs = listRuns(state);
+  const activeRuns = runs.filter(ownsTarget).map((r) => ({ role: r.role, ref: refOf(r), pr: reviewerPrOf(r), run: r.run, slot: reviewerSlotOf(r), head: reviewerHeadOf(r), cause: r.startedBy?.cause ?? null }));
   const active = activeByRole(runs);
   let prObj = pr;
   if (prObj === undefined && gh && job.pr) {

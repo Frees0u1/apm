@@ -102,13 +102,23 @@ export function Press({ style, disabled, dim = true, hover = true, children, onP
 }
 
 // One choice in a host Modal list (Move sheet, repository picker). The current choice is checked and inert.
-export function PickRow({ label, current, onPress, detail, disabled }: { label: string; current: boolean; onPress(): void; detail?: ReactNode; disabled?: boolean }) {
+// `leading` sits before the label; `sub` is a second, muted line under it; `a11y` replaces the label as the accessible name.
+export function PickRow({ label, current, onPress, detail, disabled, leading, sub, a11y }: {
+  label: string; current: boolean; onPress(): void; detail?: ReactNode; disabled?: boolean; leading?: ReactNode; sub?: ReactNode; a11y?: string;
+}) {
   const { c, compact } = useUi();
   const inert = current || !!disabled;
+  const text = <Text numberOfLines={1} style={{ fontSize: type.title.fontSize, fontWeight: type.title.fontWeight, color: inert ? c.foregroundMuted : c.foreground }}>{label}</Text>;
   return (
-    <Press accessibilityRole="button" accessibilityState={{ selected: current }} disabled={inert} dim={false} onPress={onPress}
-      style={{ minHeight: compact ? 48 : 44, paddingHorizontal: space[4], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[2] }}>
-      <Text numberOfLines={1} style={{ flex: 1, fontSize: type.title.fontSize, fontWeight: type.title.fontWeight, color: inert ? c.foregroundMuted : c.foreground }}>{label}</Text>
+    <Press accessibilityRole="button" accessibilityLabel={a11y} accessibilityState={{ selected: current }} disabled={inert} dim={false} onPress={onPress}
+      style={{ minHeight: compact ? 48 : 44, paddingVertical: sub ? space[2] : 0, paddingHorizontal: space[4], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[2] }}>
+      {leading}
+      {sub ? (
+        <View style={{ flex: 1, minWidth: 0 }}>
+          {text}
+          <Text numberOfLines={2} style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{sub}</Text>
+        </View>
+      ) : <View style={{ flex: 1, minWidth: 0 }}>{text}</View>}
       {detail}
       {current ? <Icon name="Check" size={16} color={c.foregroundMuted} /> : null}
     </Press>
@@ -140,14 +150,22 @@ export function Sheet(p: { title: string; open: boolean; onOpenChange(open: bool
   );
 }
 
+// The check that closes a successful action: it pops in (`pop`) once, and only fades under reduce motion.
+function DonePop({ color }: { color: string }) {
+  const { reduceMotion } = useUi();
+  const enter = useEnter(true, { feel: "pop", appear: true, distance: 6, reduceMotion });
+  return <Animated.View style={enter.style}><Icon name="Check" size={14} color={color} /></Animated.View>;
+}
+
+// `state` swaps the icon in place: "busy" a spinner, "done" the check. The button keeps its size and label slot.
 export function Btn(p: {
   kind: "quiet" | "secondary" | "accent" | "primary" | "warning" | "danger"; label: ReactNode; a11y: string; onPress(): void;
-  icon?: string; iconRight?: string; disabled?: boolean; full?: boolean; expanded?: boolean;
+  icon?: string; iconRight?: string; disabled?: boolean; full?: boolean; expanded?: boolean; state?: "busy" | "done";
 }) {
-  const { c, touch } = useUi();
+  const { c, touch, reduceMotion } = useUi();
   const fg = p.kind === "accent" ? c.accentForeground : p.kind === "primary" ? c.surface0 : p.kind === "warning" ? c.statusWarning : p.kind === "danger" ? c.statusDanger : p.kind === "quiet" ? c.foregroundMuted : c.foreground;
   return (
-    <Press accessibilityRole="button" accessibilityLabel={p.a11y} aria-expanded={p.expanded} disabled={p.disabled} onPress={p.onPress}
+    <Press accessibilityRole="button" accessibilityLabel={p.a11y} aria-expanded={p.expanded} aria-busy={p.state === "busy"} accessibilityLiveRegion={p.state ? "polite" : undefined} disabled={p.disabled} onPress={p.onPress}
       hitSlop={touch ? undefined : 2}
       style={{
         minHeight: touch || p.full ? 44 : 32, paddingHorizontal: p.kind === "quiet" ? space[2] : space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center",
@@ -155,7 +173,9 @@ export function Btn(p: {
         borderWidth: p.kind === "warning" || p.kind === "danger" ? 1 : 0, borderColor: p.kind === "warning" ? c.statusWarning : p.kind === "danger" ? c.statusDanger : "transparent",
         backgroundColor: p.kind === "accent" ? c.accent : p.kind === "primary" ? c.foreground : p.kind === "secondary" || p.kind === "warning" || p.kind === "danger" ? c.surface2 : "transparent",
       }}>
-      {p.icon ? <Icon name={p.icon} size={14} color={fg} /> : null}
+      {p.state === "done" ? <DonePop color={fg} />
+        : p.state === "busy" ? (reduceMotion ? <Icon name="LoaderCircle" size={14} color={fg} /> : <ActivityIndicator size="small" color={fg} />)
+        : p.icon ? <Icon name={p.icon} size={14} color={fg} /> : null}
       <Text style={{ fontSize: type.body.fontSize, fontWeight: p.kind === "quiet" ? "500" : "600", color: fg }}>{p.label}</Text>
       {p.iconRight ? <Icon name={p.iconRight} size={14} color={fg} /> : null}
     </Press>

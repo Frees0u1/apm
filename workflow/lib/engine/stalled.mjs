@@ -73,7 +73,8 @@ export function openStallDecisions(engine, snap = null, now = engine.now()) {
   const stalls = readStalls(state);
   const live = new Set(stalls.map(stallDecisionKey));
   dismissDecisions(stateOf(dir), (d) => d.key?.startsWith("stall:") && !live.has(d.key), "the stall was lifted", now);
-  const known = new Set(allDecisions(stateOf(dir)).map((d) => d.key));
+  const isRejectedUnauthorized = (d) => d.status === "applied" && d.answer?.applied?.what === "rejected-unauthorized";
+  const known = new Set(allDecisions(stateOf(dir)).filter((d) => !isRejectedUnauthorized(d)).map((d) => d.key));
   const opened = [];
   for (const s of stalls) {
     const key = stallDecisionKey(s);
@@ -148,7 +149,7 @@ export function handoffDecision(engine, s, now = engine.now()) {
     facts: { original, proposed: all.join(" or "), quota: quotaNow(engine, [pinned, ...all], now), failure: failureOf(engine, s) },
     options: [...options, {
       id: "wait", label: `Keep ${pinned} and wait`,
-      effect: `nothing changes: #${s.issue} stays on ${pinned} and stalled until the maintainer comments`,
+      effect: `nothing changes: #${s.issue} stays on ${pinned} and stalled until the provider is usable again or the maintainer comments`,
     }],
     context: { stall: s.key, at: s.at, kind: s.kind, issue: s.issue, targets: Object.fromEntries(options.map((o, n) => [o.id, all[n]])) },
   }, now).decision;
@@ -170,30 +171,35 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
     markApplied(stateOf(dir), d.id, what, now);
     return jobs;
   };
+  const reject = () => {
+    reopenDecision(stateOf(dir), d.id, "rejected-unauthorized", now);
+    return [];
+  };
   if (d.kind === "implementer-handoff") {
-    if (!authorized) return done("rejected-unauthorized");
+    if (!stall) return done("ignored-lifted");
+    if (!authorized) return reject();
     const issue = d.context?.issue ?? d.ref?.issue ?? null;
     const target = d.context?.targets?.[d.answer.option];
     if (!target) return done(opt);
     if (!readBinding(state, issue)) return done("ignored-unbound");
-    if (stall) clearStall(state, stall.key, now, `moved to ${target} by ${by}`);
+    clearStall(state, stall.key, now, `moved to ${target} by ${by}`);
     moveImplementer(engine, issue, target, { by, why: `decision ${d.id}`, pr: d.ref?.pr ?? null }, now);
     return done(`repin:${target}`);
   }
   // A weekly quota ask: `pause` stops new runs on the provider until the reset (a maintainer's pause), `continue` nothing.
   if (d.kind === "quota") {
-    if (!authorized) return done("rejected-unauthorized");
+    if (!authorized) return reject();
     const provider = d.context?.provider;
     if (opt !== "pause" || !provider) return done(opt);
     engine.store?.addRuntime?.({ kind: "pause", provider, ...(d.context.until ? { until: d.context.until } : {}), reason: `weekly quota (decision ${d.id})`, by });
     return done("pause");
   }
-  // A worker's question: a maintainer's answer is carried out by the ask step (asks.mjs); any other is void.
-  if (d.kind === "ask") return authorized ? [] : done("rejected-unauthorized");
+  // A worker's question: a maintainer's answer is carried out by the ask step (asks.mjs); any other is reopened.
+  if (d.kind === "ask") return authorized ? [] : reject();
   if (d.kind !== "stalled") return done("ignored");
   if (!stall) return done("ignored-lifted");
   const chosen = d.options.find((o) => o.id.toLowerCase() === opt);
-  if (chosen?.maintainerOnly && !authorized) return done("rejected-unauthorized");
+  if (chosen?.maintainerOnly && !authorized) return reject();
   if (opt === "drop") {
     const b = stall.issue ? readBinding(state, stall.issue) : null;
     requestDrop(state, { issue: stall.issue ?? null, pr: stall.pr ?? b?.pr ?? null, by, decision: d.id, reason: d.answer.note || stall.reason }, now);
@@ -210,7 +216,7 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
   if (opt === "hold") {
     const on = d.answer.on ? subscriptionOf(d.answer.on) : null;
     // The release retries the stall as the engine; when that retry is the maintainer's, so is a hold that ends in it.
-    if (on && !authorized && d.options.some((o) => o.id === "retry" && o.maintainerOnly)) return done("rejected-unauthorized");
+    if (on && !authorized && d.options.some((o) => o.id === "retry" && o.maintainerOnly)) return reject();
     engine.store?.addRuntime?.({
       kind: "hold", ...(onIssue(stall) ? { issue: stall.issue } : { pr: stall.pr }), by,
       reason: on ? `stall hold (decision ${d.id}) held until ${subscriptionText(on)}` : `stall hold (decision ${d.id})`,

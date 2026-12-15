@@ -235,17 +235,21 @@ export function normalize(request = {}, provider = null) {
   // ACP providers (CodeBuddy) send no input: the tool call is in Paseo's `detail` (name `execute`, detail shell, read,
   // edit or write).
   const detail = request.detail || {};
-  if (detail.type === "shell" && typeof detail.command === "string" && input.command == null) return { kind: "command", command: detail.command.trim(), subject: detail.command.trim() };
-  if (["read", "edit", "write"].includes(detail.type) && detail.filePath && !(input.file_path ?? input.path ?? input.notebook_path)) {
+  const rawCommand = input.command ?? input.CommandLine;
+  const rawFile = input.file_path ?? input.path ?? input.notebook_path ?? input.Path ?? input.TargetFile ?? input.AbsolutePath ?? input.DirectoryPath ?? input.SearchPath ?? input.SearchDirectory ?? null;
+  if (detail.type === "shell" && typeof detail.command === "string" && rawCommand == null) return { kind: "command", command: detail.command.trim(), subject: detail.command.trim() };
+  if (["read", "edit", "write"].includes(detail.type) && detail.filePath && !rawFile) {
     const kind = detail.type === "read" ? "read" : "edit";
     return { kind, path: detail.filePath, subject: `${kind === "read" ? "Read" : "Edit"} ${detail.filePath}` };
   }
-  const command = typeof input.command === "string" ? input.command : Array.isArray(input.command) ? input.command.join(" ") : null;
+  const command = typeof rawCommand === "string" ? rawCommand : Array.isArray(rawCommand) ? rawCommand.join(" ") : null;
   if (command != null && (tools.shell.includes(tool) || !tools.edit.includes(tool))) return { kind: "command", command: command.trim(), subject: command.trim() };
-  const file = input.file_path ?? input.path ?? input.notebook_path ?? null;
+  const file = rawFile;
   if (tools.edit.includes(tool)) return { kind: "edit", path: file, subject: `${tool} ${file ?? ""}`.trim() };
   if (tools.read.includes(tool)) return { kind: "read", path: file, subject: `${tool} ${file ?? input.pattern ?? ""}`.trim() };
-  if (tools.fetch.includes(tool)) return { kind: "fetch", url: input.url ?? null, query: input.query ?? null, subject: `${tool} ${input.url ?? input.query ?? ""}`.trim() };
+  const url = input.url ?? input.Url ?? null;
+  const query = input.query ?? input.Query ?? null;
+  if (tools.fetch.includes(tool)) return { kind: "fetch", url, query, subject: `${tool} ${url ?? query ?? ""}`.trim() };
   if (detail.type === "sub_agent") return { kind: "sub_agent", subAgentType: input.subagent_type ?? input.type ?? detail.subAgentType ?? null, subject: `${tool} ${input.subagent_type ?? input.description ?? detail.subAgentType ?? ""}`.trim() };
   if (tools.subagent.includes(tool)) return { kind: "sub_agent", subAgentType: input.subagent_type ?? input.type ?? null, subject: `${tool} ${input.subagent_type ?? input.description ?? ""}`.trim() };
   const mcp = /^mcp__([^_]+(?:_[^_]+)*?)__(.+)$/.exec(tool) || /^mcp_([a-z0-9-]+)_(.+)$/i.exec(tool);
@@ -255,8 +259,14 @@ export function normalize(request = {}, provider = null) {
 
 // The capability a normalized request needs, or null when the broker cannot tell. ctx: { worktree, repo, checks (config `checks`), verification (config `verification`), commands:
 // { test, setup } }. A command naming an apm-flow command answers { apm: entry } instead.
+const FILE_READ_SUBJECT = /^(?:Read|NotebookRead|read_file|view_file)(?: |$)/;
+const readTarget = (req) => (req.path ?? (FILE_READ_SUBJECT.test(req.subject || "") ? null : "."));
+
 export function classify(req, ctx = {}) {
-  if (req.kind === "read") return readable(req.path ?? ".", ctx) ? { cap: "read" } : null;
+  if (req.kind === "read") {
+    const p = readTarget(req);
+    return p != null && readable(p, ctx) ? { cap: "read" } : null;
+  }
   if (req.kind === "edit") {
     if (!req.path) return null;
     const file = path.resolve(ctx.worktree || "/", req.path);
@@ -863,7 +873,8 @@ export function unitsOf(req, ctx) {
   }
   if (req.kind === "read") {
     const c = classify(req, ctx);
-    return [{ kind: "read", path: req.path, readable: readable(req.path ?? ".", ctx), outside: !c && !!req.path && knownOutside(req.path, ctx), escapes: !c, c, cap: c?.cap }];
+    const p = readTarget(req);
+    return [{ kind: "read", path: req.path, readable: p != null && readable(p, ctx), outside: !c && !!req.path && knownOutside(req.path, ctx), escapes: !c, c, cap: c?.cap }];
   }
   if (req.kind === "edit") {
     const file = req.path ? path.resolve(ctx.worktree || "/", req.path) : null;

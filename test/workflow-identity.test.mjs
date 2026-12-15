@@ -239,6 +239,19 @@ test("cli: setup stops with the exact next step, before writing anything", () =>
   assert.match(r.stdout, /STOP this repository has no GitHub remote/);
 });
 
+test("cli: setup finds Muse on a machine that has no other agent CLI", () => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "apm-setup-muse-bin-"));
+  const stub = (name, body) => fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  stub("muse", 'echo "Muse Code 1.4.28"');
+  stub("gh", 'case "$1" in --version) echo "gh version 2.60.0";; *) exit 1;; esac');
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-setup-muse-"));
+  // Only the stub bin and the system dirs: no claude, codex or other agent CLI is reachable, as on a muse-only machine.
+  const r = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "setup"], { cwd: repo, encoding: "utf8", env: { ...process.env, PATH: `${bin}:/usr/bin:/bin` } });
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /ok {3}agent CLI: muse$/m);
+  assert.match(r.stdout, /STOP gh is not signed in/);
+});
+
 test("identity wrapper: passes through in human shells and non-app repos, activates in agent sessions", () => {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), "apm-wrap-bin-"));
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-wrap-repo-"));

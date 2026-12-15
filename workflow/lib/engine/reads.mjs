@@ -8,6 +8,7 @@ import { isPinned, newestFirst, pendingPermissions, slimRun } from "./panel.mjs"
 import { listRuns, readRun, RUN_STATES } from "./runs.mjs";
 import * as signals from "./signals.mjs";
 import { stateOf } from "./state/index.mjs";
+import { formatRange } from "./state/common.mjs";
 
 
 export const ENGINE_READS = ["status", "runs", "asks", "run", "signals"];
@@ -44,14 +45,19 @@ export function runRows(runs, { since, before, limit, now }) {
 // `engine status|runs|asks|run|signals` (no subcommand is status). args: { flag, option, positional }.
 export function engineRead(sub, dir, { flag, option, positional }, usageLine) {
   if (sub === "runs") {
+    const all = flag("--all");
     const states = option("--state", null)?.split(",").map((s) => s.trim()).filter(Boolean) ?? null;
     const bad = states?.filter((s) => !RUN_STATES.includes(s)) ?? [];
     if (bad.length || (states && !states.length)) throw fail(`unknown run state ${bad.join(", ") || "(none given)"}; valid: ${RUN_STATES.join(", ")}`);
     // --rows pages the whole registry: it ignores --all and --state.
     if (flag("--rows")) return { out: json(runRows(listRuns(stateOf(dir)), { since: option("--since", null), before: option("--before", null), limit: option("--limit", null), now: Date.now() })) };
     // Without --all or --state only live, unrouted and today's runs are read (the index plus the last day folder).
-    const runs = listRuns(stateOf(dir), states || flag("--all") ? {} : { since: Date.now() - 24 * 3600_000 }).filter((r) => states ? states.includes(r.state) : flag("--all") || !ENDED.includes(r.state) || attentionRuns([r]).length);
-    return { out: flag("--json") ? json(runs) : runs.length ? runs.map((r) => formatRun(r)).join("\n") : "no runs" };
+    const runs = listRuns(stateOf(dir), states || all ? {} : { since: Date.now() - 24 * 3600_000 }).filter((r) => states ? states.includes(r.state) : all || !ENDED.includes(r.state) || attentionRuns([r]).length);
+    // --all reads the whole history, so the text says which days that is; --json stays an array unless --range asks for the envelope.
+    const range = all ? stateOf(dir).range() : null;
+    if (flag("--json")) return { out: json(range && flag("--range") ? { range, runs } : runs) };
+    const text = runs.length ? runs.map((r) => formatRun(r)).join("\n") : "no runs";
+    return { out: range ? `${text}\n${formatRange(range)}` : text };
   }
   if (sub === "asks") {
     const asks = pendingPermissions(listRuns(stateOf(dir)), readOverseer(dir)).sort((a, b) => String(b.at ?? "").localeCompare(String(a.at ?? "")));

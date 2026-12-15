@@ -2,6 +2,7 @@
 // `resume`): cancel a live run, retry an ended one, stop all live runs on hard off, and requeue stopped runs on
 // resume. Both are recorded in the event log with who asked. The engine applies a retry or resumed continuation at its
 // next tick: the job goes into the durable queue (tick.mjs), where admit() decides when it starts.
+import { ignore } from "../../../shared/ignore.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
 import { allParticipatingTargets, parseTarget, roleProviders } from "../providers.mjs";
 import { approveReplacement, moveImplementer, readBinding } from "./implementers.mjs";
@@ -176,9 +177,9 @@ export function retryRun(dir, run, { by, now = Date.now() }) {
 // Where a run waiting for quota can be handed off: the other providers of the active profile, the role's own first,
 // each with its quota now. [{ target, available, detail }]
 export function handoffTargets(engine, r, now = engine.now()) {
-  const own = parseTarget(r.provider ?? "").provider;
+  const own = parseTarget(r.provider ?? "");
   const status = recoveryProviderStatus(engine, now);
-  const targets = [...new Set([...roleProviders(engine.config, r.role), ...allParticipatingTargets(engine.config)])].filter((t) => parseTarget(t).provider !== own);
+  const targets = [...new Set([...roleProviders(engine.config, r.role), ...allParticipatingTargets(engine.config)])].filter((t) => (own.pool ? t !== r.provider : parseTarget(t).provider !== own.provider));
   return targets.map((target) => {
     const s = status(target, { startWork: true }) ?? { available: true };
     return { target, available: Boolean(s.available), detail: s.available ? null : s.detail ?? "no quota" };
@@ -201,12 +202,39 @@ export async function handOffRun(engine, run, { to = null, by, backend = null })
     throw Object.assign(new Error(to ? `${to} is not a provider of the active profile other than ${r.provider}${list ? `: ${list}` : ""}` : `no other provider of the active profile has quota${list ? `: ${list}` : ""}`), { code: "NO_TARGET" });
   }
   const issue = r.ref?.issue ?? null;
-  if (r.role === "implementer" && issue && readBinding(engine.state, issue)?.turn?.run === r.run) {
-    moveImplementer(engine, issue, pick.target, { by, why: `handed off by ${by}`, pr: r.ref?.pr ?? null }, now);
+  // The CLI's engine carries no state (only the tick's does): read it through engineState like every sibling here.
+  const st = engineState(engine);
+  if (r.role === "implementer" && issue && readBinding(st, issue)?.turn?.run === r.run) {
+    moveImplementer({ ...engine, state: st }, issue, pick.target, { by, why: `handed off by ${by}`, pr: r.ref?.pr ?? null }, now);
   } else {
     await cancelRun(engine, run, { by, backend, note: `handed off to ${pick.target} by ${by}` });
     enqueueJobs(engine.dir, [{ role: r.role, issue, pr: r.ref?.pr ?? null, phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: r.run, provider: pick.target, pinned: true }], now);
   }
   engineState(engine).events.append({ kind: "run.handoff", run, by, to: pick.target }, now);
   return { run, to: pick.target, available: pick.available };
+}
+
+// Short-circuit tick while a hard-off pause is active: stop any remaining live runs once, record merge-queue from
+// cached snapshot if present, update health, and skip GitHub polling, routing, filling, and overseer wakeups.
+export async function hardOffTick(engine, { result, started, errors, step, readSnapshot, recordMergeQueue, readHealth, defaultInterval, hostname }) {
+  result.hardStopped = await step("hard-off", () => enforceHardOff(engine), []);
+  result.started = [];
+  result.hardOff = true;
+  const cachedSnap = readSnapshot(engineState(engine));
+  if (!engine.dryRun && cachedSnap) {
+    result.mergeQueue = (await step("merge-queue", () => recordMergeQueue(engine, cachedSnap, { outcomes: [], items: new Map(), paused: null, now: engine.now() }), null))?.prs.length ?? null;
+  }
+  const ended = engine.now();
+  const counts = {};
+  for (const r of listRuns(engineState(engine))) counts[r.state] = (counts[r.state] || 0) + 1;
+  const prevHealth = readHealth(engineState(engine));
+  const health = {
+    v: 1, host: engine.host ?? hostname, pid: process.pid, lastTick: new Date(ended).toISOString(), durationMs: ended - started,
+    error: errors.length ? errors.map((e) => `${e.step}: ${e.error}`).join("; ") : null, runs: counts, snapshotAt: prevHealth?.snapshotAt ?? null,
+    intervalSeconds: engine.intervalSeconds ?? defaultInterval,
+    ...(prevHealth?.rateLimit ? { rateLimit: prevHealth.rateLimit } : {}),
+  };
+  try { engineState(engine).health.set(health); } catch (e) { ignore("health write failed", e); }
+  result.errors = errors;
+  return result;
 }

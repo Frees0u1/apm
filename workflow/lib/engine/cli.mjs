@@ -13,7 +13,7 @@ import { createLauncher } from "./launcher.mjs";
 import { freshSnapshot, refreshSnapshot } from "./snapshot.mjs";
 import { filesState, stateOf } from "./state/index.mjs";
 export { filesState, stateOf };
-import { exportAll } from "./state/common.mjs";
+import { exportAll, formatRange } from "./state/common.mjs";
 
 // `apm-flow state export`: every record kind of the state in `dir`, as one JSON document.
 export const exportState = (dir, store = null) => JSON.stringify(exportAll(stateOf(dir), store), null, 2);
@@ -150,7 +150,15 @@ export function dispatchStatus(store, gates, live) {
 }
 
 export function formatDecision(d) {
-  return d.status === "open" ? describeDecision(d) : d.status === "dismissed"
+  if (d.status === "open") {
+    const base = describeDecision(d);
+    const last = d.rejections?.at(-1) ?? d.voided ?? null;
+    if (!last) return base;
+    const by = last.answer?.by ? ` by ${last.answer.by}` : "";
+    const opt = last.answer?.option ? ` "${last.answer.option}"` : "";
+    return `${base} Last rejected:${opt}${by} (${last.reason}).`;
+  }
+  return d.status === "dismissed"
     ? `${d.id} dismissed: ${d.dismissed?.reason ?? "resolved"} · ${d.question}`
     : d.status === "superseded"
     ? `${d.id} superseded by ${d.supersededBy} · ${d.question}`
@@ -159,8 +167,8 @@ export function formatDecision(d) {
 
 export function formatDecisions(dir, { all = false } = {}) {
   const ds = all ? allDecisions(stateOf(dir)) : openDecisions(stateOf(dir));
-  if (!ds.length) return all ? "no decision requests" : "no open decision requests";
-  return ds.map(formatDecision).join("\n");
+  if (!ds.length) return all ? `no decision requests\n${formatRange(stateOf(dir).range())}` : "no open decision requests";
+  return ds.map(formatDecision).join("\n") + (all ? `\n${formatRange(stateOf(dir).range())}` : "");
 }
 
 // One line per pending permission request, newest first.

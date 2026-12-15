@@ -1,5 +1,5 @@
 // Cross-repository MCP server inventory and auth-state classification (spec: workflow/spec/mcp.md).
-// Reads user-scope, local-scope and project-scope MCP configs for claude, codex, codebuddy and agy
+// Reads user-scope, local-scope and project-scope MCP configs for claude, codex, codebuddy, agy and muse
 // across repositories discovered by workflow/lib/repos.mjs. Never authorizes servers or prints secrets.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -641,14 +641,14 @@ export function parseCodexMcpListJson(stdout) {
   const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.servers) ? parsed.servers : [];
   for (const item of list) {
     if (!item || typeof item !== "object" || typeof item.name !== "string") continue;
-    const raw = String(item.auth_status ?? item.authStatus ?? "").toLowerCase();
+    const raw = String(item.auth_status ?? item.authStatus ?? item.auth ?? "").toLowerCase();
     if (!raw) continue;
-    if (raw === "valid" || raw === "authenticated" || raw === "connected" || raw === "ok") {
-      states.set(item.name, { authState: "valid", detail: "codex mcp list reports authenticated" });
-    } else if (raw === "expired") {
-      states.set(item.name, { authState: "expired", detail: "codex mcp list reports expired auth" });
-    } else if (raw === "missing" || raw === "unauthenticated" || raw === "needs_auth" || raw === "none_stored") {
-      states.set(item.name, { authState: "missing", detail: "codex mcp list reports missing auth" });
+    if (raw === "valid" || raw === "authenticated" || raw === "connected" || raw === "ok" || raw === "logged-in") {
+      states.set(item.name, { authState: "valid", detail: "mcp list reports authenticated" });
+    } else if (raw === "expired" || raw === "invalid_grant") {
+      states.set(item.name, { authState: "expired", detail: "mcp list reports expired auth" });
+    } else if (raw === "missing" || raw === "unauthenticated" || raw === "needs_auth" || raw === "none_stored" || raw === "logged-out") {
+      states.set(item.name, { authState: "missing", detail: "mcp list reports missing auth" });
     }
   }
   return states;

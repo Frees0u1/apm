@@ -18,3 +18,16 @@ export function stateOf(dirOrState, opts = null) {
 
 // The state of an engine object: its own `state`, or (an engine built by hand without one) the files backend on its dir.
 export const engineState = (engine) => engine.state ?? stateOf(engine.dir);
+
+// The tick's daily prune: drops what is older than state.keepDays (default 30), at most once per UTC day (the day is kept in
+// the retention document). A failure throws before the day is recorded, so the next tick retries it. Returns what was
+// removed, or null when today's prune has run.
+export function retention(engine, at) {
+  const st = engineState(engine);
+  const today = new Date(at).toISOString().slice(0, 10);
+  if (st.doc("retention").get(null)?.day === today) return null;
+  const keepDays = engine.config?.state?.keepDays ?? 30;
+  const removed = st.prune({ keepDays, at });
+  st.doc("retention").set({ day: today, at: new Date(at).toISOString(), keepDays, removed });
+  return removed;
+}
