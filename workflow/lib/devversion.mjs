@@ -40,3 +40,19 @@ export function baseVersion(v) {
   const m = /^(\d+\.\d+\.\d+)/.exec(v || "");
   return m ? m[1] : v;
 }
+
+// The commit a CI or dev build was made from: "57bf59e" from "0.7.1-ci.1336.g57bf59e" or "0.7.1-23.g57bf59e"
+// (devVersion may omit the "g" for a hash with a leading digit); null for a release or any other version.
+export function buildCommit(v) {
+  const m = /-ci\.\d+\.g([0-9a-f]{7,40})$/.exec(v || "") || /-\d+\.g?([0-9a-f]{7,40})$/.exec(v || "");
+  return m ? m[1] : null;
+}
+
+// Whether a stamped version and a running build are the same build. Both with a known commit: the commits agree
+// (the global CLI is the authority, so a checkout engine at another commit is drift even at the same base). Either
+// without one (a release, or a build that cannot name its commit): the release bases agree.
+export function sameBuild(stamp, { version, commit = null }) {
+  const stamped = buildCommit(stamp);
+  if (stamped && commit) return commit.startsWith(stamped) || stamped.startsWith(commit);
+  return baseVersion(stamp) === baseVersion(version);
+}
