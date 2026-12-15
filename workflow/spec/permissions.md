@@ -137,3 +137,14 @@ A pending request marks the run `waiting` with `waitReason: "permission"` and qu
 | `engine` | `engine.json` is stale (Paseo does not restart a crashed plugin); a warning when the engine never ticked |
 
 Doctor's command probes (provider CLIs, `gh`, review tools) run the real binary with `XDG_DATA_HOME` and `XDG_CACHE_HOME` pointed at a scratch directory that is removed afterwards. Some CLIs write a log or cache at startup even for `--version`; an agent sandbox that denies writes under the user's data or cache home must not make a working CLI read as "not callable". A binary that is missing or exits non-zero still fails its check.
+
+## Denial shape normalization and privacy
+
+When the broker denies a request (`decision === "deny"`), `workflow/lib/denial-shape.mjs` (`normalizeDenialShape`) reduces the request to a closed-allowlist shape derived from `rules.mjs`, `broker.mjs`, and `manifest.mjs` before it is logged or surfaced:
+
+- Commands emit program + subcommand / normalized form only (for example `git fetch`, `git checkout --detach`, `node -e`, `shell redirect`, `apm-flow <cmd> [<sub>]`). Arguments, paths, quoted strings, env values, command substitutions, and command length are dropped.
+- Non-command tools emit their normalized tool form only (`Read`, `Edit`, `Fetch`, `sub_agent`, `mcp <server>/<tool>`, `question`, `other`) without paths, URLs, or payloads.
+- Unparseable, over-long (past `MAX_DENIAL_COMMAND_LENGTH`), or unknown commands normalize to `unrecognized command (<capability>)` (or `unrecognized command (unknown)` when unclassified).
+- Rendered denial text passes through `server/github-privacy.mjs` (`privateContent`) as a second line of defense so private content never reaches event logs, failure reasons, cards, or GitHub comments.
+- Denied `permission` events (`engine/permissions.mjs`, `engine/overseer.mjs`) store the normalized shape in `subject` and never raw command text; `pending` and `unattended` events keep their existing fields so `explain.mjs` and `stats.mjs` stay compatible.
+- A run records its deduplicated normalized `{ shape, rule }` denials (`run.denials`), which are included in `failed` and `no_report` failure/stall reasons (`evidence.mjs`, `tick.mjs`, `reviews.mjs`), `facts.failure.denials` (`stalled.mjs`), `slimRun` (`panel.mjs` / `shared/panel.ts`), the board's `RunSheet`, and stall/failure cards (`NeedsYou`).

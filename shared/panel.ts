@@ -40,6 +40,9 @@ export const queueReasonSchema = z.object({
 });
 export type QueueReason = z.infer<typeof queueReasonSchema>;
 
+export const denialSchema = z.object({ shape: z.string(), rule: z.string() });
+export type Denial = z.infer<typeof denialSchema>;
+
 export const runRowSchema = z.object({
   run: z.string(), role: z.string(), phase: z.string().nullable().optional(), ref, state: z.string(), attempt: z.number(),
   provider: z.string().nullable(), model: z.string().nullable(),
@@ -51,6 +54,7 @@ export const runRowSchema = z.object({
     // What each turn that ended without a report left behind (workflow/lib/engine/evidence.mjs).
     evidence: z.array(z.object({ at: z.string(), seconds: z.number().nullable(), text: z.string().nullable(), error: z.string().nullable() })).nullable().optional(),
   }).nullable(),
+  denials: z.array(denialSchema).nullable().optional(),
   routed: z.object({ at: z.string().optional(), next: z.string().optional(), by: z.string().optional() }).passthrough().nullable(),
   queueReason: queueReasonSchema.nullable().optional(),
   // A run waiting for quota: the other providers of the profile it can be handed off to, with their quota now.
@@ -64,7 +68,7 @@ export type RunRow = z.infer<typeof runRowSchema>;
 // with needsNote is answered only with a note.
 export const decisionSchema = z.object({
   id: z.string(), kind: z.string(), title: z.string().nullable().optional(), question: z.string(),
-  facts: z.object({ original: z.string().nullable(), proposed: z.string().nullable(), quota: z.string().nullable(), failure: z.object({ summary: z.string().nullable(), error: z.string().nullable(), run: z.string().nullable(), report: z.string().nullable() }).nullish() }).nullable(),
+  facts: z.object({ original: z.string().nullable(), proposed: z.string().nullable(), quota: z.string().nullable(), failure: z.object({ summary: z.string().nullable(), error: z.string().nullable(), run: z.string().nullable(), report: z.string().nullable(), denials: z.array(denialSchema).nullish() }).nullish() }).nullable(),
   options: z.array(z.object({ id: z.string(), label: z.string(), effect: z.string(), maintainerOnly: z.boolean().optional(), needsNote: z.boolean().optional() })), ref, run: z.string().nullable(), agentId: z.string().nullable().optional(), at: z.string(),
   context: z.object({ role: z.string().nullable().optional() }).nullable().optional(),
   maintainerOnly: z.boolean(), recommendation: z.object({ option: z.string(), why: z.string(), by: z.string().nullable(), at: z.string() }).nullable(),
@@ -600,13 +604,14 @@ export function rowOfRecord(r: Record<string, unknown>): RunRow | null {
     ...r, attempt: r.attempt ?? 1, startedBy: r.startedBy ?? null, note: r.note ?? null, routed: r.routed ?? null, agentId: backend?.agentId ?? null, provider: r.provider ?? null, model: r.model ?? null,
     result: result ? { status: result.status ?? null, summary: result.summary ?? null } : null,
     delivery: d ? { source: d.source ?? null, checked: d.checked ?? null, lastError: d.lastError ?? null, publishError: d.publishError ?? null, evidence: d.evidence ?? null } : null,
+    denials: Array.isArray(r.denials) && r.denials.length ? r.denials : null,
   });
   return parsed.success ? parsed.data : null;
 }
-export type RunDetail ={ run: Record<string, unknown>; events: { at?: string; kind?: string; from?: string | null; to?: string; note?: string; by?: string; decision?: string; subject?: string; answer?: string }[] };
+export type RunDetail ={ run: Record<string, unknown>; events: { at?: string; kind?: string; from?: string | null; to?: string; note?: string; by?: string; decision?: string; rule?: string; subject?: string; answer?: string }[] };
 export const eventText = (e: RunDetail["events"][number]) =>
   e.kind === "run" ? `${e.from ? `${e.from} → ` : ""}${e.to}${e.note ? ` · ${e.note}` : ""}`
-  : e.kind === "permission" ? `permission ${e.decision}: ${e.subject}`
+  : e.kind === "permission" ? `permission ${e.decision}: ${e.subject}${e.decision === "deny" && e.rule ? ` (${e.rule})` : ""}`
   : e.kind === "permission.answer" ? `${e.by} answered ${e.answer}: ${e.subject ?? ""}`
   : e.kind === "run.cancel" ? `cancelled by ${e.by}` : e.kind === "run.retry" ? `retry queued by ${e.by}` : e.kind ?? "";
 // The row's action word: rules are marked done, deferrals undone, the rest released.
