@@ -326,6 +326,22 @@ test("doctor: versions and skill drift evaluation", () => {
     installedFn: (_cfg, name, scope) => (name === "claude" && scope === "user" ? [u("0.1.0-ci.4.g1111111")] : [u(null)]),
   });
   assert.equal(baseDrift.length, 1);
+  // The engine at another commit than the CLI's stamps is drift even at one base, and the detail names the pin.
+  const commitDrift = skillsDrift(driftCfg, "/tmp/repo", {
+    version: "0.2.0",
+    commit: "8d3b3e3",
+    installedFn: (_cfg, name, scope) => (name === "claude" && scope === "user" ? [u("0.2.0-ci.5.gabcdef1")] : [u(null)]),
+  });
+  assert.equal(commitDrift.length, 1);
+  assert.match(commitDrift[0].detail, /paseo plugin update apm --ref abcdef1/);
+  const sameCommit = skillsDrift(driftCfg, "/tmp/repo", {
+    version: "0.2.0",
+    commit: "abcdef1",
+    installedFn: (_cfg, name, scope) => (name === "claude" && scope === "user" ? [u("0.2.0-ci.5.gabcdef1")] : [u(null)]),
+  });
+  assert.deepEqual(sameCommit, []);
+  const cliCommit = evaluateSkills("claude", [{ scope: "user", units: [u("0.2.0-ci.5.gabcdef1")] }, { scope: "project", units: [u(null)] }], "0.2.0", true, "1111111");
+  assert.ok(!cliCommit.ok);
 });
 
 test("status: design accepted, buried replies, unanswered comments", () => {
