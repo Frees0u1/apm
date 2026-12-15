@@ -253,3 +253,15 @@ test("verifier rolePrompt includes repository-rules-over-non-goals guidance", ()
   assert.match(prompt, /independently of plan non-goals/);
   assert.match(prompt, /Deviations from the plan/);
 });
+
+test("launcher: rolePrompt and build() include per-session [<provider>] prefix when agentPrefix is enabled", () => {
+  const withCodex = rolePrompt({ role: "implementer", issue: 12, pr: null, phase: "implement", provider: "codex" }, "run-1", config);
+  assert.match(withCodex, /provider attribution prefix for this session is `\[codex\]`/);
+  const withPool = rolePrompt({ role: "planner", issue: 12, provider: "agy:gemini" }, "run-2", config);
+  assert.match(withPool, /provider attribution prefix for this session is `\[agy\]`/);
+  const disabled = rolePrompt({ role: "implementer", issue: 12, pr: null, phase: "implement", provider: "codex" }, "run-3", { ...config, agentPrefix: false });
+  assert.doesNotMatch(disabled, /provider attribution prefix/);
+  const l = createLauncher(config, "/state", { backend: "paseo", branchExists: () => false, snapshot: () => snap(), checkout: () => "/tmp/c" });
+  const built = l.build({ role: "implementer", issue: 12 }, { provider: "muse", paseo: { provider: "muse" }, job: { phase: "implement" } }, { run: "run-4" });
+  assert.match(built.prompt, /provider attribution prefix for this session is `\[muse\]`/);
+});

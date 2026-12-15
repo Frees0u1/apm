@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { KIT_ROOT } from "../config.mjs";
+import { parseTarget } from "../providers.mjs";
 import { branchFor } from "../protocol.mjs";
 import { OPTION_IDS, OPTION_ROLES, reportSchema, ROUTES, SUBSCRIBE_ROLES } from "../report.mjs";
 import { jobProblems } from "./admit.mjs";
@@ -210,7 +211,11 @@ export function codexOutputSchema(job, run) {
 
 // The prompt for an admitted job's run.
 export function rolePrompt(job, run, config) {
-  return [...task(job, config), "", "Run every git, gh and apm-flow command as its own shell call, never chained with &&, ; or |.", "", reportContract(job, run)].join("\n");
+  const provider = parseTarget(job.provider ?? "").provider;
+  const identity = config?.agentPrefix && provider
+    ? [`Your provider attribution prefix for this session is \`[${provider}]\` (use it wherever a skill writes \`[<agent>]\`).`]
+    : [];
+  return [...task(job, config), ...identity, "", "Run every git, gh and apm-flow command as its own shell call, never chained with &&, ; or |.", "", reportContract(job, run)].join("\n");
 }
 
 // The launcher the engine host plugs into the engine: { backend, build(job, decision, run) }. deps: branchExists
@@ -222,8 +227,9 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
       const snap = snapshot();
       const item = (job.pr && snap?.prs?.find((p) => p.number === job.pr)) || (job.issue && snap?.issues?.find((i) => i.number === job.issue)) || null;
       const verify = job.role === "verifier" && job.pr ? { range: handoverRange(readBinding(state, job.issue)), reviews: reviewSummary(readReview(state, job.pr)) } : null;
+      const provider = parseTarget(decision?.provider ?? job.provider ?? "").provider || null;
       const common = {
-        prompt: rolePrompt({ ...job, phase: decision.job?.phase ?? job.phase, ...(verify ? { verify } : {}) }, run.run, config),
+        prompt: rolePrompt({ ...job, ...(provider ? { provider } : {}), phase: decision.job?.phase ?? job.phase, ...(verify ? { verify } : {}) }, run.run, config),
         title: item?.title ?? "",
         workspaceTitle: workspaceTitle({ issue: job.issue, pr: job.pr, title: item?.title ?? "" }),
         outputSchema: codexOutputSchema(job, run.run),
