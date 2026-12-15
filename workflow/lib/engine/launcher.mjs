@@ -140,6 +140,7 @@ function taskLines(job, config) {
         `You are an independent reviewer of ${target(job)}. Your focus: ${r.focus ?? "the whole change"}${r.paths?.length ? ` (files: ${r.paths.join(", ")}, and the code they call)` : ""}.`,
         `Review head ${r.head ?? "the PR's current head"} exactly: \`git fetch origin\`, then check out that commit in this checkout (detached; it is your own, not the issue's worktree). Read the issue's plan (\`<!-- apm:plan -->\` on the issue) and the diff against the base.`,
         "Read only: no edits, commits, pushes, GitHub comments or labels; run no tests or builds. You see neither the implementer's self-review nor other reviewers; do not ask for them.",
+        "Do not put local home paths, tokens, or private machine details in your report or GitHub comments. The privacy guard rejects GitHub publication if it finds private information.",
         "Report findings only: each with file, line (or null), a concrete scenario that goes wrong, and the smallest suggestion. Do not rank them, do not say whether they must be fixed, no style nits. The implementer addresses every finding, so report only what holds up when you read the code.",
         `Report \`reviewed\` with \`head\` (the full SHA you reviewed), \`focus\` and \`findings\` (empty when you found nothing); \`failed\` only when you could not review at all.`,
       ];
