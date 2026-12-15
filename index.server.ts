@@ -19,7 +19,7 @@ import { loadImages, saveImages } from "./server/images";
 import { createIntake } from "./server/intake";
 import { remoteRepo } from "./server/logic";
 import { createStats, primaryOf, readRepoRegistry, runBundled } from "./server/stats";
-import { createEngineHost, LIVE_SNAPSHOT_MAX_AGE_SEC, runCli, runEngineBroker, runEngineTick } from "./server/engine-host";
+import { createEngineHost, LIVE_SNAPSHOT_MAX_AGE_SEC, readOnDiskVersion, runCli, runEngineBroker, runEngineTick } from "./server/engine-host";
 import { createApm, type Part } from "./server/apm";
 import { connectBoard } from "./server/paseo-connection";
 import { createWebhook, newWebhookSecret } from "./server/webhook";
@@ -27,6 +27,7 @@ import { createNotices } from "./server/notices";
 
 const run = promisify(execFile);
 const cache = join(homedir(), ".cache", "apm");
+const pluginVersion = readOnDiskVersion();
 
 // owner/name of a directory's origin, or null when it is not a git checkout with one.
 const remoteOf = async (cwd: string) => {
@@ -117,6 +118,8 @@ export default function contribute(server: PluginServerContext) {
     clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
     now: Date.now,
     log: (m) => console.warn(m),
+    pluginVersion,
+    expectedVersion: readOnDiskVersion,
   });
   void engines.start();
   // GitHub webhooks: a burst of deliveries for a board repository nudges only that repository's engine (forcing a

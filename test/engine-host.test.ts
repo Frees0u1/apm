@@ -383,6 +383,35 @@ test("engine host: logs deduplicated version and skills drift on startup and tic
   await clock.advance(30_000);
   assert.equal(logs.filter((l) => /engine acme\/widgets: version drift/.test(l)).length, 1);
 
+  // Skipped or throwing ticks without health do not falsely clear drift or re-log it on the next tick.
+  let mode: "normal" | "skipped" | "throw" = "skipped";
+  const host2 = createEngineHost({
+    repos: async () => ["acme/widgets"],
+    checkoutOf: async () => "/repo",
+    tick: async () => {
+      if (mode === "throw") throw new Error("boom");
+      if (mode === "skipped") return { skipped: "lease", errors: [] };
+      return { errors: [], health: { intervalSeconds: 30, cliVersion: "0.7.0" } };
+    },
+    expectedVersion: () => "0.7.1",
+    log: (m) => logs.push(m),
+    ...clock,
+  });
+  const before = logs.length;
+  mode = "normal";
+  await host2.start();
+  await clock.advance(0);
+  mode = "skipped";
+  await clock.advance(30_000);
+  mode = "throw";
+  await clock.advance(30_000);
+  mode = "normal";
+  await clock.advance(30_000);
+  const host2Logs = logs.slice(before);
+  assert.equal(host2Logs.filter((l) => /version drift \(/.test(l)).length, 1);
+  assert.equal(host2Logs.filter((l) => /version drift cleared/.test(l)).length, 0);
+  host2.stop();
+
   // Clearing drift logs once.
   health = { intervalSeconds: 30, cliVersion: "0.7.1" };
   await clock.advance(30_000);

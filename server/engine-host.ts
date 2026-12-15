@@ -7,9 +7,23 @@
 // repository. Hook events only nudge an early tick: the tick itself lists agents by label.
 // Dependencies are injected so test/engine-host.test.ts drives it with fakes and a fake clock.
 import { execFile } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 import { promisify } from "node:util";
 import { ignore } from "../shared/ignore.mjs";
-import { locateCli } from "./stats.ts";
+import { locateCli, moduleDir } from "./stats.ts";
+
+export function readOnDiskVersion(): string | null {
+  try {
+    const dir = moduleDir(import.meta.url);
+    if (!dir) return null;
+    const pkgPath = path.join(dir, "..", "package.json");
+    const parsed = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as { version?: unknown };
+    return typeof parsed.version === "string" ? parsed.version : null;
+  } catch {
+    return null;
+  }
+}
 
 export type HostTick = { skipped?: string; errors: { step: string; error: string }[]; health?: { intervalSeconds?: number; cliVersion?: string | null; skillsDrift?: string[] } | null };
 export type TickOptions = { snapshotMaxAgeSec?: number };
@@ -114,6 +128,7 @@ export function createEngineHost(deps: EngineHostDeps) {
     }
     let snapshotFailed = false;
     let interval = DEFAULT_INTERVAL_MS;
+    let observedHealth = false;
     let tickDrift: string | null = null;
     try {
       r.checkout = await deps.checkoutOf(repo);
@@ -124,13 +139,16 @@ export function createEngineHost(deps: EngineHostDeps) {
       snapshotFailed = res.errors.some((e) => e.step === "snapshot" && !/^rate limited/.test(e.error));
       r.error = res.skipped ? null : res.errors.length ? res.errors.map((e) => `${e.step}: ${e.error}`).join("; ") : null;
       r.lastTick = deps.now();
-      const expected = deps.expectedVersion?.() ?? null;
-      const cliVer = res.health?.cliVersion ?? null;
-      const skillsDrift = Array.isArray(res.health?.skillsDrift) ? res.health.skillsDrift.filter(Boolean) : [];
-      const driftParts: string[] = [];
-      if (cliVer && expected && cliVer !== expected) driftParts.push(`running engine is ${cliVer}, on-disk CLI is ${expected}`);
-      if (skillsDrift.length) driftParts.push(`skills drift: ${skillsDrift.join("; ")}`);
-      tickDrift = driftParts.length ? driftParts.join("; ") : null;
+      if (!res.skipped && res.health) {
+        observedHealth = true;
+        const expected = deps.expectedVersion?.() ?? null;
+        const cliVer = res.health.cliVersion ?? null;
+        const skillsDrift = Array.isArray(res.health.skillsDrift) ? res.health.skillsDrift.filter(Boolean) : [];
+        const driftParts: string[] = [];
+        if (cliVer && expected && cliVer !== expected) driftParts.push(`running engine is ${cliVer}, on-disk CLI is ${expected}`);
+        if (skillsDrift.length) driftParts.push(`skills drift: ${skillsDrift.join("; ")}`);
+        tickDrift = driftParts.length ? driftParts.join("; ") : null;
+      }
     } catch (e) {
       r.error = (e as Error).message ?? String(e);
       snapshotFailed = true;
@@ -160,14 +178,16 @@ export function createEngineHost(deps: EngineHostDeps) {
       r.lastLoggedError = null;
       r.repeatCount = 0;
     }
-    if (tickDrift) {
-      if (tickDrift !== r.lastLoggedDrift) {
-        deps.log(`engine ${repo}: version drift (${tickDrift}); run \`paseo plugin reload apm\``);
-        r.lastLoggedDrift = tickDrift;
+    if (observedHealth) {
+      if (tickDrift) {
+        if (tickDrift !== r.lastLoggedDrift) {
+          deps.log(`engine ${repo}: version drift (${tickDrift}); run \`paseo plugin reload apm\``);
+          r.lastLoggedDrift = tickDrift;
+        }
+      } else if (r.lastLoggedDrift) {
+        deps.log(`engine ${repo}: version drift cleared`);
+        r.lastLoggedDrift = null;
       }
-    } else if (r.lastLoggedDrift) {
-      deps.log(`engine ${repo}: version drift cleared`);
-      r.lastLoggedDrift = null;
     }
     if (!repos.has(repo)) return;
     // A pending forced refresh (or promised re-read) wakes the engine when it is due and the rate-limit window is over.

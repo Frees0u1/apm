@@ -245,6 +245,5 @@ export async function hardOffTick(engine, { result, started, errors, step, readS
     intervalSeconds: engine.intervalSeconds ?? defaultInterval, skillsDrift: engine.skillsDrift?.() ?? [], rateLimit: prevHealth?.rateLimit ?? null,
   });
   try { engineState(engine).health.set(health); } catch (e) { ignore("health write failed", e); }
-  result.errors = errors;
-  return result;
+  return { ...result, errors, durationMs: health.durationMs, health };
 }

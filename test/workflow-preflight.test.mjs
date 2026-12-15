@@ -8,6 +8,7 @@ import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { identityChecks } from "../workflow/lib/doctor.mjs";
 import { commandPaths, engineCheck, engineVersionCheck, hooksCheck, paseoRequirement, paseoVersionCheck, policiesCheck, preflight, PREFLIGHT, staleHooks } from "../workflow/lib/preflight.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
+import { hardOffTick } from "../workflow/lib/engine/control.mjs";
 import { TIER0_TOOL_DENY } from "../workflow/lib/policy.mjs";
 import { writeJson } from "../workflow/lib/state.mjs";
 
@@ -134,4 +135,16 @@ test("preflight: engine.version detects cliVersion mismatch and skillsDrift, and
   const panel = panelState({ config, dir, now: Date.parse("2026-12-06T10:00:05Z") });
   assert.ok(panel.preflight);
   assert.ok(panel.preflight.failed.some((f) => f.id === "engine.version" && f.fix === "paseo plugin reload apm"));
+});
+
+test("hardOffTick returns health with cliVersion and skillsDrift", async () => {
+  const dir = tmp("apm-hardoff-");
+  const res = await hardOffTick(
+    { dir, config, now: () => Date.parse("2026-12-06T10:00:05Z"), dryRun: true, skillsDrift: () => ["agy: drift"] },
+    { result: {}, started: Date.parse("2026-12-06T10:00:00Z"), errors: [], step: async (_n, fn) => fn(), readSnapshot: () => null, recordMergeQueue: () => null, readHealth: () => null, defaultInterval: 30, hostname: "h" },
+  );
+  assert.ok(res.health);
+  assert.equal(typeof res.health.cliVersion, "string");
+  assert.deepEqual(res.health.skillsDrift, ["agy: drift"]);
+  assert.equal(res.durationMs, 5000);
 });
