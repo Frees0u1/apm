@@ -62,7 +62,7 @@ import * as webhook from "../workflow/lib/webhook.mjs";
 import { brokerPass, readQueue, tick as engineTick } from "../workflow/lib/engine/tick.mjs"; import { listBindings } from "../workflow/lib/engine/implementers.mjs"; import { readReview } from "../workflow/lib/engine/reviews.mjs";
 import { cancelRun, handOffRun, requeueStoppedRuns, retryRun, stopRunsForHardOff } from "../workflow/lib/engine/control.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
-import { answerPermission, resolvePermissionTarget } from "../workflow/lib/engine/permissions.mjs";
+import { answerPermission, formatPermissionAnswer, parseAnswersOption, resolvePermissionTarget } from "../workflow/lib/engine/permissions.mjs";
 import { readRun } from "../workflow/lib/engine/runs.mjs";import { heldReason, workCommand } from "../workflow/lib/engine/work.mjs";
 import { agentProject } from "../workflow/lib/engine/agent-projects.mjs";
 import { connectEngine, paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
@@ -192,7 +192,7 @@ const FLAGS = {
   "engine retry": { "--by": true },
   "engine cancel": { "--by": true },
   "engine handoff": { "--by": true, "--to": true, "--json": false },
-  "engine permission": { "--by": true },
+  "engine permission": { "--by": true, "--answers": true },
   start: { "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--force": false, "--json": false },
   "identity facts": { "--slug": true },
   "identity check": { "--json": false, "--offline": false },
@@ -1446,14 +1446,14 @@ async function main() {
         const by = byLogin(root);
         const [id, request, answer] = positional(2);
         if (!id || (sub === "permission" && (!request || !answer))) fail(usageLine);
-        if (sub === "permission" && id === "supervisor") {
+        if (sub === "permission" && (id === "supervisor" || id === "overseer")) {
           const paseo = await paseoOrFail();
           try {
             const engine = { dir, config: loadConfig(root), store: configStore(root), now: () => Date.now() };
-            const res = await answerOverseerPermission(engine, request, answer, { by, backend: paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) });
-            return console.log(`${res.answer === "deny" ? "denied" : "allowed"} request ${request} of the supervisor${res.grant ? `; grant ${res.grant.id} (supervisor: ${res.grant.pattern}) applies under every profile` : ""}`);
+            const res = await answerOverseerPermission(engine, request, answer, { by, backend: paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }), answers: parseAnswersOption(answer, option("--answers", "")) });
+            return console.log(formatPermissionAnswer(res, "the supervisor"));
           } catch (e) {
-            if (e.code === "NOT_PENDING") fail(e.message);
+            if (["NOT_PENDING", "INVALID_ANSWER"].includes(e.code)) fail(e.message);
             throw e;
           } finally {
             await paseo?.close();
@@ -1483,10 +1483,10 @@ async function main() {
             return console.log(`run ${id} cancelled${next.note && next.note.includes("failed") ? ` (${next.note})` : ""}`);
           }
           if (!backend) fail(`run ${id} has no Paseo agent to answer`);
-          const res = await answerPermission(engine, id, request, answer, { by, backend });
-          return console.log(`${res.answer === "deny" ? "denied" : "allowed"} request ${request} of run ${id}${res.grant ? `; grant ${res.grant.id} (${res.grant.role}: ${res.grant.pattern}) applies under every profile` : ""}`);
+          const res = await answerPermission(engine, id, request, answer, { by, backend, answers: parseAnswersOption(answer, option("--answers", "")) });
+          return console.log(formatPermissionAnswer(res, `run ${id}`));
         } catch (e) {
-          if (["NO_RUN", "ENDED", "NOT_PENDING", "NOT_WAITING", "NO_TARGET"].includes(e.code)) fail(e.message);
+          if (["NO_RUN", "ENDED", "NOT_PENDING", "NOT_WAITING", "NO_TARGET", "INVALID_ANSWER"].includes(e.code)) fail(e.message);
           throw e;
         } finally {
           await paseo?.close();

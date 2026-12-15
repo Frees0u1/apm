@@ -16,8 +16,8 @@
 // tick), and each open decision is sent once to each agent: one briefed to an agent that is gone goes to its
 // replacement. The answer is applied by the engine's route step (tick.mjs).
 import { ignore } from "../../../shared/ignore.mjs";
-import { decide, patternFor } from "../broker.mjs";
-import { brokerContext, unattendedFor } from "./permissions.mjs";
+import { decide, isNativeQuestion } from "../broker.mjs";
+import { brokerContext, buildAskRecord, buildQuestionResponse, isQuestionAsk, permissionSignalText, unattendedFor, validateQuestionAnswers } from "./permissions.mjs";
 import { activeOverseer, editOverseer, readOverseer } from "../overseer.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
 import { modelForRole } from "../protocol.mjs";
@@ -201,7 +201,9 @@ export async function brokerOverseer(engine, found, backend) {
   const running = lock?.agent?.agentId === agentId ? lock.agent.provider ?? null : null;
   const provider = running || engine.config.supervisor?.provider || overseerChoice(engine.config).provider;
   const grants = engine.store ? engine.store.grants() : [];
-  const asks = {};
+  const decided = {};
+  const asked = {};
+  const backfill = {};
   let left = 0;
   const supMode = supervisorModeOf(engine.config, engine.dir);
   const authorized = supMode === "autopilot" && isAuthorizedAgent(engine.dir, agentId);
@@ -219,8 +221,11 @@ export async function brokerOverseer(engine, found, backend) {
   };
   for (const q of requests) {
     // A request left pending is decided again on every pass: a grant added since, or a newer rule, may settle it.
-    if (seen[q.id] && seen[q.id] !== "pending") continue;
-    const again = seen[q.id] === "pending";
+    const latestLock = readOverseer(engine.dir);
+    const latestPerms = latestLock?.permissions?.agentId === agentId ? latestLock.permissions : null;
+    const prior = latestPerms?.seen?.[q.id] ?? seen[q.id];
+    if (prior && prior !== "pending") continue;
+    const again = prior === "pending";
     const policy = supMode === "copilot" && isCopilotAllowed(q) ? basePolicy : effectivePolicy;
     const d = authorized && isAutopilotGated(q)
       ? { decision: "approve", rule: "autopilot-authorized", subject: cmdOf(q), response: { behavior: "allow" } }
@@ -228,42 +233,93 @@ export async function brokerOverseer(engine, found, backend) {
     if (!again || d.response) engineState(engine).events.append({ kind: "permission", run: null, role: "supervisor", provider, agentId, request: q.id, decision: d.decision, rule: d.rule, subject: d.subject, ...(again ? { again: true } : {}) }, now);
     if (again && !d.response) {
       left++;
+      const existingAsk = latestPerms?.asks?.[q.id] ?? null;
+      if (isNativeQuestion(q) && (!existingAsk?.question || existingAsk.kind !== "question")) {
+        backfill[q.id] = buildAskRecord(q, d, running, now, existingAsk);
+      }
       // Dedupe keeps an existing signal; one the expiry dropped meanwhile comes back.
-      enqueue(engineState(engine), { key: permissionKey("supervisor", q.id), kind: "permission", text: `the supervisor asks to run \`${d.subject}\` (${d.rule}); approve once or always`, ref: null }, now);
+      enqueue(engineState(engine), { key: permissionKey("supervisor", q.id), kind: "permission", text: permissionSignalText("the supervisor", q, d), ref: null }, now);
       continue;
     }
     if (d.response) {
       try {
         await backend.respondToPermission(found.handle, q.id, d.response);
-        seen[q.id] = d.decision;
+        decided[q.id] = d.decision;
       } catch {
         left++; // tried again next tick
       }
     } else {
-      seen[q.id] = "pending";
+      decided[q.id] = "pending";
       left++;
-      asks[q.id] = { subject: d.subject, rule: d.rule, pattern: patternFor(q, running), at: new Date(now).toISOString() };
-      enqueue(engineState(engine), { key: permissionKey("supervisor", q.id), kind: "permission", text: `the supervisor asks to run \`${d.subject}\` (${d.rule}); approve once or always`, ref: null }, now);
+      asked[q.id] = buildAskRecord(q, d, running, now);
+      enqueue(engineState(engine), { key: permissionKey("supervisor", q.id), kind: "permission", text: permissionSignalText("the supervisor", q, d), ref: null }, now);
     }
   }
-  const kept = lock?.permissions?.agentId === agentId ? { ...lock.permissions.asks } : {};
-  for (const id of gone) delete kept[id];
-  editOverseer(engine.dir, (cur) => ({ ...(cur || {}), permissions: { agentId, seen, asks: { ...kept, ...asks } } }), now);
+  editOverseer(engine.dir, (cur) => {
+    const curPerms = cur?.permissions?.agentId === agentId ? cur.permissions : { agentId, seen: {}, asks: {} };
+    const nextSeen = { ...(curPerms.seen || {}) };
+    const nextAsks = { ...(curPerms.asks || {}) };
+    for (const [id, v] of Object.entries(decided)) {
+      if (nextSeen[id] && nextSeen[id] !== "pending") continue; // answered concurrently (answerOverseerPermission)
+      nextSeen[id] = v;
+      if (asked[id]) nextAsks[id] = { ...asked[id], ...(nextAsks[id]?.deliveryError ? { deliveryError: nextAsks[id].deliveryError } : {}) };
+      else if (v !== "pending") delete nextAsks[id];
+    }
+    for (const [id, bf] of Object.entries(backfill)) {
+      if (nextSeen[id] !== "pending") continue;
+      nextAsks[id] = { ...(nextAsks[id] || {}), ...bf, at: nextAsks[id]?.at ?? bf.at, ...(nextAsks[id]?.deliveryError ? { deliveryError: nextAsks[id].deliveryError } : {}) };
+    }
+    if (listed) {
+      for (const id of Object.keys(nextSeen)) {
+        if (nextSeen[id] === "pending" && !ids.has(id)) {
+          delete nextSeen[id];
+          delete nextAsks[id];
+        }
+      }
+    }
+    return { ...(cur || {}), permissions: { agentId, seen: nextSeen, asks: nextAsks } };
+  }, now);
   return left;
 }
 
 // The maintainer's answer to a request the overseer left pending (`engine permission overseer <request> deny|once|always`,
 // or the board): the response goes to the overseer's agent, the request is marked settled in overseer.json, and
 // "always" writes a grant for the overseer role.
-export async function answerOverseerPermission(engine, requestId, answer, { by, backend }) {
-  if (!["deny", "once", "always"].includes(answer)) throw new Error("answer is one of deny, once, always");
+export async function answerOverseerPermission(engine, requestId, answer, { by, backend, answers = null }) {
+  if (!["deny", "once", "always", "answer"].includes(answer)) throw new Error("answer is one of deny, once, always, answer");
   const lock = readOverseer(engine.dir);
   const perms = lock?.permissions;
   if (perms?.seen?.[requestId] !== "pending") throw Object.assign(new Error(`the supervisor has no pending request ${requestId}`), { code: "NOT_PENDING" });
   const ask = perms.asks?.[requestId] ?? null;
+  if (isQuestionAsk(ask)) {
+    if (answer !== "answer") {
+      throw Object.assign(new Error("native questions require structured answers, not deny, once, or always"), { code: "INVALID_ANSWER" });
+    }
+    const cleaned = validateQuestionAnswers(ask, answers);
+    const response = buildQuestionResponse(ask, cleaned);
+    try {
+      await backend.respondToPermission({ kind: backend.kind, agentId: perms.agentId }, requestId, response);
+    } catch (e) {
+      const message = String(e?.message || e).split("\n")[0];
+      editOverseer(engine.dir, (cur) => {
+        if (!cur?.permissions?.asks?.[requestId]) return cur;
+        return { ...cur, permissions: { ...cur.permissions, asks: { ...cur.permissions.asks, [requestId]: { ...cur.permissions.asks[requestId], deliveryError: { message, at: new Date(engine.now()).toISOString() } } } } };
+      }, engine.now());
+      throw e;
+    }
+    editOverseer(engine.dir, (cur) => {
+      const { [requestId]: _gone, ...asks } = cur.permissions?.asks || {};
+      return { ...cur, permissions: { ...cur.permissions, seen: { ...cur.permissions.seen, [requestId]: "approve" }, asks } };
+    }, engine.now());
+    engineState(engine).events.append({ kind: "permission.answer", run: null, role: "supervisor", request: requestId, answer: "answer", answers: cleaned, by, subject: ask?.subject ?? null }, engine.now());
+    return { request: requestId, answer: "answer", answers: cleaned, grant: null };
+  }
+  if (answer === "answer") {
+    throw Object.assign(new Error("ordinary permission requests only accept deny, once, or always"), { code: "INVALID_ANSWER" });
+  }
   const response = answer === "deny" ? { behavior: "deny", message: `The maintainer (${by}) denied this. Say so instead of working around it.` } : { behavior: "allow" };
   await backend.respondToPermission({ kind: backend.kind, agentId: perms.agentId }, requestId, response);
-  const grant = answer === "always" && engine.store ? engine.store.addGrant({ role: "supervisor", pattern: ask?.pattern || requestId, by, reason: "always allowed from the supervisor's request" }) : null;
+  const grant = answer === "always" && ask?.pattern !== null && engine.store ? engine.store.addGrant({ role: "supervisor", pattern: ask?.pattern || requestId, by, reason: "always allowed from the supervisor's request" }) : null;
   editOverseer(engine.dir, (cur) => {
     const { [requestId]: _gone, ...asks } = cur.permissions?.asks || {};
     return { ...cur, permissions: { ...cur.permissions, seen: { ...cur.permissions.seen, [requestId]: answer === "deny" ? "deny" : "approve" }, asks } };

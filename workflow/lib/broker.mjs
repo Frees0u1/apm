@@ -895,6 +895,7 @@ export function unitsOf(req, ctx) {
 // engine/permissions.mjs).
 const outsideHint = (ctx) => `${DENY_HINTS["read-outside"]}${ctx.worktree ? ` Read inside the worktree (${ctx.worktree}).` : ""}${ownProjectDir(ctx) ? ` Your own Claude tool-results live under ${ownProjectDir(ctx)}.` : ""}`;
 
+export const isNativeQuestion = (request) => request?.kind === "question" || request?.name === "AskUserQuestion" || request?.toolName === "AskUserQuestion";
 export function reportQuestion(run, request) {
   return OPTION_ROLES.includes(run.role) &&
     providerFor(run.provider?.split(":")[0])?.asyncQuestion?.(request) === true;
@@ -909,7 +910,7 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
   if (reportQuestion(run, request)) {
     return { ...out("deny", "report-question"), response: { behavior: "deny", message: "Ask the maintainer through your needs-user report." } };
   }
-  if (request.kind === "question") return out("pending", "question");
+  if (isNativeQuestion(request)) return out("pending", "question");
   const units = unitsOf(req, ctx);
   // Tier 0: nothing overrides these, not a grant, a profile or an unattended run.
   for (const u of units) {
@@ -987,6 +988,7 @@ export const tooSpecific = (command) => /\n/.test(command) || command.length > M
 // back verbatim, so its grant would never match again: it has no pattern either,
 // and "Always allow" is answered once.
 export function patternFor(request, provider = null) {
+  if (isNativeQuestion(request)) return null;
   const req = normalize(request, provider);
   if (req.kind !== "command") return req.subject;
   if (tooSpecific(req.command) || !isPlain(req.command)) return null;
