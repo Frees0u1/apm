@@ -117,8 +117,17 @@ function taskLines(job, config) {
         `You are in this issue's worktree${branch ? ` on branch ${branch}` : ""}. Do not switch the branch of the primary checkout.`,
         ...(job.turn ? ["", ...turnText(job.turn)] : []),
       ];
-    case "verifier":
-      return [verifierRules(), "", `Verify ${target(job)}. You are in your own detached checkout of the PR's head as it was when you started, which may be behind the PR now: pin the head as the rules say (\`git fetch origin\`, then check out the PR head, detached).`, ...verifyFacts(job.verify)];
+    case "verifier": {
+      const expected = job.verify?.head ?? null;
+      return [
+        verifierRules(),
+        "",
+        expected
+          ? `Verify ${target(job)} at expected commit \`${expected}\`. The engine prepared this detached checkout for you. Stay read-only: do not fetch, switch commits, or write files. Check \`git rev-parse HEAD\` against \`${expected}\` and the live PR head from \`gh pr view ${job.pr} --json headRefOid\`; if either disagrees, stop and return a \`failed\` report naming the head mismatch.`
+          : `Verify ${target(job)}. The engine prepared this detached checkout for you. Stay read-only: do not fetch, switch commits, or write files. Check \`git rev-parse HEAD\` against the live PR head from \`gh pr view ${job.pr} --json headRefOid\`; if they disagree, stop and return a \`failed\` report naming the head mismatch.`,
+        ...verifyFacts(job.verify),
+      ];
+    }
     case "planner":
       return [
         `Use the apm-plan-issue skill to plan issue #${job.issue}: read the issue, every maintainer comment and the code it touches, then end with the plan (goal, scope, non-goals, files and interfaces, risks, the acceptance criteria and the review requirement, closed by one \`\`\`apm-plan block) followed by your report.`,
@@ -131,6 +140,7 @@ function taskLines(job, config) {
         `You are an independent reviewer of ${target(job)}. Your focus: ${r.focus ?? "the whole change"}${r.paths?.length ? ` (files: ${r.paths.join(", ")}, and the code they call)` : ""}.`,
         `Review head ${r.head ?? "the PR's current head"} exactly: \`git fetch origin\`, then check out that commit in this checkout (detached; it is your own, not the issue's worktree). Read the issue's plan (\`<!-- apm:plan -->\` on the issue) and the diff against the base.`,
         "Read only: no edits, commits, pushes, GitHub comments or labels; run no tests or builds. You see neither the implementer's self-review nor other reviewers; do not ask for them.",
+        "Do not put a local home path, a token or a private machine detail in your report. Use repository-relative paths for files. The privacy guard checks your report when the engine receives it, and again before publication. If it finds private information, the engine sends you a message in the same session that names only the category. Then send the same report again with the private information removed. Do not review again.",
         "Report findings only: each with file, line (or null), a concrete scenario that goes wrong, and the smallest suggestion. Do not rank them, do not say whether they must be fixed, no style nits. The implementer addresses every finding, so report only what holds up when you read the code.",
         `Report \`reviewed\` with \`head\` (the full SHA you reviewed), \`focus\` and \`findings\` (empty when you found nothing); \`failed\` only when you could not review at all.`,
       ];
@@ -172,7 +182,9 @@ export function reportContract(job, run) {
     JSON.stringify(reportSchema()),
     "```",
     "",
-    `If the details are too long for a message, or you have artifacts (screenshots, logs), write the whole report (details, then the block) to \`${outboxRel(run)}\` in your worktree and put the artifacts next to it. Do not commit that folder.`,
+    job.role === "verifier"
+      ? "Return the complete report (details above the block, then the block) directly in your final message. Do not write any report file."
+      : `If the details are too long for a message, or you have artifacts (screenshots, logs), write the whole report (details, then the block) to \`${outboxRel(run)}\` in your worktree and put the artifacts next to it. Do not commit that folder.`,
   ].join("\n");
 }
 
@@ -226,8 +238,14 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
     build(job, decision, run) {
       const snap = snapshot();
       const item = (job.pr && snap?.prs?.find((p) => p.number === job.pr)) || (job.issue && snap?.issues?.find((i) => i.number === job.issue)) || null;
-      const verify = job.role === "verifier" && job.pr ? { range: handoverRange(readBinding(state, job.issue)), reviews: reviewSummary(readReview(state, job.pr)) } : null;
       const provider = parseTarget(decision?.provider ?? job.provider ?? "").provider || null;
+      const expectedHead = job.role === "reviewer" ? job.review?.head ?? item?.headRefOid ?? null : run?.targetHead ?? item?.headRefOid ?? null;
+      let cwd = config.root;
+      if (job.role !== "implementer") {
+        // Prepare the detached checkout before building the prompt so a failed checkout never builds or starts a run.
+        cwd = checkout(config.root, dir, run.run, job.pr ? { pr: job.pr, head: expectedHead, base: snap?.defaultBranch || "main" } : { branch: snap?.defaultBranch || "main" });
+      }
+      const verify = job.role === "verifier" && job.pr ? { head: expectedHead, range: handoverRange(readBinding(state, job.issue)), reviews: reviewSummary(readReview(state, job.pr)) } : null;
       const common = {
         prompt: rolePrompt({ ...job, ...(provider ? { provider } : {}), phase: decision.job?.phase ?? job.phase, ...(verify ? { verify } : {}) }, run.run, config),
         title: item?.title ?? "",
@@ -237,10 +255,8 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
       // Only the implementer uses the issue worktree. The other roles read in their own detached checkout, at the head
       // they are about to judge (the reviewer's slot head, else the PR's current head) or the default branch.
       if (job.role !== "implementer") {
-        const head = job.role === "reviewer" ? job.review?.head ?? item?.headRefOid ?? null : item?.headRefOid ?? null;
         // They share one project, so the workspace title names the role (and the reviewer's slot) after the issue.
         common.workspaceTitle += ` · ${job.role}${job.role === "reviewer" && job.review ? ` ${job.review.slot + 1}` : ""}`;
-        const cwd = checkout(config.root, dir, run.run, job.pr ? { pr: job.pr, head, base: snap?.defaultBranch || "main" } : { branch: snap?.defaultBranch || "main" });
         return { ...common, cwd, worktree: null, worktreeKey: null, project: agentProject(dir, snap?.repo ?? run.repo) };
       }
       const wt = worktreeFor(job, config, { branchExists });

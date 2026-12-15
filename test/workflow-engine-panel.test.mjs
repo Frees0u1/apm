@@ -166,7 +166,7 @@ test("panel: header facts, decisions, runtime with recently expired entries, cap
   // The rule expired 5 minutes ago is still shown (struck through on the board); the hour-old one is gone.
   assert.deepEqual(p.runtime.map((e) => [e.kind, e.expired]), [["override", false], ["rule", true]]);
   assert.deepEqual(p.decisions, [{
-    id: "d-1", kind: "stalled", question: "PR #137 stalled.", facts: { original: "codex", proposed: null, quota: "codex available" },
+    id: "d-1", kind: "stalled", title: null, question: "PR #137 stalled.", facts: { original: "codex", proposed: null, quota: "codex available" },
     options: [{ id: "retry", label: "Retry the merge", effect: "the back-off starts over" }, { id: "hold", label: "Hold PR #137", effect: "a runtime hold" }],
     ref: { pr: 137 }, run: null, at: new Date(T0).toISOString(), agentId: null, maintainerOnly: false, context: { role: null },
     recommendation: { option: "retry", why: "GitHub is back", by: "overseer:1", at: p.decisions[0].recommendation.at },
@@ -556,4 +556,31 @@ test("panel: permission-waiting live run keeps its capacity slot across answer-t
   transition(dir, susp.run, "ended", {}, T0 + 4001);
   transition(dir, susp.run, "suspended", {}, T0 + 4002);
   assert.deepEqual(implCap(T0 + 4003), { role: "implementer", active: 0, max: 1 });
+});
+
+test("panel: toApprove excludes approved red CI, queued ci-fix, and fresh-pass PR with active revise run", (t) => {
+  const { dir, store, config, start } = setup(t);
+  const H1 = "bdb9585d00000000000000000000000000000001";
+  const H2 = "10bd02ea00000000000000000000000000000002";
+  const H3 = "cf2f95af00000000000000000000000000000003";
+  writeJson(path.join(dir, "snapshot.json"), {
+    v: 1, at: new Date(T0).toISOString(), issues: [],
+    prs: [
+      { number: 681, title: "Red CI approved", isDraft: false, headRefName: "agent/issue-680", headRefOid: H1, labels: [{ name: "PendingReview" }, { name: "Verdict:Pass" }], reviewItems: [{ approved: true, commit: H1, at: new Date(T0).toISOString(), body: "" }], comments: [], complete: false, checkState: "FAILURE" },
+      { number: 687, title: "Queued ci-fix", isDraft: false, headRefName: "agent/issue-686", headRefOid: H2, labels: [{ name: "PendingReview" }], reviewItems: [], comments: [], complete: false, checkState: "FAILURE" },
+      { number: 716, title: "Active revise", isDraft: false, headRefName: "agent/issue-715", headRefOid: H3, labels: [{ name: "PendingReview" }, { name: "Verdict:Pass" }], reviewItems: [], comments: [], complete: false, checkState: "SUCCESS" },
+      { number: 720, title: "Ready PR", isDraft: false, headRefName: "agent/issue-719", headRefOid: H3, labels: [{ name: "PendingReview" }, { name: "Verdict:Pass" }], reviewItems: [], comments: [], complete: false, checkState: "SUCCESS" },
+    ],
+  });
+  start({ issue: 715, pr: 716, role: "implementer" });
+  writeJson(path.join(dir, "queue.json"), { jobs: [{ role: "implementer", phase: "ci-fix", pr: 687, issue: 686 }] });
+  writeJson(path.join(dir, "merge-queue.json"), {
+    v: 2, at: new Date(T0).toISOString(), prs: [],
+    holds: [
+      { pr: 681, head: H1, stage: "waiting", why: "CI failed", needsYou: false },
+      { pr: 716, head: H3, stage: "awaiting-approval", why: "awaiting approval", needsYou: false },
+    ],
+  });
+  const p = panelState({ config, dir, store, now: T0 + 200 });
+  assert.deepEqual(p.toApprove.map((x) => x.pr), [720]);
 });

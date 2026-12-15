@@ -1,6 +1,7 @@
 import { ignore } from "../shared/ignore.mjs";
 import { hasMarker, phaseOf, reportBlockOf } from "../shared/markers.mjs";
 import { type Pr, type Repo, STALE_DESIGN, STALE_HEAD, VERDICT_LABELS } from "../shared/contracts.ts";
+import { placePrReview, type PrPlacementEngine } from "../shared/review-placement.mjs";
 
 // Pure functions with no gh dependency, so they are testable.
 
@@ -113,24 +114,42 @@ export function enginePreparing(b: { turn?: { kind?: string } | null; inbox?: { 
 export const columnWhileTurn = (column: Pr["column"], turnActive: boolean): Pr["column"] => (column === "review" && turnActive ? "revise" : column);
 
 export function prColumn(
-  p: { isDraft: boolean; reviews: Review[]; headRefOid?: string; states?: string[] },
-  me: string, selfOk = false, verdict: "pass" | "fail" | null = null,
+  p: {
+    number?: number;
+    isDraft: boolean;
+    reviews: Review[];
+    headRefOid?: string;
+    states?: string[];
+    checks?: Pr["checks"];
+    conflicting?: boolean;
+    manual?: boolean;
+    managed?: boolean;
+    blocked?: boolean;
+    engine?: PrPlacementEngine | null;
+  },
+  me: string, selfOk = false, verdict: "pass" | "fail" | "none" | null = null,
 ): Pr["column"] {
   const states = p.states ?? [];
   const mine = myVerdict(p.reviews, me);
   const current = !p.headRefOid || mine?.commit === undefined || mine.commit?.oid === p.headRefOid;
-  if (p.isDraft) return states.includes(DESIGN_STATE) || states.includes(REVIEW_STATE) ? "review" : "working";
-  // Blocked: the work waits on a maintainer decision, so an approval does not make it ready to merge.
-  if (states.includes(BLOCKED_STATE)) return "working";
-  if (selfOk || (mine?.state === "APPROVED" && current)) return "merge";
-  const waiting = !states.length || states.includes(REVIEW_STATE) || states.includes(WORKING_STATE);
-  if (waiting && verdict === "fail") return "revise";
-  if (states.includes(REVIEW_STATE)) return "review";
-  // My change request on the head still waits on the author (a review without a commit counts as on it), even
-  // after a passing verdict.
+  const approved = selfOk || (mine?.state === "APPROVED" && current);
   const unrevised = mine?.state === "CHANGES_REQUESTED" && (!p.headRefOid || !mine.commit || mine.commit.oid === p.headRefOid);
-  if (unrevised) return "working";
-  return (verdict === "pass" && states.includes(WORKING_STATE)) || !states.length ? "review" : "working";
+  const managed = p.managed ?? (states.length > 0 || Boolean(p.engine));
+  return placePrReview({
+    pr: p.number ?? 0,
+    headSha: p.headRefOid ?? null,
+    isDraft: p.isDraft,
+    states,
+    blocked: p.blocked,
+    manual: p.manual,
+    managed,
+    checks: p.checks ?? "none",
+    conflicting: p.conflicting,
+    verdict,
+    approved,
+    changesRequested: unrevised,
+    engine: p.engine ?? null,
+  }).column;
 }
 
 // gh's stderr when there is no usable login: no account at all, or the configured ghUser is not logged in.
@@ -222,7 +241,20 @@ export type PrDetail = { comments: Comment[]; commits: { oid: string; committedD
 // placed by my self-approve comment. The verdict comes from the PR's labels, so it needs no read. A failed read
 // leaves the card where its labels and reviews put it, not the repository's board empty.
 export async function placePr(
-  p: { isDraft: boolean; headRefOid: string; reviews: Review[]; states: string[]; verdict: "pass" | "fail" | null },
+  p: {
+    number?: number;
+    isDraft: boolean;
+    headRefOid: string;
+    reviews: Review[];
+    states: string[];
+    verdict: "pass" | "fail" | "none" | null;
+    checks?: Pr["checks"];
+    conflicting?: boolean;
+    manual?: boolean;
+    managed?: boolean;
+    blocked?: boolean;
+    engine?: PrPlacementEngine | null;
+  },
   { me, mine, selfApprove }: { me: string; mine: boolean; selfApprove: string | null },
   read: () => Promise<PrDetail>,
 ): Promise<Pr["column"]> {

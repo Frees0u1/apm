@@ -108,6 +108,8 @@ const out = {
       pr(66, "Tests: cover queued verification", "review", { verdict: "none" }),
       pr(67, "Docs: clarify reviewer access", "review", { author: "maintainer", mine: true }),
       pr(70, "Engine: retry a failed dispatch", "working", { state: "Blocked", blocked: true, verdict: "fail", blocker: "**Needed**\n\nChoose how to handle retries before rework resumes." }),
+      pr(681, "Engine: approved PR with failed CI", "merge", { checks: "fail", verdict: "pass", headSha: "bdb9585d0000" }),
+      pr(687, "Board: PendingReview with queued ci-fix", "review", { checks: "fail", verdict: "none", state: "PendingReview", headSha: "10bd02ea0000" }),
     ],
     errors: [], overseers: [],
   },
@@ -138,6 +140,7 @@ const mergeQueue = {
     entry(66, "waiting", "checks are pending", { clears: "the checks finish or register" }),
     entry(68, "refused", "GitHub refused this head: branch protection", { clears: "the branch is updated and the new head approved" }),
     entry(69, "unknown", "the snapshot cut this PR's comments", { partial: true }),
+    entry(681, "waiting", "CI failed on approved head", { head: "bdb9585d0000", approvedHead: "bdb9585d0000", needsYou: false, clears: "CI passes after fix" }),
   ],
   merged: [{ pr: 58, issue: 580, sha: "5b7c129aa", at: ago(3 * minute) }],
 };
@@ -145,9 +148,28 @@ const providers = [{ name: "claude", allowed: true, running: [], pause: null, qu
 const inbox = inboxSchema.parse(scenario === "quiet" ? {
   repo: REPO, permissions: [], error: null, decisions: [], noVerdict: [], toApprove: [], mergeQueue: null,
 } : {
-  repo: REPO, permissions: [], error: null,
+  repo: REPO,
+  permissions: [{
+    run: "r1", request: "q-690", role: "implementer", provider: "claude", model: "claude-sonnet",
+    ref: { issue: 690, pr: null }, agentId: "a1", subject: "AskUserQuestion", rule: "question", pattern: null, at: ago(4 * minute),
+    kind: "question",
+    question: {
+      questions: [{
+        header: "Approach",
+        question: "Which rollout path should we take for #690?",
+        multiSelect: false,
+        allowFreeText: true,
+        options: [
+          { label: "Patch in place", description: "Update the existing handler directly" },
+          { label: "Add migration", description: "Backfill old records on startup" },
+        ],
+      }],
+      input: { questions: [] },
+    },
+  }],
+  error: null,
   decisions: [{
-    id: "d-7", kind: "ask", question: "The plan says to rename the export, but two callers outside the repo import it. Rename anyway or keep an alias?",
+    id: "d-7", kind: "ask", title: "Rename legacy export in shared helpers", question: "The plan says to rename the export, but two callers outside the repo import it. Rename anyway or keep an alias?",
     facts: null, ref: { issue: 72, pr: 51 }, run: "r1", agentId: "a1", at: ago(6 * minute), maintainerOnly: true, context: { role: "implementer" },
     options: [
       { id: "alias", label: "Keep an alias", effect: "the old name stays as an alias and the worker goes on" },
@@ -156,9 +178,9 @@ const inbox = inboxSchema.parse(scenario === "quiet" ? {
     ],
     recommendation: { option: "alias", why: "the two outside callers keep working", by: "implementer", at: ago(6 * minute) },
   }, {
-    id: "d-8", kind: "stalled", question: "The implementer on #71 stopped without a report.",
+    id: "d-8", kind: "stalled", title: "Fix flaky startup test", question: "The implementer working on #71 \"Fix flaky startup test\" stopped: ended without a report.",
     facts: { original: "claude/sonnet", proposed: "claude/sonnet", quota: "claude available", failure: { summary: "tests would not start", error: "Process exited with code 1", run: "r3", report: "https://github.com/acme/widgets/issues/71#issuecomment-1" } }, ref: { issue: 71, pr: null }, run: "r3", agentId: null, at: ago(20 * minute), maintainerOnly: false,
-    options: [{ id: "retry", label: "Retry", effect: "starts the work again" }, { id: "hold", label: "Hold", effect: "leaves it until you resume it" }], recommendation: null,
+    options: [{ id: "retry", label: "Retry", effect: "resumes the current session on claude/sonnet for #71 to try again" }, { id: "hold", label: "Park it", effect: "pauses #71 so nothing runs on it until you release it (or until a chosen signal fires)" }], recommendation: null,
   }],
   noVerdict: [{ pr: 66, issue: 660, title: "Change 66", since: ago(10 * minute) }],
   // The base client still reads this field when the screenshot runner uses --ref.
@@ -183,6 +205,7 @@ const apmEvents = {
       { role: "implementer", phase: "revise", issue: 43, pr: null, attempt: 1, at: ago(4 * minute), reasons: ["capacity: 2 of 2 implementer slots busy"], selfClearing: false },
       { role: "verifier", phase: null, issue: null, pr: 66, attempt: 1, at: ago(2 * minute), reasons: ["verifier not started: claude paused (quota)"], selfClearing: true },
       { role: "implementer", phase: "revise", issue: 530, pr: 53, attempt: 1, at: ago(3 * minute), reasons: ["capacity: 2 of 2 implementer slots busy"], selfClearing: false },
+      { role: "implementer", phase: "ci-fix", issue: 686, pr: 687, attempt: 1, at: ago(2 * minute), reasons: ["capacity: 2 of 2 implementer slots busy"], selfClearing: false },
     ],
     runs: [{
       run: "r1", role: "implementer", phase: "implement", ref: { issue: 70, pr: null }, state: "running", attempt: 1, provider: "claude", model: "sonnet", startedBy: { kind: "engine" },

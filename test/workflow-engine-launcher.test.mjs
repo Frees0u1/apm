@@ -59,11 +59,12 @@ test("launcher: the prompt names the role's work and carries the report contract
   assert.match(p, /Do not post your report on GitHub/);
   assert.ok(p.includes(JSON.stringify(reportSchema())));
   assert.match(p, /needs-user report.*Do not also open a native question/);
-  const v = rolePrompt({ role: "verifier", issue: 12, pr: 30 }, "run-2", config);
+  const v = rolePrompt({ role: "verifier", issue: 12, pr: 30, verify: { head: "b".repeat(40) } }, "run-2", config);
   assert.ok(v.startsWith(verifierRules().split("\n")[0]));
-  assert.match(v, /Verify PR #30 \(issue #12\)/);
+  assert.match(v, /Verify PR #30 \(issue #12\) at expected commit `b{40}`/);
   assert.match(v, /status is one of pass, fail, needs-user, failed/);
-  assert.match(v, /own detached checkout of the PR's head.*pin the head/);
+  assert.match(v, /prepared this detached checkout.*git rev-parse HEAD.*gh pr view 30 --json headRefOid/);
+  assert.doesNotMatch(v, /git fetch|git checkout|\.apm\/outbox\//);
   assert.match(rolePrompt({ role: "planner", issue: 12 }, "r", config), /apm-plan-issue skill to plan issue #12/);
   assert.match(rolePrompt({ role: "planner", issue: 12 }, "r", config), /"role": "planner".*status is one of planned, needs-user, failed/);
   // Roles without a report envelope get no prompt: their report could never be collected.
@@ -264,4 +265,33 @@ test("launcher: rolePrompt and build() include per-session [<provider>] prefix w
   const l = createLauncher(config, "/state", { backend: "paseo", branchExists: () => false, snapshot: () => snap(), checkout: () => "/tmp/c" });
   const built = l.build({ role: "implementer", issue: 12 }, { provider: "muse", paseo: { provider: "muse" }, job: { phase: "implement" } }, { run: "run-4" });
   assert.match(built.prompt, /provider attribution prefix for this session is `\[muse\]`/);
+});
+
+test("launcher: build prepares detached checkout before building verifier prompt and names expected head without outbox or fetch instructions", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-launcher-774-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const targetHead = "a".repeat(40);
+  const snapHead = "b".repeat(40);
+  const calls = [];
+  const snap = { defaultBranch: "main", issues: [{ number: 12, title: "T" }], prs: [{ number: 30, title: "T", headRefName: "agent/issue-12", headRefOid: snapHead }] };
+  const l = createLauncher({ branchPrefix: "agent/issue-", root: dir, dispatch: {} }, dir, {
+    branchExists: () => true,
+    snapshot: () => snap,
+    checkout: (_root, _dir, run, opts) => {
+      calls.push({ run, opts });
+      return path.join(dir, "checkouts", run);
+    },
+  });
+  const built = l.build({ role: "verifier", issue: 12, pr: 30 }, { job: {} }, { run: "v-1", targetHead });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].opts.head, targetHead, "prefers run.targetHead over snapshot headRefOid");
+  assert.match(built.prompt, new RegExp(targetHead));
+  assert.doesNotMatch(built.prompt, /git fetch|git checkout|\.apm\/outbox\//);
+  // Failing checkout throws before returning a prompt.
+  const failing = createLauncher({ branchPrefix: "agent/issue-", root: dir, dispatch: {} }, dir, {
+    branchExists: () => true,
+    snapshot: () => snap,
+    checkout: () => { throw new Error("checkout failed"); },
+  });
+  assert.throws(() => failing.build({ role: "verifier", issue: 12, pr: 30 }, { job: {} }, { run: "v-2", targetHead }), /checkout failed/);
 });

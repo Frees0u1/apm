@@ -174,10 +174,22 @@ export function formatDecisions(dir, { all = false } = {}) {
   return ds.map(formatDecision).join("\n") + (all ? `\n${formatRange(stateOf(dir).range())}` : "");
 }
 
-// One line per pending permission request, newest first.
+// One line per pending permission request, newest first; native questions include their prompts, choices, and any delivery error.
 export function formatAsks(asks) {
   if (!asks.length) return "no pending permission requests";
-  return asks.map((a) => `${a.run} ${a.request} ${a.role} · ${a.subject ?? "-"} · rule ${a.rule ?? "-"} · since ${a.at ?? "-"}${a.agentId ? ` · agent ${a.agentId}` : ""}`).join("\n");
+  return asks.map((a) => {
+    if (a.kind === "question" && a.question?.questions?.length) {
+      const head = `${a.run} ${a.request} ${a.role} · question · since ${a.at ?? "-"}${a.agentId ? ` · agent ${a.agentId}` : ""}`;
+      const qs = a.question.questions.map((q) => {
+        const mode = q.multiSelect ? "multi-select" : "single-select";
+        const opts = q.options?.length ? q.options.map((o) => (o.description ? `${o.label} (${o.description})` : o.label)).join(" | ") : "free-text only";
+        return `  Q: ${q.header ? `[${q.header}] ` : ""}${q.question} [${mode}${q.allowFreeText === false ? "" : ", free-text"}] -> ${opts}`;
+      }).join("\n");
+      const err = a.deliveryError ? `\n  delivery error (${a.deliveryError.at}): ${a.deliveryError.message}` : "";
+      return `${head}\n${qs}${err}`;
+    }
+    return `${a.run} ${a.request} ${a.role} · ${a.subject ?? "-"} · rule ${a.rule ?? "-"} · since ${a.at ?? "-"}${a.agentId ? ` · agent ${a.agentId}` : ""}`;
+  }).join("\n");
 }
 
 export { ACTIVE_STATES };

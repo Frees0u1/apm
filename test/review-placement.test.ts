@@ -1,0 +1,334 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { placePrReview, type PrPlacementInput } from "../shared/review-placement.mjs";
+import { inboxSchema, runsFeedSchema } from "../shared/panel.ts";
+import { reconcileReviews, reviewBadge, reviewSections } from "../client/format.ts";
+
+const H1 = "bdb9585d00000000000000000000000000000001";
+const H2 = "10bd02ea00000000000000000000000000000002";
+const H3 = "cf2f95af00000000000000000000000000000003";
+const OLD = "0000000000000000000000000000000000000old";
+
+test("AC-1 regressions: #681 (approved + red CI), #687 (PendingReview + red CI + queued ci-fix), #716 (fresh pass + active revise)", () => {
+  // Approved PR with red CI and a checks hold -> Agents revising (not Merging)
+  const r681 = placePrReview({
+    repo: "Frees0u1/apm",
+    pr: 681,
+    headSha: H1,
+    states: ["PendingReview"],
+    checks: "fail",
+    verdict: "pass",
+    approved: true,
+    engine: {
+      mergeQueue: {
+        prs: [],
+        holds: [{ pr: 681, head: H1, stage: "waiting", why: "CI failed", needsYou: false }],
+      },
+    },
+  });
+  assert.equal(r681.section, "revising");
+  assert.equal(r681.column, "revise");
+  assert.equal(r681.inMergeQueue, false);
+  assert.equal(r681.readyForReview, false);
+
+  // Unapproved PendingReview PR with red CI, no verdict, and queued ci-fix -> Agents revising (not To review)
+  const r687 = placePrReview({
+    repo: "Frees0u1/apm",
+    pr: 687,
+    headSha: H2,
+    states: ["PendingReview"],
+    checks: "fail",
+    verdict: "none",
+    approved: false,
+    engine: {
+      queued: [{ role: "implementer", phase: "ci-fix", pr: 687, issue: 686 }],
+      issues: [686],
+    },
+  });
+  assert.equal(r687.section, "revising");
+  assert.equal(r687.column, "revise");
+  assert.equal(r687.readyForReview, false);
+
+  // Fresh verifier pass + active implementer revise run -> Agents revising
+  const r716 = placePrReview({
+    repo: "Frees0u1/apm",
+    pr: 716,
+    headSha: H3,
+    states: ["PendingReview"],
+    checks: "pass",
+    verdict: "pass",
+    approved: false,
+    engine: {
+      runs: [{ role: "implementer", state: "running", ref: { pr: 716, issue: 715 } }],
+      mergeQueue: {
+        prs: [],
+        holds: [{ pr: 716, head: H3, stage: "awaiting-approval", why: "awaiting approval", needsYou: false }],
+      },
+      issues: [715],
+    },
+  });
+  assert.equal(r716.section, "revising");
+  assert.equal(r716.column, "revise");
+  assert.equal(r716.readyForReview, false);
+});
+
+test("AC-2 table-driven placement matrix: queued/running, stale records, conflict, pending CI, verdicts, drafts, queue vs holds", () => {
+  const cases: { name: string; input: PrPlacementInput; section: string; column: string; ready: boolean; inQueue: boolean }[] = [
+    {
+      name: "queued implementer fix (binding inbox)",
+      input: { pr: 10, headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", engine: { binding: { inbox: [{ kind: "revise" }] } } },
+      section: "revising", column: "revise", ready: false, inQueue: false,
+    },
+    {
+      name: "running implementer fix (binding turn)",
+      input: { pr: 11, headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", engine: { binding: { turn: { kind: "revise" } } } },
+      section: "revising", column: "revise", ready: false, inQueue: false,
+    },
+    {
+      name: "merge conflict overrides approval",
+      input: { pr: 12, headSha: H1, states: ["PendingReview"], checks: "pass", conflicting: true, verdict: "pass", approved: true },
+      section: "revising", column: "revise", ready: false, inQueue: false,
+    },
+    {
+      name: "pending CI outside merge queue -> Agents revising",
+      input: { pr: 13, headSha: H1, states: ["PendingReview"], checks: "pending", verdict: "pass" },
+      section: "revising", column: "working", ready: false, inQueue: false,
+    },
+    {
+      name: "pending CI inside merge queue syncing -> Merging",
+      input: {
+        pr: 14, headSha: H1, states: ["PendingReview"], checks: "pending", verdict: "pass", approved: true,
+        engine: { mergeQueue: { prs: [{ pr: 14, head: H1, stage: "syncing", why: "waiting for CI" }], holds: [] } },
+      },
+      section: "merging", column: "merge", ready: false, inQueue: true,
+    },
+    {
+      name: "verifier failure -> Agents revising",
+      input: { pr: 15, headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "fail" },
+      section: "revising", column: "revise", ready: false, inQueue: false,
+    },
+    {
+      name: "fresh Pass + green CI -> To review",
+      input: { pr: 16, headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass" },
+      section: "waits", column: "review", ready: true, inQueue: false,
+    },
+    {
+      name: "design draft awaiting acceptance -> To review",
+      input: { pr: 17, headSha: H1, isDraft: true, states: ["PendingDesign"], checks: "none", verdict: "none" },
+      section: "waits", column: "review", ready: true, inQueue: false,
+    },
+    {
+      name: "merge queue membership: merging",
+      input: {
+        pr: 18, headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", approved: true,
+        engine: { mergeQueue: { prs: [{ pr: 18, head: H1, stage: "merging" }], holds: [] } },
+      },
+      section: "merging", column: "merge", ready: false, inQueue: true,
+    },
+    {
+      name: "merge queue membership: next",
+      input: {
+        pr: 19, headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", approved: true,
+        engine: { mergeQueue: { prs: [{ pr: 19, head: H1, stage: "next" }], holds: [] } },
+      },
+      section: "merging", column: "merge", ready: false, inQueue: true,
+    },
+    {
+      name: "merge queue membership: backing-off",
+      input: {
+        pr: 20, headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", approved: true,
+        engine: { mergeQueue: { prs: [{ pr: 20, head: H1, stage: "backing-off" }], holds: [] } },
+      },
+      section: "merging", column: "merge", ready: false, inQueue: true,
+    },
+    {
+      name: "merge queue membership: queue-eligible held in prs",
+      input: {
+        pr: 21, headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", approved: true,
+        engine: { mergeQueue: { prs: [{ pr: 21, head: H1, stage: "held", why: "paused" }], holds: [] } },
+      },
+      section: "merging", column: "merge", ready: false, inQueue: true,
+    },
+    {
+      name: "holds-only record never establishes Merging membership",
+      input: {
+        pr: 22, headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", approved: true,
+        engine: { mergeQueue: { prs: [], holds: [{ pr: 22, head: H1, stage: "refused", why: "branch protection", needsYou: true }] } },
+      },
+      section: "revising", column: "revise", ready: false, inQueue: false,
+    },
+    {
+      name: "stale mergeQueue entry for older head cannot place newer head into Merging",
+      input: {
+        pr: 23, headSha: H2, states: ["PendingReview"], checks: "pending", verdict: "none", approved: false,
+        engine: { mergeQueue: { prs: [{ pr: 23, head: OLD, stage: "merging" }], holds: [] } },
+      },
+      section: "revising", column: "working", ready: false, inQueue: false,
+    },
+    {
+      name: "stale awaiting-approval hold for older head cannot place newer unverified head into To review",
+      input: {
+        pr: 24, headSha: H2, states: ["PendingReview"], checks: "pass", verdict: "none", approved: false,
+        engine: { mergeQueue: { prs: [], holds: [{ pr: 24, head: OLD, stage: "awaiting-approval" }] } },
+      },
+      section: "revising", column: "working", ready: false, inQueue: false,
+    },
+  ];
+
+  for (const c of cases) {
+    const got = placePrReview(c.input);
+    assert.equal(got.section, c.section, `${c.name}: section`);
+    assert.equal(got.column, c.column, `${c.name}: column`);
+    assert.equal(got.readyForReview, c.ready, `${c.name}: readyForReview`);
+    assert.equal(got.inMergeQueue, c.inQueue, `${c.name}: inMergeQueue`);
+    assert.ok(got.reason.length > 0, `${c.name}: reason non-empty`);
+  }
+});
+
+test("AC-3 lifecycle transition: red CI -> repair -> verify -> Pass -> approve -> merge, with independent Needs you", () => {
+  const base = { repo: "O/R", pr: 681, headSha: H1, states: ["PendingReview"] };
+  const steps = [
+    { name: "red CI", input: { ...base, checks: "fail" as const, verdict: "none" as const }, want: "revising" },
+    { name: "queued ci-fix", input: { ...base, checks: "fail" as const, verdict: "none" as const, engine: { queued: [{ role: "implementer", phase: "ci-fix", pr: 681 }] } }, want: "revising" },
+    { name: "running ci-fix", input: { ...base, checks: "pending" as const, verdict: "none" as const, engine: { runs: [{ role: "implementer", state: "running", ref: { pr: 681 } }] } }, want: "revising" },
+    { name: "verifying", input: { ...base, headSha: H2, checks: "pass" as const, verdict: "none" as const, engine: { runs: [{ role: "verifier", state: "running", ref: { pr: 681 } }] } }, want: "revising" },
+    { name: "fresh Pass", input: { ...base, headSha: H2, checks: "pass" as const, verdict: "pass" as const }, want: "waits" },
+    {
+      name: "approved & syncing in merge queue",
+      input: {
+        ...base, headSha: H2, checks: "pending" as const, verdict: "pass" as const, approved: true,
+        engine: { mergeQueue: { prs: [{ pr: 681, head: H2, stage: "syncing" }], holds: [] } },
+      },
+      want: "merging",
+    },
+  ];
+  for (const s of steps) {
+    const got = placePrReview(s.input);
+    assert.equal(got.section, s.want, s.name);
+    const secs = reviewSections([{ number: 681, column: got.column }]);
+    assert.equal(secs.length, 1, `${s.name}: exactly one section`);
+    assert.equal(secs[0].items.length, 1, `${s.name}: exactly one row`);
+  }
+
+  // Needs you badge independence: red CI / rework / verification / Pass add 0; real human hold adds 1.
+  const quietInbox = inboxSchema.parse({
+    repo: "o/r", decisions: [], permissions: [], noVerdict: [{ pr: 681, issue: 680, title: "Fix", since: null }], error: null,
+    mergeQueue: {
+      snapshotAt: null, prs: [], merged: [],
+      holds: [{ pr: 681, head: H1, approvedHead: H1, stage: "waiting", why: "CI failed", needsYou: false }],
+    },
+  });
+  assert.equal(reviewBadge([quietInbox]), 0);
+
+  const actionableInbox = inboxSchema.parse({
+    repo: "o/r", decisions: [], permissions: [], noVerdict: [], error: null,
+    mergeQueue: {
+      snapshotAt: null, prs: [], merged: [],
+      holds: [{ pr: 681, head: H1, approvedHead: H1, stage: "refused", why: "branch protection", needsYou: true }],
+    },
+  });
+  assert.equal(reviewBadge([actionableInbox]), 1);
+});
+
+test("AC-4 fallbacks: mixed repos, missing engine data, Manual, standalone, verdicts off, stale client snapshot", () => {
+  // Manual PR stays in To review when unapproved and non-failing.
+  assert.equal(placePrReview({ pr: 30, headSha: H1, manual: true, checks: "pending", verdict: "none" }).section, "waits");
+  // Standalone / unmanaged PR stays in To review.
+  assert.equal(placePrReview({ pr: 31, headSha: H1, managed: false, checks: "pending", verdict: null }).section, "waits");
+  // Repo with verdicts disabled (verdict: null) goes to To review when green.
+  assert.equal(placePrReview({ pr: 32, headSha: H1, states: ["PendingReview"], checks: "pass", verdict: null }).section, "waits");
+  // Missing engine data: approved + green falls back to Merging.
+  assert.equal(placePrReview({ pr: 33, headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", approved: true, engine: null }).section, "merging");
+
+  // Client live reconciliation across mixed repos: stale mergeQueue for older head cannot move newer head;
+  // live red CI / queued ci-fix demotes To review / Merging into Agents revising.
+  const inbox = inboxSchema.parse({
+    repo: "o/r", decisions: [], permissions: [], noVerdict: [], error: null,
+    mergeQueue: {
+      snapshotAt: null, prs: [], merged: [],
+      holds: [{ pr: 681, head: H1, approvedHead: H1, stage: "waiting", why: "CI failed", needsYou: false }],
+    },
+  });
+  const { runs, queued } = runsFeedSchema.parse({
+    repo: "o/r", error: null,
+    runs: [{ run: "r1", role: "implementer", ref: { pr: 716 }, state: "running", attempt: 1, provider: "agy", model: null, startedBy: { kind: "engine" }, times: {}, note: null, agentId: null, result: null, delivery: null, routed: null }],
+    queued: [{ role: "implementer", phase: "ci-fix", pr: 687, reasons: [], attempt: 1, at: null }],
+  });
+  const reconciled = reconcileReviews(
+    [
+      { repo: "O/R", number: 681, column: "merge" as const, draft: false, verdict: "pass" as const, manual: false, headSha: H1, checks: "fail" as const, state: "PendingReview" },
+      { repo: "O/R", number: 687, column: "review" as const, draft: false, verdict: "none" as const, manual: false, headSha: H2, checks: "fail" as const, state: "PendingReview" },
+      { repo: "O/R", number: 716, column: "review" as const, draft: false, verdict: "pass" as const, manual: false, headSha: H3, checks: "pass" as const, state: "PendingReview" },
+      { repo: "Other/Repo", number: 5, column: "review" as const, draft: false, verdict: null, manual: false, headSha: H1, checks: "pass" as const, state: null },
+    ],
+    new Map([["o/r", { inbox, runs, queued }]]),
+  );
+  const byNum = new Map(reconciled.map((p) => [p.number, p.column]));
+  assert.equal(byNum.get(681), "revise");
+  assert.equal(byNum.get(687), "revise");
+  assert.equal(byNum.get(716), "revise");
+  assert.equal(byNum.get(5), "review");
+});
+
+test("review-fix regressions: wrapped queue.json jobs, missing entry.head, role precedence, and merge->review demotion", () => {
+  // 1. Wrapped queue.json job shape { key, job: { role, phase, issue, pr } }
+  const wrapped = placePrReview({
+    pr: 687, headSha: H2, states: ["PendingReview"], checks: "pass", verdict: "pass",
+    engine: { queued: [{ job: { role: "implementer", phase: "ci-fix", pr: 687, issue: 686 } }], issues: [686] },
+  });
+  assert.equal(wrapped.column, "revise");
+  assert.equal(wrapped.reason, "CI fix queued");
+
+  // 2. Missing entry.head must not match a known headSha
+  const missingHeadMerge = placePrReview({
+    pr: 10, headSha: H2, states: ["PendingReview"], checks: "pending", verdict: "none",
+    engine: { mergeQueue: { prs: [{ pr: 10, stage: "merging" }], holds: [] } },
+  });
+  assert.equal(missingHeadMerge.inMergeQueue, false);
+  assert.equal(missingHeadMerge.section, "revising");
+
+  const missingHeadHold = placePrReview({
+    pr: 11, headSha: H2, states: ["PendingReview"], checks: "pass", verdict: "none",
+    engine: { mergeQueue: { prs: [], holds: [{ pr: 11, stage: "awaiting-approval" }] } },
+  });
+  assert.equal(missingHeadHold.readyForReview, false);
+
+  // 3. Verifier run/job earlier in array must not mask implementer rework run/job
+  const maskedRun = placePrReview({
+    pr: 716, headSha: H3, states: ["PendingReview"], checks: "pass", verdict: "pass",
+    engine: {
+      runs: [
+        { role: "verifier", state: "running", ref: { pr: 716 } },
+        { role: "implementer", state: "running", ref: { pr: 716 } },
+      ],
+    },
+  });
+  assert.equal(maskedRun.column, "revise");
+  assert.equal(maskedRun.readyForReview, false);
+
+  const maskedQueued = placePrReview({
+    pr: 717, headSha: H3, states: ["PendingReview"], checks: "pass", verdict: "pass",
+    engine: {
+      queued: [
+        { job: { role: "verifier", pr: 717 } },
+        { job: { role: "implementer", phase: "revise", pr: 717 } },
+      ],
+    },
+  });
+  assert.equal(maskedQueued.column, "revise");
+  assert.equal(maskedQueued.readyForReview, false);
+
+  // 7. Client live reconciliation demotes Merging -> To review when live hold becomes stale-approval
+  const staleInbox = inboxSchema.parse({
+    repo: "o/r", decisions: [], permissions: [], noVerdict: [], error: null,
+    mergeQueue: {
+      snapshotAt: null, prs: [], merged: [],
+      holds: [{ pr: 90, head: H1, approvedHead: OLD, stage: "stale-approval", why: "approved older commit", needsYou: false }],
+    },
+  });
+  const demoted = reconcileReviews(
+    [{ repo: "O/R", number: 90, column: "merge" as const, draft: false, verdict: "pass" as const, manual: false, headSha: H1, checks: "pass" as const, state: "PendingReview" }],
+    new Map([["o/r", { inbox: staleInbox, runs: [], queued: [] }]]),
+  );
+  assert.equal(demoted[0].column, "review");
+});

@@ -1,6 +1,7 @@
-import { LIVE_RUN_STATES, type RepoEngineSnapshot } from "../shared/cards.ts";
+import { type RepoEngineSnapshot } from "../shared/cards.ts";
 import type { Pr } from "../shared/contracts";
 import { inboxItems, queueOrder, type Inbox, type MergeQueue } from "../shared/panel.ts";
+import { placePrReview } from "../shared/review-placement.mjs";
 
 // Compact relative age for card metadata: 12m, 5h, 6d, 2w.
 export function age(iso: string, now = Date.now()): string {
@@ -92,19 +93,46 @@ export function reviewBadge(inboxes: readonly (Inbox | null | undefined)[]): num
   return inboxes.reduce((count, inbox) => count + (inbox ? inboxItems(inbox).length : 0), 0);
 }
 
-// The engine feeds are independent of the PR list. A verdict on the row wins over an older verifier update.
-export function reviewsWhileVerifying<T extends Pick<Pr, "repo" | "number" | "column" | "draft" | "verdict" | "manual">>(
+// Reconcile the server's PR list with live engine feeds (mergeQueue, runs, queued, noVerdict) via the shared
+// placement module. Live engine work or red CI can move a To review / Merging row into Agents revising, while
+// missing client-side binding/review facts never promote an already-revising row back into To review or Merging.
+export function reconcileReviews<T extends Pick<Pr, "repo" | "number" | "column" | "draft" | "verdict" | "manual"> & Partial<Pick<Pr, "headSha" | "checks" | "blocked" | "state" | "changes" | "issues">>>(
   prs: readonly T[], engines: ReadonlyMap<string, Pick<RepoEngineSnapshot, "inbox" | "runs" | "queued">>,
-): (T & { verifying?: boolean })[] {
+): (T & { verifying?: boolean; reason?: string })[] {
   return prs.map((pr) => {
-    if (pr.column !== "review" || pr.draft || pr.manual || pr.verdict !== "none") return pr;
     const engine = engines.get(pr.repo.toLowerCase());
-    const verifying = engine?.inbox?.noVerdict.some((x) => x.pr === pr.number)
-      || engine?.queued?.some((x) => x.role === "verifier" && x.pr === pr.number)
-      || engine?.runs?.some((x) => x.role === "verifier" && x.ref?.pr === pr.number && (LIVE_RUN_STATES as readonly string[]).includes(x.state));
-    return verifying ? { ...pr, column: "working", verifying: true } : pr;
+    const states = pr.state ? [pr.state] : [];
+    const managed = !pr.manual && (states.length > 0 || (pr.issues?.length ?? 0) > 0 || pr.verdict !== null);
+    const placed = placePrReview({
+      repo: pr.repo,
+      pr: pr.number,
+      headSha: pr.headSha ?? null,
+      isDraft: pr.draft,
+      states,
+      blocked: pr.blocked,
+      manual: pr.manual,
+      managed,
+      checks: pr.checks ?? "none",
+      verdict: pr.verdict,
+      approved: pr.column === "merge",
+      changesRequested: pr.changes,
+      engine: engine ? {
+        mergeQueue: engine.inbox?.mergeQueue ?? null,
+        runs: engine.runs ?? [],
+        queued: engine.queued ?? [],
+        noVerdict: engine.inbox?.noVerdict ?? [],
+        issues: pr.issues ?? [],
+      } : null,
+    });
+    const demoted = (pr.column === "review" && (placed.column === "revise" || placed.column === "working"))
+      || (pr.column === "merge" && placed.column !== "merge");
+    const column = demoted ? placed.column : pr.column;
+    const verifying = placed.verifying || undefined;
+    if (column === pr.column && !verifying && !placed.reason) return pr;
+    return { ...pr, column, ...(verifying ? { verifying } : {}), reason: placed.reason };
   });
 }
+export const reviewsWhileVerifying = reconcileReviews;
 
 export type ApprovalConfirm = {
   warning: boolean;

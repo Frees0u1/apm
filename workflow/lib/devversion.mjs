@@ -30,3 +30,29 @@ export function devVersion({ tag = null, packageVersion, count, hash }) {
 }
 
 export const SEMVER = /^\d+\.\d+\.\d+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
+
+// The release base of a version: "0.7.1" from "0.7.1", "0.7.1-ci.1336.g57bf59e" or "0.7.1-23.gabc1234".
+// Drift checks compare bases, not full versions: the engine (a git checkout, plain X.Y.Z) and the CLI (a CI
+// prerelease tarball, X.Y.Z-ci.NNN.gHASH) are legitimately different builds of one base, so no single stamp
+// could ever equal both full versions. Unparseable input passes through unchanged, so a non-semver stamp
+// still drifts against anything but itself.
+export function baseVersion(v) {
+  const m = /^(\d+\.\d+\.\d+)/.exec(v || "");
+  return m ? m[1] : v;
+}
+
+// The commit a CI or dev build was made from: "57bf59e" from "0.7.1-ci.1336.g57bf59e" or "0.7.1-23.g57bf59e"
+// (devVersion may omit the "g" for a hash with a leading digit); null for a release or any other version.
+export function buildCommit(v) {
+  const m = /-ci\.\d+\.g([0-9a-f]{7,40})$/.exec(v || "") || /-\d+\.g?([0-9a-f]{7,40})$/.exec(v || "");
+  return m ? m[1] : null;
+}
+
+// Whether a stamped version and a running build are the same build. Both with a known commit: the commits agree
+// (the global CLI is the authority, so a checkout engine at another commit is drift even at the same base). Either
+// without one (a release, or a build that cannot name its commit): the release bases agree.
+export function sameBuild(stamp, { version, commit = null }) {
+  const stamped = buildCommit(stamp);
+  if (stamped && commit) return commit.startsWith(stamped) || stamped.startsWith(commit);
+  return baseVersion(stamp) === baseVersion(version);
+}

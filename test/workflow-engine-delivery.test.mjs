@@ -89,13 +89,20 @@ async function verifierRun({ dir, wt, mem, engine }, run = "v1") {
 const openPr = (labels = ["PendingReview"], extra = {}) => ({ number: 30, title: "PR", isDraft: false, headRefName: "agent/issue-12", headRefOid: HEAD, labels: names(labels), comments: [], complete: true, headAt: "2026-12-06T09:00:00Z", ...extra });
 const ghPr = (labels = []) => ({ state: "OPEN", isDraft: false, headRefOid: HEAD, labels: names(labels) });
 
-test("contract: the prompt carries the schema, the run id and the outbox; the re-ask names the outbox", () => {
-  const c = reportContract({ role: "verifier", issue: 12, pr: 30 }, "r-42");
-  assert.match(c, /"run": "r-42"/);
-  assert.ok(c.includes(JSON.stringify(reportSchema())), "the full schema");
-  assert.match(c, /\.apm\/outbox\/r-42\/report\.md/);
-  assert.match(c, /Do not post your report on GitHub/);
-  assert.match(reask("r-42"), /\.apm\/outbox\/r-42\/report\.md/);
+test("contract: the prompt carries the schema and run id; implementers keep outbox while read-only verifiers omit it", () => {
+  const impl = reportContract({ role: "implementer", issue: 12, pr: null }, "r-41");
+  assert.match(impl, /"run": "r-41"/);
+  assert.ok(impl.includes(JSON.stringify(reportSchema())), "the full schema");
+  assert.match(impl, /\.apm\/outbox\/r-41\/report\.md/);
+  assert.match(impl, /Do not post your report on GitHub/);
+  assert.match(reask("r-41"), /\.apm\/outbox\/r-41\/report\.md/);
+  const ver = reportContract({ role: "verifier", issue: 12, pr: 30 }, "r-42");
+  assert.match(ver, /"run": "r-42"/);
+  assert.ok(ver.includes(JSON.stringify(reportSchema())), "the full schema");
+  assert.doesNotMatch(ver, /\.apm\/outbox\//);
+  assert.match(ver, /Do not write any report file/);
+  assert.doesNotMatch(reask("r-42", null, null, "verifier"), /\.apm\/outbox\//);
+  assert.match(reask("r-42", null, null, "verifier"), /Do not write any report file/);
 });
 
 test("collect: a report in the last message is taken first", async (t) => {
@@ -145,7 +152,7 @@ test("collect: an outbox report of another run or role does not count; re-asked 
   assert.equal(got.state, "no_report");
   assert.deepEqual(got.delivery.checked, ["last message", outboxReport(s.wt, r.run)]);
   assert.match(got.note, /last message: no ```apm-report block; outbox: the report names another run \(someone-else\)/);
-  const named = reask(r.run, null, "the report names another run (someone-else)");
+  const named = reask(r.run, null, "the report names another run (someone-else)", "verifier");
   assert.deepEqual(s.mem.sent.map((x) => x.text), [named, named]);
 });
 
@@ -162,7 +169,7 @@ test("collect: a report block that is there but invalid is named in the re-ask, 
   s.mem.finish(r.run, "no block");
   s.advance(130_000);
   await tick(s.engine);
-  assert.equal(s.mem.sent.at(-1).text, reask(r.run));
+  assert.equal(s.mem.sent.at(-1).text, reask(r.run, null, null, "verifier"));
 });
 
 test("collect: a run without a recorded worktree says so in the sources checked", async (t) => {
@@ -246,6 +253,31 @@ test("publisher: a re-run never posts twice; a failure is recorded and retried n
   assert.equal(got.state, "recorded");
   assert.equal(got.routed.next, "implementer");
   assert.equal(got.delivery.publishError, null);
+});
+
+test("publisher: privacy-guard refusal transitions run to failed without stalling engine tick", async (t) => {
+  const s = setup(t, { publisher: true, gh: fakeGh({ prs: { 30: ghPr() } }) });
+  s.engine.publisher = async () => {
+    throw new Error("GitHub publication refused: possible private information (home path). Remove it locally and retry.");
+  };
+  const r = await verifierRun(s);
+  s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD }));
+  s.advance(30_000);
+  // The refusal is bounced to the same session (up to PRIVACY_SANITIZE_MAX times); the run fails once that is spent.
+  for (let i = 0; i < 6; i++) {
+    const t = await tick(s.engine);
+    assert.equal(t.health.error, null);
+    if (runs.readRun(s.dir, r.run).state === "failed") break;
+    s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD }));
+    s.advance(30_000);
+  }
+  const got = runs.readRun(s.dir, r.run);
+  assert.equal(got.state, "failed");
+  assert.match(got.delivery.publishError, /GitHub publication refused/);
+  assert.ok(got.delivery.sanitizeAttempts >= 1, "bounced to the same session before failing");
+  s.advance(30_000);
+  const t2 = await tick(s.engine);
+  assert.equal(t2.health.error, null);
 });
 
 test("publisher: a lenient block (no v, no next) is posted complete, parses strictly and gets Verdict:Pass", async (t) => {
@@ -473,27 +505,25 @@ test("PendingReview rule: what counts as covered", (t) => {
   assert.deepEqual(pendingReviewJobs(e, snap([openPr(undefined, { complete: false })]), []), []);
 });
 
-test("publisher: an implementer's needs-user or failed moves its open issue to Blocked; Blocked, closed and other roles are left alone (live acceptance)", async () => {
-  const issues = { 171: { state: "open", labels: names(["PendingPick", "Size:S"]) }, 172: { state: "open", labels: names(["Blocked"]) }, 173: { state: "closed", labels: [] } };
+test("publisher: an implementer's or planner's needs-user or failed keeps the issue's phase label and posts no Blocked marker (#771 AC-1)", async () => {
+  const issues = { 171: { state: "open", labels: names(["PendingPick", "Size:S"]) }, 172: { state: "open", labels: names(["Working"]) }, 173: { state: "closed", labels: [] } };
   const gh = fakeGh();
   const moved = [];
   gh.json = (...a) => (a[0] === "api" ? issues[Number(/issues\/(\d+)/.exec(a[1])[1])] ?? null : null);
   gh.setState = (n, states, to) => moved.push([n, to, states.includes("PendingPick")]);
   const pub = makePublisher({ config, gh });
   const run = (issue, status, role = "implementer") => ({ run: `r${issue}${status}`, role, ref: { issue, pr: null }, result: { v: 1, role, issue, pr: null, status, next: status === "failed" ? "retry" : "maintainer", summary: "s", needs: status === "needs-user" ? "apm-flow doctor failed; run the apm-setup skill" : null }, delivery: { text: "" } });
-  const blocked = await pub(run(171, "needs-user"));
-  assert.equal(blocked.state, "Blocked");
-  assert.equal(blocked.blockedComment, "posted", "the engine marks the Blocked period it opened");
-  assert.deepEqual(moved, [[171, "Blocked", true]]);
-  const marker = gh.issueItems(171).find((i) => i.body.includes("apm:engine-blocked"));
-  assert.ok(marker, "an engine-marker comment is posted on the issue");
-  assert.match(marker.body, /^<!-- apm:blocked -->\n<!-- apm:engine-blocked -->\n/);
-  assert.match(marker.body, /\*\*Reason\*\*\n\ns\n/);
-  assert.match(marker.body, /apm-flow doctor failed; run the apm-setup skill/);
-  await pub(run(172, "needs-user"));
+  const res = await pub(run(171, "needs-user"));
+  assert.equal(res.comment, "posted");
+  assert.equal(res.state, undefined);
+  assert.equal(res.blockedComment, undefined);
+  assert.equal(res.engineBlocked, undefined);
+  assert.equal(gh.issueItems(171).some((i) => i.body.includes("apm:blocked") || i.body.includes("apm:engine-blocked")), false);
+  await pub(run(172, "failed"));
+  await pub(run(171, "needs-user", "planner"));
   await pub(run(173, "failed"));
   await pub({ ...run(171, "needs-user", "verifier"), run: "v171" });
-  assert.equal(moved.length, 1, "already Blocked, closed, or a verifier: no move");
+  assert.deepEqual(moved, [], "needs-user and failed never move an issue to Blocked");
 });
 
 test("pending review: a verifier starts only on a green head whose implementer handed over; red CI stops a live one (section 3)", async (t) => {
@@ -875,4 +905,56 @@ test("pendingReviewJobs and heldRun: unverifiable heads, v3 stall route, and run
     assert.equal(slot.head, NEW);
     assert.equal(slot.attempts, 1);
   }
+});
+
+test("reconcile: verifier failed report on a moved PR head refreshes snapshot and reschedules at most once, stalling on persistent mismatch", async (t) => {
+  const newHead = "b".repeat(40);
+  let refreshed = 0;
+  const s = setup(t, { prs: [openPr(["PendingReview"], { headRefOid: newHead })] });
+  s.engine.github = {
+    refresh: () => {
+      refreshed += 1;
+      return { ...s.snapshot, at: new Date(s.engine.now()).toISOString() };
+    },
+  };
+  const r1 = await verifierRun(s, "v-moved-1");
+  runs.updateRun(s.dir, r1.run, { targetHead: HEAD }, s.engine.now());
+  s.mem.finish(r1.run, report({ role: "verifier", issue: 12, pr: 30, status: "failed", next: "retry", summary: "head mismatch", head: HEAD }));
+  s.advance(30_000);
+  const t1 = await tick(s.engine);
+  assert.ok(refreshed >= 2, "snapshot refreshed on moved-head verifier failure");
+  assert.equal(runs.readRun(s.dir, r1.run).routed?.next, "reconcile");
+  const rescheduled = t1.started.map((x) => runs.readRun(s.dir, x.run)).find((x) => x?.role === "verifier");
+  assert.ok(rescheduled, "reschedules one verifier run for the new head");
+  // If the rescheduled run also fails with a mismatch on the same live head, stall instead of looping.
+  runs.updateRun(s.dir, rescheduled.run, { targetHead: HEAD }, s.engine.now());
+  s.mem.finish(rescheduled.run, report({ role: "verifier", issue: 12, pr: 30, status: "failed", next: "retry", summary: "head mismatch again", head: HEAD }));
+  s.advance(30_000);
+  const t2 = await tick(s.engine);
+  assert.equal(runs.readRun(s.dir, rescheduled.run).routed?.next, "stall");
+  assert.equal(t2.started.map((x) => runs.readRun(s.dir, x.run)).filter((x) => x?.role === "verifier").length, 0, "no second reschedule on persistent mismatch");
+});
+
+test("reconcile: verifier failed report reconciles against live PR head even when cached snapshot still lags", async (t) => {
+  const newHead = "c".repeat(40);
+  let refreshed = 0;
+  // Cached snapshot still shows HEAD (A), while live GitHub has moved to newHead (B).
+  const s = setup(t, { prs: [openPr(["PendingReview"], { headRefOid: HEAD })] });
+  s.engine.gh = fakeGh({ prs: { 30: { state: "OPEN", isDraft: false, headRefOid: newHead, labels: names(["PendingReview"]) } } });
+  s.engine.github = {
+    refresh: () => {
+      refreshed += 1;
+      const prs = [openPr(["PendingReview"], { headRefOid: refreshed > 1 ? newHead : HEAD })];
+      return { ...s.snapshot, prs, at: new Date(s.engine.now()).toISOString() };
+    },
+  };
+  const r1 = await verifierRun(s, "v-live-lag-1");
+  runs.updateRun(s.dir, r1.run, { targetHead: HEAD }, s.engine.now());
+  s.mem.finish(r1.run, report({ role: "verifier", issue: 12, pr: 30, status: "failed", next: "retry", summary: "head mismatch", head: HEAD }));
+  s.advance(30_000);
+  const t1 = await tick(s.engine);
+  assert.ok(refreshed >= 1, "snapshot refreshed when live PR head moved ahead of cached snapshot");
+  assert.equal(runs.readRun(s.dir, r1.run).routed?.next, "reconcile");
+  const rescheduled = t1.started.map((x) => runs.readRun(s.dir, x.run)).find((x) => x?.role === "verifier");
+  assert.ok(rescheduled, "reschedules verifier for the moved live head");
 });

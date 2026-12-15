@@ -608,7 +608,7 @@ test("tick: a Working issue without a run takes no slot; it is adopted as a lost
   assert.equal(orphan.routed.next, "stall");
   const open = decisions.openDecisions(dir);
   assert.deepEqual(stalledDecisions(dir), [["stalled", "issue-88", "retry,hold,drop"]]);
-  assert.match(open[0].question, /#88 stalled: it is Working on GitHub, but no agent works on it/);
+  assert.match(open[0].question, /Work on #88 "Issue 88" stopped: it is Working on GitHub, but no agent works on it/);
   assert.match(runs.readRun(dir, orphan.run).note, new RegExp(`^stalled: decision ${open[0].id}$`), "the run note only points at the decision");
   // Adopted once: later ticks add no run and no decision.
   advance(30_000);
@@ -1398,7 +1398,7 @@ test("a lost verifier stalls at once with what it left behind; the overseer may 
   assert.equal(runs.readRun(dir, v1).routed.next, "stall");
   assert.deepEqual(stalledDecisions(dir), [["stalled", "pr-55", "retry,hold,drop"]]);
   const [d] = decisions.openDecisions(dir);
-  assert.match(d.question, /^PR #55 stalled: the verifier run .* \(attempt 1\) was lost .*; it ran \d+ s/);
+  assert.match(d.question, /^The verifier checking PR #55 "PR 55" stopped: the verifier run \(attempt 1\) was lost .*; it ran \d+ s/);
   assert.throws(() => decisions.decide(dir, d.id, "retry", { by: "overseer:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
   setMode(dir, "autopilot");
   decisions.decide(dir, d.id, "hold", { by: "supervisor:1", fromAgent: true });
@@ -2480,7 +2480,7 @@ test("an implementer's needs-user opens one maintainer-only ask with its options
   mem.finish(first, askReport(first, { options: OPTS, recommend: "B" }), new Date(engine.now()).toISOString());
   await tick(engine);
   const [d] = decisions.openDecisions(dir);
-  assert.deepEqual([d.kind, d.target, d.maintainerOnly, d.question, d.options.map((o) => [o.id, o.effect])], ["ask", "issue-12", true, "Keep the field?", [["A", "the field stays"], ["B", "the field goes"]]]);
+  assert.deepEqual([d.kind, d.target, d.maintainerOnly, d.question, d.options.map((o) => [o.id, o.effect])], ["ask", "issue-12", true, "Keep the field?", [["A", "the field stays"], ["B", "the field goes"], ["block", "the issue is parked in Blocked and its runs stop until you resume it"]]]);
   assert.equal(d.recommendation.option, "B");
   await tick(engine);
   assert.equal(decisions.openDecisions(dir).length, 1, "a second route of the run opens no second card");
@@ -2489,7 +2489,7 @@ test("an implementer's needs-user opens one maintainer-only ask with its options
 test("a planner's needs-user opens an ask on the issue; a verifier's opens one on its PR with the report's options (#571 AC-1)", async (t) => {
   const { dir, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
   const planner = await ask(engine, "planner", "p1");
-  assert.deepEqual([planner.kind, planner.target, planner.context.role, planner.options.length], ["ask", "issue-12", "planner", 2]);
+  assert.deepEqual([planner.kind, planner.target, planner.context.role, planner.options.length], ["ask", "issue-12", "planner", 3]);
   const { openAsk } = await import("../workflow/lib/engine/asks.mjs");
   const v = openAsk(engine, { run: "v1", ref: { issue: 12, pr: 55 }, delivery: {} }, { role: "verifier", status: "needs-user", needs: "Is it intended?", options: OPTS, recommend: "A", pr: 55, head: "a".repeat(40) }, engine.now());
   assert.deepEqual([v.kind, v.target, v.maintainerOnly, v.options.map((o) => o.id), decisions.readDecision(dir, v.id).recommendation.option, v.context.head], ["ask", "pr-55", true, ["A", "B"], "A", "a".repeat(40)]);
@@ -2582,7 +2582,7 @@ test("a needs-user report without options offers Reply (needs a note) and Give u
   mem.finish(first, askReport(first), new Date(engine.now()).toISOString());
   await tick(engine);
   const [d] = decisions.openDecisions(dir);
-  assert.deepEqual(d.options.map((o) => [o.id, Boolean(o.needsNote)]), [["reply", true], ["drop", false]]);
+  assert.deepEqual(d.options.map((o) => [o.id, Boolean(o.needsNote)]), [["reply", true], ["block", false], ["drop", false]]);
   assert.throws(() => decisions.decide(dir, d.id, "reply", { by: "alice" }), (e) => e.code === "NOTE_REQUIRED");
   assert.throws(() => decisions.decide(dir, d.id, "reply", { by: "overseer:1", fromAgent: true, note: "x" }), (e) => e.code === "MAINTAINER_ONLY");
   decisions.recommend(dir, d.id, "reply", { why: "needs data", by: "overseer:1" });
@@ -2595,6 +2595,44 @@ test("a needs-user report without options offers Reply (needs a note) and Give u
   assert.equal(reopened.answer, null);
   assert.equal(reopened.voided.reason, "rejected-unauthorized");
   assert.equal(reopened.rejections.length, 1);
+});
+
+test("answering block on an issue ask card posts the decision, queues work pause, and does not wake or re-plan on the same tick (#771 AC-2, AC-3)", async (t) => {
+  const { readWorks } = await import("../workflow/lib/engine/work.mjs");
+  const { answeredAt, planJobs } = await import("../workflow/lib/engine/planning.mjs");
+  const { dir, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const gh = askGh({ blockedNotes: [], labels: ["PendingPick"] });
+  engine.mergeGh = gh;
+  const d = await ask(engine, "planner", "p1", {}, {});
+  decisions.decide(dir, d.id, "block", { by: "alice", note: "wait for Q2" });
+  const res = await tick(engine);
+  assert.equal(decisions.readDecision(dir, d.id).status, "applied");
+  assert.equal(gh.wrote.comments.length, 1);
+  assert.match(String(gh.wrote.comments[0][1] ?? gh.wrote.comments[0].body ?? gh.wrote.comments[0]), /<!-- apm:decision -->/);
+  assert.deepEqual(readWorks(dir).map((w) => [w.action, w.issue, w.reason]), [["pause", 12, "wait for Q2"]]);
+  assert.equal(askEvents(dir, d.id), 0, "block does not wake the worker");
+  assert.equal(answeredAt(engine, 12), -Infinity, "block does not count as an answer that triggers re-planning");
+  assert.deepEqual(planJobs(engine, { issues: [issue(12, ["PendingPick"])], prs: [] }), [], "pending pause prevents same-tick re-planning");
+  assert.equal(res.started.length, 0, "same tick starts no worker");
+});
+
+test("non-Blocked PendingPick issue with open ask or waiting binding is not re-picked or woken; GitHub reply dismisses and re-plans (#771 AC-3)", async (t) => {
+  const { planState } = await import("../workflow/lib/plan.mjs");
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, askReport(first, { options: OPTS }), new Date(engine.now()).toISOString());
+  await tick(engine);
+  assert.equal(decisions.openDecisions(dir).length, 1);
+  // Issue stays PendingPick with a newer updated_at (e.g. from publishing the report): next tick must not re-pick or post ready:.
+  const later = new Date(engine.now() + 60_000).toISOString();
+  engine.github = { refresh: async () => ({ at: later, issues: [{ ...issue(12, ["PendingPick"]), updated_at: later }], prs: [] }) };
+  const second = await tick(engine);
+  assert.equal(second.started.length, 0);
+  assert.equal(readEvents(dir).filter((e) => e.kind === "implementer.event" && String(e.key).startsWith("ready:")).length, 0);
+  // planState advances `since` on a maintainer comment even when no plan exists yet.
+  const st = planState({ number: 99, created_at: "2026-12-06T09:00:00Z", items: [{ login: "alice", bot: false, at: "2026-12-06T10:05:00Z", body: "use approach A" }] }, engine.config);
+  assert.equal(st.state, "missing");
+  assert.equal(st.since, "2026-12-06T10:05:00Z");
 });
 
 test("an answer posts once, wakes the worker once and restores the engine's Blocked to the prior state (AC-2)", async (t) => {
