@@ -154,7 +154,7 @@ export async function reconcile(engine, runs, snap = null) {
       const to = stateFromAgent(agent);
       if (!to || to === r.state) continue;
       const note = to === "lost" ? "backend gone, no end event" : to === "ended" && agent?.status === "error" ? "agent ended in error" : null;
-      const patch = note ? { note } : {};
+      const patch = { ...(note ? { note } : {}), ...(to === "waiting" && (agent?.pendingPermissions ?? 0) > 0 ? { waitReason: "permission" } : {}) };
       if (to === "ended") {
         const staleFailure = agent?.lastFailure?.turnId && r.delivery?.previousTurn && agent.lastFailure.turnId === r.delivery.previousTurn;
         const captureFailure = !staleFailure && (agent?.status === "error" || Boolean(agent?.lastFailure));

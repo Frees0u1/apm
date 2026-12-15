@@ -101,7 +101,9 @@ export function onPermission(engine, target, request, ctx = {}) {
   const d = decideFor(engine, r, request, ctx);
   engineState(engine).events.append({ kind: "permission", run: r.run, role: r.role, provider: r.provider ?? null, request: request.id ?? null, decision: d.decision, rule: d.rule, subject: d.subject }, now);
   if (d.decision === "pending") {
-    if (r.state === "running") transition(engineState(engine), r.run, "waiting", { note: `permission: ${d.subject}` }, now);
+    if (r.state === "running" || (r.state === "waiting" && r.waitReason !== "permission")) {
+      transition(engineState(engine), r.run, "waiting", { note: `permission: ${d.subject}`, waitReason: "permission" }, now);
+    }
     enqueue(engineState(engine), { key: permissionKey(r.run, request.id), kind: "permission", text: `${label(r)} asks to run \`${d.subject}\` (${d.rule}); approve once or always`, ref: r.ref }, now);
   }
   return d;
