@@ -88,6 +88,8 @@ You report the findings per round. You report the fixes per round. You report ea
 - Inside apm-work-issue, you add these details to that skill report. That report carries the block. That report goes to the destination the Hand-back section states. You never post that report.
 - Stand-alone: You use role `implementer`. After a push, you use status `awaiting-approval`. The next step is `verify`. On a stop condition, you use status `needs-user`. The next step is `maintainer`. You put the question in `needs`. The summary states the merge time when `apm-flow merge` merged the PR. Stand-alone, `apm-flow report template --role <role> --status <status> --issue <n>` prints a valid block for completion.
 
+Do not include local home paths (e.g. `/Users/...`, `/home/...`, `C:\Users\...`), tokens, or private machine details in your report or GitHub comments, or GitHub publication will be refused by the privacy guard.
+
 ```apm-report
 {"v":1,"role":"implementer","issue":null,"pr":130,"status":"awaiting-approval","next":"verify","needs":null,"summary":"three rounds done; merged by apm-flow merge after approval, cleaned up"}
 ```
