@@ -9,7 +9,7 @@ export const FENCE = "apm-report";
 export const REPORT_MARKER = marker("report");
 export const SUMMARY_MAX = 120;
 
-const MAINTAINER = (what) => ({ next: "maintainer", action: `A run signal: the supervisor passes \`needs\` to the maintainer verbatim (${what}); the worker left the issue in Blocked.` });
+const MAINTAINER = (what) => ({ next: "maintainer", action: `A run signal: the supervisor passes \`needs\` to the maintainer verbatim (${what}); the issue keeps its current phase label while the ask card is open.` });
 const RETRY = { next: "retry", action: "The target stalls with a `stalled` decision: the engine starts no new agent by itself, and a fresh run of the role is the maintainer's `retry`." };
 const READY = { next: "dispatch", action: "The child issues are ready work: the engine starts them as capacity allows." };
 

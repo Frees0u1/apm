@@ -132,14 +132,14 @@ The engine applies this table to each collected report once. It is generated fro
 | implementer | `awaiting-approval` | verify | The engine records the report's `head` as the issue's handover head (where the next incremental self-review starts; without one, the head the verifier then checks) and starts a verifier on the PR once the head's checks are green (none while they are red or running). |
 | implementer | `design-review` | maintainer | A run signal: the design draft PR waits for the maintainer. |
 | implementer | `split` | dispatch | The child issues are ready work: the engine starts them as capacity allows. The parent is a tracker: once it has no open PR, the engine archives its implementer session and removes the binding. |
-| implementer | `needs-user` | maintainer | A run signal: the supervisor passes `needs` to the maintainer verbatim (implementation question); the worker left the issue in Blocked. |
+| implementer | `needs-user` | maintainer | A run signal: the supervisor passes `needs` to the maintainer verbatim (implementation question); the issue keeps its current phase label while the ask card is open. |
 | implementer | `failed` | retry | The engine records a stall for the issue: its bound implementer session stays, no agent is created; the maintainer's next comment on the issue or its PR lifts the stall and goes to the same session. |
 | verifier | `pass` | maintainer | The publisher posts the report on the PR and sets `Verdict:Pass` for the head it checked; a run signal tells the maintainer the PR is ready for approval. Once the maintainer approves that head and its checks are green, the engine merges it (workflow/spec/merge.md). |
 | verifier | `fail` | implementer | The publisher posts the report on the PR and sets `Verdict:Fail`; the engine sends a revise turn about the checked head to the issue's bound implementer session, which fixes every blocking item and nit in that report. |
-| verifier | `needs-user` | maintainer | A run signal: the supervisor passes `needs` to the maintainer verbatim (the verdict needs a decision); the worker left the issue in Blocked. |
+| verifier | `needs-user` | maintainer | A run signal: the supervisor passes `needs` to the maintainer verbatim (the verdict needs a decision); the issue keeps its current phase label while the ask card is open. |
 | verifier | `failed` | retry | The target stalls with a `stalled` decision: the engine starts no new agent by itself, and a fresh run of the role is the maintainer's `retry`. |
 | planner | `planned` | dispatch | The publisher posts the plan on the issue (`<!-- apm:plan -->`) and sets its Size label; the plan gate then lets an implementer start on it. A plan of the largest size is a tracker: the publisher files the children its plan names in the parent's state, and its child issues are ready work, and no implementer starts on the parent. |
-| planner | `needs-user` | maintainer | A run signal: the supervisor passes `needs` to the maintainer verbatim (scope decision); the worker left the issue in Blocked. |
+| planner | `needs-user` | maintainer | A run signal: the supervisor passes `needs` to the maintainer verbatim (scope decision); the issue keeps its current phase label while the ask card is open. |
 | planner | `failed` | retry | The target stalls with a `stalled` decision: the engine starts no new agent by itself, and a fresh run of the role is the maintainer's `retry`. |
 | reviewer | `reviewed` | review | The engine records the findings; once every reviewer the plan asked for has reported on the PR's first head (or the maintainer approved the current head), it sends all findings in one review-fix turn to the issue's bound implementer, which addresses every one. Until then no verifier starts. |
 | reviewer | `failed` | review | The review is missing at once: a stall until the maintainer answers `retry` (another attempt on a provider not tried yet) or approves the current head, which skips it. |
@@ -149,7 +149,7 @@ The engine applies this table to each collected report once. It is generated fro
 | any | missing or invalid block, first time | resend | The engine re-asks the agent for its block (at most twice), naming the outbox file. |
 | any | missing or invalid block, second time | no_report | The run is `no_report`, with the sources checked. An implementer's issue stalls (the same session keeps it, never a new agent); another role is retried within the budget, else its target stalls with a `stalled` decision. |
 
-"The worker left the issue in Blocked": if an implementer or planner stopped before moving the issue, the publisher moves the open issue to `Blocked` ([engine.md](engine.md#delivery)).
+A `needs-user` report keeps the issue's current phase label while its `ask` decision card is open; `Blocked` is set only when the maintainer parks the issue ([states.md](states.md#1-issue-states), [engine.md](engine.md#decision-requests)).
 
 Quality doubts are omitted from the table intentionally: the verifier judges and routes its own report. A stall becomes a decision request for the supervisor or maintainer ([engine.md](engine.md#decision-requests)).
 
