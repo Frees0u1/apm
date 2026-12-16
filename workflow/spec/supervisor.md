@@ -108,6 +108,8 @@ The engine briefs one supervisor Paseo agent for each repository. It picks the a
 
 **Permissions.** The engine runs the supervisor agent and has no run record for it. The engine brokers its permission requests when it looks for the agent, under the `supervisor` policy ([permissions.md](permissions.md)). So `apm-flow decide` and `apm-flow rules add` need no approval. The broker queues a `permission` signal for each request it leaves pending. A maintainer's claiming session is the maintainer's chat and the broker does not handle it.
 
+**Panel.** The panel gives each decision `notifyOverseer`. It is `false` for a decision that the engine does not brief to the supervisor, such as the weekly-quota prompt. The board counts only the decisions with `notifyOverseer` not `false` as `openDecisions`. The engine state `overseer-missing` (the board shows "Supervisor missing") means that no supervisor agent is online while the mode is not `idle` and either at least one such decision is open or the mode is `autopilot` (`shared/panel.ts`).
+
 **Status.** `apm-flow supervisor say --now <text> --stuck <text> --needs <text>` records the supervisor status for the maintainer in `narrative.json`. All three parts are required. The board's APM panel shows it. The brief asks for one after each wake.
 
 ## 7. Relay

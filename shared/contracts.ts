@@ -316,8 +316,17 @@ export const issueSchema = z.object({
   chips: chipsSchema.default({ shown: [], more: [] }),
   // Maintainer-managed lifecycle (Manual mode label): the APM engine starts no automatic workers on it.
   manual: z.boolean().default(false),
+  // A Blocked task-breakdown parent (a planner's split): how many of its engine-filed children are closed. Null otherwise.
+  breakdown: z.object({ done: z.number().int().min(0), total: z.number().int().min(1) }).nullable().default(null),
 });
 export type Issue = z.infer<typeof issueSchema>;
+
+// The tracker checklist the engine writes into a split parent (`- [ ] #<n> <title> <!-- apm:child <key> -->`, ticked
+// when the child closes; workflow/lib/engine/publisher.mjs) as { done, total }; null when the body lists none.
+export function breakdownOf(body: string | null | undefined): Issue["breakdown"] {
+  const lines = [...String(body ?? "").matchAll(/^\s*[-*] \[([ xX])\] #\d+\b.*<!-- apm:child \S+ -->/gm)];
+  return lines.length ? { done: lines.filter((m) => m[1] !== " ").length, total: lines.length } : null;
+}
 
 // review: waits on me (a code review, or a design review on a draft); revise: the verifier failed its head, so it
 // waits on a revision; working: an agent or author is still on it; merge: approved at the head commit, not merged yet.

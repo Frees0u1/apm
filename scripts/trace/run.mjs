@@ -40,7 +40,7 @@ if (args.ref) {
   fs.mkdirSync(path.join(root, ".apm/tmp"), { recursive: true });
   const refDir = fs.mkdtempSync(path.join(root, ".apm/tmp/trace-ref-"));
   try {
-    const tar = execFileSync("git", ["archive", args.ref, "workflow", "shared", "package.json"], { cwd: root, maxBuffer: 1 << 28 });
+    const tar = execFileSync("git", ["archive", args.ref, "workflow", "shared", "server", "package.json"], { cwd: root, maxBuffer: 1 << 28 });
     execFileSync("tar", ["-x", "-C", refDir], { input: tar });
     fs.symlinkSync(path.join(root, "node_modules"), path.join(refDir, "node_modules"));
     let base = null;

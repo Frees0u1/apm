@@ -96,6 +96,7 @@ const out = {
       issue(43, "Retry a failed webhook delivery", "PendingPick"), issue(44, "Cards flicker when the list refreshes", "Working"),
       issue(45, "Review list shows stale approvals", "PendingReview"),
       issue(47, "Webhook retries during the release freeze", "Blocked"),
+      issue(48, "Rework the notification settings", "Blocked", { breakdown: { done: 1, total: 3 } }),
       issue(46, "Move opens the wrong sheet on phones", "Blocked", { blocker: { body: "Which sheet should open for a card that is already in Working?", author: "agent", createdAt: at, url: "" }, context: "On a phone the Move control opens…", unblockTo: "PendingPick" }),
     ],
     errors: [], states: DEFAULT_STATES, repoStates: { [REPO]: DEFAULT_STATES }, blocked: "Blocked", blockedLabels: ["Blocked"], overseers: [],

@@ -8,6 +8,7 @@ import { VERSION } from "../skills.mjs";
 import { allParticipatingTargets, parseTarget, roleProviders } from "../providers.mjs";
 import { approveReplacement, moveImplementer, readBinding } from "./implementers.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
+import { relinkReviewer } from "./reviews.mjs";
 import { ACTIVE_STATES, hasHandle, listRuns, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
 import { filesState } from "./state/index.mjs";
 import { appendEvent } from "./store.mjs";
@@ -168,6 +169,8 @@ export function retryRun(dir, run, { by, now = Date.now() }) {
   if (!RETRYABLE.includes(r.state)) throw Object.assign(new Error(`run ${run} is ${r.state}; only a ${RETRYABLE.join(", ")} run can be retried`), { code: "NOT_RETRYABLE" });
   const handoffFrom = r.backend?.agentId ? { kind: r.backend.kind, agentId: r.backend.agentId, run: r.run } : null;
   const job = { role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: r.run, continuation: true, ...(handoffFrom ? { handoffFrom } : {}) };
+  // A planned reviewer keeps its scope and slot: findings of the new run reach the implementer.
+  if (r.role === "reviewer") Object.assign(job, relinkReviewer(stateOf(dir), r, now) ?? (r.review ? { review: r.review } : {}));
   enqueueJobs(dir, [job], now);
   // Routed, so the engine's own retry budget does not queue it a second time.
   if (!r.routed) updateRun(stateOf(dir), run, { routed: { at: new Date(now).toISOString(), next: "retry", by } }, now);
@@ -208,8 +211,13 @@ export async function handOffRun(engine, run, { to = null, by, backend = null })
   if (r.role === "implementer" && issue && readBinding(st, issue)?.turn?.run === r.run) {
     moveImplementer({ ...engine, state: st }, issue, pick.target, { by, why: `handed off by ${by}`, pr: r.ref?.pr ?? null }, now);
   } else {
+    // A planned reviewer keeps its scope and slot: findings of the new run reach the implementer. Relinked before the
+    // run is cancelled, so a run its slot has moved past is refused with nothing done.
+    const link = r.role === "reviewer" ? relinkReviewer(st, r, now) : null;
     await cancelRun(engine, run, { by, backend, note: `handed off to ${pick.target} by ${by}` });
-    enqueueJobs(engine.dir, [{ role: r.role, issue, pr: r.ref?.pr ?? null, phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: r.run, provider: pick.target, pinned: true }], now);
+    const job = { role: r.role, issue, pr: r.ref?.pr ?? null, phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: r.run, provider: pick.target, pinned: true };
+    if (r.role === "reviewer") Object.assign(job, link ?? (r.review ? { review: r.review } : {}));
+    enqueueJobs(engine.dir, [job], now);
   }
   engineState(engine).events.append({ kind: "run.handoff", run, by, to: pick.target }, now);
   return { run, to: pick.target, available: pick.available };
