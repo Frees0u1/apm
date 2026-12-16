@@ -14,7 +14,7 @@ The APM engine runs the delivery loop without an LLM. Install Paseo with the APM
 
 Nothing has to be scheduled and no session has to stay open. See [Engine core](#engine-core) for internal mechanics.
 
-When work stalls or needs judgment, the **supervisor** replaces the legacy `overseer` as the repository's standby advisor and unattended operator. See [Supervisor](supervisor.md) for live modes (`idle`, `copilot`, `autopilot`), configuration, and `apm-flow supervisor` commands.
+When work stalls or needs judgment, the **supervisor** acts as the repository's standby advisor and unattended operator. See [Supervisor](supervisor.md) for live modes (`idle`, `copilot`, `autopilot`), configuration, and `apm-flow supervisor` commands.
 
 ## Runtime controls
 

@@ -1,6 +1,6 @@
 # Supervisor
 
-The **supervisor** replaces the legacy `overseer` as your repository's standby advisor and unattended operator. The APM engine still runs the delivery loop (starting, tracking, and routing every worker). See [Running the agents](overseer.md) for engine core, runtime controls, quota, backlog pick, and stats.
+The **supervisor** is your repository's standby advisor and unattended operator. The APM engine runs the delivery loop (starting, tracking, and routing every worker). See [Running the agents](running-agents.md) for engine core, runtime controls, quota, backlog pick, and stats.
 
 ## Modes
 

@@ -1,7 +1,7 @@
 // The read-only `apm-flow engine` and `decide` views. Each returns { out } to print and throws an Error (exit 1;
-// `usage: true` exits 2) when there is nothing to show, so the CLI only prints. The overseer works from these
+// `usage: true` exits 2) when there is nothing to show, so the CLI only prints. The supervisor works from these
 // instead of reading the state directory by hand.
-import { readOverseer } from "../overseer.mjs";
+import { readOverseer } from "../supervisor-session.mjs";
 import { attentionRuns, formatAsks, formatDecision, formatEngineStatus, formatRun, normalizeQueued } from "./cli.mjs";
 import * as decisions from "./decisions.mjs";
 import { isPinned, newestFirst, pendingPermissions, slimRun } from "./panel.mjs";

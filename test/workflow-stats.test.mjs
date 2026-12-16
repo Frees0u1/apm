@@ -48,7 +48,7 @@ test("stats: one Claude message counts once, and a call-back to land starts a la
     toolResult("2026-12-04T10:00:20Z"),
     assistant("2026-12-04T10:00:30Z", "m2", "claude-sonnet-5-5"),
     assistant("2026-12-04T10:00:31Z", "m3", "<synthetic>"),
-    // Idle for three hours, then the overseer calls it back.
+    // Idle for three hours, then the supervisor calls it back.
     user("2026-12-04T13:00:00Z", "The coordinator sent a message while you were working:\nalice approved PR #14 (issue #6). Run apm-work-issue, phase land.", { isMeta: true }),
     user("2026-12-04T13:00:00Z", "<system-reminder>Your final report is delivered through SubagentHandback</system-reminder>", { isMeta: true }),
     assistant("2026-12-04T13:01:00Z", "m4"),
@@ -209,7 +209,7 @@ test("permissionStats: counts per day and role, re-decisions once, unattended as
 
 test("permissionStats: a run is manual when any of its requests is; overseer events count per agent", () => {
   const t = permStats(permEvents).total;
-  // r1 (pending), r2 (unattended), r3 (unattended), overseer a1 (pending), overseer a2 (rule)
+  // r1 (pending), r2 (unattended), r3 (unattended), supervisor a1 (pending), supervisor a2 (rule)
   assert.deepEqual([t.runs, t.manualRuns, t.runRate], [5, 4, 0.8]);
 });
 

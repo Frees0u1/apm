@@ -1806,7 +1806,7 @@ type BoardQuery = { isLoading: boolean; error: unknown; data: { errors: RepoErro
 
 const GAP = 16;
 
-// Repository lanes (docs/design.md section 7): columns across, one lane per repository down, each with its overseer.
+// Repository lanes (docs/design.md section 7): columns across, one lane per repository down, each with its supervisor.
 // Wide: one board that scrolls both ways; the column headers stick to the top and each lane header to the left edge.
 // Compact: one column at a time (pill switcher), split into a section per repository.
 function Board<T extends { repo: string; number: number }>(p: {

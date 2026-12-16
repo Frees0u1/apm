@@ -10,8 +10,8 @@ import { kitDefaults } from "../shared/config-schema.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { createRun, newRun, readRun, transition, updateRun } from "../workflow/lib/engine/runs.mjs";
 import { alwaysAllow, answerPermission, brokerRequests } from "../workflow/lib/engine/permissions.mjs";
-import { answerOverseerPermission, brokerOverseer } from "../workflow/lib/engine/overseer.mjs";
-import { editOverseer, readOverseer } from "../workflow/lib/overseer.mjs";
+import { answerOverseerPermission, brokerOverseer } from "../workflow/lib/engine/supervisor-agent.mjs";
+import { editOverseer, readOverseer } from "../workflow/lib/supervisor-session.mjs";
 import { pendingPermissions } from "../workflow/lib/engine/panel.mjs";
 import { formatAsks } from "../workflow/lib/engine/cli.mjs";
 import { allSignals } from "../workflow/lib/engine/signals.mjs";
@@ -312,7 +312,7 @@ test("overseer: brokerOverseer merges against live cur.permissions so concurrent
     },
   }), T0);
 
-  // While brokerOverseer awaits respondToPermission for autoReq, answerOverseerPermission settles req-race-q.
+  // While brokerSupervisor awaits respondToPermission for autoReq, answerSupervisorPermission settles req-race-q.
   const racingBackend = {
     ...backend,
     async respondToPermission(h, id, response) {

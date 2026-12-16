@@ -104,7 +104,7 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
   return { prs, blocked, ready, waiting, open, unanswered };
 }
 
-// The overseer's summary: what needs whom. queue: the merge queue record (engine/merge-queue.mjs); with it, a PR is under
+// The supervisor's summary: what needs whom. queue: the merge queue record (engine/merge-queue.mjs); with it, a PR is under
 // "Your review" only when its entry waits on the maintainer (approval, or an answer), not on the verifier, CI or the
 // implementer. A PR without a usable entry (none, another head, unknown) is judged by awaitsMaintainer.
 // decisions: the open decision cards (engine/decisions.mjs). An issue that waits on one is listed under it, not as a

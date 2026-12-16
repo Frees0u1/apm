@@ -20,7 +20,7 @@ import { avatar } from "./tokens";
 type AgentsCtx = { snapshots: Map<string, PaseoAgentInfo>; overseers: Map<string, string>; openAgent?: (agentId: string) => void };
 const AgentsContext = createContext<AgentsCtx | null>(null);
 
-// The Paseo snapshots the cards need: agents labelled for APM, plus the ids the ledgers and overseers name. The SDK's
+// The Paseo snapshots the cards need: agents labelled for APM, plus the ids the ledgers and supervisors name. The SDK's
 // public hooks return refs; groupBy carries each snapshot's fields in its group key, so one subscription serves
 // every card and re-renders when a status changes.
 function useSnapshots(wanted: Set<string>): Map<string, PaseoAgentInfo> {

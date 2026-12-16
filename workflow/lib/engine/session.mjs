@@ -1,14 +1,14 @@
-// What `apm-flow overseer start` prints after the claim: everything an overseer session needs on one
+// What `apm-flow supervisor start` prints after the claim: everything an supervisor session needs on one
 // screen, from files the engine keeps (no GitHub scan when the snapshot covers it), so it returns in seconds.
-// `overseer checkpoint` closes a turn: it fails while a decision request is unanswered.
+// `supervisor checkpoint` closes a turn: it fails while a decision request is unanswered.
 import { stateOf } from "./state/index.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { describeEntry } from "../config/runtime.mjs";
-import { describe as describeClaim, readOverseer } from "../overseer.mjs";
+import { describe as describeClaim, readOverseer } from "../supervisor-session.mjs";
 import { formatSummary, scan, summarize } from "../status.mjs";
 import { attentionRuns, formatEngineStatus, formatRun } from "./cli.mjs";
 import { describeDecision, openDecisions } from "./decisions.mjs";
-import { activeRules } from "./overseer.mjs";
+import { activeRules } from "./supervisor-agent.mjs";
 import { readMergeQueue } from "./merge-queue.mjs";
 import { formatQuota, readUsage } from "./quota.mjs";
 import { ACTIVE_STATES, listRuns } from "./runs.mjs";
@@ -21,7 +21,7 @@ import { listWaits } from "./waits.mjs";
 
 const section = (title, lines, empty) => (lines.length ? `${title}\n${lines.map((l) => `  ${l}`).join("\n")}` : `${title}  ${empty}`);
 
-// opts: { config (effective; config.v2 names the profile), dir, store, claim (claimOverseer's result), gh, preflight
+// opts: { config (effective; config.v2 names the profile), dir, store, claim (claimSupervisor's result), gh, preflight
 // ({ results } or null), now }.
 export function overseerStart({ config, dir, state = filesState(dir), store, claim, gh = null, preflight = null, now = Date.now() }) {
   const out = [];
@@ -70,7 +70,7 @@ function providerPauses(store) {
   return out;
 }
 
-// `apm-flow overseer checkpoint`: { ok, out }. Not ok while a decision request is open.
+// `apm-flow supervisor checkpoint`: { ok, out }. Not ok while a decision request is open.
 export function checkpoint(dir) {
   const open = openDecisions(stateOf(dir));
   if (!open.length) return { ok: true, out: "checkpoint: no open decision; the engine runs the rest" };

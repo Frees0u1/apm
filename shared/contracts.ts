@@ -225,7 +225,7 @@ export const startWork = defineRpc({ name: "apm.work.start", input: repoIn.exten
 export const workPause = defineRpc({ name: "apm.work.pause", input: repoIn.extend({ issue: z.number().int().positive(), reason: z.string().optional() }), output: ok });
 export const workResume = defineRpc({ name: "apm.work.resume", input: repoIn.extend({ issue: z.number().int().positive() }), output: ok });
 export const workClose = defineRpc({ name: "apm.work.close", input: repoIn.extend({ issue: z.number().int().positive(), reason: z.string().trim().min(1) }), output: ok });
-// "Start overseer": ticks the engine, which creates the overseer agent while a decision is open.
+// "Start supervisor": ticks the engine, which creates the supervisor agent while a decision is open.
 export const overseerStart = defineRpc({ name: "apm.overseer.start", input: repoIn, output: ok });
 // The supervisor's mode switch (idle, copilot, autopilot): written to the runtime state, in force at once.
 export const supervisorMode = defineRpc({ name: "apm.supervisor.mode", input: repoIn.extend({ mode: z.enum(["idle", "copilot", "autopilot"]) }), output: ok });
@@ -416,7 +416,7 @@ export const boardIssues = defineRpc({
     repoStates: z.record(z.string(), z.array(z.string())), blocked: z.string().nullable(),
     // Every repository's blocked label, for the column colors when repositories name it differently.
     blockedLabels: z.array(z.string()),
-    // Per repository, the engine's overseer agent (overseer.json agent, 2.6.1), where a gone agent's avatar leads.
+    // Per repository, the engine's supervisor agent (supervisor-session.json agent, 2.6.1), where a gone agent's avatar leads.
     overseers: z.array(z.object({ repo: z.string(), agentId: z.string() })).default([]),
   }),
 });
@@ -438,7 +438,7 @@ export const toggleManual = defineRpc({
   input: z.object({ ...ref, kind: z.enum(["issue", "pr"]), manual: z.boolean() }),
   output: z.object({ manual: z.boolean() }),
 });
-// overseers: per repository, the engine's overseer agent (overseer.json agent, 2.6.1), where a gone agent's avatar leads.
+// supervisors: per repository, the engine's supervisor agent (supervisor-session.json agent, 2.6.1), where a gone agent's avatar leads.
 export const boardPrs = defineRpc({
   name: "apm.prs",
   input: z.object({}),

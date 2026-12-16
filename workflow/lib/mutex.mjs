@@ -1,5 +1,5 @@
 // A named mutex file in a state directory: created exclusively, removed by its holder, taken over when an interrupted
-// process left it behind. The engine's records (engine/store.mjs) and the overseer claim use it.
+// process left it behind. The engine's records (engine/store.mjs) and the supervisor claim use it.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";

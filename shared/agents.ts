@@ -134,7 +134,7 @@ export type PaseoAgentInfo = {
   createdAt: string; labels: Record<string, string>;
 };
 export type AgentStatus = "running" | "idle" | "attention";
-// open: "self" opens its own conversation, "overseer" the overseer's, null nothing.
+// open: "self" opens its own conversation, "supervisor" the supervisor's, null nothing.
 export type CardAgent = {
   id: string; name: string; role: AgentRole; provider: AgentProvider; model: string | null; status: AgentStatus; since: string | null;
   open: "self" | "overseer" | null;
@@ -152,7 +152,7 @@ const rank = (a: { status: AgentStatus; role: AgentRole }) => statusRank(a) * 10
 // agents the engine labelled apm.repo=<owner/name>, apm.issue=<n> (or apm.pr=<n>) and apm.role=<role>
 // (workflow/lib/engine/backend.mjs runLabels) join for the PR and any linked issues. Dedupe by id only (keeping past agents of the same role), and order: needs input, then running, then idle,
 // by lifecycle and newest first, so when a row truncates the active agents stay visible.
-// overseer: the engine's overseer agent (overseer.json agent); a ledger agent without a snapshot opens it while its
+// supervisor: the engine's supervisor agent (supervisor-session.json agent); a ledger agent without a snapshot opens it while its
 // snapshot resolves.
 export function cardAgents(p: {
   repo: string; number: number; numbers?: number[];
@@ -200,7 +200,7 @@ export const agentWho = (a: Pick<CardAgent, "name" | "provider" | "role">, ref: 
   `${a.name}, ${a.provider === "other" ? "" : `${a.provider} `}${a.role} for ${ref}`;
 export function agentLabel(a: CardAgent, ref: string, pressable: boolean): string {
   const state = a.status === "idle" ? "" : `, ${STATE_WORD[a.status]}`;
-  // An agent without a conversation opens the overseer's, and the label says so.
+  // An agent without a conversation opens the supervisor's, and the label says so.
   if (pressable) return a.open === "overseer" ? `Open the supervisor's conversation for ${agentWho(a, ref)}${state}` : `Open ${agentWho(a, ref)}${state}`;
   return `${agentWho(a, ref)}${state}${a.open ? "" : ", no Paseo conversation"}`;
 }
@@ -208,7 +208,7 @@ export const rowLabel = (list: CardAgent[], ref: string) =>
   `Agents on ${ref}: ${list.map((a) => `${a.name} ${a.role} ${STATE_WORD[a.status]}`).join(", ")}. Open`;
 
 // The profile sheet's wording for the conversation button: what it opens, or why there is nothing to open.
-// An agent that has no Paseo snapshot (archived, deleted, or only in the run registry) leads to the engine's overseer agent, or to nothing.
+// An agent that has no Paseo snapshot (archived, deleted, or only in the run registry) leads to the engine's supervisor agent, or to nothing.
 export type ProfileAction = { kind: "open"; label: string; note: string | null } | { kind: "none"; note: string };
 export function profileAction(a: Pick<CardAgent, "open">, pressable: boolean): ProfileAction {
   if (a.open && pressable) {

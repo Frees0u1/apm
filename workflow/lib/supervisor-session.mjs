@@ -1,11 +1,11 @@
-// The overseer claim (overseer.json in the state directory): one overseer session per repository at a time.
-// `apm-flow overseer start` (or `overseer claim`) takes it and prints its id; the holder refreshes it by id. A claim not
-// refreshed for STALE_MS belongs to an overseer that is gone. A claim changes only overseer.json: runs, decisions,
+// The supervisor claim (supervisor-session.json in the state directory): one supervisor session per repository at a time.
+// `apm-flow supervisor start` (or `supervisor claim`) takes it and prints its id; the holder refreshes it by id. A claim not
+// refreshed for STALE_MS belongs to an supervisor that is gone. A claim changes only supervisor-session.json: runs, decisions,
 // signals and runtime entries belong to the repository and stay where they are.
 //
-// overseer.json: { id, host, since, seen, paseoAgentId?, agent? }. paseoAgentId is the claiming session's own Paseo
-// agent (PASEO_AGENT_ID), so the board opens its conversation and the engine briefs it. agent is the overseer agent the
-// engine created when no session held the claim (engine/overseer.mjs); a claim keeps it.
+// supervisor-session.json: { id, host, since, seen, paseoAgentId?, agent? }. paseoAgentId is the claiming session's own Paseo
+// agent (PASEO_AGENT_ID), so the board opens its conversation and the engine briefs it. agent is the supervisor agent the
+// engine created when no session held the claim (engine/supervisor-agent.mjs); a claim keeps it.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -23,7 +23,7 @@ const MUTEX = "supervisor.claiming";
 
 const lockFile = (dir) => path.join(dir, LOCK);
 
-// One-time atomic migration from legacy overseer.json to supervisor-session.json.
+// One-time atomic migration from legacy supervisor-session.json to supervisor-session.json.
 function migrateSessionFile(dir) {
   if (!dir) return;
   const target = lockFile(dir);
@@ -43,7 +43,7 @@ export const readOverseer = (dir) => {
   return readJson(lockFile(dir), null);
 };
 
-// The claim if an overseer is online (refreshed within STALE_MS), else null.
+// The claim if an supervisor is online (refreshed within STALE_MS), else null.
 export function activeOverseer(dir, now = Date.now()) {
   const lock = readOverseer(dir);
   return lock?.id && now - Date.parse(lock.seen) < STALE_MS ? lock : null;
@@ -55,7 +55,7 @@ export function currentClaim(dir) {
   return lock?.id ? lock : null;
 }
 
-// Read-modify-write of overseer.json under the claim mutex. edit(current) returns the new content, or undefined to
+// Read-modify-write of supervisor-session.json under the claim mutex. edit(current) returns the new content, or undefined to
 // leave it. Returns { ok, value } or { ok: false, busy: true }.
 export function editOverseer(dir, edit, now = Date.now()) {
   fs.mkdirSync(dir, { recursive: true });
@@ -68,9 +68,9 @@ export function editOverseer(dir, edit, now = Date.now()) {
 }
 
 // {ok, lock, other?, resumed?, busy?}.
-// mine: the id this overseer holds. If the claim still carries it (fresh or stale: nobody took over), or the claim was
+// mine: the id this supervisor holds. If the claim still carries it (fresh or stale: nobody took over), or the claim was
 // taken by the same Paseo session (paseoAgentId), it is refreshed and keeps its id.
-// Otherwise a new claim is refused while another overseer is online, unless force (the maintainer's take-over); it gets
+// Otherwise a new claim is refused while another supervisor is online, unless force (the maintainer's take-over); it gets
 // a new id. paseoAgentId replaces the recorded one; a refresh without one keeps it.
 export function claimOverseer(dir, { force = false, mine = null, now = Date.now(), host = os.hostname(), id = crypto.randomBytes(4).toString("hex"), paseoAgentId = null } = {}) {
   let result;
@@ -87,7 +87,7 @@ export function claimOverseer(dir, { force = false, mine = null, now = Date.now(
       result = { ok: false, other };
       return undefined;
     }
-    // The engine's own overseer agent stays recorded: a claim takes over the conversation, not the agent.
+    // The engine's own supervisor agent stays recorded: a claim takes over the conversation, not the agent.
     const lock = { id, host, since: at, seen: at, ...(paseoAgentId ? { paseoAgentId } : {}), ...(current?.agent ? { agent: current.agent } : {}) };
     result = { ok: true, lock, ...(other ? { other } : {}) };
     return lock;
@@ -95,7 +95,7 @@ export function claimOverseer(dir, { force = false, mine = null, now = Date.now(
   return r.busy ? { ok: false, busy: true } : result;
 }
 
-// Releases the claim only for its holder (its id), so a stale session cannot drop a newer overseer's claim. The
+// Releases the claim only for its holder (its id), so a stale session cannot drop a newer supervisor's claim. The
 // engine's agent record stays.
 export function releaseOverseer(dir, id, now = Date.now()) {
   let err = null;

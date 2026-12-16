@@ -589,7 +589,7 @@ test("tick: a v1 ledger line for closed work rebuilds a lost run through lostRun
 });
 
 test("tick: work the overseer queues with apm-flow start goes before other ready work (A11, a rule such as Size:S first)", async (t) => {
-  // Issue 20 (Size:M) comes first in pick order; the overseer applies "Size:S first" by queueing issue 21 (Size:S).
+  // Issue 20 (Size:M) comes first in pick order; the supervisor applies "Size:S first" by queueing issue 21 (Size:S).
   const { dir, engine } = setup(t, { issues: [issue(20, ["PendingPick", "Size:M"]), issue(21, ["PendingPick", "Size:S"])] });
   enqueueJobs(dir, [{ role: "implementer", issue: 21, phase: "implement", cause: "rule" }], engine.now());
   const t1 = await tick(engine);
@@ -616,7 +616,7 @@ test("tick: a Working issue without a run takes no slot; it is adopted as a lost
   assert.deepEqual(t2.orphans, []);
   assert.equal(runs.listRuns(dir, { issue: 88 }).length, 1);
   assert.equal(decisions.openDecisions(dir).length, 1);
-  // Starting the orphan's implementer creates an agent: the maintainer's answer, not the overseer's.
+  // Starting the orphan's implementer creates an agent: the maintainer's answer, not the supervisor's.
   assert.throws(() => decisions.decide(dir, open[0].id, "retry", { by: "overseer:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
   decisions.decide(dir, open[0].id, "retry", { by: "alice" });
   advance(30_000);
@@ -746,7 +746,7 @@ test("tick: drain (graceful off) lets live implementer and verifier finish and r
   const qRoles = readQueue(dir).map((q) => `${q.job.role}:${q.job.pr}`).sort();
   assert.deepEqual(qRoles, ["verifier:51"]);
   assert.deepEqual(implementers.readBinding(filesState(dir), 11).inbox.map((e) => [e.kind, e.source, e.head]), [["revise", "verifier", "a".repeat(40)]]);
-  // Engine signal notifies the overseer.
+  // Engine signal notifies the supervisor.
   assert.ok(signals.pendingSignals(dir).some((s) => s.key === `engine:pause:${p.entry.id}` && /never resume without the maintainer/.test(s.text)));
 });
 

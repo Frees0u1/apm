@@ -235,7 +235,7 @@ export function buildHealth({ host, ended, started, errors, runs, snapshotAt, in
 }
 
 // Short-circuit tick while a hard-off pause is active: stop any remaining live runs once, record merge-queue from
-// cached snapshot if present, update health, and skip GitHub polling, routing, filling, and overseer wakeups.
+// cached snapshot if present, update health, and skip GitHub polling, routing, filling, and supervisor wakeups.
 export function pauseSignalsFor(pauseEntry, liveCount) {
   if (!pauseEntry) return [];
   const why = pauseEntry.reason ? `: ${pauseEntry.reason}` : "";

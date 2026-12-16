@@ -521,7 +521,7 @@ export async function stopRedVerifiers(engine, snap, runs) {
 //   - a verifier run for it is live or still being delivered (queued .. published);
 //   - a verifier run or a trusted report completed a verification of its current head (pass, fail, needs-user);
 //   - a verifier job for it is already queued (`pending`: queued and routed jobs);
-//   - its newest verifier run, admitted after the head commit, was routed to a decision: the overseer decides.
+//   - its newest verifier run, admitted after the head commit, was routed to a decision: the supervisor decides.
 // snap: the tick's snapshot; runs: the registry; pending: jobs already queued or routed this tick.
 export function pendingReviewJobs(engine, snap, runs, pending = []) {
   if (!snap) return [];

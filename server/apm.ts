@@ -305,12 +305,21 @@ export function createApm(deps: ApmDeps) {
     async startOverseer(repo: string) {
       await deps.checkRepo(repo);
       const snap = await read(repo);
+      const waitingQuota = snap.panel?.overseer?.waiting === "quota";
       if (snap.panel?.supervisorMode === "autopilot") {
-        return write(repo, ["supervisor", "mode", "autopilot", "--authorize"]);
+        const res = await write(repo, ["supervisor", "mode", "autopilot", "--authorize"]);
+        return waitingQuota
+          ? { ok: true as const, message: "Autopilot authorized; waiting for an available supervisor provider (paused or out of quota)." }
+          : res;
       }
       deps.nudge(repo);
       changed(repo);
-      return { ok: true as const, message: "The engine starts the supervisor at its next tick." };
+      return {
+        ok: true as const,
+        message: waitingQuota
+          ? "Engine nudged; waiting for an available supervisor provider (paused or out of quota)."
+          : "The engine starts the supervisor at its next tick.",
+      };
     },
     // The supervisor's mode (idle, copilot, autopilot): `apm-flow supervisor mode` writes the runtime switch the engine
     // reads on every tick and every decision; clicking Autopilot passes `--authorize` so the engine archives any old
