@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping. This repository holds two things that share one spec: the APM board (a Paseo plugin) and the workflow kit (the `apm-flow` CLI, skills and protocol). Code, docs, commits and comments are in English.
+This repository contains two components that share one spec: the APM board (a Paseo plugin) and the workflow kit (`apm-flow` CLI, skills, and protocol). Write code, docs, commits, and comments in English.
 
 ## Develop
 
@@ -9,23 +9,22 @@ npm ci
 npm run typecheck
 npm test                       # board and kit tests
 npm run lint                   # ESLint over every source directory (eslint.config.mjs)
-                               # the repository's own rules and their ratchets: docs/development.md
-node bin/apm-flow.mjs lint     # skills and agents, not ESLint; `npm run lint:skills` runs the same check
+node bin/apm-flow.mjs lint     # skills and agents (same as `npm run lint:skills`)
+npm run state-chart            # issue lifecycle chart: workflow/spec/states.md vs code
 ```
 
-Who runs which checks in the workflow is in AGENTS.md. `test/setup.mjs` points temporary files at a fresh `.apm/tmp/test-*` folder and gives git an empty config of its own, so the suite runs inside a provider's sandbox and no test depends on the machine's git setup. No test opens a real port or socket or reaches the network: inject the boundary and fake it (the webhook tests pass a fake `createServer`). What cannot be faked gets no test.
-
-Board: `paseo plugin install ./`, then `paseo plugin reload apm` after edits. Kit: run `node bin/apm-flow.mjs <command>` in any checkout, or `npm install -g .` to get `apm-flow` on your PATH.
-
-Leave a test for non-trivial logic. Keep personal data out of code, docs and tests: use placeholders such as `acme/widgets` and `octocat`.
+- **Local setup**: Install the board with `paseo plugin install ./` and reload after edits with `paseo plugin reload apm`. Run the kit with `node bin/apm-flow.mjs <command>`, or install globally with `npm install -g .`.
+- **Tests**: Add a test for non-trivial logic. `test/setup.mjs` isolates temporary files under `.apm/tmp/test-*` with an empty git config so tests run inside provider sandboxes. Never open a real port/socket or reach the network in tests—inject and fake the boundary (for example, webhook tests pass a fake `createServer`).
+- **Privacy**: Keep personal data out of code, docs, and tests; use placeholders such as `acme/widgets` and `octocat`.
+- **Rules and ratchets**: See [docs/development.md](docs/development.md#develop) for repository lint rules, module boundaries, ratchets, and run traces. See [AGENTS.md](AGENTS.md) for who runs which checks in the workflow.
 
 ## How work flows
 
-This repository uses its own workflow ([.github/apm.example.yml](.github/apm.example.yml), [states](workflow/spec/states.md)). `apm-flow init` writes the committed example and a local profile outside the checkout for your own settings; `.github/apm.yml` is never read. Shared settings change in the example, through a PR.
+This repository uses its own workflow ([.github/apm.example.yml](.github/apm.example.yml), [states](workflow/spec/states.md)). `apm-flow init` writes the committed example and a local profile outside the checkout for personal settings; `.github/apm.yml` is never read. Change shared settings in `.github/apm.example.yml` through a PR.
 
-- Open an issue from a form. It gets a type and `Triage`. A maintainer moves it to `Backlog` or, when it is ready, `PendingPick`.
-- Pull requests close their issue (`Closes #n`) and describe how they were verified.
-- Only maintainers give signals: an Approve review, `/approve` on their own PR (after the newest commit), `/reject`, or a review comment asking for changes.
+- Open an issue from a form. It receives a type and `Triage`. A maintainer moves it to `Backlog` or `PendingPick`.
+- Pull requests close their issue (`Closes #n`) and document how they were verified.
+- Only maintainers give signals: an Approve review, `/approve` on their own PR (after the newest commit), `/reject`, or a review comment requesting changes.
 
 ## Changing a skill safely
 
@@ -41,8 +40,10 @@ Skills and the verifier agent are installed into other people's agents. Users pi
 
 ## Release
 
-**Builds from `main`.** After CI passes on an ordinary merge, it publishes a GitHub prerelease tagged `vX.Y.Z.<github.run_number>.<short-hash>`, for example `v1.2.4.128.0211f54`. Its npm archive uses the SemVer version `1.2.4-ci.128.g0211f54`. See [Development](docs/development.md#release) for installation details.
+**CI prereleases**: Every passing merge to `main` publishes a GitHub prerelease tagged `vX.Y.Z.<github.run_number>.<short-hash>` (for example `v1.2.4.128.0211f54`) with npm archive `1.2.4-ci.128.g0211f54`. See [docs/development.md](docs/development.md#release) for installation and local packing details.
 
-**Choose the version.** For an explicitly requested formal release, default to the next patch in the latest released series, starting from `0.6.0`. Reserve the next minor for substantial changes. Only the repository owner can authorize it by approving the release PR with the exact review body `/release-minor X.Y.0` (for example `/release-minor 0.7.0`). This approval must cover the proposed release head under the usual merge rules ([merge.md](workflow/spec/merge.md)).
+**Formal releases**:
 
-In the release PR, bump the npm version with `npm version <x.y.z> --no-git-tag-version` and summarize notable changes since the last formal release in `CHANGELOG.md` under `## [<version>] - <date>`. Include any existing Unreleased notes in that section and review both READMEs for concise updates to capabilities, quick start or installation. Ordinary PRs leave these files out of their release checklist. When the release PR merges, the Release workflow tags `v<version>` on that commit and publishes a GitHub Release with that CHANGELOG section. The section is required. Rerun the workflow from Actions to retry. Users install with `npm i -g github:<owner>/apm#v<version>`.
+1. **Choose the version**: Default to the next patch in the latest released series (starting from `0.6.0`). Reserve a minor bump for substantial changes; only the repository owner can authorize a minor bump by approving the release PR with the exact review body `/release-minor X.Y.0` (covering the release head under [merge.md](workflow/spec/merge.md)).
+2. **Prepare the release PR**: Run `npm version <x.y.z> --no-git-tag-version` and summarize notable changes since the last formal release in `CHANGELOG.md` under `## [<version>] - <date>` (including any Unreleased notes). Review both READMEs for high-level updates to capabilities, quick start, or installation. Ordinary PRs skip these release files.
+3. **Publish**: When the release PR merges, the Release workflow verifies the commit installs from Git and reaches `running` in a throwaway Paseo daemon, then tags `v<version>` and publishes a GitHub Release using the required `CHANGELOG.md` section. Rerun the workflow from Actions to retry; never tag by hand. Users install with `npm i -g github:<owner>/apm#v<version>` or `paseo plugin install git:<owner>/apm --ref v<version>`.
