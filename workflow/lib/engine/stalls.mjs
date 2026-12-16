@@ -1,7 +1,7 @@
 // Stall facts (docs/architecture-v3 sections 9 and 11): a stall is a recorded fact that some work cannot go on by rule
 // (a turn budget spent, no report after the re-asks, a session that could not be recovered). The engine writes it here
 // and never resolves it by guessing. Every stall gets one `stalled` decision (stalled.mjs: retry or hold, answered by the
-// overseer or the maintainer); the maintainer's next instruction also lifts it. One entry per key.
+// supervisor or the maintainer); the maintainer's next instruction also lifts it. One entry per key.
 //
 //   state.stalls  { v: 1, stalls: [{ key, kind, issue, pr, run, role, provider, model, reason, retry, ask, at }] }
 //   kind: implementer | reviewer | merge | orphan | quota | <role> (a verifier or planner run past its retry)

@@ -1,7 +1,7 @@
-// CLI handler for `apm-flow supervisor ...` (and its legacy alias `apm-flow overseer ...`).
+// CLI handler for `apm-flow supervisor ...` (and its legacy alias `apm-flow supervisor ...`).
 import { ignore } from "../../shared/ignore.mjs";
 import { isAgentSession } from "./identity.mjs";
-import * as overseer from "./overseer.mjs";
+import * as overseer from "./supervisor-session.mjs";
 import * as supervisorMode from "./supervisor-mode.mjs";
 import { allowWorkerGated, approvePrGated } from "./supervisor-gates.mjs";
 import { checkpoint, overseerStart } from "./engine/session.mjs";

@@ -1,5 +1,5 @@
-// The standby overseer's watch (docs/architecture-v3 section 9): the facts the engine computes, the wake rules, and the
-// status the overseer records for the maintainer (apm-flow overseer say).
+// The standby supervisor's watch (docs/architecture-v3 section 9): the facts the engine computes, the wake rules, and the
+// status the supervisor records for the maintainer (apm-flow supervisor say).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -9,7 +9,7 @@ import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
-import { briefOverseer, OVERSEER_CHECK_MS } from "../workflow/lib/engine/overseer.mjs";
+import { briefOverseer, OVERSEER_CHECK_MS } from "../workflow/lib/engine/supervisor-agent.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { editBinding, postEvent, setWait } from "../workflow/lib/engine/implementers.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";

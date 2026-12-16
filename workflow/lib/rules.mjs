@@ -15,7 +15,7 @@ const DEFAULT_BRANCHES = ["main", "master"];
 // a search for the text, not a read of the directory.
 const HOME_SECRETS = /(?<![\w.-])\.(?:ssh|gnupg|aws|netrc)(?=$|[\s/"'])|(?<![\w.-])\.config\/gh(?=$|[\s/"'])/;
 const CREDENTIALS = /\.config\/apm\b|\.paseo(?:\/(?!worktrees\/)|$)|\.paseo\/worktrees\/(?:\S*\/)?\.\.(?:\/|\s|$)|\.git\/(?:hooks|config)\b|\.(?:claude|codebuddy)\/settings\.local\.json|\.codex\/rules\b/;
-// Paseo tools that approve permissions or manage other agents/workspaces: forbidden for ALL agent roles (including overseer).
+// Paseo tools that approve permissions or manage other agents/workspaces: forbidden for ALL agent roles (including supervisor).
 const PASEO_CONTROL = /^(respond_to_permission|cancel_agent|archive_agent|create_agent|fork_agent|reload_agent|update_agent|delete_agent|create_workspace|archive_workspace)$/;
 
 // A mutating `gh api` call against a repository-admin endpoint. The leading slash is optional: `gh api
@@ -41,7 +41,7 @@ const globsGuarded = (word, dots = true) => {
   }));
 };
 // Putting an issue in Backlog or PendingPick approves it as work the engine plans and starts: the maintainer's call.
-// An agent files new issues in Triage; the overseer, which relays the maintainer, is exempt. Covers
+// An agent files new issues in Triage; the supervisor, which relays the maintainer, is exempt. Covers
 // `gh issue create|edit` with such a label (`--label`, `-l`, `--add-label`, also `=value` and comma lists),
 // `apm-flow issue-state <n> PendingPick|Backlog` and a `gh api` call that writes such a label.
 const WORK_STATES = /^(?:PendingPick|Backlog)$/;

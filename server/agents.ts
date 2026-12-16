@@ -1,5 +1,5 @@
 // The engine's records for a repository, read from the kit's state directory on this host
-// (${XDG_STATE_HOME:-~/.local/state}/apm/<owner>-<name>/, workflow/lib/state.mjs): runs/ (active.json and the day folders) and overseer.json.
+// (${XDG_STATE_HOME:-~/.local/state}/apm/<owner>-<name>/, workflow/lib/state.mjs): runs/ (active.json and the day folders) and supervisor-session.json.
 // Read-only. A missing or unreadable file means no agents, never an error on the board.
 import fs from "node:fs";
 import os from "node:os";
@@ -31,7 +31,7 @@ const read = (file: string) => {
   }
 };
 
-// The engine's overseer agent (overseer.json agent, written by workflow/lib/engine/overseer.mjs when it creates one to
+// The engine's supervisor agent (supervisor-session.json agent, written by workflow/lib/engine/supervisor-agent.mjs when it creates one to
 // answer its decisions); null when it has none.
 export function overseerAgent(lock: unknown): string | null {
   const id = (lock as { agent?: { agentId?: unknown } } | null)?.agent?.agentId;

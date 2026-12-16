@@ -28,7 +28,7 @@ export function removedPaths(raw) {
 }
 
 // Deletes the removed keys from every local profile (a backup of each changed file stays next to it), migrates
-// `overseer` config/rules/policies/grants to `supervisor` (moving any `overseer.mode` / `supervisor.mode` into runtime
+// `supervisor` config/rules/policies/grants to `supervisor` (moving any `supervisor.mode` / `supervisor.mode` into runtime
 // `supervisor-mode.json`), and removes grants of removed roles. Returns [{ file, removed: [paths] }].
 export function upgradeProfiles(store, now = Date.now(), { stateDir = null } = {}) {
   const out = [];

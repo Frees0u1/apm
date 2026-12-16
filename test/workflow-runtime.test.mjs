@@ -379,7 +379,7 @@ test("status: an issue that waits on an open decision is listed under it, not as
   // One line, right after To act (the notification preview takes the first lines).
   assert.deepEqual(formatSummary(sum).split("\n").slice(0, 2).map((l) => l.split(" ")[0]), ["To", "Decisions"]);
   assert.match(formatSummary(sum), /Decisions {4}issue #12 d-7 \(ask, implementer\): Rename or keep an alias\?/);
-  // Only a maintainer-only decision waits: needsUser is true for it alone; a stalled card (the overseer's) is not.
+  // Only a maintainer-only decision waits: needsUser is true for it alone; a stalled card (the supervisor's) is not.
   const only = summarize(scanOf({ blocked: [blocked[0]] }), { decisions: [ask] });
   assert.ok(needsUser(only));
   assert.ok(!needsUser(summarize(scanOf(), { decisions: [{ ...ask, kind: "stalled", maintainerOnly: false }] })));

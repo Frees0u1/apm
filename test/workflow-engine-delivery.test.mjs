@@ -577,7 +577,7 @@ test("PendingReview rule: what counts as covered", (t) => {
   assert.equal(pendingReviewJobs(e, snap([outside()], [{ number: 518, labels: names(["PendingReview"]) }]), []).length, 1);
   assert.deepEqual(pendingReviewJobs(e, snap([outside({ reviewItems: [approved] }), outside({ number: 524, headRefName: "fix/other" })], issues), []), [], "another open PR closes the issue too");
   assert.deepEqual(pendingReviewJobs(e, snap([outside({ reviewItems: [approved], closes: [] })], issues), []), [], "no closing reference: not linked");
-  // The newest verifier run went to a decision after the head commit: the overseer decides, no new verifier.
+  // The newest verifier run went to a decision after the head commit: the supervisor decides, no new verifier.
   assert.deepEqual(pendingReviewJobs(e, snap([openPr()]), [run("lost", { routed: { next: "decision" } })]), []);
   // ... unless the head moved after that run.
   assert.equal(pendingReviewJobs(e, snap([openPr(undefined, { headAt: "2026-12-06T09:50:00Z" })]), [run("lost", { routed: { next: "decision" } })]).length, 1);

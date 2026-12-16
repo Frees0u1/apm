@@ -1,9 +1,9 @@
 // The board's APM status panel reads one repository through `apm-flow engine panel --json` (see docs/design.md section 9):
-// engine health, the overseer claim, cached preflight failures, the active profile, runtime entries,
+// engine health, the supervisor claim, cached preflight failures, the active profile, runtime entries,
 // what waits on the maintainer (decisions, pending permission requests, PRs without a verdict, PRs to approve), runs,
 // recent relayed instructions (relays), capacity and providers (with the usage Paseo reported, usage.json, and the quota gate admission applies). Files only:
 // no GitHub call, no Paseo connection, so the board can ask often.
-import { activeOverseer, readOverseer } from "../overseer.mjs";
+import { activeOverseer, readOverseer } from "../supervisor-session.mjs";
 import { pausedWork } from "../config/runtime.mjs";
 import { VERDICT_LABELS, issueFromBranch } from "../protocol.mjs";
 import { BLOCKED_STATE, DESIGN_STATE, placePrReview, REVIEW_STATE, WORKING_STATE } from "../../../shared/review-placement.mjs";
@@ -11,7 +11,8 @@ import { allParticipatingTargets, parseTarget } from "../providers.mjs";
 import { capacityFor } from "./admit.mjs";
 import { handoffTargets } from "./control.mjs";
 import { openDecisions, overseerModeOf, showDecisions } from "./decisions.mjs";
-import { supervisorModeOf } from "../supervisor-mode.mjs";
+import { supervisorModeOf, readMode } from "../supervisor-mode.mjs";
+import { overseerAvailability, overseerCandidates } from "./supervisor-agent.mjs";
 import { readMerges } from "./merge.mjs";
 import { readMergeQueue, recentMerges } from "./merge-queue.mjs";
 import { filesState } from "./state/index.mjs";
@@ -119,8 +120,8 @@ function providers(config, dir, runs, pauses, now) {
   });
 }
 
-// Permission requests nobody answered yet: those of the active runs, the engine's overseer
-// (overseer.json permissions.asks), and bound unarchived implementer sessions without a live run (deduplicated by
+// Permission requests nobody answered yet: those of the active runs, the engine's supervisor
+// (supervisor-session.json permissions.asks), and bound unarchived implementer sessions without a live run (deduplicated by
 // (agentId, request) and (run, request)). The panel and `apm-flow engine asks` read the same list.
 export function pendingPermissions(runs, lock, bindings = []) {
   const permissions = runs.filter(isActive).flatMap((r) =>
@@ -166,6 +167,14 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
   const queued = readQueue(dir);
 
   const overseerMode = overseerModeOf(config, dir);
+  const supMode = supervisorModeOf(config, dir);
+  const authorizePending = supMode === "autopilot" && Boolean(readMode(dir)?.authorizePending);
+  const hasOverseerAgent = Boolean(online || lock?.agent?.agentId);
+  const supWaiting = !hasOverseerAgent && supMode !== "idle"
+    && !overseerCandidates(config).some((t) => overseerAvailability({ config, store, dir, now: () => now }, now)(t))
+    ? "quota"
+    : null;
+  const previousAgentId = lock?.previousAgent?.agentId ?? null;
   const decisionTitle = (d) => {
     if (d.title) return d.title;
     if (d.ref?.issue) {
@@ -260,21 +269,25 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     at: new Date(now).toISOString(),
     health,
     stale: health ? engineStale(health, now) : null,
-    // The overseer the engine briefs (engine/overseer.mjs): the claiming session while its claim is fresh, else the
+    // The supervisor the engine briefs (engine/supervisor-agent.mjs): the claiming session while its claim is fresh, else the
     // agent the engine created. online: either is there.
     overseerMode,
-    supervisorMode: supervisorModeOf(config, dir),
-    overseer: lock ? {
-      id: lock.id ?? null, host: lock.host ?? null, since: lock.since ?? null, seen: lock.seen ?? null,
-      agentId: (online ? online.paseoAgentId : null) || lock.agent?.agentId || null, online: Boolean(online || lock.agent?.agentId),
+    supervisorMode: supMode,
+    overseer: (lock || authorizePending || supWaiting) ? {
+      id: lock?.id ?? null, host: lock?.host ?? null, since: lock?.since ?? null, seen: lock?.seen ?? null,
+      agentId: (online ? online.paseoAgentId : null) || lock?.agent?.agentId || null,
+      online: hasOverseerAgent,
+      ...(authorizePending ? { authorizePending: true } : {}),
+      ...(supWaiting ? { waiting: supWaiting } : {}),
+      ...(previousAgentId ? { previousAgentId } : {}),
     } : null,
     preflight: panelPreflight,
     profile: { name: store?.active() ?? null, overrides: live.filter((e) => e.kind === "override").length },
     runtime: runtime.entries,
     runtimeError: runtime.error,
-    // Work a maintainer or the overseer paused (engine/work.mjs): apart from blocked work, with who, when and why.
+    // Work a maintainer or the supervisor paused (engine/work.mjs): apart from blocked work, with who, when and why.
     paused: pausedWork(store),
-    // The standby overseer's last status for the maintainer (apm-flow overseer say), the engine's watch facts and the
+    // The standby supervisor's last status for the maintainer (apm-flow supervisor say), the engine's watch facts and the
     // per role x provider x model report rates (watch.mjs).
     narrative: readNarrative(dir),
     watch: readWatch(dir),

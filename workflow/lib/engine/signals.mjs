@@ -36,7 +36,7 @@ export function ackSignals(st, keys, { by = null, now = Date.now() } = {}) {
   });
 }
 
-// The key of a permission signal: the run (or "overseer") and the cleaned request id. The queueing code and the expiry
+// The key of a permission signal: the run (or "supervisor") and the cleaned request id. The queueing code and the expiry
 // check build it here, so a waiting request is always recognised.
 export const permissionKey = (run, id) => `permission:${run}:${String(id ?? "request").replace(/[^\w#@.:+-]/g, "_")}`.slice(0, 200);
 

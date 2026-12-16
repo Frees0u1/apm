@@ -6,7 +6,7 @@
 //   backends: { [kind]: backend }   launcher backends (backend.mjs); runs are reconciled by the backend of their kind
 //   launcher: { backend, build(job, decision, run) -> { prompt, cwd, title } } | null
 //                                    null: the engine admits ready work but starts nothing; it queues a `ready` signal
-//                                    for the overseer instead (only when a slot is free)
+//                                    for the supervisor instead (only when a slot is free)
 //   publisher: async (run) -> { published: true, ... } | null   (publisher.mjs; without one, reports stay `reported` and
 //                                    are routed as they are)
 //   store: the ConfigStore (runtime layer: pauses, holds, deferrals) | null
@@ -52,7 +52,7 @@ import { applyDecision, openStallDecisions } from "./stalled.mjs";
 import { recordStall } from "./stalls.mjs";
 import { holdReleaseStep, waitPatch, stallRecheck, stallReplies, waitStep } from "./stall-lift.mjs";
 import { planState } from "../plan.mjs";
-import { briefOverseer, brokerOverseer, findOverseer } from "./overseer.mjs";
+import { briefOverseer, brokerOverseer, findOverseer } from "./supervisor-agent.mjs";
 import { updateWatch } from "./watch.mjs";
 import { INCOMPATIBLE_STATE_VERSION, STATE_VERSION, upgradeState } from "./upgrade.mjs";
 import { dropStep } from "./drop.mjs";
@@ -181,7 +181,7 @@ export async function reconcile(engine, runs, snap = null, { rateLimited = false
   return out;
 }
 
-// The permission requests of every live run, bound unarchived implementer session, and of the overseer, answered from
+// The permission requests of every live run, bound unarchived implementer session, and of the supervisor, answered from
 // local state alone: no GitHub call, no routing, no admission (design 7.3). `engine broker` runs it when a request
 // arrives, and each tick runs it first, so a slow GitHub never holds a tool call. Returns { runs, pending } (requests
 // still waiting for the maintainer).
@@ -215,7 +215,7 @@ export async function brokerPass(engine, { agent = null } = {}) {
 
 // A Working issue on GitHub that no implementer or planner run of the registry covers (a v1 orphan left from before v2
 // was installed, or a label set by hand) is adopted as one lost implementer run. It is never retried
-// by itself: routing puts it to the overseer as a decision, because the work may no longer be wanted. Returns the runs.
+// by itself: routing puts it to the supervisor as a decision, because the work may no longer be wanted. Returns the runs.
 export function adoptOrphans(engine, snap, runsList) {
   if (!snap) return [];
   const now = engine.now();
@@ -1155,8 +1155,8 @@ async function tickOnce(engine) {
   ];
   result.signals = await step("signals", () => sigs.map((s) => enqueue(engineState(engine), s, engine.now())).filter((x) => x.added || x.reopened).map((x) => x.signal.key), []);
   await step("signals-settle", () => settleSignals(engine, snap, sigs, started), []);
-  // What the standby overseer watches (watch.mjs), then its brief: every open decision it has not seen, and the watch's
-  // facts when they changed (overseer.mjs).
+  // What the standby supervisor watches (watch.mjs), then its brief: every open decision it has not seen, and the watch's
+  // facts when they changed (supervisor-agent.mjs).
   result.watch = await step("watch", () => updateWatch(engine, snap).facts.length, null);
   result.overseer = await step("overseer", () => briefOverseer(engine, { snap, enqueueJob: (job) => enqueueJobs(engineState(engine), [job], engine.now()) }), null);
   // 6. Health.
