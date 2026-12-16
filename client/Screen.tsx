@@ -10,7 +10,7 @@ import {
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  acceptDesign, apmSettings, approvePr, requestChangesPr, boardChanges, boardSettingsDirty, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_STATES, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, closingWorkFor, pausedLine, pausedWorkFor, workControls, moveIssue, prSummary, repoName,
+  acceptDesign, apmSettings, approvePr, requestChangesPr, boardChanges, boardSettingsDirty, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_STATES, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, closingWorkFor, pausedWorkFor, workControls, moveIssue, prSummary, repoName,
   repoFormats, repoWorkflows, requestProviders, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, workPause, workResume, webhookDirty, webhookNewSecret, webhookScopes, webhookSetupCommand, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type Settings, type StatsWindow,
 } from "../shared/contracts";
 import { APPLIED_TTL_MS, applied, prActKey, type IssueList, type PrAct, type PrList } from "./applied";
@@ -24,7 +24,7 @@ import { DropGlow, Meta, StateMark } from "./Marks";
 import { ApmSettingsTab } from "./ApmSettings";
 import { ApmView, EngineChip, useCollapsed } from "./Apm";
 import { NeedsYou } from "./NeedsYou";
-import { QueuedLine } from "./QueuedLine";
+import { useIssueWaiting, usePrWaiting, WaitingChip } from "./WaitingChip";
 import { OpenApmContext, RepoEnginesContext, RepoEnginesProvider } from "./RepoEngines";
 import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
 import { CloseWorkDialog } from "./WorkClose";
@@ -593,6 +593,7 @@ function IssueCard(p: {
   const controls = workControls(issue, p.states, engine, p.hasPr);
   const paused = pausedWorkFor(engine?.runtime, issue.number) ?? closingWorkFor(engine?.runtime, issue.number);
   const disabledReason = action?.kind === "start" ? action.disabledReason : null;
+  const waiting = useIssueWaiting(issue, paused, disabledReason, p.blocked);
   const primaryDisabled = p.moving || p.starting || p.pausing || Boolean(disabledReason);
   const primaryLabel = action ? (action.kind === "start" && p.starting ? "Starting…" : action.label) : null;
   const primaryA11y = action
@@ -647,12 +648,11 @@ function IssueCard(p: {
           <View style={{ flex: 1 }}><TitleLink title={issue.title} url={issue.url} label={`Open issue ${refOf(issue, multi)}`} /></View>
         </View>
         <IssueTags issue={issue} />
-        {paused ? (
-          <Text numberOfLines={2} style={{ fontSize: type.caption.fontSize, lineHeight: 15, color: c.foregroundMuted }}>{pausedLine(paused, age(paused.at))}</Text>
-        ) : p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : <QueuedLine repo={issue.repo} issue={issue.number} size="caption" lines={2} />}
+        {!paused && p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2], minHeight: 24 }}>
           <Meta shrink label={`${refOf(issue, multi)}, updated ${age(issue.updatedAt)} ago`}>#{issue.number}</Meta>
           {stage ? <StageChip label={stage} /> : null}
+          <WaitingChip waiting={waiting} />
           {controls.pause ? (
             <Press accessibilityRole="button" accessibilityLabel={`Pause #${issue.number}`} title="Pause" disabled={p.pausing} onPress={p.onPause} hitSlop={compact ? 10 : 6} style={{ ...quiet, paddingHorizontal: 4 }}>
               <Icon name="Pause" size={14} color={c.foregroundMuted} />
@@ -694,9 +694,6 @@ function IssueCard(p: {
             ) : null}
           </View>
         </View>
-        {disabledReason ? (
-          <Text numberOfLines={2} style={{ fontSize: type.caption.fontSize, lineHeight: 15, color: c.foregroundMuted }}>{disabledReason}</Text>
-        ) : null}
       </Card>
     </Draggable>
   );
@@ -986,11 +983,13 @@ function ReviewRowBody({ pr, onOpen, openAgent, queueLine }: { pr: ReviewPr; onO
     <Btn kind="quiet" label="Open" a11y={`Open PR ${ref}`} onPress={onOpen} />
   );
   const { failed } = usePrAct(pr);
+  const waiting = usePrWaiting(pr);
   const flags = (
     <>
       {failed ? <Chip icon="CircleX" tone={c.statusDanger} label={failed.variables.kind === "accept" ? "Accept failed" : failed.variables.kind === "own" ? "Comment failed" : "Approve failed"} /> : null}
       {pr.manual ? <ManualBadge /> : null}
       {stage ? <StageChip label={stage} /> : null}
+      <WaitingChip waiting={waiting} />
       {pr.mine ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Your PR</Text> : null}
       {pr.column === "review" && pr.changes ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>You requested changes</Text> : null}
     </>
@@ -1009,8 +1008,7 @@ function ReviewRowBody({ pr, onOpen, openAgent, queueLine }: { pr: ReviewPr; onO
         <Text accessibilityLabel={`Progress: ${progress.line}`} numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{progress.line}</Text>
       ) : null}
       {queueLine ? <Text accessibilityLabel={`Merge queue: ${queueLine}`} numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{queueLine}</Text> : null}
-      <QueuedLine repo={pr.repo} pr={pr.number} size="meta" lines={1} />
-      {(failed || pr.manual || stage || pr.mine || pr.changes) && compact ? <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>{flags}</View> : null}
+      {(failed || pr.manual || stage || pr.mine || pr.changes || waiting) && compact ? <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>{flags}</View> : null}
     </View>
   );
   return (

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createApm, inboxCount, partOf, type ApmDeps } from "../server/apm.ts";
-import { configExplain, profileDiff, queuedJobsFor, queuedLine, startWork, workClose, workPause, workResume } from "../shared/contracts.ts";
+import { configExplain, profileDiff, queuedJobsFor, startWork, workClose, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, capacityOverride, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeWhat, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
   decisionSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, mergeMeta, mergeQueueSchema, mergeStepText, mergeTitle, queueOrder, queueRowLine, queueSummary, queueSummaryText, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
@@ -381,13 +381,6 @@ test("queued jobs: the schema keeps them and defaults to none for an older CLI; 
   assert.deepEqual(queuedJobsFor(queued, { pr: 144 }).map((j) => j.role), ["verifier"]);
   assert.deepEqual(queuedJobsFor(queued, { issue: 999, pr: 999 }), []);
   assert.deepEqual(queuedJobsFor(null, { issue: 1 }), []);
-  assert.equal(queuedLine([]), null);
-  assert.deepEqual(queuedLine(queuedJobsFor(queued, { issue: 246 })), { text: "Queued revise · capacity: 1 of 1 implementer slots busy", detail: "Queued revise · capacity: 1 of 1 implementer slots busy" });
-  assert.deepEqual(queuedLine(queuedJobsFor(queued, { pr: 144 })), { text: "Queued verifier · claude paused (quota)", detail: "Queued verifier · claude paused (quota); resumes by itself" });
-  assert.equal(queuedLine(queuedJobsFor(queued, { issue: 7 }))?.text, "Queued implement · waiting for a tick");
-  const two = queuedLine([queued[0], queued[1]]);
-  assert.equal(two?.text, "Queued revise · capacity: 1 of 1 implementer slots busy (+1 more)");
-  assert.equal(two?.detail.split("\n").length, 2);
 });
 
 test("merge queue: the schemas accept every stage, partial and merged, and a panel without the key", () => {

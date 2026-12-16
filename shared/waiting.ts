@@ -1,0 +1,69 @@
+// Why nothing runs on a card or PR row right now, as one chip: a short label, an icon, a tone, and the full words in `detail`
+// (tooltip / accessibility label). No Node imports: loaded by both client and tests.
+//
+// One state per card. Precedence, first match wins:
+//   PR:    merge conflict (with its queued job, if any)  >  a queued engine job  >  CI still running
+//   Issue: paused or closing  >  a queued engine job  >  the reason Start now is refused
+import type { QueuedJob } from "./panel.ts";
+
+export type WaitingKind = "conflict" | "ci" | "capacity" | "quota" | "held" | "paused" | "closing" | "queued";
+export type WaitingTone = "danger" | "warning" | "muted";
+export type Waiting = { kind: WaitingKind; label: string; icon: string; tone: WaitingTone; detail: string };
+
+const LOOK: Record<WaitingKind, Pick<Waiting, "label" | "icon" | "tone">> = {
+  conflict: { label: "Conflict", icon: "GitPullRequestArrow", tone: "danger" },
+  ci: { label: "Waiting for CI", icon: "CircleDashed", tone: "warning" },
+  capacity: { label: "Waiting for capacity", icon: "Hourglass", tone: "warning" },
+  quota: { label: "Waiting for quota", icon: "Gauge", tone: "warning" },
+  held: { label: "Held", icon: "Lock", tone: "muted" },
+  paused: { label: "Paused", icon: "Pause", tone: "muted" },
+  closing: { label: "Closing", icon: "X", tone: "muted" },
+  queued: { label: "Queued", icon: "Clock", tone: "muted" },
+};
+
+const make = (kind: WaitingKind, detail: string, label?: string): Waiting => ({ kind, ...LOOK[kind], ...(label ? { label } : {}), detail });
+
+// The kind of a refusal or admission reason, from the words engine admission (admit.mjs) and startWorkRefusal use.
+export function reasonKind(reason: string): WaitingKind {
+  if (/capacity/i.test(reason)) return "capacity";
+  if (/quota|no \w+ provider available/i.test(reason)) return "quota";
+  if (/\b(held|deferred)\b/i.test(reason)) return "held";
+  if (/paused/i.test(reason)) return "paused";
+  return "queued";
+}
+
+// Several reasons name the most blocking first: a hold or pause outlasts a full slot, which outlasts a tick.
+const ORDER: WaitingKind[] = ["held", "paused", "quota", "capacity", "queued"];
+
+function fromJobs(jobs: readonly QueuedJob[]): Waiting | null {
+  if (!jobs.length) return null;
+  const kinds = jobs.flatMap((j) => (j.reasons.length ? j.reasons.map(reasonKind) : ["queued" as const]));
+  const kind = ORDER.find((k) => kinds.includes(k)) ?? "queued";
+  const detail = jobs.map((j) => {
+    const what = `Queued ${j.phase ?? j.role ?? "job"}`;
+    return `${what} · ${j.reasons.length ? j.reasons.join("; ") : "waiting for a tick"}${j.selfClearing ? "; resumes by itself" : ""}`;
+  }).join("\n");
+  return make(kind, detail);
+}
+
+export function prWaiting(p: { conflicting?: boolean; checks?: string; jobs?: readonly QueuedJob[] }): Waiting | null {
+  const queued = fromJobs(p.jobs ?? []);
+  if (p.conflicting) {
+    const detail = `Merge conflict${queued ? `; ${queued.detail}` : ""}`;
+    return make("conflict", detail, queued ? "Conflict · queued" : "Conflict");
+  }
+  if (queued) return queued;
+  if (p.checks === "pending") return make("ci", "Checks are running; the PR moves on when they finish.");
+  return null;
+}
+
+export function issueWaiting(p: {
+  paused?: { closing?: boolean; text: string } | null; jobs?: readonly QueuedJob[]; refusal?: string | null;
+}): Waiting | null {
+  if (p.paused) return make(p.paused.closing ? "closing" : "paused", p.paused.text);
+  const queued = fromJobs(p.jobs ?? []);
+  if (queued) return queued;
+  // A refusal that is none of these (already running, no checkout) is no wait.
+  const kind = p.refusal ? reasonKind(p.refusal) : "queued";
+  return p.refusal && kind !== "queued" ? make(kind, p.refusal) : null;
+}
