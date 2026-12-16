@@ -104,6 +104,8 @@ const plugin = (() => {
 })();
 const pluginDir = path.join(home, ".cache", "apm", "plugin");
 const staging = `${pluginDir}.next`;
+const settingsDir = path.join(home, ".paseo", "plugin-settings", "apm");
+const settingsKept = path.join(home, ".cache", "apm", "plugin-settings.kept");
 if (!plugin || !plugin.enabled) console.log("the apm plugin is absent or disabled; skipped");
 else {
   const version = dry ? "<version>" : text("apm-flow", ["version"]);
@@ -130,6 +132,10 @@ else {
     const backup = path.join(home, ".paseo", `config.json.bak-hot-update-${new Date().toISOString().replace(/[:.]/g, "")}`);
     console.log(`$ cp ~/.paseo/config.json ${backup}`);
     if (!dry) fs.copyFileSync(path.join(home, ".paseo", "config.json"), backup);
+    // `plugin remove` also deletes the plugin's settings (the board's repositories, drafting agent, webhook), so they
+    // are kept here and put back after the install.
+    console.log(`$ keep ${settingsDir}`);
+    if (!dry && fs.existsSync(settingsDir)) fs.cpSync(settingsDir, settingsKept, { recursive: true });
     run("paseo", ["plugin", "remove", "apm"]);
   }
   console.log(`$ replace ${pluginDir} with ${staging}`);
@@ -139,7 +145,16 @@ else {
     fs.renameSync(staging, pluginDir);
   }
   if (installedHere) run("paseo", ["plugin", "reload", "apm"]);
-  else run("paseo", ["plugin", "install", pluginDir, "--id", "apm"]);
+  else {
+    run("paseo", ["plugin", "install", pluginDir, "--id", "apm"]);
+    if (!dry && fs.existsSync(settingsKept)) {
+      fs.rmSync(settingsDir, { recursive: true, force: true });
+      fs.cpSync(settingsKept, settingsDir, { recursive: true });
+      fs.rmSync(settingsKept, { recursive: true, force: true });
+      console.log(`restored ${settingsDir}`);
+      run("paseo", ["plugin", "reload", "apm"]);
+    }
+  }
   if (!dry) {
     fs.rmSync(`${pluginDir}.old`, { recursive: true, force: true });
     const after = JSON.parse(text("paseo", ["plugin", "ls", "apm", "--json"])).find((p) => p.id === "apm");
@@ -154,11 +169,18 @@ step(6, "doctor");
 let doctorOk = true;
 console.log("$ apm-flow doctor --offline");
 if (!dry) {
-  try {
-    execFileSync("apm-flow", ["doctor", "--offline"], { cwd: root, stdio: "inherit" });
-  } catch {
-    doctorOk = false;
-  }
+  const doctor = (stdio) => {
+    try {
+      execFileSync("apm-flow", ["doctor", "--offline"], { cwd: root, stdio });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  // The engine writes its version once per tick (every 30 s), so right after the plugin restarts doctor still reads the
+  // old engine's. Give it up to two minutes.
+  for (let i = 0; i < 6 && !doctor("ignore"); i++) execFileSync("sleep", ["20"]);
+  doctorOk = doctor("inherit");
 }
 
 // 7. main must still be clean (nothing above writes to it).
