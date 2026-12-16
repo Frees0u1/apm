@@ -24,6 +24,7 @@ export const ENGINE_MOVES = {
   "cli-issue-state-block": { from: [ANY], to: ["Blocked"], note: "apm-flow issue-state, the maintainer's manual block" },
   "cli-pr-label": { pr: true, note: "apm-flow pr-label" },
   "planner-unblock": { from: ["Blocked"], to: ["PendingPick"], note: "a plan arrives on a Blocked issue" },
+  "planner-split-block": { from: ["Backlog", "Triage", "PendingPick"], to: ["Blocked"], note: "a planner's split filed its children: the parent waits as a task breakdown" },
   "ask-restore": {
     from: ["Blocked"], to: ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview"],
     note: "an answered ask card: the prior state, PendingReview for a PR, else board.unblockTo",

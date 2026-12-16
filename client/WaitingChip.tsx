@@ -2,12 +2,13 @@
 // color, never color alone; the full reasons are in its tooltip and accessibility label. It springs in when a wait begins,
 // fades out when it ends, and plays the entry again when the reason changes.
 import { useContext, useState } from "react";
-import { Animated, View } from "react-native";
+import { Animated, Text, View } from "react-native";
 import { issueWaiting, pausedLine, prWaiting, queuedJobsFor, type Issue, type Pr, type Waiting } from "../shared/contracts";
 import { age } from "./format";
 import { Chip, useUi } from "./kit";
 import { useEnter } from "./motion";
 import { RepoEnginesContext } from "./RepoEngines";
+import { space, type } from "./tokens";
 
 const TONE = { danger: "statusDanger", warning: "statusWarning", muted: "foregroundMuted" } as const;
 
@@ -45,4 +46,15 @@ export function useIssueWaiting(
 export function usePrWaiting(pr: Pick<Pr, "repo" | "number" | "checks" | "conflicting">): Waiting | null {
   const jobs = queuedJobsFor(useContext(RepoEnginesContext).get(pr.repo.toLowerCase())?.queued, { pr: pr.number });
   return prWaiting({ conflicting: pr.conflicting, checks: pr.checks, jobs });
+}
+
+// A Blocked task-breakdown parent's card line: the "Task breakdown" chip and how many of its child issues are closed.
+export function BreakdownLine({ breakdown }: { breakdown: NonNullable<Issue["breakdown"]> }) {
+  const { c } = useUi();
+  return (
+    <View accessible accessibilityLabel={`Task breakdown: ${breakdown.done} of ${breakdown.total} child issues closed`} style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+      <Chip label="Task breakdown" />
+      <Text style={{ fontSize: type.caption.fontSize, lineHeight: 15, color: c.foregroundMuted }}>{breakdown.done}/{breakdown.total}</Text>
+    </View>
+  );
 }
