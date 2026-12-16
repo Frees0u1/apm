@@ -211,10 +211,12 @@ export async function handOffRun(engine, run, { to = null, by, backend = null })
   if (r.role === "implementer" && issue && readBinding(st, issue)?.turn?.run === r.run) {
     moveImplementer({ ...engine, state: st }, issue, pick.target, { by, why: `handed off by ${by}`, pr: r.ref?.pr ?? null }, now);
   } else {
+    // A planned reviewer keeps its scope and slot: findings of the new run reach the implementer. Relinked before the
+    // run is cancelled, so a run its slot has moved past is refused with nothing done.
+    const link = r.role === "reviewer" ? relinkReviewer(st, r, now) : null;
     await cancelRun(engine, run, { by, backend, note: `handed off to ${pick.target} by ${by}` });
     const job = { role: r.role, issue, pr: r.ref?.pr ?? null, phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: r.run, provider: pick.target, pinned: true };
-    // A planned reviewer keeps its scope and slot: findings of the new run reach the implementer.
-    if (r.role === "reviewer") Object.assign(job, relinkReviewer(st, r, now) ?? (r.review ? { review: r.review } : {}));
+    if (r.role === "reviewer") Object.assign(job, link ?? (r.review ? { review: r.review } : {}));
     enqueueJobs(engine.dir, [job], now);
   }
   engineState(engine).events.append({ kind: "run.handoff", run, by, to: pick.target }, now);

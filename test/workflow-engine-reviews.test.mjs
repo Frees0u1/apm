@@ -323,3 +323,35 @@ test("retryRun and handOffRun keep a planned reviewer's slot, so the findings re
   assert.match(readBinding(filesState(dir), 12).inbox[0].text, /Address every finding/);
 });
 
+
+test("retryRun refuses a reviewer run its slot has moved past, and starts nothing (#835)", async (t) => {
+  const { retryRun } = await import("../workflow/lib/engine/control.mjs");
+  const { readQueue } = await import("../workflow/lib/engine/store.mjs");
+  const { retargetReviewer } = await import("../workflow/lib/engine/reviews.mjs");
+  const { dir, engine, snap } = setup(t, ONE);
+  const [j1] = (await reviewStep(engine, snap(), [])).jobs;
+  const r1 = { ...newRun({ run: "rv-1", repo: "a/b", issue: 12, pr: 30, role: "reviewer", startedBy: { kind: "engine", cause: j1.cause } }, engine.now()), review: j1.review, state: "running" };
+  await reviewStep(engine, snap(), [r1]);
+  retargetReviewer(filesState(dir), 30, r1, H1);
+  createRun(engine.state, { ...r1, state: "cancelled" }, engine.now());
+  const before = JSON.stringify(readReview(filesState(dir), 30));
+  assert.throws(() => retryRun(dir, "rv-1", { by: "alice", now: engine.now() }), (e) => e.code === "SUPERSEDED");
+  assert.equal(JSON.stringify(readReview(filesState(dir), 30)), before, "the slot is untouched");
+  assert.equal(readQueue(filesState(dir)).length, 0);
+});
+
+test("reviewers: no stall is recorded again for a PR whose drop is pending or done (#835)", async (t) => {
+  const { requestDrop } = await import("../workflow/lib/engine/drop.mjs");
+  const { unbind } = await import("../workflow/lib/engine/implementers.mjs");
+  const { dir, engine, snap } = setup(t, ONE);
+  const [j1] = (await reviewStep(engine, snap(), [])).jobs;
+  await reviewStep(engine, snap(), [run(j1, "no_report")]);
+  const { clearStall } = await import("../workflow/lib/engine/stalls.mjs");
+  clearStall(filesState(dir), "reviewer:pr-30", engine.now(), "x");
+  requestDrop(filesState(dir), { issue: 12, pr: 30, by: "alice" }, engine.now());
+  assert.deepEqual((await reviewStep(engine, snap(), [run(j1, "no_report")])).stalled, [], "pending drop");
+  assert.deepEqual(readStalls(filesState(dir)), []);
+  await filesState(dir).doc("drops").update(() => ({ v: 1, drops: [] }));
+  unbind(filesState(dir), 12, engine.now(), "given up");
+  assert.deepEqual((await reviewStep(engine, snap(), [run(j1, "no_report")])).stalled, [], "drop done: no binding");
+});

@@ -23,6 +23,7 @@ import { hasHandle, listRuns, transition } from "./runs.mjs";
 import { evidenceText } from "./evidence.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { allDecisions } from "./decisions.mjs";
+import { readDrops } from "./drop.mjs";
 import { clearStall, readStalls, recordStall } from "./stalls.mjs";
 import { engineState } from "./state/index.mjs";
 import { queuedRefusal } from "./store.mjs";
@@ -60,9 +61,13 @@ export function relinkReviewer(state, r, now = Date.now()) {
   const rec = readReview(state, pr);
   const slot = rec?.slots.find((s) => s.i === reviewerSlotOf(r));
   if (!slot || DONE_SLOT.includes(slot.status)) return null;
+  // A run the slot has moved past (retargeted to a new head, rewound or retried since) is not the slot's: a retry of it
+  // would start a second run on the slot.
+  const cause = causeOf(pr, slot) === r.startedBy?.cause;
+  if (slot.run !== r.run && !cause) throw Object.assign(new Error(`run ${r.run} is no longer reviewer slot ${slot.i} of PR #${pr}'s run; the slot has moved on`), { code: "SUPERSEDED" });
   // The run the slot named is the one being replaced: a new cause, so the follow loop does not read the old run again.
-  if (causeOf(pr, slot) === r.startedBy?.cause) slot.attempts += 1;
-  const head = r.review?.head ?? slot.head ?? rec.h0;
+  if (cause) slot.attempts += 1;
+  const head = slot.head ?? r.review?.head ?? rec.h0;
   Object.assign(slot, { status: "queued", budget: slot.attempts + REVIEWER_ATTEMPTS, run: null, head, failedHead: null });
   writeReview(state, rec);
   if (!rec.slots.some((s) => s.status === "missing")) clearStall(state, stallKeyOf(pr), now, `reviewer run ${r.run} started again by hand`);
@@ -268,8 +273,10 @@ async function cancelRun(engine, run, why) {
 }
 
 // A runtime hold, or a Manual label, on the PR or its issue: the engine starts and records nothing for it.
-function isHeld(engine, pr, issue, snap) {
-  if (hasManualLabel(pr) || hasManualLabel(snap.issues.find((i) => i.number === issue))) return true;
+// Also held: a drop of it is pending or was just carried out (its binding is retired), so nothing is recorded again.
+function isHeld(engine, pr, issue, snap, binding) {
+  if (!binding || hasManualLabel(pr) || hasManualLabel(snap.issues.find((i) => i.number === issue))) return true;
+  if (readDrops(engine.state).some((d) => (d.pr && d.pr === pr.number) || (d.issue && d.issue === issue))) return true;
   const held = engine.store ? runtimeGates(engine.store).held : [];
   return held.some((h) => (h.pr && h.pr === pr.number) || (h.issue && h.issue === issue));
 }
@@ -310,7 +317,7 @@ export async function reviewStep(engine, snap, runs = listRuns(engineState(engin
     // A missing slot of an unheld PR never wedges the gate: a new head gives it one more attempt (once per head), and a
     // missing slot on the same head whose stall is gone or whose card is closed gets a fresh stall (and card).
     const missing = rec.slots.filter((s) => s.status === "missing");
-    if (missing.length && !rec.released && !isHeld(engine, pr, issue, snap)) {
+    if (missing.length && !rec.released && !isHeld(engine, pr, issue, snap, binding)) {
       const fresh = missing.filter((s) => (s.failedHead ?? rec.h0) !== pr.headRefOid);
       for (const slot of fresh) Object.assign(slot, { status: "pending", budget: slot.attempts + REVIEWER_ATTEMPTS, run: null, head: pr.headRefOid, failedHead: null });
       if (fresh.length) {
