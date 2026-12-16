@@ -26,6 +26,7 @@ import { approvalOf, editMerge, issueNumberOf, mergerOf } from "./merge.mjs";
 import { postEvent, readBinding, setWait } from "./implementers.mjs";
 import { subscriptionText } from "./subscription.mjs";
 import { readRun, updateRun } from "./runs.mjs";
+import { OUTSIDE_ROLE } from "./outside-blocked.mjs";
 
 
 const REPLY = "reply";
@@ -206,10 +207,15 @@ export async function askStep(engine, snap) {
       }
       if (o.id === DROP) {
         if (!done.has("drop")) {
-          requestDrop(engine.state, { issue: ctx.role === "verifier" ? null : issue, pr, by: d.answer.by || "maintainer", decision: d.id, reason: d.answer.note || d.question }, now);
+          requestDrop(engine.state, { issue: ctx.role === "verifier" || ctx.role === OUTSIDE_ROLE ? null : issue, pr, by: d.answer.by || "maintainer", decision: d.id, reason: d.answer.note || d.question }, now);
           markStep(engine.dir, d.id, "drop", now);
         }
         markApplied(engineState(engine), d.id, DROP, now);
+        continue;
+      }
+      if (ctx.role === OUTSIDE_ROLE) {
+        // The maintainer takes the branch: the comment is the record; no label changes and no worker wakes.
+        markApplied(engineState(engine), d.id, o.id, now);
         continue;
       }
       if (o.id === BLOCK) {

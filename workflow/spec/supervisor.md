@@ -39,6 +39,7 @@ Every tick the engine computes the facts the supervisor watches (`workflow/lib/e
 | `idle` | An open issue or PR in `Working` or `PendingReview` with no change on GitHub for 24 hours and no live run. |
 | `decision`, `permission` | An open decision or a permission request that waits more than 1 hour. |
 | `ci-red` | A PR head with failed checks and no implementer turn running, queued or waiting. A PR parked on `main-green` is not one. |
+| `conflict` | An open outside-APM PR in `PendingReview` (or approved) that conflicts with the default branch; nobody syncs it ([merge.md](merge.md#a-pr-outside-the-agent-branch-scheme)). |
 | `no-report` | A role × provider × model whose runs ended without a report (`no_report` or `lost`) at least one third of the time, over at least 4 runs in 7 days. |
 | `merged` | A merge in the last hour. |
 | `upgraded` | An upgrade of the state that changed something, shown for 1 day, with the list of changes. |
