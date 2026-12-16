@@ -53,7 +53,7 @@ if (!dry) {
   if (git("rev-parse", "HEAD") !== git("rev-parse", "origin/main")) fail("main is not at origin/main (local commits on main?)");
   if (git("status", "--porcelain")) fail("main is not clean after the update");
 }
-const head = git("rev-parse", "HEAD");
+const head = git("rev-parse", dry ? "origin/main" : "HEAD");
 console.log(`main at ${head.slice(0, 7)}`);
 
 // 2. The CLI: a local pack of main, installed globally.
