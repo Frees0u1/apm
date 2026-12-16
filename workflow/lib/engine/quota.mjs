@@ -250,7 +250,7 @@ export function weeklyQuotaAsks(engine, usage, now = Date.now()) {
   return out;
 }
 
-// One line per provider of the profile, for `apm-flow quota` and `overseer start`.
+// One line per provider of the profile, for `apm-flow quota` and `supervisor start`.
 export function formatQuota(config, usage, pauses = {}, now = Date.now(), status = usageProviderStatus(config, usage, now)) {
   return profileProviders(config).map((t) => {
     const s = quotaSettingsFor(config, t);

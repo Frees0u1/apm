@@ -28,7 +28,7 @@ export const PROVIDERS = {
     },
     skillsDir: { user: () => path.join(home(), ".claude", "skills"), project: ".claude/skills" },
     agentsDir: { user: () => path.join(home(), ".claude", "agents"), project: ".claude/agents", format: "md" },
-    // Optional overseer guard (workflow/hooks/overseer-guard.mjs): the settings file that registers PreToolUse hooks.
+    // Optional supervisor guard (workflow/hooks/supervisor-guard.mjs): the settings file that registers PreToolUse hooks.
     hookSettings: { user: () => path.join(home(), ".claude", "settings.json"), project: ".claude/settings.json" },
   },
   codex: {

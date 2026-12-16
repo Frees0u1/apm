@@ -193,7 +193,7 @@ export function audit(config, gh, { dryRun = false, fix = false, dir = null } = 
 }
 
 // " [no Size label]" for an issue without a label of the size group or the mode group (a mode label picks the model
-// alone): its model comes from models.default, so the overseer sizes it before dispatching.
+// alone): its model comes from models.default, so the supervisor sizes it before dispatching.
 export const sizeMark = (issue, catalog) => {
   const group = (g) => new Set((catalog || []).filter((l) => l.group === g).map((l) => l.name));
   const sizes = group("size");
@@ -201,7 +201,7 @@ export const sizeMark = (issue, catalog) => {
   return sizes.size && !names(issue).some((n) => decided.has(n)) ? " [no Size label]" : "";
 };
 
-// What the overseer may dispatch: PendingPick issues not yet dispatched or deferred, then, with capacity left over
+// What the supervisor may dispatch: PendingPick issues not yet dispatched or deferred, then, with capacity left over
 // and budget ({ ok, note } from backlogBudget), ranked Backlog candidates. Returns { items, notes }.
 export function pool(config, gh, budget) {
   const issues = gh.openIssues();

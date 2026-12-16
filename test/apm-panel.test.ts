@@ -194,7 +194,7 @@ test("apm server: setSupervisorMode writes the runtime switch via CLI with --by 
   assert.equal(f.nudges(), 1);
   await createApm(f.deps).setSupervisorMode("acme/widgets", "autopilot");
   assert.deepEqual(f.calls.at(-1), { checkout: "/src/widgets", args: ["supervisor", "mode", "autopilot", "--authorize", "--by", "alice"] });
-  // Status feed must forward supervisorMode and overseerMode in status.panel so the UI switch reflects live state.
+  // Status feed must forward supervisorMode and supervisorMode in status.panel so the UI switch reflects live state.
   const apm = createApm({
     ...f.deps,
     cli: async () => JSON.stringify({ ...panel(), overseerMode: "off", supervisorMode: "idle" }),
@@ -233,7 +233,7 @@ test("panel view: the header's states (running, draining, paused, off, error, ov
   assert.equal(engineHeader(quota, NOW).state, "paused");
   const missing = status({ overseer: null, decisions: [{ id: "d-1", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }, { id: "d-2", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }] });
   assert.deepEqual(engineHeader(missing, NOW), { state: "overseer-missing", line: "no supervisor agent · 2 decisions wait" });
-  // A decision the supervisor never receives (notifyOverseer false) does not count; a field-less one (older engine) does.
+  // A decision the supervisor never receives (notifySupervisor false) does not count; a field-less one (older engine) does.
   const quotaOnly = status({ overseer: null, decisions: [{ id: "d-q", kind: "quota", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: true, notifyOverseer: false, recommendation: null }] });
   assert.notEqual(engineHeader(quotaOnly, NOW).state, "overseer-missing");
   const oneRouted = status({ overseer: null, decisions: [{ id: "d-q", kind: "quota", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: true, notifyOverseer: false, recommendation: null }, { id: "d-1", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }] });
@@ -241,6 +241,10 @@ test("panel view: the header's states (running, draining, paused, off, error, ov
   // Offline Autopilot agent surfaces overseer-missing even with 0 open decisions so Start supervisor is always reachable.
   const autoMissing = status({ overseer: null, supervisorMode: "autopilot", overseerMode: "on", decisions: [] });
   assert.deepEqual(engineHeader(autoMissing, NOW), { state: "overseer-missing", line: "no supervisor agent · re-authorize to start" });
+  const autoPending = status({ overseer: { id: "o1", host: "mira", since: iso(-1000), seen: iso(-1000), agentId: null, online: false, authorizePending: true }, supervisorMode: "autopilot", overseerMode: "on", decisions: [] });
+  assert.deepEqual(engineHeader(autoPending, NOW), { state: "overseer-missing", line: "no supervisor agent · starting · authorization pending" });
+  const autoQuota = status({ overseer: { id: "o1", host: "mira", since: iso(-1000), seen: iso(-1000), agentId: null, online: false, authorizePending: true, waiting: "quota" }, supervisorMode: "autopilot", overseerMode: "on", decisions: [] });
+  assert.deepEqual(engineHeader(autoQuota, NOW), { state: "overseer-missing", line: "no supervisor agent · authorized · waiting for provider quota" });
 });
 
 test("apm server: pause supports drain, stop now (--now), and resume with restart/drop options", async () => {

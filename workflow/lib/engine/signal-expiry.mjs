@@ -1,7 +1,7 @@
 // The tick's signal clean-up: prune acked github/ready signals whose situation is gone, and expire the signals nobody
 // acks (spec/engine.md, Signal queue, Expire).
 import { engineState } from "./state/index.mjs";
-import { readOverseer } from "../overseer.mjs";
+import { readOverseer } from "../supervisor-session.mjs";
 import { pendingPermissions } from "./panel.mjs";
 import { listBindings } from "./implementers.mjs";
 import { isTerminal, listRuns } from "./runs.mjs";

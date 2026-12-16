@@ -3,9 +3,9 @@
 // `launchOptions` gives the Paseo create options (Codex sandbox, Muse network), so the provider itself refuses what the role
 // may not do (Tier 0 invariants and the role's deny rules) before the broker is asked. Files are git-excluded, never
 // committed. The broker stays the authority: a provider with neither channel (Antigravity, OpenCode) is confined by the broker.
-// The primary checkout (the overseer's directory) is the exception to "the run's own rules": its local settings reach every
+// The primary checkout (the supervisor's directory) is the exception to "the run's own rules": its local settings reach every
 // linked worktree of the repository, and a deny always beats an allow, so only the deny rules every role shares are written
-// there; a rule of the overseer alone (no `git push`, no edits) would block every worker.
+// there; a rule of the supervisor alone (no `git push`, no edits) would block every worker.
 import fs from "node:fs";
 import path from "node:path";
 import { ignore } from "../../../shared/ignore.mjs";
@@ -115,8 +115,8 @@ export function confineWorktree(config, r, cwd) {
       ({ file, replaced } = writeSettings(cwd, rel, out.settings, deny, profileOwner(config, base, cwd, r.role, linked)));
     }
     // A provider's own text files (Codex execpolicy rules) are written whole: they hold only this role's rules. The primary
-    // checkout (the overseer's directory) gets none: its project files may reach the repository's other checkouts, and a
-    // rule of the overseer alone must not bind a worker.
+    // checkout (the supervisor's directory) gets none: its project files may reach the repository's other checkouts, and a
+    // rule of the supervisor alone must not bind a worker.
     if (isLinkedWorktree(cwd))
       for (const f of adapter.worktreeFiles?.(out) ?? []) {
         const target = path.join(cwd, f.rel);

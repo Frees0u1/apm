@@ -15,7 +15,7 @@ import YAML from "yaml";
 import { atLeast, defaultProbe, failures, formatDoctor, identityChecks, parseVersion, runDoctor, setupDependencies, skillsDrift } from "../workflow/lib/doctor.mjs";
 import * as policy from "../workflow/lib/policy.mjs";
 import * as feedback from "../workflow/lib/feedback.mjs";
-import * as overseer from "../workflow/lib/overseer.mjs";
+import * as overseer from "../workflow/lib/supervisor-session.mjs";
 import { runSupervisorCli } from "../workflow/lib/supervisor-cli.mjs";
 import { makeGh } from "../workflow/lib/github.mjs";
 import { hooks } from "../workflow/lib/hooks.mjs";
@@ -55,7 +55,7 @@ import { formatMergeQueue, readMergeQueue, recentMerges } from "../workflow/lib/
 import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES } from "../workflow/lib/engine/runs.mjs";
 import * as engineSignals from "../workflow/lib/engine/signals.mjs";
 import { freshSnapshot, readSnapshot, snapshotAge, snapshotGh } from "../workflow/lib/engine/snapshot.mjs";
-import { answerOverseerPermission, overseerChoice } from "../workflow/lib/engine/overseer.mjs";
+import { answerOverseerPermission, overseerChoice } from "../workflow/lib/engine/supervisor-agent.mjs";
 import { askStats, formatAskStats } from "../workflow/lib/engine/asktimeout.mjs";import * as permExplain from "../workflow/lib/explain.mjs";
 import { pushPrAssets } from "../workflow/lib/prassets.mjs";
 import * as webhook from "../workflow/lib/webhook.mjs";
@@ -1656,7 +1656,7 @@ async function main() {
       return console.log(flag("--json") ? JSON.stringify({ base, slices }, null, 2) : review.formatPlan(slices));
     }
     case "agy-settings": {
-      // For agy runs the overseer starts itself (a verifier, a planner): pass the printed file with --settings.
+      // For agy runs the supervisor starts itself (a verifier, a planner): pass the printed file with --settings.
       const role = option("--role", "");
       if (!role) fail("agy-settings --role <role> [--cwd <dir>]");
       const cwd = path.resolve(option("--cwd", process.cwd()));

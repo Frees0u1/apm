@@ -74,7 +74,7 @@ export function agySettingsCheck(text, source, rendered = [], commands = {}, con
   return check("agy.settings", true, `the kit's agy rules with ${AGY_SETTINGS_PATH}'s additions, roles: ${Object.keys(spec.roles).join(", ")}`);
 }
 
-// Recommended design skills (designSkills): never required, so a missing one is a warning the overseer turns into a
+// Recommended design skills (designSkills): never required, so a missing one is a warning the supervisor turns into a
 // question for the maintainer. names: the configured skills; find(name) -> true, false, or null when it cannot tell
 // (a plugin skill such as plugin:skill).
 export function designSkillsCheck(provider, names, find) {

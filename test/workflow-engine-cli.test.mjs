@@ -247,7 +247,7 @@ test("cli: status reads a fresh snapshot instead of listing GitHub, and lists ru
   runs.transition(dir, "i8", "no_report", { note: "no apm-report block" });
   decisions.requestDecision(dir, { kind: "stalled", key: "k", ref: { issue: 3 }, question: "planner for #3 failed again.", options: [{ id: "retry", label: "Run the planner again", effect: "a fresh run" }, { id: "hold", label: "Hold #3", effect: "a runtime hold" }] });
   const st = run("status", "--fast");
-  // A stalled card is the overseer's to answer: it is listed once, on the Decisions line, and does not make the exit code 1.
+  // A stalled card is the supervisor's to answer: it is listed once, on the Decisions line, and does not make the exit code 1.
   assert.equal(st.status, 0, st.stderr);
   assert.match(st.stdout, /^Decisions {4}issue #3 d-1 \(stalled\): planner for #3 failed again\.$/m);
   assert.equal(st.stdout.match(/failed again/g).length, 1);

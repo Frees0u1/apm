@@ -387,7 +387,7 @@ export function loadConfig(root = repoRoot()) {
   const profile = activeProfile(root);
   if (!profile) throw Object.assign(new Error(NO_PROFILE), { code: "NO_PROFILE" });
   const store = configStore(root);
-  // Upgrade on restart: migrate overseer -> supervisor and drop retired keys from local profiles.
+  // Upgrade on restart: migrate supervisor -> supervisor and drop retired keys from local profiles.
   upgradeProfiles(store, Date.now(), { stateDir: statePath(root) });
   const r = resolveConfig(store, { includeKit: false });
   const repoSrc = r.layers.find((l) => l.layer === "repo")?.file;

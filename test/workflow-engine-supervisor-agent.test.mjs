@@ -1,4 +1,4 @@
-// The overseer as a decision agent and the usage-based quota (03 sections 3.5 and 3.7), against the in-memory backend.
+// The supervisor as a decision agent and the usage-based quota (03 sections 3.5 and 3.7), against the in-memory backend.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -15,13 +15,13 @@ import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { handoffTargets } from "../workflow/lib/engine/control.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
-import { briefOverseer, brokerOverseer, overseerBrief, overseerChoice, pinnedChoice } from "../workflow/lib/engine/overseer.mjs";
+import { briefOverseer, brokerOverseer, overseerBrief, overseerChoice, pinnedChoice } from "../workflow/lib/engine/supervisor-agent.mjs";
 import { formatQuota, normalizeUsage, readUsage, syncManualQuotaPauses, syncQuotaPauses, usageFor, usageProviderStatus, weeklyQuotaAsks } from "../workflow/lib/engine/quota.mjs";
 import { applyDecision } from "../workflow/lib/engine/stalled.mjs";
 import { allSignals, pendingSignals, permissionKey } from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
-import { claimOverseer, editOverseer, readOverseer } from "../workflow/lib/overseer.mjs";
+import { claimOverseer, editOverseer, readOverseer } from "../workflow/lib/supervisor-session.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -74,7 +74,7 @@ test("supervisor: created without an approval when a decision is open, then brie
   assert.equal(decisions.readDecision(dir, d1.id).briefed.agentId, agent.handle.agentId);
   assert.equal(await briefOverseer(engine), null, "a decision is briefed once");
 
-  // A busy overseer gets the next decision on a later pass.
+  // A busy supervisor gets the next decision on a later pass.
   const d2 = ask(dir, "run:r2:no_report");
   assert.deepEqual(await briefOverseer(engine), { waiting: agent.handle.agentId });
   mem.agents.get(agent.handle.agentId).status = "idle";
@@ -114,7 +114,7 @@ test("supervisor: a claiming session's own agent gets the brief; a gone engine a
   assert.match(mem.sent.at(-1).text, /Decision d-1 /);
   assert.equal(overseers(mem).length, 0, "no engine overseer while a session answers");
 
-  // The session goes stale and is archived: the engine starts its own overseer.
+  // The session goes stale and is archived: the engine starts its own supervisor.
   advance(2 * 3600_000);
   mem.agents.get(session.agentId).archived = true;
   ask(dir, "run:r2:lost", now());
@@ -389,7 +389,7 @@ test("supervisor: a maintainer's own claiming session is never replaced on provi
 });
 
 test("supervisor: brief includes engine draining/off notice and forbids self-resume (#199)", async () => {
-  const { overseerBrief } = await import("../workflow/lib/engine/overseer.mjs");
+  const { overseerBrief } = await import("../workflow/lib/engine/supervisor-agent.mjs");
   const draining = overseerBrief({ repo: "acme/widgets", pause: { id: "p1", at: "2026-12-06T12:00:00Z", by: "alice", reason: "release", drain: true }, liveRuns: 2 });
   assert.match(draining, /Engine state: draining \(2 runs left, by alice: release\)\. Never resume the engine yourself/);
   const hard = overseerBrief({ repo: "acme/widgets", pause: { id: "p2", at: "2026-12-06T12:00:00Z", by: "alice", reason: "freeze", hard: true }, liveRuns: 0 });
@@ -426,11 +426,11 @@ test("quota: a suspended run on the pool vetoes a manual pause auto-lift", async
 test("supervisor: a busy overseer lock defers creating the overseer instead of creating twice", async (t) => {
   const { dir, mem, engine } = setup(t);
   ask(dir, "run:r1:lost");
-  // Another writer holds the overseer lock: no agent is created.
+  // Another writer holds the supervisor lock: no agent is created.
   fs.writeFileSync(path.join(dir, "supervisor.claiming"), `${T0} ${process.pid} test`);
   assert.deepEqual(await briefOverseer(engine), { waiting: null });
   assert.equal(overseers(mem).length, 0, "no overseer created while the lock was busy");
-  // Once the lock is free, exactly one overseer is created.
+  // Once the lock is free, exactly one supervisor is created.
   fs.rmSync(path.join(dir, "supervisor.claiming"));
   const created = await briefOverseer(engine);
   assert.equal(created.created, true);
@@ -448,10 +448,10 @@ test("supervisor: an unattended-allow entry for the role settles its pending req
     return { left, answers };
   };
   const unknown = ["Bash", { command: "cat $F" }]; // a plain read that waits: its path is a variable
-  // An entry for another role does not cover the overseer.
+  // An entry for another role does not cover the supervisor.
   unattendedAllow(store, { role: "planner", for: "1h", reason: "test", by: "alice" });
   assert.equal((await run(...unknown)).left, 1);
-  // AC-3: the entry for role overseer is accepted and listed.
+  // AC-3: the entry for role supervisor is accepted and listed.
   const e = unattendedAllow(store, { role: "supervisor", for: "1h", reason: "test", by: "alice" });
   assert.match(e.out, /supervisor/);
   // AC-1: it settles what would wait.
@@ -574,7 +574,7 @@ test("agy pools: overseer picks pool model, handoff allows cross-pool target, an
     },
     quota: { enabled: true, pausePercent: 90, startWorkPercent: 75 },
   };
-  // Overseer on agy:claude-gpt must pick a claude-gpt pool model, never empty (which Paseo defaults to gemini-4-neon).
+  // Supervisor on agy:claude-gpt must pick a claude-gpt pool model, never empty (which Paseo defaults to gemini-4-neon).
   const choice = overseerChoice(agyConfig);
   assert.equal(choice.provider, "agy:claude-gpt");
   assert.match(choice.paseo.model, /^claude-/);
@@ -588,4 +588,18 @@ test("agy pools: overseer picks pool model, handoff allows cross-pool target, an
   const agyPanel = panel.providers.find((p) => p.name === "agy");
   assert.equal(agyPanel.status.available, true);
   assert.equal(agyPanel.pause, null);
+});
+
+test("supervisor: when pinned provider is paused and no live agent exists, briefOverseer falls back to an available candidate", async (t) => {
+  const { dir, mem, engine, store } = setup(t);
+  engine.config.dispatch = { ...engine.config.dispatch, provider: "claude", providers: ["claude", "codex"], roles: { planner: ["claude", "codex"] } };
+  // Previous supervisor ran on claude, which is now paused; codex is available.
+  const first = await briefOverseer((ask(dir, "run:r1:lost"), engine));
+  const old = mem.agents.get(first.agentId);
+  old.status = "closed";
+  store.addRuntime({ kind: "pause", provider: "claude", reason: "weekly quota", by: "alice" });
+  const fallback = await briefOverseer(engine);
+  assert.equal(fallback.created, true);
+  assert.equal(fallback.handoff.fromProvider, "claude");
+  assert.equal(fallback.handoff.toProvider, "codex");
 });

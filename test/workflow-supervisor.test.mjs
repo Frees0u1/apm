@@ -9,7 +9,7 @@ import { validateValue } from "../shared/config-schema.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
-import { briefSupervisor, brokerSupervisor, supervisorBrief } from "../workflow/lib/engine/overseer.mjs";
+import { briefSupervisor, brokerSupervisor, supervisorBrief } from "../workflow/lib/engine/supervisor-agent.mjs";
 import { allowWorkerGated, approvePrGated } from "../workflow/lib/supervisor-gates.mjs";
 import {
   buildSupervisorPanel,
@@ -24,7 +24,7 @@ import {
 } from "../workflow/lib/engine/supervisor.mjs";
 import { runSupervisorCli } from "../workflow/lib/supervisor-cli.mjs";
 import { isAuthorizedAgent, readMode, setMode, supervisorModeOf } from "../workflow/lib/supervisor-mode.mjs";
-import { readOverseer } from "../workflow/lib/overseer.mjs";
+import { readOverseer } from "../workflow/lib/supervisor-session.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { upgradeProfiles } from "../workflow/lib/config/upgrade.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
@@ -89,7 +89,7 @@ test("supervisor migration: upgradeProfiles migrates overseer config/mode/rules/
   assert.ok(!profileText.includes("mode: on"), "mode removed from profile");
   assert.ok(fs.readFileSync(store.permissionsFile, "utf8").includes("role: supervisor"), "grant role migrated");
 
-  // Legacy overseer.json migrates automatically to supervisor-session.json on first read.
+  // Legacy supervisor-session.json migrates automatically to supervisor-session.json on first read.
   fs.writeFileSync(path.join(stateDir, "overseer.json"), JSON.stringify({ id: "old1", host: "h", since: "2026-12-15T00:00:00Z", seen: "2026-12-15T00:00:00Z" }));
   assert.equal(readOverseer(stateDir)?.id, "old1");
   assert.ok(fs.existsSync(path.join(stateDir, "supervisor-session.json")));

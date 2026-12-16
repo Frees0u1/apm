@@ -227,12 +227,12 @@ test("broker: commands the maintainer was asked about and the broker can read (#
   assert.equal(classify({ kind: "command", command: "npm run screenshots" }, ctx).cap, "test");
   assert.equal(expandLoop("for f in a b; do cat $f; done"), "cat a\ncat b");
   assert.equal(expandLoop("for f in $(ls); do cat $f; done"), null, "no readable predicate: an ls loop is not read");
-  // The overseer reads the engine's state directory (ctx.state), through `cd` too.
+  // The supervisor reads the engine's state directory (ctx.state), through `cd` too.
   const state = "/home/u/.local/state/apm/o-r";
   const seen = (cmd) => decide({ run: { role: "supervisor", provider: "claude" }, policy: rolePolicy({}, "supervisor"), grants: [], request: bash(cmd), ctx: { ...ctx, state } }).decision;
   assert.equal(seen(`cd ${state} && cat state.json | head -c 2000; echo; head -c 300 queue.json`), "approve");
   assert.notEqual(seen(`cd ${state} && cat ../../../../etc/passwd`), "approve");
-  // The apm-flow reads the overseer works from are approved; its bad forms are denied with a hint.
+  // The apm-flow reads the supervisor works from are approved; its bad forms are denied with a hint.
   const overseerAsk = (cmd) => decide({ run: { role: "supervisor", provider: "claude" }, policy: rolePolicy({}, "supervisor"), grants: [], request: bash(cmd), ctx: { ...ctx, state } });
   for (const c of ["apm-flow engine runs --state lost,failed --json", "apm-flow decide show d-120", "apm-flow engine asks --json", "gh pr view 5 --json title", "gh issue view 5"]) assert.equal(overseerAsk(c).decision, "approve", c);
   for (const [c, rule] of [["node -e 'console.log(1)'", "inline-script"], ["python3 -c 'print(1)'", "inline-script"], ["bash -c 'curl https://x.example'", "shell-c"], ["cat > f <<'EOF'\nx\nEOF", "heredoc-write"], ["gh pr comment 5 --body hi; echo $?", "echo-exit-code"]]) {
@@ -630,7 +630,7 @@ test("confine: a run's compiled policy lands in its worktree as the provider's l
   assert.ok(b.file.endsWith(".codebuddy/settings.local.json"));
   assert.ok(JSON.parse(fs.readFileSync(b.file, "utf8")).permissions.deny.includes("Edit"));
   // The primary checkout's local settings reach every worktree of the repository, and a deny beats an allow: only the deny
-  // rules every role shares are written there, so the overseer's own (no push, no edits) never block a worker.
+  // rules every role shares are written there, so the supervisor's own (no push, no edits) never block a worker.
   const o = confineWorktree({}, { role: "supervisor", provider: "claude" }, primary);
   const root = JSON.parse(fs.readFileSync(o.file, "utf8")).permissions.deny;
   assert.ok(root.includes("Bash(git push --mirror:*)") && root.includes("Bash(gh pr merge:*)"));
@@ -931,7 +931,7 @@ test("Tier 0: no agent but the overseer approves work by putting an issue in Pen
     "gh api -X POST repos/o/r/issues/5/labels -f 'labels[]=Backlog'",
     "bash -c \"gh issue create -t x --label PendingPick\"",
   ]) for (const role of ["implementer", "planner", "setup"]) assert.equal(asR(role, c).rule, "invariant:approve-work-maintainer-only", `${role}: ${c}`);
-  // Triage, other labels and state moves, list filters and the overseer are untouched.
+  // Triage, other labels and state moves, list filters and the supervisor are untouched.
   for (const c of ["gh issue create --title 'Backlog cleanup' --label Triage --label Size:M", "gh issue edit 5 --add-label Size:M", "apm-flow issue-state 309 Working", "gh issue list --label PendingPick"]) {
     assert.notEqual(asR("implementer", c).rule, "invariant:approve-work-maintainer-only", c);
   }
@@ -1038,7 +1038,7 @@ test("broker: safe brace words are judged as the paths they expand to; a read ou
   for (const cmd of ['cat {README.md,/Users/u/Library/"Application Support"/x}', "cat {a,/x/b\\ c}", 'cat {a,/x/"b c"}']) assert.notEqual(d("implementer", sh(cmd)).decision, "approve", cmd);
   // A part made of expanded brace words is never a local command: the whole-line spawn scans read the raw line.
   assert.notEqual(d("implementer", sh("python3 .apm/tmp/run.py {claude,-p} hi")).decision, "approve");
-  // AC-6: setup and the overseer keep asking.
+  // AC-6: setup and the supervisor keep asking.
   for (const role of ["setup", "supervisor"]) assert.equal(d(role, sh(`cat ${bad}`)).decision, "pending", role);
 });
 
@@ -1243,7 +1243,7 @@ test("broker: a gh-read substitution settles echo and assignments; a narrow awk 
   const d = (cmd, role = "supervisor", policy = rolePolicy({}, role)) => decide({ run: { role, provider: "claude" }, policy, request: bash(cmd), ctx });
   const cap = (cmd) => classify(normalize(bash(cmd), "claude"), ctx)?.cap;
   const loop = `for p in 514 516 522; do echo "#$p $(gh pr checks $p -R o/r 2>&1 | grep -E '^(check|git-install)' | awk '{print $1"="$2}' | tr '\\n' ' ')"; done`;
-  // AC-1: the overseer's checks loop, and the implementer's.
+  // AC-1: the supervisor's checks loop, and the implementer's.
   for (const role of ["supervisor", "implementer"]) {
     const r = d(loop, role);
     assert.equal(r.decision, "approve", role);
@@ -1261,13 +1261,13 @@ test("broker: a gh-read substitution settles echo and assignments; a narrow awk 
   for (const cmd of ['awk "{print 1}" f', 'awk "{print \\$2}" f', 'awk -F: "{print \\$1}" f', 'awk "{print \\"a\\"}" f']) assert.equal(cap(cmd), "read", cmd);
   for (const cmd of ['awk "{print $2}" f', 'awk "{print $(id)}" f', 'awk "{print `id`}" f', 'awk "{print $?}" f', 'awk "{print $$}" f', 'awk "{print ${x}}" f', 'awk "{print $((1+1))}" f',
     'awk "{system(\\"rm x\\")}" f', 'awk "{print "$x"}" f', 'awk "{print "\'1\'"}" f', 'awk "{print"" 1}" f', 'awk "-f" evil.awk', 'awk "{print \\$1}" /etc/passwd', 'awk "{print \\$1 > \\"x\\"}" f']) assert.notEqual(cap(cmd), "read", cmd);
-  // The issue's own line, for the overseer and the planner.
+  // The issue's own line, for the supervisor and the planner.
   const pr557 = 'gh pr checks 557 -R Frees0u1/apm 2>&1 | grep -E "^(check|git-install)" | awk "{print \\$2}"';
   for (const role of ["supervisor", "planner"]) assert.equal(d(pr557, role).decision, "approve", role);
   // An assignment-only part has no words: the line is judged, not thrown on.
   assert.doesNotThrow(() => d("N=3; gh pr list --limit $N", "supervisor"));
   assert.doesNotThrow(() => d("X=1; cat a.txt", "implementer"));
-  // AC-4: every read the planner approves, the overseer approves too.
+  // AC-4: every read the planner approves, the supervisor approves too.
   for (const cmd of ["cat README.md", "ls -la docs | sort -k5 -n", "sed -n 1,5p README.md", "awk -F: '{print $1}' README.md", 'awk "{print \\$1}" README.md', "gh pr view 1 --json title", `echo "$(gh pr view 1 --json title)"`, loop, pr557]) {
     assert.equal(d(cmd, "planner").decision, "approve", `planner: ${cmd}`);
     assert.equal(d(cmd, "supervisor").decision, "approve", `overseer: ${cmd}`);
@@ -1353,7 +1353,7 @@ test("broker: a loop over $(ls) of a readable directory and case ... esac are ju
   const readable = (p) => { const f = path.resolve(c.worktree, p); return f === path.dirname(c.worktree) || f === c.worktree || f.startsWith(`${c.worktree}/`) || f === state || f.startsWith(`${state}/`); };
   const x = (cmd, o = { readable }) => expandLoop(cmd, c, o);
   const issue = `cd ${state}/runs && for f in $(ls -t | head -40); do s=$(grep -oE '"state": ?"[a-z_]+"' $f | head -1); case "$s" in *running*|*waiting*) echo "$f $s";; esac; done`;
-  // AC-1: the overseer's line is approved by a named rule.
+  // AC-1: the supervisor's line is approved by a named rule.
   const r = decision(issue);
   assert.equal(r.decision, "approve");
   assert.match(r.rule, /^rule:/);
