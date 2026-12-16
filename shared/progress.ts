@@ -69,15 +69,14 @@ export function progressOf({ binding = null, stall = null, review = null, planne
 
 const short = (sha: string | null) => (sha ? sha.slice(0, 7) : "start");
 
-// The line's parts, in pipeline order. checks and verdict are the card's own fields.
+// The line's parts, in pipeline order. checks and verdict are the card's own fields; they only decide "Ready to approve".
 export function progressParts(p: Progress, { checks, verdict }: { checks: "pass" | "fail" | "pending" | "none"; verdict: "pass" | "fail" | "none" | null }): string[] {
   const parts: string[] = [];
   if (p.plan !== null) parts.push(`Plan ${p.plan ? "✓" : "…"}`);
   const r = p.reviewers;
   parts.push(!r || !r.planned ? "Reviewer —" : `Reviewer ${r.returned}/${r.planned}${r.skipped ? ` (${r.skipped} skipped)` : ""}`);
   if (p.handovers) parts.push(`Handover #${p.handovers}${p.selfReview ? " (self-review ✓)" : ""}`);
-  if (checks !== "none") parts.push(`CI ${checks === "pass" ? "✓" : checks === "fail" ? "✗" : "…"}`);
-  if (verdict === "pass" || verdict === "fail") parts.push(`Verifier ${verdict === "pass" ? "✓" : "✗"}`);
+  // CI and the verifier's verdict are the row's own chips, so the line does not repeat them.
   parts.push(...p.waiting);
   if (verdict === "pass" && checks !== "fail" && (!r || !r.planned || r.returned + r.skipped >= r.planned)) parts.push("Ready to approve");
   return parts;
