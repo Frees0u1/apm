@@ -51,7 +51,7 @@ Press the engine chip or the toolbar's **APM** segment to open the APM panel ([d
 
 **Board-only mode.** Without an engine, the board reads each repository's `.github/apm.example.yml` (or a committed legacy `.github/apm.yml`) and uses defaults otherwise. On a PR already Ready for review, **Accept** is refused so it never relabels a code review (except an accepted design whose move to `Working` failed, which retries the label move).
 
-**Installing and updating on Paseo.** GitHub installations require Node.js 22.6+ and `npm` on the Paseo daemon's `PATH`. Run `paseo plugin update apm --yes` after a merge (see [.github/apm/post-merge.md](../.github/apm/post-merge.md)), or pass `--ref v<version>` to `paseo plugin install` / `paseo plugin update apm` to pin a release tag.
+**Installing and updating on Paseo.** GitHub installations require Node.js 22.6+ and `npm` on the Paseo daemon's `PATH`. After a merge, follow the **Hot-Update** or **Formal Release Deployment** checklist in [.github/apm/post-merge.md](../.github/apm/post-merge.md): run `paseo plugin update apm --yes` (or pass `--ref v<version>` for a formal release) and `paseo plugin reload apm`, update user-scope skills for every configured provider, reinstall hooks for hook-capable providers (such as `claude`), and verify with `apm-flow doctor` and `apm-flow engine status`.
 
 ### Live updates and notifications (webhook)
 
