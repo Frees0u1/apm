@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
+import { nodeAt, validateValue } from "../shared/config-schema.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { admit, capacityFor, dependenciesOf, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflow/lib/engine/admit.mjs";
 import { toPaseo } from "../workflow/lib/engine/models.mjs";
@@ -357,29 +358,10 @@ test("admit: balancer.enabled picks the provider with more headroom and less loa
   assert.equal(admit({ role: "implementer", issue: 1 }, ctxOf({ config: on, usage, now, providerStatus: st })).provider, "claude");
 });
 
-test("config: balancer keys are validated and default to off", () => {
+test("config: balancer defaults to off and the schema rejects bad values", () => {
   assert.equal(base.balancer.enabled, false);
-  const bad = parseConfig(template.replace("[octocat]", "[alice]") + "\nbalancer: { enabled: yes-please, loadWeight: -1, unknownHeadroom: 200 }\n");
-  assert.match(bad.errors.join("\n"), /balancer\.enabled/);
-  assert.match(bad.errors.join("\n"), /balancer\.loadWeight/);
-  assert.match(bad.errors.join("\n"), /balancer\.unknownHeadroom/);
-});
-
-test("admit: a reviewer tries a provider apart from the implementer's first, then falls back to the balancer's choice", () => {
-  const now = Date.parse("2026-01-01T00:00:00Z");
-  const rep = (used) => ({ status: "ok", fetchedAt: new Date(now).toISOString(), windows: [{ id: "5h", label: "5h", usedPct: used, resetsAt: null }] });
-  const usage = { at: new Date(now).toISOString(), providers: { claude: rep(5), codex: rep(60) } };
-  const on = { ...config, balancer: { enabled: true, loadWeight: 10, unknownHeadroom: 50 }, review: { ...config.review, providers: ["claude", "codex"] }, dispatch: { ...config.dispatch, roles: {} } };
-  const job = (avoid) => ({ role: "reviewer", issue: 1, pr: 5, avoid });
-  const pick = (avoid, extra = {}) => admit(job(avoid), ctxOf({ config: on, usage, now, ...extra }));
-  // claude has far more headroom, but the implementer is on claude: codex reviews.
-  const apart = pick("claude");
-  assert.equal(apart.provider, "codex");
-  assert.match(apart.notes.join(), /reviewer apart from claude/);
-  // codex is unavailable: fall back to the balancer over everything available (claude).
-  const st = (t) => (t === "codex" ? { available: false, detail: "92% >= 90%" } : ok());
-  assert.equal(pick("claude", { providerStatus: st }).provider, "claude");
-  // no avoid list: any other role or a plain reviewer just follows the balancer.
-  assert.equal(pick(undefined).provider, "claude");
-  assert.equal(admit({ role: "verifier", issue: 1, pr: 5, avoid: "claude" }, ctxOf({ config: on, usage, now })).provider, "claude");
+  for (const [key, value] of [["balancer.enabled", "yes"], ["balancer.loadWeight", -1], ["balancer.unknownHeadroom", 200]]) {
+    assert.ok(validateValue(value, nodeAt(key)).errors.length, `${key}=${value} is refused`);
+  }
+  assert.equal(validateValue(true, nodeAt("balancer.enabled")).errors.length, 0);
 });

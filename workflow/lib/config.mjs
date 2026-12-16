@@ -244,8 +244,6 @@ export function validateConfig(raw) {
   } catch {
     errors.push("board.verdictPattern: a regular expression");
   }
-  if (typeof c.balancer.enabled !== "boolean") errors.push("balancer.enabled: true or false");
-  for (const k of ["loadWeight", "unknownHeadroom"]) if (!Number.isFinite(c.balancer[k]) || c.balancer[k] < 0 || (k === "unknownHeadroom" && c.balancer[k] > 100)) errors.push(`balancer.${k}: a number${k === "unknownHeadroom" ? " from 0 to 100" : " of 0 or more"}`);
   // The board checks intake with the same rules and messages (server/workflow.ts); a test keeps them aligned.
   if (raw.intake !== undefined && raw.intake !== null && !isObj(raw.intake)) errors.push("intake: a mapping of state, language and guidance");
   else {
