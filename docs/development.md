@@ -81,7 +81,7 @@ node scripts/context-experiment.mjs init PROFILE FROM TO SINCE --name stable-pre
 node scripts/context-experiment.mjs report --name stable-prefix
 ```
 
-Choose one intervention per study. A later study can reuse the same historical window while the source logs exist. This tool matches the same profile and effort and prices Sonnet 5.5 parent requests only. Cross-model comparisons require separate pricing and matching rules.
+Choose one intervention per study. A later study can reuse the same historical window while the source logs exist. This tool matches the same profile, provider and effort and prices Sonnet 5.5 parent requests only. Runs of other providers are counted per provider in the report but carry no cost, because their logs have no comparable cache accounting. Cross-model comparisons require separate pricing and matching rules.
 
 ### Observe
 
