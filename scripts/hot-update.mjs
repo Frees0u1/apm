@@ -27,7 +27,12 @@ const text = (cmd, args, cwd = root) => execFileSync(cmd, args, { cwd, encoding:
 // A command that changes something: printed in a dry run, otherwise run with its output shown.
 const run = (cmd, args, cwd = root) => {
   console.log(`$ ${[cmd, ...args].join(" ")}`);
-  if (!dry) execFileSync(cmd, args, { cwd, stdio: "inherit" });
+  if (dry) return;
+  try {
+    execFileSync(cmd, args, { cwd, stdio: "inherit" });
+  } catch (e) {
+    fail(`\`${[cmd, ...args].join(" ")}\` failed${e.status ? ` (exit ${e.status})` : `: ${e.message}`}`);
+  }
 };
 const git = (...a) => text("git", a);
 const ok = (cmd, args) => {
@@ -82,10 +87,9 @@ const installed = dry ? discoverableProviders() : discoverableProviders().filter
 if (!installed.length) console.log("no provider has user-scope skills installed");
 for (const p of installed) run("apm-flow", ["skills", "update", "--provider", p, "--scope", "user", "--force"]);
 
-// 4. Labels, then the check every agent's preflight also runs.
-step(4, "labels and doctor");
+// 4. Labels.
+step(4, "labels");
 run("apm-flow", ["labels", "sync"]);
-run("apm-flow", ["doctor", "--offline"]);
 
 // 5. The Paseo plugin, on the commit the CLI was packed from (plugin.pin needs them to match).
 step(5, "Paseo plugin: update to this commit and reload");
@@ -110,6 +114,20 @@ if (plugin?.enabled && !dry) {
   console.log(`plugin running at ${String(after.commit ?? "").slice(0, 7)}`);
 }
 
-// 6. main must still be clean (nothing above writes to it).
+// 6. The check every agent's preflight also runs, last: it compares the running engine with the installed CLI, so it
+// can only pass once the plugin is updated. A failure is reported, not fatal: the update itself is done.
+step(6, "doctor");
+let doctorOk = true;
+console.log("$ apm-flow doctor --offline");
+if (!dry) {
+  try {
+    execFileSync("apm-flow", ["doctor", "--offline"], { cwd: root, stdio: "inherit" });
+  } catch {
+    doctorOk = false;
+  }
+}
+
+// 7. main must still be clean (nothing above writes to it).
 if (!dry && git("status", "--porcelain")) fail("main is no longer clean");
-console.log(`\nhot-update: done${dry ? " (dry run)" : ""}. Restart running agent sessions (the overseer) to load the new skills.`);
+console.log(`\nhot-update: updated${dry ? " (dry run)" : ""}${doctorOk ? "" : ", but doctor reported failures above"}. Restart running agent sessions (the overseer) to load the new skills.`);
+process.exitCode = doctorOk ? 0 : 1;
