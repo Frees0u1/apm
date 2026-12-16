@@ -167,6 +167,9 @@ const inbox = inboxSchema.parse(scenario === "quiet" ? {
       }],
       input: { questions: [] },
     },
+  }, {
+    run: "supervisor", request: "q-sup", role: "supervisor", provider: "claude", model: null,
+    ref: null, agentId: "agent-o", subject: "git fetch origin", rule: "policy:default-deny", pattern: "git fetch *", at: ago(2 * minute),
   }],
   error: null,
   decisions: [{
