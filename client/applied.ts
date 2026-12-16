@@ -12,7 +12,9 @@ import type { Issue, Pr } from "../shared/contracts.ts";
 export type PrActKind = "accept" | "own" | "approve" | "revise";
 // `body` is the message of a revise (Request changes): Retry resends it.
 export type PrAct = { kind: PrActKind; headSha: string; body?: string };
-export type PrList = { prs: Pr[]; errors: { repo: string; message: string }[]; overseers: { repo: string; agentId: string }[] };
+// A PR the overlay changed carries the action that did it, so live reconciliation can tell it from a server column.
+export type OptimisticPr = Pr & { optimistic?: PrActKind };
+export type PrList ={ prs: Pr[]; errors: { repo: string; message: string }[]; overseers: { repo: string; agentId: string }[] };
 export type IssueList = { issues: Issue[] };
 
 // One mutation key per PR, so the error outlives the card: a card that moves to Pending merge and back remounts.
@@ -39,7 +41,7 @@ const actVal = (p: Pr) => `${p.column}|${p.draft}`;
 const read = (field: Field, x: Issue | Pr): Val =>
   field === "state" ? (x as Issue).state : field === "manual" ? x.manual : actVal(x as Pr);
 const apply = <T extends Issue | Pr>(field: Field, x: T, r: Rec): T =>
-  field === "state" ? { ...x, state: r.to as string | null } : field === "manual" ? { ...x, manual: r.to as boolean } : (optimisticPr(x as Pr, r.kind!) as T);
+  field === "state" ? { ...x, state: r.to as string | null } : field === "manual" ? { ...x, manual: r.to as boolean } : ({ ...optimisticPr(x as Pr, r.kind!), optimistic: r.kind! } as unknown as T);
 
 // The records still to be shown over what the server shows now (`s`): the server showing a record's result settles it and
 // every older one; showing neither the start nor a result means it moved on by itself, so nothing is shown; an expired
