@@ -63,7 +63,7 @@ const out = {
   [listRepos.name]: { repos: [] },
   [repoWorkflows.name]: { workflows: [{ repo: REPO, source: "defaults", file: null, url: `https://github.com/${REPO}`, error: null, workflow: DEFAULT_WORKFLOW }] },
   // Settings: the Board pane's status reads and the APM pane's configuration of one repository.
-  [requestProviders.name]: { providers: [{ id: "claude", label: "Claude", mode: "plan", available: true }, { id: "codex", label: "Codex", mode: "plan", available: true }], current: "claude", models: [{ id: "opus", label: "Opus" }] },
+  [requestProviders.name]: { providers: [{ id: "claude", label: "Claude", mode: "plan", available: true, usedPct: 20, suggested: true }, { id: "codex", label: "Codex", mode: "plan", available: true, usedPct: 55, suggested: false }], current: "claude", suggestion: { provider: "claude", model: "haiku", modelLabel: "Haiku", thinking: "low" }, models: [{ id: "opus", label: "Opus" }] },
   [repoFormats.name]: { formats: [{ repo: REPO, source: "kit", names: ["Bug", "Feature", "Task"], error: null }] },
   [webhookStatus.name]: { listening: true, address: "127.0.0.1:8787", error: null, lastDelivery: null, repos: [{ repo: REPO, lastDelivery: null, lastEvent: null }], recent: [] },
   [statsCheckouts.name]: { checkouts: [{ repo: REPO, path: "/work/widgets", source: "workspace" }] },

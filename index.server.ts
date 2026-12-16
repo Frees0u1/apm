@@ -217,7 +217,7 @@ export default function contribute(server: PluginServerContext) {
     const repo = runRepo(agent);
     if (repo && (isRun(agent) || agent.metadata?.["apm.role"] === "supervisor")) engines.brokerNow(repo);
   });
-  server.handle(submitRequest, ({ repo, cwd, text, requestId, images }, { paseo }) => intake.submit(paseo, { repo, cwd, text, requestId, images }));
+  server.handle(submitRequest, ({ repo, cwd, text, requestId, images, provider }, { paseo }) => intake.submit(paseo, { repo, cwd, text, requestId, images, provider }));
   server.handle(confirmRequest, ({ requestId }, { paseo }) => intake.confirm(paseo, requestId));
   server.handle(reviseRequest, async ({ requestId, feedback }, { paseo }) => {
     await intake.revise(paseo, requestId, feedback);
