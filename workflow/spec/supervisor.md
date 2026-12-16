@@ -23,6 +23,7 @@ The mode is runtime state. The file is `${XDG_STATE_HOME:-~/.local/state}/apm/<o
 - `idle`: the next tick stops event delivery and archives the supervisor agent the engine created. `apm-flow decide` and `apm-flow decide recommend` from an agent fail at once with the error code `OVERSEER_OFF`.
 - Leaving `idle` starts delivery at the next tick.
 - `supervisorModeOf` returns the recorded mode. When `supervisor-mode.json` is absent it returns `copilot` (`DEFAULT_SUPERVISOR_MODE`). It does not read the configuration.
+- An agent answer that was recorded before a switch to `copilot` or `idle` is not applied. On its next pass the engine reopens the decision: it appends a `decision.reopened` event, keeps the answer as `voided`, and drops `briefed` so the next brief carries the decision again (`reopenDecision`, `applyDecision`).
 - A one-time migration, run by the config upgrade ([engine.md](engine.md#upgrade-on-restart)), copies a legacy `overseer.mode` or `supervisor.mode` value into `supervisor-mode.json` (`migrateLegacyMode`): `on` → `autopilot`, `recommend` → `copilot`, `off` → `idle`. The migration writes nothing when `supervisor-mode.json` exists.
 - `decide` treats `copilot` as the legacy `recommend` and `idle` as the legacy `off`. `copilot` and `idle` both refuse an agent's `decide`, with `OVERSEER_OFF`. In `idle`, `decide recommend` also fails. In `idle`, `apm-flow status` and `engine panel` show every open decision as `maintainerOnly` (display only, never stored). The watch (section 3) runs in every mode.
 
@@ -72,9 +73,9 @@ The engine module `workflow/lib/engine/supervisor.mjs` keeps its state in `super
 Autopilot rights belong to one `agentId`: the agent that the maintainer's click on **Autopilot** (or **Start supervisor**) in Paseo creates. `supervisor-mode.json` records it as `authorizedAgentId`, through the single-use `authorizePending` handshake (`bindAuthorizedAgent`).
 
 - The click archives any older engine-created supervisor agent, creates one new agent and binds `authorizedAgentId` to it.
-- A switch out of `autopilot` clears `authorizedAgentId` at once (`clearAuthorizedAgent`).
-- When the authorized agent dies or is archived, the engine does not create a replacement. It clears `authorizedAgentId`, sends one notification with `sendNotify`, and waits for the maintainer to authorize again with one click. The handshake appends a `supervisor.authorized` event when it binds an agent.
-- Only that `agentId` can run the two gated commands. The broker and the CLI refuse every other agent. An agent session without the authorized id is refused too.
+- Every mode switch clears `authorizedAgentId` at once: `setMode` always writes `authorizedAgentId: null`. Only a switch to `autopilot` with `--authorize` sets `authorizePending`.
+- When the authorized agent dies or is archived, the engine does not create a replacement. It clears `authorizedAgentId` (`clearAuthorizedAgent`, which acts only in `autopilot`), sends one notification with `sendNotify`, appends one `supervisor.reauth-needed` event `{ previousAgentId }`, and waits for the maintainer to authorize again with one click. The handshake appends a `supervisor.authorized` event when it binds an agent.
+- Among agents, only that `agentId` can run the two gated commands. The broker and the CLI refuse every other agent session, including an agent session that has no `PASEO_AGENT_ID`. A human terminal session (no `PASEO_AGENT_ID` and not an agent session) can also run them; the `allow` entry then records `by: maintainer` (`assertAutopilotAuthorized`).
 
 **`apm-flow supervisor allow --role <implementer|planner|reviewer|verifier> --for <dur> [--reason <text>]`.** The command adds a worktree-scoped permission allowance for a worker role (`allowWorkerGated`). The role list is `WORKER_ALLOW_ROLES`. The maximum duration is 6 hours (`MAX_ALLOW_MS`); the default is `6h`. The role `supervisor` is not allowed. The Tier-0 hard denies and the worktree boundary still apply ([permissions.md](permissions.md)). The command appends a `supervisor.allow` event.
 
@@ -102,11 +103,19 @@ The engine briefs one supervisor Paseo agent for each repository. It picks the a
 
 **Recovery.** The supervisor keeps its model. The engine waits for a provider without quota and never switches away. A temporary lookup failure keeps the agent. The engine replaces only an agent that is confirmed gone. The replacement receives the open decisions.
 
-**Waking.** The engine briefs the supervisor when it holds an unsent open decision, when the watch has a fact the supervisor was not briefed on, and at most every 30 minutes (`OVERSEER_CHECK_MS`) when the watch changed since the last brief. Unchanged facts wake nothing.
+**Waking.** The engine briefs the supervisor in these cases: an unsent open decision exists; the watch has a fact the supervisor was not briefed on; the watch changed since the last brief, at most every 30 minutes (`OVERSEER_CHECK_MS`); a fresh supervisor event of section 4 exists (any kind except `decision`; a `review` event with a queued re-verification is not fresh); or an Autopilot authorization is pending (`authorizePending`). Unchanged facts wake nothing.
 
-**The brief.** The brief holds the rules in force (`rule` runtime entries), each open decision with its facts, options, effects and the `apm-flow decide` line, and, when the watch is due, the watch facts (new ones marked `*`) with the `supervisor say` line. The engine sends it while the agent is idle. A busy agent gets it on a later tick. The engine sends each open decision one time to each agent (`briefed` on the decision names the agent), so a decision briefed to a gone agent goes to its replacement. For a maintainer-only `implementer-handoff` decision the supervisor records a recommendation (`apm-flow decide recommend`) and tells the maintainer.
+**The brief.** The brief holds the rules in force (`rule` runtime entries), each open decision with its facts, options, effects and the `apm-flow decide` line, a **Supervisor events** block with the fresh events of section 4, and, when the watch is due, the watch facts (new ones marked `*`) with the `supervisor say` line. The engine sends it while the agent is idle. A busy agent gets it on a later tick. The engine sends each open decision one time to each agent (`briefed` on the decision names the agent), so a decision briefed to a gone agent goes to its replacement. For a maintainer-only `implementer-handoff` decision the supervisor records a recommendation (`apm-flow decide recommend`) and tells the maintainer.
 
-**Permissions.** The engine runs the supervisor agent and has no run record for it. The engine brokers its permission requests when it looks for the agent, under the `supervisor` policy ([permissions.md](permissions.md)). So `apm-flow decide` and `apm-flow rules add` need no approval. The broker queues a `permission` signal for each request it leaves pending. A maintainer's claiming session is the maintainer's chat and the broker does not handle it.
+**Permissions.** The engine runs the supervisor agent and has no run record for it. The engine brokers its permission requests when it looks for the agent (`brokerOverseer`), under the `supervisor` policy ([permissions.md](permissions.md)). The rule depends on the mode:
+
+| Mode | Broker rule |
+|---|---|
+| `idle` | The broker handles no request. |
+| `copilot` | The policy keeps only the capabilities `read` and `gh-read`. Two commands keep the full policy: `apm-flow decide recommend` and `apm-flow supervisor say`, with no shell metacharacters. Other requests, such as `apm-flow rules add`, stay pending for the maintainer. |
+| `autopilot` | The full policy applies. For the authorized agent, `apm-flow supervisor approve` and `apm-flow supervisor allow` are approved under the rule `autopilot-authorized`. |
+
+The broker queues a `permission` signal for each request it leaves pending. A maintainer's claiming session is the maintainer's chat and the broker does not handle it.
 
 **Panel.** The panel gives each decision `notifyOverseer`. It is `false` for a decision that the engine does not brief to the supervisor, such as the weekly-quota prompt. The board counts only the decisions with `notifyOverseer` not `false` as `openDecisions`. The engine state `overseer-missing` (the board shows "Supervisor missing") means that no supervisor agent is online while the mode is not `idle` and either at least one such decision is open or the mode is `autopilot` (`shared/panel.ts`).
 
@@ -120,7 +129,7 @@ The engine briefs one supervisor Paseo agent for each repository. It picks the a
 - Authorization depends on identity (`authorizeRelay` in `workflow/lib/engine/relay.mjs`). With `PASEO_AGENT_ID` set, the id must equal the supervisor agent id (`agent.agentId`), or `paseoAgentId` of a fresh claim. Without `PASEO_AGENT_ID`, any other agent session (`isAgentSession`: Claude Code, Codex, `APM_ROLE`) is refused. A human terminal passes only when its local `gh` login is in `maintainers`. `--by`, `$USER` and comment text give no authority.
 - The command posts an inbox event `{ key: relay:<issue>@<time>, kind: revise|implement, source: maintainer, relayed: true, relayedBy, origin, text }`. The event lifts a stall like any maintainer event. The turn text shows it as `relayed by <who>: The maintainer's instruction`.
 - The engine posts an `<!-- apm:relay -->` comment with the bot identity. The comment is a record. A comment with a marker is an agent item and never a signal. The engine reads no comment as a relay.
-- `origin` is `overseer` for the supervisor agent and `maintainer` for a human (section 9).
+- `origin` is `--by <label>` when the caller gives one. Otherwise it is `overseer` for the supervisor agent and `maintainer` for a human (section 9). The label sets `origin` only; the identity check above gives the authority, and `by` records it.
 
 ## 8. Rules and sessions
 
@@ -151,4 +160,14 @@ These names are on disk or in emitted data. Behavior owns them. Do not rename th
 | `overseer.mjs` | `workflow/lib/`, `workflow/lib/engine/` | Module file names. The modules export both `overseer*` and `supervisor*` names. |
 | `overseer` runtime and policy words | `config/upgrade.mjs` | The config upgrade moves `overseer` to `supervisor`: profile section (`provider`, `model`, `effort`, `mode`), `permissions.rules.overseer`, `permissions.policies.overseer` and grants with `role: overseer`. |
 
-The agent role label is `supervisor`: `apm.role=supervisor`, agent title `Supervisor · <owner/name>`, policy `supervisor` (`ROLE_POLICY` in `workflow/lib/policy.mjs`). The engine events are `supervisor.mode`, `supervisor.off`, `supervisor.handoff`, `supervisor.confine`, `supervisor.authorized`, `supervisor.retired`, `supervisor.escalate`, `supervisor.reverify`, `supervisor.allow` and `supervisor.approve`.
+The agent role label is `supervisor`: `apm.role=supervisor`, agent title `Supervisor · <owner/name>`, policy `supervisor` (`ROLE_POLICY` in `workflow/lib/policy.mjs`). The engine events are `supervisor.mode`, `supervisor.off`, `supervisor.handoff`, `supervisor.confine`, `supervisor.authorized`, `supervisor.reauth-needed`, `supervisor.retired`, `supervisor.escalate`, `supervisor.reverify`, `supervisor.allow` and `supervisor.approve`.
+
+The code also still emits these names (`shared/panel.ts`, `workflow/lib/engine/panel.mjs`, `workflow/lib/status.mjs`). Do not rename them:
+
+| Name | Where |
+|---|---|
+| `notifyOverseer` | Each decision in the panel and in the decision record. It is `false` for a decision that the engine does not brief. |
+| `overseer-missing` | The engine state in `ENGINE_STATES`. The board shows "Supervisor missing". |
+| `overseer` | The panel object `{ id, host, since, seen, agentId, online }`. |
+| `overseerMode` | The panel and `apm-flow status` JSON field. Values: `on` (`autopilot`), `recommend` (`copilot`), `off` (`idle`). The panel also has `supervisorMode`. |
+| `run: "overseer"`, `role: "overseer"` | A permission request of the supervisor agent in the panel's `permissions` list. |
