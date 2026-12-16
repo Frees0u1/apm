@@ -1,13 +1,37 @@
 # Supervisor
 
-The **supervisor** replaces the legacy `overseer` as your repository's standby advisor and unattended operator. The APM engine still runs the delivery loop (starting, tracking, and routing every worker).
+The **supervisor** replaces the legacy `overseer` as your repository's standby advisor and unattended operator. The APM engine still runs the delivery loop (starting, tracking, and routing every worker). See [Running the agents](overseer.md) for engine core, runtime controls, quota, backlog pick, and stats.
 
 ## Modes
 
-Switch modes live at any time from the **APM panel (Engine → Supervisor)**, **APM Settings → Supervisor**, or `apm-flow supervisor mode <idle|copilot|autopilot>`. The change takes effect immediately with no restart:
+Switch modes live at any time from the **APM panel (Engine → Supervisor)**, **APM Settings → Supervisor**, or `apm-flow supervisor mode <idle|copilot|autopilot>`. The change takes effect immediately with no restart.
 
-- **Idle** — Does nothing. No event reaches an agent (0 cost). Best while you are actively working with APM yourself.
-- **Copilot** — Advises only. Listens to APM events and signals, writes its advice directly onto each decision card in `report.language`, and takes no action.
-- **Autopilot** — Clicking **Autopilot** archives any previous supervisor chat and immediately creates a fresh Autopilot agent bound exclusively to your authorization (`authorizedAgentId`). Only that exact maintainer-authorized agent can run the deterministic gated commands `apm-flow supervisor approve` (qualified PR approval via your authenticated `gh` account after live CI/verifier verification) and `apm-flow supervisor allow` (bounded `<= 6h` worktree-scoped worker permissions). If that agent stops, the engine pauses Autopilot and notifies you to re-authorize with one click — it never auto-mints a privileged replacement.
+- **Idle**: Does nothing. No event reaches an agent (zero cost). Use this mode while you work with APM directly.
+- **Copilot**: Advises only. The supervisor listens to APM events and signals, writes advice onto each decision card in `report.language`, and takes no action.
+- **Autopilot**: Runs unattended under strict gates. Selecting **Autopilot** archives any previous supervisor chat and creates a fresh Autopilot agent bound to your authorization (`authorizedAgentId`). Only that authorized agent can run `apm-flow supervisor approve` (qualified PR approval through your authenticated `gh` account after live CI and verifier checks) and `apm-flow supervisor allow` (worktree-scoped worker permissions for at most 6 hours). If that agent stops, the engine pauses Autopilot and notifies you to re-authorize with one click; it never creates a privileged replacement automatically.
+
+## Configuration
+
+Set the supervisor's provider, model, and reasoning effort in your local profile under `supervisor`:
+
+- `supervisor.provider`: provider id (for example `claude`, `codex`, or `agy:gemini`).
+- `supervisor.model`: model name for the supervisor agent.
+- `supervisor.effort`: reasoning effort level.
+
+The live mode (`idle`, `copilot`, `autopilot`) is stored in runtime state rather than in the profile file.
+
+## Commands
+
+Use `apm-flow supervisor <subcommand>` to inspect and operate the supervisor:
+
+- `apm-flow supervisor status` (default when no subcommand is given): show the current mode, active claim, and supervisor state.
+- `apm-flow supervisor mode <idle|copilot|autopilot>`: switch the live mode.
+- `apm-flow supervisor start`: start and claim the supervisor session for the repository, printing health, preflight issues, quota, active rules, open decisions, and live runs.
+- `apm-flow supervisor claim` / `apm-flow supervisor release`: claim or release the repository's supervisor session.
+- `apm-flow supervisor checkpoint`: verify no open decision remains unanswered before ending a supervisor turn.
+- `apm-flow supervisor say <text>`: update the supervisor's plain-language status summary shown in the board's APM panel.
+- `apm-flow supervisor watch`: print the current operational facts the engine tracks.
+- `apm-flow supervisor approve`: Autopilot-only gated PR approval command.
+- `apm-flow supervisor allow`: Autopilot-only gated worktree-scoped worker permission command (at most 6 hours).
 
 See [workflow/spec/supervisor.md](../workflow/spec/supervisor.md) for the full specification of event selection, delivery leases, escalation, and Autopilot PR approval gates.
