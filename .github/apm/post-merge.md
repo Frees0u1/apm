@@ -1,15 +1,183 @@
 # Upgrading this machine after a merge
 
-The maintainer's checklist for upgrading this machine to the merged kit after a PR merges to `main`. The engine does not run it: its merge only merges and cleans up, and records a `merged` event (`workflow/spec/merge.md`). Until a separate deploy flow exists, run these steps yourself, one command per shell call. On the maintainer's own machine, `node scripts/hot-update.mjs [--pr <number>] [--dry-run]` does steps 2 to 8 in one go (reporting a doctor failure at the end instead of stopping) from a clean checkout: it switches to `main`, fast-forwards it to `origin/main`, packs it locally, reinstalls the CLI, updates the skills of every provider installed at user scope, syncs labels, runs doctor and updates the plugin to the same commit (it does not merge, and it never leaves `main` dirty). It installs the plugin as a directory plugin from `~/.cache/apm/plugin`, a copy of `main` stamped with the CLI's version: Paseo's Git install keeps the plain base version in `package.json`, and `apm-flow doctor` then fails `engine.version` against the stamped CLI. Running agents are not held: they keep the version they started with.
+Maintainer checklists for upgrading this machine after a PR merges to `main`. The engine does not run these steps: its merge only merges, cleans up, and records a `merged` event (`workflow/spec/merge.md`). Choose the checklist that matches your deployment track and run one command per shell call.
 
-1. List the files changed by the merge reported by GitHub with `git diff-tree --first-parent -m --no-commit-id --name-only -r <merged-commit>`. If the commit is missing locally, run `git fetch origin` first.
-2. **apm-flow first.** If the merge changed anything under `bin/`, `workflow/` or `shared/`, or `package.json` or `package-lock.json`, reinstall the global `apm-flow` before any other `apm-flow` command: the installed one may reject the merged config. Install the archive CI published for the merged commit (`docs/development.md`, "CI prereleases"): if the merge bumps `package.json`'s version, wait for `gh release view v<version>` to succeed, verify the tag points to the version-bump commit, and install that release's `apm-*.tgz`; otherwise install the prerelease tagged `v<base>.<run number>.<short hash of the merged commit>`, with `gh release download <tag> --pattern 'apm-*.tgz' --dir <temp dir>`. Allow up to two minutes for the publish workflow. Offline, or before CI has published, pack locally instead: in the primary checkout, on `main`, with no uncommitted changes, `git pull --ff-only`, then `node scripts/pack-main.mjs`, which prints the `.tgz` path. Install from one source only, and always rerun step 3 after reinstalling: the skills are stamped with the installing CLI's version and doctor requires an exact match, while the same commit stamps `0.7.1-ci.<run number>.g<short hash>` from the CI archive and `0.7.1-<count>.<short hash>` from a local pack, so switching sources leaves step 3's stamps stale and fails every agent's `apm-flow doctor --offline` preflight. When the archive is named `apm-*.tgz` and the global `paseo-apm` package is still installed, run `npm uninstall -g paseo-apm` before installing it so the two packages do not compete for the `apm-flow` executable. Then `npm install -g <archive path>`. If you removed the old package on a machine configured to use GitHub App wrappers, refresh their paths with `apm-flow identity session --shell` and, when the repo-local Claude Code wrapper was configured, `apm-flow identity session --provider claude`. Use `apm-flow identity run -- <command>` for subsequent bot commands in the current session. Check `apm-flow version` prints the archive's version. Then delete the directory that holds the archive (for a local pack, the directory two levels up from the printed `.tgz` path), by its literal path. Never use `npm install -g .` (a link points into a checkout that moves). Otherwise record "apm-flow unchanged; reinstall skipped".
-3. **Skills.** If the merge changed anything under `skills/` or `agents/`, or step 2 reinstalled, then for each provider with user-scope skills installed, run `apm-flow skills update --provider <name> --scope user --force`. Check which providers those are with `apm-flow skills list` and update every one of them; do not work from a remembered provider list, since providers are added over time and a missed one keeps the old stamp and fails doctor. Running sessions keep the skills they started with: restart the overseer session.
-4. **Labels.** If the merge changed `.github/apm.example.yml`, run `apm-flow labels sync` (it never deletes labels without `--prune`).
-5. **Board plugin.** Continue if the merge changed `paseo-plugin.json`, `package.json`, `package-lock.json`, `index.client.ts`, `index.client.tsx`, `index.server.ts`, `index.server.tsx`, or anything under `client/`, `server/`, `shared/`, or `workflow/templates/github/ISSUE_TEMPLATE/`. Otherwise record "no plugin files changed; update skipped" and go to step 8.
-6. Run `paseo plugin ls apm --json` to find the installation and its source. If APM is absent or disabled, record that the update was skipped.
-   - For a Git installation from this repository, run `paseo plugin update apm --yes`.
-   - For a directory installation, use the configured plugin path. Verify it is a checkout of this repository on `main` with no uncommitted changes. In that checkout, run `git pull --ff-only`, then `paseo plugin reload apm`.
-   - For other sources, record that the installation points elsewhere and skip the update.
-7. Run `paseo plugin ls apm --json` and verify that the plugin is `running`. If a required command or verification fails, stop and fix it before the next merge.
-8. **Check.** If step 2, 3, 4 or 6 ran, run `apm-flow doctor --offline` last: it compares the running engine with the installed CLI, so it can only pass once the plugin is updated.
+On the maintainer's own machine, `node scripts/hot-update.mjs [--pr <number>] [--dry-run]` automates the local hot-update flow from a clean checkout: it switches to `main`, fast-forwards to `origin/main`, packs `main` locally, reinstalls the global `apm-flow` CLI, updates user-scope skills for every installed provider, syncs labels, runs `doctor`, and updates the Paseo directory plugin at `~/.cache/apm/plugin` to the same stamped commit. Running agent sessions keep the version they started with until restarted.
+
+## 1. Hot-Update (Paseo git-checkout plugin)
+
+Use this checklist after a routine merge to `main` when running APM from the Paseo plugin checkout.
+
+1. **Pull `main` locally.** In the primary checkout on `main` with no uncommitted changes, run:
+
+   ```sh
+   git pull --ff-only origin main
+   ```
+
+2. **Update and reload the Paseo `apm` plugin.**
+   - Inspect the plugin installation and note its `path` (`<plugin-dir>`):
+
+     ```sh
+     paseo plugin ls apm --json
+     ```
+
+   - If APM is absent or disabled, skip the plugin update and run `apm-flow` from your checkout instead.
+   - For a Git installation from this repository, update the plugin:
+
+     ```sh
+     paseo plugin update apm --yes
+     ```
+
+   - For a directory installation (a local checkout or `~/.cache/apm/plugin`), verify `<plugin-dir>` is clean on `main` and pull it (or run `node scripts/hot-update.mjs` if using `~/.cache/apm/plugin` so the stamped build stays aligned with the global CLI):
+
+     ```sh
+     git pull --ff-only origin main
+     ```
+
+   - Reload the plugin:
+
+     ```sh
+     paseo plugin reload apm
+     ```
+
+   - Confirm the plugin state is `running`:
+
+     ```sh
+     paseo plugin ls apm --json
+     ```
+
+3. **Update user-scope skills for every configured provider.**
+   - List configured providers (and check installed skills per provider with `--provider <p> --scope user` if needed):
+
+     ```sh
+     apm-flow config
+     ```
+
+   - For each configured provider `<p>` with user-scope skills installed, update skills using the reloaded plugin's `bin/apm-flow.mjs` so skill version stamps match the running engine:
+
+     ```sh
+     node <plugin-dir>/bin/apm-flow.mjs skills update --provider <p> --scope user --force
+     ```
+
+4. **Reinstall or update provider hooks where supported.**
+   - Only providers with hook support (`hookSettings` in `workflow/lib/providers.mjs`, currently `claude`) accept `hooks install`. For each hook-capable provider `<p>` in use, run:
+
+     ```sh
+     node <plugin-dir>/bin/apm-flow.mjs hooks install --provider <p>
+     ```
+
+5. **Verify and finish.**
+   - Run `doctor` (or `doctor --offline` when offline) and `engine status` using the reloaded plugin's CLI:
+
+     ```sh
+     node <plugin-dir>/bin/apm-flow.mjs doctor
+     ```
+
+     ```sh
+     node <plugin-dir>/bin/apm-flow.mjs engine status
+     ```
+
+   - If `.github/apm.example.yml` changed, sync repository labels (it never deletes labels without `--prune`):
+
+     ```sh
+     node <plugin-dir>/bin/apm-flow.mjs labels sync
+     ```
+
+   - Restart running agent and supervisor sessions so they load the updated skills and hooks.
+
+## 2. Formal Release Deployment (npm package)
+
+Use this checklist when deploying a tagged formal release (`v<version>`).
+
+1. **Publish and tag the formal release.**
+   - Complete the release PR so the Release workflow verifies the Git install and tags the merged version-bump commit as `v<version>` (see [docs/development.md](../../docs/development.md#release) and [workflow/spec/merge.md](../../workflow/spec/merge.md#5-formal-releases)).
+
+2. **Upgrade the global `apm-flow` CLI.**
+   - Wait for `gh release view v<version>` to succeed, then download the release archive `apm-<version>.tgz` into a temporary directory:
+
+     ```sh
+     gh release download v<version> --pattern 'apm-*.tgz' --dir <temp-dir>
+     ```
+
+   - If the older `paseo-apm` package is still installed globally, remove it first so the two packages do not compete for `apm-flow`:
+
+     ```sh
+     npm uninstall -g paseo-apm
+     ```
+
+   - Install the downloaded archive globally (never use `npm install -g .`), then delete `<temp-dir>` by its literal path:
+
+     ```sh
+     npm install -g <archive-path>
+     ```
+
+   - If you removed `paseo-apm` on a machine configured for GitHub App wrappers, refresh the wrapper paths (and use `apm-flow identity run -- <command>` for bot commands in the current shell):
+
+     ```sh
+     apm-flow identity session --shell
+     ```
+
+     For the repository-local Claude Code wrapper, also run:
+
+     ```sh
+     apm-flow identity session --provider claude
+     ```
+
+   - Confirm the installed CLI prints `<version>`:
+
+     ```sh
+     apm-flow version
+     ```
+
+3. **Update and reload the Paseo `apm` plugin.**
+   - Pin the Paseo plugin to the release tag:
+
+     ```sh
+     paseo plugin update apm --ref v<version> --yes
+     ```
+
+   - Reload the plugin:
+
+     ```sh
+     paseo plugin reload apm
+     ```
+
+   - Confirm the plugin state is `running`:
+
+     ```sh
+     paseo plugin ls apm --json
+     ```
+
+4. **Update user-scope skills for every configured provider.**
+   - List configured providers with `apm-flow config` (and inspect per-provider installations with `apm-flow skills list --provider <p> --scope user` if needed). Do not rely on a remembered list, because a missed provider keeps the old stamp and fails `doctor`.
+   - For each configured provider `<p>` with user-scope skills installed, run:
+
+     ```sh
+     apm-flow skills update --provider <p> --scope user --force
+     ```
+
+5. **Reinstall or update provider hooks where supported.**
+   - Only providers with hook support (`hookSettings` in `workflow/lib/providers.mjs`, currently `claude`) accept `hooks install`. For each hook-capable provider `<p>` in use, run:
+
+     ```sh
+     apm-flow hooks install --provider <p>
+     ```
+
+6. **Verify and finish.**
+   - Run `doctor` and `engine status`:
+
+     ```sh
+     apm-flow doctor
+     ```
+
+     ```sh
+     apm-flow engine status
+     ```
+
+   - If `.github/apm.example.yml` changed, sync repository labels:
+
+     ```sh
+     apm-flow labels sync
+     ```
+
+   - Restart running agent and supervisor sessions so they load the new CLI, skills, and hooks.
