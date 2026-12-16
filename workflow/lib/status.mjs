@@ -3,6 +3,7 @@
 import { backlogCandidates, blockedReply, hasManualLabel, isMaintainer, isSignalItem, issueFromBranch, phaseOf, pickIssue, resumeSignal, userSignal } from "./protocol.mjs";
 import { providerNames } from "./providers.mjs";
 import { ciState } from "./engine/snapshot.mjs";
+import { filedChildren } from "./engine/publisher.mjs";
 import { verifiedFor } from "./verdict.mjs";
 import { deferredIssues } from "./config/runtime.mjs";
 import { subscriptionOf, subscriptionText } from "./engine/subscription.mjs";
@@ -87,7 +88,7 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
     .filter((i) => names(i).includes("Blocked") && !isManualIssue(i.number))
     .map((i) => {
       const items = gh.issueItems(i.number);
-      return { number: i.number, title: i.title, pr: prByIssue.get(i.number)?.number ?? null, signal: resumeSignal(items, opts), reply: blockedReply(items, opts), buried: isBuried(items, opts) };
+      return { number: i.number, title: i.title, breakdown: Object.keys(filedChildren(i.body)).length > 0, pr: prByIssue.get(i.number)?.number ?? null, signal: resumeSignal(items, opts), reply: blockedReply(items, opts), buried: isBuried(items, opts) };
     });
   const pending = issues.filter((i) => names(i).includes("PendingPick") && !isManualIssue(i.number) && !prByIssue.has(i.number));
   const ready = [];
@@ -155,7 +156,8 @@ export function summarize(s, { queue = null, runs = [], queued = [], bindings = 
     toAct,
     awaitingReview: s.prs.filter((p) => !p.signal && !p.working && yours(p)).map((p) => ({ number: p.number, issue: p.issue, title: p.title, draft: p.isDraft })),
     // Paused work is Blocked on GitHub, but it waits for a resume, not an answer: listed apart.
-    blocked: s.blocked.filter((b) => !b.signal && !b.reply && !pausedIssues.has(b.number) && !waiting.has(b.number)).map((b) => ({ number: b.number, title: b.title, buried: b.buried })),
+    // A split parent (task breakdown) waits on its children; a reply or signal on it still goes to toAct.
+    blocked: s.blocked.filter((b) => !b.signal && !b.reply && !b.breakdown && !pausedIssues.has(b.number) && !waiting.has(b.number)).map((b) => ({ number: b.number, title: b.title, buried: b.buried })),
     pausedWork: paused,
     waitingOn: waits.flatMap((w) => { const sub = subscriptionOf(w.wait); return sub ? [{ role: w.role ?? "implementer", issue: w.issue ?? null, pr: w.pr ?? null, signal: sub.signal, target: sub.target, why: sub.why ?? "" }] : []; }),
     unanswered: s.unanswered.filter((u) => !waiting.has(u.number)),

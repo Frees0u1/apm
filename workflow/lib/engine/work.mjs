@@ -17,6 +17,7 @@ import path from "node:path";
 import { ignore } from "../../../shared/ignore.mjs";
 import { issueFromBranch, marker, STATES } from "../protocol.mjs";
 import { handBlockedStep } from "./blocked.mjs";
+import { filedChildren } from "./publisher.mjs";
 import { cancelRun, stoppedSnapshot } from "./control.mjs";
 import { openDecisions } from "./decisions.mjs";
 import { approveReplacement, editBinding, postEvent, readBinding, requeueTurn } from "./implementers.mjs";
@@ -194,8 +195,10 @@ export async function resumePausedWork(engine, snap, req, { rateLimited = false 
   if (binding?.paused) editBinding(state, req.issue, (b, cur) => { if (!cur) return null; delete b.paused; return b; }, now);
   const issueObj = snap?.issues.find((i) => i.number === req.issue) ?? null;
   const pr = entry.pr ?? prOf(engine, snap, req.issue);
+  // A split parent (task breakdown) stays Blocked while its children are open: nothing to start or move.
+  const breakdown = Boolean(issueObj && Object.keys(filedChildren(issueObj.body)).length);
   const openDec = source === "engine" && hasOpenDecisionFor(state, req.issue, pr);
-  if (binding) {
+  if (binding && !breakdown) {
     // The stopped turn's session was archived: the next turn goes to a replacement on the same model with its conversation.
     if (stoppedTurn) approveReplacement(state, req.issue, req.by, now);
     // Nothing was waiting for the implementer (a standby session, a turn that left no event): say that the work resumes.
@@ -216,7 +219,7 @@ export async function resumePausedWork(engine, snap, req, { rateLimited = false 
   }
   if (issueObj || !snap) {
     const gh = await mergerOf(engine);
-    if (!openDec) gh.setState(req.issue, STATES, entry.state === "PendingReview" ? "PendingReview" : "PendingPick"); // lifecycle: work-resume
+    if (!openDec && !breakdown) gh.setState(req.issue, STATES, entry.state === "PendingReview" ? "PendingReview" : "PendingPick"); // lifecycle: work-resume
     const msg = source === "engine"
       ? `resumed automatically after ${formatWaitFor(req.waitFor ?? entry.waitFor)} completed; the work continues in the same workspace and branch.`
       : `resumed by ${req.by}; the work continues in the same workspace and branch.`;

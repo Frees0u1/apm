@@ -298,3 +298,10 @@ test("a dry run writes nothing", async (t) => {
   assert.ok(readRun(dir, "planner-1").wait);
   enqueueJobs(dir, [], T0);
 });
+
+test("summarize: a split parent is not listed as waiting on a maintainer, but a reply on it still reaches toAct (#837)", () => {
+  const blocked = [{ number: 12, title: "split", breakdown: true }, { number: 13, title: "split, replied", breakdown: true, reply: "2026-12-16T01:00:00Z" }, { number: 14, title: "plain" }];
+  const sum = summarize({ prs: [], blocked, unanswered: [], ready: [], waiting: [] });
+  assert.deepEqual(sum.blocked.map((b) => b.number), [14]);
+  assert.deepEqual(sum.toAct.map((a) => a.number), [13]);
+});
