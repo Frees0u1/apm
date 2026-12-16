@@ -36,7 +36,7 @@ To add a feature:
 
 Both Tasks and Reviews show one collapsible lane per repository (in Board settings order; one section per repository on a phone). Each lane header shows the **engine chip**:
 
-- Engine state on this host: **Running**, **No new work**, **Draining (N left)**, **Paused**, **Paused (quota)**, **Off**, **Error**, **Supervisor missing**, or **Not set up**.
+- Engine state on this host: **Running**, **No new work**, **Draining (N left)**, **Paused**, **Paused (quota)**, **Off**, **Error**, **Supervisor missing** (in copilot mode only when an open decision is routed to the supervisor; maintainer-only quota prompts do not count), or **Not set up**.
 - Active profile, live run count, and how many items wait on you.
 
 Press the engine chip or the toolbar's **APM** segment to open the APM panel ([design.md section 9](design.md#9-the-apm-panel-architecture-v2)). It shows one repository at a time with:

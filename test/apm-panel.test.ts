@@ -233,6 +233,11 @@ test("panel view: the header's states (running, draining, paused, off, error, ov
   assert.equal(engineHeader(quota, NOW).state, "paused");
   const missing = status({ overseer: null, decisions: [{ id: "d-1", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }, { id: "d-2", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }] });
   assert.deepEqual(engineHeader(missing, NOW), { state: "overseer-missing", line: "no supervisor agent · 2 decisions wait" });
+  // A decision the supervisor never receives (notifyOverseer false) does not count; a field-less one (older engine) does.
+  const quotaOnly = status({ overseer: null, decisions: [{ id: "d-q", kind: "quota", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: true, notifyOverseer: false, recommendation: null }] });
+  assert.notEqual(engineHeader(quotaOnly, NOW).state, "overseer-missing");
+  const oneRouted = status({ overseer: null, decisions: [{ id: "d-q", kind: "quota", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: true, notifyOverseer: false, recommendation: null }, { id: "d-1", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }] });
+  assert.deepEqual(engineHeader(oneRouted, NOW), { state: "overseer-missing", line: "no supervisor agent · 1 decision wait" });
   // Offline Autopilot agent surfaces overseer-missing even with 0 open decisions so Start supervisor is always reachable.
   const autoMissing = status({ overseer: null, supervisorMode: "autopilot", overseerMode: "on", decisions: [] });
   assert.deepEqual(engineHeader(autoMissing, NOW), { state: "overseer-missing", line: "no supervisor agent · re-authorize to start" });

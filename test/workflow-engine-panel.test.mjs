@@ -168,7 +168,7 @@ test("panel: header facts, decisions, runtime with recently expired entries, cap
   assert.deepEqual(p.decisions, [{
     id: "d-1", kind: "stalled", title: null, question: "PR #137 stalled.", facts: { original: "codex", proposed: null, quota: "codex available" },
     options: [{ id: "retry", label: "Retry the merge", effect: "the back-off starts over" }, { id: "hold", label: "Hold PR #137", effect: "a runtime hold" }],
-    ref: { pr: 137 }, run: null, at: new Date(T0).toISOString(), agentId: null, maintainerOnly: false, context: { role: null },
+    ref: { pr: 137 }, run: null, at: new Date(T0).toISOString(), agentId: null, maintainerOnly: false, notifyOverseer: true, context: { role: null },
     recommendation: { option: "retry", why: "GitHub is back", by: "overseer:1", at: p.decisions[0].recommendation.at },
   }]);
   // A worker's ask carries its role and each option's needsNote.
@@ -177,6 +177,11 @@ test("panel: header facts, decisions, runtime with recently expired entries, cap
   assert.equal(ask.context.role, "implementer");
   assert.equal(ask.options[0].needsNote, true);
   assert.equal(ask.maintainerOnly, true);
+  assert.equal(ask.notifyOverseer, true);
+  // A decision the engine never briefs (the weekly-quota prompt) reports notifyOverseer false.
+  requestDecision(dir, { kind: "quota", key: "quota:weekly", target: "quota", ref: null, maintainerOnly: true, notifyOverseer: false, question: "Quota?", options: [{ id: "wait", label: "Wait", effect: "waits" }, { id: "go", label: "Go", effect: "goes" }], context: { role: null } }, T0);
+  const quotaDecision = panelState({ config, dir, store, now: T0 + 1000 }).decisions.find((d) => d.kind === "quota");
+  assert.equal(quotaDecision.notifyOverseer, false);
   assert.equal(p.attention, 1);
   assert.deepEqual(p.capacity.find((c) => c.role === "implementer"), { role: "implementer", active: 1, max: 3 });
   assert.deepEqual(p.runs.map((r) => r.state).sort(), ["lost", "running"]);
