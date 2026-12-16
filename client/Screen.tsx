@@ -24,7 +24,7 @@ import { DropGlow, Meta, StateMark } from "./Marks";
 import { ApmSettingsTab } from "./ApmSettings";
 import { ApmView, EngineChip, useCollapsed } from "./Apm";
 import { NeedsYou } from "./NeedsYou";
-import { QueuedLine } from "./QueuedLine";
+import { BreakdownLine, QueuedLine } from "./QueuedLine";
 import { OpenApmContext, RepoEnginesContext, RepoEnginesProvider } from "./RepoEngines";
 import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
 import { CloseWorkDialog } from "./WorkClose";
@@ -649,7 +649,7 @@ function IssueCard(p: {
         <IssueTags issue={issue} />
         {paused ? (
           <Text numberOfLines={2} style={{ fontSize: type.caption.fontSize, lineHeight: 15, color: c.foregroundMuted }}>{pausedLine(paused, age(paused.at))}</Text>
-        ) : p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : <QueuedLine repo={issue.repo} issue={issue.number} size="caption" lines={2} />}
+        ) : p.blocked && issue.breakdown ? <BreakdownLine breakdown={issue.breakdown} /> : p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : <QueuedLine repo={issue.repo} issue={issue.number} size="caption" lines={2} />}
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2], minHeight: 24 }}>
           <Meta shrink label={`${refOf(issue, multi)}, updated ${age(issue.updatedAt)} ago`}>#{issue.number}</Meta>
           {stage ? <StageChip label={stage} /> : null}

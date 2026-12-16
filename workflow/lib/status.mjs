@@ -3,6 +3,7 @@
 import { backlogCandidates, blockedReply, hasManualLabel, isMaintainer, isSignalItem, issueFromBranch, phaseOf, pickIssue, resumeSignal, userSignal } from "./protocol.mjs";
 import { providerNames } from "./providers.mjs";
 import { ciState } from "./engine/snapshot.mjs";
+import { filedChildren } from "./engine/publisher.mjs";
 import { verifiedFor } from "./verdict.mjs";
 import { deferredIssues } from "./config/runtime.mjs";
 import { subscriptionOf, subscriptionText } from "./engine/subscription.mjs";
@@ -84,7 +85,8 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
     .filter((pr) => pr.issue || pr.signal?.action === "approve");
   const prByIssue = new Map(prs.filter((p) => p.issue).map((p) => [p.issue, p]));
   const blocked = issues
-    .filter((i) => names(i).includes("Blocked") && !isManualIssue(i.number))
+    // A split parent (task breakdown) waits on its children, not on a maintainer.
+    .filter((i) => names(i).includes("Blocked") && !isManualIssue(i.number) && !Object.keys(filedChildren(i.body)).length)
     .map((i) => {
       const items = gh.issueItems(i.number);
       return { number: i.number, title: i.title, pr: prByIssue.get(i.number)?.number ?? null, signal: resumeSignal(items, opts), reply: blockedReply(items, opts), buried: isBuried(items, opts) };

@@ -797,6 +797,55 @@ test("publisher: a planner's split is filed by the engine in the parent's approv
   assert.deepEqual((await pub(run("p3"))).children.map((c) => c.state), ["Backlog", "Backlog", "Backlog"]);
 });
 
+test("publisher: a split parent goes Blocked (task breakdown) once its children are filed, and stays put when filing fails (#837)", async () => {
+  const { PLAN } = await import("./plan-helper.mjs");
+  const children = [
+    { key: "A", title: "First", body: "One.", size: "M", dependsOn: [] },
+    { key: "B", title: "Second", body: "Two.", size: "M", dependsOn: ["A"] },
+  ];
+  const plan = { ...PLAN, size: "L", children };
+  const run = (id) => ({ run: id, role: "planner", ref: { issue: 325, pr: null }, result: { v: 1, role: "planner", issue: 325, pr: null, status: "planned", next: "dispatch", summary: "s", needs: null }, delivery: { text: planText(plan) } });
+  for (const failAt of [null, 2]) {
+    const parent = { state: "open", labels: names(["PendingPick", "Size:L"]), body: "Adopt it." };
+    const gh = fakeGh();
+    const moved = [];
+    const posted = [];
+    let next = 400;
+    gh.json = (...a) => {
+      if (a[0] === "api" && a[1] === "-X" && a[2] === "POST" && a[3] === "repos/{owner}/{repo}/issues") {
+        if (++next - 400 === failAt) throw new Error("boom");
+        return { number: next, id: 9000 + next };
+      }
+      return a[0] === "api" && /issues\/325$/.test(a[1]) ? parent : null;
+    };
+    gh.gh = (...a) => {
+      if (a[2] === "PATCH" && /issues\/325$/.test(a[3])) parent.body = a[5].slice("body=".length);
+      return "";
+    };
+    gh.setState = (n, _group, state) => moved.push([n, state]);
+    const items = [];
+    gh.issueItems = () => items;
+    gh.comment = (n, body) => { posted.push(body); items.push({ body }); return ""; };
+    const pub = makePublisher({ config, gh });
+    const out = await pub(run(`s-${failAt}`));
+    const blockers = posted.filter((b) => b.includes("apm:engine-blocked"));
+    if (failAt) {
+      assert.ok(out.stateError, "the failure is reported");
+      assert.deepEqual(moved, [], "the parent keeps its state");
+      assert.equal(blockers.length, 0);
+    } else {
+      assert.deepEqual(moved, [[325, "Blocked"]]);
+      assert.equal(out.state, "Blocked");
+      assert.equal(blockers.length, 1);
+      assert.match(blockers[0], /task breakdown/);
+      assert.match(blockers[0], /<!-- apm:blocked -->/);
+      // Published again: no second comment.
+      await pub(run("s-again"));
+      assert.equal(posted.filter((b) => b.includes("apm:engine-blocked")).length, 1);
+    }
+  }
+});
+
 test("publisher: a plan published for a Blocked issue moves it to PendingPick, except while its work is paused", async () => {
   const run = (id) => ({ run: id, role: "planner", ref: { issue: 325, pr: null }, result: { v: 1, role: "planner", issue: 325, pr: null, status: "planned", next: "dispatch", summary: "s", needs: null }, delivery: { text: planText() } });
   for (const [paused, expected] of [[false, [[325, "PendingPick"]]], [true, []]]) {

@@ -13,7 +13,8 @@
 //      parent's state (PendingPick or Backlog: the maintainer approved the parent, so its split is approved too), with
 //      their Size, the parent's Priority/Area labels, `Depends on #<n>` lines and GitHub's native sub-issue and
 //      "blocked by" relations (admission reads the native ones first and keeps the order), and
-//      writes the parent's tracker checklist. Re-publishing files no child twice;
+//      writes the parent's tracker checklist, then moves the parent to Blocked (task breakdown, blockBreakdown). A
+//      failure while filing leaves the parent in its state. Re-publishing files no child twice;
 //   3b. for an implementer or planner report of `needs-user` or `failed`, moves its open issue to Blocked
 //      (states.md section 5) unless it is there already: a worker that stopped before claiming the issue left it in
 //      PendingPick, where the engine would start it again and again;
@@ -94,6 +95,17 @@ function fileChildren(g, config, parent, number, children, state) {
     out.push({ key: c.key, issue: made.number, state, ...(relations.length ? { relationErrors: relations } : {}) });
   }
   return out;
+}
+
+// Moves a split parent to Blocked with the reason `task breakdown`: the engine's blocker comment first (once), then the
+// label, so a failure between the two leaves the parent in its state and a re-publish retries.
+export const BREAKDOWN_REASON = "task breakdown";
+function blockBreakdown(g, issue) {
+  const posted = g.issueItems(issue).some((c) => /<!--\s*apm:engine-blocked\s*-->/.test(c.body || "") && c.body.includes(BREAKDOWN_REASON));
+  if (!posted) {
+    g.comment(issue, `<!-- apm:blocked -->\n<!-- apm:engine-blocked -->\n**Reason**\n\nThis issue was split into child issues (${BREAKDOWN_REASON}): it waits as their tracker. The APM engine closes it when every child is closed.\n\n**Needed**\n\nNothing: the children carry the work.\n`);
+  }
+  g.setState(issue, STATES, "Blocked"); // lifecycle: planner-split-block
 }
 
 // When the agent is archived after its report is published: always for the read-only and one-shot roles; never for the
@@ -177,14 +189,23 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
               g.setState(issue, sizesOf(config), label);
               out.size = label;
             }
-            // A paused issue stays Blocked until `work resume` (work.mjs).
-            if (i?.state === "open" && (i.labels || []).some((l) => (l.name ?? l) === "Blocked") && !pausedWork(store).some((p) => p.issue === issue)) {
+            const split = i?.state === "open" && isSplit(planned.plan, config);
+            const wasBlocked = (i?.labels || []).some((l) => (l.name ?? l) === "Blocked");
+            // A paused issue stays Blocked until `work resume` (work.mjs). A split parent stays as it is until its
+            // children are filed: a failure part way leaves it in its prior state.
+            if (!split && i?.state === "open" && wasBlocked && !pausedWork(store).some((p) => p.issue === issue)) {
               g.setState(issue, STATES, "PendingPick"); // lifecycle: planner-unblock
               out.state = "PendingPick";
             }
-            if (i?.state === "open" && isSplit(planned.plan, config)) {
-              const state = out.state ?? APPROVED.find((s) => labelsOf(i).includes(s)) ?? "Triage";
+            if (split) {
+              const paused = pausedWork(store).some((p) => p.issue === issue);
+              const state = APPROVED.find((s) => labelsOf(i).includes(s)) ?? (wasBlocked && !paused ? "PendingPick" : "Triage");
               out.children = fileChildren(g, config, i, issue, planned.plan.children, state);
+              // The parent now only tracks its children: Blocked (task breakdown), so nothing starts it again.
+              if (!paused && (out.children.length || Object.keys(filedChildren(i.body)).length)) {
+                blockBreakdown(g, issue);
+                out.state = "Blocked";
+              }
             }
           } catch (e) {
             out.stateError = String(e?.stderr || e?.message || e).trim().split("\n")[0];
