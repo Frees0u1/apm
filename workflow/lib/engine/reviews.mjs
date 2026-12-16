@@ -320,7 +320,7 @@ export async function reviewStep(engine, snap, runs = listRuns(engineState(engin
         slot.status = "queued"; // running once its run exists
         slot.run = null;
         // A slot resumed from a wait reviews the PR's head as it was then (slot.head) and tells the reviewer why it runs again.
-        out.jobs.push({ role: "reviewer", issue: rec.issue, pr: rec.pr, cause: causeOf(rec.pr, slot), attempt: slot.attempts + 1, review: { focus: slot.focus, paths: slot.paths, head: slot.head ?? rec.h0, slot: slot.i }, ...(slot.note ? { note: slot.note } : {}), ...(provider ? { provider } : {}) });
+        out.jobs.push({ role: "reviewer", issue: rec.issue, pr: rec.pr, cause: causeOf(rec.pr, slot), attempt: slot.attempts + 1, review: { focus: slot.focus, paths: slot.paths, head: slot.head ?? rec.h0, slot: slot.i }, ...(slot.note ? { note: slot.note } : {}), ...(config.balancer?.enabled ? { avoid: [binding?.provider, ...slot.providers].filter(Boolean) } : provider ? { provider } : {}) });
         changed = true;
       }
     }

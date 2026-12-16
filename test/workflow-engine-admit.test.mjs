@@ -364,3 +364,22 @@ test("config: balancer keys are validated and default to off", () => {
   assert.match(bad.errors.join("\n"), /balancer\.loadWeight/);
   assert.match(bad.errors.join("\n"), /balancer\.unknownHeadroom/);
 });
+
+test("admit: a reviewer tries a provider apart from the implementer's first, then falls back to the balancer's choice", () => {
+  const now = Date.parse("2026-01-01T00:00:00Z");
+  const rep = (used) => ({ status: "ok", fetchedAt: new Date(now).toISOString(), windows: [{ id: "5h", label: "5h", usedPct: used, resetsAt: null }] });
+  const usage = { at: new Date(now).toISOString(), providers: { claude: rep(5), codex: rep(60) } };
+  const on = { ...config, balancer: { enabled: true, loadWeight: 10, unknownHeadroom: 50 }, review: { ...config.review, providers: ["claude", "codex"] }, dispatch: { ...config.dispatch, roles: {} } };
+  const job = (avoid) => ({ role: "reviewer", issue: 1, pr: 5, avoid });
+  const pick = (avoid, extra = {}) => admit(job(avoid), ctxOf({ config: on, usage, now, ...extra }));
+  // claude has far more headroom, but the implementer is on claude: codex reviews.
+  const apart = pick(["claude"]);
+  assert.equal(apart.provider, "codex");
+  assert.match(apart.notes.join(), /reviewer apart from claude/);
+  // codex is unavailable: fall back to the balancer over everything available (claude).
+  const st = (t) => (t === "codex" ? { available: false, detail: "92% >= 90%" } : ok());
+  assert.equal(pick(["claude"], { providerStatus: st }).provider, "claude");
+  // no avoid list: any other role or a plain reviewer just follows the balancer.
+  assert.equal(pick([]).provider, "claude");
+  assert.equal(admit({ role: "verifier", issue: 1, pr: 5, avoid: ["claude"] }, ctxOf({ config: on, usage, now })).provider, "claude");
+});

@@ -167,15 +167,23 @@ export function admit(job, ctx) {
     provider = job.provider;
   } else {
     const checked = allowed.map((t) => ({ t, st: pauseOf(t) ? { available: false, detail: `paused (${pauseOf(t)})`, clears: pauseClears(t) } : { ...statusOf(t), clears: true } }));
-    // balancer.enabled: among the available providers the one with the most headroom and least load wins; otherwise the first.
-    const picked = config.balancer?.enabled && checked.filter((c) => c.st.available).length > 1
-      ? pickProvider({ config, usage: ctx.usage ?? null, now: ctx.now, candidates: checked.filter((c) => c.st.available).map((c) => c.t), load: loadOf(ctx.runs) })
+    // A reviewer first tries a provider apart from `job.avoid` (the implementer's, then those already tried), and only
+    // when none of those is available falls back to all of them. Then balancer.enabled picks the one with the most
+    // headroom and least load; otherwise the first wins.
+    const live = checked.filter((c) => c.st.available);
+    const avoid = role === "reviewer" && Array.isArray(job.avoid) ? job.avoid : [];
+    const apart = avoid.length ? [avoid, avoid.slice(0, 1)].map((a) => live.filter((c) => !a.includes(c.t))).find((p) => p.length) : null;
+    const pool = apart ?? live;
+    const startWork = role === "implementer" && isNewWork(job);
+    const picked = config.balancer?.enabled && pool.length > 1
+      ? pickProvider({ config, usage: ctx.usage ?? null, now: ctx.now, candidates: pool.map((c) => c.t), load: loadOf(ctx.runs), startWork })
       : null;
-    const hit = picked?.target ? checked.find((c) => c.t === picked.target) : checked.find((c) => c.st.available);
+    const hit = picked?.target ? pool.find((c) => c.t === picked.target) : pool[0];
     if (picked?.target) notes.push(`balancer: ${picked.reason}`);
+    if (apart && hit) notes.push(`reviewer apart from ${avoid[0]}`);
     if (hit) {
       provider = hit.t;
-      if (!picked?.target && hit !== checked[0]) notes.push(`fallback to ${hit.t}: ${checked.slice(0, checked.indexOf(hit)).map((c) => `${c.t} ${c.st.detail}`).join("; ")}`);
+      if (!picked?.target && !apart && hit !== checked[0]) notes.push(`fallback to ${hit.t}: ${checked.slice(0, checked.indexOf(hit)).map((c) => `${c.t} ${c.st.detail}`).join("; ")}`);
     } else refuse(`no ${role} provider available (${checked.map((c) => `${c.t} ${c.st.detail}`).join("; ")})`, checked.length > 0 && checked.every((c) => c.st.clears));
   }
 
