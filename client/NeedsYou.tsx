@@ -182,7 +182,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
       const f = d.facts;
       const facts = d.kind !== "rule-gap" && f ? [`original ${f.original ?? "-"}`, `proposed ${f.proposed ?? "-"}`, `quota ${f.quota ?? "unknown"}`].join(" · ") : null;
       const rec = d.recommendation;
-      // One primary button (the overseer's recommendation when it made one) plus an "Other actions" menu.
+      // One primary button (the supervisor's recommendation when it made one) plus an "Other actions" menu.
       // Giving the work up is never the one-click answer: it sits under Other actions and asks to confirm.
       const primary = (rec && rec.option !== "drop" && d.options.find((o) => o.id === rec.option)) || d.options[0];
       const rest = d.options.filter((o) => o !== primary);

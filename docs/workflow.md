@@ -69,7 +69,7 @@ Only maintainers give signals: an Approve review on the newest commit, `/approve
 4. A merge GitHub refuses (conflict or out-of-date branch) returns to the implementer with GitHub's message; it merges the default branch, and the new head is verified and approved anew.
 5. The merge runs no deploy or post-merge steps; it records a `merged` event for downstream flows.
 
-The engine routes every agent by its report envelope and a fixed table ([report.md](../workflow/spec/report.md)). Anything no rule settles becomes a decision request for the supervisor ([supervisor.md](supervisor.md); engine core and stats in [overseer.md](overseer.md)).
+The engine routes every agent by its report envelope and a fixed table ([report.md](../workflow/spec/report.md)). Anything no rule settles becomes a decision request for the supervisor ([supervisor.md](supervisor.md); engine core and stats in [running-agents.md](running-agents.md)).
 
 **Merging by hand.** `apm-flow merge <pr>` runs the same gate, merge, and cleanup from your session using the bot identity. A ready, same-repository PR targeting the default branch without an issue branch uses the same gate; if GitHub refuses it, it moves to `Blocked`. After you update the branch and approve the new head, the engine lifts its own `Blocked` (a human-set `Blocked` stays) and merges on the next tick. On such a PR, a plain comment after approval does not hold the merge, but a change request or `/reject` does.
 
@@ -98,7 +98,7 @@ gh pr list -R Frees0u1/apm --state merged --limit 150 \
 
 ### Estimating your own throughput
 
-Divide the cumulative agent time your account can sustain by the agent time spent per merged PR (implementation, review, verification, and rework). The README example uses six agent-hours and 45–90 minutes per PR, implying 4–8 small PRs before bottlenecks such as CI queues or approvals. It assumes the same effective budget for any provider and makes no claim about subscription entitlements. Compare [local usage statistics](overseer.md) with actual merges; local coverage varies by provider and launch mode.
+Divide the cumulative agent time your account can sustain by the agent time spent per merged PR (implementation, review, verification, and rework). The README example uses six agent-hours and 45–90 minutes per PR, implying 4–8 small PRs before bottlenecks such as CI queues or approvals. It assumes the same effective budget for any provider and makes no claim about subscription entitlements. Compare [local usage statistics](running-agents.md) with actual merges; local coverage varies by provider and launch mode.
 
 ## Session recovery
 

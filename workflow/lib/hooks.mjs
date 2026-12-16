@@ -1,4 +1,4 @@
-// Installs the optional overseer guard into a provider's hook settings. Only providers with a PreToolUse-style hook
+// Installs the optional supervisor guard into a provider's hook settings. Only providers with a PreToolUse-style hook
 // (`hookSettings` in the adapter table) support it; for the others the report envelope and routing table are the guard.
 import fs from "node:fs";
 import path from "node:path";

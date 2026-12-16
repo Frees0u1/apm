@@ -97,7 +97,7 @@ export function reviewBadge(inboxes: readonly (Inbox | null | undefined)[]): num
 // Reconcile the server's PR list with live engine feeds (mergeQueue, runs, queued, noVerdict) via the shared
 // placement module. Live engine work or red CI can move a To review / Merging row into Agents revising, while
 // missing client-side binding/review facts never promote an already-revising row back into To review or Merging.
-export function reconcileReviews<T extends Pick<Pr, "repo" | "number" | "column" | "draft" | "verdict" | "manual"> & Partial<Pick<Pr, "headSha" | "checks" | "blocked" | "state" | "changes" | "issues">> & { optimistic?: PrActKind }>(
+export function reconcileReviews<T extends Pick<Pr, "repo" | "number" | "column" | "draft" | "verdict" | "manual"> & Partial<Pick<Pr, "headSha" | "checks" | "blocked" | "state" | "changes" | "issues" | "conflicting">> & { optimistic?: PrActKind }>(
   prs: readonly T[], engines: ReadonlyMap<string, Pick<RepoEngineSnapshot, "inbox" | "runs" | "queued">>,
 ): (T & { verifying?: boolean; reason?: string })[] {
   return prs.map((pr) => {
@@ -114,6 +114,7 @@ export function reconcileReviews<T extends Pick<Pr, "repo" | "number" | "column"
       manual: pr.manual,
       managed,
       checks: pr.checks ?? "none",
+      conflicting: pr.conflicting,
       verdict: pr.verdict,
       approved: pr.column === "merge",
       changesRequested: pr.changes,

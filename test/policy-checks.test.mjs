@@ -92,7 +92,7 @@ test("checks: the main branch's allow and deny lists hold for this repository's 
     assert.ok(def.allow.filter((r) => !allow.includes(r)).every(droppedRule), `agy group ${g} removed`);
     assert.ok(allow.filter((r) => !def.allow.includes(r)).every(isCheckRule), `agy group ${g} added`);
   }
-  // The roles the golden file knows are unchanged; setup and overseer are new for agy.
+  // The roles the golden file knows are unchanged; setup and supervisor are new for agy.
   assert.deepEqual(Object.fromEntries(Object.entries(kit.roles).filter(([r]) => r in golden.agy.roles)), golden.agy.roles);
   assert.deepEqual(Object.keys(kit.roles).filter((r) => !(r in golden.agy.roles)).sort(), ["setup", "supervisor"]);
 });

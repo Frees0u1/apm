@@ -1,14 +1,14 @@
 // Decision requests, decisions/ (docs/architecture-v3 section 10). Four kinds:
 //   ask                  an implementer's or planner's needs-user report (maintainer-only): the report's options, else
 //                        Reply / Give up; the answer is posted, lifts the engine's Blocked and wakes the worker (asks.mjs)
-//   implementer-handoff  move an issue's implementer to another model (maintainer-only; the overseer may recommend)
-//   stalled              a recorded stall (stalls.json): retry or hold (the overseer or the maintainer answers)
+//   implementer-handoff  move an issue's implementer to another model (maintainer-only; the supervisor may recommend)
+//   stalled              a recorded stall (stalls.json): retry or hold (the supervisor or the maintainer answers)
 //   quota                a provider's weekly window at quota.weeklyAskPercent: pause it until the reset, or continue
 //                        (maintainer-only; quota.mjs weeklyQuotaAsks)
 // At most one decision is open per target (issue or PR) and kind: a newer request supersedes the older one, which is
 // closed with status `superseded` and `supersededBy`. A request states its facts (original model, proposed model,
 // quota now) and what each option does; it is answered with `apm-flow decide <id> <option> [--note ...]`, and the
-// overseer may store a recommendation on it (`apm-flow decide recommend <id> <option> --why ...`). The engine applies
+// supervisor may store a recommendation on it (`apm-flow decide recommend <id> <option> --why ...`). The engine applies
 // the answer (tick.mjs route); it never guesses.
 import { ignore } from "../../../shared/ignore.mjs";
 import { isMaintainer } from "../protocol.mjs";
@@ -85,8 +85,8 @@ export const failureText = (f) => [
 // The decision's target as the brief and the history name it: the ref, then its quoted title.
 export const decisionTarget = (d) => (d.title ? `${where(d.ref)} "${d.title}"` : where(d.ref));
 
-// The brief the engine sends the overseer (and `apm-flow decide list` prints): what happened, the facts, each option
-// with its effect, the overseer's recommendation, and the command.
+// The brief the engine sends the supervisor (and `apm-flow decide list` prints): what happened, the facts, each option
+// with its effect, the supervisor's recommendation, and the command.
 export function describeDecision(d) {
   const f = d.facts || {};
   const facts = d.kind === "ask" || d.kind === "rule-gap" ? "" : ` Facts: ${[
@@ -156,7 +156,7 @@ export function decide(st, id, option, { note = null, by = null, fromAgent = fal
   });
 }
 
-// Stores the overseer's recommendation on an open decision (any kind; a later one replaces it). It answers nothing:
+// Stores the supervisor's recommendation on an open decision (any kind; a later one replaces it). It answers nothing:
 // a maintainer-only decision still waits for the maintainer, who can confirm it with one click.
 export function recommend(st, id, option, { why, by = null, overseerMode = "on", now = Date.now() } = {}) {
   if (overseerMode === "off") throw err("the supervisor is idle: it recommends nothing", "OVERSEER_OFF");
@@ -186,16 +186,16 @@ export function configuredOverseerMode(read, dir = null) {
   }
 }
 
-// What status and the panel show: with the overseer off every open decision is the maintainer's (display only, never stored).
+// What status and the panel show: with the supervisor off every open decision is the maintainer's (display only, never stored).
 export const showDecisions = (decisions, mode) => (mode === "off" ? decisions.map((d) => ({ ...d, maintainerOnly: true })) : decisions);
 
-// Puts an answered decision back to open and keeps the voided answer (an agent's answer the overseer switch refuses).
+// Puts an answered decision back to open and keeps the voided answer (an agent's answer the supervisor switch refuses).
 export function reopenDecision(st, id, reason, now = Date.now()) {
   const state = stateOf(st);
   return state.lock("decisions", () => {
     const d = state.decisions.get(id);
     if (!d || d.status !== "answered") return null;
-    // briefed is dropped too, so the next brief carries the decision to the overseer again.
+    // briefed is dropped too, so the next brief carries the decision to the supervisor again.
     const { answer, briefed: _briefed, ...rest } = d;
     const at = new Date(now).toISOString();
     const entry = { answer, reason, at };
@@ -258,7 +258,7 @@ export function dismissDecisions(st, pick, reason, now = Date.now()) {
   });
 }
 
-// Records that the open decisions `ids` were sent to the overseer agent `agentId` (engine/overseer.mjs), so each brief
+// Records that the open decisions `ids` were sent to the supervisor agent `agentId` (engine/supervisor-agent.mjs), so each brief
 // goes out once per agent. Returns the ids marked.
 export function markBriefed(st, ids, agentId, now = Date.now()) {
   const state = stateOf(st);

@@ -20,10 +20,11 @@ export const CHECKS: Record<Pr["checks"], { icon: string; color: "statusSuccess"
 };
 const CHECK_WORD = { pass: "Passed", fail: "Failed", pending: "Running" } as const;
 
-export function ChecksChip({ pr }: { pr: Pr }) {
+// `hidePending`: the row's waiting chip already says the checks are running.
+export function ChecksChip({ pr, hidePending = false }: { pr: Pr; hidePending?: boolean }) {
   const { c } = useUi();
   const check = CHECKS[pr.checks];
-  if (!check) return null;
+  if (!check || (hidePending && pr.checks === "pending")) return null;
   return <Chip icon={check.icon} tone={c[check.color]} label={CHECK_WORD[pr.checks as keyof typeof CHECK_WORD]} />;
 }
 

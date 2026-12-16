@@ -1,5 +1,5 @@
 // Upgrade on restart (docs/architecture-v3 section 18): loading the config removes the keys v3 dropped from the local
-// profiles, and the first v3 tick upgrades the state directory once; the overseer's watch reports what changed.
+// profiles, and the first v3 tick upgrades the state directory once; the supervisor's watch reports what changed.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -123,7 +123,7 @@ test("the first v3 tick binds a suspended implementer run, cancels unrouted land
   assert.equal(readJson(path.join(dir, "state.json")).v, STATE_VERSION);
   assert.ok(changes.some((c) => c.includes("muse-only.yml: removed dispatch.roles.lander")));
 
-  // The overseer's watch carries the report for a day.
+  // The supervisor's watch carries the report for a day.
   const facts = computeWatch({ dir, state: filesState(dir), config: { dispatch: {} }, now: () => T0 }, null, T0).filter((f) => f.kind === "upgraded");
   assert.equal(facts.length, 1);
   assert.match(facts[0].text, /bound #154 to run impl1/);

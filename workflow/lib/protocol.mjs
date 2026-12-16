@@ -117,7 +117,7 @@ export function pickIssue(issues, openNumbers, dependsPattern, catalog) {
 
 export const typeOf = (issue) => issue.type?.name ?? issue.type ?? null;
 
-// Backlog issues the overseer or dispatcher may move to PendingPick on their own, best first. Mechanical: labels,
+// Backlog issues the supervisor or dispatcher may move to PendingPick on their own, best first. Mechanical: labels,
 // body and the lists below, no judgment. Ranked by priority, then type in `issueTypes` order, then smaller size,
 // then oldest. An issue with the largest size label is kept with `plan: true`: a planner splits it, nobody implements it.
 // skip: numbers in handled.txt/deferred.txt; linked: issues an open PR already works on; exclude: label names kept out.

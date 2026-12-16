@@ -1,9 +1,9 @@
 // `apm-flow say`: the maintainer's instruction, relayed to the implementer bound to an issue through the engine's own
-// state (the binding's inbox). No GitHub comment is ever read as a relay: only a caller that is the overseer, or the
+// state (the binding's inbox). No GitHub comment is ever read as a relay: only a caller that is the supervisor, or the
 // maintainer at their own terminal, can write the event, and the record comment it posts is never a signal.
 import { stateOf } from "./state/index.mjs";
 import { isAgentSession } from "../identity.mjs";
-import { STALE_MS } from "../overseer.mjs";
+import { STALE_MS } from "../supervisor-session.mjs";
 import { isMaintainer } from "../protocol.mjs";
 import { issueOfPr } from "./launcher.mjs";
 import { postEvent, readBinding } from "./implementers.mjs";
@@ -13,9 +13,9 @@ export const RELAY_MARKER = "<!-- apm:relay -->";
 const MAX_TEXT = 4000;
 
 // Who may relay. env: the process environment (PASEO_AGENT_ID is set in every Paseo agent session, implementers and
-// verifiers included); claim: overseer.json as written; ghLogin: the local gh login (read only outside agent sessions).
-// A Paseo session must be exactly the engine's overseer agent, or the claim's session while the claim is fresh (the
-// engine treats it as the overseer only then). Any other agent session, with or without a Paseo id (Claude Code, Codex,
+// verifiers included); claim: supervisor-session.json as written; ghLogin: the local gh login (read only outside agent sessions).
+// A Paseo session must be exactly the engine's supervisor agent, or the claim's session while the claim is fresh (the
+// engine treats it as the supervisor only then). Any other agent session, with or without a Paseo id (Claude Code, Codex,
 // APM_ROLE: isAgentSession), is refused and never gets the maintainer's own gh login. Only a human terminal falls through
 // to the gh login, which must be a configured maintainer. `--by`, $USER and any comment text carry no authority.
 // -> { ok: true, by, origin } | { ok: false, reason }

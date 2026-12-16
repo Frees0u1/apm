@@ -55,7 +55,7 @@ test("adapters: compile and the tool lists are owned by the providers, and polic
 test("agy: the kit's rule file is generated from the adapter's compile for every role", () => {
   const spec = agyKitSpec({});
   assert.deepEqual(Object.keys(spec.roles).sort(), [...POLICY_ROLES].sort());
-  // The overseer alone may approve work: its group lacks the approve-work deny, every other role's has it.
+  // The supervisor alone may approve work: its group lacks the approve-work deny, every other role's has it.
   assert.ok(!spec.groups["apm-supervisor"].deny.some((r) => /PendingPick/.test(r)));
   for (const role of POLICY_ROLES.filter((r) => r !== "supervisor")) assert.ok(spec.groups[`apm-${role}`].deny.some((r) => /PendingPick/.test(r)), role);
   // A repository's file that names only the four roles of before is still read as additions to the kit's.

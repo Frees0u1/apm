@@ -55,7 +55,7 @@ export async function listIssues() {
   const blocked = blockedLabels[0] ?? null;
   // Each repository's own states, so the board folds columns and checks moves per issue.
   const repoStates = Object.fromEntries(workflows.flatMap((w) => (w.status === "fulfilled" ? [[w.value.repo, w.value.workflow.stateLabels]] : [])));
-  // Agent avatars (docs/design.md 2.6): current and archived overseer ledgers on this host, for every open issue.
+  // Agent avatars (docs/design.md 2.6): current and archived supervisor ledgers on this host, for every open issue.
   const overseers: { repo: string; agentId: string }[] = [];
   for (const repo of repos) {
     if (!merged.items.some((i) => i.repo === repo)) continue;
@@ -172,7 +172,7 @@ export async function listPrs() {
     if (w.status === "rejected") throw w.reason;
     return repoPrs(repo, w.value.workflow, me);
   })));
-  // Agent avatars (docs/design.md 2.6): current and archived overseer ledgers on this host, for every open PR.
+  // Agent avatars (docs/design.md 2.6): current and archived supervisor ledgers on this host, for every open PR.
   const overseers: { repo: string; agentId: string }[] = [];
   for (const repo of repos) {
     if (!merged.items.some((p) => p.repo === repo)) continue;
@@ -290,6 +290,7 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
       issues,
       agents: [],
       manual: isManual,
+      conflicting: sp?.mergeable === "CONFLICTING",
     };
   }));
 }

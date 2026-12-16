@@ -37,7 +37,7 @@ const ENGINE_BLOCKED = /<!--\s*apm:engine-blocked\s*-->/;
 const MANUAL_BLOCKED = /<!--\s*apm:blocked\s*-->/;
 const isAsk = (d) => d.kind === "ask";
 
-// Whether a maintainer gave the answer: not an agent, and a login among the maintainers (else, with none configured, not the overseer).
+// Whether a maintainer gave the answer: not an agent, and a login among the maintainers (else, with none configured, not the supervisor).
 export const authorizedMaintainer = (engine, answer) => {
   if (!answer || answer.fromAgent === true) return false;
   const maintainers = engine.config?.maintainers ?? [];
