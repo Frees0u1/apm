@@ -14,14 +14,17 @@
 //     slots: [{ i, focus, paths, status: pending|queued|running|returned|missing|skipped, attempts, budget?, providers: [], run, findings, summary, by }] }
 import { ignore } from "../../../shared/ignore.mjs";
 import { extractPlan, latestPlanItem, planOptions } from "../plan.mjs";
-import { issueFromBranch } from "../protocol.mjs";
+import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { roleProviders } from "../providers.mjs";
 import { balancing } from "./balancer.mjs";
 import { postEvent, readBinding } from "./implementers.mjs";
 import { approvalOf } from "./merge.mjs";
 import { hasHandle, listRuns, transition } from "./runs.mjs";
 import { evidenceText } from "./evidence.mjs";
-import { clearStall, recordStall } from "./stalls.mjs";
+import { runtimeGates } from "./admit.mjs";
+import { allDecisions } from "./decisions.mjs";
+import { readDrops } from "./drop.mjs";
+import { clearStall, readStalls, recordStall } from "./stalls.mjs";
 import { engineState } from "./state/index.mjs";
 import { queuedRefusal } from "./store.mjs";
 
@@ -50,6 +53,27 @@ export function retryReviewers(state, pr, by, now = Date.now()) {
   clearStall(state, stallKeyOf(pr), now, `retry by ${by}`);
   return missing.length;
 }
+// A maintainer's manual retry or hand-off of planned reviewer run `r` (control.mjs): its slot goes back to `queued` on a
+// cause of its own, so the new run is followed, reports into the slot and sends its findings to the implementer. Returns
+// the fields the new job needs ({ cause, attempt, review }), or null when `r` is no open slot's run (an ad-hoc reviewer).
+export function relinkReviewer(state, r, now = Date.now()) {
+  const pr = reviewerPrOf(r);
+  const rec = readReview(state, pr);
+  const slot = rec?.slots.find((s) => s.i === reviewerSlotOf(r));
+  if (!slot || DONE_SLOT.includes(slot.status)) return null;
+  // A run the slot has moved past (retargeted to a new head, rewound or retried since) is not the slot's: a retry of it
+  // would start a second run on the slot.
+  const cause = causeOf(pr, slot) === r.startedBy?.cause;
+  if (slot.run !== r.run && !cause) throw Object.assign(new Error(`run ${r.run} is no longer reviewer slot ${slot.i} of PR #${pr}'s run; the slot has moved on`), { code: "SUPERSEDED" });
+  // The run the slot named is the one being replaced: a new cause, so the follow loop does not read the old run again.
+  if (cause) slot.attempts += 1;
+  const head = slot.head ?? r.review?.head ?? rec.h0;
+  Object.assign(slot, { status: "queued", budget: slot.attempts + REVIEWER_ATTEMPTS, run: null, head, failedHead: null });
+  writeReview(state, rec);
+  if (!rec.slots.some((s) => s.status === "missing")) clearStall(state, stallKeyOf(pr), now, `reviewer run ${r.run} started again by hand`);
+  return { cause: causeOf(pr, slot), attempt: slot.attempts + 1, review: { focus: r.review?.focus ?? slot.focus, paths: r.review?.paths ?? slot.paths, head, slot: slot.i } };
+}
+
 // The slot of PR `pr` that waits on reviewer run `run`'s subscription: { slot, state } where state is `waiting`, `parking`
 // (its run reported the subscription and reviewStep has not parked the slot yet) or `gone` (approved, returned, missing or
 // resumed since), or null when no slot names that run.
@@ -180,7 +204,8 @@ export function reviewHold(state, pr, issue = null) {
       const refused = open.map((s) => (s.status === "queued" ? queuedRefusal(state, { role: "reviewer", pr, slot: s.i }) : null));
       const held = refused.filter(Boolean);
       const selfClearing = held.length === open.length && held.every((r) => r.selfClearing);
-      if (!held.length) return { why: `waiting for ${open.length} of ${rec.planned} reviewer${rec.planned === 1 ? "" : "s"} (${open.map((s) => s.status).join(", ")}); ${SKIP_HINT}`, selfClearing: true };
+      // A missing reviewer never clears by itself: it waits on a retry, a new head or the maintainer's approval.
+      if (!held.length) return { why: `waiting for ${open.length} of ${rec.planned} reviewer${rec.planned === 1 ? "" : "s"} (${open.map((s) => s.status).join(", ")}); ${SKIP_HINT}`, selfClearing: !open.some((s) => s.status === "missing") };
       const reasons = [...new Set(held.map((r) => r.reasons.join("; ")))].join("; ");
       return { why: `reviewer not started: ${reasons}${held.every((r) => r.selfClearing) ? "; resumes by itself" : ""}${selfClearing ? "" : `; ${SKIP_HINT}`}`, selfClearing };
     }
@@ -247,6 +272,24 @@ async function cancelRun(engine, run, why) {
   engine.state.events.append({ kind: "run.cancel", run: run.run, by: "engine", reason: why }, engine.now());
 }
 
+// A runtime hold, or a Manual label, on the PR or its issue: the engine starts and records nothing for it.
+// Also held: a drop of it is pending or was just carried out (its binding is retired), so nothing is recorded again.
+function isHeld(engine, pr, issue, snap, binding) {
+  if (!binding || hasManualLabel(pr) || hasManualLabel(snap.issues.find((i) => i.number === issue))) return true;
+  if (readDrops(engine.state).some((d) => (d.pr && d.pr === pr.number) || (d.issue && d.issue === issue))) return true;
+  const held = engine.store ? runtimeGates(engine.store).held : [];
+  return held.some((h) => (h.pr && h.pr === pr.number) || (h.issue && h.issue === issue));
+}
+
+// True when PR `pr`'s reviewer stall must be recorded again: there is none, or its card is closed. A stall whose card is
+// not opened yet, or is open or answered, stays as it is (one card per stall).
+function stallNeeded(state, pr) {
+  const stall = readStalls(state).find((s) => s.key === stallKeyOf(pr));
+  if (!stall) return true;
+  const cards = allDecisions(state).filter((d) => d.key === `stall:${stall.key}@${stall.at}`);
+  return cards.length > 0 && !cards.some((d) => ["open", "answered"].includes(d.status));
+}
+
 // One pass over the open agent PRs: start the planned reviewers on a new PR, follow their runs, retry or give up on a
 // failed one, release the gate on a maintainer approval, and send the findings once all are in. Returns
 // { jobs, sent: [pr], stalled: [pr], released: [pr] }.
@@ -271,6 +314,22 @@ export async function reviewStep(engine, snap, runs = listRuns(engineState(engin
     }
     if (!rec.planned) continue;
     let changed = false;
+    // A missing slot of an unheld PR never wedges the gate: a new head gives it one more attempt (once per head), and a
+    // missing slot on the same head whose stall is gone or whose card is closed gets a fresh stall (and card).
+    const missing = rec.slots.filter((s) => s.status === "missing");
+    if (missing.length && !rec.released && !isHeld(engine, pr, issue, snap, binding)) {
+      const fresh = missing.filter((s) => (s.failedHead ?? rec.h0) !== pr.headRefOid);
+      for (const slot of fresh) Object.assign(slot, { status: "pending", budget: slot.attempts + REVIEWER_ATTEMPTS, run: null, head: pr.headRefOid, failedHead: null });
+      if (fresh.length) {
+        if (fresh.length === missing.length) clearStall(state, stallKeyOf(rec.pr), now, `a new head ${pr.headRefOid.slice(0, 12)}: the reviewer starts again`);
+        changed = true;
+      } else if (stallNeeded(state, rec.pr)) {
+        const slot = missing[0];
+        const last = runs.find((r) => r.run === slot.run);
+        recordStall(state, { key: stallKeyOf(rec.pr), kind: "reviewer", issue: rec.issue, pr: rec.pr, run: slot.run ?? null, provider: slot.providers.at(-1) ?? null, model: last?.model ?? null, reason: `reviewer "${slot.focus}" is still missing on head ${pr.headRefOid.slice(0, 12)}; approve the current head to skip it` }, now);
+        out.stalled.push(rec.pr);
+      }
+    }
     // Follow each slot's run.
     for (const slot of rec.slots) {
       if (DONE_SLOT.includes(slot.status) || slot.status === "missing" || slot.status === "waiting") continue;
@@ -298,7 +357,7 @@ export async function reviewStep(engine, snap, runs = listRuns(engineState(engin
             // signal holds; until then the reviewer gate stays closed (a waiting slot is not done).
             Object.assign(slot, { status: "waiting", run: run.run, budget: slot.attempts + REVIEWER_ATTEMPTS, wait: { signal: res.subscribe.signal, target: res.subscribe.target ?? null } });
           } else if (slot.status === "missing") {
-            Object.assign(slot, { head: null, note: null });
+            Object.assign(slot, { head: null, note: null, failedHead: pr.headRefOid });
             recordStall(state, { key: stallKeyOf(rec.pr), kind: "reviewer", issue: rec.issue, pr: rec.pr, run: run.run, provider: slot.providers.at(-1) ?? null, model: run.model ?? null, reason: `reviewer "${slot.focus}" did not report (run ${run.run} ${run.state}${res?.status === "failed" ? `: ${res.summary || "failed"}` : ""} on ${slot.providers.join(", ")})${evidenceText(run)}; approve the current head to skip it` }, now);
             out.stalled.push(rec.pr);
           }

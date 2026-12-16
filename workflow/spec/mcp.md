@@ -83,7 +83,7 @@ Implemented in `workflow/lib/mcp-auth.mjs` on top of the inventory above (the fi
 ```json
 {
   "version": 1,
-  "providers": ["claude", "codex", "agy", "codebuddy"],
+  "providers": ["claude", "codex", "agy", "codebuddy", "muse"],
   "repositories": [
     {
       "slug": "owner/repo",
