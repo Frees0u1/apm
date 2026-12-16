@@ -69,7 +69,7 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
   let defaultBranch;
   const prs = rawPrs
     // A PR still labeled Working is the agent's (e.g. being revised), not yet the maintainer's to review.
-    .map((pr) => ({ number: pr.number, title: pr.title, isDraft: pr.isDraft, author: pr.author?.login || "", headSha: pr.headRefOid || null, headBranch: pr.headRefName, baseBranch: pr.baseRefName, crossRepository: pr.isCrossRepository, reviewDecision: pr.reviewDecision, issue: issueFromBranch(config.branchPrefix, pr.headRefName), working: (pr.labels || []).some((l) => l.name === "Working"), manual: hasManualLabel(pr), checks: { statusCheckRollup: pr.statusCheckRollup || [], checkState: pr.checkState ?? null }, conflicting: pr.mergeable === "CONFLICTING" }))
+    .map((pr) => ({ number: pr.number, title: pr.title, handedBack: names(pr).includes("PendingReview") || (pr.closingIssuesReferences || []).some((c) => issues.some((i) => i.number === c.number && names(i).includes("PendingReview"))), isDraft: pr.isDraft, author: pr.author?.login || "", headSha: pr.headRefOid || null, headBranch: pr.headRefName, baseBranch: pr.baseRefName, crossRepository: pr.isCrossRepository, reviewDecision: pr.reviewDecision, issue: issueFromBranch(config.branchPrefix, pr.headRefName), working: (pr.labels || []).some((l) => l.name === "Working"), manual: hasManualLabel(pr), checks: { statusCheckRollup: pr.statusCheckRollup || [], checkState: pr.checkState ?? null }, conflicting: pr.mergeable === "CONFLICTING" }))
     .filter((pr) => !pr.manual && !(pr.issue != null && manualIssues.has(pr.issue)))
     .filter((pr) => pr.issue || (pr.crossRepository === false && !pr.isDraft && !pr.working &&
       pr.reviewDecision !== "CHANGES_REQUESTED" && pr.headSha && pr.headBranch && pr.headBranch !== "main" &&
@@ -82,7 +82,8 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
       const { checks, ...rest } = pr;
       return { ...rest, signal: prSignal(items, { ...pr, headAt }, opts), phase: phased.length ? phaseOf(phased.at(-1).body) : null, verdict: verifiedFor(items, pr.headSha, config), approved: items.some((i) => i.approved && i.commit === pr.headSha), ci: ciState(checks) };
     })
-    .filter((pr) => pr.issue || pr.signal?.action === "approve");
+    // An outside PR a maintainer handed back (PendingReview, or approved) stays: its conflict or red checks wait on them.
+    .filter((pr) => pr.issue || pr.signal?.action === "approve" || pr.handedBack || pr.approved);
   const prByIssue = new Map(prs.filter((p) => p.issue).map((p) => [p.issue, p]));
   const blocked = issues
     .filter((i) => names(i).includes("Blocked") && !isManualIssue(i.number))

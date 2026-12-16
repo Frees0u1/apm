@@ -43,8 +43,9 @@ export function outsideBlockedStep(engine, snap, now = engine.now()) {
   const opened = [];
   for (const { pr, cause } of blocked) {
     const key = outsideKey(pr, cause);
-    // An answered card (even `ack`) is not asked again for the same head and cause.
-    if (all.some((d) => d.key === key && !(d.status === "applied" && d.answer?.applied?.what === "rejected-unauthorized"))) continue;
+    // An answered card (even `ack`) is not asked again for the same head and cause; a dismissed or superseded one is,
+    // when the block comes back on that head (a flapping `mergeable`, a re-run of the checks, a lifted hold).
+    if (all.some((d) => d.key === key && ["answered", "applied"].includes(d.status) && !(d.status === "applied" && d.answer?.applied?.what === "rejected-unauthorized"))) continue;
     // A refused merge or a verifier's question already asks about this PR; a new card would supersede it.
     if (openDecisions(st).some((d) => d.kind === "ask" && d.target === `pr-${pr.number}` && !isOutsideCard(d))) continue;
     const link = prLink(pr, snap, engine.config);

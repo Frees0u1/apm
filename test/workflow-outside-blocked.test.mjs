@@ -13,7 +13,7 @@ import { mergeQueue } from "../workflow/lib/engine/merge-queue.mjs";
 import { outsideBlock, outsideBlockedStep } from "../workflow/lib/engine/outside-blocked.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { computeWatch } from "../workflow/lib/engine/watch.mjs";
-import { summarize } from "../workflow/lib/status.mjs";
+import { scan, summarize } from "../workflow/lib/status.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const config = { ...parseConfig(template.replace("[octocat]", "[alice]")).config, root: "/repo" };
@@ -139,4 +139,36 @@ test("watch: an outside PR in PendingReview that conflicts is a conflict fact; a
   assert.equal(f.key, `conflict:839:${H}`);
   assert.deepEqual(facts(pr({ mergeable: "CONFLICTING", headRefName: "agent/issue-12" })), []);
   assert.deepEqual(facts(pr()), []);
+});
+
+test("outside PR card: a dismissed card is asked again when the block returns on the same head", (t) => {
+  const { engine } = setup(t);
+  const blocked = pr({ mergeable: "CONFLICTING" });
+  assert.equal(outsideBlockedStep(engine, snapOf([blocked]), NOW).length, 1);
+  assert.deepEqual(outsideBlockedStep(engine, snapOf([pr({ mergeable: "UNKNOWN" })]), NOW), []);
+  assert.deepEqual(cards(engine), []);
+  assert.equal(outsideBlockedStep(engine, snapOf([blocked]), NOW).length, 1, "conflicting again at the same head");
+});
+
+test("merge queue: an approved outside PR that closes an open issue, with no verdict and red checks, holds on the checks", (t) => {
+  const { engine } = setup(t);
+  const p = pr({ labels: [], closes: [518], statusCheckRollup: red, reviewItems: [{ login: "alice", approved: true, changes: false, commit: H, at: "2026-12-06T10:00:00Z", body: "", bot: false }] });
+  const snap = snapOf([p], [{ number: 518, labels: [{ name: "PendingReview" }] }]);
+  outsideBlockedStep(engine, snap, NOW);
+  const q = mergeQueue(engine, snap, { now: NOW });
+  const e = [...q.prs, ...q.holds].find((x) => x.pr === 839);
+  assert.equal(e.needsYou, true);
+  assert.match(e.why, /outside APM, so nobody fixes them/);
+  assert.equal(e.decision, cards(engine)[0].id);
+});
+
+test("status scan: an outside PR in PendingReview that conflicts reaches Your review without any signal", () => {
+  const raw = { number: 839, title: "x", isDraft: false, isCrossRepository: false, reviewDecision: "", author: { login: "bob" }, headRefOid: H, headRefName: "feat/x", baseRefName: "main", labels: [{ name: "PendingReview" }], statusCheckRollup: green, mergeable: "CONFLICTING" };
+  const gh = { openIssues: () => [], openPrs: () => [raw], prItems: () => [], headAt: () => null, defaultBranch: () => "main", issueItems: () => [] };
+  const s = scan(config, gh);
+  assert.deepEqual(s.prs.map((p) => p.number), [839]);
+  const sum = summarize(s, { queue: { prs: [], holds: [{ pr: 839, head: H, stage: "waiting", code: "conflicting", why: "w", needsYou: true, outside: true }] } });
+  assert.deepEqual(sum.awaitingReview.map((x) => x.number), [839]);
+  const plain = scan(config, { ...gh, openPrs: () => [{ ...raw, labels: [] }] });
+  assert.deepEqual(plain.prs, [], "not handed back: left out as before");
 });

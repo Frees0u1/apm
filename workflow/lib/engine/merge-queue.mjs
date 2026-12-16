@@ -208,8 +208,10 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     } else if ((conflict = conflictHold(engine, pr, gate.code))) {
       [stage, code, why] = ["waiting", conflict.code, conflict.why];
     } else if (!gate.ok) {
-      code = gate.code;
-      why = gate.why;
+      // The gate meets the missing verdict first, but a verifier never starts on a red head: red checks are the hold.
+      const redFirst = outside && gate.code === "no-verdict" && ciState(pr) === "red";
+      code = redFirst ? "checks-red" : gate.code;
+      why = redFirst ? `checks failed on head ${short(pr.headRefOid)}` : gate.why;
       stage = gate.wait ? "waiting" : "held";
     } else {
       const hold = implementerHoldOf(engine, pr);
