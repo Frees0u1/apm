@@ -4,7 +4,7 @@ The **supervisor** replaces the legacy `overseer` as your repository's standby a
 
 ## Modes
 
-Switch modes live at any time from the **APM panel (Engine → Supervisor)**, **APM Settings → Supervisor**, or `apm-flow supervisor mode <idle|copilot|autopilot>`. The change takes effect immediately with no restart.
+Switch modes live at any time from the **APM panel (Engine → Supervisor)**, **APM Settings → Supervisor**, or `apm-flow supervisor mode <idle|copilot|autopilot> [--authorize]`. The change takes effect immediately with no restart.
 
 - **Idle**: Does nothing. No event reaches an agent (zero cost). Use this mode while you work with APM directly.
 - **Copilot**: Advises only. The supervisor listens to APM events and signals, writes advice onto each decision card in `report.language`, and takes no action.
@@ -25,11 +25,11 @@ The live mode (`idle`, `copilot`, `autopilot`) is stored in runtime state rather
 Use `apm-flow supervisor <subcommand>` to inspect and operate the supervisor:
 
 - `apm-flow supervisor status` (default when no subcommand is given): show the current mode, active claim, and supervisor state.
-- `apm-flow supervisor mode <idle|copilot|autopilot>`: switch the live mode.
+- `apm-flow supervisor mode <idle|copilot|autopilot> [--authorize]`: switch the live mode (pass `--authorize` when enabling `autopilot` from the CLI so the engine can create a bound Autopilot agent).
 - `apm-flow supervisor start`: start and claim the supervisor session for the repository, printing health, preflight issues, quota, active rules, open decisions, and live runs.
 - `apm-flow supervisor claim` / `apm-flow supervisor release`: claim or release the repository's supervisor session.
 - `apm-flow supervisor checkpoint`: verify no open decision remains unanswered before ending a supervisor turn.
-- `apm-flow supervisor say <text>`: update the supervisor's plain-language status summary shown in the board's APM panel.
+- `apm-flow supervisor say --now <t> --stuck <t> --needs <t>`: update the supervisor's plain-language status summary shown in the board's APM panel.
 - `apm-flow supervisor watch`: print the current operational facts the engine tracks.
 - `apm-flow supervisor approve`: Autopilot-only gated PR approval command.
 - `apm-flow supervisor allow`: Autopilot-only gated worktree-scoped worker permission command (at most 6 hours).
