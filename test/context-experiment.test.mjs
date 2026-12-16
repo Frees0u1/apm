@@ -73,3 +73,19 @@ test("named studies keep existing baselines separate and reject path components"
     assert.throws(() => experimentFolder(root, name), /experiment name/);
   }
 });
+
+test("read dated run folders and keep other providers visible but unpriced", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "context-"));
+  fs.mkdirSync(path.join(dir, "2026-12-14"));
+  const stamp = n => new Date(n * 1000).toISOString();
+  const base = { cwd: "/tmp/w", times: { admitted: stamp(2), ended: stamp(6) }, ref: { issue: 1 },
+    profile: "local", role: "implementer", model: "m", phase: "implement" };
+  fs.writeFileSync(path.join(dir, "2026-12-14", "a.json"), JSON.stringify({ ...base, run: "aaaaaaaaaaaa", provider: "codex" }));
+  fs.writeFileSync(path.join(dir, "2026-12-14", "b.json"), JSON.stringify({ ...base, run: "bbbbbbbbbbbb", provider: "muse" }));
+  const sample = await collect(dir, path.join(dir, "none"), "local", stamp(2), stamp(8));
+  const s = summarize(sample);
+  assert.deepEqual(s.providers, { codex: 1, muse: 1 });
+  assert.equal(s.turns, 0);
+  assert.equal(s.excluded, 2);
+  assert.deepEqual(s.excludedReasons, { "no usage source for codex": 1, "no usage source for muse": 1 });
+});

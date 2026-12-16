@@ -12,6 +12,16 @@ const total = (rows, key) => rows.reduce((n, r) => n + r[key], 0);
 const mean = (rows, key) => rows.length ? total(rows, key) / rows.length : null;
 const read = file => JSON.parse(fs.readFileSync(file, "utf8"));
 
+// Run records sit directly in runs/ (older layout) or in runs/YYYY-MM-DD/ folders.
+function runFiles(dir) {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap(e =>
+    e.isDirectory() && /^\d{4}-\d{2}-\d{2}$/.test(e.name) ? runFiles(path.join(dir, e.name))
+      : e.isFile() && e.name.endsWith(".json") ? [path.join(dir, e.name)] : []);
+}
+
+// Only Claude Code transcripts carry usable cache accounting. Other providers stay visible but unpriced.
+const usageProviders = new Set(["claude"]);
+
 // Standard Sonnet 5.5 USD per million tokens. Never use this as subscription usage.
 export function usage(u) {
   const input = u.input_tokens, output = u.output_tokens;
@@ -62,18 +72,22 @@ async function scan(file, turns, seen, errors) {
 
 export async function collect(dir, projects, profile, from, to) {
   if (!(Date.parse(from) < Date.parse(to))) throw Error("Expected an increasing time window");
-  const runs = fs.readdirSync(dir).filter(f => f.endsWith(".json")).map(f => read(path.join(dir, f)))
-    .filter(r => r.profile === profile && r.provider === "claude" &&
+  const runs = runFiles(dir).map(read)
+    .filter(r => r.profile === profile && r.provider && r.times?.admitted &&
       Date.parse(r.times.admitted) >= Date.parse(from) && Date.parse(r.times.admitted) < Date.parse(to))
     .sort((a,b) => a.times.admitted.localeCompare(b.times.admitted));
   const turns = new Map(), files = new Set(), checks = [];
   for (const r of runs) {
     const base = { run: r.run, issue: r.ref.issue, pr: r.ref.pr, phase: r.phase, at: r.times.admitted,
-      model: r.model, effort: r.thinking, status: r.result?.status ?? r.state };
+      provider: r.provider, model: r.model, effort: r.thinking, status: r.result?.status ?? r.state };
     if (r.role === "verifier") checks.push(base);
     if (r.role !== "implementer") continue;
     const turn = { ...base, cwd: r.cwd, start: Date.parse(base.at), end: Date.parse(r.times.ended), requests: 0 };
     turns.set(r.run, turn);
+    if (!usageProviders.has(r.provider)) {
+      turn.excluded = `no usage source for ${r.provider}`;
+      continue;
+    }
     if (!r.cwd || !Number.isFinite(turn.end) || turn.end > Date.parse(to)) {
       turn.excluded = "unfinished or missing workspace";
       continue;
@@ -98,6 +112,12 @@ export async function collect(dir, projects, profile, from, to) {
   return { profile, from, to, rows, checks, errors };
 }
 
+function countBy(rows, key) {
+  const out = {};
+  for (const r of rows) out[key(r)] = (out[key(r)] ?? 0) + 1;
+  return out;
+}
+
 export function summarize(sample) {
   const valid = sample.rows.filter(r => !r.excluded);
   const first = new Map();
@@ -109,7 +129,9 @@ export function summarize(sample) {
     write: total(rows,"write"), read: total(rows,"hit"), output: total(rows,"output"),
   });
   return {
-    ...stats(valid), excluded: sample.rows.length - valid.length, invalidLines: sample.errors.invalidLines,
+    ...stats(valid), providers: countBy(sample.rows, r => r.provider),
+    excludedReasons: countBy(sample.rows.filter(r => r.excluded), r => r.excluded),
+    excluded: sample.rows.length - valid.length, invalidLines: sample.errors.invalidLines,
     shortGap: stats(valid.filter(r => r.gapSeconds != null && r.gapSeconds >= 0 && r.gapSeconds < 3600)),
     longGap: stats(valid.filter(r => r.gapSeconds >= 3600)),
     unknownGap: valid.filter(r => r.gapSeconds == null || r.gapSeconds < 0).length,
@@ -126,7 +148,7 @@ function groups(rows) {
     const position = issues.has(r.issue) ? "later" : "first";
     issues.add(r.issue);
     if (r.excluded || r.gapSeconds == null || r.gapSeconds < 0) continue;
-    const key = [r.phase, r.model, r.effort, position, r.gapSeconds < 3600 ? "<1h" : ">=1h"].join("/");
+    const key = [r.provider ?? "claude", r.phase, r.model, r.effort, position, r.gapSeconds < 3600 ? "<1h" : ">=1h"].join("/");
     if (!result.has(key)) result.set(key, []);
     result.get(key).push(r);
   }
@@ -158,6 +180,7 @@ function display(name, s) {
   }
   console.log("  first verifier passes", s.firstPass, "/", s.firstVerdicts, "unresolved", s.firstUnresolved,
     "fail verdicts", s.verifierFails, "follow-ups", s.followups);
+  console.log("  providers", JSON.stringify(s.providers), "exclusions", JSON.stringify(s.excludedReasons));
   console.log("  excluded", s.excluded, "unknown gaps", s.unknownGap, "invalid lines", s.invalidLines);
 }
 
@@ -169,7 +192,7 @@ export function experimentFolder(root, name) {
 }
 
 async function main(args) {
-  const { positionals, values } = parseArgs({ args, allowPositionals: true, options: { name: { type: "string" } } });
+  const { positionals, values } = parseArgs({ args, allowPositionals: true, options: { name: { type: "string" }, "allow-excluded": { type: "boolean" } } });
   const [action, profile, from, to, since] = positionals;
   if (positionals.length !== (action === "init" ? 5 : 1)) throw Error("Expected init PROFILE FROM TO SINCE or report, optionally with --name NAME");
   const root = process.cwd(), folder = experimentFolder(root, values.name);
@@ -180,7 +203,8 @@ async function main(args) {
     if (!profile || !(Date.parse(to) <= Date.parse(since))) throw Error("Expected profile, baseline start, end and next start");
     const sample = await get(profile, from, to);
     const stats = summarize(sample);
-    if (!stats.turns || stats.excluded || stats.invalidLines) throw Error("Incomplete baseline, check dates and local transcripts");
+    if (!(stats.turns || (values["allow-excluded"] && sample.rows.length)) || stats.invalidLines || (stats.excluded && !values["allow-excluded"]))
+      throw Error("Incomplete baseline, check dates and local transcripts, or pass --allow-excluded to keep the counted exclusions");
     fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
     fs.writeFileSync(baseline, JSON.stringify({ sample, stats, since }, null, 2), { flag: "wx", mode: 0o600 });
     display("Baseline", stats);
