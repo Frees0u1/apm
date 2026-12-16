@@ -227,5 +227,5 @@ Usage comes from Paseo (`paseo usage ls`); APM starts no provider CLI to read it
 - Admission falls back down the role's ordered list (`dispatch.roles.<role>`, else `dispatch.providers`, else `[dispatch.provider]`), switching model, effort, and permissions together and never launching an unlisted provider.
 - Once usage drops under the threshold, the engine lifts its own pause. A manual pause (`apm-flow pause --provider <p>`) stays until you run `apm-flow resume --provider <p>`.
 - Usage that Paseo cannot read (CodeBuddy, OpenCode, Muse), or a report older than one hour, counts as unknown: the provider stays available and `apm-flow doctor` warns.
-- APM never posts quota comments on GitHub. Inspect quota with `apm-flow quota`, `apm-flow status`, or `apm-flow supervisor`.
+- APM never posts quota comments on GitHub. Inspect quota with `apm-flow quota`, `apm-flow status`, or `apm-flow supervisor start`.
 - `apm-flow admit --force` ignores quota for one start, never a pause.
