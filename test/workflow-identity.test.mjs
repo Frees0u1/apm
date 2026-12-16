@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { appChecks, botRecommendation, runDoctor } from "../workflow/lib/doctor.mjs";
-import { appFacts, browserPrompt, findDownloadedKey, GH_HELPER_RE, gitUsesGh, isAgentSession, isWrapperDir, nextIdentityStep, paseoLaunchPath, permissionLines, defaultAppName, missingPermissions, newAppUrl, requiredPermissions, updatePaseoConfigWrapper, upsertShellWrapper, WRAPPER_DIR, writePathEnv } from "../workflow/lib/identity.mjs";
+import { appFacts, browserPrompt, findDownloadedKey, GH_HELPER_RE, gitUsesGh, hasAgentMarkers, humanGhEnv, isAgentSession, resolveGhLogin, isWrapperDir, nextIdentityStep, paseoLaunchPath, permissionLines, defaultAppName, missingPermissions, newAppUrl, requiredPermissions, updatePaseoConfigWrapper, upsertShellWrapper, WRAPPER_DIR, writePathEnv } from "../workflow/lib/identity.mjs";
 import { updateLocalSettings } from "../workflow/lib/engine/confine.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
@@ -280,6 +280,9 @@ test("identity wrapper: passes through in human shells and non-app repos, activa
   assert.equal(isAgentSession({}), false);
   assert.equal(isAgentSession({ ANTIGRAVITY_AGENT: "1" }), true);
   assert.equal(isAgentSession({ ANTIGRAVITY_AGENT: "1", APM_IDENTITY: "human" }), false);
+  // Authorization ignores APM_IDENTITY=human: an agent can set it itself.
+  assert.equal(hasAgentMarkers({ ANTIGRAVITY_AGENT: "1", APM_IDENTITY: "human" }), true);
+  assert.equal(hasAgentMarkers({ APM_IDENTITY: "human" }), false);
 
   // Paseo config.json env.PATH sync.
   const paseoCfg = path.join(repo, "config.json");
@@ -439,4 +442,22 @@ test("identitySettings: reads only identity and appSlug, from the repository con
   assert.equal(identitySettings(other).identity, "human");
   useLocalProfile(other, { text: "identity: app\nappSlug: bot\n" });
   assert.equal(identitySettings(other).identity, "app");
+});
+
+test("resolveGhLogin asks gh as the person: wrapper bypassed, bot tokens dropped, only a real login accepted (#844)", () => {
+  const env = humanGhEnv({ GH_TOKEN: "bot", GITHUB_TOKEN: "bot2", APM_IDENTITY: "app", KEEP: "1" });
+  assert.deepEqual(env, { APM_IDENTITY: "human", KEEP: "1" });
+  const seen = [];
+  const exec = (out, status = 0) => (args, opts) => {
+    seen.push({ args, env: opts.env });
+    return { status, stdout: out };
+  };
+  const base = { env: { GH_TOKEN: "bot", APM_IDENTITY: "app" } };
+  assert.equal(resolveGhLogin({ ...base, exec: exec("Frees0u1\n") }), "Frees0u1");
+  assert.deepEqual(seen[0].args, ["api", "user", "--jq", ".login"]);
+  assert.equal(seen[0].env.APM_IDENTITY, "human");
+  assert.equal(seen[0].env.GH_TOKEN, undefined);
+  for (const bad of ["", "app[bot]", "[]", "not a login", "-x"]) assert.equal(resolveGhLogin({ ...base, exec: exec(bad) }), null, JSON.stringify(bad));
+  assert.equal(resolveGhLogin({ ...base, exec: exec("alice", 1) }), null, "gh signed out");
+  assert.equal(resolveGhLogin({ ...base, exec: () => { throw new Error("no gh"); } }), null);
 });

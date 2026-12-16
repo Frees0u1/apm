@@ -30,6 +30,35 @@ export function isAgentSession(env = process.env) {
   );
 }
 
+// The environment for a gh call that must run as the person's own login: the bot wrapper is bypassed and an
+// inherited bot token is dropped.
+export function humanGhEnv(env = process.env) {
+  const { GH_TOKEN: _bot, GITHUB_TOKEN: _github, ...rest } = env;
+  return { ...rest, APM_IDENTITY: "human" };
+}
+
+const GH_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+// `gh api user` output as a login, or null when it is no login (empty, a bot's "name[bot]", stub noise).
+export const parseGhLogin = (out) => {
+  const login = String(out ?? "").trim();
+  return GH_LOGIN.test(login) ? login : null;
+};
+
+// The login of the person `gh` is signed in as, or null (not signed in, a bot, or output that is no login).
+export function resolveGhLogin({ cwd, env = process.env, exec = (args, opts) => spawnSync("gh", args, { encoding: "utf8", timeout: 15_000, ...opts }) } = {}) {
+  try {
+    const r = exec(["api", "user", "--jq", ".login"], { cwd, env: humanGhEnv(env) });
+    if (!r || r.status !== 0) return null;
+    return parseGhLogin(r.stdout);
+  } catch {
+    return null;
+  }
+}
+
+// Whether an agent started this process, whatever APM_IDENTITY says: an agent can set APM_IDENTITY=human itself, so
+// authorization (apm-flow decide) looks at the session markers only.
+export const hasAgentMarkers = (env = process.env) => isAgentSession({ ...env, APM_IDENTITY: undefined });
+
 export function defaultShellProfiles(env = process.env, h = home()) {
   const shell = path.basename(env.SHELL || "");
   const out = [];

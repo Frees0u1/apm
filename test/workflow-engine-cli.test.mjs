@@ -19,14 +19,17 @@ function scratch(t) {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), "apm-bin-"));
   t.after(() => [repo, state, bin].forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
   const log = path.join(bin, "calls.txt");
-  fs.writeFileSync(path.join(bin, "gh"), `#!/bin/sh\necho "$*" >> ${JSON.stringify(log)}\necho '[]'\n`, { mode: 0o755 });
+  // `gh api user` answers STUB_GH_LOGIN (fails when it is unset: not signed in); anything else answers `[]`.
+  fs.writeFileSync(path.join(bin, "gh"), `#!/bin/sh\necho "$*" >> ${JSON.stringify(log)}\nif [ "$1 $2" = "api user" ]; then\n  [ -n "$STUB_GH_LOGIN" ] && echo "$STUB_GH_LOGIN" && exit 0\n  exit 1\nfi\necho '[]'\n`, { mode: 0o755 });
   spawnSync("git", ["init", "-q"], { cwd: repo });
   fs.mkdirSync(path.join(repo, ".github"));
   const template = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8");
   fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), template.replace("[octocat]", "[alice]"));
   const env = { ...process.env, XDG_STATE_HOME: state, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
   const store = useLocalProfile(repo, { env });
-  delete env.PASEO_AGENT_ID;
+  // A person at a terminal: no agent-session marker (npm test may itself run inside one), gh signed in as a maintainer.
+  for (const k of ["PASEO_AGENT_ID", "APM_ROLE", "ANTIGRAVITY_AGENT", "CLAUDECODE", "CODEX_THREAD_ID", "CODEX_SANDBOX", "CODEX_CI", "APM_IDENTITY"]) delete env[k];
+  env.STUB_GH_LOGIN = "alice";
   const runWith = (args, input = "") => {
     fs.rmSync(log, { force: true });
     const r = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: repo, encoding: "utf8", env, input });
@@ -308,7 +311,8 @@ test("cli: start from an agent session queues the job as the agent's own; --forc
 });
 
 test("cli: decide enforces option-level maintainerOnly and --on authorization, surfaces NOTE_REQUIRED, and shows rejection history (#699)", (t) => {
-  const { dir, run } = scratch(t);
+  const { dir, run, env } = scratch(t);
+  env.STUB_GH_LOGIN = "localuser";
   const { decision: stall } = decisions.requestDecision(dir, {
     kind: "stalled", key: "stall:verifier:695@1", target: "pr-695", ref: { issue: 664, pr: 695 },
     question: "PR #695 stalled: verifier failed.",
@@ -317,13 +321,14 @@ test("cli: decide enforces option-level maintainerOnly and --on authorization, s
       { id: "hold", label: "Hold PR #695", effect: "holds PR #695", subscribable: true },
     ],
   });
-  // Non-maintainer (local OS username outside configured maintainers: ["alice"]) is refused for option-level maintainerOnly and --on.
-  const badRetry = run("decide", stall.id, "retry", "--by", "localuser");
+  // gh signed in as a non-maintainer (maintainers: ["alice"]) is refused for option-level maintainerOnly and --on,
+  // whatever --by claims.
+  const badRetry = run("decide", stall.id, "retry", "--by", "alice");
   assert.equal(badRetry.status, 2, badRetry.stderr);
   assert.match(badRetry.stderr, /option retry of decision d-1 is maintainer-only: "localuser" is not in configured maintainers/);
   assert.equal(decisions.readDecision(dir, stall.id).status, "open");
 
-  const badOn = run("decide", stall.id, "hold", "--on", "main-green", "--by", "localuser");
+  const badOn = run("decide", stall.id, "hold", "--on", "main-green", "--by", "alice");
   assert.equal(badOn.status, 2, badOn.stderr);
   assert.match(badOn.stderr, /--on releases the hold into a maintainer-only retry: "localuser" is not in configured maintainers/);
   assert.equal(decisions.readDecision(dir, stall.id).status, "open");
@@ -337,7 +342,8 @@ test("cli: decide enforces option-level maintainerOnly and --on authorization, s
       { id: "drop", label: "Give up", effect: "closes work" },
     ],
   });
-  const noNote = run("decide", ask.id, "reply", "--by", "alice");
+  env.STUB_GH_LOGIN = "alice";
+  const noNote = run("decide", ask.id, "reply");
   assert.equal(noNote.status, 2, noNote.stderr);
   assert.match(noNote.stderr, /needs the answer in --note/);
   assert.equal(decisions.readDecision(dir, ask.id).status, "open");
@@ -389,4 +395,34 @@ test("cli: engine status and status surface queued job reasons and version drift
   const parsedStatus = JSON.parse(statusJson.stdout);
   assert.equal(parsedStatus.queued.length, 2);
   assert.equal(parsedStatus.queued[1].pr, 800);
+});
+
+test("cli: decide takes the answering person from gh, never from --by or the OS user (#844)", (t) => {
+  const { repo, dir, run, env } = scratch(t);
+  const ask = (n) => decisions.requestDecision(dir, {
+    kind: "implementer-handoff", key: `handoff:${n}`, ref: { issue: n }, question: `Move #${n}?`, maintainerOnly: true,
+    options: [{ id: "model-1", label: "Move", effect: "pinned" }, { id: "wait", label: "Wait", effect: "nothing" }],
+  }).decision;
+  // Signed in as a maintainer, no --by: the gh login is recorded.
+  const first = ask(1);
+  assert.equal(run("decide", first.id, "model-1").status, 0);
+  assert.equal(decisions.readDecision(dir, first.id).answer.by, "alice");
+  // --by names a maintainer but gh is a stranger, a bot, or signed out: refused, still open.
+  for (const [login, why] of [["mallory", /"mallory" is not in configured maintainers/], ["apm-bot[bot]", /no GitHub login/], ["", /no GitHub login: sign in with gh/]]) {
+    const d = ask(10 + login.length);
+    env.STUB_GH_LOGIN = login;
+    const r = run("decide", d.id, "model-1", "--by", "alice");
+    assert.equal(r.status, 2, `${login}: ${r.stderr}`);
+    assert.match(r.stderr, why);
+    assert.equal(decisions.readDecision(dir, d.id).status, "open");
+  }
+  // An agent session that is not Paseo's (Claude Code, Codex) is an agent too, and APM_IDENTITY=human does not undo it.
+  env.STUB_GH_LOGIN = "alice";
+  const d = ask(30);
+  for (const marker of [{ CLAUDECODE: "1" }, { CODEX_THREAD_ID: "t" }, { APM_ROLE: "implementer", APM_IDENTITY: "human" }]) {
+    const r = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "decide", d.id, "model-1", "--by", "alice"], { cwd: repo, encoding: "utf8", env: { ...env, ...marker } });
+    assert.equal(r.status, 2, `${JSON.stringify(marker)}: ${r.stderr}`);
+    assert.match(r.stderr, /cannot be answered by an agent/);
+  }
+  assert.equal(decisions.readDecision(dir, d.id).status, "open");
 });
