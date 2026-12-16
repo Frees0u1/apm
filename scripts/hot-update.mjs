@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Local hot update after a merge: puts this checkout on a clean, up-to-date main, packs it with local git, reinstalls
-// the global apm-flow, updates every installed skill set, syncs labels, and updates the Paseo plugin to the same commit.
+// the global apm-flow, updates every installed skill set, syncs labels, and runs the Paseo plugin from a stamped local copy of main, so the engine and the CLI report one version.
 // It follows .github/apm/post-merge.md and never merges anything itself.
 //
 //   node scripts/hot-update.mjs [--pr <number>] [--dry-run]
@@ -91,8 +91,10 @@ for (const p of installed) run("apm-flow", ["skills", "update", "--provider", p,
 step(4, "labels");
 run("apm-flow", ["labels", "sync"]);
 
-// 5. The Paseo plugin, on the commit the CLI was packed from (plugin.pin needs them to match).
-step(5, "Paseo plugin: update to this commit and reload");
+// 5. The Paseo plugin runs from a stamped copy of main, built here, so the engine (the plugin's bundled CLI) and the
+// global CLI report one version. Paseo's own Git install is not used: its package.json keeps the unstamped base version,
+// which makes `doctor` fail engine.version for good.
+step(5, "Paseo plugin: stamped local copy of main, installed as a directory plugin");
 const plugin = (() => {
   try {
     return JSON.parse(text("paseo", ["plugin", "ls", "apm", "--json"])).find((p) => p.id === "apm") ?? null;
@@ -100,18 +102,50 @@ const plugin = (() => {
     return null;
   }
 })();
+const pluginDir = path.join(home, ".cache", "apm", "plugin");
+const staging = `${pluginDir}.next`;
 if (!plugin || !plugin.enabled) console.log("the apm plugin is absent or disabled; skipped");
-else if (plugin.installation?.identity?.kind === "git") run("paseo", ["plugin", "update", "apm", "--yes", "--ref", head]);
-else if (fs.existsSync(path.join(plugin.path, ".git"))) {
-  const gitIn = (...a) => text("git", a, plugin.path);
-  if (gitIn("rev-parse", "--abbrev-ref", "HEAD") !== "main" || gitIn("status", "--porcelain")) fail(`the plugin checkout ${plugin.path} is not a clean main`);
-  run("git", ["pull", "--ff-only"], plugin.path);
-  run("paseo", ["plugin", "reload", "apm"]);
-} else console.log(`the plugin comes from ${plugin.path}, not a git checkout; skipped`);
-if (plugin?.enabled && !dry) {
-  const after = JSON.parse(text("paseo", ["plugin", "ls", "apm", "--json"])).find((p) => p.id === "apm");
-  if (after?.status !== "running") fail(`the apm plugin is ${after?.status}, not running; see: paseo plugin logs apm`);
-  console.log(`plugin running at ${String(after.commit ?? "").slice(0, 7)}`);
+else {
+  const version = dry ? "<version>" : text("apm-flow", ["version"]);
+  console.log(`$ build ${staging} from main, stamped ${version}`);
+  if (!dry) {
+    fs.rmSync(staging, { recursive: true, force: true });
+    fs.mkdirSync(staging, { recursive: true });
+    const tar = `${staging}.tar`;
+    git("archive", "--format=tar", "-o", tar, "HEAD");
+    execFileSync("tar", ["-xf", tar, "-C", staging]);
+    fs.rmSync(tar);
+    for (const f of ["package.json", "package-lock.json"]) {
+      const file = path.join(staging, f);
+      const json = JSON.parse(fs.readFileSync(file, "utf8"));
+      json.version = version;
+      if (json.packages?.[""]) json.packages[""].version = version;
+      fs.writeFileSync(file, `${JSON.stringify(json, null, 2)}\n`);
+    }
+  }
+  run("npm", ["ci", "--include=dev", "--ignore-scripts"], staging);
+  const installedHere = path.resolve(plugin.path) === pluginDir;
+  if (!installedHere) {
+    // Switching from another source (the Git install): Paseo's config entry is replaced, so keep a copy of it first.
+    const backup = path.join(home, ".paseo", `config.json.bak-hot-update-${new Date().toISOString().replace(/[:.]/g, "")}`);
+    console.log(`$ cp ~/.paseo/config.json ${backup}`);
+    if (!dry) fs.copyFileSync(path.join(home, ".paseo", "config.json"), backup);
+    run("paseo", ["plugin", "remove", "apm"]);
+  }
+  console.log(`$ replace ${pluginDir} with ${staging}`);
+  if (!dry) {
+    fs.rmSync(`${pluginDir}.old`, { recursive: true, force: true });
+    if (fs.existsSync(pluginDir)) fs.renameSync(pluginDir, `${pluginDir}.old`);
+    fs.renameSync(staging, pluginDir);
+  }
+  if (installedHere) run("paseo", ["plugin", "reload", "apm"]);
+  else run("paseo", ["plugin", "install", pluginDir, "--id", "apm"]);
+  if (!dry) {
+    fs.rmSync(`${pluginDir}.old`, { recursive: true, force: true });
+    const after = JSON.parse(text("paseo", ["plugin", "ls", "apm", "--json"])).find((p) => p.id === "apm");
+    if (after?.status !== "running") fail(`the apm plugin is ${after?.status}, not running; see: paseo plugin logs apm`);
+    console.log(`plugin running from ${pluginDir} at ${version}`);
+  }
 }
 
 // 6. The check every agent's preflight also runs, last: it compares the running engine with the installed CLI, so it
