@@ -183,6 +183,58 @@ test("collect: a run without a recorded worktree says so in the sources checked"
   assert.deepEqual(runs.readRun(s.dir, r.run).delivery.checked, ["last message", "outbox (no worktree recorded for the run)"]);
 });
 
+test("collect: a report with a home path is re-asked on the same session with the category only, then collected once clean (#806)", async (t) => {
+  const s = setup(t);
+  const r = await verifierRun(s);
+  const secret = "/Users/jdoe/private/worktree";
+  s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD, run: r.run }, `Checked ${secret}/file.mjs; see src/file.mjs.`));
+  s.advance(30_000);
+  await tick(s.engine);
+  assert.equal(runs.readRun(s.dir, r.run).state, "running");
+  assert.equal(s.mem.sent.length, 1);
+  assert.match(s.mem.sent[0].text, /^Your report was not published: .*home path/);
+  assert.ok(!s.mem.sent[0].text.includes("jdoe"), "the re-ask never echoes the private value");
+  assert.ok(!JSON.stringify(runs.readRun(s.dir, r.run).delivery).includes("jdoe"), "nor does the stored state");
+  s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD, run: r.run }, "Checked src/file.mjs."));
+  s.advance(30_000);
+  await tick(s.engine);
+  assert.equal(runs.readRun(s.dir, r.run).state, "reported");
+});
+
+test("collect: a report that stays private after the re-asks is no_report with the category only (#806)", async (t) => {
+  const s = setup(t);
+  const r = await verifierRun(s);
+  for (let i = 0; i < 3; i++) {
+    s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD, run: r.run }, "Checked /Users/jdoe/private/file.mjs."));
+    s.advance(30_000);
+    await tick(s.engine);
+  }
+  const got = runs.readRun(s.dir, r.run);
+  assert.equal(got.state, "no_report");
+  assert.equal(s.mem.sent.length, 2);
+  assert.ok(!JSON.stringify(got).includes("jdoe"), "no private value anywhere in the run");
+});
+
+test("collect: a private path in a report field is caught on the exact comment body (#806)", async (t) => {
+  const s = setup(t);
+  const r = await verifierRun(s);
+  s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD, run: r.run, summary: "ok in /Users/jdoe/x" }));
+  s.advance(30_000);
+  await tick(s.engine);
+  assert.equal(runs.readRun(s.dir, r.run).state, "running");
+  assert.ok(!s.mem.sent[0].text.includes("jdoe"));
+});
+
+test("collect: a file:// link that the comment strips is no privacy re-ask (#806)", async (t) => {
+  const s = setup(t);
+  const r = await verifierRun(s);
+  s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD, run: r.run }, "See [log](file:///Users/jdoe/log.txt)."));
+  s.advance(30_000);
+  await tick(s.engine);
+  assert.deepEqual(s.mem.sent, []);
+  assert.equal(runs.readRun(s.dir, r.run).state, "reported");
+});
+
 test("publisher: posts the report with the run id, syncs the verdict label, archives the verifier; recorded (A3)", async (t) => {
   const gh = fakeGh({ prs: { 30: ghPr(["PendingReview"]) } });
   const s = setup(t, { publisher: true, gh, prs: [openPr()] });

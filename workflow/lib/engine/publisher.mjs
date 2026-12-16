@@ -24,7 +24,7 @@ import { ignore } from "../../../shared/ignore.mjs";
 import { pausedWork } from "../config/runtime.mjs";
 import { makeGh } from "../github.mjs";
 import { token as appToken } from "../identity.mjs";
-import { extractReport, replaceBlock, reportComment, stripReportLinks, trustedReport, validateReport } from "../report.mjs";
+import { extractReport, trustedReport, validateReport } from "../report.mjs";
 import { repoSlug } from "../state.mjs";
 import { STATES } from "../protocol.mjs";
 import { syncVerdict } from "../verdict.mjs";
@@ -32,7 +32,8 @@ import { engineState } from "./state/index.mjs";
 import { hasHandle, transition, updateRun } from "./runs.mjs";
 import { livePrHead, reconcileVerifierHead, recordPublishReconciliation, removeOutbox, sanitizeReask } from "./delivery.mjs";
 import { deliverMessage, messageId, readyToSend } from "./recovery.mjs";
-import { issueSize, isSplit, PLAN_FENCE, sizeLabel, sizesOf, extractPlan, planOptions, withPlanMarker } from "../plan.mjs";
+import { issueSize, isSplit, sizeLabel, sizesOf, extractPlan, planOptions } from "../plan.mjs";
+import { COMMENT_MAX, commentBody } from "./comment-body.mjs";
 import { assertPublicText } from "../../../server/github-privacy.mjs";
 
 // The states that approve an issue as work: a split's children are filed in the parent's.
@@ -95,30 +96,14 @@ function fileChildren(g, config, parent, number, children, state) {
   return out;
 }
 
-// A GitHub comment holds at most 65,536 characters; longer details are trimmed, the block always stays.
-export const COMMENT_MAX = 65_000;
-
 // When the agent is archived after its report is published: always for the read-only and one-shot roles; never for the
 // implementer, whose session stays bound to the issue until it is merged or closed (implementers.mjs); for the others
 // unless the report hands a question or a failure to someone (the maintainer may want to look at the agent).
 export const ARCHIVE = { verifier: "always", reviewer: "always", implementer: "never", planner: "done", setup: "done" };
 export const archiveAfterPublish = (role, status) => (ARCHIVE[role] === "always" ? true : ARCHIVE[role] === "done" ? !["needs-user", "failed"].includes(status) : false);
 
-// The comment body: marker, details, then the block holding `report` (the validated report with its run id); details
-// trimmed so the whole fits in one comment. A planner's plan is the comment's plan: it gets the plan marker, and its
-// ```apm-plan block is kept whole when the details are trimmed.
-export function commentBody(text, report) {
-  const isPlan = report.role === "planner" && report.status === "planned";
-  const clean = stripReportLinks(report);
-  const body = isPlan ? withPlanMarker(reportComment(replaceBlock(String(text).replace(/^\s*<!-- apm:plan -->[ \t]*\n/, ""), clean))) : reportComment(replaceBlock(text, clean));
-  if (body.length <= COMMENT_MAX) return body;
-  let i = body.lastIndexOf("```apm-report");
-  const plan = isPlan ? body.lastIndexOf("```" + PLAN_FENCE) : -1;
-  if (plan >= 0 && plan < i) i = plan;
-  const block = body.slice(i);
-  const note = "\n\n… (details trimmed to fit one comment)\n\n";
-  return body.slice(0, Math.max(0, COMMENT_MAX - block.length - note.length)) + note + block;
-}
+// Kept here for existing importers.
+export { COMMENT_MAX, commentBody };
 
 // Where a run's report goes: the PR when there is one, else the issue; null for a run with neither (setup).
 export const targetOf = (run) => run.ref?.pr ?? run.result?.pr ?? run.ref?.issue ?? run.result?.issue ?? null;
