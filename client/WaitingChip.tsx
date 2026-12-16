@@ -12,27 +12,32 @@ import { RepoEnginesContext } from "./RepoEngines";
 const TONE = { danger: "statusDanger", warning: "statusWarning", muted: "foregroundMuted" } as const;
 
 export function WaitingChip({ waiting }: { waiting: Waiting | null }) {
-  const { c, reduceMotion } = useUi();
   // Keep the last wait mounted while it fades out.
   const [shown, setShown] = useState(waiting);
   if (waiting && (waiting.label !== shown?.label || waiting.detail !== shown.detail)) setShown(waiting);
-  const enter = useEnter(Boolean(waiting), { reduceMotion, appear: true, distance: 4 });
-  if (!shown || !enter.mounted) return null;
+  // Keyed by the label, so a new reason mounts a new chip that plays the entry.
+  return shown ? <Shown key={shown.label} waiting={shown} visible={Boolean(waiting)} /> : null;
+}
+
+function Shown({ waiting, visible }: { waiting: Waiting; visible: boolean }) {
+  const { c, reduceMotion } = useUi();
+  const enter = useEnter(visible, { reduceMotion, appear: true, distance: 4 });
+  if (!enter.mounted) return null;
   return (
-    <Animated.View key={shown.label} style={enter.style}>
-      <View accessibilityLabel={`${shown.label}. ${shown.detail}`} {...{ title: shown.detail }}>
-        <Chip icon={shown.icon} tone={c[TONE[shown.tone]]} label={shown.label} />
+    <Animated.View style={enter.style}>
+      <View accessibilityLabel={`${waiting.label}. ${waiting.detail}`} {...{ title: waiting.detail }}>
+        <Chip icon={waiting.icon} tone={c[TONE[waiting.tone]]} label={waiting.label} />
       </View>
     </Animated.View>
   );
 }
 
-// An issue card's wait: its pause or close, queued engine jobs and the Start now refusal (shared/waiting.ts). None while blocked.
+// An issue card's wait: its pause or close, queued engine jobs and the Start now refusal (shared/waiting.ts). None while blocked, unless it is paused or closing.
 export function useIssueWaiting(
   issue: Pick<Issue, "repo" | "number">, paused: Parameters<typeof pausedLine>[0] & { at: string } | null, refusal: string | null, blocked: boolean,
 ): Waiting | null {
   const jobs = queuedJobsFor(useContext(RepoEnginesContext).get(issue.repo.toLowerCase())?.queued, { issue: issue.number });
-  if (blocked) return null;
+  if (blocked && !paused) return null;
   return issueWaiting({ paused: paused ? { closing: paused.closing, text: pausedLine(paused, age(paused.at)) } : null, jobs, refusal });
 }
 

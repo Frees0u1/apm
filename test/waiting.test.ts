@@ -44,5 +44,11 @@ test("issue waiting: pause beats a queued job, which beats the Start now refusal
   assert.equal(issueWaiting({ jobs: [job(["capacity: full"])], refusal: "held: #1 (x)" })?.label, "Waiting for capacity");
   assert.equal(issueWaiting({ refusal: "held: #1 (waiting on spec)" })?.label, "Held");
   assert.equal(issueWaiting({ refusal: "capacity: 2 of 2 implementer slots busy" })?.label, "Waiting for capacity");
-  assert.equal(issueWaiting({ refusal: "already running: #1 implementer (run r9)" }), null);
+  // Several reasons: the most blocking names the chip; a hold's own words never read as capacity.
+  assert.equal(issueWaiting({ refusal: "paused: freeze; capacity: 2 of 2 implementer slots busy" })?.label, "Paused");
+  assert.equal(issueWaiting({ refusal: "held: #1 (waiting on capacity)" })?.label, "Held");
+  // A refusal that is no wait still says why on a touch screen, where a button tooltip never shows.
+  const cant = issueWaiting({ refusal: "No checkout of acme/widgets on this host." });
+  assert.deepEqual([cant?.label, cant?.detail], ["Can't start", "No checkout of acme/widgets on this host."]);
+  assert.equal(issueWaiting({ refusal: "already running: #1 implementer (run r9)" })?.label, "Can't start");
 });

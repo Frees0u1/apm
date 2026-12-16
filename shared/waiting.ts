@@ -6,7 +6,7 @@
 //   Issue: paused or closing  >  a queued engine job  >  the reason Start now is refused
 import type { QueuedJob } from "./panel.ts";
 
-export type WaitingKind = "conflict" | "ci" | "capacity" | "quota" | "held" | "paused" | "closing" | "queued";
+export type WaitingKind = "conflict" | "ci" | "capacity" | "quota" | "held" | "paused" | "closing" | "queued" | "cant-start";
 export type WaitingTone = "danger" | "warning" | "muted";
 export type Waiting = { kind: WaitingKind; label: string; icon: string; tone: WaitingTone; detail: string };
 
@@ -19,12 +19,16 @@ const LOOK: Record<WaitingKind, Pick<Waiting, "label" | "icon" | "tone">> = {
   paused: { label: "Paused", icon: "Pause", tone: "muted" },
   closing: { label: "Closing", icon: "X", tone: "muted" },
   queued: { label: "Queued", icon: "Clock", tone: "muted" },
+  "cant-start": { label: "Can't start", icon: "Ban", tone: "muted" },
 };
 
 const make = (kind: WaitingKind, detail: string, label?: string): Waiting => ({ kind, ...LOOK[kind], ...(label ? { label } : {}), detail });
 
 // The kind of a refusal or admission reason, from the words engine admission (admit.mjs) and startWorkRefusal use.
 export function reasonKind(reason: string): WaitingKind {
+  // What the reason starts with names it (a hold's own text may mention capacity or quota); then the words inside.
+  if (/^(held|deferred)\b/i.test(reason)) return "held";
+  if (/^paused\b/i.test(reason)) return "paused";
   if (/capacity/i.test(reason)) return "capacity";
   if (/quota|no \w+ provider available/i.test(reason)) return "quota";
   if (/\b(held|deferred)\b/i.test(reason)) return "held";
@@ -63,7 +67,9 @@ export function issueWaiting(p: {
   if (p.paused) return make(p.paused.closing ? "closing" : "paused", p.paused.text);
   const queued = fromJobs(p.jobs ?? []);
   if (queued) return queued;
-  // A refusal that is none of these (already running, no checkout) is no wait.
-  const kind = p.refusal ? reasonKind(p.refusal) : "queued";
-  return p.refusal && kind !== "queued" ? make(kind, p.refusal) : null;
+  if (!p.refusal) return null;
+  // startWorkRefusal joins every reason with "; ": the most blocking one names the chip, the rest stay in the detail.
+  const kinds = p.refusal.split("; ").map(reasonKind);
+  const kind = ORDER.find((k) => k !== "queued" && kinds.includes(k)) ?? "cant-start";
+  return make(kind, p.refusal);
 }

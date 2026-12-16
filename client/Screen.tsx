@@ -648,7 +648,7 @@ function IssueCard(p: {
           <View style={{ flex: 1 }}><TitleLink title={issue.title} url={issue.url} label={`Open issue ${refOf(issue, multi)}`} /></View>
         </View>
         <IssueTags issue={issue} />
-        {!paused && p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}
+        {p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2], minHeight: 24 }}>
           <Meta shrink label={`${refOf(issue, multi)}, updated ${age(issue.updatedAt)} ago`}>#{issue.number}</Meta>
           {stage ? <StageChip label={stage} /> : null}
@@ -1008,7 +1008,7 @@ function ReviewRowBody({ pr, onOpen, openAgent, queueLine }: { pr: ReviewPr; onO
         <Text accessibilityLabel={`Progress: ${progress.line}`} numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{progress.line}</Text>
       ) : null}
       {queueLine ? <Text accessibilityLabel={`Merge queue: ${queueLine}`} numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{queueLine}</Text> : null}
-      {(failed || pr.manual || stage || pr.mine || pr.changes || waiting) && compact ? <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>{flags}</View> : null}
+      {compact ? <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>{flags}</View> : null}
     </View>
   );
   return (
@@ -1024,7 +1024,7 @@ function ReviewRowBody({ pr, onOpen, openAgent, queueLine }: { pr: ReviewPr; onO
           </View>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 24 }}>
             <AgentRow item={pr} refText={ref} />
-            <ChecksChip pr={pr} />
+            <ChecksChip pr={pr} hidePending={waiting?.kind === "ci"} />
             <VerdictChip pr={pr} />
             <View style={{ marginLeft: "auto" }}>{action}</View>
           </View>
@@ -1037,7 +1037,7 @@ function ReviewRowBody({ pr, onOpen, openAgent, queueLine }: { pr: ReviewPr; onO
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>{flags}</View>
           </View>
           <View style={{ width: COL.agent }}><AgentRow item={pr} refText={ref} /></View>
-          <View style={{ width: COL.checks, flexDirection: "row" }}><ChecksChip pr={pr} /></View>
+          <View style={{ width: COL.checks, flexDirection: "row" }}><ChecksChip pr={pr} hidePending={waiting?.kind === "ci"} /></View>
           <View style={{ width: COL.verdict, flexDirection: "row" }}><VerdictChip pr={pr} /></View>
           <Text accessibilityLabel={`Updated ${age(pr.updatedAt)} ago`} style={{ width: COL.updated, fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{age(pr.updatedAt)}</Text>
           <View style={{ width: COL.action, alignItems: "flex-end" }}>{action}</View>
