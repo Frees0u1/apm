@@ -7,6 +7,7 @@ import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { nodeAt, validateValue } from "../shared/config-schema.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { admit, capacityFor, dependenciesOf, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflow/lib/engine/admit.mjs";
+import { balancing } from "../workflow/lib/engine/balancer.mjs";
 import { toPaseo } from "../workflow/lib/engine/models.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 
@@ -364,4 +365,13 @@ test("config: balancer defaults to off and the schema rejects bad values", () =>
     assert.ok(validateValue(value, nodeAt(key)).errors.length, `${key}=${value} is refused`);
   }
   assert.equal(validateValue(true, nodeAt("balancer.enabled")).errors.length, 0);
+});
+
+test("admit: balancer.enabled does nothing in a single-provider profile", () => {
+  const solo = { ...config, balancer: { enabled: true, loadWeight: 10, unknownHeadroom: 50 }, dispatch: { ...config.dispatch, provider: "claude", providers: ["claude"], roles: {} }, review: { ...config.review, providers: ["claude"] } };
+  assert.equal(balancing(solo, "implementer"), false);
+  assert.equal(balancing(solo, "reviewer"), false);
+  assert.equal(balancing({ ...solo, dispatch: { ...solo.dispatch, providers: ["claude", "codex"] } }, "implementer"), true);
+  assert.equal(gatherAdmitContext(solo, os.tmpdir(), { job: { role: "implementer" } }).usage, null);
+  assert.equal(admit({ role: "implementer", issue: 1 }, ctxOf({ config: solo })).notes.some((n) => /balancer/.test(n)), false);
 });

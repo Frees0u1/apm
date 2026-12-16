@@ -14,7 +14,7 @@ import { modeFor, rolePolicy } from "../policy.mjs";
 import { allParticipatingProviders, resolveProvider, roleProviders, parseTarget } from "../providers.mjs";
 import { conditionMet } from "../config/runtime.mjs";
 import { toPaseo } from "./models.mjs";
-import { pickProvider } from "./balancer.mjs";
+import { balancing, pickProvider } from "./balancer.mjs";
 import { readUsage } from "./quota.mjs";
 import { activeByRole, listRuns, ownsTarget, refOf, ROLE_PHASE, RUN_ROLES } from "./runs.mjs";
 import { activeBindings, listBindings } from "./implementers.mjs";
@@ -173,7 +173,7 @@ export function admit(job, ctx) {
     const apart = role === "reviewer" && job.avoid ? live.filter((c) => c.t !== job.avoid) : [];
     const pool = apart.length ? apart : live;
     const startWork = role === "implementer" && isNewWork(job);
-    const picked = config.balancer?.enabled && pool.length > 1
+    const picked = balancing(config, role) && pool.length > 1
       ? pickProvider({ config, usage: ctx.usage ?? null, now: ctx.now, candidates: pool.map((c) => c.t), load: loadOf(ctx.runs), startWork })
       : null;
     const hit = picked?.target ? pool.find((c) => c.t === picked.target) : pool[0];
@@ -361,7 +361,7 @@ export function gatherAdmitContext(config, dir, { state = filesState(dir), store
     activeBound: new Set(activeBindings(state, runs).map((b) => b.issue)), plan, openDecision, pendingPause,
     ...runtimeGates(store, { issue: iss && job.issue ? { ...iss, number: iss.number ?? job.issue } : null }),
     issue: iss ?? null, pr: prObj ?? null, openIssues: open ?? null,
-    providerStatus, usage: config.balancer?.enabled ? readUsage(dir) : null,
+    providerStatus, usage: balancing(config, job.role) ? readUsage(dir) : null,
     skillsDrift: Array.isArray(skillsDrift) ? skillsDrift : [],
   };
 }
