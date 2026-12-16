@@ -22,6 +22,7 @@ import { allDecisions, dismissDecisions, markApplied, overseerModeOf, reopenDeci
 import { requestDrop } from "./drop.mjs";
 import { approveReplacement, freshSession, moveImplementer, postEvent, readBinding, unstallBinding } from "./implementers.mjs";
 import { prLink } from "./link.mjs";
+import { outsideBlockedStep } from "./outside-blocked.mjs";
 import { retryMerge } from "./merge.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
 import { readReview, retryReviewers, reviewerHeadOf, reviewerPrOf, reviewerSlotOf } from "./reviews.mjs";
@@ -200,6 +201,7 @@ export function openStallDecisions(engine, snap = null, now = engine.now()) {
   }
   // Last, so a stall, a run or a decision opened this tick already explains its issue's Blocked.
   opened.push(...blockedStep(engine, snap, now));
+  opened.push(...outsideBlockedStep(engine, snap, now));
   return opened;
 }
 

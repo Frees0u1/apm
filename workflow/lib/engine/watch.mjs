@@ -10,6 +10,7 @@
 //   decision      an open decision nobody answered for an hour
 //   permission    a permission request pending for an hour
 //   ci-red        a PR whose current head has failed checks while no implementer turn runs or waits for it
+//   conflict      an open outside-APM PR in PendingReview (or approved) that conflicts with the default branch
 //   no-report     a role x provider x model whose runs over the last 7 days ended without a report (no_report, lost)
 //                 at least a third of the time, over at least 4 runs
 //   merged        a PR merged in the last hour (the overseer tells the maintainer)
@@ -20,6 +21,8 @@
 import crypto from "node:crypto";
 import { openDecisions } from "./decisions.mjs";
 import { listBindings } from "./implementers.mjs";
+import { runtimeGates } from "./admit.mjs";
+import { outsideBlock } from "./outside-blocked.mjs";
 import { bindingRunId } from "./permissions.mjs";
 import { ACTIVE_STATES, listRuns } from "./runs.mjs";
 import { ciState } from "./snapshot.mjs";
@@ -117,7 +120,11 @@ export function computeWatch(engine, snap, now = engine.now()) {
       if (!since || now - since < lim.idleHours * HOUR || covered(ref.issue, ref.pr)) continue;
       add({ key: `idle:${item.i ? "issue" : "pr"}-${x.number}`, kind: "idle", ...ref, text: `${item.i ? `#${x.number}` : `PR #${x.number}`} has been ${labelsOf(x).find((l) => WATCHED_LABELS.includes(l))} for ${ago(now - since)} with nothing running on it`, since: new Date(since).toISOString() });
     }
+    const held = engine.store ? runtimeGates(engine.store).held : [];
     for (const p of snap.prs) {
+      if (outsideBlock(p, snap, engine.config, held) === "conflict") {
+        add({ key: `conflict:${p.number}:${p.headRefOid}`, kind: "conflict", pr: p.number, text: `PR #${p.number} conflicts with the default branch at head ${String(p.headRefOid).slice(0, 7)}; it is outside APM, so nobody syncs it`, since: p.headSeenAt ?? null });
+      }
       if (ciState(p) !== "red") continue;
       const b = bindings.find((x) => x.pr === p.number);
       const busy = live.some((r) => r.role === "implementer" && (r.ref?.pr === p.number || (b && r.ref?.issue === b.issue))) || (b && (b.turn || b.wait || b.inbox?.length));

@@ -145,7 +145,8 @@ export function summarize(s, { queue = null, runs = [], queued = [], bindings = 
     // Preserve needsYou hold visibility in CLI summary when no active/queued rework is running.
     const e = entries.get(p.number);
     const headOk = !p.headSha || (Boolean(e?.head) && e.head === p.headSha);
-    const activeRework = placed.column === "revise" && !placed.reason.startsWith("Held");
+    // An outside-APM PR has no implementer to do the rework: its hold waits on the maintainer.
+    const activeRework = placed.column === "revise" && !placed.reason.startsWith("Held") && !e?.outside;
     return Boolean(e && e.stage !== "unknown" && headOk && e.needsYou && placed.column !== "merge" && !activeRework);
   };
   const toAct = [
