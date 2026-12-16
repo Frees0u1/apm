@@ -363,6 +363,10 @@ Paseo reports each provider account's usage windows; APM starts no provider CLI 
 
 Admission's provider status reads the same file: a provider with an exhausted weekly window or a session window over the threshold (for new implementation work, over the lower of it and `quota.startWorkPercent`) is skipped for the next one in the role's list. A report older than an hour, a provider Paseo has no usage source for (CodeBuddy, OpenCode, Muse), or a failed fetch (`status: error`, or no window with a usage figure) is unknown and counts as available. `apm-flow quota` prints usage, thresholds and pauses per provider; `apm-flow doctor` warns about a guarded provider without fresh usage.
 
+### Provider balancer
+
+`workflow/lib/engine/balancer.mjs` exports `pickProvider(opts)`, a pure function that chooses the provider of the next agent from a list of candidate targets (any role, the supervisor, any scenario). It drops candidates that are paused, over their quota threshold (the check admission uses) or unavailable. It scores the rest `headroom - loadWeight * load / capacity` (headroom is 100 minus the highest session-window use, `unknownHeadroom` when usage is unknown; defaults 10 and 50) and returns the highest, ties going to the earlier candidate, with `ranked` rows that carry the exclusion reasons. The module stands alone: dispatch does not call it yet, so mixed profiles behave as before until the maintainer accepts it.
+
 ## Overseer
 
 The engine runs the loop; the overseer stands by, tells the maintainer in plain words what runs, what is stuck and what they need to do, answers `stalled` decisions and recommends the maintainer-only ones.
