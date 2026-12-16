@@ -422,7 +422,7 @@ test("cli: decide takes the answering person from gh, never from --by or the OS 
   for (const marker of [{ CLAUDECODE: "1" }, { CODEX_THREAD_ID: "t" }, { APM_ROLE: "implementer", APM_IDENTITY: "human" }, { APM_IDENTITY: "app" }]) {
     const r = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "decide", d.id, "model-1", "--by", "alice"], { cwd: repo, encoding: "utf8", env: { ...env, ...marker } });
     assert.equal(r.status, 2, `${JSON.stringify(marker)}: ${r.stderr}`);
-    assert.match(r.stderr, /cannot be answered by an agent|not a implementer session/);
+    assert.match(r.stderr, marker.APM_ROLE ? /not by a session with role implementer/ : /cannot be answered by an agent/);
   }
   assert.equal(decisions.readDecision(dir, d.id).status, "open");
   // A signed-out or stranger gh with an unreadable config is not let through: nobody is a maintainer then.

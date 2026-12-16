@@ -119,7 +119,7 @@ const openOne = (state, id) => {
 // option is the maintainer's.
 // What follows "<subject> is maintainer-only:" when `by` is no maintainer; no login at all means gh is not signed in.
 const notMaintainer = (by, maintainers) =>
-  !maintainers.length ? "the configured maintainers could not be read (fix the config)" : by ?`"${by}" is not in configured maintainers (${maintainers.join(", ")})` : `no GitHub login: sign in with gh as one of the configured maintainers (${maintainers.join(", ")})`;
+  !maintainers.length ? "the configured maintainers could not be read (fix the config)" : by ? `"${by}" is not in configured maintainers (${maintainers.join(", ")})` : `no GitHub login: sign in with gh as one of the configured maintainers (${maintainers.join(", ")})`;
 
 export function decide(st, id, option, { note = null, by = null, fromAgent = false, on = null, overseerMode = "on", maintainers = null, now = Date.now() } = {}) {
   const state = stateOf(st);

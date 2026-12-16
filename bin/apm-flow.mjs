@@ -1318,7 +1318,7 @@ async function main() {
       // Who answered: an agent session (the supervisor), else the login gh is signed in as. --by is accepted for
       // old callers (the board) but never says who answered: only gh does.
       const role = process.env.APM_ROLE;
-      if (fromAgent && role && role !== "supervisor") fail(`decisions are answered by the supervisor or a maintainer, not a ${role} session`);
+      if (fromAgent && role && role !== "supervisor") fail(`decisions are answered by the supervisor or a maintainer, not by a session with role ${role}`);
       const by = fromAgent ? `${role || process.env.PASEO_AGENT_ID ? "supervisor" : "agent"}:${(process.env.PASEO_AGENT_ID || "session").slice(0, 8)}` : ident.resolveGhLogin({ cwd: repoRoot() });
       if (sub === "recommend") {
         const [id, choice] = positional(2);
