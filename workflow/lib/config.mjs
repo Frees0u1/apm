@@ -59,6 +59,7 @@ const DEFAULTS = {
   verifierMemory: ".github/apm/verifier-memory.md",
   board: { unblockTo: "PendingPick", verdictPattern: "verdict|review", blockedTemplate: "" },
   dispatch: { provider: "claude", providers: [], roles: {}, permissionMode: "accept-edits", maxImplementers: 5, maxOpenIssues: null, backlog: { enabled: true, quotaPercent: 70, maxPerRun: null, exclude: [] } },
+  balancer: { enabled: false, loadWeight: 10, unknownHeadroom: 50 },
   quota: { enabled: false, pausePercent: 90, startWorkPercent: null, weeklyAskPercent: 98, providers: {} },
   // apm-flow stats: model id -> USD per million tokens, over the built-in Claude list (workflow/lib/stats.mjs).
   stats: { prices: {} },
@@ -104,7 +105,7 @@ export function parseConfig(text) {
 
 export function validateConfig(raw) {
   const c = { ...DEFAULTS, ...raw };
-  for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board", "report", "designSkills", "docSkills", "intake", "stats"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
+  for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board", "report", "designSkills", "docSkills", "intake", "stats", "balancer"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
   c.dispatch.backlog = { ...DEFAULTS.dispatch.backlog, ...(isObj(raw.dispatch?.backlog) ? raw.dispatch.backlog : {}) };
   c.dispatch.roles = isObj(raw.dispatch?.roles) ? { ...raw.dispatch.roles } : {};
   c.quota.providers = isObj(raw.quota?.providers) ? { ...raw.quota.providers } : {};

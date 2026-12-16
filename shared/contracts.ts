@@ -482,6 +482,8 @@ export const submitRequest = defineRpc({
   input: z.object({
     repo: z.string().optional(), cwd: z.string().optional(), text: z.string().trim().min(1), requestId,
     images: z.array(requestImageSchema).max(MAX_IMAGES).optional(),
+    // The drafting provider chosen in the sheet; omitted = the suggestion.
+    provider: z.string().optional(),
   }),
   output: z.object({ repo: z.string() }),
 });
@@ -510,7 +512,8 @@ export const undoRequest = defineRpc({ name: "apm.request.undo", input: z.object
 // Reopen after Undo: puts intake.state back; the agent stays archived.
 export const reopenRequest = defineRpc({ name: "apm.request.reopen", input: z.object({ requestId }), output: z.object({ number: z.number() }) });
 // The host's providers for Settings, Requests, and for the sheet's "no restricted mode" banner.
-export const providerOptionSchema = z.object({ id: z.string(), label: z.string(), mode: z.string().nullable(), available: z.boolean() });
+// usedPct: the highest usage window Paseo reports (null = unknown); suggested: the one the drafting agent would use now.
+export const providerOptionSchema = z.object({ id: z.string(), label: z.string(), mode: z.string().nullable(), available: z.boolean(), usedPct: z.number().nullable().default(null), suggested: z.boolean().default(false) });
 export const requestProviders = defineRpc({
   name: "apm.request.providers",
   input: z.object({ provider: z.string().optional() }),
@@ -518,6 +521,8 @@ export const requestProviders = defineRpc({
     providers: z.array(providerOptionSchema),
     // The provider that drafts now (the chosen one, else the first with a restricted mode); null when none.
     current: z.string().nullable(),
+    // Over every provider of the host (never the profile): the best one now, with its light model and low thinking.
+    suggestion: z.object({ provider: z.string(), model: z.string(), modelLabel: z.string(), thinking: z.string().nullable() }).nullable().default(null),
     models: z.array(z.object({ id: z.string(), label: z.string() })),
   }),
 });

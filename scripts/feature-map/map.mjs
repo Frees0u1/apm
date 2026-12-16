@@ -79,6 +79,7 @@ export const GROUPS = [
     view: "New request form", file: "Requests.tsx", component: "ComposeBody",
     controls: [
       ["Repository", "{p.repo ? `Repository: ${p.repo}. Change` : \"Repository: none selected. Choose a repository\"}"], ["Repository choice", "{r}"],
+      ["Drafting agent", "Drafting agent: "], ["Drafting agent choice", "{o.label}"],
       ["Request text", "Your request"], ["Add images", "Add images (or paste or drop them)"], ["Draft request", "Draft request"],
     ],
   },

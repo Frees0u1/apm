@@ -4,8 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
+import { nodeAt, validateValue } from "../shared/config-schema.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { admit, capacityFor, dependenciesOf, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflow/lib/engine/admit.mjs";
+import { balancing } from "../workflow/lib/engine/balancer.mjs";
 import { toPaseo } from "../workflow/lib/engine/models.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 
@@ -338,4 +340,38 @@ test("admit + gatherAdmitContext: plan gate refuses size-label mismatch and live
   });
   const resFresh = admit(job, ctxFresh);
   assert.equal(resFresh.ok, true, resFresh.reasons.join("; "));
+});
+
+test("admit: balancer.enabled picks the provider with more headroom and less load; off keeps the list order", () => {
+  const now = Date.parse("2026-01-01T00:00:00Z");
+  const rep = (used) => ({ status: "ok", fetchedAt: new Date(now).toISOString(), windows: [{ id: "5h", label: "5h", usedPct: used, resetsAt: null }] });
+  const usage = { at: new Date(now).toISOString(), providers: { claude: rep(20), codex: rep(10) } };
+  const on = { ...config, balancer: { enabled: true, loadWeight: 10, unknownHeadroom: 50 } };
+  const d = admit({ role: "implementer", issue: 1 }, ctxOf({ config: on, usage, now }));
+  assert.equal(d.provider, "codex");
+  assert.match(d.notes.join(), /balancer: codex: 90% headroom, load 0/);
+  assert.doesNotMatch(d.notes.join(), /fallback/);
+  const busy = [{ role: "implementer", provider: "codex", state: "running" }, { role: "reviewer", provider: "codex", state: "running" }, { role: "planner", provider: "codex", state: "running" }];
+  assert.equal(admit({ role: "implementer", issue: 1 }, ctxOf({ config: on, usage, now, runs: busy })).provider, "claude");
+  assert.equal(admit({ role: "implementer", issue: 1 }, ctxOf({ config, usage, now })).provider, "claude");
+  assert.equal(admit({ role: "implementer", issue: 1, provider: "claude" }, ctxOf({ config: on, usage, now })).provider, "claude");
+  const st = (t) => (t === "codex" ? { available: false, detail: "92% >= 90%" } : ok());
+  assert.equal(admit({ role: "implementer", issue: 1 }, ctxOf({ config: on, usage, now, providerStatus: st })).provider, "claude");
+});
+
+test("config: balancer defaults to off and the schema rejects bad values", () => {
+  assert.equal(base.balancer.enabled, false);
+  for (const [key, value] of [["balancer.enabled", "yes"], ["balancer.loadWeight", -1], ["balancer.unknownHeadroom", 200]]) {
+    assert.ok(validateValue(value, nodeAt(key)).errors.length, `${key}=${value} is refused`);
+  }
+  assert.equal(validateValue(true, nodeAt("balancer.enabled")).errors.length, 0);
+});
+
+test("admit: balancer.enabled does nothing in a single-provider profile", () => {
+  const solo = { ...config, balancer: { enabled: true, loadWeight: 10, unknownHeadroom: 50 }, dispatch: { ...config.dispatch, provider: "claude", providers: ["claude"], roles: {} }, review: { ...config.review, providers: ["claude"] } };
+  assert.equal(balancing(solo, "implementer"), false);
+  assert.equal(balancing(solo, "reviewer"), false);
+  assert.equal(balancing({ ...solo, dispatch: { ...solo.dispatch, providers: ["claude", "codex"] } }, "implementer"), true);
+  assert.equal(gatherAdmitContext(solo, os.tmpdir(), { job: { role: "implementer" } }).usage, null);
+  assert.equal(admit({ role: "implementer", issue: 1 }, ctxOf({ config: solo })).notes.some((n) => /balancer/.test(n)), false);
 });
