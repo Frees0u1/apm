@@ -419,10 +419,19 @@ test("cli: decide takes the answering person from gh, never from --by or the OS 
   // An agent session that is not Paseo's (Claude Code, Codex) is an agent too, and APM_IDENTITY=human does not undo it.
   env.STUB_GH_LOGIN = "alice";
   const d = ask(30);
-  for (const marker of [{ CLAUDECODE: "1" }, { CODEX_THREAD_ID: "t" }, { APM_ROLE: "implementer", APM_IDENTITY: "human" }]) {
+  for (const marker of [{ CLAUDECODE: "1" }, { CODEX_THREAD_ID: "t" }, { APM_ROLE: "implementer", APM_IDENTITY: "human" }, { APM_IDENTITY: "app" }]) {
     const r = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "decide", d.id, "model-1", "--by", "alice"], { cwd: repo, encoding: "utf8", env: { ...env, ...marker } });
     assert.equal(r.status, 2, `${JSON.stringify(marker)}: ${r.stderr}`);
-    assert.match(r.stderr, /cannot be answered by an agent/);
+    assert.match(r.stderr, /cannot be answered by an agent|not a implementer session/);
   }
   assert.equal(decisions.readDecision(dir, d.id).status, "open");
+  // A signed-out or stranger gh with an unreadable config is not let through: nobody is a maintainer then.
+  fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), "maintainers: [\n");
+  for (const login of ["", "mallory"]) {
+    env.STUB_GH_LOGIN = login;
+    const r = run("decide", d.id, "model-1");
+    assert.equal(r.status, 2, `${login}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /maintainer-only: the configured maintainers could not be read/);
+    assert.equal(decisions.readDecision(dir, d.id).status, "open");
+  }
 });

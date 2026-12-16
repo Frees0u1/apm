@@ -119,13 +119,15 @@ const openOne = (state, id) => {
 // option is the maintainer's.
 // What follows "<subject> is maintainer-only:" when `by` is no maintainer; no login at all means gh is not signed in.
 const notMaintainer = (by, maintainers) =>
-  by ? `"${by}" is not in configured maintainers (${maintainers.join(", ")})` : `no GitHub login: sign in with gh as one of the configured maintainers (${maintainers.join(", ")})`;
+  !maintainers.length ? "the configured maintainers could not be read (fix the config)" : by ?`"${by}" is not in configured maintainers (${maintainers.join(", ")})` : `no GitHub login: sign in with gh as one of the configured maintainers (${maintainers.join(", ")})`;
 
 export function decide(st, id, option, { note = null, by = null, fromAgent = false, on = null, overseerMode = "on", maintainers = null, now = Date.now() } = {}) {
   const state = stateOf(st);
   return state.lock("decisions", () => {
     const d = openOne(state, id);
-    const checkMaintainer = Array.isArray(maintainers) && maintainers.length > 0;
+    // null skips the check (an engine-internal caller); a list, even an empty one the CLI passes when the config cannot
+    // be read, is enforced: nobody is a maintainer then.
+    const checkMaintainer = Array.isArray(maintainers);
     if (d.maintainerOnly) {
       if (fromAgent) throw err(`decision ${id} is maintainer-only and cannot be answered by an agent; recommend an option instead`, "MAINTAINER_ONLY");
       if (checkMaintainer && !isMaintainer(by, maintainers)) throw err(`decision ${id} is maintainer-only: ${notMaintainer(by, maintainers)}`, "MAINTAINER_ONLY");

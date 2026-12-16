@@ -283,6 +283,7 @@ test("identity wrapper: passes through in human shells and non-app repos, activa
   // Authorization ignores APM_IDENTITY=human: an agent can set it itself.
   assert.equal(hasAgentMarkers({ ANTIGRAVITY_AGENT: "1", APM_IDENTITY: "human" }), true);
   assert.equal(hasAgentMarkers({ APM_IDENTITY: "human" }), false);
+  assert.equal(hasAgentMarkers({ APM_IDENTITY: "app" }), true, "`apm-flow identity run` sets only this");
 
   // Paseo config.json env.PATH sync.
   const paseoCfg = path.join(repo, "config.json");

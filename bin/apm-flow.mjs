@@ -1317,7 +1317,9 @@ async function main() {
       const fromAgent = ident.hasAgentMarkers(process.env);
       // Who answered: an agent session (the supervisor), else the login gh is signed in as. --by is accepted for
       // old callers (the board) but never says who answered: only gh does.
-      const by = fromAgent ? `supervisor:${(process.env.PASEO_AGENT_ID || process.env.APM_ROLE || "agent").slice(0, 8)}` : ident.resolveGhLogin({ cwd: repoRoot() });
+      const role = process.env.APM_ROLE;
+      if (fromAgent && role && role !== "supervisor") fail(`decisions are answered by the supervisor or a maintainer, not a ${role} session`);
+      const by = fromAgent ? `${role || process.env.PASEO_AGENT_ID ? "supervisor" : "agent"}:${(process.env.PASEO_AGENT_ID || "session").slice(0, 8)}` : ident.resolveGhLogin({ cwd: repoRoot() });
       if (sub === "recommend") {
         const [id, choice] = positional(2);
         const why = option("--why", null);
@@ -1337,7 +1339,7 @@ async function main() {
       try {
         maintainers = ctx().config?.maintainers ?? [];
       } catch (e) {
-        ignore("no config: the maintainer check is skipped", e);
+        ignore("no readable config: no one is a maintainer, so maintainer-only answers are refused", e);
       }
       try {
         const d = engineDecisions.decide(dir, id, choice, { note, by, fromAgent, on: option("--on", null), overseerMode: engineDecisions.configuredOverseerMode(() => ctx().config, dir), maintainers });

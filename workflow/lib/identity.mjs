@@ -55,9 +55,10 @@ export function resolveGhLogin({ cwd, env = process.env, exec = (args, opts) => 
   }
 }
 
-// Whether an agent started this process, whatever APM_IDENTITY says: an agent can set APM_IDENTITY=human itself, so
-// authorization (apm-flow decide) looks at the session markers only.
-export const hasAgentMarkers = (env = process.env) => isAgentSession({ ...env, APM_IDENTITY: undefined });
+// Whether an agent started this process: APM_IDENTITY=app (`apm-flow identity run`) or any session marker, but never
+// APM_IDENTITY=human, which an agent can set itself. Authorization (decide, say) uses this. It guards against
+// accidents, not isolation: an agent can still unset its markers (attribution only, like the rest of this file).
+export const hasAgentMarkers = (env = process.env) => env.APM_IDENTITY === "app" || isAgentSession({ ...env, APM_IDENTITY: undefined });
 
 export function defaultShellProfiles(env = process.env, h = home()) {
   const shell = path.basename(env.SHELL || "");
