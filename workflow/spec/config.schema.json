@@ -497,6 +497,27 @@
       },
       "x-apm-scope": "policy"
     },
+    "balancer": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "loadWeight": {
+          "type": "number",
+          "minimum": 0,
+          "default": 10
+        },
+        "unknownHeadroom": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "default": 50
+        }
+      },
+      "x-apm-scope": "policy"
+    },
     "quota": {
       "type": "object",
       "properties": {
