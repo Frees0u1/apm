@@ -241,7 +241,7 @@ export function reportText(text) {
 }
 
 const ref = (r) => (r.issue ? `#${r.issue}` : r.pr ? `PR #${r.pr}` : "setup");
-// One line for the overseer: `#12 implementer awaiting-approval -> verify`.
+// One line for the supervisor: `#12 implementer awaiting-approval -> verify`.
 export const formatLine = (r) => `${ref(r)} ${r.role} ${r.status} -> ${r.next}${r.needs ? ` · needs: ${r.needs.replace(/\s+/g, " ")}` : ""}`;
 export const routeOf = (r) => ROUTES[r.role][r.status];
 

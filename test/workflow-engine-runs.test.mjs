@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import * as overseer from "../workflow/lib/overseer.mjs";
+import * as overseer from "../workflow/lib/supervisor-session.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { ENGINE_FILES, fileKey, readEvents, unfileKey } from "../workflow/lib/engine/store.mjs";
 
@@ -73,7 +73,7 @@ test("runs: the registry belongs to the repository; an overseer claim moves none
   const again = overseer.claimOverseer(dir, { now: T0 + 1200, paseoAgentId: "agent-a" });
   assert.deepEqual([again.ok, again.resumed, again.lock.id], [true, true, first.lock.id]);
   assert.equal(overseer.claimOverseer(dir, { now: T0 + 1300, paseoAgentId: "agent-b" }).ok, false, "another session is refused");
-  // The engine's own overseer agent stays recorded across a take-over and a release.
+  // The engine's own supervisor agent stays recorded across a take-over and a release.
   overseer.editOverseer(dir, (cur) => ({ ...cur, agent: { kind: "memory", agentId: "eng-1" } }), T0 + 1500);
   const take = overseer.claimOverseer(dir, { force: true, now: T0 + 2000 });
   assert.ok(take.ok && take.other.id === first.lock.id);
@@ -82,7 +82,7 @@ test("runs: the registry belongs to the repository; an overseer claim moves none
   assert.equal(overseer.releaseOverseer(dir, first.lock.id), `the claim belongs to supervisor ${take.lock.id}, not ${first.lock.id}`);
   assert.equal(overseer.releaseOverseer(dir, take.lock.id), null);
   assert.deepEqual(overseer.readOverseer(dir), { agent: { kind: "memory", agentId: "eng-1" } });
-  // Only overseer.json changed: runs, events and every other file are where they were.
+  // Only supervisor-session.json changed: runs, events and every other file are where they were.
   assert.deepEqual(fs.readdirSync(dir).filter((f) => f !== overseer.LOCK && !f.startsWith(".")).sort(), before);
   assert.equal(runs.readRun(dir, "p1").state, "queued");
   for (const f of ENGINE_FILES) assert.ok(!fs.existsSync(path.join(dir, "previous", f)), f);

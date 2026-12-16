@@ -100,10 +100,10 @@ test("card: Paseo snapshots win, labelled agents join, rings first, overseer as 
   assert.deepEqual(list.map((a) => [a.id, a.role, a.provider, a.status, a.open]), [
     ["pl", "planner", "claude", "attention", "self"],
     ["a1", "implementer", "claude", "running", "self"], // the snapshot's provider and status
-    ["v1", "verifier", "codex", "running", "overseer"], // no snapshot: the ledger, opened through the overseer
+    ["v1", "verifier", "codex", "running", "overseer"], // no snapshot: the ledger, opened through the supervisor
   ]);
   assert.equal(list[1].name, agentName("a1"));
-  // Without a resolvable overseer, a subagent cannot be opened.
+  // Without a resolvable supervisor, a subagent cannot be opened.
   const lone = cardAgents({ repo: "acme/widgets", number: 28, ledger: [ledger[1]], snapshots: new Map(), overseer: "ov" });
   assert.equal(lone[0].open, null);
   assert.equal(agentLabel(lone[0], "#28", false), `${lone[0].name}, codex verifier for #28, running, no Paseo conversation`);
@@ -179,7 +179,7 @@ test("server: the run registry supplies the agents; agentsOf combines PR and lin
     assert.equal(stateDirOf("acme/widgets", base), dir);
     assert.equal(stateDirOf("acme/other", base), null);
     const r = repoAgents("acme/widgets", base);
-    // The engine's overseer agent, not the claiming session.
+    // The engine's supervisor agent, not the claiming session.
     assert.equal(r.overseer, "eng-ov");
     assert.deepEqual(agentsOf(r, 29), [{ id: "p1", role: "planner", status: "running", since: "2026-12-04T09:00:00Z", provider: null }]);
     assert.deepEqual(agentsOf(r, [30, 28]).map((a) => [a.id, a.role, a.status, a.provider]), [

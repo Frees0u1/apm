@@ -126,7 +126,7 @@ One shared rule (`shared/review-placement.mjs`), keyed by repository, PR number,
 
 The **Stats** segment shows spend for one repository over `24h`, `7d` (default), `30d`, or `All`: estimated cost, active time, runs, tokens, **By role**, and **By issue** (5 first, **Show more** adds 25). Expanded PR summaries end with an **Agents** section for that PR and its linked issue.
 
-The board server runs bundled `bin/apm-flow.mjs stats --json` ([overseer.md](overseer.md)) in a local checkout (from Settings → **Agent statistics**, else `apm-flow repos`, else a Paseo workspace), caches results for 2 minutes, and reads that checkout's `.github/apm.example.yml` and your active local profile (`worktreeDir`, `stats.prices`). Costs are API list-price estimates, not a bill, and Antigravity (`agy`) runs are not counted.
+The board server runs bundled `bin/apm-flow.mjs stats --json` ([running-agents.md](running-agents.md)) in a local checkout (from Settings → **Agent statistics**, else `apm-flow repos`, else a Paseo workspace), caches results for 2 minutes, and reads that checkout's `.github/apm.example.yml` and your active local profile (`worktreeDir`, `stats.prices`). Costs are API list-price estimates, not a bill, and Antigravity (`agy`) runs are not counted.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="design/stats-wide-dark.png">

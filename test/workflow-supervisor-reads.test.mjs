@@ -1,4 +1,4 @@
-// The overseer reads the state directory by its real path and the run worktrees the engine recorded.
+// The supervisor reads the state directory by its real path and the run worktrees the engine recorded.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";

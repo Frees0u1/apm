@@ -1,11 +1,11 @@
 // The two decisions (docs/architecture-v3 section 10), opened from the stall facts (stalls.mjs) and applied by route():
 //   stalled              every recorded stall: `retry` (the same implementer session, the merge, or a fresh run of the
 //                        role), `fresh` (an implementer's new session on the same model, without the old conversation),
-//                        `hold` (a runtime hold on the target) or `drop` (give the work up, drop.mjs). The overseer
+//                        `hold` (a runtime hold on the target) or `drop` (give the work up, drop.mjs). The supervisor
 //                        answers `retry` of a session that exists (an implementer, a merge) and `hold`; every option that
-//                        starts a new agent or gives the work up is the maintainer's only (the overseer may recommend).
+//                        starts a new agent or gives the work up is the maintainer's only (the supervisor may recommend).
 //   implementer-handoff  a stall that only a model change can end (the pinned provider is gone): move the issue to
-//                        another model, or wait. Maintainer-only; the overseer may recommend an option.
+//                        another model, or wait. Maintainer-only; the supervisor may recommend an option.
 // A quota wait is never a stall: the run waits in place until the quota returns, unless the maintainer hands it off
 // (control.mjs handOffRun).
 // One decision per stall (its key names the stall and when it was recorded); a stall that is lifted or whose work closed
@@ -277,7 +277,7 @@ export function handoffDecision(engine, s, now = engine.now(), snap = null) {
 export function applyDecision(engine, d, { authorized, now = engine.now() }) {
   const dir = engine.dir;
   const { state } = engine;
-  // An agent's answer recorded before the overseer was switched to recommend or off is void: the maintainer decides.
+  // An agent's answer recorded before the supervisor was switched to recommend or off is void: the maintainer decides.
   if (d.answer.fromAgent === true && overseerModeOf(engine.config, engine.dir) !== "on") {
     reopenDecision(stateOf(dir), d.id, `the supervisor is not in autopilot (${overseerModeOf(engine.config, engine.dir)})`, now);
     return [];

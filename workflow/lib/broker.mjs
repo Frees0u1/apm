@@ -164,7 +164,7 @@ export const ownProjectDir = (ctx) => (ctx.worktree && ctx.home ? path.join(ctx.
 // ctx.readOnly: directories a read may name but a script may not run from, a path may not be loaded from (NODE_PATH) and
 // that may hold symlinks to anywhere (the global npm root): a path there must have no `..` and, by ctx.realpath (the
 // caller's disk check; without it nothing there is readable), must resolve to a file inside the same directory.
-// ctx.worktrees (the overseer's recorded run worktrees) are checked the same way: another agent's worktree may hold a symlink to a credential.
+// ctx.worktrees (the supervisor's recorded run worktrees) are checked the same way: another agent's worktree may hold a symlink to a credential.
 const readableIn = (file, p, ctx) => [...(ctx.readOnly || []), ...(ctx.worktrees || [])].some((d) => {
   if (!inside(file, d) || !ctx.realpath || p.split("/").includes("..")) return false;
   const real = ctx.realpath(file);
@@ -742,7 +742,7 @@ const inTree = (w, ctx) => {
 // target, a program with an implicit target, and, for a command that is not a plain read, a path word (also an option's
 // or `key=`'s value, quoted or not) that is not inside the worktree or that expands. A plain read may name any readable
 // path and keeps its `$VAR` paths; one that names a path outside every readable directory escapes too (the role's
-// `read-outside` rule denies it, but setup and the overseer have none).
+// `read-outside` rule denies it, but setup and the supervisor have none).
 function escapes(part, ctx) {
   if (part.hasBrace || part.hasSubstitution || ctx.leaves) return true;
   if (fileWrites(part).some((r) => !inTree(r.target, ctx)) || fileReads(part).some((r) => !readable(r.target, ctx))) return true;
@@ -756,7 +756,7 @@ function escapes(part, ctx) {
   const cmd = words.join(" ");
   // `sed -i`, `sort -o` and the like write: they are not plain reads here.
   if (PLAIN_READS.test(words[0]) && !READ_UNSAFE.test(cmd) && !SORT_WRITE.test(cmd) && (words[0] !== "sed" || sedPrint(words))) return ctx.worktree ? outsideRead(words, ctx) : pathWords(cmd, words).some((w) => w !== "/dev/null" && !expands(w) && !(w.startsWith("~") && w !== "~" && !w.startsWith("~/")) && !readable(w, ctx));
-  // A run with no worktree (the overseer) settles plain reads only: anything else has no tree to stay inside.
+  // A run with no worktree (the supervisor) settles plain reads only: anything else has no tree to stay inside.
   if (!ctx.worktree) return true;
   if (/^(?:cd|pushd|popd)$/.test(words[0]) && !cdTarget(words)) return true;
   const prog = path.basename(words[0]);

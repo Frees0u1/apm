@@ -1,15 +1,15 @@
-// The standby overseer (docs/architecture-v3 section 9). The engine runs the loop; the overseer explains its state to
-// the maintainer in plain words (`apm-flow overseer say`), answers the decisions it may answer, recommends the
+// The standby supervisor (docs/architecture-v3 section 9). The engine runs the loop; the supervisor explains its state to
+// the maintainer in plain words (`apm-flow supervisor say`), answers the decisions it may answer, recommends the
 // maintainer-only ones, and talks with the maintainer.
 //
 // The engine wakes it when there is a new open decision, a new watch fact (watch.mjs: a stall, a slow turn, a merge,
-// ...), or, every OVERSEER_CHECK_MS (30 minutes), when the watch's facts changed since its last brief. It briefs one
-// overseer Paseo agent per repository, kept on one model:
-//   1. the claiming session's own agent (overseer.json paseoAgentId, while the claim is fresh), else
-//   2. the agent the engine created earlier (overseer.json agent), else
-//   3. any live agent labelled apm.repo=<repo>, apm.role=overseer, else
-//   4. a new one, on the provider the previous one ran on (else the profile's `overseer.provider`, `overseer.model`,
-//      `overseer.effort`), carrying the previous one's conversation where the backend can fork it; its first prompt is
+// ...), or, every Supervisor_CHECK_MS (30 minutes), when the watch's facts changed since its last brief. It briefs one
+// supervisor Paseo agent per repository, kept on one model:
+//   1. the claiming session's own agent (supervisor-session.json paseoAgentId, while the claim is fresh), else
+//   2. the agent the engine created earlier (supervisor-session.json agent), else
+//   3. any live agent labelled apm.repo=<repo>, apm.role=supervisor, else
+//   4. a new one, on the provider the previous one ran on (else the profile's `supervisor.provider`, `supervisor.model`,
+//      `supervisor.effort`), carrying the previous one's conversation where the backend can fork it; its first prompt is
 //      the brief. A provider without quota is waited for, never switched away from.
 // A brief is short and self-contained: the rules in force (`apm-flow rules add`) and each open decision with its options
 // and the `apm-flow decide` line to answer it. It is sent while the agent is idle (a busy agent gets it on a later
@@ -19,7 +19,7 @@ import { ignore } from "../../../shared/ignore.mjs";
 import { decide, isNativeQuestion, normalize } from "../broker.mjs";
 import { normalizeDenialShape } from "../denial-shape.mjs";
 import { brokerContext, buildAskRecord, buildQuestionResponse, isQuestionAsk, permissionSignalText, unattendedFor, validateQuestionAnswers } from "./permissions.mjs";
-import { activeOverseer, editOverseer, readOverseer } from "../overseer.mjs";
+import { activeOverseer, editOverseer, readOverseer } from "../supervisor-session.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
 import { modelForRole } from "../protocol.mjs";
 import { parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
@@ -43,17 +43,17 @@ export const overseerLabels = (repo) => ({ "apm.repo": repo, "apm.role": "superv
 const usable = (a) => a && !a.archived && a.status !== "closed";
 const busy = (a) => a.activeTurn || ["running", "initializing"].includes(a.status) || a.pendingPermissions > 0;
 
-// Ordered provider candidates for the overseer: configured overseer.provider, then planner providers, then any other
+// Ordered provider candidates for the supervisor: configured supervisor.provider, then planner providers, then any other
 // provider in the active profile.
-// How often the overseer is woken when the watch's facts changed but nothing new needs it at once.
+// How often the supervisor is woken when the watch's facts changed but nothing new needs it at once.
 export const OVERSEER_CHECK_MS = 30 * 60_000;
 
 export function overseerCandidates(config) {
   return [...new Set([config.supervisor?.provider, ...roleProviders(config, "planner"), ...profileProviders(config)].filter(Boolean))];
 }
 
-// Provider availability for the overseer: skips provider-specific pauses (including engine quota pauses) and providers
-// over their quota pause threshold. A dispatch-wide pause never blocks the overseer.
+// Provider availability for the supervisor: skips provider-specific pauses (including engine quota pauses) and providers
+// over their quota pause threshold. A dispatch-wide pause never blocks the supervisor.
 export function overseerAvailability(engine, now = engine.now()) {
   const ctx = runtimeGates(engine.store);
   const statusOf = recoveryProviderStatus(engine, now);
@@ -71,8 +71,8 @@ function defaultPoolModel(config, provider) {
   }
 }
 
-// The provider, model and thinking the overseer agent runs with: the first available candidate (when `available` is
-// passed), else `overseer.*` / planner's first provider. When falling back to a different provider, the original
+// The provider, model and thinking the supervisor agent runs with: the first available candidate (when `available` is
+// passed), else `supervisor.*` / planner's first provider. When falling back to a different provider, the original
 // provider's model and effort are dropped so Paseo uses the fallback provider's default (or the pool's own planner
 // model for pooled targets like `agy:claude-gpt`, so Paseo does not fall back to another pool's default model).
 export function overseerChoice(config, { available } = {}) {
@@ -144,7 +144,7 @@ export function overseerBrief({ repo, rules = [], decisions = [], pause = null, 
   ].join("\n\n");
 }
 
-// The first prompt of a new overseer agent: its role, then the brief.
+// The first prompt of a new supervisor agent: its role, then the brief.
 export function overseerPrompt({ repo, root, rules, decisions, pause = null, liveRuns = 0, facts = null, fresh = [], events = [], mode = "on", language = "en" }) {
   return [
     `You are the APM supervisor for ${repo}, working in ${root}. Use the apm-supervisor skill.`,
@@ -178,11 +178,11 @@ export async function findOverseer(engine, backend, now) {
   return fallback ? { handle: fallback.handle, view: fallback, isClaim: false } : null;
 }
 
-// An overseer agent the engine runs (labelled apm.role=overseer) has no run record, so reconcile never brokers its
-// permission requests. They are brokered here under the overseer policy (`read`, `gh-read`, `gh-write`, `state`), so a
-// headless overseer can run `apm-flow decide` and `apm-flow rules add` without the maintainer approving each one; what
+// An supervisor agent the engine runs (labelled apm.role=supervisor) has no run record, so reconcile never brokers its
+// permission requests. They are brokered here under the supervisor policy (`read`, `gh-read`, `gh-write`, `state`), so a
+// headless supervisor can run `apm-flow decide` and `apm-flow rules add` without the maintainer approving each one; what
 // the broker leaves pending queues a `permission` signal. A maintainer's own claiming session is never brokered: it is
-// their chat. The decisions are kept in overseer.json (`permissions`: { agentId, seen }) so a request is decided once.
+// their chat. The decisions are kept in supervisor-session.json (`permissions`: { agentId, seen }) so a request is decided once.
 // Returns how many requests are still pending.
 export async function brokerOverseer(engine, found, backend) {
   if (supervisorModeOf(engine.config, engine.dir) === "idle") return 0;
@@ -284,9 +284,9 @@ export async function brokerOverseer(engine, found, backend) {
   return left;
 }
 
-// The maintainer's answer to a request the overseer left pending (`engine permission overseer <request> deny|once|always`,
-// or the board): the response goes to the overseer's agent, the request is marked settled in overseer.json, and
-// "always" writes a grant for the overseer role.
+// The maintainer's answer to a request the supervisor left pending (`engine permission supervisor <request> deny|once|always`,
+// or the board): the response goes to the supervisor's agent, the request is marked settled in supervisor-session.json, and
+// "always" writes a grant for the supervisor role.
 export async function answerOverseerPermission(engine, requestId, answer, { by, backend, answers = null }) {
   if (!["deny", "once", "always", "answer"].includes(answer)) throw new Error("answer is one of deny, once, always, answer");
   const lock = readOverseer(engine.dir);
@@ -348,7 +348,7 @@ async function switchOff(engine, backend, lock, now) {
   return { off: true, archived: agent.agentId };
 }
 
-// Deliver open decisions to the existing overseer. A provider wait keeps the same owner and pending decisions.
+// Deliver open decisions to the existing supervisor. A provider wait keeps the same owner and pending decisions.
 
 export async function briefOverseer(engine, { snap = null, panel = null, enqueueJob = null } = {}) {
   const backend = engine.backends?.[engine.launcher?.backend];
@@ -368,7 +368,7 @@ export async function briefOverseer(engine, { snap = null, panel = null, enqueue
     if (off.waiting) return { waiting: off.waiting };
     lock = readOverseer(engine.dir);
   }
-  // editOverseer() returns { ok: false, busy: true } when another writer holds the lock: the write did not happen,
+  // editSupervisor() returns { ok: false, busy: true } when another writer holds the lock: the write did not happen,
   // so the caller returns early and retries next tick instead of assuming the state was stored.
   const stored = (fn) => editOverseer(engine.dir, fn, now)?.ok !== false;
   const open = openDecisions(engineState(engine)).filter((decision) => decision.notifyOverseer !== false);
@@ -418,7 +418,8 @@ export async function briefOverseer(engine, { snap = null, panel = null, enqueue
     }
   }
   const available = overseerAvailability(engine, now);
-  const choice = pinnedChoice(engine.config, (lock?.agent ?? lock?.previousAgent)?.provider ?? null);
+  const pinned = pinnedChoice(engine.config, (lock?.agent ?? lock?.previousAgent)?.provider ?? null);
+  const choice = !found && !available(pinned.provider) ? overseerChoice(engine.config, { available }) : pinned;
   const intent = found && lock?.briefIntent?.agentId === found.handle.agentId ? lock.briefIntent : null;
   const pending = !found ? open : open.filter((d) => intent
     ? intent.ids.includes(d.id)
@@ -428,7 +429,7 @@ export async function briefOverseer(engine, { snap = null, panel = null, enqueue
     return null;
   }
   const facts = watchMark ? watch.facts : null;
-  // Quota is a wait in place: the brief goes out again once the overseer's provider has quota.
+  // Quota is a wait in place: the brief goes out again once the supervisor's provider has quota.
   if (found && ((!intent && busy(found.view)) || (currentProvider && !available(currentProvider)))) {
     return { waiting: found.handle.agentId };
   }
@@ -461,12 +462,12 @@ export async function briefOverseer(engine, { snap = null, panel = null, enqueue
       return { waiting: agentId };
     }
   } else {
-    // No overseer agent: the engine starts one (no approval; docs/architecture-v3 section 10), once the lock that
+    // No supervisor agent: the engine starts one (no approval; docs/architecture-v3 section 10), once the lock that
     // records it is free, so a busy lock never leads to a second agent.
     if (!stored((cur) => ({ ...(cur || {}) }))) return { waiting: null };
     const prior = lock?.agent ?? lock?.previousAgent ?? null;
     const previous = prior?.agentId ?? "none";
-    // A gone overseer's conversation goes to its replacement where the backend can fork it.
+    // A gone supervisor's conversation goes to its replacement where the backend can fork it.
     let attachments;
     if (prior?.agentId && prior.kind === backend.kind && typeof backend.forkContext === "function") {
       try {
@@ -476,8 +477,8 @@ export async function briefOverseer(engine, { snap = null, panel = null, enqueue
         ignore("the previous overseer's context cannot be forked: start without an attachment", e);
       }
     }
-    // The overseer runs in the repo root, so it is confined like any other agent: the backend invokes preConfine
-    // with the root before the agent starts, so its first turn already carries the overseer's deny list.
+    // The supervisor runs in the repo root, so it is confined like any other agent: the backend invokes preConfine
+    // with the root before the agent starts, so its first turn already carries the supervisor's deny list.
     const preConfine = (targetDir) => {
       if (!targetDir) return null;
       const confined = confineWorktree(engine.config, { role: "supervisor", provider: parseTarget(choice.provider).provider }, targetDir);

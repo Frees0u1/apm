@@ -56,7 +56,7 @@ export function classify(text) {
   const issue = num(/\bissue\s*#?(\d+)/i);
   const pr = num(/\b(?:PR|pull request)\s*#?(\d+)/i);
   const phase = /\b(implement|revise|land)\b["”]?\s+phase\b/i.exec(s)?.[1] || /\bphase\s*[:"“]?\s*(implement|revise|land)\b/i.exec(s)?.[1];
-  // The overseer is never classified from text (a prompt may mention it); readClaude finds it by what the session ran.
+  // The supervisor is never classified from text (a prompt may mention it); readClaude finds it by what the session ran.
   let role = null;
   // The specific verbs come first: a call-back such as `the verifier passed PR #45, land it` is a lander's.
   if (phase) role = phase.toLowerCase() === "land" ? "lander" : "implementer";
@@ -69,7 +69,7 @@ export function classify(text) {
 }
 
 // The text a person or a parent agent typed, or "" for tool results and harness notices. A message the parent sends a
-// running or finished subagent (the overseer calling an implementer back to land) is a meta entry that says so.
+// running or finished subagent (the supervisor calling an implementer back to land) is a meta entry that says so.
 function promptText(e) {
   if (e.type !== "user") return "";
   const c = e.message?.content;
@@ -227,7 +227,7 @@ export function claudeDirs(root, worktreeDir, projects = path.join(home(), ".cla
   }
 }
 
-// A supervisor (or legacy overseer) session claims the repository or loads the apm-supervisor / apm-overseer skill.
+// A supervisor (or legacy supervisor) session claims the repository or loads the apm-supervisor / apm-overseer skill.
 export const ranOverseer = (e) =>
   e.type === "assistant" &&
   Array.isArray(e.message?.content) &&
@@ -253,7 +253,7 @@ export function readClaude(root, worktreeDir, { since = 0, prices = {}, projects
       const session = f.replace(/\.jsonl$/, "");
       if (recent(file, since)) {
         const t = jsonl(file);
-        // The overseer is a long session in the primary checkout: one run for all of it, whatever it was asked.
+        // The supervisor is a long session in the primary checkout: one run for all of it, whatever it was asked.
         const isOverseer = t.lines.some((l) => /apm-flow (?:supervisor|overseer) claim|apm-(?:supervisor|overseer)/.test(l) && ranOverseer(parse(l) || {}));
         const base = { id: session, role: isOverseer ? "supervisor" : "other", issue: dirIssue, pr: null, label: isOverseer ? "supervisor session" : "" };
         runs.push(...claudeRuns(t.entries(), base, prices, since));
@@ -370,7 +370,7 @@ export function format(rows, by, { runs = [], since = 0 } = {}) {
 }
 
 // How permission requests were settled, from the engine's `permission` events. One request is one (run, request id)
-// pair, or (overseer, agent, request id) for the overseer; an event without a request id counts alone. A re-decision
+// pair, or (supervisor, agent, request id) for the supervisor; an event without a request id counts alone. A re-decision
 // (`again: true`) never adds a request. Outcome: `unattended` when any event of the request was an unattended-allow,
 // else the first event's decision (approve = rule, deny = denied, pending = pending). Manual = pending + unattended.
 const rate = (n, d) => (d ? Number((n / d).toFixed(3)) : null);
