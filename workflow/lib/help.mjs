@@ -77,6 +77,7 @@ Setup
                                             run each provider's login for every MCP server that needs it, once per
                                             shared server; exits 1 when anything failed or needs a manual login
   model [<issue>|<role>] [--provider <name>] [--effort <level>] [--json]
+  model --light      (JSON: each provider's light tier as Paseo provider, model and thinking)
                                             the model to start an agent with: for an issue (its implementer) or
                                             a role (verifier, reviewer, planner, setup); "(default)" when none.
                                             Without an argument, the tiers, efforts, permissionMode and roles.

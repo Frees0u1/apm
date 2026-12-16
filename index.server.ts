@@ -17,6 +17,7 @@ import { allWorkflows, clearWorkflowCache, repoWorkflow } from "./server/workflo
 import { clearFormatCache, repoFormats as formatsOf } from "./server/formats";
 import { loadImages, saveImages } from "./server/images";
 import { createIntake } from "./server/intake";
+import { ignore } from "./shared/ignore.mjs";
 import { remoteRepo } from "./server/logic";
 import { createStats, primaryOf, readRepoRegistry, runBundled } from "./server/stats";
 import { createEngineHost, LIVE_SNAPSHOT_MAX_AGE_SEC, readOnDiskVersion, runCli, runEngineBroker, runEngineTick } from "./server/engine-host";
@@ -98,6 +99,21 @@ export default function contribute(server: PluginServerContext) {
     saveImages: (id, images) => saveImages(join(cache, "request-images", id), images),
     loadImages: (id) => loadImages(join(cache, "request-images", id)),
     dropImages: (id) => rm(join(cache, "request-images", id), { recursive: true, force: true }),
+    lightModels: (() => {
+      let cached: Map<string, { model: string; thinking: string | null }> | null = null;
+      return async () => {
+        if (cached) return cached;
+        try {
+          const { stdout } = await runCli(cache, ["model", "--light"]);
+          const parsed = JSON.parse(stdout) as { lights?: { provider: string; model: string; thinking: string | null }[] };
+          cached = new Map((parsed.lights ?? []).map((x) => [x.provider, { model: x.model, thinking: x.thinking }]));
+          return cached;
+        } catch (e) {
+          ignore("falls back to provider default model when the bundled CLI is unavailable", e);
+          return new Map();
+        }
+      };
+    })(),
     remoteOf,
     now: Date.now,
     log: (m) => console.warn(m),

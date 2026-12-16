@@ -24,7 +24,7 @@ import { token, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
 import { CLI_COMMANDS, lintAll } from "../workflow/lib/lint.mjs";
 import { applyLocalPermissions, initPermissions, PERMISSION_PROVIDERS, permissionLocation, permissionRunCwd, permissionRunHint, readPermissions, supportsLocalPermissions } from "../workflow/lib/permissions.mjs";
 import { audit, issueState, labelsCheck, labelsSync, pool, prLabel, promote } from "../workflow/lib/ops.mjs";
-import { discoverableProviders, parseTarget, providerNames, resolveProvider, roleProviders } from "../workflow/lib/providers.mjs";import { describeSize, DISPATCH_ROLES, EFFORT_LEVELS, effortForRole, MODEL_ROLES, modelChoice, modelListForRole, resolveTier } from "../workflow/lib/protocol.mjs";
+import { discoverableProviders, parseTarget, providerNames, resolveProvider, roleProviders } from "../workflow/lib/providers.mjs";import { describeSize, DISPATCH_ROLES, EFFORT_LEVELS, effortForRole, MODEL_ROLES, modelChoice, modelListForRole } from "../workflow/lib/protocol.mjs";
 import { addEntry, checkMemory, collectProposals, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import * as envelope from "../workflow/lib/report.mjs";
 import * as corrections from "../workflow/lib/corrections.mjs";
@@ -67,6 +67,7 @@ import { readRun } from "../workflow/lib/engine/runs.mjs";import { heldReason, w
 import { agentProject } from "../workflow/lib/engine/agent-projects.mjs";
 import { connectEngine, paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
 import { describeJob, queueStart, START_ROLES, startJob } from "../workflow/lib/engine/launcher.mjs";
+import { formatModelSummary, lightModels } from "../workflow/lib/engine/models.mjs";
 import { backlogBudget, formatQuota, profileProviders, quotaCheck, quotaSettingsFor, readUsage } from "../workflow/lib/engine/quota.mjs";
 import { recoveryProviderStatus } from "../workflow/lib/engine/recovery.mjs";
 import { preflight as runPreflight } from "../workflow/lib/preflight.mjs";
@@ -152,7 +153,7 @@ const FLAGS = {
   "repos list": { "--json": false, "--scan": true },
   mcp: { "--json": false, "--provider": true, "--repo": true, "--scan": true, "--no-probe": false, "--expired-only": false, "--dry-run": false },
   "mcp list": { "--json": false, "--provider": true, "--repo": true, "--scan": true, "--no-probe": false },
-  model: { "--provider": true, "--effort": true, "--json": false },
+  model: { "--provider": true, "--effort": true, "--json": false, "--light": false },
   skills: { "--provider": true, "--scope": true, "--force": false },
   "labels sync": { "--prune": false, "--dry-run": false },
   "labels check": { "--json": false },
@@ -1019,6 +1020,7 @@ async function main() {
     }
 
     case "model": {
+      if (flag("--light")) return console.log(JSON.stringify({ lights: lightModels() }, null, 2));
       // The model to start an agent with: by an issue's labels (an implementer, including revise runs), or by role
       // (verifier, reviewer, planner, setup). Printed as a model id; "" means the provider's or agent's own default.
       const config = loadRepoConfig();
@@ -1039,16 +1041,7 @@ async function main() {
         fail(e.message);
       }
       if (!what) {
-        const fmtModel = (v) => (Array.isArray(v) ? v.map((x) => resolveTier(x, p.tiers)).join(" | ") : resolveTier(v, p.tiers) || "default");
-        const rows = [
-          `provider ${p.target || name}`,
-          `permissionMode: ${config.dispatch.permissionMode}`,
-          `tiers: ${Object.entries(p.tiers).map(([t, m]) => `${t}=${m}`).join(", ") || "none"}`,
-          `labels: ${Object.entries(p.models).map(([l, v]) => `${l}=${l === "default" && typeof v === "string" && v !== "default" && p.models[v] !== undefined ? `${v} (${fmtModel(p.models[v])})` : fmtModel(v)}`).join(", ") || "none"}`,
-          `roles: ${MODEL_ROLES.map((r) => `${r}=${modelListForRole(p, r).join(" | ") || "default"}`).join(", ")}`,
-          `efforts: ${Object.entries(p.efforts || {}).map(([k, v]) => `${k}=${v}`).join(", ") || "none"}`,
-          `roleProviders: ${DISPATCH_ROLES.map((r) => `${r}=${roleProviders(config, r).join(">")}`).join(", ")}`,
-        ];
+        const rows = formatModelSummary(p, name, config);
         return console.log(
           json
             ? JSON.stringify(

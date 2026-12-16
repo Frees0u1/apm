@@ -25,15 +25,22 @@ export function rankProviders(usable: { id: string; usedPct: number | null }[]):
   return usable.map((o, i) => ({ o, i })).sort((a, b) => rank(b.o) - rank(a.o) || a.i - b.i).map((x) => x.o.id);
 }
 
-// The light model of a provider, with low thinking: a name like haiku, flash, mini or lite, else the provider's default.
-const LIGHT = /haiku|flash|nano|mini|lite|light|small|fast/i;
+// Each provider's configured light model and thinking (from `apm-flow model --light`), else the provider's default with
+// low thinking when the model offers it.
+export type LightSpec = { model: string; thinking: string | null };
 type Thinking = { id: string; label: string };
-type Model = { id: string; label: string; isDefault?: boolean; legacy?: boolean; thinkingOptions?: Thinking[] };
-export function lightChoice<M extends Model>(listed: M[]): { model: M | undefined; thinking: string | null } {
+type Model = { id: string; label: string; aliases?: string[]; isDefault?: boolean; legacy?: boolean; thinkingOptions?: Thinking[] };
+export function lightChoice<M extends Model>(listed: M[], configured?: LightSpec | null): { model: M | undefined; thinking: string | null } {
   const current = listed.filter((m) => !m.legacy);
   const pool = current.length ? current : listed;
-  const model = pool.find((m) => LIGHT.test(`${m.id} ${m.label}`)) ?? pool.find((m) => m.isDefault) ?? pool[0];
+  const match = configured?.model
+    ? listed.find((m) => m.id === configured.model || m.aliases?.includes(configured.model))
+    : undefined;
+  const model = match ?? pool.find((m) => m.isDefault) ?? pool[0];
   const options = model?.thinkingOptions ?? [];
-  const low = options.find((t) => /^low$/i.test(t.id) || /^low$/i.test(t.label)) ?? options.find((t) => /minimal|none|off/i.test(`${t.id} ${t.label}`));
-  return { model, thinking: low?.id ?? null };
+  const want = configured ? configured.thinking : "low";
+  const thinking = !want ? null
+    : options.length ? (options.find((t) => t.id.toLowerCase() === want.toLowerCase() || t.label.toLowerCase() === want.toLowerCase())?.id ?? null)
+    : (configured ? configured.thinking : null);
+  return { model, thinking };
 }

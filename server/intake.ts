@@ -8,7 +8,7 @@ import {
   patchLabels, REQUEST_TTL_MS, stripMarkers, SUGGESTED_GROUPS, answerJsonSchema,
   type Answer, type IssueCard, type RequestImage, type RequestRow, type Settings, type Workflow,
 } from "../shared/contracts.ts";
-import { lightChoice, rankProviders, usedPercents } from "./drafting-agent.ts";
+import { lightChoice, rankProviders, usedPercents, type LightSpec } from "./drafting-agent.ts";
 import type { RepoFormats } from "./formats.ts";
 
 type Api = Pick<PaseoApi, "agents" | "providers">;
@@ -33,6 +33,7 @@ export type IntakeDeps = {
   loadImages(id: string): Promise<RequestImage[]>;
   // Removes them once the issue is filed: later changes go to the same agent, which already holds them.
   dropImages(id: string): Promise<void>;
+  lightModels?(): Promise<Map<string, LightSpec>>;
   // The owner/name of a checkout's origin remote, for /request typed in an agent's composer; null when none.
   remoteOf(cwd: string): Promise<string | null>;
   now(): number;
@@ -209,10 +210,11 @@ export function createIntake(deps: IntakeDeps) {
     const cwd = await deps.scratch();
     let handle: PaseoAgentHandle | null = null;
     let lastError: unknown = null;
+    const lights = (await deps.lightModels?.()) ?? new Map<string, LightSpec>();
     for (const target of tries) {
       const mode = options.find((o) => o.id === target)?.mode;
       const listed = await models(api, target);
-      const light = lightChoice(listed);
+      const light = lightChoice(listed, lights.get(target));
       // The SDK takes one "provider/model" string, so a model is always named: a model pinned in Settings, else the light one.
       const model = (settings.requests.provider === target && settings.requests.model) || light.model?.id;
       if (!mode || !model) { lastError = new Error(`${target} lists no models on this host`); continue; }
@@ -957,7 +959,8 @@ export function createIntake(deps: IntakeDeps) {
       const { options, current, ranked } = await providers(api, provider ?? (settings.requests.provider || undefined));
       const shown = provider ?? current;
       const listed = shown ? await models(api, shown) : [];
-      const top = ranked[0] ? lightChoice(await models(api, ranked[0])) : null;
+      const lights = (await deps.lightModels?.()) ?? new Map<string, LightSpec>();
+      const top = ranked[0] ? lightChoice(await models(api, ranked[0]), lights.get(ranked[0])) : null;
       const suggestion = ranked[0] && top?.model ? { provider: ranked[0], model: top.model.id, modelLabel: top.model.label, thinking: top.thinking } : null;
       return { providers: options, current, suggestion, models: listed.map((m) => ({ id: m.id, label: m.label })) };
     },
