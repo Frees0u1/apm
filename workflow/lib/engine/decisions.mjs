@@ -82,6 +82,9 @@ export const failureText = (f) => [
   f.report ? `report comment ${f.report}` : null,
 ].filter(Boolean).join("; ");
 
+// The decision's target as the brief and the history name it: the ref, then its quoted title.
+export const decisionTarget = (d) => (d.title ? `${where(d.ref)} "${d.title}"` : where(d.ref));
+
 // The brief the engine sends the overseer (and `apm-flow decide list` prints): what happened, the facts, each option
 // with its effect, the overseer's recommendation, and the command.
 export function describeDecision(d) {
@@ -96,7 +99,7 @@ export function describeDecision(d) {
   const rec = d.recommendation ? ` The supervisor recommends ${d.recommendation.option}: ${d.recommendation.why}.` : "";
   const who = d.maintainerOnly ? " Maintainer only; the supervisor may recommend with `apm-flow decide recommend " + d.id + " <option> --why <text>`."
     : d.options.some((o) => o.maintainerOnly) ? " Options marked maintainer only are the maintainer's; the supervisor may recommend one with `apm-flow decide recommend " + d.id + " <option> --why <text>`." : "";
-  const target = d.title ? `${where(d.ref)} "${d.title}"` : where(d.ref);
+  const target = decisionTarget(d);
   return `Decision ${d.id} (${d.kind}, ${target}): ${d.question}${facts}${failure} Options: ${options}.${rec}${who} Answer with \`apm-flow decide ${d.id} <${d.options.map((o) => o.id).join("|")}> [--note ...]\`.`;
 }
 

@@ -201,7 +201,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
       const role = d.context?.role ?? null;
       const refLabel = [d.ref?.pr || d.ref?.issue ? refText(d.ref, role ?? undefined) : null, d.title ?? null].filter(Boolean).join(" ");
       const who = d.kind === "ask"
-        ? (refLabel ? `${refLabel} · ${role ?? "worker"} asks` : `${role ?? "worker"} asks`)
+        ? (refLabel ? `${refLabel} · ${role ?? "worker"} asks` : `${actorText(undefined, role ?? "worker")} asks`)
         : [KIND_TITLES[d.kind] ?? "Decision", refText(d.ref), d.title ?? null].filter(Boolean).join(" · ");
       const idLine = [`decision ${d.id}`, d.run ? `run ${d.run}` : null].filter(Boolean).join(" · ");
       const failureLine = f?.failure ? ["failed", f.failure.summary, f.failure.error, f.failure.run ? `run ${f.failure.run}` : null, f.failure.report].filter(Boolean).join(" · ") : null;

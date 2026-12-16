@@ -4,7 +4,7 @@ import { repoSlug } from "../state.mjs";
 import { failures, runDoctor, skillsDrift } from "../doctor.mjs";
 import { engineVersionCheck } from "../preflight.mjs";
 import { VERSION } from "../skills.mjs";
-import { allDecisions, describeDecision, openDecisions } from "./decisions.mjs";
+import { allDecisions, decisionTarget, describeDecision, openDecisions } from "./decisions.mjs";
 import { ACTIVE_STATES } from "./runs.mjs";
 
 // Everything that waits on a subscription (waits.mjs: implementer bindings and planner, reviewer and verifier runs), for `apm-flow status`.
@@ -206,10 +206,10 @@ export function formatDecision(d) {
     return `${base} Last rejected:${opt}${by} (${last.reason}).`;
   }
   return d.status === "dismissed"
-    ? `${d.id} dismissed: ${d.dismissed?.reason ?? "resolved"} · ${d.question}`
+    ? `${d.id} dismissed: ${d.dismissed?.reason ?? "resolved"} · ${decisionTarget(d)}: ${d.question}`
     : d.status === "superseded"
-    ? `${d.id} superseded by ${d.supersededBy} · ${d.question}`
-    : `${d.id} ${d.status}: ${d.answer?.option}${d.answer?.note ? ` (${d.answer.note})` : ""} by ${d.answer?.by ?? "-"} · ${d.question}`;
+    ? `${d.id} superseded by ${d.supersededBy} · ${decisionTarget(d)}: ${d.question}`
+    : `${d.id} ${d.status}: ${d.answer?.option}${d.answer?.note ? ` (${d.answer.note})` : ""} by ${d.answer?.by ?? "-"} · ${decisionTarget(d)}: ${d.question}`;
 }
 
 export function formatDecisions(dir, { all = false } = {}) {

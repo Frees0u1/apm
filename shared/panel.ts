@@ -467,7 +467,7 @@ export const refText = (r: z.infer<typeof ref> | undefined, role?: string) =>
   r?.pr && role !== "implementer" ? `PR #${r.pr}` : r?.issue ? `#${r.issue}` : r?.pr ? `PR #${r.pr}` : role ?? "";
 // "<ref> <role>", or the role alone when the run has no issue or PR (refText would repeat it).
 export const runLabel = (r: z.infer<typeof ref> | undefined, role: string, sep = " ") => (r?.pr || r?.issue ? `${role}${sep}${refText(r, role)}` : role);
-export const actorText = (r: z.infer<typeof ref> | undefined, role: string, sep = " ") => (r?.pr || r?.issue ? `${refText(r, role)}${sep}${role}` : role);
+export const actorText = (r: z.infer<typeof ref> | undefined, role: string, sep = " ") => (r?.pr || r?.issue ? `${refText(r, role)}${sep}${role}` : role.charAt(0).toUpperCase() + role.slice(1));
 
 /* ---------- Runs ---------- */
 

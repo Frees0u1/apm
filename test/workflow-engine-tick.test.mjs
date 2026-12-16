@@ -2956,7 +2956,10 @@ test("unauthorized answers reopen live decisions with rejection history across a
 
   // 2. implementer-handoff
   const s2 = recordStall(engine.state, { key: "implementer:700", kind: "implementer", issue: 700, provider: "codex", reason: "provider gone", ask: "implementer-handoff" }, now);
-  const dHandoff = handoffDecision(engine, s2, now);
+  const dHandoff = handoffDecision(engine, s2, now, { issues: [{ number: 700, title: "Handoff title" }], prs: [] });
+  assert.equal(dHandoff.title, "Handoff title");
+  assert.match(dHandoff.question, /^The implementer cannot continue on /);
+  assert.doesNotMatch(dHandoff.question, /#700|Handoff title/, "the card title and the brief name the target; the question does not");
   decisions.decide(dir, dHandoff.id, "model-1", { by: "localuser", now: now + 100 });
   assert.deepEqual(applyDecision(engine, decisions.readDecision(dir, dHandoff.id), { authorized: false, now: now + 200 }), []);
   assert.equal(decisions.readDecision(dir, dHandoff.id).status, "open");
