@@ -14,6 +14,8 @@ import { modeFor, rolePolicy } from "../policy.mjs";
 import { allParticipatingProviders, resolveProvider, roleProviders, parseTarget } from "../providers.mjs";
 import { conditionMet } from "../config/runtime.mjs";
 import { toPaseo } from "./models.mjs";
+import { pickProvider } from "./balancer.mjs";
+import { readUsage } from "./quota.mjs";
 import { activeByRole, listRuns, ownsTarget, refOf, ROLE_PHASE, RUN_ROLES } from "./runs.mjs";
 import { activeBindings, listBindings } from "./implementers.mjs";
 import { openDecisions } from "./decisions.mjs";
@@ -48,6 +50,9 @@ export function jobProblems(job) {
 
 // The issue numbers an issue depends on (an issue: native "blocked by" first, then its body; a string: a body), without itself.
 export const dependenciesOf = (issue, pattern, self = null) => issueDependencies(issue, pattern, self);
+
+// Running runs per provider target (any role), the balancer's load.
+const loadOf = (runs = []) => runs.filter((r) => ownsTarget(r) && r.provider).reduce((m, r) => ({ ...m, [r.provider]: (m[r.provider] ?? 0) + 1 }), {});
 
 export function admit(job, ctx) {
   const { config } = ctx;
@@ -162,10 +167,15 @@ export function admit(job, ctx) {
     provider = job.provider;
   } else {
     const checked = allowed.map((t) => ({ t, st: pauseOf(t) ? { available: false, detail: `paused (${pauseOf(t)})`, clears: pauseClears(t) } : { ...statusOf(t), clears: true } }));
-    const hit = checked.find((c) => c.st.available);
+    // balancer.enabled: among the available providers the one with the most headroom and least load wins; otherwise the first.
+    const picked = config.balancer?.enabled && checked.filter((c) => c.st.available).length > 1
+      ? pickProvider({ config, usage: ctx.usage ?? null, now: ctx.now, candidates: checked.filter((c) => c.st.available).map((c) => c.t), load: loadOf(ctx.runs) })
+      : null;
+    const hit = picked?.target ? checked.find((c) => c.t === picked.target) : checked.find((c) => c.st.available);
+    if (picked?.target) notes.push(`balancer: ${picked.reason}`);
     if (hit) {
       provider = hit.t;
-      if (hit !== checked[0]) notes.push(`fallback to ${hit.t}: ${checked.slice(0, checked.indexOf(hit)).map((c) => `${c.t} ${c.st.detail}`).join("; ")}`);
+      if (!picked?.target && hit !== checked[0]) notes.push(`fallback to ${hit.t}: ${checked.slice(0, checked.indexOf(hit)).map((c) => `${c.t} ${c.st.detail}`).join("; ")}`);
     } else refuse(`no ${role} provider available (${checked.map((c) => `${c.t} ${c.st.detail}`).join("; ")})`, checked.length > 0 && checked.every((c) => c.st.clears));
   }
 
@@ -345,7 +355,7 @@ export function gatherAdmitContext(config, dir, { state = filesState(dir), store
     activeBound: new Set(activeBindings(state, runs).map((b) => b.issue)), plan, openDecision, pendingPause,
     ...runtimeGates(store, { issue: iss && job.issue ? { ...iss, number: iss.number ?? job.issue } : null }),
     issue: iss ?? null, pr: prObj ?? null, openIssues: open ?? null,
-    providerStatus,
+    providerStatus, usage: config.balancer?.enabled ? readUsage(dir) : null,
     skillsDrift: Array.isArray(skillsDrift) ? skillsDrift : [],
   };
 }

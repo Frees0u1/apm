@@ -339,3 +339,28 @@ test("admit + gatherAdmitContext: plan gate refuses size-label mismatch and live
   const resFresh = admit(job, ctxFresh);
   assert.equal(resFresh.ok, true, resFresh.reasons.join("; "));
 });
+
+test("admit: balancer.enabled picks the provider with more headroom and less load; off keeps the list order", () => {
+  const now = Date.parse("2026-01-01T00:00:00Z");
+  const rep = (used) => ({ status: "ok", fetchedAt: new Date(now).toISOString(), windows: [{ id: "5h", label: "5h", usedPct: used, resetsAt: null }] });
+  const usage = { at: new Date(now).toISOString(), providers: { claude: rep(20), codex: rep(10) } };
+  const on = { ...config, balancer: { enabled: true, loadWeight: 10, unknownHeadroom: 50 } };
+  const d = admit({ role: "implementer", issue: 1 }, ctxOf({ config: on, usage, now }));
+  assert.equal(d.provider, "codex");
+  assert.match(d.notes.join(), /balancer: codex: 90% headroom, load 0/);
+  assert.doesNotMatch(d.notes.join(), /fallback/);
+  const busy = [{ role: "implementer", provider: "codex", state: "running" }, { role: "reviewer", provider: "codex", state: "running" }, { role: "planner", provider: "codex", state: "running" }];
+  assert.equal(admit({ role: "implementer", issue: 1 }, ctxOf({ config: on, usage, now, runs: busy })).provider, "claude");
+  assert.equal(admit({ role: "implementer", issue: 1 }, ctxOf({ config, usage, now })).provider, "claude");
+  assert.equal(admit({ role: "implementer", issue: 1, provider: "claude" }, ctxOf({ config: on, usage, now })).provider, "claude");
+  const st = (t) => (t === "codex" ? { available: false, detail: "92% >= 90%" } : ok());
+  assert.equal(admit({ role: "implementer", issue: 1 }, ctxOf({ config: on, usage, now, providerStatus: st })).provider, "claude");
+});
+
+test("config: balancer keys are validated and default to off", () => {
+  assert.equal(base.balancer.enabled, false);
+  const bad = parseConfig(template.replace("[octocat]", "[alice]") + "\nbalancer: { enabled: yes-please, loadWeight: -1, unknownHeadroom: 200 }\n");
+  assert.match(bad.errors.join("\n"), /balancer\.enabled/);
+  assert.match(bad.errors.join("\n"), /balancer\.loadWeight/);
+  assert.match(bad.errors.join("\n"), /balancer\.unknownHeadroom/);
+});
