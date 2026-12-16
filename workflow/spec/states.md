@@ -178,7 +178,7 @@ Each tick, the engine reads signals from its snapshot (`maintainerJobs` in [`wor
 
 ### 3.3 Board reads
 
-The Paseo board reads each repository's engine state read-only. The APM panel calls `apm-flow engine panel --json` ([engine.md](engine.md), [design.md](../../docs/design.md) section 9). Card agent avatars read the state directory directly (`server/agents.ts`, [design.md](../../docs/design.md) section 2.6): `runs/active.json`, run records in `runs/<YYYY-MM-DD>/` (indexed days plus the last two: `ref.issue`, `ref.pr`, `role`, `state`, `backend.agentId`, `provider`, `times`), and `overseer.json` (`agent.agentId`, the filename `server/agents.ts` currently reads for the engine's supervisor agent). Any format change to these files must update the board reader and its tests in the same PR.
+The Paseo board reads each repository's engine state read-only. The APM panel calls `apm-flow engine panel --json` ([engine.md](engine.md), [design.md](../../docs/design.md) section 9). Card agent avatars read the state directory directly (`server/agents.ts`, [design.md](../../docs/design.md) section 2.6): `runs/active.json`, run records in `runs/<YYYY-MM-DD>/` (indexed days plus the last two: `ref.issue`, `ref.pr`, `role`, `state`, `backend.agentId`, `provider`, `times`), and `supervisor-session.json` (`agent.agentId`, the engine's supervisor agent; `server/agents.ts` falls back to the legacy `overseer.json` when the new file is absent). Any format change to these files must update the board reader and its tests in the same PR.
 
 ## 4. Blocker comment
 
