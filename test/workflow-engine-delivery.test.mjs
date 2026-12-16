@@ -95,6 +95,7 @@ test("contract: the prompt carries the schema and run id; implementers keep outb
   assert.ok(impl.includes(JSON.stringify(reportSchema())), "the full schema");
   assert.match(impl, /\.apm\/outbox\/r-41\/report\.md/);
   assert.match(impl, /Do not post your report on GitHub/);
+  for (const role of ["implementer", "verifier", "planner"]) assert.match(reportContract({ role, issue: 12, pr: 30 }, "r-1"), /repository-relative paths.*never put a local home path/);
   assert.match(reask("r-41"), /\.apm\/outbox\/r-41\/report\.md/);
   const ver = reportContract({ role: "verifier", issue: 12, pr: 30 }, "r-42");
   assert.match(ver, /"run": "r-42"/);
@@ -184,7 +185,8 @@ test("collect: a run without a recorded worktree says so in the sources checked"
 });
 
 test("collect: a report with a home path is re-asked on the same session with the category only, then collected once clean (#806)", async (t) => {
-  const s = setup(t);
+  const gh = fakeGh({ prs: { 30: ghPr(["PendingReview"]) } });
+  const s = setup(t, { publisher: true, gh, prs: [openPr()] });
   const r = await verifierRun(s);
   const secret = "/Users/jdoe/private/worktree";
   s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD, run: r.run }, `Checked ${secret}/file.mjs; see src/file.mjs.`));
@@ -198,7 +200,34 @@ test("collect: a report with a home path is re-asked on the same session with th
   s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD, run: r.run }, "Checked src/file.mjs."));
   s.advance(30_000);
   await tick(s.engine);
-  assert.equal(runs.readRun(s.dir, r.run).state, "reported");
+  const got = runs.readRun(s.dir, r.run);
+  assert.equal(got.state, "recorded");
+  assert.equal(got.delivery.published.comment, "posted");
+  const posted = gh.items.get(30).map((i) => i.body).join("\n");
+  assert.ok(posted.includes("src/file.mjs") && !posted.includes("jdoe"), "the sanitized report is what was posted");
+});
+
+test("collect: a planner's planned report with a home path is re-asked, then published as the plan (#806)", async (t) => {
+  const gh = fakeGh();
+  const s = setup(t, { publisher: true, gh });
+  const run = "pl1";
+  const made = runs.createRun(s.dir, runs.newRun({ repo: "acme/widgets", issue: 12, role: "planner", run }, s.engine.now()), s.engine.now());
+  runs.transition(s.dir, made.run, "starting", {}, s.engine.now());
+  const handle = s.mem.create({ labels: { "apm.repo": "acme/widgets", "apm.role": "planner", "apm.run": run }, idempotencyKey: run });
+  runs.transition(s.dir, run, "running", { backend: handle, cwd: s.wt }, s.engine.now());
+  const planned = (details) => `${details}\n\n${planText().split("\n\n").slice(1).join("\n\n")}\n${block({ role: "planner", issue: 12, pr: null, status: "planned", next: "dispatch", run })}\n`;
+  s.mem.finish(run, planned("Plan for /Users/jdoe/private/repo, see src/x.mjs."));
+  s.advance(30_000);
+  await tick(s.engine);
+  assert.equal(runs.readRun(s.dir, run).state, "running");
+  assert.ok(!s.mem.sent[0].text.includes("jdoe"));
+  s.mem.finish(run, planned("Plan for src/x.mjs."));
+  s.advance(30_000);
+  await tick(s.engine);
+  assert.equal(runs.readRun(s.dir, run).state, "recorded");
+  const posted = gh.items.get(12).map((i) => i.body).join("\n");
+  assert.match(posted, /<!-- apm:plan -->/);
+  assert.ok(!posted.includes("jdoe"));
 });
 
 test("collect: a report that stays private after the re-asks is no_report with the category only (#806)", async (t) => {
