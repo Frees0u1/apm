@@ -77,7 +77,7 @@ export const decisionSchema = z.object({
     count: z.number().nullable().optional(),
     rule: z.string().nullable().optional(),
   }).nullable().optional(),
-  maintainerOnly: z.boolean(), recommendation: z.object({ option: z.string(), why: z.string(), by: z.string().nullable(), at: z.string() }).nullable(),
+  maintainerOnly: z.boolean(), notifyOverseer: z.boolean().optional(), recommendation: z.object({ option: z.string(), why: z.string(), by: z.string().nullable(), at: z.string() }).nullable(),
 });
 export const askQuestionOptionSchema = z.object({
   label: z.string(),
@@ -232,7 +232,7 @@ export const engineStatusSchema = z.object({
   panel: panelSchema.pick({ health: true, stale: true, overseerMode: true, supervisorMode: true, overseer: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, promotions: true, relays: true, narrative: true, watch: true, models: true }).nullable(),
   pauses: z.array(runtimeEntrySchema),
   overrides: z.array(runtimeEntrySchema),
-  openDecisions: z.number(),
+  openDecisions: z.number(), // only the decisions routed to the supervisor (notifyOverseer is not false)
   counts: z.object({ runs: z.number(), waits: z.number() }),
 });
 export type EngineStatus = z.infer<typeof engineStatusSchema>;
