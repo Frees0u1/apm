@@ -51,7 +51,7 @@ In this order, each step tried once; a step that fails is a leftover named in th
 5. **Agents.** The issue's implementer binding is retired: the agents of its ended runs and its bound session are archived, then the workspace once none of its runs is live, and the binding is removed. `apm-flow merge` without `--paseo` has no agent backend: it leaves the binding (a leftover says so), and the engine host's closed-work sweep archives its agents and workspace and removes it once the issue is closed.
 6. **Event.** One `merged` event `{ repo, pr, issue, title, base, sha, files }` (`title` is the PR's title, `null` on an event written before it was recorded) in the event log and a `merged` signal (key `merged:pr-<pr>`), once per PR and merged commit. `files` comes from `gh pr view --json files` (a PR with more than 100 files lists them from the paginated `pulls/<pr>/files` API).
 
-Anything that should follow a merge (upgrading the machine that runs the kit, a deploy) subscribes to `merged` events; it is not part of the merge. The APM repository's [maintainer checklist](../../.github/apm/post-merge.md) lists the upgrade steps a maintainer runs by hand until such a flow exists. `commands.deploy` is kept for that flow; the engine never runs it.
+Anything that should follow a merge (upgrading the machine that runs the kit, a deploy) subscribes to `merged` events; it is not part of the merge. The APM repository's [maintainer checklists](../../.github/apm/post-merge.md) separate **Hot-Update (Paseo git-checkout plugin)** and **Formal Release Deployment (npm package)** steps a maintainer runs by hand until such a flow exists. `commands.deploy` is kept for that flow; the engine never runs it.
 
 ## 3a. The merge queue record
 
