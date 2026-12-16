@@ -33,7 +33,7 @@ export function bubbleColors(c: Tokens): BubbleColors {
   return { bg: t.card, border: t.border, chipBg: t.strong, chipText: c.foreground, text: c.foreground, muted: t.muted, icon: t.dot };
 }
 
-// Text contrast on its surface, for the tests and for a guard in the card.
+// Text contrast on its surface, for the tests.
 export function textContrast(fg: string, bg: string): number | null {
   const a = parse(fg), b = parse(bg);
   return a && b ? contrast(a, b) : null;

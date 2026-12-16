@@ -39,7 +39,7 @@ function RecommendationBubble({ rec, options }: { rec: Rec; options: readonly { 
           <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: col.chipText }}>{recOptionLabel(options, rec.option)}</Text>
         </View>
       </View>
-      {rec.why ? <Text style={{ fontSize: type.body.fontSize,lineHeight: type.body.lineHeight, color: col.text }}>{rec.why}</Text> : null}
+      {rec.why ? <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: col.text }}>{rec.why}</Text> : null}
     </Animated.View>
   );
 }
