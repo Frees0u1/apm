@@ -119,6 +119,14 @@ export const SCHEMA = obj({
     },
     { scope: "policy" },
   ),
+  balancer: obj(
+    {
+      enabled: bool({ default: false }),
+      loadWeight: num({ default: 10, min: 0 }),
+      unknownHeadroom: num({ default: 50, min: 0, max: 100 }),
+    },
+    { scope: "policy" },
+  ),
   quota: obj(
     {
       enabled: bool({ default: false }),

@@ -10,7 +10,12 @@
 //      its session windows (a fully used weekly window excludes it); unknown usage counts as `unknownHeadroom`.
 //      load is the number of agents the candidate runs now (`load[target]`), divided by its `capacity[target]` (default 1).
 //   3. The highest score wins. A tie goes to the earlier candidate, so the profile's order stays the preference.
+import { roleProviders } from "../providers.mjs";
 import { quotaCheck, quotaSettingsFor, usageFor, isLongWindow } from "./quota.mjs";
+
+// Whether admission balances this role: `balancer.enabled` and more than one provider to choose from. A single-provider
+// profile (claude-only, agy-only, ...) never balances, whatever the flag says.
+export const balancing = (config, role) => Boolean(config.balancer?.enabled) && roleProviders(config, role).length > 1;
 
 export const DEFAULT_BALANCER = { loadWeight: 10, unknownHeadroom: 50 };
 
