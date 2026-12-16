@@ -136,7 +136,7 @@ The supervisor only advises or handles routine decisions, so a small model is en
 
 ## Balancing providers
 
-With a mixed profile (a role lists more than one provider), admission takes the first available provider by default. Set `balancer.enabled: true` to spread the work instead: among the providers that are not paused or over quota, the one with the most headroom (100 minus its highest session-window use) minus `loadWeight` (default `10`) per running agent wins, and ties keep the order of the list. A provider with no usage report counts as `unknownHeadroom` (default `50`). Reviewers first try a provider other than the implementer's (and, on a retry, one not tried yet), balanced among those; only when none of them is available do they balance over all. Every other role follows the balancer. Work already pinned to a provider, and a provider named explicitly, stay where they are. `apm-flow admit` prints the choice as a `balancer:` note.
+With a mixed profile (a role lists more than one provider), admission takes the first available provider by default. Set `balancer.enabled: true` to spread the work instead: among the providers that are not paused or over quota, the one with the most headroom (100 minus its highest session-window use) minus `loadWeight` (default `10`) per running agent wins, and ties keep the order of the list. A provider with no usage report counts as `unknownHeadroom` (default `50`). Reviewers first try a provider other than the implementer's, balanced among those; only when none of them is available do they balance over all. Every other role follows the balancer. Work already pinned to a provider, and a provider named explicitly, stay where they are. `apm-flow admit` prints the choice as a `balancer:` note.
 
 ```yaml
 balancer:

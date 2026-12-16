@@ -373,13 +373,13 @@ test("admit: a reviewer tries a provider apart from the implementer's first, the
   const job = (avoid) => ({ role: "reviewer", issue: 1, pr: 5, avoid });
   const pick = (avoid, extra = {}) => admit(job(avoid), ctxOf({ config: on, usage, now, ...extra }));
   // claude has far more headroom, but the implementer is on claude: codex reviews.
-  const apart = pick(["claude"]);
+  const apart = pick("claude");
   assert.equal(apart.provider, "codex");
   assert.match(apart.notes.join(), /reviewer apart from claude/);
   // codex is unavailable: fall back to the balancer over everything available (claude).
   const st = (t) => (t === "codex" ? { available: false, detail: "92% >= 90%" } : ok());
-  assert.equal(pick(["claude"], { providerStatus: st }).provider, "claude");
+  assert.equal(pick("claude", { providerStatus: st }).provider, "claude");
   // no avoid list: any other role or a plain reviewer just follows the balancer.
-  assert.equal(pick([]).provider, "claude");
-  assert.equal(admit({ role: "verifier", issue: 1, pr: 5, avoid: ["claude"] }, ctxOf({ config: on, usage, now })).provider, "claude");
+  assert.equal(pick(undefined).provider, "claude");
+  assert.equal(admit({ role: "verifier", issue: 1, pr: 5, avoid: "claude" }, ctxOf({ config: on, usage, now })).provider, "claude");
 });
