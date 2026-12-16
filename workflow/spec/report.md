@@ -149,6 +149,8 @@ The engine applies this table to each collected report once. It is generated fro
 | any | missing or invalid block, first time | resend | The engine re-asks the agent for its block (at most twice), naming the outbox file. |
 | any | missing or invalid block, second time | no_report | The run is `no_report`, with the sources checked. An implementer's issue stalls (the same session keeps it, never a new agent); another role is retried within the budget, else its target stalls with a `stalled` decision. |
 
+A valid report that holds private information (a home path, a credential, a machine detail) is re-asked the same way, with the category only and never the matched value; after the second re-ask the run is `no_report`.
+
 A `needs-user` report keeps the issue's current phase label while its `ask` decision card is open; `Blocked` is set only when the maintainer parks the issue ([states.md](states.md#1-issue-states), [engine.md](engine.md#decision-requests)).
 
 Quality doubts are omitted from the table intentionally: the verifier judges and routes its own report. A stall becomes a decision request for the supervisor or maintainer ([engine.md](engine.md#decision-requests)).
