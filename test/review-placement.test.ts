@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { placePrReview, type PrPlacementInput } from "../shared/review-placement.mjs";
 import { inboxSchema, runsFeedSchema } from "../shared/panel.ts";
+import { createApplied } from "../client/applied.ts";
 import { reconcileReviews, reviewBadge, reviewSections } from "../client/format.ts";
 
 const H1 = "bdb9585d00000000000000000000000000000001";
@@ -331,4 +332,47 @@ test("review-fix regressions: wrapped queue.json jobs, missing entry.head, role 
     new Map([["o/r", { inbox: staleInbox, runs: [], queued: [] }]]),
   );
   assert.equal(demoted[0].column, "review");
+});
+
+// Optimistic Approve / own approval: the overlay's Merging column survives a lagging awaiting-approval hold.
+const recon = (prs: unknown[], engines: unknown) => reconcileReviews(prs as never[], engines as never) as unknown as { column: string; reason?: string }[];
+test("an optimistic approval stays in Merging against a lagging hold, but not against real rework", () => {
+  const prBase = { repo: "O/R", number: 91, draft: false, verdict: "pass" as const, manual: false, headSha: H1, checks: "pass" as const, state: "PendingReview" };
+  const inbox = (stage: "awaiting-approval" | "stale-approval") => inboxSchema.parse({
+    repo: "o/r", decisions: [], permissions: [], noVerdict: [], error: null,
+    mergeQueue: { snapshotAt: null, prs: [], merged: [], holds: [{ pr: 91, head: H1, approvedHead: stage === "stale-approval" ? OLD : null, stage, why: "w", needsYou: false }] },
+  });
+  const lag = (stage: "awaiting-approval" | "stale-approval") => new Map([["o/r", { inbox: inbox(stage), runs: [], queued: [] }]]);
+  const toReview = { ...prBase, column: "review" as const };
+  const approvedHead = { kind: "approve" as const, headSha: H1 };
+
+  // AC-1: overlaid approve / own stays in merge for both lagging holds, and carries no stale reason.
+  for (const kind of ["approve", "own"] as const) {
+    for (const stage of ["awaiting-approval", "stale-approval"] as const) {
+      const a = createApplied();
+      a.prAct(toReview as never, { kind, headSha: H1 });
+      const out = recon(a.overlayPrs({ prs: [toReview as never] }).prs as never[], lag(stage));
+      assert.equal(out[0].column, "merge", `${kind}/${stage}`);
+      assert.equal(out[0].reason, undefined);
+    }
+  }
+
+  // AC-2: a refused approval is dropped and the card is back in review.
+  const b = createApplied();
+  const id = b.prAct(toReview as never, approvedHead);
+  b.drop(id);
+  assert.equal(recon(b.overlayPrs({ prs: [toReview as never] }).prs as never[], lag("awaiting-approval"))[0].column, "review");
+
+  // AC-3: red CI or running rework still demotes; a head change drops the overlay.
+  const c = createApplied();
+  c.prAct(toReview as never, approvedHead);
+  const red = { ...toReview, checks: "fail" as const };
+  assert.equal(recon(c.overlayPrs({ prs: [red as never] }).prs as never[], lag("awaiting-approval"))[0].column, "revise");
+  const rework = new Map([["o/r", { inbox: inbox("awaiting-approval"), runs: [{ role: "implementer", state: "running", ref: { pr: 91 } }], queued: [] }]]);
+  assert.equal(recon(c.overlayPrs({ prs: [toReview as never] }).prs as never[], rework as never)[0].column, "revise");
+  const moved = { ...toReview, headSha: H2 };
+  assert.equal((c.overlayPrs({ prs: [moved as never] }).prs[0] as unknown as { column: string }).column, "review");
+
+  // AC-4: a non-optimistic server merge still demotes on stale-approval.
+  assert.equal(reconcileReviews([{ ...prBase, column: "merge" as const }], lag("stale-approval"))[0].column, "review");
 });
