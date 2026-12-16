@@ -29,7 +29,7 @@ function RecommendationBubble({ rec, options }: { rec: Rec; options: readonly { 
   }, [id, progress]);
   const dy = reduced("translate", reduceMotion) ? 0 : 6;
   return (
-    <Animated.View accessible accessibilityLabel={`${recAttribution(rec.by)} ${recOptionLabel(options, rec.option)}: ${rec.why}`}
+    <Animated.View accessible accessibilityLabel={`${recAttribution(rec.by)} ${recOptionLabel(options, rec.option)}${rec.why ? `: ${rec.why}` : ""}`}
       style={{ opacity: progress, transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [dy, 0] }) }],
         marginVertical: space[1], padding: space[3], gap: space[2], borderRadius: radius.panel, borderWidth: 1, borderLeftWidth: 3, borderColor: col.border, backgroundColor: col.bg }}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>

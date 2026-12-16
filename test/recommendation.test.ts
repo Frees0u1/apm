@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { bubbleColors, recAttribution, recKey, recOptionLabel, textContrast } from "../client/recommendation.ts";
 
-const LIGHT = { surface0: "#ffffff", surface1: "#fafafa", surface2: "#f4f4f5", border: "#e4e4e7", foreground: "#1a1a1e", foregroundMuted: "#71717a", accent: "#2563eb",
+const LIGHT = { surface0: "#ffffff", surface1: "#fafafa", surface2: "#f4f4f5", border: "#e4e4e7", foreground: "#1a1a1e", foregroundMuted: "#71717a", accent: "#2563eb", accentForeground: "#ffffff",
   statusSuccess: "#3e704a", statusWarning: "#7b5d39", statusDanger: "#9d433b" };
-const DARK = { surface0: "#181B1A", surface1: "#1E2120", surface2: "#272A29", border: "#252B2A", foreground: "#fafafa", foregroundMuted: "#A1A5A4", accent: "#60a5fa",
+const DARK = { surface0: "#181B1A", surface1: "#1E2120", surface2: "#272A29", border: "#252B2A", foreground: "#fafafa", foregroundMuted: "#A1A5A4", accent: "#60a5fa", accentForeground: "#0b0b0b",
   statusSuccess: "#6cb17b", statusWarning: "#c09664", statusDanger: "#d8847b" };
 
 test("attribution names the supervisor, another role, or nobody", () => {
@@ -39,6 +39,6 @@ test("bubble text reads at 4.5:1 in light and dark", () => {
 
 test("a theme whose tokens do not parse falls back to the host's own colors", () => {
   const b = bubbleColors({ ...LIGHT, surface0: "hsl(0 0% 100%)" });
-  assert.deepEqual([b.bg, b.border, b.icon], [LIGHT.surface2, LIGHT.border, LIGHT.accent]);
+  assert.deepEqual([b.bg, b.border, b.icon, b.chipBg, b.chipText], [LIGHT.surface2, LIGHT.border, LIGHT.accent, LIGHT.accent, LIGHT.accentForeground]);
   assert.equal(textContrast("hsl(0 0% 0%)", "#fff"), null);
 });

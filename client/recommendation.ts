@@ -18,7 +18,7 @@ export function recOptionLabel(options: readonly { id: string; label: string }[]
 // One identity per recommendation, so a refresh of the same one never replays the entrance.
 export const recKey = (r: Rec) => `${r.option}\u0000${r.why}\u0000${r.at}`;
 
-type Tokens = { surface0: string; surface1: string; surface2: string; border: string; foreground: string; foregroundMuted: string; accent: string;
+type Tokens = { surface0: string; surface1: string; surface2: string; border: string; foreground: string; foregroundMuted: string; accent: string; accentForeground: string;
   statusSuccess: string; statusWarning: string; statusDanger: string };
 export type BubbleColors = { bg: string; border: string; chipBg: string; chipText: string; text: string; muted: string; icon: string };
 
@@ -29,7 +29,7 @@ const HUE = { hue: 205, sat: 1 };
 // falls back to the host's own surface2, border and accent.
 export function bubbleColors(c: Tokens): BubbleColors {
   const t = tone(c, HUE);
-  if (!t) return { bg: c.surface2, border: c.border, chipBg: c.accent, chipText: c.surface0, text: c.foreground, muted: c.foregroundMuted, icon: c.accent };
+  if (!t) return { bg: c.surface2, border: c.border, chipBg: c.accent, chipText: c.accentForeground, text: c.foreground, muted: c.foregroundMuted, icon: c.accent };
   return { bg: t.card, border: t.border, chipBg: t.strong, chipText: c.foreground, text: c.foreground, muted: t.muted, icon: t.dot };
 }
 
