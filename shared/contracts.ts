@@ -10,6 +10,7 @@ export * from "./request.ts";
 export * from "./stats.ts";
 export * from "./panel.ts";
 export * from "./cards.ts";
+export * from "./waiting.ts";
 
 // A blocker comment's first line must start with the marker, so a comment merely quoting it does not count.
 export const markerRegex = (pattern: string) => new RegExp(`^(?:${pattern})`, "i");
@@ -369,6 +370,8 @@ export const prSchema = z.object({
   agents: z.array(ledgerAgentSchema).default([]),
   // Maintainer-managed lifecycle: true when the PR or a linked issue carries Manual.
   manual: z.boolean().default(false),
+  // GitHub reports a merge conflict with the base branch.
+  conflicting: z.boolean().default(false),
 });
 export type Pr = z.infer<typeof prSchema>;
 

@@ -36,17 +36,6 @@ export function queuedJobsFor(queued: readonly QueuedJob[] | null | undefined, r
   return (queued ?? []).filter((j) => (ref.pr != null && j.pr === ref.pr) || (ref.issue != null && j.issue === ref.issue));
 }
 
-// One line for a card, `Queued revise · <reasons>`; `detail` (tooltip / accessibility label) names every job in full.
-export function queuedLine(jobs: readonly QueuedJob[]): { text: string; detail: string } | null {
-  if (!jobs.length) return null;
-  const words = jobs.map((j) => {
-    const what = `Queued ${j.phase ?? j.role ?? "job"}`;
-    const why = j.reasons.length ? j.reasons.join("; ") : "waiting for a tick";
-    return { short: `${what} · ${why}`, full: `${what} · ${why}${j.selfClearing ? "; resumes by itself" : ""}` };
-  });
-  return { text: words.length > 1 ? `${words[0].short} (+${words.length - 1} more)` : words[0].short, detail: words.map((w) => w.full).join("\n") };
-}
-
 // A repository uses the kit's workflow when it has all seven kit state labels.
 export const isKitWorkflow = (states: readonly string[]) => KIT_STATES.every((s) => states.includes(s));
 

@@ -290,6 +290,7 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
       issues,
       agents: [],
       manual: isManual,
+      conflicting: sp?.mergeable === "CONFLICTING",
     };
   }));
 }
