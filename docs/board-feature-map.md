@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-81 views, 257 sites.
+81 views, 259 sites.
 
 ## Board
 
@@ -234,6 +234,8 @@ Component `ComposeBody` in `client/Requests.tsx`.
 |---|---|
 | New request form › Repository | control |
 | New request form › Repository choice | control |
+| New request form › Drafting agent | control |
+| New request form › Drafting agent choice | control |
 | New request form › Request text | control |
 | New request form › Add images | control |
 | New request form › Draft request | control |

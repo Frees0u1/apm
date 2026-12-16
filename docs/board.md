@@ -77,6 +77,7 @@ In the review sheet, **Revise** (not shown on your own PRs) submits a GitHub **R
 
 Tap **New request** (`+` on phone, `+ New request` on wide screens, or `/request [words]` in an agent composer), pick a **Repository**, describe what you need, and tap **Draft**. On web and desktop you can attach up to 5 images (PNG, JPEG, WebP, or GIF, 3 MB each) for the drafting agent only (never uploaded to GitHub).
 
+- **Drafting agent:** The sheet never reads the repository profile for this; it lists every provider on the host, ranks them by Paseo usage (90%+ goes last; unknown counts as neutral), and suggests the best one with its configured `light` tier model and low thinking. Tap the row to switch provider for that request (Settings → Requests still pins a provider/model for all requests). If an unpinned provider fails to start, the board tries the next one in the ranking.
 - The drafting agent runs in plan mode in an empty folder using the repository's `.github/ISSUE_TEMPLATE` (or kit defaults) and `intake` settings in `.github/apm.example.yml`. Nothing is filed until you confirm.
 - In **Preview request**, tap **Confirm & file**, enter feedback and tap **Regenerate**, or **Discard**.
 - The toolbar's **Requests** button lists the last day's requests (drafting, ready to review, filing, and failed first; **Submitted** collapsed and paginated 5 per page), with **Open**, **Change**, and **Close** available while the issue stays in its start state.

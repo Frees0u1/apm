@@ -29,6 +29,7 @@ const DONE_MS = 700;
 const imagesKey = (images: readonly RequestImage[]) => images.map((i) => `${i.data.length}:${i.data.slice(0, 64)}:${i.data.slice(-64)}`).join("|");
 type Words = { repo: string; text: string; images?: RequestImage[] };
 export const NO_PROVIDER = "No agent on this host can draft without tools. Choose one under Settings, Requests.";
+type ProviderChoices = { providers: { id: string; label: string; available: boolean; mode: string | null; usedPct: number | null; suggested: boolean }[]; suggestion: { provider: string; model: string; modelLabel: string; thinking: string | null } | null };
 
 type Toast =
   | { kind: "drafting"; repo: string }
@@ -147,7 +148,7 @@ export function RequestsProvider(p: {
     setPreviewId(id);
   };
 
-  const send = async (repo: string, text: string, images: RequestImage[]) => {
+  const send = async (repo: string, text: string, images: RequestImage[], provider?: string) => {
     const prev = unsent.get(repo);
     const key = imagesKey(images);
     const requestId = prev && prev.text === text && prev.images === key ? prev.id : newRequestId();
@@ -160,7 +161,7 @@ export function RequestsProvider(p: {
     setSheet((s) => ({ ...s, open: false }));
     setToast({ kind: "drafting", repo });
     try {
-      await submit({ repo, text, requestId, ...(images.length ? { images } : {}) });
+      await submit({ repo, text, requestId, ...(images.length ? { images } : {}), ...(provider ? { provider } : {}) });
       unsent.delete(repo);
     } catch (e) {
       // An open form owns the draft and would overwrite them; then the toast's Edit brings the words back.
@@ -284,7 +285,7 @@ export function RequestsProvider(p: {
           onEdit={(w) => { setToast(null); compose(w.repo, w.text, w.images); }} onOpenList={() => { setToast(null); openList(); }} />
       ) : null}
       <ComposeSheet open={sheet.open} repo={sheet.repo} opened={sheet.opened} repos={p.repos} compact={compact} toast={toastApi}
-        blocked={noProvider} signedIn={p.signedIn} loading={providers.isLoading}
+        blocked={noProvider} signedIn={p.signedIn} loading={providers.isLoading} providers={providers.data}
         onRepo={(repo) => setSheet((s) => ({ ...s, repo }))} onClose={() => setSheet((s) => ({ ...s, open: false }))} onSend={send} />
       <PreviewSheet open={!!previewRow} row={previewRow} busy={busy} done={!!previewRow && previewRow.id === doneId} signedIn={p.signedIn} toast={toastApi}
         onClose={() => setPreviewId(null)} onConfirm={doConfirm} onRevise={doRevise} onDiscard={doDiscard} />
@@ -299,9 +300,11 @@ export function RequestsProvider(p: {
 
 function ComposeSheet(p: {
   open: boolean; repo: string | null; opened: number; repos: string[]; compact: boolean; toast: ToastApi; blocked: string | null;
-  signedIn: boolean; loading: boolean; onRepo(repo: string): void; onClose(): void; onSend(repo: string, text: string, images: RequestImage[]): void;
+  signedIn: boolean; loading: boolean; providers?: ProviderChoices; onRepo(repo: string): void; onClose(): void; onSend(repo: string, text: string, images: RequestImage[], provider?: string): void;
 }) {
   const [text, setText] = useState("");
+  // The drafting provider the user switched to for this request; null = the suggestion.
+  const [chosen, setChosen] = useState<string | null>(null);
   const [images, setImages] = useState<RequestImage[]>([]);
   const [picking, setPicking] = useState(false);
   // The field is uncontrolled (see Multiline in Screen.tsx): a controlled `value` inside the sheet arrives a render
@@ -313,6 +316,7 @@ function ComposeSheet(p: {
     setText(draft.text);
     setImages(draft.images);
     setPicking(false);
+    setChosen(null);
   }
   const edit = (v: string) => {
     setText(v);
@@ -336,10 +340,10 @@ function ComposeSheet(p: {
   // Only a configured repository counts as selected: one no longer configured (Edit, or settings changed while open) shows as none.
   const repo = p.repo && p.repos.includes(p.repo) ? p.repo : null;
   const canSend = canSendRequest(repo, p.repos, text) && !p.blocked && p.signedIn;
-  const send = () => { if (canSend && repo) p.onSend(repo, text.trim(), images); };
+  const send = () => { if (canSend && repo) p.onSend(repo, text.trim(), images, chosen ?? undefined); };
   return (
     <Sheet title="New request" open={p.open} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: space[4], gap: space[3] }}>
-      <ComposeBody {...p} repo={repo} fieldKey={field.key} initial={field.initial} picking={picking} canSend={canSend} images={images}
+      <ComposeBody {...p} repo={repo} fieldKey={field.key} initial={field.initial} picking={picking} canSend={canSend} images={images} chosen={chosen} onChosen={setChosen}
         onText={edit} onPicking={setPicking} onSendNow={send} onFiles={(f) => void addFiles(f)} onRemoveImage={(i) => changeImages(images.filter((_, j) => j !== i))} />
     </Sheet>
   );
@@ -347,13 +351,17 @@ function ComposeSheet(p: {
 
 function ComposeBody(p: {
   repo: string | null; repos: string[]; toast: ToastApi; blocked: string | null; signedIn: boolean; loading: boolean;
-  fieldKey: number; initial: string; picking: boolean; canSend: boolean; images: RequestImage[];
+  fieldKey: number; initial: string; picking: boolean; canSend: boolean; images: RequestImage[]; providers?: ProviderChoices; chosen: string | null; onChosen(id: string | null): void;
   onRepo(repo: string): void; onText(v: string): void; onPicking(v: boolean): void; onSendNow(): void;
   onFiles(files: ArrayLike<{ name: string; type: string; size: number }>): void; onRemoveImage(index: number): void;
 }) {
   const { c, compact } = useUi();
   const [focused, setFocused] = useState(false);
   const input = useRef<NativeTextInput>(null);
+  const [switching, setSwitching] = useState(false);
+  const usable = (p.providers?.providers ?? []).filter((o) => o.available && o.mode);
+  const suggestion = p.providers?.suggestion ?? null;
+  const shown = (p.chosen && usable.find((o) => o.id === p.chosen)) || usable.find((o) => o.id === suggestion?.provider) || null;
   return (
     <View style={{ gap: 12 }}>
       {/* Always shown, even with one configured repository: the user picks where the issue goes (6.3). */}
@@ -376,6 +384,32 @@ function ComposeBody(p: {
         ) : null}
       </View>
       {!p.signedIn ? <GhBanner toast={p.toast} /> : p.blocked ? <Banner text={p.blocked} /> : null}
+      {/* The drafting agent: suggested from every provider of the host (never the profile), light model and low thinking; the user can switch. */}
+      {shown ? (
+        <View style={{ gap: 6 }}>
+          <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted }}>Drafting agent</Text>
+          <Press accessibilityRole="button" aria-expanded={switching} onPress={() => setSwitching(!switching)}
+            accessibilityLabel={`Drafting agent: ${shown.label}. Change`}
+            style={(s) => ({
+              flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 44 : 36, paddingHorizontal: 12, borderRadius: radius.card,
+              borderWidth: 1, borderColor: switching ? c.foregroundMuted : c.border, backgroundColor: s.hovered || s.pressed ? c.surface2 : c.surface0,
+            })}>
+            <Text numberOfLines={1} style={{ flex: 1, fontSize: compact ? 16 : 14, color: c.foreground }}>
+              {shown.label}{shown.id === suggestion?.provider ? ` · ${suggestion.modelLabel}${suggestion.thinking ? ` · ${suggestion.thinking} thinking` : ""}` : " · light model, low thinking"}{p.chosen ? "" : " (suggested)"}
+            </Text>
+            <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
+          </Press>
+          {switching ? (
+            <View>
+              {usable.map((o) => (
+                <PickRow key={o.id} label={o.label} current={o.id === shown.id}
+                  detail={<Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{o.usedPct === null ? "usage unknown" : `${Math.round(o.usedPct)}% used`}{o.suggested ? " · suggested" : ""}</Text>}
+                  onPress={() => { p.onChosen(o.suggested ? null : o.id); setSwitching(false); }} />
+              ))}
+            </View>
+          ) : null}
+        </View>
+      ) : null}
       <ImageTarget onFiles={p.onFiles}>
       <View style={{ borderRadius: radius.panel, borderWidth: 1, borderColor: focused ? c.foregroundMuted : c.border, backgroundColor: c.surface0, padding: 12, gap: 8 }}>
         {/* On a phone the keyboard waits until a repository is chosen, so it does not cover the list. */}

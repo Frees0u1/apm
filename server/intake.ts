@@ -8,6 +8,7 @@ import {
   patchLabels, REQUEST_TTL_MS, stripMarkers, SUGGESTED_GROUPS, answerJsonSchema,
   type Answer, type IssueCard, type RequestImage, type RequestRow, type Settings, type Workflow,
 } from "../shared/contracts.ts";
+import { lightChoice, rankProviders, usedPercents, type LightSpec } from "./drafting-agent.ts";
 import type { RepoFormats } from "./formats.ts";
 
 type Api = Pick<PaseoApi, "agents" | "providers">;
@@ -32,6 +33,7 @@ export type IntakeDeps = {
   loadImages(id: string): Promise<RequestImage[]>;
   // Removes them once the issue is filed: later changes go to the same agent, which already holds them.
   dropImages(id: string): Promise<void>;
+  lightModels?(): Promise<Map<string, LightSpec>>;
   // The owner/name of a checkout's origin remote, for /request typed in an agent's composer; null when none.
   remoteOf(cwd: string): Promise<string | null>;
   now(): number;
@@ -41,6 +43,8 @@ export type IntakeDeps = {
 // What the board keeps on the agent ("apm.request" in its metadata); the only state that survives a restart.
 export type RequestMeta = {
   id: string; repo: string; text: string; startedAt: string; attempt: number;
+  // The drafting provider the user picked in the sheet for this request; empty = the suggestion.
+  provider?: string;
   turnStartedAt?: string; drafting?: boolean; filing?: boolean;
   failed?: string; fileError?: string; reviseError?: string;
   draft?: Answer; draftState?: string; draftTurnId?: string | null;
@@ -164,15 +168,22 @@ export function createIntake(deps: IntakeDeps) {
     }
   }
 
+  // Every provider the host lists, not the profile's: the drafting agent is not a role. Usable ones come first, ranked by
+  // headroom (unknown = 50, ties keep the host's order); a provider at 90% or more goes last as a fallback.
   async function providers(api: Api, chosen?: string) {
     const available = (await api.providers.listAvailable()).providers ?? [];
-    const options = await Promise.all(available.map(async (p) => ({
+    const [modes, used] = await Promise.all([
+      Promise.all(available.map((p) => (p.available ? modeOf(api, p.provider) : Promise.resolve(null)))),
+      usedPercents(api.providers),
+    ]);
+    const options = available.map((p, i) => ({
       id: p.provider, label: p.provider.charAt(0).toUpperCase() + p.provider.slice(1), available: p.available,
-      mode: p.available ? await modeOf(api, p.provider) : null,
-    })));
-    const usable = (id: string) => options.some((o) => o.id === id && o.available && o.mode);
-    const current = chosen && usable(chosen) ? chosen : options.find((o) => o.available && o.mode)?.id ?? null;
-    return { options, current };
+      mode: modes[i], usedPct: used.get(p.provider) ?? null,
+    }));
+    const usable = options.filter((o) => o.available && o.mode);
+    const ranked = rankProviders(usable);
+    const current = chosen && ranked.includes(chosen) ? chosen : ranked[0] ?? null;
+    return { options: options.map((o) => ({ ...o, suggested: o.id === ranked[0] })), current, ranked };
   }
 
   async function models(api: Api, provider: string) {
@@ -187,27 +198,41 @@ export function createIntake(deps: IntakeDeps) {
 
   async function start(api: Api, meta: RequestMeta): Promise<PaseoAgentHandle> {
     const settings = await deps.settings();
-    const { options, current } = await providers(api, settings.requests.provider || undefined);
-    const mode = options.find((o) => o.id === current)?.mode;
-    if (!current || !mode) throw new Error("No agent on this host can draft without tools. Choose one under Settings, Requests.");
-    // The SDK takes one "provider/model" string, so a model is always named: the chosen one, else the default.
-    const listed = await models(api, current);
-    const model = (settings.requests.provider === current && settings.requests.model) || listed.find((m) => m.isDefault)?.id || listed[0]?.id;
-    if (!model) throw new Error(`${current} lists no models on this host`);
+    const pinned = meta.provider || settings.requests.provider || undefined;
+    const { options, current, ranked } = await providers(api, pinned);
+    if (!current) throw new Error("No agent on this host can draft without tools. Choose one in the New request sheet or under Settings, Requests.");
+    // A provider the user chose is tried alone; otherwise every usable one in ranked order, so one out of quota does not stop the draft.
+    const tries = pinned && current === pinned ? [current] : ranked;
     const [workflow, formats] = await Promise.all([deps.workflow(meta.repo), deps.formats(meta.repo)]);
     const allowed = workflow.labels.filter((l) => SUGGESTED_GROUPS.includes(l.group));
     const images = await deps.loadImages(meta.id);
     const prompt = draftPrompt({ repo: meta.repo, text: meta.text, formats: formats.formats, labels: workflow.labels, intake: workflow.intake, images: images.length });
     const cwd = await deps.scratch();
-    const handle = await api.agents.create({
-      idempotencyKey: `${meta.id}:${meta.attempt}`,
-      config: { provider: `${current}/${model}`, modeId: mode },
-      cwd, prompt, background: true, ...(images.length ? { images } : {}),
-      outputSchema: answerJsonSchema(formats.formats.map((f) => f.name), allowed.map((l) => l.name)),
-      title: `Request: ${firstLineOf(meta.text, 60)}`,
-      labels: { [META_KEY]: meta.repo },
-      metadata: { [META_KEY]: JSON.parse(JSON.stringify(meta)) },
-    });
+    let handle: PaseoAgentHandle | null = null;
+    let lastError: unknown = null;
+    const lights = (await deps.lightModels?.()) ?? new Map<string, LightSpec>();
+    for (const target of tries) {
+      const mode = options.find((o) => o.id === target)?.mode;
+      const listed = await models(api, target);
+      const light = lightChoice(listed, lights.get(target));
+      // The SDK takes one "provider/model" string, so a model is always named: a model pinned in Settings, else the light one.
+      const model = (settings.requests.provider === target && settings.requests.model) || light.model?.id;
+      if (!mode || !model) { lastError = new Error(`${target} lists no models on this host`); continue; }
+      const thinking = model === light.model?.id ? light.thinking : null;
+      try {
+        handle = await api.agents.create({
+          idempotencyKey: `${meta.id}:${meta.attempt}`,
+          config: { provider: `${target}/${model}`, modeId: mode, ...(thinking ? { thinkingOptionId: thinking } : {}) },
+          cwd, prompt, background: true, ...(images.length ? { images } : {}),
+          outputSchema: answerJsonSchema(formats.formats.map((f) => f.name), allowed.map((l) => l.name)),
+          title: `Request: ${firstLineOf(meta.text, 60)}`,
+          labels: { [META_KEY]: meta.repo },
+          metadata: { [META_KEY]: JSON.parse(JSON.stringify(meta)) },
+        });
+        break;
+      } catch (e) { lastError = e; }
+    }
+    if (!handle) throw lastError instanceof Error ? lastError : new Error("No agent on this host could start the draft");
     setRow(meta, handle.id);
     return handle;
   }
@@ -704,12 +729,12 @@ export function createIntake(deps: IntakeDeps) {
     reconcile,
 
     // Returns once the agent is started; waiting and filing go on in the background.
-    async submit(api: Api, input: { repo?: string; cwd?: string; text: string; requestId: string; images?: RequestImage[] }): Promise<{ repo: string }> {
+    async submit(api: Api, input: { repo?: string; cwd?: string; text: string; requestId: string; images?: RequestImage[]; provider?: string }): Promise<{ repo: string }> {
       touch(api);
       const repo = await repoOf(input);
       const known = rows.get(input.requestId);
       if (known) return { repo: known.repo };
-      const meta: RequestMeta = { id: input.requestId, repo, text: input.text.trim(), startedAt: iso(), attempt: 1 };
+      const meta: RequestMeta = { id: input.requestId, repo, text: input.text.trim(), startedAt: iso(), attempt: 1, ...(input.provider ? { provider: input.provider } : {}) };
       let started!: () => void;
       let refused!: (e: unknown) => void;
       const ready = new Promise<void>((res, rej) => { started = res; refused = rej; });
@@ -836,7 +861,7 @@ export function createIntake(deps: IntakeDeps) {
         const meta = got?.meta ?? null;
         if (row.retry === "github" && got && meta?.draft) return guarded(got.h, meta, () => file(got.h, meta, meta.draft!, meta.draftTurnId ?? null))();
         if (got && !got.h.archivedAt) await got.h.archive().catch(() => {});
-        const next: RequestMeta = { id, repo: row.repo, text: row.text, startedAt: iso(), attempt: (meta?.attempt ?? 1) + 1 };
+        const next: RequestMeta = { id, repo: row.repo, text: row.text, startedAt: iso(), attempt: (meta?.attempt ?? 1) + 1, ...(meta?.provider ? { provider: meta.provider } : {}) };
         let h: PaseoAgentHandle;
         try {
           h = await start(api, next);
@@ -931,9 +956,13 @@ export function createIntake(deps: IntakeDeps) {
     providers: async (api: Api, provider?: string) => {
       touch(api);
       const settings = await deps.settings();
-      const { options, current } = await providers(api, provider ?? (settings.requests.provider || undefined));
+      const { options, current, ranked } = await providers(api, provider ?? (settings.requests.provider || undefined));
       const shown = provider ?? current;
-      return { providers: options, current, models: shown ? (await models(api, shown)).map((m) => ({ id: m.id, label: m.label })) : [] };
+      const listed = shown ? await models(api, shown) : [];
+      const lights = (await deps.lightModels?.()) ?? new Map<string, LightSpec>();
+      const top = ranked[0] ? lightChoice(await models(api, ranked[0]), lights.get(ranked[0])) : null;
+      const suggestion = ranked[0] && top?.model ? { provider: ranked[0], model: top.model.id, modelLabel: top.model.label, thinking: top.thinking } : null;
+      return { providers: options, current, suggestion, models: listed.map((m) => ({ id: m.id, label: m.label })) };
     },
 
     subscribe(api: Api, push: (rows: RequestRow[]) => void, signal: AbortSignal) {
