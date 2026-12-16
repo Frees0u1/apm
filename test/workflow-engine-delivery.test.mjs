@@ -805,15 +805,16 @@ test("publisher: a split parent goes Blocked (task breakdown) once its children 
   ];
   const plan = { ...PLAN, size: "L", children };
   const run = (id) => ({ run: id, role: "planner", ref: { issue: 325, pr: null }, result: { v: 1, role: "planner", issue: 325, pr: null, status: "planned", next: "dispatch", summary: "s", needs: null }, delivery: { text: planText(plan) } });
-  for (const failAt of [null, 2]) {
-    const parent = { state: "open", labels: names(["PendingPick", "Size:L"]), body: "Adopt it." };
+  for (const failAt of [null, 2, "paused"]) {
+    let fail = failAt;
+    const parent = { state: "open", labels: names([failAt === "paused" ? "Blocked" : "PendingPick", "Size:L"]), body: "Adopt it." };
     const gh = fakeGh();
     const moved = [];
     const posted = [];
     let next = 400;
     gh.json = (...a) => {
       if (a[0] === "api" && a[1] === "-X" && a[2] === "POST" && a[3] === "repos/{owner}/{repo}/issues") {
-        if (++next - 400 === failAt) throw new Error("boom");
+        if (++next - 400 === fail) throw new Error("boom");
         return { number: next, id: 9000 + next };
       }
       return a[0] === "api" && /issues\/325$/.test(a[1]) ? parent : null;
@@ -826,19 +827,27 @@ test("publisher: a split parent goes Blocked (task breakdown) once its children 
     const items = [];
     gh.issueItems = () => items;
     gh.comment = (n, body) => { posted.push(body); items.push({ body }); return ""; };
-    const pub = makePublisher({ config, gh });
-    const out = await pub(run(`s-${failAt}`));
-    const blockers = posted.filter((b) => b.includes("apm:engine-blocked"));
-    if (failAt) {
-      assert.ok(out.stateError, "the failure is reported");
+    const store = { runtime: () => (failAt === "paused" ? [{ kind: "hold", paused: true, issue: 325 }] : []) };
+    const pub = makePublisher({ config, gh, store });
+    const blockers = () => posted.filter((b) => b.includes("apm:engine-blocked"));
+    if (typeof failAt === "number") {
+      await assert.rejects(pub(run("s-fail")), /boom/, "the failure leaves publish, so the step retries it");
       assert.deepEqual(moved, [], "the parent keeps its state");
-      assert.equal(blockers.length, 0);
+      assert.equal(blockers().length, 0);
+      fail = null;
+      const out = await pub(run("s-retry"));
+      assert.equal(out.children.length, 1, "the retry files only the child left");
+      assert.deepEqual(moved, [[325, "Blocked"]]);
+    } else if (failAt === "paused") {
+      await pub(run("s-paused"));
+      assert.equal(blockers().length, 1, "a paused parent gets the breakdown comment too");
     } else {
+      const out = await pub(run("s-ok"));
       assert.deepEqual(moved, [[325, "Blocked"]]);
       assert.equal(out.state, "Blocked");
-      assert.equal(blockers.length, 1);
-      assert.match(blockers[0], /task breakdown/);
-      assert.match(blockers[0], /<!-- apm:blocked -->/);
+      assert.equal(blockers().length, 1);
+      assert.match(blockers()[0], /task breakdown/);
+      assert.match(blockers()[0], /<!-- apm:blocked -->/);
       // Published again: no second comment.
       await pub(run("s-again"));
       assert.equal(posted.filter((b) => b.includes("apm:engine-blocked")).length, 1);

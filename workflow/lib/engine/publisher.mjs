@@ -182,6 +182,7 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
         out.comment = posted ? "already posted" : "posted";
         const issue = run.ref?.issue ?? report.issue;
         if (planned && issue) {
+          let splitting = false;
           try {
             const i = g.json("api", `repos/{owner}/{repo}/issues/${issue}`);
             const label = sizeLabel(planned.plan.size, sizesOf(config));
@@ -198,16 +199,19 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
               out.state = "PendingPick";
             }
             if (split) {
+              splitting = true;
               const paused = pausedWork(store).some((p) => p.issue === issue);
               const state = APPROVED.find((s) => labelsOf(i).includes(s)) ?? (wasBlocked && !paused ? "PendingPick" : "Triage");
               out.children = fileChildren(g, config, i, issue, planned.plan.children, state);
               // The parent now only tracks its children: Blocked (task breakdown), so nothing starts it again.
-              if (!paused && (out.children.length || Object.keys(filedChildren(i.body)).length)) {
+              if (out.children.length || Object.keys(filedChildren(i.body)).length) {
                 blockBreakdown(g, issue);
                 out.state = "Blocked";
               }
             }
           } catch (e) {
+            // A failed split must be published again (the step retries; every part is idempotent): it leaves publish.
+            if (splitting) throw e;
             out.stateError = String(e?.stderr || e?.message || e).trim().split("\n")[0];
           }
         }
