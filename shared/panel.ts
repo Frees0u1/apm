@@ -465,6 +465,9 @@ export function queueRowLine(q: Pick<MergeQueue, "prs"> | null | undefined, pr: 
 }
 export const refText = (r: z.infer<typeof ref> | undefined, role?: string) =>
   r?.pr && role !== "implementer" ? `PR #${r.pr}` : r?.issue ? `#${r.issue}` : r?.pr ? `PR #${r.pr}` : role ?? "";
+// "<ref> <role>", or the role alone when the run has no issue or PR (refText would repeat it).
+export const runLabel = (r: z.infer<typeof ref> | undefined, role: string, sep = " ") => (r?.pr || r?.issue ? `${role}${sep}${refText(r, role)}` : role);
+export const actorText = (r: z.infer<typeof ref> | undefined, role: string, sep = " ") => (r?.pr || r?.issue ? `${refText(r, role)}${sep}${role}` : role);
 
 /* ---------- Runs ---------- */
 
@@ -511,7 +514,7 @@ export type ConfigRow = { key: string; value: unknown; source: Source; editable:
 
 const GROUP_OF: [RegExp, ConfigGroup][] = [
   [/^dispatch\.(provider|providers)$|^providers\./, "Providers and policy"],
-  [/^dispatch\.roles\.|^overseer\./, "Roles and models"],
+  [/^dispatch\.roles\.|^supervisor\./, "Roles and models"],
   [/^dispatch\.(capacity|maxImplementers|backlog)/, "Capacity"],
   [/^quota\./, "Quota"],
   [/^review\./, "Review"],

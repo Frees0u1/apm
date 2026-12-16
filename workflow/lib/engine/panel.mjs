@@ -130,7 +130,7 @@ export function pendingPermissions(runs, lock, bindings = []) {
   const seenAgentReq = new Set(permissions.filter((p) => p.agentId).map((p) => `${p.agentId}:${p.request}`));
   const seenRunReq = new Set(permissions.map((p) => `${p.run}:${p.request}`));
   const overseerAsks = Object.entries(lock?.permissions?.asks || {}).filter(([id]) => lock.permissions.seen?.[id] === "pending");
-  for (const [request, ask] of overseerAsks) permissions.push({ run: "overseer", request, role: "overseer", provider: lock.agent?.provider ?? null, model: null, ref: null, agentId: lock.permissions.agentId ?? null, ...ask });
+  for (const [request, ask] of overseerAsks) permissions.push({ run: "supervisor", request, role: "supervisor", provider: lock.agent?.provider ?? null, model: null, ref: null, agentId: lock.permissions.agentId ?? null, ...ask });
   for (const b of bindings || []) {
     if (!b?.agent?.agentId) continue;
     const run = bindingRunId(b);

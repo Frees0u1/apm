@@ -187,6 +187,11 @@ test("server: the run registry supplies the agents; agentsOf combines PR and lin
       ["v1", "verifier", "running", "claude"],
       ["v9", "verifier", "idle", null],
     ]);
+    // The supervisor session file wins; a state not yet migrated still reads overseer.json.
+    fs.writeFileSync(path.join(dir, "supervisor-session.json"), JSON.stringify({ id: "o", agent: { kind: "paseo", agentId: "sup" } }));
+    assert.equal(repoAgents("acme/widgets", base).overseer, "sup");
+    fs.rmSync(path.join(dir, "supervisor-session.json"));
+    assert.equal(repoAgents("acme/widgets", base).overseer, "eng-ov");
     assert.deepEqual(repoAgents("acme/none", base), { ledger: [], overseer: null });
     assert.equal(overseerAgent({ seen: "2026-12-04T12:00:00Z", paseoAgentId: "ov" }), null);
     assert.equal(overseerAgent(null), null);

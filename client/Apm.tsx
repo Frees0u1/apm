@@ -8,7 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Animated, Pressable, Text, View } from "react-native";
 import {
   ago, apmView, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, needsAttention,
-  MERGE_STAGE, queueOrder, mergeMeta, mergeStepText, mergeTitle, shortSha, overseerStart, panelSupervisorMode, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, supervisorMode, whoami,
+  MERGE_STAGE, queueOrder, mergeMeta, mergeStepText, mergeTitle, shortSha, overseerStart, panelSupervisorMode, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, supervisorMode, whoami, runLabel,
   eventText, type RunDetail,
   runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type ProviderBlock, type QueuedJob, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
@@ -477,7 +477,7 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
                 {liveRuns.map((r, i) => (
                   <Row key={r.run} first={i === 0}>
                     <Text style={{ fontSize: 13, fontWeight: "600", color: c.foreground }}>
-                      {r.role} {refText(r.ref, r.role)}
+                      {runLabel(r.ref, r.role)}
                     </Text>
                     <Meta text={[r.run, r.provider, r.state].filter(Boolean).join(" · ")} />
                   </Row>
@@ -522,12 +522,12 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
                     const keep = !dropped[r.run];
                     return (
                       <Row key={r.run} first={i === 0} role="checkbox" checked={keep}
-                        label={`${r.role} ${refText({ issue: r.issue, pr: r.pr }, r.role)} (${keep ? "will continue" : "dropped"})`}
+                        label={`${runLabel({ issue: r.issue, pr: r.pr }, r.role)} (${keep ? "will continue" : "dropped"})`}
                         onPress={() => setDropped((cur) => ({ ...cur, [r.run]: !cur[r.run] }))}>
                         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                           <Icon name={keep ? "CheckSquare" : "Square"} size={16} color={keep ? c.foreground : c.foregroundMuted} />
                           <Text style={{ fontSize: 13, fontWeight: "600", color: keep ? c.foreground : c.foregroundMuted }}>
-                            {r.role}{r.phase ? ` (${r.phase})` : ""} · {refText({ issue: r.issue, pr: r.pr }, r.role)}
+                            {r.role}{r.phase ? ` (${r.phase})` : ""}{r.issue || r.pr ? ` · ${refText({ issue: r.issue, pr: r.pr }, r.role)}` : ""}
                           </Text>
                         </View>
                         <Meta text={[r.run, r.provider, keep ? "will continue" : "dropped"].filter(Boolean).join(" · ")} />
@@ -628,7 +628,7 @@ function RunAvatar({ r }: { r: RunRow }) {
   );
 }
 
-const runTitle = (r: RunRow) => `${r.role} · ${refText(r.ref, r.role)}`;
+const runTitle = (r: RunRow) => runLabel(r.ref, r.role, " · ");
 const runSub = (r: RunRow) => r.note ?? r.result?.summary ?? (r.delivery?.lastError ? `no report: ${r.delivery.lastError}` : "");
 const runAge = (r: RunRow, now: number) => ago(r.times.started ?? r.times.admitted ?? null, now).replace(" ago", "");
 
@@ -814,7 +814,7 @@ function Providers({ data, repo, a }: { data: EngineStatus | null; repo: string;
               ? [x.status.pausePercent != null ? `Pause threshold ${x.status.pausePercent}%` : x.status.detail, x.status.resetsAt ? `resumes ${clock(x.status.resetsAt, now)}` : null].filter(Boolean).join(" · ")
               : "";
             const meta = [
-              x.running.length ? `${plural(x.running.length, "run")} on it${!x.allowed ? ` (${x.running.map((r) => `${r.role} · ${refText(r.ref, r.role)}`).join(", ")})` : ""}` : "no run on it",
+              x.running.length ? `${plural(x.running.length, "run")} on it${!x.allowed ? ` (${x.running.map((r) => runLabel(r.ref, r.role, " · ")).join(", ")})` : ""}` : "no run on it",
               x.pause?.until ? untilText(x.pause.until, now) : null,
               x.quota?.error ? `quota: ${x.quota.error}` : null,
               detail || null,
