@@ -104,6 +104,7 @@ const out = {
     prs: [
       pr(51, "Board: keep the card moved after Approve", "review", { agents: [{ id: "a1", role: "implementer", status: "idle", since: at, provider: "claude" }, { id: "a2", role: "reviewer", status: "running", since: at, provider: "claude" }, { id: "a3", role: "verifier", status: "idle", since: at, provider: "claude" }] }), pr(52, "Design: Reviews board layout", "review", { draft: true, verdict: "none", state: "PendingDesign" }),
       pr(53, "Engine: coalesce webhook refreshes", "revise", { verdict: "fail", checks: "fail" }), pr(54, "Client: settings sheet", "working", { state: "Working", verdict: "none", checks: "pending" }),
+      pr(55, "Docs: refresh the install guide", "revise", { state: "Working", verdict: "none", conflicting: true }),
       pr(63, "Broker: retry a refused merge", "merge"), pr(61, "Broker: allow arithmetic expansion", "merge"), pr(62, "Docs: describe the merge queue", "merge"),
       pr(66, "Tests: cover queued verification", "review", { verdict: "none" }),
       pr(67, "Docs: clarify reviewer access", "review", { author: "maintainer", mine: true }),
