@@ -128,7 +128,7 @@ See [workflow/spec/context-experiment.md](../workflow/spec/context-experiment.md
 - Rerunning the original CI run keeps the same tag and resumes any draft.
 - Local packing with `node scripts/pack-main.mjs` uses commit count when no CI run number is present (`<base>-<count>.<short hash>`, such as `0.7.1-31.68ec121`).
 
-**Formal releases**: See [CONTRIBUTING.md](../CONTRIBUTING.md#release) for version selection, owner approval (`/release-minor X.Y.0`), `CHANGELOG.md` updates, and the Release workflow. A major bump requires updating [workflow/spec/merge.md#5-formal-releases](../workflow/spec/merge.md#5-formal-releases). Never tag by hand.
+**Formal releases**: See [CONTRIBUTING.md](../CONTRIBUTING.md#release) for version selection, owner approval (`/release-minor X.Y.0`), `CHANGELOG.md` updates, and the Release workflow. A major bump requires updating [workflow/spec/merge.md#5-formal-releases](../workflow/spec/merge.md#5-formal-releases). Never tag by hand. After the Release workflow tags the release, follow the [Formal Release Deployment checklist](../.github/apm/post-merge.md#2-formal-release-deployment-npm-package).
 
 **Documentation**: Update the relevant `docs/` and `workflow/spec/` pages in any PR that changes user-visible behavior. Update `CHANGELOG.md` and review both READMEs only for an explicitly requested formal release (see [AGENTS.md](../AGENTS.md)).
 
