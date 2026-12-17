@@ -13,7 +13,7 @@ import {
 import { canAttach, ImageTarget, pickImages, readImages, Thumbnails } from "./images";
 import { useNow } from "./useNow";
 import { lift, optical, radius, space, type } from "./tokens";
-import { Banner, Btn, GhBanner, IconButton, INPUT_FONT_COMPACT, InlineError, msg, open, PickRow, Sheet, TABULAR, useUi, type C, Press } from "./kit";
+import { Banner, Btn, GhBanner, IconButton, INPUT_FONT_COMPACT, InlineError, msg, open, PickRow, Sheet, Spinner, TABULAR, useUi, type C, Press } from "./kit";
 import { useEnter } from "./motion";
 import { cachedTone, stateFamily } from "./tint";
 
@@ -443,7 +443,7 @@ function ComposeBody(p: {
               height: compact ? 44 : 36, minWidth: compact ? 44 : 36, paddingHorizontal: space[3] + optical, borderRadius: compact ? radius.pill : radius.card, backgroundColor: c.accent,
               flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space[1] + optical,
             }}>
-            {p.loading ? <ActivityIndicator size="small" color={c.accentForeground} /> : <Icon name="ArrowUp" size={14} color={c.accentForeground} />}
+            {p.loading ? <Spinner color={c.accentForeground} /> : <Icon name="ArrowUp" size={14} color={c.accentForeground} />}
             <Text style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.accentForeground }}>Draft</Text>
           </Press>
         </View>
@@ -665,7 +665,7 @@ export function RequestsIndicator() {
 }}>
       {failed ? <Icon name="AlertCircle" size={14} color={c.statusDanger} />
         : preview ? <Icon name="FileText" size={14} color={c.accent} />
-        : filing || drafting ? <ActivityIndicator size="small" color={c.foregroundMuted} />
+        : filing || drafting ? <Spinner color={c.foregroundMuted} />
         : <Icon name="Inbox" size={14} color={c.foregroundMuted} />}
       <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: failed ? c.statusDanger : preview ? c.accent : c.foreground, fontVariant: TABULAR }}>{words}</Text>
     </Press>

@@ -226,6 +226,10 @@ const apmEvents = {
     pauses: [], overrides: [], openDecisions: 0, counts: { runs: 1, waits: inboxItems(inbox).length },
   }),
   "apm.inbox": inbox,
+  // The sidebar's states: loading sends nothing, quiet has only zeros, error has a failed engine.
+  "apm.sidebar": scenario === "loading" ? undefined : scenario === "quiet"
+    ? { repos: 1, engine: { running: 1, stopped: 0, error: 0 }, supervisor: { idle: 1, copilot: 0, autopilot: 0, offline: 0 }, decisions: 0, toApprove: 0, running: 0, todayOpened: 0, todayMerged: 0, errors: [] }
+    : { repos: 2, engine: scenario === "error" ? { running: 1, stopped: 0, error: 1 } : { running: 2, stopped: 0, error: 0 }, supervisor: scenario === "error" ? { idle: 0, copilot: 0, autopilot: 1, offline: 1 } : { idle: 0, copilot: 0, autopilot: 2, offline: 0 }, decisions: 2, toApprove: 3, running: 4, todayOpened: 12, todayMerged: 23, errors: [] },
   "apm.runs": runsFeedSchema.parse({
     repo: REPO, error: null, runsMore: 12, runsCursor: "r3",
     queued: [
@@ -273,3 +277,26 @@ export const fixtureFor = (method: string): unknown => {
 };
 // What a subscription pushes once on subscribing; undefined for the ones the screenshots leave quiet.
 export const eventFor = (name: string): unknown => apmEvents[name];
+
+// Calls that change what the board shows. A moved card stays in its new state and answering a decision drops it from the inbox,
+// so a frame sequence of the interaction shows the real result. Method names are strings, not imports, so --ref runs still build
+// against a base whose contracts lack one. Returns the answer and the subscription events to push (name, payload).
+// The data is replaced, never edited in place: the client holds the old objects, so only a refetch or a pushed event can show the change.
+export const ACTS = new Set(["apm.issue.move", "apm.decide"]);
+export function act(method: string, input: Record<string, unknown>): { result: unknown; push: [string, unknown][] } | null {
+  if (method === "apm.issue.move") {
+    const board = out[boardIssues.name] as { issues: { number: number; state: string }[] };
+    const card = board.issues.find((i) => i.number === input.number);
+    if (!card) return null;
+    const moved = { ...card, state: String(input.to) };
+    out[boardIssues.name] = { ...board, issues: board.issues.map((i) => (i === card ? moved : i)) };
+    return { result: moved, push: [] };
+  }
+  if (method === "apm.decide") {
+    const inboxNow = apmEvents["apm.inbox"] as { decisions: { id: string }[] };
+    const next = { ...inboxNow, decisions: inboxNow.decisions.filter((d) => d.id !== input.id) };
+    apmEvents["apm.inbox"] = next;
+    return { result: { ok: true, message: "answered" }, push: [["apm.inbox", next]] };
+  }
+  return null;
+}

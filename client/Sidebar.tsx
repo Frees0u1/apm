@@ -1,33 +1,96 @@
 import type { PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { useSubscription } from "@getpaseo/plugin/client";
-import { SidebarRow } from "@getpaseo/plugin/client/ui";
-import { useState } from "react";
-import { Text } from "react-native";
+import { Icon, SidebarRow } from "@getpaseo/plugin/client/ui";
+import { useMemo, useState } from "react";
+import { Text, View } from "react-native";
 import { sidebarSummary, type SidebarSummary } from "../shared/contracts";
-import { localDayStart, sidebarRows } from "./sidebarRows";
+import { apmSidebarIcon } from "./brand-svg";
+import { HAIRLINE, Press, TABULAR, UiContext, type Ui } from "./kit";
+import { useReduceMotion } from "./motion";
+import { localDayStart, sidebarView, type SidebarTile } from "./sidebarView";
+import { stateIcon, type StateShape } from "./state-icon";
+import { iconColor, isDarkSurface, mutedOn, stateFamily } from "./tint";
+import { optical, radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
-import { type } from "./tokens";
 
 const ID = "apm";
 
-// The rich sidebar's rows below the icon row. It mounts only in rich mode: lite opens no subscription. A new local day
-// resubscribes with the new start of the day.
-export function SidebarRows({ theme, openScreen }: Pick<PluginSidebarItemProps, "theme" | "openScreen">) {
+// Each tile's icon is the board's icon of the state it counts, and a press opens the view that lists it (Screen.tsx params).
+const TILES: Record<SidebarTile["id"], { shape: StateShape; state: string; view: string }> = {
+  decisions: { shape: "blocked", state: "blocked", view: "needs" },
+  approve: { shape: "threeQuarter", state: "pendingreview", view: "reviews" },
+  running: { shape: "half", state: "working", view: "apm" },
+};
+
+// The APM row: all of lite, and the first line of rich.
+export function EntryRow({ theme, currentScreen, openScreen }: PluginSidebarItemProps) {
+  return <SidebarRow id="apm" icon={apmSidebarIcon(theme.colors.surface0)} active={currentScreen?.screenId === ID} onPress={() => openScreen({ screenId: ID })} />;
+}
+
+// The rich sidebar (docs/design.md 2.7): the APM row and one panel. It mounts only in rich mode: lite opens no subscription.
+// A new local day resubscribes with the new start of the day.
+export function RichSidebar(props: PluginSidebarItemProps) {
+  const { theme, layout, openScreen } = props;
   const dayStart = localDayStart(useNow(60_000));
   const [summary, setSummary] = useState<SidebarSummary | null>(null);
-  useSubscription(sidebarSummary as never, { dayStart }, (e) => setSummary(e as SidebarSummary));
-  if (!summary) return null;
+  const { status } = useSubscription(sidebarSummary as never, { dayStart }, (e) => setSummary(e as SidebarSummary));
+  const view = sidebarView(summary, status === "error" || status === "closed");
+  const reduceMotion = useReduceMotion();
+  const ui = useMemo<Ui>(
+    () => ({ c: theme.colors, base: theme.colors, compact: layout.compact, touch: layout.compact || layout.platform !== "web", reduceMotion, multi: false }),
+    [theme.colors, layout.compact, layout.platform, reduceMotion],
+  );
+  const c = theme.colors;
+  const dark = isDarkSurface(c.surface0);
+  const card = dark ? c.surface1 : c.surface0;
+  const muted = mutedOn(c.foregroundMuted, c.foreground, [card, c.surface2]);
+  const tones = { on: iconColor(stateFamily("working"), dark), off: muted, error: c.statusDanger, unknown: muted };
+  const go = (target: string) => () => openScreen({ screenId: ID, params: { view: target, at: String(Date.now()) } });
+  const line = { minHeight: ui.touch ? 44 : 32, flexDirection: "row", alignItems: "center", paddingHorizontal: space[2], borderRadius: radius.card } as const;
+  const pair = { flexDirection: "row", alignItems: "center", gap: space[1] + optical } as const;
+  const state = view.status.map((x) => `${x.part} ${x.text}`).join(", ");
+  const today = view.today.map((x) => `${x.label} ${x.value}`).join(", ");
   return (
-    <>
-      {sidebarRows(summary).map((r) => (
-        <SidebarRow
-          key={r.id}
-          id={`apm-${r.id}`}
-          label={r.label}
-          onPress={() => openScreen({ screenId: ID })}
-          trailing={<Text style={{ color: theme.colors.foregroundMuted, fontSize: type.meta.fontSize }}>{r.value}</Text>}
-        />
-      ))}
-    </>
+    <UiContext.Provider value={ui}>
+      <EntryRow {...props} />
+      <View style={{ marginHorizontal: ui.compact ? optical : space[2], marginTop: space[1], marginBottom: space[2], padding: space[1], borderRadius: radius.panel, borderWidth: HAIRLINE, borderColor: c.border, backgroundColor: card }}>
+        <Press accessibilityRole="button" accessibilityLabel={state} title={state} onPress={go("apm")} style={{ ...line, justifyContent: "space-between", gap: space[2] }}>
+          {view.status.map((x) => (
+            <View key={x.part} style={pair}>
+              <Icon name={x.part === "Engine" ? "Cpu" : "Bot"} size={14} color={tones[x.tone]} />
+              <Text numberOfLines={1} style={{ ...type.meta, color: x.tone === "error" ? c.foreground : muted, fontVariant: TABULAR }}>{x.text}</Text>
+            </View>
+          ))}
+        </Press>
+        <View style={{ flexDirection: "row" }}>
+          {view.tiles.map((t) => {
+            const { shape, state: kind, view: target } = TILES[t.id];
+            return (
+              <Press key={t.id} accessibilityRole="button" accessibilityLabel={`${t.label} ${t.value}`} onPress={go(target)}
+                style={{ flexBasis: 0, flexGrow: 1, minWidth: 0, minHeight: ui.touch ? 56 : 52, alignItems: "center", justifyContent: "center", gap: optical, borderRadius: radius.card }}>
+                <View style={pair}>
+                  <Icon icon={stateIcon(shape, t.live ? stateFamily(kind) : null, dark, t.live ? undefined : muted)} size={12} />
+                  <Text style={{ ...type.heading, color: t.live ? c.foreground : muted, fontVariant: TABULAR }}>{t.value}</Text>
+                </View>
+                <Text numberOfLines={1} style={{ ...type.meta, color: muted }}>{t.label}</Text>
+              </Press>
+            );
+          })}
+        </View>
+        <Press accessibilityRole="button" accessibilityLabel={today} title={today} onPress={go("stats")} style={{ ...line, gap: space[3] }}>
+          <Text style={{ ...type.meta, color: muted, flexGrow: 1 }}>Today</Text>
+          {view.today.map((x) => (
+            <View key={x.id} style={pair}>
+              <Icon name={x.id === "opened" ? "CircleDot" : "GitMerge"} size={12} color={muted} />
+              <Text style={{ ...type.meta, color: x.live ? c.foreground : muted, fontWeight: type.heading.fontWeight, fontVariant: TABULAR }}>{x.value}</Text>
+            </View>
+          ))}
+        </Press>
+        <Press accessibilityRole="button" accessibilityLabel="New request" onPress={() => openScreen({ screenId: ID, params: { compose: String(Date.now()) } })} style={{ ...line, gap: space[1] + optical }}>
+          <Icon name="Plus" size={12} color={muted} />
+          <Text numberOfLines={1} style={{ ...type.meta, color: muted }}>New request</Text>
+        </Press>
+      </View>
+    </UiContext.Provider>
   );
 }

@@ -275,6 +275,17 @@ test("admit + gatherAdmitContext: a starting reviewer run without a review field
   assert.match(custom.reasons.join("; "), /already running: #296 reviewer \(run rv-custom\)/);
 });
 
+test("admit: the plan reason comes before capacity and open issues, and no reason is lost (#906)", () => {
+  const d = admit(
+    { role: "implementer", issue: 838 },
+    ctxOf({ active: { implementer: 2 }, bound: new Set([1, 2, 3, 4]), issue: { number: 838, labels: [{ name: "Size:L" }] }, plan: { ok: true, state: "valid", size: "Size:M", split: false } }),
+  );
+  const planAt = d.reasons.findIndex((r) => r.startsWith("plan:"));
+  const capAt = d.reasons.findIndex((r) => r.startsWith("capacity:"));
+  const openAt = d.reasons.findIndex((r) => r.startsWith("open issues:"));
+  assert.ok(planAt === 0 && capAt > planAt && openAt > capAt, d.reasons.join("; "));
+});
+
 test("admit: skillsDrift refuses non-setup jobs with selfClearing: true and exempts setup (#369)", () => {
   const drift = [{ provider: "claude", scope: "user", count: 2, installed: "0.1.0", cli: "0.2.0", detail: "claude (2 unit(s) built for 0.1.0, CLI is 0.2.0)" }];
   const verifier = admit({ role: "verifier", pr: 12 }, ctxOf({ skillsDrift: drift }));

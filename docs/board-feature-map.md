@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-78 views, 259 sites.
+79 views, 263 sites.
 
 ## Board
 
@@ -694,6 +694,17 @@ Component `OverrideDialog` in `client/ApmSettings.tsx`.
 | Override dialog › Reason | control |
 | Override dialog › Cancel | control |
 | Override dialog › Apply | control |
+
+## Rich sidebar
+
+Component `RichSidebar` in `client/Sidebar.tsx`.
+
+| Name | Kind |
+|---|---|
+| Rich sidebar › Engine and supervisor | control |
+| Rich sidebar › Count | control |
+| Rich sidebar › Today | control |
+| Rich sidebar › New request | control |
 
 ## Settings
 

@@ -157,6 +157,15 @@ export function planJobs(engine, snap, runsList = listRuns(engineState(engine)),
   return jobs;
 }
 
+// The fields a planner run records when it launches, or null for none: its issue type, and `sizeAtStart` (the issue's
+// Size label now, null when it has none; unset when the snapshot lacks the issue), so the publisher can tell a stale
+// label from one a maintainer changed during planning.
+export function plannerStartFields(snap, issue, issueType, config) {
+  const found = snap?.issues.find((i) => i.number === issue);
+  const patch = { ...(issueType ? { issueType } : {}), ...(found ? { sizeAtStart: issueSize(found, config) } : {}) };
+  return Object.keys(patch).length ? patch : null;
+}
+
 // An open issue with a valid plan and no Size label gets the plan's size (the publisher sets it when it posts the
 // plan; this repairs a failed write or a label removed by hand). writer: the gh layer (setState). Returns [{ issue, label }].
 export async function sizeFromPlans(engine, snap) {

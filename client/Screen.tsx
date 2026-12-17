@@ -19,7 +19,7 @@ import { type AlreadyRunningTarget } from "./startWorkFlow";
 import { AlreadyRunningDialog } from "./AlreadyRunningDialog";
 import { Draggable, DropZone } from "./dnd";
 import { moveDirection, recordTravel, reduced, springTo, useAnimatedValue, useCardMotion, useEnter, useFlowScroll, usePresence, useReduceMotion, useViewEnter, type Entry } from "./motion";
-import { Banner, Btn, Chip, GhBanner, HAIRLINE, IconButton, INPUT_FONT_COMPACT, InlineError, MONO, MoreLink, msg, open, PickRow, Segmented, SettingGroup, SettingInput, SettingRow, Sheet, signedOut, Switch, Tabs, TABULAR, UiContext, useUi, type Ui, Press, Card, Skeleton, Empty, Slot } from "./kit";
+import { Banner, Btn, Chip, GhBanner, HAIRLINE, IconButton, INPUT_FONT_COMPACT, InlineError, MONO, MoreLink, msg, open, PickRow, Segmented, SettingGroup, SettingInput, SettingRow, Sheet, signedOut, Switch, Tabs, TABULAR, useLastValue, UiContext, useUi, type Ui, Press, Card, Skeleton, Empty, Slot } from "./kit";
 import { DropGlow, Meta, StateMark } from "./Marks";
 import { ApmSettingsTab } from "./ApmSettings";
 import { useLegacyImport } from "./useLegacyImport";
@@ -183,12 +183,12 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     const t = setTimeout(() => setHighlight(null), 2000);
     return () => clearTimeout(t);
   }, [highlight]);
-  // Screen params from a notification or the command center: issue (+repo), preview, requests, compose.
+  // Screen params from a notification, the command center or the sidebar: issue (+repo), preview, requests, compose, view. An effect: showIssue also invalidates a query.
   const paramKey = JSON.stringify(params ?? {});
-  // A navigation command from outside: showIssue also invalidates a query, which must not run during render, so this stays an effect.
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- applies a one-shot navigation command (params) that arrives from outside; it cannot be derived from state
     if (params?.issue && params.repo) showIssue(params.repo, Number(params.issue));
+    else ({ needs: needsValue.open, reviews: () => openReview(null), apm: () => openApm(apmRepo), stats: () => { setView("stats"); closeSettings(); } } as Record<string, () => void>)[params?.view ?? ""]?.();
     if (params?.preview) setCompose((x) => ({ ...x, preview: { id: params.preview!, nonce: (x.preview?.nonce ?? 0) + 1 } }));
     else if (params?.requests) setCompose((x) => ({ ...x, list: x.list + 1 }));
     if (params?.compose) setCompose((x) => ({ ...x, open: x.open + 1 }));
@@ -331,9 +331,9 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
   const [hover, setHover] = useState<string | null>(null); // `${repo}\0${state}`
   // The Move sheet reads the issue from the latest data, so its rows follow a refresh while it is open.
   const [pickingKey, setPicking] = useState<string | null>(null);
-  const picking = q.data?.issues.find((i) => keyOf(i) === pickingKey) ?? null;
+  const picking = useLastValue(q.data?.issues.find((i) => keyOf(i) === pickingKey) ?? null); // kept while the Move sheet fades out
   // An issue gone from a refresh closes the sheet for good, so it does not reopen when the issue comes back.
-  if (pickingKey && q.data && !picking) setPicking(null);
+  if (pickingKey && q.data && !q.data.issues.some((i) => keyOf(i) === pickingKey)) setPicking(null);
   const [reveal, setReveal] = useState<{ col: string } | undefined>();
   const [detail, setDetail] = useState<string | null>(null); // key of the blocked issue whose sheet is open
   const [blocking, setBlocking] = useState<{ repo: string; number: number; from: string | null } | null>(null);
@@ -469,10 +469,10 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
             onDragStart={() => setDrag({ key: keyOf(i), repo: i.repo, from: i.state, states: statesOf(i) })} onDragEnd={() => { setDrag(null); setHover(null); }} />
         )}
       />
-      <Sheet title={picking ? `Move #${picking.number}` : "Move"} open={!!picking} onOpenChange={(o) => { if (!o) setPicking(null); }} contentContainerStyle={{ padding: space[2], gap: 0 }}>
+      <Sheet title={picking ? `Move #${picking.number}` : "Move"} open={!!pickingKey} onOpenChange={(o) => { if (!o) setPicking(null); }} contentContainerStyle={{ padding: space[2], gap: 0 }}>
           {/* Every column in board order; the card's state is checked, and steps the state machine forbids are disabled. */}
           {picking ? cols.map((s) => (
-            <PickRow key={s} label={columnTitle(s)} current={picking.state === s} disabled={!canMoveTo(picking.state, s, statesOf(picking))}
+            <PickRow key={s} label={columnTitle(s)} current={picking.state === s} disabled={!pickingKey || !canMoveTo(picking.state, s, statesOf(picking))}
               onPress={() => { const k = keyOf(picking); setPicking(null); setReveal({ col: s }); moveTo(k, s); }} />
           )) : null}
       </Sheet>

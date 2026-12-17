@@ -185,7 +185,9 @@ export const runtimeFeed = defineSubscription({ name: "apm.runtime", input: repo
 export const sidebarSummarySchema = z.object({
   repos: z.number(),
   engine: z.object({ running: z.number(), stopped: z.number(), error: z.number() }),
-  decisions: z.number(), toApprove: z.number(), running: z.number(), todayRuns: z.number(), todayMerged: z.number(),
+  // Repositories per supervisor mode; offline: the mode needs its agent now and none is online.
+  supervisor: z.object({ idle: z.number(), copilot: z.number(), autopilot: z.number(), offline: z.number() }),
+  decisions: z.number(), toApprove: z.number(), running: z.number(), todayOpened: z.number(), todayMerged: z.number(),
   errors: z.array(z.object({ repo: z.string(), message: z.string() })),
 });
 export type SidebarSummary = z.infer<typeof sidebarSummarySchema>;

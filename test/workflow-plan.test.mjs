@@ -219,6 +219,23 @@ test("plan check: launch() records the issue type on a planner run, also for a j
   assert.equal(readRun(dir, task.run).issueType ?? null, null);
 });
 
+test("launch() records the size label a planner run started with: its name, or null for none (#906)", async (t) => {
+  const { dir, snap } = engineFor(t, [issue(7, ["Ready", "Size:L"]), issue(8)]);
+  const engine = {
+    dir, state: filesState(dir), config, repo: "o/r", now: () => Date.parse("2026-03-01T00:00:00Z"), store: null, backends: { fake: { kind: "fake" } },
+    launcher: { backend: "fake", build: async () => { throw new Error("stop after the record is written"); } },
+  };
+  const decision = { provider: "claude", model: "m", thinking: null, permission: "accept-edits", job: { phase: "plan" } };
+  assert.equal(readRun(dir, (await launch(engine, { role: "planner", issue: 7, phase: "plan" }, decision, snap)).run).sizeAtStart, "Size:L");
+  assert.equal(readRun(dir, (await launch(engine, { role: "planner", issue: 8, phase: "plan" }, decision, snap)).run).sizeAtStart, null);
+  assert.equal(readRun(dir, (await launch(engine, { role: "planner", issue: 99, phase: "plan" }, decision, snap)).run).sizeAtStart, undefined, "an issue the snapshot lacks leaves it unset");
+});
+
+test("planState: a plan of size M on an issue labeled Size:M is valid (#906)", () => {
+  const st = planState(planned(issue(5, ["Ready", "Size:M"]), { plan: { ...PLAN, size: "M" } }), config);
+  assert.equal(st.state, "valid");
+});
+
 test("planState + planJobs: size-label mismatch marks plan stale and queues a new planner (#481)", (t) => {
   const planAt = "2026-01-02T00:00:00Z";
   const updatedAt = "2026-01-03T00:00:00Z";

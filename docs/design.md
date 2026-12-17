@@ -45,7 +45,7 @@ Chosen on #286 by the maintainer: the prototype in `docs/design/redesign.html` (
 | APM | The Engine panel | Runs (the breathing ring only while running), then Engine and Capacity in the side column |
 | Stats | The four KPI tiles, values in the display role | The window switch (7 days, 30 days, All time), then the by-agent table |
 | Settings | The Board / APM pane switch at the top | Sections with one row per setting; Save stays disabled until something changes |
-| New request | The Title field, focused when the sheet opens | Details, repository, images; File request is the sheet's only accent button |
+| New request | The one text field ("Say what you need, in your own words."), focused when the sheet opens | Repository, drafting agent, images; **Draft** is the sheet's only accent button. The preview sheet that follows holds **Confirm & file** (chosen on #294, option A; the prototype skips the preview and files at once) |
 
 **Corners and elevation.** There are four radii: control 6 (buttons, inputs), card 8 (cards, slots, alerts), panel 12 (panels, KPI tiles, settings groups, the wide sheet) and pill (full: tags, chips, the engine badge). On compact the sheet rises from the bottom with a 16 top radius. Columns have no fill and sit on the canvas. The canvas is `surface2` in light themes and `surface0` in dark ones, and cards sit one step up (`surface0` in light, `surface1` in dark). One lift shadow marks hover, drag, sheets and toasts (1.1). A pressed button scales to .97, hover moves one surface step, and focus draws a 2 px ring.
 
@@ -315,7 +315,7 @@ On native the animated view animates only `transform`; hover and focus are plain
 Below the host header there is one toolbar and then content. The toolbar has 16/12 horizontal padding and a 1px `border` bottom divider. It has two rows: the title row (56px tall on wide, 52 on compact) and the view tabs under it.
 
 - **Title row, left:** the brand tile, then the repository name in the `heading` role (20/600) when one repository is configured, or `N repos` (same role, the names in its accessible label) when there are several.
-- **Title row, right:** Live (a dot, with the word on wide), the **burn-rate chip** (9.2a) and the **engine chip** (9.2), both for one repository only, the Requests indicator, **New request** (wide), **Refresh** (wide, `RefreshCw` 16, icon button 32/40; while its own refresh runs, from the press until that fetch settles, the icon becomes a small `ActivityIndicator`; polls, deliveries and other background refetches never show it) and **Settings** (`Settings` 16; when open it shows `surface2` fill with `foreground` color and `aria-pressed`, and no tab is selected). #299 moves the gear to the sub-bar.
+- **Title row, right:** Live (a dot, with the word on wide), the **burn-rate chip** (9.2a) and the **engine chip** (9.2), both for one repository only, the Requests indicator, **New request** (wide), **Refresh** (wide, `RefreshCw` 16, icon button 32/40; while its own refresh runs, from the press until that fetch settles, the icon becomes a small `ActivityIndicator` (a still `LoaderCircle` under reduce motion); polls, deliveries and other background refetches never show it) and **Settings** (`Settings` 16; when open it shows `surface2` fill with `foreground` color and `aria-pressed`, and no tab is selected). #299 moves the gear to the sub-bar.
 - **Engine chip placement:** with one repository the chip is here and not in the lane header, so the engine shows once; with several repositories each lane header keeps its chip. On compact the toolbar chip shrinks to its status dot and keeps its full accessible label.
 - **View tabs** (`Tabs`, 1.7): `Reviews 3 | Tasks | Stats | APM`, 14/500, `foregroundMuted`, the chosen one `foreground`. Each tab is 36 tall (40 on compact) and as wide as its text plus 12 padding. A 2px `foreground` ink under the chosen tab slides to the next on `snap` (transforms only; the first placement and reduce motion land at once). The row is a `tablist`, each tab a `tab` with its selected state, and keyboard focus shows the `Press` ring. On web the chosen tab (the first when none is chosen) is the row's one Tab stop, and Left, Right, Home and End move focus and choose the tab (`tabStep`, wrapping at the ends).
 - **Reviews count:** the number of **Needs you** cards. It is a `CountBadge` (caption 11/600, `foreground` fill, `surface0` text, radius pill) that pops on `pop` only when the number changes while it is shown (not on mount, not when it appears from or drops to 0, never under reduce motion). Hidden at 0.
@@ -325,7 +325,7 @@ Below the host header there is one toolbar and then content. The toolbar has 16/
 
 ### 2.2 Tasks
 
-Frames (the redesign, #291): `redesign/tasks-wide-light.png`, `redesign/tasks-wide-dark.png`, `redesign/tasks-phone-light.png`, `redesign/tasks-phone-dark.png`, and `redesign/answer-wide.png` and `redesign/answer-phone.png` for Answer. The older `tasks-*.png` in `docs/design/` show the board before the redesign.
+Frames (the redesign, #291): `redesign/tasks-wide-light.png`, `redesign/tasks-wide-dark.png`, `redesign/tasks-phone-light.png`, `redesign/tasks-phone-dark.png`, and `redesign/answer-wide.png` and `redesign/answer-phone.png` for Answer.
 
 #### 2.2.1 Columns (wide)
 
@@ -390,7 +390,7 @@ During a move, that card's Move control is disabled, so a second move cannot rac
 
 ### 2.3 Reviews
 
-Frames: `reviews-wide-light.png`, `reviews-wide-dark.png`, `reviews-compact-dark.png`, `reviews-revise-compact-light.png` (`&col=revise`).
+Frames: `redesign/reviews-wide-light.png`, `redesign/reviews-wide-dark.png`, `redesign/reviews-phone-light.png`, `redesign/review-sheet-wide.png`.
 
 The columns are fixed: **To review / Revise / Working / Pending merge** (`shared/review-placement.mjs` `placePrReview`, used by `server/logic.ts`, `client/format.ts`, `workflow/lib/engine/panel.mjs`, and `workflow/lib/status.mjs`):
 
@@ -473,7 +473,7 @@ The review sheet (the kit `Sheet`) holds everything the old card did. Its title 
 
 ### 2.4 Settings and onboarding
 
-Frames: `settings-wide-dark.png`, `settings-compact-light.png`, `onboard-compact-light.png`, `onboard-wide-dark.png`.
+Frames: `redesign/settings-board-wide.png`, `redesign/settings-board-wide-dark.png`, `redesign/settings-board-phone.png`, `redesign/settings-apm-wide.png`, `redesign/settings-apm-phone.png`; `onboard-compact-light.png`, `onboard-wide-dark.png` (before the redesign, onboarding is unchanged).
 
 #### 2.4.1 Onboarding (no repository configured)
 
@@ -512,7 +512,7 @@ No paragraph about GH_TOKEN or identity mechanics; that goes in `OVERVIEW.md`.
 
 ### 2.5 States
 
-Frames: `states-wide-light.png`, `states-wide-dark.png`.
+Frames: `redesign/states-wide-light.png`, `redesign/states-wide-dark.png`, `redesign/states-phone.png`.
 
 | State | Treatment |
 | --- | --- |
@@ -641,11 +641,24 @@ An active (running) agent's ring breathes with RN `Animated` (opacity and scale,
 3. **How the colors are read.** The comment asks that one provider's roles use different colors from one family. This draft reads it as: the hue says the provider, the shade says the role (2.6.2). The other reading, one hue per role shared across providers with the shape alone telling providers apart, is a swap of the table's rows and columns and changes nothing else; say so if that is what you meant.
 4. **Names outside the board.** The name is computed from the id in `shared/`, so the kit could print the same names (`apm-flow status`, the supervisor's report, a Paseo agent's title once agents are launched as Paseo agents, decision 1B) by importing the same lists. Recommended: board only in this PR, the kit as a follow-up issue, so the board ships without a kit release.
 
+### 2.7 Sidebar entry (issue #911)
+
+`client/Sidebar.tsx` draws the plugin's entry in the host sidebar; `client/sidebarView.ts` decides its words. Lite is the host's `SidebarRow` alone. Rich keeps that row, so the host's active state and the lite look stay, and adds one panel. The layout follows the Tasks overview of the Better Paseo plugin.
+
+- **Leads:** the three counts (heading role, 12 px state icon before the number, meta label under it): Decide (`blocked`), Approve (`pendingreview`), Running (`working`). The icon and the number take color only above zero; a zero is muted, so color in the sidebar means something is there.
+- **Then:** the header: `Cpu` for the engine and `Bot` for the supervisor, 14 px, with the state word alone. The icon carries the tone (the `working` green, muted, `statusDanger`). Last: Today, with `CircleDot` (issues opened) and `GitMerge` (PRs merged) before their numbers. The tooltip and the accessibility label spell the names out. After Today, the last line is **New request**: a `Plus` icon (12 px, muted) and the words, in the muted tone. A press opens the APM screen with a fresh `compose` value, so the request sheet opens (6.1), also on a repeated press. It does not depend on the summary, so it shows in every state.
+- **Panel:** radius `panel`, 1 px `border`, `surface0` in light themes and `surface1` in dark ones, one step off the sidebar. Space separates the parts; there are no inner boxes or lines.
+- **Width:** the host sidebar is 320 by default and 200 at its narrowest. Everything fits on one line at 200.
+- **Press:** every part is a kit `Press`: header and the two last lines 44 on touch, counts 56.
+- **States:** loading `…`, failed `Engine unavailable` and `–`. No idle motion.
+
+`npm run screenshots -- --views sidebar [--scenarios quiet,loading,error]` renders it at all three widths.
+
 ## 3. Motion
 
 Motion here is feedback only. Use RN `Animated` with `useNativeDriver: true`, animate only opacity and transform, and add no new library.
 
-When `AccessibilityInfo.isReduceMotionEnabled()` is true (react-native-web maps it to `prefers-reduced-motion`), every translate is dropped. Opacity changes become instant, except the drag dim, which is state rather than motion.
+When `AccessibilityInfo.isReduceMotionEnabled()` is true (react-native-web maps it to `prefers-reduced-motion`), every translate and scale is dropped and lands at once. Opacity still fades, because a fade moves nothing (`reduced` in `client/motion-tokens.ts`); the drag dim is state rather than motion.
 
 | Trigger | Element | Purpose | Spec |
 | --- | --- | --- | --- |
@@ -658,8 +671,10 @@ When `AccessibilityInfo.isReduceMotionEnabled()` is true (react-native-web maps 
 | Move lands in an off-screen column; a pill is selected | Board scroll, pill row | Origin | One `flow` spring drives `scrollTo` (`useFlowScroll`). Reduced: lands at once. |
 | Press any button | Button | Feedback | `snap` scale 0.97 on press and back (`Press`, section 1.7). No opacity change. Reduced: no scale. |
 | Approve → confirm | Same button | Feedback | Fill and label swap instantly; the color change is the signal. |
-| Approve success | Card | Origin | Opacity 1 → 0 over 120ms ease-in before the refetch moves it. Reduced: instant. |
+| Approve success | Card | Origin | Opacity 1 → 0 over 120ms ease-in before the refetch moves it. Reduced: the fade stays (opacity is not reduced). |
 | Summary open | Summary block | Origin | Content opacity 0 → 1, 140ms. No height animation; the chevron icon swaps. |
+| Busy control (Refresh, **Draft**, the Requests chip) | Spinner | Feedback | `ActivityIndicator` spins. Reduced: the still `LoaderCircle` icon, as `Btn` does (`Spinner` in `client/kit.tsx`). |
+| Move sheet closes | Sheet content | Origin | Choosing a column clears the pick, but the sheet keeps its title and rows until it has faded out (`useLastValue`), so it never shows an empty box while closing. |
 | Modal | Move picker | — | Host-owned. |
 
 ### Motion tokens and helpers (issue #288)
@@ -797,7 +812,7 @@ Frames (`?view=request&step=compose|filing|filed|notified|change`, `&empty=1` fo
 
 ### 6.1 The flow
 
-1. **Tap Request.** Compact: the floating button (decision B, accepted). Wide: `+ New request` in the toolbar. Two more ways in, given by Paseo for free: **New request** in Paseo's command center (`addCommandCenterItem`, global), and `/request <words>` typed in the composer of any agent whose workspace is a checkout of a board repository (`addSlashCommand`, workspace context). The slash command sends at once, without the sheet.
+1. **Tap Request.** Compact: the floating button (decision B, accepted). Wide: `+ New request` in the toolbar. The rich sidebar panel has a **New request** line too (2.7). Two more ways in, given by Paseo for free: **New request** in Paseo's command center (`addCommandCenterItem`, global), and `/request <words>` typed in the composer of any agent whose workspace is a checkout of a board repository (`addSlashCommand`, workspace context). The slash command sends at once, without the sheet.
 2. **Say it, Draft.** One field and a Draft button (6.3; the button read Send before issue #70). No type, labels, state or title to choose. The text can be in any language and as rough as a chat message.
 3. **Keep working.** The sheet closes the moment Draft is pressed. A toast says `Drafting your request…`, and the toolbar shows the Requests indicator; when the draft is ready the Preview request sheet opens (or a notification says so), and filing starts only on **Confirm & file**. The maintainer can leave the app.
 4. **Filed.** About a minute later, a toast `Filed #241 in Triage` with **Open**, **Change** and **Undo**, the new card outlined first in its column, or, with the app in the background, a Paseo push notification that opens the board on the issue when tapped.
@@ -854,7 +869,7 @@ The server RPC `submitRequest({ repo, text, requestId, images? })` returns as so
 7. **Tell:** if the board is open, the subscription delivers the result and the board shows the toast and the outlined card (section 3's insert motion; the outline clears after 2s, at once with reduced motion). Otherwise `notifications.send({ title: "Filed #241 in Triage", body: "<title> · <owner/name>", key: `${requestId}:${turnId}`, open: { type: "screen", screenId: "apm", params: { repo, issue: "241" } } })`. A `rate_limited` or `deduplicated` result is dropped; the Requests list still shows the outcome.
 8. **One worker per request, and reload safety:** the normal path, the `agent.turn.after` hook (6.6) and the reconcile share one in-flight map keyed by request id in the server process; the reconcile skips a request that holds an entry, so nothing is filed or applied twice; the marker guards only against restarts and lost responses. Nothing else is kept in memory. On start, and when the Requests list opens, the server lists `paseo.agents.list({ filter: { labels: { "apm.request": "<owner/name>" }, includeBackground: true } })`, one call per board repository (label values match exactly), and settles each agent from its metadata, skipping any with `failed`: without `filed` and still running more than 5 minutes after `startedAt`, a timeout (step 4); idle without `filed`, read its last turn and run steps 4 and 5 (the tool-call check, then filing, idempotent through the marker). Agents with `filed` and an idle last turn whose id is not `appliedTurnId` (a change turn that ended while the server was down) are applied as the hook would (6.6); the 5-minute rule does not apply to change turns. The list is read page by page (`pageInfo`) so older requests are not missed.
 
-**Requests indicator.** While a request is filing or has failed, the toolbar shows a chip left of New request: `Filing 1` with a spinner, or `1 failed` with `AlertCircle` in `statusDanger` (icon and words, never color alone). It is a button whose accessible name contains its visible text ("Requests: Filing 1"). On compact it is a 40px `Inbox` icon button with the count, named "Requests, 1 filing". It opens a host Modal list: the first line of the request, then `Filing · 0:42`, `Filed #241 · Triage · similar: #209` with **Change** and **Close** (the same as Undo, for as long as the row stays), or the failure with **Retry**. Filed rows stay for a day.
+**Requests indicator.** While a request is filing or has failed, the toolbar shows a chip left of New request: `Filing 1` with a spinner (a still `LoaderCircle` under reduce motion), or `1 failed` with `AlertCircle` in `statusDanger` (icon and words, never color alone). It is a button whose accessible name contains its visible text ("Requests: Filing 1"). On compact it is a 40px `Inbox` icon button with the count, named "Requests, 1 filing". It opens a host Modal list: the first line of the request, then `Filing · 0:42`, `Filed #241 · Triage · similar: #209` with **Change** and **Close** (the same as Undo, for as long as the row stays), or the failure with **Retry**. Filed rows stay for a day.
 
 ### 6.5 The agent's answer
 

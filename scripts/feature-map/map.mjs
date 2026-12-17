@@ -194,6 +194,9 @@ export const GROUPS = [
     controls: [["New value", "New value"], ["Duration choice", "(no label)"], ["Custom duration", "Custom duration"], ["Reason", "Reason"], ["Cancel", "Cancel"], ["Apply", "{label}"]],
   },
 
+  // ── Sidebar ──────────────────────────────────────────────────
+  { view: "Rich sidebar", file: "Sidebar.tsx", component: "RichSidebar", controls: [["Engine and supervisor", "{state}"], ["Count", "{`${t.label} ${t.value}`}"], ["Today", "{today}"], ["New request", "New request"]] },
+
   // ── Settings ─────────────────────────────────────────────────
   {
     view: "Settings", file: "Screen.tsx", component: "SettingsView", sheets: [["Settings repository sheet", "Repository"]],
