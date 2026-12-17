@@ -223,13 +223,13 @@ export function VendorMark({ vendor, size, dark }: { vendor: Vendor; size: numbe
   return icon ? <View style={{ width: size, height: size }}><Icon icon={icon} size={size} /></View> : null;
 }
 
-// The vendor mark on a neutral tile, inset so it reads at 24 px. Null when the vendor has no mark.
+// The vendor mark on a neutral tile, inset so it reads at 24 px. Only for a provider that has a mark (AgentAvatar checks).
 function MarkTile({ provider, size }: { provider: AgentProvider; size: number }) {
   const { base } = useUi();
-  const mark = <VendorMark vendor={provider} size={Math.round(size * 0.64)} />;
-  if (!vendorIcon(provider, false)) return null;
   return (
-    <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center", backgroundColor: isDarkSurface(base.surface0) ? "#2A2F2E" : "#FFFFFF" }}>{mark}</View>
+    <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center", backgroundColor: isDarkSurface(base.surface0) ? "#2A2F2E" : "#FFFFFF" }}>
+      <VendorMark vendor={provider} size={Math.round(size * 0.64)} />
+    </View>
   );
 }
 

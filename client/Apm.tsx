@@ -397,7 +397,7 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
       <Group>
         <Row first icon="Info" title={<Text selectable style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{h.line}</Text>} />
         {host ? <Row icon="Server" title="Host" meta={host} /> : null}
-        {rlText ? <Row icon="Github" vendor="github" iconColor={rlLimited ? c.statusDanger : undefined} title="GitHub" meta={rlText.replace(/^GitHub /, "")} metaColor={rlLimited ? c.statusDanger : undefined} /> : null}
+        {rlText ? <Row icon="Github" vendor="github" title="GitHub" meta={rlText.replace(/^GitHub /, "")} metaColor={rlLimited ? c.statusDanger : undefined} /> : null}
         {prof ? (
           <Row onPress={p.onSettings} label={`Profile ${prof.name ?? "none"}, ${plural(prof.overrides, "override")}. Open Settings`} icon="SlidersHorizontal" title="Profile"
             meta={`${prof.name ?? "no profile"}${prof.overrides ? ` · ${plural(prof.overrides, "override")}` : ""}`} metaColor={prof.overrides ? c.statusWarning : undefined} />

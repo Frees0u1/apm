@@ -561,7 +561,7 @@ Three things identify an agent, each with its own cue: the **provider** by the a
 | `muse` | Softened top, round bottom: top corners 36%, bottom corners fully round | Two dot eyes and a diamond spark | Amber |
 | anything else, or unknown | Circle | Two dot eyes, no mouth | Neutral gray |
 
-**Official vendor marks.** Where a vendor publishes a mark, the avatar shows it instead of the face: the official mark in full color, inset to 64% of the size on a neutral tile (white in light themes, `#2A2F2E` in dark themes) with a 1px `border` outline, inside the provider's shape. The shade, ring and badge stay as above. The marks are inline SVGs in `client/vendor-icons.ts` (`vendorIcon(vendor, dark)`), never fetched at run time; a mark that is black on light (OpenAI, OpenCode, GitHub) has a white variant for dark tiles. The same marks replace the initials in `RunAvatar`, the `Cpu` icon in the Providers rows, the `Face` in an Agents-tab robot's visor and the `Github` icon in the Engine rate-limit row. A vendor without a mark (`agy`, `muse`, `other`) keeps the face and shade of the table. Each mark is the vendor's own, unchanged; the vendor owns its trademark.
+**Official vendor marks.** Where a vendor publishes a mark, the avatar shows it instead of the face: the official mark in full color, inset to 64% of the size on a neutral tile (white in light themes, `#2A2F2E` in dark themes) with a 1px `border` outline, inside the provider's shape. The shade, ring and badge stay as above. The marks are inline SVGs in `client/vendor-icons.ts` (`vendorIcon(vendor, dark)`), never fetched at run time; a mark that is black on light (OpenAI, OpenCode, GitHub) has a white variant for dark tiles. The same marks replace the initials in `RunAvatar`, the `Cpu` icon in the Providers rows, the `Face` in an Agents-tab robot's visor and the `Github` icon in the Engine rate-limit row (a mark has one color, so the rate-limited cue there is the meta text in `statusDanger` only). A vendor without a mark (`agy`, `muse`, `other`) keeps the face and shade of the table. Each mark is the vendor's own, unchanged; the vendor owns its trademark.
 
 | Vendor | Source of the path data |
 | --- | --- |
@@ -570,8 +570,8 @@ Three things identify an agent, each with its own cue: the **provider** by the a
 | `codebuddy` | CodeBuddy mark, `simple-icons` `codebuddy.svg` (`#6C4DFF`) |
 | `opencode` | OpenCode mark, `simple-icons` `opencode.svg` |
 | GitHub | Invertocat, `simple-icons` `github.svg` |
-| `agy` | No public SVG of Antigravity; the face above |
-| `muse` | No public SVG of Muse Code; the face above |
+| `agy` | No entry in `simple-icons` (the path 404s) and no official SVG located; the face above |
+| `muse` | No entry in `simple-icons` and no official SVG located; the face above |
 
 The provider comes from the Paseo snapshot (`provider`) or the ledger's `provider:` field (2.6.1). A pool name is cut at the colon, so `agy:gemini` and `agy:claude-gpt` are both `agy`: the model is in the list's second line, not in the avatar. A ledger line without a provider (lines written before the kit change, checklist item 25) draws the neutral avatar.
 
