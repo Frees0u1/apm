@@ -10,22 +10,22 @@ export type FlowLayout = { nodes: FlowNode[]; links: FlowLink[]; height: number 
 export type FlowSize = { width: number; plot: number; nodeW: number; gap: number; minH: number; cols?: [number, number, number, number] };
 
 type Def = { id: string; label: string; col: number; tone: FlowTone };
-// Top to bottom within a column. A node with no request is dropped, with the ribbons that touch it.
+// Top to bottom within a column, ordered by where the ribbons come from (Whitelist, Blacklist, Escalated), so few cross. A node with no request is dropped, with the ribbons that touch it.
 const DEFS: Def[] = [
   { id: "requests", label: "Requests", col: 0, tone: "neutral" },
   { id: "whitelist", label: "Whitelist", col: 1, tone: "allow" },
   { id: "blacklist", label: "Blacklist", col: 1, tone: "deny" },
   { id: "escalated", label: "Escalated", col: 1, tone: "ask" },
   { id: "autopilot", label: "Autopilot", col: 2, tone: "allow" },
-  { id: "human", label: "Human", col: 2, tone: "ask" },
   { id: "later", label: "Later rule", col: 2, tone: "neutral" },
+  { id: "human", label: "Human", col: 2, tone: "ask" },
   { id: "unrecorded", label: "No decision", col: 2, tone: "neutral" },
   { id: "allowed", label: "Allowed", col: 3, tone: "allow" },
+  { id: "denied", label: "Denied", col: 3, tone: "deny" },
   { id: "once", label: "Allowed once", col: 3, tone: "allow" },
   { id: "always", label: "Always allowed", col: 3, tone: "allow" },
   { id: "advance", label: "Allowed in advance", col: 3, tone: "allow" },
   { id: "answered", label: "Answered", col: 3, tone: "neutral" },
-  { id: "denied", label: "Denied", col: 3, tone: "deny" },
   { id: "closed", label: "Closed in Paseo", col: 3, tone: "neutral" },
   { id: "open", label: "Open or ended", col: 3, tone: "neutral" },
 ];
@@ -103,6 +103,13 @@ export function ribbonPath(l: FlowLink, from: FlowNode, to: FlowNode, nodeW: num
   const m = (x0 + x1) / 2;
   const r = (n: number) => Math.round(n * 100) / 100;
   return `M${r(x0)} ${r(l.y0)}C${r(m)} ${r(l.y0)} ${r(m)} ${r(l.y1)} ${r(x1)} ${r(l.y1)}L${r(x1)} ${r(l.y1 + l.t1)}C${r(m)} ${r(l.y1 + l.t1)} ${r(m)} ${r(l.y0 + l.t0)} ${r(x0)} ${r(l.y0 + l.t0)}Z`;
+}
+
+// A node's share of all requests, for its label: "87%", "<1%" for a share that would round to 0.
+export function flowPercent(value: number, total: number): string {
+  if (!total || value <= 0) return "0%";
+  const p = (value / total) * 100;
+  return p < 1 ? "<1%" : `${Math.round(p)}%`;
 }
 
 // The chart as text, for the accessible label: every node with its count.
