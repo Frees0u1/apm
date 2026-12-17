@@ -70,10 +70,11 @@ export const newBinding = (issue, now = Date.now()) => ({
 // Edits a binding under its mutex: fn(binding) returns the next binding, or null to write nothing. A missing binding is
 // created only when fn returns one. Returns the binding as stored.
 export function editBinding(state, issue, fn, now = Date.now()) {
-  // The interface writes nothing for `undefined`; this function's `null` means the same. An empty inbox has no refusal.
+  // The interface writes nothing for `undefined`; this function's `null` means the same. An empty inbox, a stall, a pause or a wait ends a refusal:
+  // lifting one later must not bring the old reason back.
   return state.bindings.update(issue, (cur) => {
     const next = fn(structuredClone(cur ?? newBinding(issue, now)), cur);
-    if (next && !next.inbox?.length) delete next.refusal;
+    if (next && (!next.inbox?.length || next.stall || next.paused || next.wait)) delete next.refusal;
     return next ?? undefined;
   });
 }

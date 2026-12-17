@@ -935,3 +935,25 @@ test("refusal: an emptied inbox drops the refusal; a self-clearing refusal says 
   impl.clearRefusal(state, 12, T0);
   assert.equal(impl.readBinding(state, 12).refusal, undefined);
 });
+
+test("refusal: a stall, pause or wait ends it for good; lifting one brings no old reason back", (t) => {
+  const dir = tmp(t);
+  const state = filesState(dir);
+  impl.postEvent(state, 12, { key: "r1", kind: "revise", head: H1, source: "verifier", text: "fix" }, T0);
+  const refuse = () => impl.setRefusal(state, 12, { kind: "revise", reasons: ["capacity: 2 of 2 implementer slots busy"], selfClearing: false }, T0);
+  refuse();
+  impl.editBinding(state, 12, (b) => Object.assign(b, { paused: { by: "m", at: "x", reason: "r" } }));
+  impl.editBinding(state, 12, (b) => { delete b.paused; return b; });
+  assert.equal(impl.readBinding(state, 12).refusal, undefined);
+  refuse();
+  impl.stallBinding(state, 12, "needs a decision", T0);
+  impl.editBinding(state, 12, (b) => { b.stall = null; return b; });
+  assert.equal(impl.readBinding(state, 12).refusal, undefined);
+  refuse();
+  impl.setWait(state, 12, { signal: "main-green", target: null, by: "engine", why: "w" }, T0);
+  impl.editBinding(state, 12, (b) => { b.wait = null; return b; });
+  assert.equal(impl.readBinding(state, 12).refusal, undefined);
+  // Admission refusing again for the same reasons now records a new time.
+  impl.setRefusal(state, 12, { kind: "revise", reasons: ["capacity: 2 of 2 implementer slots busy"], selfClearing: false }, T0 + 9000);
+  assert.equal(impl.readBinding(state, 12).refusal.at, new Date(T0 + 9000).toISOString());
+});
