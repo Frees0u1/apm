@@ -57,7 +57,8 @@ export function setMode(dir, mode, { by = null, now = Date.now(), authorize = fa
 // Atomically binds a newly created Autopilot agent to the maintainer's single-use authorization.
 export function bindAuthorizedAgent(dir, agentId, { now = Date.now() } = {}) {
   const cur = readMode(dir);
-  if (!cur || cur.mode !== "autopilot" || !agentId) return null;
+  // Only the maintainer's pending click authorizes: a click withdrawn while the agent was created leaves no rights.
+  if (!cur || cur.mode !== "autopilot" || !cur.authorizePending || !agentId) return null;
   const next = { ...cur, authorizedAgentId: agentId, authorizePending: false, reauthNotified: false, authorizedAt: new Date(now).toISOString() };
   writeJson(path.join(dir, MODE_FILE), next);
   try {

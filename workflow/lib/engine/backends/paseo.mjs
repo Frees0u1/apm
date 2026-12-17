@@ -399,7 +399,14 @@ export function paseoBackend(api, { client = null, log = () => {}, now = () => D
     },
     async status(handle) {
       watch(handle.agentId);
-      const r = await api.agents.ref(handle.agentId).refresh();
+      let r;
+      try {
+        r = await api.agents.ref(handle.agentId).refresh();
+      } catch (e) {
+        // The daemon answers a deleted agent with an error: that is "no such agent" (null); every other error stays an error.
+        if (/agent\b.*\bnot found|no such agent|unknown agent/i.test(String(e?.message ?? e))) return null;
+        throw e;
+      }
       return r?.agent ? viewWithHistoricalFailure(r.agent) : null;
     },
     async lastTurn(handle) {

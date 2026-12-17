@@ -23,7 +23,7 @@ import {
   selectSupervisorEvents,
 } from "../workflow/lib/engine/supervisor.mjs";
 import { runSupervisorCli } from "../workflow/lib/supervisor-cli.mjs";
-import { clearAuthorizedAgent, isAuthorizedAgent, readMode, setMode, supervisorModeOf } from "../workflow/lib/supervisor-mode.mjs";
+import { bindAuthorizedAgent, clearAuthorizedAgent, isAuthorizedAgent, readMode, setMode, supervisorModeOf } from "../workflow/lib/supervisor-mode.mjs";
 import { claimSession, readSession } from "../workflow/lib/supervisor-session.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
@@ -480,4 +480,29 @@ test("autopilot rights: the click archives a label-only supervisor agent but nev
   assert.notEqual(mem.agents.get(chat.agentId).archived, true);
   assert.equal(isAuthorizedAgent(dir, fresh.agentId), true);
   assert.equal(panelState({ config: engine.config, dir, store: engine.store, now: T0 }).supervisor.needsAuthorization, undefined);
+});
+
+test("autopilot rights: a deleted bound agent is gone; a label-only agent made by a retried create is not re-bound; a withdrawn click binds nothing", async (t) => {
+  const { dir, mem, engine, ask } = authSetup(t);
+  ask("stall:a");
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  const auto = await briefSupervisor(engine);
+  mem.agents.delete(auto.agentId);
+  await briefSupervisor(engine);
+  assert.equal(readMode(dir).authorizedAgentId, null);
+  assert.equal(reauthEvents(dir).length, 1);
+
+  // A labelled agent created under the no-previous key (a click whose session write failed) is archived, and the
+  // replacement is a new live agent, not that archived one handed back by the idempotent create.
+  const stale = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.role": "supervisor" }, prompt: "old", idempotencyKey: "apm-supervisor:acme/widgets:after:none" });
+  setMode(dir, "autopilot", { by: "alice", now: T0 + 1, authorize: true });
+  const fresh = await briefSupervisor(engine);
+  assert.notEqual(fresh.agentId, stale.agentId);
+  assert.equal(mem.agents.get(fresh.agentId).archived, false);
+  assert.equal(isAuthorizedAgent(dir, fresh.agentId), true);
+
+  // The click is withdrawn (mode switched without --authorize) before the bind: no rights are given.
+  setMode(dir, "autopilot", { by: "alice", now: T0 + 2 });
+  assert.equal(bindAuthorizedAgent(dir, "late-agent", { now: T0 + 3 }), null);
+  assert.equal(readMode(dir).authorizedAgentId, null);
 });

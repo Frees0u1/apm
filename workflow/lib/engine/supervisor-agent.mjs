@@ -380,7 +380,11 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
     for (const view of await backend.list({ labels: supervisorLabels(engine.repo) })) {
       if (view.archived || !view.handle?.agentId || view.handle.agentId === claimId) continue;
       await backend.archive(view.handle);
+      // Like switchOff: the archived agent is the replacement's `previous`, so its idempotency key is new and a retried
+      // create cannot hand back an agent archived here.
+      if (editSession(engine.dir, (cur) => ({ ...(cur || {}), agent: null, previousAgent: { kind: backend.kind, agentId: view.handle.agentId, provider: view.provider ?? cur?.agent?.provider ?? null }, briefIntent: null }), now)?.ok === false) return { waiting: view.handle.agentId };
     }
+    lock = readSession(engine.dir);
   }
   // editSupervisor() returns { ok: false, busy: true } when another writer holds the lock: the write did not happen,
   // so the caller returns early and retries next tick instead of assuming the state was stored.
