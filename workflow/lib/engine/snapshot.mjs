@@ -134,7 +134,6 @@ export function markHeadsSeen(snap, prev) {
   return snap;
 }
 
-// True when an error from gh / GitHub API indicates a GraphQL or REST rate limit.
 // When each recent issue was opened: { <number>: epoch ms } of the last LOCAL_DAY_MS. The query reads open issues only, so the
 // times are carried over from the previous snapshot: an issue opened and closed the same day still counts.
 export const LOCAL_DAY_MS = 26 * 3600_000; // covers any local day: one is 25 h long when daylight saving ends
@@ -145,6 +144,7 @@ export function markOpened(snap, prev) {
   return snap;
 }
 
+// True when an error from gh / GitHub API indicates a GraphQL or REST rate limit.
 export function isRateLimitError(err) {
   const text = String(err?.stderr || err?.message || err || "");
   return /API rate limit.*exceeded|rate limit exceeded|secondary rate limit|HTTP 429|\b403\b.*rate limit/i.test(text);
