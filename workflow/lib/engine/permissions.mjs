@@ -115,7 +115,9 @@ export function denialMessage(by, ask, tail) {
   const base = `The maintainer (${by}) denied this. ${tail}`;
   const m = /^needs:([\w./+-]{1,120})$/.exec(String(ask?.rule ?? ""));
   if (!m) return base;
-  const pattern = typeof ask?.pattern === "string" && ask.pattern ? ` A grant for it would use the pattern \`${ask.pattern}\`.` : "";
+  // A request of kind `other` (needs:tool) has no grant: the broker never matches one, so no pattern is offered.
+  const grantable = !/^tool(\/|$)/.test(m[1]);
+  const pattern = grantable && typeof ask?.pattern === "string" && ask.pattern ?` A grant for it would use the pattern \`${ask.pattern}\`.` : "";
   return `${base} It needed the capability \`${m[1]}\`.${pattern} Name this capability in your report and do not send a similar request.`;
 }
 

@@ -4,7 +4,8 @@
 import path from "node:path";
 import { withoutWrappers } from "./rules.mjs";
 
-const PLAIN_NAME = /^[A-Za-z][\w.+-]{0,39}$/;
+const PROGRAM_WORD = /^[\w.+~/-]+$/;
+const PLAIN_NAME =/^[A-Za-z][\w.+-]{0,39}$/;
 
 export function needsRule(u) {
   const plain = (s) => typeof s === "string" && PLAIN_NAME.test(s);
@@ -12,8 +13,12 @@ export function needsRule(u) {
   switch (u?.kind) {
     case "command": {
       if (u.unparsed || !Array.isArray(u.words)) return "needs:command";
-      const first = withoutWrappers(u.words)[0];
-      return withNames("needs:command", typeof first === "string" ? path.basename(first) : null);
+      // The raw program word is checked before its directory is cut off: a quoted line, a URL or a `NAME=value` word
+      // (anything but a plain program or path) gives the bare rule.
+      // withoutWrappers returns a suffix of the words, so the raw program word sits at the end offset.
+      const stripped = withoutWrappers(u.words);
+      const raw = u.words[u.words.length - stripped.length];
+      return withNames("needs:command", typeof raw === "string" && PROGRAM_WORD.test(raw) ? path.basename(raw) : null);
     }
     case "fetch": return "needs:fetch";
     case "mcp": return withNames("needs:mcp", u.server, u.tool);

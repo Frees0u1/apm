@@ -107,6 +107,9 @@ test("broker: a request no rule matches waits under a rule that names the capabi
   assert.equal(ask("implementer", bash("/usr/bin/npm pack x")).rule, "needs:command/npm");
   assert.equal(ask("implementer", bash("SECRET=hunter2 npm pack x")).rule, "needs:command/npm");
   assert.equal(ask("implementer", bash("npm pack $(unclosed")).rule, "needs:command");
+  // The program word is checked raw: a quoted line or a URL never leaves a path segment in the rule.
+  assert.equal(ask("reviewer", bash('eval "cat docs/acme-corp"')).rule, "needs:command");
+  assert.equal(ask("reviewer", bash("https://example.com/hooks/abc123")).rule, "needs:command");
   const unparsed = ask("implementer", bash("npm pack $(unclosed 7=x"));
   assert.equal(unparsed.decision, "pending");
   assert.match(unparsed.rule, /^needs:/);
@@ -127,6 +130,9 @@ test("permissions: a maintainer Deny names the capability for a needs: rule only
   assert.match(msg, /pattern `npm pack \*`/);
   assert.match(msg, /do not send a similar request/);
   assert.doesNotMatch(denialMessage("alice", { rule: "needs:fetch", pattern: null }, "x"), /pattern/);
+  const tool = denialMessage("alice", { rule: "needs:tool/Frobnicate", pattern: "Frobnicate" }, "x");
+  assert.match(tool, /capability `tool\/Frobnicate`/);
+  assert.doesNotMatch(tool, /pattern/);
   assert.equal(denialMessage("alice", { rule: "policy:implement/no-write", pattern: "x" }, "Say so."), "The maintainer (alice) denied this. Say so.");
   assert.equal(denialMessage("alice", { rule: "unknown" }, "Say so."), "The maintainer (alice) denied this. Say so.");
 });
