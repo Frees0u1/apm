@@ -27,12 +27,15 @@
 //   new head is confirmed as GitHub's clean merge)
 import { ignore } from "../../../shared/ignore.mjs";
 import { collectMemoryFile } from "../memory.mjs";
-import { isMaintainer, isRejectText, isSignalItem, issueFromBranch, marker, STATES } from "../protocol.mjs";
+import { hasManualLabel, isMaintainer, isRejectText, isSignalItem, issueFromBranch, marker, STATES } from "../protocol.mjs";
 import { signalOpts } from "../status.mjs";
 import { verifiedFor } from "../verdict.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { postEvent, readBinding, unbind } from "./implementers.mjs";
 import { closesOpenIssue } from "./link.mjs";
+
+// What the gate reports when no verdict was needed or given. Never carried over a sync as a real verdict.
+export const WAIVED_VERDICT = "approved without a verdict";
 import { closeFinishedTracker } from "./trackers.mjs";
 export { closeFinishedTracker, finishTracker, trackerSweep, TRACKER_DEPTH } from "./trackers.mjs";
 import { ACTIVE_STATES, listRuns, ownsTarget, updateRun } from "./runs.mjs";
@@ -130,10 +133,12 @@ export function mergeGate(pr, { config, snap = null, items = pr?.comments || [],
   const said = laterWords(approval, [...items, ...(pr.reviewItems || []), ...(issue?.items || [])], config)
     .filter((i) => n || i.changes || isRejectText(i.body));
   if (said.length) return no("later-words", `${said[0].login} wrote after approving head ${short(pr.headRefOid)}: the implementer answers first`);
-  const verdict = verifiedFor(items, pr.headRefOid, config) ?? sync?.verdict ?? null;
+  // A sync carries a real verdict over, never a waiver: if Manual is removed meanwhile, the verdict is required again.
+  const verdict = verifiedFor(items, pr.headRefOid, config) ?? (sync?.verdict !== WAIVED_VERDICT ? sync?.verdict : null) ?? null;
   if (verdict === "fail") return no("verifier-fail", `the verifier failed head ${short(pr.headRefOid)}`);
   if (verdict === "needs-user") return no("verifier-needs-user", "the verifier asked the maintainer");
-  // A PR linked only by a closing reference (link.mjs) never merges on an approval alone: it needs a verdict on its head.
+  // A PR linked only by a closing reference (link.mjs) never merges on an approval alone: it needs a verdict on its head,
+  // unless it is Manual or closes only Manual issues (no verifier runs for those; a fail above still holds).
   if (!verdict && snap && closesOpenIssue(pr, snap, config)) return no("no-verdict", `no verifier verdict on head ${short(pr.headRefOid)} yet (outside APM, closes an open issue)`, true);
   const ci = ciState(pr);
   if (ci === "red") return no("checks-red", `checks failed on head ${short(pr.headRefOid)}`);
@@ -141,7 +146,7 @@ export function mergeGate(pr, { config, snap = null, items = pr?.comments || [],
   // No checks yet: CI may not have registered its runs on a head just pushed. Only a head the engine has seen without
   // any for CHECKS_GRACE_MS merges without checks (a repository without CI).
   if (ci === "none" && !(now - Date.parse(pr.headSeenAt ?? "") >= CHECKS_GRACE_MS)) return no("no-checks", `no checks yet on head ${short(pr.headRefOid)}`, true);
-  return { ok: true, approval, verdict: verdict ?? "approved without a verdict" };
+  return { ok: true, approval, verdict: verdict ?? WAIVED_VERDICT };
 }
 
 // The record of the engine's confirmed sync of this PR's current head, or null.
@@ -681,7 +686,7 @@ export async function mergeStep(engine, snap, { items: seen = null } = {}) {
       continue;
     }
     // Approved without a verdict while a verifier still checks this head: its verdict comes first (a fail stops it).
-    if (!gate.verdict || gate.verdict === "approved without a verdict") {
+    if (!gate.verdict || gate.verdict === WAIVED_VERDICT) {
       const v = runningVerifier(engine, pr);
       if (v) {
         out.push({ pr: pr.number, state: "waiting", why: `the verifier is still checking head ${short(pr.headRefOid)} (run ${v.run})` });
@@ -715,13 +720,19 @@ export async function mergeNow(engine, prNumber, { gh, read = gh }) {
   const snap = { defaultBranch: read.defaultBranch?.() ?? null, issues: [] };
   const n = issueNumberOf(pr, engine.config);
   // The branch's issue, and the open issues the PR closes: the gate sees the same links as the engine's snapshot.
+  const unreadable = [];
   for (const k of new Set([n, ...(pr.closes || [])].filter(Boolean))) {
     try {
       const i = read.json("api", `repos/{owner}/{repo}/issues/${k}`);
       if (i?.state === "open") snap.issues.push({ number: k, labels: i.labels || [] });
     } catch (e) {
       ignore("the linked issue cannot be read: the gate runs without it", e);
+      // A closed issue we cannot read may be a normal one: do not let the Manual waiver apply on a partial view.
+      if (k !== n) unreadable.push(k);
     }
+  }
+  if (unreadable.length && !hasManualLabel(pr) && snap.issues.some((i) => hasManualLabel(i))) {
+    return { pr: prNumber, state: "not-ready", why: `cannot read issue #${unreadable[0]} that the PR closes: not merging on a partial view` };
   }
   const rec = readMerge(engine.state, prNumber);
   const gate = mergeGate(pr, { config: engine.config, snap, items: read.issueItems(prNumber), now: engine.now(), sync: syncOf(rec, pr) });

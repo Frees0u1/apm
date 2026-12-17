@@ -170,6 +170,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
 
   const supMode = supervisorModeOf(config, dir);
   const authorizePending = supMode === "autopilot" && Boolean(readMode(dir)?.authorizePending);
+  const needsAuthorization = supMode === "autopilot" && !authorizePending && !readMode(dir)?.authorizedAgentId;
   const hasSupervisorAgent = Boolean(online || lock?.agent?.agentId);
   const supWaiting = !hasSupervisorAgent && supMode !== "idle"
     && !supervisorCandidates(config).some((t) => supervisorAvailability({ config, store, dir, now: () => now }, now)(t))
@@ -273,11 +274,12 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     // The supervisor the engine briefs (engine/supervisor-agent.mjs): the claiming session while its claim is fresh, else the
     // agent the engine created. online: either is there.
     supervisorMode: supMode,
-    supervisor: (lock || authorizePending || supWaiting) ? {
+    supervisor: (lock || authorizePending || supWaiting || needsAuthorization) ? {
       id: lock?.id ?? null, host: lock?.host ?? null, since: lock?.since ?? null, seen: lock?.seen ?? null,
       agentId: (online ? online.paseoAgentId : null) || lock?.agent?.agentId || null,
       online: hasSupervisorAgent,
       ...(authorizePending ? { authorizePending: true } : {}),
+      ...(needsAuthorization ? { needsAuthorization: true } : {}),
       ...(supWaiting ? { waiting: supWaiting } : {}),
       ...(previousAgentId ? { previousAgentId } : {}),
     } : null,

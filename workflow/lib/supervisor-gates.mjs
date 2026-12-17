@@ -18,15 +18,17 @@ const FULL_SHA = /^[a-f0-9]{40}$/;
 export const WORKER_ALLOW_ROLES = ["implementer", "planner", "reviewer", "verifier"];
 export const MAX_ALLOW_MS = 6 * 3600_000;
 
+const NOT_AUTHORIZED = "only the maintainer-authorized Autopilot supervisor agent may run this command; record the missing rights with `apm-flow supervisor say` so the maintainer can click Create new supervisor on the board";
+
 export function assertAutopilotAuthorized(dir, paseoAgentId, env = process.env) {
   if (!paseoAgentId) {
     if (isAgentSession(env)) {
-      throw new Error("only the maintainer-authorized Autopilot supervisor agent may run this command; re-authorize in Paseo");
+      throw new Error(NOT_AUTHORIZED);
     }
     return;
   }
   if (!isAuthorizedAgent(dir, paseoAgentId)) {
-    throw new Error("only the maintainer-authorized Autopilot supervisor agent may run this command; re-authorize in Paseo");
+    throw new Error(NOT_AUTHORIZED);
   }
 }
 

@@ -365,6 +365,8 @@ const NAMED = {
   "git-push agent-branch": (u) => u.kind === "command" && u.cap === "push",
   "gh-read": (u) => u.kind === "command" && u.cap === "gh-read",
   "gh-write": (u) => u.kind === "command" && u.cap === "gh-write",
+  // A web search (a query, no URL: Claude `WebSearch`, agy `search_web`); a page fetch carries a URL and matches no rule.
+  "web-search": (u) => u.kind === "fetch" && !u.url && !!u.query,
   test: (u) => u.kind === "command" && u.cap === "test",
   "echo-exit-code": (u) => u.kind === "command" && u.words[0] === "echo" && u.words.some((w) => w.includes("$?")) && !u.echoExitOk,
   "inline-script": (u) => u.kind === "command" && /^(?:python3?|node|perl|ruby)$/.test(u.words[0]) && inlineFlag(u.words),
@@ -431,7 +433,8 @@ export const DENY_HINTS = {
 };
 const allow = (...m) => m.map((match) => ({ match, decision: "allow" }));
 const deny = (...m) => m.map((match) => ({ match, decision: "deny" }));
-const READ = ["read-search", "git-read", "gh-read"];
+// What every role may do: read the tree, git and GitHub, and search the web.
+const READ = ["read-search", "git-read", "gh-read", "web-search"];
 export const KIT_RULES = {
   implementer: [...deny("echo-exit-code", "inline-script outside", "shell-c", "heredoc-write outside"),...allow(...READ, "write worktree", "scratch-media", "figma-upload", "local-command", "tree-files", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree", "read-outside")],
   setup: [...deny(...BAD_FORMS), ...allow(...READ, "write worktree", "scratch-media", "local-command", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],

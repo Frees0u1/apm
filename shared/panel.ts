@@ -189,6 +189,7 @@ const supervisorSchema = z.object({
   agentId: z.string().nullable(),
   online: z.boolean(),
   authorizePending: z.boolean().optional(),
+  needsAuthorization: z.boolean().optional(),
   waiting: z.string().nullable().optional(),
   previousAgentId: z.string().nullable().optional(),
 });

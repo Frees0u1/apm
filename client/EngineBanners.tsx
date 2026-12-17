@@ -1,7 +1,7 @@
 import { copyText, Icon } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
 import { engineHeader, type EngineStatus } from "../shared/contracts";
-import { Banner, IconButton, MONO, useUi } from "./kit";
+import { Banner, Btn, IconButton, MONO, useUi } from "./kit";
 import { useNow } from "./useNow";
 import { radius, space, type } from "./tokens";
 
@@ -10,7 +10,7 @@ export interface BannerAct {
 }
 
 // Banners above the columns: the engine's error and every failed preflight check (prose fix + optional copyable command).
-export function EngineBanners({ data, a }: { data: EngineStatus | null; a: BannerAct }) {
+export function EngineBanners({ data, a, repo, onCreateSupervisor }: { data: EngineStatus | null; a: BannerAct; repo?: string; onCreateSupervisor?: () => Promise<unknown> }) {
   const { c, compact } = useUi();
   const now = useNow(1000);
   if (!data) return null;
@@ -19,6 +19,15 @@ export function EngineBanners({ data, a }: { data: EngineStatus | null; a: Banne
   return (
     <>
       {h.state === "error" ? <Banner text={h.line} /> : null}
+      {data.panel?.supervisor?.needsAuthorization && repo && onCreateSupervisor ? (
+        <View accessibilityRole="alert" style={{ borderWidth: 1, borderColor: c.statusWarning, borderRadius: radius.card, paddingHorizontal: space[3], paddingVertical: space[2], gap: space[2], flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center" }}>
+          <View style={{ flexDirection: "row", gap: space[2], alignItems: "center", flex: compact ? undefined : 1 }}>
+            <Icon name="TriangleAlert" size={16} color={c.statusWarning} />
+            <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>Supervisor has no autopilot rights</Text>
+          </View>
+          <Btn kind="accent" label="Create new supervisor" a11y="Create a new supervisor with autopilot rights" onPress={() => void a.act("create-supervisor", onCreateSupervisor)} />
+        </View>
+      ) : null}
       {failed.map((f) => {
         const command = f.command || null;
         const prose = f.fix && f.fix !== command ? f.fix : null;

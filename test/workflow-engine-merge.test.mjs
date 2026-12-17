@@ -923,6 +923,73 @@ test("merge gate: a PR linked only by its closing reference needs a verdict; a b
   assert.equal(gate(prOf({ comments: [] })).verdict, "approved without a verdict");
 });
 
+test("merge gate (#587): Manual work outside the branch scheme needs no verdict; a fail, a missing approval or a normal issue still holds", async (t) => {
+  const NOW = Date.parse("2026-12-06T10:05:00Z");
+  const manualIssue = [{ number: 518, labels: [{ name: "Manual" }], parent: null }];
+  const gate = (p, issues = manualIssue) => mergeGate(p, { config, snap: snapOf([p], issues), items: p.comments, now: NOW });
+  // AC-1: closes a Manual issue -> no verdict needed, queue stage next, merged by the step.
+  assert.deepEqual([gate(outsidePr()).ok, gate(outsidePr()).verdict], [true, "approved without a verdict"]);
+  const gh = fakeGh();
+  const { engine } = engineFor(t, gh);
+  const solo = judge(engine, snapOf([outsidePr()], manualIssue)).prs[0];
+  assert.equal(solo.stage, "next");
+  // AC-7: the queue text no longer promises a verifier.
+  assert.match(formatMergeQueue({ v: 1, prs: [solo], merged: [] }), /\[outside APM: no implementer, no verifier\]/);
+  const [out] = await mergeStep(engine, snapOf([outsidePr()], manualIssue));
+  assert.equal(out.state, "merged");
+  // AC-2: the Manual label on the PR, closing a normal issue.
+  assert.equal(gate(outsidePr({ labels: [{ name: "Manual" }] }), issues518).ok, true);
+  // AC-3: a fail or needs-user verdict still holds.
+  assert.equal(gate(outsidePr({ comments: [report("fail")] })).code, "verifier-fail");
+  assert.equal(gate(outsidePr({ comments: [report("needs-user")] })).code, "verifier-needs-user");
+  // AC-4: a normal issue, or one Manual and one normal issue, still needs a verdict.
+  assert.equal(gate(outsidePr(), issues518).code, "no-verdict");
+  const mixed = outsidePr({ closes: [518, 519] });
+  assert.equal(gate(mixed, [...manualIssue, { number: 519, labels: [] }]).code, "no-verdict");
+});
+
+test("merge gate (#587): a waived verdict is not carried over a sync; removing Manual requires a verdict again", () => {
+  const NOW = Date.parse("2026-12-06T10:05:00Z");
+  const sync = (verdict) => ({ approval: { by: "alice", sha: H }, syncedHead: H, verdict });
+  const gate = (verdict) => mergeGate(outsidePr(), { config, snap: snapOf([outsidePr()], issues518), items: [], now: NOW, sync: sync(verdict) });
+  assert.equal(gate("approved without a verdict").code, "no-verdict");
+  assert.equal(gate("pass").verdict, "pass");
+});
+
+test("apm-flow merge (#587): a PR closing a Manual and an unreadable issue does not merge on the partial view", async (t) => {
+  const gh = fakeGh();
+  const { engine } = engineFor(t, gh);
+  const read = {
+    json: (...args) => {
+      if (args[0] === "pr") return { number: 523, state: "OPEN", isDraft: false, headRefName: "fix/relay-say", headRefOid: H, baseRefName: "main", isCrossRepository: false, author: { login: "bot" }, labels: [], commits: [{ committedDate: "2026-12-06T09:00:00Z" }], statusCheckRollup: green, closingIssuesReferences: [{ number: 518 }, { number: 519 }] };
+      if (String(args[1]).endsWith("/519")) throw new Error("HTTP 502");
+      return { state: "open", labels: [{ name: "Manual" }], behind_by: 0 };
+    },
+    prItems: () => [approve()],
+    issueItems: () => [],
+    defaultBranch: () => "main",
+  };
+  const out = await mergeNow(engine, 523, { gh, read });
+  assert.deepEqual([out.state, /cannot read issue #519/.test(out.why)], ["not-ready", true]);
+  assert.deepEqual(gh.calls.filter((c) => c.startsWith("pr merge")), []);
+});
+
+test("apm-flow merge (#587): an approved PR that closes a Manual issue merges without a verdict", async (t) => {
+  const gh = fakeGh();
+  const { engine } = engineFor(t, gh);
+  const read = {
+    json: (...args) => (args[0] === "pr"
+      ? { number: 523, state: "OPEN", isDraft: false, headRefName: "fix/relay-say", headRefOid: H, baseRefName: "main", isCrossRepository: false, author: { login: "bot" }, labels: [], commits: [{ committedDate: "2026-12-06T09:00:00Z" }], statusCheckRollup: green, closingIssuesReferences: [{ number: 518 }] }
+      : { state: "open", labels: [{ name: "Manual" }], behind_by: 0 }),
+    prItems: () => [approve()],
+    issueItems: () => [],
+    defaultBranch: () => "main",
+  };
+  const out = await mergeNow(engine, 523, { gh, read });
+  assert.equal(out.state, "merged");
+  assert.ok(gh.calls.some((c) => c.startsWith("pr merge 523")));
+});
+
 test("merge queue: an outside PR is marked, a refusal names the cause and who acts, status prints it, duplicates name each other", async (t) => {
   const g = fakeGh({ fail: "Pull Request is not mergeable: merge conflict" });
   const { dir, engine } = engineFor(t, g);
