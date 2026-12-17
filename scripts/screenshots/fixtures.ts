@@ -38,10 +38,15 @@ function statsFixture() {
           { day: "2026-12-04", merged: 2, cycleMedianMs: 4_200_000, firstPassRate: 0.5, findingsPerPr: 1.5 },
           { day: "2026-12-05", merged: 0, cycleMedianMs: null, firstPassRate: null, findingsPerPr: null },
           { day: "2026-12-06", merged: 3, cycleMedianMs: 3_000_000, firstPassRate: 1, findingsPerPr: 1 },
+          { day: "2026-12-07", merged: 1, cycleMedianMs: 5_100_000, firstPassRate: 1, findingsPerPr: 0 },
+          { day: "2026-12-08", merged: 2, cycleMedianMs: 2_400_000, firstPassRate: 0.5, findingsPerPr: 2 },
+          { day: "2026-12-09", merged: 0, cycleMedianMs: null, firstPassRate: null, findingsPerPr: null },
+          { day: "2026-12-10", merged: 1, cycleMedianMs: 2_700_000, firstPassRate: 1, findingsPerPr: 0.5 },
         ],
         byAgent: [
-          { agent: "claude-only", prs: 7, merged: 7, reviseRounds: 2, medianMs: 3_600_000 },
-          { agent: "codex", prs: 2, merged: 2, reviseRounds: 0, medianMs: 2_700_000 },
+          { agent: "claude-only", prs: 7, merged: 7, reviseRounds: 2, medianMs: 3_600_000, costUsd: 98.4, tokens: 612_000_000, unpriced: false },
+          { agent: "codex", prs: 2, merged: 2, reviseRounds: 0, medianMs: 2_700_000, costUsd: 31.2, tokens: 188_000_000, unpriced: true },
+          { agent: "agy", prs: 1, merged: 0, reviseRounds: 1, medianMs: null, costUsd: null, tokens: null, unpriced: null },
         ],
       };
     })(),
@@ -67,7 +72,7 @@ const out = {
   [repoFormats.name]: { formats: [{ repo: REPO, source: "kit", names: ["Bug", "Feature", "Task"], error: null }] },
   [webhookStatus.name]: { listening: true, address: "127.0.0.1:8787", error: null, lastDelivery: null, repos: [{ repo: REPO, lastDelivery: null, lastEvent: null }], recent: [] },
   [statsCheckouts.name]: { checkouts: [{ repo: REPO, path: "/work/widgets", source: "workspace" }] },
-  [agentStats.name]: agentStatsOk.parse(statsFixture()),
+  [agentStats.name]: agentStatsOk.parse(scenario === "alltime" ? { ...statsFixture(), since: null, delivery: null } : scenario === "nodelivery" ? { ...statsFixture(), delivery: null } : statsFixture()),
   [configGet.name]: {
     repo: REPO, profile: "claude-only", revision: "r1", warnings: [], errors: [], file: "profiles/claude-only.yml",
     config: { dispatch: { maxImplementers: 2, provider: "claude", permissionMode: "accept-edits", backlog: { enabled: true } }, quota: { enabled: true, pausePercent: 90 }, review: { maxReviewers: 1 }, maintainers: ["maintainer"] },

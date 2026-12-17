@@ -222,11 +222,11 @@ export const GROUPS = [
   // ── Stats ────────────────────────────────────────────────────
   {
     view: "Stats", file: "Stats.tsx", component: "StatsView", sheets: [["Stats repository sheet", "Repository"]],
-    controls: [["Open settings", "Open Settings"], ["Window toggle", "{WINDOW_TEXT[next].show}"], ["Repository", "Repository: "], ["Repository choice", "{r}"]],
+    controls: [
+      ["Open settings", "Open Settings"], ["Window", "Window"], ["Window toggle", "{WINDOW_TEXT[next].show}"], ["Show 30 days", "{WINDOW_TEXT[\"30d\"].show}"],
+      ["Repository", "Repository: "], ["Repository choice", "{r}"],
+    ],
   },
-  { view: "Stats window segments", file: "Stats.tsx", component: "WindowSegments", controls: [["Window", "(no label)"]] },
-  { view: "Stats window pills", file: "Stats.tsx", component: "WindowPills", controls: [["Window", "(no label)"]] },
-  { view: "Stats table", file: "Stats.tsx", component: "Table", controls: [["Row", "{label}"], ["Show more", "Show "]] },
   { view: "Stats settings", file: "Stats.tsx", component: "StatsSettings", controls: [["Checkout path", "Checkout path of "]] },
 ];
 

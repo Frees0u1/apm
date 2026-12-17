@@ -1,0 +1,77 @@
+// The Stats view's KPI helpers (client/stats-kpis.ts): tile values, change figures, the trend path and the view's state.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { findSvgIconProblem } from "@getpaseo/plugin";
+import { deliveryStatsSchema, type AgentStats, type DeliveryStats } from "../shared/stats.ts";
+import { kpiScaled, kpis, kpiText, statsState, trendPath } from "../client/stats-kpis.ts";
+
+const delivery = (o: Partial<DeliveryStats> = {}): DeliveryStats => ({
+  window: { since: "2026-12-01T00:00:00Z", until: "2026-12-08T00:00:00Z" },
+  previous: { since: "2026-11-24T00:00:00Z", until: "2026-12-01T00:00:00Z", merged: 4, cycleMedianMs: 7_200_000, cycleN: 4, firstPassRate: 0.5, findingsPerPr: 2 },
+  merged: 6, cycleMedianMs: 3_600_000, cycleN: 6, firstPassRate: 0.75, findingsPerPr: 1.5,
+  change: { merged: 2, cycleMedianMs: -3_600_000, firstPassRate: 0.25, findingsPerPr: -0.5 },
+  series: [{ day: "2026-12-01", merged: 1, cycleMedianMs: null, firstPassRate: null, findingsPerPr: null }, { day: "2026-12-02", merged: 2, cycleMedianMs: 1, firstPassRate: 1, findingsPerPr: 0 }],
+  byAgent: [], ...o,
+});
+const stats = (o: Partial<AgentStats>): AgentStats => ({
+  status: "ok", checkout: "/x", computedAt: "2026-12-08T00:00:00Z", since: "2026-12-01T00:00:00Z",
+  totals: { key: "total", runs: 1, activeMs: 0, messages: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 }, costUsd: 0, unpriced: false },
+  byRole: [], byIssue: { rows: [], total: 0 }, unpriced: false, permissions: null, delivery: delivery(), ...o,
+});
+
+test("tiles: text, signed change and whether it is an improvement (lower is better for time and findings)", () => {
+  const [m, c, f, r] = kpis(delivery());
+  assert.deepEqual([m.text, m.change, m.good], ["6", "+2", true]);
+  assert.deepEqual([c.text, c.change, c.good], ["1h", "−1h", true]);
+  assert.deepEqual([f.text, f.change, f.good], ["75%", "+25 pts", true]);
+  assert.deepEqual([r.text, r.change, r.good], ["1.5 / PR", "−0.5", true]);
+  assert.equal(kpis(delivery({ change: { merged: -1, cycleMedianMs: 60_000, firstPassRate: 0, findingsPerPr: 0.5 } }))[0].good, false);
+  assert.deepEqual(kpis(delivery({ change: { merged: -1, cycleMedianMs: 60_000, firstPassRate: 0, findingsPerPr: 0.5 } })).map((k) => k.change), ["−1", "+1m", "±0", "+0.5"]);
+});
+
+test("tiles: change figures are hidden when the previous window has no merged PR, or a side is null", () => {
+  const none = kpis(delivery({ previous: { ...delivery().previous, merged: 0 } }));
+  assert.ok(none.every((k) => k.change === null && k.good === null));
+  const nulls = kpis(delivery({ cycleMedianMs: null, change: { ...delivery().change, cycleMedianMs: null } }));
+  assert.deepEqual([nulls[1].text, nulls[1].value, nulls[1].change], ["–", null, null]);
+});
+
+test("tiles: the animated integer round-trips to the tile text", () => {
+  assert.equal(kpiText("merged", kpiScaled("merged", 6)), "6");
+  assert.equal(kpiText("cycleMedianMs", kpiScaled("cycleMedianMs", 5_400_000)), "1.5h");
+  assert.equal(kpiText("firstPassRate", kpiScaled("firstPassRate", 0.333)), "33%");
+  assert.equal(kpiText("findingsPerPr", kpiScaled("findingsPerPr", 1.5)), "1.5 / PR");
+});
+
+test("trend path: days with null break the line, a lone point is a dot, nothing is nothing", () => {
+  assert.equal(trendPath([], 100, 20), "");
+  assert.equal(trendPath([null, null], 100, 20), "");
+  const broken = trendPath([1, null, 3], 100, 20);
+  assert.equal((broken.match(/M/g) ?? []).length, 2);
+  assert.ok(!broken.includes("NaN"));
+  assert.ok(trendPath([2, 2, 2], 100, 20).includes(" 10"), "a flat series is a middle line");
+  assert.match(trendPath([5], 100, 20), /^M50 10 L50 10$|^M50 10 L50\.01 10$/);
+});
+
+test("trend path makes SVG the host accepts", () => {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 28"><path d="${trendPath([1, null, 3, 2], 112, 28)}" fill="none" stroke="#888888" stroke-width="1.5"/></svg>`;
+  assert.equal(findSvgIconProblem(svg), null);
+});
+
+test("state: merges without transcript runs are not empty; All time and an older CLI say why there is no delivery", () => {
+  const zero = { ...stats({}).totals, runs: 0 };
+  assert.equal(statsState(stats({ totals: zero, delivery: delivery({ merged: 0, previous: { ...delivery().previous, merged: 2 } }) })), "ready");
+  assert.equal(statsState(stats({ totals: zero, delivery: delivery({ merged: 3 }) })), "ready");
+  assert.equal(statsState(stats({ totals: zero, delivery: delivery({ merged: 0, previous: { ...delivery().previous, merged: 0 }, byAgent: [] }) })), "empty");
+  assert.equal(statsState(stats({ totals: zero, delivery: null })), "empty");
+  assert.equal(statsState(stats({ delivery: null, since: null })), "all-time");
+  assert.equal(statsState(stats({ delivery: null })), "no-delivery");
+  assert.equal(statsState(stats({})), "ready");
+});
+
+test("an older CLI's by-agent rows (no cost, tokens or unpriced) still parse", () => {
+  const old = { ...delivery(), byAgent: [{ agent: "a", prs: 1, merged: 1, reviseRounds: 0, medianMs: null }] };
+  const parsed = deliveryStatsSchema.safeParse(old);
+  assert.equal(parsed.success, true);
+  assert.equal(deliveryStatsSchema.safeParse({ ...old, byAgent: [{ ...old.byAgent[0], costUsd: null, tokens: null, unpriced: null }] }).success, true);
+});

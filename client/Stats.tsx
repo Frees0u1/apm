@@ -4,16 +4,18 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { type QueryClient, useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import { Pressable, RefreshControl, Text, View } from "react-native";
+import { RefreshControl, Text, View } from "react-native";
 import {
-  agentStats, longerWindow, STATS_FIRST, STATS_PAGE, STATS_WINDOWS, statsCheckouts, tokenTotal, WINDOW_TEXT,
-  type AgentStats, type IssueRow, type PermissionStats, type StatsRow, type StatsWindow,
+  agentStats, longerWindow, statsCheckouts, tokenTotal, WINDOW_TEXT,
+  type AgentStats, type DeliveryStats, type StatsRow, type StatsWindow,
 } from "../shared/contracts";
 import { useUserRefresh } from "./refresh";
 import { human, minutes, money } from "../shared/stats-view.mjs";
 import { age } from "./format";
-import { Banner, Btn, Empty, MONO, msg, open, PickRow, SettingGroup, SettingInput, SettingRow, Sheet, TABULAR, useUi, Press } from "./kit";
-import { type } from "./tokens";
+import { Banner, Btn, Empty, MONO, msg, PickRow, SettingGroup, SettingInput, SettingRow, Segmented, Sheet, Skeleton, TABULAR, useUi, Press } from "./kit";
+import { useAnimatedNumber } from "./motion";
+import { kpiScaled, kpis, kpiText, statsState, trendPath, type Kpi } from "./stats-kpis";
+import { radius, type } from "./tokens";
 
 export const STATS_KEY = ["apm", "stats"];
 // The server caches statistics for 2 minutes, so a fresher client copy gains nothing: refocus and remount reuse it.
@@ -34,27 +36,28 @@ const spokenTime = (ms: number) => {
   const part = (n: number, u: string) => `${n} ${u}${n === 1 ? "" : "s"}`;
   return h ? `${part(h, "hour")} ${part(m % 60, "minute")}` : part(m, "minute");
 };
-const spokenCost = (r: StatsRow) => `estimated cost ${money(r.costUsd).replace("*", "")}${r.unpriced ? ", partly priced" : ""}`;
+const spokenCost = (r: Pick<StatsRow, "costUsd" | "unpriced">) => `estimated cost ${money(r.costUsd).replace("*", "")}${r.unpriced ? ", partly priced" : ""}`;
 const rowLabel = (name: string, r: StatsRow) => `${name}: ${r.runs} run${r.runs === 1 ? "" : "s"}, ${spokenTime(r.activeMs)}, ${spokenCost(r)}`;
+
+const WINDOW_OPTIONS: { value: StatsWindow; label: string }[] = [
+  { value: "7d", label: "7 days" }, { value: "30d", label: "30 days" }, { value: "all", label: "All time" },
+];
 
 /* ---------- The Stats view ---------- */
 
 export function StatsView(p: { repos: string[]; window: StatsWindow; onWindow(w: StatsWindow): void; repo: string; onRepo(r: string): void; onOpenSettings(): void }) {
   const { c, compact } = useUi();
   const fetch = useRpc(agentStats);
-  const [limit, setLimit] = useState(STATS_FIRST);
   const [picking, setPicking] = useState(false);
-  // Content width: the column's max 960 inside the side padding; narrower tables drop two columns (8.2).
-  const [width, setWidth] = useState(960);
   const repo = p.repos.includes(p.repo) ? p.repo : p.repos[0];
   const q = useQuery({
-    queryKey: [...STATS_KEY, repo, p.window, limit],
-    queryFn: () => fetch({ repo, window: p.window, issues: { offset: 0, limit }, refresh: forceNext || undefined }),
+    queryKey: [...STATS_KEY, repo, p.window],
+    // The view shows no issue rows, so it asks for none and the server reads no issue titles.
+    queryFn: () => fetch({ repo, window: p.window, issues: { offset: 0, limit: 0 }, refresh: forceNext || undefined }),
     staleTime: STATS_STALE_MS,
-    // While a new window or page loads the previous figures stay; another repository's never stand in.
+    // While a new window loads the previous figures stay; another repository's never stand in.
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[2] === repo ? prev : undefined),
   });
-  const choose = (w: StatsWindow) => { setLimit(STATS_FIRST); p.onWindow(w); };
   const data = q.data;
   // The last figures read for this repository: they stay under the error banner when a later read fails (8.7).
   const [last, setLast] = useState<{ key: string; data: AgentStats } | null>(null);
@@ -77,23 +80,27 @@ export function StatsView(p: { repos: string[]; window: StatsWindow; onWindow(w:
     );
   } else {
     const failed = data?.status === "error" ? data.message : q.error ? msg(q.error) : null;
-    const none = shown && shown.totals.runs === 0;
+    const state = shown ? statsState(shown) : null;
     const next = longerWindow(p.window);
+    const delivery = shown?.delivery ?? null;
     content = (
       <>
         {failed ? <Banner text={`Couldn't read agent statistics: ${failed}`} onRetry={() => void q.refetch()} /> : null}
-        {failed && !shown ? null : none ? (
-          <Empty title={`No agent runs ${WINDOW_TEXT[p.window].last}`} text={`Runs show here once an agent has worked in ${repo} on this host. Try a longer window.`}>
-            {next ? <Btn kind="secondary" label={WINDOW_TEXT[next].show} a11y={WINDOW_TEXT[next].show} onPress={() => choose(next)} /> : null}
+        {failed && !shown ? null : state === "empty" ? (
+          <Empty title={`No agent runs ${WINDOW_TEXT[p.window].last}`} text={`Runs show here once an agent has worked in ${repo}. Try a longer window.`}>
+            {next ? <Btn kind="secondary" label={WINDOW_TEXT[next].show} a11y={WINDOW_TEXT[next].show} onPress={() => p.onWindow(next)} /> : null}
           </Empty>
         ) : (
           <View aria-busy={loading} accessibilityLabel={loading ? "Loading agent statistics" : undefined} style={{ gap: 24 }}>
-            <Totals data={shown} />
-            <Table title="By role" head="Role" rows={shown?.byRole.map((r) => ({ row: r, name: roleName(r.key) }))} width={width} />
-            <Table title="By issue" head="Issue" count={shown ? `${shown.byIssue.total} issue${shown.byIssue.total === 1 ? "" : "s"}` : undefined} width={width}
-              rows={shown?.byIssue.rows.map((r) => issueCell(repo, r))}
-              more={shown && shown.byIssue.total > limit ? { n: Math.min(STATS_PAGE, shown.byIssue.total - limit), onPress: () => setLimit(limit + STATS_PAGE) } : undefined} />
-            <Permissions data={shown} />
+            {delivery ? <Tiles delivery={delivery} /> : state === "all-time" ? (
+              <Empty title="Delivery figures need a time window" text="Run records are kept for a limited time, so delivery figures cover 7 or 30 days.">
+                <Btn kind="secondary" label={WINDOW_TEXT["30d"].show} a11y={WINDOW_TEXT["30d"].show} onPress={() => p.onWindow("30d")} />
+              </Empty>
+            ) : state === "no-delivery" ? (
+              <Empty title="Delivery figures are not available" text="The apm-flow on this host is older than the board and prints none. Update it to see merged PRs and cycle time." />
+            ) : <TileSkeletons />}
+            {shown ? <Totals data={shown} /> : null}
+            {delivery ? <AgentTable rows={delivery.byAgent} /> : loading ? <Skeleton h={132} r={radius.panel} /> : null}
             {shown ? <Note unpriced={shown.unpriced} /> : null}
           </View>
         )}
@@ -103,13 +110,14 @@ export function StatsView(p: { repos: string[]; window: StatsWindow; onWindow(w:
 
   return (
     <View style={{ flex: 1 }}>
-      {compact ? <WindowPills value={p.window} onPick={choose} /> : null}
-      <ScrollView style={{ flex: 1 }} onLayout={(e) => setWidth(Math.min(960, e.nativeEvent.layout.width - (compact ? 24 : 48)))}
+      <ScrollView style={{ flex: 1 }}
         contentContainerStyle={{ paddingTop: compact ? 12 : 16, paddingHorizontal: compact ? 12 : 24, paddingBottom: 24 }}
         refreshControl={compact ? <RefreshControl refreshing={updating} onRefresh={pull.start} tintColor={c.foregroundMuted} /> : undefined}>
         <View style={{ width: "100%", maxWidth: 960, alignSelf: "center", gap: 24 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-            {compact ? null : <WindowSegments value={p.window} onPick={choose} />}
+            <View style={{ width: compact ? "100%" : 264 }}>
+              <Segmented options={WINDOW_OPTIONS} value={p.window} onChange={p.onWindow} a11y="Window" />
+            </View>
             {p.repos.length > 1 ? (
               <Press accessibilityRole="button" accessibilityLabel={`Repository: ${repo}. Change`} onPress={() => setPicking(true)}
                 style={{ minHeight: 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -126,7 +134,7 @@ export function StatsView(p: { repos: string[]; window: StatsWindow; onWindow(w:
         </View>
       </ScrollView>
       <Sheet title="Repository" open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: 8 }}>
-        {p.repos.map((r) => <PickRow key={r} label={r} current={r === repo} onPress={() => { setPicking(false); setLimit(STATS_FIRST); p.onRepo(r); }} />)}
+        {p.repos.map((r) => <PickRow key={r} label={r} current={r === repo} onPress={() => { setPicking(false); p.onRepo(r); }} />)}
       </Sheet>
     </View>
   );
@@ -138,62 +146,63 @@ const refreshStatsQuery = async (refetch: () => Promise<unknown>) => {
   try { await refetch(); } finally { forceNext = false; }
 };
 
-function issueCell(repo: string, r: IssueRow) {
-  if (r.issue === null) return { row: r, name: "No issue", muted: true };
-  const url = `https://github.com/${repo}/issues/${r.issue}`;
-  return { row: r, name: r.title ?? "", ref: `#${r.issue}`, url, label: `Open issue #${r.issue}, ${spokenCost(r)}` };
-}
+/* ---------- KPI tiles ---------- */
 
-function WindowSegments({ value, onPick }: { value: StatsWindow; onPick(w: StatsWindow): void }) {
-  const { c } = useUi();
+const TILE_W = 80;
+const TILE_H = 28;
+
+// The trend line is inline SVG through the host Icon, clipped to its box like ApmLockup. A day without data breaks the line.
+function Trend({ points, color }: { points: (number | null)[]; color: string }) {
+  const d = trendPath(points, TILE_W, TILE_H);
+  if (!d) return <View style={{ width: TILE_W, height: TILE_H }} />;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${TILE_W} ${TILE_H}" preserveAspectRatio="xMidYMid meet"><path d="${d}" fill="none" stroke="${color}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   return (
-    <View accessibilityRole="radiogroup" accessibilityLabel="Window" style={{ flexDirection: "row", backgroundColor: c.surface2, borderRadius: 8, padding: 2 }}>
-      {STATS_WINDOWS.map((w) => {
-        const on = w === value;
-        return (
-          <Press key={w} accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onPick(w)} hitSlop={{ top: 4, bottom: 4 }}
-            style={{
-              height: 28, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, justifyContent: "center",
-              borderColor: on ? c.border : "transparent", backgroundColor: on ? c.surface0 : "transparent",
-            }}>
-            <Text style={{ fontSize: 13, fontWeight: on ? "600" : "500", color: on ? c.foreground : c.foregroundMuted }}>{w === "all" ? "All" : w}</Text>
-          </Press>
-        );
-      })}
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: TILE_W, height: TILE_H, overflow: "hidden", alignItems: "center", justifyContent: "center" }}>
+      <Icon icon={{ svg }} size={TILE_W} />
     </View>
   );
 }
 
-function WindowPills({ value, onPick }: { value: StatsWindow; onPick(w: StatsWindow): void }) {
-  const { c } = useUi();
+function Tile({ k }: { k: Kpi }) {
+  const { c, compact, reduceMotion } = useUi();
+  // A figure that appears or goes (null) shows at once; one that changes between numbers eases.
+  const [was, setWas] = useState(k.value);
+  if (was !== k.value) setWas(k.value);
+  const instant = reduceMotion || was === null || k.value === null;
+  const shown = useAnimatedNumber(k.value === null ? 0 : kpiScaled(k.key, k.value), instant);
+  const text = k.value === null ? "–" : kpiText(k.key, shown);
+  const tone = k.good === null ? c.foregroundMuted : k.good ? c.statusSuccess : c.foregroundMuted;
   return (
-    <View accessibilityRole="radiogroup" accessibilityLabel="Window" style={{ flexDirection: "row", gap: 8, padding: 12, borderBottomWidth: 1, borderColor: c.border }}>
-      {STATS_WINDOWS.map((w) => {
-        const on = w === value;
-        return (
-          <Press key={w} accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onPick(w)} hitSlop={6}
-            style={{ height: 32, paddingHorizontal: 12, borderRadius: 16, justifyContent: "center", backgroundColor: on ? c.foreground : c.surface2 }}>
-            <Text style={{ fontSize: 13, fontWeight: on ? "600" : "500", color: on ? c.surface0 : c.foreground }}>{w === "all" ? "All" : w}</Text>
-          </Press>
-        );
-      })}
+    <View accessible accessibilityLabel={`${k.label} ${k.text}${k.change ? `, ${k.change} against the window before` : ""}`}
+      style={{ flexGrow: 1, flexBasis: compact ? "45%" : "22%", minWidth: compact ? 140 : 180, gap: 4, padding: 16, backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border, borderRadius: radius.panel }}>
+      <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{k.label}</Text>
+      <Text numberOfLines={1} style={{ fontSize: type.display.fontSize, lineHeight: type.display.lineHeight, fontWeight: type.display.fontWeight, color: c.foreground, fontVariant: TABULAR }}>{text}</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <Text numberOfLines={1} style={{ flexShrink: 0, fontSize: 12, fontWeight: "500", color: tone, fontVariant: TABULAR }}>{k.change ?? " "}</Text>
+        <Trend points={k.trend} color={k.good ? c.statusSuccess : c.foregroundMuted} />
+      </View>
     </View>
   );
 }
 
-function Totals({ data }: { data: AgentStats | null }) {
-  const { c, compact } = useUi();
-  const t = data?.totals;
-  const items: [string, string][] = [
-    ["Est. cost", t ? money(t.costUsd, t.unpriced) : "–"],
-    ["Active time", t ? minutes(t.activeMs) : "–"],
-    ["Runs", t ? String(t.runs) : "–"],
-    ["Tokens", t ? human(tokenTotal(t)) : "–"],
-  ];
+const TILE_ROW = { flexDirection: "row", flexWrap: "wrap", gap: 12 } as const;
+function Tiles({ delivery }: { delivery: DeliveryStats }) {
+  return <View style={TILE_ROW}>{kpis(delivery).map((k) => <Tile key={k.key} k={k} />)}</View>;
+}
+function TileSkeletons() {
+  const { compact } = useUi();
+  return <View style={TILE_ROW}>{[0, 1, 2, 3].map((i) => <View key={i} style={{ flexGrow: 1, flexBasis: compact ? "45%" : "22%", minWidth: compact ? 140 : 180 }}><Skeleton h={112} r={radius.panel} /></View>)}</View>;
+}
+
+// One cost and one token figure for the window, smaller than the tiles.
+function Totals({ data }: { data: AgentStats }) {
+  const { c } = useUi();
+  const t = data.totals;
+  const items: [string, string][] = [["Est. cost", money(t.costUsd, t.unpriced)], ["Tokens", human(tokenTotal(t))]];
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: compact ? 0 : 40, rowGap: 12 }}>
+    <View style={{ flexDirection: "row", columnGap: 40, rowGap: 12 }}>
       {items.map(([label, value]) => (
-        <View key={label} accessible accessibilityLabel={data ? `${label} ${value}` : undefined} style={{ width: compact ? "50%" : undefined, gap: 2 }}>
+        <View key={label} accessible accessibilityLabel={`${label} ${value}`} style={{ gap: 2 }}>
           <Text style={{ fontSize: 20, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{value}</Text>
           <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{label}</Text>
         </View>
@@ -202,173 +211,62 @@ function Totals({ data }: { data: AgentStats | null }) {
   );
 }
 
-type Cell = { row: StatsRow; name: string; ref?: string; url?: string; label?: string; muted?: boolean };
-const COLUMNS: { head: string; value(r: StatsRow): string; wide?: boolean }[] = [
-  { head: "Runs", value: (r) => String(r.runs) },
-  { head: "Time", value: (r) => minutes(r.activeMs) },
-  { head: "Input", value: (r) => human(r.tokens.input), wide: true },
-  { head: "Output", value: (r) => human(r.tokens.output) },
-  { head: "Cache read", value: (r) => human(r.tokens.cacheRead) },
-  { head: "Cache write", value: (r) => human(r.tokens.cacheWrite + r.tokens.cacheWrite1h), wide: true },
-  { head: "Est. cost", value: (r) => money(r.costUsd, r.unpriced) },
+/* ---------- By agent ---------- */
+
+type AgentRow = DeliveryStats["byAgent"][number];
+// A row with no transcript run has no cost: "–", never $0.00. An older CLI sends neither field.
+const agentCost = (r: AgentRow) => (r.costUsd == null ? "–" : money(r.costUsd, !!r.unpriced));
+const agentTokens = (r: AgentRow) => (r.tokens == null ? "–" : human(r.tokens));
+const agentMedian = (r: AgentRow) => (r.medianMs == null ? "–" : minutes(r.medianMs));
+const AGENT_COLUMNS: { head: string; value(r: AgentRow): string }[] = [
+  { head: "PRs", value: (r) => String(r.prs) },
+  { head: "Merged", value: (r) => String(r.merged) },
+  { head: "Revise", value: (r) => String(r.reviseRounds) },
+  { head: "Median", value: agentMedian },
+  { head: "Cost", value: agentCost },
+  { head: "Tokens", value: agentTokens },
 ];
 
-// rows undefined: loading, three placeholder rows. Wide: a table; compact: two-line rows.
-function Table({ title, head, count, rows, width, more }: { title: string; head: string; count?: string; rows?: Cell[]; width: number; more?: { n: number; onPress(): void } }) {
+function AgentTable({ rows }: { rows: AgentRow[] }) {
   const { c, compact } = useUi();
-  const cols = COLUMNS.filter((col) => width >= 760 || !col.wide);
-  if (rows && !rows.length) return null;
-  const cellText = (t: string, i: number) => (
-    <Text key={i} numberOfLines={1} style={{ width: 72, textAlign: "right", fontSize: 13, fontWeight: i === cols.length - 1 ? "600" : "400", color: c.foreground, fontVariant: TABULAR }}>{t}</Text>
-  );
-  const name = (cell: Cell) => (
-    <View style={{ flex: 1, minWidth: compact ? 0 : 160, flexDirection: "row", gap: 6 }}>
-      {cell.ref ? <Text style={{ fontSize: 13, color: c.foregroundMuted, fontVariant: TABULAR }}>{cell.ref}</Text> : null}
-      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, fontWeight: "500", color: cell.muted ? c.foregroundMuted : c.foreground }}>{cell.name}</Text>
-    </View>
-  );
-  const line = (cell: Cell, i: number) => {
-    const r = cell.row;
-    const body = compact ? (
-      <View style={{ gap: 2 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          {name(cell)}
-          <Text style={{ fontSize: 14, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{money(r.costUsd, r.unpriced)}</Text>
-        </View>
-        <Text numberOfLines={1} style={{ fontSize: 12, color: c.foregroundMuted, fontVariant: TABULAR }}>
-          {`${r.runs} run${r.runs === 1 ? "" : "s"} · ${minutes(r.activeMs)} · ${human(r.tokens.output)} out · ${human(r.tokens.cacheRead)} cache read`}
-        </Text>
-      </View>
-    ) : (
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 0 }}>{name(cell)}{cols.map((col, j) => cellText(col.value(r), j))}</View>
-    );
-    const style = { minHeight: compact ? 56 : 44, paddingHorizontal: 12, justifyContent: "center" as const, borderTopWidth: i || !compact ? 1 : 0, borderColor: c.border };
-    const label = cell.label ?? rowLabel(cell.ref ? `Issue ${cell.ref} ${cell.name}` : cell.name, r);
-    return cell.url ? (
-      <Press key={r.key} accessibilityRole="link" accessibilityLabel={label} onPress={() => open(cell.url!)} hover={false} style={style}>{body}</Press>
-    ) : <View key={r.key} accessible accessibilityLabel={label} style={style}>{body}</View>;
-  };
+  if (!rows.length) return null;
   return (
     <View style={{ gap: 8 }}>
-      <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6 }}>
-        <Text accessibilityRole="header" style={{ fontSize: 13, fontWeight: "600", color: c.foregroundMuted }}>{title}</Text>
-        {count ? <Text style={{ fontSize: 13, color: c.foregroundMuted, fontVariant: TABULAR }}>{count}</Text> : null}
-      </View>
-      <View style={{ backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border, borderRadius: 12, overflow: "hidden" }}>
+      <Text accessibilityRole="header" style={{ fontSize: 13, fontWeight: "600", color: c.foregroundMuted }}>By agent</Text>
+      <View style={{ backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border, borderRadius: radius.panel, overflow: "hidden" }}>
         {compact ? null : (
           <View style={{ height: 32, paddingHorizontal: 12, flexDirection: "row", alignItems: "center" }}>
-            <Text numberOfLines={1} style={{ flex: 1, minWidth: 160, fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{head}</Text>
-            {cols.map((col) => <Text key={col.head} numberOfLines={1} style={{ width: 72, textAlign: "right", fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{col.head}</Text>)}
+            <Text numberOfLines={1} style={{ flex: 1, minWidth: 160, fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>Agent</Text>
+            {AGENT_COLUMNS.map((col) => <Text key={col.head} numberOfLines={1} style={{ width: 72, textAlign: "right", fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{col.head}</Text>)}
           </View>
         )}
-        {rows ? rows.map(line) : [0, 1, 2].map((i) => (
-          <View key={i} style={{ height: compact ? 56 : 44, paddingHorizontal: 12, justifyContent: "center", borderTopWidth: i || !compact ? 1 : 0, borderColor: c.border }}>
-            <View style={{ height: 12, width: `${60 - i * 10}%`, borderRadius: 4, backgroundColor: c.surface2 }} />
-          </View>
-        ))}
-      </View>
-      {more ? (
-        <Pressable accessibilityRole="button" accessibilityLabel={`Show ${more.n} more issues`} onPress={more.onPress} style={{ alignSelf: "flex-start", minHeight: 32, justifyContent: "center" }}>
-          <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>Show {more.n} more</Text>
-        </Pressable>
-      ) : null}
-    </View>
-  );
-}
-
-/* ---------- Permission reviews (8.5) ---------- */
-
-// null rate (nothing asked) reads "–", never NaN.
-const pct = (x: number | null) => (x === null ? "–" : `${Math.round(x * 100)}%`);
-const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
-
-// Manual = the agent's request waited for the maintainer, or only the unattended-allow answered it.
-function Permissions({ data }: { data: AgentStats | null }) {
-  const { c, compact } = useUi();
-  const p = data?.permissions;
-  if (!data) return null;
-  const head = (
-    <Text accessibilityRole="header" style={{ fontSize: 13, fontWeight: "600", color: c.foregroundMuted }}>Permission reviews</Text>
-  );
-  if (!p || !p.total.requests) {
-    return (
-      <View style={{ gap: 8 }}>
-        {head}
-        <Text style={{ fontSize: 13, color: c.foregroundMuted }}>No permission requests recorded in this window.</Text>
-      </View>
-    );
-  }
-  const line = (name: string, r: PermissionStats["total"], key: string) => {
-    const text = `${plural(r.requests, "request")} · manual ${plural(r.manual, "request")} (${pct(r.manualRate)}) · ${r.manualRuns}/${plural(r.runs, "run")} (${pct(r.runRate)})`;
-    return (
-      <View key={key} accessible accessibilityLabel={`${name}: ${text}`}
-        style={{ minHeight: compact ? 56 : 44, paddingHorizontal: 12, justifyContent: "center", borderTopWidth: 1, borderColor: c.border }}>
-        {compact ? (
-          <>
-            <View style={{ flexDirection: "row", gap: 8 }}>
-              <Text numberOfLines={1} style={{ flex: 1, fontSize: 13, fontWeight: "500", color: c.foreground }}>{name}</Text>
-              <Text style={{ fontSize: 14, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{pct(r.manualRate)}</Text>
-            </View>
-            <Text numberOfLines={1} style={{ fontSize: 12, color: c.foregroundMuted, fontVariant: TABULAR }}>{`${plural(r.requests, "request")} · ${r.manual} manual · runs ${r.manualRuns}/${r.runs} (${pct(r.runRate)})`}</Text>
-          </>
-        ) : (
-          <View style={{ flexDirection: "row", alignItems: "center" }}>
-            <Text numberOfLines={1} style={{ flex: 1, minWidth: 160, fontSize: 13, fontWeight: "500", color: c.foreground }}>{name}</Text>
-            {[String(r.requests), String(r.manual), pct(r.manualRate), `${r.manualRuns}/${r.runs}`, pct(r.runRate)].map((t, i) => (
-              <Text key={i} numberOfLines={1} style={{ width: 72, textAlign: "right", fontSize: 13, fontWeight: i === 2 ? "600" : "400", color: c.foreground, fontVariant: TABULAR }}>{t}</Text>
-            ))}
-          </View>
-        )}
-      </View>
-    );
-  };
-  const heads = ["Requests", "Manual", "Manual %", "Runs", "Run %"];
-  const box = (title: string, first: string, rows: ReactNode) => (
-    <View style={{ gap: 8 }}>
-      <Text accessibilityRole="header" style={{ fontSize: 13, fontWeight: "600", color: c.foregroundMuted }}>{title}</Text>
-      <View style={{ backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border, borderRadius: 12, overflow: "hidden" }}>
-        {compact ? null : (
-          <View style={{ height: 32, paddingHorizontal: 12, flexDirection: "row", alignItems: "center" }}>
-            <Text numberOfLines={1} style={{ flex: 1, minWidth: 160, fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{first}</Text>
-            {heads.map((h) => <Text key={h} numberOfLines={1} style={{ width: 72, textAlign: "right", fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{h}</Text>)}
-          </View>
-        )}
-        {rows}
-      </View>
-    </View>
-  );
-  return (
-    <View style={{ gap: 24 }}>
-      <View style={{ gap: 8 }}>
-        {head}
-        <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: compact ? 0 : 40, rowGap: 12 }}>
-          {([["Manual per request", pct(p.total.manualRate)], ["Manual per run", pct(p.total.runRate)], ["Requests", String(p.total.requests)], ["Runs asked", `${p.total.manualRuns}/${p.total.runs}`]] as const).map(([label, value]) => (
-            <View key={label} accessible accessibilityLabel={`${label} ${value}`} style={{ width: compact ? "50%" : undefined, gap: 2 }}>
-              <Text style={{ fontSize: 20, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{value}</Text>
-              <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{label}</Text>
-            </View>
-          ))}
-        </View>
-      </View>
-      {box("Reviews by day", "Day", p.byDay.map((r) => line(r.day, r, r.day)))}
-      {box("Reviews by role", "Role", p.byRole.map((r) => line(roleName(r.role), r, r.role)))}
-      {p.top.length ? (
-        <View style={{ gap: 8 }}>
-          <Text accessibilityRole="header" style={{ fontSize: 13, fontWeight: "600", color: c.foregroundMuted }}>Top asking commands</Text>
-          <View style={{ backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border, borderRadius: 12, overflow: "hidden" }}>
-            {p.top.map((t, i) => (
-              <View key={t.command} accessible accessibilityLabel={`${t.command}: asked ${plural(t.count, "time")}, for example ${t.example}`}
-                style={{ minHeight: 44, paddingHorizontal: 12, paddingVertical: 6, justifyContent: "center", borderTopWidth: i ? 1 : 0, borderColor: c.border }}>
-                <View style={{ flexDirection: "row", gap: 8 }}>
-                  <Text numberOfLines={1} style={{ flex: 1, fontSize: 13, fontWeight: "500", color: c.foreground, fontFamily: MONO }}>{t.command}</Text>
-                  <Text style={{ fontSize: 13, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{t.count}</Text>
+        {rows.map((r, i) => {
+          const label = `${r.agent}: ${r.prs} PR${r.prs === 1 ? "" : "s"}, ${r.merged} merged, ${r.reviseRounds} revise round${r.reviseRounds === 1 ? "" : "s"}, median time ${r.medianMs == null ? "none" : spokenTime(r.medianMs)}${r.costUsd == null ? "" : `, ${spokenCost({ costUsd: r.costUsd, unpriced: !!r.unpriced })}`}`;
+          const style = { minHeight: compact ? 56 : 44, paddingHorizontal: 12, justifyContent: "center" as const, borderTopWidth: i || !compact ? 1 : 0, borderColor: c.border };
+          return (
+            <View key={r.agent} accessible accessibilityLabel={label} style={style}>
+              {compact ? (
+                <View style={{ gap: 2 }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <Text numberOfLines={1} style={{ flex: 1, fontSize: 13, fontWeight: "500", color: c.foreground }}>{r.agent}</Text>
+                    <Text style={{ fontSize: 14, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{agentMedian(r)}</Text>
+                  </View>
+                  <Text numberOfLines={1} style={{ fontSize: 12, color: c.foregroundMuted, fontVariant: TABULAR }}>
+                    {`${r.prs} PR${r.prs === 1 ? "" : "s"} · ${r.merged} merged · ${r.reviseRounds} revise · ${agentCost(r)} · ${agentTokens(r)}`}
+                  </Text>
                 </View>
-                {t.example && t.example !== t.command ? <Text numberOfLines={1} style={{ fontSize: 12, color: c.foregroundMuted, fontFamily: MONO }}>{t.example}</Text> : null}
-              </View>
-            ))}
-          </View>
-        </View>
-      ) : null}
+              ) : (
+                <View style={{ flexDirection: "row", alignItems: "center" }}>
+                  <Text numberOfLines={1} style={{ flex: 1, minWidth: 160, fontSize: 13, fontWeight: "500", color: c.foreground }}>{r.agent}</Text>
+                  {AGENT_COLUMNS.map((col, j) => (
+                    <Text key={col.head} numberOfLines={1} style={{ width: 72, textAlign: "right", fontSize: 13, fontWeight: j === 1 ? "600" : "400", color: c.foreground, fontVariant: TABULAR }}>{col.value(r)}</Text>
+                  ))}
+                </View>
+              )}
+            </View>
+          );
+        })}
+      </View>
     </View>
   );
 }
@@ -379,7 +277,7 @@ function Note({ unpriced }: { unpriced: boolean }) {
   return (
     <View style={{ gap: 4 }}>
       {line("Est. cost is what these tokens would cost at API list prices. It is not a bill: a subscription is not charged per token.")}
-      {line("Time is active time, without pauses over 30 minutes. Read from the Claude Code and Codex transcripts on this Paseo host; Antigravity (agy) runs are not counted.")}
+      {line("Cost and tokens are read from the Claude Code and Codex transcripts on this Paseo host; Antigravity (agy) runs are not counted.")}
       {unpriced ? line(<>* Some tokens are for a model without a price. Add it under <Text style={{ fontFamily: MONO }}>stats.prices</Text> in <Text style={{ fontFamily: MONO }}>.github/apm.yml</Text>.</>) : null}
     </View>
   );

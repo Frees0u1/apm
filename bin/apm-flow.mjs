@@ -1689,7 +1689,7 @@ async function main() {
         try { quality = qualityStats({ ...readQualityInputs(makeGh(config.root), { since: since || null, limit, appSlug: config.appSlug }), since: since || null, config }); } catch (e) { fail(`apm-flow stats --quality: ${e.message}`); }
       }
       // Delivery: registry and event log only, no GitHub; null without a bounded window (--since all).
-      const delivery = deliveryFrom(listEngineRuns(stateDir(primaryRoot(config.root))), (s) => stateOf(stateDir(primaryRoot(config.root))).events.read({ kind: "merged", since: s }), since);
+      const delivery = deliveryFrom(listEngineRuns(stateDir(primaryRoot(config.root))), (s) => stateOf(stateDir(primaryRoot(config.root))).events.read({ kind: "merged", since: s }), since, Date.now(), runs);
       if (flag("--json")) return console.log(JSON.stringify({ since: since ? new Date(since).toISOString() : null, by, groups: rows, runs, asks, permissions, delivery, ...(quality ? { quality } : {}) }, null, 2));
       return console.log(stats.format(rows, by, { runs, since }) + formatAskStats(asks) + stats.formatPermissionStats(permissions) + (delivery ? formatDelivery(delivery) : "") + (quality ? formatQuality(quality) : ""));
     }
