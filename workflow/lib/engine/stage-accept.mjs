@@ -2,14 +2,16 @@
 // outside branchPrefix) and the issue waits in PendingReview with no PR and nothing running: nobody acts on it. The
 // engine opens one maintainer-only ask card per (issue, merged PR) with accept (next stage), wait and close; asks.mjs
 // carries the answer out (spec: workflow/spec/states.md section 1.2, workflow/spec/merge.md).
-import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
-import { allDecisions, dismissDecisions, openDecisions, requestDecision } from "./decisions.mjs";
+import { hasManualLabel, issueFromBranch, marker, STATES } from "../protocol.mjs";
+import { allDecisions, dismissDecisions, markApplied, markStep, openDecisions, readDecision, requestDecision } from "./decisions.mjs";
+import { readBinding } from "./implementers.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { workFacts } from "./blocked.mjs";
 import { filedChildren } from "./publisher.mjs";
 import { readStalls } from "./stalls.mjs";
 import { engineState } from "./state/index.mjs";
-import { mergerOf } from "./merge.mjs";
+import { mergerOf, retireBinding } from "./merge.mjs";
+import { closeFinishedTracker } from "./trackers.mjs";
 
 export const STAGE_ROLE = "stage";
 export const stageKey = (issue, pr) => `ask:stage:issue-${issue}:pr-${pr}`;
@@ -24,7 +26,7 @@ const SEEN = "stage-seen";
 // `Follow-up to #n` in either, or `(#n)` in the title.
 export function refersTo(text, n, { title = "" } = {}) {
   const num = String(n);
-  const ref = new RegExp(`\\b(?:refs?|references?|part of|follow[- ]?up to)\\s*:?\\s+#${num}\\b`, "i");
+  const ref = new RegExp(`\\b(?:refs?|references?|part of|follow[- ]?up to)\\s*:?\\s+(?:#\\d+\\s*(?:,|and|&)\\s*)*#${num}\\b`, "i");
   return ref.test(`${title}\n${text ?? ""}`) || new RegExp(`\\(#${num}\\)`).test(title);
 }
 
@@ -120,3 +122,55 @@ export async function stageAcceptStep(engine, snap, { rateLimited = false, now =
   }
   return opened;
 }
+
+// Carries out an answered stage card, each step recorded so a retry repeats none. The issue is touched only while it is
+// still open in PendingReview and still waiting on the stage (stageCandidates: no PR, job or run appeared since the card
+// opened); otherwise the answer is recorded and nothing changes. accept first retires an idle implementer binding, so
+// its "continue" turn never resumes the old plan; the planner then plans the next stage.
+export async function applyStageAnswer(engine, snap, gh, d, o, now) {
+  const st = engineState(engine);
+  const issue = d.context.issue;
+  const done = new Set(d.answer.steps ?? []);
+  const by = d.answer.by || "the maintainer";
+  const note = d.answer.note ? `\n\n> ${String(d.answer.note).trim().replace(/\n/g, "\n> ")}` : "";
+  if (!done.has("comment")) {
+    if (!snap) return;
+    const live = o.id === "wait" ? null : gh.json("api", `repos/{owner}/{repo}/issues/${issue}`);
+    const go = o.id === "wait" || (live?.state === "open" && (live.labels || []).some((l) => (l.name ?? l) === "PendingReview") && stageCandidates(engine, snap).some((i) => i.number === issue));
+    if (!go) markStep(st, d.id, "skipped", now);
+    const text = go
+      ? `${marker("decision")}\n${o.id === "accept" ? `${marker("stage-accepted")}\n` : ""}Maintainer decision ${d.id} (by ${by}): ${o.label} — ${o.effect}.${note}\n`
+      : `${marker("decision")}\nMaintainer decision ${d.id} (by ${by}): ${o.label}. Nothing changed: #${issue} is no longer waiting on a merged stage.${note}\n`;
+    // A comment posted before a crash is found again, never posted twice.
+    if (!gh.issueItems(issue).some((c) => (c.body || "").includes(`Maintainer decision ${d.id} `) && /^\s*<!--\s*apm:decision\s*-->/.test(c.body || ""))) gh.comment(issue, text);
+    markStep(st, d.id, "comment", now);
+    done.add("comment");
+    if (!go) done.add("skipped");
+  }
+  const steps = new Set([...done, ...(readStepsOf(st, d.id))]);
+  if (steps.has("skipped")) return void markApplied(st, d.id, "stale", now);
+  if (o.id === "accept") {
+    if (!steps.has("retire")) {
+      await retireBinding(engine, issue, null, `stage accepted (decision ${d.id})`);
+      // A binding that cannot be retired here would resume the old plan: try again next tick, change nothing.
+      if (readBinding(engine.state, issue)) throw new Error(`the implementer binding of #${issue} could not be retired`);
+      markStep(st, d.id, "retire", now);
+    }
+    if (!steps.has("state")) {
+      gh.setState(issue, STATES, "PendingPick"); // lifecycle: stage-accept
+      markStep(st, d.id, "state", now);
+    }
+  } else if (o.id === "close") {
+    if (!steps.has("close")) {
+      if (gh.json("api", `repos/{owner}/{repo}/issues/${issue}`)?.state === "open") gh.gh("issue", "close", String(issue), "--reason", "completed");
+      markStep(st, d.id, "close", now);
+    }
+    if (!steps.has("state")) {
+      gh.setState(issue, STATES, null); // lifecycle: stage-close
+      closeFinishedTracker(gh, issue);
+      markStep(st, d.id, "state", now);
+    }
+  }
+  markApplied(st, d.id, o.id, now);
+}
+const readStepsOf = (st, id) => readDecision(st, id)?.answer?.steps ?? [];

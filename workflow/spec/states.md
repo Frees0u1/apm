@@ -127,11 +127,11 @@ A PR on a branch outside `branchPrefix` that merges with `Refs #n` (not a closin
 
 | Option | Effect |
 |---|---|
-| `accept` | Posts the decision comment, which also carries `<!-- apm:stage-accepted -->`, and moves the issue to `PendingPick`. A trusted `apm:stage-accepted` comment counts as new input to the plan like a maintainer comment (section 1.2), so the old plan is stale and a planner plans the next stage; no implementer starts on the old plan. |
+| `accept` | Posts the decision comment, which also carries `<!-- apm:stage-accepted -->`, retires the issue's idle implementer binding (a bound session would resume the old plan on "continue it"; the answer waits and retries while it cannot be retired), and moves the issue to `PendingPick`. A trusted `apm:stage-accepted` comment counts as new input to the plan like a maintainer comment (section 1.2), so the old plan is stale and a planner plans the next stage; no implementer starts on the old plan. |
 | `wait` | Posts the decision comment only. The same PR gets no new card for 7 days. |
 | `close` | Closes the issue as completed, clears its state label and finishes a tracker whose children are closed. |
 
-The card is dismissed when the issue closes, leaves `PendingReview`, or gets an open PR, a queued job or a live run. A plain maintainer comment does not dismiss it. The engine does not read acceptance from chat or from a comment's text.
+An answer is applied only while the issue is still open in `PendingReview` and still a candidate (no PR, job or run appeared since the card opened); otherwise the decision comment says nothing changed and no marker is posted. Each step is recorded, so a retry repeats none. The card is dismissed when the issue closes, leaves `PendingReview`, or gets an open PR, a queued job or a live run. A plain maintainer comment does not dismiss it. The engine does not read acceptance from chat or from a comment's text.
 
 ## 2. Markers
 

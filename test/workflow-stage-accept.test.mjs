@@ -12,6 +12,8 @@ import { planJobs } from "../workflow/lib/engine/planning.mjs";
 import { refersTo, stageAcceptStep, stageCandidates, WAIT_MS } from "../workflow/lib/engine/stage-accept.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { enqueueJobs } from "../workflow/lib/engine/tick.mjs";
+import { createRun, newRun } from "../workflow/lib/engine/runs.mjs";
+import { bindAgent, readBinding } from "../workflow/lib/engine/implementers.mjs";
 import { planItem } from "./plan-helper.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -49,6 +51,9 @@ test("refersTo: Refs, Part of and (#n) in the title count; a closing keyword and
   assert.equal(refersTo("Refs #838", 838), true);
   assert.equal(refersTo("Part of #838", 838), true);
   assert.equal(refersTo("", 838, { title: "Balancer (#838)" }), true);
+  assert.equal(refersTo("Refs #12, #838", 838), true, "a list of references");
+  assert.equal(refersTo("Refs #12 and #838", 838), true);
+  assert.equal(refersTo("Refs #12, #13", 838), false);
   assert.equal(refersTo("Closes #838", 838), false);
   assert.equal(refersTo("Refs #8380", 838), false);
 });
@@ -83,12 +88,17 @@ test("AC-2: no card for Manual, a split parent, an open PR (branch, closes or Re
     otherRepo: { snap: snapOf([issue()]), graphql: timeline({ ...merged839, repository: { nameWithOwner: "acme/other" } }) },
     notRefs: { snap: snapOf([issue()]), graphql: timeline({ ...merged839, body: "Mentions #838 only" }) },
     unmerged: { snap: snapOf([issue()]), graphql: timeline({ ...merged839, merged: false }) },
+    hold: { snap: snapOf([issue()]), store: { runtime: () => [{ kind: "hold", issue: 838, by: "alice" }] } },
+    paused: { snap: snapOf([issue()]), store: { runtime: () => [{ kind: "hold", issue: 838, paused: true, by: "alice" }] } },
+    run: { snap: snapOf([issue()]), before: (e) => createRun(e.state, { ...newRun({ role: "implementer", issue: 838 }), state: "running" }) },
+    listRefsPr: { snap: snapOf([issue()], [pr({ body: "Refs #12, #838" })]) },
     job: { snap: snapOf([issue()]), before: (e) => enqueueJobs(e.dir, [{ role: "planner", issue: 838, phase: "plan", cause: "x" }], T0) },
     stall: { snap: snapOf([issue()]), before: (e) => e.state.stalls.update(() => ({ v: 1, stalls: [{ key: "s", kind: "run", issue: 838, pr: null }] })) },
     decision: { snap: snapOf([issue()]), before: (e) => requestDecision(e.state, { kind: "ask", key: "ask:r", ref: { issue: 838, pr: null }, question: "q?", options: [{ id: "a", label: "a", effect: "a" }, { id: "b", label: "b", effect: "b" }] }, T0) },
   };
   for (const [name, c] of Object.entries(cases)) {
     const { engine } = setup(t, c.graphql ? { graphql: c.graphql } : {});
+    if (c.store) engine.store = c.store;
     c.before?.(engine);
     await twice(engine, c.snap);
     assert.deepEqual(stageCards(engine), [], name);
@@ -169,6 +179,11 @@ test("AC-6: the card is dismissed when the issue leaves PendingReview, closes, g
   await stageAcceptStep(e, snapOf([issue()]));
   assert.deepEqual(stageCards(e), [], "queued job");
   e = await open();
+  e = await open();
+  createRun(e.state, { ...newRun({ role: "implementer", issue: 838 }), state: "running" });
+  await stageAcceptStep(e, snapOf([issue()]));
+  assert.deepEqual(stageCards(e), [], "live run");
+  e = await open();
   const talked = issue({ items: [{ body: "thoughts", at: "2026-12-17T12:00:00Z", login: "alice", bot: false }] });
   dismissAsks(e, snapOf([talked]));
   assert.equal(stageCards(e).length, 1, "a plain comment does not answer it");
@@ -214,4 +229,68 @@ test("AC-8: no read for a non-candidate, none while rate limited, one per candid
   await stageAcceptStep(engine, snap);
   assert.equal(log.reads, 2);
   assert.deepEqual(stageCandidates(engine, snap).map((i) => i.number), [838]);
+});
+
+test("accept retires an idle implementer binding before the move, so only a planner starts (review 1)", async (t) => {
+  const { engine, log } = setup(t);
+  const archived = [];
+  engine.backends = { memory: { archive: async (h) => archived.push(h.agentId), archiveWorkspace: async () => {} } };
+  bindAgent(engine.state, 838, { agent: { kind: "memory", agentId: "a838" }, provider: "claude", model: "opus" }, "new", T0);
+  const snap = snapOf([issue()]);
+  await twice(engine, snap);
+  decide(engine.state, stageCards(engine)[0].id, "accept", { by: "alice", now: T0 });
+  await askStep(engine, snap);
+  assert.equal(readBinding(engine.state, 838), null);
+  assert.deepEqual(archived, ["a838"]);
+  assert.deepEqual(log.states, [[838, "PendingPick"]]);
+  const replanned = issue({ labels: [{ name: "PendingPick" }], items: [planItem({ login: "apm-bot[bot]", bot: true }), { body: log.comments[0][1], at: "2026-12-17T10:01:00Z", login: "apm-bot[bot]", bot: true }] });
+  const jobs = planJobs({ ...engine, config: { ...config, identity: "app", appSlug: "apm-bot" } }, snapOf([replanned]), []);
+  assert.deepEqual(jobs.map((j) => [j.role, j.issue]), [["planner", 838]]);
+});
+
+test("a binding that cannot be retired keeps the issue where it is and retries (review 1)", async (t) => {
+  const { engine, log } = setup(t);
+  bindAgent(engine.state, 838, { agent: { kind: "memory", agentId: "a838" }, provider: "claude", model: "opus" }, "new", T0);
+  const snap = snapOf([issue()]);
+  await twice(engine, snap);
+  decide(engine.state, stageCards(engine)[0].id, "accept", { by: "alice", now: T0 });
+  await askStep(engine, snap);
+  assert.deepEqual(log.states, []);
+  assert.equal(readDecision(engine.state, "d-1").status, "answered");
+});
+
+test("an answer whose issue gained a PR, or left PendingReview, since the card opened changes nothing (review 2, 3)", async (t) => {
+  for (const [name, snapAfter, issueState, option] of [
+    ["open PR", snapOf([issue()], [pr({ headRefName: "feat/stage-2", body: "Refs #838" })]), undefined, "accept"],
+    ["open PR, close", snapOf([issue()], [pr({ headRefName: "feat/stage-2", body: "Refs #838" })]), undefined, "close"],
+    ["moved by hand", snapOf([issue()]), { state: "open", labels: [{ name: "PendingPick" }] }, "accept"],
+  ]) {
+    const { engine, log, box } = setup(t);
+    await twice(engine, snapOf([issue()]));
+    decide(engine.state, stageCards(engine)[0].id, option, { by: "alice", now: T0 });
+    if (issueState) box.issueState = issueState;
+    await askStep(engine, snapAfter);
+    assert.deepEqual(log.states, [], name);
+    assert.deepEqual(log.gh, [], name);
+    assert.equal(log.comments.length, 1, name);
+    assert.doesNotMatch(log.comments[0][1], /stage-accepted/, name);
+    assert.match(log.comments[0][1], /Nothing changed/, name);
+    assert.equal(readDecision(engine.state, "d-1").status, "applied", name);
+  }
+});
+
+test("close: a label write that fails after the issue closed is retried; the label is cleared once (review 4)", async (t) => {
+  const { engine, log, box } = setup(t);
+  const snap = snapOf([issue()]);
+  await twice(engine, snap);
+  decide(engine.state, stageCards(engine)[0].id, "close", { by: "alice", now: T0 });
+  let fail = true;
+  const setState = engine.mergeGh.setState;
+  engine.mergeGh.setState = (...a) => { if (fail) { fail = false; box.issueState = { state: "closed", labels: [{ name: "PendingReview" }] }; throw new Error("boom"); } setState(...a); };
+  await askStep(engine, snap);
+  await askStep(engine, snap);
+  assert.equal(log.gh.length, 1, "closed once");
+  assert.deepEqual(log.states, [[838, null]]);
+  assert.equal(log.comments.length, 1);
+  assert.equal(readDecision(engine.state, "d-1").status, "applied");
 });

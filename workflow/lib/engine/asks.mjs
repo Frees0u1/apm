@@ -27,9 +27,8 @@ import { postEvent, readBinding, setWait } from "./implementers.mjs";
 import { subscriptionText } from "./subscription.mjs";
 import { readRun, updateRun } from "./runs.mjs";
 import { OUTSIDE_ROLE } from "./outside-blocked.mjs";
-import { isStageCard } from "./stage-accept.mjs";
+import { applyStageAnswer, isStageCard } from "./stage-accept.mjs";
 export { stageAcceptStep } from "./stage-accept.mjs";
-import { closeFinishedTracker } from "./trackers.mjs";
 
 
 const REPLY = "reply";
@@ -136,8 +135,7 @@ const wording = (d, o) => {
   const by = d.answer.by || "the maintainer";
   const note = d.answer.note ? `\n\n> ${String(d.answer.note).trim().replace(/\n/g, "\n> ")}` : "";
   const waits = o.subscribe ? ` The work waits on ${subscriptionText(o.subscribe)}.` : "";
-  const stage = d.context?.stage && o.id === "accept" ? `${marker("stage-accepted")}\n` : "";
-  return `${marker("decision")}\n${stage}Maintainer decision ${d.id} (by ${by}): ${o.label}${o.effect ? ` — ${o.effect}` : ""}.${waits}${note}\n`;
+  return `${marker("decision")}\nMaintainer decision ${d.id} (by ${by}): ${o.label}${o.effect ? ` — ${o.effect}` : ""}.${waits}${note}\n`;
 };
 
 const answerText = (d, o) => `The maintainer answered your question (decision ${d.id}): ${o.label}${d.answer.note ? `. Their note: ${d.answer.note}` : ""}. Read the decision comment on GitHub and continue from there.`;
@@ -203,28 +201,15 @@ export async function askStep(engine, snap) {
     const where = onPr ? pr : issue;
     try {
       const gh = await mergerOf(engine);
+      if (ctx.stage) {
+        await applyStageAnswer(engine, snap, gh, d, o, now);
+        continue;
+      }
       if (!done.has("comment")) {
         // A comment posted before a crash is found again, never posted twice.
         const posted = gh.issueItems(where).some((c) => (c.body || "").includes(`Maintainer decision ${d.id} `) && /^\s*<!--\s*apm:decision\s*-->/.test(c.body || ""));
         if (!posted) gh.comment(where, wording(d, o));
         markStep(engineState(engine), d.id, "comment", now);
-      }
-      if (ctx.stage) {
-        // A merged stage outside APM's closing path: the comment is the record; accept hands the issue to a planner, close
-        // ends it, wait changes nothing. Only an issue still open in PendingReview is touched.
-        const i = o.id === "wait" ? null : gh.json("api", `repos/{owner}/{repo}/issues/${issue}`);
-        const waiting = i?.state === "open" && (i.labels || []).some((l) => (l.name ?? l) === "PendingReview");
-        if (waiting && o.id === "accept" && !done.has("state")) {
-          gh.setState(issue, STATES, "PendingPick"); // lifecycle: stage-accept
-          markStep(engineState(engine), d.id, "state", now);
-        } else if (waiting && o.id === "close" && !done.has("state")) {
-          gh.gh("issue", "close", String(issue), "--reason", "completed");
-          gh.setState(issue, STATES, null); // lifecycle: stage-close
-          markStep(engineState(engine), d.id, "state", now);
-          closeFinishedTracker(gh, issue);
-        }
-        markApplied(engineState(engine), d.id, o.id, now);
-        continue;
       }
       if (o.id === DROP) {
         if (!done.has("drop")) {
