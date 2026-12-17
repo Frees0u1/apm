@@ -1,9 +1,10 @@
 // The per-repository engine snapshot (status, inbox, runs, runtime), subscribed once per repository for the whole screen:
 // Tasks cards (Start now refusal reasons, Working run lookup, Blocked engine waits), the Reviews badge and Needs you read it.
 // It shares the same cached `engine panel --json` read as EngineChip on the server (server/apm.ts).
-import { createContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { RepoEngineSnapshot } from "../shared/contracts";
 import { useRepoEngineSnapshot } from "./Apm";
+import { answered } from "./answered";
 
 // Opens the APM panel on a repository, optionally opening a specific run's sheet (docs/design.md 9.2).
 export const OpenApmContext = createContext<(repo: string, runId?: string) => void>(() => {});
@@ -32,6 +33,7 @@ export function RepoEnginesProvider({ repos, children }: { repos: string[]; chil
   }
   const onUpdate = useMemo(() => (repo: string, snap: RepoEngineSnapshot) => {
     const k = repo.toLowerCase();
+    if (snap.inbox) answered.settleInbox(repo, snap.inbox); // ignores a failed read: its empty lists say nothing about the cards
     setMap((prev) => {
       const cur = prev.get(k);
       if (cur && cur.status === snap.status && cur.inbox === snap.inbox && cur.inboxError === snap.inboxError && cur.runs === snap.runs && cur.queued === snap.queued && cur.runtime === snap.runtime) return prev;
@@ -40,8 +42,16 @@ export function RepoEnginesProvider({ repos, children }: { repos: string[]; chil
       return next;
     });
   }, []);
+  // The cards the user just answered stay out of every inbox reader (Needs you, the Reviews badge) until the engine drops them (client/answered.ts).
+  const version = useSyncExternalStore(answered.subscribe, answered.version);
+  const shown = useMemo(() => {
+    void version;
+    const out = new Map(map);
+    for (const [k, v] of map) if (v.inbox) out.set(k, { ...v, inbox: answered.overlayInbox(k, v.inbox) });
+    return out;
+  }, [map, version]);
   return (
-    <RepoEnginesContext.Provider value={map}>
+    <RepoEnginesContext.Provider value={shown}>
       {repos.map((r) => <RepoEngineSub key={r} repo={r} onUpdate={onUpdate} />)}
       {children}
     </RepoEnginesContext.Provider>
