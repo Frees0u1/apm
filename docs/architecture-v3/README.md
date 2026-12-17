@@ -14,7 +14,7 @@ Status: **draft for maintainer review** (2026-12-09). Sources: [#271](https://gi
 | Missing reports | 59 implementer `no_report` runs (agy:gemini 50 of 89); verifier on agy:claude-gpt 14 of 15 |
 | Landers rarely land | 43 lander runs, 19 `done` |
 | Decisions land on the maintainer | 108 decisions, about 85% answered by the maintainer; 41 only asked "create a new agent?" |
-| Unstable overseer | 61 `overseer.handoff` events in 3 days |
+| Unstable supervisor | 61 supervisor handoff events in 3 days |
 | Independent review often missing | 18 of the last 40 PRs mention round two; 7 of them have a slice not done |
 
 ## Decisions
@@ -26,7 +26,7 @@ Status: **draft for maintainer review** (2026-12-09). Sources: [#271](https://gi
 5. **Local tests**: the implementer runs typecheck and the related tests before each push, and the full suite before each handover. Tests are made runnable inside provider sandboxes. Other roles never run tests; CI is the final gate.
 6. **Verifier** checks process compliance only (maintainer comments, acceptance criteria against the diff, self-review and reviewer trail, repository rules), never CI or code quality.
 7. **Engine merges.** No lander. Merge only when the maintainer's approval names the current head, the verdict passes and required checks are green; any merge failure goes back to the implementer, and a new head needs a new approval. Only the engine may merge (Tier 0 changes accordingly).
-8. **Overseer** stands by per repository on a pinned model, reads deterministic stall facts the engine computes, explains the state in plain language, and recommends answers to maintainer-only decisions.
+8. **Supervisor** stands by per repository on a pinned model, reads deterministic stall facts the engine computes, explains the state in plain language, and recommends answers to maintainer-only decisions.
 9. **Robustness.** External failures are waits, failures retry then become visible stalls, results apply per head, loops are bounded.
 10. **No dependency on GitHub repository settings.** Rulesets are a recommendation in the docs, not a requirement of the flow.
 
