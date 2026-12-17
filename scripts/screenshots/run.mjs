@@ -1,7 +1,15 @@
-// npm run screenshots [-- --out <dir> --views tasks,reviews,agents --states live,replay --themes light,dark --sizes wide,phone --ref origin/main]
+// npm run screenshots [-- --out <dir> --views tasks,reviews,agents --states live,replay --themes light,dark --sizes wide,phone --ref origin/main --motion reduce --frames press,view,sheet,move,count,settings --to Stats --from Reviews]
 // Renders client/ (the real ApmScreen on react-native-web, fixture data, no Paseo) in the installed Chrome and writes one
 // PNG per view, size and theme to <dir> (default .apm/tmp/shots), named <view>-<size>-<theme>.png. With --ref <git ref> the
 // client and shared code come from that commit (for the Before images) and this checkout's script and fixtures render it.
+// Views: tasks, reviews, apm, stats, settings, settings-apm, request (the New request sheet), review-sheet*, agents.
+// --motion reduce opens every page with the system "reduce motion" setting on (Playwright reducedMotion, the media query the client's
+// useReduceMotion reads), so translate and scale must land at once and only fades remain. Without it motion is as shipped.
+// --frames press,view,sheet,move,count records one interaction as a numbered frame sequence instead of one picture per view:
+// <name>-<size>-<theme>-<NN>.png every ~40 ms, with frames.json (the time of each frame in ms from the start of the action). press holds
+// a button down and lets go, view switches to the tab --to names (default Stats) from the tab --from names (default Reviews), settings opens the gear pane, sheet opens and closes New request, move moves a card to another state
+// through the Move sheet, count answers a decision so the Reviews count changes. The sheet frames show the screenshot stand-in, not
+// the Paseo host sheet.
 import { execFileSync } from "node:child_process";
 import { build } from "esbuild";
 import fs from "node:fs";
@@ -34,6 +42,8 @@ const LABEL = { tasks: "Tasks", reviews: "Reviews", apm: "APM", stats: "Stats" }
 // settings opens the gear (the Board pane); settings-apm then picks the APM pane.
 // review-sheet: the sheet of the first PR to review; -confirm: after one press of Approve; -approved: right after confirming.
 // -revise: the Revise message box with a message typed.
+const FRAMES = list(args.frames, "");
+const reduce = args.motion === "reduce";
 const SHEETS = ["review-sheet", "review-sheet-confirm", "review-sheet-approved", "review-sheet-revise"];
 const SETTINGS = { settings: "Board", "settings-apm": "APM" };
 
@@ -78,10 +88,60 @@ if (agentStates.length) {
 fs.mkdirSync(out, { recursive: true });
 const browser = await chromium.launch({ executablePath: chrome });
 const failures = [];
+// One interaction as numbered frames. Each step is [action, number of frames to take after it]; the clock starts at the first action.
+async function recordFrames(browser, name, size, theme) {
+  const s = sizes[size];
+  const page = await browser.newPage({ viewport: { width: s.width, height: s.height }, deviceScaleFactor: 1, reducedMotion: reduce ? "reduce" : "no-preference" });
+  page.on("pageerror", (e) => failures.push(e.stack || String(e)));
+  await page.goto(`file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}`);
+  await page.waitForTimeout(1200);
+  const click = (n) => page.getByRole("button", { name: n }).first().click({ timeout: 3000 });
+  const tab = (n) => page.getByText(n, { exact: true }).first().click({ timeout: 3000 });
+  const base = path.join(out, `${name}${name === "view" ? "-" + (args.to ?? "Stats").toLowerCase() : ""}-${size}-${theme}${reduce ? "-reduce" : ""}`);
+  const times = [];
+  let t0 = 0, i = 0;
+  const shoot = async (count) => {
+    for (let k = 0; k < count; k++) {
+      if (!t0) t0 = Date.now();
+      times.push(Date.now() - t0);
+      await page.screenshot({ path: `${base}-${String(i++).padStart(2, "0")}.png` });
+      await page.waitForTimeout(25);
+    }
+  };
+  if (name === "press") {
+    const b = page.getByRole("button", { name: "New request" }).first();
+    await shoot(1);
+    await b.hover(); await page.mouse.down(); await shoot(5); await page.mouse.up(); await shoot(6);
+  } else if (name === "view") {
+    const to = args.to ?? "Stats";
+    if (args.from) { await tab(args.from); await page.waitForTimeout(900); }
+    await shoot(1); await tab(to); await shoot(12);
+  } else if (name === "settings") {
+    await shoot(1); await page.getByLabel("Settings", { exact: true }).first().click({ timeout: 3000 }); await shoot(12);
+  } else if (name === "sheet") {
+    await shoot(1); await click("New request"); await shoot(10); await page.keyboard.press("Escape"); await shoot(10);
+  } else if (name === "move") {
+    await tab("Tasks"); await page.waitForTimeout(800);
+    if (s.compact) { await page.getByText("Working", { exact: true }).first().click({ timeout: 3000 }).catch(() => {}); await page.waitForTimeout(800); } // a phone shows one column at a time
+    await shoot(1);
+    await click(/^Move #\d+/); await page.waitForTimeout(500);
+    await page.getByText("In progress", { exact: true }).last().click({ timeout: 3000 });
+    await shoot(14);
+  } else if (name === "count" && s.compact) {
+    throw new Error("count is wide only: the phone layout has no Answer button in the fixture inbox");
+  } else if (name === "count") {
+    await shoot(1); await click(/^Answer d-7: Keep an alias/); await shoot(14);
+  } else { console.error(`Unknown --frames name ${name}`); }
+  fs.writeFileSync(`${base}-frames.json`, JSON.stringify(times));
+  console.log(`${base}-NN.png (${i} frames)`);
+  await page.close();
+}
 try {
-  for (const scenario of boardViews.length ? (scenarios.length ? scenarios : [""]) : []) for (const size of wanted) for (const theme of themes) {
+  if (FRAMES.length) {
+    for (const name of FRAMES) for (const size of wanted) for (const theme of themes) await recordFrames(browser, name, size, theme).catch((e) => { failures.push(`${name} ${size} ${theme}: ${e.message.split("\n")[0]}`); });
+  } else for (const scenario of boardViews.length ? (scenarios.length ? scenarios : [""]) : []) for (const size of wanted) for (const theme of themes) {
     const s = sizes[size];
-    const page = await browser.newPage({ viewport: { width: s.width, height: height ?? s.height }, deviceScaleFactor: 1 });
+    const page = await browser.newPage({ viewport: { width: s.width, height: height ?? s.height }, deviceScaleFactor: 1, reducedMotion: reduce ? "reduce" : "no-preference" });
     page.on("pageerror", (e) => failures.push(e.stack || String(e)));
     await page.goto(`file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}${scenario ? `&scenario=${scenario}` : ""}`);
     await page.waitForTimeout(800);
@@ -109,6 +169,9 @@ try {
           await page.getByRole("button", { name: /^Approve PR #\d+ at commit/ }).first().click({ timeout: 3000 }).catch(() => {});
           await page.waitForTimeout(50); // the shot follows 600 ms later, inside the old sheet's 800 ms result line
         }
+      } else if (view === "request") {
+        await page.getByRole("button", { name: "New request" }).first().click({ timeout: 3000 }).catch(() => {});
+        await page.waitForTimeout(400);
       } else if (SETTINGS[view]) {
         // The gear toggles: open Settings only when it is not open yet (a previous settings view left it open).
         if (!(await page.getByLabel("Settings pane").count())) {

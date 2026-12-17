@@ -45,7 +45,7 @@ Chosen on #286 by the maintainer: the prototype in `docs/design/redesign.html` (
 | APM | The Engine panel | Runs (the breathing ring only while running), then Engine and Capacity in the side column |
 | Stats | The four KPI tiles, values in the display role | The window switch (7 days, 30 days, All time), then the by-agent table |
 | Settings | The Board / APM pane switch at the top | Sections with one row per setting; Save stays disabled until something changes |
-| New request | The Title field, focused when the sheet opens | Details, repository, images; File request is the sheet's only accent button |
+| New request | The one text field ("Say what you need, in your own words."), focused when the sheet opens | Repository, drafting agent, images; **Draft** is the sheet's only accent button. The preview sheet that follows holds **Confirm & file** (chosen on #294, option A; the prototype skips the preview and files at once) |
 
 **Corners and elevation.** There are four radii: control 6 (buttons, inputs), card 8 (cards, slots, alerts), panel 12 (panels, KPI tiles, settings groups, the wide sheet) and pill (full: tags, chips, the engine badge). On compact the sheet rises from the bottom with a 16 top radius. Columns have no fill and sit on the canvas. The canvas is `surface2` in light themes and `surface0` in dark ones, and cards sit one step up (`surface0` in light, `surface1` in dark). One lift shadow marks hover, drag, sheets and toasts (1.1). A pressed button scales to .97, hover moves one surface step, and focus draws a 2 px ring.
 
@@ -325,7 +325,7 @@ Below the host header there is one toolbar and then content. The toolbar has 16/
 
 ### 2.2 Tasks
 
-Frames (the redesign, #291): `redesign/tasks-wide-light.png`, `redesign/tasks-wide-dark.png`, `redesign/tasks-phone-light.png`, `redesign/tasks-phone-dark.png`, and `redesign/answer-wide.png` and `redesign/answer-phone.png` for Answer. The older `tasks-*.png` in `docs/design/` show the board before the redesign.
+Frames (the redesign, #291): `redesign/tasks-wide-light.png`, `redesign/tasks-wide-dark.png`, `redesign/tasks-phone-light.png`, `redesign/tasks-phone-dark.png`, and `redesign/answer-wide.png` and `redesign/answer-phone.png` for Answer.
 
 #### 2.2.1 Columns (wide)
 
@@ -390,7 +390,7 @@ During a move, that card's Move control is disabled, so a second move cannot rac
 
 ### 2.3 Reviews
 
-Frames: `reviews-wide-light.png`, `reviews-wide-dark.png`, `reviews-compact-dark.png`, `reviews-revise-compact-light.png` (`&col=revise`).
+Frames: `redesign/reviews-wide-light.png`, `redesign/reviews-wide-dark.png`, `redesign/reviews-phone-light.png`, `redesign/review-sheet-wide.png`.
 
 The columns are fixed: **To review / Revise / Working / Pending merge** (`shared/review-placement.mjs` `placePrReview`, used by `server/logic.ts`, `client/format.ts`, `workflow/lib/engine/panel.mjs`, and `workflow/lib/status.mjs`):
 
@@ -473,7 +473,7 @@ The review sheet (the kit `Sheet`) holds everything the old card did. Its title 
 
 ### 2.4 Settings and onboarding
 
-Frames: `settings-wide-dark.png`, `settings-compact-light.png`, `onboard-compact-light.png`, `onboard-wide-dark.png`.
+Frames: `redesign/settings-board-wide.png`, `redesign/settings-board-wide-dark.png`, `redesign/settings-board-phone.png`, `redesign/settings-apm-wide.png`, `redesign/settings-apm-phone.png`; `onboard-compact-light.png`, `onboard-wide-dark.png` (before the redesign, onboarding is unchanged).
 
 #### 2.4.1 Onboarding (no repository configured)
 
@@ -512,7 +512,7 @@ No paragraph about GH_TOKEN or identity mechanics; that goes in `OVERVIEW.md`.
 
 ### 2.5 States
 
-Frames: `states-wide-light.png`, `states-wide-dark.png`.
+Frames: `redesign/states-wide-light.png`, `redesign/states-wide-dark.png`, `redesign/states-phone.png`.
 
 | State | Treatment |
 | --- | --- |
@@ -645,7 +645,7 @@ An active (running) agent's ring breathes with RN `Animated` (opacity and scale,
 
 Motion here is feedback only. Use RN `Animated` with `useNativeDriver: true`, animate only opacity and transform, and add no new library.
 
-When `AccessibilityInfo.isReduceMotionEnabled()` is true (react-native-web maps it to `prefers-reduced-motion`), every translate is dropped. Opacity changes become instant, except the drag dim, which is state rather than motion.
+When `AccessibilityInfo.isReduceMotionEnabled()` is true (react-native-web maps it to `prefers-reduced-motion`), every translate and scale is dropped and lands at once. Opacity still fades, because a fade moves nothing (`reduced` in `client/motion-tokens.ts`); the drag dim is state rather than motion.
 
 | Trigger | Element | Purpose | Spec |
 | --- | --- | --- | --- |
@@ -658,7 +658,7 @@ When `AccessibilityInfo.isReduceMotionEnabled()` is true (react-native-web maps 
 | Move lands in an off-screen column; a pill is selected | Board scroll, pill row | Origin | One `flow` spring drives `scrollTo` (`useFlowScroll`). Reduced: lands at once. |
 | Press any button | Button | Feedback | `snap` scale 0.97 on press and back (`Press`, section 1.7). No opacity change. Reduced: no scale. |
 | Approve → confirm | Same button | Feedback | Fill and label swap instantly; the color change is the signal. |
-| Approve success | Card | Origin | Opacity 1 → 0 over 120ms ease-in before the refetch moves it. Reduced: instant. |
+| Approve success | Card | Origin | Opacity 1 → 0 over 120ms ease-in before the refetch moves it. Reduced: the fade stays (opacity is not reduced). |
 | Summary open | Summary block | Origin | Content opacity 0 → 1, 140ms. No height animation; the chevron icon swaps. |
 | Modal | Move picker | — | Host-owned. |
 

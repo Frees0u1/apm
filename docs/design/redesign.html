@@ -492,12 +492,11 @@ table.t td.n, table.t th.n { text-align: right; }
   <aside class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" aria-hidden="true">
     <div class="sheet-h"><h2 id="sheet-title">New request</h2><button class="icon-btn" id="closeSheet" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
     <div class="sheet-b">
-      <div class="field"><label for="rq-title">Title</label><input id="rq-title" class="input title" value="Settings: group overrides by profile"></div>
-      <div class="field"><label for="rq-body">Details</label><textarea id="rq-body" class="input" rows="6">The settings list mixes repository values and profile overrides. Group them by source so I can see what my profile changes.</textarea></div>
+      <div class="field"><label for="rq-body">Request</label><textarea id="rq-body" class="input" rows="6" placeholder="Say what you need, in your own words.">Settings: group overrides by profile. The settings list mixes repository values and profile overrides. Group them by source so I can see what my profile changes.</textarea></div>
       <div class="field"><label>Repository</label><div class="select"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v16H4z"/></svg><span>Frees0u1/apm</span><span class="sp"></span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg></div></div>
       <div class="field"><label>Images</label><div class="drop"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg>Drop screenshots, or paste</div></div>
     </div>
-    <div class="sheet-f"><span class="sp"></span><button class="btn quiet" id="cancelSheet">Cancel</button><button class="btn accent submit" id="submitReq">File request</button></div>
+    <div class="sheet-f"><span class="sp"></span><button class="btn quiet" id="cancelSheet">Cancel</button><button class="btn accent submit" id="submitReq">Draft</button></div>
   </aside>
 
   <aside class="sheet" id="rsheet" role="dialog" aria-modal="true" aria-labelledby="rs-title" aria-hidden="true">
@@ -841,7 +840,7 @@ function openSheet(from, id = 'sheet') {
   opener = from; openId = id; const s = $('#' + id), r = from.getBoundingClientRect(), sr = s.getBoundingClientRect();
   s.style.transformOrigin = `${r.left + r.width / 2 - sr.left}px ${r.top + r.height / 2 - sr.top}px`;
   s.classList.add('on'); $('#scrim').classList.add('on'); s.setAttribute('aria-hidden', 'false');
-  setTimeout(() => (id === 'sheet' ? $('#rq-title') : $('#rs-approve')).focus(), 50);
+  setTimeout(() => (id === 'sheet' ? $('#rq-body') : $('#rs-approve')).focus(), 50);
 }
 function closeSheet() { if (!openId) return; const s = $('#' + openId); s.classList.remove('on'); $('#scrim').classList.remove('on'); s.setAttribute('aria-hidden', 'true'); openId = null; opener && document.contains(opener) && opener.focus(); }
 $$('#rsheet [data-close]').forEach(b => b.addEventListener('click', closeSheet));
@@ -882,11 +881,11 @@ $('#newReq').addEventListener('click', e => openSheet(e.currentTarget));
 $('#closeSheet').addEventListener('click', closeSheet); $('#cancelSheet').addEventListener('click', closeSheet); $('#scrim').addEventListener('click', closeSheet);
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
 $('#submitReq').addEventListener('click', e => {
-  const b = e.currentTarget; if (b.disabled) return; b.disabled = true; b.innerHTML = '<span class="spin"></span>Filing';
+  const b = e.currentTarget; if (b.disabled) return; b.disabled = true; b.innerHTML = '<span class="spin"></span>Drafting';
   setTimeout(() => {
-    b.innerHTML = `<span class="tick">${I.check}</span>Filed #302`;
-    issues.unshift({ n: 302, s: 'Triage', t: $('#rq-title').value, area: 'Board', labels: ['Size M'], comments: 0, age: 'now' });
-    setTimeout(() => { closeSheet(); renderBoard(); summary(); const c = $('.card[data-n="302"]'); c && c.classList.add('arrived'); toast('Filed #302 in Triage', false); b.disabled = false; b.textContent = 'File request'; }, 700);
+    b.innerHTML = `<span class="tick">${I.check}</span>Drafted`;
+    issues.unshift({ n: 302, s: 'Triage', t: $('#rq-body').value.split('.')[0], area: 'Board', labels: ['Size M'], comments: 0, age: 'now' });
+    setTimeout(() => { closeSheet(); renderBoard(); summary(); const c = $('.card[data-n="302"]'); c && c.classList.add('arrived'); toast('Filed #302 in Triage', false); b.disabled = false; b.textContent = 'Draft'; }, 700);
   }, 900);
 });
 

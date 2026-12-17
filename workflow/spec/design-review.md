@@ -69,11 +69,15 @@ The screenshot hosting and embedding rules in sections 1 and 2 also apply to any
 Because agents cannot open the Paseo plugin directly, the repository includes a headless renderer (`scripts/screenshots/`):
 
 ```sh
-npm run screenshots [-- --out <dir> --views tasks,reviews,apm,stats,review-sheet,review-sheet-confirm,review-sheet-approved --sizes wide,phone --themes light,dark --scenarios loading,empty,error,onboarding,signedout --ref <git ref>]
+npm run screenshots [-- --out <dir> --views tasks,reviews,apm,stats,request,review-sheet,review-sheet-confirm,review-sheet-approved --sizes wide,phone --themes light,dark --scenarios loading,empty,error,onboarding,signedout --motion reduce --frames press,view,sheet,move,count,settings --ref <git ref>]
 ```
 
 - The renderer bundles `client/` with `esbuild` and `react-native-web`, substitutes Paseo-injected RPC data and UI components with fixtures under `scripts/screenshots/`, and captures screenshots in Chrome (`CHROME_PATH` overrides the browser path).
 - `--scenarios` renders non-happy states instead of the default happy path. The `review-sheet*` views open the review sheet of a PR with a long summary, after pressing Approve once, and immediately after confirming.
+- The `request` view opens the New request sheet.
+- `--motion reduce` opens every page with the system reduce-motion setting on, the setting `useReduceMotion` reads. Translate and scale must land at once and only fades remain.
+- `--frames <names>` records one interaction as numbered frames about 40 ms apart (`<name>-<size>-<theme>-<NN>.png` and a `-frames.json` with the time of each frame) instead of one picture per view: `press`, `view` (`--from` and `--to` name the tabs), `sheet` (open and Escape), `move` (the Move sheet), `count` (answering a decision changes the Reviews count, wide only) and `settings`. A move and an answered decision stay applied in the fixtures. Combine `--motion reduce` with `--frames` for the reduce-motion evidence.
+- The sheet in the screenshot build is a stand-in on the theme colors with a dialog role, Escape to close, and a short fade and rise (fade only under reduce motion). It shows what the plugin sends to the host, not how the Paseo host sheet moves; check that on a device.
 - `--ref origin/main` renders the `client/` and `shared/` code from that ref using the current checkout's script and fixtures, producing Before screenshots without a second checkout.
 - The implementer captures Before and After screenshots, hosts them on `pr-assets` (section 2), and embeds them as **Before** and **After** in the PR body. The verifier fails a UI PR that lacks them.
 - Icons and the Paseo sheet frame are approximations; screenshots judge layout, spacing, color, and states rather than host chrome. Add fixtures in the same PR if a view lacks them.
