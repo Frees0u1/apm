@@ -124,7 +124,7 @@ export function StatsView(p: { repos: string[]; window: StatsWindow; onWindow(w:
             </View>
             {p.repos.length > 1 ? (
               <Press accessibilityRole="button" accessibilityLabel={`Repository: ${repo}. Change`} onPress={() => setPicking(true)}
-                style={{ minHeight: 32, paddingHorizontal: space[2], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: space[1] }}>
+                style={{ minHeight: 32, paddingHorizontal: space[2] + optical, borderRadius: radius.control, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>
                 <Text numberOfLines={1} style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foreground }}>{repo}</Text>
                 <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
               </Press>
@@ -213,7 +213,7 @@ function Totals({ data }: { data: AgentStats }) {
     ["Tokens", human(tokenTotal(t)), tokenTotal(t), human],
   ];
   return (
-    <View style={{ flexDirection: "row", columnGap: space[7], rowGap: space[3] }}>
+    <View style={{ flexDirection: "row", columnGap: space[7] + space[2], rowGap: space[3] }}>
       {items.map(([label, value, n, fmt]) => (
         <View key={label} accessible accessibilityLabel={`${label} ${value}`} style={{ gap: optical }}>
           <AnimText value={n} text={fmt} style={style} />

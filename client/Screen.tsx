@@ -19,7 +19,7 @@ import { type AlreadyRunningTarget } from "./startWorkFlow";
 import { AlreadyRunningDialog } from "./AlreadyRunningDialog";
 import { Draggable, DropZone } from "./dnd";
 import { moveDirection, recordTravel, reduced, springTo, useAnimatedValue, useCardMotion, useEnter, useFlowScroll, usePresence, useReduceMotion, useViewEnter, type Entry } from "./motion";
-import { Banner, Btn, Chip, GhBanner, IconButton, INPUT_FONT_COMPACT, InlineError, MONO, MoreLink, msg, open, PickRow, Segmented, SettingGroup, SettingInput, SettingRow, Sheet, signedOut, Switch, Tabs, TABULAR, UiContext, useUi, type Ui, Press, Card, Skeleton, Empty, Slot } from "./kit";
+import { Banner, Btn, Chip, GhBanner, HAIRLINE, IconButton, INPUT_FONT_COMPACT, InlineError, MONO, MoreLink, msg, open, PickRow, Segmented, SettingGroup, SettingInput, SettingRow, Sheet, signedOut, Switch, Tabs, TABULAR, UiContext, useUi, type Ui, Press, Card, Skeleton, Empty, Slot } from "./kit";
 import { DropGlow, Meta, StateMark } from "./Marks";
 import { ApmSettingsTab } from "./ApmSettings";
 import { useLegacyImport } from "./useLegacyImport";
@@ -546,7 +546,7 @@ function Multiline({ label, initial, onChange, hideLabel, mono, minHeight = 88, 
 }) {
   const { c, compact } = useUi();
   return (
-    <View style={{ gap: space[1], alignSelf: "stretch" }}>
+    <View style={{ gap: space[1] + optical, alignSelf: "stretch" }}>
       {hideLabel ? null : <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foreground }}>{label}</Text>}
       <TextInput multiline defaultValue={initial} onChangeText={onChange} scrollEnabled accessibilityLabel={label} textAlignVertical="top" autoFocus={autoFocus}
         style={{ minHeight, padding: space[3], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground,
@@ -641,7 +641,7 @@ function IssueCard(p: {
               <Icon name="X" size={14} color={c.foregroundMuted} />
             </Press>
           ) : null}
-          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: space[2], marginLeft: "auto" }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: compact ? space[2] + optical : space[2], marginLeft: "auto" }}>
             <AgentRow item={issue} refText={refOf(issue, multi)} activeOnly={!p.working} />
             <Press accessibilityRole="button" accessibilityLabel={`${manualTitle} #${issue.number}`} disabled={p.togglingManual} onPress={p.onToggleManual}
               title={manualTitle}
@@ -663,7 +663,7 @@ function IssueCard(p: {
                 disabled={primaryDisabled} onPress={onPrimary} hitSlop={compact ? 6 : 4}
                 title={disabledReason ?? undefined}
                 style={{
-                  height: compact ? 32 : 24, paddingHorizontal: compact ? space[3] : space[2], borderRadius: radius.control, flexDirection: "row", alignItems: "center", justifyContent: "center",
+                  height: compact ? 32 : 24, paddingHorizontal: compact ? space[3] : space[2] + optical, borderRadius: radius.control, flexDirection: "row", alignItems: "center", justifyContent: "center",
                   backgroundColor: emphasis === "filled" ? c.foreground : "transparent",
                   borderWidth: emphasis === "outline" ? 1 : 0, borderColor: c.foregroundMuted,
                 }}>
@@ -684,7 +684,7 @@ function IssueTags({ issue }: { issue: Issue }) {
   if (!issue.manual && !tags.length) return null;
   return (
     <View accessible accessibilityLabel={[...tags.map((x) => `${x.kind} ${x.text}`), ...(issue.manual ? ["Manual mode: maintainer-managed"] : [])].join(", ")}
-      style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1] }}>
+      style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1] + optical }}>
       {issue.manual ? <ManualBadge /> : null}
       {tags.map((x) => <Chip key={`${x.kind}:${x.text}`} label={x.text} />)}
     </View>
@@ -698,7 +698,7 @@ function BlockedPreview({ issue, onOpen }: { issue: Issue; onOpen(): void }) {
   return (
     <Press accessibilityRole="button" accessibilityLabel={`Blocked ${refOf(issue, multi)}: read and reply`} onPress={onOpen}
       style={{
-        minHeight: touch ? 44 : 36, paddingLeft: space[2], paddingRight: space[1], borderLeftWidth: 2, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: space[1],
+        minHeight: touch ? 44 : 36, paddingLeft: space[2] + optical, paddingRight: space[1], borderLeftWidth: 2, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: space[1] + optical,
       }}>
       <View style={{ flex: 1, gap: optical }}>
         {about ? <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{about}</Text> : null}
@@ -848,7 +848,7 @@ function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent
   useEffect(() => {
     if (needs.nonce) scroller.current?.scrollTo({ y: needsY.current, animated: !reduceMotion });
   }, [needs.nonce, reduceMotion]);
-  const pad = compact ? space[3] : space[4];
+  const pad = compact ? 12 : 16;
   let body: ReactNode;
   if (q.isLoading) body = <View style={{ padding: pad, gap: space[2] }}><Skeleton /><Skeleton h={56} /><Skeleton h={56} /></View>;
   else if (!q.data) body = null;
@@ -986,7 +986,7 @@ function ReviewRowBody({ pr, onOpen, openAgent, queueLine }: { pr: ReviewPr; onO
         <Text accessibilityLabel={`Progress: ${progress.line}`} numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{progress.line}</Text>
       ) : null}
       {queueLine ? <Text accessibilityLabel={`Merge queue: ${queueLine}`} numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{queueLine}</Text> : null}
-      {compact ? <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1] }}>{flags}</View> : null}
+      {compact ? <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1] + optical }}>{flags}</View> : null}
     </View>
   );
   return (
@@ -1000,7 +1000,7 @@ function ReviewRowBody({ pr, onOpen, openAgent, queueLine }: { pr: ReviewPr; onO
             <View style={{ paddingTop: optical }}><Icon name={icon.name} size={16} color={icon.color} /></View>
             {titleBlock}
           </View>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], paddingLeft: space[6] }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] + optical, paddingLeft: space[6] }}>
             <AgentRow item={pr} refText={ref} />
             <ChecksChip pr={pr} hidePending={waiting?.kind === "ci"} />
             <VerdictChip pr={pr} />
@@ -1012,7 +1012,7 @@ function ReviewRowBody({ pr, onOpen, openAgent, queueLine }: { pr: ReviewPr; onO
           <Icon name={icon.name} size={16} color={icon.color} />
           <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space[2] }}>
             {titleBlock}
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>{flags}</View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>{flags}</View>
           </View>
           <View style={{ width: COL.agent }}><AgentRow item={pr} refText={ref} /></View>
           <View style={{ width: COL.checks, flexDirection: "row" }}><ChecksChip pr={pr} hidePending={waiting?.kind === "ci"} /></View>
@@ -1140,8 +1140,8 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
       {sent ? <Text accessibilityLabel="Sent message" style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{sent}</Text> : null}
       {boxOpen ? <Multiline label="Message" hideLabel autoFocus initial={text} onChange={setText} /> : null}
       {notice.mounted && confirm.warning ? (
-        <Animated.View accessibilityRole="alert" style={[notice.style, { backgroundColor: c.surface2, borderWidth: 1, borderColor: c.statusWarning, borderRadius: radius.control, paddingHorizontal: space[2], paddingVertical: space[2], gap: space[1] }]}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+        <Animated.View accessibilityRole="alert" style={[notice.style, { backgroundColor: c.surface2, borderWidth: 1, borderColor: c.statusWarning, borderRadius: radius.control, paddingHorizontal: space[2] + optical, paddingVertical: space[2], gap: space[1] }]}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>
             <Icon name="TriangleAlert" size={14} color={c.statusWarning} />
             <Text style={{ flex: 1, fontSize: type.meta.fontSize, fontWeight: "600", color: c.statusWarning }}>{confirm.notice}</Text>
           </View>
@@ -1196,7 +1196,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
         {pr.mine ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Your PR</Text> : null}
         {pr.column === "review" && pr.changes ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>You requested changes</Text> : null}
         {pill ? (
-          <View style={{ backgroundColor: pillTone?.chip ?? c.surface2, borderRadius: radius.control, paddingHorizontal: space[1] }}>
+          <View style={{ backgroundColor: pillTone?.chip ?? c.surface2, borderRadius: radius.control - optical, paddingHorizontal: space[1] + optical }}>
             <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", lineHeight: type.title.lineHeight, color: pillTone?.muted ?? c.foregroundMuted }}>{pill}</Text>
           </View>
         ) : null}
@@ -1231,7 +1231,7 @@ function Summary({ pr, data, agents }: { pr: Pr; data: SummaryData; agents?: Rea
     <>
       {data.verdict ? (
         <Section title="Latest verdict">
-          <View style={{ paddingLeft: space[2], borderLeftWidth: 2, borderColor: c.border }}><Markdown>{data.verdict}</Markdown></View>
+          <View style={{ paddingLeft: space[2] + optical, borderLeftWidth: 2, borderColor: c.border }}><Markdown>{data.verdict}</Markdown></View>
         </Section>
       ) : null}
       {data.checks.length ? (
@@ -1258,7 +1258,7 @@ function Section({ title, trailing, children }: { title: string; trailing?: Reac
   const { c } = useUi();
   return (
     <View style={{ gap: space[1] }}>
-      <View style={{ flexDirection: "row", alignItems: "baseline", gap: space[1] }}>
+      <View style={{ flexDirection: "row", alignItems: "baseline", gap: space[1] + optical }}>
         <Text accessibilityRole="header" style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{title}</Text>
         {trailing}
       </View>
@@ -1305,7 +1305,7 @@ function Onboarding({ data, onRetry }: { data: ConfigData; onRetry(): void }) {
     mut.mutate(parsed.data);
   };
   return (
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingTop: compact ? space[7] * 3 : space[7] + space[4], paddingHorizontal: space[4], paddingBottom: space[6] }}>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingTop: compact ? space[7] + space[4] : space[7] + space[7] + space[7], paddingHorizontal: space[4], paddingBottom: space[6] }}>
       <Animated.View style={[enter.style, { width: "100%", maxWidth: 420, alignSelf: "center", gap: space[4] }]}>
         <ApmLockup width={168} />
         <Text accessibilityRole="header" style={{ fontSize: type.heading.fontSize, fontWeight: "600", color: c.foreground }}>Choose a repository</Text>
@@ -1326,7 +1326,7 @@ function Identity({ user }: { user: string }) {
   const { c } = useUi();
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-      <View style={{ width: 8, height: 8, borderRadius: radius.control, backgroundColor: c.statusSuccess }} />
+      <View style={{ width: 8, height: 8, borderRadius: radius.control - optical, backgroundColor: c.statusSuccess }} />
       <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>Acting as {user} via gh</Text>
     </View>
   );
@@ -1359,7 +1359,7 @@ function SettingsView({ data, onRetry, pane, onPane, apmRepo, onApmRepo }: { dat
         </View>
         {pane === "apm" && repos.length > 1 ? (
           <Press accessibilityRole="button" accessibilityLabel={`Repository: ${apmRepo}. Change`} onPress={() => setPicking(true)}
-            style={{ alignSelf: "flex-start", minHeight: compact ? 44 : 32, paddingHorizontal: space[3], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: space[1] }}>
+            style={{ alignSelf: "flex-start", minHeight: compact ? 44 : 32, paddingHorizontal: space[3], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>
             <Text numberOfLines={1} style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.foreground }}>{apmRepo}</Text>
             <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
           </Press>
@@ -1474,7 +1474,7 @@ function BoardSettings({ data, onRetry, pad }: { data: ConfigData; onRetry(): vo
             <SettingRow label="Signed in as">
               {data.user ? (
                 <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-                  <View style={{ width: 8, height: 8, borderRadius: radius.control, backgroundColor: c.statusSuccess }} />
+                  <View style={{ width: 8, height: 8, borderRadius: radius.control - optical, backgroundColor: c.statusSuccess }} />
                   <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>{data.user}</Text>
                 </View>
               ) : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>Not signed in</Text>}
@@ -1572,7 +1572,7 @@ function WebhookSettings({ value, saved, repos, errors, gen, onChange }: {
         const last = s.repos.find((r) => r.repo === repo)?.lastDelivery ?? null;
         return (
           <SettingRow key={repo} label={repo} note={noSetup ? note(noSetup) : null}>
-            <View style={{ alignItems: "flex-start", gap: space[1] }}>
+            <View style={{ alignItems: "flex-start", gap: space[1] + optical }}>
               <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{last ? `Live · last delivery ${age(new Date(last).toISOString())} ago` : "No delivery yet"}</Text>
               <Btn kind="secondary" label="Copy setup command" a11y={`Copy the GitHub webhook setup command for ${repo}`} disabled={!!noSetup}
                 onPress={() => copy(webhookSetupCommand(repo, saved.publicUrl, saved.secret))} />
@@ -1790,7 +1790,7 @@ type Col<T> = {
 };
 type BoardQuery = { isLoading: boolean; error: unknown; data: { errors: RepoError[] } | undefined; refetch(): unknown };
 
-const GAP = 16;
+const GAP = space[4];
 
 // Repository lanes (docs/design.md section 7): columns across, one lane per repository down, each with its supervisor.
 // Wide: one board that scrolls both ways; the column headers stick to the top and each lane header to the left edge.
@@ -1870,7 +1870,7 @@ function Board<T extends { repo: string; number: number }>(p: {
   const toggle = (repo: string, shut: boolean, size: number) => single ? null : (
     <Press accessibilityRole="button" aria-expanded={!shut} accessibilityState={{ expanded: !shut }} accessibilityLabel={`${shut ? "Expand" : "Collapse"} ${repo}`} onPress={() => lanes.toggle(repo)}
       hitSlop={compact ? 6 : 4} hover={false}
-      style={(l) => ({ width: size, height: size, marginLeft: -space[1], borderRadius: radius.control, alignItems: "center", justifyContent: "center", backgroundColor: l.hovered || l.pressed ? step : "transparent" })}>
+      style={(l) => ({ width: size, height: size, marginLeft: -(space[1] + optical), borderRadius: radius.control, alignItems: "center", justifyContent: "center", backgroundColor: l.hovered || l.pressed ? step : "transparent" })}>
       <Icon name={shut ? "ChevronRight" : "ChevronDown"} size={14} color={c.foregroundMuted} />
     </Press>
   );
@@ -1938,7 +1938,7 @@ function Board<T extends { repo: string; number: number }>(p: {
   const pinned = { transform: [{ translateX: scrollX }] };
   const cell = (col: Col<T>, repo: string) => {
     if (!has(col, repo)) {
-      return <Text style={{ width: p.width, fontSize: type.meta.fontSize, color: muted, paddingHorizontal: space[1], paddingVertical: space[2] }}>Not a state here</Text>;
+      return <Text style={{ width: p.width, fontSize: type.meta.fontSize, color: muted, paddingHorizontal: space[1], paddingVertical: space[2] + optical }}>Not a state here</Text>;
     }
     const items = inLane(col, repo);
     const target = !!col.target?.(repo);
@@ -1953,7 +1953,7 @@ function Board<T extends { repo: string; number: number }>(p: {
     );
     // The cell sits on the canvas, with no fill of its own: the highlight is a layer behind the cards that fades in on
     // `snap`. The bleed and the transparent border are always there, so highlighting never shifts the layout.
-    const style: ViewStyle = { width: p.width + 8, margin: -space[1], padding: optical, borderRadius: radius.panel, borderWidth: 1, borderColor: "transparent", zIndex: flying[cellId] ? 20 : 0 };
+    const style: ViewStyle = { width: p.width + 8, margin: -space[1], padding: space[1] - HAIRLINE, borderRadius: radius.panel, borderWidth: 1, borderColor: "transparent", zIndex: flying[cellId] ? 20 : 0 };
     return (
       <View key={col.key} style={style}>
         <DropGlow on={target} fill={step} border={c.accent} />
@@ -2048,7 +2048,7 @@ function Pills<T>({ cols, selected, count, onPick }: { cols: Col<T>[]; selected?
             <Press key={col.key} accessibilityRole="tab" aria-selected={on} onPress={() => onPick(col.key)} hitSlop={6}
               onLayout={(e) => { xs.current[col.key] = e.nativeEvent.layout.x; if (on) reveal(false); }}
               style={{
-                height: 32, paddingHorizontal: space[3], borderRadius: radius.pill, flexDirection: "row", alignItems: "center", gap: space[1],
+                height: 32, paddingHorizontal: space[3], borderRadius: radius.pill, flexDirection: "row", alignItems: "center", gap: space[1] + optical,
                 backgroundColor: on ? c.foreground : card, borderWidth: 1, borderColor: on ? c.foreground : c.border,
               }}>
               <StateMark shape={col.shape ?? "ring"} family={col.family} size={14} color={on ? c.surface0 : undefined} />

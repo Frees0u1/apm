@@ -166,7 +166,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
                         onChangeText={(v: string) => setCustom(item.question, v, item.multiSelect)}
                         accessibilityLabel={`Custom answer for ${item.question}`}
                         placeholder={item.multiSelect ? "Add a custom answer (optional)" : "Or type a custom answer"}
-                        style={{ paddingHorizontal: space[2], paddingVertical: space[2], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize }}
+                        style={{ paddingHorizontal: space[2] + optical, paddingVertical: space[2], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize }}
                       />
                     ) : null}
                   </View>
@@ -189,7 +189,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
       const always = confirm === key;
       return (
         <Row key={key} first={i === 0} icon="ShieldQuestion" iconColor={c.statusDanger}
-          title={<>{strong(`${who} asks to run`)}{q.subject ? <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground, backgroundColor: c.surface2, borderRadius: radius.control, paddingHorizontal: space[1] }}>{q.subject}</Text> : null}</>}
+          title={<>{strong(`${who} asks to run`)}{q.subject ? <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground, backgroundColor: c.surface2, borderRadius: radius.control - optical, paddingHorizontal: space[1] }}>{q.subject}</Text> : null}</>}
           meta={tagged([q.provider, q.model, q.at ? `waiting ${ago(q.at, now).replace(" ago", "")}` : null, q.rule ? `rule ${q.rule}` : null].filter(Boolean).join(" · "))}>
           {actions(<>
             <Btn kind="danger" label="Deny" a11y={`Deny: ${q.subject}`} disabled={!!busy} onPress={() => void a.act(key, () => respond({ repo, run: q.run, request: q.request, answer: "deny" }), "Denied")} />
@@ -272,7 +272,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
           {noting ? (
             <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
               <TextInput key={`${key}:${noting.id}`} multiline autoFocus onChangeText={setNote} accessibilityLabel={`Note for ${d.id}: ${noting.label}`} placeholder={`${noting.label}: your answer`} textAlignVertical="top"
-                style={{ minHeight: 64, padding: space[2], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize }} />
+                style={{ minHeight: 64, padding: space[2] + optical, borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize }} />
               {actions(<>
                 <Btn kind="accent" label="Send" a11y={`Send ${noting.label} for ${d.id}`} disabled={!!busy || !note.trim()}
                   onPress={() => void a.act(key, () => decide({ repo, id: d.id, option: noting.id, note: note.trim() }), `${d.id}: ${noting.label}`).then((ok) => { if (ok) { setNoteFor(null); setNote(""); } })} />

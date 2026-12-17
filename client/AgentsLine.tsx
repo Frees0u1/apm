@@ -103,7 +103,7 @@ function ModeTag({ lamp, label, onNow }: { lamp: string; label: string; onNow?()
       {onNow ? <Icon name="X" size={12} color={F.muted} /> : null}
     </>
   );
-  const look = { height: touch ? 32 : 24, flexDirection: "row" as const, alignItems: "center" as const, gap: space[1], paddingHorizontal: space[2], borderRadius: radius.control, borderWidth: 1, borderColor: F.edge, backgroundColor: F.panel };
+  const look = { height: touch ? 32 : 24, flexDirection: "row" as const, alignItems: "center" as const, gap: space[1] + optical, paddingHorizontal: space[2], borderRadius: radius.control, borderWidth: 1, borderColor: F.edge, backgroundColor: F.panel };
   if (!onNow) return <View style={look}>{body}</View>;
   return <Press accessibilityRole="button" accessibilityLabel={`${label}. Back to now`} onPress={onNow} hitSlop={6} style={look}>{body}</Press>;
 }
@@ -137,7 +137,7 @@ function Booth({ head, repo, loading, error }: { head: EngineHead | null; repo: 
       flexDirection: "row", alignItems: "center", gap: space[3] }}>
       <Rivets />
       <View style={{ flex: 1, minWidth: 0, gap: optical, flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", columnGap: space[3] }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>
           <Lamp color={toneColor(tone)} size={10} glow={tone !== "muted"} />
           <Text style={{ fontSize: type.caption.fontSize, fontWeight: "700", color: F.muted, letterSpacing: 1 }}>ENGINE</Text>
           <Text style={{ fontSize: type.body.fontSize, fontWeight: "700", color: toneColor(tone) }}>{word}</Text>
@@ -145,7 +145,7 @@ function Booth({ head, repo, loading, error }: { head: EngineHead | null; repo: 
         {facts ? <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: F.muted, fontFamily: MONO }}>{facts}</Text> : null}
       </View>
       {repo.length ? (
-        <View style={{ flexDirection: "row", gap: space[1] }}>
+        <View style={{ flexDirection: "row", gap: space[1] + optical }}>
           {repo.map((a) => (
             <Press key={a.id} accessibilityRole="button" accessibilityLabel={`${agentWho(a, "the repository")}, ${stateWord(a)}. Open`} title={agentWho(a, "the repository")} onPress={() => setOpen(a)} hover={false} hitSlop={8}>
               <Robot agent={a} size={22} />
@@ -569,8 +569,8 @@ function ReplayBar(p: ReplayProps) {
               <View style={{ width: 2, height: 10, borderRadius: radius.control, backgroundColor: n <= i || live ? F.text : F.steel }} />
             </Press>
           ))}
-          <View style={{ position: "absolute", right: -4, width: 8, height: 8, borderRadius: radius.control, backgroundColor: F.ok }} />
-          <Animated.View pointerEvents="none" style={{ position: "absolute", left: -8, width: 16, height: 16, borderRadius: radius.control, borderWidth: 2, borderColor: F.panel, backgroundColor: F.hazard,
+          <View style={{ position: "absolute", right: -4, width: 8, height: 8, borderRadius: radius.control - optical, backgroundColor: F.ok }} />
+          <Animated.View pointerEvents="none" style={{ position: "absolute", left: -8, width: 16, height: 16, borderRadius: radius.control - optical, borderWidth: 2, borderColor: F.panel, backgroundColor: F.hazard,
             transform: [{ translateX: k.interpolate({ inputRange: [0, 1], outputRange: [0, Math.max(1, width)] }) }] }} />
         </View>
         <IconButton icon="SkipForward" label="Next event" onPress={p.onNext} />

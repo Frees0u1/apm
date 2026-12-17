@@ -24,7 +24,9 @@ export function useUi(): Ui {
 }
 // The input font on compact is 16 px, off the type scale on purpose: a smaller one makes iOS Safari zoom the page on focus.
 export const INPUT_FONT_COMPACT = 16;
-export const MONO =Platform.select({ ios: "Menlo", default: "monospace" });
+// A 1 px hairline: the border width that other insets add to or take from (a switch track, a card edge, a cell bleed).
+export const HAIRLINE = 1;
+export const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
 export { TABULAR };
 export const msg = (e: unknown) => errorText(e instanceof Error ? e.message : String(e));
 export const signedOut = (e: unknown) => msg(e).includes(GH_SIGNED_OUT);
@@ -171,7 +173,7 @@ export function Btn(p: {
       hitSlop={touch ? undefined : 2}
       style={{
         minHeight: touch || p.full ? 44 : 32, paddingHorizontal: p.kind === "quiet" ? space[2] : space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center",
-        justifyContent: "center", gap: space[1], alignSelf: p.full ? "stretch" : undefined,
+        justifyContent: "center", gap: space[1] + optical, alignSelf: p.full ? "stretch" : undefined,
         borderWidth: p.kind === "warning" || p.kind === "danger" ? 1 : 0, borderColor: p.kind === "warning" ? c.statusWarning : p.kind === "danger" ? c.statusDanger : "transparent",
         backgroundColor: p.kind === "accent" ? c.accent : p.kind === "primary" ? c.foreground : p.kind === "secondary" || p.kind === "warning" || p.kind === "danger" ? c.surface2 : "transparent",
       }}>
@@ -202,7 +204,7 @@ export function Banner({ text, detail, onRetry, retryLabel = "Retry", children }
   const { c, reduceMotion } = useUi();
   const enter = useEnter(true, { appear: true, reduceMotion });
   return (
-    <Animated.View accessibilityRole="alert" style={[enter.style, { backgroundColor: c.surface1, borderWidth: 1, borderColor: c.statusDanger, borderRadius: radius.card, paddingVertical: space[2], paddingHorizontal: space[3], gap: space[2] }]}>
+    <Animated.View accessibilityRole="alert" style={[enter.style, { backgroundColor: c.surface1, borderWidth: 1, borderColor: c.statusDanger, borderRadius: radius.card, paddingVertical: space[2] + optical, paddingHorizontal: space[3], gap: space[2] }]}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Icon name="AlertCircle" size={16} color={c.statusDanger} />
         <Text style={{ flex: 1, fontSize: type.body.fontSize, color: c.foreground }}>
@@ -233,7 +235,7 @@ export function InlineError({ text, onRetry }: { text: string; onRetry?(): void 
   const { c, reduceMotion } = useUi();
   const enter = useEnter(true, { appear: true, reduceMotion });
   return (
-    <Animated.View accessibilityRole="alert" style={[enter.style, { flexDirection: "row", alignItems: "flex-start", gap: space[1] }]}>
+    <Animated.View accessibilityRole="alert" style={[enter.style, { flexDirection: "row", alignItems: "flex-start", gap: space[1] + optical }]}>
       <Icon name="AlertCircle" size={14} color={c.statusDanger} />
       <Text style={{ flexShrink: 1, fontSize: type.meta.fontSize, color: c.statusDanger }}>{text}</Text>
       {onRetry ? (
@@ -279,10 +281,10 @@ export function Segmented<T extends string>(p: { options: { value: T; label: str
   return (
     <View accessibilityRole="tablist" accessibilityLabel={p.a11y} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
       style={{ flexDirection: "row", padding: optical, borderRadius: radius.control, backgroundColor: c.surface2 }}>
-      <Animated.View pointerEvents="none" style={{ position: "absolute", top: 2, bottom: 2, left: 2, width: seg, borderRadius: radius.control - radius.control, backgroundColor: c.surface0, transform: [{ translateX: x }] }} />
+      <Animated.View pointerEvents="none" style={{ position: "absolute", top: 2, bottom: 2, left: 2, width: seg, borderRadius: radius.control - optical, backgroundColor: c.surface0, transform: [{ translateX: x }] }} />
       {p.options.map((o) => (
         <Press key={o.value} accessibilityRole="tab" accessibilityLabel={o.label} accessibilityState={{ selected: o.value === p.value }} hover={false}
-          onPress={() => p.onChange(o.value)} style={{ flex: 1, minHeight: 28, alignItems: "center", justifyContent: "center", borderRadius: radius.control - radius.control }}>
+          onPress={() => p.onChange(o.value)} style={{ flex: 1, minHeight: 28, alignItems: "center", justifyContent: "center", borderRadius: radius.control - optical }}>
           <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: o.value === p.value ? c.foreground : c.foregroundMuted }}>{o.label}</Text>
         </Press>
       ))}
@@ -357,7 +359,7 @@ export function Tabs<T extends string>(p: { options: { value: T; label: string; 
               const { x: lx, width } = e.nativeEvent.layout;
               setSpans((cur) => (cur[o.value]?.x === lx && cur[o.value]?.w === width ? cur : { ...cur, [o.value]: { x: lx, w: width } }));
             }}
-            style={{ height: compact ? 40 : 36, paddingHorizontal: space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[1] }}>
+            style={{ height: compact ? 40 : 36, paddingHorizontal: space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>
             <Text style={{ fontSize: type.title.fontSize, fontWeight: type.title.fontWeight, color: on ? c.foreground : c.foregroundMuted }}>{o.label}</Text>
             {o.count ? <CountBadge count={o.count} /> : null}
           </Press>
@@ -375,8 +377,8 @@ export function Card({ children, outlined, board }: { children: ReactNode; outli
   const { c } = useUi();
   const border = outlined ? 2 : 1;
   const box: ViewStyle = board
-    ? { backgroundColor: c.surface1, borderRadius: radius.card, borderWidth: border, borderColor: outlined ? c.accent : c.border, paddingVertical: space[3] + optical - border, paddingHorizontal: space[4] - border, gap: space[2] }
-    : { backgroundColor: c.surface1, borderRadius: radius.card, borderWidth: border, borderColor: outlined ? c.accent : c.border, padding: space[3], gap: space[2] };
+    ? { backgroundColor: c.surface1, borderRadius: radius.card, borderWidth: border, borderColor: outlined ? c.accent : c.border, paddingVertical: space[3] + HAIRLINE - border, paddingHorizontal: space[3] + optical + HAIRLINE - border, gap: space[2] + optical }
+    : { backgroundColor: c.surface1, borderRadius: radius.card, borderWidth: border, borderColor: outlined ? c.accent : c.border, padding: outlined ? space[3] - HAIRLINE : space[3], gap: space[2] };
   if (!board) return <View style={box}>{children}</View>;
   // Native has no hover: a plain View. On web the Pressable only reports hover; "inherit" keeps the drag cursor of the Draggable around it.
   if (Platform.OS !== "web") return <View style={box}>{children}</View>;
@@ -480,7 +482,7 @@ export function Switch({ value, onValueChange, label, disabled }: { value: boole
   return (
     <Press accessibilityRole="switch" accessibilityLabel={label} aria-checked={value} accessibilityState={{ checked: value }} disabled={disabled} hover={false} hitSlop={8}
       onPress={() => onValueChange(!value)}
-      style={{ width: 36, height: 20, borderRadius: radius.card, padding: optical, justifyContent: "center", borderWidth: 1, borderColor: value ? c.statusSuccess : c.border, backgroundColor: value ? c.statusSuccess : c.surface2 }}>
+      style={{ width: 36, height: 20, borderRadius: radius.pill, padding: HAIRLINE, justifyContent: "center", borderWidth: HAIRLINE, borderColor: value ? c.statusSuccess : c.border, backgroundColor: value ? c.statusSuccess : c.surface2 }}>
       <Animated.View style={{ width: 16, height: 16, borderRadius: radius.card, backgroundColor: c.surface0, transform: [{ translateX: x }] }} />
     </Press>
   );

@@ -239,7 +239,7 @@ function DiffList({ diff, a, b }: { diff: { key: string; a?: unknown; b?: unknow
 function OldNew({ a, b }: { a?: unknown; b?: unknown }) {
   const { c } = useUi();
   const cell = (v: unknown, strong: boolean) => (
-    <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: strong ? c.foreground : c.foregroundMuted, backgroundColor: c.surface2, borderRadius: radius.control, paddingHorizontal: space[1] }}>{v === undefined ? "(unset)" : showValue(v)}</Text>
+    <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: strong ? c.foreground : c.foregroundMuted, backgroundColor: c.surface2, borderRadius: radius.control - optical, paddingHorizontal: space[1] }}>{v === undefined ? "(unset)" : showValue(v)}</Text>
   );
   return <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], flexWrap: "wrap" }}>{cell(a, false)}<Icon name="ArrowRight" size={12} color={c.foregroundMuted} />{cell(b, true)}</View>;
 }
@@ -257,7 +257,7 @@ function DiffSheet({ open, view, onClose }: { open: boolean; view: ConfigView; o
           const on = o.name === b;
           return (
             <Pressable key={o.name ?? "now"} accessibilityRole="radio" aria-checked={on} onPress={() => setB(o.name)}
-              style={{ height: 32, paddingHorizontal: space[2], borderRadius: radius.control, borderWidth: 1, justifyContent: "center", borderColor: on ? c.foreground : c.border, backgroundColor: on ? c.surface2 : c.surface0 }}>
+              style={{ height: 32, paddingHorizontal: space[2] + optical, borderRadius: radius.control, borderWidth: 1, justifyContent: "center", borderColor: on ? c.foreground : c.border, backgroundColor: on ? c.surface2 : c.surface0 }}>
               <Text style={{ fontSize: type.body.fontSize, fontWeight: on ? "600" : "500", color: on ? c.foreground : c.foregroundMuted }}>{o.label}</Text>
             </Pressable>
           );

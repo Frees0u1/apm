@@ -16,7 +16,7 @@ import { age } from "./format";
 import { Btn, PickRow, Sheet, TABULAR, useUi, Press } from "./kit";
 import { useAnimatedValue } from "./motion";
 import { isDarkSurface } from "./tint";
-import { avatar, space, type } from "./tokens";
+import { avatar, optical, space, type } from "./tokens";
 import { vendorIcon, type Vendor } from "./vendor-icons";
 
 type AgentsCtx = { snapshots: Map<string, PaseoAgentInfo>; supervisors: Map<string, string>; openAgent?: (agentId: string) => void };
@@ -272,7 +272,7 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
   const { shown, hidden } = visibleAgents(list);
   const size = touch ? avatar.md : avatar.sm;
   const more = hidden.length ? (
-    <View style={{ height: size, minWidth: size, paddingHorizontal: space[1], borderRadius: size / 2, backgroundColor: c.surface2, alignItems: "center", justifyContent: "center" }}>
+    <View style={{ height: size, minWidth: size, paddingHorizontal: space[1] + optical, borderRadius: size / 2, backgroundColor: c.surface2, alignItems: "center", justifyContent: "center" }}>
       {hidden.some((a) => a.status === "attention") ? (
         <View style={{ position: "absolute", left: -4, top: -4, right: -4, bottom: -4, borderRadius: size / 2 + space[1], borderWidth: 2, borderStyle: "dashed", borderColor: c.statusWarning }} />
       ) : null}
@@ -290,7 +290,7 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
     return (
       <>
         <Press accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={8}
-          style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[1] }}>
+          style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: space[2] + optical, paddingHorizontal: space[1] + optical }}>
           {shown.map((a) => <AgentAvatar key={a.id} agent={a} size={size} cut={c.surface1} />)}
           {more}
         </Press>
@@ -300,7 +300,7 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
     );
   }
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space[3], paddingLeft: space[1], paddingRight: space[1], paddingVertical: space[1], flexShrink: 0 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space[3], paddingLeft: space[1], paddingRight: space[1] + optical, paddingVertical: space[1], flexShrink: 0 }}>
       {shown.map((a) => {
         const label = profileLabel(a, refText);
         return (
@@ -340,14 +340,14 @@ export function AgentProfile(p: { agent: CardAgent; refText: string; onOpen: (()
   ];
   return (
     <Sheet title="Agent profile" open onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: space[4], gap: space[4] }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] + optical }}>
         <View style={{ padding: space[2] }}><AgentAvatar agent={a} size={avatar.lg} cut={c.surface0} /></View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={1} style={{ fontSize: type.section.fontSize, fontWeight: "600", color: c.foreground }}>{a.name}</Text>
           <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{ROLE_LABEL[a.role]}</Text>
         </View>
       </View>
-      <View style={{ gap: space[1] }}>
+      <View style={{ gap: space[1] + optical }}>
         {facts.map(([k, v]) => (
           <View key={k} style={{ flexDirection: "row", gap: space[3] }}>
             <Text style={{ width: 84, fontSize: type.body.fontSize, color: c.foregroundMuted }}>{k}</Text>

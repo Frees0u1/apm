@@ -412,3 +412,20 @@ test("no-style-literal accepts a disable comment with a reason", async () => {
   const bare = "export const a = { fontSize: 16 }; // eslint-disable-line apm/no-style-literal\n";
   assert.ok((await messages(bare, "client/Agents.tsx")).some((m) => m.ruleId === "apm/disable-needs-reason"), "a disable with no reason fails");
 });
+
+test("no-style-literal reports a number times a token and two numbers, and lets a ratio of a variable pass", async () => {
+  assert.equal((await styleLiteral("export const a = { padding: space[2] * 1.25 };\n")).length, 1, "token times number");
+  assert.equal((await styleLiteral("export const a = { gap: 2 * space[2] };\n")).length, 1, "number times token");
+  assert.equal((await styleLiteral("export const a = { gap: 5 * 2 };\n")).length, 2, "two numbers");
+  assert.deepEqual(await styleLiteral("export const a = (size: number) => ({ borderRadius: size * 0.5, gap: size / 2 });\n"), []);
+});
+
+test("no-style-literal covers the logical corners and the block and inline variants", async () => {
+  for (const key of ["borderStartStartRadius", "borderStartEndRadius", "borderEndStartRadius", "borderEndEndRadius"]) {
+    assert.equal((await styleLiteral(`export const a = { ${key}: 5 };\n`)).length, 1, key);
+  }
+  for (const key of ["paddingBlock", "paddingInline", "paddingBlockStart", "paddingInlineEnd", "marginBlock", "marginInlineStart"]) {
+    assert.equal((await styleLiteral(`export const a = { ${key}: 10 };\n`)).length, 1, key);
+  }
+  assert.deepEqual(await styleLiteral("export const a = { width: 10, paddingInline: 0 };\n"), []);
+});

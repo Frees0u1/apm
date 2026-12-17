@@ -5,8 +5,8 @@ import { useState } from "react";
 import { Text } from "react-native";
 import { sidebarSummary, type SidebarSummary } from "../shared/contracts";
 import { localDayStart, sidebarRows } from "./sidebarRows";
-import { type } from "./tokens";
 import { useNow } from "./useNow";
+import { type } from "./tokens";
 
 const ID = "apm";
 

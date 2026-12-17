@@ -98,7 +98,7 @@ export function EngineChip({ repo, onOpen, onOpenNeeds, dotOnly }: { repo: strin
     if (state.status === "error") {
       return (
         <Press accessibilityRole="button" accessibilityLabel={`APM status of ${repo} unavailable. Open the APM panel`} onPress={onOpen} hitSlop={touch ? 8 : 2}
-          style={{ height, paddingHorizontal: space[2], borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: space[1] }}>
+          style={{ height, paddingHorizontal: compact ? space[2] + optical : space[3], borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: compact ? space[1] + optical : space[2] }}>
           <Icon name="AlertCircle" size={14} color={c.foregroundMuted} />
           {dotOnly ? null : <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted }}>Status unavailable</Text>}
         </Press>
@@ -115,10 +115,10 @@ export function EngineChip({ repo, onOpen, onOpenNeeds, dotOnly }: { repo: strin
     <Press accessibilityRole="button" onPress={needs ? onOpenNeeds : onOpen} hitSlop={touch ? 8 : 2}
       accessibilityLabel={`APM engine of ${repo}: ${word}${profile ? `, profile ${profile}` : ""}, ${plural(data.counts.runs, "run")}, ${data.counts.waits} waiting on you. ${needs ? "Open what waits on you in Reviews" : "Open the APM panel"}`}
       style={(st) => ({
-        height, paddingHorizontal: space[2], borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: space[1],
+        height, paddingHorizontal: compact ? space[2] + optical : space[3], borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: compact ? space[1] + optical : space[2],
         backgroundColor: st.hovered || st.pressed ? c.surface2 : c.surface0,
       })}>
-      <View style={{ width: 8, height: 8, borderRadius: radius.control, backgroundColor: c[s.color] }} />
+      <View style={{ width: 8, height: 8, borderRadius: radius.control - optical, backgroundColor: c[s.color] }} />
       {dotOnly ? null : (
         <>
           <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c[s.color] }}>{word}</Text>
@@ -189,7 +189,7 @@ export function ApmView(p: { repos: string[]; repo: string; onRepo(r: string): v
       {p.repos.length > 1 ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[3], paddingHorizontal: compact ? space[3] : space[6], paddingTop: compact ? space[3] : space[4], paddingBottom: compact ? space[1] : space[2], width: "100%", maxWidth: 1120 + 48, alignSelf: "center" }}>
           <Press accessibilityRole="button" accessibilityLabel={`Repository: ${repo}. Change`} onPress={() => setPicking(true)}
-            style={{ minHeight: compact ? 44 : 32, paddingHorizontal: space[2], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: space[1] }}>
+            style={{ minHeight: compact ? 44 : 32, paddingHorizontal: space[2] + optical, borderRadius: radius.control, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>
             <Text numberOfLines={1} style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.foreground }}>{repo}</Text>
             <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
           </Press>
@@ -596,7 +596,7 @@ export function StatePill({ state, run }: { state: string; run?: RunRow | null }
   const { cur, prev } = shown;
   const from = prev ?? cur;
   return (
-    <Animated.View accessible accessibilityLabel={`State: ${look.word}`} style={{ alignSelf: "flex-start", height: 24, paddingHorizontal: space[2], borderRadius: radius.control - radius.control, borderWidth: 1, justifyContent: "center",
+    <Animated.View accessible accessibilityLabel={`State: ${look.word}`} style={{ alignSelf: "flex-start", height: 24, paddingHorizontal: space[2], borderRadius: radius.control - space[1], borderWidth: 1, justifyContent: "center",
       borderColor: t.interpolate({ inputRange: [0, 1], outputRange: [from.border, cur.border] }), backgroundColor: t.interpolate({ inputRange: [0, 1], outputRange: [from.bg, cur.bg] }) }}>
       <View>
         <Animated.View style={{ opacity: prev ? t : 1 }}><PillContent look={cur} /></Animated.View>
@@ -624,8 +624,8 @@ function RunAvatar({ r }: { r: RunRow }) {
   const color = pill.outline ? c[pill.outline] : pill.family === "blocked" ? c.statusDanger : pill.family === "working" ? c.statusSuccess : c.border;
   return (
     <View style={{ width: 28, height: 28, margin: space[1] }}>
-      {r.state === "running" ? <RunningRing size={28} radius={{ borderTopLeftRadius: radius.panel, borderTopRightRadius: radius.panel, borderBottomLeftRadius: radius.panel, borderBottomRightRadius: radius.panel }} color={color} /> : null}
-      <View style={{ width: 28, height: 28, borderRadius: radius.panel, borderWidth: 1.5, borderStyle: r.state === "lost" ? "dashed" : "solid", borderColor: color, alignItems: "center", justifyContent: "center", backgroundColor: c.surface0 }}>
+      {r.state === "running" ? <RunningRing size={28} radius={{ borderTopLeftRadius: radius.pill, borderTopRightRadius: radius.pill, borderBottomLeftRadius: radius.pill, borderBottomRightRadius: radius.pill }} color={color} /> : null}
+      <View style={{ width: 28, height: 28, borderRadius: radius.pill, borderWidth: 1.5, borderStyle: r.state === "lost" ? "dashed" : "solid", borderColor: color, alignItems: "center", justifyContent: "center", backgroundColor: c.surface0 }}>
         {vendor ? <VendorMark vendor={vendor} size={16} /> : <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground }}>{initials}</Text>}
       </View>
     </View>

@@ -365,7 +365,7 @@ function ComposeBody(p: {
   return (
     <View style={{ gap: space[3] }}>
       {/* Always shown, even with one configured repository: the user picks where the issue goes (6.3). */}
-      <View style={{ gap: space[1] }}>
+      <View style={{ gap: space[1] + optical }}>
         <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted }}>Repository</Text>
         <Press accessibilityRole="button" aria-expanded={p.picking} onPress={() => p.onPicking(!p.picking)}
           accessibilityLabel={p.repo ? `Repository: ${p.repo}. Change` : "Repository: none selected. Choose a repository"}
@@ -386,7 +386,7 @@ function ComposeBody(p: {
       {!p.signedIn ? <GhBanner toast={p.toast} /> : p.blocked ? <Banner text={p.blocked} /> : null}
       {/* The drafting agent: suggested from every provider of the host (never the profile), light model and low thinking; the user can switch. */}
       {shown ? (
-        <View style={{ gap: space[1] }}>
+        <View style={{ gap: space[1] + optical }}>
           <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted }}>Drafting agent</Text>
           <Press accessibilityRole="button" aria-expanded={switching} onPress={() => setSwitching(!switching)}
             accessibilityLabel={`Drafting agent: ${shown.label}. Change`}
@@ -440,8 +440,8 @@ function ComposeBody(p: {
           </Text>
           <Press accessibilityRole="button" accessibilityLabel="Draft request" accessibilityState={{ disabled: !p.canSend }} disabled={!p.canSend} onPress={p.onSendNow}
             style={{
-              height: compact ? 44 : 36, minWidth: compact ? 44 : 36, paddingHorizontal: space[3], borderRadius: compact ? radius.pill : radius.card, backgroundColor: c.accent,
-              flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space[1],
+              height: compact ? 44 : 36, minWidth: compact ? 44 : 36, paddingHorizontal: space[3] + optical, borderRadius: compact ? radius.pill : radius.card, backgroundColor: c.accent,
+              flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space[1] + optical,
             }}>
             {p.loading ? <ActivityIndicator size="small" color={c.accentForeground} /> : <Icon name="ArrowUp" size={14} color={c.accentForeground} />}
             <Text style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.accentForeground }}>Draft</Text>
@@ -501,18 +501,18 @@ function PreviewBody(p: {
       {!p.signedIn ? <GhBanner toast={p.toast} /> : null}
       {r.error ? <InlineError text={r.error} /> : null}
       {d ? (
-        <View style={{ borderRadius: radius.card, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, padding: space[3], gap: space[2], opacity: regenerating ? 0.6 : 1 }}>
+        <View style={{ borderRadius: radius.card, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, padding: space[3], gap: space[2] + optical, opacity: regenerating ? 0.6 : 1 }}>
           <Text style={{ fontSize: type.section.fontSize, fontWeight: "600", color: c.foreground }}>{d.title}</Text>
           {tags.length ? (
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1] }}>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1] + optical }}>
               {tags.map((t, i) => (
-                <View key={`${i}:${t}`} style={{ borderRadius: radius.control, paddingHorizontal: space[1], paddingVertical: optical, backgroundColor: c.surface2 }}>
+                <View key={`${i}:${t}`} style={{ borderRadius: radius.control, paddingHorizontal: space[1] + optical, paddingVertical: optical, backgroundColor: c.surface2 }}>
                   <Text style={{ fontSize: type.caption.fontSize, fontWeight: "500", color: c.foreground }}>{t}</Text>
                 </View>
               ))}
             </View>
           ) : null}
-          <View style={{ borderTopWidth: 1, borderColor: c.border, paddingTop: space[2] }}>
+          <View style={{ borderTopWidth: 1, borderColor: c.border, paddingTop: space[2] + optical }}>
             <Markdown>{d.body || "_No description_"}</Markdown>
           </View>
         </View>
@@ -523,9 +523,9 @@ function PreviewBody(p: {
           <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>Regenerating draft from your feedback…</Text>
         </View>
       ) : null}
-      <View style={{ gap: space[1] }}>
+      <View style={{ gap: space[1] + optical }}>
         <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted }}>Request changes</Text>
-        <View style={{ borderRadius: radius.card, borderWidth: 1, borderColor: focused ? c.foregroundMuted : c.border, backgroundColor: c.surface0, padding: space[2], gap: space[2] }}>
+        <View style={{ borderRadius: radius.card, borderWidth: 1, borderColor: focused ? c.foregroundMuted : c.border, backgroundColor: c.surface0, padding: space[2] + optical, gap: space[2] }}>
           <TextInput key={`${r.id}:${fieldKey}`} multiline defaultValue="" onChangeText={setFeedback} accessibilityLabel="Feedback for the draft" textAlignVertical="top"
             editable={!locked} placeholder="Describe what to change and regenerate the draft…" placeholderTextColor={c.foregroundMuted}
             onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
@@ -661,7 +661,7 @@ export function RequestsIndicator() {
   }
   return (
     <Press accessibilityRole="button" accessibilityLabel={`Requests: ${words}`} onPress={ctl.openList}
-      style={{ height: 28, paddingHorizontal: space[2], borderRadius: radius.panel, borderWidth: 1, borderColor: preview ? c.accent : c.border, flexDirection: "row", alignItems: "center", gap: space[1],
+      style={{ height: 28, paddingHorizontal: space[2] + optical, borderRadius: radius.pill, borderWidth: 1, borderColor: preview ? c.accent : c.border, flexDirection: "row", alignItems: "center", gap: space[1] + optical,
 }}>
       {failed ? <Icon name="AlertCircle" size={14} color={c.statusDanger} />
         : preview ? <Icon name="FileText" size={14} color={c.accent} />
@@ -728,7 +728,7 @@ function RequestChipBadge({ chip }: { chip: RequestChip }) {
     const tone = cachedTone(c, stateFamily(chip.label));
     return (
       <View accessibilityLabel={`APM status: ${chip.label}`}
-        style={{ backgroundColor: tone?.chip ?? c.surface2, borderRadius: radius.control, paddingHorizontal: space[1] }}>
+        style={{ backgroundColor: tone?.chip ?? c.surface2, borderRadius: radius.control, paddingHorizontal: space[1] + optical }}>
         <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", lineHeight: type.title.lineHeight, color: tone?.muted ?? c.foregroundMuted }}>{chip.label}</Text>
       </View>
     );
@@ -737,7 +737,7 @@ function RequestChipBadge({ chip }: { chip: RequestChip }) {
     const openState = chip.label === "Open";
     return (
       <View accessibilityLabel={`GitHub status: ${chip.label}`}
-        style={{ flexDirection: "row", alignItems: "center", gap: space[1], backgroundColor: c.surface2, borderRadius: radius.control, paddingHorizontal: space[1] }}>
+        style={{ flexDirection: "row", alignItems: "center", gap: space[1], backgroundColor: c.surface2, borderRadius: radius.control, paddingHorizontal: space[1] + optical }}>
         <Icon name={openState ? "CircleDot" : "CircleCheck"} size={12} color={openState ? c.statusSuccess : c.foregroundMuted} />
         <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", lineHeight: type.title.lineHeight, color: openState ? c.foreground : c.foregroundMuted }}>{chip.label}</Text>
       </View>
@@ -745,7 +745,7 @@ function RequestChipBadge({ chip }: { chip: RequestChip }) {
   }
   return (
     <View accessibilityLabel={`Issue type: ${chip.label}`}
-      style={{ backgroundColor: c.surface2, borderRadius: radius.control, paddingHorizontal: space[1] }}>
+      style={{ backgroundColor: c.surface2, borderRadius: radius.control, paddingHorizontal: space[1] + optical }}>
       <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", lineHeight: type.title.lineHeight, color: c.foreground }}>{chip.label}</Text>
     </View>
   );
@@ -792,10 +792,10 @@ function RequestRowCard(p: {
     ];
   }
   return (
-    <View style={{ borderWidth: 1, borderColor: c.border, borderRadius: radius.card, padding: space[3], gap: space[1], backgroundColor: c.surface1 }}>
+    <View style={{ borderWidth: 1, borderColor: c.border, borderRadius: radius.card, padding: space[3], gap: space[1] + optical, backgroundColor: c.surface1 }}>
       <Text numberOfLines={2} style={{ fontSize: type.title.fontSize, fontWeight: "500", color: c.foreground }}>{r.draft?.title ?? r.title ?? firstLineOf(r.text)}</Text>
       {chips.length ? (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1] }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1] + optical }}>
           {chips.map((chip) => <RequestChipBadge key={`${chip.kind}:${chip.label}`} chip={chip} />)}
         </View>
       ) : null}
@@ -828,12 +828,12 @@ function RequestsListBody(p: {
         <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>Nothing waiting on you.</Text>
       )}
       {submitted.length ? (
-        <View style={{ gap: space[2], ...(attention.length ? { borderTopWidth: 1, borderTopColor: c.border, paddingTop: space[2] } : {}) }}>
+        <View style={{ gap: space[2], ...(attention.length ? { borderTopWidth: 1, borderTopColor: c.border, paddingTop: space[2] + optical } : {}) }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
             <Press accessibilityRole="button" accessibilityState={{ expanded: p.submittedOpen }} aria-expanded={p.submittedOpen}
               accessibilityLabel={`Submitted requests, ${submitted.length}`} onPress={p.onToggleSubmitted}
               style={{
-                flex: 1, flexDirection: "row", alignItems: "center", gap: space[1], minHeight: compact ? 44 : 32, paddingHorizontal: space[2], borderRadius: radius.control,
+                flex: 1, flexDirection: "row", alignItems: "center", gap: space[1] + optical, minHeight: compact ? 44 : 32, paddingHorizontal: space[2], borderRadius: radius.control,
               }}>
               <Icon name={p.submittedOpen ? "ChevronDown" : "ChevronRight"} size={14} color={c.foregroundMuted} />
               <Text style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.foreground }}>Submitted</Text>
@@ -876,7 +876,7 @@ export function IssueCardItem({ item, theme }: PluginTimelineItemProps<IssueCard
   const d = item.data;
   if (d.verb === "note") {
     return (
-      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space[2], paddingVertical: space[1] }}>
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space[2], paddingVertical: space[1] + optical }}>
         <Icon name="Info" size={14} color={c.foregroundMuted} />
         <Text style={{ flexShrink: 1, fontSize: type.body.fontSize, color: c.foregroundMuted }}>{d.text}</Text>
       </View>
@@ -885,8 +885,8 @@ export function IssueCardItem({ item, theme }: PluginTimelineItemProps<IssueCard
   const tags = [d.type, d.state, ...d.labels.filter((l) => l !== d.state)].filter((x): x is string => !!x);
   return (
     <Press accessibilityRole={d.url ? "link" : undefined} disabled={!d.url} dim={false} onPress={() => d.url && open(d.url)}
-      style={{ borderWidth: 1, borderColor: c.border, borderRadius: radius.card, paddingVertical: space[3], paddingHorizontal: space[3], gap: space[2], backgroundColor: c.surface1 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+      style={{ borderWidth: 1, borderColor: c.border, borderRadius: radius.card, paddingVertical: space[3], paddingHorizontal: space[3] + optical, gap: space[2], backgroundColor: c.surface1 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>
         <Icon name={d.verb === "drafted" ? "FileText" : "CircleCheck"} size={14} color={d.verb === "drafted" ? c.accent : d.verb === "closed" ? c.foregroundMuted : c.statusSuccess} />
         <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{verbLine(d)}</Text>
       </View>
