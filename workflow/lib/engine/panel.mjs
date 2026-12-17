@@ -303,11 +303,11 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     toApprove,
     mergeQueue: queue ? { ...queue, merged: recentMerges(state, now) } : null,
     runs: shownRuns.map((r) => slimRun(r, { config, dir, now: () => now })),
-    // Raw times (epoch ms) of the runs admitted and the PRs merged in the last DAY_MS: the board's sidebar counts "today"
+    // Raw times (epoch ms) of the issues opened and the PRs merged in the last DAY_MS: the board's sidebar counts "today"
     // in the client's own time zone, so the engine keeps no time-zone logic. DAY_MS is wider than 24 h: a local day is
     // 25 h long when daylight saving ends.
     day: {
-      runs: listRuns(stateOf(dir), { since: now - DAY_MS }).map((r) => Date.parse(r.times?.admitted)).filter((t) => Number.isFinite(t) && t >= now - DAY_MS),
+      opened: Object.values(snap?.opened ?? {}).filter((t) => t >= now - DAY_MS),
       merged: state.events.since(now - DAY_MS, ["merged"]).map((e) => Date.parse(e.at)).filter(Number.isFinite),
     },
     // The window's size, how many of its runs `runs` leaves out and the cursor to read them from: the last run of the

@@ -22,7 +22,7 @@ const panel = (over: Partial<Panel> = {}): Panel => ({
   at: iso(0), health: { host: "mira", lastTick: iso(12_000), durationMs: 900, error: null, intervalSeconds: 30 }, stale: false,
   supervisor: { id: "o1", host: "mira", since: iso(3600_000), seen: iso(60_000), agentId: "agent-o", online: true },
   preflight: { at: iso(0), failed: [] }, profile: { name: "codebuddy-only", overrides: 2 }, runtime: [], runtimeError: null,
-  decisions: [], permissions: [], noVerdict: [], toApprove: [], mergeQueue: null, runs: [run()], runsTotal: 1, runsMore: 0, runsCursor: null, day: { runs: [], merged: [] }, attention: 0,
+  decisions: [], permissions: [], noVerdict: [], toApprove: [], mergeQueue: null, runs: [run()], runsTotal: 1, runsMore: 0, runsCursor: null, day: { opened: [], merged: [] }, attention: 0,
   capacity: [{ role: "implementer", active: 1, max: 3 }], providers: [{ name: "codebuddy", allowed: true, running: [], pause: null, quota: null }], queue: 0, queued: [], signals: 0, promotions: [], relays: [], narrative: null, watch: { at: null, digest: null, facts: [] }, models: [], ...over,
 });
 
@@ -720,13 +720,13 @@ const hostOf = (running: boolean, error: string | null = null) => ({ checkout: "
 const decision = (id: string) => ({ id, kind: "stalled", question: "Retry?", facts: null, options: [{ id: "retry", label: "Retry", effect: "runs again" }, { id: "hold", label: "Hold", effect: "holds" }], ref: { pr: 137 }, run: null, at: iso(0), maintainerOnly: false, recommendation: null });
 
 test("sidebarOf: totals the repositories and counts today from dayStart", () => {
-  const a = panel({ decisions: [decision("d-1"), decision("d-2")], toApprove: [{ pr: 1, title: null, head: null }], runs: [run(), run({ run: "r2", state: "done" })], day: { runs: [DAY - 1, DAY, NOW - 1000], merged: [DAY - 5, NOW - 2000] } });
-  const b = panel({ supervisorMode: "autopilot", decisions: [decision("d-3")], toApprove: [{ pr: 2, title: null, head: null }, { pr: 3, title: null, head: null }], runs: [run({ run: "r3" })], day: { runs: [NOW - 5], merged: [] }, runtime: [{ id: "pause-1", kind: "pause", at: iso(0), by: "alice", drain: false, hard: true }] });
+  const a = panel({ decisions: [decision("d-1"), decision("d-2")], toApprove: [{ pr: 1, title: null, head: null }], runs: [run(), run({ run: "r2", state: "done" })], day: { opened: [DAY - 1, DAY, NOW - 1000], merged: [DAY - 5, NOW - 2000] } });
+  const b = panel({ supervisorMode: "autopilot", decisions: [decision("d-3")], toApprove: [{ pr: 2, title: null, head: null }, { pr: 3, title: null, head: null }], runs: [run({ run: "r3" })], day: { opened: [NOW - 5], merged: [] }, runtime: [{ id: "pause-1", kind: "pause", at: iso(0), by: "alice", drain: false, hard: true }] });
   const s = sidebarOf([
     { repo: "acme/widgets", read: { checkout: "/x", panel: a, error: null }, host: hostOf(false) },
     { repo: "acme/gadgets", read: { checkout: "/y", panel: b, error: null }, host: hostOf(false) },
   ], DAY);
-  assert.deepEqual(s, { repos: 2, engine: { running: 1, stopped: 1, error: 0 }, supervisor: { idle: 0, copilot: 1, autopilot: 1, offline: 0 }, decisions: 3, toApprove: 3, running: 2, todayRuns: 3, todayMerged: 1, errors: [] });
+  assert.deepEqual(s, { repos: 2, engine: { running: 1, stopped: 1, error: 0 }, supervisor: { idle: 0, copilot: 1, autopilot: 1, offline: 0 }, decisions: 3, toApprove: 3, running: 2, todayOpened: 3, todayMerged: 1, errors: [] });
 });
 
 test("sidebarOf: an engine is on unless an all-provider pause is set (host.running is only true during a tick); a stale panel is an error", () => {
@@ -740,12 +740,12 @@ test("sidebarOf: an engine is on unless an all-provider pause is set (host.runni
 });
 
 test("sidebarOf: a repository whose panel read failed is an engine error and the others still count", () => {
-  const ok = panel({ decisions: [decision("d-1")], day: { runs: [NOW], merged: [NOW] } });
+  const ok = panel({ decisions: [decision("d-1")], day: { opened: [NOW], merged: [NOW] } });
   const s = sidebarOf([
     { repo: "acme/widgets", read: { checkout: "/x", panel: ok, error: null }, host: hostOf(true) },
     { repo: "acme/broken", read: { checkout: "/y", panel: null, error: "engine panel failed" }, host: hostOf(true) },
   ], DAY);
-  assert.deepEqual([s.engine, s.decisions, s.todayRuns, s.todayMerged, s.errors], [{ running: 1, stopped: 0, error: 1 }, 1, 1, 1, [{ repo: "acme/broken", message: "engine panel failed" }]]);
+  assert.deepEqual([s.engine, s.decisions, s.todayOpened, s.todayMerged, s.errors], [{ running: 1, stopped: 0, error: 1 }, 1, 1, 1, [{ repo: "acme/broken", message: "engine panel failed" }]]);
 });
 
 test("sidebarOf: a supervisor is offline only when its mode needs an agent now", () => {
@@ -757,12 +757,12 @@ test("sidebarOf: a supervisor is offline only when its mode needs an agent now",
   assert.equal(sup({ supervisorMode: "copilot", supervisor: null, decisions: [decision("d-1")] }), "offline");
 });
 
-const summary = { repos: 2, engine: { running: 2, stopped: 0, error: 0 }, supervisor: { idle: 0, copilot: 0, autopilot: 2, offline: 0 }, decisions: 3, toApprove: 0, running: 2, todayRuns: 5, todayMerged: 1, errors: [] };
+const summary = { repos: 2, engine: { running: 2, stopped: 0, error: 0 }, supervisor: { idle: 0, copilot: 0, autopilot: 2, offline: 0 }, decisions: 3, toApprove: 0, running: 2, todayOpened: 5, todayMerged: 1, errors: [] };
 
 test("sidebarView: the counts; only a count above zero is live", () => {
   const v = sidebarView(summary);
   assert.deepEqual(v.tiles.map((t) => [t.label, t.value, t.live]), [["Decide", "3", true], ["Approve", "0", false], ["Running", "2", true]]);
-  assert.deepEqual(v.today.map((t) => [t.label, t.value]), [["Runs today", "5"], ["Merged today", "1"]]);
+  assert.deepEqual(v.today.map((t) => [t.label, t.value]), [["Issues opened today", "5"], ["PRs merged today", "1"]]);
 });
 
 test("sidebarView: the header names the engine's and the supervisor's state", () => {

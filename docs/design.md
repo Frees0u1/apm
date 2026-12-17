@@ -646,7 +646,7 @@ An active (running) agent's ring breathes with RN `Animated` (opacity and scale,
 `client/Sidebar.tsx` draws the plugin's entry in the host sidebar; `client/sidebarView.ts` decides its words. Lite is the host's `SidebarRow` alone. Rich keeps that row, so the host's active state and the lite look stay, and adds one panel. The layout follows the Tasks overview of the Better Paseo plugin.
 
 - **Leads:** the three counts (heading role, 12 px state icon before the number, meta label under it): Decide (`blocked`), Approve (`pendingreview`), Running (`working`). The icon and the number take color only above zero; a zero is muted, so color in the sidebar means something is there.
-- **Then:** the header: `Cpu` for the engine and `Bot` for the supervisor, 14 px, with the state word alone. The icon carries the tone (the `working` green, muted, `statusDanger`). Last: Today, with `Play` (runs) and `GitMerge` (merged) before their numbers. The tooltip and the accessibility label spell the names out.
+- **Then:** the header: `Cpu` for the engine and `Bot` for the supervisor, 14 px, with the state word alone. The icon carries the tone (the `working` green, muted, `statusDanger`). Last: Today, with `CircleDot` (issues opened) and `GitMerge` (PRs merged) before their numbers. The tooltip and the accessibility label spell the names out.
 - **Panel:** radius `panel`, 1 px `border`, `surface0` in light themes and `surface1` in dark ones, one step off the sidebar. Space separates the parts; there are no inner boxes or lines.
 - **Width:** the host sidebar is 320 by default and 200 at its narrowest. Everything fits on one line at 200.
 - **Press:** every part is a kit `Press`: header and last line 44 on touch, counts 56.

@@ -91,7 +91,7 @@ export function partOf(repo: string, part: Part, r: Read, host: HostState | null
 // The rich sidebar's summary: the repositories' reads totalled. "Today" counts the 24 h panel's times at or after dayStart.
 // A repository whose panel could not be read counts as an engine error and adds nothing else; the others still count.
 export function sidebarOf(items: { repo: string; read: Read; host: HostState | null }[], dayStart: number): SidebarSummary {
-  const out: SidebarSummary = { repos: items.length, engine: { running: 0, stopped: 0, error: 0 }, supervisor: { idle: 0, copilot: 0, autopilot: 0, offline: 0 }, decisions: 0, toApprove: 0, running: 0, todayRuns: 0, todayMerged: 0, errors: [] };
+  const out: SidebarSummary = { repos: items.length, engine: { running: 0, stopped: 0, error: 0 }, supervisor: { idle: 0, copilot: 0, autopilot: 0, offline: 0 }, decisions: 0, toApprove: 0, running: 0, todayOpened: 0, todayMerged: 0, errors: [] };
   for (const { repo, read: r, host } of items) {
     const p = r.panel;
     // On unless the panel shows an all-provider pause (the board's "off"); host.running is only true during a tick.
@@ -109,7 +109,7 @@ export function sidebarOf(items: { repo: string; read: Read; host: HostState | n
     out.decisions += p.decisions.length;
     out.toApprove += p.toApprove.length;
     out.running += p.runs.filter((x) => (LIVE_RUN_STATES as readonly string[]).includes(x.state)).length;
-    out.todayRuns += p.day.runs.filter((t) => t >= dayStart).length;
+    out.todayOpened += p.day.opened.filter((t) => t >= dayStart).length;
     out.todayMerged += p.day.merged.filter((t) => t >= dayStart).length;
   }
   return out;

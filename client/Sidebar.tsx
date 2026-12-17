@@ -81,7 +81,7 @@ export function RichSidebar(props: PluginSidebarItemProps) {
           <Text style={{ ...type.meta, color: muted, flexGrow: 1 }}>Today</Text>
           {view.today.map((x) => (
             <View key={x.id} style={pair}>
-              <Icon name={x.id === "runs" ? "Play" : "GitMerge"} size={12} color={muted} />
+              <Icon name={x.id === "opened" ? "CircleDot" : "GitMerge"} size={12} color={muted} />
               <Text style={{ ...type.meta, color: x.live ? c.foreground : muted, fontWeight: type.heading.fontWeight, fontVariant: TABULAR }}>{x.value}</Text>
             </View>
           ))}

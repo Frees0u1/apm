@@ -222,8 +222,8 @@ export const panelSchema = z.object({
   runsTotal: z.number().default(0),
   runsMore: z.number().default(0),
   runsCursor: z.string().nullable().default(null),
-  // Epoch ms of the runs admitted and the PRs merged in the 24 h window; the sidebar counts its local "today" from them.
-  day: z.object({ runs: z.array(z.number()).default([]), merged: z.array(z.number()).default([]) }).default({ runs: [], merged: [] }),
+  // Epoch ms of the issues opened and the PRs merged in the 24 h window; the sidebar counts its local "today" from them.
+  day: z.object({ opened: z.array(z.number()).default([]), merged: z.array(z.number()).default([]) }).default({ opened: [], merged: [] }),
   attention: z.number(),
   capacity: z.array(z.object({ role: z.string(), active: z.number(), max: z.number() })),
   providers: z.array(providerSchema),

@@ -4,7 +4,7 @@ import type { SidebarSummary } from "../shared/contracts";
 export type SidebarStatus = { part: "Engine" | "Supervisor"; text: string; tone: "on" | "off" | "error" | "unknown" };
 // live: the count is above zero. Only a live tile gets its color; a zero is muted.
 export type SidebarTile = { id: "decisions" | "approve" | "running"; label: string; value: string; live: boolean };
-export type SidebarView = { status: SidebarStatus[]; tiles: SidebarTile[]; today: { id: "runs" | "merged"; label: string; value: string; live: boolean }[] };
+export type SidebarView = { status: SidebarStatus[]; tiles: SidebarTile[]; today: { id: "opened" | "merged"; label: string; value: string; live: boolean }[] };
 
 // What the rich sidebar shows (docs/design.md 2.7), totalled over every board repository. Before the first summary every
 // value is "…"; when the subscription failed or closed, the engine says so and no old number stays.
@@ -17,8 +17,8 @@ export function sidebarView(s: SidebarSummary | null, failed = false): SidebarVi
       : [{ part: "Engine", text: failed ? "Unavailable" : value(undefined), tone: failed ? "error" : "unknown" }],
     tiles: [tile("decisions", "Decide", known?.decisions), tile("approve", "Approve", known?.toApprove), tile("running", "Running", known?.running)],
     today: [
-      { id: "runs", label: "Runs today", value: value(known?.todayRuns), live: !!known?.todayRuns },
-      { id: "merged", label: "Merged today", value: value(known?.todayMerged), live: !!known?.todayMerged },
+      { id: "opened", label: "Issues opened today", value: value(known?.todayOpened), live: !!known?.todayOpened },
+      { id: "merged", label: "PRs merged today", value: value(known?.todayMerged), live: !!known?.todayMerged },
     ],
   };
 }
