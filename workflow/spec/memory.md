@@ -1,40 +1,41 @@
 # Verifier memory
 
-The verifier judges every pull request from a fresh context. Without memory it relearns a repository's rules on each run and repeats the same misses. Verifier memory is a short file of what must hold in this repository, read first on every verdict.
+The verifier judges each pull request from a fresh context. Without memory, it learns the repository rules again on each run and repeats the same misses. Verifier memory is a short file of what must be true in this repository. The verifier reads it first on each verdict.
 
 ## Where it lives
 
-`.github/apm/verifier-memory.md` by default; `verifierMemory` in `.github/apm.yml` moves it.
+The default path is `.github/apm/verifier-memory.md`. The `verifierMemory` key in `.github/apm.example.yml` (a repository fact, see [config](config.md)) changes the path. The engine never reads `.github/apm.yml`.
 
-`apm-flow init` adds the file to `.gitignore`, so it is local to the primary checkout: lessons take effect at once, without a pull request per lesson. Agents work in linked worktrees that have no copy, so `apm-flow` (and the verifier, through `apm-flow memory path`) reads and writes the primary checkout's file whenever the worktree has none. A repository that wants the memory shared across machines and reviewed can track it instead; then the file in each checkout is used and changes go through pull requests.
+`apm-flow init` adds the file to `.gitignore`, so the file is local to the primary checkout. A lesson takes effect at once, with no pull request for each lesson. Agents work in linked worktrees that have no copy. When the worktree has no file, `apm-flow` (and the verifier, through `apm-flow memory path`) reads and writes the file in the primary checkout. A repository can track the file instead, to share it across machines and review it. Then each checkout uses its own copy and changes go through pull requests.
 
-Each provider has its own memory: Claude Code reads `CLAUDE.md` and keeps auto-memory under `~/.claude/projects/` ([docs](https://code.claude.com/docs/en/memory)), Codex reads `AGENTS.md` ([agents.md](https://agents.md)), and GitHub Copilot reads `.github/copilot-instructions.md` ([docs](https://docs.github.com/en/copilot/customizing-copilot/adding-repository-custom-instructions-for-github-copilot)). None of them fits:
+Each provider has its own memory: Claude Code reads `CLAUDE.md` and keeps auto-memory under `~/.claude/projects/` ([docs](https://code.claude.com/docs/en/memory)), Codex reads `AGENTS.md` ([agents.md](https://agents.md)), and GitHub Copilot reads `.github/copilot-instructions.md` ([docs](https://docs.github.com/en/copilot/customizing-copilot/adding-repository-custom-instructions-for-github-copilot)). None of them is suitable:
 
-- Provider memory under a home directory is per machine and per provider. A Codex verifier would not see what a Claude verifier learned, and an engine on another machine would see neither.
-- `AGENTS.md` and `CLAUDE.md` are instructions for every agent and every task. Verdict criteria there would grow them for implementers who do not need them, and an overseer that appends lessons would be editing the repository's main rule file.
+- Provider memory under a home directory is for one machine and one provider. A Codex verifier does not see what a Claude verifier learned. An engine on another machine sees neither.
+- `AGENTS.md` and `CLAUDE.md` are instructions for every agent and every task. Verdict criteria in them make them longer for implementers that do not need the criteria. Automatic lessons would also edit the main rule file of the repository.
 
-So the memory is a plain Markdown file in the repository, next to `.github/apm.yml`. Every provider reads it the same way, and the verifier reads it as one file. It is local by default (above); tracked, it is versioned and reviewed like any other change. It summarizes and points to `AGENTS.md` and other documents; it does not replace them.
+So the memory is a plain Markdown file in the repository, with the other repository files. Each provider reads it in the same way, and the verifier reads it as one file. It is local by default (see above). When tracked, it is versioned and reviewed like any other change. It summarizes and points to `AGENTS.md` and other documents. It does not replace them.
 
 ## Format
 
-Four sections, in this order. Each entry is one line, `- YYYY-MM-DD: <rule> (<source>)`, where the source is a file, issue or PR.
+Four sections, in this order. Each entry is one line: `- YYYY-MM-DD: <rule> (<source>)`. The source is a file, issue or PR.
 
 | Section | Holds |
 |---|---|
-| `## Invariants` | What must always be true of the code or data (a single source of truth, a forbidden pattern, a contract). |
-| `## Always check` | Checks that run on every PR beyond `commands.test` (typecheck, lint, a build, a version bump). GitHub CI runs them; the verifier confirms the diff-visible ones from the diff and runs none. |
+| `## Invariants` | What must always be true of the code or data (one source of truth, a forbidden pattern, a contract). |
+| `## Always check` | Checks that run on each PR in addition to `commands.test` (typecheck, lint, a build, a version bump). GitHub CI runs them. The verifier confirms the checks visible in the diff from the diff and runs none. |
 | `## Recurring pitfalls` | Mistakes that reached review more than once. |
 | `## Intentional (not bugs)` | Things that look wrong but are deliberate, so the verifier does not flag them. |
 
-Limits: at most 120 lines and 8000 bytes. `apm-flow memory check` fails beyond them. `apm-flow doctor` warns but does not fail, so an automatic `memory collect` that crosses the limit never stops agent runs; a missing file or section is a doctor failure. `apm-flow memory add` warns when an entry crosses the limit.
+Limits: at most 120 lines and 8000 bytes (`MAX_LINES` and `MAX_BYTES` in `workflow/lib/memory.mjs`). `apm-flow memory check` fails above them. `apm-flow doctor` gives a warning, not a failure, so an automatic `memory collect` that crosses a limit does not stop agent runs. A missing file or section is a doctor failure. `apm-flow memory add` writes the entry, reports the problem and exits with status 1 when the file is then over a limit.
 
 ## Writing it
 
-- **Setup** (the apm-setup skill) creates it once by distilling the repository's own rules: `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, a known-issues document, test, build and deploy commands, and release rules. It keeps only what a reviewer can check on a diff, one line each with its source. `apm-flow init` writes the empty skeleton.
-- **The verifier never writes it.** It reads the file before anything else and stays read-only.
-- **The verifier proposes, the overseer collects.** The verifier lists a lesson under `### Memory` in its report, as `- <section>: <rule> (<source>)`, when:
-  - a finding of the same kind already failed an earlier PR (pitfalls);
+- **Setup** (the apm-setup skill) creates the file once. It distills the rules of the repository: `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, a known-issues document, the test, build and deploy commands, and the release rules. It keeps only what a reviewer can check on a diff, one line each with its source. `apm-flow init` writes the empty skeleton.
+- **The verifier never writes the file.** It reads the file before anything else and stays read-only.
+- **The verifier proposes. The engine's merge collects** ([merge](merge.md#3-after-the-merge)). The verifier lists a lesson under `### Memory` in its report, as `- <section>: <rule> (<source>)`, when:
+  - a finding of the same kind failed an earlier PR (pitfalls);
   - a maintainer states a rule in review that is not written anywhere (invariants or checks);
-  - something it would flag is, by a maintainer's word, deliberate (intentional).
-  It does not propose one-off bugs, rules already enforced by a test or linter, or anything specific to a single PR. The engine's merge adds the latest verifier report's proposals mechanically (`apm-flow memory collect --pr <n>` does the same by hand); `apm-flow memory add --section <section> "<entry>"` does the same for one entry by hand. Both skip entries equal to an existing one (ignoring date, case, punctuation and the trailing source). A local memory needs nothing more; a tracked one lands through a PR like any other change.
-- **Prune** when the file nears its limit or a rule no longer holds: delete entries whose code is gone, whose rule a test or linter now enforces, or that no verdict needed for months. Merge entries that say the same thing. For a tracked memory, pruning is a maintainer-reviewed PR too.
+  - something it would flag is deliberate, by a maintainer's word (intentional).
+
+  It does not propose one-off bugs, rules that a test or linter already enforces, or anything specific to one PR. The merge adds the proposals of the latest verifier report mechanically. `apm-flow memory collect --pr <n>` does the same by hand. `apm-flow memory add --section <section> "<entry>"` adds one entry by hand. Both skip an entry that equals an existing one (date, case, punctuation and the trailing source are ignored). A local memory needs nothing more. A tracked memory lands through a PR like any other change.
+- **Prune** when the file is near a limit or a rule is no longer true. Delete entries whose code is gone, whose rule a test or linter now enforces, or that no verdict needed for months. Merge entries that say the same thing. For a tracked memory, pruning is also a PR that a maintainer reviews.
