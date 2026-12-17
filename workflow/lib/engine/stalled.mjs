@@ -96,6 +96,7 @@ export function quotaNow(engine, targets, now = engine.now()) {
 function retryOption(s, original) {
   switch (s.kind) {
     case "implementer":
+      if (s.notStarted) return { label: "Retry", effect: `starts the session for #${s.issue} again${original ? ` on ${original}` : ""}, once the fix named above is done` };
       return s.sessionGone
         ? { label: "Continue in a new session", effect: `starts a new session${original ? ` on ${original}` : ""} for #${s.issue}, carrying over the previous conversation when possible or reading the latest state from GitHub` }
         : { label: "Retry", effect: `resumes the current session${original ? ` on ${original}` : ""} for #${s.issue} to try again` };

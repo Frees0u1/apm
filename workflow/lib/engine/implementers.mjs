@@ -335,6 +335,19 @@ export function requeueTurn(state, run, reason, now = Date.now(), { countRecover
   return b;
 }
 
+// The backend could not say whether the bound session is alive (a disconnect): the turn waits.
+export const UNKNOWN = Symbol("unknown");
+// The run of the binding's last turn before `run`, or null.
+export const lastTurnRun = (b, run) => [...(b?.history ?? [])].reverse().find((h) => h.what === "turn" && h.run !== run)?.run ?? null;
+
+// The bound agent's backend handle on this backend, or null (the binding also notes the provider and model it runs on).
+export function boundHandle(b, backend) {
+  const handle = { ...(b?.agent ?? {}) };
+  delete handle.provider;
+  delete handle.model;
+  return handle.agentId && handle.kind === backend.kind ? handle : null;
+}
+
 // Binds a (new) session to the issue: the agent (with the provider and model it runs on), and on the first binding the
 // pinned provider, model and thinking. how: "create" (the first session), "fork" (a replacement carrying the
 // conversation) or "github" (a replacement that reads its context from GitHub).
@@ -457,13 +470,13 @@ export function markSplit(state, issue, pr = null, now = Date.now()) {
 
 // Stalls the binding (no turn is sent until the maintainer's next event) and records the fact in stalls.json.
 // `ask: "implementer-handoff"`: only a model change ends this stall (stalled.mjs asks for one).
-export function stallBinding(state, issue, reason, now = Date.now(), { ask = null, sessionGone = false, run = null } = {}) {
+export function stallBinding(state, issue, reason, now = Date.now(), { ask = null, sessionGone = false, notStarted = false, run = null } = {}) {
   const b = editBinding(state, issue, (b) => {
     b.stall = { reason, at: new Date(now).toISOString() };
     remember(b, "stall", now, { reason });
     return b;
   }, now);
-  recordStall(state, { key: stallKey(issue), kind: "implementer", issue, pr: b.pr ?? null, run, provider: b.provider ?? null, model: b.model ?? null, reason, ask, ...(sessionGone ? { sessionGone: true } : {}) }, now);
+  recordStall(state, { key: stallKey(issue), kind: "implementer", issue, pr: b.pr ?? null, run, provider: b.provider ?? null, model: b.model ?? null, reason, ask, ...(sessionGone ? { sessionGone: true } : {}), ...(notStarted ? { notStarted: true } : {}) }, now);
   return b;
 }
 

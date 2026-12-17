@@ -11,8 +11,8 @@
 export const readStalls = (state) => state.stalls.get({ v: 1, stalls: [] }).stalls || [];
 
 // Records (or refreshes) the stall under `key`. Returns the entry.
-export function recordStall(state, { key, kind, issue = null, pr = null, run = null, provider = null, model = null, reason, retry = null, role = null, ask = null, sessionGone = false }, now = Date.now()) {
-  const entry = { key, kind, issue, pr, run, role, provider, model, reason, retry, ask, ...(sessionGone ? { sessionGone: true } : {}), at: new Date(now).toISOString() };
+export function recordStall(state, { key, kind, issue = null, pr = null, run = null, provider = null, model = null, reason, retry = null, role = null, ask = null, sessionGone = false, notStarted = false }, now = Date.now()) {
+  const entry = { key, kind, issue, pr, run, role, provider, model, reason, retry, ask, ...(sessionGone ? { sessionGone: true } : {}), ...(notStarted ? { notStarted: true } : {}), at: new Date(now).toISOString() };
   // The record and its event are written under one lock, as before: the log order matches the document's.
   state.lock("stalls", () => {
     state.stalls.update((doc) => ({ v: 1, stalls: [...(doc?.stalls || []).filter((s) => s.key !== key), entry] }));

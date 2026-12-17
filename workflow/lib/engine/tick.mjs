@@ -66,7 +66,8 @@ import { backlogBudget, readUsage, refreshQuota } from "./quota.mjs";
 import { alignMode, dispatchContinuation, doctorRetryJob, expireQuotaProbes, liveSession, messageId, quotaRejection, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, sessionModeMatches, sessionPolicy, suspendRun } from "./recovery.mjs";
 import { pruneCheckouts } from "./checkouts.mjs";
 import { ACTIVE_STATES, activeByRole, createRun, hasHandle, listRuns, newRun, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
-import { activeBindings, clearRefusal, setRefusal, turnOver, bindAgent, dropStale, editBinding, endTurn, eventFromJob, listBindings, markSplit, overBudget, planTurn, postEvent, prepareImplementerTurn, readBinding, recordHandover, requeueTurn, settleHandover, sourceOf, stallBinding, TURN_KINDS } from "./implementers.mjs";
+import { pinWorktree, recordReused } from "./worktree-start.mjs";
+import { activeBindings, boundHandle, clearRefusal, lastTurnRun, setRefusal, UNKNOWN, turnOver, bindAgent, dropStale, editBinding, endTurn, eventFromJob, listBindings, markSplit, overBudget, planTurn, postEvent, prepareImplementerTurn, readBinding, recordHandover, requeueTurn, settleHandover, sourceOf, stallBinding, TURN_KINDS } from "./implementers.mjs";
 import { enqueue } from "./signals.mjs";
 import { settleSignals } from "./signal-expiry.mjs";
 import { failedChecks, isRateLimitError, readSnapshot, snapshotGh } from "./snapshot.mjs";
@@ -146,6 +147,7 @@ export async function reconcile(engine, runs, snap = null, { rateLimited = false
         const adopt = agent?.handle?.agentId && !r.backend?.agentId ? { backend: { ...agent.handle, kind }, startIntent: null, ...(agent.handle.cwd && !r.cwd ? { cwd: agent.handle.cwd } : {}) } : null;
         const providerSessionKey = !r.providerSessionKey && agent?.sessionKey ? { providerSessionKey: agent.sessionKey } : null;
         if (adopt || providerSessionKey) {
+          if (adopt) recordReused(engine, r, { reused: r.startIntent?.reused });
           r = updateRun(engineState(engine), r.run, { ...adopt, ...providerSessionKey }, now);
           if (adopt?.backend?.agentId) coveredAgents.add(adopt.backend.agentId);
           if (adopt) {
@@ -537,16 +539,6 @@ async function launchTurn(engine, job, decision, record, built, backend) {
   return await createAgent(engine, starting, backend, built);
 }
 
-const UNKNOWN = Symbol("unknown");
-// The bound agent's backend handle on this backend, or null (the binding also notes the provider and model it runs on).
-function boundHandle(b, backend) {
-  const handle = { ...(b?.agent ?? {}) };
-  delete handle.provider;
-  delete handle.model;
-  return handle.agentId && handle.kind === backend.kind ? handle : null;
-}
-const lastTurnRun = (b, run) => [...(b?.history ?? [])].reverse().find((h) => h.what === "turn" && h.run !== run)?.run ?? null;
-
 // Step 1 of the recovery order: the turn goes to the bound session when it is alive and in (or switchable to) the run's
 // permission mode. Returns the run once sent (or waiting to be), { unusable: why } when the session cannot take it, or
 // UNKNOWN when the backend's status failed.
@@ -581,6 +573,8 @@ async function sendToBound(engine, record, job, b, prior, backend) {
 async function createAgent(engine, run, backend, built) {
   const { job, decision } = run.startIntent;
   built ??= await engine.launcher.build(job, decision, run);
+  ({ run, built } = pinWorktree(engine, run, built));
+  if (run.state === "cancelled") return run; // the primary checkout holds the issue branch: stalled, no agent
   // Handoff: a retry on the same backend carries the previous run's conversation via forkContext (Paseo's buildAgentForkContext).
   let attachments;
   if (job.handoffFrom?.agentId && !job.freshContext && job.handoffFrom.kind === backend.kind && typeof backend.forkContext === "function") {
@@ -637,6 +631,7 @@ async function createAgent(engine, run, backend, built) {
     return transition(engineState(engine), run.run, "failed", { backend: { ...handle, kind: backend.kind }, cwd, note: `confinement failed: ${confined.problems.join("; ")}${archiveFailure}` }, engine.now());
   }
   if (confined) engineState(engine).events.append({ kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems, ...(confined.replaced ? { replaced: confined.replaced } : {}) }, engine.now());
+  recordReused(engine, run, built);
   engineState(engine).events.append({ kind: "run.created", run: run.run, role: run.role, provider: decision.provider, model: decision.model, ...(decision.providerReason ? { why: decision.providerReason } : {}) }, engine.now());
   if (run.role === "implementer" && run.ref?.issue) {
     bindAgent(engine.state, run.ref.issue, {
