@@ -6,7 +6,7 @@
 
 Every issue is planned before implementation starts. The engine starts a planner (`apm-plan-issue`) for each `PendingPick` or `Backlog` issue that lacks a current plan.
 
-- **Plan contents:** The plan is posted on the issue and names the goal, scope, non-goals, files, risks, acceptance criteria, size (which sets the `Size:` label), and how many independent reviewers the change gets.
+- **Plan contents:** The plan is posted on the issue and names the goal, scope, non-goals, files, risks, acceptance criteria, size (which sets the `Size:` label; the plan's size replaces a label that no one changed while the planner worked), and how many independent reviewers the change gets.
 - **Splitting large issues:** An issue too large for one PR is split into child issues. The engine files them from the plan in the parent's state (no second approval needed), links them as GitHub sub-issues with native "blocked by" dependencies, and starts them in dependency order. When the last child merges, the engine closes the parent.
 - **Dependencies:** The engine reads GitHub's native "blocked by" relation first, and falls back to `Depends on #<n>` lines in the body only when an issue has none.
 - **Bug plans:** A plan for a `Bug` issue must name the deterministic check (`lint`, `type`, `test`, `doctor`, or `api`) that would have caught the bug, or explain why none would. The engine re-plans a `Bug` plan that omits this.
