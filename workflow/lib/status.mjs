@@ -112,7 +112,7 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
 // revise signal, Blocked or Unanswered: the card is the question, and answering it moves the work on. Left out (the
 // engine's own signal scan), the output is what it was before.
 // waits: the bindings that carry a wait (engine/waits.mjs): like paused work, listed apart, never Blocked.
-export function summarize(s, { queue = null, runs = [], queued = [], bindings = [], reviews = null, paused = [], decisions = [], waits = [], overseerMode = "on" } = {}) {
+export function summarize(s, { queue = null, runs = [], queued = [], bindings = [], reviews = null, paused = [], decisions = [], waits = [], supervisorMode = "autopilot" } = {}) {
   const pausedIssues = new Set([...paused, ...waits].map((p) => p.issue));
   const waiting = new Set(decisions.map((d) => d.ref?.issue).filter(Boolean));
   const cards = decisions.map((d) => ({ id: d.id, kind: d.kind, issue: d.ref?.issue ?? null, pr: d.ref?.pr ?? null, question: d.question, role: d.context?.role ?? null, maintainerOnly: Boolean(d.maintainerOnly) }));
@@ -164,7 +164,7 @@ export function summarize(s, { queue = null, runs = [], queued = [], bindings = 
     waitingOn: waits.flatMap((w) => { const sub = subscriptionOf(w.wait); return sub ? [{ role: w.role ?? "implementer", issue: w.issue ?? null, pr: w.pr ?? null, signal: sub.signal, target: sub.target, why: sub.why ?? "" }] : []; }),
     unanswered: s.unanswered.filter((u) => !waiting.has(u.number)),
     decisions: cards,
-    overseerMode,
+    supervisorMode,
     readyQueue: s.ready.length,
     nextUp: s.ready.slice(0, 5).map((i) => ({ number: i.number, title: i.title, labels: names(i) })),
     dependencyWait: s.waiting,
@@ -183,8 +183,8 @@ export function formatSummary(sum) {
   // Right after To act, so the first lines (the notification preview) name what waits on a decision. One line each:
   // a report's question may span lines.
   if (sum.decisions?.length) lines.splice(1, 0, `Decisions    ${list(sum.decisions, (d) => `${d.issue ? `issue #${d.issue}` : d.pr ? `PR #${d.pr}` : "-"} ${d.id} (${[d.kind, d.role].filter(Boolean).join(", ")}): ${String(d.question).replace(/\s+/g, " ").trim()}`)}`);
-  if (sum.overseerMode === "off") lines.push("Supervisor   idle: decisions wait for you");
-  else if (sum.overseerMode === "recommend") lines.push("Supervisor   copilot: recommends only");
+  if (sum.supervisorMode === "idle") lines.push("Supervisor   idle: decisions wait for you");
+  else if (sum.supervisorMode === "copilot") lines.push("Supervisor   copilot: recommends only");
   if (sum.pausedWork?.length) lines.push(`Paused work  ${list(sum.pausedWork, (p) => `issue #${p.issue}${p.pr ? ` (PR #${p.pr})` : ""} by ${p.by} at ${String(p.at).slice(0, 16)}: ${p.reason}${p.waitFor?.length ? ` (resumes when ${p.waitFor.map((n) => `#${n}`).join(", ")} ${p.waitFor.length === 1 ? "completes" : "complete"})` : ""}`)}`);
   if (sum.waitingOn?.length) lines.push(`Waiting on   ${list(sum.waitingOn, (w) => `${w.role && w.role !== "implementer" ? `${w.role} of ` : ""}${w.role === "implementer" || !w.pr ? `issue #${w.issue}` : `PR #${w.pr}`} (waiting on ${subscriptionText(w)})`)}`);
   if (sum.unanswered.length) lines.push(`Unanswered  ${list(sum.unanswered, (u) => `issue #${u.number} (${u.at.slice(0, 16)})`)}`);

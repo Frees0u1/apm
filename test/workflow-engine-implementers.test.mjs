@@ -410,7 +410,7 @@ test("tick: a session whose permission mode cannot be switched stalls; the maint
   assert.equal(d.options[0].label, "Continue in a new session");
   assert.doesNotMatch(d.question, /accept-edits|bypassPermissions|promptUnmatched/);
   assert.equal(d.options[0].maintainerOnly, true, "a replacement is a new agent: the maintainer's");
-  assert.throws(() => decisions.decide(dir, d.id, "retry", { by: "overseer:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
+  assert.throws(() => decisions.decide(dir, d.id, "retry", { by: "supervisor:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
   decisions.decide(dir, d.id, "retry", { by: "alice" });
   advance(30_000);
   const t3 = await tick(engine);
@@ -506,7 +506,7 @@ test("pinned model: a maintainer re-pin moves the next turn to a replacement on 
   assert.deepEqual(readStalls(filesState(dir)).map((s) => s.key), ["implementer:12"]);
 });
 
-test("decisions: a stalled implementer gets a stalled decision; the overseer's retry sends the next turn to the same session", async (t) => {
+test("decisions: a stalled implementer gets a stalled decision; the supervisor's retry sends the next turn to the same session", async (t) => {
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
   const first = (await tick(engine)).started[0].run;
   const agentId = impl.readBinding(filesState(dir), 12).agent.agentId;
@@ -516,8 +516,8 @@ test("decisions: a stalled implementer gets a stalled decision; the overseer's r
   assert.match(impl.readBinding(filesState(dir), 12).stall.reason, /reported failed/);
   const [d] = decisions.openDecisions(dir);
   assert.deepEqual([d.kind, d.target, d.options.map((o) => o.id)], ["stalled", "issue-12", ["retry", "fresh", "hold", "drop"]]);
-  assert.deepEqual(d.options.filter((o) => o.maintainerOnly).map((o) => o.id), ["fresh", "drop"], "the same session's retry is the overseer's too");
-  assert.equal(d.maintainerOnly, undefined, "the overseer may answer it");
+  assert.deepEqual(d.options.filter((o) => o.maintainerOnly).map((o) => o.id), ["fresh", "drop"], "the same session's retry is the supervisor's too");
+  assert.equal(d.maintainerOnly, undefined, "the supervisor may answer it");
   assert.equal(d.facts.original, impl.readBinding(filesState(dir), 12).provider + (impl.readBinding(filesState(dir), 12).model ? `/${impl.readBinding(filesState(dir), 12).model}` : ""));
   assert.equal(d.facts.proposed, d.facts.original, "retry stays on the pinned model");
   assert.match(d.facts.quota, /available/);
@@ -538,7 +538,7 @@ test("decisions: a stalled implementer gets a stalled decision; the overseer's r
   assert.equal(decisions.readDecision(dir, d.id).status, "applied");
 });
 
-test("decisions: fresh starts a new session on the same model without the old conversation; the overseer cannot choose it", async (t) => {
+test("decisions: fresh starts a new session on the same model without the old conversation; the supervisor cannot choose it", async (t) => {
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
   const first = (await tick(engine)).started[0].run;
   const old = impl.readBinding(filesState(dir), 12).agent.agentId;
@@ -546,7 +546,7 @@ test("decisions: fresh starts a new session on the same model without the old co
   advance(30_000);
   await tick(engine);
   const [d] = decisions.openDecisions(dir);
-  assert.throws(() => decisions.decide(dir, d.id, "fresh", { by: "overseer:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
+  assert.throws(() => decisions.decide(dir, d.id, "fresh", { by: "supervisor:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
   assert.match(decisions.describeDecision(d), /fresh \(Start fresh from GitHub, maintainer only\)/);
   decisions.decide(dir, d.id, "fresh", { by: "alice" });
   advance(30_000);
@@ -574,7 +574,7 @@ test("decisions: drop gives the work up: runs cancelled, the session released, t
   advance(30_000);
   await tick(engine);
   const [d] = decisions.openDecisions(dir);
-  assert.throws(() => decisions.decide(dir, d.id, "drop", { by: "overseer:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
+  assert.throws(() => decisions.decide(dir, d.id, "drop", { by: "supervisor:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
   decisions.decide(dir, d.id, "drop", { by: "alice", note: "not worth it" });
   advance(30_000);
   const t3 = await tick(engine);
@@ -605,7 +605,7 @@ test("recovery step 4: a pinned provider that is gone stalls with a maintainer-o
   assert.ok(d, "the stall offers the model change");
   assert.deepEqual(d.options.map((o) => o.id), ["model-1", "wait"]);
   assert.equal(d.maintainerOnly, true);
-  assert.throws(() => decisions.decide(dir, d.id, "model-1", { by: "overseer", fromAgent: true }), /maintainer-only/);
+  assert.throws(() => decisions.decide(dir, d.id, "model-1", { by: "supervisor", fromAgent: true }), /maintainer-only/);
   decisions.decide(dir, d.id, "model-1", { by: "alice", now: engine.now() });
   advance(30_000);
   const t3 = await tick(engine);

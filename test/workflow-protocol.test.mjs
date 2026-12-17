@@ -195,7 +195,7 @@ test("models.default may name another entry: unsized work runs as M, at M's effo
   assert.equal(describeSize(modelChoice({ labels: ["Design"] }, claude, full)), "mode label Design");
   assert.equal(describeSize(modelChoice({ labels: ["Explore"] }, claude, full)), "mode label Explore (no entry: models.default -> M)");
   assert.equal(describeSize({ sizeFrom: "default", label: "Size:X", entry: "default" }), "Size:X has no models entry: models.default");
-  assert.equal(modelChoice({ labels: [] }, claude, full, "low").effort, "low", "the overseer's override wins");
+  assert.equal(modelChoice({ labels: [] }, claude, full, "low").effort, "low", "the supervisor's override wins");
   // efforts follow the entry the default names, unless a label has its own.
   const p = { tiers: { deep: "opus" }, models: { M: "deep", default: "M" }, efforts: { deep: "high", M: "low", default: "medium" } };
   assert.equal(effortForIssue({ labels: [] }, p, catalog), "low");

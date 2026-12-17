@@ -4,7 +4,7 @@
 import { stateOf } from "./state/index.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { describeEntry } from "../config/runtime.mjs";
-import { describe as describeClaim, readOverseer } from "../supervisor-session.mjs";
+import { describe as describeClaim, readSession } from "../supervisor-session.mjs";
 import { formatSummary, scan, summarize } from "../status.mjs";
 import { attentionRuns, formatEngineStatus, formatRun } from "./cli.mjs";
 import { describeDecision, openDecisions } from "./decisions.mjs";
@@ -23,15 +23,15 @@ const section = (title, lines, empty) => (lines.length ? `${title}\n${lines.map(
 
 // opts: { config (effective; config.v2 names the profile), dir, store, claim (claimSupervisor's result), gh, preflight
 // ({ results } or null), now }.
-export function overseerStart({ config, dir, state = filesState(dir), store, claim, gh = null, preflight = null, now = Date.now() }) {
+export function supervisorStart({ config, dir, state = filesState(dir), store, claim, gh = null, preflight = null, now = Date.now() }) {
   const out = [];
-  out.push(`overseer ${claim.lock.id} online${claim.resumed ? " (claim refreshed)" : ""}${claim.other ? `; took over from ${describeClaim(claim.other, now)}` : ""}. Refresh with apm-flow overseer claim --id ${claim.lock.id}; release with apm-flow overseer release ${claim.lock.id}.`);
+  out.push(`supervisor ${claim.lock.id} online${claim.resumed ? " (claim refreshed)" : ""}${claim.other ? `; took over from ${describeClaim(claim.other, now)}` : ""}. Refresh with apm-flow supervisor claim --id ${claim.lock.id}; release with apm-flow supervisor release ${claim.lock.id}.`);
   const v2 = config.v2 || {};
   out.push(`Profile      ${v2.profile?.name ?? "(none)"}${v2.revision ? `, revision ${v2.revision}` : ""} (apm-flow profile ls; switch with apm-flow profile use <name>)`);
   const runs = listRuns(stateOf(dir));
   out.push(formatEngineStatus(dir, runs, now));
-  const lock = readOverseer(dir);
-  out.push(`Briefs       ${lock?.paseoAgentId ? `to this session's agent ${String(lock.paseoAgentId).slice(0, 8)}` : lock?.agent ? `to the engine's overseer agent ${String(lock.agent.agentId).slice(0, 8)}` : "to an overseer agent the engine starts at the first decision"}`);
+  const lock = readSession(dir);
+  out.push(`Briefs       ${lock?.paseoAgentId ? `to this session's agent ${String(lock.paseoAgentId).slice(0, 8)}` : lock?.agent ? `to the engine's supervisor agent ${String(lock.agent.agentId).slice(0, 8)}` : "to an supervisor agent the engine starts at the first decision"}`);
   if (preflight) {
     const bad = preflight.results.filter((r) => !r.ok);
     out.push(bad.length ? section("Preflight", bad.map((r) => `${r.level === "warn" ? "warn" : "FAIL"} ${r.id}: ${r.detail}${r.fix ? ` (fix: ${r.fix})` : ""}`), "") : "Preflight    ok");

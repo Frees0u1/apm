@@ -9,7 +9,7 @@ import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
-import { briefOverseer, OVERSEER_CHECK_MS } from "../workflow/lib/engine/supervisor-agent.mjs";
+import { briefSupervisor, SUPERVISOR_CHECK_MS } from "../workflow/lib/engine/supervisor-agent.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { editBinding, postEvent, setWait } from "../workflow/lib/engine/implementers.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
@@ -78,38 +78,38 @@ test("watch: a PR parked on main-green raises no ci-red fact", (t) => {
   assert.deepEqual(computeWatch(engine, snap, now()).filter((f) => f.kind === "ci-red"), []);
 });
 
-test("watch: the overseer wakes for a new fact, not for the same facts, and re-checks changed facts every 30 minutes", async (t) => {
+test("watch: the supervisor wakes for a new fact, not for the same facts, and re-checks changed facts every 30 minutes", async (t) => {
   const { dir, mem, engine, advance } = setup(t);
   updateWatch(engine, null);
-  assert.equal(await briefOverseer(engine), null, "nothing stuck: no overseer");
+  assert.equal(await briefSupervisor(engine), null, "nothing stuck: no supervisor");
   recordStall(filesState(dir), { key: "implementer:7", kind: "implementer", issue: 7, reason: "15 turns spent" }, T0);
   updateWatch(engine, null);
-  const first = await briefOverseer(engine);
+  const first = await briefSupervisor(engine);
   assert.equal(first.created, true);
   const agent = mem.agents.get(first.agentId);
   assert.match(agent.spec.prompt, /\* #7 stalled: 15 turns spent/);
   assert.match(agent.spec.prompt, /apm-flow supervisor say --now/);
   agent.status = "idle";
   updateWatch(engine, null);
-  assert.equal(await briefOverseer(engine), null, "the same facts do not wake it");
+  assert.equal(await briefSupervisor(engine), null, "the same facts do not wake it");
   // A fact that goes away is a change, but not urgent: it waits for the 30-minute check.
   run(dir, "slow", { issue: 12, at: T0 - 3 * H });
   updateWatch(engine, null);
-  assert.ok((await briefOverseer(engine)).watch, "a new fact wakes it at once");
+  assert.ok((await briefSupervisor(engine)).watch, "a new fact wakes it at once");
   runs.transition(dir, "slow", "cancelled", {}, T0);
   updateWatch(engine, null);
-  assert.equal(await briefOverseer(engine), null);
+  assert.equal(await briefSupervisor(engine), null);
   agent.status = "idle";
-  advance(OVERSEER_CHECK_MS);
+  advance(SUPERVISOR_CHECK_MS);
   updateWatch(engine, null);
-  assert.ok((await briefOverseer(engine)).watch, "changed facts wake it on the 30-minute check");
+  assert.ok((await briefSupervisor(engine)).watch, "changed facts wake it on the 30-minute check");
 });
 
-test("overseer say: three required parts, stored for the panel with the watch", (t) => {
+test("supervisor say: three required parts, stored for the panel with the watch", (t) => {
   const { dir, engine, store } = setup(t);
   assert.throws(() => writeNarrative(dir, { now: "two implementers run", stuck: "", needs: "nothing" }), /--stuck/);
   updateWatch(engine, null);
-  const n = writeNarrative(dir, { now: "#12 is being implemented", stuck: "#7 used all 15 turns", needs: "answer d-1 (retry or hold)", by: "overseer:ab" }, T0);
+  const n = writeNarrative(dir, { now: "#12 is being implemented", stuck: "#7 used all 15 turns", needs: "answer d-1 (retry or hold)", by: "supervisor:ab" }, T0);
   assert.deepEqual(readNarrative(dir), n);
   assert.equal(n.watch, readWatch(dir).digest);
   const panel = panelState({ config: engine.config, dir, store, now: T0 });

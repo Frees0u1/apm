@@ -21,15 +21,15 @@ const MAX_TEXT = 4000;
 // -> { ok: true, by, origin } | { ok: false, reason }
 export function authorizeRelay({ env = process.env, claim = null, ghLogin = null, maintainers = [], now = Date.now() }) {
   const session = env.PASEO_AGENT_ID || "";
-  const refused = { ok: false, reason: "say is for the overseer or the maintainer; this agent session is neither" };
+  const refused = { ok: false, reason: "say is for the supervisor or the maintainer; this agent session is neither" };
   if (session) {
     const fresh = claim?.seen && now - Date.parse(claim.seen) < STALE_MS;
-    const overseers = [fresh ? claim.paseoAgentId : null, claim?.agent?.agentId].filter(Boolean);
-    return overseers.includes(session) ? { ok: true, by: `overseer:${session.slice(0, 8)}`, origin: "overseer" } : refused;
+    const supervisors = [fresh ? claim.paseoAgentId : null, claim?.agent?.agentId].filter(Boolean);
+    return supervisors.includes(session) ? { ok: true, by: `supervisor:${session.slice(0, 8)}`, origin: "supervisor" } : refused;
   }
   if (hasAgentMarkers(env)) return refused;
   if (isMaintainer(ghLogin, maintainers)) return { ok: true, by: `maintainer:${ghLogin}`, origin: "maintainer" };
-  return { ok: false, reason: ghLogin ? `gh is signed in as ${ghLogin}, who is not a configured maintainer` : "no gh login to check: only the overseer or a maintainer may use say" };
+  return { ok: false, reason: ghLogin ? `gh is signed in as ${ghLogin}, who is not a configured maintainer` : "no gh login to check: only the supervisor or a maintainer may use say" };
 }
 
 // Maps the target (an issue or a PR of this repository, from the snapshot) to its issue and PR. { issue, pr } or { error }.

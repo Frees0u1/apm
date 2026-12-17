@@ -1,7 +1,7 @@
 // The read-only `apm-flow engine` and `decide` views. Each returns { out } to print and throws an Error (exit 1;
 // `usage: true` exits 2) when there is nothing to show, so the CLI only prints. The supervisor works from these
 // instead of reading the state directory by hand.
-import { readOverseer } from "../supervisor-session.mjs";
+import { readSession } from "../supervisor-session.mjs";
 import { attentionRuns, formatAsks, formatDecision, formatEngineStatus, formatRun, normalizeQueued } from "./cli.mjs";
 import * as decisions from "./decisions.mjs";
 import { isPinned, newestFirst, pendingPermissions, slimRun } from "./panel.mjs";
@@ -62,7 +62,7 @@ export function engineRead(sub, dir, { flag, option, positional }, usageLine) {
     return { out: range ? `${text}\n${formatRange(range)}` : text };
   }
   if (sub === "asks") {
-    const asks = pendingPermissions(listRuns(stateOf(dir)), readOverseer(dir), listBindings(stateOf(dir))).sort((a, b) => String(b.at ?? "").localeCompare(String(a.at ?? "")));
+    const asks = pendingPermissions(listRuns(stateOf(dir)), readSession(dir), listBindings(stateOf(dir))).sort((a, b) => String(b.at ?? "").localeCompare(String(a.at ?? "")));
     return { out: flag("--json") ? json(asks) : formatAsks(asks) };
   }
   if (sub === "run") {

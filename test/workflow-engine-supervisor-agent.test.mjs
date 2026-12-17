@@ -15,13 +15,13 @@ import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { handoffTargets } from "../workflow/lib/engine/control.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
-import { briefOverseer, brokerOverseer, overseerBrief, overseerChoice, pinnedChoice } from "../workflow/lib/engine/supervisor-agent.mjs";
+import { briefSupervisor, brokerSupervisor, supervisorBrief, supervisorChoice, pinnedChoice } from "../workflow/lib/engine/supervisor-agent.mjs";
 import { formatQuota, normalizeUsage, readUsage, syncManualQuotaPauses, syncQuotaPauses, usageFor, usageProviderStatus, weeklyQuotaAsks } from "../workflow/lib/engine/quota.mjs";
 import { applyDecision } from "../workflow/lib/engine/stalled.mjs";
 import { allSignals, pendingSignals, permissionKey } from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
-import { claimOverseer, editOverseer, readOverseer } from "../workflow/lib/supervisor-session.mjs";
+import { claimSession, editSession, readSession } from "../workflow/lib/supervisor-session.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -51,50 +51,50 @@ function setup(t, { quota = {}, issues = [] } = {}) {
   return { dir, mem, engine, store, advance: (ms) => (clock += ms), now: () => clock };
 }
 
-const overseers = (mem) => mem.list({ labels: { "apm.role": "supervisor" } });
+const supervisors = (mem) => mem.list({ labels: { "apm.role": "supervisor" } });
 
 test("supervisor: created without an approval when a decision is open, then briefs open decisions once while idle", async (t) => {
   const { dir, mem, engine, store } = setup(t);
-  assert.equal(await briefOverseer(engine), null, "nothing to send");
+  assert.equal(await briefSupervisor(engine), null, "nothing to send");
   store.addRuntime({ kind: "rule", text: "Never land on Fridays", by: "alice" });
   const d1 = ask(dir, "run:r1:lost");
-  const first = await briefOverseer(engine);
+  const first = await briefSupervisor(engine);
   assert.equal(first.created, true);
   assert.deepEqual(first.briefed, [d1.id]);
-  const [agent] = overseers(mem);
+  const [agent] = supervisors(mem);
   assert.deepEqual(agent.labels, { "apm.repo": "acme/widgets", "apm.role": "supervisor" });
   const spec = mem.agents.get(agent.handle.agentId).spec;
-  assert.equal(spec.provider, overseerChoice(engine.config).paseo.provider);
+  assert.equal(spec.provider, supervisorChoice(engine.config).paseo.provider);
   assert.equal(spec.cwd, dir);
   assert.match(spec.prompt, /You are the APM supervisor for acme\/widgets/);
   assert.match(spec.prompt, /Never land on Fridays/);
   assert.match(spec.prompt, /apm-flow decide d-1 <retry\|hold>/);
   assert.match(spec.prompt, /apm-flow decide recommend/);
-  assert.deepEqual(readOverseer(dir).agent, { kind: "memory", agentId: agent.handle.agentId, provider: "claude", at: new Date(T0).toISOString() });
+  assert.deepEqual(readSession(dir).agent, { kind: "memory", agentId: agent.handle.agentId, provider: "claude", at: new Date(T0).toISOString() });
   assert.equal(decisions.readDecision(dir, d1.id).briefed.agentId, agent.handle.agentId);
-  assert.equal(await briefOverseer(engine), null, "a decision is briefed once");
+  assert.equal(await briefSupervisor(engine), null, "a decision is briefed once");
 
   // A busy supervisor gets the next decision on a later pass.
   const d2 = ask(dir, "run:r2:no_report");
-  assert.deepEqual(await briefOverseer(engine), { waiting: agent.handle.agentId });
+  assert.deepEqual(await briefSupervisor(engine), { waiting: agent.handle.agentId });
   mem.agents.get(agent.handle.agentId).status = "idle";
-  const second = await briefOverseer(engine);
+  const second = await briefSupervisor(engine);
   assert.deepEqual([second.created, second.agentId, second.briefed], [false, agent.handle.agentId, [d2.id]]);
   const sent = mem.sent.filter((s) => s.text);
   assert.equal(sent.length, 1);
   assert.match(sent[0].text, /Decision d-2 /);
   assert.doesNotMatch(sent[0].text, /Decision d-1 /);
-  assert.equal(overseers(mem).length, 1, "one overseer agent per repository");
+  assert.equal(supervisors(mem).length, 1, "one supervisor agent per repository");
 });
 
-test("supervisor: creating the overseer confines the repo root before its first turn", async (t) => {
+test("supervisor: creating the supervisor confines the repo root before its first turn", async (t) => {
   const { dir, engine } = setup(t);
   execFileSync("git", ["init", "-q"], { cwd: dir });
   ask(dir, "run:r1:lost");
-  const first = await briefOverseer(engine);
+  const first = await briefSupervisor(engine);
   assert.equal(first.created, true);
   const file = path.join(dir, ".claude", "settings.local.json");
-  assert.ok(fs.existsSync(file), "the overseer confinement settings were written into the repo root");
+  assert.ok(fs.existsSync(file), "the supervisor confinement settings were written into the repo root");
   const written = JSON.parse(fs.readFileSync(file, "utf8"));
   const expected = compile(engine.config, "supervisor", "claude", placeholderValues(engine.config, dir));
   // Only the deny rules every role shares: the root's settings reach every worker's worktree, and a deny beats an allow.
@@ -107,63 +107,63 @@ test("supervisor: a claiming session's own agent gets the brief; a gone engine a
   const { dir, mem, engine, advance, now } = setup(t);
   const session = mem.create({ labels: { "apm.repo": "acme/widgets" }, prompt: "a maintainer's chat" });
   mem.agents.get(session.agentId).status = "idle";
-  claimOverseer(dir, { now: now(), paseoAgentId: session.agentId });
+  claimSession(dir, { now: now(), paseoAgentId: session.agentId });
   ask(dir, "run:r1:lost");
-  const r = await briefOverseer(engine);
+  const r = await briefSupervisor(engine);
   assert.deepEqual([r.created, r.agentId], [false, session.agentId]);
   assert.match(mem.sent.at(-1).text, /Decision d-1 /);
-  assert.equal(overseers(mem).length, 0, "no engine overseer while a session answers");
+  assert.equal(supervisors(mem).length, 0, "no engine supervisor while a session answers");
 
   // The session goes stale and is archived: the engine starts its own supervisor.
   advance(2 * 3600_000);
   mem.agents.get(session.agentId).archived = true;
   ask(dir, "run:r2:lost", now());
-  const next = await briefOverseer(engine);
+  const next = await briefSupervisor(engine);
   assert.equal(next.created, true);
   assert.notEqual(next.agentId, session.agentId);
   assert.deepEqual(next.briefed, ["d-1", "d-2"], "the decision the gone session never answered goes to its replacement");
   const prompt = mem.agents.get(next.agentId).spec.prompt;
   assert.match(prompt, /Decision d-1 /);
   assert.match(prompt, /Decision d-2 /);
-  assert.equal(await briefOverseer(engine), null, "both are briefed to the new agent");
+  assert.equal(await briefSupervisor(engine), null, "both are briefed to the new agent");
 
   // That agent is archived in turn: a replacement starts.
   mem.agents.get(next.agentId).archived = true;
-  const third = await briefOverseer(engine);
+  const third = await briefSupervisor(engine);
   assert.equal(third.created, true);
   assert.notEqual(third.agentId, next.agentId);
   assert.deepEqual(third.briefed, ["d-1", "d-2"]);
-  assert.match(overseerBrief({ repo: "acme/widgets", decisions: decisions.openDecisions(dir) }), /No standing rules/);
+  assert.match(supervisorBrief({ repo: "acme/widgets", decisions: decisions.openDecisions(dir) }), /No standing rules/);
 });
 
-test("supervisor: the engine's overseer agent's requests are brokered under the overseer policy; a maintainer's session is not", async (t) => {
+test("supervisor: the engine's supervisor agent's requests are brokered under the supervisor policy; a maintainer's session is not", async (t) => {
   const { dir, mem, engine } = setup(t);
   ask(dir, "run:r1:lost");
-  const { agentId } = await briefOverseer(engine);
+  const { agentId } = await briefSupervisor(engine);
   const a = mem.agents.get(agentId);
   a.status = "idle";
   const bash = (id, command) => ({ id, provider: "claude", name: "Bash", kind: "tool", input: { command } });
   a.requests.push(bash("q1", "apm-flow decide d-1 retry"), bash("q2", "gh pr merge 5 --squash"), bash("q3", "curl https://example.com"));
   ask(dir, "run:r2:lost");
   // q3 stays for the maintainer, so the agent is busy: d-2 waits.
-  assert.deepEqual(await briefOverseer(engine), { waiting: agentId });
+  assert.deepEqual(await briefSupervisor(engine), { waiting: agentId });
   assert.deepEqual(mem.sent.filter((s) => s.permission).map((s) => [s.permission, s.response.behavior]), [["q1", "allow"], ["q2", "deny"]]);
   assert.deepEqual(a.requests.map((q) => q.id), ["q3"]);
   assert.ok(pendingSignals(dir).some((s) => s.kind === "permission" && /curl/.test(s.text)));
   // Decided once: the next pass answers nothing again.
-  await briefOverseer(engine);
+  await briefSupervisor(engine);
   assert.equal(mem.sent.filter((s) => s.permission).length, 2);
   a.requests = [];
-  assert.deepEqual((await briefOverseer(engine)).briefed, ["d-2"]);
+  assert.deepEqual((await briefSupervisor(engine)).briefed, ["d-2"]);
 
   // A maintainer's claiming session is their chat: its requests are left to them.
   const session = mem.create({ labels: { "apm.repo": "acme/widgets" }, prompt: "chat" });
   const s = mem.agents.get(session.agentId);
   s.status = "idle";
   s.requests.push(bash("m1", "apm-flow decide d-2 retry"));
-  claimOverseer(dir, { now: T0, paseoAgentId: session.agentId });
+  claimSession(dir, { now: T0, paseoAgentId: session.agentId });
   ask(dir, "run:r3:lost");
-  assert.deepEqual(await briefOverseer(engine), { waiting: session.agentId });
+  assert.deepEqual(await briefSupervisor(engine), { waiting: session.agentId });
   assert.equal(mem.sent.filter((x) => x.permission === "m1").length, 0);
 });
 
@@ -177,8 +177,8 @@ test("supervisor: the tick briefs every open decision, a maintainer-only one too
   advance(30_000);
   const dOther = ask(dir, "run:other:needs-user", engine.now());
   const r = await tick(engine);
-  assert.equal(r.overseer.created, true);
-  assert.deepEqual(r.overseer.briefed, [handoff.id, dOther.id]);
+  assert.equal(r.supervisor.created, true);
+  assert.deepEqual(r.supervisor.briefed, [handoff.id, dOther.id]);
 });
 
 const usage = (claude, { at = T0, resetsAt = "2026-12-06T15:00:00Z" } = {}) => ({
@@ -346,28 +346,28 @@ test("supervisor: waits out quota and transient status errors, then replaces onl
   const { dir, mem, engine, store } = setup(t, { quota: { enabled: true, pausePercent: 90 } });
   engine.config.dispatch = { ...engine.config.dispatch, provider: "claude", providers: ["claude", "codex"] };
   const d1 = ask(dir, "run:r1:lost");
-  const first = await briefOverseer(engine);
+  const first = await briefSupervisor(engine);
   const old = mem.agents.get(first.agentId);
   old.status = "idle";
   const d2 = ask(dir, "run:r2:lost");
   const pause = store.addRuntime({ kind: "pause", provider: "claude", reason: "quota: 5h 95% >= 90%", by: "engine" });
-  assert.deepEqual(await briefOverseer(engine), { waiting: first.agentId });
-  assert.equal(overseers(mem).length, 1);
+  assert.deepEqual(await briefSupervisor(engine), { waiting: first.agentId });
+  assert.equal(supervisors(mem).length, 1);
   store.removeRuntime((entry) => entry.id === pause.id);
   const status = mem.status;
   const list = mem.list;
   mem.status = () => { throw new Error("temporary status timeout"); };
   mem.list = () => [];
-  await assert.rejects(briefOverseer(engine), /temporary status timeout/);
+  await assert.rejects(briefSupervisor(engine), /temporary status timeout/);
   assert.equal(mem.agents.size, 1);
   mem.status = status;
   mem.list = list;
-  const reused = await briefOverseer(engine);
+  const reused = await briefSupervisor(engine);
   assert.equal(reused.agentId, first.agentId);
   assert.deepEqual(reused.briefed, [d2.id]);
 
   old.status = "closed";
-  const replacement = await briefOverseer(engine);
+  const replacement = await briefSupervisor(engine);
   assert.equal(replacement.created, true);
   assert.notEqual(replacement.agentId, first.agentId);
   assert.deepEqual(replacement.briefed, [d1.id, d2.id]);
@@ -380,21 +380,21 @@ test("supervisor: a maintainer's own claiming session is never replaced on provi
   engine.config.dispatch = { ...engine.config.dispatch, provider: "claude", providers: ["claude", "codex"] };
   const session = mem.create({ labels: { "apm.repo": "acme/widgets" }, prompt: "maintainer chat" });
   mem.agents.get(session.agentId).status = "idle";
-  claimOverseer(dir, { now: now(), paseoAgentId: session.agentId });
+  claimSession(dir, { now: now(), paseoAgentId: session.agentId });
   store.addRuntime({ kind: "pause", provider: "claude", reason: "quota", by: "engine" });
   ask(dir, "run:r1:lost");
-  const r = await briefOverseer(engine);
+  const r = await briefSupervisor(engine);
   assert.deepEqual([r.created, r.agentId], [false, session.agentId]);
-  assert.equal(overseers(mem).length, 0);
+  assert.equal(supervisors(mem).length, 0);
 });
 
 test("supervisor: brief includes engine draining/off notice and forbids self-resume (#199)", async () => {
-  const { overseerBrief } = await import("../workflow/lib/engine/supervisor-agent.mjs");
-  const draining = overseerBrief({ repo: "acme/widgets", pause: { id: "p1", at: "2026-12-06T12:00:00Z", by: "alice", reason: "release", drain: true }, liveRuns: 2 });
+  const { supervisorBrief } = await import("../workflow/lib/engine/supervisor-agent.mjs");
+  const draining = supervisorBrief({ repo: "acme/widgets", pause: { id: "p1", at: "2026-12-06T12:00:00Z", by: "alice", reason: "release", drain: true }, liveRuns: 2 });
   assert.match(draining, /Engine state: draining \(2 runs left, by alice: release\)\. Never resume the engine yourself/);
-  const hard = overseerBrief({ repo: "acme/widgets", pause: { id: "p2", at: "2026-12-06T12:00:00Z", by: "alice", reason: "freeze", hard: true }, liveRuns: 0 });
+  const hard = supervisorBrief({ repo: "acme/widgets", pause: { id: "p2", at: "2026-12-06T12:00:00Z", by: "alice", reason: "freeze", hard: true }, liveRuns: 0 });
   assert.match(hard, /Engine state: off \(hard off since 2026-12-06T12:00:00Z by alice: freeze\)\. Never resume the engine yourself/);
-  const noNew = overseerBrief({ repo: "acme/widgets", pause: { id: "p3", at: "2026-12-06T12:00:00Z", by: "alice", reason: "wind down", noNew: true }, liveRuns: 1 });
+  const noNew = supervisorBrief({ repo: "acme/widgets", pause: { id: "p3", at: "2026-12-06T12:00:00Z", by: "alice", reason: "wind down", noNew: true }, liveRuns: 1 });
   assert.match(noNew, /Engine state: no new work \(finishing in-flight, 1 run active, by alice: wind down\)\. Never resume the engine yourself/);
 });
 
@@ -423,28 +423,28 @@ test("quota: a suspended run on the pool vetoes a manual pause auto-lift", async
   assert.equal(store.runtime({ kind: "pause" })[0].id, second.entry.id);
 });
 
-test("supervisor: a busy overseer lock defers creating the overseer instead of creating twice", async (t) => {
+test("supervisor: a busy supervisor lock defers creating the supervisor instead of creating twice", async (t) => {
   const { dir, mem, engine } = setup(t);
   ask(dir, "run:r1:lost");
   // Another writer holds the supervisor lock: no agent is created.
   fs.writeFileSync(path.join(dir, "supervisor.claiming"), `${T0} ${process.pid} test`);
-  assert.deepEqual(await briefOverseer(engine), { waiting: null });
-  assert.equal(overseers(mem).length, 0, "no overseer created while the lock was busy");
+  assert.deepEqual(await briefSupervisor(engine), { waiting: null });
+  assert.equal(supervisors(mem).length, 0, "no supervisor created while the lock was busy");
   // Once the lock is free, exactly one supervisor is created.
   fs.rmSync(path.join(dir, "supervisor.claiming"));
-  const created = await briefOverseer(engine);
+  const created = await briefSupervisor(engine);
   assert.equal(created.created, true);
-  assert.equal(overseers(mem).length, 1);
+  assert.equal(supervisors(mem).length, 1);
 });
 
 test("supervisor: an unattended-allow entry for the role settles its pending requests, within the usual limits (#575)", async (t) => {
   const { dir, engine, store } = setup(t);
-  claimOverseer(dir, { now: T0, paseoAgentId: "ag1" });
+  claimSession(dir, { now: T0, paseoAgentId: "ag1" });
   let n = 0;
   const run = async (name, input) => {
     const answers = [];
     const backend = { respondToPermission: async (h, id, response) => answers.push(response.behavior) };
-    const left = await brokerOverseer(engine, { handle: { agentId: "ag1" }, view: { labels: { "apm.role": "supervisor" }, requests: [{ id: `q${n++}`, name, kind: "tool", input }] } }, backend);
+    const left = await brokerSupervisor(engine, { handle: { agentId: "ag1" }, view: { labels: { "apm.role": "supervisor" }, requests: [{ id: `q${n++}`, name, kind: "tool", input }] } }, backend);
     return { left, answers };
   };
   const unknown = ["Bash", { command: "cat $F" }]; // a plain read that waits: its path is a variable
@@ -464,31 +464,31 @@ test("supervisor: an unattended-allow entry for the role settles its pending req
 
 test("supervisor: a pending request the agent no longer lists is dropped, and a pending one's expired signal is queued again (#637)", async (t) => {
   const { dir, engine } = setup(t);
-  claimOverseer(dir, { now: T0, paseoAgentId: "ag1" });
+  claimSession(dir, { now: T0, paseoAgentId: "ag1" });
   const backend = { respondToPermission: async () => {} };
   const view = (requests) => ({ handle: { agentId: "ag1" }, view: { labels: { "apm.role": "supervisor" }, requests } });
   const q = { id: "q1", name: "Bash", kind: "tool", input: { command: "cat $F" } };
-  assert.equal(await brokerOverseer(engine, view([q]), backend), 1);
+  assert.equal(await brokerSupervisor(engine, view([q]), backend), 1);
   const key = permissionKey("supervisor", "q1");
   assert.ok(allSignals(dir).some((s) => s.key === key));
   fs.rmSync(path.join(dir, "signals"), { recursive: true, force: true });
-  assert.equal(await brokerOverseer(engine, view([q]), backend), 1);
+  assert.equal(await brokerSupervisor(engine, view([q]), backend), 1);
   assert.ok(allSignals(dir).some((s) => s.key === key));
   // Answered in Paseo itself: the agent lists nothing, so the pending entry goes.
-  assert.equal(await brokerOverseer(engine, view([]), backend), 0);
-  assert.deepEqual(readOverseer(dir).permissions.seen, {});
-  assert.deepEqual(readOverseer(dir).permissions.asks, {});
+  assert.equal(await brokerSupervisor(engine, view([]), backend), 0);
+  assert.deepEqual(readSession(dir).permissions.seen, {});
+  assert.deepEqual(readSession(dir).permissions.asks, {});
 });
 
 test("supervisor: its requests are read by the provider it runs on after a fallback, not the configured one", async (t) => {
   const { dir, engine } = setup(t);
   engine.config.supervisor = { provider: "codex" };
-  claimOverseer(dir, { now: T0, paseoAgentId: "ag1" });
-  editOverseer(dir, (cur) => ({ ...cur, agent: { kind: "memory", agentId: "ag1", provider: "claude" } }), T0);
+  claimSession(dir, { now: T0, paseoAgentId: "ag1" });
+  editSession(dir, (cur) => ({ ...cur, agent: { kind: "memory", agentId: "ag1", provider: "claude" } }), T0);
   const answers = [];
   const backend = { respondToPermission: async (h, id, response) => answers.push([id, response.behavior]) };
   const request = { id: "q1", name: "Read", kind: "tool", input: { file_path: path.join(dir, "README.md") } };
-  const left = await brokerOverseer(engine, { handle: { agentId: "ag1" }, view: { labels: { "apm.role": "supervisor" }, requests: [request] } }, backend);
+  const left = await brokerSupervisor(engine, { handle: { agentId: "ag1" }, view: { labels: { "apm.role": "supervisor" }, requests: [request] } }, backend);
   assert.equal(left, 0);
   assert.deepEqual(answers, [["q1", "allow"]]);
 });
@@ -515,7 +515,7 @@ test("supervisor: preserves quota failure count across retries until a non-quota
   ask(dir, "run:r1:lost");
   let now = T0;
   engine.now = () => now;
-  const first = await briefOverseer(engine);
+  const first = await briefSupervisor(engine);
   assert.equal(first.created, true);
   const agent = mem.agents.get(first.agentId);
   agent.status = "idle";
@@ -523,22 +523,22 @@ test("supervisor: preserves quota failure count across retries until a non-quota
   // First 429 without a reset timestamp: failures=1, backoff=1m.
   agent.lastFailure = { turnId: "t1", message: "Subscription quota exhausted." };
   agent.updatedAt = new Date(now).toISOString();
-  assert.deepEqual(await briefOverseer(engine), { waiting: first.agentId });
-  assert.equal(readOverseer(dir).quota.failures, 1);
+  assert.deepEqual(await briefSupervisor(engine), { waiting: first.agentId });
+  assert.equal(readSession(dir).quota.failures, 1);
 
   // After 2 minutes, retry goes out; quota is kept until a healthy turn finishes.
   now += 2 * 60_000;
-  const retried = await briefOverseer(engine);
+  const retried = await briefSupervisor(engine);
   assert.equal(retried.agentId, first.agentId);
-  assert.equal(readOverseer(dir).quota.failures, 1);
+  assert.equal(readSession(dir).quota.failures, 1);
 
   // Second 429 on the next turn increments failures to 2 (backoff=2m), not reset to 1.
   agent.status = "idle";
   agent.activeTurn = false;
   agent.lastFailure = { turnId: "t2", message: "Subscription quota exhausted." };
   agent.updatedAt = new Date(now).toISOString();
-  assert.deepEqual(await briefOverseer(engine), { waiting: first.agentId });
-  assert.equal(readOverseer(dir).quota.failures, 2);
+  assert.deepEqual(await briefSupervisor(engine), { waiting: first.agentId });
+  assert.equal(readSession(dir).quota.failures, 2);
 
   // Once a later turn completes without a quota error, quota is cleared.
   now += 5 * 60_000;
@@ -546,11 +546,11 @@ test("supervisor: preserves quota failure count across retries until a non-quota
   agent.activeTurn = false;
   agent.lastFailure = null;
   agent.turns.push({ id: "t3", at: new Date(now).toISOString(), text: "All set." });
-  await briefOverseer(engine);
-  assert.equal(readOverseer(dir).quota, null);
+  await briefSupervisor(engine);
+  assert.equal(readSession(dir).quota, null);
 });
 
-test("supervisor: hard off does not wake the overseer or poll GitHub", async (t) => {
+test("supervisor: hard off does not wake the supervisor or poll GitHub", async (t) => {
   const { dir, mem, engine, store } = setup(t);
   ask(dir, "run:r1:lost");
   store.addRuntime({ kind: "pause", hard: true, drain: false, by: "alice", reason: "stop now" });
@@ -559,11 +559,11 @@ test("supervisor: hard off does not wake the overseer or poll GitHub", async (t)
   const r = await tick(engine);
   assert.equal(r.hardOff, true);
   assert.equal(refreshed, 0, "hard off must not poll GitHub");
-  assert.equal(overseers(mem).length, 0, "hard off must not create or wake the overseer");
-  assert.deepEqual(await briefOverseer(engine), { off: true, hardOff: true });
+  assert.equal(supervisors(mem).length, 0, "hard off must not create or wake the supervisor");
+  assert.deepEqual(await briefSupervisor(engine), { off: true, hardOff: true });
 });
 
-test("agy pools: overseer picks pool model, handoff allows cross-pool target, and panel stays open when one pool is healthy", (t) => {
+test("agy pools: supervisor picks pool model, handoff allows cross-pool target, and panel stays open when one pool is healthy", (t) => {
   const { dir, engine, store } = setup(t);
   const agyConfig = {
     ...engine.config,
@@ -575,7 +575,7 @@ test("agy pools: overseer picks pool model, handoff allows cross-pool target, an
     quota: { enabled: true, pausePercent: 90, startWorkPercent: 75 },
   };
   // Supervisor on agy:claude-gpt must pick a claude-gpt pool model, never empty (which Paseo defaults to gemini-4-neon).
-  const choice = overseerChoice(agyConfig);
+  const choice = supervisorChoice(agyConfig);
   assert.equal(choice.provider, "agy:claude-gpt");
   assert.match(choice.paseo.model, /^claude-/);
   assert.match(pinnedChoice({ ...agyConfig, dispatch: { ...agyConfig.dispatch, roles: { planner: ["agy:gemini", "agy:claude-gpt"] } } }, "agy:claude-gpt").paseo.model, /^claude-/);
@@ -590,15 +590,15 @@ test("agy pools: overseer picks pool model, handoff allows cross-pool target, an
   assert.equal(agyPanel.pause, null);
 });
 
-test("supervisor: when pinned provider is paused and no live agent exists, briefOverseer falls back to an available candidate", async (t) => {
+test("supervisor: when pinned provider is paused and no live agent exists, briefSupervisor falls back to an available candidate", async (t) => {
   const { dir, mem, engine, store } = setup(t);
   engine.config.dispatch = { ...engine.config.dispatch, provider: "claude", providers: ["claude", "codex"], roles: { planner: ["claude", "codex"] } };
   // Previous supervisor ran on claude, which is now paused; codex is available.
-  const first = await briefOverseer((ask(dir, "run:r1:lost"), engine));
+  const first = await briefSupervisor((ask(dir, "run:r1:lost"), engine));
   const old = mem.agents.get(first.agentId);
   old.status = "closed";
   store.addRuntime({ kind: "pause", provider: "claude", reason: "weekly quota", by: "alice" });
-  const fallback = await briefOverseer(engine);
+  const fallback = await briefSupervisor(engine);
   assert.equal(fallback.created, true);
   assert.equal(fallback.handoff.fromProvider, "claude");
   assert.equal(fallback.handoff.toProvider, "codex");

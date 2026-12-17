@@ -137,7 +137,7 @@ export type AgentStatus = "running" | "idle" | "attention";
 // open: "self" opens its own conversation, "supervisor" the supervisor's, null nothing.
 export type CardAgent = {
   id: string; name: string; role: AgentRole; provider: AgentProvider; model: string | null; status: AgentStatus; since: string | null;
-  open: "self" | "overseer" | null;
+  open: "self" | "supervisor" | null;
 };
 
 // Needs input: Paseo asks for a permission or reports an error (also an errored agent whose attention was cleared).
@@ -157,7 +157,7 @@ const rank = (a: { status: AgentStatus; role: AgentRole }) => statusRank(a) * 10
 export function cardAgents(p: {
   repo: string; number: number; numbers?: number[];
   ledger: { id: string; role: string; status: "running" | "idle"; since: string | null; provider: string | null }[];
-  snapshots: Map<string, PaseoAgentInfo>; overseer: string | null;
+  snapshots: Map<string, PaseoAgentInfo>; supervisor: string | null;
 }): CardAgent[] {
   const byId = new Map<string, Omit<CardAgent, "name">>();
   for (const a of p.ledger) {
@@ -165,7 +165,7 @@ export function cardAgents(p: {
     const s = p.snapshots.get(a.id);
     const entry: Omit<CardAgent, "name"> = s
       ? { id: a.id, role: a.role, provider: providerOf(s.provider), model: s.model, status: statusOfSnapshot(s), since: a.since, open: "self" }
-      : { id: a.id, role: a.role, provider: providerOf(a.provider), model: null, status: a.status, since: a.since, open: p.overseer && p.snapshots.has(p.overseer) ? "overseer" : null };
+      : { id: a.id, role: a.role, provider: providerOf(a.provider), model: null, status: a.status, since: a.since, open: p.supervisor && p.snapshots.has(p.supervisor) ? "supervisor" : null };
     const old = byId.get(a.id);
     if (!old || newer(entry, old)) byId.set(a.id, entry);
   }
@@ -201,7 +201,7 @@ export const agentWho = (a: Pick<CardAgent, "name" | "provider" | "role">, ref: 
 export function agentLabel(a: CardAgent, ref: string, pressable: boolean): string {
   const state = a.status === "idle" ? "" : `, ${STATE_WORD[a.status]}`;
   // An agent without a conversation opens the supervisor's, and the label says so.
-  if (pressable) return a.open === "overseer" ? `Open the supervisor's conversation for ${agentWho(a, ref)}${state}` : `Open ${agentWho(a, ref)}${state}`;
+  if (pressable) return a.open === "supervisor" ? `Open the supervisor's conversation for ${agentWho(a, ref)}${state}` : `Open ${agentWho(a, ref)}${state}`;
   return `${agentWho(a, ref)}${state}${a.open ? "" : ", no Paseo conversation"}`;
 }
 export const rowLabel = (list: CardAgent[], ref: string) =>
@@ -212,7 +212,7 @@ export const rowLabel = (list: CardAgent[], ref: string) =>
 export type ProfileAction = { kind: "open"; label: string; note: string | null } | { kind: "none"; note: string };
 export function profileAction(a: Pick<CardAgent, "open">, pressable: boolean): ProfileAction {
   if (a.open && pressable) {
-    return a.open === "overseer"
+    return a.open === "supervisor"
       ? { kind: "open", label: "Open supervisor conversation", note: "This agent's own conversation is gone, so the button opens the supervisor's, which answers the engine's decisions." }
       : { kind: "open", label: "Open conversation", note: null };
   }

@@ -56,14 +56,14 @@ export async function listIssues() {
   // Each repository's own states, so the board folds columns and checks moves per issue.
   const repoStates = Object.fromEntries(workflows.flatMap((w) => (w.status === "fulfilled" ? [[w.value.repo, w.value.workflow.stateLabels]] : [])));
   // Agent avatars (docs/design.md 2.6): current and archived supervisor ledgers on this host, for every open issue.
-  const overseers: { repo: string; agentId: string }[] = [];
+  const supervisors: { repo: string; agentId: string }[] = [];
   for (const repo of repos) {
     if (!merged.items.some((i) => i.repo === repo)) continue;
     const r = repoAgents(repo);
-    if (r.overseer) overseers.push({ repo, agentId: r.overseer });
+    if (r.supervisor) supervisors.push({ repo, agentId: r.supervisor });
     for (const i of merged.items) if (i.repo === repo) i.agents = agentsOf(r, i.number);
   }
-  return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], states, repoStates, blocked, blockedLabels, overseers };
+  return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], states, repoStates, blocked, blockedLabels, supervisors };
 }
 
 // live: read from GitHub, never from the engine's cached snapshot (the notifier must see the change that just happened).
@@ -173,14 +173,14 @@ export async function listPrs() {
     return repoPrs(repo, w.value.workflow, me);
   })));
   // Agent avatars (docs/design.md 2.6): current and archived supervisor ledgers on this host, for every open PR.
-  const overseers: { repo: string; agentId: string }[] = [];
+  const supervisors: { repo: string; agentId: string }[] = [];
   for (const repo of repos) {
     if (!merged.items.some((p) => p.repo === repo)) continue;
     const r = repoAgents(repo);
-    if (r.overseer) overseers.push({ repo, agentId: r.overseer });
+    if (r.supervisor) supervisors.push({ repo, agentId: r.supervisor });
     for (const p of merged.items) if (p.repo === repo) p.agents = agentsOf(r, [p.number, ...p.issues]);
   }
-  return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], overseers };
+  return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], supervisors };
 }
 
 async function repoPrs(repo: string, config: Workflow, me: string, live = false): Promise<Pr[]> {

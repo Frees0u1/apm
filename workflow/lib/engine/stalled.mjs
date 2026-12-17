@@ -18,7 +18,8 @@ import { roleProviders } from "../providers.mjs";
 import { COMPLETED, verifiedFor } from "../verdict.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { blockedStep } from "./blocked.mjs";
-import { allDecisions, dismissDecisions, markApplied, overseerModeOf, reopenDecision, requestDecision } from "./decisions.mjs";
+import { allDecisions, dismissDecisions, markApplied, reopenDecision, requestDecision } from "./decisions.mjs";
+import { supervisorModeOf } from "../supervisor-mode.mjs";
 import { requestDrop } from "./drop.mjs";
 import { approveReplacement, freshSession, moveImplementer, postEvent, readBinding, unstallBinding } from "./implementers.mjs";
 import { prLink } from "./link.mjs";
@@ -277,8 +278,8 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
   const dir = engine.dir;
   const { state } = engine;
   // An agent's answer recorded before the supervisor was switched to recommend or off is void: the maintainer decides.
-  if (d.answer.fromAgent === true && overseerModeOf(engine.config, engine.dir) !== "on") {
-    reopenDecision(stateOf(dir), d.id, `the supervisor is not in autopilot (${overseerModeOf(engine.config, engine.dir)})`, now);
+  if (d.answer.fromAgent === true && supervisorModeOf(engine.config, engine.dir) !== "autopilot") {
+    reopenDecision(stateOf(dir), d.id, `the supervisor is not in autopilot (${supervisorModeOf(engine.config, engine.dir)})`, now);
     return [];
   }
   const opt = d.answer.option.toLowerCase();
