@@ -226,6 +226,10 @@ const apmEvents = {
     pauses: [], overrides: [], openDecisions: 0, counts: { runs: 1, waits: inboxItems(inbox).length },
   }),
   "apm.inbox": inbox,
+  // The sidebar's states: loading sends nothing, quiet has only zeros, error has a failed engine.
+  "apm.sidebar": scenario === "loading" ? undefined : scenario === "quiet"
+    ? { repos: 1, engine: { running: 1, stopped: 0, error: 0 }, supervisor: { idle: 1, copilot: 0, autopilot: 0, offline: 0 }, decisions: 0, toApprove: 0, running: 0, todayOpened: 0, todayMerged: 0, errors: [] }
+    : { repos: 2, engine: scenario === "error" ? { running: 1, stopped: 0, error: 1 } : { running: 2, stopped: 0, error: 0 }, supervisor: scenario === "error" ? { idle: 0, copilot: 0, autopilot: 1, offline: 1 } : { idle: 0, copilot: 0, autopilot: 2, offline: 0 }, decisions: 2, toApprove: 3, running: 4, todayOpened: 12, todayMerged: 23, errors: [] },
   "apm.runs": runsFeedSchema.parse({
     repo: REPO, error: null, runsMore: 12, runsCursor: "r3",
     queued: [

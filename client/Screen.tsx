@@ -183,12 +183,12 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     const t = setTimeout(() => setHighlight(null), 2000);
     return () => clearTimeout(t);
   }, [highlight]);
-  // Screen params from a notification or the command center: issue (+repo), preview, requests, compose.
+  // Screen params from a notification, the command center or the sidebar: issue (+repo), preview, requests, compose, view. An effect: showIssue also invalidates a query.
   const paramKey = JSON.stringify(params ?? {});
-  // A navigation command from outside: showIssue also invalidates a query, which must not run during render, so this stays an effect.
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- applies a one-shot navigation command (params) that arrives from outside; it cannot be derived from state
     if (params?.issue && params.repo) showIssue(params.repo, Number(params.issue));
+    else ({ needs: needsValue.open, reviews: () => openReview(null), apm: () => openApm(apmRepo), stats: () => { setView("stats"); closeSettings(); } } as Record<string, () => void>)[params?.view ?? ""]?.();
     if (params?.preview) setCompose((x) => ({ ...x, preview: { id: params.preview!, nonce: (x.preview?.nonce ?? 0) + 1 } }));
     else if (params?.requests) setCompose((x) => ({ ...x, list: x.list + 1 }));
     if (params?.compose) setCompose((x) => ({ ...x, open: x.open + 1 }));

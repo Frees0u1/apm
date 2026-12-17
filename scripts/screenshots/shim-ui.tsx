@@ -59,7 +59,12 @@ const box = ({ children }: { children?: ReactNode; title?: string }) => <View st
 export const SettingsGroup = box, SettingsSection = box, SettingsCard = box, SettingsRow = box;
 export const SettingsSwitch = box, SettingsInput = box, SettingsAction = box;
 export const SettingsSelect = (p: { children?: ReactNode }) => <View>{p.children}</View>;
-export const SidebarRow = ({ onPress }: { onPress?: () => void }) => <Pressable onPress={onPress}><View /></Pressable>;
+// The host's sidebar row: icon, label and a trailing slot.
+export const SidebarRow = ({ onPress, icon, label = "APM", trailing }: { onPress?: () => void; icon?: IconIn["icon"]; label?: string; trailing?: ReactNode }) => (
+  <Pressable onPress={onPress} style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 32, paddingHorizontal: 16 }}>
+    <Icon icon={icon} size={16} /><Text style={{ flex: 1, fontSize: 14, color: "#71717a" }}>{label}</Text>{trailing}
+  </Pressable>
+);
 export const SidebarSeparator = () => <View />;
 export const WorkspaceRowBadge = () => <View />;
 export const DocumentFrame = box;

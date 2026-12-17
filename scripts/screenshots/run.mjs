@@ -1,4 +1,4 @@
-// npm run screenshots [-- --out <dir> --views tasks,reviews,agents --states live,replay --themes light,dark --sizes wide,phone --ref origin/main]
+// npm run screenshots [-- --out <dir> --views tasks,reviews,agents,sidebar --states live,replay --themes light,dark --sizes wide,phone --ref origin/main]
 // Renders client/ (the real ApmScreen on react-native-web, fixture data, no Paseo) in the installed Chrome and writes one
 // PNG per view, size and theme to <dir> (default .apm/tmp/shots), named <view>-<size>-<theme>.png. With --ref <git ref> the
 // client and shared code come from that commit (for the Before images) and this checkout's script and fixtures render it.
@@ -28,7 +28,7 @@ const scenarios = list(args.scenarios, "");
 // named agents-<state>-<size>.png (the line has one theme of its own). It is a page of its own, not a tab of the board.
 const AGENT_STATES = ["live", "engine", "replay", "crowded", "many", "empty", "loading", "error"];
 const agentStates = views.includes("agents") ? list(args.states, AGENT_STATES.join(",")) : [];
-const boardViews = views.filter((v) => v !== "agents");
+const boardViews = views.filter((v) => v !== "agents" && v !== "sidebar");
 if (agentStates.length && args.ref) { console.error("--views agents renders this checkout only; leave out --ref."); process.exit(1); }
 const LABEL = { tasks: "Tasks", reviews: "Reviews", apm: "APM", stats: "Stats" };
 // settings opens the gear (the Board pane); settings-apm then picks the APM pane.
@@ -123,6 +123,17 @@ try {
       await page.screenshot({ path: file });
       console.log(file);
     }
+    await page.close();
+  }
+  // The rich sidebar entry on its own, at the host's default, narrowest and phone widths.
+  for (const scenario of views.includes("sidebar") ? (scenarios.length ? scenarios : [""]) : []) for (const size of wanted) for (const theme of themes) for (const width of size === "phone" ? [390] : [320, 200]) {
+    const page = await browser.newPage({ viewport: { width, height: 260 }, deviceScaleFactor: 2 });
+    page.on("pageerror", (e) => failures.push(e.stack || String(e)));
+    await page.goto(`file://${path.join(tmp, "index.html")}?view=sidebar&width=${width}&theme=${theme}${size === "phone" ? "&compact=1" : ""}${scenario ? `&scenario=${scenario}` : ""}`);
+    await page.waitForTimeout(500);
+    const file = path.join(out, `${[scenario, "sidebar"].filter(Boolean).join("-")}-${size}${width === 200 ? "-narrow" : ""}-${theme}.png`);
+    await page.screenshot({ path: file });
+    console.log(file);
     await page.close();
   }
   // One theme: the line draws its own, so --themes does not apply.

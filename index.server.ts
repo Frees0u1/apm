@@ -21,7 +21,7 @@ import { ignore } from "./shared/ignore.mjs";
 import { remoteRepo } from "./server/logic";
 import { createStats, primaryOf, readRepoRegistry, runBundled } from "./server/stats";
 import { createEngineHost, LIVE_SNAPSHOT_MAX_AGE_SEC, readOnDiskVersion, runCli, runEngineBroker, runEngineTick } from "./server/engine-host";
-import { createApm, type Part } from "./server/apm";
+import { createApm, sidebarHandler, type Part } from "./server/apm";
 import { connectBoard } from "./server/paseo-connection";
 import { createWebhook, newWebhookSecret } from "./server/webhook";
 import { createNotices } from "./server/notices";
@@ -191,10 +191,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(inbox, watchPart("inbox"));
   server.handle(runsFeed, watchPart("runs"));
   server.handle(runtimeFeed, watchPart("runtime"));
-  server.handle(sidebarSummary, async ({ dayStart }, { push, signal }) => {
-    const { repos } = await readSettings();
-    void apm.watchSidebar(repos, dayStart, (e) => push(e as never), signal).catch((e) => console.warn(`apm sidebar: ${(e as Error).message}`));
-  });
+  server.handle(sidebarSummary, sidebarHandler(async () => (await readSettings()).repos, apm.watchSidebar));
   server.handle(configGet, ({ repo }) => apm.config(repo));
   server.handle(configExplain, ({ repo, key }) => apm.explain(repo, key));
   server.handle(runGet, ({ repo, run }) => apm.run(repo, run));
