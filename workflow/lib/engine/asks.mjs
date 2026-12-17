@@ -27,6 +27,8 @@ import { postEvent, readBinding, setWait } from "./implementers.mjs";
 import { subscriptionText } from "./subscription.mjs";
 import { readRun, updateRun } from "./runs.mjs";
 import { OUTSIDE_ROLE } from "./outside-blocked.mjs";
+import { applyStageAnswer, isStageCard } from "./stage-accept.mjs";
+export { stageAcceptStep } from "./stage-accept.mjs";
 
 
 const REPLY = "reply";
@@ -125,7 +127,7 @@ export function dismissAsks(engine, snap, now = engine.now()) {
     const pr = snap.prs.find((p) => p.number === d.ref?.pr);
     return !pr || Boolean(d.context?.head && pr.headRefOid && pr.headRefOid !== d.context.head);
   }, "the PR closed or its head moved", now);
-  const spoke = dismissDecisions(engineState(engine), (d) => isAsk(d) && !onPr(d) && replied(d), "the maintainer replied on GitHub", now);
+  const spoke = dismissDecisions(engineState(engine), (d) => isAsk(d) && !onPr(d) && !isStageCard(d) && replied(d), "the maintainer replied on GitHub", now);
   return [...closed, ...prGone, ...spoke];
 }
 
@@ -199,6 +201,10 @@ export async function askStep(engine, snap) {
     const where = onPr ? pr : issue;
     try {
       const gh = await mergerOf(engine);
+      if (ctx.stage) {
+        await applyStageAnswer(engine, snap, gh, d, o, now);
+        continue;
+      }
       if (!done.has("comment")) {
         // A comment posted before a crash is found again, never posted twice.
         const posted = gh.issueItems(where).some((c) => (c.body || "").includes(`Maintainer decision ${d.id} `) && /^\s*<!--\s*apm:decision\s*-->/.test(c.body || ""));

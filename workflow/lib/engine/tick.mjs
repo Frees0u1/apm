@@ -56,7 +56,7 @@ import { briefSupervisor, brokerSupervisor, findSupervisor } from "./supervisor-
 import { updateWatch } from "./watch.mjs";
 import { INCOMPATIBLE_STATE_VERSION, STATE_VERSION, upgradeState } from "./upgrade.mjs";
 import { dropStep } from "./drop.mjs";
-import { askStep, authorizedMaintainer, settleAsks } from "./asks.mjs";
+import { askStep, authorizedMaintainer, settleAsks, stageAcceptStep } from "./asks.mjs";
 import { quotaWaitStep } from "./quota-waits.mjs";
 import { workStep } from "./work.mjs";
 import { reconcileQuotaBlockedIssues } from "../ops.mjs";
@@ -1135,9 +1135,9 @@ async function tickOnce(engine) {
   result.dropped = filled.dropped ?? [];
   // 4b. Backlog promotion: promote eligible Backlog issues when PendingPick leaves free implementer capacity and quota.
   result.promoted = rateLimited ? [] : await step("backlog", () => promoteBacklog(engine, snap, filled), []);
-  // Every stall gets its decision (stalled.mjs), and a Blocked issue nobody recorded gets its card (blocked.mjs); a lifted stall's decision is dismissed.
+  // Every stall gets its decision (stalled.mjs), and a Blocked issue nobody recorded gets its card (blocked.mjs); a merged stage whose issue still waits gets its card (stage-accept.mjs); a lifted stall's decision is dismissed.
   if (!rateLimited) await step("reconcile-closed-stalls", () => reconcileClosedSyncMainStalls(engine), null);
-  result.stallDecisions = await step("stall-decisions", () => openStallDecisions(engine, snap), []);
+  result.stallDecisions = await step("stall-decisions", async () => [...openStallDecisions(engine, snap), ...(await stageAcceptStep(engine, snap, { rateLimited }))], []);
   result.ruleGapDecisions = await step("rule-gap-decisions", () => openRuleGapDecisions(engine), []);
   // 5. Signals: run outcomes, admitted work without a launcher (a free slot exists), dispatch pause notice, GitHub signals.
   const pauseSignals = pauseSignalsFor(activeDispatchPause(engine.store), listRuns(engineState(engine)).filter((r) => ACTIVE_STATES.includes(r.state)).length);
