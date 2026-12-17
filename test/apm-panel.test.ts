@@ -6,7 +6,7 @@ import { createApm, inboxCount, partOf, sidebarOf, type ApmDeps } from "../serve
 import { localDayStart, sidebarRows } from "../client/sidebarRows.ts";
 import { configExplain, profileDiff, queuedJobsFor, startWork, workClose, workPause, workResume } from "../shared/contracts.ts";
 import {
-  canCancel, capacityOverride, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeWhat, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
+  canCancel, capacityOverride, eventText, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeWhat, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
   decisionSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, mergeMeta, mergePanelRows, mergeQueueSchema, mergeStepText, mergeTitle, queueOrder, queueRowLine, queueSummary, queueSummaryText, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
@@ -800,4 +800,17 @@ test("panel from an older engine: only overseer and overseerMode still read as t
   const decision = { ...panel().decisions[0], notifySupervisor: undefined, notifyOverseer: false };
   const quiet = partOf("acme/widgets", "status", { checkout: "/src/widgets", panel: { ...old, decisions: [decision] } as never, error: null }, null, NOW) as EngineStatus;
   assert.equal(quiet.openDecisions, 0, "a stored notifyOverseer: false is not counted");
+});
+
+test("eventText: run.created shows the provider, the model and why; an event without why shows no empty text (#838 AC-7)", () => {
+  assert.equal(eventText({ kind: "run.created", provider: "codex", model: "gpt-x", why: "balancer: codex: 90% headroom, load 0" }), "created on codex (gpt-x) · balancer: codex: 90% headroom, load 0");
+  assert.equal(eventText({ kind: "run.created", provider: "claude", model: null }), "created on claude");
+  assert.equal(eventText({ kind: "run.created" }), "created");
+});
+
+test("the supervisor schema accepts the provider and its reason, and an older panel without them (#838 AC-8)", () => {
+  const sup = { id: null, host: null, since: null, seen: null, agentId: "a1", online: true };
+  const parse = (extra: object) => panelSchema.shape.supervisor.unwrap().unwrap().safeParse({ ...sup, ...extra });
+  assert.equal(parse({ provider: "codex", providerReason: "balancer: codex: 90% headroom, load 0" }).success, true);
+  assert.equal(parse({}).success, true);
 });

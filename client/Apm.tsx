@@ -27,7 +27,7 @@ import { cachedTone, stateFamily } from "./tint";
 import { useNow } from "./useNow";
 import { RunsMore } from "./RunsMore";
 import { useRunsPaging } from "./useRunsPaging";
-import { radius, space, type } from "./tokens";
+import { optical, radius, space, type } from "./tokens";
 
 const gh = (repo: string, n: number, pr: boolean) => `https://github.com/${repo}/${pr ? "pull" : "issues"}/${n}`;
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
@@ -103,7 +103,7 @@ export function EngineChip({ repo, onOpen, onOpenNeeds, dotOnly }: { repo: strin
     if (state.status === "error") {
       return (
         <Press accessibilityRole="button" accessibilityLabel={`APM status of ${repo} unavailable. Open the APM panel`} onPress={onOpen} hitSlop={touch ? 8 : 2}
-          style={{ height, paddingHorizontal: 10, borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6 }}>
+          style={{ height, paddingHorizontal: compact ? space[2] + optical : space[3], borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: compact ? space[1] + optical : space[2] }}>
           <Icon name="AlertCircle" size={14} color={c.foregroundMuted} />
           {dotOnly ? null : <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted }}>Status unavailable</Text>}
         </Press>
@@ -122,21 +122,21 @@ export function EngineChip({ repo, onOpen, onOpenNeeds, dotOnly }: { repo: strin
     <Press accessibilityRole="button" onPress={needs ? onOpenNeeds : onOpen} hitSlop={touch ? 8 : 2}
       accessibilityLabel={`APM engine of ${repo}: ${word}${profile ? `, profile ${profile}` : ""}, ${plural(data.counts.runs, "run")}, ${waits} waiting on you. ${needs ? "Open what waits on you in Reviews" : "Open the APM panel"}`}
       style={(st) => ({
-        height, paddingHorizontal: 10, borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6,
+        height, paddingHorizontal: compact ? space[2] + optical : space[3], borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: compact ? space[1] + optical : space[2],
         backgroundColor: st.hovered || st.pressed ? c.surface2 : c.surface0,
       })}>
-      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c[s.color] }} />
+      <View style={{ width: 8, height: 8, borderRadius: radius.control - optical, backgroundColor: c[s.color] }} />
       {dotOnly ? null : (
         <>
           <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c[s.color] }}>{word}</Text>
           {profile ? <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>· {profile}</Text> : null}
           <View style={{ width: 1, height: 14, backgroundColor: c.border }} />
           <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{data.counts.runs}</Text>
-          <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, marginLeft: -2 }}>{data.counts.runs === 1 ? "run" : "runs"}</Text>
+          <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, marginLeft: -optical }}>{data.counts.runs === 1 ? "run" : "runs"}</Text>
           {waits ? (
             <>
               <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.statusDanger, fontVariant: TABULAR }}>· {waits}</Text>
-              <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.statusDanger, marginLeft: -2 }}>wait</Text>
+              <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.statusDanger, marginLeft: -optical }}>wait</Text>
             </>
           ) : null}
         </>
@@ -194,16 +194,16 @@ export function ApmView(p: { repos: string[]; repo: string; onRepo(r: string): v
   return (
     <View style={{ flex: 1 }}>
       {p.repos.length > 1 ? (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: compact ? 12 : 24, paddingTop: compact ? 12 : 16, paddingBottom: compact ? 4 : 8, width: "100%", maxWidth: 1120 + 48, alignSelf: "center" }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[3], paddingHorizontal: compact ? space[3] : space[6], paddingTop: compact ? space[3] : space[4], paddingBottom: compact ? space[1] : space[2], width: "100%", maxWidth: 1120 + 48, alignSelf: "center" }}>
           <Press accessibilityRole="button" accessibilityLabel={`Repository: ${repo}. Change`} onPress={() => setPicking(true)}
-            style={{ minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: "600", color: c.foreground }}>{repo}</Text>
+            style={{ minHeight: compact ? 44 : 32, paddingHorizontal: space[2] + optical, borderRadius: radius.control, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>
+            <Text numberOfLines={1} style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.foreground }}>{repo}</Text>
             <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
           </Press>
         </View>
       ) : null}
       <StatusTab key={repo} repo={repo} toast={toast} openAgent={p.openAgent} onSettings={() => p.onSettings(repo)} openRun={p.openRun} onConsumeOpenRun={p.onConsumeOpenRun} />
-      <Sheet title="Repository" open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: 8 }}>
+      <Sheet title="Repository" open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: space[2] }}>
         {p.repos.map((r) => <PickRow key={r} label={r} current={r === repo} onPress={() => { setPicking(false); p.onRepo(r); }} />)}
       </Sheet>
     </View>
@@ -291,7 +291,7 @@ export function Row({ children, first, highlight, onPress, label, role = "button
   const line = icon || title !== undefined || right ? (
     <View style={{ flexDirection: compact && right ? "column" : "row", alignItems: compact && right ? "stretch" : "center", gap: space[2] }}>
       <View style={{ flex: compact && right ? undefined : 1, flexDirection: "row", gap: space[3], minWidth: 0 }}>
-        {icon ? <View style={{ paddingTop: 2 }}>{vendor ? <VendorMark vendor={vendor} size={16} /> : <Icon name={icon} size={16} color={iconColor ?? c.foregroundMuted} />}</View> : null}
+        {icon ? <View style={{ paddingTop: optical }}>{vendor ? <VendorMark vendor={vendor} size={16} /> : <Icon name={icon} size={16} color={iconColor ?? c.foregroundMuted} />}</View> : null}
         <View style={{ flex: 1, gap: space[1], minWidth: 0 }}>
           <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
             {typeof title === "string"
@@ -415,67 +415,70 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
             <SupervisorModeSwitch mode={curMode} disabled={!!busy} onSelect={(m) => void p.a.act(`supervisor:${m}`, () => setSupMode({ repo: p.repo, mode: m }))} />
           </Row>
         ) : null}
+        {p.data.panel?.supervisor?.providerReason ? (
+          <Row icon="Shuffle" title="Supervisor provider" meta={`${p.data.panel.supervisor.provider ?? ""} · ${p.data.panel.supervisor.providerReason}`} />
+        ) : null}
         {actions.length ? <Row><View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>{actions}</View></Row> : null}
       </Group>
-      <Sheet title={menu === "stop" ? "Stop now (hard off)" : menu === "drain" ? "Drain (graceful off)" : menu === "no-new" ? "Finish in-flight (no new work)" : menu === "resume" ? "Resume engine" : "Engine control"} open={menu !== "closed"} onOpenChange={(o) => { if (!o) closeControl(); }} contentContainerStyle={{ gap: 12 }}>
+      <Sheet title={menu === "stop" ? "Stop now (hard off)" : menu === "drain" ? "Drain (graceful off)" : menu === "no-new" ? "Finish in-flight (no new work)" : menu === "resume" ? "Resume engine" : "Engine control"} open={menu !== "closed"} onOpenChange={(o) => { if (!o) closeControl(); }} contentContainerStyle={{ gap: space[3] }}>
         {menu === "menu" ? (
-          <View style={{ gap: 8 }}>
+          <View style={{ gap: space[2] }}>
             {!isOffOrDraining ? (
               <PickRow label="Finish in-flight (no new work)" current={false} onPress={() => setMenu("no-new")}
-                detail={<Text style={{ fontSize: 12, color: c.foregroundMuted }}>in-flight PRs finish</Text>} />
+                detail={<Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>in-flight PRs finish</Text>} />
             ) : null}
             {!isOffOrDraining || allPause?.noNew ? (
               <PickRow label="Drain (graceful off)" current={false} onPress={() => setMenu("drain")}
-                detail={<Text style={{ fontSize: 12, color: c.foregroundMuted }}>live runs finish</Text>} />
+                detail={<Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>live runs finish</Text>} />
             ) : null}
             {!allPause?.hard && !(isOffOrDraining && !allPause?.noNew && liveCount === 0) ? (
               <PickRow label="Stop now (hard off)" current={false} onPress={() => setMenu("stop")}
-                detail={<Text style={{ fontSize: 12, color: c.statusDanger }}>{liveCount ? `stops ${plural(liveCount, "run")}` : "stops engine"}</Text>} />
+                detail={<Text style={{ fontSize: type.meta.fontSize, color: c.statusDanger }}>{liveCount ? `stops ${plural(liveCount, "run")}` : "stops engine"}</Text>} />
             ) : null}
             {isOffOrDraining ? (
               <PickRow label="Resume" current={false}
                 onPress={() => (stoppedRuns.length ? setMenu("resume") : runResume(false))}
-                detail={stoppedRuns.length ? <Text style={{ fontSize: 12, color: c.foregroundMuted }}>{plural(stoppedRuns.length, "stopped run")}</Text> : undefined} />
+                detail={stoppedRuns.length ? <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{plural(stoppedRuns.length, "stopped run")}</Text> : undefined} />
             ) : null}
           </View>
         ) : null}
         {menu === "no-new" ? (
-          <View style={{ gap: 12 }}>
-            <Text style={{ fontSize: 13, color: c.foreground }}>
+          <View style={{ gap: space[3] }}>
+            <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>
               No new issues will be picked from PendingPick or Backlog. In-flight issues and open PRs continue through revise, verify and land.
             </Text>
             <TextInput defaultValue={reason} onChangeText={setReason} placeholder="Reason (optional, e.g. winding down for release)" accessibilityLabel="Finish in-flight reason" />
             <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: autoResumeOnQuota }} onPress={() => setAutoResumeOnQuota((v) => !v)}
-              style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
               <Icon name={autoResumeOnQuota ? "SquareCheck" : "Square"} size={16} color={autoResumeOnQuota ? c.accent : c.foregroundMuted} />
-              <Text style={{ fontSize: 13, color: c.foreground }}>Resume automatically when quota recovers</Text>
+              <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>Resume automatically when quota recovers</Text>
             </Pressable>
-            <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>
+            <View style={{ flexDirection: "row", gap: space[2], justifyContent: "flex-end" }}>
               <Btn kind="quiet" label="Back" a11y="Back to menu" onPress={() => setMenu("menu")} />
               <Btn kind="primary" label="Finish in-flight" a11y="Stop taking new work and finish in-flight" disabled={!!busy} onPress={runNoNew} />
             </View>
           </View>
         ) : null}
         {menu === "drain" ? (
-          <View style={{ gap: 12 }}>
-            <Text style={{ fontSize: 13, color: c.foreground }}>
+          <View style={{ gap: space[3] }}>
+            <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>
               No new agents will start. {liveCount ? `${plural(liveCount, "live run")} will finish and report, and nothing their reports route to will start.` : "No live runs are active; the engine will go off immediately."}
             </Text>
             <TextInput defaultValue={reason} onChangeText={setReason} placeholder="Reason (optional, e.g. before release)" accessibilityLabel="Drain reason" />
             <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: autoResumeOnQuota }} onPress={() => setAutoResumeOnQuota((v) => !v)}
-              style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
               <Icon name={autoResumeOnQuota ? "SquareCheck" : "Square"} size={16} color={autoResumeOnQuota ? c.accent : c.foregroundMuted} />
-              <Text style={{ fontSize: 13, color: c.foreground }}>Resume automatically when quota recovers</Text>
+              <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>Resume automatically when quota recovers</Text>
             </Pressable>
-            <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>
+            <View style={{ flexDirection: "row", gap: space[2], justifyContent: "flex-end" }}>
               <Btn kind="quiet" label="Back" a11y="Back to menu" onPress={() => setMenu("menu")} />
               <Btn kind="primary" label="Drain" a11y="Drain repository engine" disabled={!!busy} onPress={runDrain} />
             </View>
           </View>
         ) : null}
         {menu === "stop" ? (
-          <View style={{ gap: 12 }}>
-            <Text style={{ fontSize: 13, color: c.foreground }}>
+          <View style={{ gap: space[3] }}>
+            <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>
               {runsLoading && liveCount > 0
                 ? `Loading ${plural(liveCount, "live agent")}… Stop now is enabled once the list loads.`
                 : liveCount
@@ -486,7 +489,7 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
               <Group>
                 {liveRuns.map((r, i) => (
                   <Row key={r.run} first={i === 0}>
-                    <Text style={{ fontSize: 13, fontWeight: "600", color: c.foreground }}>
+                    <Text style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.foreground }}>
                       {runLabel(r.ref, r.role)}
                     </Text>
                     <Meta text={[r.run, r.provider, r.state].filter(Boolean).join(" · ")} />
@@ -496,35 +499,35 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
             ) : null}
             <TextInput defaultValue={reason} onChangeText={setReason} placeholder="Reason (optional, e.g. release freeze)" accessibilityLabel="Stop now reason" />
             <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: autoResumeOnQuota }} onPress={() => setAutoResumeOnQuota((v) => !v)}
-              style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
               <Icon name={autoResumeOnQuota ? "SquareCheck" : "Square"} size={16} color={autoResumeOnQuota ? c.accent : c.foregroundMuted} />
-              <Text style={{ fontSize: 13, color: c.foreground }}>Resume automatically when quota recovers</Text>
+              <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>Resume automatically when quota recovers</Text>
             </Pressable>
-            <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>
+            <View style={{ flexDirection: "row", gap: space[2], justifyContent: "flex-end" }}>
               <Btn kind="quiet" label="Back" a11y="Back to menu" onPress={() => setMenu("menu")} />
               <Btn kind="accent" label="Stop now" a11y="Confirm stop now" disabled={!!busy || (runsLoading && liveCount > 0)} onPress={runStopNow} />
             </View>
           </View>
         ) : null}
         {menu === "resume" ? (
-          <View style={{ gap: 12 }}>
+          <View style={{ gap: space[3] }}>
             {!isOffOrDraining ? (
               <>
-                <Text style={{ fontSize: 13, color: c.foregroundMuted }}>The engine is already running.</Text>
-                <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>
+                <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>The engine is already running.</Text>
+                <View style={{ flexDirection: "row", gap: space[2], justifyContent: "flex-end" }}>
                   <Btn kind="secondary" label="Close" a11y="Close engine control" onPress={closeControl} />
                 </View>
               </>
             ) : !stoppedRuns.length ? (
               <>
-                <Text style={{ fontSize: 13, color: c.foregroundMuted }}>No stopped runs to restart.</Text>
-                <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>
+                <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No stopped runs to restart.</Text>
+                <View style={{ flexDirection: "row", gap: space[2], justifyContent: "flex-end" }}>
                   <Btn kind="primary" label="Resume" a11y="Resume engine" disabled={!!busy} onPress={() => runResume(false)} />
                 </View>
               </>
             ) : (
               <>
-                <Text style={{ fontSize: 13, color: c.foreground }}>
+                <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>
                   Checked runs will be queued again as continuations on their existing branches. Uncheck any run to drop it.
                 </Text>
                 <Group>
@@ -534,9 +537,9 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
                       <Row key={r.run} first={i === 0} role="checkbox" checked={keep}
                         label={`${runLabel({ issue: r.issue, pr: r.pr }, r.role)} (${keep ? "will continue" : "dropped"})`}
                         onPress={() => setDropped((cur) => ({ ...cur, [r.run]: !cur[r.run] }))}>
-                        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
                           <Icon name={keep ? "CheckSquare" : "Square"} size={16} color={keep ? c.foreground : c.foregroundMuted} />
-                          <Text style={{ fontSize: 13, fontWeight: "600", color: keep ? c.foreground : c.foregroundMuted }}>
+                          <Text style={{ fontSize: type.body.fontSize, fontWeight: "600", color: keep ? c.foreground : c.foregroundMuted }}>
                             {r.role}{r.phase ? ` (${r.phase})` : ""}{r.issue || r.pr ? ` · ${refText({ issue: r.issue, pr: r.pr }, r.role)}` : ""}
                           </Text>
                         </View>
@@ -545,7 +548,7 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
                     );
                   })}
                 </Group>
-                <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end", flexWrap: "wrap" }}>
+                <View style={{ flexDirection: "row", gap: space[2], justifyContent: "flex-end", flexWrap: "wrap" }}>
                   <Btn kind="quiet" label="Drop all & resume" a11y="Resume without restarting stopped runs" disabled={!!busy} onPress={() => runResume(true)} />
                   <Btn kind="primary" label={keptCount ? `Resume & restart ${keptCount}` : "Resume"} a11y="Resume engine" disabled={!!busy} onPress={() => runResume(false)} />
                 </View>
@@ -554,12 +557,12 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
           </View>
         ) : null}
       </Sheet>
-      <Sheet title="Set up APM here" open={setup} onOpenChange={setSetup} contentContainerStyle={{ gap: 12 }}>
-        <Text style={{ fontSize: 13, color: c.foreground }}>
+      <Sheet title="Set up APM here" open={setup} onOpenChange={setSetup} contentContainerStyle={{ gap: space[3] }}>
+        <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>
           {p.data.host?.checkout ? `The engine has not ticked in ${p.repo} yet. Run setup in its checkout:` : `This host has no checkout of ${p.repo}. Open one as a Paseo workspace, then run setup in it:`}
         </Text>
-        <View style={{ flexDirection: "row", alignItems: "center", backgroundColor: c.surface2, borderRadius: 6, paddingLeft: 8 }}>
-          <Text selectable style={{ flex: 1, fontFamily: MONO, fontSize: 12, color: c.foreground }}>apm-flow setup</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", backgroundColor: c.surface2, borderRadius: radius.control, paddingLeft: space[2] }}>
+          <Text selectable style={{ flex: 1, fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>apm-flow setup</Text>
           <IconButton icon="Copy" label="Copy command" onPress={() => void copyText("apm-flow setup")} />
         </View>
       </Sheet>
@@ -603,7 +606,7 @@ export function StatePill({ state, run }: { state: string; run?: RunRow | null }
   const { cur, prev } = shown;
   const from = prev ?? cur;
   return (
-    <Animated.View accessible accessibilityLabel={`State: ${look.word}`} style={{ alignSelf: "flex-start", height: 24, paddingHorizontal: space[2], borderRadius: radius.control - 4, borderWidth: 1, justifyContent: "center",
+    <Animated.View accessible accessibilityLabel={`State: ${look.word}`} style={{ alignSelf: "flex-start", height: 24, paddingHorizontal: space[2], borderRadius: radius.control - space[1], borderWidth: 1, justifyContent: "center",
       borderColor: t.interpolate({ inputRange: [0, 1], outputRange: [from.border, cur.border] }), backgroundColor: t.interpolate({ inputRange: [0, 1], outputRange: [from.bg, cur.bg] }) }}>
       <View>
         <Animated.View style={{ opacity: prev ? t : 1 }}><PillContent look={cur} /></Animated.View>
@@ -631,8 +634,8 @@ function RunAvatar({ r }: { r: RunRow }) {
   const color = pill.outline ? c[pill.outline] : pill.family === "blocked" ? c.statusDanger : pill.family === "working" ? c.statusSuccess : c.border;
   return (
     <View style={{ width: 28, height: 28, margin: space[1] }}>
-      {r.state === "running" ? <RunningRing size={28} radius={{ borderTopLeftRadius: 14, borderTopRightRadius: 14, borderBottomLeftRadius: 14, borderBottomRightRadius: 14 }} color={color} /> : null}
-      <View style={{ width: 28, height: 28, borderRadius: 14, borderWidth: 1.5, borderStyle: r.state === "lost" ? "dashed" : "solid", borderColor: color, alignItems: "center", justifyContent: "center", backgroundColor: c.surface0 }}>
+      {r.state === "running" ? <RunningRing size={28} radius={{ borderTopLeftRadius: radius.pill, borderTopRightRadius: radius.pill, borderBottomLeftRadius: radius.pill, borderBottomRightRadius: radius.pill }} color={color} /> : null}
+      <View style={{ width: 28, height: 28, borderRadius: radius.pill, borderWidth: 1.5, borderStyle: r.state === "lost" ? "dashed" : "solid", borderColor: color, alignItems: "center", justifyContent: "center", backgroundColor: c.surface0 }}>
         {vendor ? <VendorMark vendor={vendor} size={16} /> : <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground }}>{initials}</Text>}
       </View>
     </View>
@@ -674,7 +677,7 @@ function Runs({ data, me, onOpen, more }: { data: RunRow[] | null; me: string | 
       {!rows.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{filter === "attention" ? "No run needs attention." : filter === "active" ? "No run is active." : "No runs in the last 24 hours."}</Text> : (
         <Group>
           {compact ? null : (
-            <View style={{ flexDirection: "row", gap: space[3], paddingHorizontal: space[4], paddingVertical: space[2], paddingLeft: space[4] + 36 + space[3] }}>
+            <View style={{ flexDirection: "row", gap: space[3], paddingHorizontal: space[4], paddingVertical: space[2], paddingLeft: space[4] + space[7] + space[1] + space[3] }}>
               {head("Run", 3)}{head("Provider", 2)}{head("State", 2)}{head("Age", 1)}{head("Started by", 1.4)}
             </View>
           )}
@@ -888,7 +891,7 @@ function Meter({ fraction, label, color }: { fraction: number; label: string; co
   const { c, reduceMotion } = useUi();
   const scale = useMeter(fraction, reduceMotion);
   return (
-    <View accessibilityLabel={label} style={{ height: 4, borderRadius: 2, backgroundColor: c.surface2, overflow: "hidden" }}>
+    <View accessibilityLabel={label} style={{ height: 4, borderRadius: radius.control, backgroundColor: c.surface2, overflow: "hidden" }}>
       <Animated.View style={{ height: 4, backgroundColor: color, transformOrigin: "left", transform: [{ scaleX: scale }] }} />
     </View>
   );

@@ -13,6 +13,7 @@ import noProviderBranch from "./eslint/rules/no-provider-branch.mjs";
 import maxLines from "./eslint/rules/max-lines.mjs";
 import noSettingsPath from "./eslint/rules/no-settings-path.mjs";
 import noStateFs from "./eslint/rules/no-state-fs.mjs";
+import noStyleLiteral from "./eslint/rules/no-style-literal.mjs";
 
 // The repository's own rules (eslint/rules/), registered as plugin `apm`.
 const apm = {
@@ -24,6 +25,7 @@ const apm = {
     "max-lines": maxLines,
     "no-settings-path": noSettingsPath,
     "no-state-fs": noStateFs,
+    "no-style-literal": noStyleLiteral,
   },
 };
 
@@ -360,6 +362,14 @@ for (const block of [
     ignores: ["workflow/lib/engine/state/**", "workflow/lib/engine/store.mjs", "workflow/lib/state.mjs"],
     plugins: { apm },
     rules: { "apm/no-state-fs": "error" },
+  },
+  {
+    // Its own block: client/tokens.ts defines the values and is the one exempt file.
+    name: "apm: no style literal",
+    files: ["client/**/*.{ts,tsx}"],
+    ignores: ["client/tokens.ts"],
+    plugins: { apm },
+    rules: { "apm/no-style-literal": "error" },
   },
   {
     // Every linted source file except tests; the pins below come after and override the limit per file.

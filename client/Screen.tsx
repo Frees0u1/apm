@@ -19,7 +19,7 @@ import { type AlreadyRunningTarget } from "./startWorkFlow";
 import { AlreadyRunningDialog } from "./AlreadyRunningDialog";
 import { Draggable, DropZone } from "./dnd";
 import { moveDirection, recordTravel, reduced, springTo, useAnimatedValue, useCardMotion, useEnter, useFlowScroll, usePresence, useReduceMotion, useViewEnter, type Entry } from "./motion";
-import { Banner, Btn, Chip, GhBanner, IconButton, InlineError, MONO, MoreLink, msg, open, PickRow, Segmented, SettingGroup, SettingInput, SettingRow, Sheet, signedOut, Switch, Tabs, TABULAR, UiContext, useUi, type Ui, Press, Card, Skeleton, Empty, Slot } from "./kit";
+import { Banner, Btn, Chip, GhBanner, HAIRLINE, IconButton, INPUT_FONT_COMPACT, InlineError, MONO, MoreLink, msg, open, PickRow, Segmented, SettingGroup, SettingInput, SettingRow, Sheet, signedOut, Switch, Tabs, TABULAR, UiContext, useUi, type Ui, Press, Card, Skeleton, Empty, Slot } from "./kit";
 import { DropGlow, Meta, StateMark } from "./Marks";
 import { ApmSettingsTab } from "./ApmSettings";
 import { useLegacyImport } from "./useLegacyImport";
@@ -41,7 +41,7 @@ import { progressDetail, progressParts } from "../shared/progress";
 import { ApmBrandMark, ApmLockup } from "./brand";
 import { boardFamilies, cachedTone, hoverStep, MANUAL_FAMILY, mutedOn, stateFamily, type Family, type Tone } from "./tint";
 import { columnTitle, stateShape, type StateShape } from "./state-icon";
-import { boardSurfaces, radius, space, type } from "./tokens";
+import { boardSurfaces, optical, radius, space, type } from "./tokens";
 
 type BoardView = "tasks" | "reviews" | "stats" | "apm";
 // The tab order: a view enters from the side of the tab that was chosen (the settings page is not a tab, so it fades in).
@@ -198,13 +198,13 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   if (store.status === "loading" || who.isLoading) body = <Loading />;
   else if (store.status === "error" || store.status === "invalid") {
     body = (
-      <View style={{ padding: 16 }}>
+      <View style={{ padding: space[4] }}>
         <Banner text={`Couldn't load settings: ${store.error}`} onRetry={retry}>
           {store.status === "invalid" ? <Btn kind="secondary" label="Reset settings" a11y="Reset APM settings" onPress={() => void store.reset()} /> : null}
         </Banner>
       </View>
     );
-  } else if (!data) body = <View style={{ padding: 16 }}><LoadError what="your GitHub login" error={who.error} onRetry={retry} /></View>;
+  } else if (!data) body = <View style={{ padding: space[4] }}><LoadError what="your GitHub login" error={who.error} onRetry={retry} /></View>;
   else if (!configured) body = <Onboarding data={data} onRetry={retry} />;
   else {
     const pick = (k: string) => setPicked((p) => ({ ...p, [view]: k }));
@@ -469,7 +469,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
             onDragStart={() => setDrag({ key: keyOf(i), repo: i.repo, from: i.state, states: statesOf(i) })} onDragEnd={() => { setDrag(null); setHover(null); }} />
         )}
       />
-      <Sheet title={picking ? `Move #${picking.number}` : "Move"} open={!!picking} onOpenChange={(o) => { if (!o) setPicking(null); }} contentContainerStyle={{ padding: 8, gap: 0 }}>
+      <Sheet title={picking ? `Move #${picking.number}` : "Move"} open={!!picking} onOpenChange={(o) => { if (!o) setPicking(null); }} contentContainerStyle={{ padding: space[2], gap: 0 }}>
           {/* Every column in board order; the card's state is checked, and steps the state machine forbids are disabled. */}
           {picking ? cols.map((s) => (
             <PickRow key={s} label={columnTitle(s)} current={picking.state === s} disabled={!canMoveTo(picking.state, s, statesOf(picking))}
@@ -526,11 +526,11 @@ function BlockDialog({ target, onClose, submit }: {
     submit(reason, needed).then(onClose, (e) => { setBusy(false); setError(msg(e)); });
   };
   return (
-    <Sheet title={target ? `Block ${refOf(target, multi)}` : "Block"} open={number !== null} onOpenChange={(o) => { if (!o && !busy) onClose(); }} contentContainerStyle={{ gap: 16 }}>
+    <Sheet title={target ? `Block ${refOf(target, multi)}` : "Block"} open={number !== null} onOpenChange={(o) => { if (!o && !busy) onClose(); }} contentContainerStyle={{ gap: space[4] }}>
         <Multiline key={`reason-${resets}`} label="Reason" onChange={setReason} />
         <Multiline key={`needed-${resets}`} label="Needed" onChange={setNeeded} />
         {error ? <InlineError text={error} /> : null}
-        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
           <Btn kind="secondary" label="Cancel" a11y="Cancel" disabled={busy} onPress={onClose} />
           <Btn kind="accent" label={busy ? "Blocking…" : "Block"} a11y={target ? `Block issue ${refOf(target, multi)}` : "Block"} disabled={busy} onPress={go} />
         </View>
@@ -546,11 +546,11 @@ function Multiline({ label, initial, onChange, hideLabel, mono, minHeight = 88, 
 }) {
   const { c, compact } = useUi();
   return (
-    <View style={{ gap: 6, alignSelf: "stretch" }}>
-      {hideLabel ? null : <Text style={{ fontSize: 13, fontWeight: "500", color: c.foreground }}>{label}</Text>}
+    <View style={{ gap: space[1] + optical, alignSelf: "stretch" }}>
+      {hideLabel ? null : <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foreground }}>{label}</Text>}
       <TextInput multiline defaultValue={initial} onChangeText={onChange} scrollEnabled accessibilityLabel={label} textAlignVertical="top" autoFocus={autoFocus}
-        style={{ minHeight, padding: 12, borderRadius: 6, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground,
-          fontSize: mono ? 12 : compact ? 16 : 14, fontFamily: mono ? MONO : undefined }} />
+        style={{ minHeight, padding: space[3], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground,
+          fontSize: mono ? type.meta.fontSize : compact ? INPUT_FONT_COMPACT : type.title.fontSize, fontFamily: mono ? MONO : undefined }} />
     </View>
   );
 }
@@ -617,12 +617,12 @@ function IssueCard(p: {
   };
   const manualLabel = issue.manual ? "Hand back" : "Take over";
   const manualTitle = issue.manual ? "Hand back to APM" : "Take over manually";
-  const quiet = { height: 24, paddingHorizontal: space[2], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: 4 } as const;
+  const quiet = { height: 24, paddingHorizontal: space[2], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[1] } as const;
   return (
     <Draggable id={keyOf(issue)} onStart={p.onDragStart} onEnd={p.onDragEnd}>
       <Card board outlined={highlight === keyOf(issue)}>
         <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space[2] }}>
-          <View style={{ paddingTop: 2 }}><StateMark shape={p.icon.shape} family={p.icon.family} label={p.icon.label} /></View>
+          <View style={{ paddingTop: optical }}><StateMark shape={p.icon.shape} family={p.icon.family} label={p.icon.label} /></View>
           <View style={{ flex: 1 }}><TitleLink title={issue.title} url={issue.url} label={`Open issue ${refOf(issue, multi)}`} /></View>
         </View>
         <IssueTags issue={issue} />
@@ -632,16 +632,16 @@ function IssueCard(p: {
           {stage ? <StageChip label={stage} /> : null}
           <WaitingChip waiting={waiting} />
           {controls.pause ? (
-            <Press accessibilityRole="button" accessibilityLabel={`Pause #${issue.number}`} title="Pause" disabled={p.pausing} onPress={p.onPause} hitSlop={compact ? 10 : 6} style={{ ...quiet, paddingHorizontal: 4 }}>
+            <Press accessibilityRole="button" accessibilityLabel={`Pause #${issue.number}`} title="Pause" disabled={p.pausing} onPress={p.onPause} hitSlop={compact ? 10 : 6} style={{ ...quiet, paddingHorizontal: space[1] }}>
               <Icon name="Pause" size={14} color={c.foregroundMuted} />
             </Press>
           ) : null}
           {controls.close ? (
-            <Press accessibilityRole="button" accessibilityLabel={`Close #${issue.number}`} title="Close" onPress={p.onCloseWork} hitSlop={compact ? 10 : 6} style={{ ...quiet, paddingHorizontal: 4 }}>
+            <Press accessibilityRole="button" accessibilityLabel={`Close #${issue.number}`} title="Close" onPress={p.onCloseWork} hitSlop={compact ? 10 : 6} style={{ ...quiet, paddingHorizontal: space[1] }}>
               <Icon name="X" size={14} color={c.foregroundMuted} />
             </Press>
           ) : null}
-          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: compact ? 10 : space[2], marginLeft: "auto" }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: compact ? space[2] + optical : space[2], marginLeft: "auto" }}>
             <AgentRow item={issue} refText={refOf(issue, multi)} activeOnly={!p.working} />
             <Press accessibilityRole="button" accessibilityLabel={`${manualTitle} #${issue.number}`} disabled={p.togglingManual} onPress={p.onToggleManual}
               title={manualTitle}
@@ -653,7 +653,7 @@ function IssueCard(p: {
             {p.moving ? <Meta>Moving…</Meta> : (
               <Press accessibilityRole="button" accessibilityLabel={`Move #${issue.number}`} onPress={p.onMove}
                 hitSlop={compact ? 10 : 6}
-                style={{ ...quiet, gap: 2 }}>
+                style={{ ...quiet, gap: optical }}>
                 <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Move</Text>
                 <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
               </Press>
@@ -663,7 +663,7 @@ function IssueCard(p: {
                 disabled={primaryDisabled} onPress={onPrimary} hitSlop={compact ? 6 : 4}
                 title={disabledReason ?? undefined}
                 style={{
-                  height: compact ? 32 : 24, paddingHorizontal: compact ? space[3] : 10, borderRadius: radius.control, flexDirection: "row", alignItems: "center", justifyContent: "center",
+                  height: compact ? 32 : 24, paddingHorizontal: compact ? space[3] : space[2] + optical, borderRadius: radius.control, flexDirection: "row", alignItems: "center", justifyContent: "center",
                   backgroundColor: emphasis === "filled" ? c.foreground : "transparent",
                   borderWidth: emphasis === "outline" ? 1 : 0, borderColor: c.foregroundMuted,
                 }}>
@@ -684,7 +684,7 @@ function IssueTags({ issue }: { issue: Issue }) {
   if (!issue.manual && !tags.length) return null;
   return (
     <View accessible accessibilityLabel={[...tags.map((x) => `${x.kind} ${x.text}`), ...(issue.manual ? ["Manual mode: maintainer-managed"] : [])].join(", ")}
-      style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+      style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1] + optical }}>
       {issue.manual ? <ManualBadge /> : null}
       {tags.map((x) => <Chip key={`${x.kind}:${x.text}`} label={x.text} />)}
     </View>
@@ -698,10 +698,10 @@ function BlockedPreview({ issue, onOpen }: { issue: Issue; onOpen(): void }) {
   return (
     <Press accessibilityRole="button" accessibilityLabel={`Blocked ${refOf(issue, multi)}: read and reply`} onPress={onOpen}
       style={{
-        minHeight: touch ? 44 : 36, paddingLeft: 10, paddingRight: 4, borderLeftWidth: 2, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6,
+        minHeight: touch ? 44 : 36, paddingLeft: space[2] + optical, paddingRight: space[1], borderLeftWidth: 2, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: space[1] + optical,
       }}>
-      <View style={{ flex: 1, gap: 2 }}>
-        {about ? <Text numberOfLines={1} style={{ fontSize: 12, lineHeight: 16, color: c.foregroundMuted }}>{about}</Text> : null}
+      <View style={{ flex: 1, gap: optical }}>
+        {about ? <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{about}</Text> : null}
         <Text numberOfLines={2} style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: issue.blocker ? c.foreground : c.foregroundMuted }}>
           {issue.blocker ? neededPreview(issue.blocker.body) : "No reason given"}
         </Text>
@@ -762,37 +762,37 @@ function BlockedSheet({ issue, onClose }: {
   const b = issue?.blocker;
   const long = !!issue?.context && (issue.context.length > 320 || issue.context.split("\n").length > 6);
   return (
-    <Sheet title={issue ? `${issue.title} ${refOf(issue, multi)}` : "Blocked"} open={!!issue} contentContainerStyle={{ gap: 16 }}
+    <Sheet title={issue ? `${issue.title} ${refOf(issue, multi)}` : "Blocked"} open={!!issue} contentContainerStyle={{ gap: space[4] }}
       onOpenChange={(o) => { if (!o && !mut.isPending) { mut.reset(); onClose(); } }}>
       {issue ? (
         <>
           {issue.context ? (
-            <View style={{ gap: 4 }}>
+            <View style={{ gap: space[1] }}>
               <View style={{ maxHeight: long && !more ? 120 : undefined, overflow: "hidden" }}><Markdown>{issue.context}</Markdown></View>
               {long ? (
                 <Pressable accessibilityRole="button" accessibilityLabel={more ? "Show less" : "Show more"} aria-expanded={more} onPress={() => setMore(!more)} hitSlop={10} style={{ alignSelf: "flex-start", minHeight: 24, justifyContent: "center" }}>
-                  <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>{more ? "Show less" : "Show more"}</Text>
+                  <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>{more ? "Show less" : "Show more"}</Text>
                 </Pressable>
               ) : null}
             </View>
           ) : null}
-          <View style={{ gap: 8, borderTopWidth: issue.context ? 1 : 0, borderColor: c.border, paddingTop: issue.context ? 16 : 0 }}>
+          <View style={{ gap: space[2], borderTopWidth: issue.context ? 1 : 0, borderColor: c.border, paddingTop: issue.context ? space[4] : 0 }}>
             {b ? (
               <>
                 <Meta label={`Blocked by ${b.author}, ${age(b.createdAt)} ago`}>Blocked by {b.author} · {age(b.createdAt)}</Meta>
                 <Markdown>{b.body}</Markdown>
               </>
-            ) : <Text style={{ fontSize: 13, color: c.foregroundMuted }}>No reason given</Text>}
+            ) : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No reason given</Text>}
           </View>
           <Pressable accessibilityRole="link" accessibilityLabel="Open on GitHub" onPress={() => open(b?.url ?? issue.url)} hitSlop={8}
-            style={{ flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", minHeight: 24 }}>
-            <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>Open on GitHub</Text>
+            style={{ flexDirection: "row", alignItems: "center", gap: space[1], alignSelf: "flex-start", minHeight: 24 }}>
+            <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>Open on GitHub</Text>
             <Icon name="ExternalLink" size={12} color={c.foregroundMuted} />
           </Pressable>
           <Multiline key={`${forKey}-${resets}`} label="Reply" initial={saved} minHeight={128} autoFocus={Platform.OS === "web"}
             onChange={(v) => { draft.current = v; setHasText(!!v.trim()); }} />
           {mut.error ? <InlineError text={msg(mut.error)} /> : null}
-          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: space[2] }}>
             <Btn kind="secondary" label={mut.isPending && !mut.variables?.unblock ? "Sending…" : "Reply"} a11y={`Reply on #${issue.number}`}
               disabled={mut.isPending || !hasText} onPress={() => send(false)} />
             {unblockTo ? (
@@ -848,9 +848,9 @@ function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent
   useEffect(() => {
     if (needs.nonce) scroller.current?.scrollTo({ y: needsY.current, animated: !reduceMotion });
   }, [needs.nonce, reduceMotion]);
-  const pad = compact ? 12 : 16;
+  const pad = compact ? space[3] : space[4];
   let body: ReactNode;
-  if (q.isLoading) body = <View style={{ padding: pad, gap: 8 }}><Skeleton /><Skeleton h={56} /><Skeleton h={56} /></View>;
+  if (q.isLoading) body = <View style={{ padding: pad, gap: space[2] }}><Skeleton /><Skeleton h={56} /><Skeleton h={56} /></View>;
   else if (!q.data) body = null;
   else if (!sections.length) {
     body = <Empty title="No pull requests" />;
@@ -865,7 +865,7 @@ function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent
   const errors = q.data?.errors ?? [];
   return (
     <AgentsProvider items={prs} supervisors={q.data?.supervisors ?? NO_SUPERVISORS} openAgent={openAgent}>
-      <ScrollView ref={scroller} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: 8, paddingBottom: 24, gap: 4 }}
+      <ScrollView ref={scroller} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[6], gap: space[1] }}
         refreshControl={compact ? <RefreshControl refreshing={pull.refreshing} onRefresh={pull.start} tintColor={c.foregroundMuted} /> : undefined}>
         {q.error ? <LoadError what="pull requests" error={q.error} onRetry={() => void q.refetch()} /> : null}
         {errors.map((e) => <Banner key={e.repo} text={`Couldn't load pull requests from ${e.repo}`} detail={e.message} onRetry={() => void q.refetch()} />)}
@@ -973,7 +973,7 @@ function ReviewRowBody({ pr, onOpen, openAgent, queueLine }: { pr: ReviewPr; onO
     </>
   );
   const titleBlock = (
-    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+    <View style={{ flex: 1, minWidth: 0, gap: optical }}>
       <Press accessibilityRole="button" accessibilityLabel={`Open review of PR ${ref}: ${pr.title}`} onPress={onOpen} hover={false}
         title={progress?.detail || undefined}>
         <Text numberOfLines={compact ? 2 : 1} style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: type.title.fontWeight, color: c.foreground }}>
@@ -986,7 +986,7 @@ function ReviewRowBody({ pr, onOpen, openAgent, queueLine }: { pr: ReviewPr; onO
         <Text accessibilityLabel={`Progress: ${progress.line}`} numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{progress.line}</Text>
       ) : null}
       {queueLine ? <Text accessibilityLabel={`Merge queue: ${queueLine}`} numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{queueLine}</Text> : null}
-      {compact ? <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>{flags}</View> : null}
+      {compact ? <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1] + optical }}>{flags}</View> : null}
     </View>
   );
   return (
@@ -997,10 +997,10 @@ function ReviewRowBody({ pr, onOpen, openAgent, queueLine }: { pr: ReviewPr; onO
       {compact ? (
         <View style={{ gap: space[2] }}>
           <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space[2] }}>
-            <View style={{ paddingTop: 2 }}><Icon name={icon.name} size={16} color={icon.color} /></View>
+            <View style={{ paddingTop: optical }}><Icon name={icon.name} size={16} color={icon.color} /></View>
             {titleBlock}
           </View>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 24 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] + optical, paddingLeft: space[6] }}>
             <AgentRow item={pr} refText={ref} />
             <ChecksChip pr={pr} hidePending={waiting?.kind === "ci"} />
             <VerdictChip pr={pr} />
@@ -1012,7 +1012,7 @@ function ReviewRowBody({ pr, onOpen, openAgent, queueLine }: { pr: ReviewPr; onO
           <Icon name={icon.name} size={16} color={icon.color} />
           <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space[2] }}>
             {titleBlock}
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>{flags}</View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>{flags}</View>
           </View>
           <View style={{ width: COL.agent }}><AgentRow item={pr} refText={ref} /></View>
           <View style={{ width: COL.checks, flexDirection: "row" }}><ChecksChip pr={pr} hidePending={waiting?.kind === "ci"} /></View>
@@ -1140,8 +1140,8 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
       {sent ? <Text accessibilityLabel="Sent message" style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{sent}</Text> : null}
       {boxOpen ? <Multiline label="Message" hideLabel autoFocus initial={text} onChange={setText} /> : null}
       {notice.mounted && confirm.warning ? (
-        <Animated.View accessibilityRole="alert" style={[notice.style, { backgroundColor: c.surface2, borderWidth: 1, borderColor: c.statusWarning, borderRadius: radius.control, paddingHorizontal: 10, paddingVertical: 8, gap: 4 }]}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <Animated.View accessibilityRole="alert" style={[notice.style, { backgroundColor: c.surface2, borderWidth: 1, borderColor: c.statusWarning, borderRadius: radius.control, paddingHorizontal: space[2] + optical, paddingVertical: space[2], gap: space[1] }]}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>
             <Icon name="TriangleAlert" size={14} color={c.statusWarning} />
             <Text style={{ flex: 1, fontSize: type.meta.fontSize, fontWeight: "600", color: c.statusWarning }}>{confirm.notice}</Text>
           </View>
@@ -1196,8 +1196,8 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
         {pr.mine ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Your PR</Text> : null}
         {pr.column === "review" && pr.changes ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>You requested changes</Text> : null}
         {pill ? (
-          <View style={{ backgroundColor: pillTone?.chip ?? c.surface2, borderRadius: 4, paddingHorizontal: 6 }}>
-            <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", lineHeight: 20, color: pillTone?.muted ?? c.foregroundMuted }}>{pill}</Text>
+          <View style={{ backgroundColor: pillTone?.chip ?? c.surface2, borderRadius: radius.control - optical, paddingHorizontal: space[1] + optical }}>
+            <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", lineHeight: type.title.lineHeight, color: pillTone?.muted ?? c.foregroundMuted }}>{pill}</Text>
           </View>
         ) : null}
       </View>
@@ -1208,7 +1208,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
       ) : null}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[4], padding: space[3], borderRadius: radius.card, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }}>
         {facts.map((f) => (
-          <View key={f.label} style={{ gap: 4, alignItems: "flex-start" }}>
+          <View key={f.label} style={{ gap: space[1], alignItems: "flex-start" }}>
             <Text style={{ fontSize: type.caption.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{f.label}</Text>
             {f.value}
           </View>
@@ -1216,7 +1216,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
       </View>
       {sum.data ? <Summary pr={pr} data={sum.data} agents={<PrAgents data={agents.data} />} />
         : sum.error ? <InlineError text="Couldn't load summary" onRetry={() => void sum.refetch()} />
-        : <View style={{ gap: 8 }}><Skeleton h={56} /><Skeleton h={56} /></View>}
+        : <View style={{ gap: space[2] }}><Skeleton h={56} /><Skeleton h={56} /></View>}
     </>
     </Sheet>
   );
@@ -1226,17 +1226,17 @@ type SummaryData = { stats: string; checks: string[]; files: string[]; verdict: 
 
 function Summary({ pr, data, agents }: { pr: Pr; data: SummaryData; agents?: ReactNode }) {
   const { c } = useUi();
-  const mono = { fontFamily: MONO, fontSize: 12 } as const;
+  const mono = { fontFamily: MONO, fontSize: type.meta.fontSize } as const;
   return (
     <>
       {data.verdict ? (
         <Section title="Latest verdict">
-          <View style={{ paddingLeft: 10, borderLeftWidth: 2, borderColor: c.border }}><Markdown>{data.verdict}</Markdown></View>
+          <View style={{ paddingLeft: space[2] + optical, borderLeftWidth: 2, borderColor: c.border }}><Markdown>{data.verdict}</Markdown></View>
         </Section>
       ) : null}
       {data.checks.length ? (
         <Section title="Checks">
-          {data.checks.slice(0, 6).map((t, i) => <Text key={i} style={{ fontSize: 12, color: c.foreground }}>{t}</Text>)}
+          {data.checks.slice(0, 6).map((t, i) => <Text key={i} style={{ fontSize: type.meta.fontSize, color: c.foreground }}>{t}</Text>)}
           {data.checks.length > 6 ? <MoreLink n={data.checks.length - 6} url={`${pr.url}/checks`} /> : null}
         </Section>
       ) : null}
@@ -1257,9 +1257,9 @@ function Summary({ pr, data, agents }: { pr: Pr; data: SummaryData; agents?: Rea
 function Section({ title, trailing, children }: { title: string; trailing?: ReactNode; children: ReactNode }) {
   const { c } = useUi();
   return (
-    <View style={{ gap: 4 }}>
-      <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6 }}>
-        <Text accessibilityRole="header" style={{ fontSize: 12, fontWeight: "600", color: c.foregroundMuted }}>{title}</Text>
+    <View style={{ gap: space[1] }}>
+      <View style={{ flexDirection: "row", alignItems: "baseline", gap: space[1] + optical }}>
+        <Text accessibilityRole="header" style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{title}</Text>
         {trailing}
       </View>
       {children}
@@ -1305,11 +1305,11 @@ function Onboarding({ data, onRetry }: { data: ConfigData; onRetry(): void }) {
     mut.mutate(parsed.data);
   };
   return (
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingTop: compact ? 48 : 96, paddingHorizontal: 16, paddingBottom: 24 }}>
-      <Animated.View style={[enter.style, { width: "100%", maxWidth: 420, alignSelf: "center", gap: 16 }]}>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingTop: compact ? space[7] + space[4] : space[7] + space[7] + space[7], paddingHorizontal: space[4], paddingBottom: space[6] }}>
+      <Animated.View style={[enter.style, { width: "100%", maxWidth: 420, alignSelf: "center", gap: space[4] }]}>
         <ApmLockup width={168} />
-        <Text accessibilityRole="header" style={{ fontSize: 20, fontWeight: "600", color: c.foreground }}>Choose a repository</Text>
-        <View style={{ gap: 8 }}>
+        <Text accessibilityRole="header" style={{ fontSize: type.heading.fontSize, fontWeight: "600", color: c.foreground }}>Choose a repository</Text>
+        <View style={{ gap: space[2] }}>
           <RepoField value={repos} invalid={!!error} tall onChange={(r) => { setRepos(r); setError(null); }} />
           {error ? <InlineError text={error} /> : null}
         </View>
@@ -1325,9 +1325,9 @@ function Onboarding({ data, onRetry }: { data: ConfigData; onRetry(): void }) {
 function Identity({ user }: { user: string }) {
   const { c } = useUi();
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.statusSuccess }} />
-      <Text style={{ fontSize: 13, color: c.foregroundMuted }}>Acting as {user} via gh</Text>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+      <View style={{ width: 8, height: 8, borderRadius: radius.control - optical, backgroundColor: c.statusSuccess }} />
+      <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>Acting as {user} via gh</Text>
     </View>
   );
 }
@@ -1359,7 +1359,7 @@ function SettingsView({ data, onRetry, pane, onPane, apmRepo, onApmRepo }: { dat
         </View>
         {pane === "apm" && repos.length > 1 ? (
           <Press accessibilityRole="button" accessibilityLabel={`Repository: ${apmRepo}. Change`} onPress={() => setPicking(true)}
-            style={{ alignSelf: "flex-start", minHeight: compact ? 44 : 32, paddingHorizontal: space[3], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6 }}>
+            style={{ alignSelf: "flex-start", minHeight: compact ? 44 : 32, paddingHorizontal: space[3], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>
             <Text numberOfLines={1} style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.foreground }}>{apmRepo}</Text>
             <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
           </Press>
@@ -1368,7 +1368,7 @@ function SettingsView({ data, onRetry, pane, onPane, apmRepo, onApmRepo }: { dat
       {/* Both panes stay mounted: switching panes must not drop an unsaved draft. */}
       <View style={{ flex: 1, display: pane === "board" ? "flex" : "none" }}><BoardSettings data={data} onRetry={onRetry} pad={pad} /></View>
       <View style={{ flex: 1, display: pane === "apm" ? "flex" : "none" }}><ApmSettingsTab key={apmRepo} repo={apmRepo} toast={toast} /></View>
-      <Sheet title="Repository" open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: 8 }}>
+      <Sheet title="Repository" open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: space[2] }}>
         {repos.map((r) => <PickRow key={r} label={r} current={r === apmRepo} onPress={() => { setPicking(false); onApmRepo(r); }} />)}
       </Sheet>
     </View>
@@ -1474,7 +1474,7 @@ function BoardSettings({ data, onRetry, pad }: { data: ConfigData; onRetry(): vo
             <SettingRow label="Signed in as">
               {data.user ? (
                 <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-                  <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.statusSuccess }} />
+                  <View style={{ width: 8, height: 8, borderRadius: radius.control - optical, backgroundColor: c.statusSuccess }} />
                   <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>{data.user}</Text>
                 </View>
               ) : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>Not signed in</Text>}
@@ -1572,7 +1572,7 @@ function WebhookSettings({ value, saved, repos, errors, gen, onChange }: {
         const last = s.repos.find((r) => r.repo === repo)?.lastDelivery ?? null;
         return (
           <SettingRow key={repo} label={repo} note={noSetup ? note(noSetup) : null}>
-            <View style={{ alignItems: "flex-start", gap: 6 }}>
+            <View style={{ alignItems: "flex-start", gap: space[1] + optical }}>
               <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{last ? `Live · last delivery ${age(new Date(last).toISOString())} ago` : "No delivery yet"}</Text>
               <Btn kind="secondary" label="Copy setup command" a11y={`Copy the GitHub webhook setup command for ${repo}`} disabled={!!noSetup}
                 onPress={() => copy(webhookSetupCommand(repo, saved.publicUrl, saved.secret))} />
@@ -1605,7 +1605,7 @@ function RequestSettings({ value, onChange }: { value: Settings["requests"]; onC
           <Btn kind="secondary" label={modelLabel} iconRight="ChevronDown" a11y="Choose the drafting model" disabled={!shown} onPress={() => setPicking("model")} />
         </SettingRow>
       </SettingGroup>
-      <Sheet title={picking === "model" ? "Model" : "Drafting agent"} open={!!picking} onOpenChange={(o) => { if (!o) setPicking(null); }} contentContainerStyle={{ padding: 8 }}>
+      <Sheet title={picking === "model" ? "Model" : "Drafting agent"} open={!!picking} onOpenChange={(o) => { if (!o) setPicking(null); }} contentContainerStyle={{ padding: space[2] }}>
         {picking === "provider" ? providers.map((x) => (
           <PickRow key={x.id} label={x.label} current={x.id === shown} disabled={!x.available || !x.mode}
             detail={!x.available ? text("Not available", true) : !x.mode ? text("No restricted mode", true) : null}
@@ -1670,13 +1670,13 @@ function RepoField({ value, invalid, tall, onChange }: { value: string[]; invali
     <>
       <Press accessibilityRole="button" accessibilityLabel={value.length ? `Repositories: ${value.join(", ")}. Change` : "Choose repositories"} onPress={() => setOpen(true)}
         style={{
-          minHeight: tall || touch ? 44 : 36, paddingHorizontal: 12,
+          minHeight: tall || touch ? 44 : 36, paddingHorizontal: space[3],
           // Full width on the first-run screen; in a settings row it may shrink so a 320px screen never scrolls sideways.
           ...(tall || compact ? { alignSelf: "stretch" as const } : { width: 240, flexShrink: 1, maxWidth: "100%" as const }),
-          borderRadius: 6, borderWidth: 1, flexDirection: "row", alignItems: "center", gap: 8,
+          borderRadius: radius.control, borderWidth: 1, flexDirection: "row", alignItems: "center", gap: space[2],
           borderColor: invalid ? c.statusDanger : c.border, backgroundColor: c.surface0,
         }}>
-        <Text numberOfLines={1} style={{ flex: 1, fontSize: 14, color: value.length ? c.foreground : c.foregroundMuted }}>{text}</Text>
+        <Text numberOfLines={1} style={{ flex: 1, fontSize: type.title.fontSize, color: value.length ? c.foreground : c.foregroundMuted }}>{text}</Text>
         <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
       </Press>
       <RepoPicker open={open} selected={value} onClose={() => setOpen(false)} onDone={(list) => { setOpen(false); onChange(list); }} />
@@ -1724,37 +1724,37 @@ function RepoPicker({ open, selected, onClose, onDone }: { open: boolean; select
     if (name) add(name);
   };
   return (
-    <Sheet title="Choose repositories" open={open} onOpenChange={(o) => { if (!o) onClose(); }} contentContainerStyle={{ padding: 8, gap: 0 }}>
-      <View style={{ padding: 8, gap: 8 }}>
+    <Sheet title="Choose repositories" open={open} onOpenChange={(o) => { if (!o) onClose(); }} contentContainerStyle={{ padding: space[2], gap: 0 }}>
+      <View style={{ padding: space[2], gap: space[2] }}>
         <TextInput key={searchKey} ref={searchRef} defaultValue="" onChangeText={setSearch} onSubmitEditing={submit} placeholder="Search or type owner/name" accessibilityLabel="Search repositories"
           placeholderTextColor={c.foregroundMuted} autoCapitalize="none" autoCorrect={false} autoFocus={!touch} returnKeyType="done"
-          style={{ height: 44, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? 16 : 14 }} />
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Text aria-live="polite" style={{ flex: 1, fontSize: 13, color: c.foregroundMuted, fontVariant: TABULAR }}>{sel.length} selected</Text>
+          style={{ height: 44, paddingHorizontal: space[3], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize }} />
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+          <Text aria-live="polite" style={{ flex: 1, fontSize: type.body.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{sel.length} selected</Text>
           <Btn kind="accent" label="Done" a11y={`Done, ${sel.length} selected`} disabled={!sel.length} onPress={() => onDone(sel)} />
         </View>
       </View>
       {manual ? <PickRow label={`Add ${typed}`} current={false} onPress={() => add(typed)} /> : null}
       {extra.map((n) => <CheckRow key={n} label={n} checked onPress={() => toggle(n)} />)}
       {q.isLoading ? (
-        <View style={{ padding: 16, gap: 8 }}><Skeleton h={56} /><Skeleton h={56} /></View>
+        <View style={{ padding: space[4], gap: space[2] }}><Skeleton h={56} /><Skeleton h={56} /></View>
       ) : q.error ? (
-        <View style={{ padding: 8 }}>
+        <View style={{ padding: space[2] }}>
           {signedOut(q.error) ? <GhBanner toast={toast} /> : <InlineError text="Couldn't load repositories" onRetry={() => void q.refetch()} />}
         </View>
       ) : !hits.length && !manual && !extra.length ? (
-        <Text style={{ padding: 16, textAlign: "center", fontSize: 13, color: c.foregroundMuted }}>{repos.length ? "No matching repositories" : "No repositories"}</Text>
+        <Text style={{ padding: space[4], textAlign: "center", fontSize: type.body.fontSize, color: c.foregroundMuted }}>{repos.length ? "No matching repositories" : "No repositories"}</Text>
       ) : shown.map((r) => (
         <CheckRow key={r.name} label={r.name} checked={sel.includes(r.name)} onPress={() => toggle(r.name)}
           detail={r.private ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
               <Icon name="Lock" size={12} color={c.foregroundMuted} />
-              <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>Private</Text>
+              <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Private</Text>
             </View>
           ) : null} />
       ))}
       {hits.length > shown.length ? (
-        <Text style={{ padding: 16, fontSize: 12, color: c.foregroundMuted }}>{hits.length - shown.length} more. Type to narrow the list.</Text>
+        <Text style={{ padding: space[4], fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{hits.length - shown.length} more. Type to narrow the list.</Text>
       ) : null}
     </Sheet>
   );
@@ -1790,7 +1790,7 @@ type Col<T> = {
 };
 type BoardQuery = { isLoading: boolean; error: unknown; data: { errors: RepoError[] } | undefined; refetch(): unknown };
 
-const GAP = 16;
+const GAP = space[4];
 
 // Repository lanes (docs/design.md section 7): columns across, one lane per repository down, each with its supervisor.
 // Wide: one board that scrolls both ways; the column headers stick to the top and each lane header to the left edge.
@@ -1850,14 +1850,14 @@ function Board<T extends { repo: string; number: number }>(p: {
   // Errors of a repository sit in its lane; any other (none expected) stays above the board.
   const stray = repoErrors.filter((e) => !repos.includes(e.repo));
   const top = q.error || stray.length ? (
-    <View style={{ padding: compact ? 12 : 16, paddingBottom: 0, gap: 8 }}>
+    <View style={{ padding: compact ? space[3] : space[4], paddingBottom: 0, gap: space[2] }}>
       {q.error ? <LoadError what={p.noun} error={q.error} onRetry={() => void q.refetch()} /> : null}
       {stray.map((e) => <Banner key={e.repo} text={`Couldn't load ${p.noun} from ${e.repo}`} detail={e.message} onRetry={() => void q.refetch()} />)}
     </View>
   ) : null;
   if (!q.data && !loading) return top;
   if (p.empty && q.data && !q.error && !repoErrors.length && p.cols.every((col) => !col.items.length)) {
-    return <View style={{ flex: 1, backgroundColor: canvas }}><ScrollView contentContainerStyle={{ padding: compact ? 12 : 16 }}>{p.empty}</ScrollView></View>;
+    return <View style={{ flex: 1, backgroundColor: canvas }}><ScrollView contentContainerStyle={{ padding: compact ? space[3] : space[4] }}>{p.empty}</ScrollView></View>;
   }
   const count = (col: Col<T>) => (loading ? "–" : String(col.items.length));
   const inLane = (col: Col<T>, repo: string) => col.items.filter((t) => t.repo === repo);
@@ -1870,7 +1870,7 @@ function Board<T extends { repo: string; number: number }>(p: {
   const toggle = (repo: string, shut: boolean, size: number) => single ? null : (
     <Press accessibilityRole="button" aria-expanded={!shut} accessibilityState={{ expanded: !shut }} accessibilityLabel={`${shut ? "Expand" : "Collapse"} ${repo}`} onPress={() => lanes.toggle(repo)}
       hitSlop={compact ? 6 : 4} hover={false}
-      style={(l) => ({ width: size, height: size, marginLeft: -6, borderRadius: 6, alignItems: "center", justifyContent: "center", backgroundColor: l.hovered || l.pressed ? step : "transparent" })}>
+      style={(l) => ({ width: size, height: size, marginLeft: -(space[1] + optical), borderRadius: radius.control, alignItems: "center", justifyContent: "center", backgroundColor: l.hovered || l.pressed ? step : "transparent" })}>
       <Icon name={shut ? "ChevronRight" : "ChevronDown"} size={14} color={c.foregroundMuted} />
     </Press>
   );
@@ -1910,7 +1910,7 @@ function Board<T extends { repo: string; number: number }>(p: {
               // The section header keeps the host's colors (the chip is not a card of this column).
               return (
                 <UiContext.Provider value={ui}>
-                <View accessibilityRole="header" style={{ minHeight: 44, paddingHorizontal: 12, marginTop: index ? 8 : 0, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: canvas }}>
+                <View accessibilityRole="header" style={{ minHeight: 44, paddingHorizontal: space[3], marginTop: index ? space[2] : 0, flexDirection: "row", alignItems: "center", gap: space[2], backgroundColor: canvas }}>
                   {toggle(repo, shut, 32)}
                   <Text numberOfLines={1} style={{ flex: 1, fontSize: type.body.fontSize, fontWeight: "600", color: c.foreground }}>{repo}</Text>
                   {shut && sel && has(sel, repo) && !loading ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: muted, fontVariant: TABULAR }}>{inLane(sel, repo).length}</Text> : null}
@@ -1920,12 +1920,12 @@ function Board<T extends { repo: string; number: number }>(p: {
               );
             }
             const body = r.entry ? <MotionCard entry={r.entry} wide={false} gone={compactCards.gone} settled={compactCards.settled} onFly={NOOP} render={p.render} />
-              : r.errors ? <View style={{ gap: 8 }}>{r.errors}</View>
+              : r.errors ? <View style={{ gap: space[2] }}>{r.errors}</View>
               : r.note === "" ? <View style={{ gap: space[2] }}><Skeleton /><Skeleton h={56} /></View>
-              : <Text style={{ fontSize: type.body.fontSize, color: muted, paddingVertical: 4 }}>{r.note}</Text>;
-            return <View style={{ paddingHorizontal: 12, paddingBottom: 8 }}>{body}</View>;
+              : <Text style={{ fontSize: type.body.fontSize, color: muted, paddingVertical: space[1] }}>{r.note}</Text>;
+            return <View style={{ paddingHorizontal: space[3], paddingBottom: space[2] }}>{body}</View>;
           }}
-          contentContainerStyle={{ paddingBottom: 16 }}
+          contentContainerStyle={{ paddingBottom: space[4] }}
           refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.start} tintColor={c.foregroundMuted} />}
         />
         </CardScope>
@@ -1938,7 +1938,7 @@ function Board<T extends { repo: string; number: number }>(p: {
   const pinned = { transform: [{ translateX: scrollX }] };
   const cell = (col: Col<T>, repo: string) => {
     if (!has(col, repo)) {
-      return <Text style={{ width: p.width, fontSize: type.meta.fontSize, color: muted, paddingHorizontal: 4, paddingVertical: 10 }}>Not a state here</Text>;
+      return <Text style={{ width: p.width, fontSize: type.meta.fontSize, color: muted, paddingHorizontal: space[1], paddingVertical: space[2] + optical }}>Not a state here</Text>;
     }
     const items = inLane(col, repo);
     const target = !!col.target?.(repo);
@@ -1953,7 +1953,7 @@ function Board<T extends { repo: string; number: number }>(p: {
     );
     // The cell sits on the canvas, with no fill of its own: the highlight is a layer behind the cards that fades in on
     // `snap`. The bleed and the transparent border are always there, so highlighting never shifts the layout.
-    const style: ViewStyle = { width: p.width + 8, margin: -4, padding: 3, borderRadius: radius.panel, borderWidth: 1, borderColor: "transparent", zIndex: flying[cellId] ? 20 : 0 };
+    const style: ViewStyle = { width: p.width + 8, margin: -space[1], padding: space[1] - HAIRLINE, borderRadius: radius.panel, borderWidth: 1, borderColor: "transparent", zIndex: flying[cellId] ? 20 : 0 };
     return (
       <View key={col.key} style={style}>
         <DropGlow on={target} fill={step} border={c.accent} />
@@ -1964,15 +1964,15 @@ function Board<T extends { repo: string; number: number }>(p: {
   return (
     <View style={{ flex: 1, backgroundColor: canvas }}>
       {top}
-      <Animated.ScrollView ref={wideRef as never} horizontal style={{ flex: 1 }} scrollEventThrottle={16} contentContainerStyle={{ paddingHorizontal: 16, alignItems: "stretch" }}
+      <Animated.ScrollView ref={wideRef as never} horizontal style={{ flex: 1 }} scrollEventThrottle={16} contentContainerStyle={{ paddingHorizontal: space[4], alignItems: "stretch" }}
         onLayout={(e) => { wideView.width = e.nativeEvent.layout.width; }}
         onScroll={onWideScroll}>
-        <ScrollView style={{ width: gridWidth }} stickyHeaderIndices={[0]} contentContainerStyle={{ paddingBottom: 24 }}>
-          <View style={{ flexDirection: "row", gap: GAP, paddingTop: 12, paddingBottom: 8, backgroundColor: canvas, borderBottomWidth: 1, borderColor: c.border }}>
+        <ScrollView style={{ width: gridWidth }} stickyHeaderIndices={[0]} contentContainerStyle={{ paddingBottom: space[6] }}>
+          <View style={{ flexDirection: "row", gap: GAP, paddingTop: space[3], paddingBottom: space[2], backgroundColor: canvas, borderBottomWidth: 1, borderColor: c.border }}>
             {p.cols.map((col) => (
               // The state label is the tooltip when the title is its plain name; the title is the header either way.
               <Press key={col.key} disabled dim={false} hover={false} title={col.name && col.name !== col.title ? col.name : undefined} accessible={false} style={{ width: p.width }}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: 4 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[1] }}>
                   <StateMark shape={col.shape ?? "ring"} family={col.family} />
                   <Text accessibilityRole="header" accessibilityLabel={col.name} numberOfLines={1} style={{ flexShrink: 1, fontSize: type.section.fontSize, lineHeight: type.section.lineHeight, fontWeight: type.section.fontWeight, color: c.foreground }}>{col.title}</Text>
                   <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: muted, fontVariant: TABULAR }}>{count(col)}</Text>
@@ -1984,12 +1984,12 @@ function Board<T extends { repo: string; number: number }>(p: {
             const shut = !single && lanes.isCollapsed(repo);
             const errs = errorsOf(repo);
             return (
-              <View key={repo} style={{ paddingTop: 16, marginTop: i ? 8 : 0, borderTopWidth: i ? 1 : 0, borderColor: c.border, gap: 8 }}>
-                <Animated.View style={[{ height: 40, flexDirection: "row", alignItems: "center", gap: 12, alignSelf: "flex-start" }, pinned]}>
+              <View key={repo} style={{ paddingTop: space[4], marginTop: i ? space[2] : 0, borderTopWidth: i ? 1 : 0, borderColor: c.border, gap: space[2] }}>
+                <Animated.View style={[{ height: 40, flexDirection: "row", alignItems: "center", gap: space[3], alignSelf: "flex-start" }, pinned]}>
                   {toggle(repo, shut, 28)}
                   <Press accessibilityRole="link" accessibilityLabel={`Open ${repo} on GitHub`} onPress={() => open(`https://github.com/${repo}`)} hover={false}
-                    style={(l) => ({ flexDirection: "row", alignItems: "center", gap: 4, borderRadius: 6, backgroundColor: l.hovered || l.pressed ? step : "transparent" })}>
-                    <Text accessibilityRole="header" numberOfLines={1} style={{ fontSize: 14, fontWeight: "600", color: c.foreground }}>{repo}</Text>
+                    style={(l) => ({ flexDirection: "row", alignItems: "center", gap: space[1], borderRadius: radius.control, backgroundColor: l.hovered || l.pressed ? step : "transparent" })}>
+                    <Text accessibilityRole="header" numberOfLines={1} style={{ fontSize: type.title.fontSize, fontWeight: "600", color: c.foreground }}>{repo}</Text>
                     <Icon name="ExternalLink" size={12} color={c.foregroundMuted} />
                   </Press>
                   <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: muted, fontVariant: TABULAR }}>
@@ -1997,18 +1997,18 @@ function Board<T extends { repo: string; number: number }>(p: {
                   </Text>
                   {chip(repo)}
                 </Animated.View>
-                {errs.length ? <Animated.View style={[{ gap: 8, maxWidth: 720 }, pinned]}>{errs}</Animated.View> : null}
+                {errs.length ? <Animated.View style={[{ gap: space[2], maxWidth: 720 }, pinned]}>{errs}</Animated.View> : null}
                 {shut ? (
                   <View style={{ flexDirection: "row", gap: GAP }}>
                     {p.cols.map((col) => (
                       <Text key={col.key} accessibilityLabel={has(col, repo) ? `${col.title}: ${inLane(col, repo).length}` : `${col.title}: not a state here`}
-                        style={{ width: p.width, paddingHorizontal: 4, fontSize: type.meta.fontSize, fontWeight: "500", color: muted, fontVariant: TABULAR }}>
+                        style={{ width: p.width, paddingHorizontal: space[1], fontSize: type.meta.fontSize, fontWeight: "500", color: muted, fontVariant: TABULAR }}>
                         {loading ? "–" : has(col, repo) ? inLane(col, repo).length : "–"}
                       </Text>
                     ))}
                   </View>
                 ) : (
-                  <View style={{ flexDirection: "row", gap: GAP, alignItems: "flex-start", paddingHorizontal: 4 }}>
+                  <View style={{ flexDirection: "row", gap: GAP, alignItems: "flex-start", paddingHorizontal: space[1] }}>
                     {p.cols.map((col) => <View key={col.key} style={{ width: p.width, zIndex: flying[`${repo}\0${col.key}`] ? 20 : 0 }}>{cell(col, repo)}</View>)}
                   </View>
                 )}
@@ -2038,7 +2038,7 @@ function Pills<T>({ cols, selected, count, onPick }: { cols: Col<T>[]; selected?
   useEffect(() => reveal(true), [selected]); // eslint-disable-line react-hooks/exhaustive-deps -- reveal only when the selection changes
   return (
     <View style={{ borderBottomWidth: 1, borderColor: c.border }}>
-      <ScrollView ref={ref} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ padding: 12, gap: 8 }}
+      <ScrollView ref={ref} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ padding: space[3], gap: space[2] }}
         scrollEventThrottle={16} onScroll={(e) => { at.current = e.nativeEvent.contentOffset.x; flowNotify(at.current); }}>
         {cols.map((col) => {
           const on = col.key === selected;
@@ -2048,7 +2048,7 @@ function Pills<T>({ cols, selected, count, onPick }: { cols: Col<T>[]; selected?
             <Press key={col.key} accessibilityRole="tab" aria-selected={on} onPress={() => onPick(col.key)} hitSlop={6}
               onLayout={(e) => { xs.current[col.key] = e.nativeEvent.layout.x; if (on) reveal(false); }}
               style={{
-                height: 32, paddingHorizontal: space[3], borderRadius: radius.pill, flexDirection: "row", alignItems: "center", gap: 6,
+                height: 32, paddingHorizontal: space[3], borderRadius: radius.pill, flexDirection: "row", alignItems: "center", gap: space[1] + optical,
                 backgroundColor: on ? c.foreground : card, borderWidth: 1, borderColor: on ? c.foreground : c.border,
               }}>
               <StateMark shape={col.shape ?? "ring"} family={col.family} size={14} color={on ? c.surface0 : undefined} />
@@ -2111,7 +2111,7 @@ function ManualBadge() {
   const tone = useTone()(MANUAL_FAMILY);
   return (
     <View accessible accessibilityLabel="Manual mode: maintainer-managed"
-      style={{ height: 20, flexDirection: "row", alignItems: "center", gap: 4, borderWidth: 1, borderColor: tone?.border ?? c.border, backgroundColor: tone?.chip ?? c.surface2, borderRadius: radius.pill, paddingHorizontal: space[2] }}>
+      style={{ height: 20, flexDirection: "row", alignItems: "center", gap: space[1], borderWidth: 1, borderColor: tone?.border ?? c.border, backgroundColor: tone?.chip ?? c.surface2, borderRadius: radius.pill, paddingHorizontal: space[2] }}>
       <Icon name="Hand" size={11} color={tone?.dot ?? c.foreground} />
       <Text style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: tone?.muted ?? c.foreground }}>Manual</Text>
     </View>

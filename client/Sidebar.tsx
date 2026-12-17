@@ -6,6 +6,7 @@ import { Text } from "react-native";
 import { sidebarSummary, type SidebarSummary } from "../shared/contracts";
 import { localDayStart, sidebarRows } from "./sidebarRows";
 import { useNow } from "./useNow";
+import { type } from "./tokens";
 
 const ID = "apm";
 
@@ -24,7 +25,7 @@ export function SidebarRows({ theme, openScreen }: Pick<PluginSidebarItemProps, 
           id={`apm-${r.id}`}
           label={r.label}
           onPress={() => openScreen({ screenId: ID })}
-          trailing={<Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{r.value}</Text>}
+          trailing={<Text style={{ color: theme.colors.foregroundMuted, fontSize: type.meta.fontSize }}>{r.value}</Text>}
         />
       ))}
     </>

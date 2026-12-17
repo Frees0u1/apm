@@ -351,6 +351,11 @@ test("admit: balancer.enabled picks the provider with more headroom and less loa
   assert.equal(d.provider, "codex");
   assert.match(d.notes.join(), /balancer: codex: 90% headroom, load 0/);
   assert.doesNotMatch(d.notes.join(), /fallback/);
+  assert.equal(d.providerReason, "balancer: codex: 90% headroom, load 0");
+  assert.equal(admit({ role: "implementer", issue: 1, provider: "claude" }, ctxOf({ config: on, usage, now })).providerReason, null, "a named provider has no reason");
+  assert.equal(admit({ role: "implementer", issue: 1 }, ctxOf({ config, usage, now })).providerReason, null, "a plain first choice has no reason");
+  const fell = admit({ role: "implementer", issue: 1 }, ctxOf({ config, usage, now, providerStatus: (t) => (t === "claude" ? { available: false, detail: "quota" } : ok()) }));
+  assert.match(fell.providerReason, /^fallback to codex: claude quota/);
   const busy = [{ role: "implementer", provider: "codex", state: "running" }, { role: "reviewer", provider: "codex", state: "running" }, { role: "planner", provider: "codex", state: "running" }];
   assert.equal(admit({ role: "implementer", issue: 1 }, ctxOf({ config: on, usage, now, runs: busy })).provider, "claude");
   assert.equal(admit({ role: "implementer", issue: 1 }, ctxOf({ config, usage, now })).provider, "claude");

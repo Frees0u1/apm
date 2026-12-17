@@ -147,7 +147,7 @@ function Thumb(p: { img: RequestImage; index: number; leaving: boolean; onRemove
       <Press accessibilityRole="button" accessibilityLabel={`Remove image ${p.index + 1}`} disabled={p.leaving} dim={false} onPress={p.onRemove}
         hitSlop={6}
         style={{
-          position: "absolute", top: 2, right: 2, width: 20, height: 20, borderRadius: 10, alignItems: "center", justifyContent: "center",
+          position: "absolute", top: 2, right: 2, width: 20, height: 20, borderRadius: radius.pill, alignItems: "center", justifyContent: "center",
           backgroundColor: c.surface0, opacity: 0.9,
         }}>
         <Icon name="X" size={12} color={c.foreground} />
