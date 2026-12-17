@@ -637,7 +637,7 @@ async function createAgent(engine, run, backend, built) {
     return transition(engineState(engine), run.run, "failed", { backend: { ...handle, kind: backend.kind }, cwd, note: `confinement failed: ${confined.problems.join("; ")}${archiveFailure}` }, engine.now());
   }
   if (confined) engineState(engine).events.append({ kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems, ...(confined.replaced ? { replaced: confined.replaced } : {}) }, engine.now());
-  engineState(engine).events.append({ kind: "run.created", run: run.run, role: run.role, provider: decision.provider, model: decision.model }, engine.now());
+  engineState(engine).events.append({ kind: "run.created", run: run.run, role: run.role, provider: decision.provider, model: decision.model, ...(decision.providerReason ? { why: decision.providerReason } : {}) }, engine.now());
   if (run.role === "implementer" && run.ref?.issue) {
     bindAgent(engine.state, run.ref.issue, {
       agent: { kind: backend.kind, agentId: handle.agentId, sessionKey: handle.sessionKey ?? null, ...(handle.workspaceId ? { workspaceId: handle.workspaceId } : {}), run: run.run, launch },

@@ -4024,3 +4024,18 @@ test("no card opens when no other provider of the role has quota", async (t) => 
   await tick(engine);
   assert.deepEqual(handoffCards(dir), []);
 });
+
+test("run.created carries why for a balancer pick and none for a plain first choice (#838 AC-5)", async (t) => {
+  const { dir, engine } = setup(t, { issues: [], prs: [] });
+  const { fill } = await import("../workflow/lib/engine/tick.mjs");
+  engine.config = { ...config, balancer: { enabled: true, loadWeight: 10, unknownHeadroom: 50 }, dispatch: { ...config.dispatch, providers: ["claude", "codex"], roles: { verifier: ["claude", "codex"] }, capacity: { verifier: 2 } } };
+  const out = await fill(engine, [{ role: "verifier", issue: 296, pr: 729, cause: "verify:pr-729", attempt: 1 }], null);
+  assert.equal(out.started.length, 1);
+  const created = readEvents(dir, { run: out.started[0].run }).find((e) => e.kind === "run.created");
+  assert.equal(created.provider, "claude");
+  assert.equal(created.why, "balancer: claude: 50% headroom, load 0");
+  engine.config = { ...engine.config, balancer: { enabled: false } };
+  const plain = await fill(engine, [{ role: "verifier", issue: 297, pr: 730, cause: "verify:pr-730", attempt: 1 }], null);
+  const plainCreated = readEvents(dir, { run: plain.started[0].run }).find((e) => e.kind === "run.created");
+  assert.equal("why" in plainCreated, false);
+});

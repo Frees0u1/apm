@@ -8,7 +8,7 @@ import { GH_SIGNED_OUT } from "../shared/contracts";
 import { errorText } from "./format";
 import { reduced, springTo, useAnimatedValue, useCountPop, useEnter, usePressScale } from "./motion";
 import { hoverStep } from "./tint";
-import { lift, menuPlacement, radius, space, tabStep, TABULAR, type } from "./tokens";
+import { TABULAR, lift, menuPlacement, optical, radius, space, tabStep, type } from "./tokens";
 
 export type C = PluginScreenProps["theme"]["colors"];
 // multi: several repositories are on the boards, so cards name their repository.
@@ -22,6 +22,10 @@ export function useUi(): Ui {
   if (!ui) throw new Error("APM: useUi() called outside UiContext. Render host Modal content through <Sheet>.");
   return ui;
 }
+// The input font on compact is 16 px, off the type scale on purpose: a smaller one makes iOS Safari zoom the page on focus.
+export const INPUT_FONT_COMPACT = 16;
+// A 1 px hairline: the border width that other insets add to or take from (a switch track, a card edge, a cell bleed).
+export const HAIRLINE = 1;
 export const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
 export { TABULAR };
 export const msg = (e: unknown) => errorText(e instanceof Error ? e.message : String(e));
@@ -33,7 +37,7 @@ export function MoreLink({ n, url }: { n: number; url: string }) {
   const { c } = useUi();
   return (
     <Pressable accessibilityRole="link" onPress={() => open(url)} style={{ alignSelf: "flex-start" }}>
-      <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>+{n} more</Text>
+      <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>+{n} more</Text>
     </Pressable>
   );
 }
@@ -169,7 +173,7 @@ export function Btn(p: {
       hitSlop={touch ? undefined : 2}
       style={{
         minHeight: touch || p.full ? 44 : 32, paddingHorizontal: p.kind === "quiet" ? space[2] : space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center",
-        justifyContent: "center", gap: 6, alignSelf: p.full ? "stretch" : undefined,
+        justifyContent: "center", gap: space[1] + optical, alignSelf: p.full ? "stretch" : undefined,
         borderWidth: p.kind === "warning" || p.kind === "danger" ? 1 : 0, borderColor: p.kind === "warning" ? c.statusWarning : p.kind === "danger" ? c.statusDanger : "transparent",
         backgroundColor: p.kind === "accent" ? c.accent : p.kind === "primary" ? c.foreground : p.kind === "secondary" || p.kind === "warning" || p.kind === "danger" ? c.surface2 : "transparent",
       }}>
@@ -200,7 +204,7 @@ export function Banner({ text, detail, onRetry, retryLabel = "Retry", children }
   const { c, reduceMotion } = useUi();
   const enter = useEnter(true, { appear: true, reduceMotion });
   return (
-    <Animated.View accessibilityRole="alert" style={[enter.style, { backgroundColor: c.surface1, borderWidth: 1, borderColor: c.statusDanger, borderRadius: radius.card, paddingVertical: 10, paddingHorizontal: space[3], gap: space[2] }]}>
+    <Animated.View accessibilityRole="alert" style={[enter.style, { backgroundColor: c.surface1, borderWidth: 1, borderColor: c.statusDanger, borderRadius: radius.card, paddingVertical: space[2] + optical, paddingHorizontal: space[3], gap: space[2] }]}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Icon name="AlertCircle" size={16} color={c.statusDanger} />
         <Text style={{ flex: 1, fontSize: type.body.fontSize, color: c.foreground }}>
@@ -231,7 +235,7 @@ export function InlineError({ text, onRetry }: { text: string; onRetry?(): void 
   const { c, reduceMotion } = useUi();
   const enter = useEnter(true, { appear: true, reduceMotion });
   return (
-    <Animated.View accessibilityRole="alert" style={[enter.style, { flexDirection: "row", alignItems: "flex-start", gap: 6 }]}>
+    <Animated.View accessibilityRole="alert" style={[enter.style, { flexDirection: "row", alignItems: "flex-start", gap: space[1] + optical }]}>
       <Icon name="AlertCircle" size={14} color={c.statusDanger} />
       <Text style={{ flexShrink: 1, fontSize: type.meta.fontSize, color: c.statusDanger }}>{text}</Text>
       {onRetry ? (
@@ -249,8 +253,8 @@ export function Chip(p: { label: string; dot?: string; check?: boolean; count?: 
   const { c } = useUi();
   const fg = p.selected ? c.surface0 : p.tone ?? c.foreground;
   return (
-    <View style={{ height: 20, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: space[2], borderRadius: radius.pill, borderWidth: 1, borderColor: p.selected ? "transparent" : c.border, backgroundColor: p.selected ? c.foreground : c.surface2 }}>
-      {p.dot ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: p.dot }} /> : null}
+    <View style={{ height: 20, flexDirection: "row", alignItems: "center", gap: space[1], paddingHorizontal: space[2], borderRadius: radius.pill, borderWidth: 1, borderColor: p.selected ? "transparent" : c.border, backgroundColor: p.selected ? c.foreground : c.surface2 }}>
+      {p.dot ? <View style={{ width: 6, height: 6, borderRadius: radius.control, backgroundColor: p.dot }} /> : null}
       {p.check ? <Icon name="Check" size={11} color={fg} /> : null}
       {p.icon ? <Icon name={p.icon} size={11} color={fg} /> : null}
       <Text style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: fg }}>{p.label}</Text>
@@ -276,11 +280,11 @@ export function Segmented<T extends string>(p: { options: { value: T; label: str
   }, [index, seg, width, reduceMotion, x]);
   return (
     <View accessibilityRole="tablist" accessibilityLabel={p.a11y} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
-      style={{ flexDirection: "row", padding: 2, borderRadius: radius.control, backgroundColor: c.surface2 }}>
-      <Animated.View pointerEvents="none" style={{ position: "absolute", top: 2, bottom: 2, left: 2, width: seg, borderRadius: radius.control - 2, backgroundColor: c.surface0, transform: [{ translateX: x }] }} />
+      style={{ flexDirection: "row", padding: optical, borderRadius: radius.control, backgroundColor: c.surface2 }}>
+      <Animated.View pointerEvents="none" style={{ position: "absolute", top: 2, bottom: 2, left: 2, width: seg, borderRadius: radius.control - optical, backgroundColor: c.surface0, transform: [{ translateX: x }] }} />
       {p.options.map((o) => (
         <Press key={o.value} accessibilityRole="tab" accessibilityLabel={o.label} accessibilityState={{ selected: o.value === p.value }} hover={false}
-          onPress={() => p.onChange(o.value)} style={{ flex: 1, minHeight: 28, alignItems: "center", justifyContent: "center", borderRadius: radius.control - 2 }}>
+          onPress={() => p.onChange(o.value)} style={{ flex: 1, minHeight: 28, alignItems: "center", justifyContent: "center", borderRadius: radius.control - optical }}>
           <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: o.value === p.value ? c.foreground : c.foregroundMuted }}>{o.label}</Text>
         </Press>
       ))}
@@ -294,7 +298,7 @@ export function CountBadge({ count }: { count: number }) {
   const { c, reduceMotion } = useUi();
   const pop = useCountPop(count, reduceMotion);
   return (
-    <Animated.View style={[{ minWidth: 18, height: 18, paddingHorizontal: 5, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: c.foreground }, pop]}>
+    <Animated.View style={[{ minWidth: 18, height: 18, paddingHorizontal: space[1], borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: c.foreground }, pop]}>
       <Text style={{ fontSize: type.caption.fontSize, fontWeight: "600", color: c.surface0, fontVariant: TABULAR }}>{count}</Text>
     </Animated.View>
   );
@@ -355,7 +359,7 @@ export function Tabs<T extends string>(p: { options: { value: T; label: string; 
               const { x: lx, width } = e.nativeEvent.layout;
               setSpans((cur) => (cur[o.value]?.x === lx && cur[o.value]?.w === width ? cur : { ...cur, [o.value]: { x: lx, w: width } }));
             }}
-            style={{ height: compact ? 40 : 36, paddingHorizontal: space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: 6 }}>
+            style={{ height: compact ? 40 : 36, paddingHorizontal: space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>
             <Text style={{ fontSize: type.title.fontSize, fontWeight: type.title.fontWeight, color: on ? c.foreground : c.foregroundMuted }}>{o.label}</Text>
             {o.count ? <CountBadge count={o.count} /> : null}
           </Press>
@@ -373,8 +377,8 @@ export function Card({ children, outlined, board }: { children: ReactNode; outli
   const { c } = useUi();
   const border = outlined ? 2 : 1;
   const box: ViewStyle = board
-    ? { backgroundColor: c.surface1, borderRadius: radius.card, borderWidth: border, borderColor: outlined ? c.accent : c.border, paddingVertical: space[3] + 1 - border, paddingHorizontal: 15 - border, gap: 10 }
-    : { backgroundColor: c.surface1, borderRadius: radius.card, borderWidth: border, borderColor: outlined ? c.accent : c.border, padding: outlined ? 11 : space[3], gap: space[2] };
+    ? { backgroundColor: c.surface1, borderRadius: radius.card, borderWidth: border, borderColor: outlined ? c.accent : c.border, paddingVertical: space[3] + HAIRLINE - border, paddingHorizontal: space[3] + optical + HAIRLINE - border, gap: space[2] + optical }
+    : { backgroundColor: c.surface1, borderRadius: radius.card, borderWidth: border, borderColor: outlined ? c.accent : c.border, padding: outlined ? space[3] - HAIRLINE : space[3], gap: space[2] };
   if (!board) return <View style={box}>{children}</View>;
   // Native has no hover: a plain View. On web the Pressable only reports hover; "inherit" keeps the drag cursor of the Draggable around it.
   if (Platform.OS !== "web") return <View style={box}>{children}</View>;
@@ -398,8 +402,8 @@ export function Empty({ title, text, icon, iconColor, children }: { title: strin
   return (
     <View style={{ paddingVertical: space[6] + space[2], alignItems: "center", gap: space[2] }}>
       {icon ? <Icon name={icon} size={20} color={iconColor ?? c.foregroundMuted} /> : null}
-      <Text accessibilityRole="header" style={{ fontSize: 16, fontWeight: "600", color: c.foreground, textAlign: "center" }}>{title}</Text>
-      {text ? <Text style={{ maxWidth: 480, fontSize: 13, color: c.foregroundMuted, textAlign: "center" }}>{text}</Text> : null}
+      <Text accessibilityRole="header" style={{ fontSize: type.section.fontSize, fontWeight: "600", color: c.foreground, textAlign: "center" }}>{title}</Text>
+      {text ? <Text style={{ maxWidth: 480, fontSize: type.body.fontSize, color: c.foregroundMuted, textAlign: "center" }}>{text}</Text> : null}
       {children ? <View style={{ marginTop: space[2] }}>{children}</View> : null}
     </View>
   );
@@ -440,7 +444,7 @@ export function SettingRow(p: { label: string; children?: ReactNode; badge?: Rea
     <Text selectable={p.mono} numberOfLines={p.wrapLabel ? undefined : 2} style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "500", color: c.foreground, fontFamily: p.mono ? MONO : undefined }}>{p.label}</Text>
   );
   const side = p.badge || p.trailing ? <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>{p.badge}{p.trailing}</View> : null;
-  const below = p.error || p.note ? <View style={{ gap: 4 }}>{p.note}{p.error ? <InlineError text={p.error} /> : null}</View> : null;
+  const below = p.error || p.note ? <View style={{ gap: space[1] }}>{p.note}{p.error ? <InlineError text={p.error} /> : null}</View> : null;
   if (compact) {
     return (
       <View style={{ minHeight: 52, paddingHorizontal: space[4], paddingVertical: space[3], gap: space[2] }}>
@@ -449,15 +453,15 @@ export function SettingRow(p: { label: string; children?: ReactNode; badge?: Rea
           {p.inline ? p.children : null}
           {side}
         </View>
-        {p.inline ? null : <View style={{ alignItems: "flex-start", gap: 4 }}>{p.children}</View>}
+        {p.inline ? null : <View style={{ alignItems: "flex-start", gap: space[1] }}>{p.children}</View>}
         {below}
       </View>
     );
   }
   return (
-    <View style={{ minHeight: 52, paddingHorizontal: space[4], paddingVertical: space[2] + 2, flexDirection: "row", alignItems: "center", gap: space[4] }}>
+    <View style={{ minHeight: 52, paddingHorizontal: space[4], paddingVertical: space[2] + optical, flexDirection: "row", alignItems: "center", gap: space[4] }}>
       <View style={{ width: 200, flexShrink: 0 }}>{label}</View>
-      <View style={{ flex: 1, minWidth: 0, gap: 4, alignItems: "flex-start" }}>{p.children}{below}</View>
+      <View style={{ flex: 1, minWidth: 0, gap: space[1], alignItems: "flex-start" }}>{p.children}{below}</View>
       {side}
     </View>
   );
@@ -478,8 +482,8 @@ export function Switch({ value, onValueChange, label, disabled }: { value: boole
   return (
     <Press accessibilityRole="switch" accessibilityLabel={label} aria-checked={value} accessibilityState={{ checked: value }} disabled={disabled} hover={false} hitSlop={8}
       onPress={() => onValueChange(!value)}
-      style={{ width: 36, height: 20, borderRadius: 10, padding: 1, justifyContent: "center", borderWidth: 1, borderColor: value ? c.statusSuccess : c.border, backgroundColor: value ? c.statusSuccess : c.surface2 }}>
-      <Animated.View style={{ width: 16, height: 16, borderRadius: 8, backgroundColor: c.surface0, transform: [{ translateX: x }] }} />
+      style={{ width: 36, height: 20, borderRadius: radius.pill, padding: HAIRLINE, justifyContent: "center", borderWidth: HAIRLINE, borderColor: value ? c.statusSuccess : c.border, backgroundColor: value ? c.statusSuccess : c.surface2 }}>
+      <Animated.View style={{ width: 16, height: 16, borderRadius: radius.card, backgroundColor: c.surface0, transform: [{ translateX: x }] }} />
     </Press>
   );
 }
@@ -494,7 +498,7 @@ export function SettingInput(p: { value: string; onChangeText(t: string): void; 
       style={{
         alignSelf: "stretch", maxWidth: 420, minHeight: touch ? 44 : 36, paddingHorizontal: space[3], borderRadius: radius.control, borderWidth: 1,
         borderColor: p.invalid ? c.statusDanger : c.border, backgroundColor: c.surface0, color: c.foreground,
-        fontSize: compact ? 16 : type.body.fontSize, fontFamily: p.mono ? MONO : undefined,
+        fontSize: compact ? INPUT_FONT_COMPACT : type.body.fontSize, fontFamily: p.mono ? MONO : undefined,
       }} />
   );
 }

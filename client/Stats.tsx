@@ -15,7 +15,7 @@ import { age } from "./format";
 import { Banner, Btn, Empty, MONO, msg, PickRow, SettingGroup, SettingInput, SettingRow, Segmented, Sheet, Skeleton, TABULAR, useUi, Press } from "./kit";
 import { useAnimatedNumber } from "./motion";
 import { kpiScaled, kpis, kpiText, statsState, trendPath, type Kpi } from "./stats-kpis";
-import { radius, type } from "./tokens";
+import { optical, radius, space, type } from "./tokens";
 
 export const STATS_KEY = ["apm", "stats"];
 // The server caches statistics for 2 minutes, so a fresher client copy gains nothing: refocus and remount reuse it.
@@ -89,13 +89,13 @@ export function StatsView(p: { repos: string[]; window: StatsWindow; onWindow(w:
       <>
         {failed ? <Banner text={`Couldn't read agent statistics: ${failed}`} onRetry={() => void q.refetch()} /> : null}
         {failed && !shown ? null : pending ? (
-          <View aria-busy accessibilityLabel="Loading agent statistics" style={{ gap: 24 }}><TileSkeletons /><Skeleton h={132} r={radius.panel} /></View>
+          <View aria-busy accessibilityLabel="Loading agent statistics" style={{ gap: space[6] }}><TileSkeletons /><Skeleton h={132} r={radius.panel} /></View>
         ) : state === "empty" ? (
           <Empty title={`No agent runs ${WINDOW_TEXT[p.window].last}`} text={`Runs show here once an agent has worked in ${repo}. Try a longer window.`}>
             {next ? <Btn kind="secondary" label={WINDOW_TEXT[next].show} a11y={WINDOW_TEXT[next].show} onPress={() => p.onWindow(next)} /> : null}
           </Empty>
         ) : (
-          <View aria-busy={loading} accessibilityLabel={loading ? "Loading agent statistics" : undefined} style={{ gap: 24 }}>
+          <View aria-busy={loading} accessibilityLabel={loading ? "Loading agent statistics" : undefined} style={{ gap: space[6] }}>
             {delivery ? <Tiles delivery={delivery} /> : state === "all-time" ? (
               <Empty title="Delivery figures need a time window" text="Run records are kept for a limited time, so delivery figures cover 7 or 30 days.">
                 <Btn kind="secondary" label={WINDOW_TEXT["30d"].show} a11y={WINDOW_TEXT["30d"].show} onPress={() => p.onWindow("30d")} />
@@ -115,29 +115,29 @@ export function StatsView(p: { repos: string[]; window: StatsWindow; onWindow(w:
   return (
     <View style={{ flex: 1 }}>
       <ScrollView style={{ flex: 1 }}
-        contentContainerStyle={{ paddingTop: compact ? 12 : 16, paddingHorizontal: compact ? 12 : 24, paddingBottom: 24 }}
+        contentContainerStyle={{ paddingTop: compact ? space[3] : space[4], paddingHorizontal: compact ? space[3] : space[6], paddingBottom: space[6] }}
         refreshControl={compact ? <RefreshControl refreshing={updating} onRefresh={pull.start} tintColor={c.foregroundMuted} /> : undefined}>
-        <View style={{ width: "100%", maxWidth: 960, alignSelf: "center", gap: 24 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+        <View style={{ width: "100%", maxWidth: 960, alignSelf: "center", gap: space[6] }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space[3], flexWrap: "wrap" }}>
             <View style={{ width: compact ? "100%" : 264 }}>
               <Segmented options={WINDOW_OPTIONS} value={p.window} onChange={p.onWindow} a11y="Window" />
             </View>
             {p.repos.length > 1 ? (
               <Press accessibilityRole="button" accessibilityLabel={`Repository: ${repo}. Change`} onPress={() => setPicking(true)}
-                style={{ minHeight: 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6 }}>
-                <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: "500", color: c.foreground }}>{repo}</Text>
+                style={{ minHeight: 32, paddingHorizontal: space[2] + optical, borderRadius: radius.control, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>
+                <Text numberOfLines={1} style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foreground }}>{repo}</Text>
                 <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
               </Press>
             ) : null}
             <View style={{ flex: 1 }} />
             {shown || updating ? (
-              <Text aria-live="polite" style={{ fontSize: 12, color: c.foregroundMuted }}>{updating ? "Updating…" : `Updated ${age(shown!.computedAt)} ago`}</Text>
+              <Text aria-live="polite" style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{updating ? "Updating…" : `Updated ${age(shown!.computedAt)} ago`}</Text>
             ) : null}
           </View>
           {content}
         </View>
       </ScrollView>
-      <Sheet title="Repository" open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: 8 }}>
+      <Sheet title="Repository" open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: space[2] }}>
         {p.repos.map((r) => <PickRow key={r} label={r} current={r === repo} onPress={() => { setPicking(false); p.onRepo(r); }} />)}
       </Sheet>
     </View>
@@ -181,19 +181,19 @@ function Tile({ k }: { k: Kpi }) {
   const big = { fontSize: type.display.fontSize, lineHeight: type.display.lineHeight, fontWeight: type.display.fontWeight, color: c.foreground, fontVariant: TABULAR } as const;
   return (
     <View accessible accessibilityLabel={k.value === null ? `${k.label}: no data` : `${k.label} ${k.text}${k.change ? `, ${k.change} against the window before` : ""}`}
-      style={{ flexGrow: 1, flexBasis: compact ? "45%" : "22%", minWidth: compact ? 140 : 180, gap: 4, padding: 16, backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border, borderRadius: radius.panel }}>
-      <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{k.label}</Text>
+      style={{ flexGrow: 1, flexBasis: compact ? "45%" : "22%", minWidth: compact ? 140 : 180, gap: space[1], padding: space[4], backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border, borderRadius: radius.panel }}>
+      <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{k.label}</Text>
       {k.value === null ? <Text numberOfLines={1} style={big}>–</Text>
         : <AnimText value={kpiScaled(k.key, k.value)} max={k.key === "firstPassRate" ? 100 : undefined} text={(n) => kpiText(k.key, n)} style={big} />}
-      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-        <Text numberOfLines={1} style={{ flexShrink: 0, fontSize: 12, fontWeight: "500", color: tone, fontVariant: TABULAR }}>{k.change ?? " "}</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space[2] }}>
+        <Text numberOfLines={1} style={{ flexShrink: 0, fontSize: type.meta.fontSize, fontWeight: "500", color: tone, fontVariant: TABULAR }}>{k.change ?? " "}</Text>
         <Trend points={k.trend} color={k.good ? c.statusSuccess : c.foregroundMuted} />
       </View>
     </View>
   );
 }
 
-const TILE_ROW = { flexDirection: "row", flexWrap: "wrap", gap: 12 } as const;
+const TILE_ROW = { flexDirection: "row", flexWrap: "wrap", gap: space[3] } as const;
 function Tiles({ delivery }: { delivery: DeliveryStats }) {
   return <View style={TILE_ROW}>{kpis(delivery).map((k) => <Tile key={k.key} k={k} />)}</View>;
 }
@@ -206,18 +206,18 @@ function TileSkeletons() {
 function Totals({ data }: { data: AgentStats }) {
   const { c } = useUi();
   const t = data.totals;
-  const style = { fontSize: 20, fontWeight: "600", color: c.foreground, fontVariant: TABULAR } as const;
+  const style = { fontSize: type.heading.fontSize, fontWeight: "600", color: c.foreground, fontVariant: TABULAR } as const;
   // The values ease on a window change like the tiles: cents and tokens, as integers.
   const items: [string, string, number, (n: number) => string][] = [
     ["Est. cost", money(t.costUsd, t.unpriced), Math.round(t.costUsd * 100), (n) => money(n / 100, t.unpriced)],
     ["Tokens", human(tokenTotal(t)), tokenTotal(t), human],
   ];
   return (
-    <View style={{ flexDirection: "row", columnGap: 40, rowGap: 12 }}>
+    <View style={{ flexDirection: "row", columnGap: space[7] + space[2], rowGap: space[3] }}>
       {items.map(([label, value, n, fmt]) => (
-        <View key={label} accessible accessibilityLabel={`${label} ${value}`} style={{ gap: 2 }}>
+        <View key={label} accessible accessibilityLabel={`${label} ${value}`} style={{ gap: optical }}>
           <AnimText value={n} text={fmt} style={style} />
-          <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{label}</Text>
+          <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{label}</Text>
         </View>
       ))}
     </View>
@@ -244,35 +244,35 @@ function AgentTable({ rows }: { rows: AgentRow[] }) {
   const { c, compact } = useUi();
   if (!rows.length) return null;
   return (
-    <View style={{ gap: 8 }}>
-      <Text accessibilityRole="header" style={{ fontSize: 13, fontWeight: "600", color: c.foregroundMuted }}>By agent</Text>
+    <View style={{ gap: space[2] }}>
+      <Text accessibilityRole="header" style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.foregroundMuted }}>By agent</Text>
       <View style={{ backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border, borderRadius: radius.panel, overflow: "hidden" }}>
         {compact ? null : (
-          <View style={{ height: 32, paddingHorizontal: 12, flexDirection: "row", alignItems: "center" }}>
-            <Text numberOfLines={1} style={{ flex: 1, minWidth: 160, fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>Agent</Text>
-            {AGENT_COLUMNS.map((col) => <Text key={col.head} numberOfLines={1} style={{ width: 72, textAlign: "right", fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{col.head}</Text>)}
+          <View style={{ height: 32, paddingHorizontal: space[3], flexDirection: "row", alignItems: "center" }}>
+            <Text numberOfLines={1} style={{ flex: 1, minWidth: 160, fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Agent</Text>
+            {AGENT_COLUMNS.map((col) => <Text key={col.head} numberOfLines={1} style={{ width: 72, textAlign: "right", fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{col.head}</Text>)}
           </View>
         )}
         {rows.map((r, i) => {
           const label = `${r.agent}: ${r.prs} PR${r.prs === 1 ? "" : "s"}, ${r.merged} merged, ${r.reviseRounds} revise round${r.reviseRounds === 1 ? "" : "s"}, median time ${r.medianMs == null ? "none" : spokenTime(r.medianMs)}${r.costUsd == null ? "" : `, ${spokenCost({ costUsd: r.costUsd, unpriced: !!r.unpriced })}`}${r.tokens == null ? "" : `, ${human(r.tokens)} tokens`}`;
-          const style = { minHeight: compact ? 56 : 44, paddingHorizontal: 12, justifyContent: "center" as const, borderTopWidth: i || !compact ? 1 : 0, borderColor: c.border };
+          const style = { minHeight: compact ? 56 : 44, paddingHorizontal: space[3], justifyContent: "center" as const, borderTopWidth: i || !compact ? 1 : 0, borderColor: c.border };
           return (
             <View key={r.agent} accessible accessibilityLabel={label} style={style}>
               {compact ? (
-                <View style={{ gap: 2 }}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                    <Text numberOfLines={1} style={{ flex: 1, fontSize: 13, fontWeight: "500", color: c.foreground }}>{r.agent}</Text>
-                    <Text style={{ fontSize: 14, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{agentMedian(r)}</Text>
+                <View style={{ gap: optical }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+                    <Text numberOfLines={1} style={{ flex: 1, fontSize: type.body.fontSize, fontWeight: "500", color: c.foreground }}>{r.agent}</Text>
+                    <Text style={{ fontSize: type.title.fontSize, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{agentMedian(r)}</Text>
                   </View>
-                  <Text numberOfLines={1} style={{ fontSize: 12, color: c.foregroundMuted, fontVariant: TABULAR }}>
+                  <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>
                     {`${r.prs} PR${r.prs === 1 ? "" : "s"} · ${r.merged} merged · ${r.reviseRounds} revise · ${agentCost(r)} · ${agentTokens(r)}`}
                   </Text>
                 </View>
               ) : (
                 <View style={{ flexDirection: "row", alignItems: "center" }}>
-                  <Text numberOfLines={1} style={{ flex: 1, minWidth: 160, fontSize: 13, fontWeight: "500", color: c.foreground }}>{r.agent}</Text>
+                  <Text numberOfLines={1} style={{ flex: 1, minWidth: 160, fontSize: type.body.fontSize, fontWeight: "500", color: c.foreground }}>{r.agent}</Text>
                   {AGENT_COLUMNS.map((col, j) => (
-                    <Text key={col.head} numberOfLines={1} style={{ width: 72, textAlign: "right", fontSize: 13, fontWeight: j === 1 ? "600" : "400", color: c.foreground, fontVariant: TABULAR }}>{col.value(r)}</Text>
+                    <Text key={col.head} numberOfLines={1} style={{ width: 72, textAlign: "right", fontSize: type.body.fontSize, fontWeight: j === 1 ? "600" : "400", color: c.foreground, fontVariant: TABULAR }}>{col.value(r)}</Text>
                   ))}
                 </View>
               )}
@@ -286,9 +286,9 @@ function AgentTable({ rows }: { rows: AgentRow[] }) {
 
 function Note({ unpriced }: { unpriced: boolean }) {
   const { c } = useUi();
-  const line = (t: ReactNode) => <Text style={{ fontSize: 12, color: c.foregroundMuted }}>{t}</Text>;
+  const line = (t: ReactNode) => <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{t}</Text>;
   return (
-    <View style={{ gap: 4 }}>
+    <View style={{ gap: space[1] }}>
       {line("Est. cost is what these tokens would cost at API list prices. It is not a bill: a subscription is not charged per token.")}
       {line("Cost and tokens are read from the Claude Code and Codex transcripts on this Paseo host; Antigravity (agy) runs are not counted.")}
       {unpriced ? line(<>* Some tokens are for a model without a price. Add it under <Text style={{ fontFamily: MONO }}>stats.prices</Text> in <Text style={{ fontFamily: MONO }}>.github/apm.yml</Text>.</>) : null}
@@ -309,13 +309,13 @@ export function PrAgents({ data }: { data: Result | undefined }) {
   const { c } = useUi();
   if (data?.status !== "ok" || data.totals.runs === 0) return null;
   const t = data.totals;
-  const small = { fontSize: 12, fontVariant: TABULAR } as const;
+  const small = { fontSize: type.meta.fontSize, fontVariant: TABULAR } as const;
   return (
-    <View style={{ gap: 4 }}>
-      <Text accessibilityRole="header" style={{ fontSize: 12, fontWeight: "600", color: c.foregroundMuted }}>Agents</Text>
+    <View style={{ gap: space[1] }}>
+      <Text accessibilityRole="header" style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted }}>Agents</Text>
       <Text style={{ ...small, color: c.foregroundMuted }}>{`${money(t.costUsd, t.unpriced)} est. · ${minutes(t.activeMs)} · ${t.runs} run${t.runs === 1 ? "" : "s"}`}</Text>
       {data.byRole.map((r) => (
-        <View key={r.key} accessible accessibilityLabel={rowLabel(roleName(r.key), r)} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View key={r.key} accessible accessibilityLabel={rowLabel(roleName(r.key), r)} style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
           <Text style={{ ...small, color: c.foreground }}>{roleName(r.key)}</Text>
           <Text style={{ ...small, flex: 1, color: c.foregroundMuted }}>{`${r.runs} run${r.runs === 1 ? "" : "s"} · ${minutes(r.activeMs)}`}</Text>
           <Text style={{ ...small, fontWeight: "600", color: c.foreground }}>{money(r.costUsd, r.unpriced)}</Text>

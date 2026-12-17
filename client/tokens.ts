@@ -6,6 +6,9 @@ import { isDarkSurface, parse } from "./tint.ts";
 // A 4-point scale.
 export const space = { 1: 4, 2: 8, 3: 12, 4: 16, 5: 20, 6: 24, 7: 32 } as const;
 
+// The one off-scale gap: 2 px between a title and its meta line, or a tag and its text, where 4 reads as a gap too many.
+export const optical = 2;
+
 // control: buttons, inputs. card: cards, slots, alerts. panel: panels, KPI tiles, settings groups, the wide sheet.
 // pill: tags, chips, the engine badge. sheetTop: the top corners of the compact sheet.
 export const radius = { control: 6, card: 8, panel: 12, pill: 999, sheetTop: 16 } as const;

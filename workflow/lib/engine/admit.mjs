@@ -14,7 +14,7 @@ import { modeFor, rolePolicy } from "../policy.mjs";
 import { allParticipatingProviders, resolveProvider, roleProviders, parseTarget } from "../providers.mjs";
 import { conditionMet } from "../config/runtime.mjs";
 import { toPaseo } from "./models.mjs";
-import { balancing, pickProvider } from "./balancer.mjs";
+import { balancing, loadOf, pickProvider } from "./balancer.mjs";
 import { readUsage } from "./quota.mjs";
 import { activeByRole, listRuns, ownsTarget, refOf, ROLE_PHASE, RUN_ROLES } from "./runs.mjs";
 import { activeBindings, listBindings } from "./implementers.mjs";
@@ -50,9 +50,6 @@ export function jobProblems(job) {
 
 // The issue numbers an issue depends on (an issue: native "blocked by" first, then its body; a string: a body), without itself.
 export const dependenciesOf = (issue, pattern, self = null) => issueDependencies(issue, pattern, self);
-
-// Running runs per provider target (any role), the balancer's load.
-const loadOf = (runs = []) => runs.filter((r) => ownsTarget(r) && r.provider).reduce((m, r) => ({ ...m, [r.provider]: (m[r.provider] ?? 0) + 1 }), {});
 
 export function admit(job, ctx) {
   const { config } = ctx;
@@ -158,6 +155,8 @@ export function admit(job, ctx) {
     return force && !status?.hard ? { available: true } : status ?? { available: true };
   };
   let provider = null;
+  // Why the engine chose the provider (a balancer pick, a fallback, a reviewer kept apart); null for a named or pinned one.
+  let providerReason = null;
   if (job.provider) {
     if (!allowed.includes(job.provider) && !force && !job.pinned) reasons.push(`provider policy: ${job.provider} is not among ${role}'s providers (${allowed.join(", ")})`);
     else if (job.pinned && !force && !providerEnabled(config, ctx, job.provider)) reasons.push(`provider policy: ${parseTarget(job.provider).provider} is not in the active profile; its remaining work waits until it is, or until the maintainer lets it finish (apm-flow profile drain ${parseTarget(job.provider).provider}) or hands it off`);
@@ -177,11 +176,14 @@ export function admit(job, ctx) {
       ? pickProvider({ config, usage: ctx.usage ?? null, now: ctx.now, candidates: pool.map((c) => c.t), load: loadOf(ctx.runs), startWork })
       : null;
     const hit = picked?.target ? pool.find((c) => c.t === picked.target) : pool[0];
-    if (picked?.target) notes.push(`balancer: ${picked.reason}`);
-    if (apart.length && hit) notes.push(`reviewer apart from ${job.avoid}`);
+    const why = [];
+    if (picked?.target) why.push(`balancer: ${picked.reason}`);
+    if (apart.length && hit) why.push(`reviewer apart from ${job.avoid}`);
     if (hit) {
       provider = hit.t;
-      if (!picked?.target && !apart.length && hit !== checked[0]) notes.push(`fallback to ${hit.t}: ${checked.slice(0, checked.indexOf(hit)).map((c) => `${c.t} ${c.st.detail}`).join("; ")}`);
+      if (!picked?.target && !apart.length && hit !== checked[0]) why.push(`fallback to ${hit.t}: ${checked.slice(0, checked.indexOf(hit)).map((c) => `${c.t} ${c.st.detail}`).join("; ")}`);
+      notes.push(...why);
+      providerReason = why.length ? why.join("; ") : null;
     } else refuse(`no ${role} provider available (${checked.map((c) => `${c.t} ${c.st.detail}`).join("; ")})`, checked.length > 0 && checked.every((c) => c.st.clears));
   }
 
@@ -213,7 +215,7 @@ export function admit(job, ctx) {
   // The role's policy (with the profile's override); the mode comes from the policy compiler.
   const rp = rolePolicy(config, role);
   const permission = { policy: rp.policy, caps: rp.caps, mode: modeFor(rp.caps) };
-  return { ok: reasons.length === 0, provider, model: model || null, thinking: thinking || null, permission, reasons, selfClearing: reasons.length > 0 && clearing.length === reasons.length, notes, paseo, job: { ...job, phase: job.phase ?? ROLE_PHASE[role] } };
+  return { ok: reasons.length === 0, provider, providerReason, model: model || null, thinking: thinking || null, permission, reasons, selfClearing: reasons.length > 0 && clearing.length === reasons.length, notes, paseo, job: { ...job, phase: job.phase ?? ROLE_PHASE[role] } };
 }
 
 // Whether pinned work (a bound implementer's turn, a suspended run) may run on target: the active profile uses its

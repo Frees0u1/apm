@@ -193,6 +193,8 @@ const supervisorSchema = z.object({
   needsAuthorization: z.boolean().optional(),
   waiting: z.string().nullable().optional(),
   previousAgentId: z.string().nullable().optional(),
+  provider: z.string().nullable().optional(),
+  providerReason: z.string().optional(),
 });
 
 export const panelSchema = z.object({
@@ -649,9 +651,10 @@ export function rowOfRecord(r: Record<string, unknown>): RunRow | null {
   });
   return parsed.success ? parsed.data : null;
 }
-export type RunDetail ={ run: Record<string, unknown>; events: { at?: string; kind?: string; from?: string | null; to?: string; note?: string; by?: string; decision?: string; rule?: string; subject?: string; answer?: string }[] };
+export type RunDetail ={ run: Record<string, unknown>; events: { at?: string; kind?: string; from?: string | null; to?: string; note?: string; by?: string; decision?: string; rule?: string; subject?: string; answer?: string; provider?: string | null; model?: string | null; why?: string }[] };
 export const eventText = (e: RunDetail["events"][number]) =>
-  e.kind === "run" ? `${e.from ? `${e.from} → ` : ""}${e.to}${e.note ? ` · ${e.note}` : ""}`
+  e.kind === "run.created" ? `created${e.provider ? ` on ${e.provider}${e.model ? ` (${e.model})` : ""}` : ""}${e.why ? ` · ${e.why}` : ""}`
+  : e.kind === "run" ? `${e.from ? `${e.from} → ` : ""}${e.to}${e.note ? ` · ${e.note}` : ""}`
   : e.kind === "permission" ? `permission ${e.decision}: ${e.subject}${e.decision === "deny" && e.rule ? ` (${e.rule})` : ""}`
   : e.kind === "permission.answer" ? `${e.by} answered ${e.answer}: ${e.subject ?? ""}`
   : e.kind === "run.cancel" ? `cancelled by ${e.by}` : e.kind === "run.retry" ? `retry queued by ${e.by}` : e.kind ?? "";
