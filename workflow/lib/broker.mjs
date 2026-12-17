@@ -19,8 +19,9 @@ import { dotGlob, expandLoop, inDoubleQuotes, inside, unwrapShellC } from "./she
 export { expandLoop };
 import { FORBIDDEN_UNLESS_GRANTED } from "./policy.mjs";
 import { OPTION_ROLES } from "./report.mjs";
-import { NPM_ROOT, NPM_VIEW, PASEO_READ, isQuery } from "./read-queries.mjs";
+import { NPM_ROOT, NPM_VIEW, PASEO_READ, dryRunQuery, isQuery, providerInfoQuery } from "./read-queries.mjs";
 import { providerFor, toolsFor } from "./providers/index.mjs";
+import { needsRule } from "./needs-rule.mjs";
 import { DENY_HINTS, HARMLESS_EDITOR, KIT_RULES, PROGRAM_ENV, UNREADABLE_COMMAND, firstRule, invariant, optionCommands, runs, withoutWrappers } from "./rules.mjs";
 
 // Whether a grant or "Always allow" may use a glob for this line: only a plain one-command line, never one that
@@ -526,13 +527,6 @@ function spawnsAgent(cmd) {
   return simples(tree).some((s) => runs(s.words).some((w) => SPAWN_AGENT.test(w.join(" ")))) || SPAWN_IN_CODE.test(cmd);
 }
 
-// A provider CLI asked only for its version or help: the bare provider name and exactly one such argument. A path
-// (`./codex`) or a package runner (`npx codex`) is not this form: it may be any binary, or one that is downloaded.
-const PROVIDER_NAME = /^(?:claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)$/;
-// Option forms only: a bare `help` or `version` is a prompt or a directory for most of these CLIs (`claude help`, `opencode help`).
-const PROVIDER_INFO_ARG = /^(?:--version|-V|--help|-h)$/;
-const providerInfoQuery = (words) => words.length === 2 && PROVIDER_NAME.test(words[0]) && PROVIDER_INFO_ARG.test(words[1]);
-
 function classifyPart(part, ctx) {
   // git and gh options that run a command (rebase --exec, alias '!…', core.editor, ...) are judged by that command: a
   // provider is a spawn-agent, anything else is unclassified, so no rule allows it.
@@ -544,6 +538,8 @@ function classifyPart(part, ctx) {
   if (part.assignOnly) return { cap: "read" };
   const writes = fileWrites(part).length > 0;
   if (unsafePart(part, ctx, { treeWrites: true })) return null;
+  // A listed command with `--dry-run` changes nothing: a read, as the part's own command only.
+  if (dryRunQuery(part, ctx.npmScripts?.npmrcSame)) return { cap: "read" };
   const git = stripGitGlobals(withoutWrappers(part.words));
   if (!git || (git.dir && !readable(git.dir, ctx))) return null;
   // `npm run` and the paseo and npm queries are judged only as the part's own command: a wrapper (`env npm_config_…=x npm run`, `env -C`, `xargs`) is dropped by withoutWrappers.
@@ -943,7 +939,7 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
     // A kit default never allows more than the role's policy (pinning the PR head is the one step a read-only role takes beyond it): a profile that narrows `permissions.policies` still narrows.
     if (r?.tier === 2 && r.decision === "allow" && (u.cap || figma) && !u.pin && !r.beyondPolicy && !policy.caps.includes(figma ? "write" : u.cap)) r = null;
     if (r) return { decision: r.decision === "ask" ? "pending" : r.decision === "allow" ? "approve" : "deny", rule: `rule:${r.match}`, cap: u.cap || null, tier: r.tier };
-    return { ...judge(u.c, run, policy), tier: 3 };
+    return { ...judge(u, run, policy), tier: 3 };
   });
   // The strictest part decides: a deny beats a wait, a wait beats an approval.
   const worst = ds.find((d) => d.decision === "deny") || ds.find((d) => d.decision === "pending");
@@ -962,11 +958,11 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
 }
 
 // Tier 3: one classified unit against the manifest and the role's capabilities: { decision, rule, cap }.
-function judge(c, run, policy) {
-  const out = (decision, rule, cap = null) => ({ decision, rule, cap });
-  if (!c) return out("pending", "unknown");
+function judge(u, run, policy) {
+  const { c } = u, out = (decision, rule, cap = null) => ({ decision, rule, cap });
+  if (!c) return out("pending", needsRule(u));
   if ("apm" in c) {
-    if (!c.apm) return out("pending", "unknown");
+    if (!c.apm) return out("pending", "needs:command/apm-flow");
     if (allows(c.apm, run.role)) return out("approve", `manifest:${c.apm.key}`);
     return out("deny", `manifest:${c.apm.key}`);
   }
@@ -985,8 +981,7 @@ function judge(c, run, policy) {
 export const MAX_GRANT_PATTERN = 160;
 export const tooSpecific = (command) => /\n/.test(command) || command.length > MAX_GRANT_PATTERN;
 // A literal command line longer than two words (`grep -n "x" a.ts`, `git push origin agent/issue-1`, `a && b`) never comes
-// back verbatim, so its grant would never match again: it has no pattern either,
-// and "Always allow" is answered once.
+// back verbatim, so its grant would never match again: it has no pattern either, and "Always allow" is answered once.
 export function patternFor(request, provider = null) {
   if (isNativeQuestion(request)) return null;
   const req = normalize(request, provider);

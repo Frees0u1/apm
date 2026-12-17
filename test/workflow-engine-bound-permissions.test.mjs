@@ -191,6 +191,23 @@ test("AC-4: answerPermission and resolvePermissionTarget answer pending requests
   assert.equal(b.asks["permission-014fc36b"], undefined);
 });
 
+test("a maintainer Deny on a bound session names the capability a request no rule matched needs", async (t) => {
+  const { worktree, state, engine, agents, responses, backend } = setup(t);
+  implementers.bindAgent(state, 660, {
+    agent: { kind: "paseo", agentId: "9e73a8cf", run: "c4c1ef71a6ca", provider: "claude", model: "sonnet" },
+    provider: "claude", model: "sonnet", worktree, pr: null,
+  }, "test", engine.now());
+  agents.set("9e73a8cf", {
+    handle: { kind: "paseo", agentId: "9e73a8cf", cwd: worktree },
+    status: "waiting", archived: false, pendingPermissions: 1,
+    requests: [{ id: "permission-yarn", name: "Bash", input: { command: "yarn add react" } }],
+  });
+  await brokerPass(engine);
+  assert.equal(implementers.readBinding(state, 660).asks["permission-yarn"].rule, "needs:command/yarn");
+  await answerPermission(engine, "c4c1ef71a6ca", "permission-yarn", "deny", { by: "alice", backend });
+  assert.match(responses.at(-1).response.message, /capability `command\/yarn`.*pattern `yarn add \*`.*do not send a similar request/);
+});
+
 test("AC-5: state.prune preserves runs referenced by active bindings; vanished/archived/resolved sessions clear stale state", async (t) => {
   const { worktree, state, engine, agents } = setup(t);
   const oldMs = Date.parse("2026-10-01T00:00:00Z");
