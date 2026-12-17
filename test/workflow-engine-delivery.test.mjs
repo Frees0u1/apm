@@ -871,14 +871,18 @@ test("publisher: a plan published for a Blocked issue moves it to PendingPick, e
 test("publisher: a Size label that is still the planner's start label is replaced by the plan's size, before the comment (#906)", async () => {
   const { PLAN } = await import("./plan-helper.mjs");
   const planRun = (id, extra = {}) => ({ run: id, role: "planner", ref: { issue: 325, pr: null }, result: { v: 1, role: "planner", issue: 325, pr: null, status: "planned", next: "dispatch", summary: "s", needs: null }, delivery: { text: planText({ ...PLAN, size: "M" }) }, ...extra });
-  const setup = ({ label, failWrite = false }) => {
-    const issue = { state: "open", labels: names(["PendingPick", label]) };
+  const setup = ({ label, labels = [label], failWrite = false, failReads = 0 }) => {
+    const issue = { state: "open", labels: names(["PendingPick", ...labels]) };
+    let reads = failReads;
     const gh = fakeGh();
     const events = [];
     const items = [];
-    gh.json = (...a) => (a[0] === "api" && /issues\/325$/.test(a[1]) ? issue : null);
+    gh.json = (...a) => {
+      if (a[0] === "api" && /issues\/325$/.test(a[1]) && reads-- > 0) throw new Error("502");
+      return a[0] === "api" && /issues\/325$/.test(a[1]) ? issue : null;
+    };
     gh.issueItems = () => items;
-    gh.comment = (n, body) => { events.push("comment"); items.push({ body }); return ""; };
+    gh.comment = (n, body) => { events.push("comment"); items.push({ body, login: "alice", bot: false }); return ""; };
     gh.setState = (n, group, state) => {
       if (!group.includes(state)) return;
       if (failWrite) throw new Error("boom");
@@ -906,6 +910,28 @@ test("publisher: a Size label that is still the planner's start label is replace
   const retry = setup({ label: "Size:L" });
   await makePublisher({ config, gh: retry.gh })(planRun("p3", { sizeAtStart: "Size:L" }));
   assert.deepEqual(retry.events, ["label Size:M", "comment"]);
+  // A failed read rejects the same way: nothing posted, and the retry sets the label and posts once.
+  const flaky = setup({ label: "Size:L", failReads: 1 });
+  const pubFlaky = makePublisher({ config, gh: flaky.gh });
+  await assert.rejects(pubFlaky(planRun("p4", { sizeAtStart: "Size:L" })), /502/);
+  assert.deepEqual(flaky.events, []);
+  await pubFlaky(planRun("p4", { sizeAtStart: "Size:L" }));
+  assert.deepEqual(flaky.events, ["label Size:M", "comment"]);
+  // A label added during planning (both labels on the issue) stays; a half-done replacement is finished.
+  const both = setup({ label: "Size:L", labels: ["Size:L", "Size:S"] });
+  await makePublisher({ config, gh: both.gh })(planRun("p5", { sizeAtStart: "Size:L" }));
+  assert.deepEqual(both.events, ["comment"]);
+  const half = setup({ label: "Size:M", labels: ["Size:M", "Size:L"] });
+  await makePublisher({ config, gh: half.gh })(planRun("p6", { sizeAtStart: "Size:L" }));
+  assert.deepEqual(half.events, ["label Size:M", "comment"]);
+  // Once this run's comment is posted, a relabel back to the start label is not overwritten on a retry.
+  const again = setup({ label: "Size:L" });
+  const pubAgain = makePublisher({ config, gh: again.gh });
+  await pubAgain(planRun("p7", { sizeAtStart: "Size:L" }));
+  again.issue.labels = names(["PendingPick", "Size:L"]);
+  await pubAgain(planRun("p7", { sizeAtStart: "Size:L" }));
+  assert.deepEqual(again.events, ["label Size:M", "comment"]);
+  assert.deepEqual(again.issue.labels, names(["PendingPick", "Size:L"]));
 });
 
 test("dependencies: GitHub's native blocked-by comes first, the body's Depends on lines only without it (#298)", async () => {

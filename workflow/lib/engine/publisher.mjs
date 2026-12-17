@@ -176,26 +176,22 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
         }
       }
       if (!suppressed) {
-        // A label that differs from the plan's size and is still the one the planner started with is stale: replace it
-        // before the comment, so no snapshot sees the new plan with the old label. A label changed during planning stays
-        // (the plan is then stale and a new one is asked for). A failed write leaves publish and nothing is posted; the
-        // retry does it again.
+        const posted = g.issueItems(target).find((i) => trustedReport(i, config) && extractReport(i.body, { lenient: true }).report?.run === run.run);
+        // Before the comment (so no snapshot sees the new plan with the old label), and only while this run's comment is
+        // not posted: a label set after the plan must make it stale, not be overwritten on a retry. The label that is not
+        // the plan's size must be exactly the one the planner started with; a label added during planning stays (the plan
+        // is then stale and a new one is asked for), and a half-done replacement is finished. A failed read or write
+        // leaves publish with nothing posted; the next tick retries.
         const plannedIssue = run.ref?.issue ?? report.issue;
-        if (planned && plannedIssue && run.sizeAtStart !== undefined && (config.labels || []).some((l) => l.group === "size")) {
-          let live = null;
-          try {
-            live = g.json("api", `repos/{owner}/{repo}/issues/${plannedIssue}`);
-          } catch (e) {
-            ignore("the issue cannot be read before the plan comment: its size label is left as it is", e);
-          }
+        if (!posted && planned && plannedIssue && run.sizeAtStart != null && (config.labels || []).some((l) => l.group === "size")) {
+          const live = g.json("api", `repos/{owner}/{repo}/issues/${plannedIssue}`);
           const label = sizeLabel(planned.plan.size, sizesOf(config));
-          const current = live?.state === "open" ? issueSize(live, config) : null;
-          if (label && current && current !== label && current === run.sizeAtStart) {
+          const others = (live?.labels || []).map((l) => (typeof l === "string" ? l : l?.name)).filter((n) => sizesOf(config).includes(n) && n !== label);
+          if (live?.state === "open" && label && others.length === 1 && others[0] === run.sizeAtStart) {
             g.setState(plannedIssue, sizesOf(config), label);
             out.size = label;
           }
         }
-        const posted = g.issueItems(target).find((i) => trustedReport(i, config) && extractReport(i.body, { lenient: true }).report?.run === run.run);
         // The link a stalled card points at: the comment already there, or the one just posted.
         out.commentUrl = posted ? posted.url ?? null : commentUrl(g.comment(target, body));
         out.comment = posted ? "already posted" : "posted";
