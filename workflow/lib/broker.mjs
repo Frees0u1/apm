@@ -19,7 +19,7 @@ import { dotGlob, expandLoop, inDoubleQuotes, inside, unwrapShellC } from "./she
 export { expandLoop };
 import { FORBIDDEN_UNLESS_GRANTED } from "./policy.mjs";
 import { OPTION_ROLES } from "./report.mjs";
-import { NPM_ROOT, NPM_VIEW, PASEO_READ, isQuery } from "./read-queries.mjs";
+import { NPM_ROOT, NPM_VIEW, PASEO_READ, dryRunQuery, isQuery, providerInfoQuery } from "./read-queries.mjs";
 import { providerFor, toolsFor } from "./providers/index.mjs";
 import { needsRule } from "./needs-rule.mjs";
 import { DENY_HINTS, HARMLESS_EDITOR, KIT_RULES, PROGRAM_ENV, UNREADABLE_COMMAND, firstRule, invariant, optionCommands, runs, withoutWrappers } from "./rules.mjs";
@@ -527,13 +527,6 @@ function spawnsAgent(cmd) {
   return simples(tree).some((s) => runs(s.words).some((w) => SPAWN_AGENT.test(w.join(" ")))) || SPAWN_IN_CODE.test(cmd);
 }
 
-// A provider CLI asked only for its version or help: the bare provider name and exactly one such argument. A path
-// (`./codex`) or a package runner (`npx codex`) is not this form: it may be any binary, or one that is downloaded.
-const PROVIDER_NAME = /^(?:claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)$/;
-// Option forms only: a bare `help` or `version` is a prompt or a directory for most of these CLIs (`claude help`, `opencode help`).
-const PROVIDER_INFO_ARG = /^(?:--version|-V|--help|-h)$/;
-const providerInfoQuery = (words) => words.length === 2 && PROVIDER_NAME.test(words[0]) && PROVIDER_INFO_ARG.test(words[1]);
-
 function classifyPart(part, ctx) {
   // git and gh options that run a command (rebase --exec, alias '!…', core.editor, ...) are judged by that command: a
   // provider is a spawn-agent, anything else is unclassified, so no rule allows it.
@@ -545,6 +538,8 @@ function classifyPart(part, ctx) {
   if (part.assignOnly) return { cap: "read" };
   const writes = fileWrites(part).length > 0;
   if (unsafePart(part, ctx, { treeWrites: true })) return null;
+  // A listed command with `--dry-run` changes nothing: a read, as the part's own command only.
+  if (dryRunQuery(part, ctx.npmScripts?.npmrcSame)) return { cap: "read" };
   const git = stripGitGlobals(withoutWrappers(part.words));
   if (!git || (git.dir && !readable(git.dir, ctx))) return null;
   // `npm run` and the paseo and npm queries are judged only as the part's own command: a wrapper (`env npm_config_…=x npm run`, `env -C`, `xargs`) is dropped by withoutWrappers.
