@@ -90,6 +90,23 @@ The board polls GitHub every minute by default. Turn on **Live updates** in Sett
 
 Moves, unblocks, Start, Manual toggles, Approve, Accept design, approve-as-comment, and Revise update the card immediately. The board overlays the pending write until GitHub reflects it, the item disappears, a PR gets new commits, 15 minutes pass, or GitHub refuses the write (which reverts the card and shows a toast or **Approve failed** / **Accept failed** / **Comment failed** chip with Retry).
 
+Answers in **Needs you** and two APM rows are optimistic as well (`client/answered.ts`). A decision option (including **Drop** after its confirm and **Send** on a note option), a permission **Deny** / **Allow once** / **Always allow**, and a question **Send answer** remove the card and lower the Reviews badge at once; Provider **Pause** / **Resume** flips the provider at once; Runtime **Release** hides the entry and **+1 h** shows the new expiry at once. The board keeps the result until the engine snapshot shows it (a card is settled only when a successful read no longer lists it; a failed read settles nothing) or 15 minutes pass. A settled result is kept for 30 more seconds, so a slower, older snapshot cannot undo it. A Resume of a pool-level pause (for example `agy:gemini` under `agy`) waits for the snapshot. If the call is refused, the old state returns and the card shows the server's message inline (cards) or a toast (APM rows); the message and a typed note stay when you switch tabs. The engine chip's wait count follows the cards shown.
+
+Survey of button-click flows:
+
+| Flow | Optimistic? | Why |
+| --- | --- | --- |
+| Decision, permission and question answers | Yes | The result is known: the card leaves. The engine snapshot can lag by seconds. |
+| Provider Pause / Resume | Yes | A boolean toggle with a known result. |
+| Runtime Release / +1 h | Yes | Release removes the entry; +1 h sets a known expiry. |
+| Issue move, unblock, Start, Manual, PR Approve / Accept / comment / Revise | Already | `client/applied.ts`. |
+| Supervisor mode | Already | A local pending value in Settings. |
+| Run sheet Retry / Cancel / Move to another model | No | The engine decides the next run state, and the sheet closes on success. |
+| Engine on/off, Retry now, Start supervisor | No | A multi-step change with no single known result; a wrong "off" is worse than waiting. |
+| Work Pause / Resume / Close | No | Close is destructive with a confirm; the engine decides the result of the others. |
+| Requests Discard / Close / Retry / Confirm | No | They start agent or GitHub work whose result (an issue number, a failure) is not known ahead. |
+| Open chat, Details, Other actions, Show more, Copy | Not applicable | No server write. |
+
 In the review sheet, **Revise** (not shown on your own PRs) submits a GitHub **Request changes** review on the head you saw; the PR moves to **Agents revising** at once.
 
 ### New request

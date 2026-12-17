@@ -24,7 +24,7 @@ const readOrNull = (file) => {
 };
 
 export function npmScriptsContext({ worktree, repo, defaultBranch, state, command }) {
-  if (!worktree || !repo || !defaultBranch || !state || !/\bnpm (?:run|view)\b/.test(command ?? "")) return null;
+  if (!worktree || !repo || !defaultBranch || !state || !/\bnpm (?:run|view|pack)\b/.test(command ?? "")) return null;
   const recorded = readRepoBase(state);
   if (!recorded || recorded.branch !== defaultBranch) return null;
   const show = (file) => {

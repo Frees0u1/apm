@@ -1,8 +1,10 @@
 // Needs you (docs/design.md 9.3.1): the cards at the top of the Reviews tab. It reads nothing itself: the Reviews tab hands it
 // one inbox and engine status per repository, and every action is an RPC that names the card's own repository.
 import { useRpc } from "@getpaseo/plugin/client";
+import { answered } from "./answered";
 import { Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useKept } from "./kept";
 import { Animated, Text, View } from "react-native";
 import { actorText, ago, decideRpc, holdMeta, holdTitle, inboxItems, permissionRespond, refText, type Inbox, type InboxItem } from "../shared/contracts";
 import { Group, Meta, Row, Title, useAct } from "./Apm";
@@ -59,11 +61,14 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [openDetails, setOpenDetails] = useState<Record<string, boolean>>({});
   const [confirmDrop, setConfirmDrop] = useState<string | null>(null);
-  const [noteFor, setNoteFor] = useState<{ key: string; option: string } | null>(null);
-  const [note, setNote] = useState("");
-  const [qSel, setQSel] = useState<Record<string, Record<string, string[]>>>({});
-  const [qText, setQText] = useState<Record<string, Record<string, string>>>({});
-  const [qReset, setQReset] = useState<Record<string, Record<string, number>>>({});
+  // What the user typed for an answer, and what a refused answer said, outlive this component: the Reviews tab unmounts
+  // on a tab switch while the answer is still on its way (client/kept.ts, client/answered.ts).
+  const [noteFor, setNoteFor] = useKept<{ key: string; option: string } | null>("needs:noteFor", null);
+  const [note, setNote] = useKept("needs:note", "");
+  useSyncExternalStore(answered.subscribe, answered.version);
+  const [qSel, setQSel] = useKept<Record<string, Record<string, string[]>>>("needs:qSel", {});
+  const [qText, setQText] = useKept<Record<string, Record<string, string>>>("needs:qText", {});
+  const [qReset, setQReset] = useKept<Record<string, Record<string, number>>>("needs:qReset", {});
   const now = useNow(1000);
   const multi = p.sources.length > 1;
   const items: NeedsCard[] = p.sources.flatMap((src) => (src.inbox ? inboxItems(src.inbox) : []).map((it) => ({ src, it })));
@@ -73,6 +78,13 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
   if (!items.length && !errors.length) return <View style={{ gap: space[2] }}><Title text="Needs you" /><Skeleton h={88} r={radius.panel} /></View>;
   const shown = compact && !more ? items.slice(0, 2) : items;
   const busy = a.busy;
+  // An answer takes its card out of Needs you at once (client/answered.ts); a refusal brings the card back with the server's message.
+  const send = (repo: string, key: string, fn: () => Promise<{ message?: string }>, done: string) => {
+    const id = answered.answer(repo, key.slice(repo.length + 1));
+    const cardKey = key.slice(repo.length + 1);
+    return a.act(key, fn, done, (m) => { answered.drop(id); answered.fail(repo, cardKey, m); });
+  };
+  const failure = (repo: string, key: string) => { const m = answered.failure(repo, key.slice(repo.length + 1)); return m ? <InlineError text={`Not sent: ${m}`} /> : null; };
   const strong = (t: string) => <Text style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>{t}</Text>;
   const actions = (children: ReactNode) => <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2], paddingLeft: space[7] - space[1] }}>{children}</View>;
   const row = ({ src, it }: NeedsCard, i: number) => {
@@ -173,9 +185,10 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
                 );
               })}
             </View>
+            {failure(repo, key)}
             {actions(<>
               <Btn kind="accent" label={q.deliveryError ? "Retry sending answer" : "Send answer"} a11y={`Send answer for ${who}`} disabled={!!busy || !ready}
-                onPress={() => void a.act(key, () => respond({ repo, run: q.run, request: q.request, answer: "answer", answers: built }), "Answer sent").then((ok) => {
+                onPress={() => void send(repo, key, () => respond({ repo, run: q.run, request: q.request, answer: "answer", answers: built }), "Answer sent").then((ok) => {
                   if (ok) {
                     setQSel((prev) => { const next = { ...prev }; delete next[key]; return next; });
                     setQText((prev) => { const next = { ...prev }; delete next[key]; return next; });
@@ -191,16 +204,17 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
         <Row key={key} first={i === 0} icon="ShieldQuestion" iconColor={c.statusDanger}
           title={<>{strong(`${who} asks to run`)}{q.subject ? <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground, backgroundColor: c.surface2, borderRadius: radius.control - optical, paddingHorizontal: space[1] }}>{q.subject}</Text> : null}</>}
           meta={tagged([q.provider, q.model, q.at ? `waiting ${ago(q.at, now).replace(" ago", "")}` : null, q.rule ? `rule ${q.rule}` : null].filter(Boolean).join(" · "))}>
+          {failure(repo, key)}
           {actions(<>
-            <Btn kind="danger" label="Deny" a11y={`Deny: ${q.subject}`} disabled={!!busy} onPress={() => void a.act(key, () => respond({ repo, run: q.run, request: q.request, answer: "deny" }), "Denied")} />
-            <Btn kind="secondary" label="Allow once" a11y={`Allow once: ${q.subject}`} disabled={!!busy} onPress={() => void a.act(key, () => respond({ repo, run: q.run, request: q.request, answer: "once" }), "Allowed once")} />
+            <Btn kind="danger" label="Deny" a11y={`Deny: ${q.subject}`} disabled={!!busy} onPress={() => void send(repo, key, () => respond({ repo, run: q.run, request: q.request, answer: "deny" }), "Denied")} />
+            <Btn kind="secondary" label="Allow once" a11y={`Allow once: ${q.subject}`} disabled={!!busy} onPress={() => void send(repo, key,() => respond({ repo, run: q.run, request: q.request, answer: "once" }), "Allowed once")} />
             {/* A script-like command has no pattern worth remembering: only Deny and Allow once. */}
             {q.pattern === null ? null : (
               <Btn kind={always ? "accent" : "secondary"} label={always ? `Allow ${q.pattern ?? q.subject} in all profiles` : "Always allow"} a11y={always ? `Confirm: always allow ${q.pattern} for the ${q.role} in all profiles` : `Always allow: ${q.pattern}`} disabled={!!busy}
                 onPress={() => {
                   if (!always) return setConfirm(key);
                   setConfirm(null);
-                  void a.act(key, () => respond({ repo, run: q.run, request: q.request, answer: "always" }), `Allowed for ${q.role} in all profiles`);
+                  void send(repo, key, () => respond({ repo, run: q.run, request: q.request, answer: "always" }), `Allowed for ${q.role} in all profiles`);
                 }} />
             )}
             {always ? <Btn kind="quiet" label="Cancel" a11y="Cancel" onPress={() => setConfirm(null)} /> : null}
@@ -227,7 +241,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
           setNote("");
           return setNoteFor({ key, option: o.id });
         }
-        void a.act(key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`);
+        void send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`);
       };
       const role = d.context?.role ?? null;
       const refLabel = [d.ref?.pr || d.ref?.issue ? refText(d.ref, role ?? undefined) : null, d.title ?? null].filter(Boolean).join(" ");
@@ -246,8 +260,9 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
             {rec ? <RecommendationBubble rec={rec} options={d.options} /> : null}
             {orderedOptions.map((o) => <Meta key={o.id} text={`${o.label}${o.maintainerOnly && !d.maintainerOnly ? " (yours only)" : ""}: ${o.effect}`} />)}
           </View>
+          {failure(repo, key)}
           {actions(<>
-            {primary ? <Btn kind="accent" label={primary.label} a11y={`Answer ${d.id}: ${primary.label}`} disabled={!!busy}
+            {primary ?<Btn kind="accent" label={primary.label} a11y={`Answer ${d.id}: ${primary.label}`} disabled={!!busy}
               onPress={() => answer(primary)} /> : null}
             {rest.length ? <Btn kind="secondary" label={menuOpen ? "Close" : "Other actions"} a11y={`Other actions for ${d.id}`} onPress={() => setOpenMenu(menuOpen ? null : key)} /> : null}
             <Btn kind="quiet" label={detailsOpen ? "Hide details" : "Details"} a11y={`${detailsOpen ? "Hide" : "Show"} details for ${d.id}`} onPress={() => setOpenDetails((prev) => ({ ...prev, [key]: !prev[key] }))} />
@@ -265,17 +280,17 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
               ? <Btn key={o.id} kind="quiet" label={o.label} a11y={`Answer ${d.id}: ${o.label}`} disabled={!!busy} onPress={() => setConfirmDrop(d.id)} />
               : o.id === "drop"
                 ? <Btn key={o.id} kind="danger" label={`${o.label}: close and release everything`} a11y={`Confirm ${d.id}: ${o.label}`} disabled={!!busy}
-                  onPress={() => void a.act(key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`)} />
+                  onPress={() => void send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`)} />
                 : <Btn key={o.id} kind="secondary" label={o.label} a11y={`Answer ${d.id}: ${o.label}`} disabled={!!busy}
                   onPress={() => answer(o)} />)}
           </>) : null}
           {noting ? (
             <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
-              <TextInput key={`${key}:${noting.id}`} multiline autoFocus onChangeText={setNote} accessibilityLabel={`Note for ${d.id}: ${noting.label}`} placeholder={`${noting.label}: your answer`} textAlignVertical="top"
+              <TextInput key={`${key}:${noting.id}`} multiline autoFocus defaultValue={note} onChangeText={setNote} accessibilityLabel={`Note for ${d.id}: ${noting.label}`} placeholder={`${noting.label}: your answer`} textAlignVertical="top"
                 style={{ minHeight: 64, padding: space[2] + optical, borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize }} />
               {actions(<>
                 <Btn kind="accent" label="Send" a11y={`Send ${noting.label} for ${d.id}`} disabled={!!busy || !note.trim()}
-                  onPress={() => void a.act(key, () => decide({ repo, id: d.id, option: noting.id, note: note.trim() }), `${d.id}: ${noting.label}`).then((ok) => { if (ok) { setNoteFor(null); setNote(""); } })} />
+                  onPress={() => void send(repo, key, () => decide({ repo, id: d.id, option: noting.id, note: note.trim() }), `${d.id}: ${noting.label}`).then((ok) => { if (ok) { setNoteFor(null); setNote(""); } })} />
                 <Btn kind="quiet" label="Cancel" a11y={`Cancel the note for ${d.id}`} onPress={() => { setNoteFor(null); setNote(""); }} />
               </>)}
             </View>

@@ -94,6 +94,49 @@ test("broker: a grant approves what it covers, for its role (or *) and provider;
   assert.equal(decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), grants: g3, request: bash("npm publish x"), ctx }).decision, "approve");
 });
 
+test("broker: a request no rule matches waits under a rule that names the capability, with no path, argument or URL in it", () => {
+  const cmd = ask("implementer", bash("npm pack puppeteer"));
+  assert.deepEqual([cmd.decision, cmd.rule, cmd.cap], ["pending", "needs:command/npm", null]);
+  const fetchReq = { id: "w", name: "WebFetch", kind: "tool", input: { url: "https://secret.example/x?token=1" } };
+  const mcpReq = { id: "m", name: "mcp__figma__whoami", kind: "tool", input: {} };
+  assert.deepEqual([ask("implementer", fetchReq).decision, ask("implementer", fetchReq).rule], ["pending", "needs:fetch"]);
+  assert.deepEqual([ask("implementer", mcpReq).decision, ask("implementer", mcpReq).rule], ["pending", "needs:mcp/figma/whoami"]);
+  assert.equal(ask("implementer", { id: "o", name: "Frobnicate", kind: "tool", input: {} }).rule, "needs:tool/Frobnicate");
+  assert.equal(ask("implementer", bash("apm-flow no-such-command")).rule, "needs:command/apm-flow");
+  // A program given by path, a NAME=value prefix and an unparsed line never put their text in the rule.
+  assert.equal(ask("implementer", bash("/usr/bin/npm pack x")).rule, "needs:command/npm");
+  assert.equal(ask("implementer", bash("SECRET=hunter2 npm pack x")).rule, "needs:command/npm");
+  assert.equal(ask("implementer", bash("npm pack $(unclosed")).rule, "needs:command");
+  // The program word is checked raw: a quoted line or a URL never leaves a path segment in the rule.
+  assert.equal(ask("reviewer", bash('eval "cat docs/acme-corp"')).rule, "needs:command");
+  assert.equal(ask("reviewer", bash("https://example.com/hooks/abc123")).rule, "needs:command");
+  const unparsed = ask("implementer", bash("npm pack $(unclosed 7=x"));
+  assert.equal(unparsed.decision, "pending");
+  assert.match(unparsed.rule, /^needs:/);
+  for (const r of [cmd, unparsed]) assert.doesNotMatch(r.rule, /[ =$()"'?]|https?:/);
+  // A grant from patternFor still approves each of the requests.
+  for (const [req, expected] of [[bash("npm pack puppeteer"), "npm pack *"], [fetchReq, "WebFetch https://secret.example/x?token=1"], [mcpReq, "mcp figma/whoami"]]) {
+    const pattern = patternFor(req);
+    assert.equal(pattern, expected);
+    const res = ask("implementer", req, [{ id: "g1", role: "*", pattern, by: "a", at: "T" }]);
+    assert.deepEqual([res.decision, res.rule], ["approve", "grant:g1"]);
+  }
+});
+
+test("permissions: a maintainer Deny names the capability for a needs: rule only", async () => {
+  const { denialMessage } = await import("../workflow/lib/engine/permissions.mjs");
+  const msg = denialMessage("alice", { rule: "needs:command/npm", pattern: "npm pack *" }, "Say so in your report.");
+  assert.match(msg, /capability `command\/npm`/);
+  assert.match(msg, /pattern `npm pack \*`/);
+  assert.match(msg, /do not send a similar request/);
+  assert.doesNotMatch(denialMessage("alice", { rule: "needs:fetch", pattern: null }, "x"), /pattern/);
+  const tool = denialMessage("alice", { rule: "needs:tool/Frobnicate", pattern: "Frobnicate" }, "x");
+  assert.match(tool, /capability `tool\/Frobnicate`/);
+  assert.doesNotMatch(tool, /pattern/);
+  assert.equal(denialMessage("alice", { rule: "policy:implement/no-write", pattern: "x" }, "Say so."), "The maintainer (alice) denied this. Say so.");
+  assert.equal(denialMessage("alice", { rule: "unknown" }, "Say so."), "The maintainer (alice) denied this. Say so.");
+});
+
 test("broker: the pattern Always allow records, and how requests are read", () => {
   assert.equal(patternFor(bash("npm pack puppeteer")), "npm pack *");
   assert.equal(patternFor(bash("make")), "make");
@@ -270,6 +313,60 @@ test("broker: state-changing paseo and npm forms, other options and a page fetch
   }
   // A write into the global node_modules is no read.
   assert.equal(ask("implementer", bash("cp x /usr/local/lib/node_modules/x")).decision, "pending");
+});
+
+test("broker: named commands are approved with --dry-run and keep their decision without it (#878)", () => {
+  // `npm pack` also needs the worktree's .npmrc to equal the default branch's (npmrcSame), as `npm view` does.
+  const dctx = { ...ctx, npmScripts: { tree: {}, base: {}, npmrcSame: true } };
+  const ask = (role, request) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), grants: [], request, ctx: dctx });
+  // [command with the flag, the same without it, decision without it per role (default, supervisor)]
+  const listed = [
+    ["git clean --dry-run", "git clean", "pending", "pending"],
+    ["git clean -dxf --dry-run -q", "git clean -dxf -q", "pending", "pending"],
+    ["npm pack --dry-run --ignore-scripts", "npm pack --ignore-scripts", "pending", "pending"],
+    ["npm pack --json --ignore-scripts --dry-run", "npm pack --json --ignore-scripts", "pending", "pending"],
+    ["apm-flow labels sync --dry-run", "apm-flow labels sync", "deny", "deny"],
+    ["apm-flow labels sync --prune --dry-run", "apm-flow labels sync --prune", "deny", "deny"],
+    ["apm-flow audit --dry-run", "apm-flow audit", "deny", "approve"],
+  ];
+  for (const role of ROLES) {
+    for (const [withFlag, without, d, sup] of listed) {
+      assert.equal(ask(role, bash(withFlag)).decision, "approve", `${role}: ${withFlag}`);
+      assert.equal(ask(role, bash(`${withFlag} 2>&1`)).decision, "approve", `${role}: ${withFlag} 2>&1`);
+      assert.equal(ask(role, bash(`${withFlag} > /dev/null`)).decision, "approve", `${role}: ${withFlag} > /dev/null`);
+      assert.equal(ask(role, bash(without)).decision, role === "supervisor" ? sup : d, `${role}: ${without}`);
+    }
+    // No allowance for a command that is not listed, whatever its flag.
+    for (const cmd of ["npm publish --dry-run", "npm ci --dry-run", "git push --dry-run", "apm-flow setup --dry-run", "apm-flow feedback --dry-run --body-file x",
+      "node bin/apm-flow.mjs labels sync --dry-run", "git fetch --dry-run", "git clean -n"]) {
+      // The decision is the one without the flag (an implementer pushes and `npm ci` is the setup command on their own).
+      assert.equal(ask(role, bash(cmd)).decision, ask(role, bash(cmd.replace(" --dry-run", ""))).decision, `${role}: ${cmd}`);
+    }
+    // A changed or unknown .npmrc keeps `npm pack --dry-run` a question: npm's update check asks that registry. The other entries do not read it.
+    for (const npmScripts of [{ tree: {}, base: {}, npmrcSame: false }, null]) {
+      const c = { ...ctx, npmScripts };
+      const askc = (cmd) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), grants: [], request: bash(cmd), ctx: c }).decision;
+      assert.equal(askc("npm pack --dry-run --ignore-scripts"), "pending", `${role}: .npmrc ${npmScripts ? "changed" : "unknown"}`);
+      assert.equal(askc("git clean --dry-run"), "approve", role);
+    }
+    // npm pack needs --ignore-scripts: prepack, prepare and postpack still run.
+    assert.equal(ask(role, bash("npm pack --dry-run")).decision, "pending", role);
+    assert.equal(ask(role, bash("npm pack --dry-run --json")).decision, "pending", role);
+    // A redirect to a file, a substitution, a NAME=value prefix or a wrapper.
+    for (const cmd of ["git clean --dry-run > out.txt", "git clean --dry-run > .apm/tmp/out.txt", "git clean --dry-run >> /tmp/x", "apm-flow labels sync --dry-run < in.txt",
+      "git clean --dry-run $(echo -f)", "git clean --dry-run `echo`", "git clean --dry-run {a,b}", "GIT_DIR=x git clean --dry-run", "FOO=1 apm-flow labels sync --dry-run",
+      "env git clean --dry-run", "env X=1 npm pack --dry-run --ignore-scripts", "xargs git clean --dry-run", "git -C other clean --dry-run", "npx apm-flow labels sync --dry-run"]) {
+      assert.notEqual(ask(role, bash(cmd)).decision, "approve", `${role}: ${cmd}`);
+    }
+    // The flag with no effect, and an unlisted option or word.
+    for (const cmd of ["git clean --dry-run=false", "git clean --dry-run false", "git clean --no-dry-run", "git clean -f -- --dry-run", "git clean --dry-run -- path", "git clean --dry-run -e x",
+      "git clean --dry-run extra", "npm pack --dry-run=false --ignore-scripts", "npm pack --dry-run false --ignore-scripts", "npm pack --dry-run --ignore-scripts --pack-destination d", "npm pack --dry-run --ignore-scripts pkg",
+      "apm-flow labels sync --dry-run=false", "apm-flow labels sync --no-dry-run", "apm-flow labels sync --dry-run --repo x"]) {
+      assert.notEqual(ask(role, bash(cmd)).decision, "approve", `${role}: ${cmd}`);
+    }
+    // The supervisor's manifest already approves `apm-flow audit` in any form: only the other roles show the matcher's limit.
+    if (role !== "supervisor") for (const cmd of ["apm-flow audit --dry-run --fix", "apm-flow audit --dry-run -- --fix", "apm-flow audit --dry-run=false"]) assert.equal(ask(role, bash(cmd)).decision, "deny", `${role}: ${cmd}`);
+  }
 });
 
 test("broker: commands the maintainer was asked about and the broker can read (#356)", () => {
@@ -751,7 +848,7 @@ test("permissions explain and replay: the same decision as the broker, tier and 
   const merge = explain({ ...base, role: "verifier", command: "gh pr merge 137 --squash" });
   assert.deepEqual([merge.decision, merge.tier, merge.rule], ["deny", "tier-0 (hard invariant)", "invariant:merge-engine-only"]);
   const view = explain({ ...base, command: "npm pack puppeteer" });
-  assert.deepEqual([view.decision, view.rule], ["ask", "unknown"]);
+  assert.deepEqual([view.decision, view.rule], ["ask", "needs:command/npm"]);
   assert.match(view.hint, /command npm pack \*/);
   assert.equal(explain({ ...base, tool: "mcp_paseo_cancel_agent" }).rule, "invariant:paseo-control");
   const widened = explain({ ...base, config: { ...config, permissions: { rules: { implementer: [{ match: "command npm pack *", decision: "allow" }] } } }, command: "npm pack puppeteer" });
@@ -777,6 +874,20 @@ test("permissions replay: a Read or Edit subject is rebuilt provider-neutrally, 
   const r = replay({ config: { commands: { test: "npm test" }, dispatch: {}, root: "/r" }, dir, cwd: "/r/.worktrees/issue-1" });
   assert.equal(r.asks.length, 0);
   assert.equal([...r.allowed.values()].reduce((a, b) => a + b, 0), 3);
+});
+
+test("permissions replay: old unknown events and new needs: events are both read; only commands are rebuilt", async (t) => {
+  const { replay } = await import("../workflow/lib/explain.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-replay-needs-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const ev = (request, subject, rule) => JSON.stringify({ at: "2026-12-06T10:00:00Z", kind: "permission", run: null, role: "implementer", provider: "claude", request, subject, decision: "pending", rule });
+  fs.writeFileSync(path.join(dir, "events.jsonl"), [
+    ev("a", "npm pack react", "unknown"), ev("b", "npm pack vue", "needs:command/npm"),
+    ev("c", "WebFetch https://x.dev", "needs:fetch"), ev("d", "mcp figma/whoami", "needs:mcp/figma/whoami"),
+    ev("e", "Frobnicate", "needs:tool/Frobnicate"), ev("f", "plan: Other", "unknown"),
+  ].join("\n") + "\n");
+  const r = replay({ config: { commands: { test: "npm test" }, dispatch: {}, root: "/r" }, dir, cwd: "/r/.worktrees/issue-1" });
+  assert.deepEqual([r.total, r.asks.length], [2, 2]);
 });
 
 test("grants v2: scoped to the repository, expiring, listed with the config sources, and pruned (design 7.7)", (t) => {
