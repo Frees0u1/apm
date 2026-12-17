@@ -123,9 +123,8 @@ function taskLines(job, config) {
       const reviewerFindings = phase === "review-fix" || job.turn?.events?.some((event) => event.kind === "review-fix");
       return [
         `Use the apm-work-issue skill and run its "${(job.phase ?? "implement") === "implement" ? "implement" : "revise"}" phase for ${target(job)}.`,
-        `You are in this issue's worktree${branch ? ` on branch ${branch}` : ""}. Do not switch the branch of the primary checkout.`,
+        `You are in this issue's worktree${branch ? ` on branch ${job.heldBranch ?? branch}` : ""}. Do not switch the branch of the primary checkout.`,
         ...(job.turn ? ["", ...turnText(job.turn)] : []),
-        ...(job.reused ? ["", ...reuseText(job.reused)] : []),
         ...(job.handoverPreflight && (phase === "implement" || reviewerFindings) ? [
           "",
           "Before reporting `awaiting-approval`, run this advisory preflight on the PR you are handing over:",
@@ -278,19 +277,17 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
         cwd = checkout(config.root, dir, run.run, job.pr ? { pr: job.pr, head: expectedHead, base: snap?.defaultBranch || "main" } : { branch: snap?.defaultBranch || "main" });
       }
       // The implementer's worktree: the one stored on the create intent when this is a retried create (the same source as
-      // the first attempt, whatever git lists now), else the lookup. A reused folder's leftovers are read before any file is
-      // written there.
+      // the first attempt, whatever git lists now), else the lookup. The turn may go to a live session instead of a new
+      // agent, so nothing is read from the folder here (`reuse` does, when an agent is created).
       let wt = null;
-      let reused = null;
       if (job.role === "implementer") {
         const stored = run?.startIntent?.worktree;
         wt = stored ? { key: stored.key, spec: stored.spec } : worktreeFor(job, config, { branchExists, findWorktree });
-        if (wt.spec?.mode === "existing") reused = { path: wt.spec.path, branch: wt.spec.branch, ...readLeftovers(wt.spec.path) };
       }
       const verify = job.role === "verifier" && job.pr ? { head: expectedHead, range: handoverRange(readBinding(state, job.issue)), reviews: reviewSummary(readReview(state, job.pr)) } : null;
       const common = {
         prompt: rolePrompt({
-          ...job, ...(provider ? { provider } : {}), phase: decision.job?.phase ?? job.phase, ...(verify ? { verify } : {}), ...(reused ? { reused } : {}),
+          ...job, ...(provider ? { provider } : {}), phase: decision.job?.phase ?? job.phase, ...(verify ? { verify } : {}), ...(wt?.spec?.mode === "existing" ? { heldBranch: wt.spec.branch } : {}),
           handoverPreflight: run?.handoverExperiment?.arm === "preflight",
           stablePromptPrefix: run?.promptLayoutExperiment?.arm === "stable-prefix",
         }, run.run, config),
@@ -305,7 +302,15 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
         common.workspaceTitle += ` · ${job.role}${job.role === "reviewer" && job.review ? ` ${job.review.slot + 1}` : ""}`;
         return { ...common, cwd, worktree: null, worktreeKey: null, project: agentProject(dir, snap?.repo ?? run.repo) };
       }
-      return { ...common, cwd: config.root, worktree: wt.spec, worktreeKey: wt.key, ...(wt.blocked ? { blocked: wt.blocked } : {}), ...(reused ? { reused } : {}) };
+      return { ...common, cwd: config.root, worktree: wt.spec, worktreeKey: wt.key, ...(wt.blocked ? { blocked: wt.blocked } : {}) };
+    },
+    // A new agent is about to start in `built`'s existing worktree: reads what the folder holds (or takes `stored`, the
+    // read of an earlier attempt, which the first attempt's own writes would change) and tells the session. Returns
+    // `built` with `reused` and the text added to its prompt; any other worktree is returned as it is.
+    reuse(built, job, run, stored = null) {
+      if (built.worktree?.mode !== "existing") return built;
+      const reused = stored ?? { path: built.worktree.path, branch: built.worktree.branch, ...readLeftovers(built.worktree.path) };
+      return { ...built, reused, prompt: [built.prompt, "", ...reuseText(reused, { canonical: branchFor(config.branchPrefix, job.issue), run: run.run })].join("\n") };
     },
   };
 }

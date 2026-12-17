@@ -66,8 +66,8 @@ import { backlogBudget, readUsage, refreshQuota } from "./quota.mjs";
 import { alignMode, dispatchContinuation, doctorRetryJob, expireQuotaProbes, liveSession, messageId, quotaRejection, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, sessionModeMatches, sessionPolicy, suspendRun } from "./recovery.mjs";
 import { pruneCheckouts } from "./checkouts.mjs";
 import { ACTIVE_STATES, activeByRole, createRun, hasHandle, listRuns, newRun, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
-import { recordReused, stallBlockedStart, worktreeIntent } from "./worktree-start.mjs";
-import { activeBindings, boundHandle, turnOver, bindAgent, dropStale, editBinding, endTurn, eventFromJob, listBindings, markSplit, overBudget, planTurn, postEvent, prepareImplementerTurn, readBinding, recordHandover, requeueTurn, settleHandover, sourceOf, stallBinding, TURN_KINDS } from "./implementers.mjs";
+import { pinWorktree, recordReused } from "./worktree-start.mjs";
+import { activeBindings, boundHandle, lastTurnRun, UNKNOWN, turnOver, bindAgent, dropStale, editBinding, endTurn, eventFromJob, listBindings, markSplit, overBudget, planTurn, postEvent, prepareImplementerTurn, readBinding, recordHandover, requeueTurn, settleHandover, sourceOf, stallBinding, TURN_KINDS } from "./implementers.mjs";
 import { enqueue } from "./signals.mjs";
 import { settleSignals } from "./signal-expiry.mjs";
 import { failedChecks, isRateLimitError, readSnapshot, snapshotGh } from "./snapshot.mjs";
@@ -147,6 +147,7 @@ export async function reconcile(engine, runs, snap = null, { rateLimited = false
         const adopt = agent?.handle?.agentId && !r.backend?.agentId ? { backend: { ...agent.handle, kind }, startIntent: null, ...(agent.handle.cwd && !r.cwd ? { cwd: agent.handle.cwd } : {}) } : null;
         const providerSessionKey = !r.providerSessionKey && agent?.sessionKey ? { providerSessionKey: agent.sessionKey } : null;
         if (adopt || providerSessionKey) {
+          if (adopt) recordReused(engine, r, { reused: r.startIntent?.reused });
           r = updateRun(engineState(engine), r.run, { ...adopt, ...providerSessionKey }, now);
           if (adopt?.backend?.agentId) coveredAgents.add(adopt.backend.agentId);
           if (adopt) {
@@ -489,7 +490,7 @@ export async function launch(engine, job, decision, snap = null, { rateLimited =
     if (turnOf) return await launchTurn(engine, job, decision, record, built, backend);
     const policy = sessionPolicy(engine.config, decision, record.role);
     const provenance = { sessionPolicy: policy, worktreeKey: built.worktreeKey ?? null };
-    const intent = { job, decision, ...worktreeIntent(built) };
+    const intent = { job, decision };
     const starting = updateRun(engineState(engine), record.run, { ...provenance, startIntent: intent }, now);
     return await createAgent(engine, starting, backend, built);
   } catch (e) {
@@ -518,7 +519,7 @@ async function launchTurn(engine, job, decision, record, built, backend) {
   // without its conversation; it reads its context from GitHub, and the old agent is archived once the new one is bound.
   const fresh = Boolean(b?.freshSession);
   const startJob = prior ? { ...job, handoffFrom: { kind: prior.kind, agentId: prior.agentId, run: prior.run ?? lastTurnRun(b, record.run) }, ...(fresh ? { freshContext: true } : {}) } : job;
-  const intent = { job: startJob, decision, ...worktreeIntent(built) };
+  const intent = { job: startJob, decision };
   if (prior && !fresh) {
     const sent = await sendToBound(engine, record, job, b, prior, backend);
     if (sent === UNKNOWN) return updateRun(engineState(engine), record.run, { ...provenance, startIntent: intent, note: "waiting: the backend cannot tell whether the bound session is alive" }, now);
@@ -537,9 +538,6 @@ async function launchTurn(engine, job, decision, record, built, backend) {
   const starting = updateRun(engineState(engine), record.run, { ...provenance, startIntent: intent }, now);
   return await createAgent(engine, starting, backend, built);
 }
-
-const UNKNOWN = Symbol("unknown");
-const lastTurnRun = (b, run) => [...(b?.history ?? [])].reverse().find((h) => h.what === "turn" && h.run !== run)?.run ?? null;
 
 // Step 1 of the recovery order: the turn goes to the bound session when it is alive and in (or switchable to) the run's
 // permission mode. Returns the run once sent (or waiting to be), { unusable: why } when the session cannot take it, or
@@ -575,7 +573,8 @@ async function sendToBound(engine, record, job, b, prior, backend) {
 async function createAgent(engine, run, backend, built) {
   const { job, decision } = run.startIntent;
   built ??= await engine.launcher.build(job, decision, run);
-  if (built.blocked) return stallBlockedStart(engine, run, built.blocked);
+  ({ run, built } = pinWorktree(engine, run, built));
+  if (run.state === "cancelled") return run; // the primary checkout holds the issue branch: stalled, no agent
   // Handoff: a retry on the same backend carries the previous run's conversation via forkContext (Paseo's buildAgentForkContext).
   let attachments;
   if (job.handoffFrom?.agentId && !job.freshContext && job.handoffFrom.kind === backend.kind && typeof backend.forkContext === "function") {

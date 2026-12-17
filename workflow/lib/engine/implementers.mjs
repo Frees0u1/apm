@@ -302,6 +302,11 @@ export function requeueTurn(state, run, reason, now = Date.now(), { countRecover
   return b;
 }
 
+// The backend could not say whether the bound session is alive (a disconnect): the turn waits.
+export const UNKNOWN = Symbol("unknown");
+// The run of the binding's last turn before `run`, or null.
+export const lastTurnRun = (b, run) => [...(b?.history ?? [])].reverse().find((h) => h.what === "turn" && h.run !== run)?.run ?? null;
+
 // The bound agent's backend handle on this backend, or null (the binding also notes the provider and model it runs on).
 export function boundHandle(b, backend) {
   const handle = { ...(b?.agent ?? {}) };

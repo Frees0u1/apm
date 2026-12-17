@@ -209,8 +209,10 @@ export function prepareWorktree(engine, run, built, targetDir) {
     const seedRes = seedWorktree(engine.config.root, targetDir, engine.config.worktreeSeeds, { now: engine.now });
     if (!seedRes.skipped) engineState(engine).events.append({ kind: "worktree.seed", run: run.run, dir: targetDir, seeds: seedRes.seeded }, engine.now());
   }
-  const confined = confineWorktree(engine.config, run, targetDir);
+  // A worktree that was there before the run keeps what the owner had: files the settings replace are copied aside first.
+  const backupDir = built.worktree?.mode === "existing" ? path.join(targetDir, ".apm", "tmp", "backup", run.run) : null;
+  const confined = confineWorktree(engine.config, run, targetDir, { backupDir });
   if (confined?.problems?.length) throw new Error(`worktree confinement failed: ${confined.problems.join("; ")}`);
-  if (confined) engineState(engine).events.append({ kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems, ...(confined.replaced ? { replaced: confined.replaced } : {}) }, engine.now());
+  if (confined) engineState(engine).events.append({ kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems, ...(confined.replaced ? { replaced: confined.replaced } : {}), ...(confined.backedUp ? { backedUp: confined.backedUp } : {}) }, engine.now());
   return confined?.launch ?? null;
 }

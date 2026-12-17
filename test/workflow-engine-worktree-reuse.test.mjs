@@ -20,7 +20,11 @@ import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
 import { defaultGit, findIssueWorktree, reuseText, worktreeLeftovers } from "../workflow/lib/engine/worktrees.mjs";
+import { confineWorktree } from "../workflow/lib/engine/confine.mjs";
+import { WORKTREE_SETTINGS } from "../workflow/lib/providers/index.mjs";
 import { planItem } from "./plan-helper.mjs";
+
+const OPTS = { canonical: "b", run: "r" };
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -85,13 +89,13 @@ test("leftovers: uncommitted files and unpushed commits are counted and named; n
   assert.match(left.commits[0], /unpushed work$/);
   assert.deepEqual([git(wt, "status", "--porcelain"), git(wt, "rev-parse", "HEAD"), git(root, "stash", "list")], before, "git state is unchanged");
   assert.equal(fs.readFileSync(path.join(wt, "new.txt"), "utf8"), "untracked\n");
-  const text = reuseText({ branch: "agent/issue-6", ...left }).join("\n");
+  const text = reuseText({ branch: "agent/issue-6", ...left }, OPTS).join("\n");
   assert.match(text, /Uncommitted files \(2\): .*a\.txt/);
   assert.match(text, /Commits on no remote branch \(1\): .*unpushed work/);
   assert.match(text, /never reset, stash or delete/);
   assert.deepEqual(worktreeLeftovers(defaultGit, path.join(root, "nope")).files, undefined);
-  assert.match(reuseText({ branch: "b", error: "boom" }).join("\n"), /could not read its state \(boom\)/);
-  const many = reuseText({ branch: "b", files: Array.from({ length: 12 }, (_, i) => `f${i}`), commits: [] }).join("\n");
+  assert.match(reuseText({ branch: "b", error: "boom" }, OPTS).join("\n"), /could not read its state \(boom\)/);
+  const many = reuseText({ branch: "b", files: Array.from({ length: 12 }, (_, i) => `f${i}`), commits: [] }, OPTS).join("\n");
   assert.match(many, /\(12\): f0, .*f9, and 2 more/);
 });
 
@@ -260,4 +264,93 @@ test("paseo: no project for the primary checkout is an error, not a new project"
   api.projects.list = async () => ({ projects: [] });
   await assert.rejects(paseoBackend(api).create(specFor()), /no project for the repository's primary checkout/);
   assert.equal(api.calls.some((c) => c[0] === "create-workspace"), false);
+});
+
+test("a turn the bound session takes carries no reuse text and reads nothing from the folder", (t) => {
+  const reads = [];
+  const { engine } = engineFor(t, { findWorktree: () => ({ kind: "linked", path: "/wt/hand", branch: "agent/issue-12" }), readLeftovers: (d) => (reads.push(d), { files: ["x"], commits: [] }) });
+  const built = engine.launcher.build({ role: "implementer", issue: 12 }, { job: { phase: "revise" } }, { run: "r2" });
+  assert.deepEqual(reads, [], "build reads no leftovers");
+  assert.doesNotMatch(built.prompt, /Reused worktree/);
+  assert.match(built.prompt, /on branch agent\/issue-12\./);
+  const fresh = engine.launcher.reuse(built, { issue: 12 }, { run: "r2" });
+  assert.deepEqual(reads, ["/wt/hand"]);
+  assert.match(fresh.prompt, /## Reused worktree/);
+  assert.match(fresh.prompt, /Uncommitted files \(1\): x\./);
+  // A stored read (an earlier attempt) is used as it is.
+  const again = engine.launcher.reuse(built, { issue: 12 }, { run: "r2" }, { path: "/wt/hand", branch: "agent/issue-12", files: ["old"], commits: [] });
+  assert.match(again.prompt, /Uncommitted files \(1\): old\./);
+  assert.equal(reads.length, 1);
+});
+
+test("a dashed branch: the prompt names the branch the session is on and says where to push", (t) => {
+  const { engine } = engineFor(t, { findWorktree: () => ({ kind: "linked", path: "/wt/dash", branch: "agent-issue-12" }), readLeftovers: () => ({ files: [], commits: [] }) });
+  const built = engine.launcher.build({ role: "implementer", issue: 12 }, { job: { phase: "implement" } }, { run: "r3" });
+  assert.match(built.prompt, /on branch agent-issue-12\./);
+  assert.match(engine.launcher.reuse(built, { issue: 12 }, { run: "r3" }).prompt, /git push origin HEAD:agent\/issue-12/);
+  assert.doesNotMatch(reuseText({ branch: "agent/issue-12", files: [], commits: [] }, { canonical: "agent/issue-12", run: "r" }).join("\n"), /git push origin/);
+});
+
+test("a create that waits keeps the worktree and what the folder held; a retry uses them, whatever git lists then", async (t) => {
+  const first = tmp(t);
+  const second = tmp(t);
+  let held = first;
+  const reads = [];
+  const { dir, engine, backend } = engineFor(t, { findWorktree: () => ({ kind: "linked", path: held, branch: "agent/issue-12" }), readLeftovers: (d) => (reads.push(d), { files: ["mine.txt"], commits: [] }) });
+  const create = backend.create.bind(backend);
+  let lost = true;
+  backend.create = (spec) => {
+    if (spec.labels["apm.role"] === "implementer" && lost) {
+      lost = false;
+      throw new Error("websocket disconnect");
+    }
+    return create(spec);
+  };
+  queueStart(dir, startJob({ role: "implementer", target: "12" }));
+  await tick(engine);
+  const waiting = runs.listRuns(dir).find((r) => r.role === "implementer" && r.state === "starting");
+  assert.deepEqual(waiting.startIntent.worktree, { key: "issue-12", spec: { mode: "existing", path: first, branch: "agent/issue-12" } });
+  assert.deepEqual(waiting.startIntent.reused.files, ["mine.txt"]);
+  held = second; // the maintainer moved the branch meanwhile
+  await tick(engine);
+  const agent = [...backend.agents.values()].find((a) => a.labels["apm.role"] === "implementer");
+  assert.equal(agent.spec.worktree.path, first, "the retry sends the first attempt's source");
+  assert.deepEqual(reads, [first], "the folder is read once, before the first attempt");
+  assert.equal(readEvents(dir).filter((e) => e.kind === "worktree.reused").length, 1);
+});
+
+test("an agent created whose reply was lost is adopted with its worktree.reused event", async (t) => {
+  const { dir, engine, backend } = engineFor(t, {});
+  const rec = runs.newRun({ repo: "acme/widgets", issue: 12, role: "implementer", backend: { kind: "memory" } }, engine.now());
+  runs.createRun(dir, rec, engine.now());
+  runs.transition(dir, rec.run, "starting", {}, engine.now());
+  runs.updateRun(dir, rec.run, { startIntent: { job: { role: "implementer", issue: 12 }, decision: {}, worktree: { key: "issue-12", spec: { mode: "existing", path: "/wt/x", branch: "agent/issue-12" } }, reused: { path: "/wt/x", branch: "agent/issue-12", files: ["a"], commits: [] } } }, engine.now());
+  backend.create({ labels: { "apm.repo": "acme/widgets", "apm.run": rec.run }, idempotencyKey: rec.run });
+  await tick(engine);
+  const events = readEvents(dir).filter((e) => e.kind === "worktree.reused");
+  assert.equal(events.length, 1);
+  assert.deepEqual([events[0].run, events[0].fileCount, events[0].files], [rec.run, 1, ["a"]]);
+});
+
+test("confinement of a reused worktree copies aside the owner's files it would replace or delete", (t) => {
+  const { root, trees } = repo(t, ["agent/issue-12"]);
+  const wt = trees["agent/issue-12"];
+  const config = { ...base, root, dispatch: { ...base.dispatch, provider: "codex", providers: [], roles: {} } };
+  const rules = path.join(wt, ".codex", "rules");
+  fs.mkdirSync(rules, { recursive: true });
+  fs.writeFileSync(path.join(rules, "mine.rules"), "prefix_rule(\"mine\")\n");
+  const backupDir = path.join(wt, ".apm", "tmp", "backup", "r1");
+  const confined = confineWorktree(config, { role: "implementer", provider: "codex" }, wt, { backupDir });
+  assert.deepEqual(confined.problems, []);
+  assert.deepEqual(confined.backedUp, [path.join(".codex", "rules", "mine.rules")]);
+  assert.equal(fs.readFileSync(path.join(backupDir, ".codex", "rules", "mine.rules"), "utf8"), "prefix_rule(\"mine\")\n");
+  assert.equal(fs.existsSync(path.join(rules, "mine.rules")), false);
+  const settings = path.join(wt, WORKTREE_SETTINGS.find((f) => f.includes("claude")));
+  fs.mkdirSync(path.dirname(settings), { recursive: true });
+  fs.writeFileSync(settings, JSON.stringify({ permissions: { allow: ["Bash(mine:*)"] } }));
+  const c2 = confineWorktree(config, { role: "implementer", provider: "claude" }, wt, { backupDir });
+  assert.deepEqual(c2.problems, []);
+  assert.equal(c2.backedUp.length, 1);
+  assert.match(fs.readFileSync(path.join(backupDir, c2.backedUp[0]), "utf8"), /Bash\(mine:\*\)/);
+  assert.equal(confineWorktree(config, { role: "implementer", provider: "claude" }, wt).backedUp, undefined, "no backup folder: nothing is copied");
 });

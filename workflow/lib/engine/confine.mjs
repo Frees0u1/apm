@@ -98,7 +98,9 @@ export const launchChanged = (agent, confined) => Boolean(agent && "launch" in a
 // adapter's localProfile.worktreeFile) and its Paseo create options (the adapter's `launchOptions`). Returns
 // { file, launch, problems } or null when the provider has neither channel or the worktree has no git. Never throws: a
 // worktree that cannot be written costs only the first layer.
-export function confineWorktree(config, r, cwd) {
+// `backupDir`: a folder that is not the run's own (a worktree that was there before it): a settings or rules file of the
+// worktree's owner that the writes would replace or delete is copied there first, and named in `backedUp`.
+export function confineWorktree(config, r, cwd, { backupDir = null } = {}) {
   const base = parseTarget(r.provider ?? "").provider;
   const adapter = providerFor(base);
   const rel = adapter?.localProfile.worktreeFile;
@@ -108,10 +110,19 @@ export function confineWorktree(config, r, cwd) {
     if (out.problems?.length) return { file: null, launch: null, problems: out.problems };
     let file = null;
     let replaced = null;
+    const backedUp = [];
+    const backup = (abs) => {
+      if (!backupDir || !fs.existsSync(abs)) return;
+      const name = path.relative(cwd, abs);
+      fs.mkdirSync(path.dirname(path.join(backupDir, name)), { recursive: true });
+      fs.cpSync(abs, path.join(backupDir, name), { recursive: true });
+      backedUp.push(name);
+    };
     if (rel) {
       if (!out.settings) return { file: null, launch: null, problems: [`${r.provider} produced no local settings`] };
+      backup(path.join(cwd, rel));
       const linked = isLinkedWorktree(cwd);
-      const deny = linked ? out.settings.permissions.deny : sharedDeny(config, base, out.settings.permissions.deny, cwd);
+      const deny =linked ? out.settings.permissions.deny : sharedDeny(config, base, out.settings.permissions.deny, cwd);
       ({ file, replaced } = writeSettings(cwd, rel, out.settings, deny, profileOwner(config, base, cwd, r.role, linked)));
     }
     // A provider's own text files (Codex execpolicy rules) are written whole: they hold only this role's rules. The primary
@@ -123,11 +134,15 @@ export function confineWorktree(config, r, cwd) {
         const dir = path.dirname(target);
         fs.mkdirSync(dir, { recursive: true });
         // Codex loads every `*.rules` file of the folder: whatever else a run left there is not this role's rules.
-        for (const name of fs.readdirSync(dir)) if (name !== path.basename(target)) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
+        for (const name of fs.readdirSync(dir)) {
+          if (name === path.basename(target)) continue;
+          backup(path.join(dir, name));
+          fs.rmSync(path.join(dir, name), { recursive: true, force: true });
+        }
         fs.writeFileSync(target, f.text);
         file ??= target;
       }
-    return { file, launch: adapter.launchOptions?.(out) ?? null, problems: out.problems, ...(replaced ? { replaced } : {}) };
+    return { file, launch: adapter.launchOptions?.(out) ?? null, problems: out.problems, ...(replaced ? { replaced } : {}), ...(backedUp.length ? { backedUp } : {}) };
   } catch (e) {
     return { file: null, launch: null, problems: [String(e?.message || e)] };
   }

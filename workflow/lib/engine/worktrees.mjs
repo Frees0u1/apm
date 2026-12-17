@@ -54,9 +54,13 @@ export function worktreeLeftovers(git, dir) {
 const listed = (items) => `${items.slice(0, LISTED).join(", ")}${items.length > LISTED ? `, and ${items.length - LISTED} more` : ""}`;
 
 // The lines for the turn text of a session that starts in a reused worktree.
-export function reuseText(reused) {
-  if (!reused) return [];
-  const lines = [`This worktree was made before this session and already holds branch ${reused.branch}. The engine changed nothing in it.`];
+// `canonical`: the issue's branch name; `run`: the run id (it names the backup folder).
+export function reuseText(reused, { canonical, run }) {
+  const lines = [
+    "## Reused worktree",
+    `This worktree was made before this session and already holds branch ${reused.branch}. The engine reset, stashed and removed nothing in it. It writes the role's settings here; a settings or rules file of yours that they replace is copied first to .apm/tmp/backup/${run}/ (the run.confine event names the files).`,
+    ...(reused.branch !== canonical ? [`The issue's branch is ${canonical}: push your work to it with \`git push origin HEAD:${canonical}\`, and never rename the branch you are on.`] : []),
+  ];
   if (reused.error) lines.push(`The engine could not read its state (${reused.error}): run git status and git log yourself before you change anything.`);
   else if (!reused.files.length && !reused.commits.length) lines.push("It has no uncommitted files and no unpushed commits.");
   else {
