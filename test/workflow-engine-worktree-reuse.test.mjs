@@ -354,3 +354,17 @@ test("confinement of a reused worktree copies aside the owner's files it would r
   assert.match(fs.readFileSync(path.join(backupDir, c2.backedUp[0]), "utf8"), /Bash\(mine:\*\)/);
   assert.equal(confineWorktree(config, { role: "implementer", provider: "claude" }, wt).backedUp, undefined, "no backup folder: nothing is copied");
 });
+
+test("a retried create confines the same run again and the backup keeps the owner's original", (t) => {
+  const { root, trees } = repo(t, ["agent/issue-12"]);
+  const wt = trees["agent/issue-12"];
+  const config = { ...base, root, dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {} } };
+  const settings = path.join(wt, WORKTREE_SETTINGS.find((f) => f.includes("claude")));
+  fs.mkdirSync(path.dirname(settings), { recursive: true });
+  fs.writeFileSync(settings, JSON.stringify({ permissions: { allow: ["Bash(mine:*)"] } }));
+  const backupDir = path.join(wt, ".apm", "tmp", "backup", "r1");
+  const first = confineWorktree(config, { role: "implementer", provider: "claude" }, wt, { backupDir });
+  const again = confineWorktree(config, { role: "implementer", provider: "claude" }, wt, { backupDir });
+  assert.deepEqual(again.backedUp, first.backedUp);
+  assert.match(fs.readFileSync(path.join(backupDir, first.backedUp[0]), "utf8"), /Bash\(mine:\*\)/, "the second pass did not copy the engine's own file over it");
+});

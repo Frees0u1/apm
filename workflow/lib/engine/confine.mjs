@@ -114,15 +114,18 @@ export function confineWorktree(config, r, cwd, { backupDir = null } = {}) {
     const backup = (abs) => {
       if (!backupDir || !fs.existsSync(abs)) return;
       const name = path.relative(cwd, abs);
-      fs.mkdirSync(path.dirname(path.join(backupDir, name)), { recursive: true });
-      fs.cpSync(abs, path.join(backupDir, name), { recursive: true });
+      // A retried create of the same run confines again and finds the engine's own file: the first copy is the owner's.
+      if (!fs.existsSync(path.join(backupDir, name))) {
+        fs.mkdirSync(path.dirname(path.join(backupDir, name)), { recursive: true });
+        fs.cpSync(abs, path.join(backupDir, name), { recursive: true });
+      }
       backedUp.push(name);
     };
     if (rel) {
       if (!out.settings) return { file: null, launch: null, problems: [`${r.provider} produced no local settings`] };
       backup(path.join(cwd, rel));
       const linked = isLinkedWorktree(cwd);
-      const deny =linked ? out.settings.permissions.deny : sharedDeny(config, base, out.settings.permissions.deny, cwd);
+      const deny = linked ? out.settings.permissions.deny : sharedDeny(config, base, out.settings.permissions.deny, cwd);
       ({ file, replaced } = writeSettings(cwd, rel, out.settings, deny, profileOwner(config, base, cwd, r.role, linked)));
     }
     // A provider's own text files (Codex execpolicy rules) are written whole: they hold only this role's rules. The primary
