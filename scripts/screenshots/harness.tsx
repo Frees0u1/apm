@@ -7,7 +7,7 @@ import { createRoot } from "react-dom/client";
 import { PluginRpcProvider } from "../../node_modules/@getpaseo/plugin/dist/client/rpc-context.js";
 import { ApmScreen } from "../../client/Screen.tsx";
 import { RichSidebar } from "../../client/Sidebar.tsx";
-import { eventFor, fixtureFor } from "./fixtures.ts";
+import { ACTS, act, eventFor, fixtureFor } from "./fixtures.ts";
 
 const q = new URLSearchParams(location.search);
 const dark = q.get("theme") === "dark";
@@ -15,15 +15,31 @@ const colors = dark
   ? { surface0: "#18181b", surface1: "#1f1f23", surface2: "#27272a", border: "#3f3f46", foreground: "#fafafa", foregroundMuted: "#a1a1aa", accent: "#6d9bff", accentForeground: "#0b0b0d", statusSuccess: "#34d399", statusWarning: "#fbbf24", statusDanger: "#f87171" }
   : { surface0: "#ffffff", surface1: "#f4f4f5", surface2: "#ececee", border: "#d4d4d8", foreground: "#18181b", foregroundMuted: "#71717a", accent: "#2f6df6", accentForeground: "#ffffff", statusSuccess: "#16a34a", statusWarning: "#d97706", statusDanger: "#dc2626" };
 document.body.style.background = colors.surface0;
+// The sheet stand-in (shim-ui.tsx) draws on the same colors, as the host sheet does.
+(window as unknown as { __shotColors: typeof colors }).__shotColors = colors;
 document.body.style.margin = "0";
 
-const invoke = async (method: string) => await fixtureFor(method);
+// A call that changes the board (a move, a decision) is answered by act() and its events reach the open subscriptions.
+const handlers = new Map<string, Set<(e: unknown) => void>>();
+// Like the server, the call takes a round trip (the card shows "Moving…" meanwhile); the change applies when it settles and the event follows the answer.
+const ROUND_TRIP_MS = 600;
+const invoke = async (method: string, input?: unknown) => {
+  if (!ACTS.has(method)) return await fixtureFor(method);
+  await new Promise((r) => setTimeout(r, ROUND_TRIP_MS));
+  const done = act(method, (input ?? {}) as Record<string, unknown>);
+  if (!done) return await fixtureFor(method);
+  setTimeout(() => { for (const [name, event] of done.push) handlers.get(name)?.forEach((h) => h(event)); }, 0);
+  return done.result;
+};
 // A subscription pushes its fixture event once (the APM view's four feeds); the others stay quiet.
 const subscribe = ((name: string, _input: unknown, h: { event(e: unknown): void }) => {
   const e = eventFor(name);
   let live = true;
-  if (e !== undefined) setTimeout(() => live && h.event(e), 0);
-  return Object.assign(() => { live = false; }, { ready: Promise.resolve() });
+  const push = (x: unknown) => live && h.event(x);
+  if (!handlers.has(name)) handlers.set(name, new Set());
+  handlers.get(name)!.add(push);
+  if (e !== undefined) setTimeout(() => push(e), 0);
+  return Object.assign(() => { live = false; handlers.get(name)?.delete(push); }, { ready: Promise.resolve() });
 }) as never;
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 

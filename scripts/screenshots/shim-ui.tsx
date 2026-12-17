@@ -1,6 +1,6 @@
 // Stands in for "@getpaseo/plugin/client/ui" in the screenshot build: plain react-native-web pieces that keep the layout.
 import { icons } from "lucide-react";
-import type { ComponentType, ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { Pressable, ScrollView as RNScrollView, Text, TextInput as RNTextInput, View } from "react-native";
 
 export const ScrollView = RNScrollView;
@@ -37,12 +37,47 @@ export function Icon({ name, icon, size = 16, color = "#888" }: IconIn) {
 }
 
 // An open Modal is a centered panel over a dimmed page, as the host draws a sheet; a closed one draws nothing.
-function ModalImpl({ open, title, children }: { open?: boolean; title?: string; children?: ReactNode }) {
-  if (!open) return null;
+// It is a stand-in, not the Paseo host sheet: it uses the host theme colors (the harness sets window.__shotColors), has the
+// dialog role, closes on Escape, and opens and closes with a short fade and rise. Under reduce motion (the media query the
+// real useReduceMotion reads) only the fade stays. How the real host sheet moves is not shown here.
+const SHEET_MS = 200, SHEET_OUT_MS = 130; // the exit takes about 65% of the entry, as the client's own exits do
+// Keyframes, so the browser reports one animation per sheet. Under reduce motion the rise is left out and only the fade stays.
+const SHEET_CSS = `
+@keyframes shotIn { from { opacity: 0 } to { opacity: 1 } } @keyframes shotOut { from { opacity: 1 } to { opacity: 0 } }
+@keyframes shotRiseIn { from { transform: translateY(12px) } to { transform: none } } @keyframes shotRiseOut { from { transform: none } to { transform: translateY(12px) } }`;
+const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+function ModalImpl({ open, title, onOpenChange, children }: { open?: boolean; title?: string; onOpenChange?: (open: boolean) => void; children?: ReactNode }) {
+  const [mounted, setMounted] = useState(!!open);
+  const backdrop = useRef<HTMLElement | null>(null);
+  if (open && !mounted) setMounted(true);
+  // The sheet leaves when its exit animation ends (not on a timer, so a slowed animation still plays out); the timer is a fallback.
+  useEffect(() => {
+    if (open) return;
+    const el = backdrop.current;
+    const done = () => setMounted(false);
+    el?.addEventListener("animationend", done, { once: true });
+    const id = setTimeout(done, 3000);
+    return () => { el?.removeEventListener("animationend", done); clearTimeout(id); };
+  }, [open]);
+  useEffect(() => {
+    if (!open || !onOpenChange) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onOpenChange(false); };
+    document.addEventListener("keydown", onKey, true); // capture: the focused TextInput stops bubbling
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [open, onOpenChange]);
+  if (!mounted) return null;
+  const colors = (window as unknown as { __shotColors?: { surface0: string; border: string; foreground: string } }).__shotColors;
+  const dir = open ? "In" : "Out", ms = open ? SHEET_MS : SHEET_OUT_MS, still = reducedMotion();
   return (
-    <View style={{ position: "fixed" as "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.45)", alignItems: "center", justifyContent: "center", zIndex: 10 }}>
-      <View style={{ width: "92%", maxWidth: 560, maxHeight: "86%", backgroundColor: "#fff", borderRadius: 12, overflow: "hidden" }}>
-        <Text style={{ padding: 16, fontWeight: "600" }}>{title}</Text>
+    <View ref={backdrop as never} style={{ position: "fixed" as "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.45)", alignItems: "center", justifyContent: "center", zIndex: 10, animationName: `shot${dir}`, animationDuration: `${ms}ms`, animationFillMode: "both" } as object}>
+      <style>{SHEET_CSS}</style>
+      <View
+        accessibilityRole={"dialog" as never}
+        aria-label={title}
+        aria-modal={true}
+        style={{ width: "92%", maxWidth: 560, maxHeight: "86%", backgroundColor: colors?.surface0 ?? "#fff", borderWidth: 1, borderColor: colors?.border ?? "transparent", borderRadius: 12, overflow: "hidden", ...(still ? {} : { animationName: `shotRise${dir}`, animationDuration: `${ms}ms`, animationFillMode: "both" }) } as object}
+      >
+        <Text style={{ padding: 16, fontWeight: "600", color: colors?.foreground }}>{title}</Text>
         {children}
       </View>
     </View>

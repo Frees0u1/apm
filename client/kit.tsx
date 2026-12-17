@@ -186,6 +186,19 @@ export function Btn(p: {
   );
 }
 
+// The last non-null value of `v`. A sheet that closes by setting its subject to null keeps its title and rows while it fades out.
+export function useLastValue<T>(v: T | null): T | null {
+  const [last, setLast] = useState(v);
+  if (v && v !== last) setLast(v);
+  return v ?? last;
+}
+
+// A spinner, or under reduce motion the static icon Btn uses in its place.
+export function Spinner({ size = "small", color }: { size?: "small" | "large"; color: string }) {
+  const { reduceMotion } = useUi();
+  return reduceMotion ? <Icon name="LoaderCircle" size={size === "small" ? 14 : 20} color={color} /> : <ActivityIndicator size={size} color={color} />;
+}
+
 export function IconButton(p: { icon: string; label: string; onPress(): void; busy?: boolean; pressed?: boolean }) {
   const { c, touch } = useUi();
   const size = touch ? 40 : 32;
@@ -193,7 +206,7 @@ export function IconButton(p: { icon: string; label: string; onPress(): void; bu
     <Press accessibilityRole="button" accessibilityLabel={p.label} aria-pressed={p.pressed} aria-busy={p.busy}
       onPress={p.onPress} hitSlop={2}
       style={{ width: size, height: size, borderRadius: radius.control, alignItems: "center", justifyContent: "center", backgroundColor: p.pressed ? c.surface2 : "transparent" }}>
-      {p.busy ? <ActivityIndicator size="small" color={c.foregroundMuted} />
+      {p.busy ? <Spinner color={c.foregroundMuted} />
         : <Icon name={p.icon} size={16} color={p.pressed ? c.foreground : c.foregroundMuted} />}
     </Press>
   );

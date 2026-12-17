@@ -15,7 +15,7 @@ The screenshots show the Tasks and Reviews views (Reviews in list view).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/board-reviews-dark.png">
-  <img alt="Reviews board with columns for work in progress and pull requests waiting for review or merge" src="assets/board-reviews-light.png">
+  <img alt="Reviews view with the Needs you list on top and pull requests grouped by what they wait for" src="assets/board-reviews-light.png">
 </picture>
 
 ## Feature map
