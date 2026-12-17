@@ -887,6 +887,8 @@ test("refusal: a waiting event keeps admission's reasons on the binding; written
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"]), issue(13, ["PendingReview"])], prs: [pr(31, 13, H1)] });
   const state = filesState(dir);
   const first = (await tick(engine)).started.find((s) => s.job.issue === 12).run; // the only implementer slot is busy now
+  // An issue the engine started has begun a turn before (no hand-back card).
+  impl.editBinding(state, 13, (b) => ({ ...b, history: [{ at: new Date(T0).toISOString(), what: "turn" }] }), T0);
   impl.postEvent(state, 13, { key: "r1", kind: "revise", head: null, source: "verifier", pr: 31, text: "fix" }, T0);
   // A dry run writes nothing.
   await tick({ ...engine, dryRun: true });
