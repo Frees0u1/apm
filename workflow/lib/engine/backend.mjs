@@ -6,7 +6,8 @@
 //   kind                     "paseo" | "memory" | the name of another backend
 //   create(spec)             -> { kind, agentId, workspaceId?, cwd? } the handle (cwd: the agent's worktree, where the
 //                               engine reads the outbox, delivery.mjs). spec: { run, title, cwd, worktree?,
-//                               worktreeKey?, provider, model, thinking, mode, prompt, attachments?, outputSchema?,
+//                               worktreeKey? (worktree.mode "existing", path: a folder that already holds the branch:
+//                               start there, request no checkout), provider, model, thinking, mode, prompt, attachments?, outputSchema?,
 //                               labels, metadata, idempotencyKey, project? } (idempotencyKey = run id: a retried create returns the same agent;
 //                               project: { name, root }, set for a role's own checkout (planner, reviewer, verifier): the backend
 //                               attaches `cwd` to that project as a workspace and never registers it as a project of its own)
