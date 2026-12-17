@@ -36,6 +36,14 @@ test("tiles: change figures are hidden when the previous window has no merged PR
   assert.deepEqual([nulls[1].text, nulls[1].value, nulls[1].change], ["–", null, null]);
 });
 
+test("tiles: a change smaller than the tile can show is ±0 and neither good nor bad", () => {
+  const k = kpis(delivery({ change: { merged: 0, cycleMedianMs: -20_000, firstPassRate: 0.003, findingsPerPr: -0.04 } }));
+  assert.deepEqual(k.map((x) => x.change), ["±0", "±0", "±0", "±0"]);
+  assert.ok(k.every((x) => x.good === null));
+  const edge = kpis(delivery({ change: { merged: 1, cycleMedianMs: -30_000, firstPassRate: 0.005, findingsPerPr: -0.05 } }));
+  assert.deepEqual(edge.map((x) => x.change), ["+1", "−1m", "+1 pts", "−0.1"]);
+});
+
 test("tiles: the animated integer round-trips to the tile text", () => {
   assert.equal(kpiText("merged", kpiScaled("merged", 6)), "6");
   assert.equal(kpiText("cycleMedianMs", kpiScaled("cycleMedianMs", 5_400_000)), "1.5h");
@@ -65,6 +73,8 @@ test("state: merges without transcript runs are not empty; All time and an older
   assert.equal(statsState(stats({ totals: zero, delivery: delivery({ merged: 0, previous: { ...delivery().previous, merged: 0 }, byAgent: [] }) })), "empty");
   assert.equal(statsState(stats({ totals: zero, delivery: null })), "empty");
   assert.equal(statsState(stats({ delivery: null, since: null })), "all-time");
+  // All time with no transcript run (agy only) is not "empty": the 7-day view may show merges.
+  assert.equal(statsState(stats({ totals: zero, delivery: null, since: null })), "all-time");
   assert.equal(statsState(stats({ delivery: null })), "no-delivery");
   assert.equal(statsState(stats({})), "ready");
 });

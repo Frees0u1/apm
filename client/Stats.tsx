@@ -4,7 +4,7 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { type QueryClient, useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import { RefreshControl, Text, View } from "react-native";
+import { RefreshControl, Text, View, type TextStyle } from "react-native";
 import {
   agentStats, longerWindow, statsCheckouts, tokenTotal, WINDOW_TEXT,
   type AgentStats, type DeliveryStats, type StatsRow, type StatsWindow,
@@ -83,10 +83,14 @@ export function StatsView(p: { repos: string[]; window: StatsWindow; onWindow(w:
     const state = shown ? statsState(shown) : null;
     const next = longerWindow(p.window);
     const delivery = shown?.delivery ?? null;
+    // The previous window's empty or no-delivery state must not stand in, with this window's text, for one still loading.
+    const pending = q.isPlaceholderData && state !== null && state !== "ready";
     content = (
       <>
         {failed ? <Banner text={`Couldn't read agent statistics: ${failed}`} onRetry={() => void q.refetch()} /> : null}
-        {failed && !shown ? null : state === "empty" ? (
+        {failed && !shown ? null : pending ? (
+          <View aria-busy accessibilityLabel="Loading agent statistics" style={{ gap: 24 }}><TileSkeletons /><Skeleton h={132} r={radius.panel} /></View>
+        ) : state === "empty" ? (
           <Empty title={`No agent runs ${WINDOW_TEXT[p.window].last}`} text={`Runs show here once an agent has worked in ${repo}. Try a longer window.`}>
             {next ? <Btn kind="secondary" label={WINDOW_TEXT[next].show} a11y={WINDOW_TEXT[next].show} onPress={() => p.onWindow(next)} /> : null}
           </Empty>
@@ -163,20 +167,24 @@ function Trend({ points, color }: { points: (number | null)[]; color: string }) 
   );
 }
 
+// A number that eases to its new value. It is its own component, so a figure that was "–" mounts it fresh and starts at the
+// real value (it shows at once). The spring overshoots, so the integer is held in [0, max] before it is formatted.
+function AnimText({ value, max, text, style }: { value: number; max?: number; text(n: number): string; style: TextStyle }) {
+  const { reduceMotion } = useUi();
+  const shown = useAnimatedNumber(value, reduceMotion);
+  return <Text numberOfLines={1} style={style}>{text(Math.min(max ?? Infinity, Math.max(0, shown)))}</Text>;
+}
+
 function Tile({ k }: { k: Kpi }) {
-  const { c, compact, reduceMotion } = useUi();
-  // A figure that appears or goes (null) shows at once; one that changes between numbers eases.
-  const [was, setWas] = useState(k.value);
-  if (was !== k.value) setWas(k.value);
-  const instant = reduceMotion || was === null || k.value === null;
-  const shown = useAnimatedNumber(k.value === null ? 0 : kpiScaled(k.key, k.value), instant);
-  const text = k.value === null ? "–" : kpiText(k.key, shown);
+  const { c, compact } = useUi();
   const tone = k.good === null ? c.foregroundMuted : k.good ? c.statusSuccess : c.foregroundMuted;
+  const big = { fontSize: type.display.fontSize, lineHeight: type.display.lineHeight, fontWeight: type.display.fontWeight, color: c.foreground, fontVariant: TABULAR } as const;
   return (
-    <View accessible accessibilityLabel={`${k.label} ${k.text}${k.change ? `, ${k.change} against the window before` : ""}`}
+    <View accessible accessibilityLabel={k.value === null ? `${k.label}: no data` : `${k.label} ${k.text}${k.change ? `, ${k.change} against the window before` : ""}`}
       style={{ flexGrow: 1, flexBasis: compact ? "45%" : "22%", minWidth: compact ? 140 : 180, gap: 4, padding: 16, backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border, borderRadius: radius.panel }}>
       <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{k.label}</Text>
-      <Text numberOfLines={1} style={{ fontSize: type.display.fontSize, lineHeight: type.display.lineHeight, fontWeight: type.display.fontWeight, color: c.foreground, fontVariant: TABULAR }}>{text}</Text>
+      {k.value === null ? <Text numberOfLines={1} style={big}>–</Text>
+        : <AnimText value={kpiScaled(k.key, k.value)} max={k.key === "firstPassRate" ? 100 : undefined} text={(n) => kpiText(k.key, n)} style={big} />}
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
         <Text numberOfLines={1} style={{ flexShrink: 0, fontSize: 12, fontWeight: "500", color: tone, fontVariant: TABULAR }}>{k.change ?? " "}</Text>
         <Trend points={k.trend} color={k.good ? c.statusSuccess : c.foregroundMuted} />
@@ -198,12 +206,17 @@ function TileSkeletons() {
 function Totals({ data }: { data: AgentStats }) {
   const { c } = useUi();
   const t = data.totals;
-  const items: [string, string][] = [["Est. cost", money(t.costUsd, t.unpriced)], ["Tokens", human(tokenTotal(t))]];
+  const style = { fontSize: 20, fontWeight: "600", color: c.foreground, fontVariant: TABULAR } as const;
+  // The values ease on a window change like the tiles: cents and tokens, as integers.
+  const items: [string, string, number, (n: number) => string][] = [
+    ["Est. cost", money(t.costUsd, t.unpriced), Math.round(t.costUsd * 100), (n) => money(n / 100, t.unpriced)],
+    ["Tokens", human(tokenTotal(t)), tokenTotal(t), human],
+  ];
   return (
     <View style={{ flexDirection: "row", columnGap: 40, rowGap: 12 }}>
-      {items.map(([label, value]) => (
+      {items.map(([label, value, n, fmt]) => (
         <View key={label} accessible accessibilityLabel={`${label} ${value}`} style={{ gap: 2 }}>
-          <Text style={{ fontSize: 20, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{value}</Text>
+          <AnimText value={n} text={fmt} style={style} />
           <Text style={{ fontSize: 12, fontWeight: "500", color: c.foregroundMuted }}>{label}</Text>
         </View>
       ))}
@@ -241,7 +254,7 @@ function AgentTable({ rows }: { rows: AgentRow[] }) {
           </View>
         )}
         {rows.map((r, i) => {
-          const label = `${r.agent}: ${r.prs} PR${r.prs === 1 ? "" : "s"}, ${r.merged} merged, ${r.reviseRounds} revise round${r.reviseRounds === 1 ? "" : "s"}, median time ${r.medianMs == null ? "none" : spokenTime(r.medianMs)}${r.costUsd == null ? "" : `, ${spokenCost({ costUsd: r.costUsd, unpriced: !!r.unpriced })}`}`;
+          const label = `${r.agent}: ${r.prs} PR${r.prs === 1 ? "" : "s"}, ${r.merged} merged, ${r.reviseRounds} revise round${r.reviseRounds === 1 ? "" : "s"}, median time ${r.medianMs == null ? "none" : spokenTime(r.medianMs)}${r.costUsd == null ? "" : `, ${spokenCost({ costUsd: r.costUsd, unpriced: !!r.unpriced })}`}${r.tokens == null ? "" : `, ${human(r.tokens)} tokens`}`;
           const style = { minHeight: compact ? 56 : 44, paddingHorizontal: 12, justifyContent: "center" as const, borderTopWidth: i || !compact ? 1 : 0, borderColor: c.border };
           return (
             <View key={r.agent} accessible accessibilityLabel={label} style={style}>

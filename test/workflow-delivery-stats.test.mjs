@@ -93,6 +93,16 @@ test("transcript runs are credited to the profile that owns their issue or PR; a
   assert.deepEqual([by.B.costUsd, by.B.tokens, by.B.unpriced], [2, 5, false]);
 });
 
+test("an owner that started before the window gets a row for its cost, which the text output leaves out", () => {
+  const runs = [impl(1, T0 - 5 * DAY, { profile: "A" }), impl(2, T0 + DAY, { profile: "B" })];
+  const d = deliveryStats(runs, [merged(2, T0 + 2 * DAY)], win, [tx(1, null, 4, 1)]);
+  const a = d.byAgent.find((r) => r.agent === "A");
+  assert.deepEqual([a.prs, a.merged, a.costUsd], [0, 0, 4]);
+  const text = formatDelivery(d);
+  assert.ok(text.includes("B "));
+  assert.ok(!text.includes("A  "), "no zero-PR line");
+});
+
 test("an agent with transcript runs but no merged PR still gets a row; one with none keeps null cost", () => {
   const runs = [impl(1, T0 + DAY, { profile: "A" }), impl(2, T0 + DAY, { profile: "B" })];
   const d = deliveryStats(runs, [merged(1, T0 + 2 * DAY)], win, [tx(2, null, 3, 1)]);

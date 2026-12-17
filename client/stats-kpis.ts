@@ -10,11 +10,12 @@ const hours = (ms: number) => (ms < 36e5 ? `${Math.round(ms / 6e4)}m` : `${num(m
 const percent = (x: number) => `${Math.round(x * 100)}%`;
 const signed = (d: number, f: (x: number) => string) => `${d > 0 ? "+" : d < 0 ? "−" : "±"}${f(Math.abs(d))}`;
 
-const SPEC: Record<KpiKey, { label: string; text(v: number): string; diff(d: number): string; lowerIsBetter: boolean }> = {
-  merged: { label: "Merged PRs", text: (v) => String(v), diff: (d) => String(d), lowerIsBetter: false },
-  cycleMedianMs: { label: "Median cycle time", text: hours, diff: hours, lowerIsBetter: true },
-  firstPassRate: { label: "First-pass verifier", text: percent, diff: (d) => `${Math.round(d * 100)} pts`, lowerIsBetter: false },
-  findingsPerPr: { label: "Reviewer findings", text: (v) => `${num(v)} / PR`, diff: num, lowerIsBetter: true },
+// step: the smallest change the tile can show (1 PR, 1 minute, 1 point, 0.1 finding). A smaller change rounds to zero.
+const SPEC: Record<KpiKey, { label: string; text(v: number): string; diff(d: number): string; step: number; lowerIsBetter: boolean }> = {
+  merged: { label: "Merged PRs", text: (v) => String(v), diff: (d) => String(d), step: 1, lowerIsBetter: false },
+  cycleMedianMs: { label: "Median cycle time", text: hours, diff: hours, step: 30_000, lowerIsBetter: true },
+  firstPassRate: { label: "First-pass verifier", text: percent, diff: (d) => `${Math.round(d * 100)} pts`, step: 0.005, lowerIsBetter: false },
+  findingsPerPr: { label: "Reviewer findings", text: (v) => `${num(v)} / PR`, diff: num, step: 0.05, lowerIsBetter: true },
 };
 export const KPI_KEYS = Object.keys(SPEC) as KpiKey[];
 
@@ -32,10 +33,11 @@ export function kpis(d: DeliveryStats): Kpi[] {
     const s = SPEC[key];
     const value = d[key];
     const delta = showChange ? d.change[key] : null;
+    const zero = delta !== null && Math.abs(delta) < s.step;
     return {
       key, label: s.label, value, text: value === null ? "–" : s.text(value),
-      change: delta === null ? null : delta === 0 ? "±0" : signed(delta, s.diff),
-      good: delta === null || delta === 0 ? null : s.lowerIsBetter ? delta < 0 : delta > 0,
+      change: delta === null ? null : zero ? "±0" : signed(delta, s.diff),
+      good: delta === null || zero ? null : s.lowerIsBetter ? delta < 0 : delta > 0,
       trend: d.series.map((x) => x[key]),
     };
   });
@@ -69,8 +71,9 @@ export type StatsState = "ready" | "empty" | "all-time" | "no-delivery";
 // transcripts, so merges still show.
 export function statsState(data: AgentStats): StatsState {
   const d = data.delivery;
+  // All time has no delivery figures, so it cannot tell "no runs" from "merges without transcripts" (agy): it never says empty.
+  if (!d && data.since === null) return "all-time";
   const activity = d && (d.merged > 0 || d.previous.merged > 0 || d.byAgent.length > 0);
   if (data.totals.runs === 0 && !activity) return "empty";
-  if (d) return "ready";
-  return data.since === null ? "all-time" : "no-delivery";
+  return d ? "ready" : "no-delivery";
 }

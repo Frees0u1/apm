@@ -119,7 +119,9 @@ export function formatDelivery(d) {
     ["Reviewer findings / PR", d.findingsPerPr ?? "-", d.previous.findingsPerPr ?? "-", sign(d.change.findingsPerPr)],
   ];
   const out = ["", "Delivery (window vs the window before it)", ...rows.map(([k, a, b, c]) => `  ${String(k).padEnd(26)} ${String(a).padStart(8)} ${String(b).padStart(8)} ${String(c).padStart(8)}`)];
-  if (d.byAgent.length) out.push("", "  By agent", ...d.byAgent.map((r) => `  ${r.agent.padEnd(16)} ${r.prs} PRs · ${r.merged} merged · ${r.reviseRounds} revise rounds · median ${dur(r.medianMs)}`));
+  // A profile with transcript cost but no PR started in the window has a row for the board, but nothing to say here.
+  const agents = d.byAgent.filter((r) => r.prs > 0);
+  if (agents.length) out.push("", "  By agent", ...agents.map((r) => `  ${r.agent.padEnd(16)} ${r.prs} PRs · ${r.merged} merged · ${r.reviseRounds} revise rounds · median ${dur(r.medianMs)}`));
   return out.join("\n");
 }
 
