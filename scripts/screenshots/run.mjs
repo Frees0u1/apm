@@ -43,6 +43,10 @@ const LABEL = { tasks: "Tasks", reviews: "Reviews", apm: "APM", stats: "Stats" }
 // review-sheet: the sheet of the first PR to review; -confirm: after one press of Approve; -approved: right after confirming.
 // -revise: the Revise message box with a message typed.
 const FRAMES = list(args.frames, "");
+const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "count", "settings"];
+if (args.motion && !MOTIONS.includes(args.motion)) { console.error(`--motion takes ${MOTIONS.join(" or ")}, not "${args.motion}".`); process.exit(1); }
+const badFrames = FRAMES.filter((n) => !FRAME_NAMES.includes(n));
+if (badFrames.length) { console.error(`Unknown --frames ${badFrames.join(",")}; use ${FRAME_NAMES.join(",")}.`); process.exit(1); }
 const reduce = args.motion === "reduce";
 const SHEETS = ["review-sheet", "review-sheet-confirm", "review-sheet-approved", "review-sheet-revise"];
 const SETTINGS = { settings: "Board", "settings-apm": "APM" };
@@ -126,12 +130,12 @@ async function recordFrames(browser, name, size, theme) {
     await shoot(1);
     await click(/^Move #\d+/); await page.waitForTimeout(500);
     await page.getByText("In progress", { exact: true }).last().click({ timeout: 3000 });
-    await shoot(14);
+    await shoot(30); // the 600 ms round trip, then the move and the settle
   } else if (name === "count" && s.compact) {
     throw new Error("count is wide only: the phone layout has no Answer button in the fixture inbox");
   } else if (name === "count") {
-    await shoot(1); await click(/^Answer d-7: Keep an alias/); await shoot(14);
-  } else { console.error(`Unknown --frames name ${name}`); }
+    await shoot(1); await click(/^Answer d-7: Keep an alias/); await shoot(30); // the 600 ms round trip, then the answer and the count change
+  }
   fs.writeFileSync(`${base}-frames.json`, JSON.stringify(times));
   console.log(`${base}-NN.png (${i} frames)`);
   await page.close();
@@ -170,8 +174,11 @@ try {
           await page.waitForTimeout(50); // the shot follows 600 ms later, inside the old sheet's 800 ms result line
         }
       } else if (view === "request") {
-        await page.getByRole("button", { name: "New request" }).first().click({ timeout: 3000 }).catch(() => {});
-        await page.waitForTimeout(400);
+        // From a fresh page (an earlier view may have left Settings or a sheet open); a missing button fails the run.
+        await page.reload();
+        await page.waitForTimeout(800);
+        await page.getByRole("button", { name: "New request" }).first().click({ timeout: 3000 });
+        await page.waitForTimeout(600);
       } else if (SETTINGS[view]) {
         // The gear toggles: open Settings only when it is not open yet (a previous settings view left it open).
         if (!(await page.getByLabel("Settings pane").count())) {
@@ -182,9 +189,10 @@ try {
       } else await page.getByText(LABEL[view], { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
       if (openText) { await page.getByLabel(openText).first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
       await page.waitForTimeout(600);
-      const file = path.join(out, `${[scenario, view].filter(Boolean).join("-")}-${size}-${theme}${openText ? "-open" : ""}.png`);
+      const file = path.join(out, `${[scenario, view].filter(Boolean).join("-")}-${size}-${theme}${openText ? "-open" : ""}${reduce ? "-reduce" : ""}.png`);
       await page.screenshot({ path: file });
       console.log(file);
+      if (view === "request") { await page.reload(); await page.waitForTimeout(800); } // closes the sheet for the next view
     }
     await page.close();
   }

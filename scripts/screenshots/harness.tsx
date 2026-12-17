@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot } from "react-dom/client";
 import { PluginRpcProvider } from "../../node_modules/@getpaseo/plugin/dist/client/rpc-context.js";
 import { ApmScreen } from "../../client/Screen.tsx";
-import { act, eventFor, fixtureFor } from "./fixtures.ts";
+import { ACTS, act, eventFor, fixtureFor } from "./fixtures.ts";
 
 const q = new URLSearchParams(location.search);
 const dark = q.get("theme") === "dark";
@@ -19,10 +19,14 @@ document.body.style.margin = "0";
 
 // A call that changes the board (a move, a decision) is answered by act() and its events reach the open subscriptions.
 const handlers = new Map<string, Set<(e: unknown) => void>>();
+// Like the server, the call takes a round trip (the card shows "Moving…" meanwhile); the change applies when it settles and the event follows the answer.
+const ROUND_TRIP_MS = 600;
 const invoke = async (method: string, input?: unknown) => {
+  if (!ACTS.has(method)) return await fixtureFor(method);
+  await new Promise((r) => setTimeout(r, ROUND_TRIP_MS));
   const done = act(method, (input ?? {}) as Record<string, unknown>);
   if (!done) return await fixtureFor(method);
-  for (const [name, event] of done.push) handlers.get(name)?.forEach((h) => h(event));
+  setTimeout(() => { for (const [name, event] of done.push) handlers.get(name)?.forEach((h) => h(event)); }, 0);
   return done.result;
 };
 // A subscription pushes its fixture event once (the APM view's four feeds); the others stay quiet.
