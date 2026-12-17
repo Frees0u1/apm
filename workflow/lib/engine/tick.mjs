@@ -66,7 +66,7 @@ import { backlogBudget, readUsage, refreshQuota } from "./quota.mjs";
 import { alignMode, dispatchContinuation, doctorRetryJob, expireQuotaProbes, liveSession, messageId, quotaRejection, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, sessionModeMatches, sessionPolicy, suspendRun } from "./recovery.mjs";
 import { pruneCheckouts } from "./checkouts.mjs";
 import { ACTIVE_STATES, activeByRole, createRun, hasHandle, listRuns, newRun, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
-import { activeBindings, turnOver, bindAgent, dropStale, editBinding, endTurn, eventFromJob, listBindings, markSplit, overBudget, planTurn, postEvent, prepareImplementerTurn, readBinding, recordHandover, requeueTurn, settleHandover, sourceOf, stallBinding, TURN_KINDS } from "./implementers.mjs";
+import { activeBindings, clearRefusal, setRefusal, turnOver, bindAgent, dropStale, editBinding, endTurn, eventFromJob, listBindings, markSplit, overBudget, planTurn, postEvent, prepareImplementerTurn, readBinding, recordHandover, requeueTurn, settleHandover, sourceOf, stallBinding, TURN_KINDS } from "./implementers.mjs";
 import { enqueue } from "./signals.mjs";
 import { settleSignals } from "./signal-expiry.mjs";
 import { failedChecks, isRateLimitError, readSnapshot, snapshotGh } from "./snapshot.mjs";
@@ -838,16 +838,15 @@ async function dispatchTurns(engine, snap, out, extra, open, { skillsDrift = eng
     const d = admit(job, ctx);
     if (!d.ok) {
       out.refused.push({ job, reasons: d.reasons });
-      // A refused bound turn that only a model change can end stalls for a handoff decision; waits stay quiet.
-      const pinStall = pinnedStallReason(engine.config, ctx, b.provider, d.reasons);
-      if (pinStall && !engine.dryRun) stallBinding(engine.state, b.issue, pinStall, now, { ask: "implementer-handoff" });
+      const pinStall = pinnedStallReason(engine.config, ctx, b.provider, d.reasons); // only a model change ends it: a handoff decision; else the binding keeps the refusal's reasons
+      if (!engine.dryRun) pinStall ? stallBinding(engine.state, b.issue, pinStall, now, { ask: "implementer-handoff" }) : setRefusal(engine.state, b.issue, { kind: plan.kind, reasons: d.reasons, selfClearing: d.selfClearing }, now);
       continue;
     }
     if (engine.launcher && !engine.dryRun) {
       const run = await launch(engine, job, d, snap);
       out.started.push({ job, run: run.run, state: run.state });
     } else {
-      extra.implementer = (extra.implementer || 0) + 1;
+      extra.implementer = (extra.implementer || 0) + 1; if (!engine.dryRun) clearRefusal(engine.state, b.issue, now);
       out.admitted.push({ job, decision: d });
     }
   }

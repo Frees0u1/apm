@@ -20,7 +20,7 @@ import { runRows } from "../workflow/lib/engine/reads.mjs";
 import { formatPromotion, recentPromotions } from "../workflow/lib/engine/cli.mjs";
 import { appendEvent, readEvents, writeJson } from "../workflow/lib/engine/store.mjs";
 import { readQueue } from "../workflow/lib/engine/tick.mjs";
-import { postEvent } from "../workflow/lib/engine/implementers.mjs";
+import { postEvent, setRefusal, stallBinding } from "../workflow/lib/engine/implementers.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const T0 = Date.parse("2026-12-06T10:00:00Z");
@@ -305,6 +305,18 @@ test("panel: queued lists every queue.json job with its refusal reasons, or none
   // A job a maintainer start replaced keeps its old selfClearing but has no reasons yet: not self-clearing until admission refuses it again.
   writeJson(path.join(dir, "queue.json"), { v: 1, jobs: [{ key: "a", job: { role: "implementer", issue: 246, phase: "revise" }, at, reasons: [], selfClearing: true }] });
   assert.equal(panelState({ config, dir, store, now: T0 }).queued[0].selfClearing, false);
+});
+
+test("panel: queued also lists a bound implementer whose waiting events were refused, not a stalled one, and queue stays the job count (#940)", (t) => {
+  const { dir, store, config } = setup(t);
+  const state = filesState(dir);
+  postEvent(state, 12, { key: "r1", kind: "revise", head: "a".repeat(40), source: "verifier", pr: 30, text: "fix" }, T0);
+  setRefusal(state, 12, { kind: "revise", reasons: ["capacity: 2 of 2 implementer slots busy"], selfClearing: false }, T0);
+  const p = panelState({ config, dir, store, now: T0 });
+  assert.equal(p.queue, 0);
+  assert.deepEqual(p.queued, [{ role: "implementer", phase: "revise", issue: 12, pr: 30, attempt: 1, at: new Date(T0).toISOString(), reasons: ["capacity: 2 of 2 implementer slots busy"], selfClearing: false }]);
+  stallBinding(state, 12, "needs a decision", T0);
+  assert.deepEqual(panelState({ config, dir, store, now: T0 }).queued, []);
 });
 
 test("panel: a PR whose verifier job is queued stays listed with the queue reason", (t) => {

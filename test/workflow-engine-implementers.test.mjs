@@ -24,6 +24,8 @@ const report = (r) => "Done.\n\n```apm-report\n" + JSON.stringify({ v: 1, needs:
 const issue = (number, labels) => ({ number, title: `Issue ${number}`, body: "", labels: labels.map((name) => ({ name })), items: [planItem()], complete: true });
 import { planItem } from "./plan-helper.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
+import { implementerHoldOf } from "../workflow/lib/engine/merge.mjs";
+import { queuedList } from "../workflow/lib/engine/cli.mjs";
 const pr = (number, issueNo, head, extra = {}) => ({ number, title: `PR ${number}`, isDraft: false, author: { login: "bot" }, headRefName: `agent/issue-${issueNo}`, baseRefName: "main", isCrossRepository: false, headRefOid: head, labels: [], comments: [], reviewItems: [], complete: true, ...extra });
 const H0 = "0".repeat(40);
 const H1 = "1".repeat(40);
@@ -879,4 +881,57 @@ test("tick: a bound implementer's next turn stalls with a handoff decision while
   const d = decisions.openDecisions(dir).find((x) => x.kind === "implementer-handoff");
   assert.ok(d, "the stall offers the model change");
   assert.deepEqual(d.options.map((o) => o.id), ["model-1", "wait"]);
+});
+
+test("refusal: a waiting event keeps admission's reasons on the binding; written on change only, gone when the turn starts (#940)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"]), issue(13, ["PendingReview"])], prs: [pr(31, 13, H1)] });
+  const state = filesState(dir);
+  const first = (await tick(engine)).started.find((s) => s.job.issue === 12).run; // the only implementer slot is busy now
+  impl.postEvent(state, 13, { key: "r1", kind: "revise", head: null, source: "verifier", pr: 31, text: "fix" }, T0);
+  // A dry run writes nothing.
+  await tick({ ...engine, dryRun: true });
+  assert.equal(impl.readBinding(state, 13).refusal, undefined);
+  const t1 = await tick(engine);
+  assert.match(t1.refused.find((r) => r.job.issue === 13).reasons.join(), /capacity: 1 of 1 implementer slots busy/);
+  const b1 = impl.readBinding(state, 13);
+  assert.equal(b1.refusal.kind, "revise");
+  assert.equal(impl.refusalText(b1), "not sent: capacity: 1 of 1 implementer slots busy");
+  // The merge queue entry names the waiting events and the busy slots; the queued list has one entry for the turn.
+  assert.equal(implementerHoldOf(engine, pr(31, 13, H1)).why, "the implementer has 1 event(s) waiting (revise); not sent: capacity: 1 of 1 implementer slots busy");
+  assert.deepEqual(queuedList(dir).filter((q) => q.role === "implementer").map((q) => [q.issue, q.pr, q.phase, q.selfClearing]), [[13, 31, "revise", false]]);
+  // The same refusal on the next tick writes nothing: `at` stays the time of the change.
+  advance(30_000);
+  await tick(engine);
+  assert.equal(impl.readBinding(state, 13).refusal.at, b1.refusal.at);
+  // Another cause comes first: a pause, stall or turn hides the old reason.
+  assert.equal(impl.refusalOf({ ...b1, paused: { why: "x" } }), null);
+  assert.equal(impl.refusalOf({ ...b1, stall: { reason: "x" } }), null);
+  assert.equal(impl.refusalOf({ ...b1, turn: { run: "r" } }), null);
+  // The slot frees: the turn starts and the refusal is gone.
+  mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "needs-user", next: "maintainer", needs: "q" }));
+  advance(30_000);
+  const t3 = await tick(engine);
+  assert.ok(t3.started.some((s) => s.job.issue === 13));
+  assert.equal(impl.readBinding(state, 13).refusal, undefined);
+  assert.equal(implementerHoldOf(engine, pr(31, 13, H1)).why, "the implementer is in a revise turn");
+});
+
+test("refusal: an emptied inbox drops the refusal; a self-clearing refusal says it resumes by itself (#940)", (t) => {
+  const dir = tmp(t);
+  const state = filesState(dir);
+  impl.postEvent(state, 12, { key: "r1", kind: "revise", head: H1, source: "verifier", text: "fix" }, T0);
+  impl.setRefusal(state, 12, { kind: "revise", reasons: ["quota: claude 95%"], selfClearing: true }, T0);
+  assert.equal(impl.refusalText(impl.readBinding(state, 12)), "not sent: quota: claude 95%; resumes by itself");
+  impl.dropStale(state, 12, ["r1"], T0);
+  assert.equal(impl.readBinding(state, 12).refusal, undefined);
+  assert.equal(impl.refusalText(impl.readBinding(state, 12)), null);
+  // A changed reason is a new write; an unchanged one is not.
+  impl.postEvent(state, 12, { key: "r2", kind: "revise", head: H1, source: "verifier", text: "fix" }, T0);
+  impl.setRefusal(state, 12, { kind: "revise", reasons: ["a"], selfClearing: false }, T0);
+  impl.setRefusal(state, 12, { kind: "revise", reasons: ["a"], selfClearing: false }, T0 + 5000);
+  assert.equal(impl.readBinding(state, 12).refusal.at, new Date(T0).toISOString());
+  impl.setRefusal(state, 12, { kind: "revise", reasons: ["b"], selfClearing: false }, T0 + 6000);
+  assert.equal(impl.readBinding(state, 12).refusal.at, new Date(T0 + 6000).toISOString());
+  impl.clearRefusal(state, 12, T0);
+  assert.equal(impl.readBinding(state, 12).refusal, undefined);
 });

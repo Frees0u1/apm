@@ -671,6 +671,11 @@ test("merge queue: an implementer turn, a running verifier, a back-off and a ref
   impl.bindAgent(filesState(c.dir), 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", c.engine.now());
   impl.postEvent(filesState(c.dir), 12, { key: "sync-main:conflict:" + H + ":x", kind: "sync-main", head: H, source: "engine", pr: 30, text: "t" }, c.engine.now());
   assert.equal(judge(c.engine, snapOf([prOf({ mergeable: "CONFLICTING" })])).prs[0].why, "conflicting: sync-main sent");
+  // The sync-main waits in the inbox while admission refuses it: the entry says so and why.
+  impl.setRefusal(filesState(c.dir), 12, { kind: "sync-main", reasons: ["quota: claude 95%"], selfClearing: true }, c.engine.now());
+  assert.equal(judge(c.engine, snapOf([prOf({ mergeable: "CONFLICTING" })])).prs[0].why, "conflicting: sync-main waiting; not sent: quota: claude 95%; resumes by itself");
+  impl.clearRefusal(filesState(c.dir), 12, c.engine.now());
+  assert.equal(judge(c.engine, snapOf([prOf({ mergeable: "CONFLICTING" })])).prs[0].why, "conflicting: sync-main sent");
   // A hold only the maintainer clears keeps its own entry, and so does a stalled implementer.
   const blockedConflict = judge(c.engine, snapOf([prOf({ mergeable: "CONFLICTING", labels: [{ name: "Blocked" }, { name: "PendingReview" }] })])).prs[0];
   assert.deepEqual([blockedConflict.needsYou, blockedConflict.why], [true, "Blocked"]);
