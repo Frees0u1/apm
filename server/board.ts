@@ -1,11 +1,11 @@
-import { latestVerifierVerdict, type Snapshot } from "./notices";
-import { blockedLabel, breakdownOf, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts";
+import { latestVerifierVerdict, type Snapshot } from "./notices.ts";
+import { blockedLabel, breakdownOf, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
 import { MANUAL_LABEL_DEF } from "../shared/config-schema.mjs";
-import { BLOCKED_STATE, requestChangesPayload, requestChangesRefusal, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic";
-import { checkRepo, gh, ghJson, reposOf, whoami } from "./gh";
-import { repoWorkflow } from "./workflow";
-import { issueChips } from "../shared/chips";
-import { agentsOf, engineRecordsOf, repoAgents, repoSnapshot } from "./agents";
+import { BLOCKED_STATE, requestChangesPayload, requestChangesRefusal, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic.ts";
+import { cachedLogin, checkRepo, gh, ghJson, reposOf, whoami } from "./gh.ts";
+import { listWorkflow, repoWorkflow } from "./workflow.ts";
+import { issueChips } from "../shared/chips.ts";
+import { agentsOf, engineRecordsOf, repoAgents, repoSnapshot } from "./agents.ts";
 import { progressOf } from "../shared/progress.ts";
 
 type Label = { name: string };
@@ -43,7 +43,7 @@ const configErrors = (workflows: PromiseSettledResult<RepoWorkflow>[]) =>
 // (shared/contracts.ts boardColumns).
 export async function listIssues() {
   const repos = await reposOf();
-  const workflows = await Promise.allSettled(repos.map(repoWorkflow));
+  const workflows = await Promise.allSettled(repos.map(listWorkflow));
   const merged = mergeRepos(repos, await Promise.allSettled(repos.map(async (repo, i) => {
     const w = workflows[i];
     if (w.status === "rejected") throw w.reason;
@@ -162,11 +162,19 @@ type RawPr = {
   reviews: { author: { login: string } | null; state: string; commit?: { oid: string } | null }[];
 };
 
+// Plugin start: fill the login and config caches so the first list is already warm. Never waits, never throws.
+export function warmListReads(): void {
+  void Promise.allSettled([cachedLogin(), reposOf().then((repos) => Promise.allSettled(repos.map(listWorkflow)))]);
+}
+
 // Columns: to review / revise / working / pending merge, from the state and verdict labels, the draft flag and my
 // approval (logic.ts prColumn).
 export async function listPrs() {
-  const [repos, me] = await Promise.all([reposOf(), whoami()]);
-  const workflows = await Promise.allSettled(repos.map(repoWorkflow));
+  // The login and the configs are read together; both come from the caches when warm.
+  const reposRead = reposOf();
+  const meRead = cachedLogin();
+  const workflowsRead = reposRead.then((repos) => Promise.allSettled(repos.map(listWorkflow)));
+  const [repos, me, workflows] = await Promise.all([reposRead, meRead, workflowsRead]);
   const merged = mergeRepos(repos, await Promise.allSettled(repos.map(async (repo, i) => {
     const w = workflows[i];
     if (w.status === "rejected") throw w.reason;

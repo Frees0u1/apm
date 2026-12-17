@@ -1,0 +1,237 @@
+// The board lists answer from caches: the login, each repository's config and the run records. A fake `gh`
+// script stands in for GitHub: it logs every call, and files in its directory hold it, fail it or change what it says.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, mock, test } from "node:test";
+import { settingsSchema, GH_SIGNED_OUT, type Settings } from "../shared/contracts.ts";
+import { approvePr, listIssues, listPrs, requestChangesPr, selfApprovePr, warmListReads } from "../server/board.ts";
+import { useStore } from "../server/config.ts";
+import { cachedLogin } from "../server/gh.ts";
+import { clearWorkflowCache, listWorkflow, repoWorkflow } from "../server/workflow.ts";
+
+const SCRIPT = `#!/bin/sh
+D="$FAKE_GH_DIR"
+echo "$*" >> "$D/calls"
+n=$(wc -l < "$D/calls" | tr -d ' ')
+trap 'touch "$D/done.$n"' EXIT
+LOGIN=$(cat "$D/login")
+CONTENTS=$(cat "$D/contents")
+AUTHOR=$(cat "$D/prauthor")
+FAIL=""
+if [ -e "$D/fail" ]; then FAIL=$(cat "$D/fail"); fi
+while [ -e "$D/hold" ] || [ -e "$D/hold.$n" ]; do sleep 0.02; done
+if [ -n "$FAIL" ]; then echo "$FAIL" >&2; exit 1; fi
+case "$1 $2" in
+  "api user") echo "$LOGIN" ;;
+  "pr comment") ;;
+  "api -X") echo '{}' ;;
+  *) case "$2" in
+    repos/*/contents/*) echo "$CONTENTS" ;;
+    repos/*/pulls/*) echo "{\\"head\\":{\\"sha\\":\\"abc\\"},\\"user\\":{\\"login\\":\\"$AUTHOR\\"},\\"state\\":\\"open\\"}" ;;
+    *) echo "unexpected: $*" >&2; exit 1 ;;
+  esac ;;
+esac
+`;
+const CONFIG = (maintainer: string) => `maintainers:\n  - ${maintainer}\napproveCommand: /approve\n`;
+
+const dirs: string[] = [];
+let n = 0;
+
+// A fresh rig per test: its own gh path (so its own login cache key) and its own repository (so its own config cache).
+function rig(opts: { snapshot?: boolean } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-lists-"));
+  dirs.push(dir);
+  const ghPath = path.join(dir, "gh");
+  fs.writeFileSync(ghPath, SCRIPT, { mode: 0o755 });
+  const repo = `acme/lists${n++}`;
+  const put = (name: string, text: string) => fs.writeFileSync(path.join(dir, name), text);
+  put("calls", ""); put("login", "alice"); put("contents", CONFIG("boss")); put("prauthor", "alice");
+  process.env.FAKE_GH_DIR = dir;
+  const values: Settings = { ...settingsSchema.parse({}), repos: [repo], ghPath };
+  useStore({ read: async () => ({ status: "valid", values }) } as never);
+  if (opts.snapshot) {
+    process.env.XDG_STATE_HOME = path.join(dir, "state");
+    const state = path.join(dir, "state", "apm", repo.replace("/", "-"));
+    fs.mkdirSync(state, { recursive: true });
+    const at = new Date().toISOString();
+    fs.writeFileSync(path.join(state, "snapshot.json"), JSON.stringify({
+      v: 1, repo, at,
+      issues: [{ number: 5, title: "An issue", body: "", labels: [{ name: "Working" }], updated_at: at, items: [], complete: true }],
+      prs: [{
+        number: 7, title: "A PR", isDraft: false, headRefName: "agent/issue-5", headRefOid: "abc", baseRefName: "main", author: { login: "boss" },
+        labels: [{ name: "PendingReview" }], updated_at: at, comments: [], reviewItems: [], complete: true,
+      }],
+    }));
+  }
+  const calls = (match?: RegExp) => fs.readFileSync(path.join(dir, "calls"), "utf8").split("\n").filter((l) => l && (!match || match.test(l)));
+  const done = (k: number) => fs.existsSync(path.join(dir, `done.${k}`));
+  return { dir, repo, values, put, calls, done, hold: (name = "hold") => put(name, ""), release: (name = "hold") => fs.rmSync(path.join(dir, name), { force: true }) };
+}
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const until = async (what: string, ok: () => boolean, ms = 4000) => {
+  const end = Date.now() + ms;
+  while (!ok()) {
+    if (Date.now() > end) assert.fail(`timed out waiting for ${what}`);
+    await pause(10);
+  }
+};
+// The time mock moves Date only, so the polling above still runs on real timers.
+const clock = () => mock.timers.enable({ apis: ["Date"], now: Date.now() });
+const later = (ms: number) => mock.timers.tick(ms);
+const within = <T>(p: Promise<T>, ms = 2000) => Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error("did not return in time")), ms))]);
+
+afterEach(async () => {
+  mock.timers.reset();
+  delete process.env.XDG_STATE_HOME;
+  // A background gh may still be ending and writing its marker file.
+  await pause(150);
+  while (dirs.length) fs.rmSync(dirs.pop()!, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+});
+
+test("warm caches and a fresh, complete snapshot: both lists make no gh call, also when the caches are old and the refresh is held (AC-1)", async () => {
+  const t = rig({ snapshot: true });
+  clock();
+  assert.equal((await listPrs()).items.length, 1);
+  assert.equal((await listIssues()).items.length, 1);
+  const cold = t.calls().length;
+  assert.ok(cold >= 2, "the cold read asked for the login and the config");
+  // Fresh caches: nothing is asked at all.
+  await listPrs();
+  await listIssues();
+  await pause(100);
+  assert.equal(t.calls().length, cold);
+  // Past 60 s the lists still return at once; the refreshes start behind them and are held here.
+  later(61_000);
+  t.hold();
+  assert.equal((await within(listPrs())).items.length, 1);
+  assert.equal((await within(listIssues())).items.length, 1);
+  await until("the background refreshes", () => t.calls().length > cold);
+  t.release();
+});
+
+test("cold caches: the login read and the config reads start together (AC-2)", async () => {
+  const t = rig({ snapshot: true });
+  t.hold();
+  const list = listPrs();
+  await until("both reads to start", () => t.calls(/^api user/).length === 1 && t.calls(/contents/).length === 1);
+  t.release();
+  assert.equal((await list).items.length, 1);
+});
+
+test("concurrent callers share one login read; a changed ghPath does not return the earlier login; a failed read is tried again (AC-3)", async () => {
+  const t = rig();
+  t.hold();
+  const reads = [cachedLogin(), cachedLogin(), cachedLogin()];
+  await until("the read", () => t.calls(/^api user/).length >= 1);
+  t.release();
+  assert.deepEqual(await Promise.all(reads), ["alice", "alice", "alice"]);
+  assert.equal(t.calls(/^api user/).length, 1);
+  assert.equal(await cachedLogin(), "alice");
+  assert.equal(t.calls(/^api user/).length, 1, "kept");
+  // Another gh program: the key changed, so the answer is read again at once.
+  const other = path.join(t.dir, "gh2");
+  fs.copyFileSync(path.join(t.dir, "gh"), other);
+  fs.chmodSync(other, 0o755);
+  t.put("login", "dave");
+  t.values.ghPath = other;
+  assert.equal(await cachedLogin(), "dave");
+  // A failure is not kept.
+  t.put("login", "erin");
+  t.put("fail", "boom");
+  t.values.ghPath = path.join(t.dir, "gh");
+  await assert.rejects(cachedLogin(), /boom/);
+  fs.rmSync(path.join(t.dir, "fail"));
+  assert.equal(await cachedLogin(), "erin");
+});
+
+test("a background refresh that fails as signed out drops the login; another failure keeps it and tries again (AC-4)", async () => {
+  const t = rig();
+  clock();
+  assert.equal(await cachedLogin(), "alice");
+  later(61_000);
+  t.put("fail", "boom");
+  assert.equal(await cachedLogin(), "alice", "the old login at once");
+  await until("the refresh", () => t.done(2));
+  await pause(50);
+  assert.equal(await cachedLogin(), "alice", "kept after another failure");
+  await until("the retry", () => t.done(3));
+  t.put("fail", "To get started with GitHub CLI, please run:  gh auth login");
+  await pause(50);
+  assert.equal(await cachedLogin(), "alice");
+  await until("the signed-out refresh", () => t.done(4));
+  await pause(50);
+  await assert.rejects(cachedLogin(), (e: Error) => e.message === GH_SIGNED_OUT);
+});
+
+test("Approve, Request changes and self-approve read the login fresh while the cache is warm (AC-5)", async () => {
+  const t = rig();
+  assert.equal(await cachedLogin(), "alice");
+  const logins = () => t.calls(/^api user/).length;
+  t.put("login", "carol");
+  let before = logins();
+  await approvePr(t.repo, 3, "abc");
+  assert.equal(logins(), before + 1);
+  before = logins();
+  await requestChangesPr(t.repo, 3, "abc", "please fix this");
+  assert.equal(logins(), before + 1);
+  t.put("prauthor", "carol");
+  before = logins();
+  await selfApprovePr(t.repo, 3, "abc");
+  assert.equal(logins(), before + 1);
+  assert.equal(await cachedLogin(), "alice", "the lists still use the kept one");
+});
+
+test("the list config read returns the last value, refreshes after 60 s, keeps it on a failed refresh and ignores a read from before a clear (AC-6)", async () => {
+  const t = rig();
+  clock();
+  const maintainers = async () => (await listWorkflow(t.repo)).workflow.maintainers;
+  assert.deepEqual(await maintainers(), ["boss"], "the first read waits");
+  t.put("contents", CONFIG("cleo"));
+  assert.deepEqual(await maintainers(), ["boss"], "inside 60 s the cache answers");
+  later(61_000);
+  t.hold();
+  assert.deepEqual(await within(maintainers()), ["boss"], "expired: the last value at once");
+  t.release();
+  await until("the refresh", () => t.done(2));
+  await pause(50);
+  assert.deepEqual(await maintainers(), ["cleo"], "then the new one");
+  // A failed refresh keeps the last value.
+  later(61_000);
+  t.put("fail", "boom");
+  assert.deepEqual(await maintainers(), ["cleo"]);
+  await until("the failed refresh", () => t.done(3));
+  await pause(50);
+  fs.rmSync(path.join(t.dir, "fail"));
+  assert.deepEqual(await maintainers(), ["cleo"], "the failure left no entry, so the next call reads again");
+  await until("the retry", () => t.done(4));
+  await pause(50);
+  // A read from before a clear does not replace a newer value, even if it ends last.
+  later(61_000);
+  t.put("contents", CONFIG("old"));
+  const start = t.calls().length;
+  t.hold(`hold.${start + 1}`);
+  void listWorkflow(t.repo);
+  await until("the old read", () => t.calls().length === start + 1);
+  clearWorkflowCache();
+  t.put("contents", CONFIG("new"));
+  assert.deepEqual((await repoWorkflow(t.repo)).workflow.maintainers, ["new"], "repoWorkflow reads after a clear");
+  t.release(`hold.${start + 1}`);
+  await until("the old read to end", () => t.done(start + 1));
+  await pause(50);
+  assert.deepEqual(await maintainers(), ["new"]);
+});
+
+test("plugin start begins the reads without waiting, and a failed read does not throw (AC-8)", async () => {
+  const t = rig();
+  t.hold();
+  warmListReads();
+  await until("both reads", () => t.calls(/^api user/).length === 1 && t.calls(/contents/).length === 1);
+  t.release();
+  t.put("fail", "boom");
+  t.values.ghPath = path.join(t.dir, "missing-gh");
+  t.values.repos = [];
+  warmListReads(); // no repository and no gh: nothing is thrown, nothing is left unhandled
+  await pause(200);
+});

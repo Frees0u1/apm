@@ -76,7 +76,32 @@ function runRecords(dir: string): unknown[] {
       ignore("a day folder that vanished holds no runs", e);
     }
   }
-  return [...files].map((f) => json(f));
+  // A record is parsed again only when its file changed (modification time, size). The entries of one state directory
+  // keep only the files of this read, so a removed record goes. The records are shared: callers must not change them.
+  const kept = parsedRecords.get(root) ?? new Map<string, ParsedRecord>();
+  parsedRecords.set(root, kept);
+  for (const f of kept.keys()) if (!files.has(f)) kept.delete(f);
+  return [...files].map((f) => recordOf(kept, f));
+}
+
+type ParsedRecord = { mtimeMs: number; size: number; value: unknown };
+const parsedRecords = new Map<string, Map<string, ParsedRecord>>();
+function recordOf(kept: Map<string, ParsedRecord>, file: string): unknown {
+  // The status is read before the content: a change in between shows as a new parse on the next read.
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(file);
+  } catch {
+    kept.delete(file);
+    return null;
+  }
+  const hit = kept.get(file);
+  if (hit && hit.mtimeMs === stat.mtimeMs && hit.size === stat.size) return hit.value;
+  const value = json(file);
+  // A file that could not be read or parsed (a half-written record) is not kept: the next read tries it again.
+  if (value === null) kept.delete(file);
+  else kept.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, value });
+  return value;
 }
 
 // The engine's v3 records for this repository on this host, for the cards' progress line: the implementer bindings
