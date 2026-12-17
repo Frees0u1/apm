@@ -948,6 +948,32 @@ test("merge gate (#587): Manual work outside the branch scheme needs no verdict;
   assert.equal(gate(mixed, [...manualIssue, { number: 519, labels: [] }]).code, "no-verdict");
 });
 
+test("merge gate (#587): a waived verdict is not carried over a sync; removing Manual requires a verdict again", () => {
+  const NOW = Date.parse("2026-12-06T10:05:00Z");
+  const sync = (verdict) => ({ approval: { by: "alice", sha: H }, syncedHead: H, verdict });
+  const gate = (verdict) => mergeGate(outsidePr(), { config, snap: snapOf([outsidePr()], issues518), items: [], now: NOW, sync: sync(verdict) });
+  assert.equal(gate("approved without a verdict").code, "no-verdict");
+  assert.equal(gate("pass").verdict, "pass");
+});
+
+test("apm-flow merge (#587): a PR closing a Manual and an unreadable issue does not merge on the partial view", async (t) => {
+  const gh = fakeGh();
+  const { engine } = engineFor(t, gh);
+  const read = {
+    json: (...args) => {
+      if (args[0] === "pr") return { number: 523, state: "OPEN", isDraft: false, headRefName: "fix/relay-say", headRefOid: H, baseRefName: "main", isCrossRepository: false, author: { login: "bot" }, labels: [], commits: [{ committedDate: "2026-12-06T09:00:00Z" }], statusCheckRollup: green, closingIssuesReferences: [{ number: 518 }, { number: 519 }] };
+      if (String(args[1]).endsWith("/519")) throw new Error("HTTP 502");
+      return { state: "open", labels: [{ name: "Manual" }], behind_by: 0 };
+    },
+    prItems: () => [approve()],
+    issueItems: () => [],
+    defaultBranch: () => "main",
+  };
+  const out = await mergeNow(engine, 523, { gh, read });
+  assert.deepEqual([out.state, /cannot read issue #519/.test(out.why)], ["not-ready", true]);
+  assert.deepEqual(gh.calls.filter((c) => c.startsWith("pr merge")), []);
+});
+
 test("apm-flow merge (#587): an approved PR that closes a Manual issue merges without a verdict", async (t) => {
   const gh = fakeGh();
   const { engine } = engineFor(t, gh);

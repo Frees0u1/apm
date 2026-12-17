@@ -12,7 +12,7 @@ import { CHECKS_GRACE_MS, ciState } from "./snapshot.mjs";
 import { openDecisions } from "./decisions.mjs";
 import { engineState } from "./state/index.mjs";
 import { verifierRefusalText } from "./store.mjs";
-import { approvalOf, implementerHoldOf, issueNumberOf, MERGE_ATTEMPTS, mergeGate, readMerge, readMerges, runningVerifier, syncOf } from "./merge.mjs";
+import { approvalOf, implementerHoldOf, issueNumberOf, MERGE_ATTEMPTS, mergeGate, readMerge, readMerges, runningVerifier, syncOf, WAIVED_VERDICT } from "./merge.mjs";
 
 const names = (x) => (x?.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 const short = (sha) => String(sha ?? "").slice(0, 12);
@@ -216,7 +216,7 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
       stage = gate.wait ? "waiting" : "held";
     } else {
       const hold = implementerHoldOf(engine, pr);
-      const verifier = !gate.verdict || gate.verdict === "approved without a verdict" ? runningVerifier(engine, pr) : null;
+      const verifier = !gate.verdict || gate.verdict === WAIVED_VERDICT ? runningVerifier(engine, pr) : null;
       // What the implementer or a running verifier still owes comes first: such a PR cannot merge when a pause or hold lifts.
       if (hold) [stage, code, why] = ["waiting", hold.code, hold.why];
       else if (verifier) [stage, code, why] = ["waiting", "verifier-running", `the verifier is still checking head ${short(pr.headRefOid)}`];

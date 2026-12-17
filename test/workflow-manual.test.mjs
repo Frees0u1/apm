@@ -116,6 +116,17 @@ test("pendingReviewJobs (#587): no verifier for a Manual PR outside the branch s
   assert.deepEqual(pendingReviewJobs({ config }, snap, []), []);
 });
 
+test("pendingReviewJobs (#587): a synced head with a waived verdict gets a verifier once Manual is gone", () => {
+  const SHA = "b".repeat(40);
+  const snap = {
+    issues: [{ number: 2, labels: [] }],
+    prs: [{ number: 31, isDraft: false, headRefName: "fix/b", headRefOid: SHA, labels: [{ name: "PendingReview" }], closes: [2], comments: [], complete: true }],
+  };
+  const merges = (verdict) => ({ 31: { approval: { by: "a", sha: SHA }, syncedHead: SHA, verdict } });
+  assert.deepEqual(pendingReviewJobs({ config, merges: merges("approved without a verdict") }, snap, []).map((j) => j.pr), [31]);
+  assert.deepEqual(pendingReviewJobs({ config, merges: merges("pass") }, snap, []), []);
+});
+
 test("pendingReviewJobs: skips PRs carrying Manual or linked to a Manual issue", () => {
   const SHA = "b".repeat(40);
   const snap = {
