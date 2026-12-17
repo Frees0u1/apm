@@ -301,6 +301,12 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     runs: shownRuns.map((r) => slimRun(r, { config, dir, now: () => now })),
     // The window's size, how many of its runs `runs` leaves out and the cursor to read them from: the last run of the
     // newest 50 (`engine runs --rows --before <runsCursor>`).
+    // Raw times (epoch ms) of the runs admitted and the PRs merged in the last 24 h: the board's sidebar counts "today"
+    // in the client's own time zone, so the engine keeps no time-zone logic.
+    day: {
+      runs: windowRuns.map((r) => Date.parse(r.times?.admitted)).filter(Number.isFinite),
+      merged: state.events.since(now - RECENT_MS, ["merged"]).map((e) => Date.parse(e.at)).filter(Number.isFinite),
+    },
     runsTotal: windowRuns.length,
     runsMore: windowRuns.length - shownRuns.length,
     runsCursor: others.length > PANEL_RUNS ? others[PANEL_RUNS - 1].run : null,

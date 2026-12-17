@@ -1,14 +1,25 @@
 import type { PluginClientContext, PluginSidebarItemProps } from "@getpaseo/plugin/client";
+import { useSettings } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
-import { ISSUE_CARD_KIND, issueCardSchema, newRequestId, submitRequest } from "./shared/contracts";
+import { SidebarRows } from "./client/Sidebar";
+import { apmSettings, ISSUE_CARD_KIND, issueCardSchema, newRequestId, submitRequest } from "./shared/contracts";
 import { apmSidebarIcon } from "./client/brand";
 import { IssueCardItem } from "./client/Requests";
 import { ApmScreen } from "./client/Screen";
 
 const ID = "apm";
 
+// Lite (the default) is the icon row alone and reads nothing. Rich adds the summary rows; keyed by the repositories so a
+// change to them resubscribes.
 function Item({ theme, currentScreen, openScreen }: PluginSidebarItemProps) {
-  return <SidebarRow icon={apmSidebarIcon(theme.colors.surface0)} active={currentScreen?.screenId === ID} onPress={() => openScreen({ screenId: ID })} />;
+  const settings = useSettings(apmSettings);
+  const rich = settings.status === "ready" && settings.values.sidebar === "rich";
+  return (
+    <>
+      <SidebarRow id="apm" icon={apmSidebarIcon(theme.colors.surface0)} active={currentScreen?.screenId === ID} onPress={() => openScreen({ screenId: ID })} />
+      {rich ? <SidebarRows key={settings.values.repos.join()} theme={theme} openScreen={openScreen} /> : null}
+    </>
+  );
 }
 
 // Screen params carry strings only; a nonce makes a repeated open act again.

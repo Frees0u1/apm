@@ -10,7 +10,7 @@ import {
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  acceptDesign, apmSettings, approvePr, requestChangesPr, boardChanges, boardSettingsDirty, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_STATES, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, importLegacy, issuePrimaryAction, issueStage, keyOf, legacyConfig, linkedPrForIssue, listRepos, LIVE_RUN_STATES, closingWorkFor, pausedWorkFor, workControls, moveIssue, prSummary, repoName,
+  acceptDesign, apmSettings, approvePr, requestChangesPr, boardChanges, boardSettingsDirty, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_STATES, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, issuePrimaryAction, issueStage, keyOf, linkedPrForIssue, listRepos, LIVE_RUN_STATES, closingWorkFor, pausedWorkFor, workControls, moveIssue, prSummary, repoName,
   repoFormats, repoWorkflows, requestProviders, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, workPause, workResume, webhookDirty, webhookNewSecret, webhookScopes, webhookSetupCommand, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type Settings, type StatsWindow,
 } from "../shared/contracts";
 import { APPLIED_TTL_MS, applied, prActKey, type IssueList, type PrAct, type PrList } from "./applied";
@@ -22,6 +22,7 @@ import { moveDirection, recordTravel, reduced, springTo, useAnimatedValue, useCa
 import { Banner, Btn, Chip, GhBanner, IconButton, InlineError, MONO, MoreLink, msg, open, PickRow, Segmented, SettingGroup, SettingInput, SettingRow, Sheet, signedOut, Switch, Tabs, TABULAR, UiContext, useUi, type Ui, Press, Card, Skeleton, Empty, Slot } from "./kit";
 import { DropGlow, Meta, StateMark } from "./Marks";
 import { ApmSettingsTab } from "./ApmSettings";
+import { useLegacyImport } from "./useLegacyImport";
 import { ApmView, EngineChip, useCollapsed } from "./Apm";
 import { NeedsYou } from "./NeedsYou";
 import { BreakdownLine, useIssueWaiting, usePrWaiting, WaitingChip } from "./WaitingChip";
@@ -77,23 +78,6 @@ function usePrs(enabled: boolean, ms: number) {
     if (raw) applied.settlePrs(raw);
   }, [qc, q.dataUpdatedAt]);
   return q;
-}
-
-// One-time import of the pre-0.2.0 settings file. Runs once per host; legacyImported stops it for good.
-function useLegacyImport(state: ReturnType<typeof useSettings<typeof settingsSchema>>) {
-  const read = useRpc(legacyConfig);
-  const toast = useToast();
-  const started = useRef(false);
-  useEffect(() => {
-    if (state.status !== "ready" || state.values.legacyImported || started.current) return;
-    started.current = true;
-    void (async () => {
-      const r = await read({});
-      // An unreadable file is reported once and not tried again; the user sets the repositories by hand.
-      if (r.error) toast.error(`${r.error}. Choose your repositories in Board settings.`);
-      if (await state.save(importLegacy(state.values, r.found), state.revision) && r.found?.repos.length) toast.show(`Imported settings from ${r.path}`);
-    })().catch((e) => toast.error(`Couldn't import the old settings: ${msg(e)}`));
-  }, [state.status]); // eslint-disable-line react-hooks/exhaustive-deps -- once the settings are ready
 }
 
 // The issue a New request just filed: its card is outlined for 2 s (docs/design.md 6.4 step 7).
@@ -1410,13 +1394,14 @@ function BoardSettings({ data, onRetry, pad }: { data: ConfigData; onRetry(): vo
   const [requests, setRequests] = useState(data.settings.requests);
   const [webhook, setWebhook] = useState(data.settings.webhook);
   const [checkouts, setCheckouts] = useState(data.settings.statsCheckouts);
+  const [sidebar, setSidebar] = useState(data.settings.sidebar);
   // Bumped by Discard: the text fields are uncontrolled, so a new key shows the saved values again.
   const [gen, setGen] = useState(0);
   const [checkoutErrors, setCheckoutErrors] = useState<Record<string, string>>({});
   const checkPaths = useRpc(checkCheckouts);
   const [errors, setErrors] = useState<Partial<Record<Field | "other", string>>>({});
   const [webhookErrors, setWebhookErrors] = useState<WebhookErrors>({});
-  const draft = { repos, ghUser, ghPath, requests, webhook, statsCheckouts: checkouts };
+  const draft = { repos, ghUser, ghPath, requests, webhook, statsCheckouts: checkouts, sidebar };
   const dirty = boardSettingsDirty(data.settings, draft);
   const mut = useMutation({
     // Checkout paths for agent statistics are checked first, like repositories (docs/design.md 8.6).
@@ -1435,6 +1420,7 @@ function BoardSettings({ data, onRetry, pad }: { data: ConfigData; onRetry(): vo
       setRequests(saved.requests);
       setWebhook(saved.webhook);
       setCheckouts(saved.statsCheckouts);
+      setSidebar(saved.sidebar);
       setGen((g) => g + 1);
       // A new repository must not show the old one's cards while it loads: reset boards to their loading state.
       if (saved.repos.join() !== data.settings.repos.join()) {
@@ -1447,7 +1433,7 @@ function BoardSettings({ data, onRetry, pad }: { data: ConfigData; onRetry(): vo
   });
   const saved = mut.isSuccess && !dirty;
   const submit = () => {
-    const parsed = settingsSchema.safeParse({ ...data.settings, repos, ghUser, ghPath, requests, webhook, statsCheckouts: cleanCheckouts(checkouts, repos) });
+    const parsed = settingsSchema.safeParse({ ...data.settings, repos, ghUser, ghPath, requests, webhook, sidebar, statsCheckouts: cleanCheckouts(checkouts, repos) });
     if (!parsed.success) {
       const next: typeof errors = {};
       const nextWebhook: WebhookErrors = {};
@@ -1475,6 +1461,7 @@ function BoardSettings({ data, onRetry, pad }: { data: ConfigData; onRetry(): vo
     setRequests(data.settings.requests);
     setWebhook(data.settings.webhook);
     setCheckouts(data.settings.statsCheckouts);
+    setSidebar(data.settings.sidebar);
     setCheckoutErrors({});
     setErrors({});
     setWebhookErrors({});
@@ -1503,6 +1490,11 @@ function BoardSettings({ data, onRetry, pad }: { data: ConfigData; onRetry(): vo
             </SettingRow>
             <SettingRow label="gh path" error={errors.ghPath}>
               <SettingInput label="gh path" value={ghPath} resetKey={gen} placeholder="gh" invalid={!!errors.ghPath} onChangeText={setGhPath} />
+            </SettingRow>
+          </SettingGroup>
+          <SettingGroup title="Sidebar">
+            <SettingRow label="Rich sidebar" inline>
+              <Switch label="Rich sidebar" value={sidebar === "rich"} onValueChange={(v) => setSidebar(v ? "rich" : "lite")} />
             </SettingRow>
           </SettingGroup>
           <RequestSettings value={requests} onChange={setRequests} />

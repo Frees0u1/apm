@@ -54,6 +54,22 @@ Press the engine chip or the toolbar's **APM** segment to open the APM panel ([d
 
 **Installing and updating on Paseo.** GitHub installations require Node.js 22.6+ and `npm` on the Paseo daemon's `PATH`. After a merge, follow the **Hot-Update** or **Formal Release Deployment** checklist in [.github/apm/post-merge.md](../.github/apm/post-merge.md): run `paseo plugin update apm --yes` (or pass `--ref v<version>` for a formal release) and `paseo plugin reload apm`, update user-scope skills for every configured provider, reinstall hooks for hook-capable providers (such as `claude`), and verify with `apm-flow doctor` and `apm-flow engine status`.
 
+### Sidebar
+
+The board adds one entry to the Paseo sidebar. Settings → Board → **Sidebar** sets its mode:
+
+- **Lite (default):** One icon row that opens the board. It reads no data.
+- **Rich:** The icon row plus five rows. Each row shows one value, totalled over every repository in the Board settings, and opens the board:
+  - **Engine:** `on` when every repository's engine runs. `n/m on` when some engines are stopped. `n errors` when a panel read or an engine fails.
+  - **Decisions:** Open decision cards.
+  - **To approve:** PRs that wait only for your approval.
+  - **Runs today:** Live runs `/` runs started today.
+  - **Merged today:** PRs merged today.
+
+"Today" starts at midnight on the device that shows the sidebar. The engine sends the raw times of the last 24 h (`day` in `apm-flow engine panel`), and the client counts from its own midnight.
+
+Cost: the entry stays mounted, so rich mode reads `engine panel` for every board repository every 10 s, also while the board is closed. The read is the one the open board shares (cached for 3 s). It makes no GitHub request. Lite never reads.
+
 ### Live updates and notifications (webhook)
 
 The board polls GitHub every minute by default. Turn on **Live updates** in Settings → Board to listen on this host (default `127.0.0.1:8787`, path `/apm/webhook`) for signed GitHub deliveries (`X-Hub-Signature-256`; unsigned deliveries return `401`).

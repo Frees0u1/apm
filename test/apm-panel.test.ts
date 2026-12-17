@@ -2,7 +2,8 @@
 // the bundled apm-flow (server/apm.ts, with fakes), and the pure view steps the client draws from (shared/panel.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createApm, inboxCount, partOf, type ApmDeps } from "../server/apm.ts";
+import { createApm, inboxCount, partOf, sidebarOf, type ApmDeps } from "../server/apm.ts";
+import { localDayStart, sidebarRows } from "../client/sidebarRows.ts";
 import { configExplain, profileDiff, queuedJobsFor, startWork, workClose, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, capacityOverride, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeWhat, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
@@ -21,7 +22,7 @@ const panel = (over: Partial<Panel> = {}): Panel => ({
   at: iso(0), health: { host: "mira", lastTick: iso(12_000), durationMs: 900, error: null, intervalSeconds: 30 }, stale: false,
   overseer: { id: "o1", host: "mira", since: iso(3600_000), seen: iso(60_000), agentId: "agent-o", online: true },
   preflight: { at: iso(0), failed: [] }, profile: { name: "codebuddy-only", overrides: 2 }, runtime: [], runtimeError: null,
-  decisions: [], permissions: [], noVerdict: [], toApprove: [], mergeQueue: null, runs: [run()], runsTotal: 1, runsMore: 0, runsCursor: null, attention: 0,
+  decisions: [], permissions: [], noVerdict: [], toApprove: [], mergeQueue: null, runs: [run()], runsTotal: 1, runsMore: 0, runsCursor: null, day: { runs: [], merged: [] }, attention: 0,
   capacity: [{ role: "implementer", active: 1, max: 3 }], providers: [{ name: "codebuddy", allowed: true, running: [], pause: null, quota: null }], queue: 0, queued: [], signals: 0, promotions: [], relays: [], narrative: null, watch: { at: null, digest: null, facts: [] }, models: [], ...over,
 });
 
@@ -696,4 +697,59 @@ test("native question asks parse in askSchema (and pre-upgrade asks stay compati
     ["engine", "permission", "r1", "q-690", "answer", "--answers", JSON.stringify({ "Which rollout path?": "Migrate" }), "--by", "alice"],
     ["engine", "permission", "r2", "q-old", "once", "--by", "alice"],
   ]);
+});
+
+/* ---------- The rich sidebar ---------- */
+
+const DAY = NOW - 6 * 3600_000;
+const hostOf = (running: boolean, error: string | null = null) => ({ checkout: "/src/widgets", running, lastTick: NOW, error });
+const decision = (id: string) => ({ id, kind: "stalled", question: "Retry?", facts: null, options: [{ id: "retry", label: "Retry", effect: "runs again" }, { id: "hold", label: "Hold", effect: "holds" }], ref: { pr: 137 }, run: null, at: iso(0), maintainerOnly: false, recommendation: null });
+
+test("sidebarOf: totals the repositories and counts today from dayStart", () => {
+  const a = panel({ decisions: [decision("d-1"), decision("d-2")], toApprove: [{ pr: 1, title: null, head: null }], runs: [run(), run({ run: "r2", state: "done" })], day: { runs: [DAY - 1, DAY, NOW - 1000], merged: [DAY - 5, NOW - 2000] } });
+  const b = panel({ decisions: [decision("d-3")], toApprove: [{ pr: 2, title: null, head: null }, { pr: 3, title: null, head: null }], runs: [run({ run: "r3" })], day: { runs: [NOW - 5], merged: [] } });
+  const s = sidebarOf([
+    { repo: "acme/widgets", read: { checkout: "/x", panel: a, error: null }, host: hostOf(true) },
+    { repo: "acme/gadgets", read: { checkout: "/y", panel: b, error: null }, host: hostOf(false) },
+  ], DAY);
+  assert.deepEqual(s, { repos: 2, engine: { running: 1, stopped: 1, error: 0 }, decisions: 3, toApprove: 3, running: 2, todayRuns: 3, todayMerged: 1, errors: [] });
+});
+
+test("sidebarOf: a repository whose panel read failed is an engine error and the others still count", () => {
+  const ok = panel({ decisions: [decision("d-1")], day: { runs: [NOW], merged: [NOW] } });
+  const s = sidebarOf([
+    { repo: "acme/widgets", read: { checkout: "/x", panel: ok, error: null }, host: hostOf(true) },
+    { repo: "acme/broken", read: { checkout: "/y", panel: null, error: "engine panel failed" }, host: hostOf(true) },
+  ], DAY);
+  assert.deepEqual([s.engine, s.decisions, s.todayRuns, s.todayMerged, s.errors], [{ running: 1, stopped: 0, error: 1 }, 1, 1, 1, [{ repo: "acme/broken", message: "engine panel failed" }]]);
+});
+
+test("sidebarRows: terse rows from the summary; the local day starts at midnight", () => {
+  const s = { repos: 2, engine: { running: 1, stopped: 1, error: 0 }, decisions: 3, toApprove: 0, running: 2, todayRuns: 5, todayMerged: 1, errors: [] };
+  assert.deepEqual(sidebarRows(s).map((r) => [r.label, r.value]), [["Engine", "1/2 on"], ["Decisions", "3"], ["To approve", "0"], ["Runs today", "2 / 5"], ["Merged today", "1"]]);
+  assert.equal(sidebarRows({ ...s, engine: { running: 1, stopped: 0, error: 1 } })[0].value, "1 error");
+  const d = new Date(localDayStart(NOW));
+  assert.deepEqual([d.getHours(), d.getMinutes(), d.getSeconds()], [0, 0, 0]);
+  assert.ok(localDayStart(NOW) <= NOW && NOW - localDayStart(NOW) <= 25 * 3600_000);
+});
+
+test("watchSidebar: shares the panel read with the board, pushes only a changed summary, and runs nothing but engine panel", async () => {
+  const f = fakes();
+  const apm = createApm(f.deps);
+  const pushed: unknown[] = [];
+  const statusPushed: unknown[] = [];
+  const ctl = new AbortController();
+  await apm.watch("acme/widgets", "status", (e) => void statusPushed.push(e), ctl.signal);
+  await apm.watchSidebar(["acme/widgets"], DAY, (e) => void pushed.push(e), ctl.signal);
+  assert.equal(f.calls.length, 1, "one engine panel read serves both");
+  assert.deepEqual(f.calls[0].args, ["engine", "panel", "--json"]);
+  assert.equal(pushed.length, 1);
+  f.timers[f.timers.length - 1]();
+  await new Promise((res) => setTimeout(res, 10));
+  assert.equal(pushed.length, 1, "an unchanged summary is not pushed again");
+  f.outputs["engine panel --json"] = panel({ decisions: [decision("d-9")] });
+  await apm.retry("acme/widgets", "r1");
+  await new Promise((res) => setTimeout(res, 10));
+  assert.equal((pushed.at(-1) as { decisions: number }).decisions, 1, "a write to the repository pushes at once");
+  ctl.abort();
 });

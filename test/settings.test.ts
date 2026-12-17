@@ -15,8 +15,16 @@ test("boardSettingsDirty: true when any field differs", () => {
     { repos: ["a/b", "c/d"] }, { ghUser: "you" }, { ghPath: "/usr/bin/gh" },
     { requests: { provider: "claude", model: "" } }, { requests: { provider: "", model: "m" } },
     { statsCheckouts: { "a/b": "/y" } }, { webhook: { ...saved.webhook, enabled: true } }, { webhook: { ...saved.webhook, notify: true } },
+    { sidebar: "rich" },
   ];
   for (const p of patches) assert.equal(boardSettingsDirty(saved, draft(p)), true, JSON.stringify(p));
+});
+
+test("settings: sidebar defaults to lite, also for stored settings without the key (#868)", () => {
+  assert.equal(settingsSchema.parse({}).sidebar, "lite");
+  assert.equal(settingsSchema.parse({ repos: ["a/b"], ghUser: "me" }).sidebar, "lite");
+  assert.equal(settingsSchema.parse({ sidebar: "rich" }).sidebar, "rich");
+  assert.equal(settingsSchema.safeParse({ sidebar: "huge" }).success, false);
 });
 
 test("boardSettingsDirty: checkout paths compare as Save stores them", () => {
