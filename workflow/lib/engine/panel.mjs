@@ -114,7 +114,7 @@ function providers(config, dir, runs, pauses, now) {
       allowed: allowed.includes(name),
       running: live.filter((r) => parseTarget(r.provider || "").provider === name).map((r) => ({ run: r.run, role: r.role, ref: r.ref })),
       pause,
-      quota: u ? { error: u.error ? String(u.error) : null, windows: u.windows.map((w) => ({ name: w.label ?? w.id, usedPercent: w.usedPct, resetsAt: w.resetsAt ?? null })) } : null,
+      quota: u ? { error: u.error ? String(u.error) : null, windows: u.windows.map((w) => ({ id: w.id ?? null, name: w.label ?? w.id, usedPercent: w.usedPct, resetsAt: w.resetsAt ?? null })) } : null,
       status,
     };
   });
