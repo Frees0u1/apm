@@ -9,6 +9,7 @@
 // test/apm-panel.test.ts drives it with fakes.
 import { LIVE_RUN_STATES } from "../shared/cards.ts";
 import { ignore } from "../shared/ignore.mjs";
+import type { SidebarSummary } from "../shared/contracts.ts";
 import { changeErrors, configViewSchema, inboxItems, panelSchema, panelSupervisorMode, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
 
 export type ApmDeps = {
@@ -87,6 +88,29 @@ export function partOf(repo: string, part: Part, r: Read, host: HostState | null
   return status;
 }
 
+// The rich sidebar's summary: the repositories' reads totalled. "Today" counts the 24 h panel's times at or after dayStart.
+// A repository whose panel could not be read counts as an engine error and adds nothing else; the others still count.
+export function sidebarOf(items: { repo: string; read: Read; host: HostState | null }[], dayStart: number): SidebarSummary {
+  const out: SidebarSummary = { repos: items.length, engine: { running: 0, stopped: 0, error: 0 }, decisions: 0, toApprove: 0, running: 0, todayRuns: 0, todayMerged: 0, errors: [] };
+  for (const { repo, read: r, host } of items) {
+    const p = r.panel;
+    // On unless the panel shows an all-provider pause (the board's "off"); host.running is only true during a tick.
+    const message = r.error ?? host?.error ?? (p?.stale ? "no tick for three intervals" : null);
+    if (message) {
+      out.engine.error++;
+      out.errors.push({ repo, message });
+    } else if (p && !p.runtime.some((e) => e.kind === "pause" && !e.provider && !e.expired)) out.engine.running++;
+    else out.engine.stopped++;
+    if (!p) continue;
+    out.decisions += p.decisions.length;
+    out.toApprove += p.toApprove.length;
+    out.running += p.runs.filter((x) => (LIVE_RUN_STATES as readonly string[]).includes(x.state)).length;
+    out.todayRuns += p.day.runs.filter((t) => t >= dayStart).length;
+    out.todayMerged += p.day.merged.filter((t) => t >= dayStart).length;
+  }
+  return out;
+}
+
 export function createApm(deps: ApmDeps) {
   const reads = new Map<string, { at: number; value: Promise<Read>; done: boolean }>();
   const listeners = new Map<string, Set<() => void>>();
@@ -152,6 +176,39 @@ export function createApm(deps: ApmDeps) {
     loop();
   }
 
+  // The rich sidebar's subscription: the summary of the given repositories, now, every PUSH_MS and right after a write to
+  // any of them. It reads through the shared panel cache and pushes only a changed summary.
+  async function watchSidebar(repos: string[], dayStart: number, push: (event: unknown) => Promise<void> | void, signal: AbortSignal) {
+    let timer: unknown = null;
+    let last = "";
+    const send = async (fresh = false) => {
+      if (signal.aborted) return;
+      const items = await Promise.all(repos.map(async (repo) => ({ repo, read: await read(repo, fresh), host: deps.host(repo) })));
+      const event = sidebarOf(items, dayStart);
+      const key = JSON.stringify(event);
+      if (key === last || signal.aborted) return;
+      last = key;
+      await Promise.resolve(push(event)).catch(() => {});
+    };
+    const loop = () => {
+      timer = deps.setTimer(() => void send().finally(() => { if (!signal.aborted) loop(); }), PUSH_MS);
+    };
+    // changed(repo) already dropped that repository's cached read, so only it is read again.
+    const onChange = () => void send();
+    const sets = repos.map((repo) => {
+      const set = listeners.get(repo) ?? new Set();
+      listeners.set(repo, set);
+      set.add(onChange);
+      return set;
+    });
+    signal.addEventListener("abort", () => {
+      for (const set of sets) set.delete(onChange);
+      if (timer) deps.clearTimer(timer);
+    });
+    await send();
+    loop();
+  }
+
   // A write: the repository is selected, the checkout exists, and the CLI runs with the maintainer's login.
   async function writeIn(repo: string, checkout: string, args: string[]): Promise<{ ok: true; message: string }> {
     const by = await deps.login();
@@ -182,6 +239,7 @@ export function createApm(deps: ApmDeps) {
 
   return {
     watch,
+    watchSidebar,
     read,
     async config(repo: string): Promise<ConfigView> {
       const { checkout, json: sources } = await readOnly(repo, ["config", "--sources", "--json"]);

@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-81 views, 259 sites.
+81 views, 260 sites.
 
 ## Board
 
@@ -713,6 +713,7 @@ Component `BoardSettings` in `client/Screen.tsx`.
 |---|---|
 | Board settings › Account | control |
 | Board settings › gh path | control |
+| Board settings › Rich sidebar | control |
 | Board settings › Discard | control |
 | Board settings › Save | control |
 

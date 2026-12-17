@@ -9,7 +9,8 @@ import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Easing, Platform, Text, View } from "react-native";
 import { AGENT_COLORS, agentWho, ROLE_ICON, stateWord, visibleAgents, type CardAgent } from "../shared/agents";
-import { AgentProfile, AgentsSheet, Face, providerRadius } from "./Agents";
+import { AgentProfile, AgentsSheet, Face, providerRadius, VendorMark } from "./Agents";
+import { vendorIcon } from "./vendor-icons";
 import {
   bandTop, crateTop, eventAt, handBacks, lanes, lineGeometry, queueCounts, stampAt, stampTop, STATION_LABEL, STATIONS, trackStops, visitsNow,
   type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
@@ -494,7 +495,9 @@ function Robot({ agent: a, size: s }: { agent: CardAgent; size: number }) {
         {[-3, s - 2].map((left) => <View key={left} style={{ position: "absolute", left, top: headH * 0.35, width: 5, height: 5, borderRadius: 2.5, backgroundColor: F.steel, borderWidth: 1, borderColor: F.belt }} />)}
         <View style={{ width: s, height: headH, backgroundColor: fill, borderWidth: 1, borderColor: "rgba(0,0,0,0.35)", alignItems: "center", justifyContent: "center", ...providerRadius(a.provider, headH) }}>
           <View style={{ width: visorW, height: visorH, borderRadius: visorH * 0.35, backgroundColor: F.visor, alignItems: "center", overflow: "hidden" }}>
-            <View style={{ width: visorH, height: visorH }}><Face provider={a.provider} size={visorH} fill={F.visor} /></View>
+            <View style={{ width: visorH, height: visorH }}>{vendorIcon(a.provider, true)
+              ? <View style={{ width: visorH, height: visorH, alignItems: "center", justifyContent: "center" }}><VendorMark vendor={a.provider} size={Math.round(visorH * 0.72)} dark /></View>
+              : <Face provider={a.provider} size={visorH} fill={F.visor} />}</View>
           </View>
         </View>
       </View>
