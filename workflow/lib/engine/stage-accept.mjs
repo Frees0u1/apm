@@ -136,18 +136,16 @@ export async function applyStageAnswer(engine, snap, gh, d, o, now) {
   if (!done.has("comment")) {
     if (!snap) return;
     const live = o.id === "wait" ? null : gh.json("api", `repos/{owner}/{repo}/issues/${issue}`);
-    const go = o.id === "wait" || (live?.state === "open" && (live.labels || []).some((l) => (l.name ?? l) === "PendingReview") && stageCandidates(engine, snap).some((i) => i.number === issue));
-    if (!go) markStep(st, d.id, "skipped", now);
+    const go = !done.has("skipped") && (o.id === "wait" || (live?.state === "open" && (live.labels || []).some((l) => (l.name ?? l) === "PendingReview") && stageCandidates(engine, snap).some((i) => i.number === issue)));
+    if (!go && !done.has("skipped")) markStep(st, d.id, "skipped", now);
     const text = go
       ? `${marker("decision")}\n${o.id === "accept" ? `${marker("stage-accepted")}\n` : ""}Maintainer decision ${d.id} (by ${by}): ${o.label} — ${o.effect}.${note}\n`
       : `${marker("decision")}\nMaintainer decision ${d.id} (by ${by}): ${o.label}. Nothing changed: #${issue} is no longer waiting on a merged stage.${note}\n`;
     // A comment posted before a crash is found again, never posted twice.
     if (!gh.issueItems(issue).some((c) => (c.body || "").includes(`Maintainer decision ${d.id} `) && /^\s*<!--\s*apm:decision\s*-->/.test(c.body || ""))) gh.comment(issue, text);
     markStep(st, d.id, "comment", now);
-    done.add("comment");
-    if (!go) done.add("skipped");
   }
-  const steps = new Set([...done, ...(readStepsOf(st, d.id))]);
+  const steps = new Set(readDecision(st, d.id)?.answer?.steps ?? []);
   if (steps.has("skipped")) return void markApplied(st, d.id, "stale", now);
   if (o.id === "accept") {
     if (!steps.has("retire")) {
@@ -173,4 +171,3 @@ export async function applyStageAnswer(engine, snap, gh, d, o, now) {
   }
   markApplied(st, d.id, o.id, now);
 }
-const readStepsOf = (st, id) => readDecision(st, id)?.answer?.steps ?? [];

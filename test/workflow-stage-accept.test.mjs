@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { askStep, dismissAsks } from "../workflow/lib/engine/asks.mjs";
-import { decide, openDecisions, readDecision, requestDecision } from "../workflow/lib/engine/decisions.mjs";
+import { decide, markStep, openDecisions, readDecision, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { planJobs } from "../workflow/lib/engine/planning.mjs";
 import { refersTo, stageAcceptStep, stageCandidates, WAIT_MS } from "../workflow/lib/engine/stage-accept.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
@@ -293,4 +293,16 @@ test("close: a label write that fails after the issue closed is retried; the lab
   assert.deepEqual(log.states, [[838, null]]);
   assert.equal(log.comments.length, 1);
   assert.equal(readDecision(engine.state, "d-1").status, "applied");
+});
+
+test("a retry after a recorded skip stays a skip even if the issue waits again (self-review)", async (t) => {
+  const { engine, log } = setup(t);
+  const snap = snapOf([issue()]);
+  await twice(engine, snap);
+  decide(engine.state, stageCards(engine)[0].id, "accept", { by: "alice", now: T0 });
+  markStep(engine.state, "d-1", "skipped", T0);
+  await askStep(engine, snap);
+  assert.deepEqual(log.states, []);
+  assert.doesNotMatch(log.comments[0][1], /stage-accepted/);
+  assert.equal(readDecision(engine.state, "d-1").answer.applied.what, "stale");
 });
