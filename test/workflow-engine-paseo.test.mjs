@@ -605,3 +605,10 @@ test("paseo: a checkout that must join the agents project is refused when the ba
   const project = { name: "widgets/agents", root: "/state/projects/agents" };
   await assert.rejects(b.create(spec({ cwd: "/state/checkouts/r1", worktree: null, worktreeKey: null, project })), /no daemon client/);
 });
+
+test("paseo: status is null when the daemon says the agent is not found, and every other error still throws", async () => {
+  const fail = (message) => ({ agents: { ref: () => ({ refresh: async () => { throw new Error(message); } }) } });
+  assert.equal(await paseoBackend(fail("Agent not found: a1")).status({ agentId: "a1" }), null);
+  assert.equal(await paseoBackend(fail("no such agent a1")).status({ agentId: "a1" }), null);
+  await assert.rejects(paseoBackend(fail("request timed out")).status({ agentId: "a1" }), /request timed out/);
+});
