@@ -24,6 +24,7 @@ import { modeFor, rolePolicy } from "../policy.mjs";
 import { modelForRole } from "../protocol.mjs";
 import { parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
 import { runtimeGates } from "./admit.mjs";
+import { loadOf, pickProvider } from "./balancer.mjs";
 import { describeDecision, markBriefed, openDecisions } from "./decisions.mjs";
 import { sendNotify } from "../notify.mjs";
 import { bindAuthorizedAgent, clearAuthorizedAgent, isAuthorizedAgent, readMode, supervisorModeOf } from "../supervisor-mode.mjs";
@@ -33,7 +34,7 @@ import { readWatch } from "./watch.mjs";
 import { NO_ISSUE_KEY, workspaceTitle } from "./backend.mjs";
 import { confineWorktree } from "./confine.mjs";
 import { toPaseo } from "./models.mjs";
-import { profileProviders } from "./quota.mjs";
+import { profileProviders, readUsage } from "./quota.mjs";
 import { assistantQuotaRejection, deliverMessage, messageId, quotaRejection, readyToSend, recordQuotaRejection, recoveryProviderStatus } from "./recovery.mjs";
 import { ACTIVE_STATES, listRuns } from "./runs.mjs";
 import { enqueue, permissionKey } from "./signals.mjs";
@@ -78,14 +79,38 @@ function defaultPoolModel(config, provider) {
 // passed), else `supervisor.*` / planner's first provider. When falling back to a different provider, the original
 // provider's model and effort are dropped so Paseo uses the fallback provider's default (or the pool's own planner
 // model for pooled targets like `agy:claude-gpt`, so Paseo does not fall back to another pool's default model).
-export function supervisorChoice(config, { available } = {}) {
+//
+// With `balance` ({ usage, load, now }) the balancer picks among the available candidates (the planner's providers, and
+// the profile's other providers only when none of those is available) when `balancer.enabled` is on and
+// `supervisor.provider` is not set; otherwise, and when it names no one, the first available candidate wins. `why` is the
+// reason of a balancer pick or a fallback, else null.
+export function supervisorChoice(config, { available, balance } = {}) {
   const primary = config.supervisor?.provider || roleProviders(config, "planner")[0];
-  const provider = (available ? supervisorCandidates(config).find((t) => available(t)) : null) || primary;
+  let provider = null;
+  let why = null;
+  if (available) {
+    const candidates = supervisorCandidates(config);
+    if (balance && config.balancer?.enabled && !config.supervisor?.provider) {
+      const planners = new Set(roleProviders(config, "planner"));
+      const live = candidates.filter((t) => available(t));
+      const pool = live.some((t) => planners.has(t)) ? live.filter((t) => planners.has(t)) : live;
+      if (pool.length > 1) {
+        const picked = pickProvider({ config, usage: balance.usage ?? null, now: balance.now, candidates: pool, load: balance.load ?? {}, startWork: false, isAvailable: available });
+        if (picked.target) {
+          provider = picked.target;
+          why = `balancer: ${picked.reason}`;
+        }
+      }
+    }
+    provider ||= candidates.find((t) => available(t)) || null;
+  }
+  provider ||= primary;
   const switched = provider !== primary;
+  if (!why && switched) why = `fallback to ${provider}: ${primary} unavailable`;
   const model = switched ? defaultPoolModel(config, provider) : (config.supervisor?.model || defaultPoolModel(config, provider));
   const effort = switched ? "" : (config.supervisor?.effort || "");
   const caps = rolePolicy(config, "supervisor").caps;
-  return { provider, model, effort, switched, paseo: toPaseo(provider, model, effort), mode: modeFor(caps) };
+  return { provider, model, effort, switched, why, paseo: toPaseo(provider, model, effort), mode: modeFor(caps) };
 }
 
 // The choice for a replacement supervisor: the provider its predecessor ran on while the profile still lists it (the
@@ -95,7 +120,7 @@ export function pinnedChoice(config, provider) {
   if (!provider || provider === primary.provider || !supervisorCandidates(config).includes(provider)) return primary;
   const caps = rolePolicy(config, "supervisor").caps;
   const model = defaultPoolModel(config, provider);
-  return { provider, model, effort: "", switched: true, paseo: toPaseo(provider, model, ""), mode: modeFor(caps) };
+  return { provider, model, effort: "", switched: true, why: null, paseo: toPaseo(provider, model, ""), mode: modeFor(caps) };
 }
 
 // The maintainer's standing rules (runtime `rule` entries). An unreadable runtime layer gives none here; admission
@@ -443,7 +468,13 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
   }
   const available = supervisorAvailability(engine, now);
   const pinned = pinnedChoice(engine.config, (lock?.agent ?? lock?.previousAgent)?.provider ?? null);
-  const choice = !found && !available(pinned.provider) ? supervisorChoice(engine.config, { available }) : pinned;
+  // A new supervisor keeps its predecessor's provider while that is available; with none to keep, the balancer (when on) picks.
+  const previousProvider = (lock?.agent ?? lock?.previousAgent)?.provider ?? null;
+  const keepsPrevious = Boolean(previousProvider) && pinned.provider === previousProvider && available(previousProvider);
+  const balance = !found && !keepsPrevious && engine.config.balancer?.enabled
+    ? { usage: readUsage(engineState(engine)), load: loadOf(listRuns(engineState(engine))), now }
+    : null;
+  const choice = !found && !keepsPrevious && (balance || !available(pinned.provider)) ? supervisorChoice(engine.config, { available, balance }) : pinned;
   const intent = found && lock?.briefIntent?.agentId === found.handle.agentId ? lock.briefIntent : null;
   const pending = !found ? open : open.filter((d) => intent
     ? intent.ids.includes(d.id)
@@ -522,7 +553,8 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
     });
     agentId = handle.agentId;
     created = true;
-    if (!stored((cur) => ({ ...cur, briefIntent: null, quota: null, previousAgent: null, agent: { kind: backend.kind, agentId, provider: choice.provider, at: new Date(now).toISOString() } }))) return { waiting: null };
+    if (!stored((cur) => ({ ...cur, briefIntent: null, quota: null, previousAgent: null, agent: { kind: backend.kind, agentId, provider: choice.provider, ...(choice.why ? { providerReason: choice.why } : {}), at: new Date(now).toISOString() } }))) return { waiting: null };
+    engineState(engine).events.append({ kind: "supervisor.created", agentId, provider: choice.provider, ...(choice.why ? { why: choice.why } : {}) }, now);
     if (authorizePending) bindAuthorizedAgent(engine.dir, agentId, { now });
     if (previous !== "none") {
       const fromProvider = prior.provider ?? null;

@@ -282,6 +282,8 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
       ...(needsAuthorization ? { needsAuthorization: true } : {}),
       ...(supWaiting ? { waiting: supWaiting } : {}),
       ...(previousAgentId ? { previousAgentId } : {}),
+      // Only for the agent the engine created (not a claiming session): its provider and why it was chosen.
+      ...(!online?.paseoAgentId && lock?.agent?.providerReason ? { provider: lock.agent.provider ?? null, providerReason: lock.agent.providerReason } : {}),
     } : null,
     preflight: panelPreflight,
     profile: { name: store?.active() ?? null, overrides: live.filter((e) => e.kind === "override").length },

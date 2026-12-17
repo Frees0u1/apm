@@ -590,6 +590,99 @@ test("agy pools: supervisor picks pool model, handoff allows cross-pool target, 
   assert.equal(agyPanel.pause, null);
 });
 
+const rep = (used) => ({ status: "ok", fetchedAt: new Date(T0).toISOString(), windows: [{ id: "5h", label: "5h", usedPct: used, resetsAt: null }] });
+const usageOf = (o) => ({ at: new Date(T0).toISOString(), providers: Object.fromEntries(Object.entries(o).map(([k, v]) => [k, rep(v)])) });
+const balanced = (engine, extra = {}) => ({
+  ...engine.config,
+  balancer: { enabled: true, loadWeight: 10, unknownHeadroom: 50 },
+  dispatch: { ...engine.config.dispatch, provider: "claude", providers: ["claude", "codex", "opencode"], roles: { planner: ["claude", "codex"] } },
+  ...extra,
+});
+
+test("supervisorChoice: the balancer picks by usage and by load among the available planner providers (#838 AC-1, AC-2)", () => {
+  const { engine } = { engine: { config: base } };
+  const config = balanced(engine);
+  const all = () => true;
+  const byUsage = supervisorChoice(config, { available: all, balance: { usage: usageOf({ claude: 70, codex: 20 }), load: {}, now: T0 } });
+  assert.equal(byUsage.provider, "codex");
+  assert.match(byUsage.why, /^balancer: codex: 80% headroom, load 0/);
+  assert.equal(byUsage.switched, true, "a pick other than the primary drops supervisor.model and effort");
+  const byLoad = supervisorChoice(config, { available: all, balance: { usage: usageOf({ claude: 20, codex: 20 }), load: { claude: 2 }, now: T0 } });
+  assert.equal(byLoad.provider, "codex");
+  // A paused provider is never picked; a non-planner provider only when no planner provider is available.
+  assert.equal(supervisorChoice(config, { available: (t) => t !== "codex", balance: { usage: usageOf({ claude: 90 }), load: {}, now: T0 } }).provider, "claude");
+  const other = supervisorChoice(config, { available: (t) => t === "opencode", balance: { usage: usageOf({}), load: {}, now: T0 } });
+  assert.equal(other.provider, "opencode");
+  assert.equal(supervisorChoice(config, { available: () => false, balance: { usage: usageOf({}), load: {}, now: T0 } }).provider, "claude", "nothing available: the primary, which the caller then waits for");
+});
+
+test("supervisorChoice: balancer off or supervisor.provider set gives the unbalanced choice (#838 AC-4)", () => {
+  const config = balanced({ config: base });
+  const balance = { usage: usageOf({ claude: 70, codex: 20 }), load: {}, now: T0 };
+  const off = { ...config, balancer: { enabled: false } };
+  const unbalanced = supervisorChoice(off, { available: () => true });
+  assert.deepEqual(supervisorChoice(off, { available: () => true, balance }), unbalanced);
+  assert.equal(unbalanced.provider, "claude");
+  assert.equal(unbalanced.why, null);
+  const named = { ...config, supervisor: { provider: "claude", model: "m1", effort: "high" } };
+  const choice = supervisorChoice(named, { available: () => true, balance });
+  assert.deepEqual([choice.provider, choice.model, choice.effort, choice.why], ["claude", "m1", "high", null]);
+});
+
+test("supervisor: a new supervisor on a balanced profile starts on the best provider and records why (#838 AC-1, AC-6)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  engine.config = balanced(engine);
+  engine.state.doc("usage").set(usageOf({ claude: 80, codex: 10 }));
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  assert.equal(first.created, true);
+  const session = readSession(dir);
+  assert.equal(session.agent.provider, "codex");
+  assert.match(session.agent.providerReason, /^balancer: codex: 90% headroom, load 0/);
+  const created = engine.state.events.read({ kind: "supervisor.created" });
+  assert.equal(created.length, 1);
+  assert.deepEqual([created[0].agentId, created[0].provider, created[0].why], [first.agentId, "codex", session.agent.providerReason]);
+  assert.equal(mem.agents.get(first.agentId).spec.provider, "codex");
+  assert.equal(panelState({ config: engine.config, dir, store: engine.store, now: T0 }).supervisor.providerReason, session.agent.providerReason);
+});
+
+test("supervisor: a replacement keeps its predecessor's provider while available; the balancer picks when it is not (#838 AC-3)", async (t) => {
+  const { dir, mem, engine, store } = setup(t);
+  engine.config = balanced(engine);
+  engine.state.doc("usage").set(usageOf({ claude: 80, codex: 10 }));
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  assert.equal(readSession(dir).agent.provider, "codex");
+  // codex stays better than claude, but make claude better: the replacement still keeps codex.
+  engine.state.doc("usage").set(usageOf({ claude: 5, codex: 60 }));
+  mem.agents.get(first.agentId).archived = true;
+  ask(dir, "run:r2:lost");
+  const second = await briefSupervisor(engine);
+  assert.equal(second.created, true);
+  assert.equal(readSession(dir).agent.provider, "codex", "kept while available");
+  assert.equal(readSession(dir).agent.providerReason, undefined);
+  assert.equal(engine.state.events.read({ kind: "supervisor.created" }).at(-1).why, undefined);
+  // codex paused: the one other planner provider is the only candidate, so there is nothing to balance.
+  store.addRuntime({ kind: "pause", provider: "codex", reason: "weekly quota", by: "alice" });
+  mem.agents.get(second.agentId).archived = true;
+  ask(dir, "run:r3:lost");
+  const third = await briefSupervisor(engine);
+  assert.equal(third.created, true);
+  assert.equal(readSession(dir).agent.provider, "claude");
+  assert.equal(readSession(dir).agent.providerReason, undefined);
+});
+
+test("supervisor: with the balancer off a new supervisor keeps the first-provider choice and records no reason (#838 AC-4)", async (t) => {
+  const { dir, engine } = setup(t);
+  engine.config = { ...balanced(engine), balancer: { enabled: false } };
+  engine.state.doc("usage").set(usageOf({ claude: 80, codex: 10 }));
+  ask(dir, "run:r1:lost");
+  await briefSupervisor(engine);
+  assert.equal(readSession(dir).agent.provider, "claude");
+  assert.equal("providerReason" in readSession(dir).agent, false);
+  assert.equal(engine.state.events.read({ kind: "supervisor.created" }).length, 1);
+});
+
 test("supervisor: when pinned provider is paused and no live agent exists, briefSupervisor falls back to an available candidate", async (t) => {
   const { dir, mem, engine, store } = setup(t);
   engine.config.dispatch = { ...engine.config.dispatch, provider: "claude", providers: ["claude", "codex"], roles: { planner: ["claude", "codex"] } };
