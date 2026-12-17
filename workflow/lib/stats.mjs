@@ -454,7 +454,8 @@ export function permissionStats(events, { top = 10 } = {}) {
   for (const r of all) if (r.request != null) byId.set(r.request, [...(byId.get(r.request) || []), r]);
   for (const e of settling) {
     if (e.request == null) continue;
-    const r = e.run != null ? reqs.get(`${e.run}\u0000${e.request}`) : byId.get(e.request)?.length === 1 ? byId.get(e.request)[0] : null;
+    const only = byId.get(e.request)?.length === 1 ? byId.get(e.request)[0] : null;
+    const r = (e.run != null && reqs.get(`${e.run}\u0000${e.request}`)) || only;
     if (!r || r.settled && r.settled.at <= at(e) || at(e) < r.start) continue;
     r.settled = e.kind === "permission.resolved" ? { kind: "closed", at: at(e) } : { kind: "answer", to: ANSWERS[e.answer] ?? "answered", at: at(e) };
   }

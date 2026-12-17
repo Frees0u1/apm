@@ -313,3 +313,11 @@ test("permissionStats flow: overlapping supervisor and maintainer allowances cou
   ]);
   assert.deepEqual([s.flow.autopilot, s.flow.human.advance], [1, 0]);
 });
+
+test("permissionStats flow: an answer whose run differs from the request's still matches a unique request id", () => {
+  const s = permStats([
+    perm("2026-12-05T10:00:00Z", "a", "q9", "pending", "no-rule", "x"),
+    ev("permission.answer", "2026-12-05T10:01:00Z", { run: "other", request: "q9", answer: "always", by: "m" }),
+  ]);
+  assert.equal(s.flow.human.always, 1);
+});
