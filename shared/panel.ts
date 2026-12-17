@@ -108,7 +108,7 @@ export const askSchema = z.object({
 export type Ask = z.infer<typeof askSchema>;
 export type Decision = z.infer<typeof decisionSchema>;
 
-const windowSchema = z.object({ name: z.string(), usedPercent: z.number().nullable(), resetsAt: z.string().nullable() });
+const windowSchema = z.object({ id: z.string().nullish(), name: z.string(), usedPercent: z.number().nullable(), resetsAt: z.string().nullable() });
 export const providerSchema = z.object({
   name: z.string(), allowed: z.boolean(), running: z.array(z.object({ run: z.string(), role: z.string(), ref })),
   pause: runtimeEntrySchema.nullable(), quota: z.object({ error: z.string().nullable(), windows: z.array(windowSchema) }).nullable(),

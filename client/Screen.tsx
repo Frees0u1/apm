@@ -23,6 +23,7 @@ import { Banner, Btn, Chip, GhBanner, IconButton, InlineError, MONO, MoreLink, m
 import { DropGlow, Meta, StateMark } from "./Marks";
 import { ApmSettingsTab } from "./ApmSettings";
 import { ApmView, EngineChip, useCollapsed } from "./Apm";
+import { ToolbarStatus } from "./ToolbarStatus";
 import { NeedsYou } from "./NeedsYou";
 import { BreakdownLine, useIssueWaiting, usePrWaiting, WaitingChip } from "./WaitingChip";
 import { OpenApmContext, RepoEnginesContext, RepoEnginesProvider } from "./RepoEngines";
@@ -297,14 +298,7 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; settings: boolean
           <Text accessibilityLabel={p.repos.join(", ")} style={{ fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>{p.repos.length} repos</Text>
         ) : null}
         <View style={{ flex: 1 }} />
-        {p.live ? (
-          <View accessible accessibilityLabel="Live updates on" style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.statusSuccess }} />
-            {compact ? null : <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Live</Text>}
-          </View>
-        ) : null}
-        {/* With one repository the engine shows here, not in its lane header; several keep a chip in each lane header. */}
-        {one ? <EngineChip repo={one} dotOnly={compact} onOpen={() => p.onOpenApm(one)} onOpenNeeds={needs.open} /> : null}
+        <ToolbarStatus live={!!p.live} one={one} onOpenApm={p.onOpenApm} onOpenNeeds={needs.open} />
         <RequestsIndicator />
         {compact ? null : <NewRequestButton />}
         {compact ? null : (

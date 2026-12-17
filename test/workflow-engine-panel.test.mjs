@@ -196,7 +196,7 @@ test("panel: a provider over its quota gate reports what admission sees, from Pa
   writeJson(path.join(dir, "usage.json"), usage(92));
   const p = panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy");
   assert.deepEqual([p.status.available, p.status.kind, p.status.pausePercent, p.status.resetsAt], [false, "threshold", 90, resetsAt]);
-  assert.deepEqual(p.quota, { error: null, windows: [{ name: "5h", usedPercent: 92, resetsAt }] });
+  assert.deepEqual(p.quota, { error: null, windows: [{ id: "5h", name: "5h", usedPercent: 92, resetsAt }] });
   // The engine gates admission on the same report.
   assert.equal(usageProviderStatus(cfg, usage(92), T0)("codebuddy").available, false);
   // Under the threshold (or with the guard off, the kit default) it is available.

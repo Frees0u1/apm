@@ -146,7 +146,7 @@ const mergeQueue = {
   ],
   merged: [{ pr: 58, issue: 580, sha: "5b7c129aa", at: ago(3 * minute) }],
 };
-const providers = [{ name: "claude", allowed: true, running: [], pause: null, quota: { error: null, windows: [{ name: "5h", usedPercent: 41, resetsAt: null }] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } }];
+const providers = [{ name: "claude", allowed: true, running: [], pause: null, quota: { error: null, windows: [{ id: "five_hour", name: "5h", usedPercent: 41, resetsAt: ago(-2 * 60 * minute) }] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } }];
 const inbox = inboxSchema.parse(scenario === "quiet" ? {
   repo: REPO, permissions: [], error: null, decisions: [], noVerdict: [], toApprove: [], mergeQueue: null,
 } : {
