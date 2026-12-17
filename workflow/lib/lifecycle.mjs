@@ -29,6 +29,8 @@ export const ENGINE_MOVES = {
     from: ["Blocked"], to: ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview"],
     note: "an answered ask card: the prior state, PendingReview for a PR, else board.unblockTo",
   },
+  "stage-accept": { from: ["PendingReview"], to: ["PendingPick"], note: "an answered stage card: a stage merged outside APM's closing path, a planner plans the next one" },
+  "stage-close": { from: ["PendingReview"], to: [START], note: "an answered stage card: close the issue" },
   "quota-restore": { from: ["Blocked"], to: ["Working", "PendingDesign", "PendingReview"], note: "a quota block lifted" },
   drop: {
     from: ["Backlog", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked"], to: ["Triage"],

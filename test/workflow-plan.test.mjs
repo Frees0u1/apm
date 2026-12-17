@@ -281,3 +281,19 @@ test("planState + snapshot: trusted-bot body edit invalidates non-split plan but
   const trackerEdited = planned(issue(13, ["PendingPick", "Size:L"], { lastEditedAt: editAt, editor: "apm-bot[bot]", editorBot: true }), { at: planAt, plan: splitPlan });
   assert.equal(planState(trackerEdited, appConfig).ok, true);
 });
+
+test("planState: a trusted apm:stage-accepted comment makes a valid plan stale, or counts as input to a missing plan; an untrusted one is ignored", () => {
+  const appConfig = { ...config, identity: "app", appSlug: "apm-bot" };
+  const accepted = (login, bot, at = "2026-02-01T00:00:00Z") => ({ body: "<!-- apm:decision -->\n<!-- apm:stage-accepted -->\nMaintainer decision d-1 (by alice): Accept.", at, login, bot });
+  const withItem = (item) => issue(5, ["PendingPick"], { items: [planItem(), item] });
+  const stale = planState(withItem(accepted("apm-bot[bot]", true)), appConfig);
+  assert.equal(stale.state, "stale");
+  assert.equal(stale.since, "2026-02-01T00:00:00Z");
+  assert.equal(planState(withItem(accepted("mallory", false)), appConfig).ok, true, "a stranger's marker does not count");
+  // A plan posted after the acceptance is valid again.
+  const replanned = issue(5, ["PendingPick"], { items: [accepted("apm-bot[bot]", true), planItem({ at: "2026-02-02T00:00:00Z" })] });
+  assert.equal(planState(replanned, appConfig).ok, true);
+  const missing = planState(issue(5, ["PendingPick"], { items: [accepted("apm-bot[bot]", true, "2026-03-01T00:00:00Z")] }), appConfig);
+  assert.equal(missing.state, "missing");
+  assert.equal(missing.since, "2026-03-01T00:00:00Z");
+});
