@@ -89,7 +89,7 @@ export const GROUPS = [
     controls: [["Draft feedback", "Feedback for the draft"], ["Regenerate draft", "Regenerate draft from feedback"], ["Discard draft", "Discard draft without filing"], ["File issue", '{p.done ? "Issue filed" : filing ? "Filing issue on GitHub" : "Confirm and file issue on GitHub"}']],
   },
   { view: "Request toast", file: "Requests.tsx", component: "RequestToast", controls: [["Toast", "{a11y}"], ["Dismiss", "Dismiss"]] },
-  { view: "Requests indicator", file: "Requests.tsx", component: "RequestsIndicator", controls: [["Indicator", "{label}"], ["Open requests", "Requests: "]] },
+  { view: "Requests indicator", file: "Requests.tsx", component: "RequestsIndicator", controls: [["Indicator", "{label}", 2], ["Open requests", "Requests: "]] },
   { view: "New request button", file: "Requests.tsx", component: "NewRequestButton", controls: [["New request", "New request"]] },
   { view: "New request fab", file: "Requests.tsx", component: "RequestFab", controls: [["New request", "New request"]] },
   { view: "Requests sheet", file: "Requests.tsx", component: "RequestsList", sheets: [["Requests sheet", "Requests"]] },
@@ -97,7 +97,7 @@ export const GROUPS = [
     view: "Request row", file: "Requests.tsx", component: "RequestRowCard",
     controls: [
       ["Open draft preview", "Open draft preview"], ["Discard draft", "Discard draft"], ["Preview draft", "Preview draft before filing"],
-      ["Change", "Change #"], ["Close", "Close #"], ["Open", "Open #", 2], ["Edit", "Edit the request"], ["Retry", "Retry the request"],
+      ["Change", "Change #"], ["Close", "Close #"], ["Open", "Open #", 2], ["Edit", "Edit the request"], ["Retry", "Retry the request"], ["Clear", "Clear the failed request"],
     ],
   },
   {
@@ -108,6 +108,11 @@ export const GROUPS = [
   { view: "Image thumbnails", file: "images.tsx", component: "Thumb", controls: [["Remove image", "Remove image "]] },
 
   // ── APM ──────────────────────────────────────────────────────
+  {
+    view: "Toolbar status", file: "ToolbarStatus.tsx", component: "CompactSheet",
+    controls: [["Status button", "{`${worst.word}. Open the status of live updates, quota and the APM engine`}"]], sheets: [["Status sheet", "Status"]],
+  },
+  { view: "Status row", file: "ToolbarStatus.tsx", component: "StatusRow", controls: [["APM engine", "{`${item.name}: ${item.state}. ${hint ?? \"\"}`}"]] },
   { view: "Engine chip", file: "Apm.tsx", component: "EngineChip", controls: [["APM status", "APM status of "], ["APM engine", "APM engine of "]] },
   { view: "APM", file: "Apm.tsx", component: "ApmView", sheets: [["APM repository sheet", "Repository"]], controls: [["Repository", "Repository: "], ["Repository choice", "{r}"]] },
   { view: "APM row", file: "Apm.tsx", component: "Row", controls: [["Row", "{label}"]] },

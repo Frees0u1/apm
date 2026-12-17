@@ -779,3 +779,98 @@ test("revise: a discard that arrives before the regenerated turn is read stands"
   assert.equal(row.status, "closed");
   assert.equal(posts(s.calls).length, 0);
 });
+
+const MODES_NO_AGENT: Record<string, { id: string; colorTier?: string }[]> = { claude: [{ id: "plan", colorTier: "planning" }] };
+
+test("Clear: a failed request leaves the list, files nothing, and stays out after a reconcile and a new intake on the same agents", async () => {
+  const s = setup({ script: (a) => { a.entries = [tool("t1", "WebFetch")]; } });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+  await s.drain();
+  assert.equal(s.intake.rows()[0].status, "failed");
+  const seen: number[] = [];
+  s.intake.subscribe(s.paseo, (rows) => seen.push(rows.length), new AbortController().signal);
+  await s.intake.clear(s.paseo, ID);
+  assert.equal(s.intake.rows().length, 0);
+  assert.equal(seen.at(-1), 0);
+  assert.deepEqual(s.discarded.slice(-1), [ID]);
+  assert.equal(s.created[0].meta.cleared, true);
+  assert.ok(s.created[0].archivedAt);
+  assert.equal(s.calls.length, 0, "no GitHub call");
+  await s.intake.refresh(s.paseo);
+  assert.equal(s.intake.rows().length, 0);
+  // A new intake instance (a restart) reads the same agents.
+  const again = setup();
+  for (const a of s.agents.values()) again.agents.set(a.id, a);
+  await again.intake.reconcile(again.paseo);
+  assert.equal(again.intake.rows().length, 0);
+});
+
+test("Clear: works after a Retry that could not start an agent, and a reconcile that started before it cannot bring the row back", async () => {
+  const modes = structuredClone(MODES_NO_AGENT);
+  const s = setup({ modes, script: (a) => { a.entries = [tool("t1", "Read")]; } });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+  await s.drain();
+  modes.claude = [{ id: "auto", colorTier: "moderate" }];
+  await s.intake.retry(s.paseo, ID);
+  await s.drain();
+  assert.equal(s.created.length, 1, "no second agent");
+  assert.equal(s.intake.rows()[0].status, "failed");
+  // A pass that listed the agents before Clear saved.
+  const api = s.paseo as unknown as { agents: { list(o: { filter: { labels: Record<string, string> } }): Promise<{ entries: { agent: unknown }[] }> } };
+  const real = api.agents.list.bind(api.agents);
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  api.agents.list = async (o) => {
+    const res = await real(o);
+    const stale = res.entries.map(({ agent }) => ({ agent: { ...(agent as FakeAgent), metadata: structuredClone((agent as FakeAgent).metadata) } }));
+    await gate;
+    return { ...res, entries: stale };
+  };
+  const pass = s.intake.reconcile(s.paseo);
+  await new Promise((r) => setTimeout(r, 0));
+  api.agents.list = real as never;
+  await s.intake.clear(s.paseo, ID);
+  release();
+  await pass;
+  assert.equal(s.intake.rows().length, 0);
+  assert.equal(s.calls.length, 0, "no GitHub call");
+});
+
+test("Clear: refuses a request that is no longer failed", async () => {
+  const s = setup({ script: (a) => { a.entries = [say("t1", answer())]; } });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+  await s.drain();
+  assert.equal(s.intake.rows()[0].status, "preview");
+  await assert.rejects(s.intake.clear(s.paseo, ID), /Only a failed request/);
+  // The row was failed when Clear was pressed, but a Retry ran first.
+  let n = 0;
+  const t = setup({ script: (a) => { a.entries = n++ === 0 ? [tool("t1", "WebFetch")] : [say("t9", answer())]; } });
+  await t.intake.submit(t.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+  await t.drain();
+  const retry = t.intake.retry(t.paseo, ID);
+  const clear = t.intake.clear(t.paseo, ID);
+  await retry;
+  await assert.rejects(clear, /no longer failed/);
+  await t.drain();
+  assert.equal(t.intake.rows()[0].status, "preview");
+});
+
+test("Clear: a GitHub filing failure clears without refiling, and a failed save keeps the row with the reason", async () => {
+  const s = setup({
+    script: (a) => { a.entries = [say("t1", answer())]; },
+    gh: (args) => { if (args.includes("POST")) throw new Error("HTTP 422: Label does not exist"); return undefined; },
+  });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+  await s.drain();
+  await assert.rejects(s.intake.confirm(s.paseo, ID), /Label does not exist/);
+  const agent = s.created[0];
+  const setMetadata = agent.setMetadata.bind(agent);
+  agent.setMetadata = async () => { throw new Error("host refused the write"); };
+  await assert.rejects(s.intake.clear(s.paseo, ID), /Couldn't clear this request: host refused the write/);
+  assert.equal(s.intake.rows()[0].status, "failed");
+  assert.ok(!agent.archivedAt);
+  agent.setMetadata = setMetadata;
+  await s.intake.clear(s.paseo, ID);
+  assert.equal(s.intake.rows().length, 0);
+  assert.equal(posts(s.calls).length, 1, "only the failed create; Clear posts nothing");
+});

@@ -1,6 +1,7 @@
 // Stands in for "@getpaseo/plugin/client/ui" in the screenshot build: plain react-native-web pieces that keep the layout.
 import { icons } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Pressable, ScrollView as RNScrollView, Text, TextInput as RNTextInput, View } from "react-native";
 
 export const ScrollView = RNScrollView;
@@ -68,7 +69,7 @@ function ModalImpl({ open, title, onOpenChange, children }: { open?: boolean; ti
   if (!mounted) return null;
   const colors = (window as unknown as { __shotColors?: { surface0: string; border: string; foreground: string } }).__shotColors;
   const dir = open ? "In" : "Out", ms = open ? SHEET_MS : SHEET_OUT_MS, still = reducedMotion();
-  return (
+  return createPortal(
     <View ref={backdrop as never} style={{ position: "fixed" as "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.45)", alignItems: "center", justifyContent: "center", zIndex: 10, animationName: `shot${dir}`, animationDuration: `${ms}ms`, animationFillMode: "both" } as object}>
       <style>{SHEET_CSS}</style>
       <View
@@ -81,7 +82,7 @@ function ModalImpl({ open, title, onOpenChange, children }: { open?: boolean; ti
         {children}
       </View>
     </View>
-  );
+  , document.body);
 }
 // Content scrolls by default; with scrollable={false} it is a bounded body that holds its own ScrollView and footer.
 const ModalContent = ({ children, scrollable = true, contentContainerStyle }: { children?: ReactNode; scrollable?: boolean; contentContainerStyle?: object }) =>

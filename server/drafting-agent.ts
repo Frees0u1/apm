@@ -1,7 +1,11 @@
 // Which agent drafts a New request: suggested over every provider of the host (never the profile), the light model with
-// low thinking. Pure helpers; intake.ts holds the Paseo calls.
+// low thinking. The listing of providers and models and the pure helpers live here; intake.ts holds the rest of the Paseo calls.
 import type { PaseoApi } from "@getpaseo/client";
 import { ignore } from "../shared/ignore.mjs";
+
+type Api = Pick<PaseoApi, "providers">;
+const PLANNING = "planning";
+const SAFE = "safe";
 
 // Highest used percent per provider id from Paseo's usage report; a provider with no measured window is absent (unknown).
 export async function usedPercents(providers: PaseoApi["providers"]): Promise<Map<string, number>> {
@@ -44,3 +48,42 @@ export function lightChoice<M extends Model>(listed: M[], configured?: LightSpec
     : (configured ? configured.thinking : null);
   return { model, thinking };
 }
+
+// The most restricted mode (decision 5: providers with neither mode are not offered).
+async function modeOf(api: Api, provider: string): Promise<string | null> {
+  try {
+    const modes = (await api.providers.listModes(provider)).modes ?? [];
+    const tier = (t: string) => modes.find((m) => m.colorTier === t)?.id;
+    // Without colorTier, Claude's and OpenCode's `plan` is their planning mode.
+    return tier(PLANNING) ?? tier(SAFE) ?? modes.find((m) => !m.colorTier && m.id === "plan")?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// Every provider the host lists, not the profile's: the drafting agent is not a role. Usable ones come first, ranked by
+// headroom (unknown = 50, ties keep the host's order); a provider at 90% or more goes last as a fallback.
+export async function providers(api: Api, chosen?: string) {
+  const available = (await api.providers.listAvailable()).providers ?? [];
+  const [modes, used] = await Promise.all([
+    Promise.all(available.map((p) => (p.available ? modeOf(api, p.provider) : Promise.resolve(null)))),
+    usedPercents(api.providers),
+  ]);
+  const options = available.map((p, i) => ({
+    id: p.provider, label: p.provider.charAt(0).toUpperCase() + p.provider.slice(1), available: p.available,
+    mode: modes[i], usedPct: used.get(p.provider) ?? null,
+  }));
+  const usable = options.filter((o) => o.available && o.mode);
+  const ranked = rankProviders(usable);
+  const current = chosen && ranked.includes(chosen) ? chosen : ranked[0] ?? null;
+  return { options: options.map((o) => ({ ...o, suggested: o.id === ranked[0] })), current, ranked };
+}
+
+export async function models(api: Api, provider: string) {
+  try {
+    return ((await api.providers.listModels(provider)).models ?? []).filter((m) => m.isSelectable !== false);
+  } catch {
+    return [];
+  }
+}
+

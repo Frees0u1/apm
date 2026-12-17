@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-79 views, 263 sites.
+81 views, 268 sites.
 
 ## Board
 
@@ -274,7 +274,7 @@ Component `RequestsIndicator` in `client/Requests.tsx`.
 
 | Name | Kind |
 |---|---|
-| Requests indicator › Indicator | control |
+| Requests indicator › Indicator (×2) | control |
 | Requests indicator › Open requests | control |
 
 ## New request button
@@ -315,6 +315,7 @@ Component `RequestRowCard` in `client/Requests.tsx`.
 | Request row › Open (×2) | control |
 | Request row › Edit | control |
 | Request row › Retry | control |
+| Request row › Clear | control |
 
 ## Requests list
 
@@ -342,6 +343,23 @@ Component `Thumb` in `client/images.tsx`.
 | Name | Kind |
 |---|---|
 | Image thumbnails › Remove image | control |
+
+## Toolbar status
+
+Component `CompactSheet` in `client/ToolbarStatus.tsx`.
+
+| Name | Kind |
+|---|---|
+| Status sheet | view |
+| Toolbar status › Status button | control |
+
+## Status row
+
+Component `StatusRow` in `client/ToolbarStatus.tsx`.
+
+| Name | Kind |
+|---|---|
+| Status row › APM engine | control |
 
 ## Engine chip
 

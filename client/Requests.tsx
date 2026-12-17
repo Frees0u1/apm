@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Animated, Platform, Text, View, type TextInput as NativeTextInput } from "react-native";
 import {
-  canSendRequest, confirmRequest, discardRequest, firstLineOf, MAX_IMAGES, paginate, partitionRequests, refreshRequests, requestChips, withEditedImages, withEditedWords, newRequestId, reopenRequest, requestProviders, requestsFeed, retryRequest, reviseRequest, submitRequest, SUBMITTED_PAGE_SIZE, undoRequest,
+  canSendRequest, confirmRequest, discardRequest, firstLineOf, MAX_IMAGES, paginate, partitionRequests, refreshRequests, requestChips, withEditedImages, withEditedWords, newRequestId, reopenRequest, requestProviders, requestsFeed, retryRequest, clearRequest, reviseRequest, submitRequest, SUBMITTED_PAGE_SIZE, undoRequest,
   type IssueCard, type RequestChip, type RequestImage, type RequestRow,
 } from "../shared/contracts";
 import { canAttach, ImageTarget, pickImages, readImages, Thumbnails } from "./images";
@@ -61,6 +61,7 @@ export function RequestsProvider(p: {
   const revise = useRpc(reviseRequest);
   const discard = useRpc(discardRequest);
   const retry = useRpc(retryRequest);
+  const clear = useRpc(clearRequest);
   const undo = useRpc(undoRequest);
   const reopen = useRpc(reopenRequest);
   const refresh = useRpc(refreshRequests);
@@ -240,6 +241,11 @@ export function RequestsProvider(p: {
     seen.current.set(row.id, row.retry === "github" ? "filing" : "drafting");
     await retry({ requestId: row.id });
   });
+  // `busy` holds one action at a time, and Clear and Retry both disable while either runs. A refusal keeps the row and toasts the reason.
+  const doClear = (row: RequestRow) => act(row.id, "clear", async () => {
+    await clear({ requestId: row.id });
+    setToast((t) => (t?.kind === "failed" && t.row?.id === row.id ? null : t));
+  });
   const change = (row: RequestRow) => {
     if (row.agentId && p.openAgent) {
       setListOpen(false);
@@ -291,7 +297,7 @@ export function RequestsProvider(p: {
         onClose={() => setPreviewId(null)} onConfirm={doConfirm} onRevise={doRevise} onDiscard={doDiscard} />
       <RequestsList open={listOpen} rows={rows} busy={busy} refreshing={refreshing} canChange={!!p.openAgent} onClose={() => setListOpen(false)}
         onRefresh={() => void doRefresh()} onPreview={(r) => openPreview(r.id)} onDiscard={doDiscard}
-        onChange={change} onCloseIssue={doUndo} onRetry={doRetry} onEdit={(row) => compose(row.repo, row.text)} />
+        onChange={change} onCloseIssue={doUndo} onRetry={doRetry} onClear={doClear} onEdit={(row) => compose(row.repo, row.text)} />
     </RequestsContext.Provider>
   );
 }
@@ -647,6 +653,17 @@ export function RequestsIndicator() {
   if (compact) {
     const n = failed || preview || filing || drafting;
     const label = failed ? `Requests, ${failed} failed` : preview ? `Requests, ${preview} to review` : filing ? `Requests, ${filing} filing` : drafting ? `Requests, ${drafting} drafting` : "Requests";
+    // A failure shows in words, not only as a red number: "N failed" in a red pill (no icon, so the repository name keeps its room).
+    if (failed) {
+      return (
+        <Press accessibilityRole="button" accessibilityLabel={label} onPress={ctl.openList} hitSlop={2}
+          style={{ minHeight: 44, minWidth: 44, justifyContent: "center" }}>
+          <View style={{ height: 32, paddingHorizontal: space[2], borderRadius: radius.pill, borderWidth: 1, borderColor: c.statusDanger, flexDirection: "row", alignItems: "center" }}>
+            <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.statusDanger, fontVariant: TABULAR }}>{failed} failed</Text>
+          </View>
+        </Press>
+      );
+    }
     return (
       <Press accessibilityRole="button" accessibilityLabel={label} onPress={ctl.openList} hitSlop={2}
         style={{ width: 40, height: 40, borderRadius: radius.control, alignItems: "center", justifyContent: "center" }}>
@@ -699,7 +716,7 @@ const clock = (ms: number) => {
 function RequestsList(p: {
   open: boolean; rows: RequestRow[]; busy: string | null; refreshing: boolean; canChange: boolean; onClose(): void; onRefresh(): void;
   onPreview(r: RequestRow): void; onDiscard(r: RequestRow): void;
-  onChange(r: RequestRow): void; onCloseIssue(r: RequestRow): void; onRetry(r: RequestRow): void; onEdit(r: RequestRow): void;
+  onChange(r: RequestRow): void; onCloseIssue(r: RequestRow): void; onRetry(r: RequestRow): void; onClear(r: RequestRow): void; onEdit(r: RequestRow): void;
 }) {
   const [submittedOpen, setSubmittedOpen] = useState(false);
   const [page, setPage] = useState(1);
@@ -754,10 +771,12 @@ function RequestChipBadge({ chip }: { chip: RequestChip }) {
 function RequestRowCard(p: {
   row: RequestRow; busy: string | null; canChange: boolean; now: number;
   onPreview(r: RequestRow): void; onDiscard(r: RequestRow): void;
-  onChange(r: RequestRow): void; onCloseIssue(r: RequestRow): void; onRetry(r: RequestRow): void; onEdit(r: RequestRow): void;
+  onChange(r: RequestRow): void; onCloseIssue(r: RequestRow): void; onRetry(r: RequestRow): void; onClear(r: RequestRow): void; onEdit(r: RequestRow): void;
 }) {
   const { c, multi } = useUi();
   const r = p.row;
+  // Clear and Retry both act on the newest attempt: while either runs, neither can start.
+  const working = p.busy === `${r.id}:retry` || p.busy === `${r.id}:clear`;
   const where = multi ? ` · ${r.repo}` : "";
   const chips = requestChips(r);
   let line: ReactNode;
@@ -787,8 +806,9 @@ function RequestRowCard(p: {
   } else {
     line = <InlineError text={r.error ?? "Couldn't file this request"} />;
     actions = [
+      <Btn key="clear" kind="quiet" label={p.busy === `${r.id}:clear` ? "Clearing…" : "Clear"} a11y="Clear the failed request" disabled={working} onPress={() => p.onClear(r)} />,
       <Btn key="edit" kind="quiet" label="Edit" a11y="Edit the request" onPress={() => p.onEdit(r)} />,
-      <Btn key="retry" kind="secondary" label={p.busy === `${r.id}:retry` ? "Retrying…" : "Retry"} a11y="Retry the request" disabled={p.busy === `${r.id}:retry`} onPress={() => p.onRetry(r)} />,
+      <Btn key="retry" kind="secondary" label={p.busy === `${r.id}:retry` ? "Retrying…" : "Retry"} a11y="Retry the request" disabled={working} onPress={() => p.onRetry(r)} />,
     ];
   }
   return (
@@ -809,7 +829,7 @@ function RequestsListBody(p: {
   rows: RequestRow[]; busy: string | null; refreshing: boolean; canChange: boolean; now: number;
   onPreview(r: RequestRow): void; onDiscard(r: RequestRow): void;
   submittedOpen: boolean; onToggleSubmitted(): void; page: number; onPage(page: number): void; onRefresh(): void;
-  onChange(r: RequestRow): void; onCloseIssue(r: RequestRow): void; onRetry(r: RequestRow): void; onEdit(r: RequestRow): void;
+  onChange(r: RequestRow): void; onCloseIssue(r: RequestRow): void; onRetry(r: RequestRow): void; onClear(r: RequestRow): void; onEdit(r: RequestRow): void;
 }) {
   const { c, compact } = useUi();
   if (!p.rows.length) return <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No requests in the last day.</Text>;
@@ -821,7 +841,7 @@ function RequestsListBody(p: {
         <View style={{ gap: space[2] }}>
           {attention.map((r) => (
             <RequestRowCard key={r.id} row={r} busy={p.busy} canChange={p.canChange} now={p.now} onPreview={p.onPreview} onDiscard={p.onDiscard}
-              onChange={p.onChange} onCloseIssue={p.onCloseIssue} onRetry={p.onRetry} onEdit={p.onEdit} />
+              onChange={p.onChange} onCloseIssue={p.onCloseIssue} onRetry={p.onRetry} onClear={p.onClear} onEdit={p.onEdit} />
           ))}
         </View>
       ) : (
@@ -845,7 +865,7 @@ function RequestsListBody(p: {
             <View style={{ gap: space[2] }}>
               {paged.items.map((r) => (
                 <RequestRowCard key={r.id} row={r} busy={p.busy} canChange={p.canChange} now={p.now} onPreview={p.onPreview} onDiscard={p.onDiscard}
-                  onChange={p.onChange} onCloseIssue={p.onCloseIssue} onRetry={p.onRetry} onEdit={p.onEdit} />
+                  onChange={p.onChange} onCloseIssue={p.onCloseIssue} onRetry={p.onRetry} onClear={p.onClear} onEdit={p.onEdit} />
               ))}
               {paged.totalPages > 1 ? (
                 <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingTop: space[1] }}>
