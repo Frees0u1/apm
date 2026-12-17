@@ -273,6 +273,9 @@ test("broker: state-changing paseo and npm forms, other options and a page fetch
 });
 
 test("broker: named commands are approved with --dry-run and keep their decision without it (#878)", () => {
+  // `npm pack` also needs the worktree's .npmrc to equal the default branch's (npmrcSame), as `npm view` does.
+  const dctx = { ...ctx, npmScripts: { tree: {}, base: {}, npmrcSame: true } };
+  const ask = (role, request) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), grants: [], request, ctx: dctx });
   // [command with the flag, the same without it, decision without it per role (default, supervisor)]
   const listed = [
     ["git clean --dry-run", "git clean", "pending", "pending"],
@@ -295,6 +298,13 @@ test("broker: named commands are approved with --dry-run and keep their decision
       "node bin/apm-flow.mjs labels sync --dry-run", "git fetch --dry-run", "git clean -n"]) {
       // The decision is the one without the flag (an implementer pushes and `npm ci` is the setup command on their own).
       assert.equal(ask(role, bash(cmd)).decision, ask(role, bash(cmd.replace(" --dry-run", ""))).decision, `${role}: ${cmd}`);
+    }
+    // A changed or unknown .npmrc keeps `npm pack --dry-run` a question: npm's update check asks that registry. The other entries do not read it.
+    for (const npmScripts of [{ tree: {}, base: {}, npmrcSame: false }, null]) {
+      const c = { ...ctx, npmScripts };
+      const askc = (cmd) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), grants: [], request: bash(cmd), ctx: c }).decision;
+      assert.equal(askc("npm pack --dry-run --ignore-scripts"), "pending", `${role}: .npmrc ${npmScripts ? "changed" : "unknown"}`);
+      assert.equal(askc("git clean --dry-run"), "approve", role);
     }
     // npm pack needs --ignore-scripts: prepack, prepare and postpack still run.
     assert.equal(ask(role, bash("npm pack --dry-run")).decision, "pending", role);

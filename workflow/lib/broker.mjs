@@ -538,7 +538,7 @@ function classifyPart(part, ctx) {
   const writes = fileWrites(part).length > 0;
   if (unsafePart(part, ctx, { treeWrites: true })) return null;
   // A listed command with `--dry-run` changes nothing: a read, as the part's own command only.
-  if (dryRunQuery(part)) return { cap: "read" };
+  if (dryRunQuery(part, ctx.npmScripts?.npmrcSame)) return { cap: "read" };
   const git = stripGitGlobals(withoutWrappers(part.words));
   if (!git || (git.dir && !readable(git.dir, ctx))) return null;
   // `npm run` and the paseo and npm queries are judged only as the part's own command: a wrapper (`env npm_config_…=x npm run`, `env -C`, `xargs`) is dropped by withoutWrappers.

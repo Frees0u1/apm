@@ -32,13 +32,15 @@ export const providerInfoQuery = (words) => words.length === 2 && PROVIDER_NAME.
 // and `apm-flow audit --dry-run` skip every write (workflow/lib/ops.mjs).
 export const DRY_RUN = [
   { name: "git clean", re: /^git clean(?: (?:-[dxXfq]+|--dry-run))*$/, need: ["--dry-run"] },
-  { name: "npm pack", re: /^npm pack(?: (?:--dry-run|--ignore-scripts|--json))*$/, need: ["--dry-run", "--ignore-scripts"] },
+  // npm asks the registry of the worktree's `.npmrc` for its update check on every command, so a changed one keeps it a question.
+  { name: "npm pack", re: /^npm pack(?: (?:--dry-run|--ignore-scripts|--json))*$/, need: ["--dry-run", "--ignore-scripts"], npmrc: true },
   { name: "apm-flow labels sync", re: /^apm-flow labels sync(?: (?:--dry-run|--prune))*$/, need: ["--dry-run"] },
   { name: "apm-flow audit", re: /^apm-flow audit(?: --dry-run)*$/, need: ["--dry-run"] },
 ];
 // Whether a simple command is a listed one with `--dry-run`. It must be the part's own command (no wrapper, no `git -C`,
 // no `NAME=value`, no substitution or brace), and no redirect may name a file: `2>&1` and `/dev/null` are fine.
-export const dryRunQuery = (part) => {
+// `npmrcSame` is the worktree's `.npmrc` equal to the default branch's, which the `npm` entry needs.
+export const dryRunQuery = (part, npmrcSame) => {
   if (part.env.length || part.hasSubstitution || part.hasBrace || part.redirects.some((r) => r.target != null && r.target !== "/dev/null")) return false;
-  return DRY_RUN.some((d) => d.re.test(part.words.join(" ")) && d.need.every((o) => part.words.includes(o)));
+  return DRY_RUN.some((d) => (!d.npmrc || npmrcSame === true) && d.re.test(part.words.join(" ")) && d.need.every((o) => part.words.includes(o)));
 };
