@@ -68,6 +68,13 @@ test("panel: a pending request is a Waits-on-you item; Always allow writes a gra
   await answerPermission(engine, r.run, "req-2", "deny", { by: "alice", backend });
   assert.equal(backend.sent.at(-1).response.behavior, "deny");
   assert.match(backend.sent.at(-1).response.message, /alice/);
+  // A request no rule matches: the signal and the ask carry the capability, and the Deny text names it.
+  backend.ask(r.run, bash("yarn add react", "req-3"));
+  await brokerRequests(engine, readRun(dir, r.run), backend.status(readRun(dir, r.run).backend), backend);
+  assert.equal(readRun(dir, r.run).asks["req-3"].rule, "needs:command/yarn");
+  assert.match(allSignals(dir).find((s) => s.key === permissionKey(r.run, "req-3")).text, /needs:command\/yarn/);
+  await answerPermission(engine, r.run, "req-3", "deny", { by: "alice", backend });
+  assert.match(backend.sent.at(-1).response.message, /capability `command\/yarn`.*pattern `yarn add \*`.*do not send a similar request/);
 });
 
 test("panel: a pending request whose permission signal expired is queued again on the next broker pass (#637)", async (t) => {
