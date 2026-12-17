@@ -45,7 +45,7 @@ import { mergeStep, retireBinding, trackerSweep } from "./merge.mjs";
 import { recordMergeQueue } from "./merge-queue.mjs";
 import { cleanClosedIssues } from "./cleanup.mjs";
 import { closedSyncMainRuns, discardClosedSyncMainTurn, reconcileClosedSyncMainStalls, targetClosed } from "./post-merge.mjs";
-import { answeredAt, planJobs, readyFromSnapshot, readySkipped, readySplit, sizeFromPlans, waitingIssues } from "./planning.mjs";
+import { answeredAt, plannerStartFields, planJobs, readyFromSnapshot, readySkipped, readySplit, sizeFromPlans, waitingIssues } from "./planning.mjs";
 export { readyFromSnapshot };
 import { jobKey, reviewStep } from "./reviews.mjs";
 import { applyDecision, openStallDecisions } from "./stalled.mjs";
@@ -470,12 +470,12 @@ export async function launch(engine, job, decision, snap = null, { rateLimited =
   createRun(engineState(engine), record, now);
   transition(engineState(engine), record.run, "starting", {}, now);
   const targetPr = job.pr ? snap?.prs.find((pr) => pr.number === job.pr) : null;
-  // A planner's issue type comes from the snapshot, whichever path built the job (a re-plan after a question, a retry,
-  // a hand-off, `apm-flow start`), so the Bug rule on `check` applies to every planner run.
+  // A planner's issue type comes from the snapshot, whichever path built the job, so the Bug rule on `check` always applies.
   if (job.role === "planner" && job.issue) {
     const issueType = job.issueType ?? typeOf(snap?.issues.find((i) => i.number === job.issue) ?? {}) ?? null;
     job = { ...job, issueType };
-    if (issueType) record = updateRun(engineState(engine), record.run, { issueType }, now);
+    const patch = plannerStartFields(snap, job.issue, issueType, engine.config);
+    if (patch) record = updateRun(engineState(engine), record.run, patch, now);
   }
   if (targetPr) record = updateRun(engineState(engine), record.run, { targetHead: targetPr.headRefOid ?? null }, now);
   const staleLaunch = cancelStaleVerifierLaunch(engine, record, targetPr, now, { rateLimited });

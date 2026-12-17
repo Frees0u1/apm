@@ -21,7 +21,7 @@ The scope decision belongs to the maintainer in each case below. Stop with `need
 
 ## 2. Size and review
 
-**Size.** `S` means about an hour of work. `M` means one to three hours of work. `L` means the work is too large for one PR. A maintainer may already set a `Size:` label. That label belongs to the maintainer. Plan within that label. Ask with `needs-user` when the work clearly does not fit that label.
+**Size.** `S` means about an hour of work. `M` means one to three hours of work. `L` means the work is too large for one PR. A maintainer may already set a `Size:` label. That label belongs to the maintainer. Plan within that label. A maintainer comment or decision that names another size outranks the label: plan that size. The engine then replaces the label with the plan's size. Ask with `needs-user` when the work clearly does not fit that label.
 
 **Review.** Decide the reviewer count for the first push of the PR. The count runs from 0 to `review.maxReviewers`. State what each reviewer looks at. State a focus and the paths for each reviewer. Reviewers are optional. Name a reviewer only where a second reader is likely to catch a miss. The implementer's own review can miss such a point. Examples are concurrency, security, and a shared contract. Give at least one reviewer when the change likely touches a path in `review.criticalPaths`. The engine rejects a plan without that reviewer. Always give `why`, also for no reviewer. The implementer's self-review precedes each handover. You do not plan that self-review.
 

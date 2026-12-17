@@ -95,18 +95,6 @@ export function admit(job, ctx) {
   });
   if (dup) reasons.push(`already running: ${ref} ${role}${dup.run ? ` (run ${dup.run})` : ""}`);
 
-  // 3. Capacity per role.
-  const cap = ctx.capacity?.[role] ?? capacityFor(config, role);
-  const busy = ctx.active?.[role] ?? 0;
-  if (busy >= cap) reasons.push(`capacity: ${busy} of ${cap} ${role} slots busy`);
-  // 3b. Open issues: a new implementer binding only while fewer than dispatch.maxOpenIssues bindings are in the active
-  // queue; a binding that waits (stalled, needing the maintainer, failed, waiting for quota) takes no slot.
-  if (role === "implementer" && isNewWork(job) && ctx.bound && !ctx.bound.has(job.issue)) {
-    const open = maxOpenIssuesFor(config);
-    const busy = ctx.activeBound?.size ?? ctx.bound.size;
-    if (busy >= open) reasons.push(`open issues: ${busy} of ${open} issues hold an active implementer`);
-  }
-
   // 4. Dependencies, deferrals, holds.
   if (STARTS_WORK.includes(role) && job.issue) {
     const deps = job.dependsOn ?? dependenciesOf(ctx.issue, config.dependsPattern, job.issue);
@@ -133,6 +121,19 @@ export function admit(job, ctx) {
     else if (hasManualLabel(ctx.pr)) reasons.push(`manual: #${ctx.pr.number ?? job.pr} is managed manually`);
     if (isNewWork(job) && job.issue && ctx.openDecision) reasons.push(`waiting on maintainer: decision ${ctx.openDecision.id} (${ctx.openDecision.kind})`);
     if (STARTS_WORK.includes(role) && job.issue && ctx.pendingPause) reasons.push(`pause pending: #${job.issue}`);
+  }
+
+  // 4c. Capacity per role. Listed after the plan and decision reasons, so a line that shows a plan problem and a full
+  // pool names the plan problem first.
+  const cap = ctx.capacity?.[role] ?? capacityFor(config, role);
+  const busy = ctx.active?.[role] ?? 0;
+  if (busy >= cap) reasons.push(`capacity: ${busy} of ${cap} ${role} slots busy`);
+  // 4d. Open issues: a new implementer binding only while fewer than dispatch.maxOpenIssues bindings are in the active
+  // queue; a binding that waits (stalled, needing the maintainer, failed, waiting for quota) takes no slot.
+  if (role === "implementer" && isNewWork(job) && ctx.bound && !ctx.bound.has(job.issue)) {
+    const open = maxOpenIssuesFor(config);
+    const busy = ctx.activeBound?.size ?? ctx.bound.size;
+    if (busy >= open) reasons.push(`open issues: ${busy} of ${open} issues hold an active implementer`);
   }
 
   // 5. Provider policy and availability: a provider pause (a rate-limit cooldown is one), and quota when the caller
