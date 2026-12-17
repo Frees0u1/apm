@@ -41,7 +41,7 @@ import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededP
 import { ChecksChip, VerdictChip, verdictShown } from "./ReviewChips";
 import { MergeSummaries, useMergeQueueView } from "./MergeQueueView";
 import { progressDetail, progressParts } from "../shared/progress";
-import { ApmBrandMark, ApmLockup } from "./brand";
+import { ApmLockup } from "./brand";
 import { boardFamilies, cachedTone, hoverStep, MANUAL_FAMILY, mutedOn, stateFamily, type Family, type Tone } from "./tint";
 import { columnTitle, stateShape, type StateShape } from "./state-icon";
 import { boardSurfaces, optical, radius, space, type } from "./tokens";
@@ -174,7 +174,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     }
   }), [qc]);
   useEffect(() => () => merger.cancel(), [merger]);
-  useSubscription(boardChanges, {}, (event) => {
+  const changes = useSubscription(boardChanges, {}, (event) => {
     setLive(event.live);
     if (lastChangeVersion.current !== null && event.version > lastChangeVersion.current) merger.push(webhookScopes(event.events));
     lastChangeVersion.current = event.version;
@@ -239,7 +239,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
         onFiled={(row) => { if (row.number && row.repo.toLowerCase() === repo.toLowerCase()) showIssue(row.repo, row.number); }}>
         <RepoEnginesProvider repos={repos}>
         <OpenRequests signal={compose} />
-        <Toolbar view={settingsOpen ? null : view} repos={repos} repo={repo} onRepo={switchRepo} settings={settingsOpen} live={live} onOpenApm={() => openApm()}
+        <Toolbar view={settingsOpen ? null : view} repos={repos} repo={repo} onRepo={switchRepo} settings={settingsOpen} live={live} liveFailed={changes.status === "error"} onOpenApm={() => openApm()}
           onView={(v) => { setView(v); closeSettings(); }} onSettings={() => (settingsOpen ? closeSettings() : openSettings("board"))} />
         <HighlightContext.Provider value={highlight}>
           <LiveContext.Provider value={live}>
@@ -284,7 +284,7 @@ function OpenRequests({ signal }: { signal: { open: number; list: number; previe
 
 /* ---------- Toolbar: brand and repository, then the engine, requests and settings; the view tabs on a row under it ---------- */
 
-function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onRepo(repo: string): void; settings: boolean; live: boolean; onView(v: BoardView): void; onSettings(): void; onOpenApm(): void }) {
+function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onRepo(repo: string): void; settings: boolean; live: boolean; liveFailed: boolean; onView(v: BoardView): void; onSettings(): void; onOpenApm(): void }) {
   const { c, compact } = useUi();
   const needs = useContext(OpenNeedsContext);
   const engines = useContext(RepoEnginesContext);
@@ -302,10 +302,9 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onR
   return (
     <View style={{ paddingHorizontal: compact ? space[3] : space[4], borderBottomWidth: 1, borderColor: c.border }}>
       <View style={{ minHeight: compact ? 52 : 56, flexDirection: "row", alignItems: "center", gap: space[2] }}>
-        <ApmBrandMark size={compact ? 26 : 28} />
         <RepoTitle repos={p.repos} repo={p.repo} onRepo={p.onRepo} />
         <View style={{ flex: 1 }} />
-        <ToolbarStatus live={!!p.live} one={one} onOpenApm={() => p.onOpenApm()} onOpenNeeds={needs.open} />
+        <ToolbarStatus live={!!p.live} liveFailed={p.liveFailed} one={one} onOpenApm={() => p.onOpenApm()} onOpenNeeds={needs.open} />
         <RequestsIndicator />
         {compact ? null : <NewRequestButton />}
         {compact ? null : (
