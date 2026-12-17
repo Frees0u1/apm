@@ -1,12 +1,11 @@
 # Agent instructions for this repository
 
-These apply to every agent working here (Claude Code reads them through CLAUDE.md). Details: CONTRIBUTING.md.
+These rules apply to every agent in this repository. Claude Code reads them through CLAUDE.md. Details: [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Every pull request
-
-- **Keep docs and specs in step.** For any user-visible change, update the relevant `docs/` page and `workflow/spec/` in the same PR. Update `CHANGELOG.md` only for an explicitly requested formal release. Review both READMEs when preparing that release and edit them only where the top-level capabilities, quick start or installation guidance need an update. Keep technical details in the docs and specs.
-- Name the human reviewer when you create the PR, inside APM or not: `gh pr create --reviewer <first entry of maintainers in apm-flow config>` (drafts too), then check `gh pr view <pr> --json reviewRequests` shows it. GitHub refuses the PR's own author; any other refusal goes, with GitHub's message, in the PR body (apm-work-issue has the full rule).
-- Local tests are the implementer's (the agent writing the change, in its worktree): before each push run `npm run typecheck`, `npm run lint` (ESLint, not the skills lint) and the tests related to the change (`node --experimental-strip-types --import ./test/setup.mjs --test test/<file>`; `npm run lint:skills` when skills or agents change), and the full `npm test` before each handover to the maintainer. The PR body names the commands, their results and the head they ran on. Every other role (reviewer, verifier, overseer, and the apm-setup agent; no agent merges, the engine does) runs no tests and reads GitHub CI with `gh pr checks <pr>` (and `gh run view <run id> --log-failed` for failures). `apm-flow ci` is maintainer-only.
-- Settings come from `apm-flow config`; `.gitignore` keeps `.github/apm.yml` and the verifier memory out of commits.
-- Never push to `main`; never tag by hand (the Release workflow tags a version bump).
+- **Keep docs and specs in step.** For a user-visible change, update the relevant `docs/` page and `workflow/spec/` in the same PR. Update `CHANGELOG.md` only for a formal release that a maintainer requests. For that release, review both READMEs. Edit them only where the top-level capabilities, quick start or installation guidance need an update. Put technical details in the docs and specs.
+- **Name the human reviewer** when you create a PR, inside APM or not (also a draft PR): `gh pr create --reviewer <first entry of maintainers in apm-flow config>`. Then check that `gh pr view <pr> --json reviewRequests` shows the reviewer. GitHub refuses the PR author. Put any other refusal, with the GitHub message, in the PR body (full rule: apm-work-issue).
+- **Local tests belong to the implementer** (the agent that writes the change, in its worktree). Before each push, run `npm run typecheck`, `npm run lint` (ESLint, not the skills lint) and the tests for the change: `node --experimental-strip-types --import ./test/setup.mjs --test test/<file>`. Run `npm run lint:skills` when skills or agents change. Before each handover to the maintainer, run the full `npm test`. The PR body names each command, its result and the head it ran on.
+- **Other roles run no tests.** The reviewer, verifier, supervisor and apm-setup agent read GitHub CI with `gh pr checks <pr>` (for a failure: `gh run view <run id> --log-failed`). No agent merges; the engine merges ([merge](workflow/spec/merge.md)). `apm-flow ci` is for maintainers only.
+- **Settings** come from `apm-flow config`. `.gitignore` keeps `.github/apm.yml` and the verifier memory out of commits.
+- **Never push to `main`. Never tag by hand.** The Release workflow tags a version bump ([formal releases](workflow/spec/merge.md#5-formal-releases)).
 - Write GitHub text in English.

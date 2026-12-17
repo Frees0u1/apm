@@ -23,8 +23,8 @@ npm run state-chart            # issue lifecycle chart: workflow/spec/states.md 
 This repository uses its own workflow ([.github/apm.example.yml](.github/apm.example.yml), [states](workflow/spec/states.md)). `apm-flow init` writes the committed example and a local profile outside the checkout for personal settings; `.github/apm.yml` is never read. Change shared settings in `.github/apm.example.yml` through a PR.
 
 - Open an issue from a form. It receives a type and `Triage`. A maintainer moves it to `Backlog` or `PendingPick`.
-- Pull requests close their issue (`Closes #n`) and document how they were verified.
-- Only maintainers give signals: an Approve review, `/approve` on their own PR (after the newest commit), `/reject`, or a review comment requesting changes.
+- A pull request closes its issue (`Closes #n`) and states how it was verified.
+- Only maintainers give signals. Which signals count: [states](workflow/spec/states.md#3-maintainers-and-signals).
 
 ## Changing a skill safely
 
@@ -32,7 +32,7 @@ Skills and the verifier agent are installed into other people's agents. Users pi
 
 1. Edit the source in `skills/<name>/SKILL.md` or `agents/<name>.md`.
 2. Keep the wording provider-neutral. Use `[<agent>]`, never a literal prefix, and put provider details into the adapters in `workflow/lib/providers/`.
-3. If the change touches the protocol (states, markers, signals, the report envelope, the routing table), change `workflow/spec/` and the code constants in the same pull request. The routing table in `workflow/spec/report.md` is generated: paste `routingTable()` from `workflow/lib/report.mjs`, and regenerate `workflow/spec/report.schema.json` from `reportSchema()`. Tests fail until both match.
+3. If the change touches the protocol (states, markers, signals, the report envelope, the [routing table](workflow/spec/report.md#routing)), change `workflow/spec/` and the code constants in the same pull request. The routing table in `workflow/spec/report.md` is generated: paste `routingTable()` from `workflow/lib/report.mjs`, and regenerate `workflow/spec/report.schema.json` from `reportSchema()`. Tests fail until both match.
 4. Mention every new `apm-flow` command in `CLI_COMMANDS` (`workflow/lib/lint.mjs`) and the help text.
 5. Run `node bin/apm-flow.mjs lint` and `npm test`.
 6. Try it: `apm-flow skills install --provider <name> --scope project` in a scratch repository, then `apm-flow doctor`.
@@ -40,10 +40,12 @@ Skills and the verifier agent are installed into other people's agents. Users pi
 
 ## Release
 
-**CI prereleases**: Every passing merge to `main` publishes a GitHub prerelease tagged `vX.Y.Z.<github.run_number>.<short-hash>` (for example `v1.2.4.128.0211f54`) with npm archive `1.2.4-ci.128.g0211f54`. See [docs/development.md](docs/development.md#release) for installation and local packing details.
+**CI prereleases**: Every passing merge to `main` publishes a GitHub prerelease. Tag and archive naming: [merge](workflow/spec/merge.md#6-ci-prereleases). Installation and local packing: [docs/development.md](docs/development.md#release).
 
-**Formal releases**:
+**Formal releases**: The policy (version choice, release PR, publish, retry) is in [merge](workflow/spec/merge.md#5-formal-releases). Steps for the release PR:
 
-1. **Choose the version**: Default to the next patch in the latest released series (starting from `0.6.0`). Reserve a minor bump for substantial changes; only the repository owner can authorize a minor bump by approving the release PR with the exact review body `/release-minor X.Y.0` (covering the release head under [merge.md](workflow/spec/merge.md)).
-2. **Prepare the release PR**: Run `npm version <x.y.z> --no-git-tag-version` and summarize notable changes since the last formal release in `CHANGELOG.md` under `## [<version>] - <date>` (including any Unreleased notes). Review both READMEs for high-level updates to capabilities, quick start, or installation. Ordinary PRs skip these release files.
-3. **Publish**: When the release PR merges, the Release workflow verifies the commit installs from Git and reaches `running` in a throwaway Paseo daemon, then tags `v<version>` and publishes a GitHub Release using the required `CHANGELOG.md` section. Rerun the workflow from Actions to retry; never tag by hand. Users install with `npm i -g github:<owner>/apm#v<version>` or `paseo plugin install git:<owner>/apm --ref v<version>`.
+1. Run `npm version <x.y.z> --no-git-tag-version`. Never tag by hand: the Release workflow tags the merged version bump.
+2. Move the `Unreleased` notes, and add the notable changes since the last formal release, under `## [<version>] - <date>` in `CHANGELOG.md`. The Release workflow fails without a `## [<version>]` section.
+3. Review both READMEs for updates to capabilities, quick start or installation.
+
+Rerun the Release workflow from Actions to retry a failed publish. Ordinary PRs skip `CHANGELOG.md` and the version bump. Users install with `npm i -g github:<owner>/apm#v<version>` or `paseo plugin install git:<owner>/apm --ref v<version>`.
