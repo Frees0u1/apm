@@ -18,7 +18,15 @@ function readConfigSafe(ctx) {
 
 export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = process.env, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print, errPrint }) {
   if (sub === "mode") {
-    const want = rest[0] ?? null;
+    // The wanted mode is the first argument that is neither a flag nor the value of --by; none means a read.
+    let want = null;
+    for (let i = 0; i < rest.length; i++) {
+      if (rest[i] === "--by") i++;
+      else if (!rest[i].startsWith("--")) {
+        want = rest[i];
+        break;
+      }
+    }
     if (want && (paseoAgentId || isAgentSession(env))) return fail("an agent session cannot change supervisor mode; only the maintainer can");
     try {
       if (want) supervisorMode.setMode(dir, want, { by: option("--by", process.env.USER || null), authorize: flag("--authorize") });

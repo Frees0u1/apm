@@ -103,8 +103,23 @@ test("cli: supervisor start claims and prints the session's facts in one call; c
     assert.equal(c.status, 1);
     assert.match(c.stdout, /1 decision\(s\) unanswered[\s\S]*apm-flow decide d-1 <retry\|hold>/);
     assert.equal(run("supervisor", "mode", "autopilot").status, 2, "an agent session cannot switch supervisor mode");
-    const asMaintainer = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "supervisor", "mode", "autopilot"], { cwd: repo, encoding: "utf8", env: { ...env, PASEO_AGENT_ID: "", APM_IDENTITY: "human" } });
+    const modeFile = path.join(dir, "supervisor-mode.json");
+    const read = run("supervisor", "mode", "--json");
+    assert.equal(read.status, 0, read.stderr);
+    assert.deepEqual(Object.keys(JSON.parse(read.stdout)).sort(), ["mode", "source"]);
+    assert.equal(fs.existsSync(modeFile), false, "reading the mode writes nothing");
+    for (const args of [["autopilot", "--json"], ["--json", "autopilot"], ["--by", "alice", "autopilot"]]) {
+      assert.equal(run("supervisor", "mode", ...args).status, 2, `an agent session cannot switch the mode with ${args.join(" ")}`);
+    }
+    assert.equal(fs.existsSync(modeFile), false);
+    const asMaintainer = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "supervisor", "mode", "--by", "alice", "autopilot"], { cwd: repo, encoding: "utf8", env: { ...env, PASEO_AGENT_ID: "", APM_IDENTITY: "human" } });
     assert.equal(asMaintainer.status, 0);
+    assert.equal(JSON.parse(fs.readFileSync(modeFile, "utf8")).by, "alice");
+    const maintainerRead = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "supervisor", "mode", "--json"], { cwd: repo, encoding: "utf8", env: { ...env, PASEO_AGENT_ID: "", APM_IDENTITY: "human" } });
+    assert.equal(JSON.parse(maintainerRead.stdout).mode, "autopilot");
+    const byOnly = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "supervisor", "mode", "--by", "idle"], { cwd: repo, encoding: "utf8", env: { ...env, PASEO_AGENT_ID: "", APM_IDENTITY: "human" } });
+    assert.equal(byOnly.status, 0);
+    assert.equal(JSON.parse(fs.readFileSync(modeFile, "utf8")).mode, "autopilot", "--by <value> alone changes nothing");
     assert.equal(run("decide", "d-1", "retry").status, 0);
     assert.equal(run("supervisor", "checkpoint").status, 0);
   } finally {
