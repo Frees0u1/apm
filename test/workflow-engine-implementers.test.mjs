@@ -884,7 +884,7 @@ test("tick: a bound implementer's next turn stalls with a handoff decision while
 });
 
 test("refusal: a waiting event keeps admission's reasons on the binding; written on change only, gone when the turn starts (#940)", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"]), issue(13, ["PendingReview"])], prs: [pr(31, 13, H1)] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"]), issue(13, ["PendingReview"])], prs: [pr(31, 13, H1)] });
   const state = filesState(dir);
   const first = (await tick(engine)).started.find((s) => s.job.issue === 12).run; // the only implementer slot is busy now
   impl.postEvent(state, 13, { key: "r1", kind: "revise", head: null, source: "verifier", pr: 31, text: "fix" }, T0);
