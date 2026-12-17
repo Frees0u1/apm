@@ -60,13 +60,13 @@ The board adds one entry to the Paseo sidebar. Settings → Board → **Sidebar*
 
 - **Lite (default):** One icon row that opens the board. It reads no data.
 - **Rich:** The icon row plus five rows. Each row shows one value, totalled over every repository in the Board settings, and opens the board:
-  - **Engine:** `on` when every repository's engine runs. `n/m on` when some engines are stopped. `n errors` when a panel read or an engine fails.
+  - **Engine:** `on` when every repository's engine takes work. `n/m on` when some engines are off (an all-provider pause). `n errors` when a panel read or an engine fails.
   - **Decisions:** Open decision cards.
   - **To approve:** PRs that wait only for your approval.
   - **Runs today:** Live runs `/` runs started today.
   - **Merged today:** PRs merged today.
 
-"Today" starts at midnight on the device that shows the sidebar. The engine sends the raw times of the last 24 h (`day` in `apm-flow engine panel`), and the client counts from its own midnight.
+"Today" starts at midnight on the device that shows the sidebar. The engine sends the raw times of the last 26 h (`day` in `apm-flow engine panel`), and the client counts from its own midnight.
 
 Cost: the entry stays mounted, so rich mode reads `engine panel` for every board repository every 10 s, also while the board is closed. The read is the one the open board shares (cached for 3 s). It makes no GitHub request. Lite never reads.
 

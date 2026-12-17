@@ -93,13 +93,14 @@ export function partOf(repo: string, part: Part, r: Read, host: HostState | null
 export function sidebarOf(items: { repo: string; read: Read; host: HostState | null }[], dayStart: number): SidebarSummary {
   const out: SidebarSummary = { repos: items.length, engine: { running: 0, stopped: 0, error: 0 }, decisions: 0, toApprove: 0, running: 0, todayRuns: 0, todayMerged: 0, errors: [] };
   for (const { repo, read: r, host } of items) {
-    const message = r.error ?? host?.error ?? null;
+    const p = r.panel;
+    // On unless the panel shows an all-provider pause (the board's "off"); host.running is only true during a tick.
+    const message = r.error ?? host?.error ?? (p?.stale ? "no tick for three intervals" : null);
     if (message) {
       out.engine.error++;
       out.errors.push({ repo, message });
-    } else if (host?.running) out.engine.running++;
+    } else if (p && !p.runtime.some((e) => e.kind === "pause" && !e.provider && !e.expired)) out.engine.running++;
     else out.engine.stopped++;
-    const p = r.panel;
     if (!p) continue;
     out.decisions += p.decisions.length;
     out.toApprove += p.toApprove.length;
@@ -192,7 +193,8 @@ export function createApm(deps: ApmDeps) {
     const loop = () => {
       timer = deps.setTimer(() => void send().finally(() => { if (!signal.aborted) loop(); }), PUSH_MS);
     };
-    const onChange = () => void send(true);
+    // changed(repo) already dropped that repository's cached read, so only it is read again.
+    const onChange = () => void send();
     const sets = repos.map((repo) => {
       const set = listeners.get(repo) ?? new Set();
       listeners.set(repo, set);

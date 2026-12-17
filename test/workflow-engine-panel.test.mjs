@@ -428,16 +428,20 @@ test("panel: mergeQueue is the record plus the PRs merged in the last 15 minutes
   assert.deepEqual(q.merged.map((m) => [m.pr, m.issue]), [[28, 10]]);
 });
 
-test("panel: day carries the admit times of the 24 h window's runs and the merged events' times, in epoch ms (#868)", (t) => {
+test("panel: day carries the admit times of the runs and the merged events' times of the last 26 h, in epoch ms (a 25 h local day fits)", (t) => {
   const { dir, store, config } = setup(t);
   assert.deepEqual(panelState({ config, dir, store, now: T0 }).day, { runs: [], merged: [] });
-  createRun(dir, newRun({ repo: "acme/widgets", role: "verifier", pr: 1, run: "d0" }, T0 - 3600_000), T0 - 3600_000);
-  transition(dir, "d0", "cancelled", {}, T0 - 3600_000);
-  appendEvent(dir, { kind: "merged", pr: 28, issue: 10, sha: "d".repeat(40) }, T0 - 2 * 3600_000);
-  appendEvent(dir, { kind: "merged", pr: 27, issue: 9, sha: "e".repeat(40) }, T0 - 30 * 3600_000);
+  const H = 3600_000;
+  for (const [run, ago] of [["d0", H], ["d1", 25 * H], ["d2", 27 * H]]) {
+    createRun(dir, newRun({ repo: "acme/widgets", role: "verifier", pr: 1, run }, T0 - ago), T0 - ago);
+    transition(dir, run, "cancelled", {}, T0 - ago);
+  }
+  appendEvent(dir, { kind: "merged", pr: 28, issue: 10, sha: "d".repeat(40) }, T0 - 2 * H);
+  appendEvent(dir, { kind: "merged", pr: 26, issue: 8, sha: "f".repeat(40) }, T0 - 25 * H);
+  appendEvent(dir, { kind: "merged", pr: 27, issue: 9, sha: "e".repeat(40) }, T0 - 30 * H);
   const day = panelState({ config, dir, store, now: T0 }).day;
-  assert.deepEqual(day.runs, [T0 - 3600_000]);
-  assert.deepEqual(day.merged, [T0 - 2 * 3600_000]);
+  assert.deepEqual(day.runs.sort(), [T0 - 25 * H, T0 - H]);
+  assert.deepEqual(day.merged.sort(), [T0 - 25 * H, T0 - 2 * H]);
 });
 
 // Finished runs (cancelled) admitted i seconds before T0: f0 is the newest.
