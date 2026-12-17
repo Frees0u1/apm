@@ -26,7 +26,7 @@ Component `Toolbar` in `client/Screen.tsx`.
 
 ## Repository title
 
-Component `RepoTitle` in `client/Screen.tsx`.
+Component `RepoTitle` in `client/RepoTitle.tsx`.
 
 | Name | Kind |
 |---|---|

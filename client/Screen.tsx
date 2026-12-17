@@ -24,6 +24,7 @@ import { DropGlow, Meta, StateMark } from "./Marks";
 import { ApmSettingsTab } from "./ApmSettings";
 import { useLegacyImport } from "./useLegacyImport";
 import { ApmView } from "./Apm";
+import { RepoTitle } from "./RepoTitle";
 import { scopeIssues, scopePrs } from "./repo-scope";
 import { useRepoChoice } from "./useRepoChoice";
 import { ToolbarStatus } from "./ToolbarStatus";
@@ -133,9 +134,14 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const [needsNonce, setNeedsNonce] = useState(0);
   const needsValue = useMemo(() => ({ nonce: needsNonce, open: () => { setView("reviews"); setPanel(null); setNeedsNonce((n) => n + 1); } }), [needsNonce]);
   // A configured repository named by a link, a notification or a chip is selected first; its name is the one in the list.
+  // A switch drops the requests aimed at the old repository (a Review focus, a run to open), so they cannot fire when it is chosen again.
+  const switchRepo = (name: string) => {
+    if (name !== repo) { setFocusPr(null); setApmRun(null); }
+    choose(name);
+  };
   const select = (name: string | undefined) => {
     const own = name ? repos.find((r) => r.toLowerCase() === name.toLowerCase()) : undefined;
-    if (own) choose(own);
+    if (own) switchRepo(own);
     return own;
   };
   const openApm = (name?: string, runId?: string) => {
@@ -202,13 +208,15 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   // Screen params from a notification, the command center or the sidebar: issue (+repo), preview, requests, compose, view. An effect: showIssue also invalidates a query.
   const paramKey = JSON.stringify(params ?? {});
   useEffect(() => {
+    // The repositories come with the settings: until they are read, a repository named by the params cannot be matched, so the command waits.
+    if (!configured) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- applies a one-shot navigation command (params) that arrives from outside; it cannot be derived from state
     if (params?.issue && params.repo) showIssue(params.repo, Number(params.issue));
     else { select(params?.repo); ({ needs: needsValue.open, reviews: () => openReview(null), apm: () => openApm(params?.repo), stats: () => { setView("stats"); closeSettings(); } } as Record<string, () => void>)[params?.view ?? ""]?.(); }
     if (params?.preview) setCompose((x) => ({ ...x, preview: { id: params.preview!, nonce: (x.preview?.nonce ?? 0) + 1 } }));
     else if (params?.requests) setCompose((x) => ({ ...x, list: x.list + 1 }));
     if (params?.compose) setCompose((x) => ({ ...x, open: x.open + 1 }));
-  }, [paramKey]); // eslint-disable-line react-hooks/exhaustive-deps -- paramKey stands for params
+  }, [paramKey, configured]); // eslint-disable-line react-hooks/exhaustive-deps -- paramKey stands for params
 
   let body: ReactNode;
   if (store.status === "loading" || who.isLoading) body = <Loading />;
@@ -231,7 +239,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
         onFiled={(row) => { if (row.number && row.repo.toLowerCase() === repo.toLowerCase()) showIssue(row.repo, row.number); }}>
         <RepoEnginesProvider repos={repos}>
         <OpenRequests signal={compose} />
-        <Toolbar view={settingsOpen ? null : view} repos={repos} repo={repo} onRepo={choose} settings={settingsOpen} live={live} onOpenApm={() => openApm()}
+        <Toolbar view={settingsOpen ? null : view} repos={repos} repo={repo} onRepo={switchRepo} settings={settingsOpen} live={live} onOpenApm={() => openApm()}
           onView={(v) => { setView(v); closeSettings(); }} onSettings={() => (settingsOpen ? closeSettings() : openSettings("board"))} />
         <HighlightContext.Provider value={highlight}>
           <LiveContext.Provider value={live}>
@@ -308,38 +316,6 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onR
       <Tabs a11y="Views" value={p.view} onChange={p.onView}
         options={[{ value: "reviews", label: "Reviews", count: badge }, { value: "tasks", label: "Tasks" }, { value: "stats", label: "Stats" }, { value: "apm", label: "APM" }]} />
     </View>
-  );
-}
-
-// The title names the repository the Board shows. With several repositories it is a button that opens the list; each row
-// counts the items waiting for you there, and a dot on the title says another repository has some (docs/design.md 2.1).
-function RepoTitle(p: { repos: string[]; repo: string; onRepo(repo: string): void }) {
-  const { c, compact } = useUi();
-  const engines = useContext(RepoEnginesContext);
-  const [picking, setPicking] = useState(false);
-  const title = { fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground } as const;
-  if (p.repos.length < 2) return p.repo ? <Text numberOfLines={1} style={[{ flexShrink: 1 }, title]}>{p.repo}</Text> : null;
-  const waiting = (repo: string) => reviewBadge([engines.get(repo.toLowerCase())?.inbox]);
-  const elsewhere = p.repos.some((r) => r !== p.repo && waiting(r) > 0);
-  return (
-    <>
-      <Press accessibilityRole="button" accessibilityLabel={`Repository: ${p.repo}. Change${elsewhere ? ". Another repository needs you" : ""}`} onPress={() => setPicking(true)} hitSlop={compact ? 6 : 2}
-        style={{ flexShrink: 1, minHeight: compact ? 44 : 36, flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>
-        <Text numberOfLines={1} style={[{ flexShrink: 1 }, title]}>{p.repo}</Text>
-        <Icon name="ChevronDown" size={16} color={c.foregroundMuted} />
-        {elsewhere ? <View style={{ width: 8, height: 8, borderRadius: radius.control - optical, backgroundColor: c.statusDanger }} /> : null}
-      </Press>
-      <Sheet title="Repository" open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: space[2] }}>
-        {p.repos.map((r) => {
-          const n = waiting(r);
-          return (
-            <PickRow key={r} label={r} current={r === p.repo} a11y={n ? `${r}, ${n} waiting for you` : r}
-              detail={n ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{n}</Text> : undefined}
-              onPress={() => { setPicking(false); p.onRepo(r); }} />
-          );
-        })}
-      </Sheet>
-    </>
   );
 }
 

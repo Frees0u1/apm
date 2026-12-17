@@ -16,7 +16,7 @@ export const GROUPS = [
   { view: "Board", file: "Screen.tsx", component: "ApmScreen", controls: [["Reset APM settings", "Reset APM settings"]] },
   { view: "Toolbar", file: "Screen.tsx", component: "Toolbar", controls: [["Refresh", "Refresh"], ["Settings", "Settings"], ["View tabs", "Views"]] },
   {
-    view: "Repository title", file: "Screen.tsx", component: "RepoTitle", sheets: [["Repository sheet", "Repository"]],
+    view: "Repository title", file: "RepoTitle.tsx", component: "RepoTitle", sheets: [["Repository sheet", "Repository"]],
     controls: [["Repository", "Repository: "], ["Repository choice", "{n ? `${r}, ${n} waiting for you` : r}"]],
   },
   { view: "Onboarding", file: "Screen.tsx", component: "Onboarding", controls: [["Connect repository", "Connect repository"]] },
