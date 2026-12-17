@@ -18,7 +18,7 @@ import { dotGlob, expandLoop, inDoubleQuotes, inside, unwrapShellC } from "./she
 
 export { expandLoop };
 import { FORBIDDEN_UNLESS_GRANTED } from "./policy.mjs";
-import { OPTION_ROLES } from "./report.mjs";
+import { OPTION_ROLES } from "./report.mjs"; import { PASEO_READ } from "./paseo-read.mjs";
 import { providerFor, toolsFor } from "./providers/index.mjs";
 import { DENY_HINTS, HARMLESS_EDITOR, KIT_RULES, PROGRAM_ENV, UNREADABLE_COMMAND, firstRule, invariant, optionCommands, runs, withoutWrappers } from "./rules.mjs";
 
@@ -109,15 +109,19 @@ const CLASSIFIERS = [
   [/^gh api\b/, "gh-api"],
   [/^gh (pr (create|edit|comment|ready|close|reopen)|issue (create|edit|comment|close|reopen)|run rerun|label)\b/, "gh-write"],
   [/^(npm (install|i) (-g|--global)|pnpm add -g|yarn global add|brew install|pip3? install)\b/, "install"],
+  // Before the `paseo plugin` entry, so `plugin ls` reads and every other plugin form keeps `paseo-plugin`.
+  [PASEO_READ, "read"],
   [/^paseo plugin\b/, "paseo-plugin"],
   [SPAWN_AGENT, "spawn-agent"],
   // A test runner pointed at files (the worktree's own): `node --test test/x.mjs`, never `node -e`.
   [/^node( --[\w-]+(=\S+)?| --import \S+)* --test( \S+)+$/, "test"],
   [/^(npx vitest run|pytest|cargo test|go test)\b/, "test"],
   [/^(cat|head|tail|wc|ls|pwd|grep|rg|stat|file|diff|sort|cut|tr|echo|basename|dirname|which|true)\b/, "read"],
-  // `cd` to a readable directory (the paths check below), and npm's read-only questions about the installed packages (`npm view` reaches the network and stays a question).
+  // `cd` to a readable directory (the paths check below), and npm's read-only questions; `npm view` takes `--json` only.
   [/^cd( |$)/, "read"],
   [/^npm (ls|list|explain|why)\b/, "read"],
+  [/^npm root(?: -g| --global)?$/, "read"],
+  [/^npm view (?:@[\w.-]+\/)?[\w.-]+(?:@[\w.^~<>=*-]+)?(?: [A-Za-z_][\w.[\]-]*)*(?: --json)?$/, "read"],
 ];
 // A configured verification command (config `verification`): the command alone, or `--` and `--flag [plain words]`
 // (`--open Open details`), each word relative: none starts with `/` or `-` or holds `..`, so `--out /etc` and

@@ -46,17 +46,17 @@ function setup(t) {
 test("panel: a pending request is a Waits-on-you item; Always allow writes a grant for every profile and answers it", async (t) => {
   const { dir, store, config, backend, engine, start } = setup(t);
   const r = start({ issue: 98, role: "implementer" });
-  backend.ask(r.run, bash("npm view puppeteer version", "req-1"));
+  backend.ask(r.run, bash("npm pack puppeteer version", "req-1"));
   const left = await brokerRequests(engine, readRun(dir, r.run), backend.status(readRun(dir, r.run).backend), backend);
   assert.equal(left, 1);
   const p = panelState({ config, dir, store, now: T0 });
   assert.equal(p.permissions.length, 1);
-  assert.deepEqual([p.permissions[0].run, p.permissions[0].request, p.permissions[0].subject, p.permissions[0].pattern], [r.run, "req-1", "npm view puppeteer version", "npm view *"]);
+  assert.deepEqual([p.permissions[0].run, p.permissions[0].request, p.permissions[0].subject, p.permissions[0].pattern], [r.run, "req-1", "npm pack puppeteer version", "npm pack *"]);
   assert.equal(p.runs.find((x) => x.run === r.run).state, "waiting");
 
   await assert.rejects(answerPermission(engine, r.run, "nope", "once", { by: "alice", backend }), /no pending request nope/);
   const res = await answerPermission(engine, r.run, "req-1", "always", { by: "alice", backend });
-  assert.deepEqual([res.grant.role, res.grant.pattern, res.grant.by], ["implementer", "npm view *", "alice"]);
+  assert.deepEqual([res.grant.role, res.grant.pattern, res.grant.by], ["implementer", "npm pack *", "alice"]);
   assert.equal(store.grants().length, 1);
   assert.deepEqual(backend.sent.at(-1), { agentId: readRun(dir, r.run).backend.agentId, permission: "req-1", response: { behavior: "allow" } });
   assert.equal(readRun(dir, r.run).permissions["req-1"], "approve");
@@ -73,7 +73,7 @@ test("panel: a pending request is a Waits-on-you item; Always allow writes a gra
 test("panel: a pending request whose permission signal expired is queued again on the next broker pass (#637)", async (t) => {
   const { dir, backend, engine, start } = setup(t);
   const r = start({ issue: 98, role: "implementer" });
-  backend.ask(r.run, bash("npm view puppeteer version", "req-1"));
+  backend.ask(r.run, bash("npm pack puppeteer version", "req-1"));
   const pass = () => brokerRequests(engine, readRun(dir, r.run), backend.status(readRun(dir, r.run).backend), backend);
   await pass();
   const key = permissionKey(r.run, "req-1");
@@ -100,8 +100,8 @@ test("panel: Always allow on a script-like command answers once and writes no gr
 test("permissions: a pending request the agent no longer lists leaves Waits on you, also when the list is empty", async (t) => {
   const { dir, config, store, backend, engine, start } = setup(t);
   const r = start({ issue: 98, role: "implementer" });
-  backend.ask(r.run, bash("npm view a version", "req-1"));
-  backend.ask(r.run, bash("npm view b version", "req-2"));
+  backend.ask(r.run, bash("npm pack a version", "req-1"));
+  backend.ask(r.run, bash("npm pack b version", "req-2"));
   const broker = () => brokerRequests(engine, readRun(dir, r.run), backend.status(readRun(dir, r.run).backend), backend);
   assert.equal(await broker(), 2);
   // The maintainer answers req-1 in Paseo itself: the agent lists only req-2.
@@ -120,11 +120,11 @@ test("permissions: a pending request the agent no longer lists leaves Waits on y
 test("permissions: an answer that lands between the broker's read and its write is kept", async (t) => {
   const { dir, backend, engine, start } = setup(t);
   const r = start({ issue: 98, role: "implementer" });
-  backend.ask(r.run, bash("npm view a version", "req-1"));
+  backend.ask(r.run, bash("npm pack a version", "req-1"));
   await brokerRequests(engine, readRun(dir, r.run), backend.status(readRun(dir, r.run).backend), backend);
   // The tick reads the run and the agent's list, then the board answers req-1, then the tick decides req-2 and writes.
   const stale = readRun(dir, r.run);
-  backend.ask(r.run, bash("npm view b version", "req-2"));
+  backend.ask(r.run, bash("npm pack b version", "req-2"));
   const agent = backend.status(stale.backend);
   await answerPermission(engine, r.run, "req-1", "once", { by: "alice", backend });
   await brokerRequests(engine, stale, agent, backend);
@@ -373,12 +373,12 @@ test("config store: several profile keys in one validated write; runtime extend 
 test("permissions: a pending request is decided again each tick; a grant added since settles it without the maintainer (live acceptance)", async (t) => {
   const { dir, store, config, backend, engine, start } = setup(t);
   const r = start({ issue: 171, role: "implementer" });
-  backend.ask(r.run, bash("npm view puppeteer version", "req-9"));
+  backend.ask(r.run, bash("npm pack puppeteer version", "req-9"));
   assert.equal(await brokerRequests(engine, readRun(dir, r.run), backend.status(readRun(dir, r.run).backend), backend), 1);
   assert.equal(readRun(dir, r.run).permissions["req-9"], "pending");
   // Still pending on the next tick: no second answer, no second ask.
   assert.equal(await brokerRequests(engine, readRun(dir, r.run), backend.status(readRun(dir, r.run).backend), backend), 1);
-  store.addGrant({ role: "implementer", pattern: "npm view *", by: "alice", reason: "test" });
+  store.addGrant({ role: "implementer", pattern: "npm pack *", by: "alice", reason: "test" });
   assert.equal(await brokerRequests(engine, readRun(dir, r.run), backend.status(readRun(dir, r.run).backend), backend), 0);
   assert.deepEqual(backend.sent.at(-1).response, { behavior: "allow" });
   assert.equal(readRun(dir, r.run).permissions["req-9"], "approve");
@@ -523,8 +523,8 @@ test("panel: permission-waiting live run keeps its capacity slot across answer-t
   const cfg = { ...config, dispatch: { ...config.dispatch, capacity: { implementer: 1 } } };
   engine.config = cfg;
   const r = start({ issue: 665, pr: 693, role: "implementer" });
-  backend.ask(r.run, bash("npm view a version", "req-1"));
-  backend.ask(r.run, bash("npm view b version", "req-2"));
+  backend.ask(r.run, bash("npm pack a version", "req-1"));
+  backend.ask(r.run, bash("npm pack b version", "req-2"));
   const broker = () => brokerRequests(engine, readRun(dir, r.run), backend.status(readRun(dir, r.run).backend), backend);
   assert.equal(await broker(), 2);
   assert.equal(readRun(dir, r.run).state, "waiting");
@@ -546,7 +546,7 @@ test("panel: permission-waiting live run keeps its capacity slot across answer-t
   assert.deepEqual(implCap(T0 + 1000), { role: "implementer", active: 1, max: 1 });
 
   // Resolving directly on the backend (Paseo) also keeps the slot reserved across the broker pass until reconcile.
-  backend.ask(r.run, bash("npm view c version", "req-3"));
+  backend.ask(r.run, bash("npm pack c version", "req-3"));
   assert.equal(await broker(), 1);
   backend.answer(r.run, "req-3");
   assert.equal(await broker(), 0);

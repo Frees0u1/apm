@@ -266,7 +266,7 @@ test("overseer: native question metadata, grant exemption, and structured delive
 test("permissions: ordinary tool permissions still support deny/once/always and reject answer", async (t) => {
   const { dir, store, engine, backend, start } = setup(t);
   const r = start({ issue: 775 });
-  backend.ask(r.run, { id: "req-bash", kind: "tool", name: "Bash", input: { command: "npm view lodash version" } });
+  backend.ask(r.run, { id: "req-bash", kind: "tool", name: "Bash", input: { command: "npm pack lodash version" } });
   await brokerRequests(engine, readRun(dir, r.run), backend.status(r.backend), backend);
 
   await assert.rejects(
