@@ -108,18 +108,49 @@ export function issueDependencies(issue, dependsPattern, self = issue?.number ??
 }
 const dependsOnOpen = (dependsPattern, openNumbers) => (issue) => issueDependencies(issue, dependsPattern).some((n) => openNumbers.has(n));
 
-// Highest priority first, then lowest number; issues that depend on a still-open issue wait.
-export function pickIssue(issues, openNumbers, dependsPattern, catalog) {
-  if (!Array.isArray(catalog)) throw new Error("pickIssue needs the label catalog (config.labels)");
-  const waits = dependsOnOpen(dependsPattern, openNumbers);
-  return issues.filter((i) => !waits(i)).sort((a, b) => priority(a, catalog) - priority(b, catalog) || a.number - b.number)[0] || null;
+// The one queue order (Ready dispatch, planning, Backlog promotion, status, pool): highest priority first (catalog
+// order, no label last), then lowest issue number. A three-way compare: Infinity - Infinity is NaN.
+export const compareQueue = (catalog) => (a, b) => {
+  const pa = priority(a, catalog);
+  const pb = priority(b, catalog);
+  return pa === pb ? a.number - b.number : pa < pb ? -1 : 1;
+};
+
+// "Priority:P1" or "no priority": the priority part of a rank explanation.
+const priorityText = (issue, catalog) => inGroup(issue, catalog, "priority").join(", ") || "no priority";
+const rankWhy = (issue, catalog) => `${priorityText(issue, catalog)}, then lowest issue number`;
+
+// Orders issues into the queue. ready: issues without an open dependency, best first, each { issue, rank (1-based),
+// why }. waiting: issues that depend on a still-open issue, prerequisites (within this list) before dependents, ties in
+// queue order, each { issue, on: [open issue numbers] }; a dependency cycle ends in queue order. The result does not
+// depend on the input order.
+export function queueOrder(issues, { open, dependsPattern, catalog }) {
+  if (!Array.isArray(catalog)) throw new Error("queueOrder needs the label catalog (config.labels)");
+  const cmp = compareQueue(catalog);
+  const sortedIssues = [...issues].sort(cmp);
+  const onOf = (i) => issueDependencies(i, dependsPattern).filter((n) => open.has(n));
+  const ready = [];
+  let waiting = [];
+  for (const issue of sortedIssues) {
+    const on = onOf(issue);
+    if (on.length) waiting.push({ issue, on });
+    else ready.push({ issue, rank: ready.length + 1, why: rankWhy(issue, catalog) });
+  }
+  const ordered = [];
+  while (waiting.length) {
+    const numbers = new Set(waiting.map((w) => w.issue.number));
+    const next = waiting.find((w) => !w.on.some((n) => numbers.has(n) && n !== w.issue.number)) ?? waiting[0];
+    ordered.push(next);
+    waiting = waiting.filter((w) => w !== next);
+  }
+  return { ready, waiting: ordered };
 }
 
 export const typeOf = (issue) => issue.type?.name ?? issue.type ?? null;
 
 // Backlog issues the supervisor or dispatcher may move to PendingPick on their own, best first. Mechanical: labels,
-// body and the lists below, no judgment. Ranked by priority, then type in `issueTypes` order, then smaller size,
-// then oldest. An issue with the largest size label is kept with `plan: true`: a planner splits it, nobody implements it.
+// body and the lists below, no judgment. Ranked as the queue (compareQueue): priority, then lowest issue number; type and
+// size only decide eligibility. An issue with the largest size label is kept with `plan: true`: a planner splits it, nobody implements it.
 // skip: numbers in handled.txt/deferred.txt; linked: issues an open PR already works on; exclude: label names kept out.
 // Only trusted work qualifies (trust: { maintainers, identity }): a maintainer or the trusted bot opened the issue, or
 // was the last to add Backlog to it. labeler(number) -> { login, bot } | null reads that, and is called only for
@@ -130,18 +161,13 @@ export function backlogCandidates(issues, { open, skip = new Set(), linked = new
   const trusted = (u) => Boolean(u?.login) && isTrustedActor(u.login, u.bot, trust);
   const waits = dependsOnOpen(dependsPattern, open);
   const largest = catalog.filter((l) => l.group === "size").at(-1)?.name;
-  const typeRank = (i) => (issueTypes.includes(typeOf(i)) ? issueTypes.indexOf(typeOf(i)) : Infinity);
-  const cmp = (x, y) => (x === y ? 0 : x < y ? -1 : 1); // Infinity - Infinity is NaN
   return issues
     .filter((i) => labelNames(i).includes("Backlog") && !hasManualLabel(i) && !skip.has(i.number) && !linked.has(i.number) && !waits(i))
     .filter((i) => !issueTypes.length || issueTypes.includes(typeOf(i)))
     .filter((i) => !labelNames(i).some((n) => exclude.includes(n)))
     .filter((i) => trusted({ login: i.user?.login, bot: i.user?.type === "Bot" }) || trusted(labeler(i.number)))
-    .sort((a, b) => cmp(priority(a, catalog), priority(b, catalog)) || cmp(typeRank(a), typeRank(b)) || cmp(groupRank(a, catalog, "size"), groupRank(b, catalog, "size")) || a.number - b.number)
-    .map((issue) => {
-      const inputs = [...inGroup(issue, catalog, "priority"), typeOf(issue), ...inGroup(issue, catalog, "size")].filter(Boolean);
-      return { issue, plan: Boolean(largest) && labelNames(issue).includes(largest), why: inputs.length ? inputs.join(", ") : "no priority, type or size" };
-    });
+    .sort(compareQueue(catalog))
+    .map((issue, k) => ({ issue, rank: k + 1, plan: Boolean(largest) && labelNames(issue).includes(largest), why: rankWhy(issue, catalog) }));
 }
 
 // Agents other than implementers get their model by role (revisers are implementers, so they still use the issue's model).

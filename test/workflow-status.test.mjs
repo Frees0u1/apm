@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { summarize } from "../workflow/lib/status.mjs";
+import { formatSummary, scan, summarize } from "../workflow/lib/status.mjs";
 
 const H1 = "bdb9585d00000000000000000000000000000001";
 const H2 = "10bd02ea00000000000000000000000000000002";
@@ -51,4 +51,30 @@ test("summarize excludes open reviewer gate and needsYou holds while rework is a
     },
   );
   assert.deepEqual(sum.awaitingReview.map((x) => x.number), []);
+});
+
+test("scan and summarize: the Ready queue shows rank and priority, waiting issues name their open dependencies", () => {
+  const label = (n) => ({ name: n });
+  const issues = [
+    { number: 30, title: "newest", labels: [label("PendingPick")], body: "" },
+    { number: 20, title: "waits", labels: [label("PendingPick"), label("Priority:P0")], body: "Depends on #10" },
+    { number: 10, title: "prereq", labels: [label("PendingPick"), label("Priority:P2")], body: "" },
+    { number: 15, title: "urgent", labels: [label("PendingPick"), label("Priority:P0")], body: "" },
+  ];
+  const config = {
+    maintainers: ["m"], branchPrefix: "agent/issue-", dependsPattern: "Depends on #(\\d+)",
+    labels: [{ name: "Priority:P0", group: "priority" }, { name: "Priority:P2", group: "priority" }],
+  };
+  const s = scan(config, { openIssues: () => issues, openPrs: () => [], issueItems: () => [] });
+  const sum = summarize(s);
+  assert.deepEqual(sum.nextUp.map((n) => [n.number, n.rank, n.why]), [
+    [15, 1, "Priority:P0, then lowest issue number"],
+    [10, 2, "Priority:P2, then lowest issue number"],
+    [30, 3, "no priority, then lowest issue number"],
+  ]);
+  assert.deepEqual(sum.dependencyWait, [20]);
+  assert.deepEqual(sum.dependencyWaitOn, [{ number: 20, on: [10] }]);
+  const text = formatSummary(sum);
+  assert.match(text, /1\. #15 Priority:P0, then lowest issue number/);
+  assert.match(text, /Waiting on dependencies {2}#20 \(waiting on #10\)/);
 });

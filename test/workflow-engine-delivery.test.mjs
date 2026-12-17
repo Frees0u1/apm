@@ -869,7 +869,7 @@ test("publisher: a plan published for a Blocked issue moves it to PendingPick, e
 });
 
 test("dependencies: GitHub's native blocked-by comes first, the body's Depends on lines only without it (#298)", async () => {
-  const { issueDependencies, pickIssue } = await import("../workflow/lib/protocol.mjs");
+  const { issueDependencies, queueOrder } = await import("../workflow/lib/protocol.mjs");
   const { normalizeIssue } = await import("../workflow/lib/engine/snapshot.mjs");
   const P = "Depends on #(\\d+)";
   assert.deepEqual(issueDependencies({ number: 5, body: "Depends on #3", blockedBy: [4, 5] }, P), [4], "native wins, without itself");
@@ -880,7 +880,7 @@ test("dependencies: GitHub's native blocked-by comes first, the body's Depends o
   assert.deepEqual([n.blockedBy, n.parent], [[8], 1]);
   // Picking: an issue blocked natively by an open issue waits, though its body names none.
   const catalog = [{ name: "Priority:P1", group: "priority" }];
-  assert.equal(pickIssue([{ number: 9, body: "", labels: [], blockedBy: [8] }, { number: 10, body: "", labels: [] }], new Set([8]), P, catalog).number, 10);
+  assert.deepEqual(queueOrder([{ number: 9, body: "", labels: [], blockedBy: [8] }, { number: 10, body: "", labels: [] }], { open: new Set([8]), dependsPattern: P, catalog }).ready.map((r) => r.issue.number), [10]);
 });
 
 test("verifier head reconciliation (#710): pre-start live check, mismatch suppression, bounded retry, and persistent stall", async (t) => {
