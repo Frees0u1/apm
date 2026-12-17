@@ -7,7 +7,7 @@ import { localDayStart, sidebarRows } from "../client/sidebarRows.ts";
 import { configExplain, profileDiff, queuedJobsFor, startWork, workClose, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, capacityOverride, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeWhat, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
-  decisionSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, mergeMeta, mergeQueueSchema, mergeStepText, mergeTitle, queueOrder, queueRowLine, queueSummary, queueSummaryText, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
+  decisionSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, mergeMeta, mergePanelRows, mergeQueueSchema, mergeStepText, mergeTitle, queueOrder, queueRowLine, queueSummary, queueSummaryText, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
 const NOW = Date.parse("2026-12-06T10:00:00Z");
@@ -407,6 +407,20 @@ test("merge queue: the schemas accept every stage, partial and merged, and a pan
   assert.equal(panelSchema.parse(older).mergeQueue, null);
   assert.equal(inboxSchema.parse({ repo: "acme/widgets", decisions: [], permissions: [], noVerdict: [], error: null }).mergeQueue, null);
   assert.equal(panelSchema.parse({ ...older, mergeQueue: { snapshotAt: null, prs: [] } }).mergeQueue?.merged.length, 0);
+});
+
+test("merge queue panel: tail first, head last, merges newest first", () => {
+  const prs = [
+    entry({ pr: 1, stage: "merging", position: 1 }),
+    entry({ pr: 3, stage: "next", position: 3 }),
+    entry({ pr: 2, stage: "next", position: 2 }),
+  ];
+  const merged = [{ pr: 10, at: iso(900_000) }, { pr: 12, at: Date.parse(iso(60_000)) }, { pr: 11, at: iso(300_000) }];
+  const rows = mergePanelRows(queue(prs, { merged }));
+  assert.deepEqual(rows.queued.map((e) => e.pr), [3, 2, 1]);
+  assert.equal(rows.head, 1);
+  assert.deepEqual(rows.merged.map((m) => m.pr), [12, 11, 10]);
+  assert.equal(mergePanelRows(queue([])).head, null);
 });
 
 test("merge queue: order, header summary and row line", () => {
