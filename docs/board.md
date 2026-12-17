@@ -143,12 +143,12 @@ One shared rule (`shared/review-placement.mjs`), keyed by repository, PR number,
 
 ### Agent statistics
 
-The **Stats** segment shows spend for one repository over `24h`, `7d` (default), `30d`, or `All`: estimated cost, active time, runs, tokens, **By role**, and **By issue** (5 first, **Show more** adds 25). Expanded PR summaries end with an **Agents** section for that PR and its linked issue.
+The **Stats** segment shows delivery for one repository over **7 days** (default), **30 days** or **All time**: four KPI tiles (**Merged PRs**, **Median cycle time**, **First-pass verifier**, **Reviewer findings**) with a trend line and the change against the window before, one estimated cost and one token figure, and a **By agent** table (PRs, merged, revise rounds, median time, cost, tokens per agent profile). Delivery figures need a time window, so **All time** shows only cost and tokens. Expanded PR summaries end with an **Agents** section for that PR and its linked issue.
 
 The board server runs bundled `bin/apm-flow.mjs stats --json` ([running-agents.md](running-agents.md)) in a local checkout (from Settings → **Agent statistics**, else `apm-flow repos`, else a Paseo workspace), caches results for 2 minutes, and reads that checkout's `.github/apm.example.yml` and your active local profile (`worktreeDir`, `stats.prices`). Costs are API list-price estimates, not a bill, and Antigravity (`agy`) runs are not counted.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="design/stats-wide-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="design/stats-wide-light.png">
-  <img alt="APM Stats view showing agent runs, active time, tokens and estimated cost by role and by issue" src="design/stats-wide-light.png">
+  <img alt="APM Stats view showing four delivery KPI tiles with trend lines, estimated cost and tokens, and the By agent table" src="design/stats-wide-light.png">
 </picture>

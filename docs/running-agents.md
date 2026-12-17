@@ -113,7 +113,7 @@ Each request counts once regardless of how many times the broker re-evaluated it
 
 ### Delivery metrics
 
-Plain `apm-flow stats` prints a **Delivery** section (`delivery` in `--json`) from the engine's runs and events (no GitHub calls): merged PRs, median cycle time (first implementer start to merge), first-pass verifier rate, and reviewer findings per PR. It compares the `--since` window against the equal preceding window, with a daily series, deltas, and a per-agent table. Definitions: [workflow/spec/report.md](../workflow/spec/report.md) ("Delivery metrics").
+Plain `apm-flow stats` prints a **Delivery** section (`delivery` in `--json`) from the engine's runs and events (no GitHub calls): merged PRs, median cycle time (first implementer start to merge), first-pass verifier rate, and reviewer findings per PR. It compares the `--since` window against the equal preceding window, with a daily series, deltas, and a per-agent table (PRs, merged, revise rounds, median time; in `--json` also `costUsd`, `tokens` and `unpriced`, from the transcript runs of the profile's issues and PRs, and `null` for an agent with none). Definitions: [workflow/spec/report.md](../workflow/spec/report.md) ("Delivery metrics").
 
 ### Quality metrics
 

@@ -33,7 +33,7 @@ test("a single PR: cycle time, first pass, findings, by-agent row", () => {
   assert.equal(d.cycleMedianMs, 2 * DAY);
   assert.equal(d.firstPassRate, 1);
   assert.equal(d.findingsPerPr, 2);
-  assert.deepEqual(d.byAgent, [{ agent: "claude", merged: 1, reviseRounds: 1, prs: 1, medianMs: 2 * DAY }]);
+  assert.deepEqual(d.byAgent, [{ agent: "claude", merged: 1, reviseRounds: 1, prs: 1, medianMs: 2 * DAY, costUsd: null, tokens: null, unpriced: null }]);
   assert.equal(d.series.find((s) => s.day === "2026-12-04").merged, 1);
   assert.equal(d.series[0].merged, 0);
   assert.equal(d.change.merged, 1);
@@ -80,4 +80,32 @@ test("an even count's median is the mean of the two middle values: window, day a
   assert.equal(d.cycleMedianMs, 5 * H);
   assert.equal(d.series.find((s) => s.day === "2026-12-02").cycleMedianMs, 5 * H);
   assert.equal(d.byAgent[0].medianMs, 5 * H);
+});
+
+const tx = (issue, pr, costUsd, out, unpriced = []) => ({ role: "implementer", issue, pr, costUsd, unpriced, tokens: { input: 1, output: out, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 } });
+
+test("transcript runs are credited to the profile that owns their issue or PR; a run with no owner is left out", () => {
+  const runs = [impl(1, T0 + DAY, { profile: "A" }), impl(2, T0 + DAY, { profile: "B", ref: { pr: 22 } })];
+  const events = [merged(1, T0 + 2 * DAY), { kind: "merged", pr: 22, at: iso(T0 + 2 * DAY) }];
+  const d = deliveryStats(runs, events, win, [tx(1, null, 1.5, 9), tx(1, null, 0.5, 9, ["m"]), tx(null, 22, 2, 4), tx(77, null, 99, 99)]);
+  const by = Object.fromEntries(d.byAgent.map((r) => [r.agent, r]));
+  assert.deepEqual([by.A.costUsd, by.A.tokens, by.A.unpriced], [2, 20, true]);
+  assert.deepEqual([by.B.costUsd, by.B.tokens, by.B.unpriced], [2, 5, false]);
+});
+
+test("an owner that started before the window gets a row for its cost, which the text output leaves out", () => {
+  const runs = [impl(1, T0 - 5 * DAY, { profile: "A" }), impl(2, T0 + DAY, { profile: "B" })];
+  const d = deliveryStats(runs, [merged(2, T0 + 2 * DAY)], win, [tx(1, null, 4, 1)]);
+  const a = d.byAgent.find((r) => r.agent === "A");
+  assert.deepEqual([a.prs, a.merged, a.costUsd], [0, 0, 4]);
+  const text = formatDelivery(d);
+  assert.ok(text.includes("B "));
+  assert.ok(!text.includes("A  "), "no zero-PR line");
+});
+
+test("an agent with transcript runs but no merged PR still gets a row; one with none keeps null cost", () => {
+  const runs = [impl(1, T0 + DAY, { profile: "A" }), impl(2, T0 + DAY, { profile: "B" })];
+  const d = deliveryStats(runs, [merged(1, T0 + 2 * DAY)], win, [tx(2, null, 3, 1)]);
+  assert.equal(d.byAgent.find((r) => r.agent === "A").costUsd, null);
+  assert.equal(d.byAgent.find((r) => r.agent === "B").costUsd, 3);
 });
