@@ -188,3 +188,11 @@ test("handback: needsHandbackConsent counts an agent handle in the run registry 
   assert.equal(needsHandbackConsent({ ...b, replaceApproved: { by: "alice" } }, []), false);
   assert.equal(needsHandbackConsent({ ...b, history: [{ what: "turn" }] }, []), false);
 });
+
+test("handback: a dry run says the events are held and writes no card", async (t) => {
+  const { dir, engine, state } = setup(t, { issues: [issue(12)], prs: [pr(30, 12, H1)] });
+  post(state, "v1", "revise", "verifier");
+  const dry = await tick({ ...engine, dryRun: true });
+  assert.match(dry.refused.find((r) => r.job.issue === 12).reasons.join(), /handback/);
+  assert.deepEqual(cards(dir), []);
+});
