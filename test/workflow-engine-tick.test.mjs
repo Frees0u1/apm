@@ -1266,9 +1266,6 @@ test("a suspended run whose resume message may have been delivered gives way onl
   backend.hasMessage = async () => undefined;
   await tick(engine);
   assert.equal(runs.readRun(dir, run).state, "suspended", "an unknown answer waits");
-  backend.hasMessage = async () => true;
-  await tick(engine);
-  assert.equal(runs.readRun(dir, run).state, "suspended", "delivered: the run stays");
   backend.hasMessage = async () => false;
   await tick(engine);
   assert.equal(runs.readRun(dir, run).state, "cancelled", "confirmed not delivered");
@@ -3929,6 +3926,95 @@ test("a Move answer on the card hands the run off like the CLI; the card is dism
   runs.transition(other.dir, other.run, "cancelled", { note: "stopped" }, other.engine.now());
   await tick(other.engine);
   assert.equal(decisions.readDecision(other.dir, open.id).status, "dismissed");
+});
+
+test("a dropped provider hands back the turn of a suspended run that is no longer the binding's current turn, and clears a binding stall whose record is gone", async (t) => {
+  const { dir, engine, advance, run } = await droppedImplementer(t);
+  // An ended turn revived as suspended: the binding has no current turn, an empty inbox and a stall with no record.
+  implementers.editBinding(filesState(dir), 12, (b) => Object.assign(b, { turn: null, inbox: [], stall: { reason: "no report", at: new Date(engine.now()).toISOString() } }), engine.now());
+  advance(61_000);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "cancelled");
+  const b = implementers.readBinding(filesState(dir), 12);
+  assert.equal(b.counts.recoveries, 0);
+  assert.deepEqual(stalledDecisions(dir).map(([k]) => k), ["implementer-handoff"], "the work is not dropped silently: the handoff card opens");
+});
+
+test("a confirmed delivery of the resume message puts the run back to running even though its provider was dropped", async (t) => {
+  const { dir, engine, advance, run } = await droppedImplementer(t);
+  runs.updateRun(dir, run, (r) => ({ suspension: { ...r.suspension, intent: { id: "msg-1", at: new Date(engine.now()).toISOString() } } }), engine.now());
+  engine.backends.memory.hasMessage = async () => true;
+  advance(61_000);
+  const t2 = await tick(engine);
+  assert.deepEqual(t2.resumed, [{ run, to: "running" }]);
+  assert.equal(runs.readRun(dir, run).state, "running");
+});
+
+test("a card answer waits while the resume message may have arrived; no card opens for a confirmed delivery", async (t) => {
+  const { dir, engine, advance, run } = await mixedSuspended(t);
+  advance(121 * 60_000);
+  await tick(engine);
+  const [card] = handoffCards(dir);
+  runs.updateRun(dir, run, (r) => ({ suspension: { ...r.suspension, intent: { id: "msg-1", at: new Date(engine.now()).toISOString() } } }), engine.now());
+  engine.backends.memory.hasMessage = async () => undefined;
+  decisions.decide(dir, card.id, "model-1", { by: "alice", maintainers: ["alice"] });
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "suspended", "unknown delivery: the answer waits");
+  assert.equal(decisions.readDecision(dir, card.id).status, "answered");
+  engine.backends.memory.hasMessage = async () => false;
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "cancelled", "not delivered: the answer is applied");
+
+  const other = await mixedSuspended(t);
+  runs.updateRun(other.dir, other.run, (r) => ({ suspension: { ...r.suspension, intent: { id: "msg-2", at: new Date(other.engine.now()).toISOString() } } }), other.engine.now());
+  other.engine.backends.memory.hasMessage = async () => true;
+  other.advance(121 * 60_000);
+  await tick(other.engine);
+  assert.deepEqual(handoffCards(other.dir), [], "delivery confirmed: no card");
+});
+
+test("a Move answer for a suspended verifier archives its old agent, like the CLI", async (t) => {
+  const { dir, mem, engine, advance, verifier } = await suspendedVerifier(t, LONG);
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, providers: ["agy:gemini", "claude"] } };
+  advance(121 * 60_000);
+  await tick(engine);
+  const [card] = handoffCards(dir);
+  assert.ok(card, "the card opens");
+  decisions.decide(dir, card.id, "model-1", { by: "alice", maintainers: ["alice"] });
+  await tick(engine);
+  assert.equal(runs.readRun(dir, verifier).state, "cancelled");
+  assert.equal(mem.byRun(verifier).archived, true);
+});
+
+test("two suspended runs of one issue each get their own card", async (t) => {
+  const { dir, engine, advance, run } = await mixedSuspended(t);
+  const r = runs.readRun(dir, run);
+  runs.createRun(dir, { ...r, run: "planner-x", role: "planner", phase: "plan" }, engine.now());
+  advance(121 * 60_000);
+  await tick(engine);
+  const cards = handoffCards(dir).filter((d) => d.status === "open");
+  assert.deepEqual(cards.map((d) => d.run).sort(), [run, "planner-x"].sort());
+  assert.equal(new Set(cards.map((d) => d.target)).size, 2);
+});
+
+test("a failed quota probe neither restarts the 2-hour clock nor dismisses the open card", async (t) => {
+  const { dir, mem, engine, advance, run } = await mixedSuspended(t);
+  const since = runs.readRun(dir, run).suspension.since;
+  advance(121 * 60_000);
+  await tick(engine);
+  const [card] = handoffCards(dir);
+  assert.ok(card);
+  advance(4 * 3600_000);
+  await tick(engine); // the quota is back: the probe resumes the run, in this tick
+  assert.equal(runs.readRun(dir, run).state, "running");
+  assert.equal(decisions.readDecision(dir, card.id).status, "open", "the card waits for the probe's outcome");
+  mem.fail(run, LONG);
+  await tick(engine);
+  const again = runs.readRun(dir, run);
+  assert.equal(again.state, "suspended");
+  assert.equal(again.suspension.since, since, "the wait began at the first suspension");
+  assert.equal(decisions.readDecision(dir, card.id).status, "open");
+  assert.equal(handoffCards(dir).length, 1);
 });
 
 test("no card opens when no other provider of the role has quota", async (t) => {
