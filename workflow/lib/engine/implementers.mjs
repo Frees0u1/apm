@@ -24,7 +24,7 @@
 // (LIMITS): past a budget the binding stalls, a recorded fact (stalls.mjs) that the maintainer's next comment lifts.
 import { clearStall, recordStall } from "./stalls.mjs";
 import { handoverAssignment, layoutAssignment } from "../handover-experiment.mjs";
-import { readRun, transition, updateRun } from "./runs.mjs";
+import { listRuns, transition, updateRun } from "./runs.mjs";
 import { SIGNALS, checkedSubscription, subscriptionOf } from "./subscription.mjs";
 
 export const TURN_KINDS = ["implement", "review-fix", "revise", "ci-fix", "sync-main"];
@@ -271,7 +271,10 @@ export function endTurn(state, issue, run, outcome, now = Date.now()) {
 // the inbox, with the budgets they used, so the next turn sends them again through the recovery order and counts them
 // once. Past LIMITS.recoveries in a row, a stall.
 // A run that was not the binding's turn (an adopted or hand-made run) leaves an event of its phase instead.
-export function requeueTurn(state, run, reason, now = Date.now()) {
+// `countRecovery: false` (the engine gave the turn up because its provider is gone, or a maintainer moved it) leaves the
+// recoveries budget alone: no session was lost. A binding made here takes the run's provider and model as its pin, so the
+// next turn does not start on another provider without the maintainer.
+export function requeueTurn(state, run, reason, now = Date.now(), { countRecovery = true } = {}) {
   const issue = run.ref?.issue;
   if (!issue) return null;
   let stalled = null;
@@ -286,7 +289,8 @@ export function requeueTurn(state, run, reason, now = Date.now()) {
     if (own) b.turn = null;
     if (run.ref?.pr && !b.pr) b.pr = run.ref.pr;
     // A paused binding (work.mjs) counts no recovery: stopping its turn is the maintainer's pause, not a lost session.
-    b.counts = { ...emptyCounts(), ...b.counts, recoveries: (b.counts?.recoveries ?? 0) + (b.paused ? 0 : 1) };
+    if (!b.provider && run.provider) Object.assign(b, { provider: run.provider, model: run.model ?? null, thinking: run.thinking ?? null });
+    b.counts = { ...emptyCounts(), ...b.counts, recoveries: (b.counts?.recoveries ?? 0) + (b.paused || !countRecovery ? 0 : 1) };
     remember(b, "turn.requeue", now, { run: run.run, reason });
     if (b.counts.recoveries > LIMITS.recoveries && !b.stall && !b.paused) {
       stalled = `the session could not be recovered ${b.counts.recoveries} times in a row (${reason})`;
@@ -340,6 +344,9 @@ export function handoverRange(b) {
   return { current, previous, handovers: b?.handovers ?? 0 };
 }
 
+// A turn is over once its run was routed (or ended without anything left to route).
+export const turnOver = (r) => !r || Boolean(r.routed) || ["recorded", "cancelled"].includes(r.state);
+
 // A verifier's report about the issue's PR: the head it checked settles a pending handover.
 export function settleHandover(state, issue, head, now = Date.now()) {
   if (!head || !readBinding(state, issue)?.handoverPending) return null;
@@ -388,10 +395,11 @@ export function moveImplementer(engine, issue, target, { by, why, pr = null }, n
   const { state } = engine;
   const b = readBinding(state, issue);
   if (!b) return null;
-  const turn = b.turn ? readRun(engine.dir, b.turn.run) : null;
-  if (turn?.state === "suspended") {
-    transition(engine.dir, turn.run, "cancelled", { note: `moved to ${target}: ${why}`, routed: { at: new Date(now).toISOString(), next: "retry", by } }, now);
-    requeueTurn(state, turn, `moved to ${target} by ${by}`, now);
+  // Every suspended run of the issue gives way, not only the current turn: a detached one (a revived run, an old turn)
+  // would else keep the issue's target and resume on the provider it was moved from.
+  for (const run of listRuns(engine.dir, { state: "suspended" }).filter((r) => r.role === "implementer" && r.ref?.issue === issue)) {
+    transition(engine.dir, run.run, "cancelled", { note: `moved to ${target}: ${why}`, routed: { at: new Date(now).toISOString(), next: "retry", by } }, now);
+    if (b.turn?.run === run.run) requeueTurn(state, run, `moved to ${target} by ${by}`, now, { countRecovery: false });
   }
   repinBinding(state, issue, { provider: target }, by, now);
   approveReplacement(state, issue, by, now);

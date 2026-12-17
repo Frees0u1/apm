@@ -15,6 +15,7 @@ import { usageProviderStatus } from "../workflow/lib/engine/quota.mjs";
 import { answerPermission, brokerRequests } from "../workflow/lib/engine/permissions.mjs";
 import { allSignals, permissionKey } from "../workflow/lib/engine/signals.mjs";
 import { createRun, listRuns, newRun, readRun, transition, updateRun } from "../workflow/lib/engine/runs.mjs";
+import { markOpened, writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { runRows } from "../workflow/lib/engine/reads.mjs";
 import { formatPromotion, recentPromotions } from "../workflow/lib/engine/cli.mjs";
 import { appendEvent, readEvents, writeJson } from "../workflow/lib/engine/store.mjs";
@@ -435,20 +436,28 @@ test("panel: mergeQueue is the record plus the PRs merged in the last 15 minutes
   assert.deepEqual(q.merged.map((m) => [m.pr, m.issue]), [[28, 10]]);
 });
 
-test("panel: day carries the admit times of the runs and the merged events' times of the last 26 h, in epoch ms (a 25 h local day fits)", (t) => {
+test("panel: day carries the times of the issues opened and the PRs merged in the last 26 h, in epoch ms (a 25 h local day fits)", (t) => {
   const { dir, store, config } = setup(t);
-  assert.deepEqual(panelState({ config, dir, store, now: T0 }).day, { runs: [], merged: [] });
+  assert.deepEqual(panelState({ config, dir, store, now: T0 }).day, { opened: [], merged: [] });
   const H = 3600_000;
-  for (const [run, ago] of [["d0", H], ["d1", 25 * H], ["d2", 27 * H]]) {
-    createRun(dir, newRun({ repo: "acme/widgets", role: "verifier", pr: 1, run }, T0 - ago), T0 - ago);
-    transition(dir, run, "cancelled", {}, T0 - ago);
-  }
+  writeSnapshot(dir, { v: 1, repo: "acme/widgets", at: new Date(T0).toISOString(), issues: [], prs: [], opened: { 1: T0 - H, 2: T0 - 25 * H, 3: T0 - 27 * H } });
   appendEvent(dir, { kind: "merged", pr: 28, issue: 10, sha: "d".repeat(40) }, T0 - 2 * H);
   appendEvent(dir, { kind: "merged", pr: 26, issue: 8, sha: "f".repeat(40) }, T0 - 25 * H);
   appendEvent(dir, { kind: "merged", pr: 27, issue: 9, sha: "e".repeat(40) }, T0 - 30 * H);
   const day = panelState({ config, dir, store, now: T0 }).day;
-  assert.deepEqual(day.runs.sort(), [T0 - 25 * H, T0 - H]);
+  assert.deepEqual(day.opened.sort(), [T0 - 25 * H, T0 - H]);
   assert.deepEqual(day.merged.sort(), [T0 - 25 * H, T0 - 2 * H]);
+});
+
+test("snapshot: opened keeps an issue that closed since, drops old ones and starts over for another repository", () => {
+  const H = 3600_000;
+  const snap = (ms, issues, repo = "acme/widgets") => ({ repo, at: new Date(ms).toISOString(), issues: issues.map(([number, at]) => ({ number, created_at: new Date(at).toISOString() })) });
+  const first = markOpened(snap(T0, [[1, T0 - H], [2, T0 - 30 * H]]), null);
+  assert.deepEqual(first.opened, { 1: T0 - H });
+  const second = markOpened(snap(T0 + H, [[3, T0]]), first);
+  assert.deepEqual(second.opened, { 1: T0 - H, 3: T0 });
+  assert.deepEqual(markOpened(snap(T0 + 26 * H, []), second).opened, { 3: T0 });
+  assert.deepEqual(markOpened(snap(T0 + H, [], "acme/other"), second).opened, {});
 });
 
 // Finished runs (cancelled) admitted i seconds before T0: f0 is the newest.

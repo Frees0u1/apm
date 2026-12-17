@@ -35,14 +35,26 @@ export function unexplainedBlocked(opts) {
   return blockedFacts(opts).filter((f) => !f.engine && !f.live).map((f) => f.issue);
 }
 
+// What is about to start or end on work: runs, queued jobs and drops, read once per pass. `workFacts().live(issue, pr)` is
+// true for an owning or open run, a turn or event in the bound session, a queued job or a drop to carry out.
+export function workFacts({ dir, state = filesState(dir) }) {
+  const runs = listRuns(dir);
+  const queue = [...readQueue(dir).map((q) => q.job ?? {}), ...readDrops(state)];
+  const live = (issue, pr = null) => {
+    const mine = (x) => x.issue === issue || (pr != null && x.pr === pr);
+    const b = readBinding(state, issue);
+    return Boolean(b?.turn || b?.inbox?.length || queue.some((j) => mine({ issue: j.issue ?? null, pr: j.pr ?? null })) || runs.some((r) => mine(r.ref ?? {}) && [...OWNING_STATES, ...OPEN_STATES].includes(r.state)));
+  };
+  return { runs, queue, live };
+}
+
 // Per open Blocked issue (not Manual, not paused): `engine` is true when a stall, a decision or a quota cause explains
 // it; `marker` when the engine's own blocker comment is the newest one, or the comments are unknown (ops.mjs
 // `engineBlockedNow`); `live` is true when work is about to start or end on it (an owning or open run, a
 // turn or event in its bound session, a queued job, a drop to carry out).
 export function blockedFacts({ config, issues, prs = [], dir, state = filesState(dir), store = null, now = Date.now(), since = NaN }) {
-  const runs = listRuns(dir);
+  const { runs, live: liveOn } = workFacts({ dir, state });
   const stalls = readStalls(state);
-  const queue = [...readQueue(dir).map((q) => q.job ?? {}), ...readDrops(state)];
   const closedAt = (d) => Math.max(...[d.answer?.at, d.answer?.applied?.at, d.dismissed?.at].map((t) => Date.parse(t ?? "")).filter((t) => t >= 0), -1);
   const decisions = allDecisions(stateOf(dir)).filter((d) => (["open", "answered"].includes(d.status) && !OWN(d)) || closedAt(d) >= since);
   const paused = store ? pausedWork(store) : [];
@@ -57,7 +69,7 @@ export function blockedFacts({ config, issues, prs = [], dir, state = filesState
     if (Object.keys(filedChildren(i.body)).length) continue;
     const b = readBinding(state, i.number);
     const issueRuns = runs.filter((r) => mine(r.ref ?? {}));
-    const live = Boolean(b?.turn || b?.inbox?.length || queue.some((j) => mine({ issue: j.issue ?? null, pr: j.pr ?? null })) || issueRuns.some((r) => [...OWNING_STATES, ...OPEN_STATES].includes(r.state)));
+    const live = liveOn(i.number, pr);
     const engine = stalls.some(mine) || decisions.some((d) => mine(d.ref ?? {})) || quotaBlocked(issueRuns.filter((r) => r.ref?.issue === i.number), now);
     // A snapshot read back without comments cannot tell the engine's Blocked from a person's: no marker means "engine's".
     out.push({ issue: i, engine: Boolean(engine), marker: !i.items || i.complete === false || engineBlockedNow(i.items), live, paused: Boolean(b?.paused) });

@@ -1,4 +1,5 @@
-// Provider load balancer (standalone, not yet wired into dispatch).
+// Provider load balancer. Admission (admit.mjs) calls it for a new run of a role with several providers, and the supervisor
+// (supervisor-agent.mjs) for a new supervisor agent that has no provider to keep; both only when `balancer.enabled`.
 //
 // pickProvider() chooses which provider the next agent should use from a list of candidate targets (a role's providers
 // in a mixed profile, the supervisor's, any role or scenario). It is pure: it reads the usage cache and a load map and
@@ -12,6 +13,10 @@
 //   3. The highest score wins. A tie goes to the earlier candidate, so the profile's order stays the preference.
 import { roleProviders } from "../providers.mjs";
 import { quotaCheck, quotaSettingsFor, usageFor, isLongWindow } from "./quota.mjs";
+import { ownsTarget } from "./runs.mjs";
+
+// Running runs per provider target (any role), the balancer's load.
+export const loadOf = (runs = []) => runs.filter((r) => ownsTarget(r) && r.provider).reduce((m, r) => ({ ...m, [r.provider]: (m[r.provider] ?? 0) + 1 }), {});
 
 // Whether admission balances this role: `balancer.enabled` and more than one provider to choose from. A single-provider
 // profile (claude-only, agy-only, ...) never balances, whatever the flag says.

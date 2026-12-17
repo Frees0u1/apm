@@ -15,7 +15,7 @@ import { optical, radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
 
 // Card titles per decision kind (an ask is titled by its worker in the card); the question stays as the body sentence.
-const KIND_TITLES: Record<string, string> = { "implementer-handoff": "Move to another model", stalled: "Stalled", quota: "Weekly quota", "rule-gap": "Rule gap" };
+const KIND_TITLES: Record<string, string> = { "implementer-handoff": "Move to another model", stalled: "Stalled", quota: "Weekly quota", "quota-handoff": "Quota wait", "rule-gap": "Rule gap" };
 
 // The recommendation of a decision card: a callout apart from the question and the option effects, with the recommended
 // option as a chip. It springs in when a recommendation appears or changes (never on an unchanged refresh); Reduce Motion keeps only the fade.

@@ -208,7 +208,7 @@ export async function handOffRun(engine, run, { to = null, by, backend = null })
   const issue = r.ref?.issue ?? null;
   // The CLI's engine carries no state (only the tick's does): read it through engineState like every sibling here.
   const st = engineState(engine);
-  if (r.role === "implementer" && issue && readBinding(st, issue)?.turn?.run === r.run) {
+  if (r.role === "implementer" && issue && readBinding(st, issue)) {
     moveImplementer({ ...engine, state: st }, issue, pick.target, { by, why: `handed off by ${by}`, pr: r.ref?.pr ?? null }, now);
   } else {
     // A planned reviewer keeps its scope and slot: findings of the new run reach the implementer. Relinked before the

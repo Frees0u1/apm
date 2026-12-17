@@ -415,6 +415,9 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
             <SupervisorModeSwitch mode={curMode} disabled={!!busy} onSelect={(m) => void p.a.act(`supervisor:${m}`, () => setSupMode({ repo: p.repo, mode: m }))} />
           </Row>
         ) : null}
+        {p.data.panel?.supervisor?.providerReason ? (
+          <Row icon="Shuffle" title="Supervisor provider" meta={`${p.data.panel.supervisor.provider ?? ""} · ${p.data.panel.supervisor.providerReason}`} />
+        ) : null}
         {actions.length ? <Row><View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>{actions}</View></Row> : null}
       </Group>
       <Sheet title={menu === "stop" ? "Stop now (hard off)" : menu === "drain" ? "Drain (graceful off)" : menu === "no-new" ? "Finish in-flight (no new work)" : menu === "resume" ? "Resume engine" : "Engine control"} open={menu !== "closed"} onOpenChange={(o) => { if (!o) closeControl(); }} contentContainerStyle={{ gap: space[3] }}>

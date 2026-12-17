@@ -200,6 +200,14 @@ const inbox = inboxSchema.parse(scenario === "quiet" ? {
       { id: "ignore", label: "Ignore", effect: "Close and suppress reopening for 24h" },
     ],
     recommendation: null,
+  }, {
+    id: "d-10", kind: "quota-handoff", title: "Fix flaky startup test", question: "The implementer run r2 has waited for agy:gemini quota for 2 hours; claude has quota now.",
+    facts: { original: "agy:gemini", proposed: "claude", quota: "agy:gemini unavailable (quota exhausted); claude available", failure: null }, ref: { issue: 71, pr: null }, run: "r2", agentId: null, at: ago(3 * minute), maintainerOnly: true,
+    options: [
+      { id: "model-1", label: "Move to claude", effect: "cancels the waiting implementer run r2 and continues the work on claude" },
+      { id: "wait", label: "Wait for agy:gemini", effect: "keeps run r2 waiting until its quota returns; this card is not asked again" },
+    ],
+    recommendation: null,
   }],
   noVerdict: [{ pr: 66, issue: 660, title: "Change 66", since: ago(10 * minute) }],
   // The base client still reads this field when the screenshot runner uses --ref.
@@ -211,13 +219,17 @@ const apmEvents = {
     repo: REPO, at: ago(0), host: { checkout: "/src/widgets", running: true, lastTick: Date.now() - 12_000, error: null }, error: null,
     panel: {
       health: { host: "mira", lastTick: ago(12_000), durationMs: 900, error: null, intervalSeconds: 30 }, stale: false,
-      supervisor: { id: "o1", host: "mira", since: ago(3600_000), seen: ago(minute), agentId: "agent-o", online: true, ...(scenario === "norights" ? { needsAuthorization: true } : {}) },
+      supervisor: { id: "o1", host: "mira", since: ago(3600_000), seen: ago(minute), agentId: "agent-o", online: true, provider: "claude", providerReason: "balancer: claude: 62% headroom, load 1", ...(scenario === "norights" ? { needsAuthorization: true } : {}) },
       preflight: { at: ago(minute), failed: [] }, profile: { name: "claude-only", overrides: 0 }, providers,
       capacity: [{ role: "implementer", active: 1, max: 2 }, { role: "verifier", active: 0, max: 1 }], attention: 1, queue: 0, promotions: [], relays: [{ at: ago(8 * minute), issue: 98, relayedBy: "maintainer:ann", origin: "maintainer", text: "Use the shared helper instead of a new parser" }], narrative: null, watch: { at: null, digest: null, facts: [] }, models: [],
     },
     pauses: [], overrides: [], openDecisions: 0, counts: { runs: 1, waits: inboxItems(inbox).length },
   }),
   "apm.inbox": inbox,
+  // The sidebar's states: loading sends nothing, quiet has only zeros, error has a failed engine.
+  "apm.sidebar": scenario === "loading" ? undefined : scenario === "quiet"
+    ? { repos: 1, engine: { running: 1, stopped: 0, error: 0 }, supervisor: { idle: 1, copilot: 0, autopilot: 0, offline: 0 }, decisions: 0, toApprove: 0, running: 0, todayOpened: 0, todayMerged: 0, errors: [] }
+    : { repos: 2, engine: scenario === "error" ? { running: 1, stopped: 0, error: 1 } : { running: 2, stopped: 0, error: 0 }, supervisor: scenario === "error" ? { idle: 0, copilot: 0, autopilot: 1, offline: 1 } : { idle: 0, copilot: 0, autopilot: 2, offline: 0 }, decisions: 2, toApprove: 3, running: 4, todayOpened: 12, todayMerged: 23, errors: [] },
   "apm.runs": runsFeedSchema.parse({
     repo: REPO, error: null, runsMore: 12, runsCursor: "r3",
     queued: [

@@ -641,6 +641,19 @@ An active (running) agent's ring breathes with RN `Animated` (opacity and scale,
 3. **How the colors are read.** The comment asks that one provider's roles use different colors from one family. This draft reads it as: the hue says the provider, the shade says the role (2.6.2). The other reading, one hue per role shared across providers with the shape alone telling providers apart, is a swap of the table's rows and columns and changes nothing else; say so if that is what you meant.
 4. **Names outside the board.** The name is computed from the id in `shared/`, so the kit could print the same names (`apm-flow status`, the supervisor's report, a Paseo agent's title once agents are launched as Paseo agents, decision 1B) by importing the same lists. Recommended: board only in this PR, the kit as a follow-up issue, so the board ships without a kit release.
 
+### 2.7 Sidebar entry (issue #911)
+
+`client/Sidebar.tsx` draws the plugin's entry in the host sidebar; `client/sidebarView.ts` decides its words. Lite is the host's `SidebarRow` alone. Rich keeps that row, so the host's active state and the lite look stay, and adds one panel. The layout follows the Tasks overview of the Better Paseo plugin.
+
+- **Leads:** the three counts (heading role, 12 px state icon before the number, meta label under it): Decide (`blocked`), Approve (`pendingreview`), Running (`working`). The icon and the number take color only above zero; a zero is muted, so color in the sidebar means something is there.
+- **Then:** the header: `Cpu` for the engine and `Bot` for the supervisor, 14 px, with the state word alone. The icon carries the tone (the `working` green, muted, `statusDanger`). Last: Today, with `CircleDot` (issues opened) and `GitMerge` (PRs merged) before their numbers. The tooltip and the accessibility label spell the names out.
+- **Panel:** radius `panel`, 1 px `border`, `surface0` in light themes and `surface1` in dark ones, one step off the sidebar. Space separates the parts; there are no inner boxes or lines.
+- **Width:** the host sidebar is 320 by default and 200 at its narrowest. Everything fits on one line at 200.
+- **Press:** every part is a kit `Press`: header and last line 44 on touch, counts 56.
+- **States:** loading `…`, failed `Engine unavailable` and `–`. No idle motion.
+
+`npm run screenshots -- --views sidebar [--scenarios quiet,loading,error]` renders it at all three widths.
+
 ## 3. Motion
 
 Motion here is feedback only. Use RN `Animated` with `useNativeDriver: true`, animate only opacity and transform, and add no new library.

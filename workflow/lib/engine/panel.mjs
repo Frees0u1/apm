@@ -24,7 +24,7 @@ import { activeByRole, isActive, listRuns, ownsTarget } from "./runs.mjs";
 import { listBindings } from "./implementers.mjs";
 import { bindingRunId } from "./permissions.mjs";
 import { pendingSignals } from "./signals.mjs";
-import { ciState, readSnapshot } from "./snapshot.mjs";
+import { ciState, LOCAL_DAY_MS, readSnapshot } from "./snapshot.mjs";
 import { verifiedFor } from "../verdict.mjs";
 import { stateOf } from "./state/index.mjs";
 import { queuedRefusal, verifierRefusalText } from "./store.mjs";
@@ -37,8 +37,6 @@ import { quotaCheck, quotaSettingsFor, readUsage, usageFor } from "./quota.mjs";
 
 // Runs that ended longer ago than this are left out unless they still need someone ("All · 24 h" on the board).
 export const RECENT_MS = 24 * 3600_000;
-// How far back `day` reaches: 26 h covers a local day of 25 h (daylight saving ends) plus the clock's rounding.
-const DAY_MS = 26 * 3600_000;
 // The panel carries the live and attention runs plus this many other runs of the window, newest first; the board's
 // "Show more" reads the rest with `engine runs --rows`.
 export const PANEL_RUNS = 50;
@@ -282,6 +280,8 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
       ...(needsAuthorization ? { needsAuthorization: true } : {}),
       ...(supWaiting ? { waiting: supWaiting } : {}),
       ...(previousAgentId ? { previousAgentId } : {}),
+      // Only for the agent the engine created (not a claiming session): its provider and why it was chosen.
+      ...(!online?.paseoAgentId && lock?.agent?.providerReason ? { provider: lock.agent.provider ?? null, providerReason: lock.agent.providerReason } : {}),
     } : null,
     preflight: panelPreflight,
     profile: { name: store?.active() ?? null, overrides: live.filter((e) => e.kind === "override").length },
@@ -301,12 +301,11 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     toApprove,
     mergeQueue: queue ? { ...queue, merged: recentMerges(state, now) } : null,
     runs: shownRuns.map((r) => slimRun(r, { config, dir, now: () => now })),
-    // Raw times (epoch ms) of the runs admitted and the PRs merged in the last DAY_MS: the board's sidebar counts "today"
-    // in the client's own time zone, so the engine keeps no time-zone logic. DAY_MS is wider than 24 h: a local day is
-    // 25 h long when daylight saving ends.
+    // Raw times (epoch ms) of the issues opened and the PRs merged in the last LOCAL_DAY_MS: the board's sidebar counts "today"
+    // in the client's own time zone, so the engine keeps no time-zone logic.
     day: {
-      runs: listRuns(stateOf(dir), { since: now - DAY_MS }).map((r) => Date.parse(r.times?.admitted)).filter((t) => Number.isFinite(t) && t >= now - DAY_MS),
-      merged: state.events.since(now - DAY_MS, ["merged"]).map((e) => Date.parse(e.at)).filter(Number.isFinite),
+      opened: Object.values(snap?.opened ?? {}).filter((t) => t >= now - LOCAL_DAY_MS),
+      merged: state.events.since(now - LOCAL_DAY_MS, ["merged"]).map((e) => Date.parse(e.at)).filter(Number.isFinite),
     },
     // The window's size, how many of its runs `runs` leaves out and the cursor to read them from: the last run of the
     // newest 50 (`engine runs --rows --before <runsCursor>`).

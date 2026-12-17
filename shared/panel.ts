@@ -62,7 +62,8 @@ export const runRowSchema = z.object({
 });
 export type RunRow = z.infer<typeof runRowSchema>;
 
-// A decision (docs/architecture-v3 section 10): implementer-handoff (a model change, maintainer-only), stalled
+// A decision (docs/architecture-v3 section 10): implementer-handoff (a model change, maintainer-only), quota-handoff (a run
+// waiting 2 hours for quota, moved to another provider or kept waiting, maintainer-only), stalled
 // (retry or hold) or ask (a worker's question, maintainer-only; context.role is the worker). Its facts and each
 // option's effect are shown on the card; the recommendation, when someone made one, is the primary button. An option
 // with needsNote is answered only with a note.
@@ -192,6 +193,8 @@ const supervisorSchema = z.object({
   needsAuthorization: z.boolean().optional(),
   waiting: z.string().nullable().optional(),
   previousAgentId: z.string().nullable().optional(),
+  provider: z.string().nullable().optional(),
+  providerReason: z.string().optional(),
 });
 
 export const panelSchema = z.object({
@@ -220,8 +223,8 @@ export const panelSchema = z.object({
   runsTotal: z.number().default(0),
   runsMore: z.number().default(0),
   runsCursor: z.string().nullable().default(null),
-  // Epoch ms of the runs admitted and the PRs merged in the 24 h window; the sidebar counts its local "today" from them.
-  day: z.object({ runs: z.array(z.number()).default([]), merged: z.array(z.number()).default([]) }).default({ runs: [], merged: [] }),
+  // Epoch ms of the issues opened and the PRs merged in the 24 h window; the sidebar counts its local "today" from them.
+  day: z.object({ opened: z.array(z.number()).default([]), merged: z.array(z.number()).default([]) }).default({ opened: [], merged: [] }),
   attention: z.number(),
   capacity: z.array(z.object({ role: z.string(), active: z.number(), max: z.number() })),
   providers: z.array(providerSchema),
@@ -648,9 +651,10 @@ export function rowOfRecord(r: Record<string, unknown>): RunRow | null {
   });
   return parsed.success ? parsed.data : null;
 }
-export type RunDetail ={ run: Record<string, unknown>; events: { at?: string; kind?: string; from?: string | null; to?: string; note?: string; by?: string; decision?: string; rule?: string; subject?: string; answer?: string }[] };
+export type RunDetail ={ run: Record<string, unknown>; events: { at?: string; kind?: string; from?: string | null; to?: string; note?: string; by?: string; decision?: string; rule?: string; subject?: string; answer?: string; provider?: string | null; model?: string | null; why?: string }[] };
 export const eventText = (e: RunDetail["events"][number]) =>
-  e.kind === "run" ? `${e.from ? `${e.from} → ` : ""}${e.to}${e.note ? ` · ${e.note}` : ""}`
+  e.kind === "run.created" ? `created${e.provider ? ` on ${e.provider}${e.model ? ` (${e.model})` : ""}` : ""}${e.why ? ` · ${e.why}` : ""}`
+  : e.kind === "run" ? `${e.from ? `${e.from} → ` : ""}${e.to}${e.note ? ` · ${e.note}` : ""}`
   : e.kind === "permission" ? `permission ${e.decision}: ${e.subject}${e.decision === "deny" && e.rule ? ` (${e.rule})` : ""}`
   : e.kind === "permission.answer" ? `${e.by} answered ${e.answer}: ${e.subject ?? ""}`
   : e.kind === "run.cancel" ? `cancelled by ${e.by}` : e.kind === "run.retry" ? `retry queued by ${e.by}` : e.kind ?? "";

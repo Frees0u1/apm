@@ -43,10 +43,11 @@ With one repository selected, the toolbar also shows a **burn-rate chip** before
 
 Press the engine chip or the toolbar's **APM** segment to open the APM panel ([design.md section 9](design.md#9-the-apm-panel-architecture-v2)). It shows one repository at a time with:
 
-- **Engine:** State, last tick, host, GitHub rate limit, active profile, **Supervisor** mode switch (`idle`, `copilot`, `autopilot`), on/off menu (**Finish in-flight (no new work)**, **Drain**, **Stop now** with live-agent confirmation, **Resume**), plus **Retry now**, **Start supervisor**, and **Open supervisor**. Engine errors and failed preflight checks appear as banners above the columns.
+- **Engine:** State, last tick, host, GitHub rate limit, active profile, **Supervisor** mode switch (`idle`, `copilot`, `autopilot`), on/off menu (**Finish in-flight (no new work)**, **Drain**, **Stop now** with live-agent confirmation, **Resume**), plus **Retry now**, **Start supervisor**, and **Open supervisor**. When the balancer picked the provider of the supervisor agent the engine created, or the engine fell back to another provider (the balancer can be off), a **Supervisor provider** row shows the provider and the reason. Engine errors and failed preflight checks appear as banners above the columns.
 - **Outside-APM PRs handed back but blocked:** A PR on a non-agent branch in `PendingReview` with a merge conflict or red checks appears under **Needs you** with who acts (nobody syncs or fixes it for you) and a decision card: "I'll update the branch" or "Close the PR".
+- **A merged stage waiting for acceptance:** An issue in `PendingReview` with no PR and nothing running, whose stage PR merged with `Refs #n`, gets a decision card: **Accept, start the next stage** (moves it to `PendingPick`; a planner plans the next stage), **Keep waiting** (asks again in 7 days) or **Close the issue**.
 - **Merge queue:** One row per PR that can merge now, from the last waiting PR to the queue head (highlighted, last) (stage icon, queue position, `queued <age>`, current step, head vs approved head, backoff attempts, `outside APM` or `duplicate of PR #n` tags), followed by merges from the last 15 minutes, newest first.
-- **Runs:** Filtered by **Active**, **Needs attention**, and **All 24 h** (50 at a time with **Show N more**). Opening a run shows its timeline, report source, **Retry**, **Cancel**, **Hand off** (when waiting for quota), and **Open conversation**.
+- **Runs:** Filtered by **Active**, **Needs attention**, and **All 24 h** (50 at a time with **Show N more**). Opening a run shows its timeline (the start shows the provider, the model and why the engine picked that provider), report source, **Retry**, **Cancel**, **Hand off** (when waiting for quota), and **Open conversation**.
 - **Providers, Runtime, Capacity:** Paseo usage (`usage.json`) with Pause/Resume; active pauses, holds, deferrals, and rules; per-role capacity meters with overrides marked.
 - **Supervisor, Relayed, Recent activity:** The supervisor's plain-language status (**Now**, **Stuck**, **Needs you**, from `apm-flow supervisor say`) and watch facts; recent `apm-flow say` relays; and newest webhook deliveries when Live updates is on.
 
@@ -61,12 +62,14 @@ Press the engine chip or the toolbar's **APM** segment to open the APM panel ([d
 The board adds one entry to the Paseo sidebar. Settings → Board → **Sidebar** sets its mode:
 
 - **Lite (default):** One icon row that opens the board. It reads no data.
-- **Rich:** The icon row plus five rows. Each row shows one value, totalled over every repository in the Board settings, and opens the board:
-  - **Engine:** `on` when every repository's engine takes work. `n/m on` when some engines are off (an all-provider pause). `n errors` when a panel read or an engine fails.
-  - **Decisions:** Open decision cards.
-  - **To approve:** PRs that wait only for your approval.
-  - **Runs today:** Live runs `/` runs started today.
-  - **Merged today:** PRs merged today.
+- **Rich:** The icon row and one panel below it, totalled over every repository in the Board settings. Each part opens its view.
+  - **Engine** (chip icon) and **supervisor** (robot icon); open the APM page. The icon is green, gray or red. The engine is `On` when every repository's engine takes work, `n/m on` or `Off` when an all-provider pause is set, and `n errors` when a panel read or an engine fails. The supervisor shows its mode (`Idle`, `Copilot`, `Autopilot`), or `Offline` when the mode needs its agent now and none is online. When repositories differ, `n/m` counts those in the state shown.
+  - **Decide:** Open decision cards; opens Needs you.
+  - **Approve:** PRs that wait only for your approval; opens Reviews.
+  - **Running:** Live runs; opens the APM page.
+  - **Today:** Issues opened (circle icon) and PRs merged (merge icon) today; opens Stats.
+
+  A count of zero is gray. The panel shows `…` until the first read arrives. When the read fails or its connection closes, the engine shows `Unavailable` and the counts show `–`. On the desktop, the tooltip of an icon line names its parts.
 
 "Today" starts at midnight on the device that shows the sidebar. The engine sends the raw times of the last 26 h (`day` in `apm-flow engine panel`), and the client counts from its own midnight.
 
@@ -127,7 +130,7 @@ intake:
 
 ### Reviews rows, placement, and Manual mode
 
-The Reviews tab opens with **Needs you** (open decisions, `ask` cards, permission requests, and held PRs; badge counts Needs you cards only), followed by **To review**, **Agents revising**, and **Merging** (in merge-queue order with `#<position> · <state>` when queue data exists).
+The Reviews tab opens with **Needs you** (open decisions, `ask` cards, permission requests, and held PRs; badge counts Needs you cards only; a **Quota wait** card appears when a run has waited 2 hours for quota while another provider of its role has quota, with **Move to <provider>** and **Wait for <provider>**), followed by **To review**, **Agents revising**, and **Merging** (in merge-queue order with `#<position> · <state>` when queue data exists).
 
 One shared rule (`shared/review-placement.mjs`), keyed by repository, PR number, and `headSha`, places every open PR across the board, live feeds, `toApprove`, and `apm-flow status`:
 
