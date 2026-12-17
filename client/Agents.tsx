@@ -15,9 +15,11 @@ import { ignore } from "../shared/ignore.mjs";
 import { age } from "./format";
 import { Btn, PickRow, Sheet, TABULAR, useUi, Press } from "./kit";
 import { useAnimatedValue } from "./motion";
+import { isDarkSurface } from "./tint";
 import { avatar } from "./tokens";
+import { vendorIcon, type Vendor } from "./vendor-icons";
 
-type AgentsCtx = { snapshots: Map<string, PaseoAgentInfo>; overseers: Map<string, string>; openAgent?: (agentId: string) => void };
+type AgentsCtx = { snapshots: Map<string, PaseoAgentInfo>; supervisors: Map<string, string>; openAgent?: (agentId: string) => void };
 const AgentsContext = createContext<AgentsCtx | null>(null);
 
 // The Paseo snapshots the cards need: agents labelled for APM, plus the ids the ledgers and supervisors name. The SDK's
@@ -50,14 +52,14 @@ function useSnapshots(wanted: Set<string>): Map<string, PaseoAgentInfo> {
 
 export type AgentCardTarget = { repo: string; number: number; issues?: number[]; agents: LedgerAgentView[] };
 
-export function AgentsProvider(p: { items: { agents: LedgerAgentView[] }[]; overseers: { repo: string; agentId: string }[]; openAgent?: (agentId: string) => void; children: ReactNode }) {
-  const wantedKey = [...p.items.flatMap((x) => x.agents.map((a) => a.id)), ...p.overseers.map((o) => o.agentId)].sort().join(",");
+export function AgentsProvider(p: { items: { agents: LedgerAgentView[] }[]; supervisors: { repo: string; agentId: string }[]; openAgent?: (agentId: string) => void; children: ReactNode }) {
+  const wantedKey = [...p.items.flatMap((x) => x.agents.map((a) => a.id)), ...p.supervisors.map((o) => o.agentId)].sort().join(",");
   const wanted = useMemo(() => new Set(wantedKey ? wantedKey.split(",") : []), [wantedKey]);
   const snapshots = useSnapshots(wanted);
-  const overseerKey = p.overseers.map((o) => `${o.repo.toLowerCase()}=${o.agentId}`).join(",");
+  const supervisorKey = p.supervisors.map((o) => `${o.repo.toLowerCase()}=${o.agentId}`).join(",");
   const value = useMemo<AgentsCtx>(() => ({
-    snapshots, overseers: new Map(p.overseers.map((o) => [o.repo.toLowerCase(), o.agentId])), openAgent: p.openAgent,
-  }), [snapshots, overseerKey, p.openAgent]); // eslint-disable-line react-hooks/exhaustive-deps -- overseerKey stands for p.overseers
+    snapshots, supervisors: new Map(p.supervisors.map((o) => [o.repo.toLowerCase(), o.agentId])), openAgent: p.openAgent,
+  }), [snapshots, supervisorKey, p.openAgent]); // eslint-disable-line react-hooks/exhaustive-deps -- supervisorKey stands for p.supervisors
   return <AgentsContext.Provider value={value}>{p.children}</AgentsContext.Provider>;
 }
 
@@ -66,13 +68,13 @@ function useCardAgents(item: AgentCardTarget, activeOnly: boolean): { list: Card
   const ctx = useContext(AgentsContext);
   return useMemo(() => {
     if (!ctx) return { list: [], press: () => null };
-    const overseer = ctx.overseers.get(item.repo.toLowerCase()) ?? null;
+    const supervisor = ctx.supervisors.get(item.repo.toLowerCase()) ?? null;
     const numbers = item.issues?.length ? [item.number, ...item.issues] : [item.number];
-    const all = cardAgents({ repo: item.repo, number: item.number, numbers, ledger: item.agents, snapshots: ctx.snapshots, overseer });
+    const all = cardAgents({ repo: item.repo, number: item.number, numbers, ledger: item.agents, snapshots: ctx.snapshots, supervisor });
     const list = activeOnly ? issueCardAgents(all, false) : all;
     const open = ctx.openAgent;
     // No navigation (an older host): nothing is pressable, the avatars still show who is on the card.
-    const press = (a: CardAgent) => (!open || !a.open || (a.open === "overseer" && !overseer) ? null : () => open(a.open === "self" ? a.id : overseer!));
+    const press = (a: CardAgent) => (!open || !a.open || (a.open === "supervisor" && !supervisor) ? null : () => open(a.open === "self" ? a.id : supervisor!));
     return { list, press };
   }, [ctx, item, activeOnly]);
 }
@@ -214,12 +216,30 @@ export function RunningRing({ size, radius, color }: { size: number; radius: Ret
   );
 }
 
+// The vendor's official mark at `size`, or null when the vendor has none (the caller draws its fallback).
+export function VendorMark({ vendor, size, dark }: { vendor: Vendor; size: number; dark?: boolean }) {
+  const { base } = useUi();
+  const icon = vendorIcon(vendor, dark ?? isDarkSurface(base.surface0));
+  return icon ? <View style={{ width: size, height: size }}><Icon icon={icon} size={size} /></View> : null;
+}
+
+// The vendor mark on a neutral tile, inset so it reads at 24 px. Only for a provider that has a mark (AgentAvatar checks).
+function MarkTile({ provider, size }: { provider: AgentProvider; size: number }) {
+  const { base } = useUi();
+  return (
+    <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center", backgroundColor: isDarkSurface(base.surface0) ? "#2A2F2E" : "#FFFFFF" }}>
+      <VendorMark vendor={provider} size={Math.round(size * 0.64)} />
+    </View>
+  );
+}
+
 // The face, the ring for its state and the role badge. `cut` is the surface the badge is cut out of.
 export function AgentAvatar({ agent, size, cut }: { agent: CardAgent; size: number; cut: string }) {
   const { c } = useUi();
   const fill = AGENT_COLORS[agent.provider][agent.role];
   const radius = SHAPES[agent.provider].radius(size);
   const badge = size >= 28 ? 16 : 14;
+  const hasMark = !!vendorIcon(agent.provider, false);
   return (
     <View style={{ width: size, height: size }}>
       {agent.status === "idle" ? null
@@ -228,8 +248,8 @@ export function AgentAvatar({ agent, size, cut }: { agent: CardAgent; size: numb
           <View pointerEvents="none" style={{ position: "absolute", left: -4, top: -4, width: size + 8, height: size + 8, borderWidth: 2,
             borderRadius: Math.max(...Object.values(radius).map(Number)) + 4, borderStyle: "dashed", borderColor: c.statusWarning }} />
         ) : <RunningRing size={size} radius={radius} color={fill} />}
-      <View style={{ width: size, height: size, overflow: "hidden", backgroundColor: fill, ...radius }}>
-        <Face provider={agent.provider} size={size} fill={fill} />
+      <View style={{ width: size, height: size, overflow: "hidden", backgroundColor: fill, borderWidth: hasMark ? 1 : 0, borderColor: c.border, ...radius }}>
+        {hasMark ? <MarkTile provider={agent.provider} size={size} /> : <Face provider={agent.provider} size={size} fill={fill} />}
       </View>
       <View style={{ position: "absolute", right: -6, bottom: -6, width: badge + 4, height: badge + 4, borderRadius: (badge + 4) / 2, borderWidth: 2, borderColor: cut,
         backgroundColor: fill, alignItems: "center", justifyContent: "center" }}>

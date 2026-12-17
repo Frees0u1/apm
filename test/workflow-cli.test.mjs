@@ -73,7 +73,7 @@ test("cli: every flag the commands read is in FLAGS", () => {
   for (const name of used) assert.ok(table.includes(`"${name}":`), `${name} is read but not in FLAGS`);
 });
 
-test("cli: overseer start claims and prints the session's facts in one call; checkpoint fails while a decision is open", async () => {
+test("cli: supervisor start claims and prints the session's facts in one call; checkpoint fails while a decision is open", async () => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repo-"));
   try {
     spawnSync("git", ["init", "-q"], { cwd: repo });
@@ -88,8 +88,8 @@ test("cli: overseer start claims and prints the session's facts in one call; che
     const started = Date.now();
     const r = run("supervisor", "start");
     assert.equal(r.status, 0, r.stderr);
-    assert.ok(Date.now() - started < 10_000, "overseer start returns within 10 s");
-    for (const part of [/^overseer [0-9a-f]{8} online/, /^Profile +default/m, /^Briefs +to this session's agent paseo-ov/m, /^Quota/m, /^Rules\n {2}rule-\S+ +rule: Land docs-only PRs/m, /^Open decisions +none/m, /^Runs +none running/m, /^Summary +no snapshot yet/m]) assert.match(r.stdout, part);
+    assert.ok(Date.now() - started < 10_000, "supervisor start returns within 10 s");
+    for (const part of [/^supervisor [0-9a-f]{8} online/, /^Profile +default/m, /^Briefs +to this session's agent paseo-ov/m, /^Quota/m, /^Rules\n {2}rule-\S+ +rule: Land docs-only PRs/m, /^Open decisions +none/m, /^Runs +none running/m, /^Summary +no snapshot yet/m]) assert.match(r.stdout, part);
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "supervisor-session.json"), "utf8")).paseoAgentId, "paseo-ov");
     const again = run("supervisor", "start");
     assert.equal(again.status, 0, "the same Paseo session starting again resumes its claim");

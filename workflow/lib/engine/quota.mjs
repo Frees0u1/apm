@@ -236,7 +236,7 @@ export function weeklyQuotaAsks(engine, usage, now = Date.now()) {
     if (allDecisions(engineState(engine)).some((d) => d.key === key && !(d.status === "applied" && d.answer?.applied?.what === "rejected-unauthorized"))) continue;
     const shown = over.map((w) => `${w.label} ${Math.round(w.usedPct)}%`).join(", ");
     const { created, decision } = requestDecision(engineState(engine), {
-      kind: "quota", key, target: `provider-${target}`, ref: null, maintainerOnly: true, notifyOverseer: false,
+      kind: "quota", key, target: `provider-${target}`, ref: null, maintainerOnly: true, notifySupervisor: false,
       question: `${target} is at ${shown} of its weekly quota${until ? `, reset ${until}` : ""}. Pause it until the reset?`,
       facts: { quota: shown },
       options: [

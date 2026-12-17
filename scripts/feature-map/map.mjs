@@ -199,7 +199,7 @@ export const GROUPS = [
     view: "Settings", file: "Screen.tsx", component: "SettingsView", sheets: [["Settings repository sheet", "Repository"]],
     controls: [["Pane tabs", "Settings pane"], ["Repository", "Repository: "], ["Repository choice", "{r}"]],
   },
-  { view: "Board settings", file: "Screen.tsx", component: "BoardSettings", controls: [["Account", "Account"], ["gh path", "gh path"], ["Discard", "Discard the changes"], ["Save", "Save settings"]] },
+  { view: "Board settings", file: "Screen.tsx", component: "BoardSettings", controls: [["Account", "Account"], ["gh path", "gh path"], ["Rich sidebar", "Rich sidebar"], ["Discard", "Discard the changes"], ["Save", "Save settings"]] },
   {
     view: "Webhook settings", file: "Screen.tsx", component: "WebhookSettings",
     controls: [

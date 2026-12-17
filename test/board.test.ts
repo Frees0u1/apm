@@ -520,7 +520,7 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
     panel: {
       health: { host: "mira", lastTick: "2026-12-06T12:00:00Z" },
       stale: false,
-      overseer: null,
+      supervisor: null,
       preflight: null,
       profile: { name: "default", overrides: 0 },
       providers: [{ name: "claude", allowed: true, running: [], pause: null, quota: null, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } }],

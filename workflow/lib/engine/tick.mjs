@@ -52,7 +52,7 @@ import { applyDecision, openStallDecisions } from "./stalled.mjs";
 import { recordStall } from "./stalls.mjs";
 import { holdReleaseStep, waitPatch, stallRecheck, stallReplies, waitStep } from "./stall-lift.mjs";
 import { planState } from "../plan.mjs";
-import { briefOverseer, brokerOverseer, findOverseer } from "./supervisor-agent.mjs";
+import { briefSupervisor, brokerSupervisor, findSupervisor } from "./supervisor-agent.mjs";
 import { updateWatch } from "./watch.mjs";
 import { INCOMPATIBLE_STATE_VERSION, STATE_VERSION, upgradeState } from "./upgrade.mjs";
 import { dropStep } from "./drop.mjs";
@@ -206,8 +206,8 @@ export async function brokerPass(engine, { agent = null } = {}) {
     out.runs += bound.runs;
     out.pending += bound.pending;
     if (!agent || listed.some((a) => a.labels?.["apm.role"] === "supervisor" && a.handle?.agentId === agent)) {
-      const found = await findOverseer(engine, backend, now);
-      if (found && (!agent || found.handle.agentId === agent)) out.pending += await brokerOverseer(engine, found, backend);
+      const found = await findSupervisor(engine, backend, now);
+      if (found && (!agent || found.handle.agentId === agent)) out.pending += await brokerSupervisor(engine, found, backend);
     }
   }
   return out;
@@ -916,21 +916,21 @@ export async function promoteBacklog(engine, snap, filled = null) {
   const open = new Set(snap.issues.map((i) => i.number));
   const linked = new Set(snap.prs.map((p) => issueFromBranch(engine.config.branchPrefix, p.headRefName)).filter(Boolean));
   const labeler = typeof engine.gh?.labeler === "function" ? (n) => engine.gh.labeler(n, "Backlog") : () => null;
-  const candidates = backlogCandidates(snap.issues, {
+  const eligible = backlogCandidates(snap.issues, {
     open, skip, linked, dependsPattern: engine.config.dependsPattern, catalog: engine.config.labels,
-    issueTypes: engine.config.issueTypes, exclude: engine.config.dispatch.backlog.exclude, trust: engine.config, labeler,
-  }).filter((c) => !c.plan).slice(0, room);
+    issueTypes: engine.config.issueTypes, exclude: engine.config.dispatch.backlog.exclude, trust: engine.config, labeler });
+  const candidates = eligible.filter((c) => !c.plan).slice(0, room);
   if (!candidates.length) return [];
-
   const writer = typeof engine.promoteGh === "function" ? await engine.promoteGh() : (engine.promoteGh ?? engine.gh);
   if (!writer) return [];
   const prefix = engine.config.agentPrefix ? "[apm] " : "";
   const out = [];
   for (const c of candidates) {
     writer.setState(c.issue.number, STATES, "PendingPick"); // lifecycle: tick-promote
-    writer.comment(c.issue.number, `${marker("promoted")}\n${prefix}Picked from Backlog with capacity free; rank inputs: ${c.why}.`);
-    engineState(engine).events.append({ kind: "backlog.promote", issue: c.issue.number, title: c.issue.title ?? null, why: c.why, quota: budget.note, by: "engine" }, now);
-    out.push({ issue: c.issue.number, title: c.issue.title ?? null, why: c.why, quota: budget.note });
+    const why = `rank ${c.rank} of ${eligible.length}: ${c.why}`;
+    writer.comment(c.issue.number, `${marker("promoted")}\n${prefix}Picked from Backlog with capacity free; ${why}.`);
+    engineState(engine).events.append({ kind: "backlog.promote", issue: c.issue.number, title: c.issue.title ?? null, why, quota: budget.note, by: "engine" }, now);
+    out.push({ issue: c.issue.number, title: c.issue.title ?? null, why, quota: budget.note });
   }
   return out;
 }
@@ -1153,7 +1153,7 @@ async function tickOnce(engine) {
   // What the standby supervisor watches (watch.mjs), then its brief: every open decision it has not seen, and the watch's
   // facts when they changed (supervisor-agent.mjs).
   result.watch = await step("watch", () => updateWatch(engine, snap).facts.length, null);
-  result.overseer = await step("overseer", () => briefOverseer(engine, { snap, enqueueJob: (job) => enqueueJobs(engineState(engine), [job], engine.now()) }), null);
+  result.supervisor = await step("supervisor", () => briefSupervisor(engine, { snap, enqueueJob: (job) => enqueueJobs(engineState(engine), [job], engine.now()) }), null);
   // 6. Health.
   const ended = engine.now();
   const counts = {};

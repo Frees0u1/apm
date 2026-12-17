@@ -9,7 +9,8 @@
 // test/apm-panel.test.ts drives it with fakes.
 import { LIVE_RUN_STATES } from "../shared/cards.ts";
 import { ignore } from "../shared/ignore.mjs";
-import { changeErrors, configViewSchema, inboxItems, panelSchema, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
+import type { SidebarSummary } from "../shared/contracts.ts";
+import { changeErrors, configViewSchema, inboxItems, panelSchema, panelSupervisorMode, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
 
 export type ApmDeps = {
   // The repository's checkout on this host, or null.
@@ -78,13 +79,36 @@ export function partOf(repo: string, part: Part, r: Read, host: HostState | null
   if (part === "runtime") return { repo, entries: p?.runtime ?? [], error: r.error ?? p?.runtimeError ?? null };
   const status: EngineStatus = {
     repo, at: new Date(now).toISOString(), host: host ?? (r.checkout ? { checkout: r.checkout, running: false, lastTick: null, error: null } : null), error: r.error,
-    panel: p ? { health: p.health, stale: p.stale, overseerMode: p.overseerMode, supervisorMode: p.supervisorMode, overseer: p.overseer, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, promotions: p.promotions ?? [], relays: p.relays ?? [], narrative: p.narrative ?? null, watch: p.watch, models: p.models ?? [] } : null,
+    panel: p ? { health: p.health, stale: p.stale, supervisorMode: panelSupervisorMode(p), supervisor: p.supervisor ?? p.overseer ?? null, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, promotions: p.promotions ?? [], relays: p.relays ?? [], narrative: p.narrative ?? null, watch: p.watch, models: p.models ?? [] } : null,
     pauses: (p?.runtime ?? []).filter((e) => e.kind === "pause"),
     overrides: (p?.runtime ?? []).filter((e) => e.kind === "override"),
-    openDecisions: p?.decisions.filter((d) => d.notifyOverseer !== false).length ?? 0,
+    openDecisions: p?.decisions.filter((d) => (d.notifySupervisor ?? d.notifyOverseer) !== false).length ?? 0,
     counts: { runs: (p?.runs ?? []).filter((x) => (LIVE_RUN_STATES as readonly string[]).includes(x.state)).length, waits: p ? inboxCount(p) : 0 },
   };
   return status;
+}
+
+// The rich sidebar's summary: the repositories' reads totalled. "Today" counts the 24 h panel's times at or after dayStart.
+// A repository whose panel could not be read counts as an engine error and adds nothing else; the others still count.
+export function sidebarOf(items: { repo: string; read: Read; host: HostState | null }[], dayStart: number): SidebarSummary {
+  const out: SidebarSummary = { repos: items.length, engine: { running: 0, stopped: 0, error: 0 }, decisions: 0, toApprove: 0, running: 0, todayRuns: 0, todayMerged: 0, errors: [] };
+  for (const { repo, read: r, host } of items) {
+    const p = r.panel;
+    // On unless the panel shows an all-provider pause (the board's "off"); host.running is only true during a tick.
+    const message = r.error ?? host?.error ?? (p?.stale ? "no tick for three intervals" : null);
+    if (message) {
+      out.engine.error++;
+      out.errors.push({ repo, message });
+    } else if (p && !p.runtime.some((e) => e.kind === "pause" && !e.provider && !e.expired)) out.engine.running++;
+    else out.engine.stopped++;
+    if (!p) continue;
+    out.decisions += p.decisions.length;
+    out.toApprove += p.toApprove.length;
+    out.running += p.runs.filter((x) => (LIVE_RUN_STATES as readonly string[]).includes(x.state)).length;
+    out.todayRuns += p.day.runs.filter((t) => t >= dayStart).length;
+    out.todayMerged += p.day.merged.filter((t) => t >= dayStart).length;
+  }
+  return out;
 }
 
 export function createApm(deps: ApmDeps) {
@@ -152,6 +176,39 @@ export function createApm(deps: ApmDeps) {
     loop();
   }
 
+  // The rich sidebar's subscription: the summary of the given repositories, now, every PUSH_MS and right after a write to
+  // any of them. It reads through the shared panel cache and pushes only a changed summary.
+  async function watchSidebar(repos: string[], dayStart: number, push: (event: unknown) => Promise<void> | void, signal: AbortSignal) {
+    let timer: unknown = null;
+    let last = "";
+    const send = async (fresh = false) => {
+      if (signal.aborted) return;
+      const items = await Promise.all(repos.map(async (repo) => ({ repo, read: await read(repo, fresh), host: deps.host(repo) })));
+      const event = sidebarOf(items, dayStart);
+      const key = JSON.stringify(event);
+      if (key === last || signal.aborted) return;
+      last = key;
+      await Promise.resolve(push(event)).catch(() => {});
+    };
+    const loop = () => {
+      timer = deps.setTimer(() => void send().finally(() => { if (!signal.aborted) loop(); }), PUSH_MS);
+    };
+    // changed(repo) already dropped that repository's cached read, so only it is read again.
+    const onChange = () => void send();
+    const sets = repos.map((repo) => {
+      const set = listeners.get(repo) ?? new Set();
+      listeners.set(repo, set);
+      set.add(onChange);
+      return set;
+    });
+    signal.addEventListener("abort", () => {
+      for (const set of sets) set.delete(onChange);
+      if (timer) deps.clearTimer(timer);
+    });
+    await send();
+    loop();
+  }
+
   // A write: the repository is selected, the checkout exists, and the CLI runs with the maintainer's login.
   async function writeIn(repo: string, checkout: string, args: string[]): Promise<{ ok: true; message: string }> {
     const by = await deps.login();
@@ -182,6 +239,7 @@ export function createApm(deps: ApmDeps) {
 
   return {
     watch,
+    watchSidebar,
     read,
     async config(repo: string): Promise<ConfigView> {
       const { checkout, json: sources } = await readOnly(repo, ["config", "--sources", "--json"]);
@@ -302,10 +360,10 @@ export function createApm(deps: ApmDeps) {
     },
     // "Start supervisor": in autopilot mode re-authorizes and creates a fresh Autopilot agent bound to the maintainer;
     // otherwise nudges the engine to start the supervisor at its next tick.
-    async startOverseer(repo: string) {
+    async startSupervisor(repo: string) {
       await deps.checkRepo(repo);
       const snap = await read(repo);
-      const waitingQuota = snap.panel?.overseer?.waiting === "quota";
+      const waitingQuota = snap.panel?.supervisor?.waiting === "quota";
       if (snap.panel?.supervisorMode === "autopilot") {
         const res = await write(repo, ["supervisor", "mode", "autopilot", "--authorize"]);
         return waitingQuota

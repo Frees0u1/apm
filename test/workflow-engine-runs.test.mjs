@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import * as overseer from "../workflow/lib/supervisor-session.mjs";
+import * as supervisor from "../workflow/lib/supervisor-session.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { ENGINE_FILES, fileKey, readEvents, unfileKey } from "../workflow/lib/engine/store.mjs";
 
@@ -62,28 +62,28 @@ test("runs: several runs of one role coexist; latestRun goes by attempt; lost an
   assert.deepEqual(runs.listRuns(dir, { active: true }).map((r) => r.run), ["b1"]);
 });
 
-test("runs: the registry belongs to the repository; an overseer claim moves none of it", (t) => {
+test("runs: the registry belongs to the repository; an supervisor claim moves none of it", (t) => {
   const dir = tmp(t);
   runs.createRun(dir, runs.newRun({ issue: 3, role: "planner", run: "p1" }, T0), T0);
-  const before = fs.readdirSync(dir).filter((f) => f !== overseer.LOCK).sort();
-  const first = overseer.claimOverseer(dir, { now: T0, paseoAgentId: "agent-a" });
+  const before = fs.readdirSync(dir).filter((f) => f !== supervisor.LOCK).sort();
+  const first = supervisor.claimSession(dir, { now: T0, paseoAgentId: "agent-a" });
   assert.ok(first.ok);
-  assert.equal(overseer.claimOverseer(dir, { now: T0 + 1000 }).ok, false, "a second overseer is refused while the first is online");
+  assert.equal(supervisor.claimSession(dir, { now: T0 + 1000 }).ok, false, "a second supervisor is refused while the first is online");
   // The same Paseo session starting again (a context reset) resumes its claim, id kept.
-  const again = overseer.claimOverseer(dir, { now: T0 + 1200, paseoAgentId: "agent-a" });
+  const again = supervisor.claimSession(dir, { now: T0 + 1200, paseoAgentId: "agent-a" });
   assert.deepEqual([again.ok, again.resumed, again.lock.id], [true, true, first.lock.id]);
-  assert.equal(overseer.claimOverseer(dir, { now: T0 + 1300, paseoAgentId: "agent-b" }).ok, false, "another session is refused");
+  assert.equal(supervisor.claimSession(dir, { now: T0 + 1300, paseoAgentId: "agent-b" }).ok, false, "another session is refused");
   // The engine's own supervisor agent stays recorded across a take-over and a release.
-  overseer.editOverseer(dir, (cur) => ({ ...cur, agent: { kind: "memory", agentId: "eng-1" } }), T0 + 1500);
-  const take = overseer.claimOverseer(dir, { force: true, now: T0 + 2000 });
+  supervisor.editSession(dir, (cur) => ({ ...cur, agent: { kind: "memory", agentId: "eng-1" } }), T0 + 1500);
+  const take = supervisor.claimSession(dir, { force: true, now: T0 + 2000 });
   assert.ok(take.ok && take.other.id === first.lock.id);
   assert.equal(take.lock.paseoAgentId, undefined);
   assert.deepEqual(take.lock.agent, { kind: "memory", agentId: "eng-1" });
-  assert.equal(overseer.releaseOverseer(dir, first.lock.id), `the claim belongs to supervisor ${take.lock.id}, not ${first.lock.id}`);
-  assert.equal(overseer.releaseOverseer(dir, take.lock.id), null);
-  assert.deepEqual(overseer.readOverseer(dir), { agent: { kind: "memory", agentId: "eng-1" } });
+  assert.equal(supervisor.releaseSession(dir, first.lock.id), `the claim belongs to supervisor ${take.lock.id}, not ${first.lock.id}`);
+  assert.equal(supervisor.releaseSession(dir, take.lock.id), null);
+  assert.deepEqual(supervisor.readSession(dir), { agent: { kind: "memory", agentId: "eng-1" } });
   // Only supervisor-session.json changed: runs, events and every other file are where they were.
-  assert.deepEqual(fs.readdirSync(dir).filter((f) => f !== overseer.LOCK && !f.startsWith(".")).sort(), before);
+  assert.deepEqual(fs.readdirSync(dir).filter((f) => f !== supervisor.LOCK && !f.startsWith(".")).sort(), before);
   assert.equal(runs.readRun(dir, "p1").state, "queued");
   for (const f of ENGINE_FILES) assert.ok(!fs.existsSync(path.join(dir, "previous", f)), f);
 });

@@ -18,7 +18,7 @@ handoverPreflight: true
 # Independently try a stable prompt prefix on half of this repository's issues.
 promptLayoutExperiment: true
 
-# The overseer writes its reports to the maintainer in this language (a BCP 47 tag such as en, zh-CN).
+# The supervisor writes its reports to the maintainer in this language (a BCP 47 tag such as en, zh-CN).
 report:
   language: en
 

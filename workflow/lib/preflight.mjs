@@ -75,7 +75,7 @@ export function staleHooks(files, read, exists, root) {
 export function hooksCheck(stale) {
   if (!stale.length) return check("hooks.paths", true, "every hook command names a file that exists");
   const list = stale.map((s) => `${s.event} hook in ${s.file} runs ${s.path}, which does not exist`);
-  return check("hooks.paths", false, list.join("; "), `edit or remove those hooks; for APM's own overseer guard run apm-flow hooks install --provider claude (it rewrites the path)`);
+  return check("hooks.paths", false, list.join("; "), `edit or remove those hooks; for APM's own supervisor guard run apm-flow hooks install --provider claude (it rewrites the path)`);
 }
 
 // Compiled against a sample worktree of each backend (Paseo's and the local one), so a deny rule that covers where

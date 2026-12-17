@@ -19,7 +19,7 @@ export const ENGINE_MOVES = {
     note: "apm-flow issue-state accepts any move; these are the ones the skills make (the rest are listed under their own entries)",
   },
   "cli-issue-state-handover": { from: ["Working"], to: ["PendingReview", "PendingDesign"], note: "apm-flow issue-state at a handover" },
-  "cli-issue-state-ready": { from: ["Backlog", "Triage"], to: ["PendingPick"], note: "apm-flow issue-state, a maintainer or the overseer hands work to an agent" },
+  "cli-issue-state-ready": { from: ["Backlog", "Triage"], to: ["PendingPick"], note: "apm-flow issue-state, a maintainer or the supervisor hands work to an agent" },
   "cli-issue-state-reject": { from: ["PendingReview", "Working"], to: ["Triage"], note: "apm-flow issue-state after /reject" },
   "cli-issue-state-block": { from: [ANY], to: ["Blocked"], note: "apm-flow issue-state, the maintainer's manual block" },
   "cli-pr-label": { pr: true, note: "apm-flow pr-label" },

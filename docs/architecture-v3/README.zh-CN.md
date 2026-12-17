@@ -17,7 +17,7 @@
 6. [Reviewer：可选，只提意见](#6-reviewer可选只提意见)
 7. [Verifier：只管过程合规](#7-verifier只管过程合规)
 8. [引擎合并](#8-引擎合并)
-9. [Overseer：常驻，讲人话](#9-overseer常驻讲人话)
+9. [Supervisor：常驻，讲人话](#9-supervisor常驻讲人话)
 10. [决策](#10-决策)
 11. [鲁棒性：生产线不能轻易断](#11-鲁棒性生产线不能轻易断)
 12. [权限与本地测试](#12-权限与本地测试)
@@ -41,7 +41,7 @@
 | 拿不到报告 | implementer 有 59 次 no_report（agy:gemini 占 50/89，56%）；verifier 用 agy:claude-gpt 时 14/15 次 no_report | 拿不到报告就换人重来，上下文丢一次 |
 | Lander 效果差 | 43 次 lander 只有 19 次 done | 让没有上下文的 LLM 做确定性的 git 操作；冲突最后仍要交给 implementer |
 | 决策过多 | 108 个决策，约 85% 由维护者亲自回答；其中 41 个只是问"要不要新建 agent" | 换人需要审批，而换人本身就不该发生 |
-| Overseer 不稳定 | 3 天里 `overseer.handoff` 61 次 | 只在有决策时才被唤醒，配额或绑定一变就换人 |
+| Supervisor 不稳定 | 3 天里 supervisor 交接事件 61 次 | 只在有决策时才被唤醒，配额或绑定一变就换人 |
 | 独立 reviewer 常缺席 | 最近 40 个 PR 中只有 18 个提到第 2 轮，其中 7 个有 slice 未完成 | reviewer 由 implementer 自己拉起，agy 没有权限，turn 结束时一起被杀 |
 
 ## 1. 设计原则
@@ -51,7 +51,7 @@
 3. **严格批准**：只有维护者 approve 的 commit 正好是当前 head 时才合并。head 一动，就重新验证、重新批准。这条由引擎自己检查，不依赖 GitHub 端的设置。
 4. **测试两道门**：Implementer 推送前本地测试必须通过；GitHub CI 是最终的门。其他角色都不跑测试。
 5. **生产线鲁棒**：外部故障只会让流程等待，不算失败；失败先重试，重试不成就上报卡点，绝不静默，也绝不丢弃已有的工作（见第 11 节）。
-6. **少决策**：能用规则决定的不问人；必须问人的，overseer 先给出建议。
+6. **少决策**：能用规则决定的不问人；必须问人的，supervisor 先给出建议。
 7. **不绑定 GitHub 的仓库设置**：APM 是开源项目，用户的仓库设置各不相同。流程的正确性只靠引擎自己的检查；GitHub 端的 ruleset 等设置只作为建议，由用户自行决定（第 13 节）。
 
 ## 2. 角色
@@ -63,7 +63,7 @@
 | **Implementer** | LLM | **绑定 issue，从领取待命到合并或关闭** | 代码、PR、PR 评论 | 不合并，不判断 CI 是否该过 |
 | **Reviewer** | LLM，只读，可选 | 每个 head、每个关注点一次 | 无（报告由引擎发布） | 不改代码，不跑测试，不判断"要不要修" |
 | **Verifier** | LLM，只读 | 每个最终 head 一次 | 无（报告由引擎发布） | 不看 CI，不跑测试，不挑代码质量 |
-| **Overseer** | LLM | 每个仓库一个，常驻，模型固定 | runtime 条目（规则、hold、pause）、决策和建议、状态叙述 | 不定 Size，不做计划，不碰代码和 GitHub 状态 |
+| **Supervisor** | LLM | 每个仓库一个，常驻，模型固定 | runtime 条目（规则、hold、pause）、决策和建议、状态叙述 | 不定 Size，不做计划，不碰代码和 GitHub 状态 |
 
 **删除的角色**：lander、escalated lander、light-tier lander、`escalate` 状态、merge-lock CLI（引擎有 lease，本身就是串行执行），以及 deployer 的残留。
 
@@ -137,7 +137,7 @@ Approve H（commit_id == head）
 - **评审要求**：只决定 reviewer 的人数和各自关注点。reviewer 是**可选**的，人数为 0 到 `review.maxReviewers`，只在初次提交上审一次，没有第 2 轮。改动涉及 `review.criticalPaths` 时**至少 1 位**。`why` 必填。自查不由计划决定：每次送审前都做（第 5 节）。
 - **准入**：没有计划的 issue，`admit()` 不会启动 Implementer。
 
-Skill 调整：新增 `skills/apm-plan-issue`；从 overseer skill 中删除 sizing 和 planning 两节；work-issue skill 中"写计划"一步改为"读计划，写偏离说明和 AC 对照表"。#224 可以关闭。
+Skill 调整：新增 `skills/apm-plan-issue`；从 supervisor skill 中删除 sizing 和 planning 两节；work-issue skill 中"写计划"一步改为"读计划，写偏离说明和 AC 对照表"。#224 可以关闭。
 
 ## 5. Implementer：唯一写入者，待命到合并
 
@@ -173,11 +173,11 @@ Skill 调整：新增 `skills/apm-plan-issue`；从 overseer skill 中删除 siz
 1. 原会话还在：直接发送；权限模式变了，就用 `set_agent_mode` 改过来，不再因此拒绝复用。
 2. 原会话没了：记为卡点，由维护者确认（`retry`，"在同一模型上替换会话"）后，用 `forkContext` 交接给**同一个模型**。替换就是新建 agent，引擎不会自己做（2026-12-10 维护者决定）。
 3. 无法 fork：确认后用同一个模型新开会话，靠上面"先读 GitHub"那条规则补上进度，并记录 `run.handoff {context:"github"}`。
-4. 换模型（例如长时间没有配额）：overseer 给建议，维护者确认。
+4. 换模型（例如长时间没有配额）：supervisor 给建议，维护者确认。
 
 **模型固定**：issue 用开工时的模型做到底，profile 的改动只影响新 issue。**profile-mismatch 这类决策因此不再存在。**
 
-**配额不足**：原地挂起，配额恢复后自动继续，不管等多久都不记卡点、不开决策（一个 provider 可能一周后才恢复）。要换到有配额的模型，只能由维护者在看板上对这个 run 点 Hand off（或 `apm-flow engine handoff <run> [--to <provider>]`）：implementer 的 issue 改绑到所选 provider，下一轮在那里继续；其他角色的 run 取消，在所选 provider 上新起一个。引擎和 overseer 都不会自己交接。
+**配额不足**：原地挂起，配额恢复后自动继续，不管等多久都不记卡点、不开决策（一个 provider 可能一周后才恢复）。要换到有配额的模型，只能由维护者在看板上对这个 run 点 Hand off（或 `apm-flow engine handoff <run> [--to <provider>]`）：implementer 的 issue 改绑到所选 provider，下一轮在那里继续；其他角色的 run 取消，在所选 provider 上新起一个。引擎和 supervisor 都不会自己交接。
 
 **拿不到报告**：只对同一个会话追问，最多 2 次，之后记为卡点。**永远不会因为没交报告就新建 agent。**
 
@@ -199,9 +199,9 @@ Skill 调整：新增 `skills/apm-plan-issue`；从 overseer skill 中删除 siz
 - **Implementer 必须逐条处理**：默认修复。只有当意见与事实不符（描述的场景在代码里不存在）时，才可以不修，并且要写出证据。Verifier 会检查这一点。
 - **报告没交齐就不能送审**：
   - reviewer 启动失败或拿不到报告时，换一个 provider 自动重试 1 次。
-  - 仍然交不齐：记为卡点，overseer 向维护者说明是哪位 reviewer、为什么没回来，送审保持挂起。卡片显示 `Reviewer 1/2 · 等待`。
+  - 仍然交不齐：记为卡点，supervisor 向维护者说明是哪位 reviewer、为什么没回来，送审保持挂起。卡片显示 `Reviewer 1/2 · 等待`。
   - **维护者 approve 当前 head 即放行**：没交回的 reviewer 记为"由 <维护者> 放行跳过"，取消仍在跑的 reviewer。已经交回的意见照常发给 Implementer 处理；处理后 head 变了，按严格批准规则需要重新 approve。
-  - 放行只能由维护者做，overseer 只能建议。
+  - 放行只能由维护者做，supervisor 只能建议。
 - 卡片显示格式见第 14 节。
 
 ## 7. Verifier：只管过程合规
@@ -233,7 +233,7 @@ Skill 调整：新增 `skills/apm-plan-issue`；从 overseer skill 中删除 siz
 
 引擎不预设 GitHub 的设置，以 GitHub 实际返回的结果为准：仓库不要求分支与 main 同步时，落后不会阻止合并，只有真正冲突才退回 Implementer；要求同步的仓库，GitHub 拒绝合并时同样按上表退回 Implementer 同步。
 
-## 9. Overseer：常驻，讲人话
+## 9. Supervisor：常驻，讲人话
 
 - 每个仓库一个，模型固定。配额不足时排队等待，不换人；只有 agent 确实不存在了才用 fork 交接。
 - **卡点事实**由引擎在每个 tick 确定性地计算，写入 `stalls.json`：
@@ -247,7 +247,7 @@ Skill 调整：新增 `skills/apm-plan-issue`；从 overseer skill 中删除 siz
   - 某个 provider 拿不到报告的比例过高。
 - **唤醒时机**：出现新的卡点或决策、有 PR 合并、维护者提问时立即唤醒；此外每 30 分钟检查一次，有变化才唤醒。
 - **产出**：
-  1. `apm-flow overseer say` 写入状态叙述，显示在 board 的 APM 面板上。固定三段：**现在在做什么 / 卡在哪、为什么 / 需要你做什么**，每一项附一键操作。
+  1. `apm-flow supervisor say` 写入状态叙述，显示在 board 的 APM 面板上。固定三段：**现在在做什么 / 卡在哪、为什么 / 需要你做什么**，每一项附一键操作。
   2. 决策：可以直接决定"让同一个 Implementer 重试"和"暂停这个 issue"。换模型、放弃、新开会话这类，只能用 `apm-flow decide recommend <id> <option> --why` 给建议，由维护者一键确认。
   3. 规则、hold、pause，和现在一样。
 
@@ -255,9 +255,9 @@ Skill 调整：新增 `skills/apm-plan-issue`；从 overseer skill 中删除 siz
 
 - **只剩两类**：
   - `implementer-handoff`：要换模型。
-  - `stalled`：重试次数用完。选项：`retry`（同一会话或合并再试）、`fresh`（同模型新开会话，读 GitHub 而不带旧对话，旧会话归档）、`hold`（暂停）、`drop`（放弃：取消 run、释放会话、关闭 PR 保留分支、issue 回 Triage）。overseer 只能答同一会话或合并的 `retry` 和 `hold`；会新建 agent 的选项（reviewer、verifier、planner、孤儿 issue 的 `retry`，以及 `fresh`）和 `drop` 只能由维护者确认，overseer 可以建议。预算内的那一次自动重跑保留。
+  - `stalled`：重试次数用完。选项：`retry`（同一会话或合并再试）、`fresh`（同模型新开会话，读 GitHub 而不带旧对话，旧会话归档）、`hold`（暂停）、`drop`（放弃：取消 run、释放会话、关闭 PR 保留分支、issue 回 Triage）。supervisor 只能答同一会话或合并的 `retry` 和 `hold`；会新建 agent 的选项（reviewer、verifier、planner、孤儿 issue 的 `retry`，以及 `fresh`）和 `drop` 只能由维护者确认，supervisor 可以建议。预算内的那一次自动重跑保留。
 
-  needs-user 不算决策，走 Blocked，由 overseer 向维护者说明。
+  needs-user 不算决策，走 Blocked，由 supervisor 向维护者说明。
 - **删除的决策**：no_report 重试、配额选择、profile-mismatch、escalate、为 lander 或 verifier 新建 agent 的审批。
 - **同一目标、同一类决策只保留一个**。新决策会关闭旧的，并留下指向新决策的链接。run 的 note 只写一个指向决策的指针。
 - **每个决策都列出事实**：原模型、拟用模型、当前配额、每个选项会发生什么。选项的文字里不出现"创建 agent"之类让人以为要手动操作的说法。
@@ -268,15 +268,15 @@ Skill 调整：新增 `skills/apm-plan-issue`；从 overseer skill 中删除 siz
 
 1. **先记意图，再做副作用**：建会话、发消息、合并之前，先把意图写盘。重启后按意图继续，利用幂等键避免重复执行。
 2. **外部故障只是等待**：GitHub 限流、Paseo 断连、配额不足都是等待状态，恢复后自动继续，不算失败，也不开决策。
-3. **失败不自动新建 agent**（2026-12-10 维护者决定，先把问题暴露出来）：verifier、planner、reviewer 的 run 丢失、没有报告或失败，以及 implementer 会话没了，都立即记为卡点；重新起 run 或替换会话只能由维护者确认，overseer 可以建议。同一会话内的补救照旧：没交报告时追问两次，会话还在时把丢失的一轮再发给它。每个卡点都附上 run 留下的证据（每轮从发出到结束的秒数、最后一条消息的开头、后端错误），用来分辨是 provider 的问题（没被识别的额度墙、崩溃）还是任务本身的问题。不会有静默失败，也不会自动丢弃已经做完的工作。
+3. **失败不自动新建 agent**（2026-12-10 维护者决定，先把问题暴露出来）：verifier、planner、reviewer 的 run 丢失、没有报告或失败，以及 implementer 会话没了，都立即记为卡点；重新起 run 或替换会话只能由维护者确认，supervisor 可以建议。同一会话内的补救照旧：没交报告时追问两次，会话还在时把丢失的一轮再发给它。每个卡点都附上 run 留下的证据（每轮从发出到结束的秒数、最后一条消息的开头、后端错误），用来分辨是 provider 的问题（没被识别的额度墙、崩溃）还是任务本身的问题。不会有静默失败，也不会自动丢弃已经做完的工作。
 4. **结果按 head 生效**：旧 head 的结果不触发动作。这样不会被迟到的结果打乱，重启后也不会重复处理。
 5. **Implementer 串行处理，事件合并**：同一时间只跑一轮，不会收到互相矛盾的指令。
 6. **不会陷入无限循环**：
    - Reviewer 每个 PR 只启动一次（初次提交），之后任何改动都不会再触发。
    - 自查只看上次送审以来的增量，修复不触发新一轮自查；范围随修改变小，不会自我放大。
    - Verifier 复查只看上次的阻塞项（现有规则）。
-   - 计数上限：verifier fail 后的修改最多 3 次，ci-fix 每个 head 最多 3 次，sync-main 最多 3 次；每个 issue 的 Implementer 总轮数最多 15 轮。任何一项超出都记为卡点，由 overseer 说明，等维护者处理。
-7. **缺席要可见，放行要有人负责**：reviewer 缺席会挂起送审，但不会让生产线静默停住：它作为卡点由 overseer 说明，维护者一次 approve 就能放行。Implementer 在等待期间保持待命，不会被归档或替换。
+   - 计数上限：verifier fail 后的修改最多 3 次，ci-fix 每个 head 最多 3 次，sync-main 最多 3 次；每个 issue 的 Implementer 总轮数最多 15 轮。任何一项超出都记为卡点，由 supervisor 说明，等维护者处理。
+7. **缺席要可见，放行要有人负责**：reviewer 缺席会挂起送审，但不会让生产线静默停住：它作为卡点由 supervisor 说明，维护者一次 approve 就能放行。Implementer 在等待期间保持待命，不会被归档或替换。
 8. **单引擎靠 lease**：tick 崩溃后，下一个 tick 从磁盘上的状态继续，tick 之间不依赖内存。
 
 ## 12. 权限与本地测试
@@ -318,7 +318,7 @@ Skill 调整：新增 `skills/apm-plan-issue`；从 overseer skill 中删除 siz
 - **送审 #n**：第几次送审；"自查 ✓"表示这次送审的增量自查有记录。悬停显示自查范围（上次送审 head → 本次 head）。
 - **Implementer 状态**：运行中（第几轮、哪一种）、待命、配额等待、卡住。
 
-**APM 面板**：overseer 的状态叙述（三段式）、卡点列表、决策卡片上的"Overseer 建议"和一键采纳按钮。
+**APM 面板**：supervisor 的状态叙述（三段式）、卡点列表、决策卡片上的"Supervisor 建议"和一键采纳按钮。
 
 **删除**：lander、escalate、land 相关的状态和按钮。
 
@@ -328,7 +328,7 @@ Skill 调整：新增 `skills/apm-plan-issue`；从 overseer skill 中删除 siz
 
 - stats 增加按"provider × 模型 × 角色"统计的指标：拿不到报告的比例、平均轮数、每个 issue 的成本、verifier 首次通过率、被 reviewer 提意见的数量。
 - 运行一段时间后，用执行日志做一轮筛选，为每个角色留下最合适的模型，写进共享配置。
-- 在这之前不调整 provider 列表。指标异常时作为卡点，由 overseer 提醒。
+- 在这之前不调整 provider 列表。指标异常时作为卡点，由 supervisor 提醒。
 
 ## 16. 与 #271 的差异
 
@@ -339,7 +339,7 @@ Skill 调整：新增 `skills/apm-plan-issue`；从 overseer skill 中删除 siz
 | Reviewer 的输出 | 结构化 findings | 只提意见，不判断要不要修；Implementer 必须处理 |
 | 自查 | 1 轮 | 每次送审前一次，只看上次送审以来的改动 |
 | 本地测试 | 只跑定向测试 | 推送前跑 typecheck 和相关测试，送审前跑全量 |
-| Overseer | 治理角色 | 常驻；计算卡点、用直白的话说明状态、对决策先给建议 |
+| Supervisor | 治理角色 | 常驻；计算卡点、用直白的话说明状态、对决策先给建议 |
 
 定稿后，把 #271 的正文更新为本方案。
 
@@ -354,7 +354,7 @@ Skill 调整：新增 `skills/apm-plan-issue`；从 overseer skill 中删除 siz
 | 5 | Reviewer 由引擎启动：envelope、按计划派发、reviewer 门与维护者放行 | 2, 4 |
 | 6 | Verifier 精简为过程清单 | 4, 5 |
 | 7 | 决策整合（吸收 #272） | 2 |
-| 8 | Overseer 常驻：`stalls.json`、状态叙述、建议 | 7 |
+| 8 | Supervisor 常驻：`stalls.json`、状态叙述、建议 | 7 |
 | 9 | Board：流程进度行、Reviewer `x/y`、放行提示、面板 | 3, 5, 8 |
 | 10 | 重启后迁移、docs 和 spec 全面更新（含第 13 节的设置建议） | 全部 |
 
@@ -362,7 +362,7 @@ Skill 调整：新增 `skills/apm-plan-issue`；从 overseer skill 中删除 siz
 
 ## 18. 重启后迁移
 
-不提供 `migrate` 命令。升级后重启引擎即可：加载配置时先清理本机 profile，引擎的第一个 tick 再升级状态目录（`state.json` 记 `{ v: 3 }`，之后跳过），变更列表作为 `upgraded` 事实进入 overseer 的 watch，由它汇报。规格见 `workflow/spec/engine.md` 的 "Upgrade on restart"。
+不提供 `migrate` 命令。升级后重启引擎即可：加载配置时先清理本机 profile，引擎的第一个 tick 再升级状态目录（`state.json` 记 `{ v: 3 }`，之后跳过），变更列表作为 `upgraded` 事实进入 supervisor 的 watch，由它汇报。规格见 `workflow/spec/engine.md` 的 "Upgrade on restart"。
 
 ### 18.1 本机现状（2026-12-10 盘点）
 
@@ -385,7 +385,7 @@ Skill 调整：新增 `skills/apm-plan-issue`；从 overseer skill 中删除 siz
 4. **已开 PR 但没有绑定的 issue**：不预先建绑定，下一个事件到来时按正常流程绑定。
 5. **决策**：已删除类别的未处理决策标 `dismissed`；仍有卡点的由 v3 重新开出。
 6. **文件清理**：删除 `merge-lock.json`；`awaiting_approval` 的 run 改回 `queued`。
-7. **汇报**：状态升级的变更（含第 1 步的 profile 清理）记一条 `upgrade` 事件，watch 据此出一个 `upgraded` 事实（保留一天），叫醒 overseer 汇报。没有任何变更（新仓库）时不出事实。
+7. **汇报**：状态升级的变更（含第 1 步的 profile 清理）记一条 `upgrade` 事件，watch 据此出一个 `upgraded` 事实（保留一天），叫醒 supervisor 汇报。没有任何变更（新仓库）时不出事实。
 8. **不动**：历史 run、events、GitHub 上的标签和评论。
 9. **测试残留目录**：不自动删，也不加 doctor 检查；由你手动清一次。
 

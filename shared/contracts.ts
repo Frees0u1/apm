@@ -127,6 +127,9 @@ export const settingsSchema = z.object({
   // Agent statistics (docs/design.md 8.6): a checkout path per repository ("owner/name") that wins over the one found
   // from Paseo's workspaces. Not `stats`, which in a repository's config names stats.prices.
   statsCheckouts: z.record(z.string(), z.string()).default({}),
+  // The sidebar entry (docs/board.md "Sidebar"): lite is the icon row alone and reads nothing; rich adds a row each for the
+  // engine, open decisions, PRs to approve, runs and merges today, totalled over every board repository.
+  sidebar: z.enum(["lite", "rich"]).default("lite"),
   // GitHub webhooks (docs/board.md "Live updates"): a listener on this host that GitHub reaches through a reverse
   // proxy or tunnel you run. Off by default; the board then only polls. host 127.0.0.1 accepts local connections only;
   // use this machine's private network address or 0.0.0.0 when a proxy on another machine forwards to this one.
@@ -178,6 +181,15 @@ export const engineStatus = defineSubscription({ name: "apm.engine.status", inpu
 export const inbox = defineSubscription({ name: "apm.inbox", input: repoIn, event: inboxSchema });
 export const runsFeed = defineSubscription({ name: "apm.runs", input: repoIn, event: runsFeedSchema });
 export const runtimeFeed = defineSubscription({ name: "apm.runtime", input: repoIn, event: runtimeFeedSchema });
+// The rich sidebar (docs/board.md "Sidebar"): the board repositories' panels, totalled. dayStart: the client's local midnight (epoch ms).
+export const sidebarSummarySchema = z.object({
+  repos: z.number(),
+  engine: z.object({ running: z.number(), stopped: z.number(), error: z.number() }),
+  decisions: z.number(), toApprove: z.number(), running: z.number(), todayRuns: z.number(), todayMerged: z.number(),
+  errors: z.array(z.object({ repo: z.string(), message: z.string() })),
+});
+export type SidebarSummary = z.infer<typeof sidebarSummarySchema>;
+export const sidebarSummary = defineSubscription({ name: "apm.sidebar", input: z.object({ dayStart: z.number() }), event: sidebarSummarySchema });
 export const configGet = defineRpc({ name: "apm.config.get", input: repoIn, output: configViewSchema });
 export const configExplain = defineRpc({ name: "apm.config.explain", input: repoIn.extend({ key: z.string().min(1) }), output: z.object({ key: z.string(), value: z.unknown().optional(), chain: z.array(sourceSchema).optional(), leaves: z.record(z.string(), z.array(sourceSchema)).optional() }) });
 export const runGet = defineRpc({ name: "apm.run.get", input: repoIn.extend({ run: z.string() }), output: z.object({ run: z.record(z.string(), z.unknown()), events: z.array(z.record(z.string(), z.unknown())) }) });
@@ -226,7 +238,7 @@ export const workPause = defineRpc({ name: "apm.work.pause", input: repoIn.exten
 export const workResume = defineRpc({ name: "apm.work.resume", input: repoIn.extend({ issue: z.number().int().positive() }), output: ok });
 export const workClose = defineRpc({ name: "apm.work.close", input: repoIn.extend({ issue: z.number().int().positive(), reason: z.string().trim().min(1) }), output: ok });
 // "Start supervisor": ticks the engine, which creates the supervisor agent while a decision is open.
-export const overseerStart = defineRpc({ name: "apm.overseer.start", input: repoIn, output: ok });
+export const supervisorStart = defineRpc({ name: "apm.supervisor.start", input: repoIn, output: ok });
 // The supervisor's mode switch (idle, copilot, autopilot): written to the runtime state, in force at once.
 export const supervisorMode = defineRpc({ name: "apm.supervisor.mode", input: repoIn.extend({ mode: z.enum(["idle", "copilot", "autopilot"]) }), output: ok });
 export const runtimeRelease = defineRpc({ name: "apm.runtime.release", input: repoIn.extend({ id: z.string() }), output: ok });
@@ -417,7 +429,7 @@ export const boardIssues = defineRpc({
     // Every repository's blocked label, for the column colors when repositories name it differently.
     blockedLabels: z.array(z.string()),
     // Per repository, the engine's supervisor agent (supervisor-session.json agent, 2.6.1), where a gone agent's avatar leads.
-    overseers: z.array(z.object({ repo: z.string(), agentId: z.string() })).default([]),
+    supervisors: z.array(z.object({ repo: z.string(), agentId: z.string() })).default([]),
   }),
 });
 // reason and needed are required when `to` is the blocked label; the server posts the blocker comment before moving.
@@ -445,7 +457,7 @@ export const boardPrs = defineRpc({
   output: z.object({
     prs: z.array(prSchema),
     errors: repoErrors,
-    overseers: z.array(z.object({ repo: z.string(), agentId: z.string() })).default([]),
+    supervisors: z.array(z.object({ repo: z.string(), agentId: z.string() })).default([]),
   }),
 });
 export const approvePr = defineRpc({
@@ -574,12 +586,12 @@ export const webhookDirty = (saved: Settings["webhook"], draft: Settings["webhoo
   saved.enabled !== draft.enabled || saved.host !== draft.host || saved.port !== draft.port || saved.path !== draft.path
   || saved.secret !== draft.secret || saved.publicUrl !== draft.publicUrl;
 // The fields the Board settings form edits.
-export type BoardDraft = Pick<Settings, "repos" | "ghUser" | "ghPath" | "requests" | "statsCheckouts" | "webhook">;
+export type BoardDraft = Pick<Settings, "repos" | "ghUser" | "ghPath" | "requests" | "statsCheckouts" | "webhook" | "sidebar">;
 // True when the Board settings form differs from the saved settings. Checkout paths compare trimmed with empty ones
 // dropped, as Save stores them, so typing a space does not light Save.
 export function boardSettingsDirty(saved: BoardDraft, draft: BoardDraft): boolean {
   const paths = (m: Record<string, string>) => JSON.stringify(Object.entries(m).map(([r, p]) => [r, p.trim()] as const).filter(([, p]) => p).sort(([a], [b]) => (a < b ? -1 : 1)));
-  return saved.repos.join("\n") !== draft.repos.join("\n") || saved.ghUser !== draft.ghUser || saved.ghPath !== draft.ghPath
+  return saved.sidebar !== draft.sidebar || saved.repos.join("\n") !== draft.repos.join("\n") || saved.ghUser !== draft.ghUser || saved.ghPath !== draft.ghPath
     || saved.requests.provider !== draft.requests.provider || saved.requests.model !== draft.requests.model
     || paths(saved.statsCheckouts) !== paths(draft.statsCheckouts) || saved.webhook.notify !== draft.webhook.notify || webhookDirty(saved.webhook, draft.webhook);
 }

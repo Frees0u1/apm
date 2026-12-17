@@ -1,6 +1,6 @@
 // One scan of the repository's workflow state, shared by `status`, `pool`, the scheduled report and the engine's GitHub
 // signals. Zero LLM tokens.
-import { backlogCandidates, blockedReply, hasManualLabel, isMaintainer, isSignalItem, issueFromBranch, phaseOf, pickIssue, resumeSignal, userSignal } from "./protocol.mjs";
+import { backlogCandidates, blockedReply, hasManualLabel, isMaintainer, isSignalItem, issueFromBranch, phaseOf, queueOrder, resumeSignal, userSignal } from "./protocol.mjs";
 import { providerNames } from "./providers.mjs";
 import { ciState } from "./engine/snapshot.mjs";
 import { filedChildren } from "./engine/publisher.mjs";
@@ -92,9 +92,11 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
       return { number: i.number, title: i.title, breakdown: Object.keys(filedChildren(i.body)).length > 0, pr: prByIssue.get(i.number)?.number ?? null, signal: resumeSignal(items, opts), reply: blockedReply(items, opts), buried: isBuried(items, opts) };
     });
   const pending = issues.filter((i) => names(i).includes("PendingPick") && !isManualIssue(i.number) && !prByIssue.has(i.number));
-  const ready = [];
-  for (let rest = pending, next; (next = pickIssue(rest, open, config.dependsPattern, config.labels)); rest = rest.filter((i) => i !== next)) ready.push(next);
-  const waiting = pending.filter((i) => !ready.includes(i)).map((i) => i.number);
+  const queue = queueOrder(pending, { open, dependsPattern: config.dependsPattern, catalog: config.labels });
+  const ready = queue.ready.map((r) => r.issue);
+  const ranks = new Map(queue.ready.map((r) => [r.issue.number, { rank: r.rank, why: r.why }]));
+  const waiting = queue.waiting.map((w) => w.issue.number);
+  const waitingOn = queue.waiting.map((w) => ({ number: w.issue.number, on: w.on }));
   const unanswered = withUnanswered
     ? issues
         .filter((i) => !isManualIssue(i.number))
@@ -102,7 +104,7 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
         .filter(({ items }) => isUnanswered(items, opts))
         .map(({ i, items }) => ({ number: i.number, title: i.title, at: byTime(items).at(-1).at }))
     : [];
-  return { prs, blocked, ready, waiting, open, unanswered };
+  return { prs, blocked, ready, ranks, waiting, waitingOn, open, unanswered };
 }
 
 // The supervisor's summary: what needs whom. queue: the merge queue record (engine/merge-queue.mjs); with it, a PR is under
@@ -112,7 +114,7 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
 // revise signal, Blocked or Unanswered: the card is the question, and answering it moves the work on. Left out (the
 // engine's own signal scan), the output is what it was before.
 // waits: the bindings that carry a wait (engine/waits.mjs): like paused work, listed apart, never Blocked.
-export function summarize(s, { queue = null, runs = [], queued = [], bindings = [], reviews = null, paused = [], decisions = [], waits = [], overseerMode = "on" } = {}) {
+export function summarize(s, { queue = null, runs = [], queued = [], bindings = [], reviews = null, paused = [], decisions = [], waits = [], supervisorMode = "autopilot" } = {}) {
   const pausedIssues = new Set([...paused, ...waits].map((p) => p.issue));
   const waiting = new Set(decisions.map((d) => d.ref?.issue).filter(Boolean));
   const cards = decisions.map((d) => ({ id: d.id, kind: d.kind, issue: d.ref?.issue ?? null, pr: d.ref?.pr ?? null, question: d.question, role: d.context?.role ?? null, maintainerOnly: Boolean(d.maintainerOnly) }));
@@ -164,10 +166,11 @@ export function summarize(s, { queue = null, runs = [], queued = [], bindings = 
     waitingOn: waits.flatMap((w) => { const sub = subscriptionOf(w.wait); return sub ? [{ role: w.role ?? "implementer", issue: w.issue ?? null, pr: w.pr ?? null, signal: sub.signal, target: sub.target, why: sub.why ?? "" }] : []; }),
     unanswered: s.unanswered.filter((u) => !waiting.has(u.number)),
     decisions: cards,
-    overseerMode,
+    supervisorMode,
     readyQueue: s.ready.length,
-    nextUp: s.ready.slice(0, 5).map((i) => ({ number: i.number, title: i.title, labels: names(i) })),
+    nextUp: s.ready.slice(0, 5).map((i) => ({ number: i.number, title: i.title, labels: names(i), ...(s.ranks?.get(i.number) ?? {}) })),
     dependencyWait: s.waiting,
+    dependencyWaitOn: s.waitingOn ?? s.waiting.map((number) => ({ number, on: [] })),
   };
 }
 
@@ -183,13 +186,14 @@ export function formatSummary(sum) {
   // Right after To act, so the first lines (the notification preview) name what waits on a decision. One line each:
   // a report's question may span lines.
   if (sum.decisions?.length) lines.splice(1, 0, `Decisions    ${list(sum.decisions, (d) => `${d.issue ? `issue #${d.issue}` : d.pr ? `PR #${d.pr}` : "-"} ${d.id} (${[d.kind, d.role].filter(Boolean).join(", ")}): ${String(d.question).replace(/\s+/g, " ").trim()}`)}`);
-  if (sum.overseerMode === "off") lines.push("Supervisor   idle: decisions wait for you");
-  else if (sum.overseerMode === "recommend") lines.push("Supervisor   copilot: recommends only");
+  if (sum.supervisorMode === "idle") lines.push("Supervisor   idle: decisions wait for you");
+  else if (sum.supervisorMode === "copilot") lines.push("Supervisor   copilot: recommends only");
   if (sum.pausedWork?.length) lines.push(`Paused work  ${list(sum.pausedWork, (p) => `issue #${p.issue}${p.pr ? ` (PR #${p.pr})` : ""} by ${p.by} at ${String(p.at).slice(0, 16)}: ${p.reason}${p.waitFor?.length ? ` (resumes when ${p.waitFor.map((n) => `#${n}`).join(", ")} ${p.waitFor.length === 1 ? "completes" : "complete"})` : ""}`)}`);
   if (sum.waitingOn?.length) lines.push(`Waiting on   ${list(sum.waitingOn, (w) => `${w.role && w.role !== "implementer" ? `${w.role} of ` : ""}${w.role === "implementer" || !w.pr ? `issue #${w.issue}` : `PR #${w.pr}`} (waiting on ${subscriptionText(w)})`)}`);
   if (sum.unanswered.length) lines.push(`Unanswered  ${list(sum.unanswered, (u) => `issue #${u.number} (${u.at.slice(0, 16)})`)}`);
   lines.push(`Ready        ${sum.readyQueue}${sum.nextUp[0] ? ` (next: issue #${sum.nextUp[0].number} ${sum.nextUp[0].title})` : ""}`);
-  if (sum.dependencyWait.length) lines.push(`Waiting on dependencies  ${sum.dependencyWait.map((n) => `#${n}`).join(", ")}`);
+  for (const n of sum.nextUp) if (n.rank) lines.push(`  ${n.rank}. #${n.number} ${n.why}`);
+  if (sum.dependencyWait.length) lines.push(`Waiting on dependencies  ${(sum.dependencyWaitOn ?? sum.dependencyWait.map((number) => ({ number, on: [] }))).map((w) => `#${w.number}${w.on.length ? ` (waiting on ${w.on.map((n) => `#${n}`).join(", ")})` : ""}`).join(", ")}`);
   return lines.join("\n");
 }
 

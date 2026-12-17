@@ -38,29 +38,29 @@ function migrateSessionFile(dir) {
 }
 
 // supervisor-session.json as written, or null.
-export const readOverseer = (dir) => {
+export const readSession = (dir) => {
   migrateSessionFile(dir);
   return readJson(lockFile(dir), null);
 };
 
 // The claim if an supervisor is online (refreshed within STALE_MS), else null.
-export function activeOverseer(dir, now = Date.now()) {
-  const lock = readOverseer(dir);
+export function activeSession(dir, now = Date.now()) {
+  const lock = readSession(dir);
   return lock?.id && now - Date.parse(lock.seen) < STALE_MS ? lock : null;
 }
 
 // The current claim as written, fresh or stale, or null: the id a holder's refresh must match.
 export function currentClaim(dir) {
-  const lock = readOverseer(dir);
+  const lock = readSession(dir);
   return lock?.id ? lock : null;
 }
 
 // Read-modify-write of supervisor-session.json under the claim mutex. edit(current) returns the new content, or undefined to
 // leave it. Returns { ok, value } or { ok: false, busy: true }.
-export function editOverseer(dir, edit, now = Date.now()) {
+export function editSession(dir, edit, now = Date.now()) {
   fs.mkdirSync(dir, { recursive: true });
   return withMutex(dir, now, () => {
-    const cur = readOverseer(dir);
+    const cur = readSession(dir);
     const next = edit(cur);
     if (next !== undefined) writeJson(lockFile(dir), next);
     return { ok: true, value: next ?? cur };
@@ -72,9 +72,9 @@ export function editOverseer(dir, edit, now = Date.now()) {
 // taken by the same Paseo session (paseoAgentId), it is refreshed and keeps its id.
 // Otherwise a new claim is refused while another supervisor is online, unless force (the maintainer's take-over); it gets
 // a new id. paseoAgentId replaces the recorded one; a refresh without one keeps it.
-export function claimOverseer(dir, { force = false, mine = null, now = Date.now(), host = os.hostname(), id = crypto.randomBytes(4).toString("hex"), paseoAgentId = null } = {}) {
+export function claimSession(dir, { force = false, mine = null, now = Date.now(), host = os.hostname(), id = crypto.randomBytes(4).toString("hex"), paseoAgentId = null } = {}) {
   let result;
-  const r = editOverseer(dir, (current) => {
+  const r = editSession(dir, (current) => {
     const at = new Date(now).toISOString();
     // The holder by id, or the same Paseo session again (its PASEO_AGENT_ID, after a context reset): a refresh.
     if (current?.id && ((mine && current.id === mine) || (paseoAgentId && current.paseoAgentId === paseoAgentId))) {
@@ -82,7 +82,7 @@ export function claimOverseer(dir, { force = false, mine = null, now = Date.now(
       result = { ok: true, lock, resumed: true };
       return lock;
     }
-    const other = activeOverseer(dir, now);
+    const other = activeSession(dir, now);
     if (other && !force) {
       result = { ok: false, other };
       return undefined;
@@ -97,9 +97,9 @@ export function claimOverseer(dir, { force = false, mine = null, now = Date.now(
 
 // Releases the claim only for its holder (its id), so a stale session cannot drop a newer supervisor's claim. The
 // engine's agent record stays.
-export function releaseOverseer(dir, id, now = Date.now()) {
+export function releaseSession(dir, id, now = Date.now()) {
   let err = null;
-  const r = editOverseer(dir, (lock) => {
+  const r = editSession(dir, (lock) => {
     if (!lock?.id) {
       err = "no supervisor is online";
       return undefined;

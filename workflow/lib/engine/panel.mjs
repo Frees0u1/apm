@@ -3,16 +3,16 @@
 // what waits on the maintainer (decisions, pending permission requests, PRs without a verdict, PRs to approve), runs,
 // recent relayed instructions (relays), capacity and providers (with the usage Paseo reported, usage.json, and the quota gate admission applies). Files only:
 // no GitHub call, no Paseo connection, so the board can ask often.
-import { activeOverseer, readOverseer } from "../supervisor-session.mjs";
+import { activeSession, readSession } from "../supervisor-session.mjs";
 import { pausedWork } from "../config/runtime.mjs";
 import { VERDICT_LABELS, issueFromBranch } from "../protocol.mjs";
 import { BLOCKED_STATE, DESIGN_STATE, placePrReview, REVIEW_STATE, WORKING_STATE } from "../../../shared/review-placement.mjs";
 import { allParticipatingTargets, parseTarget } from "../providers.mjs";
 import { capacityFor } from "./admit.mjs";
 import { handoffTargets } from "./control.mjs";
-import { openDecisions, overseerModeOf, showDecisions } from "./decisions.mjs";
+import { openDecisions, showDecisions } from "./decisions.mjs";
 import { supervisorModeOf, readMode } from "../supervisor-mode.mjs";
-import { overseerAvailability, overseerCandidates } from "./supervisor-agent.mjs";
+import { supervisorAvailability, supervisorCandidates } from "./supervisor-agent.mjs";
 import { readMerges } from "./merge.mjs";
 import { readMergeQueue, recentMerges } from "./merge-queue.mjs";
 import { filesState } from "./state/index.mjs";
@@ -37,6 +37,8 @@ import { quotaCheck, quotaSettingsFor, readUsage, usageFor } from "./quota.mjs";
 
 // Runs that ended longer ago than this are left out unless they still need someone ("All · 24 h" on the board).
 export const RECENT_MS = 24 * 3600_000;
+// How far back `day` reaches: 26 h covers a local day of 25 h (daylight saving ends) plus the clock's rounding.
+const DAY_MS = 26 * 3600_000;
 // The panel carries the live and attention runs plus this many other runs of the window, newest first; the board's
 // "Show more" reads the rest with `engine runs --rows`.
 export const PANEL_RUNS = 50;
@@ -130,8 +132,8 @@ export function pendingPermissions(runs, lock, bindings = []) {
       .map(([request]) => ({ run: r.run, request, role: r.role, provider: r.provider, model: r.model, ref: r.ref, agentId: r.backend?.agentId ?? null, ...(r.asks?.[request] ?? { subject: null, rule: null, pattern: null, at: r.times?.updated ?? null }) })));
   const seenAgentReq = new Set(permissions.filter((p) => p.agentId).map((p) => `${p.agentId}:${p.request}`));
   const seenRunReq = new Set(permissions.map((p) => `${p.run}:${p.request}`));
-  const overseerAsks = Object.entries(lock?.permissions?.asks || {}).filter(([id]) => lock.permissions.seen?.[id] === "pending");
-  for (const [request, ask] of overseerAsks) permissions.push({ run: "supervisor", request, role: "supervisor", provider: lock.agent?.provider ?? null, model: null, ref: null, agentId: lock.permissions.agentId ?? null, ...ask });
+  const supervisorAsks = Object.entries(lock?.permissions?.asks || {}).filter(([id]) => lock.permissions.seen?.[id] === "pending");
+  for (const [request, ask] of supervisorAsks) permissions.push({ run: "supervisor", request, role: "supervisor", provider: lock.agent?.provider ?? null, model: null, ref: null, agentId: lock.permissions.agentId ?? null, ...ask });
   for (const b of bindings || []) {
     if (!b?.agent?.agentId) continue;
     const run = bindingRunId(b);
@@ -156,8 +158,8 @@ export function pendingPermissions(runs, lock, bindings = []) {
 // The panel's read model. config: the effective config; dir: the state directory; store: the ConfigStore.
 export function panelState({ config, dir, state = filesState(dir), store = null, now = Date.now() }) {
   const health = readHealth(dir);
-  const lock = readOverseer(dir);
-  const online = activeOverseer(dir, now);
+  const lock = readSession(dir);
+  const online = activeSession(dir, now);
   const preflight = stateOf(dir).doc("preflight").get();
   const runtime = runtimeEntries(store, now);
   const live = runtime.entries.filter((e) => !e.expired);
@@ -166,12 +168,11 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
   const snap = readSnapshot(dir);
   const queued = readQueue(dir);
 
-  const overseerMode = overseerModeOf(config, dir);
   const supMode = supervisorModeOf(config, dir);
   const authorizePending = supMode === "autopilot" && Boolean(readMode(dir)?.authorizePending);
-  const hasOverseerAgent = Boolean(online || lock?.agent?.agentId);
-  const supWaiting = !hasOverseerAgent && supMode !== "idle"
-    && !overseerCandidates(config).some((t) => overseerAvailability({ config, store, dir, now: () => now }, now)(t))
+  const hasSupervisorAgent = Boolean(online || lock?.agent?.agentId);
+  const supWaiting = !hasSupervisorAgent && supMode !== "idle"
+    && !supervisorCandidates(config).some((t) => supervisorAvailability({ config, store, dir, now: () => now }, now)(t))
     ? "quota"
     : null;
   const previousAgentId = lock?.previousAgent?.agentId ?? null;
@@ -187,10 +188,10 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     }
     return null;
   };
-  const decisions = showDecisions(openDecisions(stateOf(dir)), overseerMode).map((d) => ({
+  const decisions = showDecisions(openDecisions(stateOf(dir)), supMode).map((d) => ({
     id: d.id, kind: d.kind, title: decisionTitle(d), question: d.question, facts: d.facts ?? null, options: d.options, ref: d.ref, run: d.run, at: d.at,
     agentId: d.run ? runs.find((r) => r.run === d.run)?.backend?.agentId ?? null : null,
-    maintainerOnly: Boolean(d.maintainerOnly), notifyOverseer: d.notifyOverseer !== false, recommendation: d.recommendation ?? null,
+    maintainerOnly: Boolean(d.maintainerOnly), notifySupervisor: (d.notifySupervisor ?? d.notifyOverseer) !== false, recommendation: d.recommendation ?? null,
     context: {
       role: d.context?.role ?? null,
       ...(d.context?.shape !== undefined ? { shape: d.context.shape } : {}),
@@ -271,12 +272,11 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     stale: health ? engineStale(health, now) : null,
     // The supervisor the engine briefs (engine/supervisor-agent.mjs): the claiming session while its claim is fresh, else the
     // agent the engine created. online: either is there.
-    overseerMode,
     supervisorMode: supMode,
-    overseer: (lock || authorizePending || supWaiting) ? {
+    supervisor: (lock || authorizePending || supWaiting) ? {
       id: lock?.id ?? null, host: lock?.host ?? null, since: lock?.since ?? null, seen: lock?.seen ?? null,
       agentId: (online ? online.paseoAgentId : null) || lock?.agent?.agentId || null,
-      online: hasOverseerAgent,
+      online: hasSupervisorAgent,
       ...(authorizePending ? { authorizePending: true } : {}),
       ...(supWaiting ? { waiting: supWaiting } : {}),
       ...(previousAgentId ? { previousAgentId } : {}),
@@ -299,6 +299,13 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     toApprove,
     mergeQueue: queue ? { ...queue, merged: recentMerges(state, now) } : null,
     runs: shownRuns.map((r) => slimRun(r, { config, dir, now: () => now })),
+    // Raw times (epoch ms) of the runs admitted and the PRs merged in the last DAY_MS: the board's sidebar counts "today"
+    // in the client's own time zone, so the engine keeps no time-zone logic. DAY_MS is wider than 24 h: a local day is
+    // 25 h long when daylight saving ends.
+    day: {
+      runs: listRuns(stateOf(dir), { since: now - DAY_MS }).map((r) => Date.parse(r.times?.admitted)).filter((t) => Number.isFinite(t) && t >= now - DAY_MS),
+      merged: state.events.since(now - DAY_MS, ["merged"]).map((e) => Date.parse(e.at)).filter(Number.isFinite),
+    },
     // The window's size, how many of its runs `runs` leaves out and the cursor to read them from: the last run of the
     // newest 50 (`engine runs --rows --before <runsCursor>`).
     runsTotal: windowRuns.length,
