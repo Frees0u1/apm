@@ -460,9 +460,9 @@ const P = { // lucide paths
 };
 const I = (n, s='') => `<svg class="i ${s}" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`;
 
-const STATES = ['PendingPick','Working','Blocked','PendingReview','Backlog','Triage']; // board order (issue #29); PendingDesign shows in Working
+const STATES = ['Ready','Working','Blocked','PendingReview','Backlog','Triage']; // board order (issue #29); PendingDesign shows in Working
 // State tints (issue #39): the same math as client/tint.ts, on this page's theme tokens.
-const FAM = {pendingpick:[205,1],working:[140,1],blocked:[2,1],pendingreview:[270,1],pendingdesign:[322,1],backlog:[0,0],triage:[46,1], review:[270,1],revise:[46,1],merge:[188,1]}; // revise takes Triage's amber (never on Reviews)
+const FAM = {ready:[205,1],working:[140,1],blocked:[2,1],pendingreview:[270,1],pendingdesign:[322,1],backlog:[0,0],triage:[46,1], review:[270,1],revise:[46,1],merge:[188,1]}; // revise takes Triage's amber (never on Reviews)
 const tokens = () => { const cs = getComputedStyle(document.documentElement); return k => cs.getPropertyValue('--'+k).trim(); };
 const rgb = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16));
 const mixc = (a,b,t) => a.map((x,i) => Math.round(x + (b[i]-x)*t));
@@ -569,7 +569,7 @@ const agentsList = (n) => byRole(withNames(byRing(AGENTS[n]))).map(agentRow).joi
 const ISSUES = {
   Backlog:[[188,'Export board as CSV for weekly review','6d'],[175,'Keyboard shortcut to jump between columns','2w']],
   Triage:[[214,'Approve button stays disabled after force-push','1h'],[212,'Column order resets when config file is edited by hand','3h']],
-  PendingPick:[[209,'Show agent run link on cards that are in progress','5h']],
+  Ready:[[209,'Show agent run link on cards that are in progress','5h']],
   Working:[[203,'Dark theme: drop target border is invisible on some hosts','12m'],[198,'Summary should list failing checks before passing ones and collapse the long tail','40m'],[216,'Design: per-state colors for columns and cards','2h']],
   PendingReview:[[207,'Requests list: keep the typed words after a failed send','3h']],
   Blocked:[[190,'Decide whether drafts belong on the review board at all','1d']],
@@ -585,7 +585,7 @@ const chipRow = (n) => { const c = q.get('chips') === '0' ? null : CHIPS[n]; if 
 const primaryOf = (st, n) => {
   if (q.get('primary') === '0') return null;
   if (st === 'Backlog' || st === 'Triage' || !st) return { label: 'Ready' };
-  if (st === 'PendingPick') return { label: 'Start now' };
+  if (st === 'Ready') return { label: 'Start now' };
   if (st === 'Working') return n === 216 ? { label: 'Review design' } : { label: 'Open agent' };
   if (st === 'PendingDesign') return { label: 'Review design' };
   if (st === 'PendingReview') return { label: 'Review' };
@@ -1058,25 +1058,25 @@ const OV = {
   off:      { icon:'off',      word:'Off' },
   unknown:  { icon:'help',     word:'Not on this host' },
 };
-const KIT = ['Backlog','Triage','PendingPick','Working','PendingDesign','PendingReview','Blocked'];
+const KIT = ['Backlog','Triage','Ready','Working','PendingDesign','PendingReview','Blocked'];
 const REPOS = [
   { name:'acme/widgets', ov:{ state:'running', at:3, since:'09:14', host:'mira-mini', seen:'2 min ago', watch:'Waiting for signals, every 2 min', disp:'Not scheduled (the overseer dispatches)', quota:'claude 41%, agy:gemini 63%' },
     states:KIT,
     issues:{ Backlog:[[188,'Export board as CSV for weekly review','6d']], Triage:[[214,'Approve button stays disabled after force-push','1h']],
-      PendingPick:[[209,'Show agent run link on cards that are in progress','5h']],
+      Ready:[[209,'Show agent run link on cards that are in progress','5h']],
       Working:[[203,'Dark theme: drop target border is invisible on some hosts','12m'],[198,'Summary should list failing checks before passing ones','40m'],[215,'Group the board by repository','3m']],
       PendingDesign:[], PendingReview:[[211,'Pin approval to head commit and refuse stale approvals','2h']], Blocked:[[190,'Decide whether drafts belong on the review board','1d']] },
     prs:{ review:[{n:231,t:'Pin approval to head commit and refuse stale approvals',a:'dev-bot',c:'pass',ago:'2h'}],
       working:[{n:226,t:'Read gh token from the user keychain, never from GH_TOKEN',a:'dev-bot',s:'Working',c:'fail',ago:'5h'},{n:235,t:'Design: empty states for every column',a:'dev-bot',s:'PendingDesign',c:'none',ago:'20m',draft:true}],
       merge:[] } },
   { name:'acme/docs-site', ov:{ state:'paused', at:1, detail:'quota', since:'08:02', host:'mira-mini', seen:'6 min ago', watch:'Not running', disp:'Not scheduled', quota:'Paused 10:41: claude 92% (5h window), agy:gemini 95%' },
-    states:['Backlog','Triage','PendingPick','Working','PendingReview','Blocked'],
-    issues:{ Backlog:[], Triage:[[57,'Search results ignore the version selector','2d']], PendingPick:[], Working:[[61,'Move the changelog page to the new layout','1h']],
+    states:['Backlog','Triage','Ready','Working','PendingReview','Blocked'],
+    issues:{ Backlog:[], Triage:[[57,'Search results ignore the version selector','2d']], Ready:[], Working:[[61,'Move the changelog page to the new layout','1h']],
       PendingReview:[], Blocked:[] },
     prs:{ review:[{n:64,t:'Changelog page on the new layout',a:'dev-bot',c:'pending',ago:'15m'}], working:[], merge:[{n:59,t:'Fix broken anchors in the CLI reference',a:'mira',c:'pass',ago:'1d'}] } },
   { name:'acme/api', ov:{ state:'off', at:0, detail:'seen 9h ago', host:'mira-mini', seen:'9h ago', watch:'Not running', disp:'Last run 9h ago', quota:'—' },
     states:KIT,
-    issues:{ Backlog:[[402,'Rate-limit the export endpoint per token','3w']], Triage:[], PendingPick:[[398,'Return 404, not 500, for a deleted workspace','4d']], Working:[], PendingDesign:[], PendingReview:[], Blocked:[] },
+    issues:{ Backlog:[[402,'Rate-limit the export endpoint per token','3w']], Triage:[], Ready:[[398,'Return 404, not 500, for a deleted workspace','4d']], Working:[], PendingDesign:[], PendingReview:[], Blocked:[] },
     prs:{ review:[], working:[], merge:[] } },
 ];
 // Sheet fixtures for the states no lane shows.

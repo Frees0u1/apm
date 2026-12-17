@@ -5,16 +5,20 @@ import { DECISION_KINDS, dismissDecisions } from "./decisions.mjs";
 import { beginTurn, bindAgent, editBinding, readBinding } from "./implementers.mjs";
 import { listRuns, OWNING_STATES, TERMINAL_STATES, updateRun } from "./runs.mjs";
 import { stateOf } from "./state/index.mjs";
-import { assertStateVersion, formatIncompatibleStateError, INCOMPATIBLE_STATE_VERSION, STATE_VERSION } from "./state/version.mjs";
+import { assertStateMigrated, assertStateVersion, formatIncompatibleStateError, INCOMPATIBLE_STATE_VERSION, STATE_NEEDS_MIGRATION, STATE_VERSION } from "./state/version.mjs";
 
-export { STATE_VERSION, assertStateVersion, INCOMPATIBLE_STATE_VERSION };
+export { STATE_VERSION, assertStateVersion, assertStateMigrated, INCOMPATIBLE_STATE_VERSION, STATE_NEEDS_MIGRATION };
 
 const iso = (now) => new Date(now).toISOString();
 
 // Upgrades the engine's state directory to STATE_VERSION. Refuses a recorded version above the supported one.
 // Returns null when it already is; else the list of changes, which the "upgrade" event carries to the supervisor's watch.
-export function upgradeState(dir, { now = Date.now(), maxVersion = STATE_VERSION } = {}) {
-  if (typeof dir === "string") assertStateVersion(dir, { maxVersion });
+// `migrated` is for apm-flow migrate, which has rewritten the live records of the state rename and stamps the version here.
+export function upgradeState(dir, { now = Date.now(), maxVersion = STATE_VERSION, migrated = false } = {}) {
+  if (typeof dir === "string") {
+    assertStateVersion(dir, { maxVersion });
+    if (!migrated) assertStateMigrated(dir);
+  }
   const state = stateOf(dir);
   state.checkVersion?.();
   const checkRecorded = (recorded) => {

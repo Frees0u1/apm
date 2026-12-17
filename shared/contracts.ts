@@ -20,13 +20,13 @@ export const markerRegex = (pattern: string) => new RegExp(`^(?:${pattern})`, "i
 // `<!-- apm:needs-user -->` from an agent that got stuck.
 export const BLOCKED_TEMPLATE = "<!-- apm:blocked -->\n**Reason**\n\n{reason}\n\n**Needed**\n\n{needed}\n";
 // The kit's default states, in catalog order (the board shows them in BOARD_ORDER).
-export const DEFAULT_STATES = ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked"];
+export const DEFAULT_STATES = ["Backlog", "Triage", "Ready", "Working", "PendingDesign", "PendingReview", "Blocked"];
 
 /* ---------- Tasks board: column order and the moves the state machine allows (workflow/spec/states.md) ---------- */
 
 // The kit's states in board order: what agents pick up, what they work on, what waits on me, then the queues.
 // Other state labels follow in config order.
-export const BOARD_ORDER = ["PendingPick", "Working", "Blocked", "PendingReview", "Backlog", "Triage"];
+export const BOARD_ORDER = ["Ready", "Working", "Blocked", "PendingReview", "Backlog", "Triage"];
 // A design waiting on review is still the agent's work in progress: shown in Working, chipped Design.
 const FOLDED: Record<string, string> = { PendingDesign: "Working" };
 // The column a state shows in, given its repository's states (the fold needs that repository to have Working).
@@ -46,14 +46,14 @@ export const issueStage = (state: string | null, states: string[]) =>
 // Only a repository with all of the kit's states is held to it: a workflow of its own (fewer or renamed states)
 // would have cards it cannot move, so it moves freely, as do states outside the kit.
 export const BOARD_TRANSITIONS: Record<string, string[]> = {
-  "": ["Backlog", "Triage", "PendingPick"],
-  Backlog: ["PendingPick"],
-  Triage: ["PendingPick", "Backlog"],
-  PendingPick: ["Working"],
+  "": ["Backlog", "Triage", "Ready"],
+  Backlog: ["Ready"],
+  Triage: ["Ready", "Backlog"],
+  Ready: ["Working"],
   Working: ["PendingDesign", "PendingReview"],
   PendingDesign: ["Working"],
   PendingReview: ["Working", "Triage"],
-  Blocked: ["Working", "PendingPick"],
+  Blocked: ["Working", "Ready"],
 };
 const isKit = (s: string) => DEFAULT_STATES.includes(s);
 // states: the issue's repository's state labels.
@@ -85,7 +85,7 @@ const blockedSchema = z
     markerPattern: z.string().default("<!-- apm:(blocked|needs-user)"),
     template: z.string().default(BLOCKED_TEMPLATE),
     // Where "Reply & unblock" moves the card; empty means the first state label that is not the blocked one.
-    unblockTo: z.string().default("PendingPick"),
+    unblockTo: z.string().default("Ready"),
   })
   .superRefine((b, ctx) => {
     let re: RegExp;
@@ -233,7 +233,7 @@ export const providerPause = defineRpc({
   output: ok,
 });
 export const engineTickNow = defineRpc({ name: "apm.engine.tick", input: repoIn, output: ok });
-// "Start now" on a PendingPick card: checks admission and queues the implementer ahead of other ready
+// "Start now" on a Ready card: checks admission and queues the implementer ahead of other ready
 // work, or returns alreadyRunning with the live run's metadata when the same implementer run is already active.
 export const startWork = defineRpc({ name: "apm.work.start", input: repoIn.extend({ issue: z.number().int().positive() }), output: startWorkResultSchema });
 // Pause, resume and close one piece of work (an issue and its PR) through `apm-flow work`. Close is for good, so it needs a reason.
@@ -534,6 +534,8 @@ export const discardRequest = defineRpc({
 });
 // After an agent failure: a new agent (next attempt) with the same words. After a GitHub failure: the stored draft again.
 export const retryRequest = defineRpc({ name: "apm.request.retry", input: z.object({ requestId }), output: z.object({ ok: z.literal(true) }) });
+// Clear: removes one failed request from the list for good. Nothing is filed, and no issue or label changes.
+export const clearRequest = defineRpc({ name: "apm.request.clear", input: z.object({ requestId }), output: z.object({ ok: z.literal(true) }) });
 // Undo / Close: closes the issue as not planned, removes its state label, archives the agent.
 export const undoRequest = defineRpc({ name: "apm.request.undo", input: z.object({ requestId }), output: z.object({ number: z.number() }) });
 // Reopen after Undo: puts intake.state back; the agent stays archived.

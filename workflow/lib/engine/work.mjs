@@ -8,7 +8,7 @@
 // back to its inbox); the issue becomes Blocked with an `apm:paused` comment.
 // Resume: the binding is unpaused, an implementer whose session was archived is approved a replacement on the same model
 // (it carries the old conversation), an implementer with nothing waiting gets a continuation event, the issue returns to
-// PendingReview (when that was its state) or PendingPick, and the hold goes last. A verifier, reviewer or planner that
+// PendingReview (when that was its state) or Ready, and the hold goes last. A verifier, reviewer or planner that
 // was stopped starts again from its own step once the hold is gone. Every step is safe to repeat: a request that fails
 // stays pending with its error and is tried again next tick.
 import { execFileSync } from "node:child_process";
@@ -219,7 +219,7 @@ export async function resumePausedWork(engine, snap, req, { rateLimited = false 
   }
   if (issueObj || !snap) {
     const gh = await mergerOf(engine);
-    if (!openDec && !breakdown) gh.setState(req.issue, STATES, entry.state === "PendingReview" ? "PendingReview" : "PendingPick"); // lifecycle: work-resume
+    if (!openDec && !breakdown) gh.setState(req.issue, STATES, entry.state === "PendingReview" ? "PendingReview" : "Ready"); // lifecycle: work-resume
     const msg = source === "engine"
       ? `resumed automatically after ${formatWaitFor(req.waitFor ?? entry.waitFor)} completed; the work continues in the same workspace and branch.`
       : `resumed by ${req.by}; the work continues in the same workspace and branch.`;

@@ -1,8 +1,8 @@
 // The per-repository engine snapshot (status, inbox, runs, runtime), subscribed once per repository for the whole screen:
 // Tasks cards (Start now refusal reasons, Working run lookup, Blocked engine waits), the Reviews badge and Needs you read it.
 // It shares the same cached `engine panel --json` read as EngineChip on the server (server/apm.ts).
-import { createContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { RepoEngineSnapshot } from "../shared/contracts";
+import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { inboxItems, type EngineStatus, type RepoEngineSnapshot } from "../shared/contracts";
 import { useRepoEngineSnapshot } from "./Apm";
 import { answered } from "./answered";
 
@@ -10,6 +10,12 @@ import { answered } from "./answered";
 export const OpenApmContext = createContext<(repo: string, runId?: string) => void>(() => {});
 
 export const RepoEnginesContext = createContext<Map<string, RepoEngineSnapshot>>(new Map());
+
+// The cards shown in Needs you: the overlaid inbox once it is loaded, so an answered card leaves the chip at once too.
+export function useEngineWaits(repo: string, data: EngineStatus | null): number {
+  const inboxNow = useContext(RepoEnginesContext).get(repo.toLowerCase())?.inbox;
+  return inboxNow && !inboxNow.error ? inboxItems(inboxNow).length : data?.counts.waits ?? 0;
+}
 
 function RepoEngineSub({ repo, onUpdate }: { repo: string; onUpdate(repo: string, snap: RepoEngineSnapshot): void }) {
   const snap = useRepoEngineSnapshot(repo);

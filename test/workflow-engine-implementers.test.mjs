@@ -232,7 +232,7 @@ test("ci red: a check main passes, a mixed set or a rollup naming no check still
 });
 
 test("tick: a verifier fail goes to the same session as a revise turn, on the pinned model, with the mode switched back", async (t) => {
-  const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const first = (await tick(engine)).started[0].run;
   const agentId = mem.byRun(first).handle.agentId;
   snapshot.prs.push(pr(30, 12, H1));
@@ -267,7 +267,7 @@ test("tick: a verifier fail goes to the same session as a revise turn, on the pi
 });
 
 test("tick: events arriving while a turn runs wait and merge into one next turn; events for an old head are dropped", async (t) => {
-  const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const first = (await tick(engine)).started[0].run;
   snapshot.prs.push(pr(30, 12, H1));
   impl.postEvent(filesState(dir), 12, { key: "m1", kind: "revise", head: null, source: "maintainer", text: "Rename the flag." }, engine.now());
@@ -288,7 +288,7 @@ test("tick: events arriving while a turn runs wait and merge into one next turn;
 });
 
 test("tick: dispatch.maxOpenIssues counts the active queue: a standby after a handover holds a slot, a binding waiting on the maintainer does not (#298)", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"]), issue(13, ["PendingPick"]), issue(14, ["PendingPick"])], dispatch: { maxOpenIssues: 1 } });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"]), issue(13, ["Ready"]), issue(14, ["Ready"])], dispatch: { maxOpenIssues: 1 } });
   const first = (await tick(engine)).started[0].run;
   // Issue 12 hands over and stands by: it stays in the active queue, so issue 13 waits for room.
   mem.finish(first, report({ role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify", needs: null, head: H1 }));
@@ -390,7 +390,7 @@ test("ci red: a binding that waits on main CI is not stalled for the red its ci-
 });
 
 test("tick: a session whose permission mode cannot be switched stalls; the maintainer's retry replaces it on the same model with its conversation", async (t) => {
-  const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const first = (await tick(engine)).started[0].run;
   const agentId = mem.byRun(first).handle.agentId;
   snapshot.prs.push(pr(30, 12, H1));
@@ -434,7 +434,7 @@ test("tick: a session whose permission mode cannot be switched stalls; the maint
 });
 
 test("tick: a closed session (not running) takes the next turn itself: no replacement, no decision (#414)", async (t) => {
-  const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const first = (await tick(engine)).started[0].run;
   const agentId = mem.byRun(first).handle.agentId;
   snapshot.prs.push(pr(30, 12, H1));
@@ -455,7 +455,7 @@ test("tick: a closed session (not running) takes the next turn itself: no replac
 });
 
 test("handover head: from the implementer's report, else settled by the verifier's checked head; never a guessed one", async (t) => {
-  const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const first = (await tick(engine)).started[0].run;
   // The snapshot still shows an older head than the one the implementer handed over.
   snapshot.prs.push(pr(30, 12, H0));
@@ -476,7 +476,7 @@ test("handover head: from the implementer's report, else settled by the verifier
 });
 
 test("pinned model: a maintainer re-pin moves the next turn to a replacement on the new model; an unusable pinned provider stalls", async (t) => {
-  const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const first = (await tick(engine)).started[0].run;
   const agentId = mem.byRun(first).handle.agentId;
   snapshot.prs.push(pr(30, 12, H1));
@@ -509,7 +509,7 @@ test("pinned model: a maintainer re-pin moves the next turn to a replacement on 
 });
 
 test("decisions: a stalled implementer gets a stalled decision; the supervisor's retry sends the next turn to the same session", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const first = (await tick(engine)).started[0].run;
   const agentId = impl.readBinding(filesState(dir), 12).agent.agentId;
   mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "failed", next: "retry", summary: "tests would not run" }));
@@ -541,7 +541,7 @@ test("decisions: a stalled implementer gets a stalled decision; the supervisor's
 });
 
 test("decisions: fresh starts a new session on the same model without the old conversation; the supervisor cannot choose it", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const first = (await tick(engine)).started[0].run;
   const old = impl.readBinding(filesState(dir), 12).agent.agentId;
   mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "failed", next: "retry", summary: "stuck in a loop" }));
@@ -566,7 +566,7 @@ test("decisions: fresh starts a new session on the same model without the old co
 });
 
 test("decisions: drop gives the work up: runs cancelled, the session released, the PR closed and the issue back in Triage", async (t) => {
-  const { dir, mem, engine, advance, snapshot } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, advance, snapshot } = setup(t, { issues: [issue(12, ["Ready"])] });
   const calls = [];
   engine.mergeGh = { comment: (n, body) => calls.push(["comment", n, body.split("\n")[0]]), gh: (...a) => calls.push(a), setState: (n, _s, to) => calls.push(["state", n, to]) };
   const first = (await tick(engine)).started[0].run;
@@ -592,7 +592,7 @@ test("decisions: drop gives the work up: runs cancelled, the session released, t
 });
 
 test("recovery step 4: a pinned provider that is gone stalls with a maintainer-only model decision; its answer re-pins", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const first = (await tick(engine)).started[0].run;
   mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "needs-user", next: "maintainer", needs: "Which API?" }));
   advance(30_000);
@@ -623,7 +623,7 @@ test("recovery step 4: a pinned provider that is gone stalls with a maintainer-o
 });
 
 test("recovery step 4b: a pinned provider the profile dropped stalls with a handoff decision while it waits on a pause", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const first = (await tick(engine)).started[0].run;
   mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "needs-user", next: "maintainer", needs: "Which API?" }));
   advance(30_000);
@@ -655,7 +655,7 @@ test("recovery step 4b: a pinned provider the profile dropped stalls with a hand
 });
 
 test("recovery step 4c: a pin stall keeps waiting on a wait answer without reopening, and lifts itself once the provider is back", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const first = (await tick(engine)).started[0].run;
   mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "needs-user", next: "maintainer", needs: "Which API?" }));
   advance(30_000);
@@ -686,7 +686,7 @@ test("recovery step 4c: a pin stall keeps waiting on a wait answer without reope
 });
 
 test("recovery: a backend that cannot tell whether the bound session is alive makes the turn wait, never replaces it", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const first = (await tick(engine)).started[0].run;
   const agentId = mem.byRun(first).handle.agentId;
   mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "needs-user", next: "maintainer", needs: "Which API?" }));
@@ -721,14 +721,14 @@ test("recovery: a backend that cannot tell whether the bound session is alive ma
   assert.equal(impl.readBinding(filesState(dir), 12).agent.agentId, agentId);
 });
 
-test("stalls: an update to a PendingPick issue never lifts a stall; the maintainer's reply on the issue does", async (t) => {
-  const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+test("stalls: an update to a Ready issue never lifts a stall; the maintainer's reply on the issue does", async (t) => {
+  const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const first = (await tick(engine)).started[0].run;
   mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "needs-user", next: "maintainer", needs: "Which API?" }));
   advance(30_000);
   await tick(engine);
   impl.stallBinding(filesState(dir), 12, "turn budget spent (15 turns on this issue)", engine.now());
-  // Somebody (a bot, a stranger, the engine) changes the issue: it is PendingPick and newer than the last turn.
+  // Somebody (a bot, a stranger, the engine) changes the issue: it is Ready and newer than the last turn.
   advance(30_000);
   snapshot.issues[0] = { ...snapshot.issues[0], updated_at: new Date(engine.now()).toISOString(), items: [{ body: "+1", at: new Date(engine.now()).toISOString(), login: "stranger", bot: false }] };
   advance(30_000);
@@ -752,7 +752,7 @@ test("stalls: an update to a PendingPick issue never lifts a stall; the maintain
 });
 
 test("split: the parent's binding is released and its session archived once it has no open PR", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])], dispatch: { maxOpenIssues: 1 } });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])], dispatch: { maxOpenIssues: 1 } });
   const first = (await tick(engine)).started[0].run;
   const agentId = mem.byRun(first).handle.agentId;
   mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "split", next: "dispatch" }));
@@ -771,7 +771,7 @@ test("tick: a turn sent to the bound session rewrites the worktree's provider se
   const { execFileSync } = await import("node:child_process");
   const wt = tmp(t);
   execFileSync("git", ["init", "-q"], { cwd: wt });
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   engine.launcher = { ...engine.launcher, build: (job) => ({ prompt: `work on ${job.issue}`, cwd: wt, title: "Fix it" }) };
   const first = (await tick(engine)).started[0].run;
   const agentId = mem.byRun(first).handle.agentId;
@@ -862,7 +862,7 @@ test("recovery: a detached worktree at another commit, with local changes, or wh
 });
 
 test("tick: a bound implementer's next turn stalls with a handoff decision while the profile drops its pinned provider", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const first = (await tick(engine)).started[0].run;
   mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "needs-user", next: "maintainer", needs: "Which API?" }));
   advance(30_000);
@@ -884,7 +884,7 @@ test("tick: a bound implementer's next turn stalls with a handoff decision while
 });
 
 test("refusal: a waiting event keeps admission's reasons on the binding; written on change only, gone when the turn starts (#940)", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"]), issue(13, ["PendingReview"])], prs: [pr(31, 13, H1)] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"]), issue(13, ["PendingReview"])], prs: [pr(31, 13, H1)] });
   const state = filesState(dir);
   const first = (await tick(engine)).started.find((s) => s.job.issue === 12).run; // the only implementer slot is busy now
   // An issue the engine started has begun a turn before (no hand-back card).

@@ -166,7 +166,7 @@ test("handback: a maintainer's start and an orphan retry are consent; an agent's
 });
 
 test("handback: an issue the engine started never gets the card (AC-8)", async (t) => {
-  const { dir, mem, engine, snapshot, state, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, snapshot, state, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const first = (await tick(engine)).started[0].run;
   snapshot.prs.push(pr(30, 12, H1));
   mem.finish(first, "Done.\n\n```apm-report\n" + JSON.stringify({ v: 1, run: first, role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify", needs: null, summary: "ok", head: H1 }) + "\n```\n");

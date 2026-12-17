@@ -31,8 +31,8 @@ function fakeGraphql() {
     const repo = { defaultBranchRef: { name: "main", target: { oid: "b".repeat(40) } } };
     if (vars.issues) {
       repo.issues = vars.issuesAfter
-        ? { pageInfo: { hasNextPage: false, endCursor: "i2" }, nodes: [issueNode(5, ["PendingPick"], [], { issueType: undefined })] }
-        : { pageInfo: { hasNextPage: true, endCursor: "i1" }, nodes: [issueNode(3, ["Working"], [{ body: "hi", createdAt: "2026-12-05T02:00:00Z", author: author("alice") }]), issueNode(4, ["PendingPick"], [{ body: "x", createdAt: "2026-12-05T02:00:00Z", author: author("alice") }], { comments: { totalCount: 80, nodes: [] } })] };
+        ? { pageInfo: { hasNextPage: false, endCursor: "i2" }, nodes: [issueNode(5, ["Ready"], [], { issueType: undefined })] }
+        : { pageInfo: { hasNextPage: true, endCursor: "i1" }, nodes: [issueNode(3, ["Working"], [{ body: "hi", createdAt: "2026-12-05T02:00:00Z", author: author("alice") }]), issueNode(4, ["Ready"], [{ body: "x", createdAt: "2026-12-05T02:00:00Z", author: author("alice") }], { comments: { totalCount: 80, nodes: [] } })] };
     }
     if (vars.prs) {
       repo.pullRequests = { pageInfo: { hasNextPage: false, endCursor: "p1" }, nodes: [prNode(30, "agent/issue-3", {

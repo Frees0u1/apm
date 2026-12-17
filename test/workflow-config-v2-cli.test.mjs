@@ -17,7 +17,10 @@ const { runtimeGates } = await import("../workflow/lib/engine/admit.mjs");
 const { storeFor } = await import("../workflow/lib/config/runtime.mjs");
 
 const example = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]");
-const cli = (cwd, ...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd, encoding: "utf8", env: { ...process.env, ...HOMES } });
+// migrate asks GitHub about the label; a stub gh answers an empty list, so no test reaches the network.
+const stubBin = tmp("apm-cli-gh-");
+fs.writeFileSync(path.join(stubBin, "gh"), "#!/bin/sh\necho '[]'\n", { mode: 0o755 });
+const cli = (cwd, ...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd, encoding: "utf8", env: { ...process.env, ...HOMES, PATH: `${stubBin}${path.delimiter}${process.env.PATH}` } });
 function repo(name) {
   const root = tmp(`apm-cli-${name}-`);
   execFileSync("git", ["init", "-q"], { cwd: root });
@@ -41,7 +44,9 @@ test("cli v2: migrate (dry run, then apply), then loadConfig reads the profile; 
   assert.match(ok(cli(root, "migrate")), /would write local profile default/);
   assert.equal(fs.existsSync(path.join(HOMES.APM_CONFIG_HOME, "repos", "acme", "migrate", "active")), false);
   assert.match(ok(cli(root, "migrate", "--apply")), /wrote local profile default/);
-  assert.match(ok(cli(root, "migrate", "--apply")), /profile default: already there \(same content\)/);
+  // With a profile active the v1 import is skipped unless asked for with --force or another --name.
+  assert.doesNotMatch(ok(cli(root, "migrate", "--apply")), /profile default/);
+  assert.match(ok(cli(root, "migrate", "--apply", "--force")), /profile default: already there \(same content\)/);
   fs.writeFileSync(path.join(root, ".github", "apm.yml"), "dispatch:\n  maxImplementers: 9\n");
   const c = loadConfig(root);
   assert.equal(c.dispatch.maxImplementers, 2);

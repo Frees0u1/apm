@@ -8,7 +8,7 @@ import {
   patchLabels, REQUEST_TTL_MS, stripMarkers, SUGGESTED_GROUPS, answerJsonSchema,
   type Answer, type IssueCard, type RequestImage, type RequestRow, type Settings, type Workflow,
 } from "../shared/contracts.ts";
-import { lightChoice, rankProviders, usedPercents, type LightSpec } from "./drafting-agent.ts";
+import { lightChoice, models, providers, type LightSpec } from "./drafting-agent.ts";
 import type { RepoFormats } from "./formats.ts";
 
 type Api = Pick<PaseoApi, "agents" | "providers">;
@@ -49,6 +49,8 @@ export type RequestMeta = {
   failed?: string; fileError?: string; reviseError?: string;
   draft?: Answer; draftState?: string; draftTurnId?: string | null;
   filed?: number; url?: string; title?: string; state?: string; issueType?: string | null; appliedTurnId?: string | null; similar?: number[]; closed?: boolean;
+  // Set by Clear on the newest attempt of a failed request: the list never shows it again.
+  cleared?: boolean;
 };
 export const META_KEY = "apm.request";
 export const metaOf = (metadata: unknown): RequestMeta | null => {
@@ -57,8 +59,6 @@ export const metaOf = (metadata: unknown): RequestMeta | null => {
 };
 
 const isPlanExit = (name: string) => /exit_?plan_?mode/i.test(name);
-const PLANNING = "planning";
-const SAFE = "safe";
 
 export const USED_TOOL = "The agent used a tool; nothing was filed";
 export const NOT_APPLIED = "Not applied, please say it again.";
@@ -80,6 +80,8 @@ export function createIntake(deps: IntakeDeps) {
     syncVer.set(key, ++syncClock);
     synced.set(key, next);
   };
+  // Cleared requests and the attempt that was cleared, for a pass that read the agents before the clear was saved.
+  const cleared = new Map<string, number>();
   const subscribers = new Set<(rows: RequestRow[]) => void>();
   let lastApi: Api | null = null;
   let reconciling: Promise<void> | null = null;
@@ -154,45 +156,6 @@ export function createIntake(deps: IntakeDeps) {
   }
   const note = (h: PaseoAgentHandle, meta: RequestMeta, text: string) =>
     card(h, { verb: "note", repo: meta.repo, number: meta.filed ?? null, url: meta.url ?? null, title: "", type: null, state: null, labels: [], text });
-
-  /* ---------- Provider: the most restricted mode (decision 5: providers with neither mode are not offered) ---------- */
-
-  async function modeOf(api: Api, provider: string): Promise<string | null> {
-    try {
-      const modes = (await api.providers.listModes(provider)).modes ?? [];
-      const tier = (t: string) => modes.find((m) => m.colorTier === t)?.id;
-      // Without colorTier, Claude's and OpenCode's `plan` is their planning mode.
-      return tier(PLANNING) ?? tier(SAFE) ?? modes.find((m) => !m.colorTier && m.id === "plan")?.id ?? null;
-    } catch {
-      return null;
-    }
-  }
-
-  // Every provider the host lists, not the profile's: the drafting agent is not a role. Usable ones come first, ranked by
-  // headroom (unknown = 50, ties keep the host's order); a provider at 90% or more goes last as a fallback.
-  async function providers(api: Api, chosen?: string) {
-    const available = (await api.providers.listAvailable()).providers ?? [];
-    const [modes, used] = await Promise.all([
-      Promise.all(available.map((p) => (p.available ? modeOf(api, p.provider) : Promise.resolve(null)))),
-      usedPercents(api.providers),
-    ]);
-    const options = available.map((p, i) => ({
-      id: p.provider, label: p.provider.charAt(0).toUpperCase() + p.provider.slice(1), available: p.available,
-      mode: modes[i], usedPct: used.get(p.provider) ?? null,
-    }));
-    const usable = options.filter((o) => o.available && o.mode);
-    const ranked = rankProviders(usable);
-    const current = chosen && ranked.includes(chosen) ? chosen : ranked[0] ?? null;
-    return { options: options.map((o) => ({ ...o, suggested: o.id === ranked[0] })), current, ranked };
-  }
-
-  async function models(api: Api, provider: string) {
-    try {
-      return ((await api.providers.listModels(provider)).models ?? []).filter((m) => m.isSelectable !== false);
-    } catch {
-      return [];
-    }
-  }
 
   /* ---------- Filing ---------- */
 
@@ -546,6 +509,18 @@ export function createIntake(deps: IntakeDeps) {
     return out;
   }
 
+  // The newest attempt of each request speaks for it.
+  function newestAttempts(agents: PaseoAgent[], repo: string) {
+    const latest = new Map<string, { agent: PaseoAgent; meta: RequestMeta }>();
+    for (const agent of agents) {
+      const meta = metaOf(agent.metadata);
+      if (!meta || meta.repo.toLowerCase() !== repo.toLowerCase()) continue;
+      const prev = latest.get(meta.id);
+      if (!prev || meta.attempt > prev.meta.attempt) latest.set(meta.id, { agent, meta });
+    }
+    return latest;
+  }
+
   async function reconcileOnce(api: Api) {
     const { repos } = await deps.settings();
     const now = deps.now();
@@ -560,14 +535,7 @@ export function createIntake(deps: IntakeDeps) {
         for (const r of rows.values()) if (r.repo.toLowerCase() === repo.toLowerCase()) seen.add(r.id);
         continue;
       }
-      // The newest attempt of each request speaks for it.
-      const latest = new Map<string, { agent: PaseoAgent; meta: RequestMeta }>();
-      for (const agent of agents) {
-        const meta = metaOf(agent.metadata);
-        if (!meta || meta.repo.toLowerCase() !== repo.toLowerCase()) continue;
-        const prev = latest.get(meta.id);
-        if (!prev || meta.attempt > prev.meta.attempt) latest.set(meta.id, { agent, meta });
-      }
+      const latest = newestAttempts(agents, repo);
       for (const { agent, meta } of latest.values()) {
         const last = Date.parse(agent.updatedAt) || Date.parse(meta.startedAt);
         // A draft nobody confirmed ages out with the rest of the list after a day: the agent is archived and nothing is filed.
@@ -579,6 +547,8 @@ export function createIntake(deps: IntakeDeps) {
           await deps.discard?.(meta.id).catch(() => {});
           continue;
         }
+        // A cleared request stays out, also when this pass listed its agents before the clear saved.
+        if (meta.cleared || (cleared.get(meta.id) ?? 0) >= meta.attempt) continue;
         seen.add(meta.id);
         if (!inflight.has(meta.id)) setRow(meta, agent.id, { archived: !!agent.archivedAt, updatedAt: agent.updatedAt });
         if (inflight.has(meta.id) || meta.failed || meta.closed || agent.archivedAt) continue;
@@ -857,8 +827,12 @@ export function createIntake(deps: IntakeDeps) {
       const row = rowOf(id);
       if (row.status !== "failed") return;
       await hold(id, async () => {
-        const got = row.agentId ? await fresh(api, row.agentId) : null;
+        let got = row.agentId ? await fresh(api, row.agentId) : null;
+        // A row without an agent is a Retry that could not start one: its reason sits on the newest saved attempt, which sets the next number.
+        const newest = got ? undefined : newestAttempts(await agentsOf(api, row.repo), row.repo).get(id);
+        if (newest) got = await fresh(api, newest.agent.id);
         const meta = got?.meta ?? null;
+        if (meta?.cleared) return;
         if (row.retry === "github" && got && meta?.draft) return guarded(got.h, meta, () => file(got.h, meta, meta.draft!, meta.draftTurnId ?? null))();
         if (got && !got.h.archivedAt) await got.h.archive().catch(() => {});
         const next: RequestMeta = { id, repo: row.repo, text: row.text, startedAt: iso(), attempt: (meta?.attempt ?? 1) + 1, ...(meta?.provider ? { provider: meta.provider } : {}) };
@@ -875,6 +849,47 @@ export function createIntake(deps: IntakeDeps) {
         }
         void hold(id, guarded(h, next, () => follow(h, next, FILING_TIMEOUT_MS)));
       });
+    },
+
+    // Clear: a failed request leaves the list for good. It saves on the newest attempt, so a Retry that could not start an
+    // agent clears too. It files nothing and changes no issue. A request that is no longer failed is refused.
+    async clear(api: Api, id: string): Promise<void> {
+      touch(api);
+      const row = rowOf(id);
+      if (row.status !== "failed") throw new Error("Only a failed request can be cleared");
+      let refused: string | null = null;
+      await hold(id, async () => {
+        let newest: { agent: PaseoAgent; meta: RequestMeta } | undefined;
+        try {
+          newest = newestAttempts(await agentsOf(api, row.repo), row.repo).get(id);
+        } catch (e) {
+          refused = `Couldn't clear this request: ${(e as Error).message.split("\n")[0]}`;
+          return;
+        }
+        if (newest) {
+          const { meta } = newest;
+          if (!meta.failed && !meta.fileError) { refused = "This request is no longer failed"; return; }
+          // A create that failed on the wire may have made the issue: Clear must not hide it. Retry records it.
+          if (!meta.failed) {
+            const filed = await findFiled(meta).catch((e: Error) => e);
+            if (filed) { refused = filed instanceof Error ? `Couldn't check GitHub before clearing: ${filed.message.split("\n")[0]}` : `This request was filed as #${filed.number}. Retry records it.`; return; }
+          }
+          const h = api.agents.ref(newest.agent);
+          meta.cleared = true;
+          try {
+            await save(h, meta);
+          } catch (e) {
+            refused = `Couldn't clear this request: ${(e as Error).message.split("\n")[0]}`;
+            return;
+          }
+          cleared.set(id, meta.attempt);
+          if (!newest.agent.archivedAt) await h.archive().catch((e) => log(`archive: ${(e as Error).message}`));
+        }
+        await deps.discard?.(id).catch((e) => log(`discard: ${(e as Error).message}`));
+        rows.delete(id);
+        publish();
+      });
+      if (refused) throw new Error(refused);
     },
 
     // Undo in the toast, Close in the Requests list.
@@ -943,7 +958,7 @@ export function createIntake(deps: IntakeDeps) {
       if (!seen) return;
       await hold(seen.id, async () => {
         const { h, meta } = await fresh(api, payload.agent.id);
-        if (!meta || h.archivedAt || meta.closed || meta.failed) return;
+        if (!meta || h.archivedAt || meta.closed || meta.failed || meta.cleared) return;
         if (meta.filed) return apply(h, meta, payload.turnId, payload.outcome);
         if (payload.turnId && payload.turnId === meta.draftTurnId) return;
         if (payload.outcome.kind !== "completed" || !payload.turnId) return fail(h, meta, NOT_APPLIED, payload.turnId);

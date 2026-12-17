@@ -85,10 +85,10 @@ export const AGY_RULES = {
   "paseo-plugin": ["command(paseo plugin)"],
   admin: [],
 };
-// agy: an agent other than the supervisor never puts an issue in PendingPick or Backlog (a regex rule reads the whole line).
+// agy: an agent other than the supervisor never puts an issue in Ready or Backlog (a regex rule reads the whole line).
 export const AGY_APPROVE_WORK_DENY = [
-  "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(PendingPick|Backlog)(['\",].*| .*)?)",
-  "command(regex:.*apm-flow issue-state [^ ]+ (PendingPick|Backlog)( .*)?)",
+  "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?([Rr][Ee][Aa][Dd][Yy]|[Bb][Aa][Cc][Kk][Ll][Oo][Gg])(['\",].*| .*)?)",
+  "command(regex:.*apm-flow issue-state [^ ]+ ([Rr][Ee][Aa][Dd][Yy]|[Bb][Aa][Cc][Kk][Ll][Oo][Gg])( .*)?)",
 ];
 // The merge invariant for agy, in every role's group of the kit's agy settings.
 export const AGY_TIER0_DENY = ["command(gh pr merge)", "command(apm-flow merge)", "command(node bin/apm-flow.mjs merge)"];
@@ -102,7 +102,7 @@ const apmRule = (c) => `command(apm-flow ${c})`;
 function compile({ role, caps, config, apm }) {
   const byCap = Object.fromEntries(caps.map((c) => [c, [...(AGY_RULES[c] || []), ...(c === "test" ? checkRules(config) : [])]]));
   const apmAllow = apm.allow.map(apmRule);
-  // The supervisor is the one role that may put an issue in PendingPick or Backlog.
+  // The supervisor is the one role that may put an issue in Ready or Backlog.
   const deny = [...AGY_TIER0_DENY, ...(role === "supervisor" ? [] : AGY_APPROVE_WORK_DENY), ...apm.deny.map(apmRule)];
   return { allow: [...Object.values(byCap).flat(), ...apmAllow], deny, byCap, apmAllow };
 }

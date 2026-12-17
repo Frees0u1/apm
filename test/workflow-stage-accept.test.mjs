@@ -105,7 +105,7 @@ test("AC-2: no card for Manual, a split parent, an open PR (branch, closes or Re
   }
 });
 
-test("AC-3: accept comments with the marker, moves the issue to PendingPick, and the next tick plans afresh, not implements", async (t) => {
+test("AC-3: accept comments with the marker, moves the issue to Ready, and the next tick plans afresh, not implements", async (t) => {
   const { engine, log } = setup(t);
   const snap = snapOf([issue()]);
   await twice(engine, snap);
@@ -114,11 +114,11 @@ test("AC-3: accept comments with the marker, moves the issue to PendingPick, and
   await askStep(engine, snap);
   assert.equal(log.comments.length, 1);
   assert.match(log.comments[0][1], /^<!-- apm:decision -->\n<!-- apm:stage-accepted -->\nMaintainer decision d-1 \(by alice\): Accept/);
-  assert.deepEqual(log.states, [[838, "PendingPick"]]);
+  assert.deepEqual(log.states, [[838, "Ready"]]);
   assert.equal(readDecision(engine.state, d.id).status, "applied");
   // A stage 1 plan (valid until now) is stale after the bot's marker comment, so a planner is queued.
   const appConfig = { ...config, identity: "app", appSlug: "apm-bot" };
-  const afterAccept = issue({ labels: [{ name: "PendingPick" }], items: [planItem({ login: "apm-bot[bot]", bot: true }), { body: log.comments[0][1], at: "2026-12-17T10:01:00Z", login: "apm-bot[bot]", bot: true }] });
+  const afterAccept = issue({ labels: [{ name: "Ready" }], items: [planItem({ login: "apm-bot[bot]", bot: true }), { body: log.comments[0][1], at: "2026-12-17T10:01:00Z", login: "apm-bot[bot]", bot: true }] });
   const planEngine = { ...engine, config: appConfig };
   const jobs = planJobs(planEngine, snapOf([afterAccept]), []);
   assert.deepEqual(jobs.map((j) => [j.role, j.issue]), [["planner", 838]]);
@@ -208,7 +208,7 @@ test("AC-7: an agent's or a stranger's answer has no effect; a retry after a fai
   await askStep(engine, snap);
   await askStep(engine, snap);
   assert.equal(log.comments.length, 1);
-  assert.deepEqual(log.states, [[838, "PendingPick"]]);
+  assert.deepEqual(log.states, [[838, "Ready"]]);
   assert.equal(readDecision(engine.state, d.id).status, "applied");
 });
 
@@ -242,8 +242,8 @@ test("accept retires an idle implementer binding before the move, so only a plan
   await askStep(engine, snap);
   assert.equal(readBinding(engine.state, 838), null);
   assert.deepEqual(archived, ["a838"]);
-  assert.deepEqual(log.states, [[838, "PendingPick"]]);
-  const replanned = issue({ labels: [{ name: "PendingPick" }], items: [planItem({ login: "apm-bot[bot]", bot: true }), { body: log.comments[0][1], at: "2026-12-17T10:01:00Z", login: "apm-bot[bot]", bot: true }] });
+  assert.deepEqual(log.states, [[838, "Ready"]]);
+  const replanned = issue({ labels: [{ name: "Ready" }], items: [planItem({ login: "apm-bot[bot]", bot: true }), { body: log.comments[0][1], at: "2026-12-17T10:01:00Z", login: "apm-bot[bot]", bot: true }] });
   const jobs = planJobs({ ...engine, config: { ...config, identity: "app", appSlug: "apm-bot" } }, snapOf([replanned]), []);
   assert.deepEqual(jobs.map((j) => [j.role, j.issue]), [["planner", 838]]);
 });
@@ -263,7 +263,7 @@ test("an answer whose issue gained a PR, or left PendingReview, since the card o
   for (const [name, snapAfter, issueState, option] of [
     ["open PR", snapOf([issue()], [pr({ headRefName: "feat/stage-2", body: "Refs #838" })]), undefined, "accept"],
     ["open PR, close", snapOf([issue()], [pr({ headRefName: "feat/stage-2", body: "Refs #838" })]), undefined, "close"],
-    ["moved by hand", snapOf([issue()]), { state: "open", labels: [{ name: "PendingPick" }] }, "accept"],
+    ["moved by hand", snapOf([issue()]), { state: "open", labels: [{ name: "Ready" }] }, "accept"],
   ]) {
     const { engine, log, box } = setup(t);
     await twice(engine, snapOf([issue()]));

@@ -532,7 +532,7 @@ const I = {
 // State icons: shape carries the state, hue only supports it (state never relies on color alone).
 const STATE = {
   Triage:        { h: 46,  note: 'You decide' },
-  PendingPick:   { h: 205, note: 'Ready for an agent' },
+  Ready:   { h: 205, note: 'Ready for an agent' },
   Working:       { h: 140, note: 'An agent is on it' },
   PendingReview: { h: 270, note: 'Waits on your review' },
   Blocked:       { h: 2,   note: 'Waits on your answer' },
@@ -542,7 +542,7 @@ function stateIcon(name, size = 16) {
   const o = `<circle cx="8" cy="8" r="6.25" fill="none" stroke="${c}" stroke-width="1.5"/>`;
   const inner = {
     Triage: `<circle cx="8" cy="8" r="6.25" fill="none" stroke="${c}" stroke-width="1.5" stroke-dasharray="2.6 2.3"/>`,
-    PendingPick: o,
+    Ready: o,
     Working: o + `<path d="M8 4a4 4 0 0 1 0 8z" fill="${c}"/>`,
     PendingReview: o + `<path d="M8 4a4 4 0 1 1-4 4h4z" fill="${c}"/>`,
     Blocked: `<circle cx="8" cy="8" r="7" fill="${c}"/><path d="M5 8h6" stroke="var(--card)" stroke-width="1.8" stroke-linecap="round"/>`,
@@ -556,16 +556,16 @@ const LABEL = { Design: 322, Explore: 170, P1: 2, P2: 28, P3: null, 'Size S': nu
 const AREA = { Board: 250, Kit: 25 };
 
 // ---------- data (real issues from Frees0u1/apm) ----------
-const COLS = ['Triage', 'PendingPick', 'Working', 'PendingReview', 'Blocked'];
-const ACTION = { Triage: 'Ready', PendingPick: 'Start now', Working: 'Open agent', PendingReview: 'Review', Blocked: 'Answer' };
-const NEXT = { Triage: 'PendingPick', PendingPick: 'Working' };
-const NAME = { Triage: 'Triage', PendingPick: 'Ready', Working: 'In progress', PendingReview: 'In review', Blocked: 'Blocked' };
+const COLS = ['Triage', 'Ready', 'Working', 'PendingReview', 'Blocked'];
+const ACTION = { Triage: 'Ready', Ready: 'Start now', Working: 'Open agent', PendingReview: 'Review', Blocked: 'Answer' };
+const NEXT = { Triage: 'Ready', Ready: 'Working' };
+const NAME = { Triage: 'Triage', Ready: 'Ready', Working: 'In progress', PendingReview: 'In review', Blocked: 'Blocked' };
 const MINE = s => s === 'Triage' || s === 'PendingReview' || s === 'Blocked'; // waits on the maintainer
 let issues = [
   { n: 286, s: 'Triage', t: 'Choose the design direction for the board redesign', area: 'Board', labels: ['Design', 'Size M'], comments: 3, age: '2h' },
   { n: 301, s: 'Triage', t: 'Motion and visual acceptance pass', area: 'Board', labels: ['Size S'], comments: 0, age: '2h' },
-  { n: 283, s: 'PendingPick', t: 'Comment sweep: code comments that cite v1/v2 sections or removed concepts', area: 'Kit', labels: ['P3', 'Size S'], comments: 1, age: '8h' },
-  { n: 282, s: 'PendingPick', t: 'Docs sweep: design.md and the board prototype still show the lander role', area: 'Kit', labels: ['P3', 'Size S'], comments: 0, age: '8h' },
+  { n: 283, s: 'Ready', t: 'Comment sweep: code comments that cite v1/v2 sections or removed concepts', area: 'Kit', labels: ['P3', 'Size S'], comments: 1, age: '8h' },
+  { n: 282, s: 'Ready', t: 'Docs sweep: design.md and the board prototype still show the lander role', area: 'Kit', labels: ['P3', 'Size S'], comments: 0, age: '8h' },
   { n: 287, s: 'Working', t: 'Visual foundation tokens: space, radius, type, elevation', area: 'Board', labels: ['Size M'], agent: 'C', run: true, phase: 'Implement', time: '12m', steps: [['Plan', 1], ['Implement', 2], ['Self-review', 0], ['Hand over', 0]], comments: 2 },
   { n: 288, s: 'Working', t: 'Motion tokens and helpers for React Native', area: 'Board', labels: ['Size M'], agent: 'X', run: true, phase: 'Plan', time: '3m', comments: 0 },
   { n: 276, s: 'PendingReview', t: 'Engine: settled suspended-run decision actions', area: 'Kit', labels: ['P2', 'Size M'], agent: 'C', pr: 276, checks: '4/4', verdict: 'Pass', comments: 5 },
@@ -657,7 +657,7 @@ function renderList() {
   $('#list').innerHTML = `<div class="lhead"><span style="padding-left:30px">Pull request</span><span>Agent</span><span>Checks</span><span>Verifier</span><span>Updated</span><span></span></div>` +
     PRS.map((g, gi) => `<div class="lsec" role="button" tabindex="0" aria-expanded="true" data-sec="${gi}">${I.chev}${g.sec}<span class="count">${g.items.length}</span></div>
       <div class="lrows" data-rows="${gi}">${g.items.map(p => `<div class="lrow">
-        <div class="name">${stateIcon(gi === 0 ? 'PendingReview' : gi === 1 ? 'Working' : 'PendingPick')}<span><span class="num">#${p.n}</span>&nbsp; ${p.t}</span></div>
+        <div class="name">${stateIcon(gi === 0 ? 'PendingReview' : gi === 1 ? 'Working' : 'Ready')}<span><span class="num">#${p.n}</span>&nbsp; ${p.t}</span></div>
         <div class="cell hide-c">${av(p.a, 'sm')}<span class="who">${AGENTS[p.a][0]}</span></div>
         <div class="cell hide-c"><span class="pill ${p.checks[0]}">${p.checks[0] === 'ok' ? I.check : I.clock}${p.checks[1]}</span></div>
         <div class="cell hide-c"><span class="pill ${p.verdict[0]}">${p.verdict[1]}</span></div>
@@ -774,8 +774,8 @@ function renderSettings() {
         row('Drafting agent', `<button class="pick">claude${CARET}</button>`),
         row('Model', `<button class="pick">Provider default${CARET}</button>`)])}
       ${sec('Workflow', [
-        row('States', `<span class="v">Triage, Backlog, PendingPick, Working, PendingDesign, PendingReview, Blocked</span>`),
-        row('Unblock to', `<span class="v">PendingPick</span>`),
+        row('States', `<span class="v">Triage, Backlog, Ready, Working, PendingDesign, PendingReview, Blocked</span>`),
+        row('Unblock to', `<span class="v">Ready</span>`),
         row('Approve own PRs', `<span class="v">Off</span>`),
         row('Verdict pattern', `<span class="v mono">verdict|review</span>`),
         row('New requests land in', `<span class="v">Triage</span>`),
@@ -875,7 +875,7 @@ function openReply(card, n) {
   if (!reduce()) r.animate([{ height: '0px', opacity: 0 }, { height: r.scrollHeight + 'px', opacity: 1 }], { duration: 497, easing: getComputedStyle(root).getPropertyValue('--glide').trim() });
   $('textarea', r).focus();
   $('[data-r="cancel"]', r).onclick = e => { e.stopPropagation(); const done = () => { r.remove(); $('.c-foot .act', card).hidden = false; }; if (reduce()) return done(); r.animate([{ height: r.offsetHeight + 'px', opacity: 1 }, { height: '0px', opacity: 0 }], { duration: 220, easing: 'cubic-bezier(0.55,0,1,0.45)' }).onfinish = done; };
-  $('[data-r="send"]', r).onclick = e => { e.stopPropagation(); const i = issues.find(x => x.n === n); i.ask = null; moveIssue(n, 'PendingPick'); toast(`#${n} back in Ready`, true); };
+  $('[data-r="send"]', r).onclick = e => { e.stopPropagation(); const i = issues.find(x => x.n === n); i.ask = null; moveIssue(n, 'Ready'); toast(`#${n} back in Ready`, true); };
 }
 $('#newReq').addEventListener('click', e => openSheet(e.currentTarget));
 $('#closeSheet').addEventListener('click', closeSheet); $('#cancelSheet').addEventListener('click', closeSheet); $('#scrim').addEventListener('click', closeSheet);

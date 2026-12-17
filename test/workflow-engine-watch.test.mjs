@@ -52,7 +52,7 @@ test("watch: stalls, slow turns, unanswered decisions, idle work, red CI without
     issues: [
       { number: 20, labels: [{ name: "Working" }], updated_at: new Date(T0 - 30 * H).toISOString() },
       { number: 12, labels: [{ name: "Working" }], updated_at: new Date(T0 - 30 * H).toISOString() }, // a live run covers it
-      { number: 21, labels: [{ name: "PendingPick" }], updated_at: new Date(T0 - 30 * H).toISOString() },
+      { number: 21, labels: [{ name: "Ready" }], updated_at: new Date(T0 - 30 * H).toISOString() },
     ],
     prs: [{ number: 50, labels: [], headRefOid: "f".repeat(40), checkState: "FAILURE", statusCheckRollup: [] }],
   };

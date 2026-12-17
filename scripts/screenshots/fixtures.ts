@@ -3,6 +3,7 @@
 import { acceptDesign, approvePr, requestChangesPr, boardIssues, boardPrs, prSummary, selfApprovePr, configGet, DEFAULT_STATES, DEFAULT_WORKFLOW, engineStatusSchema, inboxSchema, legacyConfig, listRepos, repoFormats, repoWorkflows, requestProviders, runsFeedSchema, runtimeFeedSchema, settingsSchema, webhookStatus, whoami } from "../../shared/contracts.ts";
 import { agentStats, agentStatsOk, statsCheckouts } from "../../shared/stats.ts";
 import { inboxItems } from "../../shared/panel.ts";
+import { requestRowSchema } from "../../shared/request.ts";
 
 export const REPO = "acme/widgets";
 const at = "2026-12-11T01:00:00Z";
@@ -100,11 +101,11 @@ const out = {
   [boardIssues.name]: {
     issues: [
       issue(41, "Export the board as CSV", "Backlog"), issue(42, "Dark theme contrast on cards", "Triage"),
-      issue(43, "Retry a failed webhook delivery", "PendingPick"), issue(44, "Cards flicker when the list refreshes", "Working"),
+      issue(43, "Retry a failed webhook delivery", "Ready"), issue(44, "Cards flicker when the list refreshes", "Working"),
       issue(45, "Review list shows stale approvals", "PendingReview"),
       issue(47, "Webhook retries during the release freeze", "Blocked"),
       issue(48, "Rework the notification settings", "Blocked", { breakdown: { done: 1, total: 3 } }),
-      issue(46, "Move opens the wrong sheet on phones", "Blocked", { blocker: { body: "Which sheet should open for a card that is already in Working?", author: "agent", createdAt: at, url: "" }, context: "On a phone the Move control opens…", unblockTo: "PendingPick" }),
+      issue(46, "Move opens the wrong sheet on phones", "Blocked", { blocker: { body: "Which sheet should open for a card that is already in Working?", author: "agent", createdAt: at, url: "" }, context: "On a phone the Move control opens…", unblockTo: "Ready" }),
     ],
     errors: [], states: DEFAULT_STATES, repoStates: { [REPO]: DEFAULT_STATES }, blocked: "Blocked", blockedLabels: ["Blocked"], supervisors: [],
   },
@@ -225,7 +226,19 @@ const inbox = inboxSchema.parse(scenario === "quiet" ? {
   toApprove: [{ pr: 51, title: "Board: keep the card moved after Approve", head: "abc5100" }, { pr: 67, title: "Docs: clarify reviewer access", head: "abc6700" }],
   mergeQueue,
 });
+// The scenario "failed": two failed requests (an agent failure and a GitHub failure); Clear removes one.
+const failedRow = (id: string, text: string, error: string, retry: "agent" | "github") => requestRowSchema.parse({
+  id, repo: REPO, text, startedAt: ago(20 * minute), agentId: `agent-${id}`, status: "failed", archived: false, number: null, url: null, title: null, state: null,
+  draft: null, issueType: null, githubState: null, similar: [], error, retry, updatedAt: ago(19 * minute),
+});
+let failedRows = scenario === "failed" ? [
+  failedRow("req-0001-aaaa", "The login button is grey in dark mode", "The agent stopped: provider quota exhausted", "agent"),
+  failedRow("req-0002-bbbb", "Export fails with a timeout on big boards", "HTTP 422: Label does not exist", "github"),
+] : [];
 const apmEvents = {
+  // Live updates on, as with a webhook listener.
+  "apm.board.changes": { version: 0, live: true, repo: null, events: [] },
+  "apm.requests": { requests: failedRows },
   "apm.engine.status": engineStatusSchema.parse({
     repo: REPO, at: ago(0), host: { checkout: "/src/widgets", running: true, lastTick: Date.now() - 12_000, error: null }, error: null,
     panel: {
@@ -293,7 +306,7 @@ export const eventFor = (name: string): unknown => apmEvents[name];
 // so a frame sequence of the interaction shows the real result. Method names are strings, not imports, so --ref runs still build
 // against a base whose contracts lack one. Returns the answer and the subscription events to push (name, payload).
 // The data is replaced, never edited in place: the client holds the old objects, so only a refetch or a pushed event can show the change.
-export const ACTS = new Set(["apm.issue.move", "apm.decide"]);
+export const ACTS = new Set(["apm.issue.move", "apm.decide", "apm.request.clear"]);
 export function act(method: string, input: Record<string, unknown>): { result: unknown; push: [string, unknown][] } | null {
   if (method === "apm.issue.move") {
     const board = out[boardIssues.name] as { issues: { number: number; state: string }[] };
@@ -302,6 +315,11 @@ export function act(method: string, input: Record<string, unknown>): { result: u
     const moved = { ...card, state: String(input.to) };
     out[boardIssues.name] = { ...board, issues: board.issues.map((i) => (i === card ? moved : i)) };
     return { result: moved, push: [] };
+  }
+  if (method === "apm.request.clear") {
+    failedRows = failedRows.filter((r) => r.id !== input.requestId);
+    apmEvents["apm.requests"] = { requests: failedRows };
+    return { result: { ok: true }, push: [["apm.requests", apmEvents["apm.requests"]]] };
   }
   if (method === "apm.decide") {
     const inboxNow = apmEvents["apm.inbox"] as { decisions: { id: string }[] };

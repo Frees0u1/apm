@@ -22,7 +22,7 @@ npm run state-chart            # issue lifecycle chart: workflow/spec/states.md 
 
 This repository uses its own workflow ([.github/apm.example.yml](.github/apm.example.yml), [states](workflow/spec/states.md)). `apm-flow init` writes the committed example and a local profile outside the checkout for personal settings; `.github/apm.yml` is never read. Change shared settings in `.github/apm.example.yml` through a PR.
 
-- Open an issue from a form. It receives a type and `Triage`. A maintainer moves it to `Backlog` or `PendingPick`.
+- Open an issue from a form. It receives a type and `Triage`. A maintainer moves it to `Backlog` or `Ready`.
 - A pull request closes its issue (`Closes #n`) and states how it was verified.
 - Only maintainers give signals. Which signals count: [states](workflow/spec/states.md#3-maintainers-and-signals).
 

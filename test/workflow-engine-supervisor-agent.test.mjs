@@ -169,7 +169,7 @@ test("supervisor: the engine's supervisor agent's requests are brokered under th
 });
 
 test("supervisor: the tick briefs every open decision, a maintainer-only one too (for a recommendation)", async (t) => {
-  const { dir, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   await tick(engine);
   const handoff = decisions.requestDecision(dir, {
     kind: "implementer-handoff", key: "handoff:12", ref: { issue: 12 }, maintainerOnly: true, question: "Move #12?",
@@ -192,7 +192,7 @@ const usage = (claude, { at = T0, resetsAt = "2026-12-06T15:00:00Z" } = {}) => (
 });
 
 test("quota: usage over the threshold pauses the provider (by engine) until the reset; under it again, the pause goes", async (t) => {
-  const { dir, mem, engine, store, advance } = setup(t, { quota: { enabled: true, pausePercent: 90 }, issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, store, advance } = setup(t, { quota: { enabled: true, pausePercent: 90 }, issues: [issue(12, ["Ready"])] });
   mem.setUsage(usage(95));
   const r = await tick(engine);
   assert.deepEqual(r.quota.pauses, [{ provider: "claude", action: "pause", detail: "5h 95% >= 90%, resets 2026-12-06T15:00:00Z" }]);

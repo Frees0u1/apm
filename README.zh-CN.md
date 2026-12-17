@@ -36,7 +36,7 @@ APM（Agent Program Manager）负责协调 AI 编码智能体，覆盖从需求�
 - **GitHub 原生状态机。** Issue 和 PR 通过明确的 GitHub 状态标签从待办流转到合入，维护者始终针对具体提交审批（[工作流](docs/workflow.md)）。
 - **多服务商协同调度。** 支持 Claude Code（`claude`）、CodeBuddy Code（`codebuddy`）、Antigravity CLI（`agy`）、Codex（`codex`）、OpenCode（`opencode`）、Muse（`muse`）以及自定义 CLI。可按角色配置模型、推理档位和额度池，并在触达上限时自动切换（[服务商参考](docs/configuration.md#provider-reference)）。
 - **本地测试、独立评审与 CI 裁决。** 实现者在推送和交接前在本地运行配置的检查与测试；其他角色不跑本地测试，直接读取 GitHub CI 结果（[实现、自审与评审](docs/workflow.md#implementation-self-review-and-reviewers)）。
-- **引擎、三模式 Supervisor 与机器人身份。** 引擎自动运转交付循环，在 `PendingPick` 为空时自动提升合适的 `Backlog` 需求，并在额度达到 `quota.pausePercent` 时暂停对应服务商（[运行智能体](docs/running-agents.md)）。Supervisor 支持 `idle`、`copilot`（在决策卡上给出建议）和 `autopilot`（在严格授权门禁下自动处理常规权限、卡顿与合格 PR 审批）三种模式（[Supervisor 指南](docs/supervisor.md)）。智能体通过 GitHub App 机器人身份写入 GitHub，绝不回退到你的个人登录（[Bot 身份](docs/bot-identity.md)）。
+- **引擎、三模式 Supervisor 与机器人身份。** 引擎自动运转交付循环，在 `Ready` 为空时自动提升合适的 `Backlog` 需求，并在额度达到 `quota.pausePercent` 时暂停对应服务商（[运行智能体](docs/running-agents.md)）。Supervisor 支持 `idle`、`copilot`（在决策卡上给出建议）和 `autopilot`（在严格授权门禁下自动处理常规权限、卡顿与合格 PR 审批）三种模式（[Supervisor 指南](docs/supervisor.md)）。智能体通过 GitHub App 机器人身份写入 GitHub，绝不回退到你的个人登录（[Bot 身份](docs/bot-identity.md)）。
 - **基于角色的访问控制。** 每个角色仅获得完成本职工作所需的权限。无论提示词如何诱导，向默认分支推送或直接合并 PR 等禁止操作都会被拦截（[无头权限](docs/headless-permissions.md)）。
 - **配置档、运行时覆盖与仓库发现。** 运行策略保存在检出目录之外的本地配置档中，可用 `apm-flow override` 临时覆盖配置，并优雅暂停或恢复运行（[配置档、覆盖与运行时层](docs/configuration.md#profiles-overrides-and-the-runtime-layer)）。可用 `apm-flow repos` 列出本机所有 APM 仓库，用 `apm-flow mcp list` 跨服务商盘点 MCP 服务器认证状态（[MCP 认证](docs/mcp-auth.md)）。
 - **可选的 Paseo 看板。** 按仓库分泳道查看进度、控制引擎、回答决策、批准提交、提交新需求并查看用量统计（[Paseo 看板](docs/board.md)）。

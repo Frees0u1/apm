@@ -10,11 +10,13 @@ Every **open** issue carries exactly one state label. A **closed** issue carries
 |---|---|---|
 | `Backlog` | Recorded and acceptable to schedule; the engine can promote it automatically (section 1.1). | Maintainers, the supervisor, and agents filing work |
 | `Triage` | A maintainer must decide whether to do the work, its scope, or the next step. | Issue forms (anyone), automations, and agents filing work whose scope needs a decision |
-| `PendingPick` | Ready for an agent to pick up. | Maintainers, the engine or supervisor (from `Backlog`), and planning agents |
+| `Ready` | Ready for an agent to pick up. | Maintainers, the engine or supervisor (from `Backlog`), and planning agents |
 | `Working` | An agent claimed the issue and is working on it. | The implementing agent started by the engine |
 | `PendingDesign` | A design draft waits for review on a draft PR. | The design agent |
 | `PendingReview` | A PR waits for approval, or a merged change is under verification. | The implementing agent |
 | `Blocked` | Waiting on maintainer input (decision, definition, access, or configuration). | Anyone, with a blocker comment (section 4) |
+
+**`Ready` is a state, not a PR status.** The state `Ready` (a label on an issue) means that an agent can pick the issue up. A pull request that is "Ready for review" is a different thing: GitHub shows it when the PR is not a draft. The two words share only the English word. The state was named `PendingPick` before #408; `apm-flow migrate` renamed it once ([config.md](config.md#migration-of-the-state-name)), and nothing reads or writes the old name afterwards. The `ready` signal, the `ready:<role>:pr-<n>` keys and the status line `Ready <n>` keep their names.
 
 Pull requests carry at most one state label from `Working`, `PendingDesign`, `PendingReview`, or `Blocked` (set via `apm-flow pr-label <pr> <state|none>`), and none once merged or closed (`PR_STATES` in [`workflow/lib/protocol.mjs`](../lib/protocol.mjs)). Label the open PR of a `Blocked` issue as `Blocked` (`apm-flow pr-label <pr> Blocked`); the board's Reviews list places a `Blocked` PR in **Agents revising** (the `Working` column), not **Merging** (even if approved). The board also treats an open PR as blocked whenever a linked issue is `Blocked`. When a maintainer unblocks the issue, the engine sends a revise turn to the bound implementer session, which moves the PR to `Working` (`apm-flow pr-label <pr> Working`) and then back to `PendingReview` or `PendingDesign` on handover. `apm-flow audit` and `apm-flow labels check` report any open PR still labeled `Blocked` while its issue is not. An open PR can also carry one verdict label (`Verdict:Pass` or `Verdict:Fail`), managed by the workflow ([report.md](report.md#verdict-labels)).
 
@@ -24,10 +26,10 @@ Pull requests carry at most one state label from `Working`, `PendingDesign`, `Pe
 stateDiagram-v2
   [*] --> Backlog: maintainer or agent files work
   [*] --> Triage: anyone files an issue, or scope needs a decision
-  Backlog --> PendingPick: scheduled, or promoted (section 1.1)
-  Triage --> PendingPick: maintainer hands it to an agent
+  Backlog --> Ready: scheduled, or promoted (section 1.1)
+  Triage --> Ready: maintainer hands it to an agent
   Triage --> Backlog: maintainer defers it
-  PendingPick --> Working: claimed
+  Ready --> Working: claimed
   Working --> PendingDesign: Design mode, draft PR opened
   PendingDesign --> Working: draft converted to Ready for review, or feedback
   Working --> PendingReview: PR opened or revised, handed over
@@ -35,25 +37,25 @@ stateDiagram-v2
   Working --> Blocked: stuck, needs a maintainer
   Backlog --> Blocked: scheduled but missing input
   Triage --> Blocked: scheduled but missing input
-  PendingPick --> Blocked: missing input found before starting
+  Ready --> Blocked: missing input found before starting
   Blocked --> Working: reply after an agent got stuck (resume the phase)
   Blocked --> Working: reply to a manual block (the engine starts the next phase)
-  [*] --> PendingPick: the board marks an issue with no state ready
+  [*] --> Ready: the board marks an issue with no state ready
   Blocked --> Backlog: answered ask, back to the prior state
-  Blocked --> PendingPick: answered ask, or planned again
+  Blocked --> Ready: answered ask, or planned again
   Blocked --> PendingDesign: answered ask or quota block lifted, draft PR open
   Blocked --> PendingReview: answered ask, quota block lifted, or work resumed
   Working --> Triage: dropped (a drop answer, /reject)
   Backlog --> Triage: dropped
-  PendingPick --> Triage: dropped
+  Ready --> Triage: dropped
   PendingDesign --> Triage: dropped
   PendingReview --> Triage: dropped, or /reject
-  PendingReview --> PendingPick: a merged stage accepted, plan the next one (section 1.3)
+  PendingReview --> Ready: a merged stage accepted, plan the next one (section 1.3)
   Blocked --> Triage: dropped
   PendingReview --> [*]: approved, merged, verified, closed
   Triage --> [*]: recovered, closed
   Backlog --> [*]: closed (work close)
-  PendingPick --> [*]: closed (work close)
+  Ready --> [*]: closed (work close)
   Working --> [*]: closed (work close)
   PendingDesign --> [*]: closed (work close)
   Blocked --> [*]: closed (work close, tracker closed)
@@ -64,27 +66,27 @@ stateDiagram-v2
 | Transition | Actor | Mechanism |
 |---|---|---|
 | Open issue | Anyone | Presets `Triage` via issue forms. Maintainers, the supervisor, and agents can file directly into `Backlog` when no maintainer decision is needed. Set a native issue type when `issueTypes` is configured ([labels.md](labels.md#issue-types)). |
-| `Backlog` / `Triage` → `PendingPick` | Maintainer, supervisor, planner | `apm-flow issue-state <n> PendingPick` or `gh issue edit --add-label PendingPick --remove-label Backlog,Triage`. |
-| `Backlog` → `PendingPick` (automatic) | Engine, supervisor | Engine Backlog step (`backlog.promote` event) or `apm-flow promote <n>`, which posts `<!-- apm:promoted -->` (section 1.1). |
+| `Backlog` / `Triage` → `Ready` | Maintainer, supervisor, planner | `apm-flow issue-state <n> Ready` or `gh issue edit --add-label Ready --remove-label Backlog,Triage`. |
+| `Backlog` → `Ready` (automatic) | Engine, supervisor | Engine Backlog step (`backlog.promote` event) or `apm-flow promote <n>`, which posts `<!-- apm:promoted -->` (section 1.1). |
 | Any → `Working` | Implementer | Add `Working` and remove all other state labels. A revise turn moves the PR to `Working` as well. |
 | `Working` → `PendingDesign` | Design agent | Update the draft PR description per [design-review.md](design-review.md), post `<!-- apm:design-review -->`, then move issue and PR to `PendingDesign`. |
 | `Working` → `PendingReview` | Implementer | Push the PR head, post `<!-- apm:awaiting-approval -->`, then move issue and PR to `PendingReview` (a revised design draft posts `<!-- apm:design-review -->` and returns to `PendingDesign`). GitHub CI judges on the PR; the engine does not merge a red head. Until handover, the PR stays `Working` and is not listed for review (the board lists it once it carries `Verdict:Pass` on its current head). If the agent dies before handover, the issue stays `Working` and the engine's run timeout recovers it. |
 | Any → `Blocked` | Engine, maintainer | A worker's `needs-user` or `failed` report keeps the issue's current phase label while its `ask` or `stalled` decision card is open ([engine.md](engine.md#decision-requests)). `Blocked` is set only when the maintainer parks the issue (`work pause`, the `Block (park)` option on an `ask` card, or manually). When blocking manually, post the blocker comment **first** (section 4), swap the issue label, and label any open PR `Blocked`. An unexplained `Blocked` label (no blocker comment, open decision, stall, run, pause, quota cause, or `Manual` label) receives an `ask` card (Unblock to `board.unblockTo`, Reply, or Drop) and is flagged by `apm-flow doctor`. |
-| `PendingReview` → `PendingPick` / closed | Engine | A maintainer answers a stage card (`accept`, `close`; section 1.3). |
+| `PendingReview` → `Ready` / closed | Engine | A maintainer answers a stage card (`accept`, `close`; section 1.3). |
 | `Blocked` → prior state | Engine | After a maintainer answers an unexplained-`Blocked` card, a stand-alone PR merge-refusal card, or a legacy `engineBlocked` `ask` card, `Blocked` returns to the prior state (hand-set `Blocked` or paused work stays) and the worker wakes once. |
 | `Blocked` → resume | Engine | A maintainer reply after the newest `<!-- apm:blocked -->` or `<!-- apm:needs-user -->` sends the bound implementer its next turn (implement without a PR, revise with one) and lifts any stall. Revise moves the open PR off `Blocked` to `Working` first. |
 | `/reject` on a PR | Maintainer, supervisor | Close the PR, delete the branch, and move the issue to `Triage`. |
 | Close | Engine | After merge, close the issue and remove all state labels ([merge.md](merge.md) section 3). |
 
-**On the board.** The Tasks tab moves an issue only along this diagram, plus three steps: any state to `Blocked` (with the blocker comment, section 4), `PendingReview` to `Triage` (as `/reject` does), and `Blocked` to `PendingPick` (marking an unblocked issue ready for the engine). An issue with no state can move to `Backlog`, `Triage`, `PendingPick`, or `Blocked`. Moves to or from state labels outside these seven are unrestricted, and repositories without all seven state labels move freely. `PendingDesign` renders inside the `Working` column, so the board does not offer `Working` → `PendingDesign` (the design agent sets it); Move still offers `PendingDesign` → `Working`. The server validates each move against current labels, except when repairing an issue that has two state labels. **Reply & unblock** moves to `board.unblockTo` without this check. Cards in kit-workflow states show a one-click primary button (**Ready** for no state/`Triage`/`Backlog`/unblocked `Blocked` → `PendingPick`; **Start now** for `PendingPick` via `apm-flow admit` + `apm-flow start implementer <n>`, switching to **Open agent** if an active implementer run is in the snapshot or prompting to jump if `admit` detects it running; **Open agent** for `Working`; **Review design** for `PendingDesign`; **Review** for `PendingReview`; **Answer** for `Blocked` with something waiting). The board never sets `Working` or `PendingReview` manually; custom states and custom workflows show no primary button. Code: `canMove`, `moveRefusal` in [`shared/contracts.ts`](../../shared/contracts.ts); `issuePrimaryAction` in [`shared/cards.ts`](../../shared/cards.ts).
+**On the board.** The Tasks tab moves an issue only along this diagram, plus three steps: any state to `Blocked` (with the blocker comment, section 4), `PendingReview` to `Triage` (as `/reject` does), and `Blocked` to `Ready` (marking an unblocked issue ready for the engine). An issue with no state can move to `Backlog`, `Triage`, `Ready`, or `Blocked`. Moves to or from state labels outside these seven are unrestricted, and repositories without all seven state labels move freely. `PendingDesign` renders inside the `Working` column, so the board does not offer `Working` → `PendingDesign` (the design agent sets it); Move still offers `PendingDesign` → `Working`. The server validates each move against current labels, except when repairing an issue that has two state labels. **Reply & unblock** moves to `board.unblockTo` without this check. Cards in kit-workflow states show a one-click primary button (**Ready** for no state/`Triage`/`Backlog`/unblocked `Blocked` → `Ready`; **Start now** for `Ready` via `apm-flow admit` + `apm-flow start implementer <n>`, switching to **Open agent** if an active implementer run is in the snapshot or prompting to jump if `admit` detects it running; **Open agent** for `Working`; **Review design** for `PendingDesign`; **Review** for `PendingReview`; **Answer** for `Blocked` with something waiting). The board never sets `Working` or `PendingReview` manually; custom states and custom workflows show no primary button. Code: `canMove`, `moveRefusal` in [`shared/contracts.ts`](../../shared/contracts.ts); `issuePrimaryAction` in [`shared/cards.ts`](../../shared/cards.ts).
 
 **A reply does not unblock by itself.** A maintainer reply only makes a `Blocked` issue eligible again. The resuming agent rereads all maintainer inputs and verifies whether the newest **Needed** item was answered. If not, it moves the issue back to `Blocked` with a new blocker comment stating what it read and what remains missing.
 
 ### 1.1 Picking from Backlog
 
-When `PendingPick` has no ready work for free implementer capacity, the engine promotes from `Backlog` after `fill`. `apm-flow pool` and `apm-flow promote` expose the same ranking for manual use. Selection is mechanical from labels, body, and state files.
+When `Ready` has no ready work for free implementer capacity, the engine promotes from `Backlog` after `fill`. `apm-flow pool` and `apm-flow promote` expose the same ranking for manual use. Selection is mechanical from labels, body, and state files.
 
-The engine promotes eligible `Backlog` issues to `PendingPick` (never while paused or drained), posts a one-line `<!-- apm:promoted -->` comment as the bot, and logs a `backlog.promote` event in `events/<day>.jsonl` (shown in `apm-flow status` and the APM panel). The next tick starts them through normal admission gates.
+The engine promotes eligible `Backlog` issues to `Ready` (never while paused or drained), posts a one-line `<!-- apm:promoted -->` comment as the bot, and logs a `backlog.promote` event in `events/<day>.jsonl` (shown in `apm-flow status` and the APM panel). The next tick starts them through normal admission gates.
 
 An issue qualifies when all of the following hold:
 - open and labeled `Backlog`;
@@ -96,19 +98,19 @@ An issue qualifies when all of the following hold:
 
 Issues with the largest size label (the last `size` label in the catalog) are not auto-implemented; a planner splits them into child issues (section 1.2). Once the engine has filed every child, it moves the parent to `Blocked` with the reason `task breakdown` (an engine blocker comment carrying `<!-- apm:blocked -->` and `<!-- apm:engine-blocked -->`; the move is `planner-split-block` in [`workflow/lib/lifecycle.mjs`](../lib/lifecycle.mjs), along the existing edges into `Blocked`), so nothing starts it again. If filing fails part way, the parent keeps its state and the publish fails, so the engine publishes again until it succeeds (the report comment, the filed children and the blocker comment are never posted twice). A paused parent gets the blocker comment too, and `apm-flow work resume` leaves a parent with filed children `Blocked`. A `Blocked` issue whose body lists engine-filed children (`<!-- apm:child <key> -->`) is explained: it gets no unexplained-`Blocked` card, no `apm-flow doctor` warning, no `needsUser` entry and no push notification. The tracker sweep closes the parent and clears `Blocked` when every child is closed ([merge.md](merge.md)).
 
-**One queue order.** Ready dispatch (`PendingPick`), planner order, Backlog promotion, `apm-flow status` and `apm-flow pool` all use the same order: priority (catalog order, unlabeled last), then lowest issue number. The issue number is the age; the engine records no ready time. Issue type and size do not rank: they only decide eligibility (a listed type when `issueTypes` is set; the largest size goes to a planner). An issue with an open dependency does not rank: it waits, and takes its ranked place once the dependency closes. Waiting issues are listed with prerequisites before dependents (a dependency cycle ends in queue order, all waiting). There is no priority inheritance: a prerequisite keeps its own priority. The rank is not a promise to start: a plan-less, held, deferred or refused issue can be passed by a lower rank, and a promoted issue can show rank 2 when rank 1 waits for a split. `status` shows the rank and priority of the next Ready issues and the open issues each waiting issue depends on; `pool` lists `PendingPick` in this order, waiting issues last. Code: `compareQueue`, `queueOrder` and `backlogCandidates` in [`workflow/lib/protocol.mjs`](../lib/protocol.mjs).
+**One queue order.** Ready dispatch (`Ready`), planner order, Backlog promotion, `apm-flow status` and `apm-flow pool` all use the same order: priority (catalog order, unlabeled last), then lowest issue number. The issue number is the age; the engine records no ready time. Issue type and size do not rank: they only decide eligibility (a listed type when `issueTypes` is set; the largest size goes to a planner). An issue with an open dependency does not rank: it waits, and takes its ranked place once the dependency closes. Waiting issues are listed with prerequisites before dependents (a dependency cycle ends in queue order, all waiting). There is no priority inheritance: a prerequisite keeps its own priority. The rank is not a promise to start: a plan-less, held, deferred or refused issue can be passed by a lower rank, and a promoted issue can show rank 2 when rank 1 waits for a split. `status` shows the rank and priority of the next Ready issues and the open issues each waiting issue depends on; `pool` lists `Ready` in this order, waiting issues last. Code: `compareQueue`, `queueOrder` and `backlogCandidates` in [`workflow/lib/protocol.mjs`](../lib/protocol.mjs).
 
 Budget limits: at most `dispatch.capacity.implementer` (defaulting to `dispatch.maxImplementers`) running, at most `dispatch.backlog.maxPerRun` promoted per run (default: the cap), and only while at least one implementer provider's Paseo usage is below `dispatch.backlog.quotaPercent` (default 70, below `quota.pausePercent`). If the quota guard is off or usage is unknown, only the cap applies (`apm-flow pool` reports this). Set `dispatch.backlog.enabled: false` to disable automatic promotion.
 
-When `quota.startWorkPercent` is set, new implementations from `PendingPick` and automatic `Backlog` promotions also require a provider below its effective start threshold. Reserved work stays queued while the engine continues collecting reports and handling maintainer signals.
+When `quota.startWorkPercent` is set, new implementations from `Ready` and automatic `Backlog` promotions also require a provider below its effective start threshold. Reserved work stays queued while the engine continues collecting reports and handling maintainer signals.
 
-`apm-flow promote <n>` moves the issue to `PendingPick` and posts `<!-- apm:promoted -->` with the rank (`rank <n> of <m>`) and the priority.
+`apm-flow promote <n>` moves the issue to `Ready` and posts `<!-- apm:promoted -->` with the rank (`rank <n> of <m>`) and the priority.
 
 ### 1.2 Plans
 
 No implementer starts without a current plan ([docs/architecture-v3](../../docs/architecture-v3/README.zh-CN.md) section 4; code: `workflow/lib/plan.mjs`, `workflow/lib/engine/planning.mjs`).
 
-- **Who plans.** Each tick, the engine assigns a planner (`apm-plan-issue`) to every `PendingPick` issue, then every trusted `Backlog` candidate in rank order, that lacks a current plan, up to free planner slots. Issues with `Manual`, a hold, a deferral, an open dependency, an agent PR, or an implementer binding are skipped. A planner run admitted after the issue's last relevant change covers it. A maintainer's answer to a decision on the issue (`answer.at`) counts as a relevant change, so the engine starts one new planner run (including after a restart).
+- **Who plans.** Each tick, the engine assigns a planner (`apm-plan-issue`) to every `Ready` issue, then every trusted `Backlog` candidate in rank order, that lacks a current plan, up to free planner slots. Issues with `Manual`, a hold, a deferral, an open dependency, an agent PR, or an implementer binding are skipped. A planner run admitted after the issue's last relevant change covers it. A maintainer's answer to a decision on the issue (`answer.at`) counts as a relevant change, so the engine starts one new planner run (including after a restart).
 - **The plan comment.** The planner reports `planned`; the publisher posts the report on the issue with `<!-- apm:report -->` and `<!-- apm:plan -->` leading and sets the issue's `Size:` label from the plan (missing labels are repaired on later ticks). A `Size:` label that differs from the plan's size is replaced too, before the comment is posted, when it is still the label the planner started with (the run's `sizeAtStart`); a label that changed during planning, or a run with no `sizeAtStart`, is left alone, and the plan is then stale. If the replacement fails, nothing is posted and the publisher tries again. Only trusted comments (maintainer, or the App under `identity: app`) count. The comment ends with one fenced `apm-plan` block (the last block counts):
 
   ```apm-plan
@@ -116,7 +118,7 @@ No implementer starts without a current plan ([docs/architecture-v3](../../docs/
    "review":{"reviewers":[{"focus":"…","paths":["workflow/lib/engine/**"]}],"why":"…"}}
   ```
 
-  Field rules: `size` names a size label (`M` or `Size:M`); `ac` has at least one acceptance criterion; `paths` lists likely files, folders, or globs; `review.reviewers` has `0` to `review.maxReviewers` entries (at least one when `paths` or a reviewer's paths overlap `review.criticalPaths`); `review.why` is required. `check` is optional (`<lint|type|test|doctor|api>: <what it checks>` or `none: <reason>`) and required for `Bug` issues when the plan arrives. A plan of the largest size is a split and must include `children` (at least two `{key, title, body, size, dependsOn, type?}` items, each sized for one PR, with `dependsOn` referencing earlier child keys or open issue numbers). The planner never writes to GitHub: the publisher files each child in the parent's state (`PendingPick` or `Backlog`), copies `Priority:`/`Area:` labels, adds `Part of #<parent>` and `Depends on #<n>` lines, links sub-issues and "blocked by" natively (best effort), and appends `- [ ] #<n> <title> <!-- apm:child <key> -->` to the parent tracker without duplicating existing children. Admission starts a child only after its dependencies close. When the last open child closes, the engine checks off the tracker boxes, comments, and closes the tracker (propagating upward if the tracker is itself a child). An invalid `planned` block is re-asked like a missing report.
+  Field rules: `size` names a size label (`M` or `Size:M`); `ac` has at least one acceptance criterion; `paths` lists likely files, folders, or globs; `review.reviewers` has `0` to `review.maxReviewers` entries (at least one when `paths` or a reviewer's paths overlap `review.criticalPaths`); `review.why` is required. `check` is optional (`<lint|type|test|doctor|api>: <what it checks>` or `none: <reason>`) and required for `Bug` issues when the plan arrives. A plan of the largest size is a split and must include `children` (at least two `{key, title, body, size, dependsOn, type?}` items, each sized for one PR, with `dependsOn` referencing earlier child keys or open issue numbers). The planner never writes to GitHub: the publisher files each child in the parent's state (`Ready` or `Backlog`), copies `Priority:`/`Area:` labels, adds `Part of #<parent>` and `Depends on #<n>` lines, links sub-issues and "blocked by" natively (best effort), and appends `- [ ] #<n> <title> <!-- apm:child <key> -->` to the parent tracker without duplicating existing children. Admission starts a child only after its dependencies close. When the last open child closes, the engine checks off the tracker boxes, comments, and closes the tracker (propagating upward if the tracker is itself a child). An invalid `planned` block is re-asked like a missing report.
 - **Current, stale, frozen.** A plan becomes stale if a maintainer comments after the plan, the issue body is edited after the plan (by a maintainer, unknown editor, or the bot on a non-split issue; engine tracker updates on split issues do not invalidate the split), or the issue's `Size:` label differs from the plan's `size`. An issue with no `Size:` label stays valid so the engine can repair it. Once an implementer binds to the issue, the plan freezes: later comments become implementer turns, and departures are recorded in **Deviations from the plan** in the PR body. Plans must include repository-required deliverables (such as docs and spec updates for user-visible changes) rather than excluding them in `nonGoals`, unless a maintainer comment explicitly waives them; when a plan non-goal conflicts with a repository rule, the repository rule wins and the implementer records the departure in **Deviations from the plan**. A maintainer reply on a `Blocked` issue with no bound implementer triggers re-planning.
 - **The plan gate.** `admit()` refuses a new implementer on any issue without a valid, current plan and on any tracker (largest-size split). Follow-up turns of a bound implementer are not gated.
 - **Self-review.** The implementer runs `ponytail-review` before every handover (`apm-work-issue`) and quotes its verdict in the PR body (naming a deterministic check or `none: <reason>` per Must fix). The plan controls only optional independent reviewers.
@@ -127,7 +129,7 @@ A PR on a branch outside `branchPrefix` that merges with `Refs #n` (not a closin
 
 | Option | Effect |
 |---|---|
-| `accept` | Posts the decision comment, which also carries `<!-- apm:stage-accepted -->`, retires the issue's idle implementer binding (a bound session would resume the old plan on "continue it"; the answer waits and retries while it cannot be retired), and moves the issue to `PendingPick`. A trusted `apm:stage-accepted` comment counts as new input to the plan like a maintainer comment (section 1.2), so the old plan is stale and a planner plans the next stage; no implementer starts on the old plan. |
+| `accept` | Posts the decision comment, which also carries `<!-- apm:stage-accepted -->`, retires the issue's idle implementer binding (a bound session would resume the old plan on "continue it"; the answer waits and retries while it cannot be retired), and moves the issue to `Ready`. A trusted `apm:stage-accepted` comment counts as new input to the plan like a maintainer comment (section 1.2), so the old plan is stale and a planner plans the next stage; no implementer starts on the old plan. |
 | `wait` | Posts the decision comment only. The same PR gets no new card for 7 days. |
 | `close` | Closes the issue as completed, clears its state label and finishes a tracker whose children are closed. |
 
@@ -190,7 +192,7 @@ Each tick, the engine reads signals from its snapshot (`maintainerJobs` in [`wor
 - **Holds.** `apm-flow hold <n> --reason <text> [--for <dur>]` keeps the engine off an issue or PR (`apm-flow hold release <n>` lifts it; `apm-flow runtime ls` lists active holds).
 - **Manual mode.** Adding the `Manual` label (on the issue or PR, or via the board's **Take over manually** / **Hand back to APM** toggle) stops automatic promotion, implementation, revision and verification on the issue and its linked PR (an approved, green PR still merges, and needs no verifier verdict: [merge.md](merge.md)), cancels active non-forced runs, and makes `admit()` refuse automatic jobs with `manual: #<n> is managed manually` unless `--force` is passed.
 - **Decisions.** When the engine cannot settle a situation by rules, it opens a decision request for the supervisor ([engine.md](engine.md#decision-requests)).
-- **Paused work.** `apm-flow work pause <issue>` sets the issue to `Blocked` with `<!-- apm:paused -->` (`paused by <who>: <reason>`). Maintainer comments do not resume paused work; `apm-flow work resume <issue>` restores it to `PendingReview` (if it had a PR) or `PendingPick` with `<!-- apm:resumed -->` ([engine.md](engine.md)).
+- **Paused work.** `apm-flow work pause <issue>` sets the issue to `Blocked` with `<!-- apm:paused -->` (`paused by <who>: <reason>`). Maintainer comments do not resume paused work; `apm-flow work resume <issue>` restores it to `PendingReview` (if it had a PR) or `Ready` with `<!-- apm:resumed -->` ([engine.md](engine.md)).
 - **Hand-set `Blocked` on live work.** A manual `Blocked` label on an issue with live work pauses it on the second tick that observes it. `apm-flow issue-state <n> Working` refuses held, paused, or manually blocked issues (engine-set `Blocked` with `apm:engine-blocked` remains claimable).
 - **Waiting work (subscriptions).** An implementer binding can record a `{signal, target}` wait (`main-green`, `issue-closed`, `pr-merged`, `pr-closed`, `pr-ci-finished`; [engine.md](engine.md)). The issue keeps its state label and no decision card opens; the engine resumes the implementer when the signal holds or a maintainer comments. A stall's `hold --on <signal>[:<n>]` removes the hold and retries once when the signal holds. A planner, reviewer, or verifier can also wait via `subscribe` on a `failed` report or a picked `needs-user` option, starting a fresh run of that role when the signal holds.
 
@@ -229,7 +231,7 @@ Every worker run ends with the report envelope defined in [report.md](report.md)
 
 After the engine merges the PR, it closes the issue and removes all state labels ([merge.md](merge.md) section 3).
 
-An implementer session stays bound to its issue until the issue closes; follow-ups (verifier fail, red CI, maintainer comment, refused merge `sync-main`) arrive as new turns of the same session on the same model ([engine.md](engine.md#implementer-binding)). A `failed` or missing implementer report stalls the issue without starting another agent; the maintainer's next comment on the issue or PR lifts the stall (a label change alone does not). Follow-up issues filed by an implementer start in `Triage`; no agent sets `PendingPick` or `Backlog`. After `split`, the parent is a tracker; once it has no open PR, its session is archived and the binding removed.
+An implementer session stays bound to its issue until the issue closes; follow-ups (verifier fail, red CI, maintainer comment, refused merge `sync-main`) arrive as new turns of the same session on the same model ([engine.md](engine.md#implementer-binding)). A `failed` or missing implementer report stalls the issue without starting another agent; the maintainer's next comment on the issue or PR lifts the stall (a label change alone does not). Follow-up issues filed by an implementer start in `Triage`; no agent sets `Ready` or `Backlog`. After `split`, the parent is a tracker; once it has no open PR, its session is archived and the binding removed.
 
 ## 6. Branches and worktrees
 
@@ -241,4 +243,4 @@ The engine squash-merges the approved head as-is with `--match-head-commit` ([me
 
 Every issue title, PR title, body, and comment written by an agent starts with `[<agent>]` (for example, `[claude]` or `[codex]`). Shared skill files keep the literal `[<agent>]` placeholder. `apm-flow skills install --provider <name>` binds it for single-owner directories; for shared skill directories, the engine launcher supplies the session's `[<provider>]` prefix in the run prompt.
 
-Exception: issues filed via the board's **New request** have no prefix. The board files them under the maintainer's own `gh` login, attaches the original text in an "Original request" fold, and appends `<!-- apm:request <id> -->` on the last line. Subsequent board updates to that issue follow the same rule.
+Exception: issues filed via the board's **New request** have no prefix. The board files them under the maintainer's own `gh` login, attaches the original text in an "Original request" fold, and appends `<!-- apm:request <id> -->` on the last line. Subsequent board updates to that issue follow the same rule. A request that was never filed is not an issue: the board's **Clear** on a failed request removes it from the Requests list only, and changes no issue or label.
