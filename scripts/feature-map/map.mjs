@@ -195,7 +195,7 @@ export const GROUPS = [
   },
 
   // ── Sidebar ──────────────────────────────────────────────────
-  { view: "Rich sidebar", file: "Sidebar.tsx", component: "RichSidebar", controls: [["Engine and supervisor", "{state}"], ["Count", "{`${t.label} ${t.value}`}"], ["Today", "{today}"]] },
+  { view: "Rich sidebar", file: "Sidebar.tsx", component: "RichSidebar", controls: [["Engine and supervisor", "{state}"], ["Count", "{`${t.label} ${t.value}`}"], ["Today", "{today}"], ["New request", "New request"]] },
 
   // ── Settings ─────────────────────────────────────────────────
   {

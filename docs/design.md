@@ -646,10 +646,10 @@ An active (running) agent's ring breathes with RN `Animated` (opacity and scale,
 `client/Sidebar.tsx` draws the plugin's entry in the host sidebar; `client/sidebarView.ts` decides its words. Lite is the host's `SidebarRow` alone. Rich keeps that row, so the host's active state and the lite look stay, and adds one panel. The layout follows the Tasks overview of the Better Paseo plugin.
 
 - **Leads:** the three counts (heading role, 12 px state icon before the number, meta label under it): Decide (`blocked`), Approve (`pendingreview`), Running (`working`). The icon and the number take color only above zero; a zero is muted, so color in the sidebar means something is there.
-- **Then:** the header: `Cpu` for the engine and `Bot` for the supervisor, 14 px, with the state word alone. The icon carries the tone (the `working` green, muted, `statusDanger`). Last: Today, with `CircleDot` (issues opened) and `GitMerge` (PRs merged) before their numbers. The tooltip and the accessibility label spell the names out.
+- **Then:** the header: `Cpu` for the engine and `Bot` for the supervisor, 14 px, with the state word alone. The icon carries the tone (the `working` green, muted, `statusDanger`). Last: Today, with `CircleDot` (issues opened) and `GitMerge` (PRs merged) before their numbers. The tooltip and the accessibility label spell the names out. After Today, the last line is **New request**: a `Plus` icon (12 px, muted) and the words, in the muted tone. A press opens the APM screen with a fresh `compose` value, so the request sheet opens (6.1), also on a repeated press. It does not depend on the summary, so it shows in every state.
 - **Panel:** radius `panel`, 1 px `border`, `surface0` in light themes and `surface1` in dark ones, one step off the sidebar. Space separates the parts; there are no inner boxes or lines.
 - **Width:** the host sidebar is 320 by default and 200 at its narrowest. Everything fits on one line at 200.
-- **Press:** every part is a kit `Press`: header and last line 44 on touch, counts 56.
+- **Press:** every part is a kit `Press`: header and the two last lines 44 on touch, counts 56.
 - **States:** loading `…`, failed `Engine unavailable` and `–`. No idle motion.
 
 `npm run screenshots -- --views sidebar [--scenarios quiet,loading,error]` renders it at all three widths.
@@ -812,7 +812,7 @@ Frames (`?view=request&step=compose|filing|filed|notified|change`, `&empty=1` fo
 
 ### 6.1 The flow
 
-1. **Tap Request.** Compact: the floating button (decision B, accepted). Wide: `+ New request` in the toolbar. Two more ways in, given by Paseo for free: **New request** in Paseo's command center (`addCommandCenterItem`, global), and `/request <words>` typed in the composer of any agent whose workspace is a checkout of a board repository (`addSlashCommand`, workspace context). The slash command sends at once, without the sheet.
+1. **Tap Request.** Compact: the floating button (decision B, accepted). Wide: `+ New request` in the toolbar. The rich sidebar panel has a **New request** line too (2.7). Two more ways in, given by Paseo for free: **New request** in Paseo's command center (`addCommandCenterItem`, global), and `/request <words>` typed in the composer of any agent whose workspace is a checkout of a board repository (`addSlashCommand`, workspace context). The slash command sends at once, without the sheet.
 2. **Say it, Draft.** One field and a Draft button (6.3; the button read Send before issue #70). No type, labels, state or title to choose. The text can be in any language and as rough as a chat message.
 3. **Keep working.** The sheet closes the moment Draft is pressed. A toast says `Drafting your request…`, and the toolbar shows the Requests indicator; when the draft is ready the Preview request sheet opens (or a notification says so), and filing starts only on **Confirm & file**. The maintainer can leave the app.
 4. **Filed.** About a minute later, a toast `Filed #241 in Triage` with **Open**, **Change** and **Undo**, the new card outlined first in its column, or, with the app in the background, a Paseo push notification that opens the board on the issue when tapped.

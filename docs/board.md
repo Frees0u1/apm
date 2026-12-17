@@ -68,6 +68,7 @@ The board adds one entry to the Paseo sidebar. Settings → Board → **Sidebar*
   - **Approve:** PRs that wait only for your approval; opens Reviews.
   - **Running:** Live runs; opens the APM page.
   - **Today:** Issues opened (circle icon) and PRs merged (merge icon) today; opens Stats.
+  - **New request** (plus icon): The last line. Opens the board with the New request sheet open (see [New request](#new-request)). It shows in every state.
 
   A count of zero is gray. The panel shows `…` until the first read arrives. When the read fails or its connection closes, the engine shows `Unavailable` and the counts show `–`. On the desktop, the tooltip of an icon line names its parts.
 
@@ -114,7 +115,7 @@ In the review sheet, **Revise** (not shown on your own PRs) submits a GitHub **R
 
 ### New request
 
-Tap **New request** (`+` on phone, `+ New request` on wide screens, or `/request [words]` in an agent composer), pick a **Repository**, describe what you need, and tap **Draft**. On web and desktop you can attach up to 5 images (PNG, JPEG, WebP, or GIF, 3 MB each) for the drafting agent only (never uploaded to GitHub).
+Tap **New request** (`+` on phone, `+ New request` on wide screens, or `/request [words]` in an agent composer, or **New request** in the rich sidebar panel), pick a **Repository**, describe what you need, and tap **Draft**. On web and desktop you can attach up to 5 images (PNG, JPEG, WebP, or GIF, 3 MB each) for the drafting agent only (never uploaded to GitHub).
 
 - **Drafting agent:** The sheet never reads the repository profile for this; it lists every provider on the host, ranks them by Paseo usage (90%+ goes last; unknown counts as neutral), and suggests the best one with its configured `light` tier model and low thinking. Tap the row to switch provider for that request (Settings → Requests still pins a provider/model for all requests). If an unpinned provider fails to start, the board tries the next one in the ranking.
 - The drafting agent runs in plan mode in an empty folder using the repository's `.github/ISSUE_TEMPLATE` (or kit defaults) and `intake` settings in `.github/apm.example.yml`. Nothing is filed until you confirm.

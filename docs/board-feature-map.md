@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-79 views, 262 sites.
+79 views, 263 sites.
 
 ## Board
 
@@ -704,6 +704,7 @@ Component `RichSidebar` in `client/Sidebar.tsx`.
 | Rich sidebar › Engine and supervisor | control |
 | Rich sidebar › Count | control |
 | Rich sidebar › Today | control |
+| Rich sidebar › New request | control |
 
 ## Settings
 
