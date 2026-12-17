@@ -139,7 +139,9 @@ export function queueOrder(issues, { open, dependsPattern, catalog }) {
   const ordered = [];
   while (waiting.length) {
     const numbers = new Set(waiting.map((w) => w.issue.number));
-    const next = waiting.find((w) => !w.on.some((n) => numbers.has(n) && n !== w.issue.number)) ?? waiting[0];
+    // Only cycles are left when none is free: take the first issue that is on one, never a dependent outside it.
+    const reaches = (from, target, seen = new Set()) => from.on.some((n) => n === target || (numbers.has(n) && !seen.has(n) && seen.add(n) && reaches(waiting.find((w) => w.issue.number === n), target, seen)));
+    const next = waiting.find((w) => !w.on.some((n) => numbers.has(n))) ?? waiting.find((w) => reaches(w, w.issue.number)) ?? waiting[0];
     ordered.push(next);
     waiting = waiting.filter((w) => w !== next);
   }

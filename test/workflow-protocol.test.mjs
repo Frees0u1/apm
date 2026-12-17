@@ -133,6 +133,9 @@ test("queueOrder: waiting issues list prerequisites before dependents; a depende
   const cycle = [{ number: 2, labels: [], body: "Depends on #1" }, { number: 1, labels: [], body: "Depends on #2" }];
   const c = queueOrder(cycle, { open: new Set([1, 2]), dependsPattern: D, catalog });
   assert.deepEqual([c.ready.length, c.waiting.map((w) => w.issue.number)], [0, [1, 2]]);
+  // A lower-numbered dependent outside the cycle comes after its prerequisite (10 is on the cycle, 5 follows it; 11 is the cycle's other member).
+  const outside = [{ number: 5, labels: [], body: "Depends on #10" }, { number: 10, labels: [], body: "Depends on #11" }, { number: 11, labels: [], body: "Depends on #10" }];
+  assert.deepEqual(queueOrder(outside, { open: new Set([5, 10, 11]), dependsPattern: D, catalog }).waiting.map((w) => w.issue.number), [10, 5, 11]);
 });
 
 test("labels by group, not name: a repository's own priority and size names work", () => {

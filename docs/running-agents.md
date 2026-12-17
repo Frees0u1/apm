@@ -63,7 +63,7 @@ Run `apm-flow schedule install report audit` to install the optional notificatio
 The engine always picks ready `PendingPick` issues first. Ready and Backlog use one order: priority, then lowest issue number (issue type and size do not rank); an issue with an open dependency waits until it closes. `apm-flow status` and `apm-flow pool` show the order, and the promotion comment names the rank. When no ready `PendingPick` work remains and implementer capacity is free, the engine promotes eligible `Backlog` issues to `PendingPick`:
 
 - Promotion posts an `apm:promoted` comment and logs a `backlog.promote` event in `events/<day>.jsonl` (shown in `apm-flow status` and the APM panel).
-- Candidates are ranked by priority, type, size, and age.
+- Candidates are ranked by priority, then lowest issue number.
 - Each tick promotes at most `dispatch.backlog.maxPerRun` issues (or the free capacity if unset), and only while an unpaused implementer provider's usage is below `dispatch.backlog.quotaPercent` (and `quota.startWorkPercent` when set).
 - The next tick starts promoted issues through the normal admission gates.
 - Only issues opened or moved to `Backlog` by a maintainer or the trusted bot are eligible. Paused, held, drained, deferred, blocked-by-dependency, or open-PR issues are skipped.
