@@ -272,6 +272,50 @@ test("broker: state-changing paseo and npm forms, other options and a page fetch
   assert.equal(ask("implementer", bash("cp x /usr/local/lib/node_modules/x")).decision, "pending");
 });
 
+test("broker: named commands are approved with --dry-run and keep their decision without it (#878)", () => {
+  // [command with the flag, the same without it, decision without it per role (default, supervisor)]
+  const listed = [
+    ["git clean --dry-run", "git clean", "pending", "pending"],
+    ["git clean -dxf --dry-run -q", "git clean -dxf -q", "pending", "pending"],
+    ["npm pack --dry-run --ignore-scripts", "npm pack --ignore-scripts", "pending", "pending"],
+    ["npm pack --json --ignore-scripts --dry-run", "npm pack --json --ignore-scripts", "pending", "pending"],
+    ["apm-flow labels sync --dry-run", "apm-flow labels sync", "deny", "deny"],
+    ["apm-flow labels sync --prune --dry-run", "apm-flow labels sync --prune", "deny", "deny"],
+    ["apm-flow audit --dry-run", "apm-flow audit", "deny", "approve"],
+  ];
+  for (const role of ROLES) {
+    for (const [withFlag, without, d, sup] of listed) {
+      assert.equal(ask(role, bash(withFlag)).decision, "approve", `${role}: ${withFlag}`);
+      assert.equal(ask(role, bash(`${withFlag} 2>&1`)).decision, "approve", `${role}: ${withFlag} 2>&1`);
+      assert.equal(ask(role, bash(`${withFlag} > /dev/null`)).decision, "approve", `${role}: ${withFlag} > /dev/null`);
+      assert.equal(ask(role, bash(without)).decision, role === "supervisor" ? sup : d, `${role}: ${without}`);
+    }
+    // No allowance for a command that is not listed, whatever its flag.
+    for (const cmd of ["npm publish --dry-run", "npm ci --dry-run", "git push --dry-run", "apm-flow setup --dry-run", "apm-flow feedback --dry-run --body-file x",
+      "node bin/apm-flow.mjs labels sync --dry-run", "git fetch --dry-run", "git clean -n"]) {
+      // The decision is the one without the flag (an implementer pushes and `npm ci` is the setup command on their own).
+      assert.equal(ask(role, bash(cmd)).decision, ask(role, bash(cmd.replace(" --dry-run", ""))).decision, `${role}: ${cmd}`);
+    }
+    // npm pack needs --ignore-scripts: prepack, prepare and postpack still run.
+    assert.equal(ask(role, bash("npm pack --dry-run")).decision, "pending", role);
+    assert.equal(ask(role, bash("npm pack --dry-run --json")).decision, "pending", role);
+    // A redirect to a file, a substitution, a NAME=value prefix or a wrapper.
+    for (const cmd of ["git clean --dry-run > out.txt", "git clean --dry-run > .apm/tmp/out.txt", "git clean --dry-run >> /tmp/x", "apm-flow labels sync --dry-run < in.txt",
+      "git clean --dry-run $(echo -f)", "git clean --dry-run `echo`", "git clean --dry-run {a,b}", "GIT_DIR=x git clean --dry-run", "FOO=1 apm-flow labels sync --dry-run",
+      "env git clean --dry-run", "env X=1 npm pack --dry-run --ignore-scripts", "xargs git clean --dry-run", "git -C other clean --dry-run", "npx apm-flow labels sync --dry-run"]) {
+      assert.notEqual(ask(role, bash(cmd)).decision, "approve", `${role}: ${cmd}`);
+    }
+    // The flag with no effect, and an unlisted option or word.
+    for (const cmd of ["git clean --dry-run=false", "git clean --dry-run false", "git clean --no-dry-run", "git clean -f -- --dry-run", "git clean --dry-run -- path", "git clean --dry-run -e x",
+      "git clean --dry-run extra", "npm pack --dry-run=false --ignore-scripts", "npm pack --dry-run false --ignore-scripts", "npm pack --dry-run --ignore-scripts --pack-destination d", "npm pack --dry-run --ignore-scripts pkg",
+      "apm-flow labels sync --dry-run=false", "apm-flow labels sync --no-dry-run", "apm-flow labels sync --dry-run --repo x"]) {
+      assert.notEqual(ask(role, bash(cmd)).decision, "approve", `${role}: ${cmd}`);
+    }
+    // The supervisor's manifest already approves `apm-flow audit` in any form: only the other roles show the matcher's limit.
+    if (role !== "supervisor") for (const cmd of ["apm-flow audit --dry-run --fix", "apm-flow audit --dry-run -- --fix", "apm-flow audit --dry-run=false"]) assert.equal(ask(role, bash(cmd)).decision, "deny", `${role}: ${cmd}`);
+  }
+});
+
 test("broker: commands the maintainer was asked about and the broker can read (#356)", () => {
   const ok = [
     // A search pattern is text: its slashes, brackets and `$` are not paths.
